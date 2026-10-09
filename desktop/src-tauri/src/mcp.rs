@@ -26,7 +26,6 @@ use rmcp::{Json, ServerHandler, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::db::Database;
 use crate::models::activities::{FeedPage, FeedQuery, Kind};
 use crate::models::leads::Lead;
 use crate::state::{Added, AppState, Error, RunDetails, Status};
@@ -295,19 +294,14 @@ fn message(error: Error) -> String {
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Connection {
-    pub url: String,
-    /// The token clients present; Claude Code needs it, Desktop chat and Cowork do not.
-    pub token: String,
-    /// The command that adds the server to Claude Code.
-    pub claude_code: String,
     /// The entry for Claude Desktop's claude_desktop_config.json (chat and Cowork), as JSON.
     pub claude_desktop: String,
 }
 
-/// How to connect Claude to this app: the URL and token for Claude Code, and the
-/// `claude_desktop_config.json` entry that starts this executable with `--mcp`.
-pub fn connection(db: &Database) -> Result<Connection, Error> {
-    let token = db.settings().mcp_token()?;
+/// How to connect Claude to this app: the `claude_desktop_config.json` entry that starts this
+/// executable with `--mcp`. It carries no token (the bridge reads it from the database), so the
+/// MCP token never reaches the window.
+pub fn connection() -> Result<Connection, Error> {
     let executable = std::env::current_exe()
         .map_err(|error| Error(format!("could not find the app's executable: {error}")))?;
     let desktop = serde_json::json!({
@@ -315,15 +309,9 @@ pub fn connection(db: &Database) -> Result<Connection, Error> {
             "xsocial": { "command": executable, "args": [crate::bridge::FLAG] }
         }
     });
-    Ok(Connection {
-        claude_code: format!(
-            "claude mcp add --scope user --transport http xsocial {} --header \"Authorization: Bearer {token}\"",
-            url()
-        ),
-        claude_desktop: serde_json::to_string_pretty(&desktop).unwrap_or_default(),
-        url: url(),
-        token,
-    })
+    let claude_desktop = serde_json::to_string_pretty(&desktop)
+        .map_err(|error| Error(format!("could not write the config: {error}")))?;
+    Ok(Connection { claude_desktop })
 }
 
 /// Serves MCP on 127.0.0.1:47710 for as long as the app runs. A failure to listen (another copy
@@ -481,14 +469,14 @@ mod tests {
     }
 
     #[test]
-    fn tells_claude_how_to_connect() {
+    fn tells_claude_desktop_how_to_start_the_bridge_without_the_token() {
         let (state, _) = app();
+        let token = state.db.settings().mcp_token().unwrap();
 
-        let connection = connection(&state.db).unwrap();
+        let connection = connection().unwrap();
 
-        assert_eq!(connection.url, "http://127.0.0.1:47710/mcp");
-        assert!(connection.claude_code.contains(&connection.token));
-        assert!(connection.claude_desktop.contains("--mcp"));
-        assert!(!connection.claude_desktop.contains(&connection.token));
+        assert!(connection.claude_desktop.contains("\"--mcp\""));
+        assert!(connection.claude_desktop.contains("\"xsocial\""));
+        assert!(!connection.claude_desktop.contains(&token));
     }
 }

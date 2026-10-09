@@ -166,8 +166,8 @@ function LaunchAtLogin({ enabled, onChanged }: { enabled: boolean; onChanged: ()
 	);
 }
 
-// How to give Claude access to the app over MCP: a command for Claude Code, and a config entry
-// for Claude Desktop's chat and Cowork. Both work while the app is running.
+// How to give Claude access to the app over MCP: a config entry for Claude Desktop's chat and
+// Cowork. It works while the app is running.
 function ConnectClaude() {
 	const [connection] = useCommand(api.mcpConnection);
 	return (
@@ -183,35 +183,20 @@ function ConnectClaude() {
 function ConnectionBody({ connection }: { connection: Loaded<Connection> }) {
 	if (connection.state === "loading") return <Skeleton className="h-24 w-full" />;
 	if (connection.state === "failed") return <Unavailable what="the connection details" />;
-	const { claudeCode, claudeDesktop, token } = connection.data;
 	return (
-		<div className="flex flex-col gap-4">
-			<Snippet
-				label="Claude Code: run in a terminal"
-				shown={claudeCode.replace(token, masked(token))}
-				copied={claudeCode}
-			/>
-			<Snippet
-				label="Claude Desktop (chat and Cowork): add to Settings, Developer, Edit Config, then restart Claude"
-				shown={claudeDesktop}
-				copied={claudeDesktop}
-			/>
-		</div>
+		<Snippet
+			label="Claude Desktop (chat and Cowork): add to Settings, Developer, Edit Config, then restart Claude"
+			text={connection.data.claudeDesktop}
+		/>
 	);
 }
 
-// A token on screen: its prefix and last four characters, "xsocial_…1f2e". Copying takes it in
-// full.
-function masked(token: string): string {
-	return `xsocial_…${token.slice(-4)}`;
-}
-
-// A block of text to copy: `shown` on screen (secrets masked), `copied` to the clipboard.
-function Snippet({ label, shown, copied }: { label: string; shown: string; copied: string }) {
+// A block of text with a button that copies it.
+function Snippet({ label, text }: { label: string; text: string }) {
 	const [done, setDone] = useState(false);
 
 	async function copy() {
-		if (await attempt(() => navigator.clipboard.writeText(copied))) setDone(true);
+		if (await attempt(() => navigator.clipboard.writeText(text))) setDone(true);
 		setTimeout(() => setDone(false), 2000);
 	}
 
@@ -221,7 +206,7 @@ function Snippet({ label, shown, copied }: { label: string; shown: string; copie
 			<p className="text-body-sm text-body">{label}</p>
 			<div className="flex items-start gap-3">
 				<pre className="flex-1 overflow-x-auto whitespace-pre-wrap break-all rounded-sm bg-hairline-soft px-3 py-2 font-mono text-body-sm text-ink">
-					{shown}
+					{text}
 				</pre>
 				<Button variant="ghost" onClick={copy}>
 					{action}

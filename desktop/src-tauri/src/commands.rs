@@ -74,10 +74,10 @@ pub async fn set_launch_at_login(state: State<'_, Arc<AppState>>, enabled: bool)
     state.set_launch_at_login(enabled)
 }
 
-/// How to connect Claude to the app's MCP server, for the Settings screen.
+/// How to connect Claude Desktop to the app's MCP server, for the Settings screen.
 #[tauri::command]
-pub async fn mcp_connection(state: State<'_, Arc<AppState>>) -> Result<Connection> {
-    mcp::connection(&state.db)
+pub async fn mcp_connection() -> Result<Connection> {
+    mcp::connection()
 }
 
 /// Makes the operating system's login item match `enabled`: a Launch Agent on macOS, a Run

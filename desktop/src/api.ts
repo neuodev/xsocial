@@ -89,13 +89,10 @@ const StatusSchema = z.strictObject({
 
 export type Status = z.infer<typeof StatusSchema>;
 
-// How to connect Claude to the app's MCP server (src-tauri/src/mcp.rs).
+// How to connect Claude Desktop to the app's MCP server (src-tauri/src/mcp.rs).
 const ConnectionSchema = z.strictObject({
-	url: z.string(),
-	token: z.string(),
-	// The command that adds the server to Claude Code.
-	claudeCode: z.string(),
-	// The claude_desktop_config.json entry for Claude Desktop's chat and Cowork.
+	// The claude_desktop_config.json entry for Claude Desktop's chat and Cowork. It carries no
+	// token: the MCP token never reaches the window.
 	claudeDesktop: z.string(),
 });
 
