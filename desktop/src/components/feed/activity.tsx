@@ -1,6 +1,7 @@
 import type { Activity, Kind } from "@/api";
 import { api } from "@/api";
 import { Button } from "@/components/common/button";
+import { Clamped } from "@/components/common/clamped";
 import { ago, leadLabel } from "@/format";
 
 const KIND_LABELS: Record<Kind, string> = {
@@ -55,9 +56,9 @@ function When({ activity }: { activity: Activity }) {
 function Text({ text }: { text: string | null }) {
 	if (text === null) return null;
 	return (
-		<p dir="auto" className="mt-3 line-clamp-6 whitespace-pre-line text-body-md text-ink">
-			{text}
-		</p>
+		<div className="mt-3">
+			<Clamped text={text} lines={6} className="text-body-md text-ink" />
+		</div>
 	);
 }
 
@@ -85,8 +86,8 @@ function TargetAuthor({ author }: { author: string | null }) {
 function TargetText({ text }: { text: string | null }) {
 	if (text === null) return null;
 	return (
-		<p dir="auto" className="mt-1 line-clamp-3 whitespace-pre-line text-body-md text-body">
-			{text}
-		</p>
+		<div className="mt-1">
+			<Clamped text={text} lines={3} className="text-body-md text-body" />
+		</div>
 	);
 }
