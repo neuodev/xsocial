@@ -1,11 +1,9 @@
 //! Monitor runs: one pass over every lead, at a schedule slot or on demand.
 
-use std::sync::MutexGuard;
-
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{OptionalExtension, Row, params};
 use serde::Serialize;
 
-use crate::db::{new_id, now};
+use crate::db::{Database, new_id, now};
 use crate::models::text_enum;
 
 /// What started a run.
@@ -65,12 +63,12 @@ impl Run {
 }
 
 pub struct Runs<'a> {
-    connection: MutexGuard<'a, Connection>,
+    db: &'a Database,
 }
 
 impl<'a> Runs<'a> {
-    pub(crate) fn new(connection: MutexGuard<'a, Connection>) -> Self {
-        Self { connection }
+    pub(crate) fn new(db: &'a Database) -> Self {
+        Self { db }
     }
 
     /// Starts a run: a scheduled one for `Some(slot)`, a manual one for `None`.
@@ -79,7 +77,7 @@ impl<'a> Runs<'a> {
             Some(_) => Trigger::Scheduled,
             None => Trigger::Manual,
         };
-        self.connection.query_row(
+        self.db.connection().query_row(
             "INSERT INTO runs (id, trigger, slot, started_at) VALUES (?1, ?2, ?3, ?4) RETURNING *",
             params![new_id(), trigger, slot, now()],
             Run::from_row,
@@ -89,7 +87,7 @@ impl<'a> Runs<'a> {
     /// Ends a running run with its outcome. False when no running run has this id (it already
     /// finished).
     pub fn finish(&self, id: &str, status: Status) -> rusqlite::Result<bool> {
-        let changed = self.connection.execute(
+        let changed = self.db.connection().execute(
             "UPDATE runs SET status = ?2, finished_at = ?3 WHERE id = ?1 AND status = 'running'",
             params![id, status, now()],
         )?;
@@ -100,7 +98,7 @@ impl<'a> Runs<'a> {
     /// short when the app quit or crashed, and would otherwise stay "running" for ever and stop
     /// the scheduler from starting another. Returns how many it failed.
     pub fn fail_interrupted(&self) -> rusqlite::Result<usize> {
-        self.connection.execute(
+        self.db.connection().execute(
             "UPDATE runs SET status = 'failed', finished_at = ?1 WHERE status = 'running'",
             [now()],
         )
@@ -108,14 +106,16 @@ impl<'a> Runs<'a> {
 
     /// The run with this id; `None` for an unknown id.
     pub fn get(&self, id: &str) -> rusqlite::Result<Option<Run>> {
-        self.connection
+        self.db
+            .connection()
             .query_row("SELECT * FROM runs WHERE id = ?1", [id], Run::from_row)
             .optional()
     }
 
     /// The run in progress, if any.
     pub fn running(&self) -> rusqlite::Result<Option<Run>> {
-        self.connection
+        self.db
+            .connection()
             .query_row(
                 "SELECT * FROM runs WHERE status = 'running' ORDER BY started_at DESC LIMIT 1",
                 [],
@@ -127,17 +127,17 @@ impl<'a> Runs<'a> {
     /// The runs of one schedule slot, oldest first: none until the scheduler has tried it, and
     /// more than one when an attempt failed and was retried.
     pub fn for_slot(&self, slot: &str) -> rusqlite::Result<Vec<Run>> {
-        let mut statement = self
-            .connection
-            .prepare("SELECT * FROM runs WHERE slot = ?1 ORDER BY started_at, rowid")?;
+        let connection = self.db.connection();
+        let mut statement =
+            connection.prepare("SELECT * FROM runs WHERE slot = ?1 ORDER BY started_at, rowid")?;
         let rows = statement.query_map([slot], Run::from_row)?;
         rows.collect()
     }
 
     /// The latest `limit` runs, newest first.
     pub fn recent(&self, limit: u32) -> rusqlite::Result<Vec<Run>> {
-        let mut statement = self
-            .connection
+        let connection = self.db.connection();
+        let mut statement = connection
             .prepare("SELECT * FROM runs ORDER BY started_at DESC, rowid DESC LIMIT ?1")?;
         let rows = statement.query_map([limit], Run::from_row)?;
         rows.collect()

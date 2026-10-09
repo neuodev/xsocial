@@ -1,12 +1,10 @@
 //! Everything a lead did on LinkedIn that a scrape collected, deduplicated: each post, comment
 //! and reaction is stored once, however many runs find it again.
 
-use std::sync::MutexGuard;
-
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Row, params};
 use serde::{Deserialize, Serialize};
 
-use crate::db::{new_id, now};
+use crate::db::{Database, new_id, now};
 use crate::models::text_enum;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,12 +112,12 @@ pub struct FeedPage {
 }
 
 pub struct Activities<'a> {
-    connection: MutexGuard<'a, Connection>,
+    db: &'a Database,
 }
 
 impl<'a> Activities<'a> {
-    pub(crate) fn new(connection: MutexGuard<'a, Connection>) -> Self {
-        Self { connection }
+    pub(crate) fn new(db: &'a Database) -> Self {
+        Self { db }
     }
 
     /// Stores what a scrape found for a lead and returns how many of them were new. An activity
@@ -134,10 +132,10 @@ impl<'a> Activities<'a> {
         scrape_id: &str,
         found: &[Found],
     ) -> rusqlite::Result<usize> {
-        // `unchecked_transaction` works through the shared `&Connection` the model holds; it is
-        // "unchecked" only in that Rust cannot rule out a nested transaction, which nothing here
-        // opens.
-        let transaction = self.connection.unchecked_transaction()?;
+        // The lock is held for the whole transaction, so no other query can slip in between its
+        // inserts.
+        let mut connection = self.db.connection();
+        let transaction = connection.transaction()?;
         let mut added = 0;
         {
             let mut insert = transaction.prepare(
@@ -174,7 +172,8 @@ impl<'a> Activities<'a> {
     /// the list, narrowed by `query`. Paged by an activity rather than an offset, so pages stay
     /// steady while a run adds activities; a `from` that does not exist gives an empty page.
     pub fn feed(&self, query: &FeedQuery, limit: u32) -> rusqlite::Result<FeedPage> {
-        let mut statement = self.connection.prepare(
+        let connection = self.db.connection();
+        let mut statement = connection.prepare(
             "SELECT activities.*, leads.name AS lead_name, leads.linkedin_url AS lead_url
              FROM activities JOIN leads ON leads.id = activities.lead_id
              WHERE leads.removed_at IS NULL

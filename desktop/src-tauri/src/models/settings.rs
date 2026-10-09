@@ -1,10 +1,9 @@
 //! App settings, one row per key. Each setting has its own typed getter and setter, so callers
 //! never handle the raw key or its text value.
 
-use std::sync::MutexGuard;
+use rusqlite::{OptionalExtension, params};
 
-use rusqlite::{Connection, OptionalExtension, params};
-
+use crate::db::Database;
 use crate::models::text_enum;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,12 +18,12 @@ text_enum!(Key {
 });
 
 pub struct Settings<'a> {
-    connection: MutexGuard<'a, Connection>,
+    db: &'a Database,
 }
 
 impl<'a> Settings<'a> {
-    pub(crate) fn new(connection: MutexGuard<'a, Connection>) -> Self {
-        Self { connection }
+    pub(crate) fn new(db: &'a Database) -> Self {
+        Self { db }
     }
 
     /// The Apify API token the monitor runs actors with; `None` until one is saved.
@@ -51,7 +50,8 @@ impl<'a> Settings<'a> {
     }
 
     fn get(&self, key: Key) -> rusqlite::Result<Option<String>> {
-        self.connection
+        self.db
+            .connection()
             .query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
                 row.get(0)
             })
@@ -59,7 +59,7 @@ impl<'a> Settings<'a> {
     }
 
     fn set(&self, key: Key, value: &str) -> rusqlite::Result<()> {
-        self.connection.execute(
+        self.db.connection().execute(
             "INSERT INTO settings (key, value) VALUES (?1, ?2)
              ON CONFLICT (key) DO UPDATE SET value = excluded.value",
             params![key, value],
@@ -68,7 +68,8 @@ impl<'a> Settings<'a> {
     }
 
     fn clear(&self, key: Key) -> rusqlite::Result<()> {
-        self.connection
+        self.db
+            .connection()
             .execute("DELETE FROM settings WHERE key = ?1", [key])?;
         Ok(())
     }

@@ -3,6 +3,10 @@
 //!
 //! From TypeScript: `invoke("add_leads", { text })`. Arguments arrive camelCase and are
 //! renamed to snake_case by Tauri; results go back as the models' camelCase JSON.
+//!
+//! Every command is `async`, even with nothing to await: Tauri runs a plain `fn` command on the
+//! main thread, where anything slow (a query waiting on the database lock) freezes the window.
+//! An `async` one runs on Tauri's worker threads instead.
 
 use std::sync::Arc;
 
@@ -57,7 +61,7 @@ const FEED_PAGE: u32 = 50;
 const RECENT_RUNS: u32 = 20;
 
 #[tauri::command]
-pub fn leads(state: State<'_, AppState>) -> Result<Vec<Lead>> {
+pub async fn leads(state: State<'_, AppState>) -> Result<Vec<Lead>> {
     Ok(state.db.leads().list()?)
 }
 
@@ -74,7 +78,7 @@ pub struct Added {
 /// from a spreadsheet. A profile already on the list is returned again; blank entries are
 /// ignored.
 #[tauri::command]
-pub fn add_leads(state: State<'_, AppState>, text: String) -> Result<Added> {
+pub async fn add_leads(state: State<'_, AppState>, text: String) -> Result<Added> {
     let mut added = Added {
         leads: Vec::new(),
         rejected: Vec::new(),
@@ -92,12 +96,12 @@ pub fn add_leads(state: State<'_, AppState>, text: String) -> Result<Added> {
 }
 
 #[tauri::command]
-pub fn remove_lead(state: State<'_, AppState>, id: String) -> Result<bool> {
+pub async fn remove_lead(state: State<'_, AppState>, id: String) -> Result<bool> {
     Ok(state.db.leads().remove(&id)?)
 }
 
 #[tauri::command]
-pub fn feed(state: State<'_, AppState>, query: FeedQuery) -> Result<FeedPage> {
+pub async fn feed(state: State<'_, AppState>, query: FeedQuery) -> Result<FeedPage> {
     Ok(state.db.activities().feed(&query, FEED_PAGE)?)
 }
 
@@ -116,7 +120,7 @@ pub struct Status {
 }
 
 #[tauri::command]
-pub fn status(state: State<'_, AppState>) -> Result<Status> {
+pub async fn status(state: State<'_, AppState>) -> Result<Status> {
     let next = schedule::next_slot(Local::now().naive_local());
     Ok(Status {
         running: state.db.runs().running()?,
@@ -129,7 +133,7 @@ pub fn status(state: State<'_, AppState>) -> Result<Status> {
 
 /// A run's scrapes, to see which lead or source failed and why.
 #[tauri::command]
-pub fn scrapes(state: State<'_, AppState>, run_id: String) -> Result<Vec<Scrape>> {
+pub async fn scrapes(state: State<'_, AppState>, run_id: String) -> Result<Vec<Scrape>> {
     Ok(state.db.scrapes().for_run(&run_id)?)
 }
 
@@ -137,7 +141,7 @@ pub fn scrapes(state: State<'_, AppState>, run_id: String) -> Result<Vec<Scrape>
 /// `monitor-changed`. Fails straight away when it cannot start (no token, no lead, a run in
 /// progress).
 #[tauri::command]
-pub fn run_now(state: State<'_, AppState>) -> Result<()> {
+pub async fn run_now(state: State<'_, AppState>) -> Result<()> {
     start_manual_run(&state.monitor)
 }
 
@@ -152,14 +156,14 @@ pub fn start_manual_run(monitor: &Arc<Monitor>) -> Result<()> {
 }
 
 #[tauri::command]
-pub fn set_apify_token(state: State<'_, AppState>, token: String) -> Result<()> {
+pub async fn set_apify_token(state: State<'_, AppState>, token: String) -> Result<()> {
     Ok(state.db.settings().set_apify_token(&token)?)
 }
 
 /// Turns starting at login on or off, both in the operating system (a Launch Agent on macOS,
 /// a Run registry entry on Windows) and in the settings.
 #[tauri::command]
-pub fn set_launch_at_login(
+pub async fn set_launch_at_login(
     app: AppHandle,
     state: State<'_, AppState>,
     enabled: bool,
@@ -185,7 +189,7 @@ pub fn apply_launch_at_login(app: &AppHandle, enabled: bool) -> Result<()> {
 /// Opens a LinkedIn page in the default browser. Only LinkedIn links: the window has no reason
 /// to open anything else, so nothing else gets through even if it asked.
 #[tauri::command]
-pub fn open_linkedin(app: AppHandle, url: String) -> Result<()> {
+pub async fn open_linkedin(app: AppHandle, url: String) -> Result<()> {
     if !is_linkedin_link(&url) {
         return Err(Error(format!("not a LinkedIn link: {url}")));
     }

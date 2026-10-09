@@ -1,13 +1,11 @@
 //! The people we monitor, one per LinkedIn profile.
 
-use std::sync::MutexGuard;
-
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Row, params};
 use serde::Serialize;
 use url::Url;
 
-use crate::db::{new_id, now};
+use crate::db::{Database, new_id, now};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,18 +32,18 @@ impl Lead {
 }
 
 pub struct Leads<'a> {
-    connection: MutexGuard<'a, Connection>,
+    db: &'a Database,
 }
 
 impl<'a> Leads<'a> {
-    pub(crate) fn new(connection: MutexGuard<'a, Connection>) -> Self {
-        Self { connection }
+    pub(crate) fn new(db: &'a Database) -> Self {
+        Self { db }
     }
 
     /// The leads on the list, oldest first; removed ones are left out.
     pub fn list(&self) -> rusqlite::Result<Vec<Lead>> {
-        let mut statement = self
-            .connection
+        let connection = self.db.connection();
+        let mut statement = connection
             .prepare("SELECT * FROM leads WHERE removed_at IS NULL ORDER BY created_at, rowid")?;
         let rows = statement.query_map([], Lead::from_row)?;
         rows.collect()
@@ -57,7 +55,8 @@ impl<'a> Leads<'a> {
     pub fn get(&self, id: &str) -> rusqlite::Result<Option<Lead>> {
         use rusqlite::OptionalExtension;
 
-        self.connection
+        self.db
+            .connection()
             .query_row("SELECT * FROM leads WHERE id = ?1", [id], Lead::from_row)
             .optional()
     }
@@ -69,7 +68,8 @@ impl<'a> Leads<'a> {
         let Some(linkedin_url) = canonical_url(url) else {
             return Ok(None);
         };
-        self.connection
+        self.db
+            .connection()
             .query_row(
                 "INSERT INTO leads (id, linkedin_url, created_at) VALUES (?1, ?2, ?3)
                  ON CONFLICT (linkedin_url) DO UPDATE SET removed_at = NULL
@@ -83,7 +83,7 @@ impl<'a> Leads<'a> {
     /// Takes the lead off the list. Its activities stay, so adding it back restores them.
     /// False when no lead on the list has this id.
     pub fn remove(&self, id: &str) -> rusqlite::Result<bool> {
-        let changed = self.connection.execute(
+        let changed = self.db.connection().execute(
             "UPDATE leads SET removed_at = ?2 WHERE id = ?1 AND removed_at IS NULL",
             params![id, now()],
         )?;
@@ -93,7 +93,7 @@ impl<'a> Leads<'a> {
     /// Records the lead's name, as a scrape found it, unless it is already known: the first name
     /// seen sticks, so it does not flicker between spellings from run to run.
     pub fn remember_name(&self, id: &str, name: &str) -> rusqlite::Result<()> {
-        self.connection.execute(
+        self.db.connection().execute(
             "UPDATE leads SET name = ?2 WHERE id = ?1 AND name IS NULL",
             params![id, name],
         )?;

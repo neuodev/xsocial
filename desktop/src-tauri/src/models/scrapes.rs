@@ -1,12 +1,10 @@
 //! Scrapes: one Apify actor run within a monitor run, for one lead and one source of activity.
 //! A run over three leads has nine (posts, comments and reactions for each).
 
-use std::sync::MutexGuard;
-
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Row, params};
 use serde::Serialize;
 
-use crate::db::{new_id, now};
+use crate::db::{Database, new_id, now};
 use crate::models::text_enum;
 
 /// Which of a lead's activities a scrape collects; each is a different Apify actor.
@@ -82,17 +80,17 @@ impl Scrape {
 }
 
 pub struct Scrapes<'a> {
-    connection: MutexGuard<'a, Connection>,
+    db: &'a Database,
 }
 
 impl<'a> Scrapes<'a> {
-    pub(crate) fn new(connection: MutexGuard<'a, Connection>) -> Self {
-        Self { connection }
+    pub(crate) fn new(db: &'a Database) -> Self {
+        Self { db }
     }
 
     /// Starts collecting one source of one lead's activity, within a run.
     pub fn start(&self, run_id: &str, lead_id: &str, source: Source) -> rusqlite::Result<Scrape> {
-        self.connection.query_row(
+        self.db.connection().query_row(
             "INSERT INTO scrapes (id, run_id, lead_id, source, started_at)
              VALUES (?1, ?2, ?3, ?4, ?5) RETURNING *",
             params![new_id(), run_id, lead_id, source, now()],
@@ -102,7 +100,7 @@ impl<'a> Scrapes<'a> {
 
     /// Records the Apify actor run doing the scrape, once Apify has accepted it.
     pub fn started_on_apify(&self, id: &str, apify_run_id: &str) -> rusqlite::Result<()> {
-        self.connection.execute(
+        self.db.connection().execute(
             "UPDATE scrapes SET apify_run_id = ?2 WHERE id = ?1",
             params![id, apify_run_id],
         )?;
@@ -111,7 +109,7 @@ impl<'a> Scrapes<'a> {
 
     /// Ends a running scrape that collected `found` activities, `added` of them new.
     pub fn succeed(&self, id: &str, found: i64, added: i64) -> rusqlite::Result<()> {
-        self.connection.execute(
+        self.db.connection().execute(
             "UPDATE scrapes SET status = 'succeeded', found = ?2, added = ?3, finished_at = ?4
              WHERE id = ?1 AND status = 'running'",
             params![id, found, added, now()],
@@ -121,7 +119,7 @@ impl<'a> Scrapes<'a> {
 
     /// Ends a running scrape that could not collect anything, and why.
     pub fn fail(&self, id: &str, error: &str) -> rusqlite::Result<()> {
-        self.connection.execute(
+        self.db.connection().execute(
             "UPDATE scrapes SET status = 'failed', error = ?2, finished_at = ?3
              WHERE id = ?1 AND status = 'running'",
             params![id, error, now()],
@@ -132,7 +130,7 @@ impl<'a> Scrapes<'a> {
     /// Fails every scrape still marked running, as `Runs::fail_interrupted` does for runs, at
     /// launch. Returns how many it failed.
     pub fn fail_interrupted(&self) -> rusqlite::Result<usize> {
-        self.connection.execute(
+        self.db.connection().execute(
             "UPDATE scrapes SET status = 'failed', error = 'interrupted: the app quit',
              finished_at = ?1 WHERE status = 'running'",
             [now()],
@@ -141,8 +139,8 @@ impl<'a> Scrapes<'a> {
 
     /// A run's scrapes, in the order they started.
     pub fn for_run(&self, run_id: &str) -> rusqlite::Result<Vec<Scrape>> {
-        let mut statement = self
-            .connection
+        let connection = self.db.connection();
+        let mut statement = connection
             .prepare("SELECT * FROM scrapes WHERE run_id = ?1 ORDER BY started_at, rowid")?;
         let rows = statement.query_map([run_id], Scrape::from_row)?;
         rows.collect()
