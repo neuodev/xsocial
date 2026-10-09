@@ -166,17 +166,77 @@ function LaunchAtLogin({ enabled, onChanged }: { enabled: boolean; onChanged: ()
 	);
 }
 
-// How to give Claude access to the app over MCP: a config entry for Claude Desktop's chat and
-// Cowork. It works while the app is running.
+// How to give Claude Desktop (chat and Cowork) access to the app over MCP: one button that
+// writes Xsocial into Claude's config, and the same entry to copy by hand for anyone who prefers.
 function ConnectClaude() {
-	const [connection] = useCommand(api.mcpConnection);
 	return (
 		<Card
 			title="Connect Claude"
-			help="Lets Claude see your leads, activity and runs, and act on them (add leads, run now, change settings) while Xsocial is running."
+			help="Lets Claude see your leads, activity and runs, and act on them (add leads, run now, change settings). Claude starts Xsocial if it is not running."
 		>
-			<ConnectionBody connection={connection} />
+			<ClaudeDesktop />
+			<ByHand />
 		</Card>
+	);
+}
+
+// The one-click setup: Add while Xsocial is not in Claude Desktop, Update after the app moved,
+// and once it is there, a note to restart Claude with Remove beside it.
+function ClaudeDesktop() {
+	const [setup, reload] = useCommand(api.claudeDesktop);
+
+	async function change(action: () => Promise<unknown>) {
+		await attempt(action);
+		reload();
+	}
+
+	if (setup.state === "loading") return <Skeleton className="h-8 w-56" />;
+	if (setup.state === "failed") return <Unavailable what="Claude Desktop's setup" />;
+	const { added, current } = setup.data;
+	if (added && current) {
+		return (
+			<div className="flex items-center gap-3">
+				<p className="flex-1 text-body-md text-ink">
+					Added to Claude Desktop. If Claude was open, quit and reopen it to start using Xsocial.
+				</p>
+				<Button variant="ghost" onClick={() => change(api.removeFromClaudeDesktop)}>
+					Remove
+				</Button>
+			</div>
+		);
+	}
+	const action = added ? "Update in Claude Desktop" : "Add to Claude Desktop";
+	return (
+		<div className="flex items-center gap-3">
+			<Button variant="primary" onClick={() => change(api.addToClaudeDesktop)}>
+				{action}
+			</Button>
+			<NotInstalled installed={setup.data.installed} />
+		</div>
+	);
+}
+
+function NotInstalled({ installed }: { installed: boolean }) {
+	if (installed) return null;
+	return (
+		<p className="text-body-sm text-mute">
+			Claude Desktop does not seem to be installed yet: get it from claude.ai/download.
+		</p>
+	);
+}
+
+// The entry to paste into Claude Desktop's config by hand, folded away.
+function ByHand() {
+	const [connection] = useCommand(api.mcpConnection);
+	return (
+		<details className="group">
+			<summary className="cursor-pointer text-body-sm text-mute hover:text-ink">
+				Set it up by hand
+			</summary>
+			<div className="mt-3">
+				<ConnectionBody connection={connection} />
+			</div>
+		</details>
 	);
 }
 
@@ -185,7 +245,7 @@ function ConnectionBody({ connection }: { connection: Loaded<Connection> }) {
 	if (connection.state === "failed") return <Unavailable what="the connection details" />;
 	return (
 		<Snippet
-			label="Claude Desktop (chat and Cowork): add to Settings, Developer, Edit Config, then restart Claude"
+			label="In Claude Desktop, open Settings, Developer, Edit Config, add this to the file, then restart Claude."
 			text={connection.data.claudeDesktop}
 		/>
 	);

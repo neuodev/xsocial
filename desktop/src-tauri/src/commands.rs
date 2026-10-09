@@ -15,6 +15,7 @@ use tauri::{AppHandle, State};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_opener::OpenerExt;
 
+use crate::claude;
 use crate::mcp::{self, Connection};
 use crate::models::activities::{FeedPage, FeedQuery};
 use crate::models::leads::Lead;
@@ -74,10 +75,30 @@ pub async fn set_launch_at_login(state: State<'_, Arc<AppState>>, enabled: bool)
     state.set_launch_at_login(enabled)
 }
 
-/// How to connect Claude Desktop to the app's MCP server, for the Settings screen.
+/// How to connect Claude Desktop to the app's MCP server by hand, for the Settings screen.
 #[tauri::command]
 pub async fn mcp_connection() -> Result<Connection> {
     mcp::connection()
+}
+
+// Claude Desktop's config. These three are window-only, not MCP tools: asking Claude to edit
+// the config that connects Claude would go in a circle.
+
+/// Where Xsocial stands in Claude Desktop: installed, added, up to date.
+#[tauri::command]
+pub async fn claude_desktop() -> Result<claude::Setup> {
+    claude::setup().map_err(|error| Error(error.to_string()))
+}
+
+/// Adds Xsocial to Claude Desktop, or points its entry at this copy of the app.
+#[tauri::command]
+pub async fn add_to_claude_desktop() -> Result<claude::Setup> {
+    claude::add().map_err(|error| Error(error.to_string()))
+}
+
+#[tauri::command]
+pub async fn remove_from_claude_desktop() -> Result<claude::Setup> {
+    claude::remove().map_err(|error| Error(error.to_string()))
 }
 
 /// Makes the operating system's login item match `enabled`: a Launch Agent on macOS, a Run

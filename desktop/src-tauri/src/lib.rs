@@ -7,6 +7,7 @@
 
 mod apify;
 mod bridge;
+mod claude;
 mod commands;
 mod db;
 mod ipc;
@@ -95,6 +96,9 @@ pub fn run() {
             commands::set_apify_token,
             commands::set_launch_at_login,
             commands::mcp_connection,
+            commands::claude_desktop,
+            commands::add_to_claude_desktop,
+            commands::remove_from_claude_desktop,
             commands::open_linkedin,
         ])
         .build(tauri::generate_context!())
@@ -141,6 +145,9 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     scheduler::start(db.clone(), monitor.clone());
     let state = Arc::new(AppState::new(db, monitor, notify, login_item));
     mcp::start(state.clone());
+    // If Claude Desktop already has Xsocial but at another path (the app moved), point it here.
+    // Never adds it, and a failure (no Claude, an odd config) leaves the app running.
+    let _ = claude::refresh();
     app.manage(state);
     tray(app)?;
 

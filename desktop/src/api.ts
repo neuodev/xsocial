@@ -98,6 +98,18 @@ const ConnectionSchema = z.strictObject({
 
 export type Connection = z.infer<typeof ConnectionSchema>;
 
+// Where Xsocial stands in Claude Desktop (src-tauri/src/claude.rs).
+const ClaudeSetupSchema = z.strictObject({
+	// Claude Desktop looks installed.
+	installed: z.boolean(),
+	// Its config has the xsocial entry.
+	added: z.boolean(),
+	// That entry starts this copy of the app; false after the app moved, until updated.
+	current: z.boolean(),
+});
+
+export type ClaudeSetup = z.infer<typeof ClaudeSetupSchema>;
+
 export const ScrapeSchema = z.strictObject({
 	id: z.string(),
 	runId: z.string(),
@@ -136,6 +148,9 @@ export const api = {
 	setApifyToken: (token: string) => call(z.null(), "set_apify_token", { token }),
 	setLaunchAtLogin: (enabled: boolean) => call(z.null(), "set_launch_at_login", { enabled }),
 	mcpConnection: () => call(ConnectionSchema, "mcp_connection"),
+	claudeDesktop: () => call(ClaudeSetupSchema, "claude_desktop"),
+	addToClaudeDesktop: () => call(ClaudeSetupSchema, "add_to_claude_desktop"),
+	removeFromClaudeDesktop: () => call(ClaudeSetupSchema, "remove_from_claude_desktop"),
 	openLinkedin: (url: string) => call(z.null(), "open_linkedin", { url }),
 };
 

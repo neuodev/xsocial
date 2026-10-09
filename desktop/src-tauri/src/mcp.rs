@@ -286,13 +286,9 @@ pub struct Connection {
 /// How to connect Claude to this app: the `claude_desktop_config.json` entry that starts this
 /// executable with `--mcp`, at its current path (so copy it again after moving the app).
 pub fn connection() -> Result<Connection, Error> {
-    let executable = std::env::current_exe()
+    let entry = crate::claude::entry()
         .map_err(|error| Error(format!("could not find the app's executable: {error}")))?;
-    let desktop = serde_json::json!({
-        "mcpServers": {
-            "xsocial": { "command": executable, "args": [crate::bridge::FLAG] }
-        }
-    });
+    let desktop = serde_json::json!({ "mcpServers": { "xsocial": entry } });
     let claude_desktop = serde_json::to_string_pretty(&desktop)
         .map_err(|error| Error(format!("could not write the config: {error}")))?;
     Ok(Connection { claude_desktop })
