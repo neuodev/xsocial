@@ -67,3 +67,18 @@
 body {
 	@apply bg-canvas font-sans text-body-md text-body antialiased;
 }
+
+/* Tailwind v4 leaves buttons with the default arrow; anything clickable shows the pointer
+   instead, and a disabled control says it is not available. */
+@layer base {
+	button:not(:disabled),
+	select:not(:disabled),
+	input[type="checkbox"]:not(:disabled),
+	label[for] {
+		cursor: pointer;
+	}
+
+	button:disabled {
+		cursor: not-allowed;
+	}
+}

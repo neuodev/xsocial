@@ -64,7 +64,7 @@ function RunRow({ run, leads }: { run: Run; leads: Loaded<Lead[]> }) {
 			<button
 				type="button"
 				aria-expanded={open}
-				className="flex w-full items-center gap-3 px-5 py-3 text-start"
+				className="flex w-full items-center gap-3 px-5 py-3 text-start transition-colors hover:bg-hairline-soft"
 				onClick={() => setOpen(!open)}
 			>
 				<span className="text-label-sm text-ink">{date(run.startedAt)}</span>

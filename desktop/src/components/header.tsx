@@ -44,13 +44,14 @@ export function Header({
 }
 
 function TabLink({ tab, active, onTab }: { tab: Tab; active: boolean; onTab: (tab: Tab) => void }) {
-	const color = active ? "bg-hairline-soft text-ink" : "text-body hover:text-ink";
+	// Selected one grey step darker than hovered, so the two never look alike.
+	const color = active ? "bg-hairline text-ink" : "text-body hover:bg-hairline-soft hover:text-ink";
 	const current = active ? "page" : undefined;
 	return (
 		<button
 			type="button"
 			aria-current={current}
-			className={`rounded-full px-3 py-2 text-body-md ${color}`}
+			className={`rounded-full px-3 py-2 text-body-md transition-colors ${color}`}
 			onClick={() => onTab(tab)}
 		>
 			{TAB_LABELS[tab]}
