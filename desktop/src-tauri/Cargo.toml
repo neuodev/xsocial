@@ -10,12 +10,10 @@ edition = "2024"
 name = "xsocial_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
-# The executable is named as the app is called, because that file name is what macOS shows in
-# the Dock and notifications for a dev build (a bundled app shows `productName`), and what
-# Windows shows in the Task Manager. Must match `mainBinaryName` in tauri.conf.json.
-[[bin]]
-name = "Xsocial"
-path = "src/main.rs"
+# The executable keeps the package's name, `xsocial`. Installed apps are named "Xsocial" from
+# `productName` in tauri.conf.json (the macOS bundle's Info.plist, the Windows version info);
+# only `pnpm desktop dev`, which runs the bare executable, shows the lowercase file name in the
+# Dock and notifications.
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
