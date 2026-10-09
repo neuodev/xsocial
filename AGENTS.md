@@ -1,0 +1,131 @@
+# Working agreements
+
+## Workspaces
+
+A pnpm + turbo monorepo, linted and formatted by Biome. Each workspace name is also its
+commit scope.
+
+- `desktop`: the desktop app, built with Tauri 2. A React + Vite frontend in `src/`, and
+  the Rust shell (windows, native APIs, commands the frontend `invoke`s) in `src-tauri/`.
+  `pnpm desktop dev` opens the app with hot reload; `pnpm desktop bundle` builds the
+  installers.
+- `worker`: our backend, a Cloudflare Worker the desktop app talks to. `pnpm worker dev`
+  serves it locally through wrangler; `pnpm worker deploy` ships it.
+- `common` (`packages/common`): utilities shared by the TypeScript workspaces.
+
+Run any workspace script from the root as `pnpm <workspace> <script>`, e.g. `pnpm desktop dev`
+or `pnpm worker test`. It goes through turbo, so the workspaces it depends on are rebuilt
+first. Arguments for the script go after `--`: `pnpm desktop tauri -- info`.
+Every workspace script must therefore be declared as a task in `turbo.json`, and a new
+workspace needs its own entry in the root `package.json` scripts.
+
+## Code style
+
+- Write clean, readable, maintainable code. Document it so that someone new to the codebase
+  can understand what it does and decide what to change. Include examples for every edge
+  case and calculation.
+- Prefer declarative code to imperative code.
+- Enum values are lower kebab-case everywhere: TypeScript unions, Rust enums' serialized
+  values (`#[serde(rename_all = "kebab-case")]`), SQL `CHECK`s, JSON payloads and API
+  parameters (`full-time`, `awaiting-approval`, `in-progress`; never `full_time` or
+  `InProgress`).
+- File names are a single lower-case word; the folder carries the context
+  (`components/header.tsx`, `auth/session.ts`, `test/fixtures.ts`; not
+  `app-header.tsx` or `auth-session.ts`). The only exceptions are names a framework or
+  tool fixes: `vite.config.ts`, `tauri.conf.json`, `Cargo.toml`, Rust's `main.rs`/`lib.rs`.
+
+## Rust: one edit at a time, explained
+
+Rust lives only in `desktop/src-tauri`. The people on this project are not experienced Rust
+programmers. When writing or changing Rust:
+
+- Make one focused edit at a time. Do not batch unrelated Rust changes into a single step.
+- After each edit, explain it in the conversation:
+  - **Syntax**: any construct a TypeScript developer would not recognise (ownership and
+    borrowing, `&` and `&mut`, lifetimes, `Result`/`Option` and `?`, `match`, traits and
+    `impl`, derives and attribute macros like `#[tauri::command]`, `async` and `Send`,
+    `Arc`/`Mutex`, `let` vs `let mut`, shadowing).
+  - **Methodology**: what the code does and how it fits the surrounding module and the
+    Tauri app (commands, state, plugins, capabilities).
+  - **Why this way**: the trade-off, and what the obvious alternative would have cost.
+  - **Idiomatic Rust**: how an experienced Rust developer would write it, and the convention
+    behind it (errors as values with `Result`, no `unwrap` outside tests, small traits,
+    borrowing over cloning, modules over giant files, `#[cfg(test)]` unit tests).
+- Prefer the standard library and Tauri's own APIs. Add a crate only when they clearly fall
+  short, and say why.
+- Code must pass `cargo fmt`, `cargo clippy` and `cargo test` (`pnpm typecheck` runs
+  `cargo check` through turbo).
+
+## Editing files
+
+- Author files with the Write and Edit tools, never Bash heredocs, `sed -i` or `echo >`.
+  Bash is for running things: builds, tests, git, searches.
+
+## TypeScript
+
+- Import local modules through `@/` with no extension: `@/config`, not `./config.js`.
+- A single-statement `if` goes on one line, without braces:
+  `if (!value) throw new Error("API_URL must be set");`
+- No placeholder fallbacks (`?? ""`, `|| 0`) to paper over a missing value. Handle the
+  missing case explicitly, or return `null` and let the caller decide.
+- Use `safe` / `safeAsync` from `@xsocial/common` instead of ad-hoc `try`/`catch`.
+- Never cast (`as T`). Parse unknown data with a strict zod schema (`z.strictObject`) and
+  derive the type from it (`z.infer<typeof Schema>`), not the other way round.
+- Never index arrays with `[i]`; use `.at(i)` and handle the `undefined` it can return.
+- More than three parameters, or two or more with a boolean or number among them, become one
+  object parameter: `saveDraft({ orgId, createdBy, id, draft })`.
+- A ternary is only for a simple expression that fits on one line. Anything longer (nested,
+  multi-line, JSX branches, an `await` inside) becomes a small function or component with
+  early returns.
+
+## React
+
+- Compose declaratively: a component reads as its parts (`<Header />`, `<Messages />`,
+  `<Composer />`), and each part decides itself whether to render.
+- No `&&` or ternaries in JSX; branch with flat early-return `if`s.
+- A `.map` renders one component per item: `items.map((item) => <Item key={…} item={item} />)`,
+  never inline markup.
+- Shared UI takes what varies as props and embeds anywhere.
+- Loading is a skeleton in the shape of the content on its way, never a spinner or
+  "Loading…" text; keep that text for screen readers only (`sr-only`).
+- No `{/* … */}` comments in JSX. Explain markup in a comment above the component, or move
+  the commented part into a small component whose name says it.
+
+## Design
+
+- All UI must follow [DESIGN.md](DESIGN.md): its colours, typography, radii, spacing and
+  components, and its do's and don'ts. Use its tokens instead of ad-hoc values, and read it
+  before building or changing any screen.
+
+## Dependencies
+
+- Pin exact versions (`"zod": "4.6.5"`, never `^` or `~`), so every upgrade is a deliberate
+  manifest change. `savePrefix: ""` makes `pnpm add` do this; hand edits must too.
+- Depend on other workspace packages with `"workspace:*"`.
+- Rust crates are pinned by the committed `Cargo.lock`; upgrade them deliberately with
+  `cargo update -p <crate>`.
+
+## Commits
+
+- [Conventional Commits](https://www.conventionalcommits.org/): `<type>(<scope>): <summary>`,
+  e.g. `feat(desktop): show the connection status in the title bar`. Types: `feat`, `fix`,
+  `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`.
+- Scope a change to its workspace when it stays inside one; omit the scope when it spans
+  several.
+- Summary in the imperative mood, lower case, no trailing period.
+- Mark breaking changes with `!` after the type/scope and a `BREAKING CHANGE:` footer.
+- Never commit to `main`. Before the first commit of a change, create a branch for it off
+  `main` (`git switch -c feat/post-composer`), named `<type>/<short-kebab-summary>` after
+  the change's commit type, and commit there.
+- Commit after every meaningful change. Never push; pushing is the user's call.
+
+<!-- BEGIN:turborepo-agent-rules -->
+
+# This is NOT the Turborepo you know
+
+Turborepo configuration, task behavior, and CLI commands can vary between installed versions and may differ from your training data. Resolve the `turbo` package from this file's directory or relevant workspace; in monorepos, it may not be visible from the repository root. For example, run `node -p "require.resolve('turbo/package.json')"` from a workspace that depends on `turbo`.
+
+Read `docs/README.md` inside that installed package first, then read the relevant pages from its `docs/` directory before changing Turborepo configuration or commands. Heed deprecation notices. These bundled docs match the installed package version and are available without network access.
+
+This block is written and re-added by `turbo` before repository-scoped commands when an AI agent is detected. In the Turborepo source repository, its template is defined in `crates/turborepo-cli/src/cli/agent_guidance.rs`. Removing the managed block while updates are enabled means a later qualifying invocation will add it again. Set `"agentGuidance": false` in the root `turbo.json` or `turbo.jsonc` to opt out; this does not remove an existing block. Keep the block committed with your work to avoid an uncommitted change on the next agent invocation.
+<!-- END:turborepo-agent-rules -->

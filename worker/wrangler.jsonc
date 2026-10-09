@@ -1,0 +1,12 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "xsocial-worker",
+	"main": "src/index.ts",
+	// Must not exceed the installed workerd runtime's date.
+	"compatibility_date": "2026-10-01",
+	"observability": { "enabled": true }
+
+	// Plain config goes in "vars"; secrets go through `wrangler secret put` (and `.dev.vars`
+	// locally). Bindings (D1, R2, KV, Durable Objects) are added here as the backend grows,
+	// then `pnpm worker cf-typegen` regenerates their types.
+}

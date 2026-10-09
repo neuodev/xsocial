@@ -1,0 +1,37 @@
+{
+	"$schema": "https://turbo.build/schema.json",
+	"tasks": {
+		"build": {
+			"dependsOn": ["^build"],
+			"outputs": ["dist/**"]
+		},
+		"typecheck": {
+			"dependsOn": ["^build"]
+		},
+		"test": {
+			"dependsOn": ["^build"]
+		},
+		"dev": {
+			"dependsOn": ["^build"],
+			"cache": false,
+			"persistent": true
+		},
+		"vite": {
+			"dependsOn": ["^build"],
+			"cache": false,
+			"persistent": true
+		},
+		"bundle": {
+			"dependsOn": ["^build"],
+			"outputs": ["src-tauri/target/release/bundle/**"]
+		},
+		"deploy": {
+			"cache": false,
+			"dependsOn": ["typecheck", "test"],
+			"passThroughEnv": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"]
+		},
+		"cf-typegen": {
+			"cache": false
+		}
+	}
+}

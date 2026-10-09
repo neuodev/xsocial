@@ -1,0 +1,17 @@
+packages:
+  - "desktop"
+  - "worker"
+  - "packages/*"
+# `pnpm add` saves exact versions instead of ^ ranges (see AGENTS.md).
+savePrefix: ""
+
+# These packages place a native binary during postinstall: wrangler cannot run without the
+# workerd runtime, and esbuild's JS API (used by wrangler and Vite) needs its platform binary.
+allowBuilds:
+  esbuild: true
+  workerd: true
+
+minimumReleaseAgeExclude:
+  - '@cloudflare/workers-types@5.20261009.1'
+  - '@tauri-apps/api@2.12.2'
+  - '@types/node@24.19.2'

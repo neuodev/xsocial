@@ -1,0 +1,28 @@
+{
+	"compilerOptions": {
+		// The lowest target of any consumer (the worker), so nothing here outruns a runtime.
+		"target": "es2022",
+		"lib": ["es2022"],
+		"module": "es2022",
+		"moduleResolution": "bundler",
+		"rootDir": "./src",
+		"outDir": "./dist",
+		"declaration": true,
+		// Imports are written without extensions and tsc emits them as written, which Node
+		// cannot resolve; tsc-alias (below) rewrites them in dist.
+		"paths": {
+			"@/*": ["./src/*"]
+		},
+		// Shared by Node and Workers code, so no runtime's globals are assumed.
+		"types": [],
+		"strict": true,
+		"skipLibCheck": true,
+		"isolatedModules": true,
+		"forceConsistentCasingInFileNames": true
+	},
+	"include": ["src/**/*.ts"],
+	// Turns `@/…` aliases and relative imports into full `./….js` paths.
+	"tsc-alias": {
+		"resolveFullPaths": true
+	}
+}
