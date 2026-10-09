@@ -17,6 +17,8 @@ export const LeadSchema = z.strictObject({
 	id: z.string(),
 	linkedinUrl: z.string(),
 	name: z.string().nullable(),
+	// Their LinkedIn profile picture; the link expires after a few weeks, so it may not load.
+	pictureUrl: z.string().nullable(),
 	createdAt: z.int(),
 	removedAt: z.int().nullable(),
 });

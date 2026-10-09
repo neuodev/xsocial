@@ -16,6 +16,9 @@ pub struct Lead {
     pub linkedin_url: String,
     /// Null until a scrape names them.
     pub name: Option<String>,
+    /// Their profile picture on LinkedIn's servers, as the latest scrape found it; null until a
+    /// scrape does. The link expires after a few weeks, so it may already be dead.
+    pub picture_url: Option<String>,
     pub created_at: i64,
     pub removed_at: Option<i64>,
 }
@@ -26,6 +29,7 @@ impl Lead {
             id: row.get("id")?,
             linkedin_url: row.get("linkedin_url")?,
             name: row.get("name")?,
+            picture_url: row.get("picture_url")?,
             created_at: row.get("created_at")?,
             removed_at: row.get("removed_at")?,
         })
@@ -97,6 +101,17 @@ impl<'a> Leads<'a> {
         self.db.connection().execute(
             "UPDATE leads SET name = ?2 WHERE id = ?1 AND name IS NULL",
             params![id, name],
+        )?;
+        Ok(())
+    }
+
+    /// Records the lead's profile picture, as a scrape found it. Unlike the name, the latest
+    /// always wins: LinkedIn's picture links expire after a few weeks, and each run brings a
+    /// fresh one.
+    pub fn remember_picture(&self, id: &str, url: &str) -> rusqlite::Result<()> {
+        self.db.connection().execute(
+            "UPDATE leads SET picture_url = ?2 WHERE id = ?1",
+            params![id, url],
         )?;
         Ok(())
     }
@@ -310,6 +325,19 @@ mod tests {
 
         let name = db.leads().get(&lead.id).unwrap().unwrap().name;
         assert_eq!(name.as_deref(), Some("Jane Doe"));
+    }
+
+    #[test]
+    fn remembers_the_latest_picture_seen() {
+        let db = Database::open_in_memory().unwrap();
+        let lead = db.leads().add("linkedin.com/in/jane-doe").unwrap().unwrap();
+        assert_eq!(lead.picture_url, None);
+
+        db.leads().remember_picture(&lead.id, "https://a").unwrap();
+        db.leads().remember_picture(&lead.id, "https://b").unwrap();
+
+        let picture = db.leads().get(&lead.id).unwrap().unwrap().picture_url;
+        assert_eq!(picture.as_deref(), Some("https://b"));
     }
 
     #[test]

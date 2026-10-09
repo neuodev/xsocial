@@ -62,11 +62,13 @@ pub fn window(last_success: Option<i64>, now: i64) -> Window {
     }
 }
 
-/// One item an actor returned, read as an activity, and the lead's name if the item gives it.
+/// One item an actor returned, read as an activity, and the lead's name and profile picture if
+/// the item gives them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Item {
     pub activity: Found,
     pub lead_name: Option<String>,
+    pub lead_picture: Option<String>,
 }
 
 /// What an item read as: an activity inside the window, one outside it, or something that is
@@ -198,14 +200,31 @@ struct CommentItem {
 #[derive(Deserialize)]
 struct ReactionItem {
     id: String,
+    actor: Option<Author>,
     post: PostRef,
 }
 
+/// A person as the actors describe them. Their picture is `avatar` on a post's author and
+/// `picture` on the actor of a comment or reaction.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Author {
     name: Option<String>,
     linkedin_url: Option<String>,
+    avatar: Option<Picture>,
+    picture: Option<Picture>,
+}
+
+impl Author {
+    fn picture_url(&self) -> Option<String> {
+        let picture = self.avatar.as_ref().or(self.picture.as_ref())?;
+        Some(picture.url.clone())
+    }
+}
+
+#[derive(Deserialize)]
+struct Picture {
+    url: String,
 }
 
 #[derive(Deserialize)]
@@ -218,20 +237,18 @@ struct PostedAt {
 fn post(item: &Value, lead_url: &str, raw: String) -> Option<(Item, Option<i64>)> {
     let post = PostItem::deserialize(item).ok()?;
     let date = post.posted_at.as_ref().map(|posted| posted.timestamp);
-    // A repost carries the original's author, so the author names the lead only when the
-    // author's profile is the lead's.
-    let lead_name = post
-        .author
-        .as_ref()
-        .filter(|author| {
-            author
-                .linkedin_url
-                .as_deref()
-                .and_then(canonical_url)
-                .as_deref()
-                == Some(lead_url)
-        })
-        .and_then(|author| author.name.clone());
+    // A repost carries the original's author, so the author is the lead only when the author's
+    // profile is the lead's.
+    let lead = post.author.as_ref().filter(|author| {
+        author
+            .linkedin_url
+            .as_deref()
+            .and_then(canonical_url)
+            .as_deref()
+            == Some(lead_url)
+    });
+    let lead_name = lead.and_then(|author| author.name.clone());
+    let lead_picture = lead.and_then(Author::picture_url);
     let activity = Found {
         kind: Kind::Post,
         external_id: post.id,
@@ -245,6 +262,7 @@ fn post(item: &Value, lead_url: &str, raw: String) -> Option<(Item, Option<i64>)
         Item {
             activity,
             lead_name,
+            lead_picture,
         },
         date,
     ))
@@ -262,11 +280,13 @@ fn comment(item: &Value, raw: String) -> Option<(Item, Option<i64>)> {
         raw,
     };
     // The comments actor is asked for one profile, so whoever commented is the lead.
+    let lead_picture = comment.actor.as_ref().and_then(Author::picture_url);
     let lead_name = comment.actor.and_then(|actor| actor.name);
     Some((
         Item {
             activity,
             lead_name,
+            lead_picture,
         },
         comment.created_at_timestamp,
     ))
@@ -279,6 +299,8 @@ fn reaction(item: &Value, raw: String) -> Option<(Item, Option<i64>)> {
         .posted_at
         .as_ref()
         .map(|posted| posted.timestamp);
+    // Likewise, whoever reacted is the lead. The actor gives their picture but not their name.
+    let lead_picture = reaction.actor.as_ref().and_then(Author::picture_url);
     let activity = Found {
         kind: Kind::Reaction,
         external_id: reaction.id,
@@ -293,6 +315,7 @@ fn reaction(item: &Value, raw: String) -> Option<(Item, Option<i64>)> {
         Item {
             activity,
             lead_name: None,
+            lead_picture,
         },
         date,
     ))
@@ -313,6 +336,7 @@ mod tests {
     const LEAD: &str = "https://www.linkedin.com/in/jane-doe";
     // 2025-07-09T21:53:51.291Z, the samples' post date.
     const POSTED: i64 = 1_752_098_031_291;
+    const PICTURE: &str = "https://media.licdn.com/dms/image/v2/jane/profile-displayphoto";
 
     fn read_inside(source: Source, item: &Value) -> Item {
         match read(source, item, LEAD, POSTED - 1) {
@@ -330,7 +354,8 @@ mod tests {
             "author": {
                 "name": "Jane Doe",
                 "linkedinUrl": author_url,
-                "publicIdentifier": "jane-doe"
+                "publicIdentifier": "jane-doe",
+                "avatar": { "url": PICTURE, "width": 800, "height": 800 }
             },
             "postedAt": { "timestamp": POSTED, "date": "2025-07-09T21:53:51.291Z" },
             "engagement": { "likes": 3 }
@@ -344,7 +369,7 @@ mod tests {
             "commentary": "Congrats!",
             "createdAt": "2025-07-10T09:00:00.000Z",
             "createdAtTimestamp": created_at,
-            "actor": { "id": "ACoAA", "name": "Jane Doe", "linkedinUrl": LEAD },
+            "actor": { "id": "ACoAA", "name": "Jane Doe", "linkedinUrl": LEAD, "picture": { "url": PICTURE } },
             "post": {
                 "id": "7348831781036400646",
                 "linkedinUrl": "https://www.linkedin.com/posts/aboutasha_phi-4",
@@ -362,7 +387,7 @@ mod tests {
             "action": "Satya Nadella likes this",
             "linkedinUrl": "https://www.linkedin.com/feed/update/urn:li:activity:7348831781036400646?updateEntityUrn=x",
             "postId": "7348831781036400646",
-            "actor": { "id": "ACoAAAEkwwAB9KEc2TrQgOLEQ-vzRyZeCDyc6DQ" },
+            "actor": { "id": "ACoAAAEkwwAB9KEc2TrQgOLEQ-vzRyZeCDyc6DQ", "picture": { "url": PICTURE } },
             "post": {
                 "id": "7348831781036400646",
                 "linkedinUrl": "https://www.linkedin.com/posts/aboutasha_today-were-announcing-phi-4-mini-flash-reasoning-activity-7348743038074089472-d-V7",
@@ -454,6 +479,7 @@ mod tests {
         assert_eq!(item.activity.occurred_at, Some(POSTED));
         assert_eq!(item.activity.target, None);
         assert_eq!(item.lead_name.as_deref(), Some("Jane Doe"));
+        assert_eq!(item.lead_picture.as_deref(), Some(PICTURE));
         assert!(item.activity.raw.contains("\"engagement\""));
     }
 
@@ -465,6 +491,7 @@ mod tests {
         );
 
         assert_eq!(item.lead_name, None);
+        assert_eq!(item.lead_picture, None);
     }
 
     #[test]
@@ -475,6 +502,7 @@ mod tests {
         assert_eq!(item.activity.text.as_deref(), Some("Congrats!"));
         assert_eq!(item.activity.occurred_at, Some(POSTED + 1));
         assert_eq!(item.lead_name.as_deref(), Some("Jane Doe"));
+        assert_eq!(item.lead_picture.as_deref(), Some(PICTURE));
         let target = item.activity.target.unwrap();
         assert_eq!(target.url, "https://www.linkedin.com/posts/aboutasha_phi-4");
         assert_eq!(target.author.as_deref(), Some("Asha Sharma"));
@@ -487,6 +515,8 @@ mod tests {
         assert_eq!(item.activity.kind, Kind::Reaction);
         assert_eq!(item.activity.text, None);
         assert_eq!(item.activity.occurred_at, None);
+        assert_eq!(item.lead_name, None);
+        assert_eq!(item.lead_picture.as_deref(), Some(PICTURE));
         assert!(
             item.activity
                 .url

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ago, leadLabel, plural } from "@/format";
+import { ago, initials, leadLabel, plural } from "@/format";
 
 const MINUTE = 60 * 1000;
 
@@ -40,6 +40,20 @@ describe("leadLabel", () => {
 				linkedinUrl: "https://www.linkedin.com/in/%D8%B3%D8%A7%D8%B1%D8%A9",
 			}),
 		).toBe("سارة");
+	});
+});
+
+describe("initials", () => {
+	it.each([
+		["Jane Doe", "JD"],
+		["Mary Ann de la Cruz", "MC"],
+		["karim-elgazar", "KE"],
+		["Cher", "C"],
+		["  Jane   Doe ", "JD"],
+		["سارة أحمد", "سأ"],
+		["", ""],
+	])("reads %j as %j", (label, expected) => {
+		expect(initials(label)).toBe(expected);
 	});
 });
 

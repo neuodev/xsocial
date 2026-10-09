@@ -24,6 +24,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_init.sql"),
     include_str!("../migrations/0002_mcp.sql"),
     include_str!("../migrations/0003_no_mcp_token.sql"),
+    include_str!("../migrations/0004_lead_picture.sql"),
 ];
 
 /// The open database, shared by the commands the window calls and the background monitor.
