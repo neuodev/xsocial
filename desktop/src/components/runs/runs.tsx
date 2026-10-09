@@ -1,9 +1,9 @@
 import { useState } from "react";
 
 import { api, type Lead, type Run, type Scrape, type Status } from "@/api";
-import { Notice } from "@/components/common/notice";
 import { Page } from "@/components/common/page";
 import { Skeleton } from "@/components/common/skeleton";
+import { Unavailable } from "@/components/common/unavailable";
 import { date, leadLabel } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 
@@ -36,13 +36,7 @@ export function Runs({ status }: { status: Loaded<Status> }) {
 function RunList({ status, leads }: { status: Loaded<Status>; leads: Loaded<Lead[]> }) {
 	if (status.state === "loading")
 		return <Skeleton className="h-40 w-full rounded-md" label="Loading runs" />;
-	if (status.state === "failed") {
-		return (
-			<Notice tone="warning" title="Could not load the runs">
-				{status.error}
-			</Notice>
-		);
-	}
+	if (status.state === "failed") return <Unavailable what="the runs" />;
 	if (status.data.recent.length === 0) {
 		return <p className="py-8 text-center text-body-md text-mute">No runs yet.</p>;
 	}
@@ -89,8 +83,7 @@ function Scrapes({ run, leads }: { run: Run; leads: Loaded<Lead[]> }) {
 	const [scrapes] = useCommand(() => api.scrapes(run.id), run.id);
 
 	if (scrapes.state === "loading") return <Skeleton className="mx-5 mb-3 h-16" />;
-	if (scrapes.state === "failed")
-		return <p className="px-5 pb-3 text-body-sm text-error">{scrapes.error}</p>;
+	if (scrapes.state === "failed") return <Unavailable what="this run's scrapes" />;
 	return (
 		<table className="mx-5 mb-4 w-[calc(100%-2.5rem)] text-body-sm">
 			<tbody>

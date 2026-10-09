@@ -104,6 +104,14 @@ programmers. When writing or changing Rust:
   `db.leads().add(…)`. Every query lives in a model; enums use `text_enum!`.
 - Keep pure rules apart from effects so they are tested without a clock, a network or a
   window: `schedule.rs` (when to run), `sources.rs` (reading Apify items), `monitor::store`.
+- Every action lives once, on `AppState` (`state.rs`). The window's commands (`commands.rs`)
+  and the MCP tools (`mcp.rs`) are thin wrappers over it, so a feature added for one is added
+  for both: give a new window command its MCP tool, so Claude keeps full visibility.
+- The MCP server listens on `127.0.0.1:47710` behind the MCP token; `xsocial --mcp`
+  (`bridge.rs`) forwards stdio to it for Claude Desktop's chat and Cowork. Secrets (the Apify
+  token) never leave the native side in full, to the window or to MCP: only `hint()`s of them.
+- Errors not tied to one field show as toasts (`toast()` in `desktop/src/toasts.ts`);
+  `useCommand` and `attempt` raise them for you.
 - Every Rust change passes `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and
   `cargo test` in `desktop/src-tauri`.
 

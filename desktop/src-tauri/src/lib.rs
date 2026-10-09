@@ -3,16 +3,19 @@
 //!
 //! The app lives in the menu bar (the system tray on Windows) and starts at login, so the 8am
 //! and 1pm runs happen with the window closed. Closing the window hides it; "Quit" in the
-//! tray's menu ends the app.
+//! tray's menu ends the app. While it runs, Claude can drive it through MCP (`mcp.rs`).
 
 mod apify;
+mod bridge;
 mod commands;
 mod db;
+mod mcp;
 mod models;
 mod monitor;
 mod schedule;
 mod scheduler;
 mod sources;
+mod state;
 
 use std::sync::Arc;
 
@@ -22,9 +25,17 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{App, AppHandle, Emitter, Manager, RunEvent, Theme, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 
-use crate::commands::AppState;
 use crate::db::Database;
 use crate::monitor::Monitor;
+use crate::state::{AppState, LoginItem, Notify};
+
+/// The argument that starts the MCP bridge for Claude Desktop instead of the app (main.rs).
+pub const MCP_FLAG: &str = bridge::FLAG;
+
+/// Serves MCP over stdio, forwarding to the running app (bridge.rs).
+pub fn run_mcp_bridge() -> Result<(), Box<dyn std::error::Error>> {
+    bridge::run()
+}
 
 /// Passed by the login item, so an app started at login stays in the tray instead of opening
 /// its window on the user.
@@ -82,6 +93,7 @@ pub fn run() {
             commands::run_now,
             commands::set_apify_token,
             commands::set_launch_at_login,
+            commands::mcp_connection,
             commands::open_linkedin,
         ])
         .build(tauri::generate_context!())
@@ -109,18 +121,26 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     db.runs().fail_interrupted()?;
     db.scrapes().fail_interrupted()?;
 
+    // Tells the window to fetch again; shared by the monitor and every change made through the
+    // window or MCP.
     let handle = app.handle().clone();
-    let monitor = Arc::new(Monitor::new(db.clone(), move || {
+    let notify: Notify = Arc::new(move || {
         let _ = handle.emit(CHANGED, ());
-    }));
+    });
+    let changed = notify.clone();
+    let monitor = Arc::new(Monitor::new(db.clone(), move || changed()));
 
     // The login item follows the setting, which is on until the user turns it off. A failure
     // here (a locked-down machine) must not stop the app.
-    let launch_at_login = db.settings().launch_at_login()?;
-    let _ = commands::apply_launch_at_login(app.handle(), launch_at_login);
+    let handle = app.handle().clone();
+    let login_item: LoginItem =
+        Arc::new(move |enabled| commands::apply_launch_at_login(&handle, enabled));
+    let _ = login_item(db.settings().launch_at_login()?);
 
     scheduler::start(db.clone(), monitor.clone());
-    app.manage(AppState { db, monitor });
+    let state = Arc::new(AppState::new(db, monitor, notify, login_item));
+    mcp::start(state.clone());
+    app.manage(state);
     tray(app)?;
 
     if !std::env::args().any(|arg| arg == HIDDEN) {
@@ -155,8 +175,7 @@ fn tray(app: &App) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show(app),
             "run" => {
-                let state = app.state::<AppState>();
-                let _ = commands::start_manual_run(&state.monitor);
+                let _ = app.state::<Arc<AppState>>().run_now();
             }
             "quit" => app.exit(0),
             _ => {}

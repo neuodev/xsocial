@@ -1,10 +1,11 @@
 import { useState } from "react";
 
-import { api, type FeedPage, type Kind, type Lead, type Status } from "@/api";
+import { api, attempt, type FeedPage, type Kind, type Lead, type Status } from "@/api";
 import { Button } from "@/components/common/button";
 import { Notice } from "@/components/common/notice";
 import { Page } from "@/components/common/page";
 import { Skeleton } from "@/components/common/skeleton";
+import { Unavailable } from "@/components/common/unavailable";
 import { ActivityCard } from "@/components/feed/activity";
 import { Filters } from "@/components/feed/filters";
 import type { Tab } from "@/components/header";
@@ -36,7 +37,7 @@ function Setup({
 	leads: Loaded<Lead[]>;
 	onTab: (tab: Tab) => void;
 }) {
-	if (status.state === "ready" && !status.data.hasToken) {
+	if (status.state === "ready" && status.data.apifyTokenHint === null) {
 		return (
 			<Notice tone="warning" title="Connect Apify to start monitoring">
 				Add your Apify API token in{" "}
@@ -72,13 +73,7 @@ function Feed({ kind, leadId }: { kind: Kind | null; leadId: string | null }) {
 	const [more, setMore] = useState<FeedPage[]>([]);
 
 	if (first.state === "loading") return <FeedSkeleton />;
-	if (first.state === "failed") {
-		return (
-			<Notice tone="warning" title="Could not load the feed">
-				{first.error}
-			</Notice>
-		);
-	}
+	if (first.state === "failed") return <Unavailable what="the feed" />;
 
 	const pages = [first.data, ...more];
 	const activities = pages.flatMap((page) => page.activities);
@@ -86,8 +81,10 @@ function Feed({ kind, leadId }: { kind: Kind | null; leadId: string | null }) {
 	const next = pages.at(-1)?.next ?? null;
 
 	async function loadMore(from: string) {
-		const page = await api.feed({ kind, leadId, from });
-		setMore((loaded) => [...loaded, page]);
+		await attempt(async () => {
+			const page = await api.feed({ kind, leadId, from });
+			setMore((loaded) => [...loaded, page]);
+		});
 	}
 
 	if (activities.length === 0) return <Empty />;

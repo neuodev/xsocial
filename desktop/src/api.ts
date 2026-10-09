@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { safeAsync } from "@xsocial/common";
 import { z } from "zod";
 
+import { toast } from "@/toasts";
+
 // The native side's commands (src-tauri/src/commands.rs), one function each. Every answer is
 // parsed with a strict schema mirroring the Rust struct it comes from, so a field renamed on one
 // side fails loudly here instead of rendering as undefined.
@@ -75,11 +77,29 @@ const StatusSchema = z.strictObject({
 	running: RunSchema.nullable(),
 	recent: z.array(RunSchema),
 	nextRunAt: z.int().nullable(),
-	hasToken: z.boolean(),
+	// The schedule as local times of day: ["08:00", "13:00"].
+	schedule: z.array(z.string()),
+	// The saved Apify token with its middle hidden ("apify_api_4b…NoP6"); null when none is
+	// saved. The token itself never reaches the window.
+	apifyTokenHint: z.string().nullable(),
 	launchAtLogin: z.boolean(),
+	// How many leads are monitored.
+	leads: z.int(),
 });
 
 export type Status = z.infer<typeof StatusSchema>;
+
+// How to connect Claude to the app's MCP server (src-tauri/src/mcp.rs).
+const ConnectionSchema = z.strictObject({
+	url: z.string(),
+	token: z.string(),
+	// The command that adds the server to Claude Code.
+	claudeCode: z.string(),
+	// The claude_desktop_config.json entry for Claude Desktop's chat and Cowork.
+	claudeDesktop: z.string(),
+});
+
+export type Connection = z.infer<typeof ConnectionSchema>;
 
 export const ScrapeSchema = z.strictObject({
 	id: z.string(),
@@ -97,9 +117,15 @@ export const ScrapeSchema = z.strictObject({
 
 export type Scrape = z.infer<typeof ScrapeSchema>;
 
-// Calls a command and parses its answer. A command that fails rejects with its message.
+// Calls a command and parses its answer. A command that fails rejects with its message. An
+// answer that does not fit its schema means the window and the native side are out of step (an
+// update reached one before the other): that rejects with a sentence the user can act on, and the
+// details go to the console for whoever debugs it.
 async function call<T>(schema: z.ZodType<T>, command: string, args?: Record<string, unknown>) {
-	return schema.parse(await invoke(command, args));
+	const parsed = schema.safeParse(await invoke(command, args));
+	if (parsed.success) return parsed.data;
+	console.error(`"${command}" answered in an unexpected shape`, parsed.error.issues);
+	throw new Error("This window is out of date with the app. Restart Xsocial to finish updating.");
 }
 
 export const api = {
@@ -112,12 +138,15 @@ export const api = {
 	runNow: () => call(z.null(), "run_now"),
 	setApifyToken: (token: string) => call(z.null(), "set_apify_token", { token }),
 	setLaunchAtLogin: (enabled: boolean) => call(z.null(), "set_launch_at_login", { enabled }),
+	mcpConnection: () => call(ConnectionSchema, "mcp_connection"),
 	openLinkedin: (url: string) => call(z.null(), "open_linkedin", { url }),
 };
 
-// Runs a command for a button: null when it worked, otherwise the message to show, e.g.
-// "add your Apify API token in Settings first".
-export async function attempt(action: () => Promise<unknown>): Promise<string | null> {
+// Runs a command for a button and shows any failure as a toast, e.g. "add your Apify API token in
+// Settings first". True when it worked, so the caller can move on (close a form, clear a field).
+export async function attempt(action: () => Promise<unknown>): Promise<boolean> {
 	const result = await safeAsync(action);
-	return result.error()?.message ?? null;
+	const error = result.error();
+	if (error) toast(error.message);
+	return error === undefined;
 }

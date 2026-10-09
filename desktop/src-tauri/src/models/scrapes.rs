@@ -2,6 +2,7 @@
 //! A run over three leads has nine (posts, comments and reactions for each).
 
 use rusqlite::{Row, params};
+use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::db::{Database, new_id, now};
@@ -42,7 +43,7 @@ text_enum!(Status {
     Failed => "failed",
 });
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Scrape {
     pub id: String,

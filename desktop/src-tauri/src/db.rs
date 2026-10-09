@@ -20,7 +20,10 @@ use rusqlite::Connection;
 
 // The schema, oldest first. Each runs once, in order; SQLite's `user_version` remembers how
 // many have run. Never edit one that has shipped: add the next file instead.
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_init.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_init.sql"),
+    include_str!("../migrations/0002_mcp.sql"),
+];
 
 /// The open database, shared by the commands the window calls and the background monitor.
 /// A SQLite connection cannot be used from two threads at once, so the one connection sits
@@ -106,11 +109,15 @@ mod tests {
             .unwrap()
     }
 
+    fn latest() -> i64 {
+        i64::try_from(MIGRATIONS.len()).unwrap()
+    }
+
     #[test]
     fn migrates_a_new_database_to_the_latest_version() {
         let db = Database::open_in_memory().unwrap();
 
-        assert_eq!(pragma(&db, "user_version"), 1);
+        assert_eq!(pragma(&db, "user_version"), latest());
     }
 
     #[test]
@@ -119,7 +126,41 @@ mod tests {
 
         migrate(&mut db.connection()).unwrap();
 
-        assert_eq!(pragma(&db, "user_version"), 1);
+        assert_eq!(pragma(&db, "user_version"), latest());
+    }
+
+    // A database from before 0002 (an install of the first version) keeps its settings when the
+    // settings table is rebuilt, and accepts the new key afterwards.
+    #[test]
+    fn upgrades_an_existing_database_keeping_its_rows() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(MIGRATIONS.first().unwrap())
+            .unwrap();
+        connection.pragma_update(None, "user_version", 1).unwrap();
+        connection
+            .execute(
+                "INSERT INTO settings (key, value) VALUES ('apify-token', 'apify_api_1')",
+                [],
+            )
+            .unwrap();
+
+        migrate(&mut connection).unwrap();
+
+        let token: String = connection
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'apify-token'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(token, "apify_api_1");
+        connection
+            .execute(
+                "INSERT INTO settings (key, value) VALUES ('mcp-token', 'x')",
+                [],
+            )
+            .unwrap();
     }
 
     #[test]

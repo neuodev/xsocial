@@ -1,0 +1,354 @@
+//! Everything the app can be asked to do, in one place: the window's commands (`commands.rs`)
+//! and the MCP server's tools (`mcp.rs`) are both thin wrappers over these methods, so a lead
+//! added from Claude and one added in the window go through the same code, and either way the
+//! window is told to refresh.
+
+use std::fmt;
+use std::sync::Arc;
+
+use chrono::Local;
+use schemars::JsonSchema;
+use serde::{Serialize, Serializer};
+
+use crate::db::Database;
+use crate::models::activities::{FeedPage, FeedQuery};
+use crate::models::leads::{Lead, canonical_url};
+use crate::models::runs::Run;
+use crate::models::scrapes::Scrape;
+use crate::models::settings::check_apify_token;
+use crate::monitor::{Monitor, NotStarted};
+use crate::schedule;
+
+/// Tells the window to fetch again, after anything it shows has changed.
+pub type Notify = Arc<dyn Fn() + Send + Sync>;
+
+/// Turns the operating system's login item on or off (`lib.rs` passes the autostart plugin's).
+pub type LoginItem = Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>;
+
+/// What the window and MCP clients act on.
+pub struct AppState {
+    pub db: Arc<Database>,
+    pub monitor: Arc<Monitor>,
+    notify: Notify,
+    login_item: LoginItem,
+}
+
+/// Why an action failed, in words for the person (or the Claude) who asked; sent to the window
+/// and to MCP clients as that message.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Error(pub String);
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl Serialize for Error {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(error: rusqlite::Error) -> Self {
+        Self(format!("the database failed: {error}"))
+    }
+}
+
+impl From<NotStarted> for Error {
+    fn from(reason: NotStarted) -> Self {
+        Self(reason.to_string())
+    }
+}
+
+/// What adding a pasted list did: the leads it put on the list (or found already there), and
+/// the entries that were not LinkedIn profiles.
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Added {
+    pub leads: Vec<Lead>,
+    pub rejected: Vec<String>,
+}
+
+/// Where the monitor stands and how it is set up.
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    /// The run in progress, if any.
+    pub running: Option<Run>,
+    /// The latest runs, newest first.
+    pub recent: Vec<Run>,
+    /// When the next scheduled run starts, in milliseconds since the epoch.
+    pub next_run_at: Option<i64>,
+    /// The schedule, as local times of day: ["08:00", "13:00"].
+    pub schedule: Vec<String>,
+    /// The saved Apify token with its middle hidden ("apify_api_4b…NoP6"); null when none is
+    /// saved, in which case the monitor cannot run. The token itself is never sent.
+    pub apify_token_hint: Option<String>,
+    pub launch_at_login: bool,
+    /// How many leads are being monitored.
+    pub leads: usize,
+}
+
+/// A run with its scrapes: per lead and source, what was found and how much was new, or why it
+/// failed.
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunDetails {
+    pub run: Run,
+    pub scrapes: Vec<Scrape>,
+}
+
+impl AppState {
+    pub fn new(
+        db: Arc<Database>,
+        monitor: Arc<Monitor>,
+        notify: Notify,
+        login_item: LoginItem,
+    ) -> Self {
+        Self {
+            db,
+            monitor,
+            notify,
+            login_item,
+        }
+    }
+
+    pub fn leads(&self) -> Result<Vec<Lead>, Error> {
+        Ok(self.db.leads().list()?)
+    }
+
+    /// Adds every profile in `text`: one per line, or separated by spaces or commas, as pasted
+    /// from a spreadsheet. A profile already on the list comes back as it is; blank entries are
+    /// ignored.
+    pub fn add_leads(&self, text: &str) -> Result<Added, Error> {
+        let mut added = Added {
+            leads: Vec::new(),
+            rejected: Vec::new(),
+        };
+        let entries = text
+            .split(|c: char| c.is_whitespace() || c == ',')
+            .filter(|entry| !entry.is_empty());
+        for entry in entries {
+            match self.db.leads().add(entry)? {
+                Some(lead) => added.leads.push(lead),
+                None => added.rejected.push(entry.to_string()),
+            }
+        }
+        (self.notify)();
+        Ok(added)
+    }
+
+    /// Takes a lead off the list, named by its id or by its profile URL in any form. Their
+    /// activities are kept, so adding them back restores their history. False when no lead on
+    /// the list matches.
+    pub fn remove_lead(&self, lead: &str) -> Result<bool, Error> {
+        let url = canonical_url(lead);
+        let found = self.db.leads().list()?.into_iter().find(|candidate| {
+            candidate.id == lead || Some(&candidate.linkedin_url) == url.as_ref()
+        });
+        let Some(found) = found else {
+            return Ok(false);
+        };
+        let removed = self.db.leads().remove(&found.id)?;
+        (self.notify)();
+        Ok(removed)
+    }
+
+    pub fn feed(&self, query: &FeedQuery, limit: u32) -> Result<FeedPage, Error> {
+        Ok(self.db.activities().feed(query, limit)?)
+    }
+
+    /// The Apify item an activity came from, parsed; `None` for an unknown id.
+    pub fn activity_raw(&self, id: &str) -> Result<Option<serde_json::Value>, Error> {
+        let Some(raw) = self.db.activities().raw(id)? else {
+            return Ok(None);
+        };
+        let value = serde_json::from_str(&raw)
+            .map_err(|error| Error(format!("the stored item is not JSON: {error}")))?;
+        Ok(Some(value))
+    }
+
+    /// Where the monitor stands, with the latest `recent` runs.
+    pub fn status(&self, recent: u32) -> Result<Status, Error> {
+        let next = schedule::next_slot(Local::now().naive_local());
+        Ok(Status {
+            running: self.db.runs().running()?,
+            recent: self.db.runs().recent(recent)?,
+            next_run_at: schedule::to_epoch_ms(next),
+            schedule: schedule::TIMES
+                .iter()
+                .map(|(hour, minute)| format!("{hour:02}:{minute:02}"))
+                .collect(),
+            apify_token_hint: self.db.settings().apify_token_hint()?,
+            launch_at_login: self.db.settings().launch_at_login()?,
+            leads: self.db.leads().list()?.len(),
+        })
+    }
+
+    pub fn scrapes(&self, run_id: &str) -> Result<Vec<Scrape>, Error> {
+        Ok(self.db.scrapes().for_run(run_id)?)
+    }
+
+    /// A run and its scrapes; `None` for an unknown id.
+    pub fn run_details(&self, run_id: &str) -> Result<Option<RunDetails>, Error> {
+        let Some(run) = self.db.runs().get(run_id)? else {
+            return Ok(None);
+        };
+        let scrapes = self.db.scrapes().for_run(run_id)?;
+        Ok(Some(RunDetails { run, scrapes }))
+    }
+
+    /// Starts a manual run in the background and returns at once. Fails straight away when it
+    /// cannot start: no Apify token, no lead, or a run already in progress.
+    pub fn run_now(&self) -> Result<(), Error> {
+        self.monitor.check()?;
+        let monitor = self.monitor.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = monitor.run(None).await;
+        });
+        Ok(())
+    }
+
+    /// Saves the Apify token; an empty one clears it.
+    pub fn set_apify_token(&self, token: &str) -> Result<(), Error> {
+        if let Some(problem) = check_apify_token(token) {
+            return Err(Error(problem.to_string()));
+        }
+        self.db.settings().set_apify_token(token)?;
+        (self.notify)();
+        Ok(())
+    }
+
+    /// Turns starting at login on or off, in the operating system and in the settings.
+    pub fn set_launch_at_login(&self, enabled: bool) -> Result<(), Error> {
+        (self.login_item)(enabled).map_err(Error)?;
+        self.db.settings().set_launch_at_login(enabled)?;
+        (self.notify)();
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+
+    /// An app over a fresh in-memory database, counting how often the window was told to
+    /// refresh, with a login item that only records what it was set to.
+    pub fn app() -> (AppState, Arc<Mutex<usize>>) {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let monitor = Arc::new(Monitor::new(db.clone(), || {}));
+        let refreshes = Arc::new(Mutex::new(0));
+        let counter = refreshes.clone();
+        let notify: Notify = Arc::new(move || *counter.lock().unwrap() += 1);
+        let login_item: LoginItem = Arc::new(|_| Ok(()));
+        (AppState::new(db, monitor, notify, login_item), refreshes)
+    }
+
+    #[test]
+    fn adds_a_pasted_list_and_says_which_entries_were_not_profiles() {
+        let (app, refreshes) = app();
+
+        let added = app
+            .add_leads("linkedin.com/in/jane,\nhttps://www.linkedin.com/in/john  acme.com")
+            .unwrap();
+
+        let urls: Vec<&str> = added
+            .leads
+            .iter()
+            .map(|l| l.linkedin_url.as_str())
+            .collect();
+        assert_eq!(
+            urls,
+            [
+                "https://www.linkedin.com/in/jane",
+                "https://www.linkedin.com/in/john"
+            ]
+        );
+        assert_eq!(added.rejected, ["acme.com"]);
+        assert_eq!(*refreshes.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn removes_a_lead_by_id_or_by_profile_url() {
+        let (app, _) = app();
+        let added = app
+            .add_leads("linkedin.com/in/jane linkedin.com/in/john")
+            .unwrap();
+        let jane = added.leads.first().unwrap();
+
+        assert!(app.remove_lead(&jane.id).unwrap());
+        assert!(app.remove_lead("https://eg.linkedin.com/in/JOHN/").unwrap());
+        assert!(!app.remove_lead("linkedin.com/in/nobody").unwrap());
+        assert!(app.leads().unwrap().is_empty());
+    }
+
+    #[test]
+    fn reports_status_without_the_token() {
+        let (app, _) = app();
+        app.set_apify_token("apify_api_4bWnbAWuXzYqZfC1aBcD2eFgH3iJkL5mNoP6")
+            .unwrap();
+        app.add_leads("linkedin.com/in/jane").unwrap();
+
+        let status = app.status(5).unwrap();
+
+        assert_eq!(
+            status.apify_token_hint.as_deref(),
+            Some("apify_api_4b…NoP6")
+        );
+        assert_eq!(status.schedule, ["08:00", "13:00"]);
+        assert_eq!(status.leads, 1);
+        assert!(status.next_run_at.is_some());
+        let json = serde_json::to_string(&status).unwrap();
+        assert!(!json.contains("mNoP6x") && !json.contains("AWuXzYq"));
+    }
+
+    #[test]
+    fn refuses_a_link_pasted_as_the_apify_token() {
+        let (app, _) = app();
+
+        let error = app.set_apify_token("https://www.linkedin.com/in/jane-doe");
+
+        assert_eq!(
+            error.unwrap_err().0,
+            "that looks like a link, not an Apify API token"
+        );
+        assert_eq!(app.db.settings().apify_token().unwrap(), None);
+    }
+
+    #[test]
+    fn says_why_a_run_cannot_start() {
+        let (app, _) = app();
+
+        assert_eq!(
+            app.run_now().unwrap_err().0,
+            "add your Apify API token in Settings first"
+        );
+    }
+
+    #[test]
+    fn details_a_run_with_its_scrapes() {
+        let (app, _) = app();
+        let run = app.db.runs().start(None).unwrap();
+
+        let details = app.run_details(&run.id).unwrap().unwrap();
+
+        assert_eq!(details.run.id, run.id);
+        assert!(details.scrapes.is_empty());
+        assert!(app.run_details("nope").unwrap().is_none());
+    }
+
+    #[test]
+    fn applies_launch_at_login_to_the_system_before_saving_it() {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let monitor = Arc::new(Monitor::new(db.clone(), || {}));
+        let refused: LoginItem = Arc::new(|_| Err("not allowed".to_string()));
+        let app = AppState::new(db, monitor, Arc::new(|| {}), refused);
+
+        assert_eq!(app.set_launch_at_login(false).unwrap_err().0, "not allowed");
+        assert!(app.db.settings().launch_at_login().unwrap());
+    }
+}

@@ -1,7 +1,8 @@
 //! Everything a lead did on LinkedIn that a scrape collected, deduplicated: each post, comment
 //! and reaction is stored once, however many runs find it again.
 
-use rusqlite::{Row, params};
+use rusqlite::{OptionalExtension, Row, params};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::db::{Database, new_id, now};
@@ -41,7 +42,7 @@ pub struct Found {
 }
 
 /// The post a comment or reaction was made on.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Target {
     pub url: String,
@@ -50,7 +51,7 @@ pub struct Target {
 }
 
 /// An activity in the feed, with the lead who did it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Activity {
     pub id: String,
@@ -94,7 +95,7 @@ impl Activity {
 
 /// Which activities the feed shows; every field left `None` widens it. Sent by the window, so
 /// its fields arrive camelCase: `{ "kind": "comment", "leadId": null, "from": null }`.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FeedQuery {
     pub kind: Option<Kind>,
@@ -104,7 +105,7 @@ pub struct FeedQuery {
 }
 
 /// A page of the feed, and the activity the next page starts at; `None` after the last page.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FeedPage {
     pub activities: Vec<Activity>,
@@ -166,6 +167,18 @@ impl<'a> Activities<'a> {
         }
         transaction.commit()?;
         Ok(added)
+    }
+
+    /// The Apify item an activity was stored from, as received (JSON text): everything the actor
+    /// returned, including what the feed does not show (engagement counts, images, the author's
+    /// headline). `None` for an unknown id.
+    pub fn raw(&self, id: &str) -> rusqlite::Result<Option<String>> {
+        self.db
+            .connection()
+            .query_row("SELECT raw FROM activities WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .optional()
     }
 
     /// A page of the feed: up to `limit` activities, newest finds first, of the leads still on
@@ -327,6 +340,11 @@ mod tests {
         assert_eq!(activity.kind, Kind::Reaction);
         assert_eq!(activity.text, None);
         assert_eq!(activity.lead_url, "https://www.linkedin.com/in/jane");
+        assert_eq!(
+            db.activities().raw(&activity.id).unwrap().as_deref(),
+            Some("{}")
+        );
+        assert_eq!(db.activities().raw("nope").unwrap(), None);
         let target = activity.target.unwrap();
         assert_eq!(target.author.as_deref(), Some("Acme"));
         assert_eq!(target.text.as_deref(), Some("We raised!"));

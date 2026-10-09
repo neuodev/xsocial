@@ -1,5 +1,3 @@
-import { useState } from "react";
-
 import { api, attempt, type Status } from "@/api";
 import { Button } from "@/components/common/button";
 import { Skeleton } from "@/components/common/skeleton";
@@ -59,11 +57,11 @@ function TabLink({ tab, active, onTab }: { tab: Tab; active: boolean; onTab: (ta
 	);
 }
 
-// "Running since 8:00 AM" during a run, otherwise when the next scheduled run is.
+// "Running since 8:00 AM" during a run, otherwise when the next scheduled run is. Nothing when
+// the status could not load: its toast says why.
 function MonitorState({ status }: { status: Loaded<Status> }) {
 	if (status.state === "loading") return <Skeleton className="h-4 w-32" />;
-	if (status.state === "failed")
-		return <span className="text-body-sm text-error">{status.error}</span>;
+	if (status.state === "failed") return null;
 
 	const { running, nextRunAt } = status.data;
 	if (running) {
@@ -78,30 +76,12 @@ function MonitorState({ status }: { status: Loaded<Status> }) {
 	return <span className="text-body-sm text-mute">Next run {upcoming(nextRunAt)}</span>;
 }
 
-// Starts a run now; says why when it cannot (no token, no leads).
+// Starts a run now; a toast says why when it cannot (no token, no leads).
 function RunNow({ status }: { status: Loaded<Status> }) {
-	const [error, setError] = useState<string | null>(null);
 	const running = status.state === "ready" && status.data.running !== null;
-
-	async function run() {
-		setError(await attempt(api.runNow));
-	}
-
 	return (
-		<div className="flex items-center gap-3">
-			<RunError error={error} />
-			<Button variant="primary" disabled={running} onClick={run}>
-				Run now
-			</Button>
-		</div>
-	);
-}
-
-function RunError({ error }: { error: string | null }) {
-	if (error === null) return null;
-	return (
-		<span role="alert" className="text-body-sm text-error">
-			{error}
-		</span>
+		<Button variant="primary" disabled={running} onClick={() => attempt(api.runNow)}>
+			Run now
+		</Button>
 	);
 }

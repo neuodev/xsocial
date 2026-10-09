@@ -1,6 +1,7 @@
 //! Monitor runs: one pass over every lead, at a schedule slot or on demand.
 
 use rusqlite::{OptionalExtension, Row, params};
+use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::db::{Database, new_id, now};
@@ -36,7 +37,7 @@ text_enum!(Status {
     Failed => "failed",
 });
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Run {
     pub id: String,

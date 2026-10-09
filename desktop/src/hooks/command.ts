@@ -2,6 +2,8 @@ import { listen } from "@tauri-apps/api/event";
 import { safeAsync } from "@xsocial/common";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { toast } from "@/toasts";
+
 // What the native side emits whenever a lead, a run or the feed changes (src-tauri/src/lib.rs).
 const CHANGED = "monitor-changed";
 
@@ -28,10 +30,15 @@ export function useCommand<T>(load: () => Promise<T>, key = ""): [Loaded<T>, () 
 		latest.current = load;
 	});
 
+	// A failure is raised as a toast, where its message can be read in full; the screen itself only
+	// shows that its content is missing.
 	const reload = useCallback(async () => {
 		const result = await safeAsync(() => latest.current());
 		const error = result.error();
-		if (error) return setAnswer({ key, loaded: { state: "failed", error: error.message } });
+		if (error) {
+			toast(error.message);
+			return setAnswer({ key, loaded: { state: "failed", error: error.message } });
+		}
 		setAnswer({ key, loaded: { state: "ready", data: result.unwrap() } });
 	}, [key]);
 

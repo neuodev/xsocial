@@ -6,6 +6,7 @@ import { Header, type Tab } from "@/components/header";
 import { Leads } from "@/components/leads/leads";
 import { Runs } from "@/components/runs/runs";
 import { Settings } from "@/components/settings/settings";
+import { Toasts } from "@/components/toasts";
 import { type Loaded, useCommand } from "@/hooks/command";
 
 // The window: the header over the screen picked in it. Where the monitor stands is loaded once
@@ -18,6 +19,7 @@ export function App() {
 		<div className="min-h-screen">
 			<Header tab={tab} onTab={setTab} status={status} />
 			<Screen tab={tab} status={status} onTab={setTab} onSettingsChanged={reloadStatus} />
+			<Toasts />
 		</div>
 	);
 }

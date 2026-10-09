@@ -2,9 +2,9 @@ import { type FormEvent, useState } from "react";
 
 import { type Added, api, attempt, type Lead } from "@/api";
 import { Button } from "@/components/common/button";
-import { Notice } from "@/components/common/notice";
 import { Page } from "@/components/common/page";
 import { Skeleton } from "@/components/common/skeleton";
+import { Unavailable } from "@/components/common/unavailable";
 import { date, leadLabel, plural } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 
@@ -25,16 +25,14 @@ export function Leads() {
 function AddForm({ onAdded }: { onAdded: () => void }) {
 	const [text, setText] = useState("");
 	const [result, setResult] = useState<Added | null>(null);
-	const [error, setError] = useState<string | null>(null);
 
 	async function submit(event: FormEvent) {
 		event.preventDefault();
-		const failed = await attempt(async () => {
+		await attempt(async () => {
 			setResult(await api.addLeads(text));
 			setText("");
 			onAdded();
 		});
-		setError(failed);
 	}
 
 	return (
@@ -57,15 +55,15 @@ function AddForm({ onAdded }: { onAdded: () => void }) {
 				<Button variant="primary" type="submit" disabled={text.trim() === ""}>
 					Add
 				</Button>
-				<AddResult result={result} error={error} />
+				<AddResult result={result} />
 			</div>
 		</form>
 	);
 }
 
-// "Added 3 leads." and, when some lines were not profiles, which ones.
-function AddResult({ result, error }: { result: Added | null; error: string | null }) {
-	if (error !== null) return <span className="text-body-sm text-error">{error}</span>;
+// "Added 3 leads." and, when some lines were not profiles, which ones: about what was just typed,
+// so shown by the form rather than as a toast.
+function AddResult({ result }: { result: Added | null }) {
 	if (result === null) return null;
 	return (
 		<span className="text-body-sm text-body">
@@ -82,13 +80,7 @@ function Rejected({ rejected }: { rejected: string[] }) {
 
 function LeadList({ leads, onRemoved }: { leads: Loaded<Lead[]>; onRemoved: () => void }) {
 	if (leads.state === "loading") return <ListSkeleton />;
-	if (leads.state === "failed") {
-		return (
-			<Notice tone="warning" title="Could not load the leads">
-				{leads.error}
-			</Notice>
-		);
-	}
+	if (leads.state === "failed") return <Unavailable what="the leads" />;
 	if (leads.data.length === 0) {
 		return <p className="py-8 text-center text-body-md text-mute">No leads yet.</p>;
 	}
