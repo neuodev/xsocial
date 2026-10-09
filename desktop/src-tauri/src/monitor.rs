@@ -75,13 +75,7 @@ impl Monitor {
         let Ok(_guard) = self.lock.try_lock() else {
             return Err(NotStarted::AlreadyRunning);
         };
-        let Some(token) = self.db.settings().apify_token()? else {
-            return Err(NotStarted::NoToken);
-        };
-        let leads = self.db.leads().list()?;
-        if leads.is_empty() {
-            return Err(NotStarted::NoLeads);
-        }
+        let (token, leads) = self.inputs()?;
 
         let run = self.db.runs().start(slot)?;
         (self.changed)();
@@ -92,6 +86,27 @@ impl Monitor {
 
         let finished = self.db.runs().get(&run.id)?;
         Ok(finished.unwrap_or(run))
+    }
+
+    /// Whether a run could start now, for the "Run now" button to answer at once and run in
+    /// the background. `run` checks the same again: something can change in between.
+    pub fn check(&self) -> Result<(), NotStarted> {
+        if self.lock.try_lock().is_err() {
+            return Err(NotStarted::AlreadyRunning);
+        }
+        self.inputs().map(|_| ())
+    }
+
+    // What a run needs: the Apify token and at least one lead.
+    fn inputs(&self) -> Result<(String, Vec<Lead>), NotStarted> {
+        let Some(token) = self.db.settings().apify_token()? else {
+            return Err(NotStarted::NoToken);
+        };
+        let leads = self.db.leads().list()?;
+        if leads.is_empty() {
+            return Err(NotStarted::NoLeads);
+        }
+        Ok((token, leads))
     }
 
     // Scrapes every source of every lead, a few at a time, and returns whether each succeeded.
@@ -175,7 +190,7 @@ pub fn store(
         .iter()
         .filter_map(
             |item| match sources::read(scrape.source, item, &lead.linkedin_url, since) {
-                Read::Inside(item) => Some(item),
+                Read::Inside(item) => Some(*item),
                 Read::Outside | Read::Unreadable => None,
             },
         )
@@ -280,9 +295,13 @@ mod tests {
         let monitor = Monitor::new(db.clone(), || {});
 
         assert!(matches!(monitor.run(None).await, Err(NotStarted::NoToken)));
+        assert!(matches!(monitor.check(), Err(NotStarted::NoToken)));
 
         db.settings().set_apify_token("apify_api_123").unwrap();
         assert!(matches!(monitor.run(None).await, Err(NotStarted::NoLeads)));
+
+        db.leads().add("linkedin.com/in/jane-doe").unwrap();
+        assert!(monitor.check().is_ok());
 
         assert!(db.runs().recent(1).unwrap().is_empty());
     }
@@ -297,5 +316,6 @@ mod tests {
             monitor.run(None).await,
             Err(NotStarted::AlreadyRunning)
         ));
+        assert!(matches!(monitor.check(), Err(NotStarted::AlreadyRunning)));
     }
 }

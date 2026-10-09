@@ -3,7 +3,7 @@
 use std::sync::MutexGuard;
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, Row, params};
 use serde::Serialize;
 use url::Url;
 
@@ -51,8 +51,12 @@ impl<'a> Leads<'a> {
         rows.collect()
     }
 
-    /// The lead with this id, removed or not; `None` for an unknown id.
+    /// The lead with this id, removed or not; `None` for an unknown id. Only the tests read a
+    /// single lead so far.
+    #[cfg(test)]
     pub fn get(&self, id: &str) -> rusqlite::Result<Option<Lead>> {
+        use rusqlite::OptionalExtension;
+
         self.connection
             .query_row("SELECT * FROM leads WHERE id = ?1", [id], Lead::from_row)
             .optional()

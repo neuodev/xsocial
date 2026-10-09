@@ -1,14 +1,162 @@
+//! The xsocial desktop app. Native code does the work (the database, Apify, the schedule); the
+//! window only renders, through the commands in `commands.rs`.
+//!
+//! The app lives in the menu bar (the system tray on Windows) and starts at login, so the 8am
+//! and 1pm runs happen with the window closed. Closing the window hides it; "Quit" in the
+//! tray's menu ends the app.
+
 mod apify;
+mod commands;
 mod db;
 mod models;
 mod monitor;
 mod schedule;
+mod scheduler;
 mod sources;
+
+use std::sync::Arc;
+
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{App, AppHandle, Emitter, Manager, RunEvent, WindowEvent};
+use tauri_plugin_autostart::MacosLauncher;
+
+use crate::commands::AppState;
+use crate::db::Database;
+use crate::monitor::Monitor;
+
+/// Passed by the login item, so an app started at login stays in the tray instead of opening
+/// its window on the user.
+const HIDDEN: &str = "--hidden";
+
+/// The event that tells the window to fetch again: a lead, a run or the feed changed.
+const CHANGED: &str = "monitor-changed";
 
 // The app's entry point, shared by the desktop binary (main.rs) and the mobile targets.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+    let app = tauri::Builder::default()
+        // First, so a second launch (a click on the app while it runs in the tray) is caught
+        // before anything else starts, and shows the window of the one already running: two
+        // copies would each run the schedule and pay Apify twice.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show(app)
+        }))
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec![HIDDEN]),
+        ))
+        .plugin(tauri_plugin_opener::init())
+        .setup(setup)
+        .on_window_event(|window, event| {
+            // Closing hides the window; the app keeps running for the schedule.
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::leads,
+            commands::add_leads,
+            commands::remove_lead,
+            commands::feed,
+            commands::status,
+            commands::scrapes,
+            commands::run_now,
+            commands::set_apify_token,
+            commands::set_launch_at_login,
+            commands::open_linkedin,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|app, event| {
+        // macOS: a click on the Dock icon while the window is hidden brings it back.
+        #[cfg(target_os = "macos")]
+        if let RunEvent::Reopen { .. } = event {
+            show(app);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (app, event);
+    });
+}
+
+// Opens the database, starts the scheduler, and sets up the tray and the login item.
+fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
+    // ~/Library/Application Support/net.neuodev.xsocial on macOS,
+    // %APPDATA%\net.neuodev.xsocial on Windows.
+    let dir = app.path().app_data_dir()?;
+    std::fs::create_dir_all(&dir)?;
+    let db = Arc::new(Database::open(dir.join("xsocial.db"))?);
+    // Anything still marked running was cut short when the app last quit.
+    db.runs().fail_interrupted()?;
+    db.scrapes().fail_interrupted()?;
+
+    let handle = app.handle().clone();
+    let monitor = Arc::new(Monitor::new(db.clone(), move || {
+        let _ = handle.emit(CHANGED, ());
+    }));
+
+    // The login item follows the setting, which is on until the user turns it off. A failure
+    // here (a locked-down machine) must not stop the app.
+    let launch_at_login = db.settings().launch_at_login()?;
+    let _ = commands::apply_launch_at_login(app.handle(), launch_at_login);
+
+    scheduler::start(db.clone(), monitor.clone());
+    app.manage(AppState { db, monitor });
+    tray(app)?;
+
+    if !std::env::args().any(|arg| arg == HIDDEN) {
+        show(app.handle());
+    }
+    Ok(())
+}
+
+// The menu-bar / tray icon and its menu: open the window, run now, quit.
+fn tray(app: &App) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, "open", "Open xsocial", true, None::<&str>)?;
+    let run = MenuItem::with_id(app, "run", "Run now", true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit xsocial", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &run, &separator, &quit])?;
+
+    let mut builder = TrayIconBuilder::new()
+        .tooltip("xsocial")
+        .menu(&menu)
+        // Windows convention: a left click opens the window, a right click the menu. On
+        // macOS, any click opens the menu.
+        .show_menu_on_left_click(cfg!(target_os = "macos"))
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => show(app),
+            "run" => {
+                let state = app.state::<AppState>();
+                let _ = commands::start_manual_run(&state.monitor);
+            }
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
+// Brings the window forward: shown, restored if minimised, focused.
+fn show(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
 }

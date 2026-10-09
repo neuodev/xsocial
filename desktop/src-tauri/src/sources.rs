@@ -30,7 +30,9 @@ pub struct Item {
 /// skipped and counted rather than failing the scrape.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Read {
-    Inside(Item),
+    // Boxed: an Item is a few hundred bytes and the other variants none, so every Read would
+    // otherwise be that big.
+    Inside(Box<Item>),
     Outside,
     Unreadable,
 }
@@ -101,7 +103,7 @@ pub fn read(source: Source, item: &Value, lead_url: &str, since: i64) -> Read {
     };
     match date {
         Some(date) if date < since => Read::Outside,
-        _ => Read::Inside(item),
+        _ => Read::Inside(Box::new(item)),
     }
 }
 
@@ -261,7 +263,7 @@ mod tests {
 
     fn read_inside(source: Source, item: &Value) -> Item {
         match read(source, item, LEAD, POSTED - 1) {
-            Read::Inside(item) => item,
+            Read::Inside(item) => *item,
             other => panic!("expected an activity inside the window, got {other:?}"),
         }
     }
