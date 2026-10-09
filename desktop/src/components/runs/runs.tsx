@@ -114,7 +114,7 @@ function LeadName({ leadId, leads }: { leadId: string; leads: Loaded<Lead[]> }) 
 	if (leads.state !== "ready") return null;
 	const lead = leads.data.find((item) => item.id === leadId);
 	if (lead === undefined) return <span className="text-mute">Removed lead</span>;
-	return <span>{leadLabel(lead)}</span>;
+	return <bdi>{leadLabel(lead)}</bdi>;
 }
 
 // "3 found, 1 new", the reason it failed, or that it is still going.

@@ -111,7 +111,7 @@ function LeadRow({ lead, onRemoved }: { lead: Lead; onRemoved: () => void }) {
 					className="text-label-sm text-ink hover:text-link"
 					onClick={() => api.openLinkedin(lead.linkedinUrl)}
 				>
-					{leadLabel(lead)}
+					<bdi>{leadLabel(lead)}</bdi>
 				</button>
 				<p className="truncate font-mono text-body-sm text-mute">{lead.linkedinUrl}</p>
 			</div>

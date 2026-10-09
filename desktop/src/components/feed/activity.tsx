@@ -9,7 +9,10 @@ const KIND_LABELS: Record<Kind, string> = {
 	reaction: "Reacted",
 };
 
-// One activity: who did what and when, what they wrote, and the post it was on.
+// One activity: who did what and when, what they wrote, and the post it was on. What people
+// wrote is in any language, so its blocks take `dir="auto"` (right to left when they start in
+// Arabic) and names inside a line sit in <bdi>, so an Arabic name cannot reorder the words around
+// it.
 export function ActivityCard({ activity }: { activity: Activity }) {
 	const lead = { name: activity.leadName, linkedinUrl: activity.leadUrl };
 	return (
@@ -23,7 +26,7 @@ export function ActivityCard({ activity }: { activity: Activity }) {
 					className="text-label-sm text-ink hover:text-link"
 					onClick={() => api.openLinkedin(activity.leadUrl)}
 				>
-					{leadLabel(lead)}
+					<bdi>{leadLabel(lead)}</bdi>
 				</button>
 				<When activity={activity} />
 			</div>
@@ -51,7 +54,11 @@ function When({ activity }: { activity: Activity }) {
 
 function Text({ text }: { text: string | null }) {
 	if (text === null) return null;
-	return <p className="mt-3 line-clamp-6 whitespace-pre-line text-body-md text-ink">{text}</p>;
+	return (
+		<p dir="auto" className="mt-3 line-clamp-6 whitespace-pre-line text-body-md text-ink">
+			{text}
+		</p>
+	);
 }
 
 // The post a comment or reaction was made on, inset.
@@ -68,10 +75,18 @@ function Target({ activity }: { activity: Activity }) {
 
 function TargetAuthor({ author }: { author: string | null }) {
 	if (author === null) return <p className="text-body-sm text-mute">On a post</p>;
-	return <p className="text-body-sm text-mute">On {author}'s post</p>;
+	return (
+		<p className="text-body-sm text-mute">
+			On <bdi>{author}</bdi>'s post
+		</p>
+	);
 }
 
 function TargetText({ text }: { text: string | null }) {
 	if (text === null) return null;
-	return <p className="mt-1 line-clamp-3 text-body-md text-body">{text}</p>;
+	return (
+		<p dir="auto" className="mt-1 line-clamp-3 whitespace-pre-line text-body-md text-body">
+			{text}
+		</p>
+	);
 }
