@@ -5,10 +5,11 @@
 A pnpm + turbo monorepo, linted and formatted by Biome. Each workspace name is also its
 commit scope.
 
-- `desktop`: the desktop app, built with Tauri 2. A React + Vite frontend in `src/`, and
-  the Rust shell (windows, native APIs, commands the frontend `invoke`s) in `src-tauri/`.
-  `pnpm desktop dev` opens the app with hot reload; `pnpm desktop bundle` builds the
-  installers.
+- `desktop`: the Xsocial desktop app, built with Tauri 2 for macOS and Windows. It keeps a
+  list of leads (LinkedIn profiles), collects their posts, comments and reactions of the last
+  72 hours through Apify at 8am and 1pm, and shows them deduplicated. `pnpm desktop dev`
+  opens the app with hot reload; `pnpm desktop bundle` builds the installers. See Desktop
+  below.
 - `worker`: our backend, a Cloudflare Worker the desktop app talks to. `pnpm worker dev`
   serves it locally through wrangler; `pnpm worker deploy` ships it.
 - `common` (`packages/common`): utilities shared by the TypeScript workspaces.
@@ -36,7 +37,7 @@ workspace needs its own entry in the root `package.json` scripts.
 
 ## Rust: one edit at a time, explained
 
-Rust lives only in `desktop/src-tauri`. The people on this project are not experienced Rust
+Rust lives only in `desktop/src-tauri`, where the app's logic is. The people on this project are not experienced Rust
 programmers. When writing or changing Rust:
 
 - Make one focused edit at a time. Do not batch unrelated Rust changes into a single step.
@@ -91,11 +92,28 @@ programmers. When writing or changing Rust:
 - No `{/* … */}` comments in JSX. Explain markup in a comment above the component, or move
   the commented part into a small component whose name says it.
 
+## Desktop
+
+- Native code does the work; the webview only renders. The database, Apify, the schedule and
+  anything touching the operating system live in Rust (`desktop/src-tauri/src`). The React
+  side (`desktop/src`) calls the commands in `commands.rs` through `api.ts`, parses every
+  answer with a strict zod schema, and re-fetches on the `monitor-changed` event.
+- The database follows xhire's model style in Rust: `migrations/` is the only source of the
+  schema (STRICT tables, millisecond timestamps, UUIDs, kebab-case enums with `CHECK`s),
+  `db.rs` opens and migrates it, and `models/` holds one module per table, reached as
+  `db.leads().add(…)`. Every query lives in a model; enums use `text_enum!`.
+- Keep pure rules apart from effects so they are tested without a clock, a network or a
+  window: `schedule.rs` (when to run), `sources.rs` (reading Apify items), `monitor::store`.
+- Every Rust change passes `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and
+  `cargo test` in `desktop/src-tauri`.
+
 ## Design
 
 - All UI must follow [DESIGN.md](DESIGN.md): its colours, typography, radii, spacing and
   components, and its do's and don'ts. Use its tokens instead of ad-hoc values, and read it
   before building or changing any screen.
+- The X mark lives in [brand/](brand/README.md). In the window, use `Logo` and `Mark` from
+  `desktop/src/components/logo.tsx`, never a hand-drawn copy.
 
 ## Dependencies
 
