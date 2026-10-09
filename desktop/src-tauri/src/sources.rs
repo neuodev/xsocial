@@ -15,8 +15,52 @@ use crate::models::activities::{Found, Kind, Target};
 use crate::models::leads::canonical_url;
 use crate::models::scrapes::Source;
 
-/// How far back a run looks: the last 72 hours.
-pub const WINDOW_MS: i64 = 72 * 60 * 60 * 1000;
+const HOUR_MS: i64 = 60 * 60 * 1000;
+
+/// How far back a scrape looks for a lead it has collected before: a day, which already
+/// overlaps the longest gap between the two daily runs (1pm to 8am, 19 hours).
+pub const RECENT_MS: i64 = 24 * HOUR_MS;
+
+/// How far back a scrape looks for a new lead, and the furthest any scrape looks.
+pub const CATCH_UP_MS: i64 = 72 * HOUR_MS;
+
+/// How far before the last successful scrape a catch-up starts, so an activity posted while
+/// that scrape was running is not missed.
+const OVERLAP_MS: i64 = HOUR_MS;
+
+/// The period one scrape collects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window {
+    /// Its start, in milliseconds; it ends now.
+    pub since: i64,
+    /// Longer than a day (a new lead, or one not collected for a while), so the scrape may
+    /// return more and gets the larger item caps.
+    pub wide: bool,
+}
+
+/// The period to collect for a source of a lead, from when that source last succeeded for them.
+///
+/// | last success          | window                                  |
+/// | --------------------- | --------------------------------------- |
+/// | never (a new lead)    | the last 72 hours, wide                 |
+/// | 5 hours ago           | the last 24 hours                       |
+/// | 30 hours ago          | the last 31 hours (from 1h before), wide |
+/// | 5 days ago            | the last 72 hours, wide                 |
+///
+/// The middle rows cover a computer that was off: a strict day would miss what happened while
+/// it was.
+pub fn window(last_success: Option<i64>, now: i64) -> Window {
+    let since = match last_success {
+        None => now - CATCH_UP_MS,
+        Some(last) => (last - OVERLAP_MS)
+            .min(now - RECENT_MS)
+            .max(now - CATCH_UP_MS),
+    };
+    Window {
+        since,
+        wide: since < now - RECENT_MS,
+    }
+}
 
 /// One item an actor returned, read as an activity, and the lead's name if the item gives it.
 #[derive(Debug, Clone, PartialEq)]
@@ -46,29 +90,38 @@ pub fn actor(source: Source) -> &'static str {
     }
 }
 
-/// The most items one scrape may return, which caps what it costs: at most 30 + 40 + 40
-/// items, about $0.22, per lead per run, and usually far less, since most people do little in
-/// three days. Someone more active than that in 72 hours has their oldest activity cut.
-pub fn max_items(source: Source) -> u32 {
-    match source {
-        Source::Posts => 30,
-        Source::Comments | Source::Reactions => 40,
+/// The most items one scrape may return, which caps what it costs. Only the posts actor filters
+/// by date itself; the others return the latest items up to this cap, all billed, so the cap is
+/// what a shorter window saves on them.
+///
+/// | window        | posts | comments | reactions | at most, per lead per run |
+/// | ------------- | ----- | -------- | --------- | ------------------------- |
+/// | a day         | 15    | 20       | 20        | 55 items, about $0.11     |
+/// | wide (to 72h) | 30    | 40       | 40        | 110 items, about $0.22    |
+///
+/// Usually far less: most people do little in a day. Someone more active than the cap has their
+/// oldest activity in the window cut.
+pub fn max_items(source: Source, window: Window) -> u32 {
+    match (source, window.wide) {
+        (Source::Posts, false) => 15,
+        (Source::Posts, true) => 30,
+        (Source::Comments | Source::Reactions, false) => 20,
+        (Source::Comments | Source::Reactions, true) => 40,
     }
 }
 
-/// The actor's input for one lead's activity since `since` (milliseconds). Only the posts actor
-/// can filter by date itself; the others return the latest first, and [`read`] drops what is
-/// older.
-pub fn input(source: Source, profile_url: &str, since: i64) -> Value {
+/// The actor's input for one lead's activity in `window`. Only the posts actor can filter by
+/// date itself; the others return the latest first, and [`read`] drops what is older.
+pub fn input(source: Source, profile_url: &str, window: Window) -> Value {
     match source {
         Source::Posts => json!({
             "targetUrls": [profile_url],
-            "maxPosts": max_items(source),
-            "postedLimitDate": iso(since),
+            "maxPosts": max_items(source, window),
+            "postedLimitDate": iso(window.since),
         }),
         Source::Comments | Source::Reactions => json!({
             "profiles": [profile_url],
-            "maxItems": max_items(source),
+            "maxItems": max_items(source, window),
         }),
     }
 }
@@ -321,18 +374,66 @@ mod tests {
     }
 
     #[test]
-    fn asks_each_actor_for_one_profile() {
+    fn looks_back_three_days_for_a_new_lead_and_one_for_a_known_one() {
+        let now = 1_000 * HOUR_MS;
+        let ago = |hours: i64| now - hours * HOUR_MS;
+
         assert_eq!(
-            input(Source::Posts, LEAD, POSTED),
+            window(None, now),
+            Window {
+                since: ago(72),
+                wide: true
+            }
+        );
+        assert_eq!(
+            window(Some(ago(5)), now),
+            Window {
+                since: ago(24),
+                wide: false
+            }
+        );
+        assert_eq!(
+            window(Some(ago(30)), now),
+            Window {
+                since: ago(31),
+                wide: true
+            }
+        );
+        assert_eq!(
+            window(Some(ago(5 * 24)), now),
+            Window {
+                since: ago(72),
+                wide: true
+            }
+        );
+    }
+
+    #[test]
+    fn asks_each_actor_for_one_profile() {
+        let wide = Window {
+            since: POSTED,
+            wide: true,
+        };
+        let day = Window {
+            since: POSTED,
+            wide: false,
+        };
+        assert_eq!(
+            input(Source::Posts, LEAD, wide),
             json!({
                 "targetUrls": [LEAD],
                 "maxPosts": 30,
                 "postedLimitDate": "2025-07-09T21:53:51.291Z",
             })
         );
+        assert_eq!(input(Source::Posts, LEAD, day)["maxPosts"], json!(15));
         assert_eq!(
-            input(Source::Reactions, LEAD, POSTED),
+            input(Source::Reactions, LEAD, wide),
             json!({ "profiles": [LEAD], "maxItems": 40 })
+        );
+        assert_eq!(
+            input(Source::Comments, LEAD, day),
+            json!({ "profiles": [LEAD], "maxItems": 20 })
         );
         assert_eq!(
             actor(Source::Comments),

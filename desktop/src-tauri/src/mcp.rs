@@ -25,7 +25,8 @@ use crate::state::{Added, AppState, Error, RunDetails, Status};
 /// What the instructions tell Claude about the app, sent when a client connects.
 pub const INSTRUCTIONS: &str = "Xsocial monitors LinkedIn leads. The user keeps a list of leads \
 (LinkedIn profiles); twice a day, at the times in get_status's schedule, the app collects each \
-lead's posts, comments and reactions from the last 72 hours through Apify and stores each \
+lead's posts, comments and reactions through Apify (the last 24 hours, or 72 for a lead added \
+since the last run) and stores each \
 activity once, however many runs find it again. Use get_status first to see where things stand \
 (the run in progress, recent runs, the next run, whether an Apify token is saved). Times are \
 milliseconds since the Unix epoch. A run is billed to the user's Apify account (about $2 per \

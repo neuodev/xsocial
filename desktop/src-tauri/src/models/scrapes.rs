@@ -138,6 +138,17 @@ impl<'a> Scrapes<'a> {
         )
     }
 
+    /// When the latest successful scrape of this source for this lead started, in milliseconds;
+    /// `None` if none has succeeded yet (a new lead, or one whose scrapes always failed).
+    pub fn last_success(&self, lead_id: &str, source: Source) -> rusqlite::Result<Option<i64>> {
+        self.db.connection().query_row(
+            "SELECT max(started_at) FROM scrapes
+             WHERE lead_id = ?1 AND source = ?2 AND status = 'succeeded'",
+            params![lead_id, source],
+            |row| row.get(0),
+        )
+    }
+
     /// A run's scrapes, in the order they started.
     pub fn for_run(&self, run_id: &str) -> rusqlite::Result<Vec<Scrape>> {
         let connection = self.db.connection();
@@ -158,6 +169,41 @@ mod tests {
         let run = db.runs().start(None).unwrap();
         let lead = db.leads().add("linkedin.com/in/jane-doe").unwrap().unwrap();
         (run.id, lead.id)
+    }
+
+    #[test]
+    fn knows_when_a_source_last_succeeded_for_a_lead() {
+        let db = Database::open_in_memory().unwrap();
+        let (run_id, lead_id) = setup(&db);
+        assert_eq!(
+            db.scrapes().last_success(&lead_id, Source::Posts).unwrap(),
+            None
+        );
+
+        let failed = db
+            .scrapes()
+            .start(&run_id, &lead_id, Source::Posts)
+            .unwrap();
+        db.scrapes().fail(&failed.id, "402").unwrap();
+        assert_eq!(
+            db.scrapes().last_success(&lead_id, Source::Posts).unwrap(),
+            None
+        );
+
+        let run = db.runs().start(None).unwrap();
+        let ok = db
+            .scrapes()
+            .start(&run.id, &lead_id, Source::Posts)
+            .unwrap();
+        db.scrapes().succeed(&ok.id, 0, 0).unwrap();
+        let last = db.scrapes().last_success(&lead_id, Source::Posts).unwrap();
+        assert_eq!(last, Some(ok.started_at));
+        assert_eq!(
+            db.scrapes()
+                .last_success(&lead_id, Source::Comments)
+                .unwrap(),
+            None
+        );
     }
 
     #[test]

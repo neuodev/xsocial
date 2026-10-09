@@ -19,7 +19,7 @@ export function Activity({ status, onTab }: { status: Loaded<Status>; onTab: (ta
 	const [leads] = useCommand(api.leads);
 
 	return (
-		<Page eyebrow="Last 72 hours, deduplicated" title="Activity">
+		<Page eyebrow="Collected twice a day, deduplicated" title="Activity">
 			<Setup status={status} leads={leads} onTab={onTab} />
 			<Filters kind={kind} onKind={setKind} leadId={leadId} onLead={setLeadId} leads={leads} />
 			<Feed key={`${kind}-${leadId}`} kind={kind} leadId={leadId} />

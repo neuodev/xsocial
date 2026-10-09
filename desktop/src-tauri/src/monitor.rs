@@ -1,5 +1,6 @@
-//! A monitor run: every lead's posts, comments and reactions from the last 72 hours, collected
-//! through Apify, deduplicated into the database. The scheduler (src/scheduler.rs) starts one
+//! A monitor run: every lead's posts, comments and reactions since the last run (the last day,
+//! or three for a new lead: sources::window), collected through Apify, deduplicated into the
+//! database. The scheduler (src/scheduler.rs) starts one
 //! at 8am and 1pm; the window's "Run now" button starts one on demand.
 
 use std::fmt;
@@ -13,7 +14,7 @@ use crate::db::{Database, now};
 use crate::models::leads::Lead;
 use crate::models::runs::{Run, Status};
 use crate::models::scrapes::{Scrape, Source};
-use crate::sources::{self, Read, WINDOW_MS};
+use crate::sources::{self, Read, Window};
 
 /// How many Apify actor runs go at once. Each mostly waits on Apify, so a few in parallel
 /// shorten a run over many leads; more would only queue on Apify's side.
@@ -113,11 +114,15 @@ impl Monitor {
     async fn scrape_all(&self, run: &Run, leads: Vec<Lead>, token: String) -> Vec<bool> {
         let apify = Arc::new(Apify::new(token));
         let permits = Arc::new(Semaphore::new(CONCURRENT_SCRAPES));
-        let since = now() - WINDOW_MS;
+        let started = now();
         let mut tasks = JoinSet::new();
 
         for lead in leads {
             for source in Source::ALL {
+                // A day for a source collected before, three for a new one (sources::window). If
+                // the last success cannot be read, the wide window is the safe side.
+                let last = self.db.scrapes().last_success(&lead.id, source);
+                let window = sources::window(last.ok().flatten(), started);
                 let Ok(scrape) = self.db.scrapes().start(&run.id, &lead.id, source) else {
                     continue;
                 };
@@ -130,7 +135,7 @@ impl Monitor {
                 tasks.spawn(async move {
                     // The semaphore is never closed, so acquiring only ever waits.
                     let _permit = permits.acquire_owned().await;
-                    collect(&db, &apify, &scrape, &lead, since).await
+                    collect(&db, &apify, &scrape, &lead, window).await
                 });
             }
         }
@@ -148,13 +153,20 @@ impl Monitor {
 
 // One scrape: runs its actor on Apify, stores what it found, and records the outcome on the
 // scrape. Returns whether it succeeded.
-async fn collect(db: &Database, apify: &Apify, scrape: &Scrape, lead: &Lead, since: i64) -> bool {
-    let input = sources::input(scrape.source, &lead.linkedin_url, since);
+async fn collect(
+    db: &Database,
+    apify: &Apify,
+    scrape: &Scrape,
+    lead: &Lead,
+    window: Window,
+) -> bool {
+    let input = sources::input(scrape.source, &lead.linkedin_url, window);
+    let since = window.since;
     let items = apify
         .run(
             sources::actor(scrape.source),
             &input,
-            sources::max_items(scrape.source),
+            sources::max_items(scrape.source, window),
             |apify_run_id| {
                 // Only for looking the run up later; losing it loses nothing else.
                 let _ = db.scrapes().started_on_apify(&scrape.id, apify_run_id);
