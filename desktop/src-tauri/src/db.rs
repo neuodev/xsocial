@@ -1,0 +1,131 @@
+//! The app's SQLite database. The schema lives in `migrations/`, its only source; the queries
+//! live in `models/`, one module per table; the rest of the app goes through the models:
+//!
+//! ```ignore
+//! let lead = db.leads().add("https://www.linkedin.com/in/jane-doe")?;
+//! ```
+//!
+//! Conventions, as in xhire:
+//! - **STRICT tables.** SQLite rejects a value of the wrong type instead of storing it.
+//! - **Timestamps** are `INTEGER` milliseconds since the epoch ([`now`]).
+//! - **Enums** are kebab-case `TEXT` with a `CHECK`, mirrored by a Rust enum per column.
+//! - **Our own IDs** are random UUIDs.
+//! - **Columns** are snake_case in SQL and in Rust; rows reach the window as camelCase JSON.
+
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use rusqlite::Connection;
+
+// The schema, oldest first. Each runs once, in order; SQLite's `user_version` remembers how
+// many have run. Never edit one that has shipped: add the next file instead.
+const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_init.sql")];
+
+/// The open database, shared by the commands the window calls and the background monitor.
+/// A SQLite connection cannot be used from two threads at once, so the one connection sits
+/// behind a lock, held for the length of one model call.
+pub struct Database {
+    connection: Mutex<Connection>,
+}
+
+impl Database {
+    /// Opens the database file, creating it if it does not exist, and brings its schema up to
+    /// date.
+    pub fn open(path: impl AsRef<Path>) -> rusqlite::Result<Self> {
+        Self::setup(Connection::open(path)?)
+    }
+
+    /// A fresh database in memory that vanishes when dropped: one per test.
+    #[cfg(test)]
+    pub fn open_in_memory() -> rusqlite::Result<Self> {
+        Self::setup(Connection::open_in_memory()?)
+    }
+
+    fn setup(mut connection: Connection) -> rusqlite::Result<Self> {
+        // SQLite leaves foreign keys unenforced unless asked, per connection. WAL lets reads
+        // carry on while a write is in progress, and the busy timeout makes a query wait for a
+        // lock rather than fail at once.
+        connection.pragma_update(None, "foreign_keys", true)?;
+        connection.pragma_update(None, "journal_mode", "wal")?;
+        connection.busy_timeout(Duration::from_secs(5))?;
+        migrate(&mut connection)?;
+        Ok(Self {
+            connection: Mutex::new(connection),
+        })
+    }
+
+    /// The connection, for the length of one model call. A thread that panicked while holding
+    /// the lock "poisons" it; SQLite rolls back whatever that thread left unfinished, so the
+    /// connection is still sound and is used anyway.
+    pub(crate) fn connection(&self) -> MutexGuard<'_, Connection> {
+        self.connection
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+// Runs the migrations this database has not run yet, each in one transaction with the bump of
+// `user_version`, so a failed migration leaves the schema as it was. A database at version 1
+// skips 0001 and runs 0002 onwards.
+fn migrate(connection: &mut Connection) -> rusqlite::Result<()> {
+    let applied: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    for (version, sql) in (1_i64..).zip(MIGRATIONS) {
+        if version <= applied {
+            continue;
+        }
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(sql)?;
+        transaction.pragma_update(None, "user_version", version)?;
+        transaction.commit()?;
+    }
+    Ok(())
+}
+
+/// A new row's id: a random UUID, e.g. "3b241101-e2bb-4255-8caf-4136c566a962".
+pub fn new_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+/// Milliseconds since the Unix epoch, how every timestamp is stored. A clock set before 1970
+/// reads as 0.
+pub fn now() -> i64 {
+    let elapsed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pragma(db: &Database, name: &str) -> i64 {
+        db.connection()
+            .pragma_query_value(None, name, |row| row.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn migrates_a_new_database_to_the_latest_version() {
+        let db = Database::open_in_memory().unwrap();
+
+        assert_eq!(pragma(&db, "user_version"), 1);
+    }
+
+    #[test]
+    fn running_the_migrations_again_changes_nothing() {
+        let db = Database::open_in_memory().unwrap();
+
+        migrate(&mut db.connection()).unwrap();
+
+        assert_eq!(pragma(&db, "user_version"), 1);
+    }
+
+    #[test]
+    fn enforces_foreign_keys() {
+        let db = Database::open_in_memory().unwrap();
+
+        assert_eq!(pragma(&db, "foreign_keys"), 1);
+    }
+}

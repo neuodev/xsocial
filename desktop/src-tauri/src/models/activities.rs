@@ -1,0 +1,438 @@
+//! Everything a lead did on LinkedIn that a scrape collected, deduplicated: each post, comment
+//! and reaction is stored once, however many runs find it again.
+
+use std::sync::MutexGuard;
+
+use rusqlite::{Connection, Row, params};
+use serde::{Deserialize, Serialize};
+
+use crate::db::{new_id, now};
+use crate::models::text_enum;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// They published or reposted it.
+    Post,
+    /// They commented on someone's post.
+    Comment,
+    /// They reacted to someone's post.
+    Reaction,
+}
+
+text_enum!(Kind {
+    Post => "post",
+    Comment => "comment",
+    Reaction => "reaction",
+});
+
+/// An activity as a scrape found it, before it is stored.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Found {
+    pub kind: Kind,
+    /// LinkedIn's own ID for it: the dedup key, with the lead and the kind.
+    pub external_id: String,
+    pub url: String,
+    /// The post's or the comment's text; `None` for a reaction.
+    pub text: Option<String>,
+    /// When the lead did it, in milliseconds; `None` for a reaction.
+    pub occurred_at: Option<i64>,
+    /// The post a comment or reaction was made on; `None` for the lead's own posts.
+    pub target: Option<Target>,
+    /// The Apify item as received, as JSON.
+    pub raw: String,
+}
+
+/// The post a comment or reaction was made on.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Target {
+    pub url: String,
+    pub text: Option<String>,
+    pub author: Option<String>,
+}
+
+/// An activity in the feed, with the lead who did it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Activity {
+    pub id: String,
+    pub lead_id: String,
+    pub lead_name: Option<String>,
+    pub lead_url: String,
+    pub kind: Kind,
+    pub url: String,
+    pub text: Option<String>,
+    pub occurred_at: Option<i64>,
+    pub target: Option<Target>,
+    /// When we first saw it.
+    pub created_at: i64,
+}
+
+impl Activity {
+    fn from_row(row: &Row) -> rusqlite::Result<Self> {
+        let target_url: Option<String> = row.get("target_url")?;
+        let target = match target_url {
+            Some(url) => Some(Target {
+                url,
+                text: row.get("target_text")?,
+                author: row.get("target_author")?,
+            }),
+            None => None,
+        };
+        Ok(Self {
+            id: row.get("id")?,
+            lead_id: row.get("lead_id")?,
+            lead_name: row.get("lead_name")?,
+            lead_url: row.get("lead_url")?,
+            kind: row.get("kind")?,
+            url: row.get("url")?,
+            text: row.get("text")?,
+            occurred_at: row.get("occurred_at")?,
+            target,
+            created_at: row.get("created_at")?,
+        })
+    }
+}
+
+/// Which activities the feed shows; every field left `None` widens it. Sent by the window, so
+/// its fields arrive camelCase: `{ "kind": "comment", "leadId": null, "from": null }`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FeedQuery {
+    pub kind: Option<Kind>,
+    pub lead_id: Option<String>,
+    /// The activity the page starts at, from the previous page's `next`; `None` for the first.
+    pub from: Option<String>,
+}
+
+/// A page of the feed, and the activity the next page starts at; `None` after the last page.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeedPage {
+    pub activities: Vec<Activity>,
+    pub next: Option<String>,
+}
+
+pub struct Activities<'a> {
+    connection: MutexGuard<'a, Connection>,
+}
+
+impl<'a> Activities<'a> {
+    pub(crate) fn new(connection: MutexGuard<'a, Connection>) -> Self {
+        Self { connection }
+    }
+
+    /// Stores what a scrape found for a lead and returns how many of them were new. An activity
+    /// already stored for the lead (same kind, same LinkedIn ID) is skipped: that is the dedup.
+    /// One transaction, so a failure part-way stores none of them.
+    ///
+    /// For example, the 8am run finds posts A and B (2 new); the 1pm run finds A, B and C, since
+    /// A and B are still inside the 72-hour window, and only C is new (1).
+    pub fn record(
+        &self,
+        lead_id: &str,
+        scrape_id: &str,
+        found: &[Found],
+    ) -> rusqlite::Result<usize> {
+        // `unchecked_transaction` works through the shared `&Connection` the model holds; it is
+        // "unchecked" only in that Rust cannot rule out a nested transaction, which nothing here
+        // opens.
+        let transaction = self.connection.unchecked_transaction()?;
+        let mut added = 0;
+        {
+            let mut insert = transaction.prepare(
+                "INSERT INTO activities (id, lead_id, scrape_id, kind, external_id, url, text,
+                     occurred_at, target_url, target_text, target_author, raw, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                 ON CONFLICT (lead_id, kind, external_id) DO NOTHING",
+            )?;
+            let created_at = now();
+            for activity in found {
+                let target = activity.target.as_ref();
+                added += insert.execute(params![
+                    new_id(),
+                    lead_id,
+                    scrape_id,
+                    activity.kind,
+                    activity.external_id,
+                    activity.url,
+                    activity.text,
+                    activity.occurred_at,
+                    target.map(|t| &t.url),
+                    target.and_then(|t| t.text.as_ref()),
+                    target.and_then(|t| t.author.as_ref()),
+                    activity.raw,
+                    created_at,
+                ])?;
+            }
+        }
+        transaction.commit()?;
+        Ok(added)
+    }
+
+    /// A page of the feed: up to `limit` activities, newest finds first, of the leads still on
+    /// the list, narrowed by `query`. Paged by an activity rather than an offset, so pages stay
+    /// steady while a run adds activities; a `from` that does not exist gives an empty page.
+    pub fn feed(&self, query: &FeedQuery, limit: u32) -> rusqlite::Result<FeedPage> {
+        let mut statement = self.connection.prepare(
+            "SELECT activities.*, leads.name AS lead_name, leads.linkedin_url AS lead_url
+             FROM activities JOIN leads ON leads.id = activities.lead_id
+             WHERE leads.removed_at IS NULL
+               AND (?1 IS NULL OR activities.kind = ?1)
+               AND (?2 IS NULL OR activities.lead_id = ?2)
+               AND (?3 IS NULL OR (activities.created_at, activities.rowid) <= (
+                     SELECT start.created_at, start.rowid FROM activities AS start
+                     WHERE start.id = ?3))
+             ORDER BY activities.created_at DESC, activities.rowid DESC
+             LIMIT ?4",
+        )?;
+        // One more than the page holds: if it comes back, it is where the next page starts.
+        let rows = statement.query_map(
+            params![
+                query.kind,
+                query.lead_id,
+                query.from,
+                limit.saturating_add(1)
+            ],
+            Activity::from_row,
+        )?;
+        let mut activities = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        let page_size = usize::try_from(limit).unwrap_or(usize::MAX);
+        let next = activities
+            .get(page_size)
+            .map(|activity| activity.id.clone());
+        activities.truncate(page_size);
+        Ok(FeedPage { activities, next })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::Database;
+    use crate::models::scrapes::Source;
+
+    // A lead and a scrape of it, ready to record into.
+    fn setup(db: &Database, profile: &str) -> (String, String) {
+        let run = db.runs().start(None).unwrap();
+        let lead = db.leads().add(profile).unwrap().unwrap();
+        let scrape = db
+            .scrapes()
+            .start(&run.id, &lead.id, Source::Posts)
+            .unwrap();
+        (lead.id, scrape.id)
+    }
+
+    fn post(external_id: &str) -> Found {
+        Found {
+            kind: Kind::Post,
+            external_id: external_id.to_string(),
+            url: format!("https://www.linkedin.com/feed/update/{external_id}"),
+            text: Some("Hiring!".to_string()),
+            occurred_at: Some(1_000),
+            target: None,
+            raw: "{}".to_string(),
+        }
+    }
+
+    fn reaction(external_id: &str) -> Found {
+        Found {
+            kind: Kind::Reaction,
+            external_id: external_id.to_string(),
+            url: "https://www.linkedin.com/feed/update/1".to_string(),
+            text: None,
+            occurred_at: None,
+            target: Some(Target {
+                url: "https://www.linkedin.com/feed/update/1".to_string(),
+                text: Some("We raised!".to_string()),
+                author: Some("Acme".to_string()),
+            }),
+            raw: "{}".to_string(),
+        }
+    }
+
+    fn ids(page: &FeedPage) -> Vec<&str> {
+        page.activities
+            .iter()
+            .map(|a| a.external_id_for_test())
+            .collect()
+    }
+
+    impl Activity {
+        // The feed carries our id, not LinkedIn's; tests name activities by LinkedIn's, kept in
+        // the URL.
+        fn external_id_for_test(&self) -> &str {
+            self.url.rsplit('/').next().unwrap()
+        }
+    }
+
+    #[test]
+    fn records_only_what_it_has_not_seen_before() {
+        let db = Database::open_in_memory().unwrap();
+        let (lead_id, scrape_id) = setup(&db, "linkedin.com/in/jane");
+
+        assert_eq!(
+            db.activities()
+                .record(&lead_id, &scrape_id, &[post("a"), post("b")])
+                .unwrap(),
+            2
+        );
+        let again = [post("a"), post("b"), post("c")];
+        assert_eq!(
+            db.activities()
+                .record(&lead_id, &scrape_id, &again)
+                .unwrap(),
+            1
+        );
+
+        let page = db.activities().feed(&FeedQuery::default(), 10).unwrap();
+        assert_eq!(page.activities.len(), 3);
+    }
+
+    #[test]
+    fn keeps_the_same_id_apart_across_kinds_and_leads() {
+        let db = Database::open_in_memory().unwrap();
+        let (jane, jane_scrape) = setup(&db, "linkedin.com/in/jane");
+        let (john, john_scrape) = setup(&db, "linkedin.com/in/john");
+
+        db.activities()
+            .record(&jane, &jane_scrape, &[post("1"), reaction("1")])
+            .unwrap();
+        let added = db
+            .activities()
+            .record(&john, &john_scrape, &[post("1")])
+            .unwrap();
+
+        assert_eq!(added, 1);
+        assert_eq!(
+            db.activities()
+                .feed(&FeedQuery::default(), 10)
+                .unwrap()
+                .activities
+                .len(),
+            3
+        );
+    }
+
+    #[test]
+    fn stores_the_post_a_reaction_was_made_on() {
+        let db = Database::open_in_memory().unwrap();
+        let (lead_id, scrape_id) = setup(&db, "linkedin.com/in/jane");
+
+        db.activities()
+            .record(&lead_id, &scrape_id, &[reaction("r1")])
+            .unwrap();
+
+        let page = db.activities().feed(&FeedQuery::default(), 10).unwrap();
+        let [activity] = page.activities.try_into().unwrap();
+        assert_eq!(activity.kind, Kind::Reaction);
+        assert_eq!(activity.text, None);
+        assert_eq!(activity.lead_url, "https://www.linkedin.com/in/jane");
+        let target = activity.target.unwrap();
+        assert_eq!(target.author.as_deref(), Some("Acme"));
+        assert_eq!(target.text.as_deref(), Some("We raised!"));
+    }
+
+    #[test]
+    fn stores_nothing_when_one_activity_is_invalid() {
+        let db = Database::open_in_memory().unwrap();
+        let (lead_id, scrape_id) = setup(&db, "linkedin.com/in/jane");
+        let mut invalid = post("b");
+        invalid.raw = "not json".to_string();
+
+        assert!(
+            db.activities()
+                .record(&lead_id, &scrape_id, &[post("a"), invalid])
+                .is_err()
+        );
+        assert!(
+            db.activities()
+                .feed(&FeedQuery::default(), 10)
+                .unwrap()
+                .activities
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn pages_through_the_feed_newest_first() {
+        let db = Database::open_in_memory().unwrap();
+        let (lead_id, scrape_id) = setup(&db, "linkedin.com/in/jane");
+        let found = [post("1"), post("2"), post("3")];
+        db.activities()
+            .record(&lead_id, &scrape_id, &found)
+            .unwrap();
+
+        let first = db.activities().feed(&FeedQuery::default(), 2).unwrap();
+        assert_eq!(ids(&first), vec!["3", "2"]);
+
+        let query = FeedQuery {
+            from: first.next.clone(),
+            ..FeedQuery::default()
+        };
+        let last = db.activities().feed(&query, 2).unwrap();
+        assert_eq!(ids(&last), vec!["1"]);
+        assert_eq!(last.next, None);
+    }
+
+    #[test]
+    fn narrows_the_feed_by_kind_and_lead() {
+        let db = Database::open_in_memory().unwrap();
+        let (jane, jane_scrape) = setup(&db, "linkedin.com/in/jane");
+        let (john, john_scrape) = setup(&db, "linkedin.com/in/john");
+        db.activities()
+            .record(&jane, &jane_scrape, &[post("p1"), reaction("r1")])
+            .unwrap();
+        db.activities()
+            .record(&john, &john_scrape, &[post("p2")])
+            .unwrap();
+
+        let reactions = FeedQuery {
+            kind: Some(Kind::Reaction),
+            ..FeedQuery::default()
+        };
+        assert_eq!(
+            db.activities()
+                .feed(&reactions, 10)
+                .unwrap()
+                .activities
+                .len(),
+            1
+        );
+
+        let johns = FeedQuery {
+            lead_id: Some(john.clone()),
+            ..FeedQuery::default()
+        };
+        assert_eq!(ids(&db.activities().feed(&johns, 10).unwrap()), vec!["p2"]);
+    }
+
+    #[test]
+    fn leaves_removed_leads_out_of_the_feed() {
+        let db = Database::open_in_memory().unwrap();
+        let (lead_id, scrape_id) = setup(&db, "linkedin.com/in/jane");
+        db.activities()
+            .record(&lead_id, &scrape_id, &[post("a")])
+            .unwrap();
+
+        db.leads().remove(&lead_id).unwrap();
+
+        assert!(
+            db.activities()
+                .feed(&FeedQuery::default(), 10)
+                .unwrap()
+                .activities
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn reads_the_window_query_strictly() {
+        let query: FeedQuery =
+            serde_json::from_str(r#"{"kind":"comment","leadId":null,"from":null}"#).unwrap();
+        assert_eq!(query.kind, Some(Kind::Comment));
+
+        assert!(serde_json::from_str::<FeedQuery>(r#"{"kind":"like"}"#).is_err());
+        assert!(serde_json::from_str::<FeedQuery>(r#"{"limit":5}"#).is_err());
+    }
+}

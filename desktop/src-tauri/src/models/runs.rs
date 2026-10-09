@@ -1,0 +1,274 @@
+//! Monitor runs: one pass over every lead, at a schedule slot or on demand.
+
+use std::sync::MutexGuard;
+
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::Serialize;
+
+use crate::db::{new_id, now};
+use crate::models::text_enum;
+
+/// What started a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trigger {
+    /// The 8am or 1pm schedule.
+    Scheduled,
+    /// The "Run now" button.
+    Manual,
+}
+
+text_enum!(Trigger {
+    Scheduled => "scheduled",
+    Manual => "manual",
+});
+
+/// Where a run is. `Partial`: some of its scrapes failed and the rest succeeded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Running,
+    Succeeded,
+    Partial,
+    Failed,
+}
+
+text_enum!(Status {
+    Running => "running",
+    Succeeded => "succeeded",
+    Partial => "partial",
+    Failed => "failed",
+});
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Run {
+    pub id: String,
+    pub trigger: Trigger,
+    /// The schedule slot it covers, as local wall-clock time ("2026-10-10T08:00"); `None` for a
+    /// manual run.
+    pub slot: Option<String>,
+    pub status: Status,
+    pub started_at: i64,
+    pub finished_at: Option<i64>,
+}
+
+impl Run {
+    fn from_row(row: &Row) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get("id")?,
+            trigger: row.get("trigger")?,
+            slot: row.get("slot")?,
+            status: row.get("status")?,
+            started_at: row.get("started_at")?,
+            finished_at: row.get("finished_at")?,
+        })
+    }
+}
+
+pub struct Runs<'a> {
+    connection: MutexGuard<'a, Connection>,
+}
+
+impl<'a> Runs<'a> {
+    pub(crate) fn new(connection: MutexGuard<'a, Connection>) -> Self {
+        Self { connection }
+    }
+
+    /// Starts a run: a scheduled one for `Some(slot)`, a manual one for `None`.
+    pub fn start(&self, slot: Option<&str>) -> rusqlite::Result<Run> {
+        let trigger = match slot {
+            Some(_) => Trigger::Scheduled,
+            None => Trigger::Manual,
+        };
+        self.connection.query_row(
+            "INSERT INTO runs (id, trigger, slot, started_at) VALUES (?1, ?2, ?3, ?4) RETURNING *",
+            params![new_id(), trigger, slot, now()],
+            Run::from_row,
+        )
+    }
+
+    /// Ends a running run with its outcome. False when no running run has this id (it already
+    /// finished).
+    pub fn finish(&self, id: &str, status: Status) -> rusqlite::Result<bool> {
+        let changed = self.connection.execute(
+            "UPDATE runs SET status = ?2, finished_at = ?3 WHERE id = ?1 AND status = 'running'",
+            params![id, status, now()],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Fails every run still marked running. Called at launch: a run left running then was cut
+    /// short when the app quit or crashed, and would otherwise stay "running" for ever and stop
+    /// the scheduler from starting another. Returns how many it failed.
+    pub fn fail_interrupted(&self) -> rusqlite::Result<usize> {
+        self.connection.execute(
+            "UPDATE runs SET status = 'failed', finished_at = ?1 WHERE status = 'running'",
+            [now()],
+        )
+    }
+
+    /// The run in progress, if any.
+    pub fn running(&self) -> rusqlite::Result<Option<Run>> {
+        self.connection
+            .query_row(
+                "SELECT * FROM runs WHERE status = 'running' ORDER BY started_at DESC LIMIT 1",
+                [],
+                Run::from_row,
+            )
+            .optional()
+    }
+
+    /// The runs of one schedule slot, oldest first: none until the scheduler has tried it, and
+    /// more than one when an attempt failed and was retried.
+    pub fn for_slot(&self, slot: &str) -> rusqlite::Result<Vec<Run>> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT * FROM runs WHERE slot = ?1 ORDER BY started_at, rowid")?;
+        let rows = statement.query_map([slot], Run::from_row)?;
+        rows.collect()
+    }
+
+    /// The latest `limit` runs, newest first.
+    pub fn recent(&self, limit: u32) -> rusqlite::Result<Vec<Run>> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT * FROM runs ORDER BY started_at DESC, rowid DESC LIMIT ?1")?;
+        let rows = statement.query_map([limit], Run::from_row)?;
+        rows.collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::Database;
+
+    const SLOT: &str = "2026-10-10T08:00";
+
+    #[test]
+    fn starts_scheduled_and_manual_runs() {
+        let db = Database::open_in_memory().unwrap();
+
+        let scheduled = db.runs().start(Some(SLOT)).unwrap();
+        let manual = db.runs().start(None).unwrap();
+
+        assert_eq!(scheduled.trigger, Trigger::Scheduled);
+        assert_eq!(scheduled.slot.as_deref(), Some(SLOT));
+        assert_eq!(scheduled.status, Status::Running);
+        assert_eq!(scheduled.finished_at, None);
+        assert_eq!(manual.trigger, Trigger::Manual);
+        assert_eq!(manual.slot, None);
+    }
+
+    #[test]
+    fn finishes_a_run_once() {
+        let db = Database::open_in_memory().unwrap();
+        let run = db.runs().start(None).unwrap();
+
+        assert!(db.runs().finish(&run.id, Status::Partial).unwrap());
+        assert!(!db.runs().finish(&run.id, Status::Failed).unwrap());
+
+        let [finished] = db.runs().recent(1).unwrap().try_into().unwrap();
+        assert_eq!(finished.status, Status::Partial);
+        assert!(finished.finished_at.is_some());
+    }
+
+    #[test]
+    fn knows_the_run_in_progress() {
+        let db = Database::open_in_memory().unwrap();
+        assert_eq!(db.runs().running().unwrap(), None);
+
+        let run = db.runs().start(None).unwrap();
+        assert_eq!(db.runs().running().unwrap(), Some(run.clone()));
+
+        db.runs().finish(&run.id, Status::Succeeded).unwrap();
+        assert_eq!(db.runs().running().unwrap(), None);
+    }
+
+    #[test]
+    fn fails_runs_interrupted_by_a_quit() {
+        let db = Database::open_in_memory().unwrap();
+        db.runs().start(Some(SLOT)).unwrap();
+        db.runs().start(None).unwrap();
+
+        assert_eq!(db.runs().fail_interrupted().unwrap(), 2);
+        assert_eq!(db.runs().running().unwrap(), None);
+        assert_eq!(db.runs().fail_interrupted().unwrap(), 0);
+    }
+
+    #[test]
+    fn lists_the_runs_of_a_slot() {
+        let db = Database::open_in_memory().unwrap();
+        let first = db.runs().start(Some(SLOT)).unwrap();
+        db.runs().finish(&first.id, Status::Failed).unwrap();
+        let retry = db.runs().start(Some(SLOT)).unwrap();
+        db.runs().start(Some("2026-10-10T13:00")).unwrap();
+        db.runs().start(None).unwrap();
+
+        let ids: Vec<String> = db
+            .runs()
+            .for_slot(SLOT)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+
+        assert_eq!(ids, vec![first.id, retry.id]);
+    }
+
+    #[test]
+    fn lists_recent_runs_newest_first() {
+        let db = Database::open_in_memory().unwrap();
+        let older = db.runs().start(None).unwrap();
+        let newer = db.runs().start(None).unwrap();
+
+        let ids: Vec<String> = db
+            .runs()
+            .recent(5)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+
+        assert_eq!(ids, vec![newer.id, older.id]);
+    }
+
+    #[test]
+    fn rejects_a_slot_that_is_not_a_local_time() {
+        let db = Database::open_in_memory().unwrap();
+
+        assert!(db.runs().start(Some("tomorrow morning")).is_err());
+    }
+
+    #[test]
+    fn stores_enums_as_kebab_case_text() {
+        let db = Database::open_in_memory().unwrap();
+        let run = db.runs().start(None).unwrap();
+
+        let (trigger, status): (String, String) = db
+            .connection()
+            .query_row(
+                "SELECT trigger, status FROM runs WHERE id = ?1",
+                [&run.id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+
+        assert_eq!((trigger.as_str(), status.as_str()), ("manual", "running"));
+    }
+
+    #[test]
+    fn refuses_text_that_is_no_enum_value() {
+        use rusqlite::types::{FromSql, ValueRef};
+
+        assert!(Trigger::column_result(ValueRef::Text(b"cron")).is_err());
+        assert!(Status::column_result(ValueRef::Text(b"done")).is_err());
+    }
+
+    #[test]
+    fn sends_enums_to_the_window_as_kebab_case_text() {
+        assert_eq!(
+            serde_json::to_string(&Status::Succeeded).unwrap(),
+            r#""succeeded""#
+        );
+    }
+}

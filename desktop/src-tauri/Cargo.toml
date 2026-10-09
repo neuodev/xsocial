@@ -17,6 +17,12 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# SQLite. `bundled` compiles SQLite into the app instead of using the system's copy, so macOS
+# and Windows run the same version, new enough for STRICT tables (3.37+).
+rusqlite = { version = "0.40.2", features = ["bundled"] }
+uuid = { version = "1.27.0", features = ["v4"] }
+url = "2.5.8"
+percent-encoding = "2.3.2"
 
 # Smallest, fastest release binary: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
