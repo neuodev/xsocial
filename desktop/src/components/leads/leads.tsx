@@ -20,8 +20,8 @@ export function Leads() {
 	);
 }
 
-// Takes one or many profile links, one per line or separated by commas or spaces, as copied
-// from a spreadsheet column.
+// Takes a profile link, added with Enter or the button. Several pasted at once, separated by
+// spaces or commas, are all added: the native side splits them.
 function AddForm({ onAdded }: { onAdded: () => void }) {
 	const [text, setText] = useState("");
 	const [result, setResult] = useState<Added | null>(null);
@@ -40,23 +40,25 @@ function AddForm({ onAdded }: { onAdded: () => void }) {
 			onSubmit={submit}
 			className="flex flex-col gap-3 rounded-md border border-hairline bg-canvas-elevated p-5"
 		>
-			<label htmlFor="profiles" className="text-label-sm text-ink">
-				LinkedIn profiles
+			<label htmlFor="profile" className="text-label-sm text-ink">
+				LinkedIn profile
 			</label>
-			<textarea
-				id="profiles"
-				rows={3}
-				value={text}
-				onChange={(event) => setText(event.currentTarget.value)}
-				placeholder="https://www.linkedin.com/in/jane-doe"
-				className="rounded-sm border border-hairline bg-canvas-elevated px-3 py-2 font-mono text-body-md text-ink placeholder:text-faint"
-			/>
-			<div className="flex items-center gap-3">
+			<div className="flex gap-3">
+				<input
+					id="profile"
+					type="text"
+					inputMode="url"
+					autoComplete="off"
+					value={text}
+					onChange={(event) => setText(event.currentTarget.value)}
+					placeholder="https://www.linkedin.com/in/jane-doe"
+					className="h-8 flex-1 rounded-sm border border-hairline bg-canvas-elevated px-3 font-mono text-body-md text-ink placeholder:text-faint"
+				/>
 				<Button variant="primary" type="submit" disabled={text.trim() === ""}>
 					Add
 				</Button>
-				<AddResult result={result} />
 			</div>
+			<AddResult result={result} />
 		</form>
 	);
 }
