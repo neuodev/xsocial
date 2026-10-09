@@ -106,6 +106,13 @@ impl<'a> Runs<'a> {
         )
     }
 
+    /// The run with this id; `None` for an unknown id.
+    pub fn get(&self, id: &str) -> rusqlite::Result<Option<Run>> {
+        self.connection
+            .query_row("SELECT * FROM runs WHERE id = ?1", [id], Run::from_row)
+            .optional()
+    }
+
     /// The run in progress, if any.
     pub fn running(&self) -> rusqlite::Result<Option<Run>> {
         self.connection
@@ -167,9 +174,10 @@ mod tests {
         assert!(db.runs().finish(&run.id, Status::Partial).unwrap());
         assert!(!db.runs().finish(&run.id, Status::Failed).unwrap());
 
-        let [finished] = db.runs().recent(1).unwrap().try_into().unwrap();
+        let finished = db.runs().get(&run.id).unwrap().unwrap();
         assert_eq!(finished.status, Status::Partial);
         assert!(finished.finished_at.is_some());
+        assert_eq!(db.runs().get("nope").unwrap(), None);
     }
 
     #[test]

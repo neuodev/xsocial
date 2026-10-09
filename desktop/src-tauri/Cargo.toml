@@ -23,6 +23,9 @@ rusqlite = { version = "0.40.2", features = ["bundled"] }
 uuid = { version = "1.27.0", features = ["v4"] }
 url = "2.5.8"
 percent-encoding = "2.3.2"
+reqwest = { version = "0.13.5", features = ["json", "query"] }
+tokio = { version = "1.53.2", features = ["sync", "time"] }
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 
 # Smallest, fastest release binary: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
@@ -31,3 +34,6 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+[dev-dependencies]
+tokio = { version = "1.53.2", features = ["macros", "rt"] }
