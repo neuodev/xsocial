@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+	<title>Xsocial</title>
+	<!-- The app icon on Apple's grid: an 824px rounded tile, centred on a transparent 1024px
+	     canvas, holding the white mark at half the tile's width (as on avatar.png). -->
+	<rect x="100" y="100" width="824" height="824" rx="185" fill="#171717"/>
+	<g transform="translate(306 323.94) scale(4.99618)">
+		<path fill="#ffffff" d="M10.768 0L36.231 37.642L10.768 75.284L0 68L20.536 37.642L0 7.284ZM71.695 0L46.232 37.642L71.695 75.284L82.463 68L61.927 37.642L82.463 7.284Z"/>
+	</g>
+</svg>

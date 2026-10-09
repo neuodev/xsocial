@@ -1,0 +1,37 @@
+# Brand
+
+The X mark, shared with xhire (`../xhire/brand`): two chevrons meeting in the middle.
+
+Each folder holds one colour: `black` (#171717, for light backgrounds) and `white` (#ffffff,
+for dark ones).
+
+- `mark.svg`: the mark alone, outlined, so it needs no font.
+- `avatar.png`: the mark on a 1024px square tile, safe for a circle crop.
+
+`icon.svg`, at the top level, is the desktop app's icon: the white mark on an ink tile with
+rounded corners and a transparent margin, on Apple's 824-in-1024 grid, so it sits in the Dock
+like the other apps (macOS frames a full-bleed square icon in grey).
+
+## Where the desktop app uses it
+
+- **App icon** (Dock, taskbar, installers): `icon.svg`. Operating systems show one app icon
+  whatever the theme, and the ink tile reads on light and dark Docks and taskbars alike.
+  Regenerate every size after a change with `pnpm desktop tauri -- icon ../brand/icon.svg`,
+  then delete the `android/` and `ios/` folders it also writes.
+- **Menu-bar and tray icon**: `desktop/src-tauri/icons/tray/{black,white}.png`, the mark on a
+  transparent 64px square, rendered from `mark.svg`:
+
+  ```sh
+  rsvg-convert -w 58 -h 53 --page-width 64 --page-height 64 --left 3 --top 5.5 \
+    brand/black/mark.svg -o desktop/src-tauri/icons/tray/black.png
+  ```
+
+  macOS gets the black one as a template image and recolours it for light and dark menu bars;
+  Windows gets white on a dark taskbar and black on a light one (`desktop/src-tauri/src/lib.rs`).
+- **In the window**: the black mark beside "Xsocial" (`desktop/src/components/logo.tsx`).
+
+## Rules
+
+- Keep clear space around the logo of at least half the mark's height.
+- Do not use the mark below 12px.
+- Never mirror, rotate, recolour or close the gap between the chevrons.

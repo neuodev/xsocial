@@ -1,4 +1,4 @@
-//! The xsocial desktop app. Native code does the work (the database, Apify, the schedule); the
+//! The Xsocial desktop app. Native code does the work (the database, Apify, the schedule); the
 //! window only renders, through the commands in `commands.rs`.
 //!
 //! The app lives in the menu bar (the system tray on Windows) and starts at login, so the 8am
@@ -16,9 +16,10 @@ mod sources;
 
 use std::sync::Arc;
 
+use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{App, AppHandle, Emitter, Manager, RunEvent, WindowEvent};
+use tauri::{App, AppHandle, Emitter, Manager, RunEvent, Theme, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 
 use crate::commands::AppState;
@@ -31,6 +32,14 @@ const HIDDEN: &str = "--hidden";
 
 /// The event that tells the window to fetch again: a lead, a run or the feed changed.
 const CHANGED: &str = "monitor-changed";
+
+/// The tray icon's id, to find it again when the theme changes.
+const TRAY: &str = "main";
+
+/// The X mark on a transparent square (brand/README.md), compiled into the app: black for light
+/// menu bars and taskbars, white for dark ones.
+const MARK_BLACK: &[u8] = include_bytes!("../icons/tray/black.png");
+const MARK_WHITE: &[u8] = include_bytes!("../icons/tray/white.png");
 
 // The app's entry point, shared by the desktop binary (main.rs) and the mobile targets.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -48,12 +57,20 @@ pub fn run() {
         ))
         .plugin(tauri_plugin_opener::init())
         .setup(setup)
-        .on_window_event(|window, event| {
+        .on_window_event(|window, event| match event {
             // Closing hides the window; the app keeps running for the schedule.
-            if let WindowEvent::CloseRequested { api, .. } = event {
+            WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 let _ = window.hide();
             }
+            // The system switched between light and dark: recolour the tray's mark to match.
+            WindowEvent::ThemeChanged(theme) => {
+                if let (Some(tray), Ok(icon)) = (window.app_handle().tray_by_id(TRAY), mark(*theme))
+                {
+                    let _ = tray.set_icon(Some(icon));
+                }
+            }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             commands::leads,
@@ -114,14 +131,23 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
 
 // The menu-bar / tray icon and its menu: open the window, run now, quit.
 fn tray(app: &App) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "Open xsocial", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "Open Xsocial", true, None::<&str>)?;
     let run = MenuItem::with_id(app, "run", "Run now", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit xsocial", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit Xsocial", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &run, &separator, &quit])?;
 
-    let mut builder = TrayIconBuilder::new()
-        .tooltip("xsocial")
+    let theme = app
+        .get_webview_window("main")
+        .and_then(|window| window.theme().ok())
+        .unwrap_or(Theme::Light);
+
+    TrayIconBuilder::with_id(TRAY)
+        .icon(mark(theme)?)
+        // macOS recolours a template image itself, black on a light menu bar and white on a
+        // dark one, so there the black mark is always right.
+        .icon_as_template(cfg!(target_os = "macos"))
+        .tooltip("Xsocial")
         .menu(&menu)
         // Windows convention: a left click opens the window, a right click the menu. On
         // macOS, any click opens the menu.
@@ -144,12 +170,17 @@ fn tray(app: &App) -> tauri::Result<()> {
             {
                 show(tray.app_handle());
             }
-        });
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
-    }
-    builder.build(app)?;
+        })
+        .build(app)?;
     Ok(())
+}
+
+// The tray's mark for a theme: white on dark, black on light. On macOS always the black one,
+// which the menu bar recolours as a template image.
+fn mark(theme: Theme) -> tauri::Result<Image<'static>> {
+    let white = theme == Theme::Dark && !cfg!(target_os = "macos");
+    let bytes = if white { MARK_WHITE } else { MARK_BLACK };
+    Image::from_bytes(bytes)
 }
 
 // Brings the window forward: shown, restored if minimised, focused.

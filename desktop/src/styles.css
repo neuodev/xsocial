@@ -1,0 +1,69 @@
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+@import "tailwindcss";
+
+/* DESIGN.md's tokens, as Tailwind utilities: `bg-canvas`, `text-ink`, `border-hairline`,
+   `rounded-sm` (6px), `text-heading-lg`, `font-mono`. Use these, never ad-hoc values. */
+@theme {
+	--color-*: initial;
+	--color-white: #ffffff;
+	--color-primary: #171717;
+	--color-on-primary: #ffffff;
+	--color-ink: #171717;
+	--color-body: #4d4d4d;
+	--color-mute: #8f8f8f;
+	--color-faint: #a1a1a1;
+	--color-hairline: #ebebeb;
+	--color-hairline-soft: #f2f2f2;
+	--color-canvas: #fafafa;
+	--color-canvas-elevated: #ffffff;
+	--color-link: #0070f3;
+	--color-link-deep: #0761d1;
+	--color-link-soft: #d3e5ff;
+	--color-error: #ee0000;
+	--color-error-deep: #c50000;
+	--color-warning: #f5a623;
+	--color-warning-soft: #ffefcf;
+	--color-warning-deep: #ab570a;
+
+	--font-sans: "Geist Variable", Arial, sans-serif;
+	--font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+	--radius-*: initial;
+	--radius-sm: 6px;
+	--radius-md: 12px;
+	--radius-lg: 16px;
+	--radius-pill: 100px;
+	--radius-full: 9999px;
+
+	--text-heading-lg: 32px;
+	--text-heading-lg--line-height: 40px;
+	--text-heading-lg--letter-spacing: -1.28px;
+	--text-heading-lg--font-weight: 600;
+	--text-heading-md: 20px;
+	--text-heading-md--line-height: 28px;
+	--text-heading-md--letter-spacing: -0.4px;
+	--text-heading-md--font-weight: 600;
+	--text-label-sm: 14px;
+	--text-label-sm--line-height: 20px;
+	--text-label-sm--letter-spacing: -0.28px;
+	--text-label-sm--font-weight: 500;
+	--text-eyebrow: 12px;
+	--text-eyebrow--line-height: 16px;
+	--text-eyebrow--font-weight: 500;
+	--text-body-lg: 16px;
+	--text-body-lg--line-height: 24px;
+	--text-body-md: 14px;
+	--text-body-md--line-height: 20px;
+	--text-body-sm: 12px;
+	--text-body-sm--line-height: 16px;
+	--text-button-md: 14px;
+	--text-button-md--line-height: 20px;
+	--text-button-md--font-weight: 500;
+
+	--shadow-whisper: 0px 1px 1px rgba(0, 0, 0, 0.04);
+}
+
+body {
+	@apply bg-canvas font-sans text-body-md text-body antialiased;
+}

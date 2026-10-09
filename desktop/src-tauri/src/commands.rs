@@ -168,8 +168,11 @@ pub fn set_launch_at_login(
     Ok(state.db.settings().set_launch_at_login(enabled)?)
 }
 
-/// Makes the operating system's login item match `enabled`.
+/// Makes the operating system's login item match `enabled`. A dev build (`pnpm desktop dev`)
+/// only ever removes it: it runs from target/debug and changes with every rebuild, so logging in
+/// would start a stale development copy next to the real app.
 pub fn apply_launch_at_login(app: &AppHandle, enabled: bool) -> Result<()> {
+    let enabled = enabled && !cfg!(debug_assertions);
     let autolaunch = app.autolaunch();
     let applied = if enabled {
         autolaunch.enable()

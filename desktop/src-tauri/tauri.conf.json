@@ -1,6 +1,6 @@
 {
 	"$schema": "https://schema.tauri.app/config/2",
-	"productName": "xsocial",
+	"productName": "Xsocial",
 	"version": "0.1.0",
 	"identifier": "net.neuodev.xsocial",
 	"build": {
@@ -13,7 +13,7 @@
 		"windows": [
 			{
 				"label": "main",
-				"title": "xsocial",
+				"title": "Xsocial",
 				"width": 1200,
 				"height": 800,
 				"minWidth": 720,
