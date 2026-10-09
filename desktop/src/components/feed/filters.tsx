@@ -1,4 +1,5 @@
 import { KINDS, type Kind, type Lead } from "@/api";
+import { Select } from "@/components/common/select";
 import { leadLabel } from "@/format";
 import type { Loaded } from "@/hooks/command";
 
@@ -54,7 +55,7 @@ function Pill({ label, active, onClick }: { label: string; active: boolean; onCl
 	);
 }
 
-// Every lead, or one. The empty option stands for every lead.
+// Every lead, or one, picked from a list with a search box: nothing chosen means every lead.
 function LeadSelect({
 	leadId,
 	onLead,
@@ -65,21 +66,16 @@ function LeadSelect({
 	leads: Loaded<Lead[]>;
 }) {
 	if (leads.state !== "ready" || leads.data.length === 0) return null;
+	const options = leads.data.map((lead) => ({ value: lead.id, label: leadLabel(lead) }));
 	return (
-		<select
+		<Select
 			aria-label="Lead"
-			className="ms-auto h-8 rounded-sm border border-hairline bg-canvas-elevated px-2 text-body-md text-ink"
-			value={leadId ?? ""}
-			onChange={(event) => onLead(event.currentTarget.value || null)}
-		>
-			<option value="">Every lead</option>
-			{leads.data.map((lead) => (
-				<LeadOption key={lead.id} lead={lead} />
-			))}
-		</select>
+			className="ms-auto w-56"
+			value={leadId}
+			options={options}
+			onChange={onLead}
+			placeholder="Every lead"
+			clearable
+		/>
 	);
-}
-
-function LeadOption({ lead }: { lead: Lead }) {
-	return <option value={lead.id}>{leadLabel(lead)}</option>;
 }

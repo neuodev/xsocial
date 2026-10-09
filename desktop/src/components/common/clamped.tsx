@@ -28,8 +28,10 @@ export function Clamped({
 	}, [open]);
 
 	const clamp = open ? "" : CLAMPS[lines];
+	// The wrapper takes the text's direction too, so the toggle sits under the text's start: the
+	// right for Arabic, the left for English.
 	return (
-		<div>
+		<div dir="auto">
 			<p ref={ref} dir="auto" className={`whitespace-pre-line ${clamp} ${className}`}>
 				{text}
 			</p>
