@@ -23,6 +23,7 @@ use rusqlite::Connection;
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_init.sql"),
     include_str!("../migrations/0002_mcp.sql"),
+    include_str!("../migrations/0003_no_mcp_token.sql"),
 ];
 
 /// The open database, shared by the commands the window calls and the background monitor.
@@ -129,38 +130,37 @@ mod tests {
         assert_eq!(pragma(&db, "user_version"), latest());
     }
 
-    // A database from before 0002 (an install of the first version) keeps its settings when the
-    // settings table is rebuilt, and accepts the new key afterwards.
+    // A database at 0002, with the MCP token it allowed saved, keeps its Apify token through the
+    // settings table's rebuild in 0003 and loses the MCP token, whose key is no longer allowed.
     #[test]
-    fn upgrades_an_existing_database_keeping_its_rows() {
+    fn upgrades_an_existing_database_keeping_its_settings() {
         let mut connection = Connection::open_in_memory().unwrap();
+        for sql in MIGRATIONS.iter().take(2) {
+            connection.execute_batch(sql).unwrap();
+        }
+        connection.pragma_update(None, "user_version", 2).unwrap();
         connection
-            .execute_batch(MIGRATIONS.first().unwrap())
-            .unwrap();
-        connection.pragma_update(None, "user_version", 1).unwrap();
-        connection
-            .execute(
-                "INSERT INTO settings (key, value) VALUES ('apify-token', 'apify_api_1')",
-                [],
+            .execute_batch(
+                "INSERT INTO settings (key, value) VALUES ('apify-token', 'apify_api_1');
+                 INSERT INTO settings (key, value) VALUES ('mcp-token', 'xsocial_1');",
             )
             .unwrap();
 
         migrate(&mut connection).unwrap();
 
-        let token: String = connection
-            .query_row(
-                "SELECT value FROM settings WHERE key = 'apify-token'",
-                [],
-                |row| row.get(0),
-            )
+        let keys: Vec<String> = connection
+            .prepare("SELECT key || '=' || value FROM settings ORDER BY key")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
             .unwrap();
-        assert_eq!(token, "apify_api_1");
-        connection
-            .execute(
-                "INSERT INTO settings (key, value) VALUES ('mcp-token', 'x')",
-                [],
-            )
-            .unwrap();
+        assert_eq!(keys, ["apify-token=apify_api_1"]);
+        let refused = connection.execute(
+            "INSERT INTO settings (key, value) VALUES ('mcp-token', 'x')",
+            [],
+        );
+        assert!(refused.is_err());
     }
 
     #[test]

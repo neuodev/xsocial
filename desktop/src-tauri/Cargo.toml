@@ -29,13 +29,15 @@ uuid = { version = "1.27.0", features = ["v4"] }
 url = "2.5.8"
 percent-encoding = "2.3.2"
 reqwest = { version = "0.13.5", features = ["json", "query"] }
-tokio = { version = "1.53.2", features = ["net", "rt", "sync", "time"] }
+tokio = { version = "1.53.2", features = ["io-std", "io-util", "macros", "net", "rt", "sync", "time"] }
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 tauri-plugin-autostart = "2.7.0"
 tauri-plugin-single-instance = "2.5.2"
 tauri-plugin-opener = "2.7.0"
-rmcp = { version = "3.5.1", features = ["server", "macros", "transport-streamable-http-server", "transport-io", "client", "transport-streamable-http-client-reqwest"] }
-axum = "0.8.9"
+# The official MCP SDK, server side only: the app serves MCP over a local socket (src/mcp.rs),
+# which `xsocial --mcp` pipes Claude Desktop's stdio into (src/bridge.rs).
+rmcp = { version = "3.5.1", default-features = false, features = ["server", "macros"] }
+# The JSON Schemas of the MCP tools' arguments and results, which Claude reads.
 schemars = "1"
 
 # Smallest, fastest release binary: https://tauri.app/concept/size/#cargo-configuration
@@ -45,6 +47,3 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
-
-[dev-dependencies]
-tokio = { version = "1.53.2", features = ["macros", "rt"] }

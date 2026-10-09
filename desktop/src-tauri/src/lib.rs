@@ -9,6 +9,7 @@ mod apify;
 mod bridge;
 mod commands;
 mod db;
+mod ipc;
 mod mcp;
 mod models;
 mod monitor;
@@ -39,7 +40,7 @@ pub fn run_mcp_bridge() -> Result<(), Box<dyn std::error::Error>> {
 
 /// Passed by the login item, so an app started at login stays in the tray instead of opening
 /// its window on the user.
-const HIDDEN: &str = "--hidden";
+pub(crate) const HIDDEN: &str = "--hidden";
 
 /// The event that tells the window to fetch again: a lead, a run or the feed changed.
 const CHANGED: &str = "monitor-changed";

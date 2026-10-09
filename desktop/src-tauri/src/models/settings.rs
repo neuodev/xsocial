@@ -10,13 +10,11 @@ use crate::models::text_enum;
 enum Key {
     ApifyToken,
     LaunchAtLogin,
-    McpToken,
 }
 
 text_enum!(Key {
     ApifyToken => "apify-token",
     LaunchAtLogin => "launch-at-login",
-    McpToken => "mcp-token",
 });
 
 pub struct Settings<'a> {
@@ -46,28 +44,6 @@ impl<'a> Settings<'a> {
     /// without it ever leaving the native side in full; `None` until one is saved. See [`hint`].
     pub fn apify_token_hint(&self) -> rusqlite::Result<Option<String>> {
         Ok(self.apify_token()?.as_deref().map(hint))
-    }
-
-    /// The token MCP clients present to the app's MCP server (src/mcp.rs), created the first
-    /// time it is asked for and then kept, so a client set up once keeps working. 64 random hex
-    /// characters after an `xsocial_` prefix.
-    pub fn mcp_token(&self) -> rusqlite::Result<String> {
-        let fresh = format!(
-            "xsocial_{}{}",
-            uuid::Uuid::new_v4().simple(),
-            uuid::Uuid::new_v4().simple()
-        );
-        // Inserting only when absent, then reading back, keeps the first token even when two
-        // callers ask at once.
-        self.db.connection().execute(
-            "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO NOTHING",
-            params![Key::McpToken, fresh],
-        )?;
-        self.db.connection().query_row(
-            "SELECT value FROM settings WHERE key = ?1",
-            [Key::McpToken],
-            |row| row.get(0),
-        )
     }
 
     /// Whether the app starts when the user logs in, so the 8am and 1pm runs happen without
@@ -189,18 +165,6 @@ mod tests {
 
         let shown = db.settings().apify_token_hint().unwrap();
         assert_eq!(shown.as_deref(), Some("apify_api_4b…NoP6"));
-    }
-
-    #[test]
-    fn creates_the_mcp_token_once_and_keeps_it() {
-        let db = Database::open_in_memory().unwrap();
-
-        let first = db.settings().mcp_token().unwrap();
-        let again = db.settings().mcp_token().unwrap();
-
-        assert_eq!(first, again);
-        assert!(first.starts_with("xsocial_"));
-        assert_eq!(first.len(), "xsocial_".len() + 64);
     }
 
     #[test]

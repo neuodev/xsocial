@@ -1,42 +1,26 @@
-//! The app's MCP server, so Claude (Desktop chat, Cowork, Code) can see and drive everything the
+//! The app's MCP server, so Claude Desktop (chat and Cowork) can see and drive everything the
 //! window can: leads, the activity feed, runs and their scrapes, the schedule, the settings.
 //!
-//! It is served over HTTP on this computer only (`http://127.0.0.1:47710/mcp`) while the app
-//! runs, and every request must carry the app's MCP token (`Authorization: Bearer <token>`):
-//! 127.0.0.1 is reachable by every program on the computer, and these tools spend Apify credit
-//! and change the app's setup. Claude Code connects to it directly; Desktop chat and Cowork
-//! start `xsocial --mcp` (src/bridge.rs), which forwards to it with the token read from the
-//! database, so they need no token in their config.
+//! It listens on a private channel only this user's account can open (src/ipc.rs) while the app
+//! runs. Claude Desktop starts `xsocial --mcp` (src/bridge.rs), which pipes Claude's stdio into
+//! that channel, so the config needs no token and nothing listens on the network.
 //!
 //! The tools are thin wrappers over `AppState` (src/state.rs), shared with the window, so what
 //! Claude changes shows in the window at once.
 
 use std::sync::Arc;
 
-use axum::extract::Request;
-use axum::http::{StatusCode, header};
-use axum::middleware::{self, Next};
-use axum::response::Response;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{Implementation, ServerCapabilities, ServerConfig};
-use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
-use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
-use rmcp::{Json, ServerHandler, tool, tool_handler, tool_router};
+use rmcp::{Json, ServerHandler, ServiceExt, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::ipc;
 use crate::models::activities::{FeedPage, FeedQuery, Kind};
 use crate::models::leads::Lead;
 use crate::state::{Added, AppState, Error, RunDetails, Status};
-
-/// The port the server listens on. Fixed, so a client set up once keeps finding it.
-pub const PORT: u16 = 47710;
-
-/// Where the server answers.
-pub fn url() -> String {
-    format!("http://127.0.0.1:{PORT}/mcp")
-}
 
 /// What the instructions tell Claude about the app, sent when a client connects.
 pub const INSTRUCTIONS: &str = "Xsocial monitors LinkedIn leads. The user keeps a list of leads \
@@ -279,8 +263,8 @@ impl ServerHandler for Server {
 }
 
 /// What the server says about itself when a client connects: its name and version, that it has
-/// tools, and the instructions. Shared with the bridge, which answers for the app.
-pub fn info() -> ServerConfig {
+/// tools, and the instructions.
+fn info() -> ServerConfig {
     ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
         .with_server_info(Implementation::new("xsocial", env!("CARGO_PKG_VERSION")))
         .with_instructions(INSTRUCTIONS)
@@ -299,8 +283,7 @@ pub struct Connection {
 }
 
 /// How to connect Claude to this app: the `claude_desktop_config.json` entry that starts this
-/// executable with `--mcp`. It carries no token (the bridge reads it from the database), so the
-/// MCP token never reaches the window.
+/// executable with `--mcp`, at its current path (so copy it again after moving the app).
 pub fn connection() -> Result<Connection, Error> {
     let executable = std::env::current_exe()
         .map_err(|error| Error(format!("could not find the app's executable: {error}")))?;
@@ -314,63 +297,28 @@ pub fn connection() -> Result<Connection, Error> {
     Ok(Connection { claude_desktop })
 }
 
-/// Serves MCP on 127.0.0.1:47710 for as long as the app runs. A failure to listen (another copy
-/// of the server already holds the port) is logged and leaves the rest of the app running.
+/// Serves MCP on the app's private channel (src/ipc.rs) for as long as the app runs: one MCP
+/// session per connection, each a Claude Desktop conversation's `xsocial --mcp`. A failure to
+/// listen is logged and leaves the rest of the app running.
 pub fn start(state: Arc<AppState>) {
     tauri::async_runtime::spawn(async move {
-        if let Err(error) = serve(state).await {
+        let listening = ipc::listen(move |stream| {
+            let server = Server::new(state.clone());
+            tauri::async_runtime::spawn(serve(server, stream));
+        });
+        if let Err(error) = listening.await {
             eprintln!("xsocial: the MCP server stopped: {error}");
         }
     });
 }
 
-async fn serve(state: Arc<AppState>) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let token = state.db.settings().mcp_token()?;
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", PORT)).await?;
-    axum::serve(listener, router(state, token)).await?;
-    Ok(())
-}
-
-/// The HTTP routes: MCP at /mcp, behind the token check.
-pub fn router(state: Arc<AppState>, token: String) -> axum::Router {
-    // Clients on the 2026-07-28 protocol get plain JSON answers; older ones get the standard
-    // event-stream framing (`data: {...}`), which every MCP client reads. A browser page's
-    // request carries an Origin, and no page's origin is allowed (403), so web pages cannot call
-    // the server even before the token check (401).
-    let config = StreamableHttpServerConfig::default()
-        .with_json_response(true)
-        .with_allowed_origins([format!("http://127.0.0.1:{PORT}")]);
-    let service: StreamableHttpService<Server, LocalSessionManager> = StreamableHttpService::new(
-        move || Ok(Server::new(state.clone())),
-        Default::default(),
-        config,
-    );
-    let expected = Arc::new(format!("Bearer {token}"));
-    axum::Router::new()
-        .nest_service("/mcp", service)
-        .layer(middleware::from_fn(move |request: Request, next: Next| {
-            let expected = expected.clone();
-            async move { authorize(&expected, request, next).await }
-        }))
-}
-
-// Lets a request through only with the right `Authorization` header, compared in constant time
-// so the token cannot be guessed a character at a time from response times.
-async fn authorize(expected: &str, request: Request, next: Next) -> Result<Response, StatusCode> {
-    let given = request
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    if !same(given.as_bytes(), expected.as_bytes()) {
-        return Err(StatusCode::UNAUTHORIZED);
+/// Runs one MCP session over a connection until the client hangs up. MCP's stdio framing (one
+/// JSON message per line) is what crosses it, as the bridge passes Claude Desktop's stdio through
+/// unchanged.
+pub async fn serve(server: Server, stream: Box<dyn ipc::Stream>) {
+    if let Ok(session) = server.serve(tokio::io::split(stream)).await {
+        let _ = session.waiting().await;
     }
-    Ok(next.run(request).await)
-}
-
-// Equal byte strings, taking the same time whatever their content.
-fn same(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0, |diff, (x, y)| diff | (x ^ y)) == 0
 }
 
 #[cfg(test)]
@@ -379,11 +327,41 @@ mod tests {
     use crate::state::tests::app;
 
     #[test]
-    fn compares_tokens_exactly() {
-        assert!(same(b"Bearer abc", b"Bearer abc"));
-        assert!(!same(b"Bearer abd", b"Bearer abc"));
-        assert!(!same(b"Bearer ab", b"Bearer abc"));
-        assert!(!same(b"", b"Bearer abc"));
+    fn instructions_name_the_tool_to_start_with() {
+        assert!(INSTRUCTIONS.contains("get_status"));
+        assert_eq!(info().server_info.name, "xsocial");
+    }
+
+    // A whole session as Claude Desktop holds it, one JSON message per line, over an in-memory
+    // pipe standing in for the socket: the handshake, then a tool call.
+    #[tokio::test]
+    async fn serves_a_session_over_a_stream() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let (state, _) = app();
+        state.add_leads("linkedin.com/in/jane").unwrap();
+        let (app_end, claude_end) = tokio::io::duplex(64 * 1024);
+        tokio::spawn(serve(Server::new(Arc::new(state)), Box::new(app_end)));
+        let (from_app, mut to_app) = tokio::io::split(claude_end);
+        let mut lines = BufReader::new(from_app).lines();
+
+        let initialize = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#;
+        to_app
+            .write_all(format!("{initialize}\n").as_bytes())
+            .await
+            .unwrap();
+        let hello: serde_json::Value =
+            serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+        let call = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_leads","arguments":{}}}
+"#;
+        to_app.write_all(call.as_bytes()).await.unwrap();
+        let answer: serde_json::Value =
+            serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+
+        assert_eq!(hello["result"]["serverInfo"]["name"], "xsocial");
+        let leads = &answer["result"]["structuredContent"]["leads"];
+        assert_eq!(leads[0]["linkedinUrl"], "https://www.linkedin.com/in/jane");
     }
 
     #[test]
@@ -469,14 +447,13 @@ mod tests {
     }
 
     #[test]
-    fn tells_claude_desktop_how_to_start_the_bridge_without_the_token() {
-        let (state, _) = app();
-        let token = state.db.settings().mcp_token().unwrap();
-
+    fn tells_claude_desktop_how_to_start_the_bridge() {
         let connection = connection().unwrap();
+        let config: serde_json::Value = serde_json::from_str(&connection.claude_desktop).unwrap();
+        let entry = &config["mcpServers"]["xsocial"];
 
-        assert!(connection.claude_desktop.contains("\"--mcp\""));
-        assert!(connection.claude_desktop.contains("\"xsocial\""));
-        assert!(!connection.claude_desktop.contains(&token));
+        assert_eq!(entry["args"], serde_json::json!(["--mcp"]));
+        let executable = std::env::current_exe().unwrap();
+        assert_eq!(entry["command"], executable.to_string_lossy().as_ref());
     }
 }
