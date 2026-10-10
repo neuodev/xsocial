@@ -1,5 +1,6 @@
 import { Logo } from "@xsocial/ui";
 
+import { CHANNELS, channelFor } from "@/channel";
 import { isPeopleSearch } from "@/linkedin";
 import { Profile } from "@/panel/profile";
 import { Search } from "@/panel/search";
@@ -9,13 +10,23 @@ import { useActiveTab } from "@/panel/tab";
 export function App() {
 	return (
 		<div className="flex min-h-screen flex-col">
-			<header className="border-b border-hairline px-4 py-3">
+			<header className="flex items-center gap-2 border-b border-hairline px-4 py-3">
 				<Logo />
+				<DevLabel />
 			</header>
 			<main className="flex-1 p-4">
 				<Current />
 			</main>
 		</div>
+	);
+}
+
+// "Dev" beside the logo in the dev copy of the extension (channel.ts), so its panel is never
+// mistaken for the installed one's when both are in Chrome.
+function DevLabel() {
+	if (channelFor(import.meta.env.MODE) !== CHANNELS.dev) return null;
+	return (
+		<span className="rounded-full border border-hairline px-2 text-eyebrow text-mute">Dev</span>
 	);
 }
 

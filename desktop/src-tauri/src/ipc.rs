@@ -4,7 +4,9 @@
 //!
 //! - macOS and Linux: a Unix socket, `mcp.sock` in the app's data folder, readable and writable
 //!   by its owner only (mode 0600).
-//! - Windows: a named pipe, `\\.\pipe\net.neuodev.xsocial.mcp.<user>`. Its default access lets
+//! - Windows: a named pipe, `\\.\pipe\<identifier>.mcp.<user>`, e.g.
+//!   `\\.\pipe\net.neuodev.xsocial.mcp.jane` (or `…xsocial.dev.mcp.jane` for the dev build,
+//!   channel.rs). Its default access lets
 //!   only its creator (and administrators) open it for writing, which talking to it needs, and
 //!   remote clients are refused.
 
@@ -13,9 +15,12 @@ use std::path::PathBuf;
 
 use tokio::io::{AsyncRead, AsyncWrite};
 
-/// The app's bundle identifier, which names its data folder and pipe. Must match `identifier` in
-/// tauri.conf.json.
-const IDENTIFIER: &str = "net.neuodev.xsocial";
+use crate::channel;
+
+/// The app's bundle identifier, which names its data folder and pipe: `net.neuodev.xsocial`, or
+/// `net.neuodev.xsocial.dev` for the dev build (channel.rs), so the two copies keep their own
+/// data and each `--mcp` bridge reaches its own app.
+const IDENTIFIER: &str = channel::CURRENT.identifier();
 
 /// One connection on the channel, either end, whatever the platform makes it.
 pub trait Stream: AsyncRead + AsyncWrite + Unpin + Send + 'static {}
@@ -156,13 +161,6 @@ mod tests {
                     .contains("Library/Application Support")
             );
         }
-    }
-
-    #[test]
-    fn matches_the_identifier_in_tauri_conf() {
-        let conf = include_str!("../tauri.conf.json");
-
-        assert!(conf.contains(&format!("\"identifier\": \"{IDENTIFIER}\"")));
     }
 
     // Both ends over a real socket in a temporary folder: the listener hands over the

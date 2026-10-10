@@ -1,11 +1,11 @@
 //! Adding Xsocial to Claude Desktop (chat and Cowork) with one click: an `xsocial` entry in
-//! Claude's `claude_desktop_config.json` that starts this executable with `--mcp`
-//! (src/bridge.rs). Claude reads the file when it starts, so it takes effect after Claude
-//! restarts.
+//! Claude's `claude_desktop_config.json` (`xsocial-dev` for the dev build) that starts this
+//! executable with `--mcp` (src/bridge.rs). Claude reads the file when it starts, so it takes
+//! effect after Claude restarts.
 //!
-//! The file is Claude's, so only the `xsocial` entry is ever touched: every other server and
-//! setting is kept as it was, in its order, and a file that is not valid JSON is left alone
-//! rather than overwritten.
+//! The file is Claude's, so only this copy's entry is ever touched: every other server and
+//! setting, the other copy's entry among them, is kept as it was, in its order, and a file that
+//! is not valid JSON is left alone rather than overwritten.
 
 use std::fs;
 use std::io;
@@ -15,10 +15,12 @@ use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use crate::bridge;
+use crate::{bridge, channel};
 
-/// The entry's name in Claude's config, which Claude shows as the server's name.
-const NAME: &str = "xsocial";
+/// The entry's name in Claude's config, which Claude shows as the server's name: `xsocial`, or
+/// `xsocial-dev` for the dev build (channel.rs), so Claude can have both copies at once and
+/// adding one never replaces the other.
+const NAME: &str = channel::CURRENT.claude_server();
 
 /// Where Xsocial stands in Claude Desktop, for the Settings screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
@@ -26,10 +28,10 @@ const NAME: &str = "xsocial";
 pub struct Setup {
     /// Claude Desktop looks installed (its settings folder exists).
     pub installed: bool,
-    /// The config has an `xsocial` entry.
+    /// The config has this copy's entry (`xsocial`, or `xsocial-dev` for the dev build).
     pub added: bool,
     /// That entry starts this copy of the app, at its current path. False after the app moved
-    /// (from a dev build to the installed one, say) until it is updated.
+    /// (installed somewhere else, say) until it is updated.
     pub current: bool,
 }
 
@@ -62,7 +64,7 @@ pub fn entry() -> io::Result<Value> {
 pub fn setup() -> io::Result<Setup> {
     let installed = folder()?.is_dir();
     let config = read().unwrap_or_else(|_| json!({}));
-    Ok(state(&config, &entry()?, installed))
+    Ok(state(&config, NAME, &entry()?, installed))
 }
 
 /// Adds the entry, or brings it up to date, and saves the config. Fails without writing anything
@@ -73,7 +75,7 @@ pub fn add() -> io::Result<Setup> {
             "Claude Desktop does not seem to be installed. Install it from claude.ai/download, open it once, then try again.",
         ));
     }
-    let config = with_entry(read()?, entry()?)?;
+    let config = with_entry(read()?, NAME, entry()?)?;
     write(&config)?;
     setup()
 }
@@ -81,24 +83,24 @@ pub fn add() -> io::Result<Setup> {
 /// Takes the entry out of the config, keeping everything else.
 pub fn remove() -> io::Result<Setup> {
     if config_path()?.exists() {
-        write(&without_entry(read()?))?;
+        write(&without_entry(read()?, NAME))?;
     }
     setup()
 }
 
-/// At launch: if Claude has an `xsocial` entry starting another path (the app moved), points it
+/// At launch: if Claude has this copy's entry starting another path (the app moved), points it
 /// here. Never adds the entry: that is the user's choice.
 pub fn refresh() -> io::Result<()> {
     let config = read()?;
     let entry = entry()?;
-    if state(&config, &entry, true)
+    if state(&config, NAME, &entry, true)
         == (Setup {
             installed: true,
             added: true,
             current: false,
         })
     {
-        write(&with_entry(config, entry)?)?;
+        write(&with_entry(config, NAME, entry)?)?;
     }
     Ok(())
 }
@@ -128,12 +130,12 @@ fn write(config: &Value) -> io::Result<()> {
     fs::rename(&next, &path)
 }
 
-/// Where Xsocial stands given the config, the entry this copy would write, and whether Claude
-/// looks installed.
-fn state(config: &Value, entry: &Value, installed: bool) -> Setup {
+/// Where Xsocial stands given the config, the entry's name and the entry this copy would write,
+/// and whether Claude looks installed.
+fn state(config: &Value, name: &str, entry: &Value, installed: bool) -> Setup {
     let existing = config
         .get("mcpServers")
-        .and_then(|servers| servers.get(NAME));
+        .and_then(|servers| servers.get(name));
     Setup {
         installed,
         added: existing.is_some(),
@@ -141,11 +143,12 @@ fn state(config: &Value, entry: &Value, installed: bool) -> Setup {
     }
 }
 
-/// The config with the `xsocial` entry set, everything else kept. An error when the config, or
-/// its `mcpServers`, is something other than an object, which Claude would not read either.
+/// The config with the entry `name` set, everything else kept (the other copy's entry
+/// included). An error when the config, or its `mcpServers`, is something other than an object,
+/// which Claude would not read either.
 ///
-/// `{"globalShortcut": "…"}` -> `{"globalShortcut": "…", "mcpServers": {"xsocial": {…}}}`
-fn with_entry(mut config: Value, entry: Value) -> io::Result<Value> {
+/// name "xsocial": `{"globalShortcut": "…"}` -> `{"globalShortcut": "…", "mcpServers": {"xsocial": {…}}}`
+fn with_entry(mut config: Value, name: &str, entry: Value) -> io::Result<Value> {
     let not_an_object = || {
         io::Error::other(
             "Claude Desktop's config is not laid out as expected, so it was left as it is.",
@@ -157,15 +160,15 @@ fn with_entry(mut config: Value, entry: Value) -> io::Result<Value> {
         .or_insert_with(|| Value::Object(Map::new()))
         .as_object_mut()
         .ok_or_else(not_an_object)?;
-    servers.insert(NAME.to_string(), entry);
+    servers.insert(name.to_string(), entry);
     Ok(config)
 }
 
-/// The config without the `xsocial` entry, everything else kept, `mcpServers` included even
-/// when it is left empty.
-fn without_entry(mut config: Value) -> Value {
+/// The config without the entry `name`, everything else kept, `mcpServers` included even when
+/// it is left empty.
+fn without_entry(mut config: Value, name: &str) -> Value {
     if let Some(servers) = config.get_mut("mcpServers").and_then(Value::as_object_mut) {
-        servers.remove(NAME);
+        servers.remove(name);
     }
     config
 }
@@ -174,13 +177,21 @@ fn without_entry(mut config: Value) -> Value {
 mod tests {
     use super::*;
 
+    // The installed app's entry, under its name `xsocial`; the dev build's is `xsocial-dev`.
+    const PROD: &str = "xsocial";
+    const DEV: &str = "xsocial-dev";
+
     fn ours() -> Value {
         json!({ "command": "/Applications/Xsocial.app/Contents/MacOS/xsocial", "args": ["--mcp"] })
     }
 
+    fn dev_build() -> Value {
+        json!({ "command": "/repo/desktop/src-tauri/target/debug/xsocial", "args": ["--mcp"] })
+    }
+
     #[test]
     fn adds_the_entry_to_an_empty_config() {
-        let config = with_entry(json!({}), ours()).unwrap();
+        let config = with_entry(json!({}), PROD, ours()).unwrap();
 
         assert_eq!(config, json!({ "mcpServers": { "xsocial": ours() } }));
     }
@@ -193,7 +204,7 @@ mod tests {
             "theme": "dark"
         });
 
-        let after = with_entry(before, ours()).unwrap();
+        let after = with_entry(before, PROD, ours()).unwrap();
 
         let keys: Vec<&String> = after.as_object().unwrap().keys().collect();
         assert_eq!(keys, ["globalShortcut", "mcpServers", "theme"]);
@@ -206,15 +217,30 @@ mod tests {
     fn replaces_an_outdated_entry() {
         let old = json!({ "mcpServers": { "xsocial": { "command": "/old/xsocial", "args": ["--mcp"] } } });
 
-        let config = with_entry(old, ours()).unwrap();
+        let config = with_entry(old, PROD, ours()).unwrap();
 
         assert_eq!(config["mcpServers"]["xsocial"], ours());
     }
 
+    // Adding the dev build leaves the installed app's entry as it was, and removing it takes
+    // only its own: Claude keeps both servers, `xsocial` and `xsocial-dev`.
+    #[test]
+    fn keeps_the_installed_app_beside_the_dev_build() {
+        let installed = json!({ "mcpServers": { "xsocial": ours() } });
+
+        let both = with_entry(installed.clone(), DEV, dev_build()).unwrap();
+
+        assert_eq!(
+            both,
+            json!({ "mcpServers": { "xsocial": ours(), "xsocial-dev": dev_build() } })
+        );
+        assert_eq!(without_entry(both, DEV), installed);
+    }
+
     #[test]
     fn refuses_a_config_laid_out_otherwise() {
-        assert!(with_entry(json!([]), ours()).is_err());
-        assert!(with_entry(json!({ "mcpServers": "none" }), ours()).is_err());
+        assert!(with_entry(json!([]), PROD, ours()).is_err());
+        assert!(with_entry(json!({ "mcpServers": "none" }), PROD, ours()).is_err());
     }
 
     #[test]
@@ -222,10 +248,10 @@ mod tests {
         let config = json!({ "mcpServers": { "files": {}, "xsocial": ours() }, "theme": "dark" });
 
         assert_eq!(
-            without_entry(config),
+            without_entry(config, PROD),
             json!({ "mcpServers": { "files": {} }, "theme": "dark" })
         );
-        assert_eq!(without_entry(json!({})), json!({}));
+        assert_eq!(without_entry(json!({}), PROD), json!({}));
     }
 
     #[test]
@@ -235,7 +261,7 @@ mod tests {
         let outdated =
             json!({ "mcpServers": { "xsocial": { "command": "/old", "args": ["--mcp"] } } });
 
-        let setup = |config: &Value| state(config, &ours(), true);
+        let setup = |config: &Value| state(config, PROD, &ours(), true);
         assert_eq!(
             setup(&absent),
             Setup {

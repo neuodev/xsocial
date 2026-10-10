@@ -1,0 +1,122 @@
+//! Which copy of Xsocial this is, so the installed app and the one being developed can run on the
+//! same machine without touching each other. Every name another program or the operating system
+//! knows the app by comes from here:
+//!
+//! | what                                   | prod                               | dev                                     |
+//! | -------------------------------------- | ---------------------------------- | --------------------------------------- |
+//! | name (window, tray, login item)        | Xsocial                            | Xsocial Dev                             |
+//! | identifier (data folder, socket, pipe) | net.neuodev.xsocial                | net.neuodev.xsocial.dev                 |
+//! | Chrome native host                     | net.neuodev.xsocial                | net.neuodev.xsocial.dev                 |
+//! | extension allowed to start it          | eiacjjbonifgbhcgljdmgoigkidjgnmc   | ppeanbfnemnagaifoodbpaolgkpgmbcn        |
+//! | entry in Claude Desktop's config       | xsocial                            | xsocial-dev                             |
+//! | extension download folder              | ~/Downloads/Xsocial Extension      | ~/Downloads/Xsocial Dev Extension       |
+//!
+//! The build decides: a debug build (`pnpm desktop dev`, which runs `tauri dev`) is dev, a
+//! release build (`pnpm desktop bundle`) is prod. Tauri's own copy of the name and identifier
+//! comes from tauri.conf.json, which `pnpm desktop dev` patches with tauri.dev.conf.json; the
+//! tests below keep the two files and this table in step, and the app refuses to start when
+//! they disagree (lib.rs), as with a debug build started without the dev config.
+//!
+//! The extension's half of the table is extension/src/channel.ts.
+
+/// One copy of the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    /// The installed app, built for release.
+    Prod,
+    /// The app under development, a debug build.
+    Dev,
+}
+
+/// The channel of this build.
+pub const CURRENT: Channel = if cfg!(debug_assertions) {
+    Channel::Dev
+} else {
+    Channel::Prod
+};
+
+impl Channel {
+    /// The name people see: the window's title, the tray's menu, the login item.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Channel::Prod => "Xsocial",
+            Channel::Dev => "Xsocial Dev",
+        }
+    }
+
+    /// The bundle identifier (`identifier` in tauri.conf.json). It names the data folder, the
+    /// private channel to the MCP server (ipc.rs) and the Chrome native messaging host
+    /// (chrome.rs), which the extension of the same channel connects to.
+    pub const fn identifier(self) -> &'static str {
+        match self {
+            Channel::Prod => "net.neuodev.xsocial",
+            Channel::Dev => "net.neuodev.xsocial.dev",
+        }
+    }
+
+    /// The ID of the Chrome extension of the same channel, the only one allowed to start the
+    /// native messaging host. Fixed by the `key` in extension/src/channel.ts.
+    pub const fn extension_id(self) -> &'static str {
+        match self {
+            Channel::Prod => "eiacjjbonifgbhcgljdmgoigkidjgnmc",
+            Channel::Dev => "ppeanbfnemnagaifoodbpaolgkpgmbcn",
+        }
+    }
+
+    /// The server's name in Claude Desktop's config, which Claude shows: two names, so Claude
+    /// can have both copies at once.
+    pub const fn claude_server(self) -> &'static str {
+        match self {
+            Channel::Prod => "xsocial",
+            Channel::Dev => "xsocial-dev",
+        }
+    }
+
+    /// The folder in Downloads the bundled extension is copied to (extension.rs).
+    pub const fn extension_folder(self) -> &'static str {
+        match self {
+            Channel::Prod => "Xsocial Extension",
+            Channel::Dev => "Xsocial Dev Extension",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // tauri.conf.json is the prod app's config; tauri.dev.conf.json the changes `tauri dev`
+    // applies on top of it for the dev app.
+    fn config(file: &str) -> serde_json::Value {
+        let text = std::fs::read_to_string(format!("{}/{file}", env!("CARGO_MANIFEST_DIR")));
+        serde_json::from_str(&text.unwrap()).unwrap()
+    }
+
+    #[test]
+    fn matches_the_tauri_configs() {
+        let configs = [
+            (Channel::Prod, config("tauri.conf.json")),
+            (Channel::Dev, config("tauri.dev.conf.json")),
+        ];
+        for (channel, config) in configs {
+            assert_eq!(config["identifier"], channel.identifier());
+            assert_eq!(config["productName"], channel.name());
+        }
+    }
+
+    #[test]
+    fn gives_each_copy_its_own_names() {
+        let (prod, dev) = (Channel::Prod, Channel::Dev);
+        assert_ne!(prod.name(), dev.name());
+        assert_ne!(prod.identifier(), dev.identifier());
+        assert_ne!(prod.extension_id(), dev.extension_id());
+        assert_ne!(prod.claude_server(), dev.claude_server());
+        assert_ne!(prod.extension_folder(), dev.extension_folder());
+    }
+
+    #[test]
+    fn is_dev_in_a_debug_build() {
+        // `cargo test` builds with debug assertions, like `tauri dev`.
+        assert_eq!(CURRENT, Channel::Dev);
+    }
+}

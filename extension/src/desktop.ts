@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { channelFor } from "@/channel";
+
 // The Xsocial desktop app, reached through Chrome's native messaging: Chrome starts the app's
 // executable as a "host" (src-tauri/src/chrome.rs), which relays to the running app's MCP server
 // (src-tauri/src/mcp.rs), starting the app if needed. So the panel calls the same tools Claude
@@ -12,7 +14,9 @@ import { z } from "zod";
 // One connection lives as long as the panel. MCP needs a handshake first (`initialize`, then
 // `notifications/initialized`), which `connect` does once; every call waits for it.
 
-const HOST = "net.neuodev.xsocial";
+// The host of this copy's channel (channel.ts): the dev extension reaches the dev app, the prod
+// extension the installed one.
+const HOST = channelFor(import.meta.env.MODE).host;
 
 // What the app knows about a lead; mirrors `Lead` in src-tauri/src/models/leads.rs.
 export const LeadSchema = z.strictObject({
