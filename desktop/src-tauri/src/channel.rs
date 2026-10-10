@@ -10,6 +10,7 @@
 //! | extension allowed to start it          | eiacjjbonifgbhcgljdmgoigkidjgnmc   | ppeanbfnemnagaifoodbpaolgkpgmbcn        |
 //! | entry in Claude Desktop's config       | xsocial                            | xsocial-dev                             |
 //! | extension download folder              | ~/Downloads/Xsocial Extension      | ~/Downloads/Xsocial Dev Extension       |
+//! | starts at login                        | when the setting is on             | never                                   |
 //!
 //! The build decides: a debug build (`pnpm desktop dev`, which runs `tauri dev`) is dev, a
 //! release build (`pnpm desktop bundle`) is prod. Tauri's own copy of the name and identifier
@@ -69,6 +70,16 @@ impl Channel {
         match self {
             Channel::Prod => "xsocial",
             Channel::Dev => "xsocial-dev",
+        }
+    }
+
+    /// Whether this copy may start when the user logs in. Never the dev build: it runs from
+    /// target/debug and changes with every rebuild, so logging in would start a stale
+    /// development copy beside the installed app.
+    pub const fn starts_at_login(self) -> bool {
+        match self {
+            Channel::Prod => true,
+            Channel::Dev => false,
         }
     }
 
