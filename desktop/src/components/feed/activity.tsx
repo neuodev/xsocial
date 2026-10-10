@@ -4,6 +4,7 @@ import { type ReactNode, useRef } from "react";
 
 import type { Activity, Kind, Target as TargetData } from "@/api";
 import { api, attempt } from "@/api";
+import { postUrl } from "@/components/feed/link";
 import { ago, leadLabel } from "@/format";
 import { useSeen } from "@/hooks/seen";
 
@@ -72,8 +73,8 @@ function Summary({ summary }: { summary: string | null }) {
 }
 
 // "[photo] Mohamed Hatem / ● New · Commented · 6 hr ago            [↗]". The photo and the name
-// open the lead's profile; the icon opens the post or comment. A failure to open shows as a
-// toast.
+// open the lead's profile; the icon opens the post (for a comment, the post it is on). A failure
+// to open shows as a toast.
 function Header({ activity, isNew }: { activity: Activity; isNew: boolean }) {
 	const label = leadLabel({ name: activity.leadName, linkedinUrl: activity.leadUrl });
 	const openProfile = () => attempt(() => api.openLinkedin(activity.leadUrl));
@@ -103,10 +104,10 @@ function Header({ activity, isNew }: { activity: Activity; isNew: boolean }) {
 				</p>
 			</div>
 			<IconButton
-				label="Open on LinkedIn"
+				label="Open the post on LinkedIn"
 				icon={<ExternalLink className="size-4" aria-hidden="true" />}
 				className="ms-auto"
-				onClick={() => attempt(() => api.openLinkedin(activity.url))}
+				onClick={() => attempt(() => api.openLinkedin(postUrl(activity)))}
 			/>
 		</div>
 	);
