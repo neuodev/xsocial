@@ -5,6 +5,9 @@
 //! and 1pm runs happen with the window closed. Closing the window hides it; "Quit" in the
 //! tray's menu ends the app. While it runs, Claude can drive it through MCP (`mcp.rs`).
 
+// Used by the engagement proposals, which a later change adds; until then only its tests use it.
+#[allow(dead_code)]
+mod agent;
 mod apify;
 mod bridge;
 mod claude;
