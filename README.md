@@ -30,16 +30,18 @@ pnpm worker deploy
 ## Releasing the desktop app
 
 `.github/workflows/release.yml` builds a universal macOS DMG (Apple Silicon and Intel) and a
-Windows setup `.exe` (installs for the current user, no administrator rights), and attaches
-them to a draft GitHub release. Bump `version` in `desktop/src-tauri/tauri.conf.json`, then
-tag the commit with it:
+Windows setup `.exe` (installs for the current user, no administrator rights), and uploads
+them to the `xsocial` R2 bucket: under `desktop/<version>/`, and as `desktop/latest/Xsocial.dmg`
+and `desktop/latest/Xsocial-setup.exe`, the links users download. It needs the repository
+secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` (a token with "Workers R2 Storage:
+Edit"). Bump `version` in `desktop/src-tauri/tauri.conf.json`, then tag the commit with it:
 
 ```sh
 git tag desktop-v0.1.0
 git push origin desktop-v0.1.0
 ```
 
-"Run workflow" in the Actions tab builds the same installers as artifacts, without a release.
+"Run workflow" in the Actions tab builds the same installers as artifacts, without uploading.
 Locally, `pnpm desktop bundle -- --target universal-apple-darwin` builds the DMG (after
 `rustup target add x86_64-apple-darwin`); the Windows installer can only be built on Windows.
 

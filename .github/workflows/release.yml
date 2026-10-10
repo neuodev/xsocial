@@ -1,12 +1,12 @@
-# Builds the desktop installers for macOS and Windows and attaches them to a draft GitHub
-# release, which a person then reviews and publishes.
+# Builds the desktop installers for macOS and Windows and uploads them to Cloudflare R2, where
+# users download them.
 #
 # Start it by pushing a tag named after the version in desktop/src-tauri/tauri.conf.json:
 #
 #   git tag desktop-v0.1.0 && git push origin desktop-v0.1.0
 #
 # or from the Actions tab ("Run workflow"), which builds the installers as downloadable
-# artifacts without creating a release.
+# artifacts without uploading them.
 #
 # The installers are deliberately not code signed (see "Installing" in the README):
 #
@@ -22,7 +22,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   bundle:
@@ -68,16 +68,48 @@ jobs:
           path: ${{ matrix.installers }}
           if-no-files-found: error
 
+  # Uploads the installers to the `xsocial` R2 bucket, twice each: under their version, kept
+  # for good, and under fixed names in `latest/`, the links we give users. For tag
+  # desktop-v0.1.0:
+  #
+  #   desktop/0.1.0/Xsocial_0.1.0_universal.dmg   desktop/latest/Xsocial.dmg
+  #   desktop/0.1.0/Xsocial_0.1.0_x64-setup.exe   desktop/latest/Xsocial-setup.exe
+  #
+  # Needs the repository secrets CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN (a token with
+  # "Workers R2 Storage: Edit").
   release:
     if: startsWith(github.ref, 'refs/tags/desktop-v')
     needs: bundle
     runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: installers
           merge-multiple: true
 
-      - run: gh release create "$GITHUB_REF_NAME" installers/* --draft --title "Xsocial ${GITHUB_REF_NAME#desktop-v}" --generate-notes --repo "$GITHUB_REPOSITORY"
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Upload to R2
+        run: |
+          version="${GITHUB_REF_NAME#desktop-v}"
+
+          # put <file> <key> <cache-control>: the file downloads under its key's own name.
+          put() {
+            npx --yes wrangler@4.149.0 r2 object put "xsocial/desktop/$2" --remote \
+              --file "installers/$1" \
+              --content-type application/octet-stream \
+              --content-disposition "attachment; filename=\"$(basename "$2")\"" \
+              --cache-control "$3"
+          }
+
+          # A version's files never change; `latest/` changes with every release.
+          for file in "Xsocial_${version}_universal.dmg" "Xsocial_${version}_x64-setup.exe"; do
+            put "$file" "$version/$file" "public, max-age=31536000, immutable"
+          done
+          put "Xsocial_${version}_universal.dmg" latest/Xsocial.dmg no-cache
+          put "Xsocial_${version}_x64-setup.exe" latest/Xsocial-setup.exe no-cache
