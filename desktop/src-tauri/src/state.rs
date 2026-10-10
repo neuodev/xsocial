@@ -266,14 +266,29 @@ impl AppState {
     /// activities are kept, so adding them back restores their history. False when no lead on
     /// the list matches.
     pub fn remove_lead(&self, lead: &str) -> Result<bool, Error> {
-        let url = canonical_url(lead);
-        let found = self.db.leads().list()?.into_iter().find(|candidate| {
-            candidate.id == lead || Some(&candidate.linkedin_url) == url.as_ref()
-        });
-        let Some(found) = found else {
-            return Ok(false);
-        };
-        let removed = self.db.leads().remove(&found.id)?;
+        Ok(self.remove_leads(&[lead.to_string()])? == 1)
+    }
+
+    /// Takes several leads off the list at once, each named as `remove_lead` takes it, in one
+    /// database statement, and tells the window once. Returns how many were removed; names that
+    /// match no lead on the list (never added, removed already, named twice) count for nothing.
+    ///
+    /// `["<jane's id>", "linkedin.com/in/john", "linkedin.com/in/nobody"]` → 2
+    pub fn remove_leads(&self, leads: &[String]) -> Result<usize, Error> {
+        // Names become ids here, as a profile URL in any form needs canonical_url to match;
+        // then the database removes them all together.
+        let list = self.db.leads().list()?;
+        let ids: Vec<String> = leads
+            .iter()
+            .filter_map(|lead| {
+                let url = canonical_url(lead);
+                list.iter().find(|candidate| {
+                    candidate.id == *lead || Some(&candidate.linkedin_url) == url.as_ref()
+                })
+            })
+            .map(|found| found.id.clone())
+            .collect();
+        let removed = self.db.leads().remove_all(&ids)?;
         (self.notify)();
         Ok(removed)
     }
@@ -833,6 +848,37 @@ pub mod tests {
         assert!(app.remove_lead("https://eg.linkedin.com/in/JOHN/").unwrap());
         assert!(!app.remove_lead("linkedin.com/in/nobody").unwrap());
         assert!(app.leads().unwrap().is_empty());
+    }
+
+    // Several at once, by id or URL, the window told once: unknown names and a lead named twice
+    // count for nothing, and the rest of the list stays.
+    #[test]
+    fn removes_several_leads_at_once() {
+        let (app, refreshes) = app();
+        let added = app
+            .add_leads("linkedin.com/in/jane linkedin.com/in/john linkedin.com/in/sam")
+            .unwrap();
+        let jane = added.leads.first().unwrap().id.clone();
+        let told = *refreshes.lock().unwrap();
+
+        let removed = app
+            .remove_leads(&[
+                jane.clone(),
+                "https://www.linkedin.com/in/john".to_string(),
+                jane,
+                "linkedin.com/in/nobody".to_string(),
+            ])
+            .unwrap();
+
+        assert_eq!(removed, 2);
+        let left: Vec<String> = app
+            .leads()
+            .unwrap()
+            .into_iter()
+            .map(|l| l.linkedin_url)
+            .collect();
+        assert_eq!(left, ["https://www.linkedin.com/in/sam"]);
+        assert_eq!(*refreshes.lock().unwrap(), told + 1);
     }
 
     #[test]

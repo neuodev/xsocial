@@ -105,14 +105,30 @@ impl<'a> Leads<'a> {
             .map(Some)
     }
 
-    /// Takes the lead off the list. Its activities stay, so adding it back restores them.
-    /// False when no lead on the list has this id.
+    /// Takes the leads with these ids off the list, in one statement, so either all of them go
+    /// or, on an error, none do. Their activities stay, so adding them back restores them.
+    /// Returns how many were on the list: an unknown id, one removed already, or one given twice
+    /// counts once at most.
+    ///
+    /// The ids travel as one JSON array that SQLite's `json_each` unpacks, so the statement is
+    /// the same whatever their number and nothing is spliced into the SQL:
+    /// `["a", "b"]` → `… WHERE id IN (SELECT value FROM json_each('["a","b"]'))`.
+    pub fn remove_all(&self, ids: &[String]) -> rusqlite::Result<usize> {
+        let ids = serde_json::to_string(ids)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+        self.db.connection().execute(
+            "UPDATE leads SET removed_at = ?2
+             WHERE removed_at IS NULL AND id IN (SELECT value FROM json_each(?1))",
+            params![ids, now()],
+        )
+    }
+
+    /// Takes one lead off the list, as [`Self::remove_all`] does. False when no lead on the list
+    /// has this id. Only the tests remove a single lead by id; the app goes through
+    /// `AppState::remove_leads`.
+    #[cfg(test)]
     pub fn remove(&self, id: &str) -> rusqlite::Result<bool> {
-        let changed = self.db.connection().execute(
-            "UPDATE leads SET removed_at = ?2 WHERE id = ?1 AND removed_at IS NULL",
-            params![id, now()],
-        )?;
-        Ok(changed == 1)
+        Ok(self.remove_all(&[id.to_string()])? == 1)
     }
 
     /// Records the lead's name, as a scrape found it, unless it is already known: the first name
@@ -313,6 +329,34 @@ mod tests {
             None
         );
         assert!(db.leads().list().unwrap().is_empty());
+    }
+
+    // One statement for many: an id given twice, an unknown one and one removed already count
+    // for nothing, and the leads not named stay.
+    #[test]
+    fn removes_many_leads_in_one_statement() {
+        let db = Database::open_in_memory().unwrap();
+        let add = |slug: &str| db.leads().add(slug).unwrap().unwrap().id;
+        let (jane, john, sam, kim) = (
+            add("linkedin.com/in/jane"),
+            add("linkedin.com/in/john"),
+            add("linkedin.com/in/sam"),
+            add("linkedin.com/in/kim"),
+        );
+        db.leads().remove(&kim).unwrap();
+
+        let ids = [jane.clone(), john, jane, kim, "unknown".to_string()];
+        assert_eq!(db.leads().remove_all(&ids).unwrap(), 2);
+
+        let left: Vec<String> = db
+            .leads()
+            .list()
+            .unwrap()
+            .into_iter()
+            .map(|l| l.id)
+            .collect();
+        assert_eq!(left, [sam]);
+        assert_eq!(db.leads().remove_all(&[]).unwrap(), 0);
     }
 
     #[test]

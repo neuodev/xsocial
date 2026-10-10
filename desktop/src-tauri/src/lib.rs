@@ -118,6 +118,7 @@ pub fn run() {
             commands::leads,
             commands::add_leads,
             commands::remove_lead,
+            commands::remove_leads,
             commands::feed,
             commands::status,
             commands::scrapes,

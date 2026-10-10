@@ -86,6 +86,13 @@ pub struct RemoveLeadArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoveLeadsArgs {
+    /// The leads, each by id or by LinkedIn profile URL in any form.
+    pub leads: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ActivityArgs {
     /// Only this kind: "post" or "comment". Every kind when left out.
     pub kind: Option<Kind>,
@@ -291,6 +298,12 @@ pub struct Removed {
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
+pub struct RemovedCount {
+    /// How many leads were removed; names matching no lead on the list count for nothing.
+    pub removed: usize,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
 pub struct Item {
     /// Everything the Apify actor returned for the activity: engagement counts, images, the
     /// author's headline, the post it was on.
@@ -385,6 +398,17 @@ impl Server {
     ) -> Result<Json<Removed>, String> {
         let removed = self.state.remove_lead(&args.lead).map_err(message)?;
         Ok(Json(Removed { removed }))
+    }
+
+    #[tool(
+        description = "Stops monitoring several leads at once, each by id or profile URL. Their collected activity is kept. Returns how many were removed."
+    )]
+    async fn remove_leads(
+        &self,
+        Parameters(args): Parameters<RemoveLeadsArgs>,
+    ) -> Result<Json<RemovedCount>, String> {
+        let removed = self.state.remove_leads(&args.leads).map_err(message)?;
+        Ok(Json(RemovedCount { removed }))
     }
 
     #[tool(
@@ -907,6 +931,7 @@ mod tests {
             "find_lead",
             "add_leads",
             "remove_lead",
+            "remove_leads",
             "get_activity",
             "get_activity_item",
             "get_run",
