@@ -31,7 +31,7 @@ use crate::models::scrapes::Scrape;
 // Publora's LinkedIn connection, renamed apart from MCP's `Connection` above.
 use crate::publora::Connection as Linkedin;
 use crate::state::{Added, AppState, ChatView, Error, ProposalCard, Status};
-use crate::{agent, claude};
+use crate::{agent, channel, claude};
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -371,11 +371,10 @@ pub async fn remove_from_claude_desktop() -> Result<claude::Setup> {
 }
 
 /// Makes the operating system's login item match `enabled`: a Launch Agent on macOS, a Run
-/// registry entry on Windows. A dev build (`pnpm desktop dev`) only ever removes it: it runs
-/// from target/debug and changes with every rebuild, so logging in would start a stale
-/// development copy next to the real app.
+/// registry entry on Windows. A copy that never starts at login (the dev build, channel.rs)
+/// only ever removes it.
 pub fn apply_launch_at_login(app: &AppHandle, enabled: bool) -> std::result::Result<(), String> {
-    let enabled = enabled && !cfg!(debug_assertions);
+    let enabled = enabled && channel::CURRENT.starts_at_login();
     let autolaunch = app.autolaunch();
     let applied = if enabled {
         autolaunch.enable()

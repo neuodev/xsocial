@@ -29,7 +29,7 @@ use crate::models::settings::check_apify_token;
 use crate::monitor::{Monitor, NotStarted};
 use crate::publisher::{self, NotSent};
 use crate::publora::{Connection, Publora};
-use crate::{pacing, schedule};
+use crate::{channel, pacing, schedule};
 
 /// Tells the window to fetch again, after anything it shows has changed.
 pub type Notify = Arc<dyn Fn() + Send + Sync>;
@@ -314,7 +314,9 @@ impl AppState {
                 .map(|(hour, minute)| format!("{hour:02}:{minute:02}"))
                 .collect(),
             apify_token_hint: self.db.settings().apify_token_hint()?,
-            launch_at_login: self.db.settings().launch_at_login()?,
+            // Off in a copy that never starts at login (the dev build), whatever is saved.
+            launch_at_login: channel::CURRENT.starts_at_login()
+                && self.db.settings().launch_at_login()?,
             publora_key_hint: self.db.settings().publora_key_hint()?,
             publora_platform: self.db.settings().publora_platform()?,
             queued: self.db.proposals().count(ProposalStatus::Queued)?,
@@ -404,8 +406,16 @@ impl AppState {
         Ok(())
     }
 
-    /// Turns starting at login on or off, in the operating system and in the settings.
+    /// Turns starting at login on or off, in the operating system and in the settings. A copy
+    /// that never starts at login (the dev build, channel.rs) refuses to turn it on, so the
+    /// window and Claude learn why rather than seeing a setting that does nothing.
     pub fn set_launch_at_login(&self, enabled: bool) -> Result<(), Error> {
+        if enabled && !channel::CURRENT.starts_at_login() {
+            return Err(Error(format!(
+                "{} never starts at login; only the installed app does.",
+                channel::CURRENT.name()
+            )));
+        }
         (self.login_item)(enabled).map_err(Error)?;
         self.db.settings().set_launch_at_login(enabled)?;
         (self.notify)();
@@ -929,6 +939,22 @@ pub mod tests {
 
         assert_eq!(app.set_launch_at_login(false).unwrap_err().0, "not allowed");
         assert!(app.db.settings().launch_at_login().unwrap());
+    }
+
+    // `cargo test` builds the dev channel, which never starts at login: the saved setting (on
+    // by default) reads as off, turning it on is refused without touching the system, and
+    // turning it off still works.
+    #[test]
+    fn keeps_the_dev_build_from_starting_at_login() {
+        let (app, _) = app();
+
+        assert!(app.db.settings().launch_at_login().unwrap());
+        assert!(!app.status(1).unwrap().launch_at_login);
+        assert_eq!(
+            app.set_launch_at_login(true).unwrap_err().0,
+            "Xsocial Dev never starts at login; only the installed app does."
+        );
+        assert!(app.set_launch_at_login(false).is_ok());
     }
 
     // An app with two of a lead's comments, each with a proposal waiting for the user.
