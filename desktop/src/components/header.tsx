@@ -48,13 +48,20 @@ export function Header({
 	);
 }
 
+// A tab's number, and what it counts, for screen readers: "3 new". `calls` marks a number that
+// asks for the user's attention when it is above zero.
+type TabCount = { value: number; means: string; calls: boolean };
+
 // The number a tab shows: on Activity, the activities the user has not seen; on Proposals, the
-// proposals waiting for their review. Zero, while loading or for any other tab: no number.
-function tabCount(tab: Tab, status: Loaded<Status>): number {
-	if (status.state !== "ready") return 0;
-	if (tab === "activity") return status.data.unseenActivities;
-	if (tab === "proposals") return status.data.toReview;
-	return 0;
+// proposals waiting for their review; on Leads, how many are monitored. None on Runs and
+// Settings, or while the status loads.
+function tabCount(tab: Tab, status: Loaded<Status>): TabCount | null {
+	if (status.state !== "ready") return null;
+	const { unseenActivities, toReview, leads } = status.data;
+	if (tab === "activity") return { value: unseenActivities, means: "new", calls: true };
+	if (tab === "proposals") return { value: toReview, means: "to review", calls: true };
+	if (tab === "leads") return { value: leads, means: "monitored", calls: false };
+	return null;
 }
 
 function TabLink({
@@ -65,7 +72,7 @@ function TabLink({
 }: {
 	tab: Tab;
 	active: boolean;
-	count: number;
+	count: TabCount | null;
 	onTab: (tab: Tab) => void;
 }) {
 	// Selected one grey step darker than hovered, so the two never look alike.
@@ -84,15 +91,24 @@ function TabLink({
 	);
 }
 
-// "12", or "99+" past 99, on the accent blue DESIGN.md keeps for what is active; read to screen
-// readers as "12 new".
-function Count({ count }: { count: number }) {
-	if (count === 0) return null;
-	const shown = count > 99 ? "99+" : String(count);
+// "12", or "99+" past 99, read to screen readers as "12 new". On the accent blue DESIGN.md keeps
+// for what is active when it calls for the user (something new, something to review); otherwise
+// on the soft grey, as a plain total or a zero.
+//
+// | tab       | value | looks |
+// | --------- | ----- | ----- |
+// | Activity  | 3     | blue  |
+// | Activity  | 0     | grey  |
+// | Leads     | 12    | grey  |
+function Count({ count }: { count: TabCount | null }) {
+	if (count === null) return null;
+	const shown = count.value > 99 ? "99+" : String(count.value);
+	const colors =
+		count.calls && count.value > 0 ? "bg-link text-on-primary" : "bg-hairline-soft text-mute";
 	return (
-		<span className="min-w-5 rounded-full bg-link px-1.5 text-center text-eyebrow text-on-primary">
+		<span className={`min-w-5 rounded-full px-1.5 text-center text-eyebrow ${colors}`}>
 			{shown}
-			<span className="sr-only"> new</span>
+			<span className="sr-only"> {count.means}</span>
 		</span>
 	);
 }
