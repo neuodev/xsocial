@@ -225,6 +225,23 @@ section! {
 }
 
 section! {
+    struct RepostTarget<'a> {
+        title: "Answer this",
+        body: "
+            They reposted {author}'s post, on {when}:
+            {post}
+
+            Propose three comments on it. The comment goes on {author}'s post, where the lead's \
+            network sees it through their repost; it may speak to the post, and to why the lead \
+            shared it.
+        ",
+        when: Option<i64> => date,
+        author: Option<&'a str> => render::or("someone"),
+        post: Option<&'a str> => render::or("(no text)"),
+    }
+}
+
+section! {
     struct CommentTarget<'a> {
         title: "Answer this",
         body: "
@@ -281,9 +298,16 @@ pub fn question(context: &Context) -> String {
         author: target.and_then(|target| target.author.as_deref()),
         post: target.and_then(|target| target.text.as_deref()),
     };
-    let answer: &dyn Section = match context.kind {
-        Kind::Comment => &post,
-        Kind::Reply => &comment,
+    // A post with a target is a repost (sources::repost): answered on the original.
+    let repost = RepostTarget {
+        when: activity.occurred_at,
+        author: comment.author,
+        post: comment.post,
+    };
+    let answer: &dyn Section = match (context.kind, target) {
+        (Kind::Comment, None) => &post,
+        (Kind::Comment, Some(_)) => &repost,
+        (Kind::Reply, _) => &comment,
     };
     compose(&[&lead, &notes, &approved, &history, answer])
 }
@@ -309,6 +333,7 @@ fn lead_name(activity: &Activity) -> String {
 /// | a comment on Asha's post         | `- 2026-10-08, commented on Asha Sharma's post: Congrats!` |
 /// | a reaction (no date of its own)  | `- reacted to Asha Sharma's post: Today we announce…`  |
 /// | a post with no text              | `- 2026-10-08, posted: (no text)`                      |
+/// | a repost of Asha's post          | `- 2026-10-08, reposted Asha Sharma's post: We just…`  |
 fn line(activity: &Activity) -> String {
     let clip = render::clip::<String>(300);
     let author = activity
@@ -316,14 +341,20 @@ fn line(activity: &Activity) -> String {
         .as_ref()
         .and_then(|target| target.author.as_deref())
         .unwrap_or("someone");
+    let reposted = activity.kind == ActivityKind::Post && activity.target.is_some();
     let what = match activity.kind {
+        ActivityKind::Post if reposted => format!("reposted {author}'s post"),
         ActivityKind::Post => "posted".to_string(),
         ActivityKind::Comment => format!("commented on {author}'s post"),
         ActivityKind::Reaction => format!("reacted to {author}'s post"),
     };
-    // A reaction has no text of its own: what it says is the post's.
+    // A reaction or a repost has no text of its own: what it says is the post's.
     let text = match activity.kind {
         ActivityKind::Reaction => activity
+            .target
+            .as_ref()
+            .and_then(|target| target.text.clone()),
+        ActivityKind::Post if reposted => activity
             .target
             .as_ref()
             .and_then(|target| target.text.clone()),
@@ -789,6 +820,33 @@ mod tests {
              On Asha Sharma's post:\nWe just launched Phi-4.\n\n\
              Propose three replies to their comment."
         ));
+    }
+
+    // A repost is a post with the original as its target (sources::repost).
+    fn repost() -> Activity {
+        let mut repost = activity(ActivityKind::Post, None);
+        repost.target = activity(ActivityKind::Comment, None).target;
+        repost
+    }
+
+    #[test]
+    fn asks_for_comments_on_the_original_of_a_repost() {
+        let text = question(&Context {
+            kind: Kind::Comment,
+            activity: &repost(),
+            history: &[],
+            notes: &[],
+            approved: &[],
+        });
+
+        assert!(text.contains(
+            "They reposted Asha Sharma's post, on 2026-10-08:\nWe just launched Phi-4.\n\n\
+             Propose three comments on it."
+        ));
+        assert_eq!(
+            line(&repost()),
+            "- 2026-10-08, reposted Asha Sharma's post: We just launched Phi-4."
+        );
     }
 
     #[test]

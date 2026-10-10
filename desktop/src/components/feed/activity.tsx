@@ -14,6 +14,13 @@ const KIND_LABELS: Record<Kind, string> = {
 	comment: "Commented",
 };
 
+// What the lead did: "Posted", "Commented", or "Reposted" for a post with a target, which is
+// how a repost is stored (its target is the original post).
+function action(activity: Activity): string {
+	if (activity.kind === "post" && activity.target !== null) return "Reposted";
+	return KIND_LABELS[activity.kind];
+}
+
 // One activity, read like a post on LinkedIn: the lead's picture and name, what they did and
 // when, then what they wrote and, inset, the post it was on with its author's picture. The
 // LinkedIn button is an icon in the corner. What people wrote is in any language, so its
@@ -78,7 +85,7 @@ function Header({ activity, isNew }: { activity: Activity; isNew: boolean }) {
 				</button>
 				<p className="flex items-center gap-1 text-body-sm text-mute">
 					<New isNew={isNew} />
-					{KIND_LABELS[activity.kind]} · <When activity={activity} />
+					{action(activity)} · <When activity={activity} />
 				</p>
 			</div>
 			<IconButton
@@ -118,7 +125,7 @@ function Text({ text }: { text: string | null }) {
 	);
 }
 
-// The post a comment was made on, inset, headed by its author.
+// The post a comment was made on, or the original of a repost, inset, headed by its author.
 function Target({ target }: { target: TargetData | null }) {
 	if (target === null) return null;
 	return (

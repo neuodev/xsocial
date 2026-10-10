@@ -173,6 +173,16 @@ struct PostItem {
     content: Option<String>,
     author: Option<Author>,
     posted_at: Option<PostedAt>,
+    /// Who reposted it, on a repost; then the rest of the item (link, content, author) is the
+    /// original post's.
+    reposted_by: Option<Author>,
+    /// "Mohamed Hatem reposted this", with the reposter's picture, on a repost.
+    header: Option<Header>,
+}
+
+#[derive(Deserialize)]
+struct Header {
+    image: Option<Picture>,
 }
 
 /// The post a comment or reaction was made on. Only its link is needed: it is not stored as
@@ -235,18 +245,17 @@ struct PostedAt {
 // Each reader returns the item and its date, or `None` when it is not the expected shape.
 
 fn post(item: &Value, lead_url: &str, raw: String) -> Option<(Item, Option<i64>)> {
-    let post = PostItem::deserialize(item).ok()?;
+    let mut post = PostItem::deserialize(item).ok()?;
+    if let Some(reposter) = post.reposted_by.take() {
+        return Some(repost(post, reposter, lead_url, raw));
+    }
     let date = post.posted_at.as_ref().map(|posted| posted.timestamp);
-    // A repost carries the original's author, so the author is the lead only when the author's
-    // profile is the lead's.
-    let lead = post.author.as_ref().filter(|author| {
-        author
-            .linkedin_url
-            .as_deref()
-            .and_then(canonical_url)
-            .as_deref()
-            == Some(lead_url)
-    });
+    // The author is the lead only when the author's profile is the lead's, which it always is
+    // for a post of their own; the check is there in case an item comes in another shape.
+    let lead = post
+        .author
+        .as_ref()
+        .filter(|author| is_lead(author, lead_url));
     let lead_name = lead.and_then(|author| author.name.clone());
     let lead_picture = lead.and_then(Author::picture_url);
     let activity = Found {
@@ -266,6 +275,60 @@ fn post(item: &Value, lead_url: &str, raw: String) -> Option<(Item, Option<i64>)
         },
         date,
     ))
+}
+
+// A post the lead reposted: stored as their post, like a comment, with the original as its
+// target (its link, text and author), and no text of its own. Its link is the repost on the
+// lead's feed. The reposter's picture is the header's; their name is `repostedBy`'s.
+//
+// | item field           | stored as                                                   |
+// | -------------------- | ----------------------------------------------------------- |
+// | `id`                 | the repost's id, and its link `…/feed/update/urn:li:activity:<id>` |
+// | `linkedinUrl`        | the target's link: the original post                        |
+// | `content`, `author`  | the target's text and author                                |
+// | `postedAt`           | when they reposted it (the actor gives the repost's time)   |
+fn repost(post: PostItem, reposter: Author, lead_url: &str, raw: String) -> (Item, Option<i64>) {
+    let date = post.posted_at.as_ref().map(|posted| posted.timestamp);
+    let lead = is_lead(&reposter, lead_url);
+    let lead_picture = post
+        .header
+        .and_then(|header| header.image)
+        .map(|image| image.url)
+        .filter(|_| lead);
+    let original = PostRef {
+        linkedin_url: post.linkedin_url,
+        content: post.content,
+        author: post.author,
+        posted_at: None,
+    };
+    let activity = Found {
+        kind: Kind::Post,
+        url: format!(
+            "https://www.linkedin.com/feed/update/urn:li:activity:{}",
+            post.id
+        ),
+        external_id: post.id,
+        text: None,
+        occurred_at: date,
+        target: Some(target(original)),
+        raw,
+    };
+    let item = Item {
+        activity,
+        lead_name: reposter.name.filter(|_| lead),
+        lead_picture,
+    };
+    (item, date)
+}
+
+// Whether `person` is the lead, by their profile's link.
+fn is_lead(person: &Author, lead_url: &str) -> bool {
+    person
+        .linkedin_url
+        .as_deref()
+        .and_then(canonical_url)
+        .as_deref()
+        == Some(lead_url)
 }
 
 fn comment(item: &Value, raw: String) -> Option<(Item, Option<i64>)> {
@@ -504,7 +567,7 @@ mod tests {
     }
 
     #[test]
-    fn does_not_name_the_lead_after_the_author_of_a_repost() {
+    fn does_not_name_the_lead_after_someone_else() {
         let item = read_inside(
             Source::Posts,
             &post_item("https://www.linkedin.com/in/someone-else"),
@@ -512,6 +575,44 @@ mod tests {
 
         assert_eq!(item.lead_name, None);
         assert_eq!(item.lead_picture, None);
+    }
+
+    // As the posts actor returned Mohamed Hatem's repost of Mahmoud Soliman's post, trimmed.
+    #[test]
+    fn reads_a_repost_as_the_leads_with_the_original_as_its_target() {
+        let mut item = post_item("https://www.linkedin.com/in/asha?miniProfileUrn=x");
+        item["id"] = json!("7514375607351136256");
+        item["author"]["name"] = json!("Asha Sharma");
+        item["repostedBy"] =
+            json!({ "name": "Jane Doe", "linkedinUrl": format!("{LEAD}?miniProfileUrn=x") });
+        item["header"] = json!({ "text": "Jane Doe reposted this", "image": { "url": "https://media.licdn.com/jane" } });
+
+        let item = read_inside(Source::Posts, &item);
+
+        assert_eq!(item.activity.kind, Kind::Post);
+        assert_eq!(
+            item.activity.url,
+            "https://www.linkedin.com/feed/update/urn:li:activity:7514375607351136256"
+        );
+        assert_eq!(item.activity.text, None);
+        assert_eq!(item.activity.occurred_at, Some(POSTED));
+        assert_eq!(item.lead_name.as_deref(), Some("Jane Doe"));
+        assert_eq!(
+            item.lead_picture.as_deref(),
+            Some("https://media.licdn.com/jane")
+        );
+        let target = item.activity.target.unwrap();
+        assert_eq!(
+            target.url,
+            "https://www.linkedin.com/posts/jane-doe_hiring-activity-7348743038074089472"
+        );
+        assert_eq!(target.text.as_deref(), Some("We're hiring!"));
+        assert_eq!(target.author.as_deref(), Some("Asha Sharma"));
+        assert_eq!(target.author_picture.as_deref(), Some(PICTURE));
+        assert_eq!(
+            target.author_url.as_deref(),
+            Some("https://www.linkedin.com/in/asha")
+        );
     }
 
     #[test]

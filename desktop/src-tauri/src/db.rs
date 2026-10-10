@@ -36,6 +36,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0013_message_proposals.sql"),
     include_str!("../migrations/0014_publora.sql"),
     include_str!("../migrations/0015_publishing.sql"),
+    include_str!("../migrations/0016_reposts.sql"),
 ];
 
 /// The open database, shared by the commands the window calls and the background monitor.
@@ -84,14 +85,40 @@ impl Database {
 // Runs the migrations this database has not run yet, each in one transaction with the bump of
 // `user_version`, so a failed migration leaves the schema as it was. A database at version 1
 // skips 0001 and runs 0002 onwards.
+//
+// Foreign keys are off while they run, as SQLite's own procedure for changing a table asks
+// (https://sqlite.org/lang_altertable.html#otheralter): rebuilding a table means dropping the
+// old one, which with them on would delete, or refuse to delete, the rows that point at it.
+// Before each migration commits, `foreign_key_check` makes sure every reference still holds,
+// so turning them off cannot leave a broken one behind.
 fn migrate(connection: &mut Connection) -> rusqlite::Result<()> {
     let applied: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    connection.pragma_update(None, "foreign_keys", false)?;
+    let migrated = run_migrations(connection, applied);
+    connection.pragma_update(None, "foreign_keys", true)?;
+    migrated
+}
+
+fn run_migrations(connection: &mut Connection, applied: i64) -> rusqlite::Result<()> {
     for (version, sql) in (1_i64..).zip(MIGRATIONS) {
         if version <= applied {
             continue;
         }
         let transaction = connection.transaction()?;
         transaction.execute_batch(sql)?;
+        let broken: i64 =
+            transaction.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |row| {
+                row.get(0)
+            })?;
+        if broken > 0 {
+            // Dropping the transaction rolls the migration back.
+            return Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY),
+                Some(format!(
+                    "migration {version} left {broken} broken foreign keys"
+                )),
+            ));
+        }
         transaction.pragma_update(None, "user_version", version)?;
         transaction.commit()?;
     }
