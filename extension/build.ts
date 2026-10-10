@@ -1,8 +1,8 @@
 // Builds the unpacked extension into dist/, the folder Chrome loads ("Load unpacked").
 //
-// Each script becomes one self-contained IIFE file: Chrome runs content scripts as classic
-// scripts, so they cannot import modules, and bundling the service worker the same way keeps
-// all three alike. public/ (the manifest and icons) is copied as is.
+// The service worker becomes one self-contained file, so the manifest needs no `"type":
+// "module"` and no other file has to ship beside it. public/ (the manifest and icons) is
+// copied as is.
 //
 //   node build.ts           one build
 //   node build.ts --watch   rebuild the scripts on every change; then press reload on the
@@ -12,7 +12,7 @@ import { cp, rm } from "node:fs/promises";
 import * as esbuild from "esbuild";
 
 const options = {
-	entryPoints: ["src/background.ts", "src/content.ts", "src/page.ts"],
+	entryPoints: ["src/background.ts"],
 	outdir: "dist",
 	bundle: true,
 	format: "iife",

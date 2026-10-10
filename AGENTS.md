@@ -10,6 +10,11 @@ commit scope.
   72 hours through Apify at 8am and 1pm, and shows them deduplicated. `pnpm desktop dev`
   opens the app with hot reload; `pnpm desktop bundle` builds the installers. See Desktop
   below.
+- `extension`: the Xsocial Chrome extension (Manifest V3). Its service worker records the
+  API calls LinkedIn tabs make, response bodies included, through `chrome.debugger` (Network
+  domain only, nothing injected into the page), and reads a tab's rendered HTML on demand.
+  `pnpm extension build` writes the unpacked extension to `extension/dist`, which Chrome loads
+  from chrome://extensions → "Load unpacked"; `pnpm extension dev` rebuilds it on every change.
 - `worker`: our backend, a Cloudflare Worker the desktop app talks to. `pnpm worker dev`
   serves it locally through wrangler; `pnpm worker deploy` ships it.
 - `common` (`packages/common`): utilities shared by the TypeScript workspaces.

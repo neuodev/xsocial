@@ -1,10 +1,12 @@
-import { safeAsync } from "@xsocial/common";
-import { type Captured, Message } from "@/messages";
+import { type Captured, capture, unwatch, watch } from "@/network";
+import { snapshot } from "@/snapshot";
 
-// The extension's service worker: it receives every request content.ts forwards and takes
-// HTML snapshots of LinkedIn tabs. Chrome stops it after ~30 seconds without events and
-// starts it again on the next one, so anything kept here in memory is short-lived; a steady
-// stream of LinkedIn requests keeps it awake while you browse.
+// The extension's service worker, and its only script: nothing is injected into LinkedIn's
+// pages. It records every LinkedIn tab's API calls through the debugger (network.ts) and reads
+// a tab's rendered HTML on demand (snapshot.ts).
+//
+// Chrome keeps a service worker alive while it has a debugger attached, so the requests below
+// stay in memory while you browse LinkedIn; they are gone once the last LinkedIn tab closes.
 //
 // To look around while developing: chrome://extensions → Xsocial → "service worker" opens
 // its DevTools, where the console has `xsocial.requests` and `await xsocial.snapshot(tabId)`.
@@ -16,44 +18,46 @@ type Entry = { tabId: number; request: Captured };
 const LIMIT = 200;
 const requests: Entry[] = [];
 
-function received(entry: Entry) {
+capture((entry) => {
 	requests.push(entry);
 	if (requests.length > LIMIT) requests.splice(0, requests.length - LIMIT);
 	const { method, status, url } = entry.request;
 	console.debug(`[tab ${entry.tabId}] ${method} ${status} ${url}`);
-}
-
-chrome.runtime.onMessage.addListener((raw, sender) => {
-	const message = Message.safeParse(raw);
-	if (!message.success) return;
-	const tabId = sender.tab?.id;
-	if (tabId === undefined) return;
-	received({ tabId, request: message.data.request });
 });
 
-// The page's live DOM as HTML, as it is now, after LinkedIn's scripts have rendered it (not
-// the HTML the server first sent). Null when the tab is not a LinkedIn page, or has closed.
-async function snapshot(tabId: number) {
-	const injected = await safeAsync(() =>
-		chrome.scripting.executeScript({
-			target: { tabId },
-			func: () => ({
-				url: window.location.href,
-				title: document.title,
-				html: document.documentElement.outerHTML,
-				takenAt: Date.now(),
-			}),
-		}),
-	);
-	if (injected.errored()) return null;
-	return injected.unwrap().at(0)?.result ?? null;
+// linkedin.com and its subdomains, the sites the manifest grants. Tabs on other sites come
+// without a URL (the extension may not see them), which is not LinkedIn either.
+//
+//   isLinkedIn("https://www.linkedin.com/in/jane/") → true
+//   isLinkedIn("https://linkedin.com/feed/")        → true
+//   isLinkedIn("https://notlinkedin.com/")          → false
+//   isLinkedIn(undefined)                           → false
+function isLinkedIn(url: string | undefined): boolean {
+	if (url === undefined || !URL.canParse(url)) return false;
+	return /(^|\.)linkedin\.com$/.test(new URL(url).hostname);
 }
 
-// Clicking the toolbar icon snapshots the current tab, for now into the console.
+// Follows each tab as it moves: recording starts when it reaches LinkedIn, stops when it
+// leaves. The debugger stays attached across LinkedIn's own page loads, so it only misses the
+// very first request of a tab that opens straight onto LinkedIn.
+chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
+	if (change.url === undefined && change.status !== "loading") return;
+	if (isLinkedIn(tab.url)) void watch({ tabId, force: false });
+	else void unwatch(tabId);
+});
+
+// LinkedIn tabs already open when the extension starts (installed, updated, browser opened).
+void chrome.tabs.query({ url: "https://*.linkedin.com/*" }).then((tabs) => {
+	for (const tab of tabs) if (tab.id !== undefined) void watch({ tabId: tab.id, force: false });
+});
+
+// Clicking the toolbar icon on a LinkedIn tab records it again if you had closed the debugging
+// bar, and snapshots its HTML, for now into the console.
 chrome.action.onClicked.addListener(async (tab) => {
-	if (tab.id === undefined) return;
+	if (tab.id === undefined || !isLinkedIn(tab.url)) return;
+	await watch({ tabId: tab.id, force: true });
 	const page = await snapshot(tab.id);
-	if (!page) return console.warn("Xsocial reads LinkedIn pages only");
+	if (!page) return;
 	console.info(`${page.title}: ${page.html.length} characters of HTML`, page);
 });
 
