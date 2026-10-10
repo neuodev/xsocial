@@ -1,10 +1,10 @@
 # Builds the desktop installers for macOS and Windows for every GitHub release, attaches them
 # to the release, and uploads them to Cloudflare R2, where users download them.
 #
-# Start it by publishing a release on GitHub whose tag is the version, `1.2.0` or `v1.2.0`.
-# The tag is the app's version: it overrides the `version` in tauri.conf.json, which only
-# names development builds. "Run workflow" in the Actions tab builds the installers as
-# downloadable artifacts, with that development version, without publishing them.
+# Start it by publishing a release on GitHub whose tag is the app's version, the `version` in
+# desktop/package.json: `1.2.0` or `v1.2.0` for "1.2.0". Any other tag fails the release, so
+# the repo, its builds and its releases always show the same version. "Run workflow" in the
+# Actions tab builds the installers as downloadable artifacts, without publishing them.
 #
 # The installers are deliberately not code signed (see "Installing" in the README):
 #
@@ -43,6 +43,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The release's tag must be the app's version, the `version` in desktop/package.json
+      # (tauri.conf.json reads it from there), so the installers, the repo and the release say
+      # the same: tag v1.2.0 needs "1.2.0". Checked first, before minutes of building; a
+      # mismatch fails the release, to bump the version in a PR, merge it, and release again.
+      - name: Check the release tag is the app's version
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(node -p "require('./desktop/package.json').version")
+          if [ "${TAG#v}" != "$version" ]; then
+            echo "::error::Release $TAG is not the app's version, $version in desktop/package.json: bump it in a PR, merge it, then publish the release again."
+            exit 1
+          fi
+
       - uses: pnpm/action-setup@v4
 
       - uses: actions/setup-node@v4
@@ -60,19 +75,8 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # A release's tag becomes the app's version, through a config file that Tauri merges
-      # over tauri.conf.json (a file, because JSON on the command line loses its quotes on
-      # its way through pnpm and turbo on Windows). Tag v1.2.0 → {"version":"1.2.0"}.
-      - name: Set the version from the release tag
-        if: github.event_name == 'release'
-        env:
-          TAG: ${{ github.event.release.tag_name }}
-        run: |
-          echo "{\"version\":\"${TAG#v}\"}" > "$RUNNER_TEMP/release.json"
-          echo "TAURI_ARGS=--config $RUNNER_TEMP/release.json" >> "$GITHUB_ENV"
-
       # Turbo builds the extension and the shared packages first, then `tauri build`.
-      - run: pnpm desktop bundle -- --target ${{ matrix.target }} $TAURI_ARGS
+      - run: pnpm desktop bundle -- --target ${{ matrix.target }}
 
       - uses: actions/upload-artifact@v4
         with:

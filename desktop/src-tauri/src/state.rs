@@ -50,9 +50,8 @@ pub struct AppState {
     login_item: LoginItem,
     /// The Chrome extension bundled in the app, copied to Downloads on request (src/extension.rs).
     extension: Extension,
-    /// This copy's version, as Tauri knows it (src/lib.rs): the release's tag for an installed
-    /// copy ("1.1.0" for v1.1.0, set by .github/workflows/release.yml), tauri.conf.json's for a
-    /// development build.
+    /// The app's version, "1.1.0", as Tauri knows it (src/lib.rs): desktop/package.json's, which
+    /// its GitHub release is tagged with.
     version: String,
 }
 
