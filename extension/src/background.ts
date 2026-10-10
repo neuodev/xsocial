@@ -1,9 +1,11 @@
+import { isLinkedIn } from "@/linkedin";
 import { type Captured, capture, unwatch, watch } from "@/network";
 import { snapshot } from "@/snapshot";
 
-// The extension's service worker, and its only script: nothing is injected into LinkedIn's
-// pages. It records every LinkedIn tab's API calls through the debugger (network.ts) and reads
-// a tab's rendered HTML on demand (snapshot.ts).
+// The extension's service worker. It records every LinkedIn tab's API calls through the
+// debugger (network.ts), reads a tab's rendered HTML on demand (snapshot.ts), and opens the
+// side panel (src/panel) when you click the toolbar icon. Nothing is injected into LinkedIn's
+// pages.
 //
 // Chrome keeps a service worker alive while it has a debugger attached, so the requests below
 // stay in memory while you browse LinkedIn; they are gone once the last LinkedIn tab closes.
@@ -25,40 +27,21 @@ capture((entry) => {
 	console.debug(`[tab ${entry.tabId}] ${method} ${status} ${url}`);
 });
 
-// linkedin.com and its subdomains, the sites the manifest grants. Tabs on other sites come
-// without a URL (the extension may not see them), which is not LinkedIn either.
-//
-//   isLinkedIn("https://www.linkedin.com/in/jane/") → true
-//   isLinkedIn("https://linkedin.com/feed/")        → true
-//   isLinkedIn("https://notlinkedin.com/")          → false
-//   isLinkedIn(undefined)                           → false
-function isLinkedIn(url: string | undefined): boolean {
-	if (url === undefined || !URL.canParse(url)) return false;
-	return /(^|\.)linkedin\.com$/.test(new URL(url).hostname);
-}
+// The toolbar icon opens the side panel, docked beside the page rather than over it.
+void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
 
 // Follows each tab as it moves: recording starts when it reaches LinkedIn, stops when it
 // leaves. The debugger stays attached across LinkedIn's own page loads, so it only misses the
 // very first request of a tab that opens straight onto LinkedIn.
 chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
 	if (change.url === undefined && change.status !== "loading") return;
-	if (isLinkedIn(tab.url)) void watch({ tabId, force: false });
+	if (isLinkedIn(tab.url)) void watch(tabId);
 	else void unwatch(tabId);
 });
 
 // LinkedIn tabs already open when the extension starts (installed, updated, browser opened).
 void chrome.tabs.query({ url: "https://*.linkedin.com/*" }).then((tabs) => {
-	for (const tab of tabs) if (tab.id !== undefined) void watch({ tabId: tab.id, force: false });
-});
-
-// Clicking the toolbar icon on a LinkedIn tab records it again if you had closed the debugging
-// bar, and snapshots its HTML, for now into the console.
-chrome.action.onClicked.addListener(async (tab) => {
-	if (tab.id === undefined || !isLinkedIn(tab.url)) return;
-	await watch({ tabId: tab.id, force: true });
-	const page = await snapshot(tab.id);
-	if (!page) return;
-	console.info(`${page.title}: ${page.html.length} characters of HTML`, page);
+	for (const tab of tabs) if (tab.id !== undefined) void watch(tab.id);
 });
 
 Object.assign(globalThis, { xsocial: { requests, snapshot } });

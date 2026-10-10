@@ -10,8 +10,7 @@ import { z } from "zod";
 // can notice, and `Debugger` would make `debugger;` statements pause.
 //
 // While attached, Chrome shows "Xsocial started debugging this browser" above the tab. Closing
-// that bar detaches, and the tab is then left alone (see `declined`) until you click the
-// extension's icon on it.
+// that bar detaches, and the tab is then left alone (see `declined`) until it is closed.
 
 // One request LinkedIn made, as the debugger saw it. Bodies are text or null: null when there
 // was no body, or the request body was too large for the debugger to include.
@@ -99,7 +98,7 @@ const kinds = new Map<string, Kind>([
 //   isReadable("text/html")                                    → true
 //   isReadable("image/webp")                                   → false
 //   isReadable("application/octet-stream")                     → false
-function isReadable(mimeType: string): boolean {
+export function isReadable(mimeType: string): boolean {
 	return /json|text\/|xml/.test(mimeType);
 }
 
@@ -110,7 +109,7 @@ type Pending = {
 	response: (z.infer<typeof ResponseReceived> & { kind: Kind }) | null;
 };
 
-// Request ids are only unique within a tab, so entries are keyed "tabId/requestId".
+// Requests on their way, by `key` (below).
 const pending = new Map<string, Pending>();
 
 const attached = new Set<number>();
@@ -133,15 +132,15 @@ async function setDeclined({ tabId, isDeclined }: { tabId: number; isDeclined: b
 	await chrome.storage.session.set({ declined: tabs });
 }
 
-// Starts recording a tab. `force` is for the user's own click on the icon, which undoes their
-// earlier closing of the bar; tab updates never override it.
-export async function watch({ tabId, force }: { tabId: number; force: boolean }) {
+// Starts recording a tab, unless you closed its debugging bar.
+export async function watch(tabId: number) {
 	if (attached.has(tabId)) return;
-	if (force) await setDeclined({ tabId, isDeclined: false });
-	else if ((await declined()).includes(tabId)) return;
-
-	// Marked before the awaits below, so two quick tab updates do not both try to attach.
+	// Marked before any await, so two quick tab updates do not both try to attach.
 	attached.add(tabId);
+	if ((await declined()).includes(tabId)) {
+		attached.delete(tabId);
+		return;
+	}
 	const started = await safeAsync(async () => {
 		await chrome.debugger.attach({ tabId }, PROTOCOL);
 		await chrome.debugger.sendCommand({ tabId }, "Network.enable");
@@ -158,95 +157,129 @@ export async function unwatch(tabId: number) {
 	await safeAsync(() => chrome.debugger.detach({ tabId }));
 }
 
-// The body as text. The protocol sends text as is and anything else base64 encoded; the
-// latter is decoded as UTF-8 in case a text response came that way.
-async function bodyOf({
-	tabId,
-	requestId,
-}: {
-	tabId: number;
-	requestId: string;
-}): Promise<string | null> {
+// A body the protocol sent base64 encoded, as UTF-8 text. Text normally arrives as is; this
+// covers a text response that came encoded anyway.
+//
+//   decode("eyJvayI6dHJ1ZX0=") → "{\"ok\":true}"
+//   decode("2KfZhNiz2YTYp9mF") → "السلام" (multi-byte UTF-8 survives)
+export function decode(base64: string): string {
+	const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+	return new TextDecoder().decode(bytes);
+}
+
+// The response body as text; null when the debugger no longer has it (the tab navigated away
+// before it was read) or answered something unexpected.
+async function bodyOf({ tabId, requestId }: { tabId: number; requestId: string }) {
 	const answer = await safeAsync(() =>
 		chrome.debugger.sendCommand({ tabId }, "Network.getResponseBody", { requestId }),
 	);
 	if (answer.errored()) return null;
 	const result = ResponseBody.safeParse(answer.unwrap());
 	if (!result.success) return null;
-	if (!result.data.base64Encoded) return result.data.body;
-	const bytes = Uint8Array.from(atob(result.data.body), (char) => char.charCodeAt(0));
-	return new TextDecoder().decode(bytes);
+	if (result.data.base64Encoded) return decode(result.data.body);
+	return result.data.body;
 }
 
-async function finish({
-	tabId,
-	entry,
-	onCaptured,
+type Received = NonNullable<Pending["response"]>;
+
+// The request and its response as one record. The protocol's wall time is in seconds since
+// the epoch, with a fraction: 1791000000.1804 → startedAt 1791000000180.
+export function toCaptured({
+	request,
+	response,
+	responseBody,
+	finishedAt,
 }: {
-	tabId: number;
-	entry: Pending;
-	onCaptured: OnCaptured;
-}) {
-	const { request, response } = entry;
-	if (!response) return;
-	const responseBody = await bodyOf({ tabId, requestId: request.requestId });
-	if (responseBody === null) return;
-	onCaptured({
-		tabId,
-		request: {
-			kind: response.kind,
-			method: request.request.method,
-			url: request.request.url,
-			status: response.response.status,
-			requestHeaders: request.request.headers,
-			requestBody: request.request.postData ?? null,
-			responseHeaders: response.response.headers,
-			responseBody,
-			// The protocol's wall time is in seconds since the epoch, with a fraction.
-			startedAt: Math.round(request.wallTime * 1000),
-			finishedAt: Date.now(),
-		},
-	});
+	request: Pending["request"];
+	response: Received;
+	responseBody: string;
+	finishedAt: number;
+}): Captured {
+	return {
+		kind: response.kind,
+		method: request.request.method,
+		url: request.request.url,
+		status: response.response.status,
+		requestHeaders: request.request.headers,
+		requestBody: request.request.postData ?? null,
+		responseHeaders: response.response.headers,
+		responseBody,
+		startedAt: Math.round(request.wallTime * 1000),
+		finishedAt,
+	};
 }
 
-// Routes the debugger's events. A request goes through three of them, in order:
+// One handler per debugger event a request goes through, in order:
+//
 //   Network.requestWillBeSent → remember the request (again on each redirect, same id)
 //   Network.responseReceived  → keep it if it is a readable fetch/xhr, else forget it
-//   Network.loadingFinished   → read its body and hand the whole to `onCaptured`
-// Network.loadingFailed (a network error, an abort) forgets it.
+//   Network.loadingFinished   → forget it, read its body and hand the whole to `onCaptured`
+//   Network.loadingFailed     → forget it (a network error, an abort)
+//
+// Every other event the Network domain sends (data chunks, cache hits, websockets) has no
+// handler and is ignored.
+type Handler = (event: { tabId: number; params: unknown; onCaptured: OnCaptured }) => void;
+
+// Request ids are only unique within a tab, so `pending` is keyed by both:
+//   key({ tabId: 42, requestId: "1234.56" }) → "42/1234.56"
+const key = ({ tabId, requestId }: { tabId: number; requestId: string }) => `${tabId}/${requestId}`;
+
+// Takes a request out of `pending`, whatever happens to it next.
+function settle({ tabId, params }: { tabId: number; params: unknown }): Pending | undefined {
+	const done = LoadingDone.safeParse(params);
+	if (!done.success) return undefined;
+	const id = key({ tabId, requestId: done.data.requestId });
+	const entry = pending.get(id);
+	pending.delete(id);
+	return entry;
+}
+
+const handlers: Record<string, Handler> = {
+	"Network.requestWillBeSent": ({ tabId, params }) => {
+		const request = RequestWillBeSent.safeParse(params);
+		if (!request.success) return;
+		pending.set(key({ tabId, requestId: request.data.requestId }), {
+			request: request.data,
+			response: null,
+		});
+	},
+
+	"Network.responseReceived": ({ tabId, params }) => {
+		const response = ResponseReceived.safeParse(params);
+		if (!response.success) return;
+		const id = key({ tabId, requestId: response.data.requestId });
+		const entry = pending.get(id);
+		const kind = kinds.get(response.data.type);
+		if (!entry || !kind || !isReadable(response.data.response.mimeType)) {
+			pending.delete(id);
+			return;
+		}
+		entry.response = { ...response.data, kind };
+	},
+
+	"Network.loadingFinished": ({ tabId, params, onCaptured }) => {
+		const entry = settle({ tabId, params });
+		const response = entry?.response;
+		if (!entry || !response) return;
+		void bodyOf({ tabId, requestId: entry.request.requestId }).then((responseBody) => {
+			if (responseBody === null) return;
+			const request = toCaptured({ ...entry, response, responseBody, finishedAt: Date.now() });
+			onCaptured({ tabId, request });
+		});
+	},
+
+	"Network.loadingFailed": ({ tabId, params }) => {
+		settle({ tabId, params });
+	},
+};
+
+// Starts routing the debugger's events to `onCaptured`, and keeps the attached and declined
+// tabs in step with what the user and Chrome do.
 export function capture(onCaptured: OnCaptured) {
 	chrome.debugger.onEvent.addListener((source, method, params) => {
 		const tabId = source.tabId;
 		if (tabId === undefined) return;
-		const key = (requestId: string) => `${tabId}/${requestId}`;
-
-		if (method === "Network.requestWillBeSent") {
-			const request = RequestWillBeSent.safeParse(params);
-			if (request.success)
-				pending.set(key(request.data.requestId), { request: request.data, response: null });
-			return;
-		}
-		if (method === "Network.responseReceived") {
-			const response = ResponseReceived.safeParse(params);
-			if (!response.success) return;
-			const id = key(response.data.requestId);
-			const entry = pending.get(id);
-			const kind = kinds.get(response.data.type);
-			if (!entry || !kind || !isReadable(response.data.response.mimeType)) {
-				pending.delete(id);
-				return;
-			}
-			entry.response = { ...response.data, kind };
-			return;
-		}
-		if (method === "Network.loadingFinished" || method === "Network.loadingFailed") {
-			const done = LoadingDone.safeParse(params);
-			if (!done.success) return;
-			const id = key(done.data.requestId);
-			const entry = pending.get(id);
-			pending.delete(id);
-			if (entry && method === "Network.loadingFinished") void finish({ tabId, entry, onCaptured });
-		}
+		handlers[method]?.({ tabId, params, onCaptured });
 	});
 
 	chrome.debugger.onDetach.addListener((source, reason) => {

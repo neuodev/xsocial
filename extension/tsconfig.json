@@ -5,19 +5,21 @@
 		"module": "es2022",
 		"moduleResolution": "bundler",
 		"paths": {
-			"@/*": ["./src/*"]
+			"@/*": ["./src/*"],
+			"@desktop/*": ["../desktop/src/*"]
 		},
-		// `chrome` for the extension's scripts, `node` for build.ts.
-		"types": ["chrome", "node"],
+		"jsx": "react-jsx",
+		// `chrome` for the extension, `vite/client` for its CSS imports, `node` for vite.config.ts.
+		"types": ["chrome", "vite/client", "node"],
 		"strict": true,
 		"noEmit": true,
 		"skipLibCheck": true,
 		"isolatedModules": true,
-		"allowImportingTsExtensions": true,
+		"resolveJsonModule": true,
 		"noUnusedLocals": true,
 		"noUnusedParameters": true,
 		"noFallthroughCasesInSwitch": true,
 		"forceConsistentCasingInFileNames": true
 	},
-	"include": ["src", "build.ts"]
+	"include": ["src", "vite.config.ts", "vitest.config.ts"]
 }

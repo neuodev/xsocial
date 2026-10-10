@@ -1,0 +1,34 @@
+import { safe } from "@xsocial/common";
+import { describe, expect, it } from "vitest";
+
+import type { Lead } from "@/desktop";
+import { settled } from "@/panel/lookup";
+
+const lead: Lead = {
+	id: "1",
+	linkedinUrl: "https://www.linkedin.com/in/jane-doe",
+	name: "Jane Doe",
+	pictureUrl: null,
+	createdAt: 1791000000000,
+	removedAt: null,
+};
+
+describe("settled", () => {
+	it("shows a lead the app found", () => {
+		expect(settled(safe(() => lead))).toEqual({ state: "found", lead });
+	});
+
+	it("offers to add a profile the app does not know", () => {
+		expect(settled(safe(() => null))).toEqual({ state: "missing" });
+	});
+
+	it("explains why the app could not answer", () => {
+		const failed = safe<Lead | null>(() => {
+			throw new Error("The Xsocial app closed the connection.");
+		});
+		expect(settled(failed)).toEqual({
+			state: "failed",
+			error: "The Xsocial app closed the connection.",
+		});
+	});
+});

@@ -1,0 +1,134 @@
+import { z } from "zod";
+
+// The Xsocial desktop app, reached through Chrome's native messaging: Chrome starts the app's
+// executable as a "host" (src-tauri/src/chrome.rs), which relays to the running app's MCP server
+// (src-tauri/src/mcp.rs), starting the app if needed. So the panel calls the same tools Claude
+// does, as JSON-RPC:
+//
+//   panel → app:  { jsonrpc: "2.0", id: 2, method: "tools/call",
+//                   params: { name: "find_lead", arguments: { profile: "https://…/in/jane" } } }
+//   app → panel:  { jsonrpc: "2.0", id: 2, result: { structuredContent: { lead: {…} }, … } }
+//
+// One connection lives as long as the panel. MCP needs a handshake first (`initialize`, then
+// `notifications/initialized`), which `connect` does once; every call waits for it.
+
+const HOST = "net.neuodev.xsocial";
+
+// What the app knows about a lead; mirrors `Lead` in src-tauri/src/models/leads.rs.
+export const LeadSchema = z.strictObject({
+	id: z.string(),
+	linkedinUrl: z.string(),
+	// Null until a scrape names them.
+	name: z.string().nullable(),
+	// Their LinkedIn profile picture; the link expires after a few weeks, so it may not load.
+	pictureUrl: z.string().nullable(),
+	createdAt: z.int(),
+	removedAt: z.int().nullable(),
+});
+export type Lead = z.infer<typeof LeadSchema>;
+
+// The tools' results, mirroring `Found` and `Added` in src-tauri/src/mcp.rs and state.rs.
+const FoundSchema = z.strictObject({ lead: LeadSchema.nullable() });
+const AddedSchema = z.strictObject({ leads: z.array(LeadSchema), rejected: z.array(z.string()) });
+
+// JSON-RPC and MCP envelopes, reduced to the fields used here. `z.object`, not strict: the
+// protocol allows fields this client does not use (`_meta`, annotations), and a strict schema
+// would reject every answer that has them. The tools' own results above are strict.
+const ResponseSchema = z.object({
+	id: z.number(),
+	result: z.unknown().optional(),
+	error: z.object({ message: z.string() }).optional(),
+});
+
+const CallResultSchema = z.object({
+	structuredContent: z.unknown().optional(),
+	isError: z.boolean().optional(),
+	content: z.array(z.object({ type: z.string(), text: z.string().optional() })).optional(),
+});
+
+// A request waiting for its answer, by JSON-RPC id.
+type Waiting = { resolve: (result: unknown) => void; reject: (error: Error) => void };
+
+// Why the app cannot be reached, as Chrome reports it, in words the user can act on.
+//
+//   "Specified native messaging host not found." → the app has never run (it registers itself)
+//   anything else                                → passed on as it is
+function explain(message: string): string {
+	if (message.includes("not found")) return "Open the Xsocial app once so Chrome can find it.";
+	return message;
+}
+
+export type Desktop = {
+	// Whether the connection is gone (the app quit, or never answered); a closed one is
+	// replaced by a new `connect()`.
+	closed: () => boolean;
+	findLead: (profile: string) => Promise<Lead | null>;
+	addLead: (profile: string) => Promise<Lead>;
+};
+
+// Opens the connection and returns the app's actions. A failure to connect, or the app going
+// away later, rejects every pending and future call with the reason.
+export function connect(): Desktop {
+	const port = chrome.runtime.connectNative(HOST);
+	const waiting = new Map<number, Waiting>();
+	let nextId = 1;
+	let closed: Error | null = null;
+
+	port.onMessage.addListener((raw: unknown) => {
+		const response = ResponseSchema.safeParse(raw);
+		if (!response.success) return;
+		const entry = waiting.get(response.data.id);
+		if (!entry) return;
+		waiting.delete(response.data.id);
+		if (response.data.error) entry.reject(new Error(response.data.error.message));
+		else entry.resolve(response.data.result);
+	});
+
+	port.onDisconnect.addListener(() => {
+		const reason = chrome.runtime.lastError?.message;
+		closed = new Error(explain(reason ?? "The Xsocial app closed the connection."));
+		for (const entry of waiting.values()) entry.reject(closed);
+		waiting.clear();
+	});
+
+	function request(method: string, params: object): Promise<unknown> {
+		if (closed) return Promise.reject(closed);
+		const id = nextId++;
+		return new Promise((resolve, reject) => {
+			waiting.set(id, { resolve, reject });
+			port.postMessage({ jsonrpc: "2.0", id, method, params });
+		});
+	}
+
+	const ready = request("initialize", {
+		protocolVersion: "2025-06-18",
+		capabilities: {},
+		clientInfo: { name: "xsocial-extension", version: chrome.runtime.getManifest().version },
+	}).then(() => port.postMessage({ jsonrpc: "2.0", method: "notifications/initialized" }));
+	// A failed handshake is reported by the calls that await it; this only keeps it from also
+	// surfacing as an unhandled rejection.
+	ready.catch(() => undefined);
+
+	// Calls a tool and returns its structured result. A tool that fails answers with
+	// `isError` and the reason as text, which becomes the error here.
+	async function call(name: string, args: object): Promise<unknown> {
+		await ready;
+		const answer = CallResultSchema.parse(await request("tools/call", { name, arguments: args }));
+		if (answer.isError) {
+			const reason = answer.content?.find((part) => part.text !== undefined)?.text;
+			throw new Error(reason ?? `${name} failed`);
+		}
+		return answer.structuredContent;
+	}
+
+	return {
+		closed: () => closed !== null,
+		findLead: async (profile) => FoundSchema.parse(await call("find_lead", { profile })).lead,
+		addLead: async (profile) => {
+			const added = AddedSchema.parse(await call("add_leads", { profiles: [profile] }));
+			const lead = added.leads.at(0);
+			if (!lead) throw new Error("The Xsocial app did not recognise this page as a profile.");
+			return lead;
+		},
+	};
+}

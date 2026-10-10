@@ -4,18 +4,30 @@
 	"version": "0.1.0",
 	"type": "module",
 	"scripts": {
-		"build": "node build.ts",
-		"dev": "node build.ts --watch",
-		"typecheck": "tsc --noEmit"
+		"build": "tsc --noEmit && vite build",
+		"dev": "vite build --watch",
+		"typecheck": "tsc --noEmit",
+		"test": "vitest run"
 	},
 	"dependencies": {
+		"@fontsource-variable/geist": "5.3.0",
+		"@fontsource-variable/geist-mono": "5.3.0",
 		"@xsocial/common": "workspace:*",
+		"lucide-react": "1.49.0",
+		"react": "19.3.0",
+		"react-dom": "19.3.0",
 		"zod": "4.6.5"
 	},
 	"devDependencies": {
+		"@tailwindcss/vite": "4.3.3",
 		"@types/chrome": "0.3.4",
 		"@types/node": "24.19.2",
-		"esbuild": "0.28.2",
-		"typescript": "7.0.2"
+		"@types/react": "19.3.0",
+		"@types/react-dom": "19.3.0",
+		"@vitejs/plugin-react": "6.1.2",
+		"tailwindcss": "4.3.3",
+		"typescript": "7.0.2",
+		"vite": "8.3.4",
+		"vitest": "4.1.11"
 	}
 }

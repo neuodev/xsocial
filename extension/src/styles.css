@@ -1,0 +1,7 @@
+/* The desktop window's stylesheet: DESIGN.md's tokens as Tailwind utilities (`bg-canvas`,
+   `text-ink`, `rounded-sm`), its dark theme under `data-theme="dark"`, and the base styles. */
+@import "@desktop/styles.css";
+
+/* Tailwind only finds the classes in files it scans: the desktop components the panel uses
+   live outside this package. */
+@source "../../desktop/src/components";
