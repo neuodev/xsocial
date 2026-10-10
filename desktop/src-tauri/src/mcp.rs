@@ -79,6 +79,19 @@ pub struct ActivityArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SeenArgs {
+    /// The activities' ids, from get_activity.
+    pub activity_ids: Vec<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Marked {
+    /// How many of them were new to the user.
+    pub marked: usize,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ActivityItemArgs {
     /// The activity's id, from get_activity.
     pub activity_id: String,
@@ -266,6 +279,17 @@ impl Server {
         };
         let limit = args.limit.unwrap_or(50).clamp(1, MAX_PAGE);
         self.state.feed(&query, limit).map(Json).map_err(message)
+    }
+
+    #[tool(
+        description = "Marks activities as seen, so they no longer count as new on the app's Activity tab (seenAt is null while one is new). Only for activities you showed the user, or when they ask."
+    )]
+    async fn mark_activities_seen(
+        &self,
+        Parameters(args): Parameters<SeenArgs>,
+    ) -> Result<Json<Marked>, String> {
+        let marked = self.state.mark_seen(&args.activity_ids).map_err(message)?;
+        Ok(Json(Marked { marked }))
     }
 
     #[tool(

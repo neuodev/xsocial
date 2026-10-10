@@ -31,7 +31,13 @@ export function Header({
 			<Logo />
 			<nav className="flex gap-1">
 				{TABS.map((item) => (
-					<TabLink key={item} tab={item} active={item === tab} onTab={onTab} />
+					<TabLink
+						key={item}
+						tab={item}
+						active={item === tab}
+						count={tabCount(item, status)}
+						onTab={onTab}
+					/>
 				))}
 			</nav>
 			<div className="ms-auto flex items-center gap-3">
@@ -42,7 +48,26 @@ export function Header({
 	);
 }
 
-function TabLink({ tab, active, onTab }: { tab: Tab; active: boolean; onTab: (tab: Tab) => void }) {
+// The number a tab shows: on Activity, the activities the user has not seen; on Proposals, the
+// proposals waiting for their review. Zero, while loading or for any other tab: no number.
+function tabCount(tab: Tab, status: Loaded<Status>): number {
+	if (status.state !== "ready") return 0;
+	if (tab === "activity") return status.data.unseenActivities;
+	if (tab === "proposals") return status.data.toReview;
+	return 0;
+}
+
+function TabLink({
+	tab,
+	active,
+	count,
+	onTab,
+}: {
+	tab: Tab;
+	active: boolean;
+	count: number;
+	onTab: (tab: Tab) => void;
+}) {
 	// Selected one grey step darker than hovered, so the two never look alike.
 	const color = active ? "bg-hairline text-ink" : "text-body hover:bg-hairline-soft hover:text-ink";
 	const current = active ? "page" : undefined;
@@ -50,11 +75,25 @@ function TabLink({ tab, active, onTab }: { tab: Tab; active: boolean; onTab: (ta
 		<button
 			type="button"
 			aria-current={current}
-			className={`rounded-full px-3 py-2 text-body-md transition-colors ${color}`}
+			className={`flex cursor-pointer items-center gap-2 rounded-full px-3 py-2 text-body-md transition-colors ${color}`}
 			onClick={() => onTab(tab)}
 		>
 			{TAB_LABELS[tab]}
+			<Count count={count} />
 		</button>
+	);
+}
+
+// "12", or "99+" past 99, on the accent blue DESIGN.md keeps for what is active; read to screen
+// readers as "12 new".
+function Count({ count }: { count: number }) {
+	if (count === 0) return null;
+	const shown = count > 99 ? "99+" : String(count);
+	return (
+		<span className="min-w-5 rounded-full bg-link px-1.5 text-center text-eyebrow text-on-primary">
+			{shown}
+			<span className="sr-only"> new</span>
+		</span>
 	);
 }
 

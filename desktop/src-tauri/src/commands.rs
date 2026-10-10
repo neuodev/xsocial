@@ -111,6 +111,12 @@ pub async fn feed(state: State<'_, Arc<AppState>>, query: FeedQuery) -> Result<F
     state.feed(&query, FEED_PAGE)
 }
 
+/// Marks the activities the feed showed as seen; returns how many were new.
+#[tauri::command]
+pub async fn mark_seen(state: State<'_, Arc<AppState>>, ids: Vec<String>) -> Result<usize> {
+    state.mark_seen(&ids)
+}
+
 #[tauri::command]
 pub async fn status(state: State<'_, Arc<AppState>>) -> Result<Status> {
     state.status(RECENT_RUNS)

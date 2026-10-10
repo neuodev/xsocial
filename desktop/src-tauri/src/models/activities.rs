@@ -71,6 +71,8 @@ pub struct Activity {
     pub target: Option<Target>,
     /// When we first saw it.
     pub created_at: i64,
+    /// When the user first saw it in the feed; `None` while it is new to them.
+    pub seen_at: Option<i64>,
 }
 
 impl Activity {
@@ -98,6 +100,7 @@ impl Activity {
             occurred_at: row.get("occurred_at")?,
             target,
             created_at: row.get("created_at")?,
+            seen_at: row.get("seen_at")?,
         })
     }
 }
@@ -191,6 +194,36 @@ impl<'a> Activities<'a> {
                 row.get(0)
             })
             .optional()
+    }
+
+    /// Marks activities as seen by the user, now; one seen before keeps its first time. Returns
+    /// how many were new to them. One transaction, so the count updates once.
+    ///
+    /// For example, marking [a, b] when b was already seen returns 1, and b keeps its time.
+    pub fn mark_seen(&self, ids: &[String]) -> rusqlite::Result<usize> {
+        let mut connection = self.db.connection();
+        let transaction = connection.transaction()?;
+        let time = now();
+        let mut marked = 0;
+        {
+            let mut update = transaction
+                .prepare("UPDATE activities SET seen_at = ?2 WHERE id = ?1 AND seen_at IS NULL")?;
+            for id in ids {
+                marked += update.execute(params![id, time])?;
+            }
+        }
+        transaction.commit()?;
+        Ok(marked)
+    }
+
+    /// How many activities of the leads still on the list the user has not seen yet.
+    pub fn unseen(&self) -> rusqlite::Result<i64> {
+        self.db.connection().query_row(
+            "SELECT count(*) FROM activities JOIN leads ON leads.id = activities.lead_id
+             WHERE activities.seen_at IS NULL AND leads.removed_at IS NULL",
+            [],
+            |row| row.get(0),
+        )
     }
 
     /// The activity with this id, as the feed shows it, whether or not its lead is still on the
@@ -307,6 +340,53 @@ mod tests {
         fn external_id_for_test(&self) -> &str {
             self.url.rsplit('/').next().unwrap()
         }
+    }
+
+    #[test]
+    fn counts_what_the_user_has_not_seen_and_marks_it_seen_once() {
+        let db = Database::open_in_memory().unwrap();
+        let (lead_id, scrape_id) = setup(&db, "linkedin.com/in/jane");
+        db.activities()
+            .record(&lead_id, &scrape_id, &[post("a"), post("b"), post("c")])
+            .unwrap();
+        let page = db.activities().feed(&FeedQuery::default(), 10).unwrap();
+        let id = |external: &str| {
+            page.activities
+                .iter()
+                .find(|activity| activity.external_id_for_test() == external)
+                .map(|activity| activity.id.clone())
+                .unwrap()
+        };
+        assert!(
+            page.activities
+                .iter()
+                .all(|activity| activity.seen_at.is_none())
+        );
+        assert_eq!(db.activities().unseen().unwrap(), 3);
+
+        assert_eq!(db.activities().mark_seen(&[id("a"), id("b")]).unwrap(), 2);
+        let first = db.activities().get(&id("a")).unwrap().unwrap().seen_at;
+        assert_eq!(db.activities().mark_seen(&[id("a"), id("c")]).unwrap(), 1);
+
+        assert_eq!(db.activities().unseen().unwrap(), 0);
+        assert_eq!(
+            db.activities().get(&id("a")).unwrap().unwrap().seen_at,
+            first
+        );
+        assert_eq!(db.activities().mark_seen(&["nope".to_string()]).unwrap(), 0);
+    }
+
+    #[test]
+    fn does_not_count_the_unseen_activity_of_a_removed_lead() {
+        let db = Database::open_in_memory().unwrap();
+        let (lead_id, scrape_id) = setup(&db, "linkedin.com/in/jane");
+        db.activities()
+            .record(&lead_id, &scrape_id, &[post("a")])
+            .unwrap();
+
+        db.leads().remove(&lead_id).unwrap();
+
+        assert_eq!(db.activities().unseen().unwrap(), 0);
     }
 
     #[test]

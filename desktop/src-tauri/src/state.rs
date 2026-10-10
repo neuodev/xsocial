@@ -93,6 +93,10 @@ pub struct Status {
     pub launch_at_login: bool,
     /// How many leads are being monitored.
     pub leads: usize,
+    /// How many activities the user has not seen in the feed yet: the Activity tab's count.
+    pub unseen_activities: i64,
+    /// How many proposals wait for the user's review: the Proposals tab's count.
+    pub to_review: i64,
 }
 
 /// A proposal with the activity it answers, for showing them together. `activity` is `None`
@@ -175,6 +179,16 @@ impl AppState {
         Ok(self.db.activities().feed(query, limit)?)
     }
 
+    /// Marks activities as seen by the user, so they no longer count as new. Returns how many
+    /// were new; the window is told to refresh only when some were, so its counts follow.
+    pub fn mark_seen(&self, ids: &[String]) -> Result<usize, Error> {
+        let marked = self.db.activities().mark_seen(ids)?;
+        if marked > 0 {
+            (self.notify)();
+        }
+        Ok(marked)
+    }
+
     /// The Apify item an activity came from, parsed; `None` for an unknown id.
     pub fn activity_raw(&self, id: &str) -> Result<Option<serde_json::Value>, Error> {
         let Some(raw) = self.db.activities().raw(id)? else {
@@ -199,6 +213,8 @@ impl AppState {
             apify_token_hint: self.db.settings().apify_token_hint()?,
             launch_at_login: self.db.settings().launch_at_login()?,
             leads: self.db.leads().list()?.len(),
+            unseen_activities: self.db.activities().unseen()?,
+            to_review: self.db.proposals().count(ProposalStatus::Proposed)?,
         })
     }
 
@@ -509,6 +525,35 @@ pub mod tests {
         assert_eq!(queued.text.as_deref(), Some("Well said!"));
         assert!(urgent.scheduled_at.unwrap() <= db::now());
         assert!(app.approve_proposal(&ids[0], "Again", false).is_err());
+    }
+
+    #[test]
+    fn counts_unseen_activities_and_proposals_to_review_for_the_tabs() {
+        let (app, ids) = with_proposals();
+        let status = app.status(5).unwrap();
+        assert_eq!((status.unseen_activities, status.to_review), (2, 2));
+
+        let activities: Vec<String> = app
+            .proposals(ProposalStatus::Proposed)
+            .unwrap()
+            .into_iter()
+            .map(|card| card.proposal.activity_id)
+            .collect();
+        assert_eq!(app.mark_seen(&activities).unwrap(), 2);
+        assert_eq!(app.mark_seen(&activities).unwrap(), 0);
+        app.decline_proposal(&ids[0]).unwrap();
+
+        let status = app.status(5).unwrap();
+        assert_eq!((status.unseen_activities, status.to_review), (0, 1));
+    }
+
+    #[test]
+    fn refreshes_the_window_only_when_something_was_new() {
+        let (app, refreshes) = app();
+
+        app.mark_seen(&["nope".to_string()]).unwrap();
+
+        assert_eq!(*refreshes.lock().unwrap(), 0);
     }
 
     #[test]

@@ -313,6 +313,15 @@ impl<'a> Proposals<'a> {
         Ok(changed == 1)
     }
 
+    /// How many proposals are in one status, e.g. how many wait for the user's review.
+    pub fn count(&self, status: Status) -> rusqlite::Result<i64> {
+        self.db.connection().query_row(
+            "SELECT count(*) FROM proposals WHERE status = ?1",
+            [status],
+            |row| row.get(0),
+        )
+    }
+
     /// When the latest queued proposal is due, to space the next one after it; `None` when the
     /// queue is empty.
     pub fn last_scheduled(&self) -> rusqlite::Result<Option<i64>> {

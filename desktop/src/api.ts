@@ -55,6 +55,8 @@ export const ActivitySchema = z.strictObject({
 	occurredAt: z.int().nullable(),
 	target: TargetSchema.nullable(),
 	createdAt: z.int(),
+	// When the user first saw it in the feed; null while it is new to them.
+	seenAt: z.int().nullable(),
 });
 
 export type Activity = z.infer<typeof ActivitySchema>;
@@ -93,6 +95,10 @@ const StatusSchema = z.strictObject({
 	launchAtLogin: z.boolean(),
 	// How many leads are monitored.
 	leads: z.int(),
+	// How many activities the user has not seen yet: the Activity tab's count.
+	unseenActivities: z.int(),
+	// How many proposals wait for the user's review: the Proposals tab's count.
+	toReview: z.int(),
 });
 
 export type Status = z.infer<typeof StatusSchema>;
@@ -202,6 +208,7 @@ export const api = {
 	addLeads: (text: string) => call(AddedSchema, "add_leads", { text }),
 	removeLead: (id: string) => call(z.boolean(), "remove_lead", { id }),
 	feed: (query: FeedQuery) => call(FeedPageSchema, "feed", { query }),
+	markSeen: (ids: string[]) => call(z.int(), "mark_seen", { ids }),
 	status: () => call(StatusSchema, "status"),
 	scrapes: (runId: string) => call(z.array(ScrapeSchema), "scrapes", { runId }),
 	runNow: () => call(z.null(), "run_now"),

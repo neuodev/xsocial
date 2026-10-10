@@ -23,7 +23,7 @@ export function Proposal({ card }: { card: ProposalCard }) {
 
 function Answered({ card }: { card: ProposalCard }) {
 	if (card.activity === null) return <p className="text-body-md text-mute">The post is gone.</p>;
-	return <ActivityBody activity={card.activity} />;
+	return <ActivityBody activity={card.activity} isNew={false} />;
 }
 
 function Outcome({ proposal }: { proposal: ProposalData }) {
