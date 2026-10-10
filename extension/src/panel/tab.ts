@@ -2,12 +2,13 @@ import { useEffect, useState } from "react";
 
 // The tab the panel sits beside: the active tab of the panel's window. Chrome only gives the
 // extension the URL and title of LinkedIn tabs (its host permission), so on any other site
-// both are undefined.
-export type Tab = { url: string | undefined; title: string | undefined };
+// both are undefined. `id` is Chrome's, for reading the page (snapshot.ts); undefined only when
+// the window has no tab.
+export type Tab = { id: number | undefined; url: string | undefined; title: string | undefined };
 
 async function activeTab(): Promise<Tab> {
 	const tab = (await chrome.tabs.query({ active: true, currentWindow: true })).at(0);
-	return { url: tab?.url, title: tab?.title };
+	return { id: tab?.id, url: tab?.url, title: tab?.title };
 }
 
 // The active tab, kept current as you switch tabs or the tab navigates (LinkedIn moves between

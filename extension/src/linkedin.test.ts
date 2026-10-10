@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isLinkedIn, nameFromTitle, profileUrl } from "@/linkedin";
+import { isLinkedIn, isPeopleSearch, leadUrl, nameFromTitle, profileUrl } from "@/linkedin";
 
 describe("isLinkedIn", () => {
 	it.each([
@@ -34,6 +34,36 @@ describe("profileUrl", () => {
 		[undefined, null],
 	])("%s → %s", (url, expected) => {
 		expect(profileUrl(url)).toBe(expected);
+	});
+});
+
+describe("isPeopleSearch", () => {
+	it.each([
+		["https://www.linkedin.com/search/results/people/?keywords=tech%20recruiter", true],
+		["https://www.linkedin.com/search/results/people?keywords=x&page=2", true],
+		["https://www.linkedin.com/search/results/all/?keywords=x", false],
+		["https://www.linkedin.com/in/jane-doe/", false],
+		["https://example.com/search/results/people/", false],
+		[undefined, false],
+	])("%s → %s", (url, expected) => {
+		expect(isPeopleSearch(url)).toBe(expected);
+	});
+});
+
+describe("leadUrl", () => {
+	it.each([
+		["https://www.linkedin.com/in/jane-doe/", "https://www.linkedin.com/in/jane-doe"],
+		["https://eg.linkedin.com/in/Jane-Doe/", "https://www.linkedin.com/in/jane-doe"],
+		["https://www.linkedin.com/in/john.smith_99", "https://www.linkedin.com/in/john.smith_99"],
+		[
+			"https://www.linkedin.com/in/%d8%b3%d8%a7%d8%b1%d8%a9",
+			"https://www.linkedin.com/in/%D8%B3%D8%A7%D8%B1%D8%A9",
+		],
+		["https://www.linkedin.com/in/o'brien", "https://www.linkedin.com/in/o%27brien"],
+		["https://www.linkedin.com/in/%zz", null],
+		["https://www.linkedin.com/company/neuodev/", null],
+	])("%s → %s", (url, expected) => {
+		expect(leadUrl(url)).toBe(expected);
 	});
 });
 

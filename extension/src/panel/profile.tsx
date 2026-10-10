@@ -19,7 +19,8 @@ export function Profile({ tab }: { tab: Tab }) {
 function NotAProfile() {
 	return (
 		<Notice tone="info" title="Open a LinkedIn profile">
-			Xsocial shows here whether the person is one of your leads, and adds them in a click.
+			Xsocial shows here whether the person is one of your leads, and adds them in a click. On a
+			people search, it lists everyone on the page to add at once.
 		</Notice>
 	);
 }
@@ -56,7 +57,7 @@ function Loading() {
 	);
 }
 
-function Unreachable({ error, retry }: { error: string; retry: () => void }) {
+export function Unreachable({ error, retry }: { error: string; retry: () => void }) {
 	return (
 		<div className="flex flex-col gap-3">
 			<Notice tone="warning" title="Can't reach the Xsocial app">
@@ -71,7 +72,7 @@ function Unreachable({ error, retry }: { error: string; retry: () => void }) {
 
 // This extension is not the version the app works with, so the panel asks nothing more of the
 // app until it is replaced; "Check again" asks after the user has reloaded it.
-function Outdated({ versions, retry }: { versions: Versions; retry: () => void }) {
+export function Outdated({ versions, retry }: { versions: Versions; retry: () => void }) {
 	return (
 		<div className="flex flex-col gap-3">
 			<Notice tone="warning" title="Update the Xsocial extension">
