@@ -81,6 +81,9 @@ pub struct Activity {
     pub text: Option<String>,
     pub occurred_at: Option<i64>,
     pub target: Option<Target>,
+    /// What a post is about, in one or two Arabic sentences, written with its proposal
+    /// (src/engagement.rs); `None` for a comment, and until the proposal is written.
+    pub summary: Option<String>,
     /// When we first saw it.
     pub created_at: i64,
     /// When the user first saw it in the feed; `None` while it is new to them.
@@ -114,6 +117,7 @@ impl Activity {
             text: row.get("text")?,
             occurred_at: row.get("occurred_at")?,
             target,
+            summary: row.get("summary")?,
             created_at: row.get("created_at")?,
             seen_at: row.get("seen_at")?,
             proposal_status: row.get("proposal_status")?,
@@ -240,6 +244,16 @@ impl<'a> Activities<'a> {
         }
         transaction.commit()?;
         Ok(marked)
+    }
+
+    /// Sets what an activity is about, replacing any summary it had (a proposal written again
+    /// summarizes its post again). False for an unknown id.
+    pub fn summarize(&self, id: &str, summary: &str) -> rusqlite::Result<bool> {
+        let changed = self.db.connection().execute(
+            "UPDATE activities SET summary = ?2 WHERE id = ?1",
+            params![id, summary],
+        )?;
+        Ok(changed == 1)
     }
 
     /// How many activities of the leads still on the list the user has not seen yet.
@@ -403,6 +417,25 @@ mod tests {
             first
         );
         assert_eq!(db.activities().mark_seen(&["nope".to_string()]).unwrap(), 0);
+    }
+
+    #[test]
+    fn keeps_the_latest_summary_of_a_post() {
+        let db = Database::open_in_memory().unwrap();
+        let (lead_id, scrape_id) = setup(&db, "linkedin.com/in/jane");
+        db.activities()
+            .record(&lead_id, &scrape_id, &[post("a")])
+            .unwrap();
+        let page = db.activities().feed(&FeedQuery::default(), 10).unwrap();
+        let id = page.activities.first().unwrap().id.clone();
+        assert_eq!(page.activities.first().unwrap().summary, None);
+
+        assert!(db.activities().summarize(&id, "عن التوظيف").unwrap());
+        assert!(db.activities().summarize(&id, "عن جولة تمويل").unwrap());
+
+        let activity = db.activities().get(&id).unwrap().unwrap();
+        assert_eq!(activity.summary.as_deref(), Some("عن جولة تمويل"));
+        assert!(!db.activities().summarize("nope", "عن شيء").unwrap());
     }
 
     #[test]

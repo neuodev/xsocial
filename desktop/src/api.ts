@@ -64,6 +64,9 @@ export const ActivitySchema = z.strictObject({
 	text: z.string().nullable(),
 	occurredAt: z.int().nullable(),
 	target: TargetSchema.nullable(),
+	// What a post is about, in one or two Arabic sentences, written with its proposal; null for a
+	// comment, and until the proposal is written.
+	summary: z.string().nullable(),
 	createdAt: z.int(),
 	// When the user first saw it in the feed; null while it is new to them.
 	seenAt: z.int().nullable(),
