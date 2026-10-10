@@ -1,0 +1,176 @@
+import { useState } from "react";
+
+import { api, attempt, type Choice, type ProposalCard, type Proposal as ProposalData } from "@/api";
+import { Button } from "@/components/common/button";
+import { Clamped } from "@/components/common/clamped";
+import { Skeleton } from "@/components/common/skeleton";
+import { ActivityBody } from "@/components/feed/activity";
+import { Choices } from "@/components/proposals/choices";
+import { upcoming } from "@/format";
+
+// One proposal: the lead's post or comment it answers, as the feed shows it, then what became of
+// it, which depends on its status.
+export function Proposal({ card }: { card: ProposalCard }) {
+	return (
+		<article className="rounded-md border border-hairline bg-canvas-elevated p-5 shadow-whisper">
+			<Answered card={card} />
+			<div className="mt-5 border-hairline border-t pt-5">
+				<Outcome proposal={card.proposal} />
+			</div>
+		</article>
+	);
+}
+
+function Answered({ card }: { card: ProposalCard }) {
+	if (card.activity === null) return <p className="text-body-md text-mute">The post is gone.</p>;
+	return <ActivityBody activity={card.activity} />;
+}
+
+function Outcome({ proposal }: { proposal: ProposalData }) {
+	if (proposal.status === "proposed") return <Review proposal={proposal} />;
+	if (proposal.status === "writing") return <Writing />;
+	if (proposal.status === "failed") return <Failed proposal={proposal} />;
+	if (proposal.status === "declined") return <p className="text-body-sm text-mute">Declined.</p>;
+	return <Approved proposal={proposal} />;
+}
+
+// Claude's three choices, its pick loaded into an editor to change before approving. Picking
+// another choice loads it instead, replacing any edit. A proposal always has a pick once
+// written (the native side refuses one without); should one arrive without, it says so.
+function Review({ proposal }: { proposal: ProposalData }) {
+	const pick = proposal.choices.find((choice) => choice.pick);
+	if (pick === undefined) {
+		return <p className="text-body-md text-error">Claude's choices are missing. Decline it.</p>;
+	}
+	return <Reviewing proposal={proposal} pick={pick} />;
+}
+
+function Reviewing({ proposal, pick }: { proposal: ProposalData; pick: Choice }) {
+	const [selected, setSelected] = useState(pick);
+	const [text, setText] = useState(pick.text);
+
+	function select(choice: Choice) {
+		setSelected(choice);
+		setText(choice.text);
+	}
+
+	return (
+		<div className="flex flex-col gap-4">
+			<Choices
+				group={proposal.id}
+				choices={proposal.choices}
+				selected={selected}
+				onSelect={select}
+			/>
+			<Editor proposal={proposal} text={text} onText={setText} />
+			<ReviewActions proposal={proposal} text={text} />
+		</div>
+	);
+}
+
+const EDITOR_LABELS = { comment: "Your comment", reply: "Your reply" };
+
+function Editor({
+	proposal,
+	text,
+	onText,
+}: {
+	proposal: ProposalData;
+	text: string;
+	onText: (text: string) => void;
+}) {
+	const id = `editor-${proposal.id}`;
+	return (
+		<div className="flex flex-col gap-2">
+			<label htmlFor={id} className="text-label-sm text-ink">
+				{EDITOR_LABELS[proposal.kind]}
+			</label>
+			<textarea
+				id={id}
+				dir="auto"
+				rows={3}
+				value={text}
+				onChange={(event) => onText(event.currentTarget.value)}
+				className="rounded-sm border border-hairline bg-canvas-elevated p-3 text-body-md text-ink"
+			/>
+		</div>
+	);
+}
+
+// Approve queues it a random 20 to 90 minutes after the comments already queued; Post now skips
+// the queue.
+function ReviewActions({ proposal, text }: { proposal: ProposalData; text: string }) {
+	const empty = text.trim() === "";
+	const approve = (now: boolean) =>
+		attempt(() => api.approveProposal({ id: proposal.id, text, now }));
+	return (
+		<div className="flex flex-wrap gap-2">
+			<Button variant="primary" disabled={empty} onClick={() => approve(false)}>
+				Approve
+			</Button>
+			<Button variant="ghost" disabled={empty} onClick={() => approve(true)}>
+				Post now
+			</Button>
+			<Button
+				variant="ghost"
+				className="ms-auto"
+				onClick={() => attempt(() => api.declineProposal(proposal.id))}
+			>
+				Decline
+			</Button>
+		</div>
+	);
+}
+
+// Three choices on their way, in their shape; Claude writes one proposal at a time, so this can
+// take a few minutes behind others.
+function Writing() {
+	return (
+		<div className="flex flex-col gap-2">
+			<Skeleton className="h-16 w-full" label="Claude is writing three choices" />
+			<Skeleton className="h-16 w-full" />
+			<Skeleton className="h-16 w-full" />
+		</div>
+	);
+}
+
+// Why it failed, in the app's words, with a retry from the step that failed.
+function Failed({ proposal }: { proposal: ProposalData }) {
+	return (
+		<div className="flex flex-col gap-3">
+			<p className="text-body-md text-error">{proposal.error}</p>
+			<div className="flex gap-2">
+				<Button variant="primary" onClick={() => attempt(() => api.retryProposal(proposal.id))}>
+					Retry
+				</Button>
+				<Button variant="ghost" onClick={() => attempt(() => api.declineProposal(proposal.id))}>
+					Decline
+				</Button>
+			</div>
+		</div>
+	);
+}
+
+// What was approved, and when it publishes or published.
+function Approved({ proposal }: { proposal: ProposalData }) {
+	return (
+		<div className="flex flex-col gap-2">
+			<When proposal={proposal} />
+			<ApprovedText text={proposal.text} />
+		</div>
+	);
+}
+
+// Always set once approved; the null case only satisfies the type.
+function ApprovedText({ text }: { text: string | null }) {
+	if (text === null) return null;
+	return <Clamped text={text} lines={6} className="text-body-md text-ink" />;
+}
+
+function When({ proposal }: { proposal: ProposalData }) {
+	if (proposal.publishedAt !== null) {
+		return <p className="text-body-sm text-mute">Published {upcoming(proposal.publishedAt)}</p>;
+	}
+	if (proposal.scheduledAt === null) return null;
+	return <p className="text-body-sm text-mute">Publishes {upcoming(proposal.scheduledAt)}</p>;
+}

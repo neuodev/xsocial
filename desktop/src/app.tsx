@@ -4,6 +4,7 @@ import { api, type Status } from "@/api";
 import { Activity } from "@/components/feed/feed";
 import { Header, type Tab } from "@/components/header";
 import { Leads } from "@/components/leads/leads";
+import { Proposals } from "@/components/proposals/proposals";
 import { Runs } from "@/components/runs/runs";
 import { Settings } from "@/components/settings/settings";
 import { Toasts } from "@/components/toasts";
@@ -35,6 +36,7 @@ function Screen({
 	onTab: (tab: Tab) => void;
 	onSettingsChanged: () => void;
 }) {
+	if (tab === "proposals") return <Proposals />;
 	if (tab === "leads") return <Leads />;
 	if (tab === "runs") return <Runs status={status} />;
 	if (tab === "settings") return <Settings status={status} onChanged={onSettingsChanged} />;

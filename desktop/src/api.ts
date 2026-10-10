@@ -132,6 +132,58 @@ export const ScrapeSchema = z.strictObject({
 
 export type Scrape = z.infer<typeof ScrapeSchema>;
 
+export const PROPOSAL_STATUSES = [
+	"writing",
+	"proposed",
+	"declined",
+	"queued",
+	"published",
+	"failed",
+] as const;
+
+// One way to engage that Claude proposed (src-tauri/src/models/proposals.rs).
+const ChoiceSchema = z.strictObject({
+	id: z.string(),
+	// 1 to 3, in Claude's order.
+	position: z.int(),
+	text: z.string(),
+	// Claude's one-line reason for it.
+	reason: z.string(),
+	// Claude's pick, shown as "MY PICK"; exactly one choice of a proposal has it.
+	pick: z.boolean(),
+});
+
+export type Choice = z.infer<typeof ChoiceSchema>;
+
+const ProposalSchema = z.strictObject({
+	id: z.string(),
+	activityId: z.string(),
+	// A comment on the lead's post, or a reply to the lead's comment.
+	kind: z.enum(["comment", "reply"]),
+	status: z.enum(PROPOSAL_STATUSES),
+	// Empty until Claude has written them.
+	choices: z.array(ChoiceSchema),
+	// What is published: set once approved.
+	text: z.string().nullable(),
+	scheduledAt: z.int().nullable(),
+	publishedAt: z.int().nullable(),
+	linkedinUrn: z.string().nullable(),
+	error: z.string().nullable(),
+	createdAt: z.int(),
+	updatedAt: z.int(),
+});
+
+export type Proposal = z.infer<typeof ProposalSchema>;
+export type ProposalStatus = Proposal["status"];
+
+const ProposalCardSchema = z.strictObject({
+	proposal: ProposalSchema,
+	// The activity it answers; null only if it was deleted, which the app never does.
+	activity: ActivitySchema.nullable(),
+});
+
+export type ProposalCard = z.infer<typeof ProposalCardSchema>;
+
 // Calls a command and parses its answer. A command that fails rejects with its message. An
 // answer that does not fit its schema means the window and the native side are out of step (an
 // update reached one before the other): that rejects with a sentence the user can act on, and the
@@ -158,6 +210,13 @@ export const api = {
 	addToClaudeDesktop: () => call(ClaudeSetupSchema, "add_to_claude_desktop"),
 	removeFromClaudeDesktop: () => call(ClaudeSetupSchema, "remove_from_claude_desktop"),
 	openLinkedin: (url: string) => call(z.null(), "open_linkedin", { url }),
+	proposals: (status: ProposalStatus) => call(z.array(ProposalCardSchema), "proposals", { status }),
+	// Queued a random 20 to 90 minutes after the comments already queued, or due at once with
+	// `now`.
+	approveProposal: (approval: { id: string; text: string; now: boolean }) =>
+		call(ProposalSchema, "approve_proposal", approval),
+	declineProposal: (id: string) => call(z.boolean(), "decline_proposal", { id }),
+	retryProposal: (id: string) => call(z.boolean(), "retry_proposal", { id }),
 };
 
 // Runs a command for a button and shows any failure as a toast, e.g. "add your Apify API token in

@@ -21,10 +21,19 @@ const KIND_LABELS: Record<Kind, string> = {
 export function ActivityCard({ activity }: { activity: Activity }) {
 	return (
 		<article className="rounded-md border border-hairline bg-canvas-elevated p-5 shadow-whisper">
+			<ActivityBody activity={activity} />
+		</article>
+	);
+}
+
+// The card's content without its frame, for a card that shows more below it (a proposal).
+export function ActivityBody({ activity }: { activity: Activity }) {
+	return (
+		<>
 			<Header activity={activity} />
 			<Text text={activity.text} />
 			<Target target={activity.target} />
-		</article>
+		</>
 	);
 }
 

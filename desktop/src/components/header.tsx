@@ -5,11 +5,12 @@ import { Logo } from "@/components/logo";
 import { clock, upcoming } from "@/format";
 import type { Loaded } from "@/hooks/command";
 
-export const TABS = ["activity", "leads", "runs", "settings"] as const;
+export const TABS = ["activity", "proposals", "leads", "runs", "settings"] as const;
 export type Tab = (typeof TABS)[number];
 
 const TAB_LABELS: Record<Tab, string> = {
 	activity: "Activity",
+	proposals: "Proposals",
 	leads: "Leads",
 	runs: "Runs",
 	settings: "Settings",

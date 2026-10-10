@@ -1,0 +1,80 @@
+import { useState } from "react";
+
+import { api, type ProposalCard, type ProposalStatus } from "@/api";
+import { Page } from "@/components/common/page";
+import { Pill } from "@/components/common/pill";
+import { Skeleton } from "@/components/common/skeleton";
+import { Unavailable } from "@/components/common/unavailable";
+import { Proposal } from "@/components/proposals/proposal";
+import { type Loaded, useCommand } from "@/hooks/command";
+
+// The views of the list, in the order a proposal moves through them: what waits for the user
+// first, then what Claude is writing, what is queued to publish, and the rest.
+const ORDER: ProposalStatus[] = [
+	"proposed",
+	"writing",
+	"queued",
+	"published",
+	"failed",
+	"declined",
+];
+
+const VIEWS: Record<ProposalStatus, { label: string; empty: string }> = {
+	proposed: {
+		label: "To review",
+		empty: "Nothing to review. New proposals arrive after each run finds new posts and comments.",
+	},
+	writing: { label: "Writing", empty: "Claude is not writing anything right now." },
+	queued: { label: "Queued", empty: "Nothing is waiting to be published." },
+	published: { label: "Published", empty: "Nothing published yet." },
+	failed: { label: "Failed", empty: "Nothing failed." },
+	declined: { label: "Declined", empty: "Nothing declined." },
+};
+
+// The Proposals screen: for each new post or comment of a lead, Claude proposes three comments
+// or replies and marks its pick; the user approves one, edited or not, or declines them. One
+// status at a time, picked with pills, "To review" first.
+export function Proposals() {
+	const [status, setStatus] = useState<ProposalStatus>("proposed");
+	const [cards] = useCommand(() => api.proposals(status), status);
+
+	return (
+		<Page eyebrow="Claude proposes, you approve" title="Proposals">
+			<div className="flex flex-wrap gap-2">
+				{ORDER.map((item) => (
+					<Pill
+						key={item}
+						label={VIEWS[item].label}
+						active={item === status}
+						onClick={() => setStatus(item)}
+					/>
+				))}
+			</div>
+			<List cards={cards} empty={VIEWS[status].empty} />
+		</Page>
+	);
+}
+
+function List({ cards, empty }: { cards: Loaded<ProposalCard[]>; empty: string }) {
+	if (cards.state === "loading") return <ListSkeleton />;
+	if (cards.state === "failed") return <Unavailable what="the proposals" />;
+	if (cards.data.length === 0) {
+		return <p className="py-8 text-center text-body-md text-mute">{empty}</p>;
+	}
+	return (
+		<div className="flex flex-col gap-4">
+			{cards.data.map((card) => (
+				<Proposal key={card.proposal.id} card={card} />
+			))}
+		</div>
+	);
+}
+
+function ListSkeleton() {
+	return (
+		<div className="flex flex-col gap-4">
+			<Skeleton className="h-64 w-full rounded-md" label="Loading proposals" />
+			<Skeleton className="h-64 w-full rounded-md" />
+		</div>
+	);
+}
