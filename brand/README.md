@@ -12,6 +12,17 @@ for dark ones).
 rounded corners and a transparent margin, on Apple's 824-in-1024 grid, so it sits in the Dock
 like the other apps (macOS frames a full-bleed square icon in grey).
 
+`extension.svg` is the Chrome extension's icon: the same ink tile and white mark, but the tile
+fills the whole canvas and the mark is 62.5% of its width. Chrome's toolbar shows icons at 16px
+with no frame of its own, so `icon.svg`'s Dock margin would make the mark look small beside
+other extensions'. Regenerate its sizes after a change:
+
+```sh
+for size in 16 32 48 128; do
+  rsvg-convert -w $size -h $size brand/extension.svg -o extension/public/icons/$size.png
+done
+```
+
 ## Where the desktop app uses it
 
 - **App icon** (Dock, taskbar, installers): `icon.svg`. Operating systems show one app icon

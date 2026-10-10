@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+	<title>Xsocial</title>
+	<!-- The Chrome extension's icon: unlike icon.svg, the tile fills the whole canvas (Chrome's
+	     toolbar adds no frame and shows icons at 16px, so a margin only shrinks the mark), and
+	     the white mark is 640px wide, 62.5% of the tile, centred:
+	     scale 640 / 82.463 = 7.761, height 75.284 × 7.761 = 584.3,
+	     x (1024 − 640) / 2 = 192, y (1024 − 584.3) / 2 = 219.85. -->
+	<rect width="1024" height="1024" rx="224" fill="#171717"/>
+	<g transform="translate(192 219.85) scale(7.761)">
+		<path fill="#ffffff" d="M10.768 0L36.231 37.642L10.768 75.284L0 68L20.536 37.642L0 7.284ZM71.695 0L46.232 37.642L71.695 75.284L82.463 68L61.927 37.642L82.463 7.284Z"/>
+	</g>
+</svg>
