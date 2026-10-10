@@ -31,8 +31,13 @@ pnpm worker deploy
 
 `.github/workflows/release.yml` builds a universal macOS DMG (Apple Silicon and Intel) and a
 Windows setup `.exe` (installs for the current user, no administrator rights), and uploads
-them to the `xsocial` R2 bucket: under `desktop/<version>/`, and as `desktop/latest/Xsocial.dmg`
-and `desktop/latest/Xsocial-setup.exe`, the links users download. It needs the repository
+them to the `xsocial` R2 bucket, served at `https://xsocial.ahmedghait.com`: under
+`desktop/<version>/`, and under fixed names, the links we give users:
+
+- macOS: <https://xsocial.ahmedghait.com/desktop/latest/Xsocial.dmg>
+- Windows: <https://xsocial.ahmedghait.com/desktop/latest/Xsocial-setup.exe>
+
+It needs the repository
 secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` (a token with "Workers R2 Storage:
 Edit"). Bump `version` in `desktop/src-tauri/tauri.conf.json`, then tag the commit with it:
 
