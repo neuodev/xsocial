@@ -14,6 +14,9 @@ mod ipc;
 mod mcp;
 mod models;
 mod monitor;
+// Used by the engagement prompt, which the next change adds; until then only its tests use it.
+#[allow(dead_code, unused_macros, unused_imports)]
+mod prompt;
 mod schedule;
 mod scheduler;
 mod sources;

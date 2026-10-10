@@ -39,6 +39,10 @@ tauri-plugin-opener = "2.7.0"
 rmcp = { version = "3.5.1", default-features = false, features = ["server", "macros"] }
 # The JSON Schemas of the MCP tools' arguments and results, which Claude reads.
 schemars = "1"
+# `formatdoc!`: a prompt's text written indented in code, its indentation removed at compile
+# time (src/prompt.rs). The standard library can only do that at runtime, where it would also
+# strip the indentation of the values filled in.
+indoc = "2.0.8"
 
 # Smallest, fastest release binary: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
