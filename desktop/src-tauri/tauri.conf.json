@@ -27,7 +27,24 @@
 	},
 	"bundle": {
 		"active": true,
-		"targets": "all",
+		"targets": ["app", "dmg", "nsis"],
+		"publisher": "neuodev",
+		"copyright": "© 2026 neuodev",
+		"category": "Productivity",
+		"shortDescription": "Follow your LinkedIn leads' activity",
+		"macOS": {
+			"minimumSystemVersion": "11.0",
+			"signingIdentity": "-"
+		},
+		"windows": {
+			"nsis": {
+				"installMode": "currentUser"
+			},
+			"webviewInstallMode": {
+				"type": "downloadBootstrapper",
+				"silent": true
+			}
+		},
 		"resources": {
 			"../../extension/dist/": "extension/"
 		},

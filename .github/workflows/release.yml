@@ -1,0 +1,98 @@
+# Builds the desktop installers for macOS and Windows and attaches them to a draft GitHub
+# release, which a person then reviews and publishes.
+#
+# Start it by pushing a tag named after the version in desktop/src-tauri/tauri.conf.json:
+#
+#   git tag desktop-v0.1.0 && git push origin desktop-v0.1.0
+#
+# or from the Actions tab ("Run workflow"), which builds the installers as downloadable
+# artifacts without creating a release.
+#
+# - macOS: one universal DMG (Apple Silicon and Intel). Signed and notarized when the APPLE_*
+#   secrets are set; otherwise ad-hoc signed, and users must allow it once in
+#   System Settings → Privacy & Security → "Open Anyway".
+# - Windows: an NSIS setup .exe that installs for the current user, no administrator rights
+#   needed. Unsigned, so SmartScreen warns until it is code signed.
+name: release
+
+on:
+  push:
+    tags: ["desktop-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  bundle:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: universal-apple-darwin
+            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+            installers: desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            rust-targets: x86_64-pc-windows-msvc
+            installers: desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+    runs-on: ${{ matrix.os }}
+    env:
+      # `if:` cannot read secrets, so whether they are set is passed through an env var.
+      SIGN_FOR_APPLE: ${{ startsWith(matrix.os, 'macos') && secrets.APPLE_CERTIFICATE != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-targets }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+
+      - run: pnpm install --frozen-lockfile
+
+      # Turbo builds the extension and the shared packages first, then `tauri build`.
+      # Tauri reads the APPLE_* variables to sign and notarize, so they are set only when the
+      # secrets exist: an empty APPLE_SIGNING_IDENTITY would replace the ad-hoc "-" identity.
+      - if: env.SIGN_FOR_APPLE != 'true'
+        run: pnpm desktop bundle -- --target ${{ matrix.target }}
+
+      - if: env.SIGN_FOR_APPLE == 'true'
+        run: pnpm desktop bundle -- --target ${{ matrix.target }}
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.target }}
+          path: ${{ matrix.installers }}
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/desktop-v')
+    needs: bundle
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: installers
+          merge-multiple: true
+
+      - run: gh release create "$GITHUB_REF_NAME" installers/* --draft --title "Xsocial ${GITHUB_REF_NAME#desktop-v}" --generate-notes --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
