@@ -1,5 +1,5 @@
 import { Avatar, Clamped, IconButton } from "@xsocial/ui";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, Sparkles } from "lucide-react";
 import { type ReactNode, useRef } from "react";
 
 import type { Activity, Kind, Target as TargetData } from "@/api";
@@ -20,7 +20,8 @@ function action(activity: Activity): string {
 }
 
 // One activity, read like a post on LinkedIn: the lead's picture and name, what they did and
-// when, then what they wrote and, inset, the post it was on with its author's picture. The
+// when, then, for a post, what it is about in Arabic, what they wrote and, inset, the post it was
+// on with its author's picture. The
 // LinkedIn button is an icon in the corner. What people wrote is in any language, so its
 // blocks take `dir="auto"` (right to left when they start in Arabic) and names sit in <bdi>,
 // so an Arabic name cannot reorder the words around it.
@@ -49,9 +50,24 @@ export function ActivityBody({ activity, isNew }: { activity: Activity; isNew: b
 	return (
 		<>
 			<Header activity={activity} isNew={isNew} />
+			<Summary summary={activity.summary} />
 			<Text text={activity.text} />
 			<Target target={activity.target} />
 		</>
+	);
+}
+
+// What the post is about, in Arabic, so the user grasps it before reading it: written by Xsocial
+// with the post's suggested comments, so a post without them yet (or a comment) has none. Right
+// to left, marked with the sparkle the suggestions use for what Xsocial wrote.
+function Summary({ summary }: { summary: string | null }) {
+	if (summary === null) return null;
+	return (
+		<p dir="rtl" lang="ar" className="mt-3 flex items-start gap-2 text-body-md text-ink">
+			<Sparkles aria-hidden="true" className="mt-1 size-4 shrink-0 text-mute" />
+			<span className="sr-only">Summary: </span>
+			<span>{summary}</span>
+		</p>
 	);
 }
 

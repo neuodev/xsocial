@@ -416,9 +416,23 @@ pub fn checks(notes: &[Note], instructed: bool) -> Vec<Check> {
     rules.chain(instructions).chain(notes).collect()
 }
 
+/// The longest summary of a post, in characters: two short Arabic sentences take about 150, so
+/// this only stops one that is not a summary any more.
+const MAX_SUMMARY_CHARS: usize = 300;
+
+/// What Claude reads about the `summary` it writes for a post. In the schema rather than the
+/// system prompt, so a reply's proposal, which has none, does not spend tokens on it.
+const SUMMARY: &str = "Before anything else, for the user to grasp the post at a glance: what it \
+                       is about, in one or two short sentences of Modern Standard Arabic, whatever \
+                       the post's language. Keep English terms the post uses, such as AI. For a \
+                       repost, what the shared post is about.";
+
 /// The JSON Schema of Claude's answer, ARQ-ordered: it reasons before it writes and checks
 /// after, the way aguru's writers do.
 ///
+/// 0. `summary`, only when `summarize` (a comment on a post or a repost): what the post is about,
+///    in Arabic, for the feed ([`SUMMARY`]). Written first, while Claude reads the post, and in
+///    the same answer as the choices, so it costs a few dozen tokens rather than a call.
 /// 1. `leadRecap` and `language`: what this lead cares about, and the language and dialect to
 ///    write in, decided once for all three choices.
 /// 2. `choices`, each: its `approach` (planned before its text), its `text`, a `reason` for the
@@ -426,7 +440,7 @@ pub fn checks(notes: &[Note], instructed: bool) -> Vec<Check> {
 ///    all required, so Claude must consider each against what it just wrote.
 /// 3. `pickRationale`, then `pick`: the number of the choice it would post. A number rather than
 ///    a flag on each choice, so there is always exactly one.
-pub fn schema(checks: &[Check]) -> Value {
+pub fn schema(checks: &[Check], summarize: bool) -> Value {
     let check_properties: serde_json::Map<String, Value> = checks
         .iter()
         .map(|check| {
@@ -447,18 +461,34 @@ pub fn schema(checks: &[Check]) -> Value {
         })
         .collect();
     let check_keys: Vec<&str> = checks.iter().map(|check| check.key.as_str()).collect();
-    json!({
-        "type": "object",
-        "properties": {
-            "leadRecap": {
+    let summary = summarize.then(|| {
+        let property = json!({
+            "type": "string",
+            "minLength": 1,
+            "maxLength": MAX_SUMMARY_CHARS,
+            "description": SUMMARY,
+        });
+        ("summary".to_string(), property)
+    });
+    // In the order Claude writes them, which `preserve_order` keeps.
+    let rest = [
+        (
+            "leadRecap",
+            json!({
                 "type": "string",
                 "description": "Before writing: in one or two sentences, what this lead cares about lately, from their activity, and what the user's notes ask of you for them.",
-            },
-            "language": {
+            }),
+        ),
+        (
+            "language",
+            json!({
                 "type": "string",
                 "description": "The language and dialect of what you answer, e.g. \"Egyptian Arabic\" or \"English\". Every choice is written in it.",
-            },
-            "choices": {
+            }),
+        ),
+        (
+            "choices",
+            json!({
                 "type": "array",
                 "minItems": 3,
                 "maxItems": 3,
@@ -489,14 +519,29 @@ pub fn schema(checks: &[Check]) -> Value {
                     "required": ["approach", "text", "reason", "selfCheck"],
                     "additionalProperties": false,
                 },
-            },
-            "pickRationale": {
+            }),
+        ),
+        (
+            "pickRationale",
+            json!({
                 "type": "string",
                 "description": "Which choice is most likely to start a conversation with this lead, and why, in a sentence.",
-            },
-            "pick": { "type": "integer", "minimum": 1, "maximum": 3 },
-        },
-        "required": ["leadRecap", "language", "choices", "pickRationale", "pick"],
+            }),
+        ),
+        (
+            "pick",
+            json!({ "type": "integer", "minimum": 1, "maximum": 3 }),
+        ),
+    ];
+    let properties: serde_json::Map<String, Value> = summary
+        .into_iter()
+        .chain(rest.map(|(key, property)| (key.to_string(), property)))
+        .collect();
+    let required: Vec<&String> = properties.keys().collect();
+    json!({
+        "type": "object",
+        "properties": properties,
+        "required": required,
         "additionalProperties": false,
     })
 }
@@ -504,6 +549,9 @@ pub fn schema(checks: &[Check]) -> Value {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Answer {
+    /// Asked for a post only ([`schema`]), so absent from a reply's answer.
+    #[serde(default)]
+    summary: Option<String>,
     // Read only to refuse an answer without them; they guide Claude, not the user.
     #[allow(dead_code)]
     lead_recap: String,
@@ -564,10 +612,20 @@ pub fn revise(revision: Revision) -> Result<Vec<Written>, String> {
     choices(texts, revision.pick)
 }
 
-/// Reads Claude's answer into the three choices to store, its pick marked. Claude Code checked
-/// its shape against [`schema`]; this is the deterministic guard behind it, which decides
-/// rather than trusting the model: it checks the shape again, refuses a choice whose own
-/// self-check failed or is missing, and counts the length itself.
+/// What [`read`] takes from Claude's answer to store.
+#[derive(Debug, PartialEq)]
+pub struct Proposed {
+    /// What the post is about, in Arabic; `None` for a reply.
+    pub summary: Option<String>,
+    /// The three choices, the pick marked.
+    pub choices: Vec<Written>,
+}
+
+/// Reads Claude's answer into what to store: the post's summary when it was asked for one
+/// (`summarize`, as given to [`schema`]), and the three choices, its pick marked. Claude Code
+/// checked its shape against [`schema`]; this is the deterministic guard behind it, which
+/// decides rather than trusting the model: it checks the shape again, refuses a choice whose own
+/// self-check failed or is missing, and counts the lengths itself.
 ///
 /// | answer                                                   | result                        |
 /// | -------------------------------------------------------- | ----------------------------- |
@@ -578,8 +636,12 @@ pub fn revise(revision: Revision) -> Result<Vec<Written>, String> {
 /// | a text over 1,250 characters                             | `Err`                         |
 /// | two choices, or four; `"pick": 0` or `4`                 | `Err`                         |
 /// | a text that is only spaces; an extra field               | `Err`                         |
-pub fn read(answer: Value, checks: &[Check]) -> Result<Vec<Written>, String> {
+/// | `" عن التوظيف "` as the summary of a post                | `Some("عن التوظيف")`          |
+/// | a post's summary missing, blank, or over 300 characters  | `Err`                         |
+/// | a summary in a reply's answer                            | `Err`                         |
+pub fn read(answer: Value, checks: &[Check], summarize: bool) -> Result<Proposed, String> {
     let answer = Answer::deserialize(answer).map_err(|error| error.to_string())?;
+    let summary = summary(answer.summary.as_deref(), summarize)?;
     for (number, choice) in (1..).zip(&answer.choices) {
         for check in checks {
             match choice.self_check.get(&check.key) {
@@ -599,7 +661,36 @@ pub fn read(answer: Value, checks: &[Check]) -> Result<Vec<Written>, String> {
         .into_iter()
         .map(|choice| (choice.text, choice.reason))
         .collect();
-    choices(texts, answer.pick)
+    let choices = choices(texts, answer.pick)?;
+    Ok(Proposed { summary, choices })
+}
+
+/// The summary to store, trimmed, when one was asked for (`summarize`); `None` when it was not.
+/// Counts the length itself rather than trusting Claude.
+///
+/// | summary, summarize           | result                                     |
+/// | ---------------------------- | ------------------------------------------ |
+/// | `" عن التوظيف "`, true        | `Some("عن التوظيف")`                       |
+/// | `None`, false                | `None`                                     |
+/// | `None` or `"  "`, true       | `Err("the post has no summary")`           |
+/// | 301 characters, true         | `Err("the summary is 301 characters, over 300")` |
+/// | `"عن التوظيف"`, false         | `Err("a reply has no summary")`            |
+fn summary(summary: Option<&str>, summarize: bool) -> Result<Option<String>, String> {
+    let summary = summary.map(str::trim).filter(|summary| !summary.is_empty());
+    match (summary, summarize) {
+        (None, false) => Ok(None),
+        (None, true) => Err("the post has no summary".to_string()),
+        (Some(_), false) => Err("a reply has no summary".to_string()),
+        (Some(summary), true) => {
+            let length = summary.chars().count();
+            if length > MAX_SUMMARY_CHARS {
+                return Err(format!(
+                    "the summary is {length} characters, over {MAX_SUMMARY_CHARS}"
+                ));
+            }
+            Ok(Some(summary.to_string()))
+        }
+    }
 }
 
 /// Three (text, reason) choices as stored, trimmed, the `pick`-th marked: the shape rules every
@@ -717,7 +808,9 @@ pub async fn write(db: &Database, knowledge: &Knowledge, proposal_id: &str) -> R
         approved: &approved,
     });
     let checks = checks(&notes, instructions.is_some());
-    let schema = schema(&checks);
+    // Only posts, reposts included, are summarized: a comment is short enough to read as it is.
+    let summarize = proposal.kind == Kind::Comment;
+    let schema = schema(&checks, summarize);
     let request = Request {
         system: &system,
         prompt: &prompt,
@@ -728,8 +821,12 @@ pub async fn write(db: &Database, knowledge: &Knowledge, proposal_id: &str) -> R
             tools: !summary.is_empty(),
         },
     };
-    let choices = ask_until_read(&request, &checks).await?;
-    Ok(db.proposals().propose(&proposal.id, &choices)?)
+    let proposed = ask_until_read(&request, &checks, summarize).await?;
+    // Stored before the choices, so the post's card shows it by the time they are proposed.
+    if let Some(summary) = &proposed.summary {
+        db.activities().summarize(&activity.id, summary)?;
+    }
+    Ok(db.proposals().propose(&proposal.id, &proposed.choices)?)
 }
 
 /// How many times Claude is asked before a refused answer fails the proposal: a second try
@@ -738,12 +835,16 @@ const ATTEMPTS: usize = 2;
 
 // Asks Claude until [`read`] accepts its answer, at most ATTEMPTS times. Claude not answering at
 // all (not installed, not signed in) fails at once: asking again would not change it.
-async fn ask_until_read(request: &Request<'_>, checks: &[Check]) -> Result<Vec<Written>, Error> {
+async fn ask_until_read(
+    request: &Request<'_>,
+    checks: &[Check],
+    summarize: bool,
+) -> Result<Proposed, Error> {
     let mut refused = String::new();
     for _ in 0..ATTEMPTS {
         let answer = agent::ask(request).await.map_err(Error::Agent)?;
-        match read(answer, checks) {
-            Ok(choices) => return Ok(choices),
+        match read(answer, checks, summarize) {
+            Ok(proposed) => return Ok(proposed),
             Err(reason) => refused = reason,
         }
     }
@@ -774,6 +875,7 @@ mod tests {
                 author_picture: None,
                 author_url: None,
             }),
+            summary: None,
             created_at: 1_791_450_000_000,
             seen_at: None,
             proposal_status: None,
@@ -963,7 +1065,7 @@ mod tests {
     fn asks_for_a_self_check_of_every_rule_and_note_on_each_choice() {
         let checks = checks(&[note("Keep it short.")], false);
 
-        let schema = schema(&checks);
+        let schema = schema(&checks, false);
 
         let self_check = &schema["properties"]["choices"]["items"]["properties"]["selfCheck"];
         assert_eq!(
@@ -987,6 +1089,58 @@ mod tests {
     }
 
     #[test]
+    fn asks_for_a_post_summary_first() {
+        let schema = schema(&checks(&[], false), true);
+
+        let properties: Vec<&String> = schema["properties"].as_object().unwrap().keys().collect();
+        assert_eq!(
+            properties,
+            [
+                "summary",
+                "leadRecap",
+                "language",
+                "choices",
+                "pickRationale",
+                "pick"
+            ]
+        );
+        assert_eq!(schema["required"].as_array().unwrap().len(), 6);
+        assert_eq!(schema["properties"]["summary"]["description"], SUMMARY);
+    }
+
+    #[test]
+    fn reads_the_summary_of_a_post_only() {
+        let checks = checks(&[], false);
+        let hi = choice("Hi", &checks);
+        let with = |summary: Value| {
+            let mut answer = answer(vec![hi.clone(), hi.clone(), hi.clone()], 1);
+            answer["summary"] = summary;
+            answer
+        };
+
+        let proposed = read(with(json!("  منشور عن التوظيف.  ")), &checks, true).unwrap();
+        assert_eq!(proposed.summary.as_deref(), Some("منشور عن التوظيف."));
+
+        let without = answer(vec![hi.clone(), hi.clone(), hi.clone()], 1);
+        assert_eq!(
+            read(without, &checks, true).unwrap_err(),
+            "the post has no summary"
+        );
+        assert_eq!(
+            read(with(json!("   ")), &checks, true).unwrap_err(),
+            "the post has no summary"
+        );
+        assert_eq!(
+            read(with(json!("ا".repeat(301))), &checks, true).unwrap_err(),
+            "the summary is 301 characters, over 300"
+        );
+        assert_eq!(
+            read(with(json!("منشور")), &checks, false).unwrap_err(),
+            "a reply has no summary"
+        );
+    }
+
+    #[test]
     fn reads_three_choices_and_marks_the_pick() {
         let checks = checks(&[], false);
         let choices = vec![
@@ -995,9 +1149,11 @@ mod tests {
             choice("Remote too?", &checks),
         ];
 
-        let written = read(answer(choices, 2), &checks).unwrap();
+        let proposed = read(answer(choices, 2), &checks, false).unwrap();
 
-        let summary: Vec<(&str, bool)> = written
+        assert_eq!(proposed.summary, None);
+        let summary: Vec<(&str, bool)> = proposed
+            .choices
             .iter()
             .map(|choice| (choice.text.as_str(), choice.pick))
             .collect();
@@ -1019,7 +1175,7 @@ mod tests {
             json!({ "isSatisfied": false, "rationale": "asks for a call" });
         let choices = vec![choice("Hi", &checks), pitching, choice("Hey", &checks)];
 
-        let refused = read(answer(choices, 1), &checks).unwrap_err();
+        let refused = read(answer(choices, 1), &checks, false).unwrap_err();
 
         assert_eq!(refused, "choice 2 breaks noPitch: asks for a call");
     }
@@ -1035,7 +1191,7 @@ mod tests {
             choice("Yo", &checks),
         ];
 
-        let refused = read(answer(choices, 1), &checks).unwrap_err();
+        let refused = read(answer(choices, 1), &checks, false).unwrap_err();
 
         assert_eq!(refused, "choice 1 did not check note1");
     }
@@ -1050,7 +1206,7 @@ mod tests {
             choice(&long, &checks),
         ];
 
-        let refused = read(answer(choices, 1), &checks).unwrap_err();
+        let refused = read(answer(choices, 1), &checks, false).unwrap_err();
 
         assert_eq!(refused, "choice 3 is 1251 characters, over 1250");
     }
@@ -1071,7 +1227,7 @@ mod tests {
             extra,
         ];
         for case in cases {
-            assert!(read(case.clone(), &checks).is_err(), "{case}");
+            assert!(read(case.clone(), &checks, false).is_err(), "{case}");
         }
     }
 
