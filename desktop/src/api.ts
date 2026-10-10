@@ -113,6 +113,14 @@ const StatusSchema = z.strictObject({
 	// saved. The token itself never reaches the window.
 	apifyTokenHint: z.string().nullable(),
 	launchAtLogin: z.boolean(),
+	// The saved Publora API key with its middle hidden; null when none is saved. The key itself
+	// never reaches the window.
+	publoraKeyHint: z.string().nullable(),
+	// The LinkedIn connection comments are published as, "linkedin-Tz9W5i6ZYG"; null until one
+	// is chosen.
+	publoraPlatform: z.string().nullable(),
+	// How many approved comments wait to be published.
+	queued: z.int(),
 	// How many leads are monitored.
 	leads: z.int(),
 	// How many activities the user has not seen yet: the Activity tab's count.
@@ -122,6 +130,20 @@ const StatusSchema = z.strictObject({
 });
 
 export type Status = z.infer<typeof StatusSchema>;
+
+// A LinkedIn account connected to the user's Publora account (src-tauri/src/publora.rs).
+const LinkedinSchema = z.strictObject({
+	platformId: z.string(),
+	displayName: z.string().nullable(),
+	username: z.string().nullable(),
+	profileImageUrl: z.string().nullable(),
+	profileUrl: z.string().nullable(),
+	// "active", or "reconnect_required" when it must be reconnected on app.publora.com.
+	// Publora's own value, so not kebab-case, and not narrowed to these two in case it adds more.
+	connectionStatus: z.string().nullable(),
+});
+
+export type Linkedin = z.infer<typeof LinkedinSchema>;
 
 // How to connect Claude Desktop to the app's MCP server (src-tauri/src/mcp.rs).
 const ConnectionSchema = z.strictObject({
@@ -288,6 +310,11 @@ export const api = {
 	runNow: () => call(z.null(), "run_now"),
 	setApifyToken: (token: string) => call(z.null(), "set_apify_token", { token }),
 	setLaunchAtLogin: (enabled: boolean) => call(z.null(), "set_launch_at_login", { enabled }),
+	setPubloraKey: (key: string) => call(z.null(), "set_publora_key", { key }),
+	// Asks Publora, so it fails (with a toast) while the key is missing or wrong.
+	publoraConnections: () => call(z.array(LinkedinSchema), "publora_connections"),
+	setPubloraPlatform: (platformId: string) =>
+		call(z.null(), "set_publora_platform", { platformId }),
 	mcpConnection: () => call(ConnectionSchema, "mcp_connection"),
 	claudeDesktop: () => call(ClaudeSetupSchema, "claude_desktop"),
 	addToClaudeDesktop: () => call(ClaudeSetupSchema, "add_to_claude_desktop"),
@@ -300,7 +327,7 @@ export const api = {
 		call(ProposalSchema.nullable(), "activity_proposal", { activityId }),
 	proposal: (id: string) => call(ProposalCardSchema.nullable(), "proposal", { id }),
 	// Queued a random 20 to 90 minutes after the comments already queued, or due at once with
-	// `now`.
+	// `now`; either way published only from 9am to 9pm, 20 minutes or more after the last.
 	approveProposal: (approval: { id: string; text: string; now: boolean }) =>
 		call(ProposalSchema, "approve_proposal", approval),
 	declineProposal: (id: string) => call(z.boolean(), "decline_proposal", { id }),

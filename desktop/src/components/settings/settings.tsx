@@ -1,5 +1,3 @@
-import { type FormEvent, useState } from "react";
-
 import { api, attempt, type Connection, type Status } from "@/api";
 import { Button } from "@/components/common/button";
 import { Page } from "@/components/common/page";
@@ -8,10 +6,12 @@ import { Snippet } from "@/components/common/snippet";
 import { Unavailable } from "@/components/common/unavailable";
 import { ClaudeCode } from "@/components/settings/agent";
 import { Card } from "@/components/settings/card";
+import { Publishing } from "@/components/settings/publishing";
+import { Secret } from "@/components/settings/secret";
 import { type Loaded, useCommand } from "@/hooks/command";
 
-// The Settings screen: the Apify token, starting at login, Claude Code (which writes the
-// proposals), and connecting Claude Desktop.
+// The Settings screen: the Apify token, publishing through Publora, starting at login, the AI
+// engine (which writes the proposals), and connecting Claude Desktop.
 export function Settings({ status, onChanged }: { status: Loaded<Status>; onChanged: () => void }) {
 	return (
 		<Page eyebrow="Preferences" title="Settings">
@@ -30,93 +30,27 @@ function Preferences({ status, onChanged }: { status: Loaded<Status>; onChanged:
 	return (
 		<>
 			<ApifyToken hint={status.data.apifyTokenHint} onChanged={onChanged} />
+			<Publishing status={status.data} onChanged={onChanged} />
 			<LaunchAtLogin enabled={status.data.launchAtLogin} onChanged={onChanged} />
 		</>
 	);
 }
 
-// The Apify token the runs use. A saved token shows only its ends ("apify_api_4b…NoP6", worked
-// out natively: the full token never reaches the window) with an Edit button; the field shows
-// while editing, or straight away when no token is saved yet.
+// The Apify token the runs use.
 function ApifyToken({ hint, onChanged }: { hint: string | null; onChanged: () => void }) {
-	const [editing, setEditing] = useState(false);
 	return (
 		<Card
 			title="Apify API token"
 			help="From console.apify.com, under Settings, then API & Integrations. Runs are billed to that account, about $2 per 1,000 activities collected."
 		>
-			<TokenBody
+			<Secret
+				label="Apify API token"
 				hint={hint}
-				editing={editing}
-				onEdit={() => setEditing(true)}
-				onDone={() => {
-					setEditing(false);
-					onChanged();
-				}}
+				placeholder="apify_api_4bWnbAWuXzYqZfC1aBcD2eFgH3iJkL5mNoP6"
+				save={api.setApifyToken}
+				onSaved={onChanged}
 			/>
 		</Card>
-	);
-}
-
-function TokenBody({
-	hint,
-	editing,
-	onEdit,
-	onDone,
-}: {
-	hint: string | null;
-	editing: boolean;
-	onEdit: () => void;
-	onDone: () => void;
-}) {
-	if (hint === null) return <TokenForm onSaved={onDone} onCancel={null} />;
-	if (editing) return <TokenForm onSaved={onDone} onCancel={onDone} />;
-	return (
-		<div className="flex items-center gap-3">
-			<code className="flex-1 rounded-sm bg-hairline-soft px-3 py-1.5 font-mono text-body-md text-ink">
-				{hint}
-			</code>
-			<Button variant="ghost" onClick={onEdit}>
-				Edit
-			</Button>
-		</div>
-	);
-}
-
-// The field for a new token. `onCancel` is null when there is no saved token to go back to.
-function TokenForm({ onSaved, onCancel }: { onSaved: () => void; onCancel: (() => void) | null }) {
-	const [token, setToken] = useState("");
-
-	async function save(event: FormEvent) {
-		event.preventDefault();
-		if (await attempt(() => api.setApifyToken(token))) onSaved();
-	}
-
-	return (
-		<form onSubmit={save} className="flex gap-3">
-			<input
-				aria-label="Apify API token"
-				type="password"
-				autoComplete="off"
-				value={token}
-				onChange={(event) => setToken(event.currentTarget.value)}
-				placeholder="apify_api_4bWnbAWuXzYqZfC1aBcD2eFgH3iJkL5mNoP6"
-				className="h-8 flex-1 rounded-sm border border-hairline bg-canvas-elevated px-3 font-mono text-body-md text-ink placeholder:text-faint"
-			/>
-			<Button variant="primary" type="submit" disabled={token.trim() === ""}>
-				Save
-			</Button>
-			<CancelButton onCancel={onCancel} />
-		</form>
-	);
-}
-
-function CancelButton({ onCancel }: { onCancel: (() => void) | null }) {
-	if (onCancel === null) return null;
-	return (
-		<Button variant="ghost" onClick={onCancel}>
-			Cancel
-		</Button>
 	);
 }
 

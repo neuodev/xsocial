@@ -149,7 +149,8 @@ function Editor({
 }
 
 // Approve queues it a random 20 to 90 minutes after the comments already queued; Post now skips
-// the queue. Revise with Claude opens the agent, the draft naming this proposal in its box.
+// the queue (both still publish only from 9am to 9pm, 20 minutes or more after the last). Revise
+// with Xsocial opens the agent, the draft naming this proposal in its box.
 function ReviewActions({
 	proposal,
 	text,

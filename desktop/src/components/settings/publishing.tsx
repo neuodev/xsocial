@@ -1,0 +1,158 @@
+import { safeAsync } from "@xsocial/common";
+import { useEffect, useState } from "react";
+
+import { api, attempt, type Linkedin, type Status } from "@/api";
+import { Avatar } from "@/components/common/avatar";
+import { Button } from "@/components/common/button";
+import { Skeleton } from "@/components/common/skeleton";
+import { Unavailable } from "@/components/common/unavailable";
+import { Card } from "@/components/settings/card";
+import { Secret } from "@/components/settings/secret";
+import { plural } from "@/format";
+import type { Loaded } from "@/hooks/command";
+import { toast } from "@/toasts";
+
+// Publishing approved comments on LinkedIn through Publora: the API key, then which connected
+// LinkedIn account comments. Until both are set, approved comments wait in the queue.
+export function Publishing({ status, onChanged }: { status: Status; onChanged: () => void }) {
+	return (
+		<Card
+			title="Publishing on LinkedIn"
+			help="Approved comments are posted through Publora, one at a time, 20 to 90 minutes apart, from 9am to 9pm. Get the API key on app.publora.com, under Settings, then API."
+		>
+			<Secret
+				label="Publora API key"
+				hint={status.publoraKeyHint}
+				placeholder="sk_publora_4bWnbAWuXzYqZfC1aBcD2eFgH3iJkL5m"
+				save={api.setPubloraKey}
+				onSaved={onChanged}
+			/>
+			<Accounts status={status} onChanged={onChanged} />
+			<Queue status={status} />
+		</Card>
+	);
+}
+
+// The LinkedIn accounts on the Publora account, to choose the one that comments. Shown once a
+// key is saved.
+function Accounts({ status, onChanged }: { status: Status; onChanged: () => void }) {
+	const accounts = useAccounts(status.publoraKeyHint);
+	if (status.publoraKeyHint === null) return null;
+	if (accounts.state === "loading")
+		return <Skeleton className="h-12 w-full" label="Loading accounts" />;
+	if (accounts.state === "failed") return <Unavailable what="your LinkedIn accounts on Publora" />;
+	if (accounts.data.length === 0) {
+		return (
+			<p className="text-body-sm text-mute">
+				No LinkedIn account is connected to Publora yet: connect one on app.publora.com.
+			</p>
+		);
+	}
+	return (
+		<ul className="divide-y divide-hairline-soft rounded-sm border border-hairline">
+			{accounts.data.map((account) => (
+				<Account
+					key={account.platformId}
+					account={account}
+					chosen={account.platformId === status.publoraPlatform}
+					onChanged={onChanged}
+				/>
+			))}
+		</ul>
+	);
+}
+
+// Loads the accounts once per saved key (its hint stands for it), not on every change the app
+// announces: each load asks Publora over the network.
+function useAccounts(keyHint: string | null): Loaded<Linkedin[]> {
+	const [loaded, setLoaded] = useState<{ key: string; accounts: Loaded<Linkedin[]> } | null>(null);
+
+	useEffect(() => {
+		if (keyHint === null) return;
+		let current = true;
+		loadAccounts().then((accounts) => {
+			if (current) setLoaded({ key: keyHint, accounts });
+		});
+		return () => {
+			current = false;
+		};
+	}, [keyHint]);
+
+	if (loaded === null || loaded.key !== keyHint) return { state: "loading" };
+	return loaded.accounts;
+}
+
+// Asks Publora for the accounts; a failure (a wrong key, no network) is raised as a toast.
+async function loadAccounts(): Promise<Loaded<Linkedin[]>> {
+	const result = await safeAsync(api.publoraConnections);
+	const error = result.error();
+	if (!error) return { state: "ready", data: result.unwrap() };
+	toast(error.message);
+	return { state: "failed", error: error.message };
+}
+
+function Account({
+	account,
+	chosen,
+	onChanged,
+}: {
+	account: Linkedin;
+	chosen: boolean;
+	onChanged: () => void;
+}) {
+	const name = accountName(account);
+	return (
+		<li className="flex items-center gap-3 px-3 py-2">
+			<Avatar label={name} url={account.profileImageUrl} size="md" />
+			<div className="min-w-0 flex-1">
+				<p className="truncate text-label-sm text-ink">
+					<bdi>{name}</bdi>
+				</p>
+				<Reconnect account={account} />
+			</div>
+			<Choose
+				chosen={chosen}
+				onChoose={async () => {
+					if (await attempt(() => api.setPubloraPlatform(account.platformId))) onChanged();
+				}}
+			/>
+		</li>
+	);
+}
+
+// An account's name as Publora knows it, or its id when it has none.
+function accountName(account: Linkedin): string {
+	if (account.displayName) return account.displayName;
+	if (account.username) return account.username;
+	return account.platformId;
+}
+
+function Reconnect({ account }: { account: Linkedin }) {
+	if (account.connectionStatus !== "reconnect_required") return null;
+	return (
+		<p className="text-body-sm text-warning-deep">Reconnect it on app.publora.com to comment.</p>
+	);
+}
+
+function Choose({ chosen, onChoose }: { chosen: boolean; onChoose: () => void }) {
+	if (chosen) return <span className="text-body-sm text-link">Comments as this account</span>;
+	return (
+		<Button variant="ghost" onClick={onChoose}>
+			Use
+		</Button>
+	);
+}
+
+// What happens to the approved comments now: waiting for the setup, or on their way.
+function Queue({ status }: { status: Status }) {
+	if (status.queued === 0) return null;
+	const comments = plural(status.queued, "approved comment", "approved comments");
+	if (status.publoraKeyHint === null || status.publoraPlatform === null) {
+		return (
+			<p className="text-body-sm text-warning-deep">
+				{comments} will wait until an account is chosen.
+			</p>
+		);
+	}
+	return <p className="text-body-sm text-mute">{comments} queued to publish.</p>;
+}
