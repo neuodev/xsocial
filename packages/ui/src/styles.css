@@ -1,6 +1,13 @@
+/* Xsocial's one stylesheet, imported once by each app's entry (`import "@xsocial/ui/styles.css"`):
+   the Geist fonts, Tailwind, DESIGN.md's tokens and dark theme, and the base styles. */
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
 @import "tailwindcss";
+
+/* Tailwind writes only the classes it finds in the files it scans. An app's own sources are
+   found on their own; this package reaches apps through node_modules, which is skipped, so its
+   components are named here, relative to this file. */
+@source "./";
 
 /* DESIGN.md's tokens, as Tailwind utilities: `bg-canvas`, `text-ink`, `border-hairline`,
    `rounded-sm` (6px), `text-heading-lg`, `font-mono`. Use these, never ad-hoc values. */

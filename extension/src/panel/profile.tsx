@@ -1,10 +1,7 @@
-import { Button } from "@desktop/components/common/button";
-import { Notice } from "@desktop/components/common/notice";
-import { Skeleton } from "@desktop/components/common/skeleton";
+import { Avatar, Button, Notice, Skeleton } from "@xsocial/ui";
 
 import type { Lead } from "@/desktop";
 import { nameFromTitle, profileUrl } from "@/linkedin";
-import { Avatar } from "@/panel/avatar";
 import { type Lookup, useLookup } from "@/panel/lookup";
 import type { Tab } from "@/panel/tab";
 
@@ -83,7 +80,7 @@ function Person({
 }) {
 	return (
 		<div className="flex items-center gap-3">
-			<Avatar label={label} url={picture} />
+			<Avatar label={label} url={picture} size="lg" />
 			<div className="min-w-0">
 				<p className="truncate text-label-sm text-ink">{label}</p>
 				<p className="text-body-sm text-mute">{caption}</p>

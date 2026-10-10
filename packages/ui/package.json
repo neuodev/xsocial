@@ -1,0 +1,33 @@
+{
+	"name": "@xsocial/ui",
+	"private": true,
+	"type": "module",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		},
+		"./styles.css": "./src/styles.css"
+	},
+	"scripts": {
+		"build": "tsc && tsc-alias",
+		"typecheck": "tsc --noEmit",
+		"test": "vitest run"
+	},
+	"peerDependencies": {
+		"react": "19.3.0"
+	},
+	"dependencies": {
+		"@base-ui/react": "1.8.0",
+		"@fontsource-variable/geist": "5.3.0",
+		"@fontsource-variable/geist-mono": "5.3.0",
+		"lucide-react": "1.49.0"
+	},
+	"devDependencies": {
+		"@types/react": "19.3.0",
+		"react": "19.3.0",
+		"tsc-alias": "1.9.5",
+		"typescript": "7.0.2",
+		"vitest": "4.1.11"
+	}
+}

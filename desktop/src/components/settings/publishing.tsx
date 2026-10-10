@@ -1,10 +1,8 @@
 import { safeAsync } from "@xsocial/common";
+import { Avatar, Button, Skeleton } from "@xsocial/ui";
 import { useEffect, useState } from "react";
 
 import { api, attempt, type Linkedin, type Status } from "@/api";
-import { Avatar } from "@/components/common/avatar";
-import { Button } from "@/components/common/button";
-import { Skeleton } from "@/components/common/skeleton";
 import { Unavailable } from "@/components/common/unavailable";
 import { Card } from "@/components/settings/card";
 import { Secret } from "@/components/settings/secret";

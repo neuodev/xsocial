@@ -1,11 +1,9 @@
+import { Avatar, Clamped, IconButton } from "@xsocial/ui";
 import { ExternalLink } from "lucide-react";
 import { type ReactNode, useRef } from "react";
 
 import type { Activity, Kind, Target as TargetData } from "@/api";
 import { api, attempt } from "@/api";
-import { Avatar } from "@/components/common/avatar";
-import { IconButton } from "@/components/common/button";
-import { Clamped } from "@/components/common/clamped";
 import { ago, leadLabel } from "@/format";
 import { useSeen } from "@/hooks/seen";
 

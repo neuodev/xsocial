@@ -12,13 +12,7 @@ import { defineConfig } from "vite";
 export default defineConfig({
 	plugins: [react(), tailwindcss()],
 	resolve: {
-		alias: {
-			"@": path.join(import.meta.dirname, "src"),
-			// The desktop window's design tokens and its import-free building blocks (styles.css,
-			// logo.tsx, components/common/{button,notice,skeleton}.tsx), so the panel looks like
-			// the app without a copy to drift. extension/turbo.json lists them as build inputs.
-			"@desktop": path.join(import.meta.dirname, "../desktop/src"),
-		},
+		alias: { "@": path.join(import.meta.dirname, "src") },
 	},
 	build: {
 		outDir: "dist",

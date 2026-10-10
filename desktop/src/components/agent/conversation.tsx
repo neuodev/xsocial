@@ -1,3 +1,4 @@
+import { Skeleton } from "@xsocial/ui";
 import { ArrowUp } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -5,7 +6,6 @@ import { api, attempt, type ChatView, type Message } from "@/api";
 import { Markdown } from "@/components/agent/markdown";
 import { ProposalInChat } from "@/components/agent/proposal";
 import { ToolCall } from "@/components/agent/tool";
-import { Skeleton } from "@/components/common/skeleton";
 import { Unavailable } from "@/components/common/unavailable";
 import { useCommand } from "@/hooks/command";
 

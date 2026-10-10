@@ -1,4 +1,4 @@
-import { Logo } from "@desktop/components/logo";
+import { Logo } from "@xsocial/ui";
 
 import { Profile } from "@/panel/profile";
 import { useActiveTab } from "@/panel/tab";

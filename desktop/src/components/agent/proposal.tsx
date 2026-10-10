@@ -1,6 +1,6 @@
+import { Clamped, Skeleton } from "@xsocial/ui";
+
 import { type Activity, api, type Proposal } from "@/api";
-import { Clamped } from "@/components/common/clamped";
-import { Skeleton } from "@/components/common/skeleton";
 import { Unavailable } from "@/components/common/unavailable";
 import { ActivityBody } from "@/components/feed/activity";
 import { ChoiceList } from "@/components/proposals/choices";

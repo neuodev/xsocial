@@ -1,7 +1,7 @@
+import { Button } from "@xsocial/ui";
 import { type FormEvent, useState } from "react";
 
 import { attempt } from "@/api";
-import { Button } from "@/components/common/button";
 
 type Props = {
 	// What it is, for screen readers: "Apify API token".

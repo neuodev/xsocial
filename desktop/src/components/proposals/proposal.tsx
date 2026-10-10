@@ -1,3 +1,4 @@
+import { Button, Clamped, Skeleton } from "@xsocial/ui";
 import { useState } from "react";
 
 import {
@@ -9,9 +10,6 @@ import {
 	type Proposal as ProposalData,
 } from "@/api";
 import { AgentIcon } from "@/components/agent/icon";
-import { Button } from "@/components/common/button";
-import { Clamped } from "@/components/common/clamped";
-import { Skeleton } from "@/components/common/skeleton";
 import { ActivityBody } from "@/components/feed/activity";
 import { ChoiceList, Choices } from "@/components/proposals/choices";
 import { leadLabel, shortDate, upcoming } from "@/format";

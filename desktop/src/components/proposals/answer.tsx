@@ -1,8 +1,8 @@
+import { Skeleton } from "@xsocial/ui";
 import { ChevronDown, Sparkles } from "lucide-react";
 import { useState } from "react";
 
 import { type Activity, api, type ProposalStatus } from "@/api";
-import { Skeleton } from "@/components/common/skeleton";
 import { Unavailable } from "@/components/common/unavailable";
 import { Outcome } from "@/components/proposals/proposal";
 import { useCommand } from "@/hooks/command";

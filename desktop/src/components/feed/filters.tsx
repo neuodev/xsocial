@@ -1,6 +1,6 @@
+import { Pill, Select } from "@xsocial/ui";
+
 import { KINDS, type Kind, type Lead } from "@/api";
-import { Pill } from "@/components/common/pill";
-import { Select } from "@/components/common/select";
 import { leadLabel } from "@/format";
 import type { Loaded } from "@/hooks/command";
 

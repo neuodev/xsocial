@@ -1,4 +1,5 @@
-import { Pill } from "@/components/common/pill";
+import { Pill } from "@xsocial/ui";
+
 import { Card } from "@/components/settings/card";
 import { setTheme, THEMES, type Theme, useTheme } from "@/theme";
 

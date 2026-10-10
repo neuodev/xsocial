@@ -1,9 +1,8 @@
+import { Button, IconButton, Skeleton } from "@xsocial/ui";
 import { Pencil, Sparkles, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
 import { api, attempt, type Lead, type Note } from "@/api";
-import { Button, IconButton } from "@/components/common/button";
-import { Skeleton } from "@/components/common/skeleton";
 import { Unavailable } from "@/components/common/unavailable";
 import { leadLabel } from "@/format";
 import { useAgent } from "@/hooks/agent";

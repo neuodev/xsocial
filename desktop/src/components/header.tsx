@@ -1,5 +1,6 @@
+import { Logo } from "@xsocial/ui";
+
 import type { Status } from "@/api";
-import { Logo } from "@/components/logo";
 import type { Loaded } from "@/hooks/command";
 
 export const TABS = ["activity", "proposals", "leads", "runs", "settings"] as const;

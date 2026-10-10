@@ -5,8 +5,7 @@
 		"module": "es2022",
 		"moduleResolution": "bundler",
 		"paths": {
-			"@/*": ["./src/*"],
-			"@desktop/*": ["../desktop/src/*"]
+			"@/*": ["./src/*"]
 		},
 		"jsx": "react-jsx",
 		// `chrome` for the extension, `vite/client` for its CSS imports, `node` for vite.config.ts.

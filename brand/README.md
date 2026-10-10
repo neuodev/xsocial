@@ -39,7 +39,7 @@ done
 
   macOS gets the black one as a template image and recolours it for light and dark menu bars;
   Windows gets white on a dark taskbar and black on a light one (`desktop/src-tauri/src/lib.rs`).
-- **In the window**: the black mark beside "Xsocial" (`desktop/src/components/logo.tsx`).
+- **In the window**: the black mark beside "Xsocial" (`Logo` in `packages/ui/src/logo.tsx`, shared with the extension's panel).
 
 ## Rules
 

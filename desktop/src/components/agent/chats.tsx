@@ -1,8 +1,7 @@
+import { IconButton, Skeleton } from "@xsocial/ui";
 import { Trash2 } from "lucide-react";
 
 import { api, attempt, type Chat } from "@/api";
-import { IconButton } from "@/components/common/button";
-import { Skeleton } from "@/components/common/skeleton";
 import { Unavailable } from "@/components/common/unavailable";
 import { ago } from "@/format";
 import { useCommand } from "@/hooks/command";

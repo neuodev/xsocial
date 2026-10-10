@@ -49,7 +49,7 @@ function shown(theme: Theme): "light" | "dark" {
 	return "light";
 }
 
-// Paints the theme: `data-theme` on <html> switches styles.css's tokens, and the native window
+// Paints the theme: `data-theme` on <html> switches @xsocial/ui's styles.css tokens, and the native window
 // takes the same theme so its title bar matches (`null` hands it back to the computer). A
 // failure there leaves only the title bar in the computer's theme, not worth a toast.
 function apply() {

@@ -1,7 +1,6 @@
+import { Button, Page, Skeleton } from "@xsocial/ui";
+
 import { api, attempt, type Connection, type Status } from "@/api";
-import { Button } from "@/components/common/button";
-import { Page } from "@/components/common/page";
-import { Skeleton } from "@/components/common/skeleton";
 import { Snippet } from "@/components/common/snippet";
 import { Unavailable } from "@/components/common/unavailable";
 import { ClaudeCode } from "@/components/settings/agent";

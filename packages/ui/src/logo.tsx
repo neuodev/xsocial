@@ -1,5 +1,5 @@
 // The X mark (brand/black/mark.svg) inline, in the current text colour, so it is always the
-// brand's ink on the light window. Use this, never a hand-drawn copy. `className` sizes it; keep
+// brand's ink in either theme. Use this, never a hand-drawn copy. `className` sizes it; keep
 // it at 12px or more.
 export function Mark({ className }: { className: string }) {
 	return (

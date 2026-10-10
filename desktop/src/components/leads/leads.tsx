@@ -1,10 +1,7 @@
+import { Avatar, Button, Page, Skeleton } from "@xsocial/ui";
 import { type FormEvent, useState } from "react";
 
 import { type Added, api, attempt, type Lead } from "@/api";
-import { Avatar } from "@/components/common/avatar";
-import { Button } from "@/components/common/button";
-import { Page } from "@/components/common/page";
-import { Skeleton } from "@/components/common/skeleton";
 import { Unavailable } from "@/components/common/unavailable";
 import { LeadNotes } from "@/components/leads/notes";
 import { date, leadLabel, plural } from "@/format";

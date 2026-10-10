@@ -1,10 +1,12 @@
 import { useState } from "react";
 
-import { initials } from "@/format";
+import { initials } from "@/initials";
 
-// `md` beside a name that heads a row or card (36px); `sm` beside a name inside one, such as
-// the author of the post a comment was made on (24px), with smaller initials to match.
+// `lg` for the one person a screen is about, such as the profile in the extension's panel
+// (48px); `md` beside a name that heads a row or card (36px); `sm` beside a name inside one,
+// such as the author of the post a comment was made on (24px), with smaller initials to match.
 const SIZES = {
+	lg: "size-12 text-label-sm",
 	md: "size-9 text-label-sm",
 	sm: "size-6 text-eyebrow",
 };

@@ -1,3 +1,4 @@
+import { Button, IconButton, Skeleton } from "@xsocial/ui";
 import { FileText, Folder as FolderIcon, Link2, RefreshCw, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
 
@@ -9,8 +10,6 @@ import {
 	type KnowledgeFile,
 	type Link,
 } from "@/api";
-import { Button, IconButton } from "@/components/common/button";
-import { Skeleton } from "@/components/common/skeleton";
 import { Unavailable } from "@/components/common/unavailable";
 import { Card } from "@/components/settings/card";
 import { ago, fileSize, plural } from "@/format";

@@ -1,0 +1,14 @@
+// Xsocial's shared UI: DESIGN.md's primitives, used by the desktop window and the extension's
+// side panel alike. Each takes what varies as props and knows nothing of either app.
+//
+// The styles come separately, once, from the app's entry: `import "@xsocial/ui/styles.css"`.
+export { Avatar } from "@/avatar";
+export { Button, IconButton } from "@/button";
+export { Clamped } from "@/clamped";
+export { initials } from "@/initials";
+export { Logo, Mark } from "@/logo";
+export { Notice } from "@/notice";
+export { Page } from "@/page";
+export { Pill } from "@/pill";
+export { type Option, Select } from "@/select";
+export { Skeleton } from "@/skeleton";

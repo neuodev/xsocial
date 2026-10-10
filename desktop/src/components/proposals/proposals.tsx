@@ -1,9 +1,7 @@
+import { Page, Pill, Skeleton } from "@xsocial/ui";
 import { useState } from "react";
 
 import { api, type ProposalCard, type ProposalStatus } from "@/api";
-import { Page } from "@/components/common/page";
-import { Pill } from "@/components/common/pill";
-import { Skeleton } from "@/components/common/skeleton";
 import { Unavailable } from "@/components/common/unavailable";
 import { Proposal } from "@/components/proposals/proposal";
 import { type Loaded, useCommand } from "@/hooks/command";

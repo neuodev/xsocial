@@ -10,8 +10,8 @@ commit scope.
   72 hours through Apify at 8am and 1pm, and shows them deduplicated. `pnpm desktop dev`
   opens the app with hot reload; `pnpm desktop bundle` builds the installers. See Desktop
   below.
-- `extension`: the Xsocial Chrome extension (Manifest V3). Its side panel (React, built by
-  Vite with the desktop's design tokens and common components) shows whether the LinkedIn
+- `extension`: the Xsocial Chrome extension (Manifest V3). Its side panel (React and
+  `@xsocial/ui`, built by Vite) shows whether the LinkedIn
   profile in the current tab is a lead and adds it, talking MCP to the desktop app through
   Chrome's native messaging (`desktop/src-tauri/src/chrome.rs`). Its service worker records the
   API calls LinkedIn tabs make, response bodies included, through `chrome.debugger` (Network
@@ -22,6 +22,9 @@ commit scope.
 - `worker`: our backend, a Cloudflare Worker the desktop app talks to. `pnpm worker dev`
   serves it locally through wrangler; `pnpm worker deploy` ships it.
 - `common` (`packages/common`): utilities shared by the TypeScript workspaces.
+- `ui` (`packages/ui`): the React UI shared by the desktop window and the extension's panel:
+  DESIGN.md's tokens and Tailwind setup (`@xsocial/ui/styles.css`, imported once by each app's
+  entry) and its primitive components. See Design below.
 
 Run any workspace script from the root as `pnpm <workspace> <script>`, e.g. `pnpm desktop dev`
 or `pnpm worker test`. It goes through turbo, so the workspaces it depends on are rebuilt
@@ -131,8 +134,12 @@ programmers. When writing or changing Rust:
 - All UI must follow [DESIGN.md](DESIGN.md): its colours, typography, radii, spacing and
   components, and its do's and don'ts. Use its tokens instead of ad-hoc values, and read it
   before building or changing any screen.
-- The X mark lives in [brand/](brand/README.md). In the window, use `Logo` and `Mark` from
-  `desktop/src/components/logo.tsx`, never a hand-drawn copy.
+- The design tokens, the Tailwind setup and the primitive components (`Button`, `Notice`,
+  `Skeleton`, `Avatar`, `Pill`, `Select`, `Page`, `Clamped`) live in `@xsocial/ui`. Use them in
+  the desktop window and the extension's panel alike, and add a new primitive there rather
+  than to one app. Components that know an app (its API, its toasts) stay in that app.
+- The X mark lives in [brand/](brand/README.md). In a window or panel, use `Logo` and `Mark`
+  from `@xsocial/ui`, never a hand-drawn copy.
 
 ## Dependencies
 

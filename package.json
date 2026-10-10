@@ -16,7 +16,8 @@
 		"desktop": "turbo run --filter=@xsocial/desktop",
 		"extension": "turbo run --filter=@xsocial/extension",
 		"worker": "turbo run --filter=@xsocial/worker",
-		"common": "turbo run --filter=@xsocial/common"
+		"common": "turbo run --filter=@xsocial/common",
+		"ui": "turbo run --filter=@xsocial/ui"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.5.14",

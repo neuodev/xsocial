@@ -1,10 +1,10 @@
+import { IconButton } from "@xsocial/ui";
 import { History, Plus, Sparkles, X } from "lucide-react";
 import { useState } from "react";
 import { api } from "@/api";
 import { Chats } from "@/components/agent/chats";
 import { Conversation } from "@/components/agent/conversation";
 import { AgentIcon } from "@/components/agent/icon";
-import { IconButton } from "@/components/common/button";
 import { useCommand } from "@/hooks/command";
 
 // Where the panel stands: open or not, on which chat (null: a new one, created when the user first

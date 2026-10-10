@@ -1,7 +1,7 @@
+import { Button } from "@xsocial/ui";
 import { useState } from "react";
 
 import { attempt } from "@/api";
-import { Button } from "@/components/common/button";
 
 // A block of text with a button that copies it: a config entry, a command to run.
 export function Snippet({ label, text }: { label: string; text: string }) {
