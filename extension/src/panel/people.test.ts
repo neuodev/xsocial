@@ -1,0 +1,73 @@
+import { describe, expect, it } from "vitest";
+
+import type { Lead } from "@/desktop";
+import { addable, shortfall, tally, toggled, without } from "@/panel/people";
+import type { Person } from "@/search";
+
+const person = (slug: string): Person => ({
+	profile: `https://www.linkedin.com/in/${slug}`,
+	name: slug,
+	headline: null,
+	location: null,
+	picture: null,
+});
+
+const lead = (slug: string): Lead => ({
+	id: slug,
+	linkedinUrl: `https://www.linkedin.com/in/${slug}`,
+	name: null,
+	pictureUrl: null,
+	createdAt: 1791000000000,
+	removedAt: null,
+});
+
+describe("addable", () => {
+	it("leaves out the people who are leads already", () => {
+		const leads = new Set(["https://www.linkedin.com/in/jane"]);
+		expect(addable([person("jane"), person("john")], leads)).toEqual([person("john")]);
+	});
+
+	it("keeps everyone when nobody is a lead", () => {
+		expect(addable([person("jane")], new Set())).toEqual([person("jane")]);
+	});
+});
+
+describe("toggled", () => {
+	it("picks a profile that was not picked", () => {
+		expect(toggled(new Set(["jane"]), "john")).toEqual(new Set(["jane", "john"]));
+	});
+
+	it("drops a profile that was picked", () => {
+		expect(toggled(new Set(["jane"]), "jane")).toEqual(new Set());
+	});
+});
+
+describe("without", () => {
+	it("drops the given profiles and ignores those not picked", () => {
+		expect(without(new Set(["jane", "john"]), ["jane", "sam"])).toEqual(new Set(["john"]));
+	});
+});
+
+describe("shortfall", () => {
+	it("says nothing when every profile was added", () => {
+		expect(shortfall({ leads: [lead("jane"), lead("john")], rejected: [] })).toBeNull();
+	});
+
+	it("counts the profiles the app turned down", () => {
+		expect(shortfall({ leads: [lead("jane")], rejected: ["x"] })).toBe(
+			"1 profile could not be added.",
+		);
+		expect(shortfall({ leads: [], rejected: ["x", "y"] })).toBe("2 profiles could not be added.");
+	});
+});
+
+describe("tally", () => {
+	it.each([
+		[10, 0, "10 people"],
+		[10, 3, "10 people · 3 already leads"],
+		[10, 1, "10 people · 1 already a lead"],
+		[1, 1, "1 person · 1 already a lead"],
+	])("%i people, %i leads → %s", (people, leads, expected) => {
+		expect(tally(people, leads)).toBe(expected);
+	});
+});

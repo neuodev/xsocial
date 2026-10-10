@@ -1,17 +1,8 @@
 import { type Result, safeAsync } from "@xsocial/common";
 import { useCallback, useEffect, useState } from "react";
 
-import { connect, type Desktop, type Lead, type Versions } from "@/desktop";
-
-// The panel's one connection to the desktop app, opened on first use and opened again after
-// it closed (the app quit and was started again), so "Try again" works without reopening the
-// panel.
-let connection: Desktop | null = null;
-
-function desktop(): Desktop {
-	if (!connection || connection.closed()) connection = connect();
-	return connection;
-}
+import type { Lead } from "@/desktop";
+import { type Blocked, blocked, desktop } from "@/panel/connection";
 
 // Where the profile stands with the app:
 //
@@ -28,8 +19,7 @@ export type Lookup =
 	| { state: "found"; lead: Lead }
 	| { state: "missing" }
 	| { state: "adding" }
-	| { state: "failed"; error: string }
-	| { state: "outdated"; versions: Versions };
+	| Blocked;
 
 // The state an answer from the app leads to:
 //
@@ -46,11 +36,9 @@ export function settled(answer: Result<Lead | null>): Lookup {
 // Where the profile stands, once the app has confirmed it works with this extension's version:
 // an extension the app was not built with may misread its answers, so it asks nothing more.
 async function lookUp(profile: string): Promise<Lookup> {
-	const app = desktop();
-	const versions = await safeAsync(() => app.checkVersion());
-	if (versions.errored()) return { state: "failed", error: versions.error().message };
-	if (!versions.unwrap().current) return { state: "outdated", versions: versions.unwrap() };
-	return settled(await safeAsync(() => app.findLead(profile)));
+	const stop = await blocked();
+	if (stop) return stop;
+	return settled(await safeAsync(() => desktop().findLead(profile)));
 }
 
 // Looks the profile up on mount, and again on `retry`; `add` puts it on the list. The caller

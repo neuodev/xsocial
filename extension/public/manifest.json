@@ -1,8 +1,8 @@
 {
 	"manifest_version": 3,
 	"name": "Xsocial",
-	"version": "0.2.0",
-	"description": "Shows whether the LinkedIn profile you are on is one of your Xsocial leads, and adds it.",
+	"version": "0.3.0",
+	"description": "Shows whether the LinkedIn profile you are on is one of your Xsocial leads and adds it, or adds the people of a search in bulk.",
 	"key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAr8+fKerCzUyB/YVM/jIAg7+frkNdlKikoIVHvWSBXMN/pqGlESHqUT/bvmklpkxIoxzATjvs3Ny8smODWssDT+9LEstQagvMcNGBKuxUtlIlr5pFPQtemDWTKl/RPce7UtXkCLMrf41UguPHdRbPbpl1QpQYa6JiPJREmwSPCxlSBgYLfqGpFEbgFFUxrW9ea1TuUFYcyZEti3H+H14nUg3BkqwG1neuBswOkeEDaVQMTtWMGZ/FUZn2TasTtbda4RhSQSH94DG1Pa/jnkg28MoycaSAXzM96uyRHXWwRUBvE123ZFRsh+H1u3ulhxfIYson8ixQ1mPvLuNT2EoDWQIDAQAB",
 	"icons": {
 		"16": "icons/16.png",

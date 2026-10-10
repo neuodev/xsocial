@@ -39,9 +39,12 @@ export const VersionsSchema = z.strictObject({
 });
 export type Versions = z.infer<typeof VersionsSchema>;
 
-// The tools' results, mirroring `Found` and `Added` in src-tauri/src/mcp.rs and state.rs.
+// The tools' results, mirroring `Leads`, `Found` and `Added` in src-tauri/src/mcp.rs and
+// state.rs. `rejected` holds what was given that is not a profile, as it was given.
+const LeadsSchema = z.strictObject({ leads: z.array(LeadSchema) });
 const FoundSchema = z.strictObject({ lead: LeadSchema.nullable() });
 const AddedSchema = z.strictObject({ leads: z.array(LeadSchema), rejected: z.array(z.string()) });
+export type Added = z.infer<typeof AddedSchema>;
 
 // JSON-RPC and MCP envelopes, reduced to the fields used here. `z.object`, not strict: the
 // protocol allows fields this client does not use (`_meta`, annotations), and a strict schema
@@ -76,8 +79,12 @@ export type Desktop = {
 	closed: () => boolean;
 	// Reports this extension's version (its manifest's) and hears whether the app works with it.
 	checkVersion: () => Promise<Versions>;
+	// Every lead on the list, removed ones left out.
+	listLeads: () => Promise<Lead[]>;
 	findLead: (profile: string) => Promise<Lead | null>;
 	addLead: (profile: string) => Promise<Lead>;
+	// Adds several profiles in one call; one already on the list comes back as it is.
+	addLeads: (profiles: string[]) => Promise<Added>;
 };
 
 // Opens the connection and returns the app's actions. A failure to connect, or the app going
@@ -141,12 +148,18 @@ export function connect(): Desktop {
 			const version = chrome.runtime.getManifest().version;
 			return VersionsSchema.parse(await call("check_extension", { version }));
 		},
+		listLeads: async () => LeadsSchema.parse(await call("list_leads", {})).leads,
 		findLead: async (profile) => FoundSchema.parse(await call("find_lead", { profile })).lead,
 		addLead: async (profile) => {
-			const added = AddedSchema.parse(await call("add_leads", { profiles: [profile] }));
+			const added = await addLeads([profile]);
 			const lead = added.leads.at(0);
 			if (!lead) throw new Error("The Xsocial app did not recognise this page as a profile.");
 			return lead;
 		},
+		addLeads,
 	};
+
+	async function addLeads(profiles: string[]): Promise<Added> {
+		return AddedSchema.parse(await call("add_leads", { profiles }));
+	}
 }

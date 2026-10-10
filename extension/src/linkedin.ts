@@ -1,3 +1,5 @@
+import { safe } from "@xsocial/common";
+
 // What the extension reads from a tab's URL and title, without touching the page.
 
 // linkedin.com and its subdomains, the sites the manifest grants. Chrome gives the extension
@@ -29,6 +31,40 @@ export function profileUrl(url: string | undefined): string | null {
 	const slug = parts.at(1);
 	if (parts.at(0) !== "in" || slug === undefined) return null;
 	return `${origin}/in/${slug}`;
+}
+
+// Whether the tab is on LinkedIn's people search, whose results the panel adds in bulk.
+//
+//   isPeopleSearch("https://www.linkedin.com/search/results/people/?keywords=recruiter") → true
+//   isPeopleSearch("https://www.linkedin.com/search/results/all/?keywords=recruiter")    → false
+//   isPeopleSearch("https://www.linkedin.com/in/jane-doe/")                              → false
+export function isPeopleSearch(url: string | undefined): boolean {
+	if (url === undefined || !isLinkedIn(url)) return false;
+	return /^\/search\/results\/people\/?$/.test(new URL(url).pathname);
+}
+
+// A profile's address in the one form the app stores a lead's in (canonical_url in
+// src-tauri/src/models/leads.rs), so the people on a page can be matched against the leads:
+// always www, the slug lower-cased, a non-Latin slug percent-encoded with upper-case escapes.
+// Null for anything that is not a person's profile.
+//
+//   leadUrl("https://eg.linkedin.com/in/Jane-Doe/")      → "https://www.linkedin.com/in/jane-doe"
+//   leadUrl("https://www.linkedin.com/in/%d8%b3%d8%a7")  → "https://www.linkedin.com/in/%D8%B3%D8%A7"
+//   leadUrl("https://www.linkedin.com/in/%zz")           → null (an escape that does not decode)
+//   leadUrl("https://www.linkedin.com/company/neuodev/") → null
+export function leadUrl(url: string): string | null {
+	const profile = profileUrl(url);
+	if (!profile) return null;
+	const slug = new URL(profile).pathname.split("/").at(2);
+	if (slug === undefined) return null;
+	const decoded = safe(() => decodeURIComponent(slug));
+	if (decoded.errored()) return null;
+	// encodeURIComponent leaves ! ' ( ) * as they are; the app escapes them.
+	const encoded = encodeURIComponent(decoded.unwrap().toLowerCase()).replace(
+		/[!'()*]/g,
+		(char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+	);
+	return `https://www.linkedin.com/in/${encoded}`;
 }
 
 // The person's name from the tab's title, which LinkedIn sets to "<name> | LinkedIn", with an
