@@ -9,29 +9,33 @@ const KIND_LABELS: Record<Kind, string> = {
 	comment: "Comments",
 };
 
-// Narrows the feed to one kind of activity (category pills) and one lead (a select).
+// Which part of the feed shows: what is new to the user (the default), everything, or one kind.
+export type View = "new" | "all" | Kind;
+
+// Narrows the feed with category pills (New, All, Posts, Comments) and to one lead (a select).
 export function Filters({
-	kind,
-	onKind,
+	view,
+	onView,
 	leadId,
 	onLead,
 	leads,
 }: {
-	kind: Kind | null;
-	onKind: (kind: Kind | null) => void;
+	view: View;
+	onView: (view: View) => void;
 	leadId: string | null;
 	onLead: (leadId: string | null) => void;
 	leads: Loaded<Lead[]>;
 }) {
 	return (
 		<div className="flex flex-wrap items-center gap-2">
-			<Pill label="All" active={kind === null} onClick={() => onKind(null)} />
+			<Pill label="New" active={view === "new"} onClick={() => onView("new")} />
+			<Pill label="All" active={view === "all"} onClick={() => onView("all")} />
 			{KINDS.map((item) => (
 				<Pill
 					key={item}
 					label={KIND_LABELS[item]}
-					active={kind === item}
-					onClick={() => onKind(item)}
+					active={view === item}
+					onClick={() => onView(item)}
 				/>
 			))}
 			<LeadSelect leadId={leadId} onLead={onLead} leads={leads} />

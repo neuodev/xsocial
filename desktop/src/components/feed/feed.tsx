@@ -1,31 +1,58 @@
 import { useState } from "react";
 
-import { api, attempt, type FeedPage, type Kind, type Lead, type Status } from "@/api";
+import { api, attempt, type FeedPage, type FeedQuery, type Lead, type Status } from "@/api";
 import { Button } from "@/components/common/button";
 import { Notice } from "@/components/common/notice";
 import { Page } from "@/components/common/page";
 import { Skeleton } from "@/components/common/skeleton";
 import { Unavailable } from "@/components/common/unavailable";
 import { ActivityCard } from "@/components/feed/activity";
-import { Filters } from "@/components/feed/filters";
+import { Filters, type View } from "@/components/feed/filters";
 import type { Tab } from "@/components/header";
 import { Answer } from "@/components/proposals/answer";
 import { type Loaded, useCommand } from "@/hooks/command";
 
 // The Activity screen: what the leads did on LinkedIn, newest finds first, each shown once
-// however many runs found it.
+// however many runs found it. It opens on what is new to the user.
+//
+// "New" shows what was unseen when it was picked (`openedAt`), not what is unseen now: cards
+// count as seen as they are read, and would otherwise drop out of the list mid-read. They are
+// gone the next time New is picked or the screen opens.
 export function Activity({ status, onTab }: { status: Loaded<Status>; onTab: (tab: Tab) => void }) {
-	const [kind, setKind] = useState<Kind | null>(null);
+	const [view, setView] = useState<View>("new");
+	const [openedAt, setOpenedAt] = useState(() => Date.now());
 	const [leadId, setLeadId] = useState<string | null>(null);
 	const [leads] = useCommand(api.leads);
 
+	function pick(next: View) {
+		if (next === "new") setOpenedAt(Date.now());
+		setView(next);
+	}
+
+	const query = feedQuery({ view, leadId, openedAt });
 	return (
 		<Page eyebrow="Collected twice a day, deduplicated" title="Activity">
 			<Setup status={status} leads={leads} onTab={onTab} />
-			<Filters kind={kind} onKind={setKind} leadId={leadId} onLead={setLeadId} leads={leads} />
-			<Feed key={`${kind}-${leadId}`} kind={kind} leadId={leadId} />
+			<Filters view={view} onView={pick} leadId={leadId} onLead={setLeadId} leads={leads} />
+			<Feed key={`${view}-${leadId}-${query.newAsOf}`} query={query} isNew={view === "new"} />
 		</Page>
 	);
+}
+
+// The feed's first page for a view: New is what was new as of when it was picked; the other
+// views show everything, of one kind or all.
+function feedQuery({
+	view,
+	leadId,
+	openedAt,
+}: {
+	view: View;
+	leadId: string | null;
+	openedAt: number;
+}): FeedQuery {
+	if (view === "new") return { kind: null, leadId, from: null, newAsOf: openedAt };
+	if (view === "all") return { kind: null, leadId, from: null, newAsOf: null };
+	return { kind: view, leadId, from: null, newAsOf: null };
 }
 
 // What still stops the monitor from running, and where to fix it.
@@ -65,11 +92,12 @@ function LinkButton({ onClick, children }: { onClick: () => void; children: stri
 	);
 }
 
-// The first page of the feed for these filters, then further pages on demand. Refreshed when a
-// run finds something; the filters' key in Activity starts it afresh, with no extra pages, when
-// they change.
-function Feed({ kind, leadId }: { kind: Kind | null; leadId: string | null }) {
-	const [first] = useCommand(() => api.feed({ kind, leadId, from: null }), `${kind}-${leadId}`);
+// The first page of the feed for this query, then further pages on demand. Refreshed when a
+// run finds something; the query's key in Activity starts it afresh, with no extra pages, when
+// it changes.
+function Feed({ query, isNew }: { query: FeedQuery; isNew: boolean }) {
+	const key = JSON.stringify(query);
+	const [first] = useCommand(() => api.feed(query), key);
 	// The pages loaded after the first, in order.
 	const [more, setMore] = useState<FeedPage[]>([]);
 
@@ -83,12 +111,12 @@ function Feed({ kind, leadId }: { kind: Kind | null; leadId: string | null }) {
 
 	async function loadMore(from: string) {
 		await attempt(async () => {
-			const page = await api.feed({ kind, leadId, from });
+			const page = await api.feed({ ...query, from });
 			setMore((loaded) => [...loaded, page]);
 		});
 	}
 
-	if (activities.length === 0) return <Empty />;
+	if (activities.length === 0) return <Empty isNew={isNew} />;
 	return (
 		<div className="flex flex-col gap-3">
 			{activities.map((activity) => (
@@ -110,7 +138,14 @@ function LoadMore({ next, onLoad }: { next: string | null; onLoad: (from: string
 	);
 }
 
-function Empty() {
+function Empty({ isNew }: { isNew: boolean }) {
+	if (isNew) {
+		return (
+			<p className="py-12 text-center text-body-md text-mute">
+				You're all caught up. Everything collected so far is under All.
+			</p>
+		);
+	}
 	return (
 		<p className="py-12 text-center text-body-md text-mute">
 			Nothing yet. Activity shows up here after the next run.

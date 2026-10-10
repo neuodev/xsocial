@@ -83,7 +83,13 @@ const FeedPageSchema = z.strictObject({
 export type FeedPage = z.infer<typeof FeedPageSchema>;
 
 // Which activities the feed shows; null widens it. `from` is the previous page's `next`.
-export type FeedQuery = { kind: Kind | null; leadId: string | null; from: string | null };
+// `newAsOf`: only what was new to the user at that time (not seen, or seen since); null for all.
+export type FeedQuery = {
+	kind: Kind | null;
+	leadId: string | null;
+	from: string | null;
+	newAsOf: number | null;
+};
 
 export const RunSchema = z.strictObject({
 	id: z.string(),

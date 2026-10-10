@@ -75,6 +75,9 @@ pub struct ActivityArgs {
     pub cursor: Option<String>,
     /// How many activities to return, at most 100. 50 when left out.
     pub limit: Option<u32>,
+    /// Only what the user has not seen yet in the app (seenAt is null). Everything when left
+    /// out or false.
+    pub unseen_only: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -272,10 +275,13 @@ impl Server {
         &self,
         Parameters(args): Parameters<ActivityArgs>,
     ) -> Result<Json<FeedPage>, String> {
+        // New as of now: nothing can have been seen since, so only the unseen remain.
+        let new_as_of = args.unseen_only.unwrap_or(false).then(crate::db::now);
         let query = FeedQuery {
             kind: args.kind,
             lead_id: args.lead_id,
             from: args.cursor,
+            new_as_of,
         };
         let limit = args.limit.unwrap_or(50).clamp(1, MAX_PAGE);
         self.state.feed(&query, limit).map(Json).map_err(message)
@@ -634,6 +640,7 @@ mod tests {
                 lead_id: None,
                 cursor: None,
                 limit: Some(10_000),
+                unseen_only: None,
             }))
             .await
             .unwrap();

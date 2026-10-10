@@ -130,6 +130,13 @@ pub struct FeedQuery {
     pub lead_id: Option<String>,
     /// The activity the page starts at, from the previous page's `next`; `None` for the first.
     pub from: Option<String>,
+    /// Only what was new to the user at this time, in milliseconds: not seen yet, or seen since.
+    /// The window passes when its "New" view opened, so a card seen while reading it stays in
+    /// the list until the view opens again. `None` for every activity, seen or not.
+    ///
+    /// For example, with the view opened at 10:00: an activity never seen is in it, one seen at
+    /// 10:05 (while reading) is in it, one seen at 9:00 is not.
+    pub new_as_of: Option<i64>,
 }
 
 /// A page of the feed, and the activity the next page starts at; `None` after the last page.
@@ -268,6 +275,7 @@ impl<'a> Activities<'a> {
                AND (?3 IS NULL OR (activities.created_at, activities.rowid) <= (
                      SELECT start.created_at, start.rowid FROM activities AS start
                      WHERE start.id = ?3))
+               AND (?5 IS NULL OR activities.seen_at IS NULL OR activities.seen_at >= ?5)
              ORDER BY activities.created_at DESC, activities.rowid DESC
              LIMIT ?4"
         ))?;
@@ -277,7 +285,8 @@ impl<'a> Activities<'a> {
                 query.kind,
                 query.lead_id,
                 query.from,
-                limit.saturating_add(1)
+                limit.saturating_add(1),
+                query.new_as_of,
             ],
             Activity::from_row,
         )?;
@@ -512,6 +521,45 @@ mod tests {
         let last = db.activities().feed(&query, 2).unwrap();
         assert_eq!(ids(&last), vec!["1"]);
         assert_eq!(last.next, None);
+    }
+
+    #[test]
+    fn narrows_the_feed_to_what_was_new_when_the_view_opened() {
+        let db = Database::open_in_memory().unwrap();
+        let (lead_id, scrape_id) = setup(&db, "linkedin.com/in/jane");
+        let found = [post("before"), post("while"), post("never")];
+        db.activities()
+            .record(&lead_id, &scrape_id, &found)
+            .unwrap();
+        // Seen at 1,000, before the view opened at 2,000; seen at 3,000, while reading it; never.
+        let seen = |external: &str, at: i64| {
+            db.connection()
+                .execute(
+                    "UPDATE activities SET seen_at = ?2 WHERE url LIKE '%/' || ?1",
+                    params![external, at],
+                )
+                .unwrap();
+        };
+        seen("before", 1_000);
+        seen("while", 3_000);
+
+        let new = FeedQuery {
+            new_as_of: Some(2_000),
+            ..FeedQuery::default()
+        };
+
+        assert_eq!(
+            ids(&db.activities().feed(&new, 10).unwrap()),
+            vec!["never", "while"]
+        );
+        assert_eq!(
+            db.activities()
+                .feed(&FeedQuery::default(), 10)
+                .unwrap()
+                .activities
+                .len(),
+            3
+        );
     }
 
     #[test]
