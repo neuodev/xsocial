@@ -1,5 +1,6 @@
 packages:
   - "desktop"
+  - "extension"
   - "worker"
   - "packages/*"
 # `pnpm add` saves exact versions instead of ^ ranges (see AGENTS.md).

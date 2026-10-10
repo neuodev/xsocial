@@ -1,0 +1,39 @@
+{
+	"manifest_version": 3,
+	"name": "Xsocial",
+	"version": "0.1.0",
+	"description": "Reads the LinkedIn pages you open, and the data they load, for Xsocial.",
+	"icons": {
+		"16": "icons/16.png",
+		"32": "icons/32.png",
+		"48": "icons/48.png",
+		"128": "icons/128.png"
+	},
+	"action": {
+		"default_title": "Xsocial",
+		"default_icon": {
+			"16": "icons/16.png",
+			"32": "icons/32.png"
+		}
+	},
+	"background": {
+		"service_worker": "background.js"
+	},
+	"permissions": ["scripting"],
+	"host_permissions": ["https://*.linkedin.com/*"],
+	"content_scripts": [
+		{
+			"matches": ["https://*.linkedin.com/*"],
+			"js": ["page.js"],
+			"run_at": "document_start",
+			"world": "MAIN",
+			"all_frames": true
+		},
+		{
+			"matches": ["https://*.linkedin.com/*"],
+			"js": ["content.js"],
+			"run_at": "document_start",
+			"all_frames": true
+		}
+	]
+}

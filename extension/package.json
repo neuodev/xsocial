@@ -1,0 +1,21 @@
+{
+	"name": "@xsocial/extension",
+	"private": true,
+	"version": "0.1.0",
+	"type": "module",
+	"scripts": {
+		"build": "node build.ts",
+		"dev": "node build.ts --watch",
+		"typecheck": "tsc --noEmit"
+	},
+	"dependencies": {
+		"@xsocial/common": "workspace:*",
+		"zod": "4.6.5"
+	},
+	"devDependencies": {
+		"@types/chrome": "0.3.4",
+		"@types/node": "24.19.2",
+		"esbuild": "0.28.2",
+		"typescript": "7.0.2"
+	}
+}
