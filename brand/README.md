@@ -13,10 +13,12 @@ for dark ones).
 The installed app and the one under development run side by side (AGENTS.md, Channels), so
 each has its own icon, telling them apart in the Dock, the taskbar and Chrome's toolbar:
 
-- **prod** (`icon.svg`, `extension.svg`): a blueprint, in the manner of Zed's icon. A royal blue
-  tile ruled with a fine white grid, with a faint grain, and the mark as a pane of frosted
-  glass: translucent white with a bright rim, so the grid shows through, and a soft shadow.
-- **dev** (`dev/icon.svg`, `dev/extension.svg`): the white mark on a plain ink tile.
+- **prod** (`icon.svg`, `extension.svg`), the app installed from xsocial.ahmedghait.com and its
+  extension: the white mark on a plain ink tile.
+- **dev** (`dev/icon.svg`, `dev/extension.svg`), the app `pnpm desktop dev` runs and its
+  extension: a blueprint, in the manner of Zed's icon. A royal blue tile ruled with a fine white
+  grid, with a faint grain, and the mark as a pane of frosted glass: translucent white with a
+  bright rim, so the grid shows through, and a soft shadow.
 
 `icon.svg` is the desktop app's icon: the tile has rounded corners and a transparent margin, on
 Apple's 824-in-1024 grid, so it sits in the Dock like the other apps (macOS frames a full-bleed
@@ -25,12 +27,13 @@ square icon in grey).
 `extension.svg` is the Chrome extension's icon: the same tile and mark, but the tile fills the
 whole canvas and the mark is 62.5% of its width. Chrome's toolbar shows icons at 16px with no
 frame of its own, so `icon.svg`'s Dock margin would make the mark look small beside other
-extensions'. The prod one rules a coarser grid and fills the glass more, so the mark stays crisp
-at 16px. Regenerate its sizes after a change (`dev` for the dev icon):
+extensions'. The dev one rules a coarser grid than the app's and fills the glass more, so the
+mark stays crisp at 16px. Regenerate their sizes after a change:
 
 ```sh
 for size in 16 32 48 128; do
   rsvg-convert -w $size -h $size brand/extension.svg -o extension/icons/prod/$size.png
+  rsvg-convert -w $size -h $size brand/dev/extension.svg -o extension/icons/dev/$size.png
 done
 ```
 

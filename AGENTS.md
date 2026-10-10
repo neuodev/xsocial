@@ -148,7 +148,7 @@ programmers. When writing or changing Rust:
 - Each has its own name ("Xsocial", "Xsocial Dev"), identifier (`net.neuodev.xsocial`,
   `…xsocial.dev`, which names the data folder, the MCP socket or pipe and the Chrome native
   host), extension ID, Claude Desktop entry (`xsocial`, `xsocial-dev`), extension download
-  folder and icon (the blue blueprint for prod, the ink tile for dev; see brand/).
+  folder and icon (the ink tile for prod, the blue blueprint for dev; see brand/).
 - Every such name lives in one table per side: `desktop/src-tauri/src/channel.rs` and
   `extension/src/channel.ts`. Add a new one there, never as a literal, and keep the two tables
   in step. `pnpm desktop dev` applies `tauri.dev.conf.json` over `tauri.conf.json`; the app
