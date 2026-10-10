@@ -54,16 +54,37 @@ function Choice({
 				onChange={() => onSelect(choice)}
 				className="mt-1 accent-primary"
 			/>
-			<span className="flex min-w-0 flex-col gap-1">
-				<span dir="auto" className="text-body-md text-ink">
-					{choice.text}
-				</span>
-				<span className="flex items-center gap-2 text-body-sm text-mute">
-					<Pick pick={choice.pick} />
-					{choice.reason}
-				</span>
-			</span>
+			<ChoiceText choice={choice} />
 		</label>
+	);
+}
+
+// Claude's choices to read, not pick: on a proposal already decided, such as a declined one, so
+// what was turned down can still be seen.
+export function ChoiceList({ choices }: { choices: ChoiceData[] }) {
+	return (
+		<ul className="flex flex-col gap-2">
+			{choices.map((choice) => (
+				<li key={choice.id} className="rounded-sm border border-hairline p-3">
+					<ChoiceText choice={choice} />
+				</li>
+			))}
+		</ul>
+	);
+}
+
+// What Claude wrote, then its one-line reason, after a "MY PICK" badge on its pick.
+function ChoiceText({ choice }: { choice: ChoiceData }) {
+	return (
+		<span className="flex min-w-0 flex-col gap-1">
+			<span dir="auto" className="text-body-md text-ink">
+				{choice.text}
+			</span>
+			<span className="flex items-center gap-2 text-body-sm text-mute">
+				<Pick pick={choice.pick} />
+				{choice.reason}
+			</span>
+		</span>
 	);
 }
 

@@ -5,7 +5,7 @@ import { Button } from "@/components/common/button";
 import { Clamped } from "@/components/common/clamped";
 import { Skeleton } from "@/components/common/skeleton";
 import { ActivityBody } from "@/components/feed/activity";
-import { Choices } from "@/components/proposals/choices";
+import { ChoiceList, Choices } from "@/components/proposals/choices";
 import { upcoming } from "@/format";
 
 // One proposal: the lead's post or comment it answers, as the feed shows it, then what became of
@@ -30,7 +30,7 @@ function Outcome({ proposal }: { proposal: ProposalData }) {
 	if (proposal.status === "proposed") return <Review proposal={proposal} />;
 	if (proposal.status === "writing") return <Writing />;
 	if (proposal.status === "failed") return <Failed proposal={proposal} />;
-	if (proposal.status === "declined") return <p className="text-body-sm text-mute">Declined.</p>;
+	if (proposal.status === "declined") return <Declined proposal={proposal} />;
 	return <Approved proposal={proposal} />;
 }
 
@@ -147,6 +147,17 @@ function Failed({ proposal }: { proposal: ProposalData }) {
 					Decline
 				</Button>
 			</div>
+		</div>
+	);
+}
+
+// What Claude proposed and the user turned down. A proposal declined after failing to be
+// written has no choices, so it only says it was declined.
+function Declined({ proposal }: { proposal: ProposalData }) {
+	return (
+		<div className="flex flex-col gap-3">
+			<p className="text-body-sm text-mute">You declined these.</p>
+			<ChoiceList choices={proposal.choices} />
 		</div>
 	);
 }
