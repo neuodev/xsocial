@@ -8,7 +8,9 @@ import { toast } from "@/toasts";
 // parsed with a strict schema mirroring the Rust struct it comes from, so a field renamed on one
 // side fails loudly here instead of rendering as undefined.
 
-export const KINDS = ["post", "comment", "reaction"] as const;
+// Reactions are no longer collected (src-tauri/src/models/scrapes.rs), so the feed has none.
+export const KINDS = ["post", "comment"] as const;
+// Past runs scraped reactions too, so a run's scrapes can still name that source.
 export const RUN_STATUSES = ["running", "succeeded", "partial", "failed"] as const;
 export const SOURCES = ["posts", "comments", "reactions"] as const;
 export const SCRAPE_STATUSES = ["running", "succeeded", "failed"] as const;

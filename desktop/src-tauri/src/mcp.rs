@@ -27,7 +27,7 @@ use crate::state::{Added, AppState, Error, ProposalCard, RunDetails, Status};
 /// What the instructions tell Claude about the app, sent when a client connects.
 pub const INSTRUCTIONS: &str = "Xsocial monitors LinkedIn leads. The user keeps a list of leads \
 (LinkedIn profiles); twice a day, at the times in get_status's schedule, the app collects each \
-lead's posts, comments and reactions through Apify (the last 24 hours, or 72 for a lead added \
+lead's posts and comments through Apify (the last 24 hours, or 72 for a lead added \
 since the last run) and stores each \
 activity once, however many runs find it again. Use get_status first to see where things stand \
 (the run in progress, recent runs, the next run, whether an Apify token is saved). Times are \
@@ -67,7 +67,7 @@ pub struct RemoveLeadArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ActivityArgs {
-    /// Only this kind: "post", "comment" or "reaction". Every kind when left out.
+    /// Only this kind: "post" or "comment". Every kind when left out.
     pub kind: Option<Kind>,
     /// Only this lead's activity, by lead id. Every lead's when left out.
     pub lead_id: Option<String>,
@@ -266,7 +266,7 @@ impl Server {
     }
 
     #[tool(
-        description = "The activity feed: what the leads posted, commented and reacted to, newest finds first, each shown once. Filter by kind or lead; page with `cursor` set to the previous page's `next` (null after the last page). A reaction has no time of its own (occurredAt is null); createdAt is when the app found it."
+        description = "The activity feed: what the leads posted and commented, newest finds first, each shown once. Filter by kind or lead; page with `cursor` set to the previous page's `next` (null after the last page). createdAt is when the app found it."
     )]
     async fn get_activity(
         &self,
@@ -310,7 +310,7 @@ impl Server {
     }
 
     #[tool(
-        description = "One run in detail: its status and, per lead and source (posts, comments, reactions), what the Apify actor found, how much of it was new, or why it failed."
+        description = "One run in detail: its status and, per lead and source (posts, comments), what the Apify actor found, how much of it was new, or why it failed."
     )]
     async fn get_run(
         &self,

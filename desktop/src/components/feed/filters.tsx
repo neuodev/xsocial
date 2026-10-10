@@ -7,7 +7,6 @@ import type { Loaded } from "@/hooks/command";
 const KIND_LABELS: Record<Kind, string> = {
 	post: "Posts",
 	comment: "Comments",
-	reaction: "Reactions",
 };
 
 // Narrows the feed to one kind of activity (category pills) and one lead (a select).

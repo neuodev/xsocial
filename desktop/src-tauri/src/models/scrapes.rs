@@ -1,5 +1,5 @@
 //! Scrapes: one Apify actor run within a monitor run, for one lead and one source of activity.
-//! A run over three leads has nine (posts, comments and reactions for each).
+//! A run over three leads has six (posts and comments for each).
 
 use rusqlite::{Row, params};
 use schemars::JsonSchema;
@@ -15,7 +15,8 @@ pub enum Source {
     Posts,
     /// What they commented on others' posts.
     Comments,
-    /// The posts they reacted to.
+    /// The posts they reacted to. No longer collected (it is not in [`Source::ALL`]): kept so the
+    /// scrapes of earlier runs still read, and so collecting reactions again is one line.
     Reactions,
 }
 
@@ -26,8 +27,9 @@ text_enum!(Source {
 });
 
 impl Source {
-    /// Every source, in the order a run scrapes them.
-    pub const ALL: [Source; 3] = [Source::Posts, Source::Comments, Source::Reactions];
+    /// Every source a run scrapes, in order. Reactions are left out: the user does not follow
+    /// them, and leaving them out saves a third of each run's Apify cost.
+    pub const ALL: [Source; 2] = [Source::Posts, Source::Comments];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,4 +1,4 @@
-//! A monitor run: every lead's posts, comments and reactions since the last run (the last day,
+//! A monitor run: every lead's posts and comments since the last run (the last day,
 //! or three for a new lead: sources::window), collected through Apify, deduplicated into the
 //! database. The scheduler (src/scheduler.rs) starts one
 //! at 8am and 1pm; the window's "Run now" button starts one on demand.

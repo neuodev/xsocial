@@ -12,7 +12,6 @@ import { useSeen } from "@/hooks/seen";
 const KIND_LABELS: Record<Kind, string> = {
 	post: "Posted",
 	comment: "Commented",
-	reaction: "Reacted",
 };
 
 // One activity, read like a post on LinkedIn: the lead's picture and name, what they did and
@@ -100,7 +99,7 @@ function New({ isNew }: { isNew: boolean }) {
 	);
 }
 
-// When they did it; for a reaction, which has no time of its own, when we found it.
+// When they did it, or, for the rare post or comment without a date, when we found it.
 function When({ activity }: { activity: Activity }) {
 	const now = Date.now();
 	if (activity.occurredAt === null) return <span>found {ago(activity.createdAt, now)}</span>;
@@ -116,7 +115,7 @@ function Text({ text }: { text: string | null }) {
 	);
 }
 
-// The post a comment or reaction was made on, inset, headed by its author.
+// The post a comment was made on, inset, headed by its author.
 function Target({ target }: { target: TargetData | null }) {
 	if (target === null) return null;
 	return (
