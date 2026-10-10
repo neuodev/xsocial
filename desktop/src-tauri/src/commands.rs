@@ -11,6 +11,7 @@
 
 use std::sync::Arc;
 
+use serde::Deserialize;
 use tauri::{AppHandle, State};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_opener::OpenerExt;
@@ -77,12 +78,40 @@ pub async fn remove_feedback(state: State<'_, Arc<AppState>>, id: String) -> Res
     state.remove_feedback(&id)
 }
 
-/// The installed Claude Code's version ("2.1.285 (Claude Code)"), or null when it is not
-/// installed, for Settings to say whether proposals can be written. Window-only: Claude Desktop
-/// has no use for it.
+/// Whether Claude Code is installed and signed in, for Settings to say whether proposals can be
+/// written and guide the user through what is missing. Window-only: Claude Desktop has no use
+/// for it.
 #[tauri::command]
-pub async fn claude_code() -> Result<Option<String>> {
-    Ok(agent::version().await)
+pub async fn claude_code() -> Result<agent::Setup> {
+    Ok(agent::setup().await)
+}
+
+/// A page of Anthropic's Claude Code documentation the Settings screen links to.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Guide {
+    /// How to open a terminal and paste a command into it, for people who never have.
+    Terminal,
+    /// How to install Claude Code and sign in.
+    Install,
+}
+
+impl Guide {
+    fn url(self) -> &'static str {
+        match self {
+            Self::Terminal => "https://code.claude.com/docs/en/terminal-guide",
+            Self::Install => "https://code.claude.com/docs/en/setup",
+        }
+    }
+}
+
+/// Opens a Claude Code guide in the default browser. The window names a guide, never a link, so
+/// it cannot open anything else.
+#[tauri::command]
+pub async fn open_guide(app: AppHandle, guide: Guide) -> Result<()> {
+    app.opener()
+        .open_url(guide.url(), None::<&str>)
+        .map_err(|error| Error(format!("could not open the browser: {error}")))
 }
 
 /// How many activities a page of the feed holds.

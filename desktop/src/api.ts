@@ -140,6 +140,19 @@ export const ScrapeSchema = z.strictObject({
 
 export type Scrape = z.infer<typeof ScrapeSchema>;
 
+// Whether Claude Code can write proposals (src-tauri/src/agent.rs).
+const ClaudeCodeSetupSchema = z.strictObject({
+	// "2.1.285 (Claude Code)"; null when it is not installed.
+	version: z.string().nullable(),
+	// Signed in to a Claude account; false when it is not installed.
+	signedIn: z.boolean(),
+});
+
+export type ClaudeCodeSetup = z.infer<typeof ClaudeCodeSetupSchema>;
+
+// Anthropic's Claude Code guides Settings links to: opening a terminal, and installing.
+export type Guide = "terminal" | "install";
+
 export const PROPOSAL_STATUSES = [
 	"writing",
 	"proposed",
@@ -209,6 +222,8 @@ export const api = {
 	removeLead: (id: string) => call(z.boolean(), "remove_lead", { id }),
 	feed: (query: FeedQuery) => call(FeedPageSchema, "feed", { query }),
 	markSeen: (ids: string[]) => call(z.int(), "mark_seen", { ids }),
+	claudeCode: () => call(ClaudeCodeSetupSchema, "claude_code"),
+	openGuide: (guide: Guide) => call(z.null(), "open_guide", { guide }),
 	status: () => call(StatusSchema, "status"),
 	scrapes: (runId: string) => call(z.array(ScrapeSchema), "scrapes", { runId }),
 	runNow: () => call(z.null(), "run_now"),

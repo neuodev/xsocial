@@ -22,7 +22,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use serde::Deserialize;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
@@ -78,7 +79,7 @@ impl fmt::Display for Error {
 /// | platform | after the `PATH`                                                    |
 /// | -------- | ------------------------------------------------------------------- |
 /// | macOS    | `~/.local/bin/claude` (the native installer), `~/.claude/local/claude` (older installs), `/opt/homebrew/bin/claude` (Homebrew on Apple silicon), `/usr/local/bin/claude` (Homebrew on Intel, npm) |
-/// | Windows  | `%USERPROFILE%\.local\bin\claude.exe` (the native installer)        |
+/// | Windows  | `%USERPROFILE%\.local\bin\claude.exe` (the native installer), `%LOCALAPPDATA%\Microsoft\WinGet\Links\claude.exe` (WinGet) |
 ///
 /// npm's Windows install is a `claude.cmd` script, which cannot be started directly, so it is
 /// not looked for: the native installer is the one Settings recommends.
@@ -92,7 +93,15 @@ pub fn candidates(path: Option<&OsStr>, home: Option<&Path>, windows: bool) -> V
     let in_home = home
         .map(|home| {
             if windows {
-                vec![home.join(".local").join("bin").join(name)]
+                vec![
+                    home.join(".local").join("bin").join(name),
+                    home.join("AppData")
+                        .join("Local")
+                        .join("Microsoft")
+                        .join("WinGet")
+                        .join("Links")
+                        .join(name),
+                ]
             } else {
                 vec![
                     home.join(".local/bin").join(name),
@@ -121,18 +130,62 @@ pub fn locate() -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
-/// The installed version, as `claude --version` prints it ("2.1.285 (Claude Code)"), or
-/// `None` when it is not installed or does not run.
-pub async fn version() -> Option<String> {
-    let program = locate()?;
+/// Whether Claude Code is ready to write proposals, for Settings to guide the user through
+/// what is missing.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Setup {
+    /// The installed version, "2.1.285 (Claude Code)"; `None` when it is not installed.
+    pub version: Option<String>,
+    /// Signed in to a Claude account; false when it is not installed.
+    pub signed_in: bool,
+}
+
+/// Where Claude Code stands on this computer: installed or not, signed in or not.
+pub async fn setup() -> Setup {
+    let Some(program) = locate() else {
+        return Setup {
+            version: None,
+            signed_in: false,
+        };
+    };
+    let version = run(&program, &["--version"])
+        .await
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty());
+    let signed_in = run(&program, &["auth", "status", "--json"])
+        .await
+        .is_some_and(|text| read_signed_in(&text));
+    Setup { version, signed_in }
+}
+
+// What a quick `claude` command printed, or `None` when it could not run or failed.
+async fn run(program: &Path, args: &[&str]) -> Option<String> {
     let output = Command::new(program)
-        .arg("--version")
+        .args(args)
+        .current_dir(std::env::temp_dir())
         .kill_on_drop(true)
         .output()
         .await
         .ok()?;
     let text = String::from_utf8(output.stdout).ok()?;
-    Some(text.trim().to_string()).filter(|text| output.status.success() && !text.is_empty())
+    output.status.success().then_some(text)
+}
+
+/// Whether `claude auth status --json` says it is signed in.
+///
+/// | output                                          | signed in |
+/// | ----------------------------------------------- | --------- |
+/// | `{"loggedIn": true, "authMethod": "claude.ai"}` | yes       |
+/// | `{"loggedIn": false, "authMethod": "none"}`     | no        |
+/// | anything else                                   | no        |
+pub fn read_signed_in(stdout: &str) -> bool {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct AuthStatus {
+        logged_in: bool,
+    }
+    serde_json::from_str::<AuthStatus>(stdout).is_ok_and(|status| status.logged_in)
 }
 
 /// The command-line arguments for one question; the prompt itself goes in on stdin, which has
@@ -259,16 +312,20 @@ mod tests {
     }
 
     #[test]
-    fn looks_for_the_native_installer_on_windows() {
-        let found = candidates(None, Some(Path::new("C:/Users/jane")), true);
+    fn looks_where_the_windows_installers_put_it() {
+        let home = PathBuf::from("C:/Users/jane");
 
-        assert_eq!(
-            found,
-            [PathBuf::from("C:/Users/jane")
-                .join(".local")
-                .join("bin")
-                .join("claude.exe")]
-        );
+        let found = candidates(None, Some(&home), true);
+
+        let native = home.join(".local").join("bin").join("claude.exe");
+        let winget = home
+            .join("AppData")
+            .join("Local")
+            .join("Microsoft")
+            .join("WinGet")
+            .join("Links")
+            .join("claude.exe");
+        assert_eq!(found, [native, winget]);
     }
 
     #[test]
@@ -307,6 +364,18 @@ mod tests {
                 r#"{"type":"object"}"#,
             ]
         );
+    }
+
+    #[test]
+    fn reads_whether_it_is_signed_in() {
+        // Trimmed from a real `claude auth status --json`.
+        assert!(read_signed_in(
+            r#"{"loggedIn": true, "authMethod": "claude.ai", "subscriptionType": "max"}"#
+        ));
+        assert!(!read_signed_in(
+            r#"{"loggedIn": false, "authMethod": "none"}"#
+        ));
+        assert!(!read_signed_in("error: unknown command 'auth'"));
     }
 
     #[test]

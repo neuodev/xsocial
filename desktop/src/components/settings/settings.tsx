@@ -4,14 +4,19 @@ import { api, attempt, type Connection, type Status } from "@/api";
 import { Button } from "@/components/common/button";
 import { Page } from "@/components/common/page";
 import { Skeleton } from "@/components/common/skeleton";
+import { Snippet } from "@/components/common/snippet";
 import { Unavailable } from "@/components/common/unavailable";
+import { ClaudeCode } from "@/components/settings/agent";
+import { Card } from "@/components/settings/card";
 import { type Loaded, useCommand } from "@/hooks/command";
 
-// The Settings screen: the Apify token, starting at login, and connecting Claude.
+// The Settings screen: the Apify token, starting at login, Claude Code (which writes the
+// proposals), and connecting Claude Desktop.
 export function Settings({ status, onChanged }: { status: Loaded<Status>; onChanged: () => void }) {
 	return (
 		<Page eyebrow="Preferences" title="Settings">
 			<Preferences status={status} onChanged={onChanged} />
+			<ClaudeCode />
 			<ConnectClaude />
 		</Page>
 	);
@@ -27,27 +32,6 @@ function Preferences({ status, onChanged }: { status: Loaded<Status>; onChanged:
 			<ApifyToken hint={status.data.apifyTokenHint} onChanged={onChanged} />
 			<LaunchAtLogin enabled={status.data.launchAtLogin} onChanged={onChanged} />
 		</>
-	);
-}
-
-// A settings section: a hairline card with a label and a line of help under it.
-function Card({
-	title,
-	help,
-	children,
-}: {
-	title: string;
-	help: string;
-	children: React.ReactNode;
-}) {
-	return (
-		<section className="flex flex-col gap-3 rounded-md border border-hairline bg-canvas-elevated p-5">
-			<div>
-				<h2 className="text-label-sm text-ink">{title}</h2>
-				<p className="mt-1 text-body-sm text-mute">{help}</p>
-			</div>
-			{children}
-		</section>
 	);
 }
 
@@ -248,30 +232,5 @@ function ConnectionBody({ connection }: { connection: Loaded<Connection> }) {
 			label="In Claude Desktop, open Settings, Developer, Edit Config, add this to the file, then restart Claude."
 			text={connection.data.claudeDesktop}
 		/>
-	);
-}
-
-// A block of text with a button that copies it.
-function Snippet({ label, text }: { label: string; text: string }) {
-	const [done, setDone] = useState(false);
-
-	async function copy() {
-		if (await attempt(() => navigator.clipboard.writeText(text))) setDone(true);
-		setTimeout(() => setDone(false), 2000);
-	}
-
-	const action = done ? "Copied" : "Copy";
-	return (
-		<div className="flex flex-col gap-2">
-			<p className="text-body-sm text-body">{label}</p>
-			<div className="flex items-start gap-3">
-				<pre className="flex-1 overflow-x-auto whitespace-pre-wrap break-all rounded-sm bg-hairline-soft px-3 py-2 font-mono text-body-sm text-ink">
-					{text}
-				</pre>
-				<Button variant="ghost" onClick={copy}>
-					{action}
-				</Button>
-			</div>
-		</div>
 	);
 }

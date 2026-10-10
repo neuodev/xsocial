@@ -114,6 +114,7 @@ pub fn run() {
             commands::add_feedback,
             commands::remove_feedback,
             commands::claude_code,
+            commands::open_guide,
             commands::mark_seen,
         ])
         .build(tauri::generate_context!())
