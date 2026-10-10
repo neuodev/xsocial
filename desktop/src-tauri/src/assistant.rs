@@ -8,12 +8,14 @@
 //! one at a time per chat; the window shows the user's message at once and Claude's when it
 //! comes.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::agent::{self, Session, Turn};
+use serde_json::Value;
+
+use crate::agent::{self, Event, Session, Turn};
 use crate::db::Database;
-use crate::models::messages::Role;
+use crate::models::messages::{Role, ToolStatus};
 use crate::prompt::{compose, section};
 use crate::state::Notify;
 
@@ -159,9 +161,15 @@ impl Assistant {
             prompt: message,
             mcp_config: &mcp_config,
         };
-        let reply = agent::reply(&turn)
-            .await
-            .map_err(|error| error.to_string())?;
+        // Each tool call shows in the chat as it starts and ends. Claude Code names a call by its
+        // own id; these are the app's message for each, and what it was given.
+        let mut calls: HashMap<String, (String, Value)> = HashMap::new();
+        let reply = agent::reply(&turn, |event| {
+            self.record(chat_id, &mut calls, event);
+            (self.changed)();
+        })
+        .await
+        .map_err(|error| error.to_string())?;
         if saved.is_none() {
             self.db
                 .chats()
@@ -171,12 +179,65 @@ impl Assistant {
         Ok(reply)
     }
 
+    // Records a tool call starting, as a running tool message, or ending, as done or failed with
+    // the proposal it read or rewrote. A failure to record is skipped: the answer still comes.
+    fn record(&self, chat_id: &str, calls: &mut HashMap<String, (String, Value)>, event: Event) {
+        match event {
+            Event::ToolStarted { call, name, input } => {
+                if let Ok(message) = self.db.messages().start_tool(chat_id, &name, &input) {
+                    calls.insert(call, (message.id, input));
+                }
+            }
+            Event::ToolFinished {
+                call,
+                failed,
+                output,
+            } => {
+                let Some((message_id, input)) = calls.remove(&call) else {
+                    return;
+                };
+                let status = if failed {
+                    ToolStatus::Failed
+                } else {
+                    ToolStatus::Done
+                };
+                let proposal = proposal_of(&input, &output);
+                let _ = self
+                    .db
+                    .messages()
+                    .finish_tool(&message_id, status, proposal.as_deref());
+            }
+            Event::Answered(_) => {}
+        }
+    }
+
     fn answering(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
         // A thread that panicked holding the lock leaves the set as it was; still usable.
         self.answering
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// The one proposal a tool call was about, for the chat to show as its card: the proposal it was
+/// given (`proposalId`, as approve, decline and revise take), or the one it returned (an object
+/// with choices, as get_activity_proposal returns). `None` for a call about no single proposal.
+///
+/// | input                     | output                                   | proposal |
+/// | ------------------------- | ---------------------------------------- | -------- |
+/// | `{"proposalId": "p1", …}` | anything                                 | `p1`     |
+/// | `{"activityId": "a1"}`    | `{"id": "p2", "choices": […], …}`        | `p2`     |
+/// | `{"status": "proposed"}`  | `{"proposals": […]}`                     | none     |
+/// | `{}`                      | an error, not JSON                       | none     |
+pub fn proposal_of(input: &Value, output: &str) -> Option<String> {
+    if let Some(id) = input["proposalId"].as_str() {
+        return Some(id.to_string());
+    }
+    let output: Value = serde_json::from_str(output).ok()?;
+    if !output["choices"].is_array() {
+        return None;
+    }
+    output["id"].as_str().map(str::to_string)
 }
 
 // The MCP config that gives Claude the app's tools: Claude Desktop's own entry for Xsocial
@@ -199,6 +260,21 @@ mod tests {
         assert!(text.starts_with("You are the Xsocial agent"));
         assert!(text.contains("\n\n# Revising a proposal\n\n"));
         assert!(text.contains("Never approve or publish a comment"));
+    }
+
+    #[test]
+    fn finds_the_one_proposal_a_tool_call_was_about() {
+        let given = serde_json::json!({ "proposalId": "p1", "text": "Hi", "now": false });
+        let read = serde_json::json!({ "activityId": "a1" });
+        let listed = serde_json::json!({ "status": "proposed" });
+
+        assert_eq!(proposal_of(&given, "anything").as_deref(), Some("p1"));
+        assert_eq!(
+            proposal_of(&read, r#"{"id":"p2","choices":[],"status":"proposed"}"#).as_deref(),
+            Some("p2")
+        );
+        assert_eq!(proposal_of(&listed, r#"{"proposals":[]}"#), None);
+        assert_eq!(proposal_of(&serde_json::json!({}), "no proposal"), None);
     }
 
     #[test]

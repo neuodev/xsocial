@@ -47,6 +47,12 @@ pub async fn activity_proposal(
     state.activity_proposal(&activity_id)
 }
 
+/// One proposal with the activity it answers, for its card in a chat; null for an unknown id.
+#[tauri::command]
+pub async fn proposal(state: State<'_, Arc<AppState>>, id: String) -> Result<Option<ProposalCard>> {
+    state.proposal_card(&id)
+}
+
 /// Approves a proposal with `text`, queued a random gap after the others, or due at once with
 /// `now`.
 #[tauri::command]
@@ -122,8 +128,9 @@ pub async fn send_message(
     state: State<'_, Arc<AppState>>,
     chat_id: String,
     text: String,
+    proposal_id: Option<String>,
 ) -> Result<Message> {
-    state.send(&chat_id, &text)
+    state.send(&chat_id, &text, proposal_id.as_deref())
 }
 
 #[tauri::command]

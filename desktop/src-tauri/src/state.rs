@@ -302,6 +302,16 @@ impl AppState {
         Ok(self.db.proposals().for_activity(activity_id)?)
     }
 
+    /// One proposal with the activity it answers, e.g. for its card in a chat; `None` for an
+    /// unknown id.
+    pub fn proposal_card(&self, id: &str) -> Result<Option<ProposalCard>, Error> {
+        let Some(proposal) = self.db.proposals().get(id)? else {
+            return Ok(None);
+        };
+        let activity = self.db.activities().get(&proposal.activity_id)?;
+        Ok(Some(ProposalCard { proposal, activity }))
+    }
+
     /// Approves a proposal with the text to publish: a choice, edited or not. It is queued a
     /// random gap after the comments already queued (src/pacing.rs), or, with `now`, due at
     /// once.
@@ -413,22 +423,64 @@ impl AppState {
     }
 
     /// Writes in a chat, and has the Xsocial agent answer in the background; the window is told
-    /// when the answer arrives. Refused while it is still answering the message before.
-    pub fn send(&self, chat_id: &str, text: &str) -> Result<Message, Error> {
+    /// of each tool it calls and of its answer as they come. With a proposal (the user asked to
+    /// revise it), the message carries it, shown as its card, and the agent is given all of it:
+    /// the proposal, the activity it answers and the lead's notes. Refused while the agent is
+    /// still answering the message before.
+    pub fn send(
+        &self,
+        chat_id: &str,
+        text: &str,
+        proposal_id: Option<&str>,
+    ) -> Result<Message, Error> {
         if self.db.chats().get(chat_id)?.is_none() {
             return Err(Error(format!("no chat with id {chat_id}")));
         }
         if self.assistant.is_answering(chat_id) {
             return Err(Busy.into());
         }
-        let Some(message) = self.db.messages().add(chat_id, Role::User, text)? else {
+        let context = proposal_id
+            .map(|id| self.proposal_context(id))
+            .transpose()?;
+        let Some(message) = self
+            .db
+            .messages()
+            .add_with(chat_id, Role::User, text, proposal_id)?
+        else {
             return Err(Error("write something to send".to_string()));
         };
+        let prompt = match context {
+            Some(context) => format!("{}\n\n{context}", message.text),
+            None => message.text.clone(),
+        };
         self.assistant
-            .answer(chat_id, &message.text)
+            .answer(chat_id, &prompt)
             .map_err(Error::from)?;
         (self.notify)();
         Ok(message)
+    }
+
+    // Everything about a proposal the agent needs to revise it without looking it up: the
+    // proposal with its choices, the activity it answers (with the post it was on) and every
+    // note about the lead, as JSON under a line saying which proposal the user means.
+    fn proposal_context(&self, proposal_id: &str) -> Result<String, Error> {
+        let proposal = self.proposal(proposal_id)?;
+        let activity = self.db.activities().get(&proposal.activity_id)?;
+        let notes = match &activity {
+            Some(activity) => self.db.feedback().for_lead(&activity.lead_id)?,
+            None => Vec::new(),
+        };
+        let context = serde_json::json!({
+            "proposal": proposal,
+            "activity": activity,
+            "leadNotes": notes,
+        });
+        let json = serde_json::to_string_pretty(&context)
+            .map_err(|error| Error(format!("could not describe the proposal: {error}")))?;
+        Ok(format!(
+            "The proposal I mean (id {proposal_id}), with the activity it answers and my notes \
+             about the lead:\n```json\n{json}\n```"
+        ))
     }
 
     /// Deletes a chat and its messages. False for an unknown id.
@@ -749,11 +801,25 @@ pub mod tests {
         assert!(!view.answering);
         assert_eq!(app.chats().unwrap().len(), 1);
         assert_eq!(
-            app.send(&chat.id, "   ").unwrap_err().0,
+            app.send(&chat.id, "   ", None).unwrap_err().0,
             "write something to send"
         );
-        assert!(app.send("nope", "Hi").is_err());
+        assert!(app.send("nope", "Hi", None).is_err());
+        assert!(app.send(&chat.id, "Revise it", Some("nope")).is_err());
         assert!(app.delete_chat(&chat.id).unwrap());
         assert_eq!(app.chat(&chat.id).unwrap().map(|view| view.chat), None);
+    }
+
+    #[test]
+    fn describes_a_proposal_in_full_for_the_agent() {
+        let (app, ids) = with_proposals();
+
+        let context = app.proposal_context(&ids[0]).unwrap();
+
+        assert!(context.starts_with(&format!("The proposal I mean (id {})", ids[0])));
+        assert!(context.contains("\"choices\""));
+        assert!(context.contains("\"activity\""));
+        assert!(context.contains("Congrats!"));
+        assert!(context.contains("\"leadNotes\": []"));
     }
 }

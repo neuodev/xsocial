@@ -119,6 +119,7 @@ pub fn run() {
             commands::open_guide,
             commands::mark_seen,
             commands::activity_proposal,
+            commands::proposal,
             commands::update_feedback,
             commands::chats,
             commands::start_chat,

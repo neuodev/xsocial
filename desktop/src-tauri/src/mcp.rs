@@ -390,7 +390,24 @@ impl Server {
     }
 
     #[tool(
-        description = "The proposal answering one activity, with its three choices, Claude's pick and where it stands; an activity in get_activity has one when its proposalStatus is not null."
+        description = "One proposal by its id, with its three choices, the pick, where it stands, and the activity it answers (the lead's post or comment, and the post a comment was on)."
+    )]
+    async fn get_proposal(
+        &self,
+        Parameters(args): Parameters<ProposalArgs>,
+    ) -> Result<Json<ProposalCard>, String> {
+        match self
+            .state
+            .proposal_card(&args.proposal_id)
+            .map_err(message)?
+        {
+            Some(card) => Ok(Json(card)),
+            None => Err(format!("no proposal with id {}", args.proposal_id)),
+        }
+    }
+
+    #[tool(
+        description = "The proposal answering one activity, with its three choices, the pick and where it stands; an activity in get_activity has one when its proposalStatus is not null."
     )]
     async fn get_activity_proposal(
         &self,

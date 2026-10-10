@@ -25,8 +25,8 @@ use std::time::Duration;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::io::AsyncWriteExt;
-use tokio::process::Command;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, Command};
 
 /// How long one answer may take before it is abandoned. A few proposals take well under a
 /// minute; this only stops a run that hangs.
@@ -290,8 +290,11 @@ pub fn turn_arguments(turn: &Turn) -> Vec<String> {
     };
     [
         "--print",
+        // One JSON event per line as it happens (each tool call, then the answer), which print
+        // mode only streams with --verbose.
         "--output-format",
-        "json",
+        "stream-json",
+        "--verbose",
         "--tools",
         "",
         "--strict-mcp-config",
@@ -310,40 +313,156 @@ pub fn turn_arguments(turn: &Turn) -> Vec<String> {
     .collect()
 }
 
-/// Reads Claude Code's output into the agent's reply, as text.
+/// Something that happened while the agent answered, as Claude Code streamed it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    /// It called a tool: Claude Code's id for the call, the tool's name without its server
+    /// prefix ("list_proposals"), and what it gave it.
+    ToolStarted {
+        call: String,
+        name: String,
+        input: Value,
+    },
+    /// The call with that id returned: whether it reported an error, and what it returned, as
+    /// text (the tool's JSON, or its error).
+    ToolFinished {
+        call: String,
+        failed: bool,
+        output: String,
+    },
+    /// Its answer.
+    Answered(String),
+}
+
+/// One line of Claude Code's `stream-json` output, read into what happened. A line can hold
+/// several tool calls, or none of interest (its thinking, a rate-limit note), which reads as no
+/// event; a line that is not JSON too, rather than failing an answer over a stray line.
 ///
-/// | output                                             | result                         |
-/// | -------------------------------------------------- | ------------------------------ |
-/// | `{"is_error": false, "result": "You have 3 leads."}` | `Ok("You have 3 leads.")`    |
-/// | `{"is_error": true, "result": "Not logged in"}`    | `Err(Failed("Not logged in"))` |
-/// | `{"is_error": false, "result": "  "}`              | `Err(Unreadable)`              |
-/// | `Error: unknown option` (not JSON)                 | `Err(Unreadable)`              |
-pub fn read_reply(stdout: &[u8]) -> Result<String, Error> {
-    let outcome: Outcome = serde_json::from_slice(stdout).map_err(|error| {
-        let text = String::from_utf8_lossy(stdout);
-        Error::Unreadable(format!("{error}: {}", text.trim()))
-    })?;
-    let text = outcome.result.map(|text| text.trim().to_string());
-    match (outcome.is_error, text) {
-        (true, reason) => Err(Error::Failed(
-            reason.unwrap_or_else(|| "no reason given".to_string()),
-        )),
-        (false, Some(text)) if !text.is_empty() => Ok(text),
-        (false, _) => Err(Error::Unreadable("it answered nothing".to_string())),
+/// | line                                                                      | events                      |
+/// | ------------------------------------------------------------------------- | --------------------------- |
+/// | `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"mcp__xsocial__list_leads","input":{}}]}}` | `ToolStarted { t1, list_leads, {} }` |
+/// | `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"{…}"}]}}` | `ToolFinished { t1, failed: false }` |
+/// | `{"type":"result","is_error":false,"result":"3 leads."}`                  | `Answered("3 leads.")`      |
+/// | `{"type":"result","is_error":true,"result":"Not logged in"}`              | `Err(Failed("Not logged in"))` |
+/// | `{"type":"assistant","message":{"content":[{"type":"thinking"}]}}`, `oops` | none                       |
+pub fn read_events(line: &str) -> Result<Vec<Event>, Error> {
+    let Ok(event) = serde_json::from_str::<Value>(line) else {
+        return Ok(Vec::new());
+    };
+    match event["type"].as_str() {
+        Some("result") => {
+            let text = event["result"]
+                .as_str()
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            if event["is_error"].as_bool() == Some(true) {
+                let reason = if text.is_empty() {
+                    "no reason given".to_string()
+                } else {
+                    text
+                };
+                return Err(Error::Failed(reason));
+            }
+            if text.is_empty() {
+                return Err(Error::Unreadable("it answered nothing".to_string()));
+            }
+            Ok(vec![Event::Answered(text)])
+        }
+        Some("assistant" | "user") => Ok(blocks(&event).filter_map(block_event).collect()),
+        _ => Ok(Vec::new()),
     }
 }
 
-/// Has the agent answer one chat message, and returns its reply. It may call the app's tools
-/// while answering; what they change, they change in the app as it goes.
-pub async fn reply(turn: &Turn<'_>) -> Result<String, Error> {
-    let output = print(&turn_arguments(turn), turn.prompt).await?;
-    read_reply(&output.stdout).map_err(|error| with_stderr(error, &output.stderr))
+// The content blocks of a streamed message.
+fn blocks(event: &Value) -> impl Iterator<Item = &Value> {
+    event["message"]["content"].as_array().into_iter().flatten()
+}
+
+// A tool call starting (a `tool_use` block) or returning (a `tool_result` block); nothing for
+// text or thinking.
+fn block_event(block: &Value) -> Option<Event> {
+    match block["type"].as_str()? {
+        "tool_use" => {
+            let name = block["name"].as_str()?;
+            Some(Event::ToolStarted {
+                call: block["id"].as_str()?.to_string(),
+                name: name
+                    .strip_prefix(&format!("mcp__{SERVER}__"))
+                    .unwrap_or(name)
+                    .to_string(),
+                input: block["input"].clone(),
+            })
+        }
+        "tool_result" => Some(Event::ToolFinished {
+            call: block["tool_use_id"].as_str()?.to_string(),
+            failed: block["is_error"].as_bool() == Some(true),
+            output: result_text(&block["content"]),
+        }),
+        _ => None,
+    }
+}
+
+// A tool result's content as text: a string, or a list of text blocks joined.
+fn result_text(content: &Value) -> String {
+    match content {
+        Value::String(text) => text.clone(),
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(|part| part["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// Has the agent answer one chat message, and returns its answer. It may call the app's tools
+/// while answering, which change the app as it goes; `on_event` hears of each call as it starts
+/// and ends, so the window can show the work as it happens.
+pub async fn reply(turn: &Turn<'_>, mut on_event: impl FnMut(Event)) -> Result<String, Error> {
+    tokio::time::timeout(TIMEOUT, async {
+        let mut child = spawn(&turn_arguments(turn), turn.prompt).await?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| Error::Launch(io::Error::other("no stdout to read the answer from")))?;
+        let mut lines = BufReader::new(stdout).lines();
+        let mut answer = None;
+        while let Some(line) = lines.next_line().await.map_err(Error::Launch)? {
+            for event in read_events(&line)? {
+                match event {
+                    Event::Answered(text) => answer = Some(text),
+                    event => on_event(event),
+                }
+            }
+        }
+        let output = child.wait_with_output().await.map_err(Error::Launch)?;
+        answer.ok_or_else(|| {
+            with_stderr(
+                Error::Unreadable("it ended without answering".to_string()),
+                &output.stderr,
+            )
+        })
+    })
+    .await
+    .map_err(|_| Error::TimedOut)?
 }
 
 // Runs `claude` in print mode with these arguments, writes `prompt` to its stdin, and waits for
-// it to finish, at most TIMEOUT. From the system's temporary folder, so no project's files or
-// CLAUDE.md come in; a chat's sessions are kept under that folder, which stays put between runs.
+// it to finish, at most TIMEOUT.
 async fn print(arguments: &[String], prompt: &str) -> Result<std::process::Output, Error> {
+    let child = spawn(arguments, prompt).await?;
+    tokio::time::timeout(TIMEOUT, child.wait_with_output())
+        .await
+        .map_err(|_| Error::TimedOut)?
+        .map_err(Error::Launch)
+}
+
+// Starts `claude` with these arguments and writes `prompt` to its stdin, for the caller to read
+// its output, all at once (print) or as it streams (reply). From the system's temporary folder,
+// so no project's files or CLAUDE.md come in; a chat's sessions are kept under that folder,
+// which stays put between runs.
+async fn spawn(arguments: &[String], prompt: &str) -> Result<Child, Error> {
     let program = locate().ok_or(Error::NotInstalled)?;
     let mut child = Command::new(program)
         .args(arguments)
@@ -351,7 +470,7 @@ async fn print(arguments: &[String], prompt: &str) -> Result<std::process::Outpu
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        // Abandoning the answer (the timeout below) also stops the process.
+        // Abandoning the answer (a timeout) also stops the process.
         .kill_on_drop(true)
         .spawn()
         .map_err(Error::Launch)?;
@@ -367,11 +486,7 @@ async fn print(arguments: &[String], prompt: &str) -> Result<std::process::Outpu
         .await
         .map_err(Error::Launch)?;
     drop(stdin);
-
-    tokio::time::timeout(TIMEOUT, child.wait_with_output())
-        .await
-        .map_err(|_| Error::TimedOut)?
-        .map_err(Error::Launch)
+    Ok(child)
 }
 
 // Claude Code reports its own errors as JSON on stdout; stderr only says more when it did not
@@ -482,7 +597,8 @@ mod tests {
             [
                 "--print",
                 "--output-format",
-                "json",
+                "stream-json",
+                "--verbose",
                 "--tools",
                 "",
                 "--strict-mcp-config",
@@ -506,20 +622,62 @@ mod tests {
         assert!(!first.contains(&"--no-session-persistence".to_string()));
     }
 
+    // Lines trimmed from a real Claude Code 2.1.285 stream.
     #[test]
-    fn reads_the_agents_reply() {
-        let reply = br#"{"is_error":false,"result":"  You have 3 leads. ","session_id":"s-1"}"#;
-        assert_eq!(read_reply(reply).unwrap(), "You have 3 leads.");
+    fn reads_tool_calls_and_the_answer_from_the_stream() {
+        let started = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"mcp__xsocial__get_status","input":{"recent":5}}]}}"#;
+        let finished = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"{\"leads\":3}"}]}]}}"#;
+        let failed = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","is_error":true,"content":"no proposal"}]}}"#;
+        let answered =
+            r#"{"type":"result","subtype":"success","is_error":false,"result":" **3 leads** "}"#;
 
-        let failed = br#"{"is_error":true,"result":"Not logged in"}"#;
         assert_eq!(
-            read_reply(failed).unwrap_err().to_string(),
+            read_events(started).unwrap(),
+            [Event::ToolStarted {
+                call: "t1".to_string(),
+                name: "get_status".to_string(),
+                input: serde_json::json!({ "recent": 5 }),
+            }]
+        );
+        assert_eq!(
+            read_events(finished).unwrap(),
+            [Event::ToolFinished {
+                call: "t1".to_string(),
+                failed: false,
+                output: r#"{"leads":3}"#.to_string(),
+            }]
+        );
+        assert!(matches!(
+            read_events(failed).unwrap().as_slice(),
+            [Event::ToolFinished { failed: true, .. }]
+        ));
+        assert_eq!(
+            read_events(answered).unwrap(),
+            [Event::Answered("**3 leads**".to_string())]
+        );
+    }
+
+    #[test]
+    fn skips_what_is_not_a_tool_call_or_an_answer() {
+        let thinking =
+            r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"…"}]}}"#;
+        let init = r#"{"type":"system","subtype":"init"}"#;
+
+        assert!(read_events(thinking).unwrap().is_empty());
+        assert!(read_events(init).unwrap().is_empty());
+        assert!(read_events("oops").unwrap().is_empty());
+    }
+
+    #[test]
+    fn reports_an_answer_that_failed_or_said_nothing() {
+        let failed = r#"{"type":"result","is_error":true,"result":"Not logged in"}"#;
+        let empty = r#"{"type":"result","is_error":false,"result":"  "}"#;
+
+        assert_eq!(
+            read_events(failed).unwrap_err().to_string(),
             "The AI engine failed: Not logged in"
         );
-
-        let empty = br#"{"is_error":false,"result":"  "}"#;
-        assert!(matches!(read_reply(empty), Err(Error::Unreadable(_))));
-        assert!(matches!(read_reply(b"oops"), Err(Error::Unreadable(_))));
+        assert!(matches!(read_events(empty), Err(Error::Unreadable(_))));
     }
 
     #[test]

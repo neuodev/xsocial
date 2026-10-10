@@ -1,9 +1,11 @@
-//! The messages of a chat with the Xsocial agent (`models::chats`): what the user wrote, what
-//! Claude answered, and why Claude could not answer when it could not.
+//! The messages of a chat with the Xsocial agent (`models::chats`): what the user wrote, what the
+//! agent answered, why it could not answer when it could not, and every tool it called while
+//! answering, as it happened. A message can carry a proposal, which the chat shows as its card.
 
 use rusqlite::{Row, params};
 use schemars::JsonSchema;
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::db::{Database, new_id, now};
 use crate::models::text_enum;
@@ -12,15 +14,33 @@ use crate::models::text_enum;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
     User,
+    /// The agent's answer.
     Claude,
-    /// Why Claude could not answer the message before it, in the app's words.
+    /// Why the agent could not answer the message before it, in the app's words.
     Error,
+    /// A tool the agent called while answering; its text is the tool's name.
+    Tool,
 }
 
 text_enum!(Role {
     User => "user",
     Claude => "claude",
     Error => "error",
+    Tool => "tool",
+});
+
+/// Where a tool call stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolStatus {
+    Running,
+    Done,
+    Failed,
+}
+
+text_enum!(ToolStatus {
+    Running => "running",
+    Done => "done",
+    Failed => "failed",
 });
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
@@ -29,17 +49,40 @@ pub struct Message {
     pub id: String,
     pub chat_id: String,
     pub role: Role,
+    /// What was said; for a tool, its name, e.g. "list_proposals".
     pub text: String,
+    /// What the agent gave the tool; only for a tool.
+    pub tool_input: Option<Value>,
+    /// Where the tool call stands; only for a tool.
+    pub tool_status: Option<ToolStatus>,
+    /// The proposal it carries, shown as its card: the one the user asked to revise, or the one
+    /// a tool read or rewrote.
+    pub proposal_id: Option<String>,
     pub created_at: i64,
 }
 
 impl Message {
     fn from_row(row: &Row) -> rusqlite::Result<Self> {
+        let tool_input: Option<String> = row.get("tool_input")?;
+        // The column's CHECK keeps it valid JSON.
+        let tool_input = tool_input
+            .map(|text| serde_json::from_str(&text))
+            .transpose()
+            .map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    rusqlite::types::Type::Text,
+                    Box::new(error),
+                )
+            })?;
         Ok(Self {
             id: row.get("id")?,
             chat_id: row.get("chat_id")?,
             role: row.get("role")?,
             text: row.get("text")?,
+            tool_input,
+            tool_status: row.get("tool_status")?,
+            proposal_id: row.get("proposal_id")?,
             created_at: row.get("created_at")?,
         })
     }
@@ -61,18 +104,62 @@ impl<'a> Messages<'a> {
     /// (titling it, if this is its first message). `None` when the text is empty once trimmed:
     /// there is nothing to say.
     pub fn add(&self, chat_id: &str, role: Role, text: &str) -> rusqlite::Result<Option<Message>> {
+        self.add_with(chat_id, role, text, None)
+    }
+
+    /// Adds a message carrying a proposal, e.g. the user's "revise this", with the proposal they
+    /// asked about. As [`Self::add`] otherwise.
+    pub fn add_with(
+        &self,
+        chat_id: &str,
+        role: Role,
+        text: &str,
+        proposal_id: Option<&str>,
+    ) -> rusqlite::Result<Option<Message>> {
         let text = text.trim();
         if text.is_empty() {
             return Ok(None);
         }
         let message = self.db.connection().query_row(
-            "INSERT INTO messages (id, chat_id, role, text, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5) RETURNING *",
-            params![new_id(), chat_id, role, text, now()],
+            "INSERT INTO messages (id, chat_id, role, text, proposal_id, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6) RETURNING *",
+            params![new_id(), chat_id, role, text, proposal_id, now()],
             Message::from_row,
         )?;
         self.db.chats().touch(chat_id, text)?;
         Ok(Some(message))
+    }
+
+    /// Records that the agent started calling a tool, e.g. "list_proposals" with its input.
+    /// Its status is `running` until [`Self::finish_tool`].
+    pub fn start_tool(
+        &self,
+        chat_id: &str,
+        name: &str,
+        input: &Value,
+    ) -> rusqlite::Result<Message> {
+        self.db.connection().query_row(
+            "INSERT INTO messages (id, chat_id, role, text, tool_input, tool_status, created_at)
+             VALUES (?1, ?2, 'tool', ?3, ?4, 'running', ?5) RETURNING *",
+            params![new_id(), chat_id, name, input.to_string(), now()],
+            Message::from_row,
+        )
+    }
+
+    /// Records how a tool call ended, and the proposal it read or rewrote, if any, for the chat
+    /// to show as its card.
+    pub fn finish_tool(
+        &self,
+        id: &str,
+        status: ToolStatus,
+        proposal_id: Option<&str>,
+    ) -> rusqlite::Result<()> {
+        self.db.connection().execute(
+            "UPDATE messages SET tool_status = ?2, proposal_id = coalesce(?3, proposal_id)
+             WHERE id = ?1 AND role = 'tool'",
+            params![id, status, proposal_id],
+        )?;
+        Ok(())
     }
 
     /// A chat's messages, oldest first.
@@ -84,18 +171,22 @@ impl<'a> Messages<'a> {
         rows.collect()
     }
 
-    /// Answers, with [`INTERRUPTED`], every chat whose last message is still the user's. Called
-    /// at launch: Claude was answering those when the app quit, and its answer is lost. Returns
-    /// how many it answered.
+    /// Answers, with [`INTERRUPTED`], every chat the agent was still answering: its last message
+    /// is the user's, or a tool call. Called at launch: the app quit while the agent worked, and
+    /// its answer is lost; a tool left running is marked failed. Returns how many it answered.
     ///
-    /// For example, a chat ending "user: which leads posted?" gets an error message after it;
-    /// one ending with Claude's answer is left as it is.
+    /// For example, a chat ending "user: which leads posted?", or with a tool still running,
+    /// gets an error message after it; one ending with the agent's answer is left as it is.
     pub fn answer_interrupted(&self) -> rusqlite::Result<usize> {
+        self.db.connection().execute(
+            "UPDATE messages SET tool_status = 'failed' WHERE tool_status = 'running'",
+            [],
+        )?;
         let waiting: Vec<String> = {
             let connection = self.db.connection();
             let mut statement = connection.prepare(
                 "SELECT last.chat_id FROM messages AS last
-                 WHERE last.role = 'user'
+                 WHERE last.role IN ('user', 'tool')
                    AND last.rowid = (SELECT max(rowid) FROM messages
                                      WHERE chat_id = last.chat_id)",
             )?;
@@ -180,6 +271,62 @@ mod tests {
             assert_eq!(last, (Role::Error, INTERRUPTED.to_string()));
         }
         assert_eq!(db.messages().answer_interrupted().unwrap(), 0);
+    }
+
+    #[test]
+    fn records_a_tool_call_from_start_to_end() {
+        let db = Database::open_in_memory().unwrap();
+        let chat = db.chats().start().unwrap().id;
+        db.messages()
+            .add(&chat, Role::User, "Which leads?")
+            .unwrap();
+
+        let input = serde_json::json!({ "status": "proposed" });
+        let call = db
+            .messages()
+            .start_tool(&chat, "list_proposals", &input)
+            .unwrap();
+        assert_eq!(call.tool_status, Some(ToolStatus::Running));
+        assert_eq!(call.tool_input, Some(input));
+        db.messages()
+            .finish_tool(&call.id, ToolStatus::Done, None)
+            .unwrap();
+
+        let done = db.messages().for_chat(&chat).unwrap().pop().unwrap();
+        assert_eq!(
+            (done.role, done.text.as_str()),
+            (Role::Tool, "list_proposals")
+        );
+        assert_eq!(done.tool_status, Some(ToolStatus::Done));
+        assert_eq!(done.proposal_id, None);
+    }
+
+    #[test]
+    fn fails_a_tool_left_running_when_the_app_quit() {
+        let db = Database::open_in_memory().unwrap();
+        let chat = db.chats().start().unwrap().id;
+        db.messages()
+            .add(&chat, Role::User, "Which leads?")
+            .unwrap();
+        db.messages()
+            .start_tool(&chat, "list_leads", &serde_json::json!({}))
+            .unwrap();
+
+        assert_eq!(db.messages().answer_interrupted().unwrap(), 1);
+
+        let messages = db.messages().for_chat(&chat).unwrap();
+        let statuses: Vec<(Role, Option<ToolStatus>)> = messages
+            .iter()
+            .map(|message| (message.role, message.tool_status))
+            .collect();
+        assert_eq!(
+            statuses,
+            [
+                (Role::User, None),
+                (Role::Tool, Some(ToolStatus::Failed)),
+                (Role::Error, None)
+            ]
+        );
     }
 
     #[test]
