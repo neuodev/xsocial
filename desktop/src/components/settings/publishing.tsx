@@ -18,7 +18,7 @@ export function Publishing({ status, onChanged }: { status: Status; onChanged: (
 	return (
 		<Card
 			title="Publishing on LinkedIn"
-			help="Approved comments are posted through Publora, one at a time, 20 to 90 minutes apart, from 9am to 9pm. Get the API key on app.publora.com, under Settings, then API."
+			help="Approved comments are posted through Publora, one at a time, 20 to 90 minutes apart, from 9am to 9pm; Post now posts at once. Get the API key on app.publora.com, under Settings, then API."
 		>
 			<Secret
 				label="Publora API key"

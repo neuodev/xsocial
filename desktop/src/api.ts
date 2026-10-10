@@ -326,8 +326,9 @@ export const api = {
 	activityProposal: (activityId: string) =>
 		call(ProposalSchema.nullable(), "activity_proposal", { activityId }),
 	proposal: (id: string) => call(ProposalCardSchema.nullable(), "proposal", { id }),
-	// Queued a random 20 to 90 minutes after the comments already queued, or due at once with
-	// `now`; either way published only from 9am to 9pm, 20 minutes or more after the last.
+	// Queued a random 20 to 90 minutes after the comments already queued, from 9am to 9pm. With
+	// `now`, published on LinkedIn before it answers, skipping the queue and the hours; it fails
+	// (with a toast) until Publora is set up, or with Publora's reason.
 	approveProposal: (approval: { id: string; text: string; now: boolean }) =>
 		call(ProposalSchema, "approve_proposal", approval),
 	declineProposal: (id: string) => call(z.boolean(), "decline_proposal", { id }),

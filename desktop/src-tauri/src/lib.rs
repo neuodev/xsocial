@@ -159,6 +159,9 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     db.scrapes().fail_interrupted()?;
     // A chat whose answer was cut short says so, rather than waiting for ever.
     db.messages().answer_interrupted()?;
+    // A comment cut short mid-send may be on LinkedIn already: failed, for the user to check,
+    // rather than sent again.
+    db.proposals().fail_interrupted()?;
 
     // Tells the window to fetch again; shared by the monitor and every change made through the
     // window or MCP.

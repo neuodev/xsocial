@@ -148,9 +148,10 @@ function Editor({
 	);
 }
 
-// Approve queues it a random 20 to 90 minutes after the comments already queued; Post now skips
-// the queue (both still publish only from 9am to 9pm, 20 minutes or more after the last). Revise
-// with Xsocial opens the agent, the draft naming this proposal in its box.
+// Approve queues it a random 20 to 90 minutes after the comments already queued, from 9am to
+// 9pm. Post now publishes it on LinkedIn at once, skipping the queue and the hours; both buttons
+// hold still while it goes out. Revise with Xsocial opens the agent, the draft naming this
+// proposal in its box.
 function ReviewActions({
 	proposal,
 	text,
@@ -161,16 +162,22 @@ function ReviewActions({
 	draft: string;
 }) {
 	const ask = useAgent();
-	const empty = text.trim() === "";
+	const [posting, setPosting] = useState(false);
+	const blocked = text.trim() === "" || posting;
 	const approve = (now: boolean) =>
 		attempt(() => api.approveProposal({ id: proposal.id, text, now }));
+	async function postNow() {
+		setPosting(true);
+		await approve(true);
+		setPosting(false);
+	}
 	return (
 		<div className="flex flex-wrap gap-2">
-			<Button variant="primary" disabled={empty} onClick={() => approve(false)}>
+			<Button variant="primary" disabled={blocked} onClick={() => approve(false)}>
 				Approve
 			</Button>
-			<Button variant="ghost" disabled={empty} onClick={() => approve(true)}>
-				Post now
+			<Button variant="ghost" disabled={blocked} onClick={postNow}>
+				<PostNowLabel posting={posting} />
 			</Button>
 			<Button
 				variant="ghost"
@@ -229,6 +236,11 @@ function Declined({ proposal }: { proposal: ProposalData }) {
 			<ChoiceList choices={proposal.choices} />
 		</div>
 	);
+}
+
+function PostNowLabel({ posting }: { posting: boolean }) {
+	if (posting) return "Posting…";
+	return "Post now";
 }
 
 // What was approved, and when it publishes or published.

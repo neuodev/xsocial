@@ -23,6 +23,7 @@ use crate::models::runs::Run;
 use crate::models::scrapes::Scrape;
 use crate::models::settings::check_apify_token;
 use crate::monitor::{Monitor, NotStarted};
+use crate::publisher::{self, NotSent};
 use crate::publora::{Connection, Publora};
 use crate::{pacing, schedule};
 
@@ -392,10 +393,24 @@ impl AppState {
     }
 
     /// Approves a proposal with the text to publish: a choice, edited or not. It is queued a
-    /// random gap after the comments already queued, in working hours (src/pacing.rs); or, with
-    /// `now`, due at once, which the publisher still holds to working hours and a gap after the
-    /// last comment it published.
-    pub fn approve_proposal(&self, id: &str, text: &str, now: bool) -> Result<Proposal, Error> {
+    /// random gap after the comments already queued, in working hours (src/pacing.rs).
+    ///
+    /// With `now` ("Post now") it skips the queue, the gap and working hours, and is published
+    /// on LinkedIn before this returns. That needs Publora set up, which is checked first, so a
+    /// proposal is not approved to post now when it cannot be. If Publora or LinkedIn refuses
+    /// it, it is marked failed with the reason, which is also the error returned.
+    pub async fn approve_proposal(
+        &self,
+        id: &str,
+        text: &str,
+        now: bool,
+    ) -> Result<Proposal, Error> {
+        let settings = self.db.settings();
+        if now && (settings.publora_key()?.is_none() || settings.publora_platform()?.is_none()) {
+            return Err(Error(
+                "set up publishing first: in Settings, save your Publora API key and choose the LinkedIn account".to_string(),
+            ));
+        }
         let due = if now {
             db::now()
         } else {
@@ -411,9 +426,25 @@ impl AppState {
                 "only a proposal waiting for you can be approved, with some text".to_string(),
             ));
         }
-        (self.wake.publisher)();
         (self.notify)();
+        if now {
+            self.post_now(id).await?;
+        }
         self.proposal(id)
+    }
+
+    // Publishes a just-approved proposal at once (publisher::send). The publisher may have
+    // claimed it first, being due, in which case it is on its way anyway; Publora set up since
+    // the check but cleared since leaves it queued for later.
+    async fn post_now(&self, id: &str) -> Result<(), Error> {
+        let proposal = self.proposal(id)?;
+        let sent = publisher::send(&self.db, &proposal).await;
+        (self.notify)();
+        match sent {
+            Ok(()) | Err(NotSent::Taken | NotSent::NotSetUp) => Ok(()),
+            Err(NotSent::Failed(reason)) => Err(Error(format!("could not publish it: {reason}"))),
+            Err(NotSent::Database(error)) => Err(error.into()),
+        }
     }
 
     /// Turns a proposal down. False when it was not waiting for the user.
@@ -747,21 +778,39 @@ pub mod tests {
         (app, ids)
     }
 
-    #[test]
-    fn queues_an_approved_proposal_a_random_gap_later_or_now() {
+    #[tokio::test]
+    async fn queues_an_approved_proposal_a_random_gap_later() {
         let (app, ids) = with_proposals();
         let before = db::now();
 
-        let queued = app.approve_proposal(&ids[0], "Well said!", false).unwrap();
-        let urgent = app.approve_proposal(&ids[1], "Agreed.", true).unwrap();
+        let queued = app
+            .approve_proposal(&ids[0], "Well said!", false)
+            .await
+            .unwrap();
 
         // At least the shortest gap later; how much later depends on the hour the test runs at
         // (after 21:00 it is the next morning), which pacing's own tests cover.
         let queued_at = queued.scheduled_at.unwrap();
         assert!(queued_at >= before + pacing::MIN_GAP);
         assert_eq!(queued.text.as_deref(), Some("Well said!"));
-        assert!(urgent.scheduled_at.unwrap() <= db::now());
-        assert!(app.approve_proposal(&ids[0], "Again", false).is_err());
+        assert!(app.approve_proposal(&ids[0], "Again", false).await.is_err());
+    }
+
+    // Posting now needs Publora; without it the proposal is left waiting for the user, not
+    // approved into a queue it would not leave. (Publishing itself talks to Publora, so it is
+    // not run in tests.)
+    #[tokio::test]
+    async fn refuses_to_post_now_until_publishing_is_set_up() {
+        let (app, ids) = with_proposals();
+
+        let error = app
+            .approve_proposal(&ids[1], "Agreed.", true)
+            .await
+            .unwrap_err();
+
+        assert!(error.0.starts_with("set up publishing first"));
+        let proposal = app.db.proposals().get(&ids[1]).unwrap().unwrap();
+        assert_eq!(proposal.status, ProposalStatus::Proposed);
     }
 
     #[test]

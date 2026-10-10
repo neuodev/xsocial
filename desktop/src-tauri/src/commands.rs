@@ -64,7 +64,7 @@ pub async fn approve_proposal(
     text: String,
     now: bool,
 ) -> Result<Proposal> {
-    state.approve_proposal(&id, &text, now)
+    state.approve_proposal(&id, &text, now).await
 }
 
 #[tauri::command]

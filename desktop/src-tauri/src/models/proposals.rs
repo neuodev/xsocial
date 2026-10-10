@@ -286,11 +286,12 @@ impl<'a> Proposals<'a> {
         Ok(true)
     }
 
-    /// Records why a proposal could not be written or published. False when it is not being
-    /// written or queued.
+    /// Records why a proposal could not be written or published, releasing its claim if it had
+    /// one. False when it is not being written or queued.
     pub fn fail(&self, id: &str, error: &str) -> rusqlite::Result<bool> {
         let changed = self.db.connection().execute(
-            "UPDATE proposals SET status = 'failed', error = ?2, updated_at = ?3
+            "UPDATE proposals
+             SET status = 'failed', error = ?2, publishing_at = NULL, updated_at = ?3
              WHERE id = ?1 AND status IN ('writing', 'queued')",
             params![id, error, now()],
         )?;
@@ -350,7 +351,7 @@ impl<'a> Proposals<'a> {
             .connection()
             .query_row(
                 "SELECT * FROM proposals
-                 WHERE status = 'queued' AND scheduled_at <= ?1
+                 WHERE status = 'queued' AND scheduled_at <= ?1 AND publishing_at IS NULL
                  ORDER BY scheduled_at, rowid
                  LIMIT 1",
                 [now],
@@ -359,16 +360,42 @@ impl<'a> Proposals<'a> {
             .optional()
     }
 
+    /// Claims a queued proposal to send it to Publora, at `at`. True for the one caller that got
+    /// it; false when it is not queued, or another sender (the background publisher, or "Post
+    /// now") already holds it. One UPDATE, so two senders cannot both get it.
+    pub fn claim(&self, id: &str, at: i64) -> rusqlite::Result<bool> {
+        let changed = self.db.connection().execute(
+            "UPDATE proposals SET publishing_at = ?2, updated_at = ?2
+             WHERE id = ?1 AND status = 'queued' AND publishing_at IS NULL",
+            params![id, at],
+        )?;
+        Ok(changed == 1)
+    }
+
     /// Records that a queued proposal was published on LinkedIn, as the comment `linkedin_urn`,
-    /// at `at`. False when it is not queued.
+    /// at `at`, releasing its claim. False when it is not queued.
     pub fn publish(&self, id: &str, linkedin_urn: &str, at: i64) -> rusqlite::Result<bool> {
         let changed = self.db.connection().execute(
             "UPDATE proposals
-             SET status = 'published', linkedin_urn = ?2, published_at = ?3, updated_at = ?3
+             SET status = 'published', linkedin_urn = ?2, published_at = ?3,
+                 publishing_at = NULL, updated_at = ?3
              WHERE id = ?1 AND status = 'queued'",
             params![id, linkedin_urn, at],
         )?;
         Ok(changed == 1)
+    }
+
+    /// Marks failed the comments still claimed when the app starts: it quit while sending them,
+    /// so they may or may not be on LinkedIn. Sending them again could post them twice, so the
+    /// user checks and retries. Returns how many there were.
+    pub fn fail_interrupted(&self) -> rusqlite::Result<usize> {
+        self.db.connection().execute(
+            "UPDATE proposals
+             SET status = 'failed', publishing_at = NULL, updated_at = ?1,
+                 error = 'the app quit while publishing it: check LinkedIn before you retry, it may be there already'
+             WHERE publishing_at IS NOT NULL",
+            [now()],
+        )
     }
 
     /// When the latest comment was published, to keep the next one a gap after it; `None`
@@ -791,6 +818,11 @@ mod tests {
         assert_eq!(due.id, proposal.id);
         assert_eq!(db.proposals().last_published().unwrap(), None);
 
+        // Claimed by one sender: the other cannot claim it, and it is no longer next.
+        assert!(db.proposals().claim(&proposal.id, 7_500).unwrap());
+        assert!(!db.proposals().claim(&proposal.id, 7_600).unwrap());
+        assert_eq!(db.proposals().next_due(7_600).unwrap(), None);
+
         let urn = "urn:li:comment:(urn:li:activity:1,2)";
         assert!(db.proposals().publish(&proposal.id, urn, 8_000).unwrap());
 
@@ -800,6 +832,31 @@ mod tests {
         assert_eq!(db.proposals().next_due(9_000).unwrap(), None);
         assert_eq!(db.proposals().last_published().unwrap(), Some(8_000));
         assert!(!db.proposals().publish(&proposal.id, urn, 9_000).unwrap());
+    }
+
+    #[test]
+    fn fails_a_comment_cut_short_mid_send_rather_than_sending_it_again() {
+        let db = Database::open_in_memory().unwrap();
+        let activity = with_post(&db);
+        let proposal = db
+            .proposals()
+            .open(&activity, Kind::Comment)
+            .unwrap()
+            .unwrap();
+        db.proposals()
+            .propose(&proposal.id, &[written("a", true)])
+            .unwrap();
+        db.proposals().approve(&proposal.id, "a", 7_000).unwrap();
+        db.proposals().claim(&proposal.id, 7_000).unwrap();
+
+        assert_eq!(db.proposals().fail_interrupted().unwrap(), 1);
+
+        let failed = db.proposals().get(&proposal.id).unwrap().unwrap();
+        assert_eq!(failed.status, Status::Failed);
+        assert!(failed.error.unwrap().contains("check LinkedIn"));
+        // Retried by the user, it is queued again and can be claimed afresh.
+        assert!(db.proposals().retry(&proposal.id).unwrap());
+        assert!(db.proposals().claim(&proposal.id, 9_000).unwrap());
     }
 
     #[test]

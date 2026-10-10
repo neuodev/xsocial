@@ -1,7 +1,8 @@
 //! Publishes the approved comments on LinkedIn through Publora, in the background, for as long
-//! as the app runs. Once a minute, or when woken (a comment approved to post now, the Publora
-//! settings saved), it publishes the queued comment due earliest, if src/pacing.rs allows one
-//! now: in working hours, and a gap after the last.
+//! as the app runs. Once a minute, or when woken (a comment retried, the Publora settings
+//! saved), it publishes the queued comment due earliest, if src/pacing.rs allows one now: in
+//! working hours, and a gap after the last. "Post now" skips all of that: it sends its comment
+//! at once through [`send`], the same way the publisher does.
 //!
 //! One comment per check, at most: the gap keeps the next one at least 20 minutes away anyway.
 //! A comment that cannot be published is marked failed with the reason, for the user to retry
@@ -64,12 +65,6 @@ impl Publisher {
     // Publishes the comment due earliest, if one is due and pacing allows it now. Does nothing
     // until Publora is set up, or when the database fails (the next check tries again).
     async fn publish_due(&self) {
-        let settings = self.db.settings();
-        let (Ok(Some(key)), Ok(Some(platform))) =
-            (settings.publora_key(), settings.publora_platform())
-        else {
-            return;
-        };
         let Ok(last_published) = self.db.proposals().last_published() else {
             return;
         };
@@ -79,47 +74,86 @@ impl Publisher {
         let Ok(Some(proposal)) = self.db.proposals().next_due(now()) else {
             return;
         };
-        let recorded = match self.publish(&Publora::new(key), &platform, &proposal).await {
-            Ok(urn) => self.db.proposals().publish(&proposal.id, &urn, now()),
-            Err(reason) => self.db.proposals().fail(&proposal.id, &reason),
-        };
-        if recorded.is_ok() {
+        if let Ok(()) | Err(NotSent::Failed(_)) = send(&self.db, &proposal).await {
             (self.changed)();
         }
     }
+}
 
-    // Comments `proposal`'s text where its activity is on LinkedIn, and returns the comment's
-    // URN; or why it could not, in words for the user.
-    async fn publish(
-        &self,
-        publora: &Publora,
-        platform: &str,
-        proposal: &Proposal,
-    ) -> Result<String, String> {
-        let database = |error: rusqlite::Error| format!("the database failed: {error}");
-        let activity = self
-            .db
-            .activities()
-            .get(&proposal.activity_id)
-            .map_err(database)?
-            .ok_or("its activity is no longer collected")?;
-        let raw = self
-            .db
-            .activities()
-            .raw(&proposal.activity_id)
-            .map_err(database)?
-            .unwrap_or_default();
-        // An item that is not JSON is read as empty: a comment's target is in its URL anyway.
-        let raw = serde_json::from_str(&raw).unwrap_or_default();
-        let target = publora::target(activity.kind, &activity.url, &raw)
-            .ok_or("could not tell where it goes on LinkedIn from what Apify collected")?;
-        let text = proposal
-            .text
-            .as_deref()
-            .ok_or("it has no text to publish")?;
-        publora
-            .comment(platform, &target, text)
-            .await
-            .map_err(|error| error.to_string())
+/// Why [`send`] did not publish a comment.
+#[derive(Debug)]
+pub enum NotSent {
+    /// No Publora key or LinkedIn account is saved yet; the comment stays queued.
+    NotSetUp,
+    /// It is no longer queued, or another sender already holds it.
+    Taken,
+    /// It could not be published, and is marked failed with this reason, for the user to retry
+    /// or decline.
+    Failed(String),
+    /// The database failed before anything was sent; the comment stays queued.
+    Database(rusqlite::Error),
+}
+
+impl From<rusqlite::Error> for NotSent {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Database(error)
     }
+}
+
+/// Publishes one queued comment on LinkedIn now, whatever pacing says, and records the outcome:
+/// published with its URN, or failed with the reason. The background publisher calls it for
+/// the comment due next; "Post now" (AppState::approve_proposal) for the one just approved.
+/// The comment is claimed first, so it is sent once even when both reach it at the same time.
+pub async fn send(db: &Database, proposal: &Proposal) -> Result<(), NotSent> {
+    let settings = db.settings();
+    let (Some(key), Some(platform)) = (settings.publora_key()?, settings.publora_platform()?)
+    else {
+        return Err(NotSent::NotSetUp);
+    };
+    if !db.proposals().claim(&proposal.id, now())? {
+        return Err(NotSent::Taken);
+    }
+    match comment(db, &Publora::new(key), &platform, proposal).await {
+        Ok(urn) => {
+            db.proposals().publish(&proposal.id, &urn, now())?;
+            Ok(())
+        }
+        Err(reason) => {
+            db.proposals().fail(&proposal.id, &reason)?;
+            Err(NotSent::Failed(reason))
+        }
+    }
+}
+
+// Comments `proposal`'s text where its activity is on LinkedIn, and returns the comment's URN;
+// or why it could not, in words for the user.
+async fn comment(
+    db: &Database,
+    publora: &Publora,
+    platform: &str,
+    proposal: &Proposal,
+) -> Result<String, String> {
+    let database = |error: rusqlite::Error| format!("the database failed: {error}");
+    let activity = db
+        .activities()
+        .get(&proposal.activity_id)
+        .map_err(database)?
+        .ok_or("its activity is no longer collected")?;
+    let raw = db
+        .activities()
+        .raw(&proposal.activity_id)
+        .map_err(database)?
+        .unwrap_or_default();
+    // An item that is not JSON is read as empty: a comment's target is in its URL anyway.
+    let raw = serde_json::from_str(&raw).unwrap_or_default();
+    let target = publora::target(activity.kind, &activity.url, &raw)
+        .ok_or("could not tell where it goes on LinkedIn from what Apify collected")?;
+    let text = proposal
+        .text
+        .as_deref()
+        .ok_or("it has no text to publish")?;
+    publora
+        .comment(platform, &target, text)
+        .await
+        .map_err(|error| error.to_string())
 }
