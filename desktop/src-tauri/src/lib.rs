@@ -36,7 +36,7 @@ use std::sync::Arc;
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{App, AppHandle, Emitter, Manager, RunEvent, Theme, WindowEvent};
+use tauri::{App, AppHandle, Emitter, Manager, Theme, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 
 use crate::db::Database;
@@ -170,7 +170,7 @@ pub fn run() {
     app.run(|app, event| {
         // macOS: a click on the Dock icon while the window is hidden brings it back.
         #[cfg(target_os = "macos")]
-        if let RunEvent::Reopen { .. } = event {
+        if let tauri::RunEvent::Reopen { .. } = event {
             show(app);
         }
         #[cfg(not(target_os = "macos"))]

@@ -38,15 +38,19 @@ we give users:
 
 - macOS: <https://xsocial.ahmedghait.com/desktop/latest/Xsocial.dmg>
 - Windows: <https://xsocial.ahmedghait.com/desktop/latest/Xsocial-setup.exe>
+- Ubuntu: <https://xsocial.ahmedghait.com/desktop/latest/Xsocial.deb>
 
 The upload reads the GitHub environment `production`: its variable `CLOUDFLARE_ACCOUNT_ID` and
 its secret `CLOUDFLARE_API_TOKEN` (a token with "Workers R2 Storage: Edit").
 
-The installers are a universal macOS DMG (Apple Silicon and Intel) and a Windows setup `.exe`
-(installs for the current user, no administrator rights). "Run workflow" in the Actions tab
-builds them as artifacts, without publishing them.
+The installers are a universal macOS DMG (Apple Silicon and Intel), a Windows setup `.exe`
+(installs for the current user, no administrator rights) and an Ubuntu `.deb` for x86-64, built
+on Ubuntu 22.04 so it installs there and on every later release. "Run workflow" in the Actions
+tab builds them as artifacts, without publishing them.
 Locally, `pnpm desktop bundle -- --target universal-apple-darwin` builds the DMG (after
-`rustup target add x86_64-apple-darwin`); the Windows installer can only be built on Windows.
+`rustup target add x86_64-apple-darwin`); the Windows installer can only be built on Windows,
+and the `.deb` on Linux, with `pnpm desktop bundle -- --bundles deb` after installing the
+libraries the release workflow installs.
 
 ### Installing
 
@@ -57,6 +61,10 @@ The installers are not code signed: our users are few and allow the app once by 
   "Open Anyway" next to Xsocial, and confirm. Later launches open normally.
 - **Windows**: run the setup `.exe`. SmartScreen shows "Windows protected your PC"; click
   More info → Run anyway.
+- **Ubuntu**: `sudo apt install ./Xsocial.deb` from the folder it was downloaded to; apt also
+  installs the libraries it needs (WebKitGTK, GTK, the tray's app indicator). Xsocial then
+  appears among the applications. On GNOME, the tray icon needs the AppIndicator extension,
+  which Ubuntu ships turned on.
 
 Working agreements (commits, code style, dependencies) are in [AGENTS.md](AGENTS.md); the
 design system is in [DESIGN.md](DESIGN.md).
