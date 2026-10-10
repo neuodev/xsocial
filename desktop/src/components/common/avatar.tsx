@@ -2,30 +2,39 @@ import { useState } from "react";
 
 import { initials } from "@/format";
 
+// `md` beside a name that heads a row or card (36px); `sm` beside a name inside one, such as
+// the author of the post a comment was made on (24px), with smaller initials to match.
+const SIZES = {
+	md: "size-9 text-label-sm",
+	sm: "size-6 text-eyebrow",
+};
+
+type Props = { label: string; url: string | null; size: keyof typeof SIZES };
+
 // A person's round picture, or their initials on a soft grey disc when there is none or it
 // fails to load (LinkedIn's picture links expire after a few weeks). It is decorative: the
 // name always sits beside it, so screen readers skip it. No referrer is sent, so LinkedIn's
 // image host sees a plain anonymous request.
-export function Avatar({ label, url }: { label: string; url: string | null }) {
+export function Avatar({ label, url, size }: Props) {
 	const [failed, setFailed] = useState<string | null>(null);
 
-	if (url === null || failed === url) return <Initials label={label} />;
+	if (url === null || failed === url) return <Initials label={label} size={size} />;
 	return (
 		<img
 			src={url}
 			alt=""
 			referrerPolicy="no-referrer"
 			onError={() => setFailed(url)}
-			className="size-9 shrink-0 rounded-full border border-hairline bg-hairline-soft object-cover"
+			className={`${SIZES[size]} shrink-0 rounded-full border border-hairline bg-hairline-soft object-cover`}
 		/>
 	);
 }
 
-function Initials({ label }: { label: string }) {
+function Initials({ label, size }: Omit<Props, "url">) {
 	return (
 		<span
 			aria-hidden="true"
-			className="flex size-9 shrink-0 items-center justify-center rounded-full bg-hairline-soft text-label-sm text-body"
+			className={`${SIZES[size]} flex shrink-0 items-center justify-center rounded-full bg-hairline-soft text-body`}
 		>
 			<bdi>{initials(label)}</bdi>
 		</span>

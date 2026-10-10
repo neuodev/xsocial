@@ -36,13 +36,17 @@ const TargetSchema = z.strictObject({
 	url: z.string(),
 	text: z.string().nullable(),
 	author: z.string().nullable(),
+	authorPicture: z.string().nullable(),
 });
+
+export type Target = z.infer<typeof TargetSchema>;
 
 export const ActivitySchema = z.strictObject({
 	id: z.string(),
 	leadId: z.string(),
 	leadName: z.string().nullable(),
 	leadUrl: z.string(),
+	leadPicture: z.string().nullable(),
 	kind: z.enum(KINDS),
 	url: z.string(),
 	text: z.string().nullable(),

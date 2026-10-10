@@ -106,7 +106,7 @@ function LeadRow({ lead, onRemoved }: { lead: Lead; onRemoved: () => void }) {
 
 	return (
 		<li className="flex items-center gap-3 px-5 py-3">
-			<Avatar label={leadLabel(lead)} url={lead.pictureUrl} />
+			<Avatar label={leadLabel(lead)} url={lead.pictureUrl} size="md" />
 			<div className="min-w-0">
 				<button
 					type="button"

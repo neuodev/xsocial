@@ -48,6 +48,8 @@ pub struct Target {
     pub url: String,
     pub text: Option<String>,
     pub author: Option<String>,
+    /// The author's profile picture; the link expires after a few weeks.
+    pub author_picture: Option<String>,
 }
 
 /// An activity in the feed, with the lead who did it.
@@ -58,6 +60,8 @@ pub struct Activity {
     pub lead_id: String,
     pub lead_name: Option<String>,
     pub lead_url: String,
+    /// The lead's profile picture, as the latest scrape found it.
+    pub lead_picture: Option<String>,
     pub kind: Kind,
     pub url: String,
     pub text: Option<String>,
@@ -75,6 +79,7 @@ impl Activity {
                 url,
                 text: row.get("target_text")?,
                 author: row.get("target_author")?,
+                author_picture: row.get("target_author_picture")?,
             }),
             None => None,
         };
@@ -83,6 +88,7 @@ impl Activity {
             lead_id: row.get("lead_id")?,
             lead_name: row.get("lead_name")?,
             lead_url: row.get("lead_url")?,
+            lead_picture: row.get("lead_picture")?,
             kind: row.get("kind")?,
             url: row.get("url")?,
             text: row.get("text")?,
@@ -141,8 +147,9 @@ impl<'a> Activities<'a> {
         {
             let mut insert = transaction.prepare(
                 "INSERT INTO activities (id, lead_id, scrape_id, kind, external_id, url, text,
-                     occurred_at, target_url, target_text, target_author, raw, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                     occurred_at, target_url, target_text, target_author, target_author_picture,
+                     raw, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
                  ON CONFLICT (lead_id, kind, external_id) DO NOTHING",
             )?;
             let created_at = now();
@@ -160,6 +167,7 @@ impl<'a> Activities<'a> {
                     target.map(|t| &t.url),
                     target.and_then(|t| t.text.as_ref()),
                     target.and_then(|t| t.author.as_ref()),
+                    target.and_then(|t| t.author_picture.as_ref()),
                     activity.raw,
                     created_at,
                 ])?;
@@ -187,7 +195,8 @@ impl<'a> Activities<'a> {
     pub fn feed(&self, query: &FeedQuery, limit: u32) -> rusqlite::Result<FeedPage> {
         let connection = self.db.connection();
         let mut statement = connection.prepare(
-            "SELECT activities.*, leads.name AS lead_name, leads.linkedin_url AS lead_url
+            "SELECT activities.*, leads.name AS lead_name, leads.linkedin_url AS lead_url,
+                 leads.picture_url AS lead_picture
              FROM activities JOIN leads ON leads.id = activities.lead_id
              WHERE leads.removed_at IS NULL
                AND (?1 IS NULL OR activities.kind = ?1)
@@ -258,6 +267,7 @@ mod tests {
                 url: "https://www.linkedin.com/feed/update/1".to_string(),
                 text: Some("We raised!".to_string()),
                 author: Some("Acme".to_string()),
+                author_picture: Some("https://media.licdn.com/acme".to_string()),
             }),
             raw: "{}".to_string(),
         }

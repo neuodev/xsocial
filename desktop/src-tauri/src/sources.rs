@@ -325,6 +325,7 @@ fn target(post: PostRef) -> Target {
     Target {
         url: post.linkedin_url,
         text: post.content,
+        author_picture: post.author.as_ref().and_then(Author::picture_url),
         author: post.author.and_then(|author| author.name),
     }
 }
@@ -374,7 +375,7 @@ mod tests {
                 "id": "7348831781036400646",
                 "linkedinUrl": "https://www.linkedin.com/posts/aboutasha_phi-4",
                 "content": "Today we're announcing Phi-4-mini-flash-reasoning",
-                "author": { "name": "Asha Sharma", "linkedinUrl": "https://www.linkedin.com/in/aboutasha" },
+                "author": { "name": "Asha Sharma", "linkedinUrl": "https://www.linkedin.com/in/aboutasha", "avatar": { "url": "https://media.licdn.com/asha" } },
                 "postedAt": { "timestamp": POSTED }
             }
         })
@@ -506,6 +507,10 @@ mod tests {
         let target = item.activity.target.unwrap();
         assert_eq!(target.url, "https://www.linkedin.com/posts/aboutasha_phi-4");
         assert_eq!(target.author.as_deref(), Some("Asha Sharma"));
+        assert_eq!(
+            target.author_picture.as_deref(),
+            Some("https://media.licdn.com/asha")
+        );
     }
 
     #[test]
