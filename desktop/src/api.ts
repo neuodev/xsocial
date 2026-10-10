@@ -216,6 +216,47 @@ const ProposalCardSchema = z.strictObject({
 
 export type ProposalCard = z.infer<typeof ProposalCardSchema>;
 
+// One thing the user taught Claude about engaging with a lead (src-tauri/src/models/feedback.rs).
+const NoteSchema = z.strictObject({
+	id: z.string(),
+	leadId: z.string(),
+	text: z.string(),
+	createdAt: z.int(),
+});
+
+export type Note = z.infer<typeof NoteSchema>;
+
+// A conversation with the Xsocial agent (src-tauri/src/models/chats.rs).
+const ChatSchema = z.strictObject({
+	id: z.string(),
+	// The start of its first message; null until the user writes in it.
+	title: z.string().nullable(),
+	createdAt: z.int(),
+	updatedAt: z.int(),
+});
+
+export type Chat = z.infer<typeof ChatSchema>;
+
+const MessageSchema = z.strictObject({
+	id: z.string(),
+	chatId: z.string(),
+	// `error`: why Claude could not answer the message before it.
+	role: z.enum(["user", "claude", "error"]),
+	text: z.string(),
+	createdAt: z.int(),
+});
+
+export type Message = z.infer<typeof MessageSchema>;
+
+const ChatViewSchema = z.strictObject({
+	chat: ChatSchema,
+	messages: z.array(MessageSchema),
+	// Claude is answering the last message now.
+	answering: z.boolean(),
+});
+
+export type ChatView = z.infer<typeof ChatViewSchema>;
+
 // Calls a command and parses its answer. A command that fails rejects with its message. An
 // answer that does not fit its schema means the window and the native side are out of step (an
 // update reached one before the other): that rejects with a sentence the user can act on, and the
@@ -254,6 +295,17 @@ export const api = {
 		call(ProposalSchema, "approve_proposal", approval),
 	declineProposal: (id: string) => call(z.boolean(), "decline_proposal", { id }),
 	retryProposal: (id: string) => call(z.boolean(), "retry_proposal", { id }),
+	leadNotes: (leadId: string) => call(z.array(NoteSchema), "lead_feedback", { leadId }),
+	addNote: (note: { leadId: string; text: string }) => call(NoteSchema, "add_feedback", note),
+	updateNote: (note: { id: string; text: string }) => call(NoteSchema, "update_feedback", note),
+	removeNote: (id: string) => call(z.boolean(), "remove_feedback", { id }),
+	chats: () => call(z.array(ChatSchema), "chats"),
+	startChat: () => call(ChatSchema, "start_chat"),
+	chat: (id: string) => call(ChatViewSchema.nullable(), "chat", { id }),
+	// The agent's answer arrives later, with the `monitor-changed` event.
+	sendMessage: (message: { chatId: string; text: string }) =>
+		call(MessageSchema, "send_message", message),
+	deleteChat: (id: string) => call(z.boolean(), "delete_chat", { id }),
 };
 
 // Runs a command for a button and shows any failure as a toast, e.g. "add your Apify API token in

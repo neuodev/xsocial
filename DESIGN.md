@@ -245,6 +245,7 @@ Surfaces barely lift. Cards are white (`{colors.canvas-elevated}`) on the #fafaf
 - A single near-black ink (`{colors.ink}`) carries headings, body, primary CTAs, and borders on a near-white canvas (`{colors.canvas}`) — near-zero chromatic chrome.
 - The multi-stop mesh gradient (cyan → blue → violet → magenta → amber) is the entire decorative system, confined to the hero.
 - Two button shapes by context: rounded black **pills** (`{rounded.pill}`) for marketing CTAs, tight 6px squares (`{rounded.sm}`) for nav/app controls.
+  - **Xsocial departs from this: every button is a pill** (`{rounded.full}`), in the app as on marketing pages, primary and ghost alike. Inputs, cards and list rows keep their own radii.
 - Geist Sans for tightly-tracked display type (`{typography.display-xl}` at -2.4px), Geist Mono for uppercase technical eyebrows (`{typography.mono-eyebrow}`).
 - Hairline-bordered white cards (`{colors.hairline}` on `{colors.canvas-elevated}`) in precise grids; depth via 1px border + whisper shadow, never heavy elevation.
 - The classic Vercel gradient trio (develop/preview/ship) survives as a named accent system: `{colors.gradient-develop-start}`→end, preview, ship.
@@ -387,12 +388,12 @@ The hero **mesh gradient** is the only atmospheric element — a soft multi-stop
 | Token                     | Value  | Use                                             |
 | ------------------------- | ------ | ----------------------------------------------- |
 | `{rounded.none}`          | 0px    | Full-bleed bands, dividers                      |
-| `{rounded.sm}`            | 6px    | Nav / app buttons, inputs                       |
+| `{rounded.sm}`            | 6px    | Inputs (Xsocial's buttons are all `{rounded.full}`) |
 | `{rounded.md}`            | 12px   | Feature cards, code blocks                      |
 | `{rounded.lg}`            | 16px   | Pricing cards, larger panels                    |
 | `{rounded.pill-category}` | 64px   | Category-tab pills (AI Apps / Web Apps)         |
 | `{rounded.pill}`          | 100px  | Marketing CTA pills                             |
-| `{rounded.full}`          | 9999px | Circular icon buttons, avatars, nav ghost links |
+| `{rounded.full}`          | 9999px | Every button (Xsocial), circular icon buttons, avatars, nav ghost links |
 
 The radius language is bimodal: tight 6px squares for functional chrome, full pills for marketing CTAs and category tabs, with 12–16px on content cards in between.
 

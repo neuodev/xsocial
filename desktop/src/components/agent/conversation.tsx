@@ -1,0 +1,202 @@
+import { useEffect, useRef, useState } from "react";
+
+import { api, attempt, type ChatView, type Message } from "@/api";
+import { Button } from "@/components/common/button";
+import { Skeleton } from "@/components/common/skeleton";
+import { Unavailable } from "@/components/common/unavailable";
+import { useCommand } from "@/hooks/command";
+
+// What a new chat offers to ask, to show what the agent can do.
+const SUGGESTIONS = [
+	"What did my leads post today?",
+	"Which proposals are waiting for me?",
+	"Help me write notes about how to engage with a lead.",
+];
+
+// One chat: its messages, then the box to write the next one. A new chat (`chatId` null) is only
+// created when its first message is sent, so opening the panel leaves no empty chats behind.
+export function Conversation({
+	chatId,
+	draft,
+	onStarted,
+}: {
+	chatId: string | null;
+	draft: string;
+	onStarted: (chatId: string) => void;
+}) {
+	if (chatId === null) return <NewChat draft={draft} onStarted={onStarted} />;
+	return <Existing chatId={chatId} draft={draft} />;
+}
+
+function NewChat({ draft, onStarted }: { draft: string; onStarted: (chatId: string) => void }) {
+	async function send(text: string) {
+		return attempt(async () => {
+			const chat = await api.startChat();
+			await api.sendMessage({ chatId: chat.id, text });
+			onStarted(chat.id);
+		});
+	}
+
+	return (
+		<>
+			<div className="flex flex-1 flex-col justify-end gap-2 overflow-y-auto p-4">
+				<p className="text-body-md text-ink">
+					Ask anything about your leads, their activity and Claude's proposals, or ask for something
+					to be done.
+				</p>
+				<Suggestions onPick={send} />
+			</div>
+			<Composer draft={draft} answering={false} onSend={send} />
+		</>
+	);
+}
+
+function Suggestions({ onPick }: { onPick: (text: string) => void }) {
+	return (
+		<ul className="flex flex-col gap-2">
+			{SUGGESTIONS.map((text) => (
+				<li key={text}>
+					<button
+						type="button"
+						className="cursor-pointer rounded-full border border-hairline px-4 py-2 text-start text-body-sm text-body hover:bg-hairline-soft hover:text-ink"
+						onClick={() => onPick(text)}
+					>
+						{text}
+					</button>
+				</li>
+			))}
+		</ul>
+	);
+}
+
+// A chat already started, read again whenever the app says something changed (Claude's answer
+// arriving, or a tool it used changing something).
+function Existing({ chatId, draft }: { chatId: string; draft: string }) {
+	const [view] = useCommand(() => api.chat(chatId), chatId);
+
+	async function send(text: string) {
+		return attempt(() => api.sendMessage({ chatId, text }));
+	}
+
+	if (view.state === "loading") return <ChatSkeleton />;
+	if (view.state === "failed") return <Unavailable what="the chat" />;
+	if (view.data === null)
+		return <p className="p-4 text-body-md text-mute">This chat was deleted.</p>;
+	return (
+		<>
+			<Messages view={view.data} />
+			<Composer draft={draft} answering={view.data.answering} onSend={send} />
+		</>
+	);
+}
+
+// The messages, oldest first, kept scrolled to the latest as new ones arrive.
+function Messages({ view }: { view: ChatView }) {
+	const end = useRef<HTMLDivElement>(null);
+	const count = view.messages.length;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: scrolls when a message or the typing line is added.
+	useEffect(() => {
+		end.current?.scrollIntoView({ block: "end" });
+	}, [count, view.answering]);
+
+	return (
+		<div className="flex flex-1 flex-col gap-3 overflow-y-auto p-4">
+			{view.messages.map((message) => (
+				<Bubble key={message.id} message={message} />
+			))}
+			<Typing answering={view.answering} />
+			<div ref={end} />
+		</div>
+	);
+}
+
+// The user's messages on a soft grey block at the end of the line, Claude's as plain text, and
+// why Claude could not answer in the error red. Text in any language lays itself out.
+function Bubble({ message }: { message: Message }) {
+	if (message.role === "user") {
+		return (
+			<p
+				dir="auto"
+				className="max-w-[85%] self-end whitespace-pre-wrap rounded-md bg-hairline-soft px-3 py-2 text-body-md text-ink"
+			>
+				{message.text}
+			</p>
+		);
+	}
+	if (message.role === "error") {
+		return <p className="text-body-sm text-error">{message.text}</p>;
+	}
+	return (
+		<p dir="auto" className="whitespace-pre-wrap text-body-md text-ink">
+			{message.text}
+		</p>
+	);
+}
+
+// Claude's answer on its way: a few lines in its shape. Answers that use tools can take a minute.
+function Typing({ answering }: { answering: boolean }) {
+	if (!answering) return null;
+	return (
+		<div className="flex flex-col gap-2">
+			<Skeleton className="h-4 w-3/4" label="Claude is answering" />
+			<Skeleton className="h-4 w-1/2" />
+		</div>
+	);
+}
+
+// The box to write in: Enter sends, Shift+Enter starts a new line. Held while Claude answers, as a
+// chat takes one message at a time. Starts with the draft the panel was opened with, if any.
+function Composer({
+	draft,
+	answering,
+	onSend,
+}: {
+	draft: string;
+	answering: boolean;
+	onSend: (text: string) => Promise<boolean>;
+}) {
+	const [text, setText] = useState(draft);
+	const empty = text.trim() === "";
+
+	async function send() {
+		if (empty || answering) return;
+		if (await onSend(text)) setText("");
+	}
+
+	return (
+		<form
+			className="flex items-end gap-2 border-hairline border-t p-3"
+			onSubmit={(event) => {
+				event.preventDefault();
+				send();
+			}}
+		>
+			<textarea
+				aria-label="Message the Xsocial agent"
+				dir="auto"
+				rows={3}
+				value={text}
+				placeholder="Ask the Xsocial agent…"
+				onChange={(event) => setText(event.currentTarget.value)}
+				onKeyDown={(event) => {
+					if (event.key !== "Enter" || event.shiftKey) return;
+					event.preventDefault();
+					send();
+				}}
+				className="min-w-0 flex-1 resize-none rounded-sm border border-hairline bg-canvas-elevated p-2 text-body-md text-ink placeholder:text-faint"
+			/>
+			<Button variant="primary" type="submit" disabled={empty || answering}>
+				Send
+			</Button>
+		</form>
+	);
+}
+
+function ChatSkeleton() {
+	return (
+		<div className="flex flex-1 flex-col gap-3 p-4">
+			<Skeleton className="h-10 w-2/3 self-end" label="Loading the chat" />
+			<Skeleton className="h-16 w-full" />
+		</div>
+	);
+}

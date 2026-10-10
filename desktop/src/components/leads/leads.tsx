@@ -6,6 +6,7 @@ import { Button } from "@/components/common/button";
 import { Page } from "@/components/common/page";
 import { Skeleton } from "@/components/common/skeleton";
 import { Unavailable } from "@/components/common/unavailable";
+import { LeadNotes } from "@/components/leads/notes";
 import { date, leadLabel, plural } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 
@@ -98,31 +99,48 @@ function LeadList({ leads, onRemoved }: { leads: Loaded<Lead[]>; onRemoved: () =
 
 // A lead with a link to their profile. Removing keeps their history, so adding them back later
 // does not show old activity as new.
+//
+// Its Notes button opens what the user taught Claude about engaging with them (notes.tsx).
 function LeadRow({ lead, onRemoved }: { lead: Lead; onRemoved: () => void }) {
+	const [notes, setNotes] = useState(false);
+
 	async function remove() {
 		await attempt(() => api.removeLead(lead.id));
 		onRemoved();
 	}
 
 	return (
-		<li className="flex items-center gap-3 px-5 py-3">
-			<Avatar label={leadLabel(lead)} url={lead.pictureUrl} size="md" />
-			<div className="min-w-0">
-				<button
-					type="button"
-					className="text-label-sm text-ink hover:text-link"
-					onClick={() => api.openLinkedin(lead.linkedinUrl)}
-				>
-					<bdi>{leadLabel(lead)}</bdi>
-				</button>
-				<p className="truncate font-mono text-body-sm text-mute">{lead.linkedinUrl}</p>
+		<li className="px-5 py-3">
+			<div className="flex items-center gap-3">
+				<Avatar label={leadLabel(lead)} url={lead.pictureUrl} size="md" />
+				<div className="min-w-0">
+					<button
+						type="button"
+						className="cursor-pointer text-label-sm text-ink hover:text-link hover:underline"
+						onClick={() => attempt(() => api.openLinkedin(lead.linkedinUrl))}
+					>
+						<bdi>{leadLabel(lead)}</bdi>
+					</button>
+					<p className="truncate font-mono text-body-sm text-mute">{lead.linkedinUrl}</p>
+				</div>
+				<span className="ms-auto shrink-0 text-body-sm text-mute">
+					Added {date(lead.createdAt)}
+				</span>
+				<Button variant="ghost" aria-expanded={notes} onClick={() => setNotes(!notes)}>
+					Notes
+				</Button>
+				<Button variant="ghost" onClick={remove}>
+					Remove
+				</Button>
 			</div>
-			<span className="ms-auto shrink-0 text-body-sm text-mute">Added {date(lead.createdAt)}</span>
-			<Button variant="ghost" onClick={remove}>
-				Remove
-			</Button>
+			<Notes open={notes} lead={lead} />
 		</li>
 	);
+}
+
+function Notes({ open, lead }: { open: boolean; lead: Lead }) {
+	if (!open) return null;
+	return <LeadNotes lead={lead} />;
 }
 
 function ListSkeleton() {

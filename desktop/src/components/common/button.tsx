@@ -1,6 +1,7 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
-// DESIGN.md's app buttons: 6px squares, never pills (those are for marketing pages).
+// DESIGN.md's app buttons, as pills: Xsocial makes every button fully rounded (DESIGN.md notes
+// it departs from Vercel's 6px squares there).
 // `primary` is the black button-primary-sm, for the one main action on a screen; `ghost` the
 // white, hairline-bordered button-ghost-sm, for everything else. DESIGN.md documents no hover
 // states, so hover stays within its ink-and-grey ladder: the ink lightens a step, the white
@@ -13,7 +14,9 @@ const VARIANTS = {
 
 type Props = ButtonHTMLAttributes<HTMLButtonElement> & { variant: keyof typeof VARIANTS };
 
-const BASE = "h-8 rounded-sm px-3 text-button-md transition-colors";
+// A pill's ends take some of its width, so it gets a little more side padding than a square.
+const BASE =
+	"h-8 cursor-pointer rounded-full px-4 text-button-md transition-colors disabled:cursor-default";
 
 // A button that only submits a form when asked to (`type="submit"`).
 export function Button({ variant, className, type = "button", ...props }: Props) {

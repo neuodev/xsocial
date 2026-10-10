@@ -46,7 +46,7 @@ export function Answer({ activity }: { activity: Activity }) {
 				<span className={tone}>· {STATUS_LABELS[status]}</span>
 				<Chevron open={open} />
 			</button>
-			<Opened open={open} activityId={activity.id} />
+			<Opened open={open} activity={activity} />
 		</div>
 	);
 }
@@ -61,15 +61,15 @@ function Chevron({ open }: { open: boolean }) {
 	);
 }
 
-function Opened({ open, activityId }: { open: boolean; activityId: string }) {
+function Opened({ open, activity }: { open: boolean; activity: Activity }) {
 	if (!open) return null;
-	return <Loaded activityId={activityId} />;
+	return <Loaded activity={activity} />;
 }
 
 // Mounted only while open, so the proposal is read then, and again whenever the app says
 // something changed (an approval here, Claude finishing it).
-function Loaded({ activityId }: { activityId: string }) {
-	const [proposal] = useCommand(() => api.activityProposal(activityId), activityId);
+function Loaded({ activity }: { activity: Activity }) {
+	const [proposal] = useCommand(() => api.activityProposal(activity.id), activity.id);
 	if (proposal.state === "loading") {
 		return <Skeleton className="mt-3 h-32 w-full" label="Loading Claude's proposal" />;
 	}
@@ -77,7 +77,7 @@ function Loaded({ activityId }: { activityId: string }) {
 	if (proposal.data === null) return null;
 	return (
 		<div className="mt-3">
-			<Outcome proposal={proposal.data} />
+			<Outcome proposal={proposal.data} activity={activity} />
 		</div>
 	);
 }

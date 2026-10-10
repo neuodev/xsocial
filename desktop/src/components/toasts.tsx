@@ -26,7 +26,7 @@ function ToastCard({ toast }: { toast: Toast }) {
 			<button
 				type="button"
 				aria-label="Dismiss"
-				className="rounded-sm px-1 text-body-md text-mute hover:bg-hairline-soft hover:text-ink"
+				className="flex size-6 cursor-pointer items-center justify-center rounded-full text-body-md text-mute hover:bg-hairline-soft hover:text-ink"
 				onClick={() => dismiss(toast.id)}
 			>
 				×

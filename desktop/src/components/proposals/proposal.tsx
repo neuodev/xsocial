@@ -1,12 +1,21 @@
 import { useState } from "react";
 
-import { api, attempt, type Choice, type ProposalCard, type Proposal as ProposalData } from "@/api";
+import {
+	type Activity,
+	api,
+	attempt,
+	type Choice,
+	type ProposalCard,
+	type Proposal as ProposalData,
+} from "@/api";
+import { AgentIcon } from "@/components/agent/panel";
 import { Button } from "@/components/common/button";
 import { Clamped } from "@/components/common/clamped";
 import { Skeleton } from "@/components/common/skeleton";
 import { ActivityBody } from "@/components/feed/activity";
 import { ChoiceList, Choices } from "@/components/proposals/choices";
-import { upcoming } from "@/format";
+import { leadLabel, upcoming } from "@/format";
+import { useAgent } from "@/hooks/agent";
 
 // One proposal: the lead's post or comment it answers, as the feed shows it, then what became of
 // it, which depends on its status.
@@ -15,7 +24,7 @@ export function Proposal({ card }: { card: ProposalCard }) {
 		<article className="rounded-md border border-hairline bg-canvas-elevated p-5 shadow-whisper">
 			<Answered card={card} />
 			<div className="mt-5 border-hairline border-t pt-5">
-				<Outcome proposal={card.proposal} />
+				<Outcome proposal={card.proposal} activity={card.activity} />
 			</div>
 		</article>
 	);
@@ -29,26 +38,62 @@ function Answered({ card }: { card: ProposalCard }) {
 // What became of a proposal, by its status: Claude's choices to review, the skeleton of those
 // being written, why it failed, what was declined, or what was approved and when it publishes.
 // Shown on its own card here, and folded under the activity's card in the feed (answer.tsx).
-export function Outcome({ proposal }: { proposal: ProposalData }) {
-	if (proposal.status === "proposed") return <Review proposal={proposal} />;
+export function Outcome({
+	proposal,
+	activity,
+}: {
+	proposal: ProposalData;
+	activity: Activity | null;
+}) {
+	if (proposal.status === "proposed") {
+		return <Review proposal={proposal} draft={revisionDraft(proposal, activity)} />;
+	}
 	if (proposal.status === "writing") return <Writing />;
 	if (proposal.status === "failed") return <Failed proposal={proposal} />;
 	if (proposal.status === "declined") return <Declined proposal={proposal} />;
 	return <Approved proposal={proposal} />;
 }
 
+// What Revise with Claude starts the agent's chat with, naming what the proposal answers so the
+// agent can find it: `Let's revise the replies to Mohamed Hatem's comment "ده وصف لازم…"`. The
+// user edits it into what they want changed before sending.
+function revisionDraft(proposal: ProposalData, activity: Activity | null): string {
+	const what = proposal.kind === "comment" ? "comments on" : "replies to";
+	if (activity === null) return `Let's revise the ${what} this proposal makes: `;
+	const name = leadLabel({ name: activity.leadName, linkedinUrl: activity.leadUrl });
+	const kind = activity.kind === "post" ? "post" : "comment";
+	const excerpt = clip(activity.text);
+	return `Let's revise your ${what} ${name}'s ${kind}${excerpt}. `;
+}
+
+// ` "the first words…"` of what the lead wrote, or nothing when it has no text.
+function clip(text: string | null): string {
+	if (text === null) return "";
+	const words = Array.from(text.replace(/\s+/g, " ").trim());
+	if (words.length <= 60) return ` "${words.join("")}"`;
+	return ` "${words.slice(0, 60).join("")}…"`;
+}
+
 // Claude's three choices, its pick loaded into an editor to change before approving. Picking
 // another choice loads it instead, replacing any edit. A proposal always has a pick once
 // written (the native side refuses one without); should one arrive without, it says so.
-function Review({ proposal }: { proposal: ProposalData }) {
+function Review({ proposal, draft }: { proposal: ProposalData; draft: string }) {
 	const pick = proposal.choices.find((choice) => choice.pick);
 	if (pick === undefined) {
 		return <p className="text-body-md text-error">Claude's choices are missing. Decline it.</p>;
 	}
-	return <Reviewing proposal={proposal} pick={pick} />;
+	return <Reviewing proposal={proposal} pick={pick} draft={draft} />;
 }
 
-function Reviewing({ proposal, pick }: { proposal: ProposalData; pick: Choice }) {
+function Reviewing({
+	proposal,
+	pick,
+	draft,
+}: {
+	proposal: ProposalData;
+	pick: Choice;
+	draft: string;
+}) {
 	const [selected, setSelected] = useState(pick);
 	const [text, setText] = useState(pick.text);
 
@@ -66,7 +111,7 @@ function Reviewing({ proposal, pick }: { proposal: ProposalData; pick: Choice })
 				onSelect={select}
 			/>
 			<Editor proposal={proposal} text={text} onText={setText} />
-			<ReviewActions proposal={proposal} text={text} />
+			<ReviewActions proposal={proposal} text={text} draft={draft} />
 		</div>
 	);
 }
@@ -101,8 +146,17 @@ function Editor({
 }
 
 // Approve queues it a random 20 to 90 minutes after the comments already queued; Post now skips
-// the queue.
-function ReviewActions({ proposal, text }: { proposal: ProposalData; text: string }) {
+// the queue. Revise with Claude opens the agent, the draft naming this proposal in its box.
+function ReviewActions({
+	proposal,
+	text,
+	draft,
+}: {
+	proposal: ProposalData;
+	text: string;
+	draft: string;
+}) {
+	const ask = useAgent();
 	const empty = text.trim() === "";
 	const approve = (now: boolean) =>
 		attempt(() => api.approveProposal({ id: proposal.id, text, now }));
@@ -113,6 +167,10 @@ function ReviewActions({ proposal, text }: { proposal: ProposalData; text: strin
 			</Button>
 			<Button variant="ghost" disabled={empty} onClick={() => approve(true)}>
 				Post now
+			</Button>
+			<Button variant="ghost" className="flex items-center gap-1.5" onClick={() => ask(draft)}>
+				<AgentIcon />
+				Revise with Claude
 			</Button>
 			<Button
 				variant="ghost"

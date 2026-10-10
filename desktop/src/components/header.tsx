@@ -1,8 +1,5 @@
-import { api, attempt, type Status } from "@/api";
-import { Button } from "@/components/common/button";
-import { Skeleton } from "@/components/common/skeleton";
+import type { Status } from "@/api";
 import { Logo } from "@/components/logo";
-import { clock, upcoming } from "@/format";
 import type { Loaded } from "@/hooks/command";
 
 export const TABS = ["activity", "proposals", "leads", "runs", "settings"] as const;
@@ -16,7 +13,8 @@ const TAB_LABELS: Record<Tab, string> = {
 	settings: "Settings",
 };
 
-// The nav bar: the wordmark, the screens, and where the monitor stands with its Run now button.
+// The nav bar: the wordmark and the screens, with their counts. Where the monitor stands, and
+// Run now, are on the Runs screen.
 export function Header({
 	tab,
 	onTab,
@@ -40,10 +38,6 @@ export function Header({
 					/>
 				))}
 			</nav>
-			<div className="ms-auto flex items-center gap-3">
-				<MonitorState status={status} />
-				<RunNow status={status} />
-			</div>
 		</header>
 	);
 }
@@ -110,34 +104,5 @@ function Count({ count }: { count: TabCount | null }) {
 			{shown}
 			<span className="sr-only"> {count.means}</span>
 		</span>
-	);
-}
-
-// "Running since 8:00 AM" during a run, otherwise when the next scheduled run is. Nothing when
-// the status could not load: its toast says why.
-function MonitorState({ status }: { status: Loaded<Status> }) {
-	if (status.state === "loading") return <Skeleton className="h-4 w-32" />;
-	if (status.state === "failed") return null;
-
-	const { running, nextRunAt } = status.data;
-	if (running) {
-		return (
-			<span className="flex items-center gap-2 text-body-sm text-ink">
-				<span className="size-2 animate-pulse rounded-full bg-link" />
-				Running since {clock(running.startedAt)}
-			</span>
-		);
-	}
-	if (nextRunAt === null) return null;
-	return <span className="text-body-sm text-mute">Next run {upcoming(nextRunAt)}</span>;
-}
-
-// Starts a run now; a toast says why when it cannot (no token, no leads).
-function RunNow({ status }: { status: Loaded<Status> }) {
-	const running = status.state === "ready" && status.data.running !== null;
-	return (
-		<Button variant="primary" disabled={running} onClick={() => attempt(api.runNow)}>
-			Run now
-		</Button>
 	);
 }

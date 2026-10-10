@@ -1,10 +1,11 @@
 import { useState } from "react";
 
-import { api, type Lead, type Run, type Scrape, type Status } from "@/api";
+import { api, attempt, type Lead, type Run, type Scrape, type Status } from "@/api";
+import { Button } from "@/components/common/button";
 import { Page } from "@/components/common/page";
 import { Skeleton } from "@/components/common/skeleton";
 import { Unavailable } from "@/components/common/unavailable";
-import { date, leadLabel } from "@/format";
+import { clock, date, leadLabel, upcoming } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 
 const STATUS_STYLES: Record<Run["status"], string> = {
@@ -21,15 +22,55 @@ const STATUS_LABELS: Record<Run["status"], string> = {
 	failed: "Failed",
 };
 
-// The Runs screen: the latest monitor runs; open one to see each lead's scrapes and why any
-// failed.
+// The Runs screen: where the monitor stands and Run now, then the latest monitor runs; open one
+// to see each lead's scrapes and why any failed. The bar takes the rows' side padding (px-5), so
+// its text and button line up with the rows' text and status.
 export function Runs({ status }: { status: Loaded<Status> }) {
 	const [leads] = useCommand(api.leads);
 
 	return (
 		<Page eyebrow="8am and 1pm, plus Run now" title="Runs">
+			<div className="flex items-center gap-3 px-5">
+				<MonitorState status={status} />
+				<RunNow status={status} />
+			</div>
 			<RunList status={status} leads={leads} />
 		</Page>
+	);
+}
+
+// "Running since 8:00 AM" during a run, otherwise when the next scheduled run is. Nothing when
+// the status could not load: its toast says why.
+function MonitorState({ status }: { status: Loaded<Status> }) {
+	if (status.state === "loading") return <Skeleton className="h-4 w-32" />;
+	if (status.state === "failed") return null;
+
+	const { running, nextRunAt } = status.data;
+	if (running) {
+		return (
+			<span className="flex items-center gap-2 text-body-md text-ink">
+				<span className="size-2 animate-pulse rounded-full bg-link" />
+				Running since {clock(running.startedAt)}
+			</span>
+		);
+	}
+	if (nextRunAt === null) return null;
+	return <span className="text-body-md text-body">Next run {upcoming(nextRunAt)}</span>;
+}
+
+// Starts a run now, billed to the Apify account; a toast says why when it cannot (no token, no
+// leads).
+function RunNow({ status }: { status: Loaded<Status> }) {
+	const running = status.state === "ready" && status.data.running !== null;
+	return (
+		<Button
+			variant="primary"
+			className="ms-auto"
+			disabled={running}
+			onClick={() => attempt(api.runNow)}
+		>
+			Run now
+		</Button>
 	);
 }
 
