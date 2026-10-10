@@ -130,6 +130,8 @@ const StatusSchema = z.strictObject({
 	unseenActivities: z.int(),
 	// How many proposals wait for the user's review: the Proposals tab's count.
 	toReview: z.int(),
+	// This copy of the app's version, "0.1.0".
+	version: z.string(),
 });
 
 export type Status = z.infer<typeof StatusSchema>;
