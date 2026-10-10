@@ -11,6 +11,7 @@
 //! | entry in Claude Desktop's config       | xsocial                            | xsocial-dev                             |
 //! | extension download folder              | ~/Downloads/Xsocial Extension      | ~/Downloads/Xsocial Dev Extension       |
 //! | starts at login                        | when the setting is on             | never                                   |
+//! | updates itself to each GitHub release  | yes                                | never                                   |
 //!
 //! The build decides: a debug build (`pnpm desktop dev`, which runs `tauri dev`) is dev, a
 //! release build (`pnpm desktop bundle`) is prod. Tauri's own copy of the name and identifier
@@ -77,6 +78,16 @@ impl Channel {
     /// target/debug and changes with every rebuild, so logging in would start a stale
     /// development copy beside the installed app.
     pub const fn starts_at_login(self) -> bool {
+        match self {
+            Channel::Prod => true,
+            Channel::Dev => false,
+        }
+    }
+
+    /// Whether this copy updates itself to each GitHub release (updates.rs). Never the dev
+    /// build: it is rebuilt from the code, and installing a release over it would replace the
+    /// copy being developed with the installed one.
+    pub const fn updates_itself(self) -> bool {
         match self {
             Channel::Prod => true,
             Channel::Dev => false,

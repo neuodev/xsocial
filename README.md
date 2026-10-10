@@ -50,6 +50,34 @@ its secret `CLOUDFLARE_API_TOKEN` (a token with "Workers R2 Storage: Edit").
 The installers are a universal macOS DMG (Apple Silicon and Intel) and a Windows setup `.exe`
 (installs for the current user, no administrator rights). "Run workflow" in the Actions tab
 builds them as artifacts, without publishing them.
+
+### Updates
+
+The installed app updates itself (`desktop/src-tauri/src/updates.rs`, Tauri's updater plugin):
+it reads <https://xsocial.ahmedghait.com/desktop/latest/update.json> at launch and every six
+hours, and when a newer release is out, Settings → Updates offers "Install and restart". The
+update keeps the user's data, which lives outside the app. The dev build never updates itself.
+
+Each release signs its update files, and the app installs only files signed with the key whose
+public half is `plugins.updater.pubkey` in `tauri.conf.json`. The workflow signs with the
+private half, the repository secret `TAURI_SIGNING_PRIVATE_KEY` (and
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, empty for a key without a password); with no key, the
+release fails. Keep a copy of the private key somewhere safe, such as a password manager:
+lost, the installed apps can never be updated again, only reinstalled from the DMG or setup
+`.exe`; leaked, anyone could sign an update they would install. To set it up once, from the
+key file `pnpm desktop tauri -- signer generate -w ~/.tauri/xsocial-updater.key` writes:
+
+```sh
+gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/xsocial-updater.key
+```
+
+Each signature also records the version it was made for, and the app refuses an update whose
+signature names another version than `update.json` does (`requireSignedVersion`), so a forged
+manifest cannot pass an old release off as a new one.
+
+`update.json` lists, per platform, the update file and its signature: the universal
+`Xsocial_<version>_universal.app.tar.gz` for both kinds of Mac, and the setup `.exe` for
+Windows, which the app runs in its passive mode (a progress bar, no questions).
 Locally, `pnpm desktop bundle -- --target universal-apple-darwin` builds the DMG (after
 `rustup target add x86_64-apple-darwin`); the Windows installer can only be built on Windows.
 

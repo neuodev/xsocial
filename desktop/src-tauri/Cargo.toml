@@ -49,6 +49,11 @@ htmd = "0.5.5"
 # The native folder and file pickers in Settings, opened from Rust (src/commands.rs), so the
 # paths chosen never pass through the window.
 tauri-plugin-dialog = "2.8.1"
+# The installed app updates itself to each GitHub release (src/updates.rs): it downloads the new
+# version, checks its signature against the public key in tauri.conf.json, and installs it.
+# Tauri's own plugin; doing this by hand would mean verifying minisign signatures and replacing
+# a running app on both macOS and Windows.
+tauri-plugin-updater = "2.13.3"
 
 # Smallest, fastest release binary: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

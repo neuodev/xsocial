@@ -25,6 +25,16 @@
 			"csp": null
 		}
 	},
+	"plugins": {
+		"updater": {
+			"pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDFDMTBDNTdFRTY4NTc3ODcKUldTSGQ0WG1mc1VRSElhMVYvVDMzK2pmRjNVYUYxcUpUWXhHeGJoTE8wZG9lSHFpK0RIUld1UE0K",
+			"endpoints": ["https://xsocial.ahmedghait.com/desktop/latest/update.json"],
+			"requireSignedVersion": true,
+			"windows": {
+				"installMode": "passive"
+			}
+		}
+	},
 	"bundle": {
 		"active": true,
 		"targets": ["app", "dmg", "nsis"],

@@ -26,6 +26,7 @@ use crate::models::links::Link;
 use crate::models::proposals::{Proposal, Status as ProposalStatus};
 use crate::publora::Connection as Linkedin;
 use crate::state::{Added, AppState, Error, ProposalCard, RunDetails, Status};
+use crate::updates::Update;
 use crate::{ipc, knowledge};
 
 /// What the instructions tell Claude about the app, sent when a client connects.
@@ -337,6 +338,12 @@ pub struct Changed {
     pub changed: bool,
 }
 
+/// Whether a newer release is out (src/updates.rs), in an object, as MCP structured results are.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct UpdateCheck {
+    pub update: Update,
+}
+
 fn done(message: &str) -> Json<Done> {
     Json(Done {
         message: message.to_string(),
@@ -353,7 +360,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Where the monitor stands: the run in progress, the latest runs, when the next scheduled run starts, the schedule, how many leads are monitored, whether an Apify token is saved (shown with its middle hidden) and whether the app starts at login."
+        description = "Where the monitor stands: the run in progress, the latest runs, when the next scheduled run starts, the schedule, how many leads are monitored, whether an Apify token is saved (shown with its middle hidden) and whether the app starts at login. Also the app's version, and `update`: whether a newer version is out to install (see check_for_update)."
     )]
     async fn get_status(&self) -> Result<Json<Status>, String> {
         self.state.status(20).map(Json).map_err(message)
@@ -477,6 +484,24 @@ impl Server {
     async fn run_now(&self) -> Result<Json<Done>, String> {
         self.state.run_now().map_err(message)?;
         Ok(done("The run started. get_status shows its progress."))
+    }
+
+    #[tool(
+        description = "Checks now whether a newer version of Xsocial has been released (the app also checks at launch and every six hours; get_status shows the last answer as `update`). `state` is `available` with the new `version`, `current` when this is the latest, or `off` in a development copy, which never updates."
+    )]
+    async fn check_for_update(&self) -> Result<Json<UpdateCheck>, String> {
+        let update = self.state.check_for_update().await.map_err(message)?;
+        Ok(Json(UpdateCheck { update }))
+    }
+
+    #[tool(
+        description = "Installs the newer version of Xsocial and restarts the app into it, which ends this MCP session; reconnect after a few seconds. Only when the user asks. Fails when nothing newer is out, or in a development copy."
+    )]
+    async fn install_update(&self) -> Result<Json<Done>, String> {
+        self.state.install_update().await.map_err(message)?;
+        Ok(done(
+            "Installed; Xsocial is restarting into the new version.",
+        ))
     }
 
     #[tool(
@@ -938,6 +963,8 @@ mod tests {
             "get_activity_item",
             "get_run",
             "run_now",
+            "check_for_update",
+            "install_update",
             "set_apify_token",
             "set_launch_at_login",
             "download_chrome_extension",

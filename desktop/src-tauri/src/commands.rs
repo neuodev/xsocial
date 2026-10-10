@@ -31,6 +31,7 @@ use crate::models::scrapes::Scrape;
 // Publora's LinkedIn connection, renamed apart from MCP's `Connection` above.
 use crate::publora::Connection as Linkedin;
 use crate::state::{Added, AppState, ChatView, Error, ProposalCard, Status};
+use crate::updates::Update;
 use crate::{agent, channel, claude};
 
 type Result<T> = std::result::Result<T, Error>;
@@ -231,6 +232,18 @@ pub async fn scrapes(state: State<'_, Arc<AppState>>, run_id: String) -> Result<
 #[tauri::command]
 pub async fn run_now(state: State<'_, Arc<AppState>>) -> Result<()> {
     state.run_now()
+}
+
+#[tauri::command]
+pub async fn check_for_update(state: State<'_, Arc<AppState>>) -> Result<Update> {
+    state.check_for_update().await
+}
+
+/// Installs the newer release and restarts into it; the window's call never returns when it
+/// succeeds, as the app restarts.
+#[tauri::command]
+pub async fn install_update(state: State<'_, Arc<AppState>>) -> Result<()> {
+    state.install_update().await
 }
 
 #[tauri::command]

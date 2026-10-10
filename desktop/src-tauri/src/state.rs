@@ -29,6 +29,7 @@ use crate::models::settings::check_apify_token;
 use crate::monitor::{Monitor, NotStarted};
 use crate::publisher::{self, NotSent};
 use crate::publora::{Connection, Publora};
+use crate::updates::{self, Update, Updates};
 use crate::{channel, pacing, schedule};
 
 /// Tells the window to fetch again, after anything it shows has changed.
@@ -53,6 +54,8 @@ pub struct AppState {
     /// The app's version, "1.1.0", as Tauri knows it (src/lib.rs): desktop/package.json's, which
     /// its GitHub release is tagged with.
     version: String,
+    /// The app updating itself to each GitHub release (src/updates.rs); off in the dev build.
+    updates: Arc<Updates>,
 }
 
 /// Wakes the background workers when an action gives them something to do sooner than they
@@ -112,6 +115,12 @@ impl From<knowledge::Error> for Error {
     }
 }
 
+impl From<updates::Error> for Error {
+    fn from(error: updates::Error) -> Self {
+        Self(error.to_string())
+    }
+}
+
 impl From<NotStarted> for Error {
     fn from(reason: NotStarted) -> Self {
         Self(reason.to_string())
@@ -159,6 +168,8 @@ pub struct Status {
     pub to_review: i64,
     /// This copy's version: the GitHub release's, "1.1.0", for an installed copy.
     pub version: String,
+    /// Whether a newer release is out to install, as last checked (src/updates.rs).
+    pub update: Update,
 }
 
 /// A chat with the Xsocial agent, its messages oldest first, and whether Claude is answering in
@@ -202,6 +213,7 @@ impl AppState {
         login_item: LoginItem,
         extension: Extension,
         version: String,
+        updates: Arc<Updates>,
     ) -> Self {
         let assistant = Assistant::new(db.clone(), knowledge.clone(), notify.clone());
         Self {
@@ -214,12 +226,24 @@ impl AppState {
             login_item,
             extension,
             version,
+            updates,
         }
     }
 
     /// This copy's version, "1.1.0": the GitHub release's for an installed copy.
     pub fn version(&self) -> &str {
         &self.version
+    }
+
+    /// Asks whether a newer release is out, now, rather than at the next check (src/updates.rs).
+    pub async fn check_for_update(&self) -> Result<Update, Error> {
+        Ok(self.updates.check().await?)
+    }
+
+    /// Installs the newer release and restarts the app into it. Does not return when it
+    /// succeeds: the app restarts, ending the window's call and any MCP session.
+    pub async fn install_update(&self) -> Result<(), Error> {
+        Ok(self.updates.install().await?)
     }
 
     pub fn leads(&self) -> Result<Vec<Lead>, Error> {
@@ -354,6 +378,7 @@ impl AppState {
             unseen_activities: self.db.activities().unseen()?,
             to_review: self.db.proposals().count(ProposalStatus::Proposed)?,
             version: self.version.clone(),
+            update: self.updates.state(),
         })
     }
 
@@ -810,6 +835,7 @@ pub mod tests {
             login_item,
             extension(),
             "1.1.0".to_string(),
+            Arc::new(Updates::off()),
         );
         (app, refreshes)
     }
@@ -926,6 +952,8 @@ pub mod tests {
         let status = serde_json::to_value(app.status(1).unwrap()).unwrap();
 
         assert_eq!(status["version"], "1.1.0");
+        // `app()` updates nothing, as the dev build.
+        assert_eq!(status["update"], serde_json::json!({ "state": "off" }));
     }
 
     #[test]
@@ -1009,6 +1037,7 @@ pub mod tests {
             refused,
             extension(),
             "1.1.0".to_string(),
+            Arc::new(Updates::off()),
         );
 
         assert_eq!(app.set_launch_at_login(false).unwrap_err().0, "not allowed");
