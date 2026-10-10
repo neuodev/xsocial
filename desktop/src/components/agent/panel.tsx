@@ -1,9 +1,11 @@
 import { History, Plus, Sparkles, X } from "lucide-react";
 import { useState } from "react";
+import { api } from "@/api";
 import { Chats } from "@/components/agent/chats";
 import { Conversation } from "@/components/agent/conversation";
 import { AgentIcon } from "@/components/agent/icon";
 import { IconButton } from "@/components/common/button";
+import { useCommand } from "@/hooks/command";
 
 // Where the panel stands: open or not, on which chat (null: a new one, created when the user first
 // sends), the draft its message box starts with, and the proposal attached to that first message
@@ -49,9 +51,9 @@ export function AgentPanel({
 			className="fixed end-6 bottom-6 z-40 flex h-[min(40rem,calc(100vh-3rem))] w-[min(26rem,calc(100vw-3rem))] flex-col overflow-hidden rounded-lg border border-hairline bg-canvas-elevated shadow-[0_2px_2px_rgba(0,0,0,0.04),0_16px_32px_-8px_rgba(0,0,0,0.16)]"
 		>
 			<header className="flex items-center gap-2 border-hairline border-b px-4 py-3">
-				<Sparkles aria-hidden="true" className="size-4 text-ink" />
-				<h2 className="text-label-sm text-ink">Xsocial agent</h2>
-				<div className="ms-auto flex items-center gap-1">
+				<Sparkles aria-hidden="true" className="size-4 shrink-0 text-ink" />
+				<ChatTitle chatId={listing ? null : state.chatId} listing={listing} />
+				<div className="ms-auto flex shrink-0 items-center gap-1">
 					<IconButton
 						label="New chat"
 						icon={<Plus aria-hidden="true" className="size-4" />}
@@ -94,6 +96,30 @@ function Launcher({ onOpen }: { onOpen: () => void }) {
 		>
 			<AgentIcon />
 		</button>
+	);
+}
+
+// The header's title: the open chat's (the start of its first message), "New chat" before its
+// first message, or "Chats" over the list of them.
+function ChatTitle({ chatId, listing }: { chatId: string | null; listing: boolean }) {
+	if (listing) return <Title text="Chats" />;
+	if (chatId === null) return <Title text="New chat" />;
+	return <SavedTitle chatId={chatId} />;
+}
+
+function SavedTitle({ chatId }: { chatId: string }) {
+	const [view] = useCommand(() => api.chat(chatId), chatId);
+	if (view.state !== "ready" || view.data === null || view.data.chat.title === null) {
+		return <Title text="New chat" />;
+	}
+	return <Title text={view.data.chat.title} />;
+}
+
+function Title({ text }: { text: string }) {
+	return (
+		<h2 dir="auto" title={text} className="min-w-0 truncate text-label-sm text-ink">
+			{text}
+		</h2>
 	);
 }
 
