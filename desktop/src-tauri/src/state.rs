@@ -68,7 +68,7 @@ impl From<rusqlite::Error> for Error {
 
 impl From<Busy> for Error {
     fn from(_: Busy) -> Self {
-        Self("Claude is still answering your last message".to_string())
+        Self("Xsocial is still answering your last message".to_string())
     }
 }
 

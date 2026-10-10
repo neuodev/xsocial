@@ -19,17 +19,19 @@ const INSTALL = {
 // The window runs in the system's own web view, whose user agent names Windows there.
 const PLATFORM = navigator.userAgent.includes("Windows") ? "windows" : "mac";
 
-// Claude Code writes the engagement proposals on the user's own Claude plan, so it must be
-// installed and signed in. The people using Xsocial may never have used a terminal, so each step
-// says what to do in plain words, and links to Anthropic's own guides, which show it with
-// pictures: how to open a terminal and paste into it, and how to install.
+// Xsocial's AI engine (Claude Code underneath) writes the suggestions and runs the Xsocial agent,
+// on the user's own AI plan, so it must be installed and signed in. The window calls it the AI
+// engine and never names the model; the product name shows only where the user must type or
+// find it (the install command, Anthropic's guides). The people using Xsocial may never have used
+// a terminal, so each step says what to do in plain words, and links to those guides, which show
+// it with pictures: how to open a terminal and paste into it, and how to install.
 export function ClaudeCode() {
 	const [setup, check] = useCommand(api.claudeCode);
 	const [preview, setPreview] = useState<PreviewCase>("real");
 	return (
 		<Card
-			title="Claude Code"
-			help="Writes the proposed comments and replies on your own Claude plan (Pro or Max), so Xsocial needs no separate AI subscription."
+			title="AI engine"
+			help="Writes the suggested comments and replies and runs the Xsocial agent, on an AI plan you already have (Pro or Max), so Xsocial needs no separate AI subscription."
 		>
 			<Preview value={preview} onChange={setPreview} />
 			<Body setup={previewed(setup, preview)} platform={previewPlatform(preview)} onCheck={check} />
@@ -49,13 +51,13 @@ function Body({
 	onCheck: () => void;
 }) {
 	if (setup.state === "loading")
-		return <Skeleton className="h-8 w-56" label="Checking Claude Code" />;
-	if (setup.state === "failed") return <Unavailable what="Claude Code's status" />;
+		return <Skeleton className="h-8 w-56" label="Checking the AI engine" />;
+	if (setup.state === "failed") return <Unavailable what="the AI engine's status" />;
 	if (setup.data.version === null) return <Install platform={platform} onCheck={onCheck} />;
 	if (!setup.data.signedIn) return <SignIn onCheck={onCheck} />;
 	return (
 		<p className="text-body-md text-ink">
-			Ready: {setup.data.version}, signed in. New posts and comments get proposals on their own.
+			Ready and signed in. New posts and comments get suggestions on their own.
 		</p>
 	);
 }
@@ -131,7 +133,7 @@ function previewCase(value: string): PreviewCase {
 function Install({ platform, onCheck }: { platform: Platform; onCheck: () => void }) {
 	const install = INSTALL[platform];
 	return (
-		<Steps intro="Claude Code is not installed yet, so no proposals can be written. It takes about five minutes:">
+		<Steps intro="The AI engine is not installed yet, so no suggestions can be written. It takes about five minutes:">
 			<Step number={1}>
 				Open the {install.app} app. Never used it?{" "}
 				<GuideLink guide="terminal">This guide shows how</GuideLink>.
@@ -156,7 +158,7 @@ function Install({ platform, onCheck }: { platform: Platform; onCheck: () => voi
 // Installed, not signed in: one command, then the browser.
 function SignIn({ onCheck }: { onCheck: () => void }) {
 	return (
-		<Steps intro="Claude Code is installed but not signed in to your Claude account yet.">
+		<Steps intro="The AI engine is installed but not signed in to your account yet.">
 			<Step number={1}>
 				<SignInSteps />
 			</Step>
@@ -168,7 +170,7 @@ function SignIn({ onCheck }: { onCheck: () => void }) {
 function SignInSteps() {
 	return (
 		<Snippet
-			label="Open a new terminal window, paste this and press Enter. Your browser opens: sign in with your Claude account. If the terminal asks for a code, copy it from the browser and paste it back."
+			label="Open a new terminal window, paste this and press Enter. Your browser opens: sign in with your AI plan's account. If the terminal asks for a code, copy it from the browser and paste it back."
 			text="claude"
 		/>
 	);

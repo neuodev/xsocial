@@ -42,8 +42,8 @@ function NewChat({ draft, onStarted }: { draft: string; onStarted: (chatId: stri
 		<>
 			<div className="flex flex-1 flex-col justify-end gap-2 overflow-y-auto p-4">
 				<p className="text-body-md text-ink">
-					Ask anything about your leads, their activity and Claude's proposals, or ask for something
-					to be done.
+					Ask anything about your leads, their activity and the suggested comments, or ask for
+					something to be done.
 				</p>
 				<Suggestions onPick={send} />
 			</div>
@@ -135,7 +135,7 @@ function Typing({ answering }: { answering: boolean }) {
 	if (!answering) return null;
 	return (
 		<div className="flex flex-col gap-2">
-			<Skeleton className="h-4 w-3/4" label="Claude is answering" />
+			<Skeleton className="h-4 w-3/4" label="Xsocial is answering" />
 			<Skeleton className="h-4 w-1/2" />
 		</div>
 	);
@@ -160,11 +160,11 @@ function Composer({
 		if (await onSend(text)) setText("");
 	}
 
-	// One soft box, the text area borderless inside it and the send button in its bottom corner;
-	// the box takes the focus ring, so the text area needs none of its own.
+	// One soft box with a hairline edge, the same focused or not, the text area borderless and
+	// outline-free inside it and the send button in its bottom corner.
 	return (
 		<form
-			className="m-3 flex flex-col gap-2 rounded-lg border border-hairline bg-hairline-soft p-3 focus-within:border-faint"
+			className="m-3 flex flex-col gap-2 rounded-lg border border-hairline bg-hairline-soft p-3"
 			onSubmit={(event) => {
 				event.preventDefault();
 				send();

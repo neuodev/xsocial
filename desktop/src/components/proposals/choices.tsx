@@ -16,7 +16,7 @@ export function Choices({
 }) {
 	return (
 		<fieldset className="flex flex-col gap-2">
-			<legend className="sr-only">Claude's choices</legend>
+			<legend className="sr-only">Suggested choices</legend>
 			{choices.map((choice) => (
 				<Choice
 					key={choice.id}

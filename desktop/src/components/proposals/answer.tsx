@@ -7,10 +7,11 @@ import { Unavailable } from "@/components/common/unavailable";
 import { Outcome } from "@/components/proposals/proposal";
 import { useCommand } from "@/hooks/command";
 
-// What Claude writes for each kind of activity: comments on a post, replies to a comment.
+// What Xsocial writes for each kind of activity: comments on a post, replies to a comment. The
+// window never names the model behind it: to the user, it is all Xsocial.
 const TITLES: Record<Activity["kind"], string> = {
-	post: "Claude's comments",
-	comment: "Claude's replies",
+	post: "Suggested comments",
+	comment: "Suggested replies",
 };
 
 // Where the proposal stands, as its fold's line says it. Only "To review" asks for the user,
@@ -71,9 +72,9 @@ function Opened({ open, activity }: { open: boolean; activity: Activity }) {
 function Loaded({ activity }: { activity: Activity }) {
 	const [proposal] = useCommand(() => api.activityProposal(activity.id), activity.id);
 	if (proposal.state === "loading") {
-		return <Skeleton className="mt-3 h-32 w-full" label="Loading Claude's proposal" />;
+		return <Skeleton className="mt-3 h-32 w-full" label="Loading the suggestions" />;
 	}
-	if (proposal.state === "failed") return <Unavailable what="Claude's proposal" />;
+	if (proposal.state === "failed") return <Unavailable what="the suggestions" />;
 	if (proposal.data === null) return null;
 	return (
 		<div className="mt-3">

@@ -24,7 +24,7 @@ const VIEWS: Record<ProposalStatus, { label: string; empty: string }> = {
 		label: "To review",
 		empty: "Nothing to review. New proposals arrive after each run finds new posts and comments.",
 	},
-	writing: { label: "Writing", empty: "Claude is not writing anything right now." },
+	writing: { label: "Writing", empty: "Xsocial is not writing anything right now." },
 	queued: { label: "Queued", empty: "Nothing is waiting to be published." },
 	published: { label: "Published", empty: "Nothing published yet." },
 	failed: { label: "Failed", empty: "Nothing failed." },
@@ -39,7 +39,7 @@ export function Proposals() {
 	const [cards] = useCommand(() => api.proposals(status), status);
 
 	return (
-		<Page eyebrow="Claude proposes, you approve" title="Proposals">
+		<Page eyebrow="Xsocial proposes, you approve" title="Proposals">
 			<div className="flex flex-wrap gap-2">
 				{ORDER.map((item) => (
 					<Pill

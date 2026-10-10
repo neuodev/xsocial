@@ -155,8 +155,8 @@ function LaunchAtLogin({ enabled, onChanged }: { enabled: boolean; onChanged: ()
 function ConnectClaude() {
 	return (
 		<Card
-			title="Connect Claude"
-			help="Lets Claude see your leads, activity and runs, and act on them (add leads, run now, change settings). Claude starts Xsocial if it is not running."
+			title="Desktop AI app"
+			help="Lets your desktop AI app see your leads, activity and runs, and act on them (add leads, run now, change settings). It starts Xsocial if it is not running."
 		>
 			<ClaudeDesktop />
 			<ByHand />
@@ -175,13 +175,13 @@ function ClaudeDesktop() {
 	}
 
 	if (setup.state === "loading") return <Skeleton className="h-8 w-56" />;
-	if (setup.state === "failed") return <Unavailable what="Claude Desktop's setup" />;
+	if (setup.state === "failed") return <Unavailable what="the desktop app's setup" />;
 	const { added, current } = setup.data;
 	if (added && current) {
 		return (
 			<div className="flex items-center gap-3">
 				<p className="flex-1 text-body-md text-ink">
-					Added to Claude Desktop. If Claude was open, quit and reopen it to start using Xsocial.
+					Added. If the app was open, quit and reopen it to start using Xsocial there.
 				</p>
 				<Button variant="ghost" onClick={() => change(api.removeFromClaudeDesktop)}>
 					Remove
@@ -229,7 +229,7 @@ function ConnectionBody({ connection }: { connection: Loaded<Connection> }) {
 	if (connection.state === "failed") return <Unavailable what="the connection details" />;
 	return (
 		<Snippet
-			label="In Claude Desktop, open Settings, Developer, Edit Config, add this to the file, then restart Claude."
+			label="In the app, open Settings, Developer, Edit Config, add this to the file, then restart it."
 			text={connection.data.claudeDesktop}
 		/>
 	);

@@ -618,7 +618,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Agent(error) => write!(f, "{error}"),
-            Self::Unreadable(reason) => write!(f, "Claude's proposal was refused: {reason}"),
+            Self::Unreadable(reason) => write!(f, "The suggestions were refused: {reason}"),
             Self::Database(error) => write!(f, "the database failed: {error}"),
         }
     }

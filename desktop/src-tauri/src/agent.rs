@@ -59,14 +59,17 @@ pub enum Error {
 }
 
 impl fmt::Display for Error {
-    // Shown to the user, so it says what to do about it.
+    // Shown to the user, so it says what to do about it, and calls Claude Code what the window
+    // calls it: Xsocial's AI engine.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotInstalled => write!(f, "Claude Code is not installed: see Settings"),
-            Self::Launch(error) => write!(f, "Claude Code could not start: {error}"),
-            Self::TimedOut => write!(f, "Claude Code took too long to answer"),
-            Self::Failed(reason) => write!(f, "Claude Code failed: {reason}"),
-            Self::Unreadable(reason) => write!(f, "Claude Code's answer was unreadable: {reason}"),
+            Self::NotInstalled => write!(f, "The AI engine is not installed: see Settings"),
+            Self::Launch(error) => write!(f, "The AI engine could not start: {error}"),
+            Self::TimedOut => write!(f, "The AI engine took too long to answer"),
+            Self::Failed(reason) => write!(f, "The AI engine failed: {reason}"),
+            Self::Unreadable(reason) => {
+                write!(f, "The AI engine's answer was unreadable: {reason}")
+            }
         }
     }
 }
@@ -511,7 +514,7 @@ mod tests {
         let failed = br#"{"is_error":true,"result":"Not logged in"}"#;
         assert_eq!(
             read_reply(failed).unwrap_err().to_string(),
-            "Claude Code failed: Not logged in"
+            "The AI engine failed: Not logged in"
         );
 
         let empty = br#"{"is_error":false,"result":"  "}"#;
@@ -549,7 +552,7 @@ mod tests {
 
         assert_eq!(
             error.to_string(),
-            "Claude Code failed: Not logged in · Please run /login"
+            "The AI engine failed: Not logged in · Please run /login"
         );
     }
 

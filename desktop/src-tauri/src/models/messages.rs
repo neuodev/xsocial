@@ -46,7 +46,7 @@ impl Message {
 }
 
 /// What tells the user Claude's answer was lost, when the app closed while Claude was answering.
-pub const INTERRUPTED: &str = "Xsocial closed before Claude answered. Send your message again.";
+pub const INTERRUPTED: &str = "Xsocial closed before it answered. Send your message again.";
 
 pub struct Messages<'a> {
     db: &'a Database,

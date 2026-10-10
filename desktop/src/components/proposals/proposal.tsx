@@ -14,7 +14,7 @@ import { Clamped } from "@/components/common/clamped";
 import { Skeleton } from "@/components/common/skeleton";
 import { ActivityBody } from "@/components/feed/activity";
 import { ChoiceList, Choices } from "@/components/proposals/choices";
-import { leadLabel, upcoming } from "@/format";
+import { leadLabel, shortDate, upcoming } from "@/format";
 import { useAgent } from "@/hooks/agent";
 
 // One proposal: the lead's post or comment it answers, as the feed shows it, then what became of
@@ -54,24 +54,27 @@ export function Outcome({
 	return <Approved proposal={proposal} />;
 }
 
-// What Revise with Claude starts the agent's chat with, naming what the proposal answers so the
-// agent can find it: `Let's revise the replies to Mohamed Hatem's comment "ده وصف لازم…"`. The
-// user edits it into what they want changed before sending.
+// What Revise with Xsocial starts the agent's chat with: one clean line naming the lead and the
+// day of what the suggestions answer, enough for the agent to find it, and nothing quoted from it
+// (a quote in another script scrambles the line). The user adds what to change before sending.
+//
+// | answers                              | draft                                                           |
+// | ------------------------------------ | --------------------------------------------------------------- |
+// | Mohamed Hatem's comment of 9 Oct     | `Let's revise the suggested replies to Mohamed Hatem's comment from Oct 9. ` |
+// | a post with no date                  | `Let's revise the suggested comments on Jane Doe's post. `      |
+// | an activity no longer stored         | `Let's revise these suggestions. `                              |
 function revisionDraft(proposal: ProposalData, activity: Activity | null): string {
-	const what = proposal.kind === "comment" ? "comments on" : "replies to";
-	if (activity === null) return `Let's revise the ${what} this proposal makes: `;
+	const what = proposal.kind === "comment" ? "suggested comments on" : "suggested replies to";
+	if (activity === null) return "Let's revise these suggestions. ";
 	const name = leadLabel({ name: activity.leadName, linkedinUrl: activity.leadUrl });
 	const kind = activity.kind === "post" ? "post" : "comment";
-	const excerpt = clip(activity.text);
-	return `Let's revise your ${what} ${name}'s ${kind}${excerpt}. `;
+	return `Let's revise the ${what} ${name}'s ${kind}${from(activity.occurredAt)}. `;
 }
 
-// ` "the first words…"` of what the lead wrote, or nothing when it has no text.
-function clip(text: string | null): string {
-	if (text === null) return "";
-	const words = Array.from(text.replace(/\s+/g, " ").trim());
-	if (words.length <= 60) return ` "${words.join("")}"`;
-	return ` "${words.slice(0, 60).join("")}…"`;
+// " from Oct 9", or nothing when the activity has no date.
+function from(ms: number | null): string {
+	if (ms === null) return "";
+	return ` from ${shortDate(ms)}`;
 }
 
 // Claude's three choices, its pick loaded into an editor to change before approving. Picking
@@ -80,7 +83,7 @@ function clip(text: string | null): string {
 function Review({ proposal, draft }: { proposal: ProposalData; draft: string }) {
 	const pick = proposal.choices.find((choice) => choice.pick);
 	if (pick === undefined) {
-		return <p className="text-body-md text-error">Claude's choices are missing. Decline it.</p>;
+		return <p className="text-body-md text-error">Its choices are missing. Decline it.</p>;
 	}
 	return <Reviewing proposal={proposal} pick={pick} draft={draft} />;
 }
@@ -170,7 +173,7 @@ function ReviewActions({
 			</Button>
 			<Button variant="ghost" className="flex items-center gap-1.5" onClick={() => ask(draft)}>
 				<AgentIcon />
-				Revise with Claude
+				Revise with Xsocial
 			</Button>
 			<Button
 				variant="ghost"
@@ -188,7 +191,7 @@ function ReviewActions({
 function Writing() {
 	return (
 		<div className="flex flex-col gap-2">
-			<Skeleton className="h-16 w-full" label="Claude is writing three choices" />
+			<Skeleton className="h-16 w-full" label="Xsocial is writing three choices" />
 			<Skeleton className="h-16 w-full" />
 			<Skeleton className="h-16 w-full" />
 		</div>

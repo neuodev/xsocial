@@ -21,7 +21,7 @@ export function LeadNotes({ lead }: { lead: Lead }) {
 		<div className="mt-3 ms-12 flex flex-col gap-3 rounded-sm bg-hairline-soft p-3">
 			<div className="flex items-center gap-2">
 				<p className="text-label-sm text-ink">
-					What Claude follows for <bdi>{name}</bdi>
+					What Xsocial follows for <bdi>{name}</bdi>
 				</p>
 				<Button
 					variant="ghost"
@@ -29,7 +29,7 @@ export function LeadNotes({ lead }: { lead: Lead }) {
 					onClick={() => ask(`Help me improve my notes about ${name}.`)}
 				>
 					<Sparkles aria-hidden="true" className="size-4" />
-					Improve with Claude
+					Improve with Xsocial
 				</Button>
 			</div>
 			<NoteList notes={notes} />

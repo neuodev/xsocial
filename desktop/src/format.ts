@@ -26,6 +26,12 @@ const dayFormat = new Intl.DateTimeFormat(undefined, {
 	minute: "2-digit",
 });
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const shortDateFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+
+// A day in the year, short: "Oct 9".
+export function shortDate(ms: number): string {
+	return shortDateFormat.format(ms);
+}
 
 // The time of day: "1:00 PM".
 export function clock(ms: number): string {
