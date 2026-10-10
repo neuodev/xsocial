@@ -1,5 +1,5 @@
-# Builds the desktop installers for macOS and Windows for every GitHub release, attaches them
-# to the release, and uploads them to Cloudflare R2, where users download them.
+# Builds the desktop installers for macOS, Windows and Ubuntu for every GitHub release, attaches
+# them to the release, and uploads them to Cloudflare R2, where users download them.
 #
 # Start it by publishing a release on GitHub whose tag is the version, `1.2.0` or `v1.2.0`.
 # The tag is the app's version: it overrides the `version` in tauri.conf.json, which only
@@ -12,6 +12,8 @@
 #   tauri.conf.json), which Apple Silicon needs to run it at all.
 # - Windows: an NSIS setup .exe that installs for the current user, no administrator rights
 #   needed.
+# - Ubuntu: a .deb package for x86-64 machines, built on Ubuntu 22.04 so it installs on 22.04
+#   and every later release (a package built on a newer Ubuntu needs that Ubuntu's libraries).
 name: release
 
 on:
@@ -36,6 +38,12 @@ jobs:
             target: x86_64-pc-windows-msvc
             rust-targets: x86_64-pc-windows-msvc
             installers: desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          # Only the .deb: tauri.conf.json's targets are the macOS and Windows ones.
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            rust-targets: x86_64-unknown-linux-gnu
+            bundles: --bundles deb
+            installers: desktop/src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/deb/*.deb
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -60,6 +68,15 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      # What Tauri builds against on Linux: the WebKitGTK webview, the tray's app indicator,
+      # and the tools the .deb is made with (tauri.app/start/prerequisites).
+      - name: Install the Linux build libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev libxdo-dev libssl-dev build-essential file patchelf
+
       # A release's tag becomes the app's version, through a config file that Tauri merges
       # over tauri.conf.json (a file, because JSON on the command line loses its quotes on
       # its way through pnpm and turbo on Windows). Tag v1.2.0 → {"version":"1.2.0"}.
@@ -72,7 +89,7 @@ jobs:
           echo "TAURI_ARGS=--config $RUNNER_TEMP/release.json" >> "$GITHUB_ENV"
 
       # Turbo builds the extension and the shared packages first, then `tauri build`.
-      - run: pnpm desktop bundle -- --target ${{ matrix.target }} $TAURI_ARGS
+      - run: pnpm desktop bundle -- --target ${{ matrix.target }} ${{ matrix.bundles }} $TAURI_ARGS
 
       - uses: actions/upload-artifact@v4
         with:
@@ -86,6 +103,7 @@ jobs:
   #
   #   desktop/1.2.0/Xsocial_1.2.0_universal.dmg   desktop/latest/Xsocial.dmg
   #   desktop/1.2.0/Xsocial_1.2.0_x64-setup.exe   desktop/latest/Xsocial-setup.exe
+  #   desktop/1.2.0/Xsocial_1.2.0_amd64.deb       desktop/latest/Xsocial.deb
   #
   # Reads the GitHub environment `production`: its variable CLOUDFLARE_ACCOUNT_ID and its
   # secret CLOUDFLARE_API_TOKEN (a token with "Workers R2 Storage: Edit").
@@ -128,8 +146,10 @@ jobs:
           }
 
           # A version's files never change; `latest/` changes with every release.
-          for file in "Xsocial_${version}_universal.dmg" "Xsocial_${version}_x64-setup.exe"; do
+          for file in "Xsocial_${version}_universal.dmg" "Xsocial_${version}_x64-setup.exe" \
+            "Xsocial_${version}_amd64.deb"; do
             put "$file" "$version/$file" "public, max-age=31536000, immutable"
           done
           put "Xsocial_${version}_universal.dmg" latest/Xsocial.dmg no-cache
           put "Xsocial_${version}_x64-setup.exe" latest/Xsocial-setup.exe no-cache
+          put "Xsocial_${version}_amd64.deb" latest/Xsocial.deb no-cache
