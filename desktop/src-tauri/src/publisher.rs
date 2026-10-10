@@ -1,0 +1,125 @@
+//! Publishes the approved comments on LinkedIn through Publora, in the background, for as long
+//! as the app runs. Once a minute, or when woken (a comment approved to post now, the Publora
+//! settings saved), it publishes the queued comment due earliest, if src/pacing.rs allows one
+//! now: in working hours, and a gap after the last.
+//!
+//! One comment per check, at most: the gap keeps the next one at least 20 minutes away anyway.
+//! A comment that cannot be published is marked failed with the reason, for the user to retry
+//! or decline, rather than tried again every minute. Until a Publora key and a LinkedIn
+//! connection are saved, comments simply wait in the queue.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use chrono::Local;
+use tokio::sync::Notify;
+use tokio::time::{MissedTickBehavior, interval};
+
+use crate::db::{Database, now};
+use crate::models::proposals::Proposal;
+use crate::pacing;
+use crate::publora::{self, Publora};
+
+/// How often the publisher looks for a due comment. A comment goes out within this long of its
+/// time.
+const CHECK_EVERY: Duration = Duration::from_secs(60);
+
+pub struct Publisher {
+    db: Arc<Database>,
+    /// Woken when a comment may be due sooner than the next check.
+    wake: Notify,
+    /// Told after each comment is published or fails, so the window shows it.
+    changed: Box<dyn Fn() + Send + Sync>,
+}
+
+impl Publisher {
+    /// Starts the publisher on Tauri's async runtime.
+    pub fn start(db: Arc<Database>, changed: impl Fn() + Send + Sync + 'static) -> Arc<Self> {
+        let publisher = Arc::new(Self {
+            db,
+            wake: Notify::new(),
+            changed: Box::new(changed),
+        });
+        let running = publisher.clone();
+        tauri::async_runtime::spawn(async move {
+            let mut ticks = interval(CHECK_EVERY);
+            // After a sleep, check once on waking rather than once per minute slept.
+            ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    _ = ticks.tick() => {}
+                    _ = running.wake.notified() => {}
+                }
+                running.publish_due().await;
+            }
+        });
+        publisher
+    }
+
+    /// Asks the publisher to check now instead of at the next minute.
+    pub fn wake(&self) {
+        self.wake.notify_one();
+    }
+
+    // Publishes the comment due earliest, if one is due and pacing allows it now. Does nothing
+    // until Publora is set up, or when the database fails (the next check tries again).
+    async fn publish_due(&self) {
+        let settings = self.db.settings();
+        let (Ok(Some(key)), Ok(Some(platform))) =
+            (settings.publora_key(), settings.publora_platform())
+        else {
+            return;
+        };
+        let Ok(last_published) = self.db.proposals().last_published() else {
+            return;
+        };
+        if !pacing::may_publish(now(), last_published, &Local) {
+            return;
+        }
+        let Ok(Some(proposal)) = self.db.proposals().next_due(now()) else {
+            return;
+        };
+        let recorded = match self.publish(&Publora::new(key), &platform, &proposal).await {
+            Ok(urn) => self.db.proposals().publish(&proposal.id, &urn, now()),
+            Err(reason) => self.db.proposals().fail(&proposal.id, &reason),
+        };
+        if recorded.is_ok() {
+            (self.changed)();
+        }
+    }
+
+    // Comments `proposal`'s text where its activity is on LinkedIn, and returns the comment's
+    // URN; or why it could not, in words for the user.
+    async fn publish(
+        &self,
+        publora: &Publora,
+        platform: &str,
+        proposal: &Proposal,
+    ) -> Result<String, String> {
+        let database = |error: rusqlite::Error| format!("the database failed: {error}");
+        let activity = self
+            .db
+            .activities()
+            .get(&proposal.activity_id)
+            .map_err(database)?
+            .ok_or("its activity is no longer collected")?;
+        let raw = self
+            .db
+            .activities()
+            .raw(&proposal.activity_id)
+            .map_err(database)?
+            .unwrap_or_default();
+        // An item that is not JSON is read as empty: a comment's target is in its URL anyway.
+        let raw = serde_json::from_str(&raw).unwrap_or_default();
+        let target = publora::target(activity.kind, &activity.url, &raw)
+            .ok_or("could not tell where it goes on LinkedIn from what Apify collected")?;
+        let text = proposal
+            .text
+            .as_deref()
+            .ok_or("it has no text to publish")?;
+        publora
+            .comment(platform, &target, text)
+            .await
+            .map_err(|error| error.to_string())
+    }
+}

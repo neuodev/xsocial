@@ -340,6 +340,47 @@ impl<'a> Proposals<'a> {
         )
     }
 
+    /// The queued proposal to publish next: the one due earliest, if it is due by `now`; `None`
+    /// when nothing is due yet. Its choices are not read: the publisher only needs its text.
+    ///
+    /// For example, with comments queued for 12:20 and 12:55, at 12:30 it is the 12:20 one, and
+    /// at 12:10, none.
+    pub fn next_due(&self, now: i64) -> rusqlite::Result<Option<Proposal>> {
+        self.db
+            .connection()
+            .query_row(
+                "SELECT * FROM proposals
+                 WHERE status = 'queued' AND scheduled_at <= ?1
+                 ORDER BY scheduled_at, rowid
+                 LIMIT 1",
+                [now],
+                Proposal::from_row,
+            )
+            .optional()
+    }
+
+    /// Records that a queued proposal was published on LinkedIn, as the comment `linkedin_urn`,
+    /// at `at`. False when it is not queued.
+    pub fn publish(&self, id: &str, linkedin_urn: &str, at: i64) -> rusqlite::Result<bool> {
+        let changed = self.db.connection().execute(
+            "UPDATE proposals
+             SET status = 'published', linkedin_urn = ?2, published_at = ?3, updated_at = ?3
+             WHERE id = ?1 AND status = 'queued'",
+            params![id, linkedin_urn, at],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// When the latest comment was published, to keep the next one a gap after it; `None`
+    /// before the first.
+    pub fn last_published(&self) -> rusqlite::Result<Option<i64>> {
+        self.db.connection().query_row(
+            "SELECT max(published_at) FROM proposals WHERE status = 'published'",
+            [],
+            |row| row.get(0),
+        )
+    }
+
     /// When the latest queued proposal is due, to space the next one after it; `None` when the
     /// queue is empty.
     pub fn last_scheduled(&self) -> rusqlite::Result<Option<i64>> {
@@ -729,6 +770,36 @@ mod tests {
         db.proposals().approve(&proposal.id, "a", 7_000).unwrap();
 
         assert_eq!(db.proposals().last_scheduled().unwrap(), Some(7_000));
+    }
+
+    #[test]
+    fn publishes_a_queued_proposal_once_it_is_due() {
+        let db = Database::open_in_memory().unwrap();
+        let activity = with_post(&db);
+        let proposal = db
+            .proposals()
+            .open(&activity, Kind::Comment)
+            .unwrap()
+            .unwrap();
+        db.proposals()
+            .propose(&proposal.id, &[written("a", true)])
+            .unwrap();
+        db.proposals().approve(&proposal.id, "a", 7_000).unwrap();
+
+        assert_eq!(db.proposals().next_due(6_999).unwrap(), None);
+        let due = db.proposals().next_due(7_000).unwrap().unwrap();
+        assert_eq!(due.id, proposal.id);
+        assert_eq!(db.proposals().last_published().unwrap(), None);
+
+        let urn = "urn:li:comment:(urn:li:activity:1,2)";
+        assert!(db.proposals().publish(&proposal.id, urn, 8_000).unwrap());
+
+        let published = db.proposals().get(&proposal.id).unwrap().unwrap();
+        assert_eq!(published.status, Status::Published);
+        assert_eq!(published.linkedin_urn.as_deref(), Some(urn));
+        assert_eq!(db.proposals().next_due(9_000).unwrap(), None);
+        assert_eq!(db.proposals().last_published().unwrap(), Some(8_000));
+        assert!(!db.proposals().publish(&proposal.id, urn, 9_000).unwrap());
     }
 
     #[test]

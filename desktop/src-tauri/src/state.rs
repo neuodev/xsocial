@@ -23,6 +23,7 @@ use crate::models::runs::Run;
 use crate::models::scrapes::Scrape;
 use crate::models::settings::check_apify_token;
 use crate::monitor::{Monitor, NotStarted};
+use crate::publora::{Connection, Publora};
 use crate::{pacing, schedule};
 
 /// Tells the window to fetch again, after anything it shows has changed.
@@ -38,9 +39,30 @@ pub struct AppState {
     /// The Xsocial agent, which answers the user's chats (src/assistant.rs).
     assistant: Arc<Assistant>,
     notify: Notify,
-    /// Wakes the proposal writer (src/writer.rs), after a proposal is sent back to be written.
-    wake_writer: Notify,
+    wake: Wake,
     login_item: LoginItem,
+}
+
+/// Wakes the background workers when an action gives them something to do sooner than they
+/// would look.
+#[derive(Clone)]
+pub struct Wake {
+    /// The proposal writer (src/writer.rs), after a proposal is sent back to be written.
+    pub writer: Notify,
+    /// The publisher (src/publisher.rs), after a comment is approved to post now, sent back to
+    /// be published, or Publora is set up.
+    pub publisher: Notify,
+}
+
+impl Wake {
+    /// Wakes nobody: for tests, which run no workers.
+    #[cfg(test)]
+    pub fn none() -> Self {
+        Self {
+            writer: Arc::new(|| {}),
+            publisher: Arc::new(|| {}),
+        }
+    }
 }
 
 /// Why an action failed, in words for the person (or the Claude) who asked; sent to the window
@@ -103,6 +125,14 @@ pub struct Status {
     /// saved, in which case the monitor cannot run. The token itself is never sent.
     pub apify_token_hint: Option<String>,
     pub launch_at_login: bool,
+    /// The saved Publora API key with its middle hidden; null when none is saved, in which case
+    /// approved comments wait in the queue. The key itself is never sent.
+    pub publora_key_hint: Option<String>,
+    /// The LinkedIn connection comments are published as, its id in Publora
+    /// ("linkedin-Tz9W5i6ZYG"); null until the user chooses one, comments waiting until then.
+    pub publora_platform: Option<String>,
+    /// How many approved comments wait to be published.
+    pub queued: i64,
     /// How many leads are being monitored.
     pub leads: usize,
     /// How many activities the user has not seen in the feed yet: the Activity tab's count.
@@ -144,7 +174,7 @@ impl AppState {
         db: Arc<Database>,
         monitor: Arc<Monitor>,
         notify: Notify,
-        wake_writer: Notify,
+        wake: Wake,
         login_item: LoginItem,
     ) -> Self {
         let assistant = Assistant::new(db.clone(), notify.clone());
@@ -153,7 +183,7 @@ impl AppState {
             monitor,
             assistant,
             notify,
-            wake_writer,
+            wake,
             login_item,
         }
     }
@@ -236,6 +266,9 @@ impl AppState {
                 .collect(),
             apify_token_hint: self.db.settings().apify_token_hint()?,
             launch_at_login: self.db.settings().launch_at_login()?,
+            publora_key_hint: self.db.settings().publora_key_hint()?,
+            publora_platform: self.db.settings().publora_platform()?,
+            queued: self.db.proposals().count(ProposalStatus::Queued)?,
             leads: self.db.leads().list()?.len(),
             unseen_activities: self.db.activities().unseen()?,
             to_review: self.db.proposals().count(ProposalStatus::Proposed)?,
@@ -272,6 +305,52 @@ impl AppState {
             return Err(Error(problem.to_string()));
         }
         self.db.settings().set_apify_token(token)?;
+        (self.notify)();
+        Ok(())
+    }
+
+    /// Saves the Publora API key approved comments are published with; an empty one clears it.
+    /// Either way the LinkedIn connection to comment as is cleared too, for the user to choose
+    /// it among the new key's connections.
+    pub fn set_publora_key(&self, key: &str) -> Result<(), Error> {
+        let key = key.trim();
+        if key.contains("://") || key.chars().any(char::is_whitespace) {
+            return Err(Error(
+                "that does not look like a Publora API key: copy it from app.publora.com, under Settings, then API".to_string(),
+            ));
+        }
+        self.db.settings().set_publora_key(key)?;
+        (self.notify)();
+        Ok(())
+    }
+
+    /// The LinkedIn accounts connected to the user's Publora account, to choose which one
+    /// comments. Asks Publora, so it needs the key saved first.
+    pub async fn publora_connections(&self) -> Result<Vec<Connection>, Error> {
+        let Some(key) = self.db.settings().publora_key()? else {
+            return Err(Error("save your Publora API key first".to_string()));
+        };
+        Publora::new(key)
+            .linkedin_connections()
+            .await
+            .map_err(|error| Error(error.to_string()))
+    }
+
+    /// Chooses the LinkedIn account to comment as, by its id in Publora ("linkedin-Tz9W5i6ZYG"),
+    /// after checking with Publora that the saved key has it. Queued comments that are due go
+    /// out from then on.
+    pub async fn set_publora_platform(&self, platform_id: &str) -> Result<(), Error> {
+        let connections = self.publora_connections().await?;
+        if !connections
+            .iter()
+            .any(|connection| connection.platform_id == platform_id)
+        {
+            return Err(Error(format!(
+                "your Publora account has no LinkedIn connection {platform_id}: connect it on app.publora.com"
+            )));
+        }
+        self.db.settings().set_publora_platform(platform_id)?;
+        (self.wake.publisher)();
         (self.notify)();
         Ok(())
     }
@@ -313,8 +392,9 @@ impl AppState {
     }
 
     /// Approves a proposal with the text to publish: a choice, edited or not. It is queued a
-    /// random gap after the comments already queued (src/pacing.rs), or, with `now`, due at
-    /// once.
+    /// random gap after the comments already queued, in working hours (src/pacing.rs); or, with
+    /// `now`, due at once, which the publisher still holds to working hours and a gap after the
+    /// last comment it published.
     pub fn approve_proposal(&self, id: &str, text: &str, now: bool) -> Result<Proposal, Error> {
         let due = if now {
             db::now()
@@ -323,6 +403,7 @@ impl AppState {
                 self.db.proposals().last_scheduled()?,
                 db::now(),
                 pacing::random(),
+                &Local,
             )
         };
         if !self.db.proposals().approve(id, text, due)? {
@@ -330,6 +411,7 @@ impl AppState {
                 "only a proposal waiting for you can be approved, with some text".to_string(),
             ));
         }
+        (self.wake.publisher)();
         (self.notify)();
         self.proposal(id)
     }
@@ -344,7 +426,9 @@ impl AppState {
     /// Tries a failed proposal again from the step that failed. False when it had not failed.
     pub fn retry_proposal(&self, id: &str) -> Result<bool, Error> {
         let retried = self.db.proposals().retry(id)?;
-        (self.wake_writer)();
+        // Back to writing or to the queue, depending on where it failed: wake whichever.
+        (self.wake.writer)();
+        (self.wake.publisher)();
         (self.notify)();
         Ok(retried)
     }
@@ -513,8 +597,7 @@ pub mod tests {
         let counter = refreshes.clone();
         let notify: Notify = Arc::new(move || *counter.lock().unwrap() += 1);
         let login_item: LoginItem = Arc::new(|_| Ok(()));
-        let wake_writer: Notify = Arc::new(|| {});
-        let app = AppState::new(db, monitor, notify, wake_writer, login_item);
+        let app = AppState::new(db, monitor, notify, Wake::none(), login_item);
         (app, refreshes)
     }
 
@@ -616,7 +699,7 @@ pub mod tests {
         let db = Arc::new(Database::open_in_memory().unwrap());
         let monitor = Arc::new(Monitor::new(db.clone(), || {}));
         let refused: LoginItem = Arc::new(|_| Err("not allowed".to_string()));
-        let app = AppState::new(db, monitor, Arc::new(|| {}), Arc::new(|| {}), refused);
+        let app = AppState::new(db, monitor, Arc::new(|| {}), Wake::none(), refused);
 
         assert_eq!(app.set_launch_at_login(false).unwrap_err().0, "not allowed");
         assert!(app.db.settings().launch_at_login().unwrap());
@@ -672,9 +755,10 @@ pub mod tests {
         let queued = app.approve_proposal(&ids[0], "Well said!", false).unwrap();
         let urgent = app.approve_proposal(&ids[1], "Agreed.", true).unwrap();
 
+        // At least the shortest gap later; how much later depends on the hour the test runs at
+        // (after 21:00 it is the next morning), which pacing's own tests cover.
         let queued_at = queued.scheduled_at.unwrap();
         assert!(queued_at >= before + pacing::MIN_GAP);
-        assert!(queued_at <= db::now() + pacing::MAX_GAP);
         assert_eq!(queued.text.as_deref(), Some("Well said!"));
         assert!(urgent.scheduled_at.unwrap() <= db::now());
         assert!(app.approve_proposal(&ids[0], "Again", false).is_err());

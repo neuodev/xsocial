@@ -6,15 +6,20 @@ use rusqlite::{OptionalExtension, params};
 use crate::db::Database;
 use crate::models::text_enum;
 
+/// A setting's key in the table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Key {
+enum Setting {
     ApifyToken,
     LaunchAtLogin,
+    PubloraKey,
+    PubloraPlatform,
 }
 
-text_enum!(Key {
+text_enum!(Setting {
     ApifyToken => "apify-token",
     LaunchAtLogin => "launch-at-login",
+    PubloraKey => "publora-key",
+    PubloraPlatform => "publora-platform",
 });
 
 pub struct Settings<'a> {
@@ -28,15 +33,15 @@ impl<'a> Settings<'a> {
 
     /// The Apify API token the monitor runs actors with; `None` until one is saved.
     pub fn apify_token(&self) -> rusqlite::Result<Option<String>> {
-        self.get(Key::ApifyToken)
+        self.get(Setting::ApifyToken)
     }
 
     /// Saves the Apify API token, trimmed; an empty one clears it. Check it first with
     /// [`check_apify_token`].
     pub fn set_apify_token(&self, token: &str) -> rusqlite::Result<()> {
         match token.trim() {
-            "" => self.clear(Key::ApifyToken),
-            token => self.set(Key::ApifyToken, token),
+            "" => self.clear(Setting::ApifyToken),
+            token => self.set(Setting::ApifyToken, token),
         }
     }
 
@@ -49,14 +54,48 @@ impl<'a> Settings<'a> {
     /// Whether the app starts when the user logs in, so the 8am and 1pm runs happen without
     /// opening it. On until turned off.
     pub fn launch_at_login(&self) -> rusqlite::Result<bool> {
-        Ok(self.get(Key::LaunchAtLogin)?.as_deref() != Some("false"))
+        Ok(self.get(Setting::LaunchAtLogin)?.as_deref() != Some("false"))
     }
 
     pub fn set_launch_at_login(&self, enabled: bool) -> rusqlite::Result<()> {
-        self.set(Key::LaunchAtLogin, if enabled { "true" } else { "false" })
+        self.set(
+            Setting::LaunchAtLogin,
+            if enabled { "true" } else { "false" },
+        )
     }
 
-    fn get(&self, key: Key) -> rusqlite::Result<Option<String>> {
+    /// The Publora API key approved comments are published with; `None` until one is saved.
+    pub fn publora_key(&self) -> rusqlite::Result<Option<String>> {
+        self.get(Setting::PubloraKey)
+    }
+
+    /// Saves the Publora API key, trimmed; an empty one clears it. A new key may belong to
+    /// another Publora account, whose LinkedIn connections differ, so the chosen connection is
+    /// cleared with it, for the user to choose again.
+    pub fn set_publora_key(&self, key: &str) -> rusqlite::Result<()> {
+        self.clear(Setting::PubloraPlatform)?;
+        match key.trim() {
+            "" => self.clear(Setting::PubloraKey),
+            key => self.set(Setting::PubloraKey, key),
+        }
+    }
+
+    /// The saved Publora key with its middle hidden, like [`apify_token_hint`](Self::apify_token_hint).
+    pub fn publora_key_hint(&self) -> rusqlite::Result<Option<String>> {
+        Ok(self.publora_key()?.as_deref().map(hint))
+    }
+
+    /// The LinkedIn connection to comment as: its id in Publora, "linkedin-Tz9W5i6ZYG"; `None`
+    /// until the user chooses one.
+    pub fn publora_platform(&self) -> rusqlite::Result<Option<String>> {
+        self.get(Setting::PubloraPlatform)
+    }
+
+    pub fn set_publora_platform(&self, platform_id: &str) -> rusqlite::Result<()> {
+        self.set(Setting::PubloraPlatform, platform_id.trim())
+    }
+
+    fn get(&self, key: Setting) -> rusqlite::Result<Option<String>> {
         self.db
             .connection()
             .query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
@@ -65,7 +104,7 @@ impl<'a> Settings<'a> {
             .optional()
     }
 
-    fn set(&self, key: Key, value: &str) -> rusqlite::Result<()> {
+    fn set(&self, key: Setting, value: &str) -> rusqlite::Result<()> {
         self.db.connection().execute(
             "INSERT INTO settings (key, value) VALUES (?1, ?2)
              ON CONFLICT (key) DO UPDATE SET value = excluded.value",
@@ -74,7 +113,7 @@ impl<'a> Settings<'a> {
         Ok(())
     }
 
-    fn clear(&self, key: Key) -> rusqlite::Result<()> {
+    fn clear(&self, key: Setting) -> rusqlite::Result<()> {
         self.db
             .connection()
             .execute("DELETE FROM settings WHERE key = ?1", [key])?;
@@ -186,6 +225,29 @@ mod tests {
 
         db.settings().set_apify_token("   ").unwrap();
         assert_eq!(db.settings().apify_token().unwrap(), None);
+    }
+
+    #[test]
+    fn forgets_the_linkedin_connection_with_the_publora_key() {
+        let db = Database::open_in_memory().unwrap();
+        db.settings().set_publora_key(" sk_publora_1 ").unwrap();
+        db.settings()
+            .set_publora_platform("linkedin-Tz9W5i6ZYG")
+            .unwrap();
+        assert_eq!(
+            db.settings().publora_key().unwrap().as_deref(),
+            Some("sk_publora_1")
+        );
+        assert_eq!(
+            db.settings().publora_platform().unwrap().as_deref(),
+            Some("linkedin-Tz9W5i6ZYG")
+        );
+
+        db.settings().set_publora_key("sk_publora_2").unwrap();
+
+        assert_eq!(db.settings().publora_platform().unwrap(), None);
+        db.settings().set_publora_key("").unwrap();
+        assert_eq!(db.settings().publora_key().unwrap(), None);
     }
 
     #[test]

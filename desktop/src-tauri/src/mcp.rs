@@ -23,6 +23,7 @@ use crate::models::activities::{FeedPage, FeedQuery, Kind};
 use crate::models::feedback::Note;
 use crate::models::leads::Lead;
 use crate::models::proposals::{Proposal, Status as ProposalStatus};
+use crate::publora::Connection as Linkedin;
 use crate::state::{Added, AppState, Error, ProposalCard, RunDetails, Status};
 
 /// What the instructions tell Claude about the app, sent when a client connects.
@@ -114,6 +115,22 @@ pub struct TokenArgs {
     /// The Apify API token, from console.apify.com under Settings, API & Integrations. An empty
     /// string removes the saved one.
     pub token: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PubloraKeyArgs {
+    /// The Publora API key, from app.publora.com under Settings, API. An empty string removes
+    /// the saved one.
+    pub key: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PlatformArgs {
+    /// The LinkedIn connection's id in Publora, "linkedin-Tz9W5i6ZYG", from
+    /// list_publora_connections.
+    pub platform_id: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -210,6 +227,11 @@ pub struct Item {
     /// Everything the Apify actor returned for the activity: engagement counts, images, the
     /// author's headline, the post it was on.
     pub item: serde_json::Value,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct LinkedinConnections {
+    pub connections: Vec<Linkedin>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -363,6 +385,43 @@ impl Server {
     ) -> Result<Json<Done>, String> {
         self.state.set_apify_token(&args.token).map_err(message)?;
         Ok(done("Saved."))
+    }
+
+    #[tool(
+        description = "Saves the Publora API key approved comments are published with, replacing any saved one; an empty key removes it. Clears the chosen LinkedIn connection, to choose again with set_publora_platform. The key can be set but never read back."
+    )]
+    async fn set_publora_key(
+        &self,
+        Parameters(args): Parameters<PubloraKeyArgs>,
+    ) -> Result<Json<Done>, String> {
+        self.state.set_publora_key(&args.key).map_err(message)?;
+        Ok(done(
+            "Saved. Choose the LinkedIn account to comment as with set_publora_platform.",
+        ))
+    }
+
+    #[tool(
+        description = "Lists the LinkedIn accounts connected to the user's Publora account, to choose which one comments. Needs the Publora key saved."
+    )]
+    async fn list_publora_connections(&self) -> Result<Json<LinkedinConnections>, String> {
+        let connections = self.state.publora_connections().await.map_err(message)?;
+        Ok(Json(LinkedinConnections { connections }))
+    }
+
+    #[tool(
+        description = "Chooses the LinkedIn account approved comments are published as, by its platformId from list_publora_connections. Only when the user chooses it."
+    )]
+    async fn set_publora_platform(
+        &self,
+        Parameters(args): Parameters<PlatformArgs>,
+    ) -> Result<Json<Done>, String> {
+        self.state
+            .set_publora_platform(&args.platform_id)
+            .await
+            .map_err(message)?;
+        Ok(done(
+            "Saved. Queued comments are published as this account from now on.",
+        ))
     }
 
     #[tool(
@@ -646,6 +705,9 @@ mod tests {
             "run_now",
             "set_apify_token",
             "set_launch_at_login",
+            "set_publora_key",
+            "list_publora_connections",
+            "set_publora_platform",
         ] {
             assert!(names.iter().any(|name| name == expected), "{expected}");
         }

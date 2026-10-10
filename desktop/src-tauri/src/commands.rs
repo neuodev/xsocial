@@ -24,6 +24,8 @@ use crate::models::leads::Lead;
 use crate::models::messages::Message;
 use crate::models::proposals::{Proposal, Status as ProposalStatus};
 use crate::models::scrapes::Scrape;
+// Publora's LinkedIn connection, renamed apart from MCP's `Connection` above.
+use crate::publora::Connection as Linkedin;
 use crate::state::{Added, AppState, ChatView, Error, ProposalCard, Status};
 use crate::{agent, claude};
 
@@ -224,6 +226,25 @@ pub async fn run_now(state: State<'_, Arc<AppState>>) -> Result<()> {
 #[tauri::command]
 pub async fn set_apify_token(state: State<'_, Arc<AppState>>, token: String) -> Result<()> {
     state.set_apify_token(&token)
+}
+
+#[tauri::command]
+pub async fn set_publora_key(state: State<'_, Arc<AppState>>, key: String) -> Result<()> {
+    state.set_publora_key(&key)
+}
+
+/// The LinkedIn accounts connected to Publora, for the Settings screen to choose from.
+#[tauri::command]
+pub async fn publora_connections(state: State<'_, Arc<AppState>>) -> Result<Vec<Linkedin>> {
+    state.publora_connections().await
+}
+
+#[tauri::command]
+pub async fn set_publora_platform(
+    state: State<'_, Arc<AppState>>,
+    platform_id: String,
+) -> Result<()> {
+    state.set_publora_platform(&platform_id).await
 }
 
 #[tauri::command]

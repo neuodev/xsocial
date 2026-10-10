@@ -19,6 +19,8 @@ mod models;
 mod monitor;
 mod pacing;
 mod prompt;
+mod publisher;
+mod publora;
 mod schedule;
 mod scheduler;
 mod sources;
@@ -35,7 +37,8 @@ use tauri_plugin_autostart::MacosLauncher;
 
 use crate::db::Database;
 use crate::monitor::Monitor;
-use crate::state::{AppState, LoginItem, Notify};
+use crate::publisher::Publisher;
+use crate::state::{AppState, LoginItem, Notify, Wake};
 use crate::writer::Writer;
 
 /// The argument that starts the MCP bridge for Claude Desktop instead of the app (main.rs).
@@ -102,6 +105,9 @@ pub fn run() {
             commands::run_now,
             commands::set_apify_token,
             commands::set_launch_at_login,
+            commands::set_publora_key,
+            commands::publora_connections,
+            commands::set_publora_platform,
             commands::mcp_connection,
             commands::claude_desktop,
             commands::add_to_claude_desktop,
@@ -170,7 +176,14 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         changed();
         woken.wake();
     }));
-    let wake_writer: Notify = Arc::new(move || writer.wake());
+    // The publisher (src/publisher.rs) checks for a due comment every minute by itself; actions
+    // wake it sooner.
+    let changed = notify.clone();
+    let publisher = Publisher::start(db.clone(), move || changed());
+    let wake = Wake {
+        writer: Arc::new(move || writer.wake()),
+        publisher: Arc::new(move || publisher.wake()),
+    };
 
     // The login item follows the setting, which is on until the user turns it off. A failure
     // here (a locked-down machine) must not stop the app.
@@ -180,7 +193,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let _ = login_item(db.settings().launch_at_login()?);
 
     scheduler::start(db.clone(), monitor.clone());
-    let state = Arc::new(AppState::new(db, monitor, notify, wake_writer, login_item));
+    let state = Arc::new(AppState::new(db, monitor, notify, wake, login_item));
     mcp::start(state.clone());
     // If Claude Desktop already has Xsocial but at another path (the app moved), point it here.
     // Never adds it, and a failure (no Claude, an odd config) leaves the app running.
