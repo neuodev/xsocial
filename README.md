@@ -29,23 +29,22 @@ pnpm worker deploy
 
 ## Releasing the desktop app
 
-`.github/workflows/release.yml` builds a universal macOS DMG (Apple Silicon and Intel) and a
-Windows setup `.exe` (installs for the current user, no administrator rights), and uploads
-them to the `xsocial` R2 bucket, served at `https://xsocial.ahmedghait.com`: under
-`desktop/<version>/`, and under fixed names, the links we give users:
+Publish a release on GitHub with the version as its tag, e.g. `v1.2.0`. The tag is the app's
+version: `.github/workflows/release.yml` builds the installers with it (the `version` in
+`desktop/src-tauri/tauri.conf.json` only names development builds), attaches them to the
+release, and uploads them to the `xsocial` R2 bucket, served at
+`https://xsocial.ahmedghait.com`: under `desktop/<version>/`, and under fixed names, the links
+we give users:
 
 - macOS: <https://xsocial.ahmedghait.com/desktop/latest/Xsocial.dmg>
 - Windows: <https://xsocial.ahmedghait.com/desktop/latest/Xsocial-setup.exe>
 
 The upload reads the GitHub environment `production`: its variable `CLOUDFLARE_ACCOUNT_ID` and
-its secret `CLOUDFLARE_API_TOKEN` (a token with "Workers R2 Storage: Edit"). Bump `version` in `desktop/src-tauri/tauri.conf.json`, then tag the commit with it:
+its secret `CLOUDFLARE_API_TOKEN` (a token with "Workers R2 Storage: Edit").
 
-```sh
-git tag desktop-v0.1.0
-git push origin desktop-v0.1.0
-```
-
-"Run workflow" in the Actions tab builds the same installers as artifacts, without uploading.
+The installers are a universal macOS DMG (Apple Silicon and Intel) and a Windows setup `.exe`
+(installs for the current user, no administrator rights). "Run workflow" in the Actions tab
+builds them as artifacts, without publishing them.
 Locally, `pnpm desktop bundle -- --target universal-apple-darwin` builds the DMG (after
 `rustup target add x86_64-apple-darwin`); the Windows installer can only be built on Windows.
 

@@ -1,12 +1,10 @@
-# Builds the desktop installers for macOS and Windows and uploads them to Cloudflare R2, where
-# users download them.
+# Builds the desktop installers for macOS and Windows for every GitHub release, attaches them
+# to the release, and uploads them to Cloudflare R2, where users download them.
 #
-# Start it by pushing a tag named after the version in desktop/src-tauri/tauri.conf.json:
-#
-#   git tag desktop-v0.1.0 && git push origin desktop-v0.1.0
-#
-# or from the Actions tab ("Run workflow"), which builds the installers as downloadable
-# artifacts without uploading them.
+# Start it by publishing a release on GitHub whose tag is the version, `1.2.0` or `v1.2.0`.
+# The tag is the app's version: it overrides the `version` in tauri.conf.json, which only
+# names development builds. "Run workflow" in the Actions tab builds the installers as
+# downloadable artifacts, with that development version, without publishing them.
 #
 # The installers are deliberately not code signed (see "Installing" in the README):
 #
@@ -17,8 +15,8 @@
 name: release
 
 on:
-  push:
-    tags: ["desktop-v*"]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -39,6 +37,9 @@ jobs:
             rust-targets: x86_64-pc-windows-msvc
             installers: desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
 
@@ -59,8 +60,19 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      # A release's tag becomes the app's version, through a config file that Tauri merges
+      # over tauri.conf.json (a file, because JSON on the command line loses its quotes on
+      # its way through pnpm and turbo on Windows). Tag v1.2.0 → {"version":"1.2.0"}.
+      - name: Set the version from the release tag
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          echo "{\"version\":\"${TAG#v}\"}" > "$RUNNER_TEMP/release.json"
+          echo "TAURI_ARGS=--config $RUNNER_TEMP/release.json" >> "$GITHUB_ENV"
+
       # Turbo builds the extension and the shared packages first, then `tauri build`.
-      - run: pnpm desktop bundle -- --target ${{ matrix.target }}
+      - run: pnpm desktop bundle -- --target ${{ matrix.target }} $TAURI_ARGS
 
       - uses: actions/upload-artifact@v4
         with:
@@ -68,21 +80,25 @@ jobs:
           path: ${{ matrix.installers }}
           if-no-files-found: error
 
-  # Uploads the installers to the `xsocial` R2 bucket, twice each: under their version, kept
-  # for good, and under fixed names in `latest/`, the links we give users. For tag
-  # desktop-v0.1.0:
+  # Attaches the installers to the GitHub release, and uploads them to the `xsocial` R2 bucket
+  # twice each: under their version, kept for good, and under fixed names in `latest/`, the
+  # links we give users. For release 1.2.0:
   #
-  #   desktop/0.1.0/Xsocial_0.1.0_universal.dmg   desktop/latest/Xsocial.dmg
-  #   desktop/0.1.0/Xsocial_0.1.0_x64-setup.exe   desktop/latest/Xsocial-setup.exe
+  #   desktop/1.2.0/Xsocial_1.2.0_universal.dmg   desktop/latest/Xsocial.dmg
+  #   desktop/1.2.0/Xsocial_1.2.0_x64-setup.exe   desktop/latest/Xsocial-setup.exe
   #
   # Reads the GitHub environment `production`: its variable CLOUDFLARE_ACCOUNT_ID and its
   # secret CLOUDFLARE_API_TOKEN (a token with "Workers R2 Storage: Edit").
-  release:
-    if: startsWith(github.ref, 'refs/tags/desktop-v')
+  publish:
+    if: github.event_name == 'release'
     needs: bundle
     runs-on: ubuntu-latest
     environment: production
+    permissions:
+      contents: write
     env:
+      TAG: ${{ github.event.release.tag_name }}
+      GH_TOKEN: ${{ github.token }}
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
     steps:
@@ -91,13 +107,16 @@ jobs:
           path: installers
           merge-multiple: true
 
+      - name: Attach to the GitHub release
+        run: gh release upload "$TAG" installers/* --clobber --repo "$GITHUB_REPOSITORY"
+
       - uses: actions/setup-node@v4
         with:
           node-version: 24
 
       - name: Upload to R2
         run: |
-          version="${GITHUB_REF_NAME#desktop-v}"
+          version="${TAG#v}"
 
           # put <file> <key> <cache-control>: the file downloads under its key's own name.
           put() {
