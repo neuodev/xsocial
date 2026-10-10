@@ -1,9 +1,10 @@
 import { Avatar, Button, Notice, Skeleton } from "@xsocial/ui";
 
-import type { Lead } from "@/desktop";
+import type { Lead, Versions } from "@/desktop";
 import { nameFromTitle, profileUrl } from "@/linkedin";
 import { type Lookup, useLookup } from "@/panel/lookup";
 import type { Tab } from "@/panel/tab";
+import { updateAdvice } from "@/versions";
 
 const added = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
@@ -35,6 +36,7 @@ type CardProps = StandingProps & { lookup: Lookup; add: () => void; retry: () =>
 function Card({ lookup, profile, name, add, retry }: CardProps) {
 	if (lookup.state === "loading") return <Loading />;
 	if (lookup.state === "failed") return <Unreachable error={lookup.error} retry={retry} />;
+	if (lookup.state === "outdated") return <Outdated versions={lookup.versions} retry={retry} />;
 	if (lookup.state === "found") return <LeadCard lead={lookup.lead} name={name} />;
 	return <Prospect profile={profile} name={name} adding={lookup.state === "adding"} add={add} />;
 }
@@ -62,6 +64,21 @@ function Unreachable({ error, retry }: { error: string; retry: () => void }) {
 			</Notice>
 			<Button variant="ghost" onClick={retry} className="self-start">
 				Try again
+			</Button>
+		</div>
+	);
+}
+
+// This extension is not the version the app works with, so the panel asks nothing more of the
+// app until it is replaced; "Check again" asks after the user has reloaded it.
+function Outdated({ versions, retry }: { versions: Versions; retry: () => void }) {
+	return (
+		<div className="flex flex-col gap-3">
+			<Notice tone="warning" title="Update the Xsocial extension">
+				{updateAdvice(versions)}
+			</Notice>
+			<Button variant="ghost" onClick={retry} className="self-start">
+				Check again
 			</Button>
 		</div>
 	);

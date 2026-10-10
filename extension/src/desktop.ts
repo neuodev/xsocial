@@ -27,6 +27,18 @@ export const LeadSchema = z.strictObject({
 });
 export type Lead = z.infer<typeof LeadSchema>;
 
+// The extension version the app bundles and the one this extension reported; mirrors
+// `Versions` in src-tauri/src/extension.rs. Only the bundled version works with the app:
+//   { bundled: "0.2.0", installed: "0.2.0", current: true }
+//   { bundled: "0.3.0", installed: "0.2.0", current: false }  (download the app's copy)
+export const VersionsSchema = z.strictObject({
+	// Null when the app was built without an extension in it.
+	bundled: z.string().nullable(),
+	installed: z.string().nullable(),
+	current: z.boolean(),
+});
+export type Versions = z.infer<typeof VersionsSchema>;
+
 // The tools' results, mirroring `Found` and `Added` in src-tauri/src/mcp.rs and state.rs.
 const FoundSchema = z.strictObject({ lead: LeadSchema.nullable() });
 const AddedSchema = z.strictObject({ leads: z.array(LeadSchema), rejected: z.array(z.string()) });
@@ -62,6 +74,8 @@ export type Desktop = {
 	// Whether the connection is gone (the app quit, or never answered); a closed one is
 	// replaced by a new `connect()`.
 	closed: () => boolean;
+	// Reports this extension's version (its manifest's) and hears whether the app works with it.
+	checkVersion: () => Promise<Versions>;
 	findLead: (profile: string) => Promise<Lead | null>;
 	addLead: (profile: string) => Promise<Lead>;
 };
@@ -123,6 +137,10 @@ export function connect(): Desktop {
 
 	return {
 		closed: () => closed !== null,
+		checkVersion: async () => {
+			const version = chrome.runtime.getManifest().version;
+			return VersionsSchema.parse(await call("check_extension", { version }));
+		},
 		findLead: async (profile) => FoundSchema.parse(await call("find_lead", { profile })).lead,
 		addLead: async (profile) => {
 			const added = AddedSchema.parse(await call("add_leads", { profiles: [profile] }));

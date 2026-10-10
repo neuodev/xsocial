@@ -18,6 +18,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::engagement::Revision;
+use crate::extension::Versions;
 use crate::models::activities::{FeedPage, FeedQuery, Kind};
 use crate::models::feedback::Note;
 use crate::models::leads::Lead;
@@ -60,6 +61,13 @@ pub struct AddLeadsArgs {
     /// LinkedIn profile URLs, in any form (with or without https://, a country subdomain,
     /// tracking parameters, a trailing slash): "linkedin.com/in/jane-doe".
     pub profiles: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CheckExtensionArgs {
+    /// The extension's own version, from its manifest: "0.2.0".
+    pub version: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -600,6 +608,29 @@ impl Server {
     }
 
     #[tool(
+        description = "Saves the Xsocial Chrome extension to the user's Downloads folder (\"Xsocial Extension\"), replacing an earlier copy, and returns the steps to load it in Chrome. Its side panel shows whether the LinkedIn profile open in Chrome is a lead, and adds it."
+    )]
+    async fn download_chrome_extension(&self) -> Result<Json<Done>, String> {
+        let folder = self.state.download_extension().map_err(message)?;
+        Ok(done(&format!(
+            "Saved to {}. In Chrome: open chrome://extensions, turn on Developer mode (top right), \
+             click Load unpacked and choose that folder. After a later download, press reload on \
+             the extension's card instead.",
+            folder.display()
+        )))
+    }
+
+    #[tool(
+        description = "For the Xsocial Chrome extension, which calls it when its panel opens: reports the extension's version and answers whether it is the one this app bundles (current). Any other version must be replaced with download_chrome_extension."
+    )]
+    async fn check_extension(
+        &self,
+        Parameters(args): Parameters<CheckExtensionArgs>,
+    ) -> Result<Json<Versions>, String> {
+        Ok(Json(self.state.check_extension(&args.version)))
+    }
+
+    #[tool(
         description = "Turns starting at login on or off. While on, the app starts in the menu bar when the user logs in, so the scheduled runs happen without opening it."
     )]
     async fn set_launch_at_login(
@@ -882,6 +913,8 @@ mod tests {
             "run_now",
             "set_apify_token",
             "set_launch_at_login",
+            "download_chrome_extension",
+            "check_extension",
             "set_publora_key",
             "list_publora_connections",
             "set_publora_platform",

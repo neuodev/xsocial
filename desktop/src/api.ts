@@ -212,6 +212,18 @@ const ClaudeSetupSchema = z.strictObject({
 
 export type ClaudeSetup = z.infer<typeof ClaudeSetupSchema>;
 
+// The Chrome extension version the app bundles and the one last seen in Chrome
+// (src-tauri/src/extension.rs). Only the bundled version is current.
+const ExtensionVersionsSchema = z.strictObject({
+	// Null when this build of the app bundles no extension.
+	bundled: z.string().nullable(),
+	// Null until the extension's panel connects, after the app started.
+	installed: z.string().nullable(),
+	current: z.boolean(),
+});
+
+export type ExtensionVersions = z.infer<typeof ExtensionVersionsSchema>;
+
 export const ScrapeSchema = z.strictObject({
 	id: z.string(),
 	runId: z.string(),
@@ -378,6 +390,9 @@ export const api = {
 	claudeDesktop: () => call(ClaudeSetupSchema, "claude_desktop"),
 	addToClaudeDesktop: () => call(ClaudeSetupSchema, "add_to_claude_desktop"),
 	removeFromClaudeDesktop: () => call(ClaudeSetupSchema, "remove_from_claude_desktop"),
+	extensionVersions: () => call(ExtensionVersionsSchema, "extension_versions"),
+	// Saves the extension to ~/Downloads/Xsocial Extension, shows it in Finder, returns the path.
+	downloadExtension: () => call(z.string(), "download_extension"),
 	openLinkedin: (url: string) => call(z.null(), "open_linkedin", { url }),
 	// Any web page (http or https), for links in the agent's answers.
 	openLink: (url: string) => call(z.null(), "open_link", { url }),

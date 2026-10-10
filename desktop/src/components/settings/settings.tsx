@@ -6,6 +6,7 @@ import { Unavailable } from "@/components/common/unavailable";
 import { ClaudeCode } from "@/components/settings/agent";
 import { Appearance } from "@/components/settings/appearance";
 import { Card } from "@/components/settings/card";
+import { ChromeExtension } from "@/components/settings/extension";
 import { Instructions } from "@/components/settings/instructions";
 import { Knowledge } from "@/components/settings/knowledge";
 import { Publishing } from "@/components/settings/publishing";
@@ -14,7 +15,7 @@ import { type Loaded, useCommand } from "@/hooks/command";
 
 // The Settings screen: the Apify token, publishing through Publora, starting at login, what the
 // AI engine knows about the user (their instructions and material), the window's theme, the AI
-// engine itself (which writes the proposals), and connecting Claude Desktop.
+// engine itself (which writes the proposals), connecting Claude Desktop, and the Chrome extension.
 export function Settings({ status, onChanged }: { status: Loaded<Status>; onChanged: () => void }) {
 	const [knowledge] = useCommand(api.knowledge);
 	return (
@@ -25,6 +26,7 @@ export function Settings({ status, onChanged }: { status: Loaded<Status>; onChan
 			<Appearance />
 			<ClaudeCode />
 			<ConnectClaude />
+			<ChromeExtension />
 		</Page>
 	);
 }

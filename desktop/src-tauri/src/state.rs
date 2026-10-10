@@ -14,6 +14,7 @@ use serde::{Serialize, Serializer};
 use crate::assistant::{Assistant, Busy};
 use crate::db::{self, Database};
 use crate::engagement::{self, Revision};
+use crate::extension::{Extension, Versions};
 use crate::knowledge::{self, Knowledge};
 use crate::models::activities::{Activity, FeedPage, FeedQuery};
 use crate::models::chats::Chat;
@@ -47,6 +48,8 @@ pub struct AppState {
     notify: Notify,
     wake: Wake,
     login_item: LoginItem,
+    /// The Chrome extension bundled in the app, copied to Downloads on request (src/extension.rs).
+    extension: Extension,
 }
 
 /// Wakes the background workers when an action gives them something to do sooner than they
@@ -189,6 +192,7 @@ impl AppState {
         notify: Notify,
         wake: Wake,
         login_item: LoginItem,
+        extension: Extension,
     ) -> Self {
         let assistant = Assistant::new(db.clone(), knowledge.clone(), notify.clone());
         Self {
@@ -199,11 +203,36 @@ impl AppState {
             notify,
             wake,
             login_item,
+            extension,
         }
     }
 
     pub fn leads(&self) -> Result<Vec<Lead>, Error> {
         Ok(self.db.leads().list()?)
+    }
+
+    /// Copies the Chrome extension bundled in the app to `~/Downloads/Xsocial Extension`, for
+    /// Chrome's "Load unpacked", and returns that folder. Doing it again updates the copy in
+    /// place.
+    pub fn download_extension(&self) -> Result<PathBuf, Error> {
+        self.extension
+            .download()
+            .map_err(|error| Error(format!("could not save the Chrome extension: {error}")))
+    }
+
+    /// The Chrome extension version the app bundles, and the one last seen in Chrome.
+    pub fn extension_versions(&self) -> Versions {
+        self.extension.versions()
+    }
+
+    /// The extension in Chrome reporting its version when its panel connects; says whether it
+    /// is the one this app works with. The window refreshes when the version it shows changed.
+    pub fn check_extension(&self, version: &str) -> Versions {
+        let (versions, changed) = self.extension.report(version);
+        if changed {
+            (self.notify)();
+        }
+        versions
     }
 
     /// The lead on the list for the LinkedIn profile at `url`, in any form; `None` when that
@@ -738,8 +767,16 @@ pub mod tests {
             notify,
             Wake::none(),
             login_item,
+            extension(),
         );
         (app, refreshes)
+    }
+
+    // No extension bundled, and a Downloads folder of its own under the system's temporary
+    // folder; src/extension.rs tests the copying itself.
+    fn extension() -> Extension {
+        let root = std::env::temp_dir().join(format!("xsocial-app-{}", crate::db::new_id()));
+        Extension::new(root.join("bundled"), root.join("Downloads"))
     }
 
     // A knowledge folder of its own under the system's temporary folder.
@@ -887,6 +924,7 @@ pub mod tests {
             Arc::new(|| {}),
             Wake::none(),
             refused,
+            extension(),
         );
 
         assert_eq!(app.set_launch_at_login(false).unwrap_err().0, "not allowed");

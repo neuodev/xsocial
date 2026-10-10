@@ -14,6 +14,7 @@ mod claude;
 mod commands;
 mod db;
 mod engagement;
+mod extension;
 mod ipc;
 mod knowledge;
 mod mcp;
@@ -38,6 +39,7 @@ use tauri::{App, AppHandle, Emitter, Manager, RunEvent, Theme, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 
 use crate::db::Database;
+use crate::extension::Extension;
 use crate::knowledge::Knowledge;
 use crate::monitor::Monitor;
 use crate::publisher::Publisher;
@@ -137,6 +139,8 @@ pub fn run() {
             commands::claude_desktop,
             commands::add_to_claude_desktop,
             commands::remove_from_claude_desktop,
+            commands::extension_versions,
+            commands::download_extension,
             commands::open_linkedin,
             commands::open_link,
             commands::proposals,
@@ -224,9 +228,15 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         Arc::new(move |enabled| commands::apply_launch_at_login(&handle, enabled));
     let _ = login_item(db.settings().launch_at_login()?);
 
+    // The Chrome extension ships inside the app (`bundle.resources` in tauri.conf.json).
+    let extension = Extension::new(
+        app.path().resource_dir()?.join("extension"),
+        app.path().download_dir()?,
+    );
+
     scheduler::start(db.clone(), monitor.clone());
     let state = Arc::new(AppState::new(
-        db, monitor, knowledge, notify, wake, login_item,
+        db, monitor, knowledge, notify, wake, login_item, extension,
     ));
     mcp::start(state.clone());
     // If Claude Desktop already has Xsocial but at another path (the app moved), point it here.

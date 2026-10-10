@@ -17,6 +17,7 @@ use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
+use crate::extension::Versions;
 use crate::knowledge;
 use crate::mcp::{self, Connection};
 use crate::models::activities::{FeedPage, FeedQuery};
@@ -382,6 +383,22 @@ pub fn apply_launch_at_login(app: &AppHandle, enabled: bool) -> std::result::Res
         autolaunch.disable()
     };
     applied.map_err(|error| format!("could not change the login item: {error}"))
+}
+
+/// The Chrome extension version the app bundles and the one last seen in Chrome, for Settings.
+#[tauri::command]
+pub async fn extension_versions(state: State<'_, Arc<AppState>>) -> Result<Versions> {
+    Ok(state.extension_versions())
+}
+
+/// Saves the Chrome extension to `~/Downloads/Xsocial Extension` and shows it in Finder (or
+/// Explorer), ready for Chrome's "Load unpacked"; returns the folder's path for the steps the
+/// window shows. A folder that cannot be shown is still saved, so that failure is ignored.
+#[tauri::command]
+pub async fn download_extension(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<String> {
+    let folder = state.download_extension()?;
+    let _ = app.opener().reveal_item_in_dir(&folder);
+    Ok(folder.to_string_lossy().into_owned())
 }
 
 /// Opens a LinkedIn page in the default browser. Only LinkedIn links: the window has no reason

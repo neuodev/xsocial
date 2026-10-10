@@ -119,15 +119,23 @@ programmers. When writing or changing Rust:
 - Every action lives once, on `AppState` (`state.rs`). The window's commands (`commands.rs`)
   and the MCP tools (`mcp.rs`) are thin wrappers over it, so a feature added for one is added
   for both: give a new window command its MCP tool, so Claude keeps full visibility.
-- MCP is for Claude Desktop (chat and Cowork) only. The app serves it on a private channel only
-  this user can open (`ipc.rs`: a 0600 Unix socket, or a named pipe on Windows), never on the
-  network; `xsocial --mcp` (`bridge.rs`) pipes Claude's stdio into it, starting the app if it is
-  not running. Secrets (the Apify token) never leave the native side in full, to the window or
+- MCP is for Claude Desktop (chat and Cowork) and the Chrome extension only. The app serves it
+  on a private channel only this user can open (`ipc.rs`: a 0600 Unix socket, or a named pipe on
+  Windows), never on the network; `xsocial --mcp` (`bridge.rs`) pipes Claude's stdio into it,
+  and Chrome starts the same executable as the extension's native messaging host (`chrome.rs`),
+  each starting the app if it is not running. Secrets (the Apify token) never leave the native side in full, to the window or
   to MCP: only `hint()`s of them.
 - Errors not tied to one field show as toasts (`toast()` in `desktop/src/toasts.ts`);
   `useCommand` and `attempt` raise them for you.
 - Every Rust change passes `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and
   `cargo test` in `desktop/src-tauri`.
+- The app bundles the built extension (`bundle.resources` in `tauri.conf.json`), so
+  `extension/dist` must exist before any `cargo` command: turbo builds it first for every
+  `pnpm desktop …` task; run `pnpm extension build` once before calling `cargo` directly.
+- The app works with exactly the extension version it bundles: the `version` in
+  `extension/public/manifest.json`, the only place it is written. Bump it in every change to
+  the extension, so the panel of an older copy in Chrome asks the user to download the new one
+  (`extension.rs`, `check_extension`).
 
 ## Design
 
