@@ -9,7 +9,7 @@ import { Proposals } from "@/components/proposals/proposals";
 import { Runs } from "@/components/runs/runs";
 import { Settings } from "@/components/settings/settings";
 import { Toasts } from "@/components/toasts";
-import { AgentContext } from "@/hooks/agent";
+import { AgentContext, type AskRequest } from "@/hooks/agent";
 import { type Loaded, useCommand } from "@/hooks/command";
 
 // The window: the header over the screen picked in it, and the Xsocial agent's panel, which any
@@ -21,10 +21,16 @@ export function App() {
 	const [agent, setAgent] = useState<AgentState>(CLOSED);
 
 	// With a draft: a new chat, the draft in its box. Without: the chat the user was in.
-	const ask = useCallback((draft?: string) => {
+	const ask = useCallback((request?: AskRequest) => {
 		setAgent((current) => {
-			if (draft === undefined) return { ...current, open: true };
-			return { open: true, chatId: null, draft, draftKey: current.draftKey + 1 };
+			if (request === undefined) return { ...current, open: true };
+			return {
+				open: true,
+				chatId: null,
+				draft: request.draft,
+				proposalId: request.proposalId,
+				draftKey: current.draftKey + 1,
+			};
 		});
 	}, []);
 

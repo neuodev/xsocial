@@ -8,7 +8,7 @@ import {
 	type ProposalCard,
 	type Proposal as ProposalData,
 } from "@/api";
-import { AgentIcon } from "@/components/agent/panel";
+import { AgentIcon } from "@/components/agent/icon";
 import { Button } from "@/components/common/button";
 import { Clamped } from "@/components/common/clamped";
 import { Skeleton } from "@/components/common/skeleton";
@@ -171,7 +171,11 @@ function ReviewActions({
 			<Button variant="ghost" disabled={empty} onClick={() => approve(true)}>
 				Post now
 			</Button>
-			<Button variant="ghost" className="flex items-center gap-1.5" onClick={() => ask(draft)}>
+			<Button
+				variant="ghost"
+				className="flex items-center gap-1.5"
+				onClick={() => ask({ draft, proposalId: proposal.id })}
+			>
 				<AgentIcon />
 				Revise with Xsocial
 			</Button>

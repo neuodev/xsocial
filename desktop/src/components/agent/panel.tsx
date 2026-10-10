@@ -2,19 +2,28 @@ import { History, Plus, Sparkles, X } from "lucide-react";
 import { useState } from "react";
 import { Chats } from "@/components/agent/chats";
 import { Conversation } from "@/components/agent/conversation";
+import { AgentIcon } from "@/components/agent/icon";
 import { IconButton } from "@/components/common/button";
 
 // Where the panel stands: open or not, on which chat (null: a new one, created when the user first
-// sends), and the draft its message box starts with. `draftKey` changes with every new draft, so
-// asking twice with the same words still resets the box.
+// sends), the draft its message box starts with, and the proposal attached to that first message
+// (when the user asked to revise one). `draftKey` changes with every new draft, so asking twice
+// with the same words still resets the box.
 export type AgentState = {
 	open: boolean;
 	chatId: string | null;
 	draft: string;
+	proposalId: string | null;
 	draftKey: number;
 };
 
-export const CLOSED: AgentState = { open: false, chatId: null, draft: "", draftKey: 0 };
+export const CLOSED: AgentState = {
+	open: false,
+	chatId: null,
+	draft: "",
+	proposalId: null,
+	draftKey: 0,
+};
 
 // The Xsocial agent's panel: a column on the right of the window, over the screen, on every screen.
 // It shows one chat at a time, or the list of chats to pick one from. The agent is Claude with
@@ -31,7 +40,7 @@ export function AgentPanel({
 
 	function open(chatId: string | null) {
 		setListing(false);
-		onChange({ ...state, chatId, draft: "", draftKey: state.draftKey + 1 });
+		onChange({ ...state, chatId, draft: "", proposalId: null, draftKey: state.draftKey + 1 });
 	}
 
 	return (
@@ -64,7 +73,7 @@ export function AgentPanel({
 				listing={listing}
 				state={state}
 				onOpen={open}
-				onStarted={(chatId) => onChange({ ...state, chatId })}
+				onStarted={(chatId) => onChange({ ...state, chatId, proposalId: null })}
 			/>
 		</aside>
 	);
@@ -86,11 +95,6 @@ function Launcher({ onOpen }: { onOpen: () => void }) {
 	);
 }
 
-// The agent's mark, in the launcher. One place to change it.
-export function AgentIcon() {
-	return <Sparkles aria-hidden="true" className="size-5" />;
-}
-
 function Body({
 	listing,
 	state,
@@ -108,6 +112,7 @@ function Body({
 			key={`${state.chatId}-${state.draftKey}`}
 			chatId={state.chatId}
 			draft={state.draft}
+			proposalId={state.proposalId}
 			onStarted={onStarted}
 		/>
 	);

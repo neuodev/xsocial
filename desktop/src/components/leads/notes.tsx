@@ -26,7 +26,9 @@ export function LeadNotes({ lead }: { lead: Lead }) {
 				<Button
 					variant="ghost"
 					className="ms-auto flex items-center gap-1.5"
-					onClick={() => ask(`Help me improve my notes about ${name}.`)}
+					onClick={() =>
+						ask({ draft: `Help me improve my notes about ${name}.`, proposalId: null })
+					}
 				>
 					<Sparkles aria-hidden="true" className="size-4" />
 					Improve with Xsocial

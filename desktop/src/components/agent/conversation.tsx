@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from "react";
 
 import { api, attempt, type ChatView, type Message } from "@/api";
 import { Markdown } from "@/components/agent/markdown";
+import { ProposalInChat } from "@/components/agent/proposal";
+import { ToolCall } from "@/components/agent/tool";
 import { Skeleton } from "@/components/common/skeleton";
 import { Unavailable } from "@/components/common/unavailable";
 import { useCommand } from "@/hooks/command";
@@ -16,24 +18,37 @@ const SUGGESTIONS = [
 
 // One chat: its messages, then the box to write the next one. A new chat (`chatId` null) is only
 // created when its first message is sent, so opening the panel leaves no empty chats behind.
+// `proposalId` is attached to a new chat's first message: the proposal the user asked to revise.
 export function Conversation({
 	chatId,
 	draft,
+	proposalId,
 	onStarted,
 }: {
 	chatId: string | null;
 	draft: string;
+	proposalId: string | null;
 	onStarted: (chatId: string) => void;
 }) {
-	if (chatId === null) return <NewChat draft={draft} onStarted={onStarted} />;
+	if (chatId === null) {
+		return <NewChat draft={draft} proposalId={proposalId} onStarted={onStarted} />;
+	}
 	return <Existing chatId={chatId} draft={draft} />;
 }
 
-function NewChat({ draft, onStarted }: { draft: string; onStarted: (chatId: string) => void }) {
+function NewChat({
+	draft,
+	proposalId,
+	onStarted,
+}: {
+	draft: string;
+	proposalId: string | null;
+	onStarted: (chatId: string) => void;
+}) {
 	async function send(text: string) {
 		return attempt(async () => {
 			const chat = await api.startChat();
-			await api.sendMessage({ chatId: chat.id, text });
+			await api.sendMessage({ chatId: chat.id, text, proposalId });
 			onStarted(chat.id);
 		});
 	}
@@ -41,13 +56,30 @@ function NewChat({ draft, onStarted }: { draft: string; onStarted: (chatId: stri
 	return (
 		<>
 			<div className="flex flex-1 flex-col justify-end gap-2 overflow-y-auto p-4">
-				<p className="text-body-md text-ink">
-					Ask anything about your leads, their activity and the suggested comments, or ask for
-					something to be done.
-				</p>
-				<Suggestions onPick={send} />
+				<Opening proposalId={proposalId} onPick={send} />
 			</div>
 			<Composer draft={draft} answering={false} onSend={send} />
+		</>
+	);
+}
+
+// A new chat about a proposal opens on its card, to revise together; any other on what the agent
+// can do, with a few questions to start from.
+function Opening({
+	proposalId,
+	onPick,
+}: {
+	proposalId: string | null;
+	onPick: (text: string) => void;
+}) {
+	if (proposalId !== null) return <ProposalInChat proposalId={proposalId} />;
+	return (
+		<>
+			<p className="text-body-md text-ink">
+				Ask anything about your leads, their activity and the suggested comments, or ask for
+				something to be done.
+			</p>
+			<Suggestions onPick={onPick} />
 		</>
 	);
 }
@@ -76,7 +108,7 @@ function Existing({ chatId, draft }: { chatId: string; draft: string }) {
 	const [view] = useCommand(() => api.chat(chatId), chatId);
 
 	async function send(text: string) {
-		return attempt(() => api.sendMessage({ chatId, text }));
+		return attempt(() => api.sendMessage({ chatId, text, proposalId: null }));
 	}
 
 	if (view.state === "loading") return <ChatSkeleton />;
@@ -111,23 +143,42 @@ function Messages({ view }: { view: ChatView }) {
 	);
 }
 
-// The user's messages on a soft grey block at the end of the line, Claude's as formatted Markdown,
-// and why Claude could not answer in the error red. Text in any language lays itself out.
+// One message, by who it is from: the user's on a soft grey block at the end of the line, under
+// the card of the proposal it carries; a tool the agent called as a line with its status, which
+// opens to what it was given, and the card of the proposal it read or rewrote; the agent's answer
+// as formatted Markdown; why it could not answer in the error red. Text in any language lays
+// itself out.
 function Bubble({ message }: { message: Message }) {
 	if (message.role === "user") {
 		return (
-			<p
-				dir="auto"
-				className="max-w-[85%] self-end whitespace-pre-wrap rounded-md bg-hairline-soft px-3 py-2 text-body-md text-ink"
-			>
-				{message.text}
-			</p>
+			<div className="flex flex-col gap-2">
+				<Carried proposalId={message.proposalId} />
+				<p
+					dir="auto"
+					className="max-w-[85%] self-end whitespace-pre-wrap rounded-md bg-hairline-soft px-3 py-2 text-body-md text-ink"
+				>
+					{message.text}
+				</p>
+			</div>
+		);
+	}
+	if (message.role === "tool") {
+		return (
+			<div className="flex flex-col gap-2">
+				<ToolCall message={message} />
+				<Carried proposalId={message.toolStatus === "done" ? message.proposalId : null} />
+			</div>
 		);
 	}
 	if (message.role === "error") {
 		return <p className="text-body-sm text-error">{message.text}</p>;
 	}
 	return <Markdown text={message.text} />;
+}
+
+function Carried({ proposalId }: { proposalId: string | null }) {
+	if (proposalId === null) return null;
+	return <ProposalInChat proposalId={proposalId} />;
 }
 
 // Claude's answer on its way: a few lines in its shape. Answers that use tools can take a minute.

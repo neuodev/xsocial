@@ -240,9 +240,16 @@ export type Chat = z.infer<typeof ChatSchema>;
 const MessageSchema = z.strictObject({
 	id: z.string(),
 	chatId: z.string(),
-	// `error`: why Claude could not answer the message before it.
-	role: z.enum(["user", "claude", "error"]),
+	// `claude`: the agent's answer; `error`: why it could not answer the message before it;
+	// `tool`: a tool it called while answering, whose name is the text.
+	role: z.enum(["user", "claude", "error", "tool"]),
 	text: z.string(),
+	// What the agent gave the tool, any JSON; only for a tool. Shown as it is, never interpreted.
+	toolInput: z.json().nullable(),
+	// Only for a tool.
+	toolStatus: z.enum(["running", "done", "failed"]).nullable(),
+	// The proposal it carries, shown as its card.
+	proposalId: z.string().nullable(),
 	createdAt: z.int(),
 });
 
@@ -291,6 +298,7 @@ export const api = {
 	proposals: (status: ProposalStatus) => call(z.array(ProposalCardSchema), "proposals", { status }),
 	activityProposal: (activityId: string) =>
 		call(ProposalSchema.nullable(), "activity_proposal", { activityId }),
+	proposal: (id: string) => call(ProposalCardSchema.nullable(), "proposal", { id }),
 	// Queued a random 20 to 90 minutes after the comments already queued, or due at once with
 	// `now`.
 	approveProposal: (approval: { id: string; text: string; now: boolean }) =>
@@ -305,7 +313,8 @@ export const api = {
 	startChat: () => call(ChatSchema, "start_chat"),
 	chat: (id: string) => call(ChatViewSchema.nullable(), "chat", { id }),
 	// The agent's answer arrives later, with the `monitor-changed` event.
-	sendMessage: (message: { chatId: string; text: string }) =>
+	// With `proposalId`, the message carries that proposal and the agent is given all of it.
+	sendMessage: (message: { chatId: string; text: string; proposalId: string | null }) =>
 		call(MessageSchema, "send_message", message),
 	deleteChat: (id: string) => call(z.boolean(), "delete_chat", { id }),
 };
