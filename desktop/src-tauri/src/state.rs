@@ -154,6 +154,8 @@ pub struct Status {
     pub unseen_activities: i64,
     /// How many proposals wait for the user's review: the Proposals tab's count.
     pub to_review: i64,
+    /// This copy of the app's version, "0.1.0", as Cargo.toml sets it when it is built.
+    pub version: &'static str,
 }
 
 /// A chat with the Xsocial agent, its messages oldest first, and whether Claude is answering in
@@ -338,6 +340,7 @@ impl AppState {
             leads: self.db.leads().list()?.len(),
             unseen_activities: self.db.activities().unseen()?,
             to_review: self.db.proposals().count(ProposalStatus::Proposed)?,
+            version: env!("CARGO_PKG_VERSION"),
         })
     }
 
@@ -899,6 +902,17 @@ pub mod tests {
         assert!(status.next_run_at.is_some());
         let json = serde_json::to_string(&status).unwrap();
         assert!(!json.contains("mNoP6x") && !json.contains("AWuXzYq"));
+    }
+
+    #[test]
+    fn reports_the_version_cargo_built() {
+        let (app, _) = app();
+
+        let status = serde_json::to_value(app.status(1).unwrap()).unwrap();
+
+        // The version in Cargo.toml, "0.1.0", sent to the window and MCP as `version`.
+        assert_eq!(status["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(status["version"].as_str().unwrap().split('.').count(), 3);
     }
 
     #[test]
