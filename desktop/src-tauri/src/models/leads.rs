@@ -66,6 +66,26 @@ impl<'a> Leads<'a> {
             .optional()
     }
 
+    /// The lead on the list for the profile at `url`, in any form `canonical_url` accepts:
+    /// "https://eg.linkedin.com/in/Jane-Doe/" finds the lead added as "linkedin.com/in/jane-doe".
+    /// `None` when that profile is not on the list (never added, or removed), or `url` is not a
+    /// person's profile.
+    pub fn find(&self, url: &str) -> rusqlite::Result<Option<Lead>> {
+        use rusqlite::OptionalExtension;
+
+        let Some(linkedin_url) = canonical_url(url) else {
+            return Ok(None);
+        };
+        self.db
+            .connection()
+            .query_row(
+                "SELECT * FROM leads WHERE linkedin_url = ?1 AND removed_at IS NULL",
+                [linkedin_url],
+                Lead::from_row,
+            )
+            .optional()
+    }
+
     /// Puts the profile at `url` on the list, in its canonical form, and returns its lead.
     /// Adding a profile that is already on the list returns the same lead; adding one that was
     /// removed puts it back, with its history. `None` when `url` is not a person's profile.
@@ -244,6 +264,25 @@ mod tests {
         assert_eq!(lead.name, None);
         assert_eq!(db.leads().list().unwrap(), vec![lead.clone()]);
         assert_eq!(db.leads().get(&lead.id).unwrap(), Some(lead));
+    }
+
+    #[test]
+    fn finds_a_lead_by_any_form_of_its_url() {
+        let db = Database::open_in_memory().unwrap();
+        let jane = db.leads().add("linkedin.com/in/jane-doe").unwrap().unwrap();
+        let john = db.leads().add("linkedin.com/in/john").unwrap().unwrap();
+        db.leads().remove(&john.id).unwrap();
+
+        let find = |url: &str| db.leads().find(url).unwrap();
+
+        assert_eq!(find("https://eg.linkedin.com/in/Jane-Doe/?x=1"), Some(jane));
+        assert_eq!(find("https://www.linkedin.com/in/someone-else"), None);
+        assert_eq!(find("https://www.linkedin.com/in/john"), None, "removed");
+        assert_eq!(
+            find("https://www.linkedin.com/feed/"),
+            None,
+            "not a profile"
+        );
     }
 
     #[test]

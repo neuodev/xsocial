@@ -14,6 +14,16 @@ fn main() -> ExitCode {
             }
         };
     }
+    // Chrome starting the native messaging host for the Xsocial extension's side panel.
+    if xsocial_lib::is_chrome_host() {
+        return match xsocial_lib::run_chrome_host() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("xsocial (chrome host): {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     xsocial_lib::run();
     ExitCode::SUCCESS
 }

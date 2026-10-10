@@ -39,7 +39,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 // A connection to the running app, starting it first if it is not running.
-async fn reach_app() -> io::Result<Box<dyn ipc::Stream>> {
+pub(crate) async fn reach_app() -> io::Result<Box<dyn ipc::Stream>> {
     if let Ok(app) = ipc::connect().await {
         return Ok(app);
     }

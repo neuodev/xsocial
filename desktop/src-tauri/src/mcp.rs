@@ -64,6 +64,13 @@ pub struct AddLeadsArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FindLeadArgs {
+    /// A LinkedIn profile URL, in any form: "https://eg.linkedin.com/in/jane-doe/".
+    pub profile: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RemoveLeadArgs {
     /// The lead's id, or their LinkedIn profile URL in any form.
     pub lead: String,
@@ -264,6 +271,12 @@ pub struct Leads {
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
+pub struct Found {
+    /// Null when the profile is not on the list.
+    pub lead: Option<Lead>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
 pub struct Removed {
     /// False when no lead on the list matched.
     pub removed: bool,
@@ -329,6 +342,17 @@ impl Server {
     async fn list_leads(&self) -> Result<Json<Leads>, String> {
         let leads = self.state.leads().map_err(message)?;
         Ok(Json(Leads { leads }))
+    }
+
+    #[tool(
+        description = "Whether a LinkedIn profile is on the list of leads: its lead when it is, null when it is not (never added, or removed)."
+    )]
+    async fn find_lead(
+        &self,
+        Parameters(args): Parameters<FindLeadArgs>,
+    ) -> Result<Json<Found>, String> {
+        let lead = self.state.find_lead(&args.profile).map_err(message)?;
+        Ok(Json(Found { lead }))
     }
 
     #[tool(
@@ -849,6 +873,7 @@ mod tests {
         for expected in [
             "get_status",
             "list_leads",
+            "find_lead",
             "add_leads",
             "remove_lead",
             "get_activity",
@@ -887,8 +912,16 @@ mod tests {
             .unwrap();
         let Json(listed) = server.list_leads().await.unwrap();
 
+        let Json(found) = server
+            .find_lead(Parameters(FindLeadArgs {
+                profile: "https://eg.linkedin.com/in/Jane/".into(),
+            }))
+            .await
+            .unwrap();
+
         assert_eq!(added.rejected, ["acme.com"]);
         assert_eq!(listed.leads.len(), 1);
+        assert_eq!(found.lead, listed.leads.first().cloned());
         assert_eq!(*refreshes.lock().unwrap(), 1);
     }
 

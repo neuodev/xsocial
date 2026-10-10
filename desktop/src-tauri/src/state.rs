@@ -206,6 +206,12 @@ impl AppState {
         Ok(self.db.leads().list()?)
     }
 
+    /// The lead on the list for the LinkedIn profile at `url`, in any form; `None` when that
+    /// profile is not on the list. The Chrome extension asks this for the profile you are on.
+    pub fn find_lead(&self, url: &str) -> Result<Option<Lead>, Error> {
+        Ok(self.db.leads().find(url)?)
+    }
+
     /// Adds every profile in `text`: one per line, or separated by spaces or commas, as pasted
     /// from a spreadsheet. A profile already on the list comes back as it is; blank entries are
     /// ignored.

@@ -9,6 +9,7 @@ mod agent;
 mod apify;
 mod assistant;
 mod bridge;
+mod chrome;
 mod claude;
 mod commands;
 mod db;
@@ -49,6 +50,16 @@ pub const MCP_FLAG: &str = bridge::FLAG;
 /// Serves MCP over stdio, forwarding to the running app (bridge.rs).
 pub fn run_mcp_bridge() -> Result<(), Box<dyn std::error::Error>> {
     bridge::run()
+}
+
+/// Whether Chrome started this process for the Xsocial extension (chrome.rs).
+pub fn is_chrome_host() -> bool {
+    chrome::is_launched_by_chrome()
+}
+
+/// Relays the Chrome extension's native messages to the running app (chrome.rs).
+pub fn run_chrome_host() -> Result<(), Box<dyn std::error::Error>> {
+    chrome::run()
 }
 
 /// Passed by the login item, so an app started at login stays in the tray instead of opening
@@ -221,6 +232,9 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // If Claude Desktop already has Xsocial but at another path (the app moved), point it here.
     // Never adds it, and a failure (no Claude, an odd config) leaves the app running.
     let _ = claude::refresh();
+    // Lets the Chrome extension start this executable; a failure only leaves the extension's
+    // panel unable to reach the app, which it says.
+    let _ = chrome::register();
     app.manage(state);
     tray(app)?;
 
