@@ -43,15 +43,15 @@ git push origin desktop-v0.1.0
 Locally, `pnpm desktop bundle -- --target universal-apple-darwin` builds the DMG (after
 `rustup target add x86_64-apple-darwin`); the Windows installer can only be built on Windows.
 
-Until the app is code signed, users see a warning on first launch:
+### Installing
 
-- **macOS**: set the repository secrets `APPLE_CERTIFICATE` (a base64 "Developer ID
-  Application" .p12), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`,
-  `APPLE_PASSWORD` (an app-specific password) and `APPLE_TEAM_ID`, and the workflow signs and
-  notarizes the app. Without them it is ad-hoc signed, and users must open it once from
-  System Settings → Privacy & Security → "Open Anyway".
-- **Windows**: SmartScreen shows "Windows protected your PC" (More info → Run anyway) until
-  the installer is signed, e.g. with Azure Trusted Signing through `bundle.windows.signCommand`.
+The installers are not code signed: our users are few and allow the app once by hand.
+
+- **macOS**: open the DMG and drag Xsocial to Applications. The first launch is blocked
+  ("Apple could not verify…"); click Done, then System Settings → Privacy & Security →
+  "Open Anyway" next to Xsocial, and confirm. Later launches open normally.
+- **Windows**: run the setup `.exe`. SmartScreen shows "Windows protected your PC"; click
+  More info → Run anyway.
 
 Working agreements (commits, code style, dependencies) are in [AGENTS.md](AGENTS.md); the
 design system is in [DESIGN.md](DESIGN.md).
