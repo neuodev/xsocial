@@ -10,10 +10,14 @@ use chrono::Local;
 use schemars::JsonSchema;
 use serde::{Serialize, Serializer};
 
+use crate::assistant::{Assistant, Busy};
 use crate::db::{self, Database};
+use crate::engagement::{self, Revision};
 use crate::models::activities::{Activity, FeedPage, FeedQuery};
+use crate::models::chats::Chat;
 use crate::models::feedback::Note;
 use crate::models::leads::{Lead, canonical_url};
+use crate::models::messages::{Message, Role};
 use crate::models::proposals::{Proposal, Status as ProposalStatus};
 use crate::models::runs::Run;
 use crate::models::scrapes::Scrape;
@@ -31,6 +35,8 @@ pub type LoginItem = Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>;
 pub struct AppState {
     pub db: Arc<Database>,
     pub monitor: Arc<Monitor>,
+    /// The Xsocial agent, which answers the user's chats (src/assistant.rs).
+    assistant: Arc<Assistant>,
     notify: Notify,
     /// Wakes the proposal writer (src/writer.rs), after a proposal is sent back to be written.
     wake_writer: Notify,
@@ -57,6 +63,12 @@ impl Serialize for Error {
 impl From<rusqlite::Error> for Error {
     fn from(error: rusqlite::Error) -> Self {
         Self(format!("the database failed: {error}"))
+    }
+}
+
+impl From<Busy> for Error {
+    fn from(_: Busy) -> Self {
+        Self("Claude is still answering your last message".to_string())
     }
 }
 
@@ -99,6 +111,16 @@ pub struct Status {
     pub to_review: i64,
 }
 
+/// A chat with the Xsocial agent, its messages oldest first, and whether Claude is answering in
+/// it now (the window shows that it is typing, and holds the next message until it is done).
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatView {
+    pub chat: Chat,
+    pub messages: Vec<Message>,
+    pub answering: bool,
+}
+
 /// A proposal with the activity it answers, for showing them together. `activity` is `None`
 /// only if the activity was deleted, which the app never does.
 #[derive(Debug, Serialize, JsonSchema)]
@@ -125,9 +147,11 @@ impl AppState {
         wake_writer: Notify,
         login_item: LoginItem,
     ) -> Self {
+        let assistant = Assistant::new(db.clone(), notify.clone());
         Self {
             db,
             monitor,
+            assistant,
             notify,
             wake_writer,
             login_item,
@@ -322,13 +346,8 @@ impl AppState {
 
     /// Teaches Claude something about engaging with a lead, used for every proposal for them
     /// from now on.
-    pub fn add_feedback(
-        &self,
-        lead_id: &str,
-        text: &str,
-        proposal_id: Option<&str>,
-    ) -> Result<Note, Error> {
-        let Some(note) = self.db.feedback().add(lead_id, text, proposal_id)? else {
+    pub fn add_feedback(&self, lead_id: &str, text: &str) -> Result<Note, Error> {
+        let Some(note) = self.db.feedback().add(lead_id, text)? else {
             return Err(Error("a note needs some text".to_string()));
         };
         (self.notify)();
@@ -340,6 +359,83 @@ impl AppState {
         let removed = self.db.feedback().remove(id)?;
         (self.notify)();
         Ok(removed)
+    }
+
+    /// Rewrites a note about a lead, by hand in the window or by Claude.
+    pub fn update_feedback(&self, id: &str, text: &str) -> Result<Note, Error> {
+        let Some(note) = self.db.feedback().update(id, text)? else {
+            return Err(Error(
+                "no note with this id, or no text: to forget a note, remove it".to_string(),
+            ));
+        };
+        (self.notify)();
+        Ok(note)
+    }
+
+    /// Replaces the choices of a proposal waiting for the user with three Claude rewrote at their
+    /// request in a chat, its pick marked. Refused, with why, when the choices break the shape
+    /// rules (three, a pick among them, none empty or too long) or the proposal is no longer
+    /// waiting for the user.
+    pub fn revise_proposal(&self, id: &str, revision: Revision) -> Result<Proposal, Error> {
+        let choices = engagement::revise(revision).map_err(Error)?;
+        if !self.db.proposals().revise(id, &choices)? {
+            return Err(Error(
+                "only a proposal waiting for the user's review can be revised".to_string(),
+            ));
+        }
+        (self.notify)();
+        self.proposal(id)
+    }
+
+    /// The chats with the Xsocial agent, the latest written in first.
+    pub fn chats(&self) -> Result<Vec<Chat>, Error> {
+        Ok(self.db.chats().list()?)
+    }
+
+    /// Starts a new, empty chat with the Xsocial agent.
+    pub fn start_chat(&self) -> Result<Chat, Error> {
+        let chat = self.db.chats().start()?;
+        (self.notify)();
+        Ok(chat)
+    }
+
+    /// A chat with its messages, and whether Claude is answering in it now; `None` for an
+    /// unknown id.
+    pub fn chat(&self, id: &str) -> Result<Option<ChatView>, Error> {
+        let Some(chat) = self.db.chats().get(id)? else {
+            return Ok(None);
+        };
+        Ok(Some(ChatView {
+            messages: self.db.messages().for_chat(id)?,
+            answering: self.assistant.is_answering(id),
+            chat,
+        }))
+    }
+
+    /// Writes in a chat, and has the Xsocial agent answer in the background; the window is told
+    /// when the answer arrives. Refused while it is still answering the message before.
+    pub fn send(&self, chat_id: &str, text: &str) -> Result<Message, Error> {
+        if self.db.chats().get(chat_id)?.is_none() {
+            return Err(Error(format!("no chat with id {chat_id}")));
+        }
+        if self.assistant.is_answering(chat_id) {
+            return Err(Busy.into());
+        }
+        let Some(message) = self.db.messages().add(chat_id, Role::User, text)? else {
+            return Err(Error("write something to send".to_string()));
+        };
+        self.assistant
+            .answer(chat_id, &message.text)
+            .map_err(Error::from)?;
+        (self.notify)();
+        Ok(message)
+    }
+
+    /// Deletes a chat and its messages. False for an unknown id.
+    pub fn delete_chat(&self, id: &str) -> Result<bool, Error> {
+        let deleted = self.db.chats().delete(id)?;
+        (self.notify)();
+        Ok(deleted)
     }
 
     fn proposal(&self, id: &str) -> Result<Proposal, Error> {
@@ -597,5 +693,67 @@ pub mod tests {
         assert_eq!(proposal.activity_id, activity.id);
         assert_eq!(proposal.choices.len(), 1);
         assert_eq!(app.activity_proposal("nope").unwrap(), None);
+    }
+
+    #[test]
+    fn revises_a_proposal_under_review_and_refuses_a_bad_revision() {
+        use crate::engagement::Revised;
+
+        let (app, ids) = with_proposals();
+        let revision = |texts: [&str; 3]| Revision {
+            choices: texts
+                .map(|text| Revised {
+                    text: text.to_string(),
+                    reason: "Asks.".to_string(),
+                })
+                .into(),
+            pick: 2,
+        };
+
+        let revised = app
+            .revise_proposal(&ids[0], revision(["Which roles?", "Remote?", "Congrats!"]))
+            .unwrap();
+
+        let texts: Vec<&str> = revised.choices.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts, ["Which roles?", "Remote?", "Congrats!"]);
+        assert!(revised.choices[1].pick);
+        let empty = app.revise_proposal(&ids[0], revision(["a", " ", "c"]));
+        assert_eq!(empty.unwrap_err().0, "choice 2 has no text");
+        app.decline_proposal(&ids[1]).unwrap();
+        assert!(
+            app.revise_proposal(&ids[1], revision(["a", "b", "c"]))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn edits_a_note_by_hand() {
+        let (app, _) = app();
+        let lead = app.db.leads().add("linkedin.com/in/jane").unwrap().unwrap();
+        let note = app.add_feedback(&lead.id, "Short.").unwrap();
+
+        let edited = app.update_feedback(&note.id, "Two lines at most.").unwrap();
+
+        assert_eq!(edited.text, "Two lines at most.");
+        assert!(app.update_feedback(&note.id, "   ").is_err());
+    }
+
+    #[test]
+    fn opens_an_empty_chat_and_refuses_what_cannot_be_sent() {
+        let (app, _) = app();
+        let chat = app.start_chat().unwrap();
+
+        let view = app.chat(&chat.id).unwrap().unwrap();
+
+        assert!(view.messages.is_empty());
+        assert!(!view.answering);
+        assert_eq!(app.chats().unwrap().len(), 1);
+        assert_eq!(
+            app.send(&chat.id, "   ").unwrap_err().0,
+            "write something to send"
+        );
+        assert!(app.send("nope", "Hi").is_err());
+        assert!(app.delete_chat(&chat.id).unwrap());
+        assert_eq!(app.chat(&chat.id).unwrap().map(|view| view.chat), None);
     }
 }

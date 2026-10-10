@@ -7,8 +7,10 @@
 //! second call would wait for ever on its own thread.)
 
 pub mod activities;
+pub mod chats;
 pub mod feedback;
 pub mod leads;
+pub mod messages;
 pub mod proposals;
 pub mod runs;
 pub mod scrapes;
@@ -21,12 +23,20 @@ impl Database {
         activities::Activities::new(self)
     }
 
+    pub fn chats(&self) -> chats::Chats<'_> {
+        chats::Chats::new(self)
+    }
+
     pub fn feedback(&self) -> feedback::Feedback<'_> {
         feedback::Feedback::new(self)
     }
 
     pub fn leads(&self) -> leads::Leads<'_> {
         leads::Leads::new(self)
+    }
+
+    pub fn messages(&self) -> messages::Messages<'_> {
+        messages::Messages::new(self)
     }
 
     pub fn proposals(&self) -> proposals::Proposals<'_> {

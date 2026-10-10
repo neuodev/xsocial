@@ -17,6 +17,7 @@ use rmcp::{Json, ServerHandler, ServiceExt, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::engagement::Revision;
 use crate::ipc;
 use crate::models::activities::{FeedPage, FeedQuery, Kind};
 use crate::models::feedback::Note;
@@ -163,8 +164,6 @@ pub struct FeedbackArgs {
     /// One thing to remember about engaging with this lead, in the user's words: "Keep it
     /// short", "Reply in Egyptian Arabic", "Never joke about her company".
     pub text: String,
-    /// The proposal it came up about, if any.
-    pub proposal_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -172,6 +171,25 @@ pub struct FeedbackArgs {
 pub struct NoteArgs {
     /// The note's id, from get_lead_feedback.
     pub note_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NoteTextArgs {
+    /// The note's id, from get_lead_feedback.
+    pub note_id: String,
+    /// Its new text: one thing to remember about engaging with the lead.
+    pub text: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReviseArgs {
+    /// The proposal's id, from list_proposals or get_activity_proposal.
+    pub proposal_id: String,
+    /// The three new choices and your pick.
+    #[serde(flatten)]
+    pub revision: Revision,
 }
 
 // Tool results. Each is an object, as MCP's structured results must be.
@@ -446,7 +464,7 @@ impl Server {
         Parameters(args): Parameters<FeedbackArgs>,
     ) -> Result<Json<Note>, String> {
         self.state
-            .add_feedback(&args.lead_id, &args.text, args.proposal_id.as_deref())
+            .add_feedback(&args.lead_id, &args.text)
             .map(Json)
             .map_err(message)
     }
@@ -458,6 +476,32 @@ impl Server {
     ) -> Result<Json<Changed>, String> {
         let changed = self.state.remove_feedback(&args.note_id).map_err(message)?;
         Ok(Json(Changed { changed }))
+    }
+
+    #[tool(
+        description = "Rewrites a note about a lead, e.g. to make it clearer or merge another into it (then remove the other)."
+    )]
+    async fn update_lead_feedback(
+        &self,
+        Parameters(args): Parameters<NoteTextArgs>,
+    ) -> Result<Json<Note>, String> {
+        self.state
+            .update_feedback(&args.note_id, &args.text)
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "Replaces the three choices of a proposal waiting for the user's review with three new ones, written as the user asked, your pick among them. Only when the user asks to change a proposal. Each choice is a comment or reply ready to post, in the language of what it answers, at most 1,250 characters."
+    )]
+    async fn revise_proposal(
+        &self,
+        Parameters(args): Parameters<ReviseArgs>,
+    ) -> Result<Json<Proposal>, String> {
+        self.state
+            .revise_proposal(&args.proposal_id, args.revision)
+            .map(Json)
+            .map_err(message)
     }
 }
 

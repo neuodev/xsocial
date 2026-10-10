@@ -18,11 +18,13 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::mcp::{self, Connection};
 use crate::models::activities::{FeedPage, FeedQuery};
+use crate::models::chats::Chat;
 use crate::models::feedback::Note;
 use crate::models::leads::Lead;
+use crate::models::messages::Message;
 use crate::models::proposals::{Proposal, Status as ProposalStatus};
 use crate::models::scrapes::Scrape;
-use crate::state::{Added, AppState, Error, ProposalCard, Status};
+use crate::state::{Added, AppState, ChatView, Error, ProposalCard, Status};
 use crate::{agent, claude};
 
 type Result<T> = std::result::Result<T, Error>;
@@ -77,14 +79,56 @@ pub async fn add_feedback(
     state: State<'_, Arc<AppState>>,
     lead_id: String,
     text: String,
-    proposal_id: Option<String>,
 ) -> Result<Note> {
-    state.add_feedback(&lead_id, &text, proposal_id.as_deref())
+    state.add_feedback(&lead_id, &text)
 }
 
 #[tauri::command]
 pub async fn remove_feedback(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
     state.remove_feedback(&id)
+}
+
+#[tauri::command]
+pub async fn update_feedback(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+    text: String,
+) -> Result<Note> {
+    state.update_feedback(&id, &text)
+}
+
+// Chats with the Xsocial agent. Window-only, not MCP tools: the agent is Claude itself, so it
+// has no use for tools that chat with it.
+
+#[tauri::command]
+pub async fn chats(state: State<'_, Arc<AppState>>) -> Result<Vec<Chat>> {
+    state.chats()
+}
+
+#[tauri::command]
+pub async fn start_chat(state: State<'_, Arc<AppState>>) -> Result<Chat> {
+    state.start_chat()
+}
+
+/// A chat with its messages; null for an unknown id.
+#[tauri::command]
+pub async fn chat(state: State<'_, Arc<AppState>>, id: String) -> Result<Option<ChatView>> {
+    state.chat(&id)
+}
+
+/// Writes in a chat; the agent's answer arrives later, with a `monitor-changed` event.
+#[tauri::command]
+pub async fn send_message(
+    state: State<'_, Arc<AppState>>,
+    chat_id: String,
+    text: String,
+) -> Result<Message> {
+    state.send(&chat_id, &text)
+}
+
+#[tauri::command]
+pub async fn delete_chat(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
+    state.delete_chat(&id)
 }
 
 /// Whether Claude Code is installed and signed in, for Settings to say whether proposals can be

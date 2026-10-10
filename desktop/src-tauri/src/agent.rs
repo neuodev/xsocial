@@ -248,9 +248,102 @@ pub fn read(stdout: &[u8]) -> Result<Value, Error> {
 
 /// Asks Claude one question and returns its answer, which matches `request.schema`.
 pub async fn ask(request: &Request<'_>) -> Result<Value, Error> {
+    let output = print(&arguments(request), request.prompt).await?;
+    read(&output.stdout).map_err(|error| with_stderr(error, &output.stderr))
+}
+
+/// Which Claude Code session a chat message goes to: a new one, under an id the app chose and
+/// keeps, or the chat's existing one, which remembers the conversation so far.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Session<'a> {
+    Start(&'a str),
+    Resume(&'a str),
+}
+
+/// One message of a chat with the Xsocial agent, for Claude to answer, using the app's tools.
+pub struct Turn<'a> {
+    pub session: Session<'a>,
+    /// Who the agent is and how it works (src/assistant.rs).
+    pub system: &'a str,
+    /// What the user wrote.
+    pub prompt: &'a str,
+    /// The MCP config that gives Claude the app's tools, as JSON: the `xsocial --mcp` bridge
+    /// (src/bridge.rs) into this running app.
+    pub mcp_config: &'a str,
+}
+
+/// The MCP server's name in [`Turn::mcp_config`]. Allowing it allows every one of its tools,
+/// which Claude Code names `mcp__xsocial__<tool>`.
+pub const SERVER: &str = "xsocial";
+
+/// The command-line arguments for one chat message. Like a question's ([`arguments`]): no
+/// built-in tools, none of the user's settings, the prompt on stdin. Unlike it: the app's MCP
+/// server, every one of its tools allowed without asking, and a session that persists, so the
+/// next message continues the conversation.
+pub fn turn_arguments(turn: &Turn) -> Vec<String> {
+    let session = match turn.session {
+        Session::Start(id) => ["--session-id", id],
+        Session::Resume(id) => ["--resume", id],
+    };
+    [
+        "--print",
+        "--output-format",
+        "json",
+        "--tools",
+        "",
+        "--strict-mcp-config",
+        "--mcp-config",
+        turn.mcp_config,
+        "--allowedTools",
+        &format!("mcp__{SERVER}"),
+        "--setting-sources",
+        "",
+        "--system-prompt",
+        turn.system,
+    ]
+    .into_iter()
+    .chain(session)
+    .map(str::to_string)
+    .collect()
+}
+
+/// Reads Claude Code's output into the agent's reply, as text.
+///
+/// | output                                             | result                         |
+/// | -------------------------------------------------- | ------------------------------ |
+/// | `{"is_error": false, "result": "You have 3 leads."}` | `Ok("You have 3 leads.")`    |
+/// | `{"is_error": true, "result": "Not logged in"}`    | `Err(Failed("Not logged in"))` |
+/// | `{"is_error": false, "result": "  "}`              | `Err(Unreadable)`              |
+/// | `Error: unknown option` (not JSON)                 | `Err(Unreadable)`              |
+pub fn read_reply(stdout: &[u8]) -> Result<String, Error> {
+    let outcome: Outcome = serde_json::from_slice(stdout).map_err(|error| {
+        let text = String::from_utf8_lossy(stdout);
+        Error::Unreadable(format!("{error}: {}", text.trim()))
+    })?;
+    let text = outcome.result.map(|text| text.trim().to_string());
+    match (outcome.is_error, text) {
+        (true, reason) => Err(Error::Failed(
+            reason.unwrap_or_else(|| "no reason given".to_string()),
+        )),
+        (false, Some(text)) if !text.is_empty() => Ok(text),
+        (false, _) => Err(Error::Unreadable("it answered nothing".to_string())),
+    }
+}
+
+/// Has the agent answer one chat message, and returns its reply. It may call the app's tools
+/// while answering; what they change, they change in the app as it goes.
+pub async fn reply(turn: &Turn<'_>) -> Result<String, Error> {
+    let output = print(&turn_arguments(turn), turn.prompt).await?;
+    read_reply(&output.stdout).map_err(|error| with_stderr(error, &output.stderr))
+}
+
+// Runs `claude` in print mode with these arguments, writes `prompt` to its stdin, and waits for
+// it to finish, at most TIMEOUT. From the system's temporary folder, so no project's files or
+// CLAUDE.md come in; a chat's sessions are kept under that folder, which stays put between runs.
+async fn print(arguments: &[String], prompt: &str) -> Result<std::process::Output, Error> {
     let program = locate().ok_or(Error::NotInstalled)?;
     let mut child = Command::new(program)
-        .args(arguments(request))
+        .args(arguments)
         .current_dir(std::env::temp_dir())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -267,23 +360,26 @@ pub async fn ask(request: &Request<'_>) -> Result<Value, Error> {
         .take()
         .ok_or_else(|| Error::Launch(io::Error::other("no stdin to write the prompt to")))?;
     stdin
-        .write_all(request.prompt.as_bytes())
+        .write_all(prompt.as_bytes())
         .await
         .map_err(Error::Launch)?;
     drop(stdin);
 
-    let output = tokio::time::timeout(TIMEOUT, child.wait_with_output())
+    tokio::time::timeout(TIMEOUT, child.wait_with_output())
         .await
         .map_err(|_| Error::TimedOut)?
-        .map_err(Error::Launch)?;
-    // Claude Code reports its own errors as JSON on stdout; stderr only says more when it did
-    // not get that far (a crash, a bad option).
-    read(&output.stdout).map_err(|error| match error {
-        Error::Unreadable(_) if !output.stderr.is_empty() => {
-            Error::Failed(String::from_utf8_lossy(&output.stderr).trim().to_string())
+        .map_err(Error::Launch)
+}
+
+// Claude Code reports its own errors as JSON on stdout; stderr only says more when it did not
+// get that far (a crash, a bad option), and then says it better than "unreadable".
+fn with_stderr(error: Error, stderr: &[u8]) -> Error {
+    match error {
+        Error::Unreadable(_) if !stderr.is_empty() => {
+            Error::Failed(String::from_utf8_lossy(stderr).trim().to_string())
         }
         error => error,
-    })
+    }
 }
 
 #[cfg(test)]
@@ -364,6 +460,63 @@ mod tests {
                 r#"{"type":"object"}"#,
             ]
         );
+    }
+
+    #[test]
+    fn starts_a_chat_session_then_resumes_it_with_every_app_tool_allowed() {
+        let turn = |session| Turn {
+            session,
+            system: "You are the Xsocial agent.",
+            prompt: "unused here",
+            mcp_config: r#"{"mcpServers":{}}"#,
+        };
+
+        let first = turn_arguments(&turn(Session::Start("s-1")));
+        let next = turn_arguments(&turn(Session::Resume("s-1")));
+
+        assert_eq!(
+            first,
+            [
+                "--print",
+                "--output-format",
+                "json",
+                "--tools",
+                "",
+                "--strict-mcp-config",
+                "--mcp-config",
+                r#"{"mcpServers":{}}"#,
+                "--allowedTools",
+                "mcp__xsocial",
+                "--setting-sources",
+                "",
+                "--system-prompt",
+                "You are the Xsocial agent.",
+                "--session-id",
+                "s-1",
+            ]
+        );
+        assert_eq!(next.last().map(String::as_str), Some("s-1"));
+        assert_eq!(
+            next.get(next.len() - 2).map(String::as_str),
+            Some("--resume")
+        );
+        assert!(!first.contains(&"--no-session-persistence".to_string()));
+    }
+
+    #[test]
+    fn reads_the_agents_reply() {
+        let reply = br#"{"is_error":false,"result":"  You have 3 leads. ","session_id":"s-1"}"#;
+        assert_eq!(read_reply(reply).unwrap(), "You have 3 leads.");
+
+        let failed = br#"{"is_error":true,"result":"Not logged in"}"#;
+        assert_eq!(
+            read_reply(failed).unwrap_err().to_string(),
+            "Claude Code failed: Not logged in"
+        );
+
+        let empty = br#"{"is_error":false,"result":"  "}"#;
+        assert!(matches!(read_reply(empty), Err(Error::Unreadable(_))));
+        assert!(matches!(read_reply(b"oops"), Err(Error::Unreadable(_))));
     }
 
     #[test]

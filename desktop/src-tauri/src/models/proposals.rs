@@ -2,7 +2,7 @@
 //! with it, and what becomes of them, from being written to being published. The life of one
 //! is drawn in migrations/0006_proposals.sql.
 
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{OptionalExtension, Row, Transaction, params};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -263,23 +263,25 @@ impl<'a> Proposals<'a> {
         if changed == 0 {
             return Ok(false);
         }
-        transaction.execute("DELETE FROM choices WHERE proposal_id = ?1", [id])?;
-        {
-            let mut insert = transaction.prepare(
-                "INSERT INTO choices (id, proposal_id, position, text, reason, pick)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            )?;
-            for (position, choice) in (1..).zip(choices) {
-                insert.execute(params![
-                    new_id(),
-                    id,
-                    position,
-                    choice.text,
-                    choice.reason,
-                    choice.pick
-                ])?;
-            }
+        replace_choices(&transaction, id, choices)?;
+        transaction.commit()?;
+        Ok(true)
+    }
+
+    /// Replaces the choices of a proposal waiting for the user with ones Claude rewrote while
+    /// revising it with them. False when it is not waiting for the user (approved or declined
+    /// meanwhile). One transaction, so the user never sees half of them.
+    pub fn revise(&self, id: &str, choices: &[Written]) -> rusqlite::Result<bool> {
+        let mut connection = self.db.connection();
+        let transaction = connection.transaction()?;
+        let changed = transaction.execute(
+            "UPDATE proposals SET updated_at = ?2 WHERE id = ?1 AND status = 'proposed'",
+            params![id, now()],
+        )?;
+        if changed == 0 {
+            return Ok(false);
         }
+        replace_choices(&transaction, id, choices)?;
         transaction.commit()?;
         Ok(true)
     }
@@ -368,6 +370,30 @@ impl<'a> Proposals<'a> {
         proposal.choices = rows.collect::<rusqlite::Result<_>>()?;
         Ok(proposal)
     }
+}
+
+// Replaces a proposal's choices with these, in their order, inside the caller's transaction.
+fn replace_choices(
+    transaction: &Transaction,
+    proposal_id: &str,
+    choices: &[Written],
+) -> rusqlite::Result<()> {
+    transaction.execute("DELETE FROM choices WHERE proposal_id = ?1", [proposal_id])?;
+    let mut insert = transaction.prepare(
+        "INSERT INTO choices (id, proposal_id, position, text, reason, pick)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    )?;
+    for (position, choice) in (1..).zip(choices) {
+        insert.execute(params![
+            new_id(),
+            proposal_id,
+            position,
+            choice.text,
+            choice.reason,
+            choice.pick
+        ])?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -644,6 +670,46 @@ mod tests {
         assert!(db.proposals().retry(&proposal.id).unwrap());
         let retried = db.proposals().get(&proposal.id).unwrap().unwrap();
         assert_eq!(retried.status, Status::Queued);
+    }
+
+    #[test]
+    fn revises_only_what_waits_for_the_user() {
+        let db = Database::open_in_memory().unwrap();
+        let activity = with_post(&db);
+        let proposal = db
+            .proposals()
+            .open(&activity, Kind::Comment)
+            .unwrap()
+            .unwrap();
+        assert!(
+            !db.proposals()
+                .revise(&proposal.id, &[written("x", true)])
+                .unwrap()
+        );
+        db.proposals()
+            .propose(&proposal.id, &[written("a", true), written("b", false)])
+            .unwrap();
+
+        assert!(
+            db.proposals()
+                .revise(&proposal.id, &[written("c", false), written("d", true)])
+                .unwrap()
+        );
+
+        let revised = db.proposals().get(&proposal.id).unwrap().unwrap();
+        let texts: Vec<(&str, bool)> = revised
+            .choices
+            .iter()
+            .map(|choice| (choice.text.as_str(), choice.pick))
+            .collect();
+        assert_eq!(texts, [("c", false), ("d", true)]);
+        assert_eq!(revised.status, Status::Proposed);
+        db.proposals().decline(&proposal.id).unwrap();
+        assert!(
+            !db.proposals()
+                .revise(&proposal.id, &[written("e", true)])
+                .unwrap()
+        );
     }
 
     #[test]

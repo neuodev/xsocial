@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use chrono::DateTime;
+use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -491,6 +492,38 @@ struct Verdict {
     rationale: String,
 }
 
+/// Three new choices for a proposal, as Claude writes them when the user asks it to in a chat:
+/// the input of the `revise_proposal` tool. Free-style, with no self-checks: the user is there
+/// to judge them. The doc comments are the descriptions Claude reads in the tool's schema.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Revision {
+    /// Exactly three choices.
+    pub choices: Vec<Revised>,
+    /// The number of the choice you would post: 1, 2 or 3.
+    pub pick: usize,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Revised {
+    /// The comment or reply, ready to post, at most 1,250 characters.
+    pub text: String,
+    /// One line for the user: what this choice does.
+    pub reason: String,
+}
+
+/// The choices of a revision, its pick marked: the same shape rules as a written proposal's
+/// ([`choices`]), with no self-checks.
+pub fn revise(revision: Revision) -> Result<Vec<Written>, String> {
+    let texts = revision
+        .choices
+        .into_iter()
+        .map(|choice| (choice.text, choice.reason))
+        .collect();
+    choices(texts, revision.pick)
+}
+
 /// Reads Claude's answer into the three choices to store, its pick marked. Claude Code checked
 /// its shape against [`schema`]; this is the deterministic guard behind it, which decides
 /// rather than trusting the model: it checks the shape again, refuses a choice whose own
@@ -507,23 +540,7 @@ struct Verdict {
 /// | a text that is only spaces; an extra field               | `Err`                         |
 pub fn read(answer: Value, checks: &[Check]) -> Result<Vec<Written>, String> {
     let answer = Answer::deserialize(answer).map_err(|error| error.to_string())?;
-    if answer.choices.len() != 3 {
-        return Err(format!("{} choices instead of 3", answer.choices.len()));
-    }
-    if !(1..=3).contains(&answer.pick) {
-        return Err(format!("pick {} is not 1, 2 or 3", answer.pick));
-    }
     for (number, choice) in (1..).zip(&answer.choices) {
-        let text = choice.text.trim();
-        if text.is_empty() {
-            return Err(format!("choice {number} has no text"));
-        }
-        let length = text.chars().count();
-        if length > MAX_CHARS {
-            return Err(format!(
-                "choice {number} is {length} characters, over {MAX_CHARS}"
-            ));
-        }
         for check in checks {
             match choice.self_check.get(&check.key) {
                 None => return Err(format!("choice {number} did not check {}", check.key)),
@@ -537,14 +554,53 @@ pub fn read(answer: Value, checks: &[Check]) -> Result<Vec<Written>, String> {
             }
         }
     }
-    Ok((1..)
-        .zip(answer.choices)
-        .map(|(position, choice)| Written {
-            text: choice.text.trim().to_string(),
-            reason: choice.reason.trim().to_string(),
-            pick: position == answer.pick,
+    let texts = answer
+        .choices
+        .into_iter()
+        .map(|choice| (choice.text, choice.reason))
+        .collect();
+    choices(texts, answer.pick)
+}
+
+/// Three (text, reason) choices as stored, trimmed, the `pick`-th marked: the shape rules every
+/// proposal follows, however it was written. Counts the length itself rather than trusting
+/// Claude.
+///
+/// | choices, pick                          | result                          |
+/// | -------------------------------------- | ------------------------------- |
+/// | three, 2                               | the three, the second picked    |
+/// | `"  Congrats!  "` as a text            | `"Congrats!"`                   |
+/// | two, or four                           | `Err("2 choices instead of 3")` |
+/// | three, 0 or 4                          | `Err("pick 4 is not 1, 2 or 3")`|
+/// | a text that is only spaces             | `Err("choice 2 has no text")`   |
+/// | a text over 1,250 characters           | `Err("choice 3 is 1251 characters, over 1250")` |
+fn choices(texts: Vec<(String, String)>, pick: usize) -> Result<Vec<Written>, String> {
+    if texts.len() != 3 {
+        return Err(format!("{} choices instead of 3", texts.len()));
+    }
+    if !(1..=3).contains(&pick) {
+        return Err(format!("pick {pick} is not 1, 2 or 3"));
+    }
+    (1..)
+        .zip(texts)
+        .map(|(position, (text, reason))| {
+            let text = text.trim();
+            let length = text.chars().count();
+            if text.is_empty() {
+                return Err(format!("choice {position} has no text"));
+            }
+            if length > MAX_CHARS {
+                return Err(format!(
+                    "choice {position} is {length} characters, over {MAX_CHARS}"
+                ));
+            }
+            Ok(Written {
+                text: text.to_string(),
+                reason: reason.trim().to_string(),
+                pick: position == pick,
+            })
         })
-        .collect())
+        .collect()
 }
 
 /// Why a proposal could not be written.
@@ -677,7 +733,6 @@ mod tests {
             id: "n1".to_string(),
             lead_id: "l1".to_string(),
             text: text.to_string(),
-            proposal_id: None,
             created_at: 0,
         }
     }
@@ -931,6 +986,46 @@ mod tests {
         for case in cases {
             assert!(read(case.clone(), &checks).is_err(), "{case}");
         }
+    }
+
+    #[test]
+    fn revises_freely_within_the_shape_rules() {
+        let revised = |texts: &[&str], pick| {
+            let choices = texts
+                .iter()
+                .map(|text| Revised {
+                    text: text.to_string(),
+                    reason: "Asks.".to_string(),
+                })
+                .collect();
+            revise(Revision { choices, pick })
+        };
+
+        let written = revised(&[" Which roles? ", "Congrats!", "Remote?"], 3).unwrap();
+        let summary: Vec<(&str, bool)> = written
+            .iter()
+            .map(|choice| (choice.text.as_str(), choice.pick))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("Which roles?", false),
+                ("Congrats!", false),
+                ("Remote?", true)
+            ]
+        );
+        assert_eq!(
+            revised(&["a", "b"], 1).unwrap_err(),
+            "2 choices instead of 3"
+        );
+        assert_eq!(
+            revised(&["a", "b", "c"], 4).unwrap_err(),
+            "pick 4 is not 1, 2 or 3"
+        );
+        assert_eq!(
+            revised(&["a", " ", "c"], 1).unwrap_err(),
+            "choice 2 has no text"
+        );
     }
 
     #[test]

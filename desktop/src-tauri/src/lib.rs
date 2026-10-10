@@ -7,6 +7,7 @@
 
 mod agent;
 mod apify;
+mod assistant;
 mod bridge;
 mod claude;
 mod commands;
@@ -117,6 +118,12 @@ pub fn run() {
             commands::open_guide,
             commands::mark_seen,
             commands::activity_proposal,
+            commands::update_feedback,
+            commands::chats,
+            commands::start_chat,
+            commands::chat,
+            commands::send_message,
+            commands::delete_chat,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
@@ -142,6 +149,8 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // Anything still marked running was cut short when the app last quit.
     db.runs().fail_interrupted()?;
     db.scrapes().fail_interrupted()?;
+    // A chat whose answer was cut short says so, rather than waiting for ever.
+    db.messages().answer_interrupted()?;
 
     // Tells the window to fetch again; shared by the monitor and every change made through the
     // window or MCP.
