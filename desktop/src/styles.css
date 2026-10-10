@@ -64,6 +64,38 @@
 	--shadow-whisper: 0px 1px 1px rgba(0, 0, 0, 0.04);
 }
 
+/* DESIGN.md's dark theme: the same tokens, so `bg-canvas` and `text-ink` follow the theme with
+   no `dark:` variants. `theme.ts` sets `data-theme` on <html> to the theme in force: the one
+   picked in Settings, or the system's. The light values above stay the default, so the window is
+   light until the script runs. */
+:root[data-theme="dark"] {
+	--color-primary: #ededed;
+	--color-on-primary: #0a0a0a;
+	--color-ink: #ededed;
+	--color-body: #a1a1a1;
+	--color-mute: #8f8f8f;
+	--color-faint: #6e6e6e;
+	--color-hairline: #2e2e2e;
+	--color-hairline-soft: #1f1f1f;
+	--color-canvas: #0a0a0a;
+	--color-canvas-elevated: #111111;
+	--color-link: #3291ff;
+	--color-link-deep: #52a8ff;
+	--color-link-soft: #10233d;
+	--color-error: #ff5b5b;
+	--color-error-deep: #ff8080;
+	--color-warning: #f5a623;
+	--color-warning-soft: #2e1f05;
+	--color-warning-deep: #ffb84d;
+	--shadow-whisper: 0px 1px 1px rgba(0, 0, 0, 0.4);
+	color-scheme: dark;
+}
+
+/* Native controls (checkboxes, scroll bars) follow the theme too. */
+:root[data-theme="light"] {
+	color-scheme: light;
+}
+
 body {
 	@apply bg-canvas font-sans text-body-md text-body antialiased;
 }

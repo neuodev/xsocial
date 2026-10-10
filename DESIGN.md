@@ -293,6 +293,34 @@ Three named two-stop gradients form the legacy Vercel gradient identity, survivi
 - **Ship**: `{colors.gradient-ship-start}` (#ff4d4d) → `{colors.gradient-ship-end}` (#f9cb28) — red to amber.
   These, blended together, form the hero's multi-stop mesh.
 
+### Dark Theme (Xsocial)
+
+Xsocial adds a dark theme, picked in Settings (System, Light or Dark). It is Geist's dark mode: the same duet inverted, near-white ink on a near-black canvas, with the same token names, so components never branch on the theme. Cards still lift a step off the canvas, now lighter rather than whiter; the accents brighten a little to hold their contrast; and "deep" tones become lighter, since on dark a pressed or emphasised tone reads lighter.
+
+| Token                       | Light   | Dark    |
+| --------------------------- | ------- | ------- |
+| `{colors.primary}` / `ink`  | #171717 | #ededed |
+| `{colors.on-primary}`       | #ffffff | #0a0a0a |
+| `{colors.body}`             | #4d4d4d | #a1a1a1 |
+| `{colors.mute}`             | #8f8f8f | #8f8f8f |
+| `{colors.faint}`            | #a1a1a1 | #6e6e6e |
+| `{colors.hairline}`         | #ebebeb | #2e2e2e |
+| `{colors.hairline-soft}`    | #f2f2f2 | #1f1f1f |
+| `{colors.canvas}`           | #fafafa | #0a0a0a |
+| `{colors.canvas-elevated}`  | #ffffff | #111111 |
+| `{colors.link}`             | #0070f3 | #3291ff |
+| `{colors.link-deep}`        | #0761d1 | #52a8ff |
+| `{colors.link-soft}`        | #d3e5ff | #10233d |
+| `{colors.error}`            | #ee0000 | #ff5b5b |
+| `{colors.error-deep}`       | #c50000 | #ff8080 |
+| `{colors.warning}`          | #f5a623 | #f5a623 |
+| `{colors.warning-soft}`     | #ffefcf | #2e1f05 |
+| `{colors.warning-deep}`     | #ab570a | #ffb84d |
+
+- Use the tokens, never `dark:` variants or a hard-coded colour: the theme switches the tokens' values.
+- Text on a `{colors.link}` fill is white in both themes; `{colors.on-primary}` is only for `{colors.primary}` fills.
+- Shadows stay low-alpha black; on dark they barely show, so the hairline carries the edge, as it does in light.
+
 ## Typography
 
 ### Font Family

@@ -5,17 +5,19 @@ import { Skeleton } from "@/components/common/skeleton";
 import { Snippet } from "@/components/common/snippet";
 import { Unavailable } from "@/components/common/unavailable";
 import { ClaudeCode } from "@/components/settings/agent";
+import { Appearance } from "@/components/settings/appearance";
 import { Card } from "@/components/settings/card";
 import { Publishing } from "@/components/settings/publishing";
 import { Secret } from "@/components/settings/secret";
 import { type Loaded, useCommand } from "@/hooks/command";
 
-// The Settings screen: the Apify token, publishing through Publora, starting at login, the AI
-// engine (which writes the proposals), and connecting Claude Desktop.
+// The Settings screen: the Apify token, publishing through Publora, starting at login, the
+// window's theme, the AI engine (which writes the proposals), and connecting Claude Desktop.
 export function Settings({ status, onChanged }: { status: Loaded<Status>; onChanged: () => void }) {
 	return (
 		<Page eyebrow="Preferences" title="Settings">
 			<Preferences status={status} onChanged={onChanged} />
+			<Appearance />
 			<ClaudeCode />
 			<ConnectClaude />
 		</Page>

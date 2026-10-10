@@ -98,7 +98,7 @@ function Count({ count }: { count: TabCount | null }) {
 	if (count === null) return null;
 	const shown = count.value > 99 ? "99+" : String(count.value);
 	const colors =
-		count.calls && count.value > 0 ? "bg-link text-on-primary" : "bg-hairline-soft text-mute";
+		count.calls && count.value > 0 ? "bg-link text-white" : "bg-hairline-soft text-mute";
 	return (
 		<span className={`min-w-5 rounded-full px-1.5 text-center text-eyebrow ${colors}`}>
 			{shown}
