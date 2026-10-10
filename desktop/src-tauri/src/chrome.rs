@@ -25,14 +25,13 @@ use tokio::io::{
     split,
 };
 
+use crate::channel::{CURRENT, Channel};
 use crate::{bridge, ipc};
 
 /// The name the extension connects to, `chrome.runtime.connectNative("net.neuodev.xsocial")`.
-const HOST: &str = "net.neuodev.xsocial";
-
-/// The extension's ID, fixed by the public `key` in extension/public/manifest.json. Only this
-/// extension may start the host.
-const EXTENSION_ID: &str = "eiacjjbonifgbhcgljdmgoigkidjgnmc";
+/// It is the app's identifier, so the dev build registers a host of its own,
+/// `net.neuodev.xsocial.dev`, which only the dev extension connects to (channel.rs).
+const HOST: &str = CURRENT.identifier();
 
 /// The largest message Chrome sends a host is 64 MiB; a longer length is garbage, refused
 /// before allocating for it.
@@ -130,20 +129,21 @@ pub fn register() -> io::Result<()> {
     };
     std::fs::create_dir_all(&folder)?;
     let path = folder.join(format!("{HOST}.json"));
-    std::fs::write(&path, manifest(&std::env::current_exe()?)?)?;
+    std::fs::write(&path, manifest(CURRENT, &std::env::current_exe()?)?)?;
     #[cfg(windows)]
     register_in_windows_registry(&path)?;
     Ok(())
 }
 
-// The host's manifest: which executable Chrome starts, and which extension may start it.
-fn manifest(executable: &std::path::Path) -> io::Result<String> {
+// The host's manifest for a channel: which executable Chrome starts, and the one extension that
+// may start it, the channel's own (its ID fixed by its manifest `key`).
+fn manifest(channel: Channel, executable: &std::path::Path) -> io::Result<String> {
     let manifest = serde_json::json!({
-        "name": HOST,
-        "description": "Xsocial",
+        "name": channel.identifier(),
+        "description": channel.name(),
         "path": executable,
         "type": "stdio",
-        "allowed_origins": [format!("chrome-extension://{EXTENSION_ID}/")],
+        "allowed_origins": [format!("chrome-extension://{}/", channel.extension_id())],
     });
     serde_json::to_string_pretty(&manifest).map_err(io::Error::other)
 }
@@ -232,16 +232,33 @@ mod tests {
         assert!(relayed.is_err());
     }
 
+    // The host's manifest for a channel, parsed.
+    fn manifest_of(channel: Channel, executable: &str) -> serde_json::Value {
+        let manifest = manifest(channel, std::path::Path::new(executable)).unwrap();
+        serde_json::from_str(&manifest).unwrap()
+    }
+
     #[test]
     fn allows_only_the_xsocial_extension() {
-        let manifest = manifest(std::path::Path::new("/Applications/Xsocial.app/x")).unwrap();
-        let json: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+        let json = manifest_of(Channel::Prod, "/Applications/Xsocial.app/x");
 
         assert_eq!(json["name"], "net.neuodev.xsocial");
         assert_eq!(json["path"], "/Applications/Xsocial.app/x");
         assert_eq!(
             json["allowed_origins"],
             serde_json::json!(["chrome-extension://eiacjjbonifgbhcgljdmgoigkidjgnmc/"])
+        );
+    }
+
+    #[test]
+    fn gives_the_dev_build_its_own_host_for_the_dev_extension() {
+        let json = manifest_of(Channel::Dev, "/repo/target/debug/xsocial");
+
+        assert_eq!(json["name"], "net.neuodev.xsocial.dev");
+        assert_eq!(json["description"], "Xsocial Dev");
+        assert_eq!(
+            json["allowed_origins"],
+            serde_json::json!(["chrome-extension://ppeanbfnemnagaifoodbpaolgkpgmbcn/"])
         );
     }
 }

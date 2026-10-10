@@ -3,8 +3,8 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"build": "tsc --noEmit && vite build",
-		"dev": "vite build --watch",
+		"build": "tsc --noEmit && vite build && vite build --mode dev",
+		"dev": "vite build --watch --mode dev",
 		"typecheck": "tsc --noEmit",
 		"test": "vitest run"
 	},

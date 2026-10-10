@@ -1,14 +1,16 @@
 //! The Xsocial Chrome extension, shipped inside the app so the user can install it without a
-//! store: the app bundles `extension/dist` (a Tauri resource, tauri.conf.json) and copies it
-//! into their Downloads folder on request, where Chrome loads it from chrome://extensions →
-//! Developer mode → "Load unpacked".
+//! store: the app bundles its channel's copy (a Tauri resource: `extension/dist` in
+//! tauri.conf.json, `extension/dist-dev` in tauri.dev.conf.json) and copies it into their
+//! Downloads folder on request, where Chrome loads it from chrome://extensions → Developer mode
+//! → "Load unpacked".
 //!
-//! The copy always lands in the same folder, `~/Downloads/Xsocial Extension`, so downloading
-//! again after an app update replaces the files Chrome already points at; pressing reload on
-//! the extension's card then runs the new version, with no second install.
+//! The copy always lands in the same folder, `~/Downloads/Xsocial Extension` (`Xsocial Dev
+//! Extension` for the dev build), so downloading again after an app update replaces the files
+//! Chrome already points at; pressing reload on the extension's card then runs the new version,
+//! with no second install.
 //!
 //! The app works with the one extension version it bundles: the `version` in the bundled
-//! manifest.json (extension/public/manifest.json). Each time the extension's panel connects it
+//! manifest.json (extension/manifest.json). Each time the extension's panel connects it
 //! reports its own version ([`Extension::report`]); any other version, older or newer, is
 //! outdated, and the panel asks the user to download the bundled one.
 
@@ -20,8 +22,12 @@ use std::sync::Mutex;
 use schemars::JsonSchema;
 use serde::Serialize;
 
-/// The folder the extension is copied to, inside Downloads.
-const FOLDER: &str = "Xsocial Extension";
+use crate::channel::CURRENT;
+
+/// The folder the extension is copied to, inside Downloads: `Xsocial Extension`, or
+/// `Xsocial Dev Extension` for the dev build's dev extension (channel.rs), so downloading one
+/// never replaces the files Chrome loads the other from.
+const FOLDER: &str = CURRENT.extension_folder();
 
 /// The bundled extension and where to copy it.
 pub struct Extension {
@@ -116,15 +122,17 @@ impl Extension {
     }
 }
 
-// Whether a folder is an earlier copy of this extension: its manifest names it "Xsocial".
+// Whether a folder is an earlier copy of this extension: its manifest names it as this channel
+// names it, "Xsocial" (or "Xsocial Dev" in the dev build).
 //
-// | folder holds                              | ours  |
+// | folder holds (prod build)                 | ours  |
 // | ----------------------------------------- | ----- |
 // | manifest.json with "name": "Xsocial"      | yes   |
+// | manifest.json with "name": "Xsocial Dev"  | no    |
 // | manifest.json of another extension        | no    |
 // | no manifest.json (the user's own files)   | no    |
 fn is_xsocial_extension(folder: &Path) -> bool {
-    manifest(folder).is_some_and(|manifest| manifest["name"] == "Xsocial")
+    manifest(folder).is_some_and(|manifest| manifest["name"] == CURRENT.name())
 }
 
 // The `version` in a folder's manifest.json, e.g. "0.2.0"; `None` without a readable one.
@@ -158,6 +166,12 @@ fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
 
+    // A manifest.json of this channel's extension at a version: under `cargo test` (a debug
+    // build) `{"name":"Xsocial Dev","version":"1.2.0"}`.
+    fn manifest_named(version: &str) -> String {
+        serde_json::json!({ "name": CURRENT.name(), "version": version }).to_string()
+    }
+
     // A bundled extension (a manifest and a nested asset) and an empty Downloads folder, both
     // under a fresh temporary folder.
     fn setup() -> (Extension, PathBuf) {
@@ -166,8 +180,7 @@ mod tests {
         let downloads = root.join("Downloads");
         fs::create_dir_all(bundled.join("assets")).unwrap();
         fs::create_dir_all(&downloads).unwrap();
-        let manifest = r#"{"name":"Xsocial","version":"1.2.0"}"#;
-        fs::write(bundled.join("manifest.json"), manifest).unwrap();
+        fs::write(bundled.join("manifest.json"), manifest_named("1.2.0")).unwrap();
         fs::write(bundled.join("assets/panel.js"), "v2").unwrap();
         (Extension::new(bundled, downloads.clone()), downloads)
     }
@@ -178,7 +191,7 @@ mod tests {
 
         let folder = extension.download().unwrap();
 
-        assert_eq!(folder, downloads.join("Xsocial Extension"));
+        assert_eq!(folder, downloads.join(FOLDER));
         assert!(folder.join("manifest.json").is_file());
         assert_eq!(
             fs::read_to_string(folder.join("assets/panel.js")).unwrap(),
@@ -189,9 +202,9 @@ mod tests {
     #[test]
     fn replaces_an_earlier_copy_whole() {
         let (extension, downloads) = setup();
-        let earlier = downloads.join("Xsocial Extension");
+        let earlier = downloads.join(FOLDER);
         fs::create_dir_all(earlier.join("assets")).unwrap();
-        fs::write(earlier.join("manifest.json"), r#"{"name":"Xsocial"}"#).unwrap();
+        fs::write(earlier.join("manifest.json"), manifest_named("1.1.0")).unwrap();
         fs::write(earlier.join("assets/old.js"), "v1").unwrap();
 
         extension.download().unwrap();
@@ -203,7 +216,7 @@ mod tests {
     #[test]
     fn leaves_a_folder_of_the_same_name_that_is_not_ours() {
         let (extension, downloads) = setup();
-        let theirs = downloads.join("Xsocial Extension");
+        let theirs = downloads.join(FOLDER);
         fs::create_dir_all(&theirs).unwrap();
         fs::write(theirs.join("notes.txt"), "mine").unwrap();
 
@@ -214,13 +227,31 @@ mod tests {
         );
     }
 
+    // A folder holding the other channel's extension is not this one's to replace: the dev app
+    // never overwrites the installed app's extension, nor the other way round.
+    #[test]
+    fn leaves_the_other_channels_extension() {
+        let (extension, downloads) = setup();
+        let other = downloads.join(FOLDER);
+        fs::create_dir_all(&other).unwrap();
+        let manifest = r#"{"name":"Xsocial","version":"1.1.0"}"#;
+        fs::write(other.join("manifest.json"), manifest).unwrap();
+
+        // Under `cargo test`, a dev build, "Xsocial" is the installed app's extension.
+        assert!(extension.download().is_err());
+        assert_eq!(
+            fs::read_to_string(other.join("manifest.json")).unwrap(),
+            manifest
+        );
+    }
+
     #[test]
     fn refuses_when_nothing_is_bundled() {
         let (_, downloads) = setup();
         let extension = Extension::new(downloads.join("missing"), downloads.clone());
 
         assert!(extension.download().is_err());
-        assert!(!downloads.join("Xsocial Extension").exists());
+        assert!(!downloads.join(FOLDER).exists());
     }
 
     #[test]

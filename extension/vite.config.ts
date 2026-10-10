@@ -1,36 +1,79 @@
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 
-// Builds the unpacked extension into dist/, the folder Chrome loads ("Load unpacked"): the side
-// panel (panel.html and its assets), the service worker as dist/background.js, the name the
-// manifest gives it, and public/ (the manifest and icons) copied as is.
+import { type Channel, channelFor } from "./src/channel";
+import { completed, SharedManifestSchema } from "./src/manifest";
+
+// Builds one copy of the unpacked extension, the folder Chrome loads ("Load unpacked"): the
+// side panel (panel.html and its assets), the service worker as background.js, the name the
+// manifest gives it, and the channel's manifest.json and icons.
 //
-// `pnpm extension dev` rebuilds on every change; then press reload on the extension's card in
-// chrome://extensions (and reopen the panel).
-export default defineConfig({
-	plugins: [react(), tailwindcss()],
-	resolve: {
-		alias: { "@": path.join(import.meta.dirname, "src") },
-	},
-	build: {
-		outDir: "dist",
-		emptyOutDir: true,
-		// Chrome loads the files as they are; there is no server to need small downloads, and
-		// readable code is easier to debug in DevTools.
-		minify: false,
-		rolldownOptions: {
-			input: {
-				panel: path.join(import.meta.dirname, "panel.html"),
-				background: path.join(import.meta.dirname, "src/background.ts"),
-			},
-			output: {
-				entryFileNames: (chunk) => {
-					if (chunk.name === "background") return "background.js";
-					return "assets/[name]-[hash].js";
+//   vite build             → dist/      the prod copy, the one the installed app ships
+//   vite build --mode dev  → dist-dev/  the dev copy, the one `pnpm desktop dev` ships
+//
+// `pnpm extension build` makes both; `pnpm extension dev` rebuilds the dev copy on every
+// change; then press reload on its card in chrome://extensions (and reopen the panel).
+export default defineConfig(({ mode }) => {
+	const channel = channelFor(mode);
+	return {
+		plugins: [react(), tailwindcss(), packaged(channel)],
+		resolve: {
+			alias: { "@": path.join(import.meta.dirname, "src") },
+		},
+		build: {
+			outDir: channel.outDir,
+			emptyOutDir: true,
+			// Chrome loads the files as they are; there is no server to need small downloads, and
+			// readable code is easier to debug in DevTools.
+			minify: false,
+			rolldownOptions: {
+				input: {
+					panel: path.join(import.meta.dirname, "panel.html"),
+					background: path.join(import.meta.dirname, "src/background.ts"),
+				},
+				output: {
+					entryFileNames: (chunk) => {
+						if (chunk.name === "background") return "background.js";
+						return "assets/[name]-[hash].js";
+					},
 				},
 			},
 		},
-	},
+	};
 });
+
+// The icon sizes Chrome asks for, each a PNG in extension/icons/<channel>/.
+const ICON_SIZES = [16, 32, 48, 128];
+
+// Writes the channel's manifest.json (manifest.json completed by src/manifest.ts) and copies its
+// icons to icons/<size>.png, the paths the manifest names. Watched, so `pnpm extension dev`
+// rebuilds when manifest.json changes.
+function packaged(channel: Channel): Plugin {
+	const file = (name: string) => path.join(import.meta.dirname, name);
+	return {
+		name: "xsocial-packaged",
+		buildStart() {
+			this.addWatchFile(file("manifest.json"));
+		},
+		generateBundle() {
+			const shared = SharedManifestSchema.parse(
+				JSON.parse(readFileSync(file("manifest.json"), "utf8")),
+			);
+			this.emitFile({
+				type: "asset",
+				fileName: "manifest.json",
+				source: `${JSON.stringify(completed(shared, channel), null, "\t")}\n`,
+			});
+			for (const size of ICON_SIZES) {
+				this.emitFile({
+					type: "asset",
+					fileName: `icons/${size}.png`,
+					source: readFileSync(file(`icons/${channel.icons}/${size}.png`)),
+				});
+			}
+		},
+	};
+}

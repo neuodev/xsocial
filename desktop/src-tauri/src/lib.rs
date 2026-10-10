@@ -9,6 +9,7 @@ mod agent;
 mod apify;
 mod assistant;
 mod bridge;
+mod channel;
 mod chrome;
 mod claude;
 mod commands;
@@ -178,8 +179,22 @@ pub fn run() {
 
 // Opens the database, starts the scheduler, and sets up the tray and the login item.
 fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
+    // Tauri names the data folder, the single-instance lock and the login item after the
+    // identifier in its config; ipc.rs, chrome.rs and claude.rs after the build's channel
+    // (channel.rs). Were they two copies' (a debug build started without tauri.dev.conf.json),
+    // the app would share the installed one's data while answering on the dev channel, so it
+    // stops here instead.
+    let identifier = &app.config().identifier;
+    if identifier != channel::CURRENT.identifier() {
+        return Err(format!(
+            "this {} build runs with the config of {identifier}; start it with `pnpm desktop dev`",
+            channel::CURRENT.name()
+        )
+        .into());
+    }
+
     // ~/Library/Application Support/net.neuodev.xsocial on macOS,
-    // %APPDATA%\net.neuodev.xsocial on Windows.
+    // %APPDATA%\net.neuodev.xsocial on Windows; net.neuodev.xsocial.dev for the dev build.
     let dir = app.path().app_data_dir()?;
     std::fs::create_dir_all(&dir)?;
     let db = Arc::new(Database::open(dir.join("xsocial.db"))?);
@@ -247,6 +262,10 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let _ = chrome::register();
     app.manage(state);
     tray(app)?;
+    // "Xsocial Dev" in the title bar, so the dev window is never taken for the installed one's.
+    if let Some(window) = app.get_webview_window("main") {
+        window.set_title(channel::CURRENT.name())?;
+    }
 
     if !std::env::args().any(|arg| arg == HIDDEN) {
         show(app.handle());
@@ -254,12 +273,14 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-// The menu-bar / tray icon and its menu: open the window, run now, quit.
+// The menu-bar / tray icon and its menu: open the window, run now, quit. Named after the channel
+// ("Open Xsocial Dev", "Quit Xsocial Dev"), as the two copies' marks look alike in the menu bar.
 fn tray(app: &App) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "Open Xsocial", true, None::<&str>)?;
+    let name = channel::CURRENT.name();
+    let open = MenuItem::with_id(app, "open", format!("Open {name}"), true, None::<&str>)?;
     let run = MenuItem::with_id(app, "run", "Run now", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit Xsocial", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", format!("Quit {name}"), true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &run, &separator, &quit])?;
 
     let theme = app
@@ -272,7 +293,7 @@ fn tray(app: &App) -> tauri::Result<()> {
         // macOS recolours a template image itself, black on a light menu bar and white on a
         // dark one, so there the black mark is always right.
         .icon_as_template(cfg!(target_os = "macos"))
-        .tooltip("Xsocial")
+        .tooltip(name)
         .menu(&menu)
         // Windows convention: a left click opens the window, a right click the menu. On
         // macOS, any click opens the menu.

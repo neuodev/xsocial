@@ -16,9 +16,10 @@ commit scope.
   Chrome's native messaging (`desktop/src-tauri/src/chrome.rs`). Its service worker records the
   API calls LinkedIn tabs make, response bodies included, through `chrome.debugger` (Network
   domain only, nothing injected into the page), and reads a tab's rendered HTML on demand.
-  `pnpm extension build` writes the unpacked extension to `extension/dist`, which Chrome loads
-  from chrome://extensions → "Load unpacked"; `pnpm extension dev` rebuilds it on every change.
-  The manifest's `key` fixes its ID, which the desktop app's native host allows by name.
+  `pnpm extension build` writes two unpacked copies, which Chrome loads from
+  chrome://extensions → "Load unpacked": `extension/dist` (prod) and `extension/dist-dev` (dev);
+  `pnpm extension dev` rebuilds the dev copy on every change. Each copy's manifest `key` fixes
+  its ID, which the desktop app of the same channel allows by name (see Channels below).
 - `worker`: our backend, a Cloudflare Worker the desktop app talks to. `pnpm worker dev`
   serves it locally through wrangler; `pnpm worker deploy` ships it.
 - `common` (`packages/common`): utilities shared by the TypeScript workspaces.
@@ -129,13 +130,29 @@ programmers. When writing or changing Rust:
   `useCommand` and `attempt` raise them for you.
 - Every Rust change passes `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and
   `cargo test` in `desktop/src-tauri`.
-- The app bundles the built extension (`bundle.resources` in `tauri.conf.json`), so
-  `extension/dist` must exist before any `cargo` command: turbo builds it first for every
-  `pnpm desktop …` task; run `pnpm extension build` once before calling `cargo` directly.
+- The app bundles the built extension of its channel (`bundle.resources` in `tauri.conf.json`
+  and `tauri.dev.conf.json`), so `extension/dist` and `extension/dist-dev` must exist before any
+  `cargo` command: turbo builds them first for every `pnpm desktop …` task; run
+  `pnpm extension build` once before calling `cargo` directly.
 - The app works with exactly the extension version it bundles: the `version` in
-  `extension/public/manifest.json`, the only place it is written. Bump it in every change to
-  the extension, so the panel of an older copy in Chrome asks the user to download the new one
+  `extension/manifest.json`, the only place it is written. Bump it in every change to the
+  extension, so the panel of an older copy in Chrome asks the user to download the new one
   (`extension.rs`, `check_extension`).
+
+## Channels
+
+- Two copies of the app and the extension live side by side on one machine without touching
+  each other: `prod`, the installed app (a release build, `pnpm desktop bundle`) and its
+  extension (`extension/dist`), and `dev`, the app under development (a debug build,
+  `pnpm desktop dev`) and its extension (`extension/dist-dev`).
+- Each has its own name ("Xsocial", "Xsocial Dev"), identifier (`net.neuodev.xsocial`,
+  `…xsocial.dev`, which names the data folder, the MCP socket or pipe and the Chrome native
+  host), extension ID, Claude Desktop entry (`xsocial`, `xsocial-dev`), extension download
+  folder and icon (the blue blueprint for prod, the ink tile for dev; see brand/).
+- Every such name lives in one table per side: `desktop/src-tauri/src/channel.rs` and
+  `extension/src/channel.ts`. Add a new one there, never as a literal, and keep the two tables
+  in step. `pnpm desktop dev` applies `tauri.dev.conf.json` over `tauri.conf.json`; the app
+  refuses to start when its build and its config name different channels.
 
 ## Design
 
