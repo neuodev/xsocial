@@ -1,3 +1,6 @@
+import { useState } from "react";
+import { z } from "zod";
+
 import { api, attempt, type ClaudeCodeSetup, type Guide } from "@/api";
 import { Button } from "@/components/common/button";
 import { Skeleton } from "@/components/common/skeleton";
@@ -22,21 +25,33 @@ const PLATFORM = navigator.userAgent.includes("Windows") ? "windows" : "mac";
 // pictures: how to open a terminal and paste into it, and how to install.
 export function ClaudeCode() {
 	const [setup, check] = useCommand(api.claudeCode);
+	const [preview, setPreview] = useState<PreviewCase>("real");
 	return (
 		<Card
 			title="Claude Code"
 			help="Writes the proposed comments and replies on your own Claude plan (Pro or Max), so Xsocial needs no separate AI subscription."
 		>
-			<Body setup={setup} onCheck={check} />
+			<Preview value={preview} onChange={setPreview} />
+			<Body setup={previewed(setup, preview)} platform={previewPlatform(preview)} onCheck={check} />
 		</Card>
 	);
 }
 
-function Body({ setup, onCheck }: { setup: Loaded<ClaudeCodeSetup>; onCheck: () => void }) {
+type Platform = keyof typeof INSTALL;
+
+function Body({
+	setup,
+	platform,
+	onCheck,
+}: {
+	setup: Loaded<ClaudeCodeSetup>;
+	platform: Platform;
+	onCheck: () => void;
+}) {
 	if (setup.state === "loading")
 		return <Skeleton className="h-8 w-56" label="Checking Claude Code" />;
 	if (setup.state === "failed") return <Unavailable what="Claude Code's status" />;
-	if (setup.data.version === null) return <Install onCheck={onCheck} />;
+	if (setup.data.version === null) return <Install platform={platform} onCheck={onCheck} />;
 	if (!setup.data.signedIn) return <SignIn onCheck={onCheck} />;
 	return (
 		<p className="text-body-md text-ink">
@@ -45,9 +60,76 @@ function Body({ setup, onCheck }: { setup: Loaded<ClaudeCodeSetup>; onCheck: () 
 	);
 }
 
+// Development only: shows the card as someone without Claude Code, or not signed in, would see
+// it, on this computer or on Windows. `import.meta.env.DEV` is false in a release build, which
+// drops the switch and keeps every card on the real status.
+const PreviewCaseSchema = z.enum([
+	"real",
+	"not-installed-mac",
+	"not-installed-windows",
+	"signed-out",
+]);
+
+type PreviewCase = z.infer<typeof PreviewCaseSchema>;
+
+const PREVIEW_LABELS: Record<PreviewCase, string> = {
+	real: "Real status",
+	"not-installed-mac": "Not installed (Mac)",
+	"not-installed-windows": "Not installed (Windows)",
+	"signed-out": "Not signed in",
+};
+
+// The status to show for a preview case: the real one, or one made up to match the case.
+function previewed(setup: Loaded<ClaudeCodeSetup>, preview: PreviewCase): Loaded<ClaudeCodeSetup> {
+	if (preview === "real") return setup;
+	if (preview === "signed-out") {
+		return { state: "ready", data: { version: "2.1.285 (Claude Code)", signedIn: false } };
+	}
+	return { state: "ready", data: { version: null, signedIn: false } };
+}
+
+function previewPlatform(preview: PreviewCase): Platform {
+	if (preview === "not-installed-windows") return "windows";
+	if (preview === "not-installed-mac") return "mac";
+	return PLATFORM;
+}
+
+function Preview({
+	value,
+	onChange,
+}: {
+	value: PreviewCase;
+	onChange: (value: PreviewCase) => void;
+}) {
+	if (!import.meta.env.DEV) return null;
+	return (
+		<label className="flex items-center gap-2 rounded-sm border border-warning border-dashed bg-warning-soft px-3 py-2 text-body-sm text-warning-deep">
+			Dev preview
+			<select
+				value={value}
+				onChange={(event) => onChange(previewCase(event.currentTarget.value))}
+				className="rounded-sm border border-hairline bg-canvas-elevated px-2 py-1 text-ink"
+			>
+				{PreviewCaseSchema.options.map((option) => (
+					<option key={option} value={option}>
+						{PREVIEW_LABELS[option]}
+					</option>
+				))}
+			</select>
+		</label>
+	);
+}
+
+// The select only offers the cases above; anything else falls back to the real status.
+function previewCase(value: string): PreviewCase {
+	const parsed = PreviewCaseSchema.safeParse(value);
+	if (parsed.success) return parsed.data;
+	return "real";
+}
+
 // Not installed: open a terminal, paste one line, then sign in.
-function Install({ onCheck }: { onCheck: () => void }) {
-	const install = INSTALL[PLATFORM];
+function Install({ platform, onCheck }: { platform: Platform; onCheck: () => void }) {
+	const install = INSTALL[platform];
 	return (
 		<Steps intro="Claude Code is not installed yet, so no proposals can be written. It takes about five minutes:">
 			<Step number={1}>
