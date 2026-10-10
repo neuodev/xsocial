@@ -29,6 +29,7 @@ mod schedule;
 mod scheduler;
 mod sources;
 mod state;
+mod updates;
 mod writer;
 
 use std::sync::Arc;
@@ -45,6 +46,7 @@ use crate::knowledge::Knowledge;
 use crate::monitor::Monitor;
 use crate::publisher::Publisher;
 use crate::state::{AppState, LoginItem, Notify, Wake};
+use crate::updates::Updates;
 use crate::writer::Writer;
 
 /// The argument that starts the MCP bridge for Claude Desktop instead of the app (main.rs).
@@ -98,6 +100,9 @@ pub fn run() {
         // Settings' folder and file pickers, opened from Rust (src/commands.rs); the window is
         // given no permission to open them itself.
         .plugin(tauri_plugin_dialog::init())
+        // Updating to each GitHub release (src/updates.rs), driven from Rust; the window is given
+        // no permission to use it itself. Registered in the dev build too, where it is never used.
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(setup)
         .on_window_event(|window, event| match event {
             // Closing hides the window; the app keeps running for the schedule.
@@ -123,6 +128,8 @@ pub fn run() {
             commands::status,
             commands::scrapes,
             commands::run_now,
+            commands::check_for_update,
+            commands::install_update,
             commands::set_apify_token,
             commands::set_launch_at_login,
             commands::knowledge,
@@ -254,10 +261,12 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // every GitHub release is tagged with (release.yml checks), so Settings and MCP show the
     // release's. Not Cargo.toml's, which is unused.
     let version = app.package_info().version.to_string();
+    // Checks for a newer release at launch and every six hours; off in the dev build.
+    let updates = Updates::start(app.handle().clone(), notify.clone());
 
     scheduler::start(db.clone(), monitor.clone());
     let state = Arc::new(AppState::new(
-        db, monitor, knowledge, notify, wake, login_item, extension, version,
+        db, monitor, knowledge, notify, wake, login_item, extension, version, updates,
     ));
     mcp::start(state.clone());
     // If Claude Desktop already has Xsocial but at another path (the app moved), point it here.

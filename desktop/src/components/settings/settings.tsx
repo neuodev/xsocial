@@ -11,12 +11,13 @@ import { Instructions } from "@/components/settings/instructions";
 import { Knowledge } from "@/components/settings/knowledge";
 import { Publishing } from "@/components/settings/publishing";
 import { Secret } from "@/components/settings/secret";
+import { Updates } from "@/components/settings/updates";
 import { type Loaded, useCommand } from "@/hooks/command";
 
 // The Settings screen: the Apify token, publishing through Publora, starting at login, what the
 // AI engine knows about the user (their instructions and material), the window's theme, the AI
 // engine itself (which writes the proposals), connecting Claude Desktop, the Chrome extension, and
-// last, the app's version.
+// last, the app's version and its updates.
 export function Settings({ status, onChanged }: { status: Loaded<Status>; onChanged: () => void }) {
 	const [knowledge] = useCommand(api.knowledge);
 	return (
@@ -28,18 +29,9 @@ export function Settings({ status, onChanged }: { status: Loaded<Status>; onChan
 			<ClaudeCode />
 			<ConnectClaude />
 			<ChromeExtension />
-			<Version status={status} />
+			<Updates status={status} onChanged={onChanged} />
 		</Page>
 	);
-}
-
-// "Xsocial 0.1.0", quiet at the foot of the page, for telling which copy is installed (when
-// reporting a problem, or checking an update took). A line-shaped skeleton while the status loads.
-function Version({ status }: { status: Loaded<Status> }) {
-	if (status.state === "loading")
-		return <Skeleton className="h-4 w-24" label="Loading the version" />;
-	if (status.state === "failed") return null;
-	return <p className="text-body-sm text-mute">Xsocial {status.data.version}</p>;
 }
 
 function Preferences({ status, onChanged }: { status: Loaded<Status>; onChanged: () => void }) {

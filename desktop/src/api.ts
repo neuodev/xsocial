@@ -106,6 +106,19 @@ export const RunSchema = z.strictObject({
 
 export type Run = z.infer<typeof RunSchema>;
 
+// Where updating to the latest GitHub release stands (src-tauri/src/updates.rs): `off` in the dev
+// build, `unknown` before the first check or after one failed (offline), `current` when this is
+// the latest, `available` or `installing` with the new version.
+const UpdateSchema = z.discriminatedUnion("state", [
+	z.strictObject({ state: z.literal("off") }),
+	z.strictObject({ state: z.literal("unknown") }),
+	z.strictObject({ state: z.literal("current") }),
+	z.strictObject({ state: z.literal("available"), version: z.string() }),
+	z.strictObject({ state: z.literal("installing"), version: z.string() }),
+]);
+
+export type Update = z.infer<typeof UpdateSchema>;
+
 const StatusSchema = z.strictObject({
 	running: RunSchema.nullable(),
 	recent: z.array(RunSchema),
@@ -132,6 +145,8 @@ const StatusSchema = z.strictObject({
 	toReview: z.int(),
 	// The app's version, "1.1.0": desktop/package.json's, which its GitHub release is tagged with.
 	version: z.string(),
+	// Whether a newer release is out to install, as last checked.
+	update: UpdateSchema,
 });
 
 export type Status = z.infer<typeof StatusSchema>;
@@ -373,6 +388,9 @@ export const api = {
 	status: () => call(StatusSchema, "status"),
 	scrapes: (runId: string) => call(z.array(ScrapeSchema), "scrapes", { runId }),
 	runNow: () => call(z.null(), "run_now"),
+	checkForUpdate: () => call(UpdateSchema, "check_for_update"),
+	// Never resolves when it succeeds: the app restarts into the new version.
+	installUpdate: () => call(z.null(), "install_update"),
 	setApifyToken: (token: string) => call(z.null(), "set_apify_token", { token }),
 	setLaunchAtLogin: (enabled: boolean) => call(z.null(), "set_launch_at_login", { enabled }),
 	setPubloraKey: (key: string) => call(z.null(), "set_publora_key", { key }),
