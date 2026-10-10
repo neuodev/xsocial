@@ -14,6 +14,7 @@ mod commands;
 mod db;
 mod engagement;
 mod ipc;
+mod knowledge;
 mod mcp;
 mod models;
 mod monitor;
@@ -36,6 +37,7 @@ use tauri::{App, AppHandle, Emitter, Manager, RunEvent, Theme, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 
 use crate::db::Database;
+use crate::knowledge::Knowledge;
 use crate::monitor::Monitor;
 use crate::publisher::Publisher;
 use crate::state::{AppState, LoginItem, Notify, Wake};
@@ -79,6 +81,9 @@ pub fn run() {
             Some(vec![HIDDEN]),
         ))
         .plugin(tauri_plugin_opener::init())
+        // Settings' folder and file pickers, opened from Rust (src/commands.rs); the window is
+        // given no permission to open them itself.
+        .plugin(tauri_plugin_dialog::init())
         .setup(setup)
         .on_window_event(|window, event| match event {
             // Closing hides the window; the app keeps running for the schedule.
@@ -105,6 +110,15 @@ pub fn run() {
             commands::run_now,
             commands::set_apify_token,
             commands::set_launch_at_login,
+            commands::knowledge,
+            commands::set_instructions,
+            commands::choose_knowledge_folder,
+            commands::remove_knowledge_folder,
+            commands::choose_knowledge_files,
+            commands::remove_knowledge_file,
+            commands::add_link,
+            commands::refresh_link,
+            commands::remove_link,
             commands::set_publora_key,
             commands::publora_connections,
             commands::set_publora_platform,
@@ -169,10 +183,14 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let notify: Notify = Arc::new(move || {
         let _ = handle.emit(CHANGED, ());
     });
+    // What the user keeps about themselves for the AI engine (src/knowledge.rs), in
+    // <app data>/knowledge, which the AI engine runs in.
+    let knowledge = Arc::new(Knowledge::open(db.clone(), dir.join("knowledge"))?);
+
     // The proposal writer (src/writer.rs) is woken whenever the monitor stores something, as a
     // scrape may have opened proposals for new posts and comments.
     let changed = notify.clone();
-    let writer = Writer::start(db.clone(), move || changed());
+    let writer = Writer::start(db.clone(), knowledge.clone(), move || changed());
     let changed = notify.clone();
     let woken = writer.clone();
     let monitor = Arc::new(Monitor::new(db.clone(), move || {
@@ -196,7 +214,9 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let _ = login_item(db.settings().launch_at_login()?);
 
     scheduler::start(db.clone(), monitor.clone());
-    let state = Arc::new(AppState::new(db, monitor, notify, wake, login_item));
+    let state = Arc::new(AppState::new(
+        db, monitor, knowledge, notify, wake, login_item,
+    ));
     mcp::start(state.clone());
     // If Claude Desktop already has Xsocial but at another path (the app moved), point it here.
     // Never adds it, and a failure (no Claude, an odd config) leaves the app running.

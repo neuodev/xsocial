@@ -13,6 +13,7 @@ enum Setting {
     LaunchAtLogin,
     PubloraKey,
     PubloraPlatform,
+    Instructions,
 }
 
 text_enum!(Setting {
@@ -20,6 +21,7 @@ text_enum!(Setting {
     LaunchAtLogin => "launch-at-login",
     PubloraKey => "publora-key",
     PubloraPlatform => "publora-platform",
+    Instructions => "instructions",
 });
 
 pub struct Settings<'a> {
@@ -93,6 +95,20 @@ impl<'a> Settings<'a> {
 
     pub fn set_publora_platform(&self, platform_id: &str) -> rusqlite::Result<()> {
         self.set(Setting::PubloraPlatform, platform_id.trim())
+    }
+
+    /// The user's instructions, followed in everything the AI engine writes for them; `None`
+    /// until they write some.
+    pub fn instructions(&self) -> rusqlite::Result<Option<String>> {
+        self.get(Setting::Instructions)
+    }
+
+    /// Saves the user's instructions, trimmed; empty ones clear them.
+    pub fn set_instructions(&self, text: &str) -> rusqlite::Result<()> {
+        match text.trim() {
+            "" => self.clear(Setting::Instructions),
+            text => self.set(Setting::Instructions, text),
+        }
     }
 
     fn get(&self, key: Setting) -> rusqlite::Result<Option<String>> {
@@ -248,6 +264,21 @@ mod tests {
         assert_eq!(db.settings().publora_platform().unwrap(), None);
         db.settings().set_publora_key("").unwrap();
         assert_eq!(db.settings().publora_key().unwrap(), None);
+    }
+
+    #[test]
+    fn saves_and_clears_the_instructions() {
+        let db = Database::open_in_memory().unwrap();
+        assert_eq!(db.settings().instructions().unwrap(), None);
+
+        db.settings().set_instructions("  Write as me.  ").unwrap();
+        assert_eq!(
+            db.settings().instructions().unwrap().as_deref(),
+            Some("Write as me.")
+        );
+
+        db.settings().set_instructions(" ").unwrap();
+        assert_eq!(db.settings().instructions().unwrap(), None);
     }
 
     #[test]

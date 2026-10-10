@@ -19,8 +19,9 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::agent::{self, Request};
+use crate::agent::{self, Reading, Request};
 use crate::db::Database;
+use crate::knowledge::{self, Knowledge};
 use crate::models::activities::{Activity, FeedQuery, Kind as ActivityKind};
 use crate::models::feedback::Note;
 use crate::models::proposals::{Kind, Status, Written};
@@ -87,7 +88,8 @@ pub const RULES: [Rule; 10] = [
     Rule {
         key: "noInventedFacts",
         rule: "It states no fact about the user (their experience, employer, clients or \
-               results) that is not given here; if an idea needs one, it is written without.",
+               results) that is not given here or found in their material; if an idea needs \
+               one, it is written without.",
     },
     Rule {
         key: "noPitch",
@@ -152,15 +154,17 @@ section! {
     }
 }
 
-/// The system prompt: who Claude is and its rules.
-pub fn system() -> String {
-    compose(&[
-        &Identity {},
-        &Output { rules: &RULES },
-        &Language {},
-        &Pick {},
-        &Feedback {},
-    ])
+/// The system prompt: who Claude is and its rules, then what it knows about the user
+/// (src/knowledge.rs: their instructions and their material), which come after the rules so
+/// "a rule above" means them.
+pub fn system(user: &[Box<dyn Section + '_>]) -> String {
+    let output = Output { rules: &RULES };
+    let rules: [&dyn Section; 5] = [&Identity {}, &output, &Language {}, &Pick {}, &Feedback {}];
+    let sections: Vec<&dyn Section> = rules
+        .into_iter()
+        .chain(user.iter().map(|section| section.as_ref()))
+        .collect();
+    compose(&sections)
 }
 
 // The question: this lead and this activity.
@@ -389,22 +393,27 @@ pub struct Check {
     pub question: String,
 }
 
-/// Every self-check of a choice: one per rule, then one per note the user left about the lead,
-/// keyed `note1`, `note2`, … in the notes' order, each quoting its note, so a note cannot be
-/// skipped the way it can be in a list.
+/// Every self-check of a choice: one per rule; one for the user's instructions when they wrote
+/// some (`instructed`), keyed `userInstructions`; then one per note the user left about the
+/// lead, keyed `note1`, `note2`, … in the notes' order, each quoting its note, so a note cannot
+/// be skipped the way it can be in a list.
 ///
 /// For the note "Keep it short.", the last check is `note1`: "It follows the user's note:
 /// \"Keep it short.\"".
-pub fn checks(notes: &[Note]) -> Vec<Check> {
+pub fn checks(notes: &[Note], instructed: bool) -> Vec<Check> {
     let rules = RULES.iter().map(|rule| Check {
         key: rule.key.to_string(),
         question: rule.rule.to_string(),
+    });
+    let instructions = instructed.then(|| Check {
+        key: "userInstructions".to_string(),
+        question: "It follows every one of the user's instructions.".to_string(),
     });
     let notes = (1..).zip(notes).map(|(number, note)| Check {
         key: format!("note{number}"),
         question: format!("It follows the user's note: {:?}", note.text),
     });
-    rules.chain(notes).collect()
+    rules.chain(instructions).chain(notes).collect()
 }
 
 /// The JSON Schema of Claude's answer, ARQ-ordered: it reasons before it writes and checks
@@ -641,6 +650,8 @@ pub enum Error {
     Agent(agent::Error),
     /// Claude answered something [`read`] refused.
     Unreadable(String),
+    /// What the user keeps about themselves could not be read (src/knowledge.rs).
+    Knowledge(knowledge::Error),
     Database(rusqlite::Error),
 }
 
@@ -650,6 +661,7 @@ impl fmt::Display for Error {
         match self {
             Self::Agent(error) => write!(f, "{error}"),
             Self::Unreadable(reason) => write!(f, "The suggestions were refused: {reason}"),
+            Self::Knowledge(error) => write!(f, "What you keep about yourself: {error}"),
             Self::Database(error) => write!(f, "the database failed: {error}"),
         }
     }
@@ -664,7 +676,7 @@ impl From<rusqlite::Error> for Error {
 /// Writes one proposal: gathers its context, asks Claude, and stores the three choices. Returns
 /// false when there was nothing to write: the proposal is gone, no longer being written (the
 /// user declined it meanwhile), or its activity is.
-pub async fn write(db: &Database, proposal_id: &str) -> Result<bool, Error> {
+pub async fn write(db: &Database, knowledge: &Knowledge, proposal_id: &str) -> Result<bool, Error> {
     let Some(proposal) = db.proposals().get(proposal_id)? else {
         return Ok(false);
     };
@@ -692,7 +704,11 @@ pub async fn write(db: &Database, proposal_id: &str) -> Result<bool, Error> {
         .proposals()
         .approved_for_lead(&activity.lead_id, APPROVED)?;
 
-    let system = system();
+    let instructions = db.settings().instructions()?;
+    let summary = knowledge.summary().map_err(Error::Knowledge)?;
+    let folders = knowledge.folders().map_err(Error::Knowledge)?;
+
+    let system = system(&summary.sections(instructions.as_deref()));
     let prompt = question(&Context {
         kind: proposal.kind,
         activity: &activity,
@@ -700,12 +716,17 @@ pub async fn write(db: &Database, proposal_id: &str) -> Result<bool, Error> {
         notes: &notes,
         approved: &approved,
     });
-    let checks = checks(&notes);
+    let checks = checks(&notes, instructions.is_some());
     let schema = schema(&checks);
     let request = Request {
         system: &system,
         prompt: &prompt,
         schema: &schema,
+        reading: Reading {
+            workspace: knowledge.root(),
+            folders: &folders,
+            tools: !summary.is_empty(),
+        },
     };
     let choices = ask_until_read(&request, &checks).await?;
     Ok(db.proposals().propose(&proposal.id, &choices)?)
@@ -918,7 +939,7 @@ mod tests {
 
     #[test]
     fn checks_every_rule_then_every_note() {
-        let checks = checks(&[note("Keep it short."), note("No jokes.")]);
+        let checks = checks(&[note("Keep it short."), note("No jokes.")], false);
 
         let keys: Vec<&str> = checks.iter().map(|check| check.key.as_str()).collect();
         assert_eq!(keys.len(), RULES.len() + 2);
@@ -931,8 +952,16 @@ mod tests {
     }
 
     #[test]
+    fn checks_the_users_instructions_between_the_rules_and_the_notes() {
+        let checks = checks(&[note("Keep it short.")], true);
+
+        let keys: Vec<&str> = checks.iter().map(|check| check.key.as_str()).collect();
+        assert_eq!(keys[RULES.len()..], ["userInstructions", "note1"]);
+    }
+
+    #[test]
     fn asks_for_a_self_check_of_every_rule_and_note_on_each_choice() {
-        let checks = checks(&[note("Keep it short.")]);
+        let checks = checks(&[note("Keep it short.")], false);
 
         let schema = schema(&checks);
 
@@ -959,7 +988,7 @@ mod tests {
 
     #[test]
     fn reads_three_choices_and_marks_the_pick() {
-        let checks = checks(&[]);
+        let checks = checks(&[], false);
         let choices = vec![
             choice("  Which roles?  ", &checks),
             choice("Congrats!", &checks),
@@ -984,7 +1013,7 @@ mod tests {
 
     #[test]
     fn refuses_a_choice_that_fails_its_own_check() {
-        let checks = checks(&[note("Keep it short.")]);
+        let checks = checks(&[note("Keep it short.")], false);
         let mut pitching = choice("Book a call with me!", &checks);
         pitching["selfCheck"]["noPitch"] =
             json!({ "isSatisfied": false, "rationale": "asks for a call" });
@@ -997,9 +1026,9 @@ mod tests {
 
     #[test]
     fn refuses_a_choice_that_skipped_a_note() {
-        let checks = checks(&[note("Keep it short.")]);
+        let checks = checks(&[note("Keep it short.")], false);
         // `checks` here is the list above, so the function is named by its path.
-        let without_notes = super::checks(&[]);
+        let without_notes = super::checks(&[], false);
         let choices = vec![
             choice("Hi", &without_notes),
             choice("Hey", &checks),
@@ -1013,7 +1042,7 @@ mod tests {
 
     #[test]
     fn counts_the_length_itself() {
-        let checks = checks(&[]);
+        let checks = checks(&[], false);
         let long = "a".repeat(MAX_CHARS + 1);
         let choices = vec![
             choice("Hi", &checks),
@@ -1028,7 +1057,7 @@ mod tests {
 
     #[test]
     fn refuses_an_answer_of_the_wrong_shape() {
-        let checks = checks(&[]);
+        let checks = checks(&[], false);
         let hi = choice("Hi", &checks);
         let blank = choice("   ", &checks);
         let mut extra = answer(vec![hi.clone(), hi.clone(), hi.clone()], 1);
@@ -1088,7 +1117,7 @@ mod tests {
 
     #[test]
     fn the_system_prompt_lists_every_rule() {
-        let text = system();
+        let text = system(&[]);
 
         assert!(text.starts_with("You write LinkedIn engagement"));
         assert!(text.contains("\n\n# Output rules\n\n"));
@@ -1124,7 +1153,10 @@ mod tests {
             None => panic!("this copy already has a proposal for {activity}"),
         };
 
-        let wrote = write(&db, &proposal.id).await;
+        let db = std::sync::Arc::new(db);
+        let root = std::env::temp_dir().join("xsocial-real-proposal");
+        let knowledge = Knowledge::open(db.clone(), root).unwrap();
+        let wrote = write(&db, &knowledge, &proposal.id).await;
 
         let proposal = db.proposals().get(&proposal.id).unwrap().unwrap();
         println!("{wrote:?}\n{proposal:#?}");

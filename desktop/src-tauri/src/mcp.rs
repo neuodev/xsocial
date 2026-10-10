@@ -18,13 +18,14 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::engagement::Revision;
-use crate::ipc;
 use crate::models::activities::{FeedPage, FeedQuery, Kind};
 use crate::models::feedback::Note;
 use crate::models::leads::Lead;
+use crate::models::links::Link;
 use crate::models::proposals::{Proposal, Status as ProposalStatus};
 use crate::publora::Connection as Linkedin;
 use crate::state::{Added, AppState, Error, ProposalCard, RunDetails, Status};
+use crate::{ipc, knowledge};
 
 /// What the instructions tell Claude about the app, sent when a client connects.
 pub const INSTRUCTIONS: &str = "Xsocial monitors LinkedIn leads. The user keeps a list of leads \
@@ -37,7 +38,9 @@ milliseconds since the Unix epoch. A run is billed to the user's Apify account (
 1,000 activities), so only call run_now when the user asks for fresh data. For each new post \
 or comment, the app has Claude Code propose three comments or replies (list_proposals); the user \
 approves one, edited or not, and it is published later through Publora. Approve only what the \
-user approves, and save what they want remembered about a lead with add_lead_feedback.";
+user approves, and save what they want remembered about a lead with add_lead_feedback. What the \
+app knows about the user themselves, their instructions and their material (folders, files, \
+links), is in get_knowledge.";
 
 /// The most activities one get_activity call returns.
 const MAX_PAGE: u32 = 100;
@@ -131,6 +134,50 @@ pub struct PlatformArgs {
     /// The LinkedIn connection's id in Publora, "linkedin-Tz9W5i6ZYG", from
     /// list_publora_connections.
     pub platform_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InstructionsArgs {
+    /// All of the user's instructions, replacing the saved ones; an empty string removes them.
+    pub text: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FolderArgs {
+    /// The folder's full path, "/Users/jane/Notes/About me".
+    pub path: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct IdArgs {
+    /// Its id, from get_knowledge.
+    pub id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileArgs {
+    /// The file's name, with a text extension: "bio.md", "talks.txt".
+    pub name: String,
+    /// What the file holds.
+    pub text: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileNameArgs {
+    /// The uploaded file's name, from get_knowledge.
+    pub name: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LinkArgs {
+    /// The page's web address.
+    pub url: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -425,6 +472,110 @@ impl Server {
     }
 
     #[tool(
+        description = "Everything the app's AI engine knows about the user, whose LinkedIn account it writes for: their instructions, followed in everything written for them; their folders, which it only ever reads; the files they uploaded; and the links they gave, each saved once."
+    )]
+    async fn get_knowledge(&self) -> Result<Json<knowledge::View>, String> {
+        self.state.knowledge().map(Json).map_err(message)
+    }
+
+    #[tool(
+        description = "Replaces the user's instructions, followed in everything the app writes for them; an empty text removes them. Read the current ones with get_knowledge first, and change only what the user asked."
+    )]
+    async fn set_instructions(
+        &self,
+        Parameters(args): Parameters<InstructionsArgs>,
+    ) -> Result<Json<Done>, String> {
+        self.state.set_instructions(&args.text).map_err(message)?;
+        Ok(done("Saved."))
+    }
+
+    #[tool(
+        description = "Lets the app's AI engine read a folder of the user's, where it is, for what it holds about them. It is only ever read, never written to. Not the whole disk or home folder."
+    )]
+    async fn add_knowledge_folder(
+        &self,
+        Parameters(args): Parameters<FolderArgs>,
+    ) -> Result<Json<knowledge::Folder>, String> {
+        self.state
+            .add_knowledge_folder(&args.path)
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "Stops the app's AI engine reading one of the user's folders; nothing in it is touched."
+    )]
+    async fn remove_knowledge_folder(
+        &self,
+        Parameters(args): Parameters<IdArgs>,
+    ) -> Result<Json<Changed>, String> {
+        let changed = self
+            .state
+            .remove_knowledge_folder(&args.id)
+            .map_err(message)?;
+        Ok(Json(Changed { changed }))
+    }
+
+    #[tool(
+        description = "Saves a text file about the user in the app's own knowledge (a bio, notes, a talk's transcript), under its name, or \"name (2).md\" when taken. At most 10 MB."
+    )]
+    async fn add_knowledge_file(
+        &self,
+        Parameters(args): Parameters<FileArgs>,
+    ) -> Result<Json<knowledge::File>, String> {
+        self.state
+            .add_knowledge_file(&args.name, &args.text)
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(description = "Deletes a file the user uploaded to the app's own knowledge.")]
+    async fn remove_knowledge_file(
+        &self,
+        Parameters(args): Parameters<FileNameArgs>,
+    ) -> Result<Json<Changed>, String> {
+        let changed = self
+            .state
+            .remove_knowledge_file(&args.name)
+            .map_err(message)?;
+        Ok(Json(Changed { changed }))
+    }
+
+    #[tool(
+        description = "Fetches a web page about the user (their site, an interview, a talk) and saves it for the app's AI engine to read; a link given before is fetched again. Pages behind a sign-in, LinkedIn's among them, cannot be read."
+    )]
+    async fn add_link(&self, Parameters(args): Parameters<LinkArgs>) -> Result<Json<Link>, String> {
+        self.state
+            .add_link(&args.url)
+            .await
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "Fetches a saved link's page again; what was saved stays if it can no longer be fetched."
+    )]
+    async fn refresh_link(
+        &self,
+        Parameters(args): Parameters<IdArgs>,
+    ) -> Result<Json<Link>, String> {
+        self.state
+            .refresh_link(&args.id)
+            .await
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(description = "Forgets a link and deletes its saved page.")]
+    async fn remove_link(
+        &self,
+        Parameters(args): Parameters<IdArgs>,
+    ) -> Result<Json<Changed>, String> {
+        let changed = self.state.remove_link(&args.id).map_err(message)?;
+        Ok(Json(Changed { changed }))
+    }
+
+    #[tool(
         description = "Turns starting at login on or off. While on, the app starts in the menu bar when the user logs in, so the scheduled runs happen without opening it."
     )]
     async fn set_launch_at_login(
@@ -709,6 +860,15 @@ mod tests {
             "set_publora_key",
             "list_publora_connections",
             "set_publora_platform",
+            "get_knowledge",
+            "set_instructions",
+            "add_knowledge_folder",
+            "remove_knowledge_folder",
+            "add_knowledge_file",
+            "remove_knowledge_file",
+            "add_link",
+            "refresh_link",
+            "remove_link",
         ] {
             assert!(names.iter().any(|name| name == expected), "{expected}");
         }

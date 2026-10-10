@@ -13,10 +13,13 @@ use tokio::sync::Notify;
 
 use crate::db::Database;
 use crate::engagement;
+use crate::knowledge::Knowledge;
 use crate::models::proposals::Status;
 
 pub struct Writer {
     db: Arc<Database>,
+    /// What the user keeps about themselves, which every proposal is written with.
+    knowledge: Arc<Knowledge>,
     /// Woken when there may be something new to write.
     wake: Notify,
     /// Told after each proposal is written or fails, so the window shows it.
@@ -26,9 +29,14 @@ pub struct Writer {
 impl Writer {
     /// Starts the writer on Tauri's async runtime. It writes whatever is already waiting, then
     /// sleeps until woken.
-    pub fn start(db: Arc<Database>, changed: impl Fn() + Send + Sync + 'static) -> Arc<Self> {
+    pub fn start(
+        db: Arc<Database>,
+        knowledge: Arc<Knowledge>,
+        changed: impl Fn() + Send + Sync + 'static,
+    ) -> Arc<Self> {
         let writer = Arc::new(Self {
             db,
+            knowledge,
             wake: Notify::new(),
             changed: Box::new(changed),
         });
@@ -59,7 +67,7 @@ impl Writer {
             let Some(next) = waiting.into_iter().next() else {
                 return;
             };
-            let failure = match engagement::write(&self.db, &next.id).await {
+            let failure = match engagement::write(&self.db, &self.knowledge, &next.id).await {
                 Ok(true) => None,
                 Ok(false) => Some("its activity is no longer collected".to_string()),
                 Err(error) => Some(error.to_string()),

@@ -4,6 +4,7 @@
 //! window is told to refresh.
 
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use chrono::Local;
@@ -13,10 +14,12 @@ use serde::{Serialize, Serializer};
 use crate::assistant::{Assistant, Busy};
 use crate::db::{self, Database};
 use crate::engagement::{self, Revision};
+use crate::knowledge::{self, Knowledge};
 use crate::models::activities::{Activity, FeedPage, FeedQuery};
 use crate::models::chats::Chat;
 use crate::models::feedback::Note;
 use crate::models::leads::{Lead, canonical_url};
+use crate::models::links::Link;
 use crate::models::messages::{Message, Role};
 use crate::models::proposals::{Proposal, Status as ProposalStatus};
 use crate::models::runs::Run;
@@ -37,6 +40,8 @@ pub type LoginItem = Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>;
 pub struct AppState {
     pub db: Arc<Database>,
     pub monitor: Arc<Monitor>,
+    /// What the user keeps about themselves for the AI engine (src/knowledge.rs).
+    knowledge: Arc<Knowledge>,
     /// The Xsocial agent, which answers the user's chats (src/assistant.rs).
     assistant: Arc<Assistant>,
     notify: Notify,
@@ -92,6 +97,12 @@ impl From<rusqlite::Error> for Error {
 impl From<Busy> for Error {
     fn from(_: Busy) -> Self {
         Self("Xsocial is still answering your last message".to_string())
+    }
+}
+
+impl From<knowledge::Error> for Error {
+    fn from(error: knowledge::Error) -> Self {
+        Self(error.to_string())
     }
 }
 
@@ -174,14 +185,16 @@ impl AppState {
     pub fn new(
         db: Arc<Database>,
         monitor: Arc<Monitor>,
+        knowledge: Arc<Knowledge>,
         notify: Notify,
         wake: Wake,
         login_item: LoginItem,
     ) -> Self {
-        let assistant = Assistant::new(db.clone(), notify.clone());
+        let assistant = Assistant::new(db.clone(), knowledge.clone(), notify.clone());
         Self {
             db,
             monitor,
+            knowledge,
             assistant,
             notify,
             wake,
@@ -362,6 +375,90 @@ impl AppState {
         self.db.settings().set_launch_at_login(enabled)?;
         (self.notify)();
         Ok(())
+    }
+
+    /// Everything the AI engine knows about the user: their instructions, their folders, the
+    /// files they uploaded and the links they gave.
+    pub fn knowledge(&self) -> Result<knowledge::View, Error> {
+        Ok(self.knowledge.view()?)
+    }
+
+    /// Saves the user's instructions, which everything written for them follows from the next
+    /// proposal or message on; empty ones clear them.
+    pub fn set_instructions(&self, text: &str) -> Result<(), Error> {
+        self.db.settings().set_instructions(text)?;
+        (self.notify)();
+        Ok(())
+    }
+
+    /// Lets the AI engine read a folder of the user's, where it is: never written to.
+    pub fn add_knowledge_folder(&self, path: &str) -> Result<knowledge::Folder, Error> {
+        let folder = self.knowledge.add_folder(path)?;
+        (self.notify)();
+        Ok(folder)
+    }
+
+    /// Stops the AI engine reading a folder; nothing in it is touched. False for an unknown id.
+    pub fn remove_knowledge_folder(&self, id: &str) -> Result<bool, Error> {
+        let removed = self.knowledge.remove_folder(id)?;
+        (self.notify)();
+        Ok(removed)
+    }
+
+    /// Copies files from the user's disk into the app's own knowledge, all or none: a file it
+    /// cannot take (a photo, over 10 MB) refuses the lot before any is copied, so trying again
+    /// does not copy the rest twice.
+    pub fn upload_knowledge_files(&self, paths: &[PathBuf]) -> Result<Vec<knowledge::File>, Error> {
+        for path in paths {
+            knowledge::check_upload(path)?;
+        }
+        let files = paths
+            .iter()
+            .map(|path| self.knowledge.upload(path))
+            .collect::<Result<_, _>>();
+        (self.notify)();
+        Ok(files?)
+    }
+
+    /// Saves a text file in the app's own knowledge, under `name`, or "name (2).md" when taken.
+    pub fn add_knowledge_file(&self, name: &str, text: &str) -> Result<knowledge::File, Error> {
+        let file = self.knowledge.add_file(name, text.as_bytes())?;
+        (self.notify)();
+        Ok(file)
+    }
+
+    /// Deletes an uploaded file from the app's own knowledge; false when there is none of that
+    /// name.
+    pub fn remove_knowledge_file(&self, name: &str) -> Result<bool, Error> {
+        let removed = self.knowledge.remove_file(name)?;
+        (self.notify)();
+        Ok(removed)
+    }
+
+    /// Fetches a page and saves it for the AI engine to read; a link given before is fetched
+    /// again.
+    pub async fn add_link(&self, url: &str) -> Result<Link, Error> {
+        let link = self.knowledge.add_link(url).await?;
+        (self.notify)();
+        Ok(link)
+    }
+
+    /// Fetches a link's page again; what was saved stays when it can no longer be fetched.
+    pub async fn refresh_link(&self, id: &str) -> Result<Link, Error> {
+        let link = self
+            .knowledge
+            .refresh_link(id)
+            .await?
+            .ok_or_else(|| Error(format!("no link {id}")))?;
+        (self.notify)();
+        Ok(link)
+    }
+
+    /// Forgets a link and deletes its saved page; false for an unknown id.
+    pub fn remove_link(&self, id: &str) -> Result<bool, Error> {
+        let removed = self.knowledge.remove_link(id)?;
+        (self.notify)();
+        Ok(removed)
     }
 
     /// The proposals in one status, oldest first, each with the activity it answers.
@@ -628,8 +725,23 @@ pub mod tests {
         let counter = refreshes.clone();
         let notify: Notify = Arc::new(move || *counter.lock().unwrap() += 1);
         let login_item: LoginItem = Arc::new(|_| Ok(()));
-        let app = AppState::new(db, monitor, notify, Wake::none(), login_item);
+        let app = AppState::new(
+            db.clone(),
+            monitor,
+            knowledge(db),
+            notify,
+            Wake::none(),
+            login_item,
+        );
         (app, refreshes)
+    }
+
+    // A knowledge folder of its own under the system's temporary folder.
+    fn knowledge(db: Arc<Database>) -> Arc<Knowledge> {
+        let root = std::env::temp_dir()
+            .join(format!("xsocial-app-{}", crate::db::new_id()))
+            .join("knowledge");
+        Arc::new(Knowledge::open(db, root).unwrap())
     }
 
     #[test]
@@ -726,11 +838,50 @@ pub mod tests {
     }
 
     #[test]
+    fn uploads_all_the_files_or_none() {
+        let (app, _) = app();
+        let disk = std::env::temp_dir().join(format!("xsocial-disk-{}", crate::db::new_id()));
+        std::fs::create_dir_all(&disk).unwrap();
+        for name in ["bio.md", "photo.png"] {
+            std::fs::write(disk.join(name), "…").unwrap();
+        }
+
+        let refused = app.upload_knowledge_files(&[disk.join("bio.md"), disk.join("photo.png")]);
+        let uploaded = app.upload_knowledge_files(&[disk.join("bio.md")]).unwrap();
+
+        assert!(refused.unwrap_err().0.contains("not photo.png"));
+        assert_eq!(uploaded.len(), 1);
+        assert_eq!(app.knowledge().unwrap().files, uploaded);
+    }
+
+    #[test]
+    fn saves_the_users_instructions() {
+        let (app, refreshes) = app();
+
+        app.set_instructions("Write as me, in first person.")
+            .unwrap();
+
+        let knowledge = app.knowledge().unwrap();
+        assert_eq!(
+            knowledge.instructions.as_deref(),
+            Some("Write as me, in first person.")
+        );
+        assert_eq!(*refreshes.lock().unwrap(), 1);
+    }
+
+    #[test]
     fn applies_launch_at_login_to_the_system_before_saving_it() {
         let db = Arc::new(Database::open_in_memory().unwrap());
         let monitor = Arc::new(Monitor::new(db.clone(), || {}));
         let refused: LoginItem = Arc::new(|_| Err("not allowed".to_string()));
-        let app = AppState::new(db, monitor, Arc::new(|| {}), Wake::none(), refused);
+        let app = AppState::new(
+            db.clone(),
+            monitor,
+            knowledge(db),
+            Arc::new(|| {}),
+            Wake::none(),
+            refused,
+        );
 
         assert_eq!(app.set_launch_at_login(false).unwrap_err().0, "not allowed");
         assert!(app.db.settings().launch_at_login().unwrap());

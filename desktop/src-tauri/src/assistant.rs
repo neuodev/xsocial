@@ -13,10 +13,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::Value;
 
-use crate::agent::{self, Event, Session, Turn};
+use crate::agent::{self, Event, Reading, Session, Turn};
 use crate::db::Database;
+use crate::knowledge::Knowledge;
 use crate::models::messages::{Role, ToolStatus};
-use crate::prompt::{compose, section};
+use crate::prompt::{Section, compose, section};
 use crate::state::Notify;
 
 section! {
@@ -72,6 +73,20 @@ section! {
 }
 
 section! {
+    struct Knowing {
+        title: "What the app knows about the user",
+        body: "
+            The user can keep instructions for everything written for them, and material about
+            themselves: folders of theirs, which are only ever read; files they upload; links,
+            each saved once (get_knowledge lists all of it). Change them when asked:
+            set_instructions, add_knowledge_folder, add_knowledge_file, add_link, refresh_link,
+            and the remove_ tools. Rewriting the instructions replaces them, so start from the
+            current ones.
+        ",
+    }
+}
+
+section! {
     struct Output {
         title: "Output rules",
         body: "
@@ -84,10 +99,27 @@ section! {
     }
 }
 
-/// The agent's system prompt.
-pub fn system() -> String {
-    compose(&[&Identity {}, &Work {}, &Notes {}, &Revising {}, &Output {}])
+/// The agent's system prompt, then what it knows about the user (src/knowledge.rs: their
+/// instructions and their material).
+pub fn system(user: &[Box<dyn Section + '_>]) -> String {
+    let own: [&dyn Section; 6] = [
+        &Identity {},
+        &Work {},
+        &Notes {},
+        &Revising {},
+        &Knowing {},
+        &Output {},
+    ];
+    let sections: Vec<&dyn Section> = own
+        .into_iter()
+        .chain(user.iter().map(|section| section.as_ref()))
+        .collect();
+    compose(&sections)
 }
+
+/// How Claude Code's error starts when it cannot find a session to resume: "No conversation
+/// found with session ID: 0b5c…".
+const LOST_SESSION: &str = "No conversation found";
 
 /// Why a message could not be sent to Claude.
 #[derive(Debug, PartialEq)]
@@ -96,6 +128,8 @@ pub struct Busy;
 /// Answers chat messages in the background, one at a time per chat.
 pub struct Assistant {
     db: Arc<Database>,
+    /// What the user keeps about themselves, which the agent knows them by.
+    knowledge: Arc<Knowledge>,
     /// Told when an answer arrives, so the window shows it.
     changed: Notify,
     /// The chats Claude is answering now: a message sent to one of them waits for the answer,
@@ -104,9 +138,10 @@ pub struct Assistant {
 }
 
 impl Assistant {
-    pub fn new(db: Arc<Database>, changed: Notify) -> Arc<Self> {
+    pub fn new(db: Arc<Database>, knowledge: Arc<Knowledge>, changed: Notify) -> Arc<Self> {
         Arc::new(Self {
             db,
+            knowledge,
             changed,
             answering: Mutex::new(HashSet::new()),
         })
@@ -142,41 +177,63 @@ impl Assistant {
     // Claude's reply to one message, continuing the chat's session or starting one. A new
     // session's id is saved only once Claude has answered in it: a first message that failed
     // (Claude Code not installed) leaves no session behind to resume.
+    //
+    // A session Claude Code no longer finds starts over in a new one, which does not remember
+    // the messages before: chats begun before the app ran Claude in its knowledge folder kept
+    // their sessions under the temporary folder, where Claude Code no longer looks.
     async fn reply(&self, chat_id: &str, message: &str) -> Result<String, String> {
-        let saved = self
-            .db
-            .chats()
-            .session(chat_id)
-            .map_err(|error| format!("the database failed: {error}"))?;
-        let new_id = crate::db::new_id();
-        let session = match &saved {
-            Some(id) => Session::Resume(id),
-            None => Session::Start(&new_id),
-        };
-        let system = system();
+        let database = |error: rusqlite::Error| format!("the database failed: {error}");
+        let saved = self.db.chats().session(chat_id).map_err(database)?;
+        let instructions = self.db.settings().instructions().map_err(database)?;
+        let summary = self
+            .knowledge
+            .summary()
+            .map_err(|error| error.to_string())?;
+        let folders = self
+            .knowledge
+            .folders()
+            .map_err(|error| error.to_string())?;
+        let system = system(&summary.sections(instructions.as_deref()));
         let mcp_config = mcp_config()?;
-        let turn = Turn {
+        let turn = |session| Turn {
             session,
             system: &system,
             prompt: message,
             mcp_config: &mcp_config,
+            reading: Reading {
+                workspace: self.knowledge.root(),
+                folders: &folders,
+                tools: !summary.is_empty(),
+            },
         };
-        // Each tool call shows in the chat as it starts and ends. Claude Code names a call by its
-        // own id; these are the app's message for each, and what it was given.
+
+        if let Some(id) = &saved {
+            match self.turn(chat_id, &turn(Session::Resume(id))).await {
+                Err(agent::Error::Failed(reason)) if reason.starts_with(LOST_SESSION) => {}
+                answered => return answered.map_err(|error| error.to_string()),
+            }
+        }
+        let new_id = crate::db::new_id();
+        let reply = self
+            .turn(chat_id, &turn(Session::Start(&new_id)))
+            .await
+            .map_err(|error| error.to_string())?;
+        self.db
+            .chats()
+            .set_session(chat_id, &new_id)
+            .map_err(database)?;
+        Ok(reply)
+    }
+
+    // Runs one turn, each tool call showing in the chat as it starts and ends. Claude Code names
+    // a call by its own id; `calls` holds the app's message for each, and what it was given.
+    async fn turn(&self, chat_id: &str, turn: &Turn<'_>) -> Result<String, agent::Error> {
         let mut calls: HashMap<String, (String, Value)> = HashMap::new();
-        let reply = agent::reply(&turn, |event| {
+        agent::reply(turn, |event| {
             self.record(chat_id, &mut calls, event);
             (self.changed)();
         })
         .await
-        .map_err(|error| error.to_string())?;
-        if saved.is_none() {
-            self.db
-                .chats()
-                .set_session(chat_id, &new_id)
-                .map_err(|error| format!("the database failed: {error}"))?;
-        }
-        Ok(reply)
     }
 
     // Records a tool call starting, as a running tool message, or ending, as done or failed with
@@ -255,7 +312,7 @@ mod tests {
 
     #[test]
     fn the_system_prompt_says_who_the_agent_is_and_what_it_must_not_do_unasked() {
-        let text = system();
+        let text = system(&[]);
 
         assert!(text.starts_with("You are the Xsocial agent"));
         assert!(text.contains("\n\n# Revising a proposal\n\n"));

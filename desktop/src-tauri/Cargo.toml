@@ -43,6 +43,12 @@ schemars = "1"
 # time (src/prompt.rs). The standard library can only do that at runtime, where it would also
 # strip the indentation of the values filled in.
 indoc = "2.0.8"
+# A web page the user links to, saved as Markdown for the AI engine to search (src/knowledge.rs).
+# Turning HTML into readable text needs a real HTML parser; the standard library has none.
+htmd = "0.5.5"
+# The native folder and file pickers in Settings, opened from Rust (src/commands.rs), so the
+# paths chosen never pass through the window.
+tauri-plugin-dialog = "2.8.1"
 
 # Smallest, fastest release binary: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

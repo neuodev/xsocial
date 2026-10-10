@@ -14,13 +14,16 @@ use std::sync::Arc;
 use serde::Deserialize;
 use tauri::{AppHandle, State};
 use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
+use crate::knowledge;
 use crate::mcp::{self, Connection};
 use crate::models::activities::{FeedPage, FeedQuery};
 use crate::models::chats::Chat;
 use crate::models::feedback::Note;
 use crate::models::leads::Lead;
+use crate::models::links::Link;
 use crate::models::messages::Message;
 use crate::models::proposals::{Proposal, Status as ProposalStatus};
 use crate::models::scrapes::Scrape;
@@ -250,6 +253,94 @@ pub async fn set_publora_platform(
 #[tauri::command]
 pub async fn set_launch_at_login(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<()> {
     state.set_launch_at_login(enabled)
+}
+
+/// Everything the AI engine knows about the user, for Settings.
+#[tauri::command]
+pub async fn knowledge(state: State<'_, Arc<AppState>>) -> Result<knowledge::View> {
+    state.knowledge()
+}
+
+#[tauri::command]
+pub async fn set_instructions(state: State<'_, Arc<AppState>>, text: String) -> Result<()> {
+    state.set_instructions(&text)
+}
+
+/// Opens the system's folder picker, and lets the AI engine read the folder chosen; null when
+/// the user cancelled. The picker opens from here, so the path never passes through the window.
+#[tauri::command]
+pub async fn choose_knowledge_folder(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Option<knowledge::Folder>> {
+    let (chosen, picked) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_title("Choose a folder Xsocial may read")
+        .pick_folder(move |folder| {
+            let _ = chosen.send(folder);
+        });
+    // A dropped sender (the picker closed some other way) counts as cancelled.
+    let Some(folder) = picked.await.ok().flatten() else {
+        return Ok(None);
+    };
+    let path = folder
+        .into_path()
+        .map_err(|error| Error(format!("could not use that folder: {error}")))?;
+    state
+        .add_knowledge_folder(&path.to_string_lossy())
+        .map(Some)
+}
+
+#[tauri::command]
+pub async fn remove_knowledge_folder(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
+    state.remove_knowledge_folder(&id)
+}
+
+/// Opens the system's file picker, for text files and PDFs, and copies the files chosen into the
+/// app's own knowledge; none when the user cancelled.
+#[tauri::command]
+pub async fn choose_knowledge_files(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<knowledge::File>> {
+    let (chosen, picked) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_title("Upload files to Xsocial")
+        .add_filter("Text and PDF", &knowledge::READABLE)
+        .pick_files(move |files| {
+            let _ = chosen.send(files);
+        });
+    let Some(files) = picked.await.ok().flatten() else {
+        return Ok(Vec::new());
+    };
+    let paths = files
+        .into_iter()
+        .map(|file| file.into_path())
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(|error| Error(format!("could not use those files: {error}")))?;
+    state.upload_knowledge_files(&paths)
+}
+
+#[tauri::command]
+pub async fn remove_knowledge_file(state: State<'_, Arc<AppState>>, name: String) -> Result<bool> {
+    state.remove_knowledge_file(&name)
+}
+
+#[tauri::command]
+pub async fn add_link(state: State<'_, Arc<AppState>>, url: String) -> Result<Link> {
+    state.add_link(&url).await
+}
+
+#[tauri::command]
+pub async fn refresh_link(state: State<'_, Arc<AppState>>, id: String) -> Result<Link> {
+    state.refresh_link(&id).await
+}
+
+#[tauri::command]
+pub async fn remove_link(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
+    state.remove_link(&id)
 }
 
 /// How to connect Claude Desktop to the app's MCP server by hand, for the Settings screen.

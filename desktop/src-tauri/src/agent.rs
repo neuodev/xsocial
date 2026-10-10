@@ -3,11 +3,14 @@
 //! so the app holds no Anthropic API key.
 //!
 //! Each question is one run of `claude -p` (print mode: answer once, then exit), shut off from
-//! everything but the question itself:
+//! everything but the question itself and what the user gave it to know them by:
 //!
-//! - no tools (`--tools ""`) and no MCP servers (`--strict-mcp-config`), so it can only write;
+//! - no tools but the three that read (`--tools "Read,Grep,Glob"`), and those only when there
+//!   is material about the user to read; no MCP servers (`--strict-mcp-config`). Claude Code
+//!   lets them read only the folder it runs in and the folders added with `--add-dir`, and
+//!   print mode refuses anything else rather than ask, so they reach nothing but the material;
 //! - none of the user's settings, hooks or CLAUDE.md files (`--setting-sources ""`, and run from
-//!   the system's temporary folder rather than a project);
+//!   the app's knowledge folder rather than a project);
 //! - our own system prompt (`--system-prompt`) in place of Claude Code's coding one;
 //! - an answer that must match a JSON Schema (`--json-schema`), which Claude Code checks, so it
 //!   arrives as data rather than prose to pick apart.
@@ -32,6 +35,36 @@ use tokio::process::{Child, Command};
 /// minute; this only stops a run that hangs.
 const TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
+/// What Claude may read while it answers: the material about the user (src/knowledge.rs).
+pub struct Reading<'a> {
+    /// The folder Claude runs in, which it may read: the app's knowledge folder. Always the
+    /// same, since Claude Code keeps a chat's session under the folder it started in.
+    pub workspace: &'a Path,
+    /// The user's own folders, which it may read too.
+    pub folders: &'a [PathBuf],
+    /// Whether it gets the tools that read; false when there is nothing to read, which saves
+    /// it looking.
+    pub tools: bool,
+}
+
+/// The tools that read files, and nothing else: no Bash, no Write, no Edit, no web.
+const READ_TOOLS: &str = "Read,Grep,Glob";
+
+impl Reading<'_> {
+    // The arguments that give Claude these tools and folders.
+    fn arguments(&self) -> Vec<String> {
+        let tools = if self.tools { READ_TOOLS } else { "" };
+        let folders = self
+            .folders
+            .iter()
+            .flat_map(|folder| ["--add-dir".to_string(), folder.display().to_string()]);
+        ["--tools".to_string(), tools.to_string()]
+            .into_iter()
+            .chain(folders)
+            .collect()
+    }
+}
+
 /// One question for Claude.
 pub struct Request<'a> {
     /// Who Claude is and how it works: the prompt's sections (src/prompt.rs).
@@ -40,6 +73,7 @@ pub struct Request<'a> {
     pub prompt: &'a str,
     /// The JSON Schema the answer must match.
     pub schema: &'a Value,
+    pub reading: Reading<'a>,
 }
 
 /// Why Claude did not answer.
@@ -194,12 +228,8 @@ pub fn read_signed_in(stdout: &str) -> bool {
 /// The command-line arguments for one question; the prompt itself goes in on stdin, which has
 /// no length limit (Windows caps a command line at 32,767 characters).
 pub fn arguments(request: &Request) -> Vec<String> {
-    [
-        "--print",
-        "--output-format",
-        "json",
-        "--tools",
-        "",
+    let reading = request.reading.arguments();
+    let rest = [
         "--strict-mcp-config",
         "--setting-sources",
         "",
@@ -208,10 +238,14 @@ pub fn arguments(request: &Request) -> Vec<String> {
         request.system,
         "--json-schema",
     ]
-    .into_iter()
-    .map(str::to_string)
-    .chain([request.schema.to_string()])
-    .collect()
+    .map(str::to_string);
+    ["--print", "--output-format", "json"]
+        .map(str::to_string)
+        .into_iter()
+        .chain(reading)
+        .chain(rest)
+        .chain([request.schema.to_string()])
+        .collect()
 }
 
 /// What Claude Code prints in `--output-format json`; serde ignores its many other fields
@@ -251,7 +285,12 @@ pub fn read(stdout: &[u8]) -> Result<Value, Error> {
 
 /// Asks Claude one question and returns its answer, which matches `request.schema`.
 pub async fn ask(request: &Request<'_>) -> Result<Value, Error> {
-    let output = print(&arguments(request), request.prompt).await?;
+    let output = print(
+        &arguments(request),
+        request.prompt,
+        request.reading.workspace,
+    )
+    .await?;
     read(&output.stdout).map_err(|error| with_stderr(error, &output.stderr))
 }
 
@@ -273,44 +312,43 @@ pub struct Turn<'a> {
     /// The MCP config that gives Claude the app's tools, as JSON: the `xsocial --mcp` bridge
     /// (src/bridge.rs) into this running app.
     pub mcp_config: &'a str,
+    pub reading: Reading<'a>,
 }
 
 /// The MCP server's name in [`Turn::mcp_config`]. Allowing it allows every one of its tools,
 /// which Claude Code names `mcp__xsocial__<tool>`.
 pub const SERVER: &str = "xsocial";
 
-/// The command-line arguments for one chat message. Like a question's ([`arguments`]): no
-/// built-in tools, none of the user's settings, the prompt on stdin. Unlike it: the app's MCP
-/// server, every one of its tools allowed without asking, and a session that persists, so the
-/// next message continues the conversation.
+/// The command-line arguments for one chat message. Like a question's ([`arguments`]): only the
+/// built-in tools that read the material, none of the user's settings, the prompt on stdin.
+/// Unlike it: the app's MCP server, every one of its tools allowed without asking, and a session
+/// that persists, so the next message continues the conversation.
 pub fn turn_arguments(turn: &Turn) -> Vec<String> {
     let session = match turn.session {
         Session::Start(id) => ["--session-id", id],
         Session::Resume(id) => ["--resume", id],
     };
-    [
-        "--print",
-        // One JSON event per line as it happens (each tool call, then the answer), which print
-        // mode only streams with --verbose.
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--tools",
-        "",
+    // One JSON event per line as it happens (each tool call, then the answer), which print mode
+    // only streams with --verbose.
+    let streaming = ["--print", "--output-format", "stream-json", "--verbose"];
+    let allowed = format!("mcp__{SERVER}");
+    let rest = [
         "--strict-mcp-config",
         "--mcp-config",
         turn.mcp_config,
         "--allowedTools",
-        &format!("mcp__{SERVER}"),
+        &allowed,
         "--setting-sources",
         "",
         "--system-prompt",
         turn.system,
-    ]
-    .into_iter()
-    .chain(session)
-    .map(str::to_string)
-    .collect()
+    ];
+    streaming
+        .map(str::to_string)
+        .into_iter()
+        .chain(turn.reading.arguments())
+        .chain(rest.into_iter().chain(session).map(str::to_string))
+        .collect()
 }
 
 /// Something that happened while the agent answered, as Claude Code streamed it.
@@ -357,11 +395,19 @@ pub fn read_events(line: &str) -> Result<Vec<Event>, Error> {
                 .trim()
                 .to_string();
             if event["is_error"].as_bool() == Some(true) {
-                let reason = if text.is_empty() {
-                    "no reason given".to_string()
-                } else {
-                    text
-                };
+                // A run that failed before answering leaves `result` out and lists why in
+                // `errors`: "No conversation found with session ID: …".
+                let errors = event["errors"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                let reason = [text, errors]
+                    .into_iter()
+                    .find(|reason| !reason.is_empty())
+                    .unwrap_or_else(|| "no reason given".to_string());
                 return Err(Error::Failed(reason));
             }
             if text.is_empty() {
@@ -421,7 +467,7 @@ fn result_text(content: &Value) -> String {
 /// and ends, so the window can show the work as it happens.
 pub async fn reply(turn: &Turn<'_>, mut on_event: impl FnMut(Event)) -> Result<String, Error> {
     tokio::time::timeout(TIMEOUT, async {
-        let mut child = spawn(&turn_arguments(turn), turn.prompt).await?;
+        let mut child = spawn(&turn_arguments(turn), turn.prompt, turn.reading.workspace).await?;
         let stdout = child
             .stdout
             .take()
@@ -450,8 +496,12 @@ pub async fn reply(turn: &Turn<'_>, mut on_event: impl FnMut(Event)) -> Result<S
 
 // Runs `claude` in print mode with these arguments, writes `prompt` to its stdin, and waits for
 // it to finish, at most TIMEOUT.
-async fn print(arguments: &[String], prompt: &str) -> Result<std::process::Output, Error> {
-    let child = spawn(arguments, prompt).await?;
+async fn print(
+    arguments: &[String],
+    prompt: &str,
+    workspace: &Path,
+) -> Result<std::process::Output, Error> {
+    let child = spawn(arguments, prompt, workspace).await?;
     tokio::time::timeout(TIMEOUT, child.wait_with_output())
         .await
         .map_err(|_| Error::TimedOut)?
@@ -459,14 +509,14 @@ async fn print(arguments: &[String], prompt: &str) -> Result<std::process::Outpu
 }
 
 // Starts `claude` with these arguments and writes `prompt` to its stdin, for the caller to read
-// its output, all at once (print) or as it streams (reply). From the system's temporary folder,
-// so no project's files or CLAUDE.md come in; a chat's sessions are kept under that folder,
-// which stays put between runs.
-async fn spawn(arguments: &[String], prompt: &str) -> Result<Child, Error> {
+// its output, all at once (print) or as it streams (reply). From the app's knowledge folder
+// (`workspace`), so no project's files or CLAUDE.md come in and the only files at hand are the
+// material; a chat's sessions are kept under that folder, which stays put between runs.
+async fn spawn(arguments: &[String], prompt: &str, workspace: &Path) -> Result<Child, Error> {
     let program = locate().ok_or(Error::NotInstalled)?;
     let mut child = Command::new(program)
         .args(arguments)
-        .current_dir(std::env::temp_dir())
+        .current_dir(workspace)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -551,6 +601,15 @@ mod tests {
         assert!(candidates(None, None, true).is_empty());
     }
 
+    // Nothing to read: no tools, and no folder besides the one it runs in.
+    fn nothing<'a>() -> Reading<'a> {
+        Reading {
+            workspace: Path::new("/app/knowledge"),
+            folders: &[],
+            tools: false,
+        }
+    }
+
     #[test]
     fn asks_for_a_structured_answer_with_no_tools_and_no_settings() {
         let schema = json!({ "type": "object" });
@@ -558,6 +617,7 @@ mod tests {
             system: "You write comments.",
             prompt: "unused here",
             schema: &schema,
+            reading: nothing(),
         };
 
         assert_eq!(
@@ -581,12 +641,51 @@ mod tests {
     }
 
     #[test]
+    fn reads_only_with_the_tools_that_read_and_only_in_the_users_folders() {
+        let schema = json!({ "type": "object" });
+        let folders = [
+            PathBuf::from("/Users/jane/Notes"),
+            PathBuf::from("/Users/jane/Talks"),
+        ];
+        let request = Request {
+            system: "You write comments.",
+            prompt: "unused here",
+            schema: &schema,
+            reading: Reading {
+                workspace: Path::new("/app/knowledge"),
+                folders: &folders,
+                tools: true,
+            },
+        };
+
+        let found = arguments(&request);
+
+        assert_eq!(
+            found.get(3..10),
+            Some(
+                [
+                    "--tools",
+                    "Read,Grep,Glob",
+                    "--add-dir",
+                    "/Users/jane/Notes",
+                    "--add-dir",
+                    "/Users/jane/Talks",
+                    "--strict-mcp-config",
+                ]
+                .map(String::from)
+                .as_slice()
+            )
+        );
+    }
+
+    #[test]
     fn starts_a_chat_session_then_resumes_it_with_every_app_tool_allowed() {
         let turn = |session| Turn {
             session,
             system: "You are the Xsocial agent.",
             prompt: "unused here",
             mcp_config: r#"{"mcpServers":{}}"#,
+            reading: nothing(),
         };
 
         let first = turn_arguments(&turn(Session::Start("s-1")));
@@ -671,11 +770,16 @@ mod tests {
     #[test]
     fn reports_an_answer_that_failed_or_said_nothing() {
         let failed = r#"{"type":"result","is_error":true,"result":"Not logged in"}"#;
+        let lost = r#"{"type":"result","is_error":true,"errors":["No conversation found with session ID: s-1"]}"#;
         let empty = r#"{"type":"result","is_error":false,"result":"  "}"#;
 
         assert_eq!(
             read_events(failed).unwrap_err().to_string(),
             "The AI engine failed: Not logged in"
+        );
+        assert_eq!(
+            read_events(lost).unwrap_err().to_string(),
+            "The AI engine failed: No conversation found with session ID: s-1"
         );
         assert!(matches!(read_events(empty), Err(Error::Unreadable(_))));
     }
@@ -738,6 +842,11 @@ mod tests {
             system: "You answer with one word.",
             prompt: "Name a colour.",
             schema: &schema,
+            reading: Reading {
+                workspace: &std::env::temp_dir(),
+                folders: &[],
+                tools: false,
+            },
         };
 
         let answer = ask(&request).await.unwrap();

@@ -9,7 +9,9 @@
 pub mod activities;
 pub mod chats;
 pub mod feedback;
+pub mod folders;
 pub mod leads;
+pub mod links;
 pub mod messages;
 pub mod proposals;
 pub mod runs;
@@ -31,8 +33,16 @@ impl Database {
         feedback::Feedback::new(self)
     }
 
+    pub fn folders(&self) -> folders::Folders<'_> {
+        folders::Folders::new(self)
+    }
+
     pub fn leads(&self) -> leads::Leads<'_> {
         leads::Leads::new(self)
+    }
+
+    pub fn links(&self) -> links::Links<'_> {
+        links::Links::new(self)
     }
 
     pub fn messages(&self) -> messages::Messages<'_> {
