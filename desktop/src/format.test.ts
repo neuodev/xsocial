@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ago, initials, leadLabel, plural } from "@/format";
+import { ago, fileSize, initials, leadLabel, plural } from "@/format";
 
 const MINUTE = 60 * 1000;
 
@@ -62,5 +62,16 @@ describe("plural", () => {
 		expect(plural(1, "lead", "leads")).toBe("1 lead");
 		expect(plural(0, "lead", "leads")).toBe("0 leads");
 		expect(plural(3, "lead", "leads")).toBe("3 leads");
+	});
+});
+
+describe("fileSize", () => {
+	it.each([
+		[1, "1 byte"],
+		[512, "512 bytes"],
+		[1536, "2 KB"],
+		[3.4 * 1024 * 1024, "3.4 MB"],
+	])("reads %i bytes as %s", (bytes, expected) => {
+		expect(fileSize(bytes)).toBe(expected);
 	});
 });

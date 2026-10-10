@@ -70,6 +70,16 @@ export function initials(label: string): string {
 		.toUpperCase();
 }
 
+const KB = 1024;
+const MB = 1024 * KB;
+
+// A file's size, as Finder rounds it: 512 -> "512 bytes", 1536 -> "2 KB", 3.4 MB -> "3.4 MB".
+export function fileSize(bytes: number): string {
+	if (bytes < KB) return plural(bytes, "byte", "bytes");
+	if (bytes < MB) return `${Math.round(bytes / KB)} KB`;
+	return `${(bytes / MB).toFixed(1)} MB`;
+}
+
 // "1 lead", "3 leads".
 export function plural(count: number, one: string, many: string): string {
 	return `${count} ${count === 1 ? one : many}`;

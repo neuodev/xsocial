@@ -145,6 +145,52 @@ const LinkedinSchema = z.strictObject({
 
 export type Linkedin = z.infer<typeof LinkedinSchema>;
 
+// A folder of the user's the AI engine reads, where it is (src-tauri/src/knowledge.rs).
+const FolderSchema = z.strictObject({
+	id: z.string(),
+	path: z.string(),
+	// False once it was moved or deleted; the AI engine skips it until it is back.
+	found: z.boolean(),
+	// How many text files and PDFs are in it, counting at most its first 10,000 entries.
+	files: z.int(),
+});
+
+export type Folder = z.infer<typeof FolderSchema>;
+
+// A file the user uploaded into the app's own knowledge folder.
+const KnowledgeFileSchema = z.strictObject({
+	name: z.string(),
+	// In bytes.
+	size: z.int(),
+});
+
+export type KnowledgeFile = z.infer<typeof KnowledgeFileSchema>;
+
+// A page the user linked to, saved once for the AI engine (src-tauri/src/models/links.rs).
+const LinkSchema = z.strictObject({
+	id: z.string(),
+	url: z.string(),
+	// The page's own title; null when it has none.
+	title: z.string().nullable(),
+	// The saved page's file name in the links folder.
+	file: z.string(),
+	fetchedAt: z.int(),
+	createdAt: z.int(),
+});
+
+export type Link = z.infer<typeof LinkSchema>;
+
+// Everything the AI engine knows about the user.
+const KnowledgeSchema = z.strictObject({
+	// Followed in everything written for them; null when they wrote none.
+	instructions: z.string().nullable(),
+	folders: z.array(FolderSchema),
+	files: z.array(KnowledgeFileSchema),
+	links: z.array(LinkSchema),
+});
+
+export type Knowledge = z.infer<typeof KnowledgeSchema>;
+
 // How to connect Claude Desktop to the app's MCP server (src-tauri/src/mcp.rs).
 const ConnectionSchema = z.strictObject({
 	// The claude_desktop_config.json entry for Claude Desktop's chat and Cowork. It carries no
@@ -315,6 +361,19 @@ export const api = {
 	publoraConnections: () => call(z.array(LinkedinSchema), "publora_connections"),
 	setPubloraPlatform: (platformId: string) =>
 		call(z.null(), "set_publora_platform", { platformId }),
+	knowledge: () => call(KnowledgeSchema, "knowledge"),
+	setInstructions: (text: string) => call(z.null(), "set_instructions", { text }),
+	// Opens the system's folder picker; null when the user cancelled.
+	chooseFolder: () => call(FolderSchema.nullable(), "choose_knowledge_folder"),
+	removeFolder: (id: string) => call(z.boolean(), "remove_knowledge_folder", { id }),
+	// Opens the system's file picker and copies the files chosen; none when the user cancelled.
+	chooseFiles: () => call(z.array(KnowledgeFileSchema), "choose_knowledge_files"),
+	removeFile: (name: string) => call(z.boolean(), "remove_knowledge_file", { name }),
+	// Fetches the page before it answers, so it can take a few seconds; a page behind a sign-in
+	// fails, with a toast that says so.
+	addLink: (url: string) => call(LinkSchema, "add_link", { url }),
+	refreshLink: (id: string) => call(LinkSchema, "refresh_link", { id }),
+	removeLink: (id: string) => call(z.boolean(), "remove_link", { id }),
 	mcpConnection: () => call(ConnectionSchema, "mcp_connection"),
 	claudeDesktop: () => call(ClaudeSetupSchema, "claude_desktop"),
 	addToClaudeDesktop: () => call(ClaudeSetupSchema, "add_to_claude_desktop"),
