@@ -29,10 +29,15 @@ pnpm worker deploy
 
 ## Releasing the desktop app
 
-Publish a release on GitHub with the version as its tag, e.g. `v1.2.0`. The tag is the app's
-version: `.github/workflows/release.yml` builds the installers with it (the `version` in
-`desktop/src-tauri/tauri.conf.json` only names development builds), attaches them to the
-release, and uploads them to the `xsocial` R2 bucket, served at
+The app's version is written once, as the `version` in `desktop/package.json`
+(`tauri.conf.json` reads it from there), and every build shows it in Settings. To release:
+
+1. Bump that `version`, e.g. to `1.2.0`, in a PR, and merge it.
+2. Publish a release on GitHub tagged with it, `v1.2.0`.
+
+`.github/workflows/release.yml` refuses a release whose tag is not that version, so the repo and
+its releases cannot drift apart. It builds the installers, attaches them to the release, and
+uploads them to the `xsocial` R2 bucket, served at
 `https://xsocial.ahmedghait.com`: under `desktop/<version>/`, and under fixed names, the links
 we give users:
 

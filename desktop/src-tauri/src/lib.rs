@@ -250,9 +250,9 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         app.path().download_dir()?,
     );
 
-    // The version Tauri was built with: a release's tag, which release.yml merges over
-    // tauri.conf.json's (v1.1.0 → "1.1.0"), so Settings and MCP show the GitHub release's.
-    // Not Cargo.toml's, which stays the development version.
+    // The app's version, "1.1.0": desktop/package.json's, which tauri.conf.json points to and
+    // every GitHub release is tagged with (release.yml checks), so Settings and MCP show the
+    // release's. Not Cargo.toml's, which is unused.
     let version = app.package_info().version.to_string();
 
     scheduler::start(db.clone(), monitor.clone());

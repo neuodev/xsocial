@@ -134,6 +134,9 @@ programmers. When writing or changing Rust:
   and `tauri.dev.conf.json`), so `extension/dist` and `extension/dist-dev` must exist before any
   `cargo` command: turbo builds them first for every `pnpm desktop …` task; run
   `pnpm extension build` once before calling `cargo` directly.
+- The app's own version is the `version` in `desktop/package.json`, the only place it is written
+  (`tauri.conf.json` points to it; `Cargo.toml`'s is unused). A GitHub release must be tagged
+  with it (`release.yml` checks), so bump it in a PR before releasing (see the README).
 - The app works with exactly the extension version it bundles: the `version` in
   `extension/manifest.json`, the only place it is written. Bump it in every change to the
   extension, so the panel of an older copy in Chrome asks the user to download the new one

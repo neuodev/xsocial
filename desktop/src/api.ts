@@ -130,8 +130,7 @@ const StatusSchema = z.strictObject({
 	unseenActivities: z.int(),
 	// How many proposals wait for the user's review: the Proposals tab's count.
 	toReview: z.int(),
-	// This copy's version: the GitHub release's, "1.1.0", for an installed copy; tauri.conf.json's
-	// for a development build.
+	// The app's version, "1.1.0": desktop/package.json's, which its GitHub release is tagged with.
 	version: z.string(),
 });
 
