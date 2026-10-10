@@ -91,10 +91,13 @@ macro_rules! text_enum {
         }
 
         // For MCP clients: a string limited to these values, e.g.
-        // {"type": "string", "enum": ["scheduled", "manual"]}.
+        // {"type": "string", "enum": ["scheduled", "manual"]}. Named after its module too
+        // ("xsocial_lib::models::proposals::Kind"): a schema that holds two enums of one name,
+        // such as a proposal's Kind and its activity's, would otherwise define them as one, and
+        // check one's values against the other's.
         impl schemars::JsonSchema for $name {
             fn schema_name() -> std::borrow::Cow<'static, str> {
-                stringify!($name).into()
+                concat!(module_path!(), "::", stringify!($name)).into()
             }
 
             fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -119,6 +122,26 @@ pub(crate) use text_enum;
 #[cfg(test)]
 mod tests {
     use crate::db::Database;
+
+    // list_proposals returns a proposal (its kind: comment or reply) with its activity (its kind:
+    // post, comment or reaction). Both enums are called Kind; their schemas must stay apart, or
+    // MCP clients refuse every answer whose activity is a post.
+    #[test]
+    fn keeps_the_schemas_of_two_enums_of_one_name_apart() {
+        let schema =
+            serde_json::to_value(schemars::schema_for!(crate::state::ProposalCard)).unwrap();
+        let defs = schema["$defs"].as_object().unwrap();
+        let values = |name: &str| defs[name]["enum"].clone();
+
+        assert_eq!(
+            values("xsocial_lib::models::proposals::Kind"),
+            serde_json::json!(["comment", "reply"])
+        );
+        assert_eq!(
+            values("xsocial_lib::models::activities::Kind"),
+            serde_json::json!(["post", "comment", "reaction"])
+        );
+    }
 
     // The status command's shape. Before models locked per query, this hung for ever: the first
     // model kept the lock until the end of the statement and the second waited for it.
