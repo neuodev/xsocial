@@ -32,6 +32,9 @@
 		},
 		"cf-typegen": {
 			"cache": false
+		},
+		"tauri": {
+			"cache": false
 		}
 	}
 }
