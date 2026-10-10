@@ -73,7 +73,9 @@ export function AgentPanel({
 				listing={listing}
 				state={state}
 				onOpen={open}
-				onStarted={(chatId) => onChange({ ...state, chatId, proposalId: null })}
+				// The draft and the attached proposal belonged to the first message, now sent: the
+				// chat it started opens with an empty box.
+				onStarted={(chatId) => onChange({ ...state, chatId, draft: "", proposalId: null })}
 			/>
 		</aside>
 	);
