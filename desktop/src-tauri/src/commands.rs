@@ -283,6 +283,34 @@ fn is_linkedin_link(url: &str) -> bool {
     url.starts_with("https://www.linkedin.com/")
 }
 
+/// Opens a web page in the default browser: a link in one of the agent's answers. Web links
+/// only, so a link can never open a local file or run a script.
+#[tauri::command]
+pub async fn open_link(app: AppHandle, url: String) -> Result<()> {
+    if !is_web_link(&url) {
+        return Err(Error(format!("not a web link: {url}")));
+    }
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|error| Error(format!("could not open the browser: {error}")))
+}
+
+/// Whether a link is a web page's: http or https, with a host.
+///
+/// | link                          | web |
+/// | ----------------------------- | --- |
+/// | `https://example.com/a`       | yes |
+/// | `HTTP://example.com`          | yes |
+/// | `file:///etc/passwd`          | no  |
+/// | `javascript:alert(1)`         | no  |
+/// | `https://`                    | no  |
+fn is_web_link(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && url.host_str().is_some_and(|host| !host.is_empty())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -300,5 +328,17 @@ mod tests {
         assert!(!is_linkedin_link("linkedin.com/in/jane-doe"));
         assert!(!is_linkedin_link("file:///etc/passwd"));
         assert!(!is_linkedin_link("javascript:alert(1)"));
+    }
+
+    #[test]
+    fn opens_any_web_link_but_nothing_else() {
+        assert!(is_web_link("https://example.com/a?b=c"));
+        assert!(is_web_link("HTTP://example.com"));
+        assert!(is_web_link("https://www.linkedin.com/in/jane"));
+        assert!(!is_web_link("file:///etc/passwd"));
+        assert!(!is_web_link("javascript:alert(1)"));
+        assert!(!is_web_link("mailto:jane@example.com"));
+        assert!(!is_web_link("https://"));
+        assert!(!is_web_link("example.com"));
     }
 }

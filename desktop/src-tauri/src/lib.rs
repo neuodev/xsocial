@@ -107,6 +107,7 @@ pub fn run() {
             commands::add_to_claude_desktop,
             commands::remove_from_claude_desktop,
             commands::open_linkedin,
+            commands::open_link,
             commands::proposals,
             commands::approve_proposal,
             commands::decline_proposal,

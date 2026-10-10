@@ -1,7 +1,8 @@
+import { ArrowUp } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { api, attempt, type ChatView, type Message } from "@/api";
-import { Button } from "@/components/common/button";
+import { Markdown } from "@/components/agent/markdown";
 import { Skeleton } from "@/components/common/skeleton";
 import { Unavailable } from "@/components/common/unavailable";
 import { useCommand } from "@/hooks/command";
@@ -110,8 +111,8 @@ function Messages({ view }: { view: ChatView }) {
 	);
 }
 
-// The user's messages on a soft grey block at the end of the line, Claude's as plain text, and
-// why Claude could not answer in the error red. Text in any language lays itself out.
+// The user's messages on a soft grey block at the end of the line, Claude's as formatted Markdown,
+// and why Claude could not answer in the error red. Text in any language lays itself out.
 function Bubble({ message }: { message: Message }) {
 	if (message.role === "user") {
 		return (
@@ -126,11 +127,7 @@ function Bubble({ message }: { message: Message }) {
 	if (message.role === "error") {
 		return <p className="text-body-sm text-error">{message.text}</p>;
 	}
-	return (
-		<p dir="auto" className="whitespace-pre-wrap text-body-md text-ink">
-			{message.text}
-		</p>
-	);
+	return <Markdown text={message.text} />;
 }
 
 // Claude's answer on its way: a few lines in its shape. Answers that use tools can take a minute.
@@ -163,9 +160,11 @@ function Composer({
 		if (await onSend(text)) setText("");
 	}
 
+	// One soft box, the text area borderless inside it and the send button in its bottom corner;
+	// the box takes the focus ring, so the text area needs none of its own.
 	return (
 		<form
-			className="flex items-end gap-2 border-hairline border-t p-3"
+			className="m-3 flex flex-col gap-2 rounded-lg border border-hairline bg-hairline-soft p-3 focus-within:border-faint"
 			onSubmit={(event) => {
 				event.preventDefault();
 				send();
@@ -174,21 +173,39 @@ function Composer({
 			<textarea
 				aria-label="Message the Xsocial agent"
 				dir="auto"
-				rows={3}
+				rows={2}
 				value={text}
-				placeholder="Ask the Xsocial agent…"
+				placeholder="Reply…"
 				onChange={(event) => setText(event.currentTarget.value)}
 				onKeyDown={(event) => {
 					if (event.key !== "Enter" || event.shiftKey) return;
 					event.preventDefault();
 					send();
 				}}
-				className="min-w-0 flex-1 resize-none rounded-sm border border-hairline bg-canvas-elevated p-2 text-body-md text-ink placeholder:text-faint"
+				className="min-w-0 resize-none bg-transparent text-body-md text-ink outline-none placeholder:text-faint"
 			/>
-			<Button variant="primary" type="submit" disabled={empty || answering}>
-				Send
-			</Button>
+			<div className="flex items-center justify-end">
+				<SendButton disabled={empty || answering} />
+			</div>
 		</form>
+	);
+}
+
+// The round arrow that sends: ink when there is something to send, a faint circle otherwise.
+function SendButton({ disabled }: { disabled: boolean }) {
+	const colors = disabled
+		? "bg-canvas-elevated text-faint border border-hairline"
+		: "cursor-pointer bg-primary text-on-primary hover:bg-primary/85";
+	return (
+		<button
+			type="submit"
+			aria-label="Send"
+			title="Send (Enter)"
+			disabled={disabled}
+			className={`flex size-8 items-center justify-center rounded-full transition-colors ${colors}`}
+		>
+			<ArrowUp aria-hidden="true" className="size-4" />
+		</button>
 	);
 }
 

@@ -286,6 +286,8 @@ export const api = {
 	addToClaudeDesktop: () => call(ClaudeSetupSchema, "add_to_claude_desktop"),
 	removeFromClaudeDesktop: () => call(ClaudeSetupSchema, "remove_from_claude_desktop"),
 	openLinkedin: (url: string) => call(z.null(), "open_linkedin", { url }),
+	// Any web page (http or https), for links in the agent's answers.
+	openLink: (url: string) => call(z.null(), "open_link", { url }),
 	proposals: (status: ProposalStatus) => call(z.array(ProposalCardSchema), "proposals", { status }),
 	activityProposal: (activityId: string) =>
 		call(ProposalSchema.nullable(), "activity_proposal", { activityId }),
