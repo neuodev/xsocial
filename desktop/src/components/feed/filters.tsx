@@ -12,18 +12,18 @@ const KIND_LABELS: Record<Kind, string> = {
 // Which part of the feed shows: what is new to the user (the default), everything, or one kind.
 export type View = "new" | "all" | Kind;
 
-// Narrows the feed with category pills (New, All, Posts, Comments) and to one lead (a select).
+// Narrows the feed with category pills (New, All, Posts, Comments) and to some leads (a select).
 export function Filters({
 	view,
 	onView,
-	leadId,
-	onLead,
+	leadIds,
+	onLeads,
 	leads,
 }: {
 	view: View;
 	onView: (view: View) => void;
-	leadId: string | null;
-	onLead: (leadId: string | null) => void;
+	leadIds: string[];
+	onLeads: (leadIds: string[]) => void;
 	leads: Loaded<Lead[]>;
 }) {
 	return (
@@ -38,30 +38,30 @@ export function Filters({
 					onClick={() => onView(item)}
 				/>
 			))}
-			<LeadSelect leadId={leadId} onLead={onLead} leads={leads} />
+			<LeadSelect leadIds={leadIds} onLeads={onLeads} leads={leads} />
 		</div>
 	);
 }
 
-// Every lead, or one, picked from a list with a search box: nothing chosen means every lead.
+// Every lead, or some, picked from a list with a search box: nothing chosen means every lead.
 function LeadSelect({
-	leadId,
-	onLead,
+	leadIds,
+	onLeads,
 	leads,
 }: {
-	leadId: string | null;
-	onLead: (leadId: string | null) => void;
+	leadIds: string[];
+	onLeads: (leadIds: string[]) => void;
 	leads: Loaded<Lead[]>;
 }) {
 	if (leads.state !== "ready" || leads.data.length === 0) return null;
 	const options = leads.data.map((lead) => ({ value: lead.id, label: leadLabel(lead) }));
 	return (
 		<Select
-			aria-label="Lead"
+			aria-label="Leads"
 			className="ms-auto w-56"
-			value={leadId}
+			values={leadIds}
 			options={options}
-			onChange={onLead}
+			onChange={onLeads}
 			placeholder="Every lead"
 			clearable
 		/>

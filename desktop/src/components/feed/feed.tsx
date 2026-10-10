@@ -21,7 +21,7 @@ import { type Loaded, useCommand } from "@/hooks/command";
 export function Activity({ status, onTab }: { status: Loaded<Status>; onTab: (tab: Tab) => void }) {
 	const [view, setView] = useState<View>("new");
 	const [openedAt, setOpenedAt] = useState(() => Date.now());
-	const [leadId, setLeadId] = useState<string | null>(null);
+	const [leadIds, setLeadIds] = useState<string[]>([]);
 	const [leads] = useCommand(api.leads);
 
 	function pick(next: View) {
@@ -29,30 +29,30 @@ export function Activity({ status, onTab }: { status: Loaded<Status>; onTab: (ta
 		setView(next);
 	}
 
-	const query = feedQuery({ view, leadId, openedAt });
+	const query = feedQuery({ view, leadIds, openedAt });
 	return (
 		<Page eyebrow="Collected twice a day, deduplicated" title="Activity">
 			<Setup status={status} leads={leads} onTab={onTab} />
-			<Filters view={view} onView={pick} leadId={leadId} onLead={setLeadId} leads={leads} />
-			<Feed key={`${view}-${leadId}-${query.newAsOf}`} query={query} isNew={view === "new"} />
+			<Filters view={view} onView={pick} leadIds={leadIds} onLeads={setLeadIds} leads={leads} />
+			<Feed key={JSON.stringify(query)} query={query} isNew={view === "new"} />
 		</Page>
 	);
 }
 
 // The feed's first page for a view: New is what was new as of when it was picked; the other
-// views show everything, of one kind or all.
+// views show everything, of one kind or all. No lead chosen means every lead.
 function feedQuery({
 	view,
-	leadId,
+	leadIds,
 	openedAt,
 }: {
 	view: View;
-	leadId: string | null;
+	leadIds: string[];
 	openedAt: number;
 }): FeedQuery {
-	if (view === "new") return { kind: null, leadId, from: null, newAsOf: openedAt };
-	if (view === "all") return { kind: null, leadId, from: null, newAsOf: null };
-	return { kind: view, leadId, from: null, newAsOf: null };
+	if (view === "new") return { kind: null, leadIds, from: null, newAsOf: openedAt };
+	if (view === "all") return { kind: null, leadIds, from: null, newAsOf: null };
+	return { kind: view, leadIds, from: null, newAsOf: null };
 }
 
 // What still stops the monitor from running, and where to fix it.

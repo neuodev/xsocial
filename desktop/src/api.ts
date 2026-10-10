@@ -86,7 +86,8 @@ export type FeedPage = z.infer<typeof FeedPageSchema>;
 // `newAsOf`: only what was new to the user at that time (not seen, or seen since); null for all.
 export type FeedQuery = {
 	kind: Kind | null;
-	leadId: string | null;
+	// Only these leads' activity; every lead's when empty.
+	leadIds: string[];
 	from: string | null;
 	newAsOf: number | null;
 };

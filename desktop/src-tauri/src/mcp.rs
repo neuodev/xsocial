@@ -69,8 +69,8 @@ pub struct RemoveLeadArgs {
 pub struct ActivityArgs {
     /// Only this kind: "post" or "comment". Every kind when left out.
     pub kind: Option<Kind>,
-    /// Only this lead's activity, by lead id. Every lead's when left out.
-    pub lead_id: Option<String>,
+    /// Only these leads' activity, by lead id. Every lead's when left out or empty.
+    pub lead_ids: Option<Vec<String>>,
     /// Where the page starts: the `next` of the previous page. The newest first when left out.
     pub cursor: Option<String>,
     /// How many activities to return, at most 100. 50 when left out.
@@ -279,7 +279,7 @@ impl Server {
         let new_as_of = args.unseen_only.unwrap_or(false).then(crate::db::now);
         let query = FeedQuery {
             kind: args.kind,
-            lead_id: args.lead_id,
+            lead_ids: args.lead_ids.unwrap_or_default(),
             from: args.cursor,
             new_as_of,
         };
@@ -637,7 +637,7 @@ mod tests {
         let Json(page) = server
             .get_activity(Parameters(ActivityArgs {
                 kind: Some(Kind::Comment),
-                lead_id: None,
+                lead_ids: None,
                 cursor: None,
                 limit: Some(10_000),
                 unseen_only: None,

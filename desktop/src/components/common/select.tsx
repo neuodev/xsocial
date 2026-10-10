@@ -5,9 +5,10 @@ import { Check, ChevronDown, Search, X } from "lucide-react";
 export type Option = { value: string; label: string };
 
 type Props = {
-	value: string | null;
+	// The chosen options' values; none chosen when empty.
+	values: readonly string[];
 	options: readonly Option[];
-	onChange(value: string | null): void;
+	onChange(values: string[]): void;
 	// Shown while nothing is chosen, e.g. "Every lead".
 	placeholder: string;
 	// Offers a way back to "none chosen" once something is.
@@ -17,10 +18,11 @@ type Props = {
 };
 
 // DESIGN.md's text-input that opens a floating list of options with a search box at its top,
-// as xhire's (xhire/web/src/components/common/select.tsx). Base UI's Combobox runs the behaviour:
-// keyboard, focus, filtering as you type, positioning, right to left.
+// as xhire's (xhire/web/src/components/common/select.tsx), where any number of options can be
+// chosen: each click checks or unchecks one, and the list stays open for the next. Base UI's
+// Combobox runs the behaviour: keyboard, focus, filtering as you type, positioning, right to left.
 export function Select({
-	value,
+	values,
 	options,
 	onChange,
 	placeholder,
@@ -28,28 +30,27 @@ export function Select({
 	className,
 	"aria-label": label,
 }: Props) {
-	const chosen = options.find((option) => option.value === value) ?? null;
+	const chosen = options.filter((option) => values.includes(option.value));
 	return (
 		<Combobox.Root
+			multiple
 			items={options}
 			value={chosen}
-			onValueChange={(option: Option | null) => onChange(option === null ? null : option.value)}
+			onValueChange={(picked: Option[]) => onChange(picked.map((option) => option.value))}
 			itemToStringLabel={(option: Option) => option.label}
 			isItemEqualToValue={(item: Option, selected: Option) => item.value === selected.value}
 		>
 			<div className={["relative", className].filter(Boolean).join(" ")}>
 				<Combobox.Trigger aria-label={label} className={trigger}>
 					<span
-						data-clearable={clearable === true && chosen !== null}
+						data-clearable={clearable === true && chosen.length > 0}
 						className="flex min-w-0 flex-1 items-center data-[clearable=true]:pe-6"
 					>
-						<Combobox.Value>
-							{(option: Option | null) => <Chosen option={option} placeholder={placeholder} />}
-						</Combobox.Value>
+						<Chosen options={chosen} placeholder={placeholder} />
 					</span>
 					<ChevronDown className="size-4 shrink-0 text-mute" aria-hidden />
 				</Combobox.Trigger>
-				<Clear show={clearable === true && chosen !== null} />
+				<Clear show={clearable === true && chosen.length > 0} />
 			</div>
 			<Combobox.Portal>
 				<Combobox.Positioner align="end" sideOffset={4} className="z-50">
@@ -80,13 +81,33 @@ const list = "overflow-y-auto overscroll-contain p-1 empty:hidden";
 const item =
 	"grid cursor-pointer grid-cols-[1rem_1fr] items-center gap-2 rounded-sm px-2 py-1.5 outline-none select-none data-highlighted:bg-hairline-soft";
 
-// The choice in the closed field, or the placeholder while there is none. Labels can be names in
-// any script, so they take their own direction.
-function Chosen({ option, placeholder }: { option: Option | null; placeholder: string }) {
-	if (option === null) return <span className="truncate text-body">{placeholder}</span>;
+// What the closed field says. Labels can be names in any script, so they take their own
+// direction; the count after the first name stays at the end of the field.
+//
+// | chosen                           | shows                 |
+// | -------------------------------- | --------------------- |
+// | none                             | the placeholder       |
+// | Shreef Entsar                    | `Shreef Entsar`       |
+// | Shreef Entsar, karim-elgazar     | `Shreef Entsar +1`    |
+// | three                            | `Shreef Entsar +2`    |
+function Chosen({ options, placeholder }: { options: Option[]; placeholder: string }) {
+	const first = options.at(0);
+	if (first === undefined) return <span className="truncate text-body">{placeholder}</span>;
 	return (
-		<span dir="auto" className="truncate">
-			{option.label}
+		<span className="flex min-w-0 items-center gap-1.5">
+			<span dir="auto" className="truncate">
+				{first.label}
+			</span>
+			<More count={options.length - 1} />
+		</span>
+	);
+}
+
+function More({ count }: { count: number }) {
+	if (count === 0) return null;
+	return (
+		<span className="shrink-0 rounded-full bg-hairline-soft px-1.5 text-eyebrow text-body">
+			+{count}
 		</span>
 	);
 }

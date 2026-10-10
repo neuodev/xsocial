@@ -588,7 +588,7 @@ pub async fn write(db: &Database, proposal_id: &str) -> Result<bool, Error> {
         return Ok(false);
     };
     let query = FeedQuery {
-        lead_id: Some(activity.lead_id.clone()),
+        lead_ids: vec![activity.lead_id.clone()],
         ..FeedQuery::default()
     };
     // One more than the history holds, in case the activity itself is among them.

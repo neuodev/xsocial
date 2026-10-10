@@ -121,13 +121,16 @@ impl Activity {
     }
 }
 
-/// Which activities the feed shows; every field left `None` widens it. Sent by the window, so
-/// its fields arrive camelCase: `{ "kind": "comment", "leadId": null, "from": null }`.
+/// Which activities the feed shows; every field left `None` (or empty) widens it. Sent by the
+/// window, so its fields arrive camelCase:
+/// `{ "kind": "comment", "leadIds": [], "from": null, "newAsOf": null }`.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FeedQuery {
     pub kind: Option<Kind>,
-    pub lead_id: Option<String>,
+    /// Only these leads' activity; every lead's when empty.
+    #[serde(default)]
+    pub lead_ids: Vec<String>,
     /// The activity the page starts at, from the previous page's `next`; `None` for the first.
     pub from: Option<String>,
     /// Only what was new to the user at this time, in milliseconds: not seen yet, or seen since.
@@ -266,12 +269,18 @@ impl<'a> Activities<'a> {
     /// the list, narrowed by `query`. Paged by an activity rather than an offset, so pages stay
     /// steady while a run adds activities; a `from` that does not exist gives an empty page.
     pub fn feed(&self, query: &FeedQuery, limit: u32) -> rusqlite::Result<FeedPage> {
+        // The leads go in as one JSON array, `["id1","id2"]`, which SQLite's json_each reads as
+        // rows: one parameter, however many leads. Null when there are none: every lead.
+        let lead_ids = (!query.lead_ids.is_empty())
+            .then(|| serde_json::to_string(&query.lead_ids))
+            .transpose()
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
         let connection = self.db.connection();
         let mut statement = connection.prepare(&format!(
             "{SELECT_ACTIVITY}
              WHERE leads.removed_at IS NULL
                AND (?1 IS NULL OR activities.kind = ?1)
-               AND (?2 IS NULL OR activities.lead_id = ?2)
+               AND (?2 IS NULL OR activities.lead_id IN (SELECT value FROM json_each(?2)))
                AND (?3 IS NULL OR (activities.created_at, activities.rowid) <= (
                      SELECT start.created_at, start.rowid FROM activities AS start
                      WHERE start.id = ?3))
@@ -283,7 +292,7 @@ impl<'a> Activities<'a> {
         let rows = statement.query_map(
             params![
                 query.kind,
-                query.lead_id,
+                lead_ids,
                 query.from,
                 limit.saturating_add(1),
                 query.new_as_of,
@@ -588,10 +597,39 @@ mod tests {
         );
 
         let johns = FeedQuery {
-            lead_id: Some(john.clone()),
+            lead_ids: vec![john.clone()],
             ..FeedQuery::default()
         };
         assert_eq!(ids(&db.activities().feed(&johns, 10).unwrap()), vec!["p2"]);
+    }
+
+    #[test]
+    fn narrows_the_feed_to_several_leads() {
+        let db = Database::open_in_memory().unwrap();
+        let (jane, jane_scrape) = setup(&db, "linkedin.com/in/jane");
+        let (john, john_scrape) = setup(&db, "linkedin.com/in/john");
+        let (ann, ann_scrape) = setup(&db, "linkedin.com/in/ann");
+        db.activities()
+            .record(&jane, &jane_scrape, &[post("j")])
+            .unwrap();
+        db.activities()
+            .record(&john, &john_scrape, &[post("o")])
+            .unwrap();
+        db.activities()
+            .record(&ann, &ann_scrape, &[post("a")])
+            .unwrap();
+
+        let two = FeedQuery {
+            lead_ids: vec![jane, ann],
+            ..FeedQuery::default()
+        };
+        let none = FeedQuery::default();
+
+        assert_eq!(
+            ids(&db.activities().feed(&two, 10).unwrap()),
+            vec!["a", "j"]
+        );
+        assert_eq!(db.activities().feed(&none, 10).unwrap().activities.len(), 3);
     }
 
     #[test]
@@ -615,11 +653,16 @@ mod tests {
 
     #[test]
     fn reads_the_window_query_strictly() {
-        let query: FeedQuery =
-            serde_json::from_str(r#"{"kind":"comment","leadId":null,"from":null}"#).unwrap();
+        let query: FeedQuery = serde_json::from_str(
+            r#"{"kind":"comment","leadIds":["a","b"],"from":null,"newAsOf":null}"#,
+        )
+        .unwrap();
         assert_eq!(query.kind, Some(Kind::Comment));
+        assert_eq!(query.lead_ids, ["a", "b"]);
 
         assert!(serde_json::from_str::<FeedQuery>(r#"{"kind":"like"}"#).is_err());
         assert!(serde_json::from_str::<FeedQuery>(r#"{"limit":5}"#).is_err());
+        // The single lead the window sent before is refused, not silently ignored.
+        assert!(serde_json::from_str::<FeedQuery>(r#"{"leadId":"a"}"#).is_err());
     }
 }
