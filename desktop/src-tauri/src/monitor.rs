@@ -186,7 +186,8 @@ async fn collect(
 }
 
 /// Stores the items one scrape returned: reads each, keeps those inside the window, records
-/// them (deduplicated), and learns the lead's name if an item gives it. Returns how many were
+/// them (deduplicated), learns the lead's name and picture if an item gives them, and opens a
+/// proposal for each new post and comment, for the writer to write. Returns how many were
 /// inside the window and how many of those were new.
 ///
 /// For example, five items of which one is a week old and one unreadable: `found` is 3, and
@@ -217,6 +218,8 @@ pub fn store(
 
     let found: Vec<_> = inside.into_iter().map(|item| item.activity).collect();
     let added = db.activities().record(&lead.id, &scrape.id, &found)?;
+    // Claude proposes how to answer each new post and comment (src/writer.rs).
+    db.proposals().open_for_scrape(&scrape.id)?;
     Ok((count(found.len()), count(added)))
 }
 
@@ -240,6 +243,7 @@ pub fn outcome(succeeded: Vec<bool>) -> Status {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::proposals::{Kind, Status as ProposalStatus};
     use serde_json::json;
 
     fn setup(db: &Database, source: Source) -> (Lead, Scrape) {
@@ -275,6 +279,20 @@ mod tests {
 
         assert_eq!(store(&db, &scrape, &lead, &items, since).unwrap(), (3, 3));
         assert_eq!(store(&db, &scrape, &lead, &items, since).unwrap(), (3, 0));
+    }
+
+    #[test]
+    fn opens_a_proposal_for_each_new_comment_once() {
+        let db = Database::open_in_memory().unwrap();
+        let (lead, scrape) = setup(&db, Source::Comments);
+        let items = [comment("a", 2_000), comment("b", 3_000)];
+
+        store(&db, &scrape, &lead, &items, 1_000).unwrap();
+        store(&db, &scrape, &lead, &items, 1_000).unwrap();
+
+        let writing = db.proposals().in_status(ProposalStatus::Writing).unwrap();
+        assert_eq!(writing.len(), 2);
+        assert!(writing.iter().all(|proposal| proposal.kind == Kind::Reply));
     }
 
     #[test]

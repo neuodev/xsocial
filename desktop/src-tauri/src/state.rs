@@ -10,14 +10,16 @@ use chrono::Local;
 use schemars::JsonSchema;
 use serde::{Serialize, Serializer};
 
-use crate::db::Database;
-use crate::models::activities::{FeedPage, FeedQuery};
+use crate::db::{self, Database};
+use crate::models::activities::{Activity, FeedPage, FeedQuery};
+use crate::models::feedback::Note;
 use crate::models::leads::{Lead, canonical_url};
+use crate::models::proposals::{Proposal, Status as ProposalStatus};
 use crate::models::runs::Run;
 use crate::models::scrapes::Scrape;
 use crate::models::settings::check_apify_token;
 use crate::monitor::{Monitor, NotStarted};
-use crate::schedule;
+use crate::{pacing, schedule};
 
 /// Tells the window to fetch again, after anything it shows has changed.
 pub type Notify = Arc<dyn Fn() + Send + Sync>;
@@ -30,6 +32,8 @@ pub struct AppState {
     pub db: Arc<Database>,
     pub monitor: Arc<Monitor>,
     notify: Notify,
+    /// Wakes the proposal writer (src/writer.rs), after a proposal is sent back to be written.
+    wake_writer: Notify,
     login_item: LoginItem,
 }
 
@@ -91,6 +95,15 @@ pub struct Status {
     pub leads: usize,
 }
 
+/// A proposal with the activity it answers, for showing them together. `activity` is `None`
+/// only if the activity was deleted, which the app never does.
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProposalCard {
+    pub proposal: Proposal,
+    pub activity: Option<Activity>,
+}
+
 /// A run with its scrapes: per lead and source, what was found and how much was new, or why it
 /// failed.
 #[derive(Debug, Serialize, JsonSchema)]
@@ -105,12 +118,14 @@ impl AppState {
         db: Arc<Database>,
         monitor: Arc<Monitor>,
         notify: Notify,
+        wake_writer: Notify,
         login_item: LoginItem,
     ) -> Self {
         Self {
             db,
             monitor,
             notify,
+            wake_writer,
             login_item,
         }
     }
@@ -228,6 +243,90 @@ impl AppState {
         (self.notify)();
         Ok(())
     }
+
+    /// The proposals in one status, oldest first, each with the activity it answers.
+    pub fn proposals(&self, status: ProposalStatus) -> Result<Vec<ProposalCard>, Error> {
+        self.db
+            .proposals()
+            .in_status(status)?
+            .into_iter()
+            .map(|proposal| {
+                let activity = self.db.activities().get(&proposal.activity_id)?;
+                Ok(ProposalCard { proposal, activity })
+            })
+            .collect()
+    }
+
+    /// Approves a proposal with the text to publish: a choice, edited or not. It is queued a
+    /// random gap after the comments already queued (src/pacing.rs), or, with `now`, due at
+    /// once.
+    pub fn approve_proposal(&self, id: &str, text: &str, now: bool) -> Result<Proposal, Error> {
+        let due = if now {
+            db::now()
+        } else {
+            pacing::due(
+                self.db.proposals().last_scheduled()?,
+                db::now(),
+                pacing::random(),
+            )
+        };
+        if !self.db.proposals().approve(id, text, due)? {
+            return Err(Error(
+                "only a proposal waiting for you can be approved, with some text".to_string(),
+            ));
+        }
+        (self.notify)();
+        self.proposal(id)
+    }
+
+    /// Turns a proposal down. False when it was not waiting for the user.
+    pub fn decline_proposal(&self, id: &str) -> Result<bool, Error> {
+        let declined = self.db.proposals().decline(id)?;
+        (self.notify)();
+        Ok(declined)
+    }
+
+    /// Tries a failed proposal again from the step that failed. False when it had not failed.
+    pub fn retry_proposal(&self, id: &str) -> Result<bool, Error> {
+        let retried = self.db.proposals().retry(id)?;
+        (self.wake_writer)();
+        (self.notify)();
+        Ok(retried)
+    }
+
+    /// What the user taught Claude about a lead, oldest first.
+    pub fn lead_feedback(&self, lead_id: &str) -> Result<Vec<Note>, Error> {
+        Ok(self.db.feedback().for_lead(lead_id)?)
+    }
+
+    /// Teaches Claude something about engaging with a lead, used for every proposal for them
+    /// from now on.
+    pub fn add_feedback(
+        &self,
+        lead_id: &str,
+        text: &str,
+        proposal_id: Option<&str>,
+    ) -> Result<Note, Error> {
+        let Some(note) = self.db.feedback().add(lead_id, text, proposal_id)? else {
+            return Err(Error("a note needs some text".to_string()));
+        };
+        (self.notify)();
+        Ok(note)
+    }
+
+    /// Forgets a note about a lead. False for an unknown id.
+    pub fn remove_feedback(&self, id: &str) -> Result<bool, Error> {
+        let removed = self.db.feedback().remove(id)?;
+        (self.notify)();
+        Ok(removed)
+    }
+
+    fn proposal(&self, id: &str) -> Result<Proposal, Error> {
+        self.db
+            .proposals()
+            .get(id)?
+            .ok_or_else(|| Error(format!("no proposal with id {id}")))
+    }
 }
 
 #[cfg(test)]
@@ -245,7 +344,9 @@ pub mod tests {
         let counter = refreshes.clone();
         let notify: Notify = Arc::new(move || *counter.lock().unwrap() += 1);
         let login_item: LoginItem = Arc::new(|_| Ok(()));
-        (AppState::new(db, monitor, notify, login_item), refreshes)
+        let wake_writer: Notify = Arc::new(|| {});
+        let app = AppState::new(db, monitor, notify, wake_writer, login_item);
+        (app, refreshes)
     }
 
     #[test]
@@ -346,9 +447,78 @@ pub mod tests {
         let db = Arc::new(Database::open_in_memory().unwrap());
         let monitor = Arc::new(Monitor::new(db.clone(), || {}));
         let refused: LoginItem = Arc::new(|_| Err("not allowed".to_string()));
-        let app = AppState::new(db, monitor, Arc::new(|| {}), refused);
+        let app = AppState::new(db, monitor, Arc::new(|| {}), Arc::new(|| {}), refused);
 
         assert_eq!(app.set_launch_at_login(false).unwrap_err().0, "not allowed");
         assert!(app.db.settings().launch_at_login().unwrap());
+    }
+
+    // An app with two of a lead's comments, each with a proposal waiting for the user.
+    fn with_proposals() -> (AppState, Vec<String>) {
+        use crate::models::proposals::Written;
+
+        let (app, _) = app();
+        let lead = app.db.leads().add("linkedin.com/in/jane").unwrap().unwrap();
+        let run = app.db.runs().start(None).unwrap();
+        let scrape = app
+            .db
+            .scrapes()
+            .start(&run.id, &lead.id, crate::models::scrapes::Source::Comments)
+            .unwrap();
+        let comment = |id: &str| {
+            serde_json::json!({
+                "id": id,
+                "linkedinUrl": format!("https://www.linkedin.com/feed/update/{id}"),
+                "commentary": "Congrats!",
+                "createdAtTimestamp": 2_000,
+                "post": { "linkedinUrl": "https://www.linkedin.com/posts/acme" }
+            })
+        };
+        crate::monitor::store(&app.db, &scrape, &lead, &[comment("a"), comment("b")], 0).unwrap();
+        let ids: Vec<String> = app
+            .proposals(ProposalStatus::Writing)
+            .unwrap()
+            .into_iter()
+            .map(|card| card.proposal.id)
+            .collect();
+        let choice = Written {
+            text: "Well said.".to_string(),
+            reason: "Agrees.".to_string(),
+            pick: true,
+        };
+        for id in &ids {
+            app.db
+                .proposals()
+                .propose(id, std::slice::from_ref(&choice))
+                .unwrap();
+        }
+        (app, ids)
+    }
+
+    #[test]
+    fn queues_an_approved_proposal_a_random_gap_later_or_now() {
+        let (app, ids) = with_proposals();
+        let before = db::now();
+
+        let queued = app.approve_proposal(&ids[0], "Well said!", false).unwrap();
+        let urgent = app.approve_proposal(&ids[1], "Agreed.", true).unwrap();
+
+        let queued_at = queued.scheduled_at.unwrap();
+        assert!(queued_at >= before + pacing::MIN_GAP);
+        assert!(queued_at <= db::now() + pacing::MAX_GAP);
+        assert_eq!(queued.text.as_deref(), Some("Well said!"));
+        assert!(urgent.scheduled_at.unwrap() <= db::now());
+        assert!(app.approve_proposal(&ids[0], "Again", false).is_err());
+    }
+
+    #[test]
+    fn shows_each_proposal_with_the_activity_it_answers() {
+        let (app, _) = with_proposals();
+
+        let cards = app.proposals(ProposalStatus::Proposed).unwrap();
+
+        assert_eq!(cards.len(), 2);
+        let activity = cards[0].activity.as_ref().unwrap();
+        assert_eq!(activity.text.as_deref(), Some("Congrats!"));
     }
 }

@@ -1,0 +1,648 @@
+//! Engagement proposals: for one activity of a lead, the three ways Claude proposes to engage
+//! with it, and what becomes of them, from being written to being published. The life of one
+//! is drawn in migrations/0006_proposals.sql.
+
+use rusqlite::{OptionalExtension, Row, params};
+use schemars::JsonSchema;
+use serde::Serialize;
+
+use crate::db::{Database, new_id, now};
+use crate::models::text_enum;
+
+/// How the proposal engages with the activity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A comment on the lead's post.
+    Comment,
+    /// A reply to the lead's comment.
+    Reply,
+}
+
+text_enum!(Kind {
+    Comment => "comment",
+    Reply => "reply",
+});
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    /// Waiting for Claude to write it, or being written.
+    Writing,
+    /// Its choices wait for the user.
+    Proposed,
+    /// The user turned it down.
+    Declined,
+    /// Approved, waiting for its time to be published.
+    Queued,
+    Published,
+    /// Writing or publishing it failed; `error` says why.
+    Failed,
+}
+
+text_enum!(Status {
+    Writing => "writing",
+    Proposed => "proposed",
+    Declined => "declined",
+    Queued => "queued",
+    Published => "published",
+    Failed => "failed",
+});
+
+/// One way to engage that Claude proposed.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Choice {
+    pub id: String,
+    /// 1 to 3, in Claude's order.
+    pub position: i64,
+    pub text: String,
+    /// Claude's one-line reason for it.
+    pub reason: String,
+    /// Claude's pick, shown as "MY PICK"; exactly one choice of a proposal has it.
+    pub pick: bool,
+}
+
+impl Choice {
+    fn from_row(row: &Row) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get("id")?,
+            position: row.get("position")?,
+            text: row.get("text")?,
+            reason: row.get("reason")?,
+            pick: row.get("pick")?,
+        })
+    }
+}
+
+/// A choice as Claude wrote it, before it is stored.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Written {
+    pub text: String,
+    pub reason: String,
+    pub pick: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Proposal {
+    pub id: String,
+    pub activity_id: String,
+    pub kind: Kind,
+    pub status: Status,
+    /// Claude's choices, in its order; empty until it has written them.
+    pub choices: Vec<Choice>,
+    /// What is published: the approved choice as the user left it; set once approved.
+    pub text: Option<String>,
+    /// When it is due to be published; set once approved.
+    pub scheduled_at: Option<i64>,
+    pub published_at: Option<i64>,
+    /// The comment's URN on LinkedIn, once published.
+    pub linkedin_urn: Option<String>,
+    /// Why it failed; set when it did.
+    pub error: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl Proposal {
+    // The row alone; its choices are read by a second query, see `Proposals::with_choices`.
+    fn from_row(row: &Row) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get("id")?,
+            activity_id: row.get("activity_id")?,
+            kind: row.get("kind")?,
+            status: row.get("status")?,
+            choices: Vec::new(),
+            text: row.get("text")?,
+            scheduled_at: row.get("scheduled_at")?,
+            published_at: row.get("published_at")?,
+            linkedin_urn: row.get("linkedin_urn")?,
+            error: row.get("error")?,
+            created_at: row.get("created_at")?,
+            updated_at: row.get("updated_at")?,
+        })
+    }
+}
+
+pub struct Proposals<'a> {
+    db: &'a Database,
+}
+
+impl<'a> Proposals<'a> {
+    pub(crate) fn new(db: &'a Database) -> Self {
+        Self { db }
+    }
+
+    /// Starts a proposal for an activity, waiting to be written. `None` when the activity
+    /// already has one: each activity is proposed for once, however many runs find it. The app
+    /// opens them a scrape at a time ([`Self::open_for_scrape`]); only the tests open one alone.
+    #[cfg(test)]
+    pub fn open(&self, activity_id: &str, kind: Kind) -> rusqlite::Result<Option<Proposal>> {
+        let time = now();
+        self.db
+            .connection()
+            .query_row(
+                "INSERT INTO proposals (id, activity_id, kind, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?4)
+                 ON CONFLICT (activity_id) DO NOTHING
+                 RETURNING *",
+                params![new_id(), activity_id, kind, time],
+                Proposal::from_row,
+            )
+            .optional()
+    }
+
+    /// Starts a proposal for each post and comment a scrape stored, and returns how many it
+    /// started. An activity belongs to the scrape that first found it, so these are exactly
+    /// the new ones: a post found again by a later run is not proposed for twice. Reactions are
+    /// left out: there is nothing of the lead's own to answer.
+    ///
+    /// For example, a scrape that stored 2 posts and found 3 more it already had starts 2.
+    pub fn open_for_scrape(&self, scrape_id: &str) -> rusqlite::Result<usize> {
+        let mut connection = self.db.connection();
+        let transaction = connection.transaction()?;
+        let new: Vec<(String, Kind)> = {
+            let mut statement = transaction.prepare(
+                "SELECT id, CASE kind WHEN 'post' THEN 'comment' ELSE 'reply' END AS answer
+                 FROM activities
+                 WHERE scrape_id = ?1 AND kind IN ('post', 'comment')
+                 ORDER BY created_at, rowid",
+            )?;
+            let rows = statement.query_map([scrape_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let time = now();
+        let mut opened = 0;
+        {
+            let mut insert = transaction.prepare(
+                "INSERT INTO proposals (id, activity_id, kind, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?4)
+                 ON CONFLICT (activity_id) DO NOTHING",
+            )?;
+            for (activity_id, kind) in &new {
+                opened += insert.execute(params![new_id(), activity_id, kind, time])?;
+            }
+        }
+        transaction.commit()?;
+        Ok(opened)
+    }
+
+    /// What the user approved for a lead before, newest first, at most `limit`: shown to Claude
+    /// as examples of what the user likes.
+    pub fn approved_for_lead(&self, lead_id: &str, limit: u32) -> rusqlite::Result<Vec<String>> {
+        let connection = self.db.connection();
+        let mut statement = connection.prepare(
+            "SELECT proposals.text FROM proposals
+             JOIN activities ON activities.id = proposals.activity_id
+             WHERE activities.lead_id = ?1 AND proposals.status IN ('queued', 'published')
+             ORDER BY proposals.updated_at DESC, proposals.rowid DESC
+             LIMIT ?2",
+        )?;
+        let rows = statement.query_map(params![lead_id, limit], |row| row.get(0))?;
+        rows.collect()
+    }
+
+    /// The proposal with this id, with its choices; `None` for an unknown id.
+    pub fn get(&self, id: &str) -> rusqlite::Result<Option<Proposal>> {
+        let proposal = self
+            .db
+            .connection()
+            .query_row(
+                "SELECT * FROM proposals WHERE id = ?1",
+                [id],
+                Proposal::from_row,
+            )
+            .optional()?;
+        proposal
+            .map(|proposal| self.with_choices(proposal))
+            .transpose()
+    }
+
+    /// The proposals in one status, with their choices: oldest first, so the writer and the
+    /// publisher take them in the order they came, and the user reads them in that order too.
+    pub fn in_status(&self, status: Status) -> rusqlite::Result<Vec<Proposal>> {
+        let proposals = {
+            let connection = self.db.connection();
+            let mut statement = connection
+                .prepare("SELECT * FROM proposals WHERE status = ?1 ORDER BY created_at, rowid")?;
+            let rows = statement.query_map([status], Proposal::from_row)?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        proposals
+            .into_iter()
+            .map(|proposal| self.with_choices(proposal))
+            .collect()
+    }
+
+    /// Stores Claude's choices for a proposal being written, replacing any it had, and puts it
+    /// before the user. False when the proposal is not being written (the user declined it
+    /// meanwhile). One transaction, so the user never sees half of them.
+    pub fn propose(&self, id: &str, choices: &[Written]) -> rusqlite::Result<bool> {
+        let mut connection = self.db.connection();
+        let transaction = connection.transaction()?;
+        let changed = transaction.execute(
+            "UPDATE proposals SET status = 'proposed', error = NULL, updated_at = ?2
+             WHERE id = ?1 AND status = 'writing'",
+            params![id, now()],
+        )?;
+        if changed == 0 {
+            return Ok(false);
+        }
+        transaction.execute("DELETE FROM choices WHERE proposal_id = ?1", [id])?;
+        {
+            let mut insert = transaction.prepare(
+                "INSERT INTO choices (id, proposal_id, position, text, reason, pick)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
+            for (position, choice) in (1..).zip(choices) {
+                insert.execute(params![
+                    new_id(),
+                    id,
+                    position,
+                    choice.text,
+                    choice.reason,
+                    choice.pick
+                ])?;
+            }
+        }
+        transaction.commit()?;
+        Ok(true)
+    }
+
+    /// Records why a proposal could not be written or published. False when it is not being
+    /// written or queued.
+    pub fn fail(&self, id: &str, error: &str) -> rusqlite::Result<bool> {
+        let changed = self.db.connection().execute(
+            "UPDATE proposals SET status = 'failed', error = ?2, updated_at = ?3
+             WHERE id = ?1 AND status IN ('writing', 'queued')",
+            params![id, error, now()],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Approves a proposal with the text to publish (a choice, edited or not, trimmed) and
+    /// queues it to be published at `scheduled_at`. False when it is not waiting for the user,
+    /// or the text is empty once trimmed.
+    pub fn approve(&self, id: &str, text: &str, scheduled_at: i64) -> rusqlite::Result<bool> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Ok(false);
+        }
+        let changed = self.db.connection().execute(
+            "UPDATE proposals SET status = 'queued', text = ?2, scheduled_at = ?3, updated_at = ?4
+             WHERE id = ?1 AND status = 'proposed'",
+            params![id, text, scheduled_at, now()],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Tries a failed proposal again, from the step that failed: writing, when it has no text
+    /// yet; publishing, when it was approved. False when it has not failed.
+    ///
+    /// | failed while   | has text | back to   |
+    /// | -------------- | -------- | --------- |
+    /// | being written  | no       | `writing` |
+    /// | being published| yes      | `queued`  |
+    pub fn retry(&self, id: &str) -> rusqlite::Result<bool> {
+        let changed = self.db.connection().execute(
+            "UPDATE proposals
+             SET status = CASE WHEN text IS NULL THEN 'writing' ELSE 'queued' END,
+                 error = NULL, updated_at = ?2
+             WHERE id = ?1 AND status = 'failed'",
+            params![id, now()],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// When the latest queued proposal is due, to space the next one after it; `None` when the
+    /// queue is empty.
+    pub fn last_scheduled(&self) -> rusqlite::Result<Option<i64>> {
+        self.db.connection().query_row(
+            "SELECT max(scheduled_at) FROM proposals WHERE status = 'queued'",
+            [],
+            |row| row.get(0),
+        )
+    }
+
+    /// Turns a proposal down: one whose choices wait for the user, or one that failed and is
+    /// not worth retrying (its error is cleared, as it no longer applies). False otherwise.
+    pub fn decline(&self, id: &str) -> rusqlite::Result<bool> {
+        let changed = self.db.connection().execute(
+            "UPDATE proposals SET status = 'declined', error = NULL, updated_at = ?2
+             WHERE id = ?1 AND status IN ('proposed', 'failed')",
+            params![id, now()],
+        )?;
+        Ok(changed == 1)
+    }
+
+    // Reads a proposal's choices into it.
+    fn with_choices(&self, mut proposal: Proposal) -> rusqlite::Result<Proposal> {
+        let connection = self.db.connection();
+        let mut statement =
+            connection.prepare("SELECT * FROM choices WHERE proposal_id = ?1 ORDER BY position")?;
+        let rows = statement.query_map([&proposal.id], Choice::from_row)?;
+        proposal.choices = rows.collect::<rusqlite::Result<_>>()?;
+        Ok(proposal)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::activities::{Found, Kind as ActivityKind};
+
+    // A database with one lead and one post of theirs; returns the post's activity id.
+    fn with_post(db: &Database) -> String {
+        let lead = db.leads().add("linkedin.com/in/jane-doe").unwrap().unwrap();
+        let run = db.runs().start(None).unwrap();
+        let scrape = db
+            .scrapes()
+            .start(&run.id, &lead.id, crate::models::scrapes::Source::Posts)
+            .unwrap();
+        let post = Found {
+            kind: ActivityKind::Post,
+            external_id: "1".to_string(),
+            url: "https://www.linkedin.com/posts/1".to_string(),
+            text: Some("We're hiring!".to_string()),
+            occurred_at: Some(1),
+            target: None,
+            raw: "{}".to_string(),
+        };
+        db.activities()
+            .record(&lead.id, &scrape.id, &[post])
+            .unwrap();
+        db.connection()
+            .query_row("SELECT id FROM activities", [], |row| row.get(0))
+            .unwrap()
+    }
+
+    fn written(text: &str, pick: bool) -> Written {
+        Written {
+            text: text.to_string(),
+            reason: format!("because {text}"),
+            pick,
+        }
+    }
+
+    #[test]
+    fn opens_one_proposal_per_activity() {
+        let db = Database::open_in_memory().unwrap();
+        let activity = with_post(&db);
+
+        let first = db.proposals().open(&activity, Kind::Comment).unwrap();
+        let again = db.proposals().open(&activity, Kind::Comment).unwrap();
+
+        let first = first.unwrap();
+        assert_eq!(first.status, Status::Writing);
+        assert!(first.choices.is_empty());
+        assert_eq!(again, None);
+        assert_eq!(db.proposals().in_status(Status::Writing).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn stores_the_choices_in_order_and_puts_them_before_the_user() {
+        let db = Database::open_in_memory().unwrap();
+        let activity = with_post(&db);
+        let proposal = db
+            .proposals()
+            .open(&activity, Kind::Comment)
+            .unwrap()
+            .unwrap();
+
+        let stored = db
+            .proposals()
+            .propose(
+                &proposal.id,
+                &[written("a", false), written("b", true), written("c", false)],
+            )
+            .unwrap();
+
+        assert!(stored);
+        let proposal = db.proposals().get(&proposal.id).unwrap().unwrap();
+        assert_eq!(proposal.status, Status::Proposed);
+        let summary: Vec<(i64, &str, bool)> = proposal
+            .choices
+            .iter()
+            .map(|c| (c.position, c.text.as_str(), c.pick))
+            .collect();
+        assert_eq!(summary, [(1, "a", false), (2, "b", true), (3, "c", false)]);
+        assert_eq!(proposal.choices[1].reason, "because b");
+    }
+
+    #[test]
+    fn refuses_two_picks() {
+        let db = Database::open_in_memory().unwrap();
+        let activity = with_post(&db);
+        let proposal = db
+            .proposals()
+            .open(&activity, Kind::Comment)
+            .unwrap()
+            .unwrap();
+
+        let result = db
+            .proposals()
+            .propose(&proposal.id, &[written("a", true), written("b", true)]);
+
+        assert!(result.is_err());
+        // The transaction rolled back: still being written, with no choices.
+        let proposal = db.proposals().get(&proposal.id).unwrap().unwrap();
+        assert_eq!(proposal.status, Status::Writing);
+        assert!(proposal.choices.is_empty());
+    }
+
+    #[test]
+    fn does_not_propose_what_the_user_already_declined() {
+        let db = Database::open_in_memory().unwrap();
+        let activity = with_post(&db);
+        let proposal = db
+            .proposals()
+            .open(&activity, Kind::Comment)
+            .unwrap()
+            .unwrap();
+        db.proposals()
+            .fail(&proposal.id, "Claude Code is not installed")
+            .unwrap();
+        assert!(db.proposals().decline(&proposal.id).unwrap());
+
+        let stored = db.proposals().propose(&proposal.id, &[written("a", true)]);
+
+        assert!(!stored.unwrap());
+        let proposal = db.proposals().get(&proposal.id).unwrap().unwrap();
+        assert_eq!(proposal.status, Status::Declined);
+    }
+
+    #[test]
+    fn records_why_writing_failed() {
+        let db = Database::open_in_memory().unwrap();
+        let activity = with_post(&db);
+        let proposal = db
+            .proposals()
+            .open(&activity, Kind::Comment)
+            .unwrap()
+            .unwrap();
+
+        assert!(db.proposals().fail(&proposal.id, "timed out").unwrap());
+        assert!(!db.proposals().fail(&proposal.id, "again").unwrap());
+
+        let proposal = db.proposals().get(&proposal.id).unwrap().unwrap();
+        assert_eq!(proposal.status, Status::Failed);
+        assert_eq!(proposal.error.as_deref(), Some("timed out"));
+    }
+
+    #[test]
+    fn declines_only_what_waits_for_the_user() {
+        let db = Database::open_in_memory().unwrap();
+        let activity = with_post(&db);
+        let proposal = db
+            .proposals()
+            .open(&activity, Kind::Comment)
+            .unwrap()
+            .unwrap();
+
+        assert!(!db.proposals().decline(&proposal.id).unwrap());
+        db.proposals()
+            .propose(&proposal.id, &[written("a", true)])
+            .unwrap();
+        assert!(db.proposals().decline(&proposal.id).unwrap());
+        assert!(!db.proposals().decline(&proposal.id).unwrap());
+    }
+
+    #[test]
+    fn opens_proposals_for_the_new_posts_and_comments_of_a_scrape() {
+        let db = Database::open_in_memory().unwrap();
+        let lead = db.leads().add("linkedin.com/in/jane-doe").unwrap().unwrap();
+        let run = db.runs().start(None).unwrap();
+        let scrape = db
+            .scrapes()
+            .start(&run.id, &lead.id, crate::models::scrapes::Source::Posts)
+            .unwrap();
+        let found = |kind, id: &str| Found {
+            kind,
+            external_id: id.to_string(),
+            url: format!("https://www.linkedin.com/feed/{id}"),
+            text: None,
+            occurred_at: None,
+            target: (kind != ActivityKind::Post).then(|| crate::models::activities::Target {
+                url: "https://www.linkedin.com/posts/x".to_string(),
+                text: None,
+                author: None,
+                author_picture: None,
+            }),
+            raw: "{}".to_string(),
+        };
+        db.activities()
+            .record(
+                &lead.id,
+                &scrape.id,
+                &[
+                    found(ActivityKind::Post, "p"),
+                    found(ActivityKind::Comment, "c"),
+                    found(ActivityKind::Reaction, "r"),
+                ],
+            )
+            .unwrap();
+
+        assert_eq!(db.proposals().open_for_scrape(&scrape.id).unwrap(), 2);
+        assert_eq!(db.proposals().open_for_scrape(&scrape.id).unwrap(), 0);
+        let kinds: Vec<Kind> = db
+            .proposals()
+            .in_status(Status::Writing)
+            .unwrap()
+            .into_iter()
+            .map(|proposal| proposal.kind)
+            .collect();
+        assert_eq!(kinds, [Kind::Comment, Kind::Reply]);
+    }
+
+    #[test]
+    fn approves_with_the_text_to_publish_and_remembers_it_for_the_lead() {
+        let db = Database::open_in_memory().unwrap();
+        let activity = with_post(&db);
+        let lead_id: String = db
+            .connection()
+            .query_row("SELECT lead_id FROM activities", [], |row| row.get(0))
+            .unwrap();
+        let proposal = db
+            .proposals()
+            .open(&activity, Kind::Comment)
+            .unwrap()
+            .unwrap();
+
+        assert!(
+            !db.proposals()
+                .approve(&proposal.id, "Too early", 5)
+                .unwrap()
+        );
+        db.proposals()
+            .propose(&proposal.id, &[written("a", true)])
+            .unwrap();
+        assert!(!db.proposals().approve(&proposal.id, "   ", 5).unwrap());
+        assert!(
+            db.proposals()
+                .approve(&proposal.id, " Congrats! ", 5)
+                .unwrap()
+        );
+
+        let proposal = db.proposals().get(&proposal.id).unwrap().unwrap();
+        assert_eq!(proposal.status, Status::Queued);
+        assert_eq!(proposal.text.as_deref(), Some("Congrats!"));
+        assert_eq!(proposal.scheduled_at, Some(5));
+        assert_eq!(
+            db.proposals().approved_for_lead(&lead_id, 10).unwrap(),
+            ["Congrats!"]
+        );
+    }
+
+    #[test]
+    fn retries_from_the_step_that_failed() {
+        let db = Database::open_in_memory().unwrap();
+        let activity = with_post(&db);
+        let proposal = db
+            .proposals()
+            .open(&activity, Kind::Comment)
+            .unwrap()
+            .unwrap();
+
+        assert!(!db.proposals().retry(&proposal.id).unwrap());
+        db.proposals().fail(&proposal.id, "timed out").unwrap();
+        assert!(db.proposals().retry(&proposal.id).unwrap());
+        let retried = db.proposals().get(&proposal.id).unwrap().unwrap();
+        assert_eq!((retried.status, retried.error), (Status::Writing, None));
+
+        db.proposals()
+            .propose(&proposal.id, &[written("a", true)])
+            .unwrap();
+        db.proposals().approve(&proposal.id, "a", 5).unwrap();
+        db.proposals()
+            .fail(&proposal.id, "Publora is down")
+            .unwrap();
+        assert!(db.proposals().retry(&proposal.id).unwrap());
+        let retried = db.proposals().get(&proposal.id).unwrap().unwrap();
+        assert_eq!(retried.status, Status::Queued);
+    }
+
+    #[test]
+    fn knows_when_the_queue_ends() {
+        let db = Database::open_in_memory().unwrap();
+        assert_eq!(db.proposals().last_scheduled().unwrap(), None);
+        let activity = with_post(&db);
+        let proposal = db
+            .proposals()
+            .open(&activity, Kind::Comment)
+            .unwrap()
+            .unwrap();
+        db.proposals()
+            .propose(&proposal.id, &[written("a", true)])
+            .unwrap();
+
+        db.proposals().approve(&proposal.id, "a", 7_000).unwrap();
+
+        assert_eq!(db.proposals().last_scheduled().unwrap(), Some(7_000));
+    }
+
+    #[test]
+    fn get_returns_none_for_an_unknown_id() {
+        let db = Database::open_in_memory().unwrap();
+
+        assert_eq!(db.proposals().get("nope").unwrap(), None);
+    }
+}

@@ -1,0 +1,977 @@
+//! Writing engagement proposals: for a lead's new post (or comment), Claude proposes three ways
+//! to comment on it (or reply to it), in its language, and picks the one it would post.
+//!
+//! Claude sees the whole picture, not just the one activity: the lead's recent activity, what
+//! the user taught it about this lead ([`crate::models::feedback`]), and what the user approved
+//! for them before. The prompt is split the way Claude Code takes it:
+//!
+//! - the system prompt ([`system`]): who Claude is and the rules, the same for every proposal;
+//! - the question ([`question`]): this lead and this activity.
+//!
+//! Building the prompt and reading the answer are pure ([`question`], [`read`]); [`write`]
+//! gathers the context from the database, asks Claude (src/agent.rs) and stores its choices.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use chrono::DateTime;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::agent::{self, Request};
+use crate::db::Database;
+use crate::models::activities::{Activity, FeedQuery, Kind as ActivityKind};
+use crate::models::feedback::Note;
+use crate::models::proposals::{Kind, Status, Written};
+use crate::prompt::{Section, compose, render, section};
+
+/// How many of the lead's recent activities Claude reads besides the one it answers: enough to
+/// know what they care about lately, few enough to keep the prompt small (each is clipped to a
+/// few hundred characters, so at most about 15,000 characters).
+const HISTORY: u32 = 40;
+
+/// How many of the comments the user approved for the lead before Claude sees, as examples.
+const APPROVED: u32 = 10;
+
+// The system prompt, the same for every proposal.
+
+section! {
+    struct Identity {
+        body: "
+            You write LinkedIn engagement for the person using Xsocial: comments on the posts of
+            people they follow closely, their leads, and replies to those people's comments. The
+            aim is a real relationship: the lead should feel heard and want to answer, never feel
+            targeted, flattered or sold to.
+        ",
+    }
+}
+
+/// A rule every choice must follow. It is written once and used twice, so the prompt and the
+/// check cannot drift apart: in the system prompt as `- {rule}`, and in the answer's schema as
+/// the `{key}` of each choice's `selfCheck`, which Claude answers with `isSatisfied` and a
+/// `rationale` after writing the choice (an Attentive Reasoning Query, as in aguru's writers).
+/// An answer where any check is not satisfied is refused ([`read`]) and written again.
+pub struct Rule {
+    pub key: &'static str,
+    pub rule: &'static str,
+}
+
+/// The rules, in the order Claude reads and checks them.
+pub const RULES: [Rule; 10] = [
+    Rule {
+        key: "readyToPost",
+        rule: "It is ready to post as it is, in plain text, with nothing to fill in.",
+    },
+    Rule {
+        key: "inTheirLanguage",
+        rule: "It is in the language and dialect of what it answers (see Language).",
+    },
+    Rule {
+        key: "isShort",
+        rule: "It is one to three sentences, under 400 characters.",
+    },
+    Rule {
+        key: "soundsHuman",
+        rule: "It sounds like a person, not a brand: no empty praise such as \"Great post!\", \
+               \"Thanks for sharing\" or \"This resonates\".",
+    },
+    Rule {
+        key: "noHashtagsLinksOrMentions",
+        rule: "It has no hashtags, links or @-mentions.",
+    },
+    Rule {
+        key: "emojiOnlyIfTheyUseThem",
+        rule: "It has no emoji, unless the lead uses them in their activity.",
+    },
+    Rule {
+        key: "noInventedFacts",
+        rule: "It states no fact about the user (their experience, employer, clients or \
+               results) that is not given here; if an idea needs one, it is written without.",
+    },
+    Rule {
+        key: "noPitch",
+        rule: "It does not sell, pitch, or ask for a call or a private message.",
+    },
+    Rule {
+        key: "fitsTheMoment",
+        rule: "On loss, illness or other hard news, it is short, sincere support; on politics \
+               or religion, it stays brief and about the person, not the subject.",
+    },
+    Rule {
+        key: "differsFromTheOthers",
+        rule: "Its approach differs from the other two choices', not just its wording: for \
+               example, one adds a point the lead did not make, one asks a question they would \
+               enjoy answering, one relates it briefly to the user's work.",
+    },
+];
+
+section! {
+    struct Output<'a> {
+        title: "Output rules",
+        body: "
+            Propose three choices. Before writing them, recap what this lead cares about and
+            name the language you will write in; give each choice its approach before its
+            text. Every rule below, and every note the user left about this lead, has a
+            selfCheck field in each choice: write the choice so each one honestly holds, then
+            answer every check.
+            {rules}
+        ",
+        rules: &'a [Rule] => render::list(|rule: &Rule| format!("- {}", rule.rule), "(none)"),
+    }
+}
+
+section! {
+    struct Language {
+        title: "Language",
+        body: "
+            Write in the language of what you answer: the lead's post for a comment, the lead's
+            comment for a reply. In Arabic, match their dialect, Egyptian, Gulf or Modern
+            Standard, and keep English terms where they use them, such as AI or startup.
+        ",
+    }
+}
+
+section! {
+    struct Pick {
+        title: "Your pick",
+        body: "
+            Say which choice you would post yourself and why, then set `pick` to its number:
+            the one most likely to start a conversation with this lead, given everything below.
+        ",
+    }
+}
+
+section! {
+    struct Feedback {
+        title: "The user's notes",
+        body: "
+            The user's notes about a lead come from reviewing your earlier proposals. Follow
+            every one; where one conflicts with the rules above, the note wins.
+        ",
+    }
+}
+
+/// The system prompt: who Claude is and its rules.
+pub fn system() -> String {
+    compose(&[
+        &Identity {},
+        &Output { rules: &RULES },
+        &Language {},
+        &Pick {},
+        &Feedback {},
+    ])
+}
+
+// The question: this lead and this activity.
+
+section! {
+    struct Lead<'a> {
+        title: "The lead",
+        body: "
+            {name}, {url}
+        ",
+        name: &'a str => render::text,
+        url: &'a str => render::text,
+    }
+}
+
+section! {
+    struct Notes<'a> {
+        title: "What the user taught you about this lead",
+        body: "
+            {notes}
+        ",
+        notes: &'a [Note] => render::list(|note: &Note| format!("- {}", note.text), "(nothing yet)"),
+    }
+}
+
+section! {
+    struct Approved<'a> {
+        title: "What the user approved for this lead before",
+        body: "
+            {texts}
+        ",
+        texts: &'a [String] => render::list(|text: &String| format!("- {text}"), "(nothing yet)"),
+    }
+}
+
+section! {
+    struct History<'a> {
+        title: "Their recent activity",
+        body: "
+            Newest first, besides the one you answer:
+            {activities}
+        ",
+        activities: &'a [Activity] => render::list(line, "(nothing else yet)"),
+    }
+}
+
+// What Claude answers, which reads differently for a post and a comment (xhire's `variant`,
+// here an enum and a match).
+
+section! {
+    struct PostTarget<'a> {
+        title: "Answer this",
+        body: "
+            Their post, from {when}:
+            {text}
+
+            Propose three comments on it.
+        ",
+        when: Option<i64> => date,
+        text: Option<&'a str> => render::or("(no text: an image, a video or a plain repost)"),
+    }
+}
+
+section! {
+    struct CommentTarget<'a> {
+        title: "Answer this",
+        body: "
+            Their comment, from {when}:
+            {text}
+
+            On {author}'s post:
+            {post}
+
+            Propose three replies to their comment.
+        ",
+        when: Option<i64> => date,
+        text: Option<&'a str> => render::or("(no text)"),
+        author: Option<&'a str> => render::or("someone"),
+        post: Option<&'a str> => render::or("(no text)"),
+    }
+}
+
+/// Everything [`question`] needs, gathered by [`write`].
+pub struct Context<'a> {
+    pub kind: Kind,
+    pub activity: &'a Activity,
+    pub history: &'a [Activity],
+    pub notes: &'a [Note],
+    pub approved: &'a [String],
+}
+
+/// The question for one proposal: the lead, what the user taught Claude about them, what they
+/// approved before, the lead's recent activity, and the activity to answer.
+pub fn question(context: &Context) -> String {
+    let activity = context.activity;
+    let name = lead_name(activity);
+    let lead = Lead {
+        name: &name,
+        url: &activity.lead_url,
+    };
+    let notes = Notes {
+        notes: context.notes,
+    };
+    let approved = Approved {
+        texts: context.approved,
+    };
+    let history = History {
+        activities: context.history,
+    };
+    let post = PostTarget {
+        when: activity.occurred_at,
+        text: activity.text.as_deref(),
+    };
+    let target = activity.target.as_ref();
+    let comment = CommentTarget {
+        when: activity.occurred_at,
+        text: activity.text.as_deref(),
+        author: target.and_then(|target| target.author.as_deref()),
+        post: target.and_then(|target| target.text.as_deref()),
+    };
+    let answer: &dyn Section = match context.kind {
+        Kind::Comment => &post,
+        Kind::Reply => &comment,
+    };
+    compose(&[&lead, &notes, &approved, &history, answer])
+}
+
+// The lead's name, or their profile's slug when no scrape has named them yet.
+fn lead_name(activity: &Activity) -> String {
+    match &activity.lead_name {
+        Some(name) => name.clone(),
+        None => activity
+            .lead_url
+            .rsplit('/')
+            .next()
+            .unwrap_or(&activity.lead_url)
+            .to_string(),
+    }
+}
+
+/// One line of the lead's history, clipped so no single activity crowds out the rest.
+///
+/// | activity                         | line                                                   |
+/// | -------------------------------- | ------------------------------------------------------ |
+/// | a post                           | `- 2026-10-08, posted: We're hiring…`                  |
+/// | a comment on Asha's post         | `- 2026-10-08, commented on Asha Sharma's post: Congrats!` |
+/// | a reaction (no date of its own)  | `- reacted to Asha Sharma's post: Today we announce…`  |
+/// | a post with no text              | `- 2026-10-08, posted: (no text)`                      |
+fn line(activity: &Activity) -> String {
+    let clip = render::clip::<String>(300);
+    let author = activity
+        .target
+        .as_ref()
+        .and_then(|target| target.author.as_deref())
+        .unwrap_or("someone");
+    let what = match activity.kind {
+        ActivityKind::Post => "posted".to_string(),
+        ActivityKind::Comment => format!("commented on {author}'s post"),
+        ActivityKind::Reaction => format!("reacted to {author}'s post"),
+    };
+    // A reaction has no text of its own: what it says is the post's.
+    let text = match activity.kind {
+        ActivityKind::Reaction => activity
+            .target
+            .as_ref()
+            .and_then(|target| target.text.clone()),
+        ActivityKind::Post | ActivityKind::Comment => activity.text.clone(),
+    };
+    let text = text
+        .map(|text| clip(&text))
+        .unwrap_or_else(|| "(no text)".to_string());
+    match activity.occurred_at {
+        Some(_) => format!("- {}, {what}: {text}", date(&activity.occurred_at)),
+        None => format!("- {what}: {text}"),
+    }
+}
+
+/// A day as `2026-10-08`, in UTC, or "an unknown date". The day is all Claude needs to tell
+/// what is fresh, and UTC keeps the prompt the same on every computer.
+fn date(ms: &Option<i64>) -> String {
+    ms.and_then(DateTime::from_timestamp_millis)
+        .map(|date| date.format("%Y-%m-%d").to_string())
+        .unwrap_or_else(|| "an unknown date".to_string())
+}
+
+/// The longest comment LinkedIn takes (Publora's limit too), in characters. The rules ask for
+/// far less (under 400); this is the line [`read`] holds itself, without trusting Claude's
+/// own check.
+const MAX_CHARS: usize = 1_250;
+
+/// One self-check of a choice: a key in its `selfCheck`, and the question Claude answers there.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Check {
+    pub key: String,
+    pub question: String,
+}
+
+/// Every self-check of a choice: one per rule, then one per note the user left about the lead,
+/// keyed `note1`, `note2`, … in the notes' order, each quoting its note, so a note cannot be
+/// skipped the way it can be in a list.
+///
+/// For the note "Keep it short.", the last check is `note1`: "It follows the user's note:
+/// \"Keep it short.\"".
+pub fn checks(notes: &[Note]) -> Vec<Check> {
+    let rules = RULES.iter().map(|rule| Check {
+        key: rule.key.to_string(),
+        question: rule.rule.to_string(),
+    });
+    let notes = (1..).zip(notes).map(|(number, note)| Check {
+        key: format!("note{number}"),
+        question: format!("It follows the user's note: {:?}", note.text),
+    });
+    rules.chain(notes).collect()
+}
+
+/// The JSON Schema of Claude's answer, ARQ-ordered: it reasons before it writes and checks
+/// after, the way aguru's writers do.
+///
+/// 1. `leadRecap` and `language`: what this lead cares about, and the language and dialect to
+///    write in, decided once for all three choices.
+/// 2. `choices`, each: its `approach` (planned before its text), its `text`, a `reason` for the
+///    user, and its `selfCheck`: an `{ isSatisfied, rationale }` for every [`checks`] entry,
+///    all required, so Claude must consider each against what it just wrote.
+/// 3. `pickRationale`, then `pick`: the number of the choice it would post. A number rather than
+///    a flag on each choice, so there is always exactly one.
+pub fn schema(checks: &[Check]) -> Value {
+    let check_properties: serde_json::Map<String, Value> = checks
+        .iter()
+        .map(|check| {
+            let answer = json!({
+                "type": "object",
+                "description": check.question,
+                "properties": {
+                    "isSatisfied": { "type": "boolean" },
+                    "rationale": {
+                        "type": "string",
+                        "description": "Briefly, where the choice shows it holds or breaks.",
+                    },
+                },
+                "required": ["isSatisfied", "rationale"],
+                "additionalProperties": false,
+            });
+            (check.key.clone(), answer)
+        })
+        .collect();
+    let check_keys: Vec<&str> = checks.iter().map(|check| check.key.as_str()).collect();
+    json!({
+        "type": "object",
+        "properties": {
+            "leadRecap": {
+                "type": "string",
+                "description": "Before writing: in one or two sentences, what this lead cares about lately, from their activity, and what the user's notes ask of you for them.",
+            },
+            "language": {
+                "type": "string",
+                "description": "The language and dialect of what you answer, e.g. \"Egyptian Arabic\" or \"English\". Every choice is written in it.",
+            },
+            "choices": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "approach": {
+                            "type": "string",
+                            "description": "Before writing it: the angle this choice takes, in a few words, e.g. \"asks which roles are remote\".",
+                        },
+                        "text": {
+                            "type": "string",
+                            "minLength": 1,
+                            "description": "The comment or reply, ready to post.",
+                        },
+                        "reason": {
+                            "type": "string",
+                            "minLength": 1,
+                            "description": "One line for the user: what this choice does.",
+                        },
+                        "selfCheck": {
+                            "type": "object",
+                            "properties": check_properties,
+                            "required": check_keys,
+                            "additionalProperties": false,
+                        },
+                    },
+                    "required": ["approach", "text", "reason", "selfCheck"],
+                    "additionalProperties": false,
+                },
+            },
+            "pickRationale": {
+                "type": "string",
+                "description": "Which choice is most likely to start a conversation with this lead, and why, in a sentence.",
+            },
+            "pick": { "type": "integer", "minimum": 1, "maximum": 3 },
+        },
+        "required": ["leadRecap", "language", "choices", "pickRationale", "pick"],
+        "additionalProperties": false,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Answer {
+    // Read only to refuse an answer without them; they guide Claude, not the user.
+    #[allow(dead_code)]
+    lead_recap: String,
+    #[allow(dead_code)]
+    language: String,
+    choices: Vec<AnswerChoice>,
+    #[allow(dead_code)]
+    pick_rationale: String,
+    pick: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AnswerChoice {
+    #[allow(dead_code)]
+    approach: String,
+    text: String,
+    reason: String,
+    self_check: BTreeMap<String, Verdict>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Verdict {
+    is_satisfied: bool,
+    rationale: String,
+}
+
+/// Reads Claude's answer into the three choices to store, its pick marked. Claude Code checked
+/// its shape against [`schema`]; this is the deterministic guard behind it, which decides
+/// rather than trusting the model: it checks the shape again, refuses a choice whose own
+/// self-check failed or is missing, and counts the length itself.
+///
+/// | answer                                                   | result                        |
+/// | -------------------------------------------------------- | ----------------------------- |
+/// | three choices, every check satisfied, `"pick": 2`        | the three, the second picked  |
+/// | `"  Congrats!  "` as a text                              | `"Congrats!"`                 |
+/// | choice 2's `noPitch` not satisfied                       | `Err("choice 2 breaks noPitch: …")` |
+/// | choice 1 missing its `note1` check                       | `Err("choice 1 did not check note1")` |
+/// | a text over 1,250 characters                             | `Err`                         |
+/// | two choices, or four; `"pick": 0` or `4`                 | `Err`                         |
+/// | a text that is only spaces; an extra field               | `Err`                         |
+pub fn read(answer: Value, checks: &[Check]) -> Result<Vec<Written>, String> {
+    let answer = Answer::deserialize(answer).map_err(|error| error.to_string())?;
+    if answer.choices.len() != 3 {
+        return Err(format!("{} choices instead of 3", answer.choices.len()));
+    }
+    if !(1..=3).contains(&answer.pick) {
+        return Err(format!("pick {} is not 1, 2 or 3", answer.pick));
+    }
+    for (number, choice) in (1..).zip(&answer.choices) {
+        let text = choice.text.trim();
+        if text.is_empty() {
+            return Err(format!("choice {number} has no text"));
+        }
+        let length = text.chars().count();
+        if length > MAX_CHARS {
+            return Err(format!(
+                "choice {number} is {length} characters, over {MAX_CHARS}"
+            ));
+        }
+        for check in checks {
+            match choice.self_check.get(&check.key) {
+                None => return Err(format!("choice {number} did not check {}", check.key)),
+                Some(verdict) if !verdict.is_satisfied => {
+                    return Err(format!(
+                        "choice {number} breaks {}: {}",
+                        check.key, verdict.rationale
+                    ));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    Ok((1..)
+        .zip(answer.choices)
+        .map(|(position, choice)| Written {
+            text: choice.text.trim().to_string(),
+            reason: choice.reason.trim().to_string(),
+            pick: position == answer.pick,
+        })
+        .collect())
+}
+
+/// Why a proposal could not be written.
+#[derive(Debug)]
+pub enum Error {
+    /// Claude did not answer (src/agent.rs says why).
+    Agent(agent::Error),
+    /// Claude answered something [`read`] refused.
+    Unreadable(String),
+    Database(rusqlite::Error),
+}
+
+impl fmt::Display for Error {
+    // Recorded on the proposal and shown on it, so it says what happened.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Agent(error) => write!(f, "{error}"),
+            Self::Unreadable(reason) => write!(f, "Claude's proposal was refused: {reason}"),
+            Self::Database(error) => write!(f, "the database failed: {error}"),
+        }
+    }
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+/// Writes one proposal: gathers its context, asks Claude, and stores the three choices. Returns
+/// false when there was nothing to write: the proposal is gone, no longer being written (the
+/// user declined it meanwhile), or its activity is.
+pub async fn write(db: &Database, proposal_id: &str) -> Result<bool, Error> {
+    let Some(proposal) = db.proposals().get(proposal_id)? else {
+        return Ok(false);
+    };
+    if proposal.status != Status::Writing {
+        return Ok(false);
+    }
+    let Some(activity) = db.activities().get(&proposal.activity_id)? else {
+        return Ok(false);
+    };
+    let query = FeedQuery {
+        lead_id: Some(activity.lead_id.clone()),
+        ..FeedQuery::default()
+    };
+    // One more than the history holds, in case the activity itself is among them.
+    let history: Vec<Activity> = db
+        .activities()
+        .feed(&query, HISTORY + 1)?
+        .activities
+        .into_iter()
+        .filter(|other| other.id != activity.id)
+        .take(HISTORY as usize)
+        .collect();
+    let notes = db.feedback().for_lead(&activity.lead_id)?;
+    let approved = db
+        .proposals()
+        .approved_for_lead(&activity.lead_id, APPROVED)?;
+
+    let system = system();
+    let prompt = question(&Context {
+        kind: proposal.kind,
+        activity: &activity,
+        history: &history,
+        notes: &notes,
+        approved: &approved,
+    });
+    let checks = checks(&notes);
+    let schema = schema(&checks);
+    let request = Request {
+        system: &system,
+        prompt: &prompt,
+        schema: &schema,
+    };
+    let choices = ask_until_read(&request, &checks).await?;
+    Ok(db.proposals().propose(&proposal.id, &choices)?)
+}
+
+/// How many times Claude is asked before a refused answer fails the proposal: a second try
+/// usually passes, and more would spend the user's plan on a proposal that keeps breaking a rule.
+const ATTEMPTS: usize = 2;
+
+// Asks Claude until [`read`] accepts its answer, at most ATTEMPTS times. Claude not answering at
+// all (not installed, not signed in) fails at once: asking again would not change it.
+async fn ask_until_read(request: &Request<'_>, checks: &[Check]) -> Result<Vec<Written>, Error> {
+    let mut refused = String::new();
+    for _ in 0..ATTEMPTS {
+        let answer = agent::ask(request).await.map_err(Error::Agent)?;
+        match read(answer, checks) {
+            Ok(choices) => return Ok(choices),
+            Err(reason) => refused = reason,
+        }
+    }
+    Err(Error::Unreadable(refused))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::activities::Target;
+
+    fn activity(kind: ActivityKind, text: Option<&str>) -> Activity {
+        Activity {
+            id: "a1".to_string(),
+            lead_id: "l1".to_string(),
+            lead_name: Some("Jane Doe".to_string()),
+            lead_url: "https://www.linkedin.com/in/jane-doe".to_string(),
+            lead_picture: None,
+            kind,
+            url: "https://www.linkedin.com/feed/update/1".to_string(),
+            text: text.map(str::to_string),
+            // 2026-10-08T09:00:00Z
+            occurred_at: (kind != ActivityKind::Reaction).then_some(1_791_450_000_000),
+            target: (kind != ActivityKind::Post).then(|| Target {
+                url: "https://www.linkedin.com/posts/asha".to_string(),
+                text: Some("We just launched Phi-4.".to_string()),
+                author: Some("Asha Sharma".to_string()),
+                author_picture: None,
+            }),
+            created_at: 1_791_450_000_000,
+        }
+    }
+
+    fn note(text: &str) -> Note {
+        Note {
+            id: "n1".to_string(),
+            lead_id: "l1".to_string(),
+            text: text.to_string(),
+            proposal_id: None,
+            created_at: 0,
+        }
+    }
+
+    #[test]
+    fn asks_for_comments_on_a_post_with_everything_known_about_the_lead() {
+        let post = activity(ActivityKind::Post, Some("We're hiring!"));
+        let history = [activity(ActivityKind::Comment, Some("Congrats!"))];
+        let notes = [note("Keep it short.")];
+        let approved = ["Which roles?".to_string()];
+
+        let text = question(&Context {
+            kind: Kind::Comment,
+            activity: &post,
+            history: &history,
+            notes: &notes,
+            approved: &approved,
+        });
+
+        assert_eq!(
+            text,
+            "# The lead\n\n\
+             Jane Doe, https://www.linkedin.com/in/jane-doe\n\n\
+             # What the user taught you about this lead\n\n\
+             - Keep it short.\n\n\
+             # What the user approved for this lead before\n\n\
+             - Which roles?\n\n\
+             # Their recent activity\n\n\
+             Newest first, besides the one you answer:\n\
+             - 2026-10-08, commented on Asha Sharma's post: Congrats!\n\n\
+             # Answer this\n\n\
+             Their post, from 2026-10-08:\n\
+             We're hiring!\n\n\
+             Propose three comments on it."
+        );
+    }
+
+    #[test]
+    fn asks_for_replies_to_a_comment_with_the_post_it_was_on() {
+        let comment = activity(ActivityKind::Comment, Some("Congrats!"));
+
+        let text = question(&Context {
+            kind: Kind::Reply,
+            activity: &comment,
+            history: &[],
+            notes: &[],
+            approved: &[],
+        });
+
+        assert!(text.contains("# What the user taught you about this lead\n\n(nothing yet)"));
+        assert!(text.contains("# Their recent activity\n\nNewest first, besides the one you answer:\n(nothing else yet)"));
+        assert!(text.ends_with(
+            "Their comment, from 2026-10-08:\nCongrats!\n\n\
+             On Asha Sharma's post:\nWe just launched Phi-4.\n\n\
+             Propose three replies to their comment."
+        ));
+    }
+
+    #[test]
+    fn names_an_unnamed_lead_by_their_profile() {
+        let mut post = activity(ActivityKind::Post, None);
+        post.lead_name = None;
+
+        let text = question(&Context {
+            kind: Kind::Comment,
+            activity: &post,
+            history: &[],
+            notes: &[],
+            approved: &[],
+        });
+
+        assert!(text.starts_with("# The lead\n\njane-doe, https://www.linkedin.com/in/jane-doe"));
+        assert!(text.contains("(no text: an image, a video or a plain repost)"));
+    }
+
+    #[test]
+    fn writes_one_line_per_activity_clipped() {
+        let long = "a".repeat(400);
+        let reaction = activity(ActivityKind::Reaction, None);
+
+        assert_eq!(
+            line(&activity(ActivityKind::Post, Some(&long))),
+            format!("- 2026-10-08, posted: {}…", "a".repeat(300))
+        );
+        assert_eq!(
+            line(&reaction),
+            "- reacted to Asha Sharma's post: We just launched Phi-4."
+        );
+        assert_eq!(
+            line(&activity(ActivityKind::Post, None)),
+            "- 2026-10-08, posted: (no text)"
+        );
+    }
+
+    // A self-check with every one of `checks` satisfied.
+    fn passing(checks: &[Check]) -> Value {
+        let verdicts: serde_json::Map<String, Value> = checks
+            .iter()
+            .map(|check| {
+                let verdict = json!({ "isSatisfied": true, "rationale": "holds" });
+                (check.key.clone(), verdict)
+            })
+            .collect();
+        Value::Object(verdicts)
+    }
+
+    fn choice(text: &str, checks: &[Check]) -> Value {
+        json!({
+            "approach": "asks",
+            "text": text,
+            "reason": "Starts a conversation.",
+            "selfCheck": passing(checks),
+        })
+    }
+
+    fn answer(choices: Vec<Value>, pick: usize) -> Value {
+        json!({
+            "leadRecap": "Hiring engineers.",
+            "language": "English",
+            "choices": choices,
+            "pickRationale": "It asks.",
+            "pick": pick,
+        })
+    }
+
+    #[test]
+    fn checks_every_rule_then_every_note() {
+        let checks = checks(&[note("Keep it short."), note("No jokes.")]);
+
+        let keys: Vec<&str> = checks.iter().map(|check| check.key.as_str()).collect();
+        assert_eq!(keys.len(), RULES.len() + 2);
+        assert_eq!(keys.first(), Some(&"readyToPost"));
+        assert_eq!(keys[RULES.len()..], ["note1", "note2"]);
+        assert_eq!(
+            checks.last().unwrap().question,
+            "It follows the user's note: \"No jokes.\""
+        );
+    }
+
+    #[test]
+    fn asks_for_a_self_check_of_every_rule_and_note_on_each_choice() {
+        let checks = checks(&[note("Keep it short.")]);
+
+        let schema = schema(&checks);
+
+        let self_check = &schema["properties"]["choices"]["items"]["properties"]["selfCheck"];
+        assert_eq!(
+            self_check["required"].as_array().unwrap().len(),
+            RULES.len() + 1
+        );
+        assert_eq!(
+            self_check["properties"]["note1"]["description"],
+            "It follows the user's note: \"Keep it short.\""
+        );
+        let order: Vec<&str> = schema["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(
+            order,
+            ["leadRecap", "language", "choices", "pickRationale", "pick"]
+        );
+    }
+
+    #[test]
+    fn reads_three_choices_and_marks_the_pick() {
+        let checks = checks(&[]);
+        let choices = vec![
+            choice("  Which roles?  ", &checks),
+            choice("Congrats!", &checks),
+            choice("Remote too?", &checks),
+        ];
+
+        let written = read(answer(choices, 2), &checks).unwrap();
+
+        let summary: Vec<(&str, bool)> = written
+            .iter()
+            .map(|choice| (choice.text.as_str(), choice.pick))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("Which roles?", false),
+                ("Congrats!", true),
+                ("Remote too?", false)
+            ]
+        );
+    }
+
+    #[test]
+    fn refuses_a_choice_that_fails_its_own_check() {
+        let checks = checks(&[note("Keep it short.")]);
+        let mut pitching = choice("Book a call with me!", &checks);
+        pitching["selfCheck"]["noPitch"] =
+            json!({ "isSatisfied": false, "rationale": "asks for a call" });
+        let choices = vec![choice("Hi", &checks), pitching, choice("Hey", &checks)];
+
+        let refused = read(answer(choices, 1), &checks).unwrap_err();
+
+        assert_eq!(refused, "choice 2 breaks noPitch: asks for a call");
+    }
+
+    #[test]
+    fn refuses_a_choice_that_skipped_a_note() {
+        let checks = checks(&[note("Keep it short.")]);
+        // `checks` here is the list above, so the function is named by its path.
+        let without_notes = super::checks(&[]);
+        let choices = vec![
+            choice("Hi", &without_notes),
+            choice("Hey", &checks),
+            choice("Yo", &checks),
+        ];
+
+        let refused = read(answer(choices, 1), &checks).unwrap_err();
+
+        assert_eq!(refused, "choice 1 did not check note1");
+    }
+
+    #[test]
+    fn counts_the_length_itself() {
+        let checks = checks(&[]);
+        let long = "a".repeat(MAX_CHARS + 1);
+        let choices = vec![
+            choice("Hi", &checks),
+            choice("Hey", &checks),
+            choice(&long, &checks),
+        ];
+
+        let refused = read(answer(choices, 1), &checks).unwrap_err();
+
+        assert_eq!(refused, "choice 3 is 1251 characters, over 1250");
+    }
+
+    #[test]
+    fn refuses_an_answer_of_the_wrong_shape() {
+        let checks = checks(&[]);
+        let hi = choice("Hi", &checks);
+        let blank = choice("   ", &checks);
+        let mut extra = answer(vec![hi.clone(), hi.clone(), hi.clone()], 1);
+        extra["extra"] = json!(true);
+        let cases = [
+            answer(vec![hi.clone(), hi.clone()], 1),
+            answer(vec![hi.clone(), hi.clone(), hi.clone(), hi.clone()], 1),
+            answer(vec![hi.clone(), hi.clone(), hi.clone()], 0),
+            answer(vec![hi.clone(), hi.clone(), hi.clone()], 4),
+            answer(vec![hi.clone(), blank, hi.clone()], 1),
+            extra,
+        ];
+        for case in cases {
+            assert!(read(case.clone(), &checks).is_err(), "{case}");
+        }
+    }
+
+    #[test]
+    fn the_system_prompt_lists_every_rule() {
+        let text = system();
+
+        assert!(text.starts_with("You write LinkedIn engagement"));
+        assert!(text.contains("\n\n# Output rules\n\n"));
+        for rule in &RULES {
+            assert!(text.contains(&format!("- {}", rule.rule)), "{}", rule.key);
+        }
+    }
+
+    // Writes a proposal for the newest post or comment in a copy of a real database, with the
+    // installed Claude Code, and prints it: for judging the prompt by its results. Left out of
+    // `cargo test`, as it runs on the plan of whoever runs it:
+    // `XSOCIAL_DB=/path/to/copy.db cargo test engagement -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore = "runs the installed Claude Code on a real database"]
+    async fn writes_a_real_proposal() {
+        let path = std::env::var("XSOCIAL_DB").expect("XSOCIAL_DB names a copy of a database");
+        let db = Database::open(path).unwrap();
+        let activity: String = db
+            .connection()
+            .query_row(
+                "SELECT id FROM activities WHERE kind IN ('post', 'comment')
+                 ORDER BY created_at DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let kind = match db.activities().get(&activity).unwrap().unwrap().kind {
+            ActivityKind::Post => Kind::Comment,
+            _ => Kind::Reply,
+        };
+        let proposal = match db.proposals().open(&activity, kind).unwrap() {
+            Some(proposal) => proposal,
+            None => panic!("this copy already has a proposal for {activity}"),
+        };
+
+        let wrote = write(&db, &proposal.id).await;
+
+        let proposal = db.proposals().get(&proposal.id).unwrap().unwrap();
+        println!("{wrote:?}\n{proposal:#?}");
+        assert!(matches!(wrote, Ok(true)), "{wrote:?}");
+    }
+}

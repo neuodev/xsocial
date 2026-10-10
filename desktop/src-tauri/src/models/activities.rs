@@ -189,6 +189,22 @@ impl<'a> Activities<'a> {
             .optional()
     }
 
+    /// The activity with this id, as the feed shows it, whether or not its lead is still on the
+    /// list; `None` for an unknown id.
+    pub fn get(&self, id: &str) -> rusqlite::Result<Option<Activity>> {
+        self.db
+            .connection()
+            .query_row(
+                "SELECT activities.*, leads.name AS lead_name, leads.linkedin_url AS lead_url,
+                     leads.picture_url AS lead_picture
+                 FROM activities JOIN leads ON leads.id = activities.lead_id
+                 WHERE activities.id = ?1",
+                [id],
+                Activity::from_row,
+            )
+            .optional()
+    }
+
     /// A page of the feed: up to `limit` activities, newest finds first, of the leads still on
     /// the list, narrowed by `query`. Paged by an activity rather than an offset, so pages stay
     /// steady while a run adds activities; a `from` that does not exist gives an empty page.

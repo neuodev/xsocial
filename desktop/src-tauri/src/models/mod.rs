@@ -7,7 +7,9 @@
 //! second call would wait for ever on its own thread.)
 
 pub mod activities;
+pub mod feedback;
 pub mod leads;
+pub mod proposals;
 pub mod runs;
 pub mod scrapes;
 pub mod settings;
@@ -19,8 +21,16 @@ impl Database {
         activities::Activities::new(self)
     }
 
+    pub fn feedback(&self) -> feedback::Feedback<'_> {
+        feedback::Feedback::new(self)
+    }
+
     pub fn leads(&self) -> leads::Leads<'_> {
         leads::Leads::new(self)
+    }
+
+    pub fn proposals(&self) -> proposals::Proposals<'_> {
+        proposals::Proposals::new(self)
     }
 
     pub fn runs(&self) -> runs::Runs<'_> {

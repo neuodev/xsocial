@@ -19,8 +19,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::ipc;
 use crate::models::activities::{FeedPage, FeedQuery, Kind};
+use crate::models::feedback::Note;
 use crate::models::leads::Lead;
-use crate::state::{Added, AppState, Error, RunDetails, Status};
+use crate::models::proposals::{Proposal, Status as ProposalStatus};
+use crate::state::{Added, AppState, Error, ProposalCard, RunDetails, Status};
 
 /// What the instructions tell Claude about the app, sent when a client connects.
 pub const INSTRUCTIONS: &str = "Xsocial monitors LinkedIn leads. The user keeps a list of leads \
@@ -30,7 +32,10 @@ since the last run) and stores each \
 activity once, however many runs find it again. Use get_status first to see where things stand \
 (the run in progress, recent runs, the next run, whether an Apify token is saved). Times are \
 milliseconds since the Unix epoch. A run is billed to the user's Apify account (about $2 per \
-1,000 activities), so only call run_now when the user asks for fresh data.";
+1,000 activities), so only call run_now when the user asks for fresh data. For each new post \
+or comment, the app has Claude Code propose three comments or replies (list_proposals); the user \
+approves one, edited or not, and it is published later through Publora. Approve only what the \
+user approves, and save what they want remembered about a lead with add_lead_feedback.";
 
 /// The most activities one get_activity call returns.
 const MAX_PAGE: u32 = 100;
@@ -100,6 +105,59 @@ pub struct LaunchArgs {
     pub enabled: bool,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProposalsArgs {
+    /// "writing" (Claude is on it), "proposed" (waiting for the user), "queued" (approved,
+    /// waiting to be published), "published", "declined" or "failed".
+    pub status: ProposalStatus,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ApproveArgs {
+    /// The proposal's id, from list_proposals.
+    pub proposal_id: String,
+    /// What to publish: one of its choices' text, edited as the user wants it.
+    pub text: String,
+    /// Publish at once instead of a random 20 to 90 minutes after the comments already
+    /// queued. Only when the user asks for it.
+    pub now: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProposalArgs {
+    /// The proposal's id, from list_proposals.
+    pub proposal_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LeadArgs {
+    /// The lead's id, from list_leads.
+    pub lead_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FeedbackArgs {
+    /// The lead's id, from list_leads.
+    pub lead_id: String,
+    /// One thing to remember about engaging with this lead, in the user's words: "Keep it
+    /// short", "Reply in Egyptian Arabic", "Never joke about her company".
+    pub text: String,
+    /// The proposal it came up about, if any.
+    pub proposal_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NoteArgs {
+    /// The note's id, from get_lead_feedback.
+    pub note_id: String,
+}
+
 // Tool results. Each is an object, as MCP's structured results must be.
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -123,6 +181,23 @@ pub struct Item {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Done {
     pub message: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Proposals {
+    pub proposals: Vec<ProposalCard>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Notes {
+    pub notes: Vec<Note>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Changed {
+    /// False when nothing matched: the proposal was not in a state that allows it, or the id
+    /// is unknown.
+    pub changed: bool,
 }
 
 fn done(message: &str) -> Json<Done> {
@@ -253,6 +328,89 @@ impl Server {
             .set_launch_at_login(args.enabled)
             .map_err(message)?;
         Ok(done("Saved."))
+    }
+
+    #[tool(
+        description = "Engagement proposals in one status, oldest first, each with the activity it answers. For each new post or comment of a lead, the app has Claude Code propose three comments (or replies) in the lead's language, one marked as its pick; the user approves one, edited or not, or declines them."
+    )]
+    async fn list_proposals(
+        &self,
+        Parameters(args): Parameters<ProposalsArgs>,
+    ) -> Result<Json<Proposals>, String> {
+        let proposals = self.state.proposals(args.status).map_err(message)?;
+        Ok(Json(Proposals { proposals }))
+    }
+
+    #[tool(
+        description = "Approves a proposal with the text to publish: one of its choices, edited as the user wants. It is queued and published through Publora a random 20 to 90 minutes after the comments already queued, unless `now`. Only when the user approves it."
+    )]
+    async fn approve_proposal(
+        &self,
+        Parameters(args): Parameters<ApproveArgs>,
+    ) -> Result<Json<Proposal>, String> {
+        self.state
+            .approve_proposal(&args.proposal_id, &args.text, args.now)
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(description = "Declines a proposal waiting for the user, or one that failed.")]
+    async fn decline_proposal(
+        &self,
+        Parameters(args): Parameters<ProposalArgs>,
+    ) -> Result<Json<Changed>, String> {
+        let changed = self
+            .state
+            .decline_proposal(&args.proposal_id)
+            .map_err(message)?;
+        Ok(Json(Changed { changed }))
+    }
+
+    #[tool(
+        description = "Tries a failed proposal again from the step that failed: writing it, or publishing it."
+    )]
+    async fn retry_proposal(
+        &self,
+        Parameters(args): Parameters<ProposalArgs>,
+    ) -> Result<Json<Changed>, String> {
+        let changed = self
+            .state
+            .retry_proposal(&args.proposal_id)
+            .map_err(message)?;
+        Ok(Json(Changed { changed }))
+    }
+
+    #[tool(
+        description = "What the user taught Claude about engaging with a lead, oldest first. Every proposal for the lead is written to follow all of it."
+    )]
+    async fn get_lead_feedback(
+        &self,
+        Parameters(args): Parameters<LeadArgs>,
+    ) -> Result<Json<Notes>, String> {
+        let notes = self.state.lead_feedback(&args.lead_id).map_err(message)?;
+        Ok(Json(Notes { notes }))
+    }
+
+    #[tool(
+        description = "Remembers one thing about engaging with a lead, for every proposal for them from now on. Save what the user asks you to remember, one note per thing, in their words."
+    )]
+    async fn add_lead_feedback(
+        &self,
+        Parameters(args): Parameters<FeedbackArgs>,
+    ) -> Result<Json<Note>, String> {
+        self.state
+            .add_feedback(&args.lead_id, &args.text, args.proposal_id.as_deref())
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(description = "Forgets a note about a lead.")]
+    async fn remove_lead_feedback(
+        &self,
+        Parameters(args): Parameters<NoteArgs>,
+    ) -> Result<Json<Changed>, String> {
+        let changed = self.state.remove_feedback(&args.note_id).map_err(message)?;
+        Ok(Json(Changed { changed }))
     }
 }
 

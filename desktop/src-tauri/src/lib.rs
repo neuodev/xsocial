@@ -5,25 +5,24 @@
 //! and 1pm runs happen with the window closed. Closing the window hides it; "Quit" in the
 //! tray's menu ends the app. While it runs, Claude can drive it through MCP (`mcp.rs`).
 
-// Used by the engagement proposals, which a later change adds; until then only its tests use it.
-#[allow(dead_code)]
 mod agent;
 mod apify;
 mod bridge;
 mod claude;
 mod commands;
 mod db;
+mod engagement;
 mod ipc;
 mod mcp;
 mod models;
 mod monitor;
-// Used by the engagement prompt, which the next change adds; until then only its tests use it.
-#[allow(dead_code, unused_macros, unused_imports)]
+mod pacing;
 mod prompt;
 mod schedule;
 mod scheduler;
 mod sources;
 mod state;
+mod writer;
 
 use std::sync::Arc;
 
@@ -36,6 +35,7 @@ use tauri_plugin_autostart::MacosLauncher;
 use crate::db::Database;
 use crate::monitor::Monitor;
 use crate::state::{AppState, LoginItem, Notify};
+use crate::writer::Writer;
 
 /// The argument that starts the MCP bridge for Claude Desktop instead of the app (main.rs).
 pub const MCP_FLAG: &str = bridge::FLAG;
@@ -106,6 +106,14 @@ pub fn run() {
             commands::add_to_claude_desktop,
             commands::remove_from_claude_desktop,
             commands::open_linkedin,
+            commands::proposals,
+            commands::approve_proposal,
+            commands::decline_proposal,
+            commands::retry_proposal,
+            commands::lead_feedback,
+            commands::add_feedback,
+            commands::remove_feedback,
+            commands::claude_code,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
@@ -138,8 +146,17 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let notify: Notify = Arc::new(move || {
         let _ = handle.emit(CHANGED, ());
     });
+    // The proposal writer (src/writer.rs) is woken whenever the monitor stores something, as a
+    // scrape may have opened proposals for new posts and comments.
     let changed = notify.clone();
-    let monitor = Arc::new(Monitor::new(db.clone(), move || changed()));
+    let writer = Writer::start(db.clone(), move || changed());
+    let changed = notify.clone();
+    let woken = writer.clone();
+    let monitor = Arc::new(Monitor::new(db.clone(), move || {
+        changed();
+        woken.wake();
+    }));
+    let wake_writer: Notify = Arc::new(move || writer.wake());
 
     // The login item follows the setting, which is on until the user turns it off. A failure
     // here (a locked-down machine) must not stop the app.
@@ -149,7 +166,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let _ = login_item(db.settings().launch_at_login()?);
 
     scheduler::start(db.clone(), monitor.clone());
-    let state = Arc::new(AppState::new(db, monitor, notify, login_item));
+    let state = Arc::new(AppState::new(db, monitor, notify, wake_writer, login_item));
     mcp::start(state.clone());
     // If Claude Desktop already has Xsocial but at another path (the app moved), point it here.
     // Never adds it, and a failure (no Claude, an odd config) leaves the app running.

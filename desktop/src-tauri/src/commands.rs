@@ -15,14 +15,75 @@ use tauri::{AppHandle, State};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_opener::OpenerExt;
 
-use crate::claude;
 use crate::mcp::{self, Connection};
 use crate::models::activities::{FeedPage, FeedQuery};
+use crate::models::feedback::Note;
 use crate::models::leads::Lead;
+use crate::models::proposals::{Proposal, Status as ProposalStatus};
 use crate::models::scrapes::Scrape;
-use crate::state::{Added, AppState, Error, Status};
+use crate::state::{Added, AppState, Error, ProposalCard, Status};
+use crate::{agent, claude};
 
 type Result<T> = std::result::Result<T, Error>;
+
+/// The proposals in one status, oldest first, each with the activity it answers.
+#[tauri::command]
+pub async fn proposals(
+    state: State<'_, Arc<AppState>>,
+    status: ProposalStatus,
+) -> Result<Vec<ProposalCard>> {
+    state.proposals(status)
+}
+
+/// Approves a proposal with `text`, queued a random gap after the others, or due at once with
+/// `now`.
+#[tauri::command]
+pub async fn approve_proposal(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+    text: String,
+    now: bool,
+) -> Result<Proposal> {
+    state.approve_proposal(&id, &text, now)
+}
+
+#[tauri::command]
+pub async fn decline_proposal(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
+    state.decline_proposal(&id)
+}
+
+#[tauri::command]
+pub async fn retry_proposal(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
+    state.retry_proposal(&id)
+}
+
+#[tauri::command]
+pub async fn lead_feedback(state: State<'_, Arc<AppState>>, lead_id: String) -> Result<Vec<Note>> {
+    state.lead_feedback(&lead_id)
+}
+
+#[tauri::command]
+pub async fn add_feedback(
+    state: State<'_, Arc<AppState>>,
+    lead_id: String,
+    text: String,
+    proposal_id: Option<String>,
+) -> Result<Note> {
+    state.add_feedback(&lead_id, &text, proposal_id.as_deref())
+}
+
+#[tauri::command]
+pub async fn remove_feedback(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
+    state.remove_feedback(&id)
+}
+
+/// The installed Claude Code's version ("2.1.285 (Claude Code)"), or null when it is not
+/// installed, for Settings to say whether proposals can be written. Window-only: Claude Desktop
+/// has no use for it.
+#[tauri::command]
+pub async fn claude_code() -> Result<Option<String>> {
+    Ok(agent::version().await)
+}
 
 /// How many activities a page of the feed holds.
 const FEED_PAGE: u32 = 50;
