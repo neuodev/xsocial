@@ -37,6 +37,8 @@ const TargetSchema = z.strictObject({
 	text: z.string().nullable(),
 	author: z.string().nullable(),
 	authorPicture: z.string().nullable(),
+	// The author's LinkedIn page, a person's or a company's.
+	authorUrl: z.string().nullable(),
 });
 
 export type Target = z.infer<typeof TargetSchema>;

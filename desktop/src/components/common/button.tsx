@@ -31,7 +31,7 @@ type IconProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "typ
 // action that an icon names clearly, such as opening a post on LinkedIn.
 export function IconButton({ label, icon, className, ...props }: IconProps) {
 	const classes = [
-		"flex size-8 shrink-0 items-center justify-center rounded-full text-mute transition-colors hover:bg-hairline-soft hover:text-ink",
+		"flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-mute transition-colors hover:bg-hairline-soft hover:text-ink",
 		className,
 	]
 		.filter(Boolean)

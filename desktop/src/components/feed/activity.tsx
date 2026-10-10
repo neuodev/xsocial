@@ -1,7 +1,8 @@
 import { ExternalLink } from "lucide-react";
+import type { ReactNode } from "react";
 
 import type { Activity, Kind, Target as TargetData } from "@/api";
-import { api } from "@/api";
+import { api, attempt } from "@/api";
 import { Avatar } from "@/components/common/avatar";
 import { IconButton } from "@/components/common/button";
 import { Clamped } from "@/components/common/clamped";
@@ -37,17 +38,28 @@ export function ActivityBody({ activity }: { activity: Activity }) {
 	);
 }
 
-// "[photo] Mohamed Hatem / Commented · 6 hr ago            [↗]"
+// "[photo] Mohamed Hatem / Commented · 6 hr ago            [↗]". The photo and the name open the
+// lead's profile; the icon opens the post or comment. A failure to open shows as a toast.
 function Header({ activity }: { activity: Activity }) {
 	const label = leadLabel({ name: activity.leadName, linkedinUrl: activity.leadUrl });
+	const openProfile = () => attempt(() => api.openLinkedin(activity.leadUrl));
 	return (
 		<div className="flex items-center gap-3">
-			<Avatar label={label} url={activity.leadPicture} size="md" />
+			<button
+				type="button"
+				aria-hidden="true"
+				tabIndex={-1}
+				className="shrink-0 cursor-pointer rounded-full"
+				onClick={openProfile}
+			>
+				<Avatar label={label} url={activity.leadPicture} size="md" />
+			</button>
 			<div className="min-w-0">
 				<button
 					type="button"
-					className="block text-label-sm text-ink hover:text-link"
-					onClick={() => api.openLinkedin(activity.leadUrl)}
+					title="Open their LinkedIn profile"
+					className="block cursor-pointer text-label-sm text-ink hover:text-link hover:underline"
+					onClick={openProfile}
 				>
 					<bdi>{label}</bdi>
 				</button>
@@ -59,7 +71,7 @@ function Header({ activity }: { activity: Activity }) {
 				label="Open on LinkedIn"
 				icon={<ExternalLink className="size-4" aria-hidden="true" />}
 				className="ms-auto"
-				onClick={() => api.openLinkedin(activity.url)}
+				onClick={() => attempt(() => api.openLinkedin(activity.url))}
 			/>
 		</div>
 	);
@@ -92,16 +104,51 @@ function Target({ target }: { target: TargetData | null }) {
 	);
 }
 
-// "[photo] Mahmoud Soliman, MSc's post", or "On a post" when the author is unknown.
+// "[photo] Mahmoud Soliman, MSc's post", or "On a post" when the author is unknown. The photo and
+// the name open the author's page when it is known.
 function TargetAuthor({ target }: { target: TargetData }) {
 	if (target.author === null) return <p className="text-body-sm text-mute">On a post</p>;
 	return (
 		<div className="flex items-center gap-2">
-			<Avatar label={target.author} url={target.authorPicture} size="sm" />
+			<AuthorLink url={target.authorUrl} hidden>
+				<Avatar label={target.author} url={target.authorPicture} size="sm" />
+			</AuthorLink>
 			<p className="min-w-0 truncate text-body-sm text-mute">
-				<bdi className="text-label-sm text-ink">{target.author}</bdi>'s post
+				<AuthorLink url={target.authorUrl}>
+					<bdi className="text-label-sm text-ink hover:text-link hover:underline">
+						{target.author}
+					</bdi>
+				</AuthorLink>
+				's post
 			</p>
 		</div>
+	);
+}
+
+// Opens the author's LinkedIn page; just its content when the page is not known (activities
+// collected before the app stored it may lack one). `hidden` leaves a duplicate of the name, the
+// photo, out of the tab order and screen readers.
+function AuthorLink({
+	url,
+	hidden = false,
+	children,
+}: {
+	url: string | null;
+	hidden?: boolean;
+	children: ReactNode;
+}) {
+	if (url === null) return children;
+	return (
+		<button
+			type="button"
+			title="Open their LinkedIn page"
+			aria-hidden={hidden}
+			tabIndex={hidden ? -1 : 0}
+			className="shrink-0 cursor-pointer"
+			onClick={() => attempt(() => api.openLinkedin(url))}
+		>
+			{children}
+		</button>
 	);
 }
 

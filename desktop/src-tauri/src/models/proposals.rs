@@ -526,6 +526,7 @@ mod tests {
                 text: None,
                 author: None,
                 author_picture: None,
+                author_url: None,
             }),
             raw: "{}".to_string(),
         };

@@ -664,6 +664,7 @@ mod tests {
                 text: Some("We just launched Phi-4.".to_string()),
                 author: Some("Asha Sharma".to_string()),
                 author_picture: None,
+                author_url: None,
             }),
             created_at: 1_791_450_000_000,
         }

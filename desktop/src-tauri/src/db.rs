@@ -27,6 +27,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0004_lead_picture.sql"),
     include_str!("../migrations/0005_target_picture.sql"),
     include_str!("../migrations/0006_proposals.sql"),
+    include_str!("../migrations/0007_target_author_url.sql"),
 ];
 
 /// The open database, shared by the commands the window calls and the background monitor.

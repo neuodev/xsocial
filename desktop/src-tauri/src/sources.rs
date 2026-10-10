@@ -322,12 +322,31 @@ fn reaction(item: &Value, raw: String) -> Option<(Item, Option<i64>)> {
 }
 
 fn target(post: PostRef) -> Target {
+    let author = post.author.as_ref();
     Target {
         url: post.linkedin_url,
         text: post.content,
-        author_picture: post.author.as_ref().and_then(Author::picture_url),
+        author_picture: author.and_then(Author::picture_url),
+        author_url: author
+            .and_then(|author| author.linkedin_url.as_deref())
+            .and_then(page_link),
         author: post.author.and_then(|author| author.name),
     }
+}
+
+/// A LinkedIn page's link without its query and fragment, which only track where it was found;
+/// `None` for anything that is not a link.
+///
+/// | link                                                         | result                                 |
+/// | ------------------------------------------------------------ | -------------------------------------- |
+/// | `https://www.linkedin.com/in/jane?miniProfileUrn=urn%3Ax`    | `https://www.linkedin.com/in/jane`     |
+/// | `https://www.linkedin.com/company/acme/`                     | as it is                               |
+/// | `not a link`                                                 | `None`                                 |
+pub fn page_link(link: &str) -> Option<String> {
+    let mut url = url::Url::parse(link).ok()?;
+    url.set_query(None);
+    url.set_fragment(None);
+    Some(url.to_string())
 }
 
 #[cfg(test)]
@@ -511,6 +530,23 @@ mod tests {
             target.author_picture.as_deref(),
             Some("https://media.licdn.com/asha")
         );
+        assert_eq!(
+            target.author_url.as_deref(),
+            Some("https://www.linkedin.com/in/aboutasha")
+        );
+    }
+
+    #[test]
+    fn links_a_page_without_its_tracking() {
+        assert_eq!(
+            page_link("https://www.linkedin.com/in/jane?miniProfileUrn=urn%3Ax").as_deref(),
+            Some("https://www.linkedin.com/in/jane")
+        );
+        assert_eq!(
+            page_link("https://www.linkedin.com/company/acme/#about").as_deref(),
+            Some("https://www.linkedin.com/company/acme/")
+        );
+        assert_eq!(page_link("not a link"), None);
     }
 
     #[test]
