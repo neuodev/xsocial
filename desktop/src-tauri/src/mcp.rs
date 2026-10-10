@@ -815,15 +815,15 @@ impl Server {
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
-        info()
+        info(self.state.version())
     }
 }
 
-/// What the server says about itself when a client connects: its name and version, that it has
-/// tools, and the instructions.
-fn info() -> ServerConfig {
+/// What the server says about itself when a client connects: its name and the app's `version`
+/// (the GitHub release's, as Settings shows it), that it has tools, and the instructions.
+fn info(version: &str) -> ServerConfig {
     ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-        .with_server_info(Implementation::new("xsocial", env!("CARGO_PKG_VERSION")))
+        .with_server_info(Implementation::new("xsocial", version))
         .with_instructions(INSTRUCTIONS)
 }
 
@@ -882,7 +882,9 @@ mod tests {
     #[test]
     fn instructions_name_the_tool_to_start_with() {
         assert!(INSTRUCTIONS.contains("get_status"));
-        assert_eq!(info().server_info.name, "xsocial");
+        let info = info("1.1.0");
+        assert_eq!(info.server_info.name, "xsocial");
+        assert_eq!(info.server_info.version, "1.1.0");
     }
 
     // A whole session as Claude Desktop holds it, one JSON message per line, over an in-memory

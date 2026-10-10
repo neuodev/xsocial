@@ -50,6 +50,10 @@ pub struct AppState {
     login_item: LoginItem,
     /// The Chrome extension bundled in the app, copied to Downloads on request (src/extension.rs).
     extension: Extension,
+    /// This copy's version, as Tauri knows it (src/lib.rs): the release's tag for an installed
+    /// copy ("1.1.0" for v1.1.0, set by .github/workflows/release.yml), tauri.conf.json's for a
+    /// development build.
+    version: String,
 }
 
 /// Wakes the background workers when an action gives them something to do sooner than they
@@ -154,8 +158,8 @@ pub struct Status {
     pub unseen_activities: i64,
     /// How many proposals wait for the user's review: the Proposals tab's count.
     pub to_review: i64,
-    /// This copy of the app's version, "0.1.0", as Cargo.toml sets it when it is built.
-    pub version: &'static str,
+    /// This copy's version: the GitHub release's, "1.1.0", for an installed copy.
+    pub version: String,
 }
 
 /// A chat with the Xsocial agent, its messages oldest first, and whether Claude is answering in
@@ -187,6 +191,9 @@ pub struct RunDetails {
 }
 
 impl AppState {
+    // Built once, in src/lib.rs and the tests' `app()`, from parts that share nothing else, so
+    // one struct of them would only rename this list.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         db: Arc<Database>,
         monitor: Arc<Monitor>,
@@ -195,6 +202,7 @@ impl AppState {
         wake: Wake,
         login_item: LoginItem,
         extension: Extension,
+        version: String,
     ) -> Self {
         let assistant = Assistant::new(db.clone(), knowledge.clone(), notify.clone());
         Self {
@@ -206,7 +214,13 @@ impl AppState {
             wake,
             login_item,
             extension,
+            version,
         }
+    }
+
+    /// This copy's version, "1.1.0": the GitHub release's for an installed copy.
+    pub fn version(&self) -> &str {
+        &self.version
     }
 
     pub fn leads(&self) -> Result<Vec<Lead>, Error> {
@@ -340,7 +354,7 @@ impl AppState {
             leads: self.db.leads().list()?.len(),
             unseen_activities: self.db.activities().unseen()?,
             to_review: self.db.proposals().count(ProposalStatus::Proposed)?,
-            version: env!("CARGO_PKG_VERSION"),
+            version: self.version.clone(),
         })
     }
 
@@ -796,6 +810,7 @@ pub mod tests {
             Wake::none(),
             login_item,
             extension(),
+            "1.1.0".to_string(),
         );
         (app, refreshes)
     }
@@ -905,14 +920,13 @@ pub mod tests {
     }
 
     #[test]
-    fn reports_the_version_cargo_built() {
+    fn reports_the_version_it_was_given() {
+        // `app()` gives "1.1.0", as Tauri would for a copy built from the v1.1.0 release.
         let (app, _) = app();
 
         let status = serde_json::to_value(app.status(1).unwrap()).unwrap();
 
-        // The version in Cargo.toml, "0.1.0", sent to the window and MCP as `version`.
-        assert_eq!(status["version"], env!("CARGO_PKG_VERSION"));
-        assert_eq!(status["version"].as_str().unwrap().split('.').count(), 3);
+        assert_eq!(status["version"], "1.1.0");
     }
 
     #[test]
@@ -995,6 +1009,7 @@ pub mod tests {
             Wake::none(),
             refused,
             extension(),
+            "1.1.0".to_string(),
         );
 
         assert_eq!(app.set_launch_at_login(false).unwrap_err().0, "not allowed");
