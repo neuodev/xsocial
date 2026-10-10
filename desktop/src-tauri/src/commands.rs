@@ -201,6 +201,12 @@ pub async fn remove_lead(state: State<'_, Arc<AppState>>, id: String) -> Result<
     state.remove_lead(&id)
 }
 
+/// Removes the leads picked on the Leads screen; returns how many were removed.
+#[tauri::command]
+pub async fn remove_leads(state: State<'_, Arc<AppState>>, ids: Vec<String>) -> Result<usize> {
+    state.remove_leads(&ids)
+}
+
 #[tauri::command]
 pub async fn feed(state: State<'_, Arc<AppState>>, query: FeedQuery) -> Result<FeedPage> {
     state.feed(&query, FEED_PAGE)

@@ -359,6 +359,8 @@ export const api = {
 	leads: () => call(z.array(LeadSchema), "leads"),
 	addLeads: (text: string) => call(AddedSchema, "add_leads", { text }),
 	removeLead: (id: string) => call(z.boolean(), "remove_lead", { id }),
+	// How many of the leads were removed.
+	removeLeads: (ids: string[]) => call(z.int(), "remove_leads", { ids }),
 	feed: (query: FeedQuery) => call(FeedPageSchema, "feed", { query }),
 	markSeen: (ids: string[]) => call(z.int(), "mark_seen", { ids }),
 	claudeCode: () => call(ClaudeCodeSetupSchema, "claude_code"),
