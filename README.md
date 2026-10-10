@@ -37,9 +37,8 @@ them to the `xsocial` R2 bucket, served at `https://xsocial.ahmedghait.com`: und
 - macOS: <https://xsocial.ahmedghait.com/desktop/latest/Xsocial.dmg>
 - Windows: <https://xsocial.ahmedghait.com/desktop/latest/Xsocial-setup.exe>
 
-It needs the repository
-secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` (a token with "Workers R2 Storage:
-Edit"). Bump `version` in `desktop/src-tauri/tauri.conf.json`, then tag the commit with it:
+The upload reads the GitHub environment `production`: its variable `CLOUDFLARE_ACCOUNT_ID` and
+its secret `CLOUDFLARE_API_TOKEN` (a token with "Workers R2 Storage: Edit"). Bump `version` in `desktop/src-tauri/tauri.conf.json`, then tag the commit with it:
 
 ```sh
 git tag desktop-v0.1.0

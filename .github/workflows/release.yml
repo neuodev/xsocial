@@ -75,14 +75,15 @@ jobs:
   #   desktop/0.1.0/Xsocial_0.1.0_universal.dmg   desktop/latest/Xsocial.dmg
   #   desktop/0.1.0/Xsocial_0.1.0_x64-setup.exe   desktop/latest/Xsocial-setup.exe
   #
-  # Needs the repository secrets CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN (a token with
-  # "Workers R2 Storage: Edit").
+  # Reads the GitHub environment `production`: its variable CLOUDFLARE_ACCOUNT_ID and its
+  # secret CLOUDFLARE_API_TOKEN (a token with "Workers R2 Storage: Edit").
   release:
     if: startsWith(github.ref, 'refs/tags/desktop-v')
     needs: bundle
     runs-on: ubuntu-latest
+    environment: production
     env:
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
     steps:
       - uses: actions/download-artifact@v4
