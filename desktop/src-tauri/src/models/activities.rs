@@ -6,6 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::db::{Database, new_id, now};
+use crate::models::proposals::Status as ProposalStatus;
 use crate::models::text_enum;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +55,17 @@ pub struct Target {
     pub author_url: Option<String>,
 }
 
+/// The start of every query that reads activities as the feed shows them: each with its lead's
+/// name, profile and picture, and the status of the proposal answering it, if any (a LEFT JOIN,
+/// so an activity without one still comes back, with a null status). Each query adds its own
+/// `WHERE` and `ORDER BY`.
+const SELECT_ACTIVITY: &str = "
+    SELECT activities.*, leads.name AS lead_name, leads.linkedin_url AS lead_url,
+        leads.picture_url AS lead_picture, proposals.status AS proposal_status
+    FROM activities
+    JOIN leads ON leads.id = activities.lead_id
+    LEFT JOIN proposals ON proposals.activity_id = activities.id";
+
 /// An activity in the feed, with the lead who did it.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -73,6 +85,9 @@ pub struct Activity {
     pub created_at: i64,
     /// When the user first saw it in the feed; `None` while it is new to them.
     pub seen_at: Option<i64>,
+    /// Where the proposal answering it stands; `None` when it has none (a reaction, or an
+    /// activity collected before proposals existed). The proposal itself is read on demand.
+    pub proposal_status: Option<ProposalStatus>,
 }
 
 impl Activity {
@@ -101,6 +116,7 @@ impl Activity {
             target,
             created_at: row.get("created_at")?,
             seen_at: row.get("seen_at")?,
+            proposal_status: row.get("proposal_status")?,
         })
     }
 }
@@ -232,10 +248,7 @@ impl<'a> Activities<'a> {
         self.db
             .connection()
             .query_row(
-                "SELECT activities.*, leads.name AS lead_name, leads.linkedin_url AS lead_url,
-                     leads.picture_url AS lead_picture
-                 FROM activities JOIN leads ON leads.id = activities.lead_id
-                 WHERE activities.id = ?1",
+                &format!("{SELECT_ACTIVITY} WHERE activities.id = ?1"),
                 [id],
                 Activity::from_row,
             )
@@ -247,10 +260,8 @@ impl<'a> Activities<'a> {
     /// steady while a run adds activities; a `from` that does not exist gives an empty page.
     pub fn feed(&self, query: &FeedQuery, limit: u32) -> rusqlite::Result<FeedPage> {
         let connection = self.db.connection();
-        let mut statement = connection.prepare(
-            "SELECT activities.*, leads.name AS lead_name, leads.linkedin_url AS lead_url,
-                 leads.picture_url AS lead_picture
-             FROM activities JOIN leads ON leads.id = activities.lead_id
+        let mut statement = connection.prepare(&format!(
+            "{SELECT_ACTIVITY}
              WHERE leads.removed_at IS NULL
                AND (?1 IS NULL OR activities.kind = ?1)
                AND (?2 IS NULL OR activities.lead_id = ?2)
@@ -258,8 +269,8 @@ impl<'a> Activities<'a> {
                      SELECT start.created_at, start.rowid FROM activities AS start
                      WHERE start.id = ?3))
              ORDER BY activities.created_at DESC, activities.rowid DESC
-             LIMIT ?4",
-        )?;
+             LIMIT ?4"
+        ))?;
         // One more than the page holds: if it comes back, it is where the next page starts.
         let rows = statement.query_map(
             params![

@@ -1,0 +1,83 @@
+import { ChevronDown, Sparkles } from "lucide-react";
+import { useState } from "react";
+
+import { type Activity, api, type ProposalStatus } from "@/api";
+import { Skeleton } from "@/components/common/skeleton";
+import { Unavailable } from "@/components/common/unavailable";
+import { Outcome } from "@/components/proposals/proposal";
+import { useCommand } from "@/hooks/command";
+
+// What Claude writes for each kind of activity: comments on a post, replies to a comment.
+const TITLES: Record<Activity["kind"], string> = {
+	post: "Claude's comments",
+	comment: "Claude's replies",
+};
+
+// Where the proposal stands, as its fold's line says it. Only "To review" asks for the user,
+// so only it takes the accent blue.
+const STATUS_LABELS: Record<ProposalStatus, string> = {
+	writing: "Writing…",
+	proposed: "To review",
+	queued: "Approved, queued",
+	published: "Published",
+	failed: "Failed",
+	declined: "Declined",
+};
+
+// The proposal answering an activity, folded under its card in the feed: one line saying where
+// it stands ("Claude's replies · To review") that opens to the same review as on the Proposals
+// screen. Nothing for an activity without one. Closed until clicked, and the proposal is only
+// read then, so the feed loads as fast as before.
+export function Answer({ activity }: { activity: Activity }) {
+	const [open, setOpen] = useState(false);
+	if (activity.proposalStatus === null) return null;
+	const status = activity.proposalStatus;
+	const tone = status === "proposed" ? "text-link" : "text-mute";
+	return (
+		<div className="mt-4 border-hairline border-t pt-3">
+			<button
+				type="button"
+				aria-expanded={open}
+				className="flex w-full cursor-pointer items-center gap-2 rounded-sm py-1 text-body-sm hover:text-ink"
+				onClick={() => setOpen(!open)}
+			>
+				<Sparkles aria-hidden="true" className="size-4 text-mute" />
+				<span className="text-label-sm text-ink">{TITLES[activity.kind]}</span>
+				<span className={tone}>· {STATUS_LABELS[status]}</span>
+				<Chevron open={open} />
+			</button>
+			<Opened open={open} activityId={activity.id} />
+		</div>
+	);
+}
+
+function Chevron({ open }: { open: boolean }) {
+	const turn = open ? "rotate-180" : "";
+	return (
+		<ChevronDown
+			aria-hidden="true"
+			className={`ms-auto size-4 text-mute transition-transform ${turn}`}
+		/>
+	);
+}
+
+function Opened({ open, activityId }: { open: boolean; activityId: string }) {
+	if (!open) return null;
+	return <Loaded activityId={activityId} />;
+}
+
+// Mounted only while open, so the proposal is read then, and again whenever the app says
+// something changed (an approval here, Claude finishing it).
+function Loaded({ activityId }: { activityId: string }) {
+	const [proposal] = useCommand(() => api.activityProposal(activityId), activityId);
+	if (proposal.state === "loading") {
+		return <Skeleton className="mt-3 h-32 w-full" label="Loading Claude's proposal" />;
+	}
+	if (proposal.state === "failed") return <Unavailable what="Claude's proposal" />;
+	if (proposal.data === null) return null;
+	return (
+		<div className="mt-3">
+			<Outcome proposal={proposal.data} />
+		</div>
+	);
+}

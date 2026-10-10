@@ -201,6 +201,22 @@ impl<'a> Proposals<'a> {
         rows.collect()
     }
 
+    /// The proposal answering an activity, with its choices; `None` when it has none.
+    pub fn for_activity(&self, activity_id: &str) -> rusqlite::Result<Option<Proposal>> {
+        let proposal = self
+            .db
+            .connection()
+            .query_row(
+                "SELECT * FROM proposals WHERE activity_id = ?1",
+                [activity_id],
+                Proposal::from_row,
+            )
+            .optional()?;
+        proposal
+            .map(|proposal| self.with_choices(proposal))
+            .transpose()
+    }
+
     /// The proposal with this id, with its choices; `None` for an unknown id.
     pub fn get(&self, id: &str) -> rusqlite::Result<Option<Proposal>> {
         let proposal = self

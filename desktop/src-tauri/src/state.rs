@@ -273,6 +273,11 @@ impl AppState {
             .collect()
     }
 
+    /// The proposal answering an activity, with its choices; `None` when it has none.
+    pub fn activity_proposal(&self, activity_id: &str) -> Result<Option<Proposal>, Error> {
+        Ok(self.db.proposals().for_activity(activity_id)?)
+    }
+
     /// Approves a proposal with the text to publish: a choice, edited or not. It is queued a
     /// random gap after the comments already queued (src/pacing.rs), or, with `now`, due at
     /// once.
@@ -565,5 +570,32 @@ pub mod tests {
         assert_eq!(cards.len(), 2);
         let activity = cards[0].activity.as_ref().unwrap();
         assert_eq!(activity.text.as_deref(), Some("Congrats!"));
+    }
+
+    #[test]
+    fn shows_in_the_feed_whether_an_activity_has_a_proposal_and_reads_it_on_demand() {
+        let (app, ids) = with_proposals();
+        app.decline_proposal(&ids[1]).unwrap();
+
+        let feed = app.feed(&FeedQuery::default(), 10).unwrap();
+
+        let mut statuses: Vec<Option<ProposalStatus>> = feed
+            .activities
+            .iter()
+            .map(|activity| activity.proposal_status)
+            .collect();
+        statuses.sort_by_key(|status| status.map(ProposalStatus::as_str));
+        assert_eq!(
+            statuses,
+            [
+                Some(ProposalStatus::Declined),
+                Some(ProposalStatus::Proposed)
+            ]
+        );
+        let activity = feed.activities.first().unwrap();
+        let proposal = app.activity_proposal(&activity.id).unwrap().unwrap();
+        assert_eq!(proposal.activity_id, activity.id);
+        assert_eq!(proposal.choices.len(), 1);
+        assert_eq!(app.activity_proposal("nope").unwrap(), None);
     }
 }

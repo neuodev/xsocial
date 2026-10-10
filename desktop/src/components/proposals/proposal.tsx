@@ -26,7 +26,10 @@ function Answered({ card }: { card: ProposalCard }) {
 	return <ActivityBody activity={card.activity} isNew={false} />;
 }
 
-function Outcome({ proposal }: { proposal: ProposalData }) {
+// What became of a proposal, by its status: Claude's choices to review, the skeleton of those
+// being written, why it failed, what was declined, or what was approved and when it publishes.
+// Shown on its own card here, and folded under the activity's card in the feed (answer.tsx).
+export function Outcome({ proposal }: { proposal: ProposalData }) {
 	if (proposal.status === "proposed") return <Review proposal={proposal} />;
 	if (proposal.status === "writing") return <Writing />;
 	if (proposal.status === "failed") return <Failed proposal={proposal} />;

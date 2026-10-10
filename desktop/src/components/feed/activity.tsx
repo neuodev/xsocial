@@ -22,7 +22,9 @@ const KIND_LABELS: Record<Kind, string> = {
 //
 // A card new to the user is marked "New" and counts as seen once it has been on screen
 // (hooks/seen.ts); the mark stays until the feed is next opened.
-export function ActivityCard({ activity }: { activity: Activity }) {
+//
+// `children` goes below the content, inside the card: the feed puts Claude's proposal there.
+export function ActivityCard({ activity, children }: { activity: Activity; children?: ReactNode }) {
 	const card = useRef<HTMLElement>(null);
 	const isNew = useSeen(card, activity);
 	return (
@@ -31,6 +33,7 @@ export function ActivityCard({ activity }: { activity: Activity }) {
 			className="rounded-md border border-hairline bg-canvas-elevated p-5 shadow-whisper"
 		>
 			<ActivityBody activity={activity} isNew={isNew} />
+			{children}
 		</article>
 	);
 }

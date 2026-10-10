@@ -116,6 +116,7 @@ pub fn run() {
             commands::claude_code,
             commands::open_guide,
             commands::mark_seen,
+            commands::activity_proposal,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

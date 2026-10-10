@@ -10,10 +10,18 @@ import { toast } from "@/toasts";
 
 // Reactions are no longer collected (src-tauri/src/models/scrapes.rs), so the feed has none.
 export const KINDS = ["post", "comment"] as const;
-// Past runs scraped reactions too, so a run's scrapes can still name that source.
 export const RUN_STATUSES = ["running", "succeeded", "partial", "failed"] as const;
+// Past runs scraped reactions too, so a run's scrapes can still name that source.
 export const SOURCES = ["posts", "comments", "reactions"] as const;
 export const SCRAPE_STATUSES = ["running", "succeeded", "failed"] as const;
+export const PROPOSAL_STATUSES = [
+	"writing",
+	"proposed",
+	"declined",
+	"queued",
+	"published",
+	"failed",
+] as const;
 
 export const LeadSchema = z.strictObject({
 	id: z.string(),
@@ -59,6 +67,9 @@ export const ActivitySchema = z.strictObject({
 	createdAt: z.int(),
 	// When the user first saw it in the feed; null while it is new to them.
 	seenAt: z.int().nullable(),
+	// Where the proposal answering it stands; null when it has none. The proposal itself is read
+	// with `activityProposal` when its card opens it.
+	proposalStatus: z.enum(PROPOSAL_STATUSES).nullable(),
 });
 
 export type Activity = z.infer<typeof ActivitySchema>;
@@ -155,15 +166,6 @@ export type ClaudeCodeSetup = z.infer<typeof ClaudeCodeSetupSchema>;
 // Anthropic's Claude Code guides Settings links to: opening a terminal, and installing.
 export type Guide = "terminal" | "install";
 
-export const PROPOSAL_STATUSES = [
-	"writing",
-	"proposed",
-	"declined",
-	"queued",
-	"published",
-	"failed",
-] as const;
-
 // One way to engage that Claude proposed (src-tauri/src/models/proposals.rs).
 const ChoiceSchema = z.strictObject({
 	id: z.string(),
@@ -237,6 +239,8 @@ export const api = {
 	removeFromClaudeDesktop: () => call(ClaudeSetupSchema, "remove_from_claude_desktop"),
 	openLinkedin: (url: string) => call(z.null(), "open_linkedin", { url }),
 	proposals: (status: ProposalStatus) => call(z.array(ProposalCardSchema), "proposals", { status }),
+	activityProposal: (activityId: string) =>
+		call(ProposalSchema.nullable(), "activity_proposal", { activityId }),
 	// Queued a random 20 to 90 minutes after the comments already queued, or due at once with
 	// `now`.
 	approveProposal: (approval: { id: string; text: string; now: boolean }) =>

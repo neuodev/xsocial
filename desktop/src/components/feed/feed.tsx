@@ -9,6 +9,7 @@ import { Unavailable } from "@/components/common/unavailable";
 import { ActivityCard } from "@/components/feed/activity";
 import { Filters } from "@/components/feed/filters";
 import type { Tab } from "@/components/header";
+import { Answer } from "@/components/proposals/answer";
 import { type Loaded, useCommand } from "@/hooks/command";
 
 // The Activity screen: what the leads did on LinkedIn, newest finds first, each shown once
@@ -91,7 +92,9 @@ function Feed({ kind, leadId }: { kind: Kind | null; leadId: string | null }) {
 	return (
 		<div className="flex flex-col gap-3">
 			{activities.map((activity) => (
-				<ActivityCard key={activity.id} activity={activity} />
+				<ActivityCard key={activity.id} activity={activity}>
+					<Answer activity={activity} />
+				</ActivityCard>
 			))}
 			<LoadMore next={next} onLoad={loadMore} />
 		</div>

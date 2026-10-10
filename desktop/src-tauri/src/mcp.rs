@@ -366,6 +366,23 @@ impl Server {
     }
 
     #[tool(
+        description = "The proposal answering one activity, with its three choices, Claude's pick and where it stands; an activity in get_activity has one when its proposalStatus is not null."
+    )]
+    async fn get_activity_proposal(
+        &self,
+        Parameters(args): Parameters<ActivityItemArgs>,
+    ) -> Result<Json<Proposal>, String> {
+        match self
+            .state
+            .activity_proposal(&args.activity_id)
+            .map_err(message)?
+        {
+            Some(proposal) => Ok(Json(proposal)),
+            None => Err(format!("activity {} has no proposal", args.activity_id)),
+        }
+    }
+
+    #[tool(
         description = "Approves a proposal with the text to publish: one of its choices, edited as the user wants. It is queued and published through Publora a random 20 to 90 minutes after the comments already queued, unless `now`. Only when the user approves it."
     )]
     async fn approve_proposal(

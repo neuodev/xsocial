@@ -36,6 +36,15 @@ pub async fn proposals(
     state.proposals(status)
 }
 
+/// The proposal answering an activity, for its card in the feed; null when it has none.
+#[tauri::command]
+pub async fn activity_proposal(
+    state: State<'_, Arc<AppState>>,
+    activity_id: String,
+) -> Result<Option<Proposal>> {
+    state.activity_proposal(&activity_id)
+}
+
 /// Approves a proposal with `text`, queued a random gap after the others, or due at once with
 /// `now`.
 #[tauri::command]
