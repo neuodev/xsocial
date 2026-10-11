@@ -270,13 +270,28 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // every GitHub release is tagged with (release.yml checks), so Settings and MCP show the
     // release's. Not Cargo.toml's, which is unused.
     let version = app.package_info().version.to_string();
-    // Checks for a newer release at launch and every six hours; off in the dev build.
+    // Checks for a newer release at launch and every hour, downloads it, and installs it at the
+    // first quiet moment; off in the dev build.
     let updates = Updates::start(app.handle().clone(), notify.clone());
 
     scheduler::start(db.clone(), monitor.clone());
     let state = Arc::new(AppState::new(
-        db, monitor, knowledge, notify, wake, login_item, extension, version, updates,
+        db,
+        monitor,
+        knowledge,
+        notify,
+        wake,
+        login_item,
+        extension,
+        version,
+        updates.clone(),
     ));
+    // The updater asks the state whether the app is quiet before installing on its own. A weak
+    // reference, since the state holds the updater: the two would otherwise keep each other.
+    let quiet = Arc::downgrade(&state);
+    updates.wait_for(Box::new(move || {
+        quiet.upgrade().is_some_and(|state| state.is_quiet())
+    }));
     mcp::start(state.clone());
     // If Claude Desktop already has Xsocial but at another path (the app moved), point it here.
     // Never adds it, and a failure (no Claude, an odd config) leaves the app running.

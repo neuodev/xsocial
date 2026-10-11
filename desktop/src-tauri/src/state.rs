@@ -274,6 +274,18 @@ impl AppState {
         Ok(self.updates.install().await?)
     }
 
+    /// Whether the app could restart now without cutting anything short, for an update to
+    /// install itself (src/updates.rs): no run collecting, no chat being answered, no comment
+    /// being sent to LinkedIn. A database it cannot read counts as busy. Whether the user is in
+    /// the window, the updater asks the window itself.
+    ///
+    /// A proposal being written is not waited for: one cut short stays `writing`, and is written
+    /// again after the restart.
+    pub fn is_quiet(&self) -> bool {
+        let sending = self.db.proposals().sending().unwrap_or(true);
+        !self.monitor.is_running() && !self.assistant.is_answering_any() && !sending
+    }
+
     pub fn leads(&self) -> Result<Vec<Lead>, Error> {
         Ok(self.db.leads().list()?)
     }
@@ -1597,5 +1609,21 @@ pub mod tests {
         assert!(context.contains("\"activity\""));
         assert!(context.contains("Congrats!"));
         assert!(context.contains("\"leadNotes\": []"));
+    }
+
+    // Quiet until a comment is on its way to LinkedIn, and again once it is published.
+    #[tokio::test]
+    async fn is_quiet_unless_a_comment_is_being_sent() {
+        let (app, ids) = with_proposals();
+        assert!(app.is_quiet());
+
+        app.approve_proposal(&ids[0], "Well said!", false)
+            .await
+            .unwrap();
+        app.db.proposals().claim(&ids[0], 5_000).unwrap();
+        assert!(!app.is_quiet());
+
+        app.db.proposals().publish(&ids[0], "urn", 6_000).unwrap();
+        assert!(app.is_quiet());
     }
 }

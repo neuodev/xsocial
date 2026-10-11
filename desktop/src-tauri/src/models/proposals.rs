@@ -501,6 +501,17 @@ impl<'a> Proposals<'a> {
         )
     }
 
+    /// Whether a comment is being sent to LinkedIn now (claimed by a sender, not yet published
+    /// or failed), so an update waits rather than cutting it off: one cut off is marked failed
+    /// when the app starts again (`fail_interrupted`).
+    pub fn sending(&self) -> rusqlite::Result<bool> {
+        self.db.connection().query_row(
+            "SELECT EXISTS (SELECT 1 FROM proposals WHERE publishing_at IS NOT NULL)",
+            [],
+            |row| row.get(0),
+        )
+    }
+
     /// The queued proposal to publish next: the one due earliest, if it is due by `now`; `None`
     /// when nothing is due yet. Its choices are not read: the publisher only needs its text.
     ///
@@ -979,7 +990,9 @@ mod tests {
         assert_eq!(db.proposals().last_published().unwrap(), None);
 
         // Claimed by one sender: the other cannot claim it, and it is no longer next.
+        assert!(!db.proposals().sending().unwrap());
         assert!(db.proposals().claim(&proposal.id, 7_500).unwrap());
+        assert!(db.proposals().sending().unwrap());
         assert!(!db.proposals().claim(&proposal.id, 7_600).unwrap());
         assert_eq!(db.proposals().next_due(7_600).unwrap(), None);
 
@@ -988,6 +1001,7 @@ mod tests {
 
         let published = db.proposals().get(&proposal.id).unwrap().unwrap();
         assert_eq!(published.status, Status::Published);
+        assert!(!db.proposals().sending().unwrap());
         assert_eq!(published.linkedin_urn.as_deref(), Some(urn));
         assert_eq!(db.proposals().next_due(9_000).unwrap(), None);
         assert_eq!(db.proposals().last_published().unwrap(), Some(8_000));

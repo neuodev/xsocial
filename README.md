@@ -54,9 +54,11 @@ builds them as artifacts, without publishing them.
 ### Updates
 
 The installed app updates itself (`desktop/src-tauri/src/updates.rs`, Tauri's updater plugin):
-it reads <https://xsocial.ahmedghait.com/desktop/latest/update.json> at launch and every six
-hours, and when a newer release is out, Settings → Updates offers "Install and restart". The
-update keeps the user's data, which lives outside the app. The dev build never updates itself.
+it reads <https://xsocial.ahmedghait.com/desktop/latest/update.json> at launch and every hour,
+downloads a newer release at once, and installs it at the first quiet moment, restarting into it:
+no run collecting, no chat being answered, no comment being sent, and the window not in use.
+Until then the window's top bar offers "Update to <version>" to restart into it now. The update
+keeps the user's data, which lives outside the app. The dev build never updates itself.
 
 Each release signs its update files, and the app installs only files signed with the key whose
 public half is `plugins.updater.pubkey` in `tauri.conf.json`. The workflow signs with the
