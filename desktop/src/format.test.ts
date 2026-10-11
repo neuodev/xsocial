@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ago, fileSize, leadLabel, plural } from "@/format";
+import { ago, calendarDay, dollars, fileSize, leadLabel, plural } from "@/format";
 
 const MINUTE = 60 * 1000;
 
@@ -59,5 +59,29 @@ describe("fileSize", () => {
 		[3.4 * 1024 * 1024, "3.4 MB"],
 	])("reads %i bytes as %s", (bytes, expected) => {
 		expect(fileSize(bytes)).toBe(expected);
+	});
+});
+
+describe("calendarDay", () => {
+	it("reads a native date as its own local day", () => {
+		expect(calendarDay("2026-10-11")).toBe(
+			new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(
+				new Date(2026, 9, 11),
+			),
+		);
+	});
+
+	it.each(["", "soon", "2026-xx-11"])("keeps %j as it is", (day) => {
+		expect(calendarDay(day)).toBe(day);
+	});
+});
+
+describe("dollars", () => {
+	it.each([
+		[2.481, "$2.48"],
+		[0, "$0.00"],
+		[12, "$12.00"],
+	])("writes %d as %s", (value, expected) => {
+		expect(dollars(value)).toBe(expected);
 	});
 });

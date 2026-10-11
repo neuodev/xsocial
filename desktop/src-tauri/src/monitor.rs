@@ -389,14 +389,17 @@ impl Collect<'_> {
 
 /// The items of one actor run, by the lead each is for (sources::profile). Items that do not
 /// say which lead they are for are dropped: they were still billed, and count in `returned`.
+///
+/// For example, items for jane, john, jane and one with no `query` give
+/// `{ jane: [1st, 3rd], john: [2nd] }`.
 fn by_lead(source: Source, items: Vec<Value>) -> HashMap<String, Vec<Value>> {
-    let mut by_lead: HashMap<String, Vec<Value>> = HashMap::new();
-    for item in items {
-        if let Some(profile) = sources::profile(source, &item) {
+    items
+        .into_iter()
+        .filter_map(|item| Some((sources::profile(source, &item)?, item)))
+        .fold(HashMap::new(), |mut by_lead, (profile, item)| {
             by_lead.entry(profile).or_default().push(item);
-        }
-    }
-    by_lead
+            by_lead
+        })
 }
 
 /// Stores the items one scrape returned: reads each, keeps those inside the window, records
