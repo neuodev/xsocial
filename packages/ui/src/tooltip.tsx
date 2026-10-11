@@ -1,8 +1,9 @@
 import { Tooltip as Base } from "@base-ui/react/tooltip";
 import type { ReactElement } from "react";
 
-// A small ink label above an element, shown on hover or keyboard focus, naming what it does
-// and, with `hint`, what happens when it is used:
+// A small card above an element, shown on hover or keyboard focus, naming what it does and,
+// with `hint`, what happens when it is used. It takes the theme's raised surface and hairline
+// border, as a card does, rather than inverting (an ink tooltip turns near-white in dark mode):
 //
 //          ┌───────────────────────────────┐
 //          │ Post now                      │
@@ -28,7 +29,7 @@ export function Tooltip({
 			<Base.Trigger render={children} delay={300} />
 			<Base.Portal>
 				<Base.Positioner sideOffset={8} className="z-50">
-					<Base.Popup className="max-w-64 rounded-sm bg-primary px-2.5 py-1.5 text-on-primary shadow-whisper">
+					<Base.Popup className="max-w-64 rounded-sm border border-hairline bg-canvas-elevated px-2.5 py-1.5 text-ink shadow-whisper">
 						<p className="text-label-sm">{label}</p>
 						<Hint hint={hint} />
 					</Base.Popup>
@@ -40,5 +41,5 @@ export function Tooltip({
 
 function Hint({ hint }: { hint: string | undefined }) {
 	if (hint === undefined) return null;
-	return <p className="mt-0.5 text-body-sm opacity-80">{hint}</p>;
+	return <p className="mt-0.5 text-body-sm text-mute">{hint}</p>;
 }
