@@ -526,7 +526,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Checks now whether a newer version of Xsocial has been released (the app also checks at launch and every six hours; get_status shows the last answer as `update`). `state` is `available` with the new `version`, `current` when this is the latest, or `off` in a development copy, which never updates."
+        description = "Checks now whether a newer version of Xsocial has been released, and downloads it if so (the app also checks at launch and every hour, and installs a downloaded version on its own at the first quiet moment; get_status shows where it stands as `update`). `state` is `downloading` or `ready` with the new `version`, `installing`, `current` when this is the latest, `unknown` when the check failed, or `off` in a development copy, which never updates."
     )]
     async fn check_for_update(&self) -> Result<Json<UpdateCheck>, String> {
         let update = self.state.check_for_update().await.map_err(message)?;
@@ -534,7 +534,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Installs the newer version of Xsocial and restarts the app into it, which ends this MCP session; reconnect after a few seconds. Only when the user asks. Fails when nothing newer is out, or in a development copy."
+        description = "Installs the newer version of Xsocial now, instead of at the next quiet moment, and restarts the app into it, which ends this MCP session; reconnect after a few seconds. Only when the user asks. Fails when nothing newer is out, or in a development copy."
     )]
     async fn install_update(&self) -> Result<Json<Done>, String> {
         self.state.install_update().await.map_err(message)?;

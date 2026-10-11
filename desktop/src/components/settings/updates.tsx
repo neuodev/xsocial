@@ -6,15 +6,16 @@ import { Unavailable } from "@/components/common/unavailable";
 import { Card } from "@/components/settings/card";
 import type { Loaded } from "@/hooks/command";
 
-// Which version of Xsocial is running, and the newer release when one is out, to install with
-// one click: the app downloads it, checks its signature, installs it and restarts into it
-// (src-tauri/src/updates.rs). It looks by itself at launch and every six hours; "Check for
-// updates" looks now. The user's data lives outside the app, so an update keeps it.
+// Which version of Xsocial is running, and where a newer one stands. The app updates itself
+// (src-tauri/src/updates.rs): it looks at launch and every hour, downloads a newer release,
+// checks its signature, and installs it the next time it is idle, restarting into it. "Check for
+// updates" looks now; "Restart now" (also in the top bar) installs a downloaded one at once. The
+// user's data lives outside the app, so an update keeps it.
 export function Updates({ status, onChanged }: { status: Loaded<Status>; onChanged: () => void }) {
 	return (
 		<Card
 			title="Updates"
-			help="Xsocial looks for a new version when it starts and every six hours. Updating keeps your leads, activity and settings."
+			help="Xsocial updates itself: it downloads each new version and installs it when you are not using it. Updating keeps your leads, activity and settings."
 		>
 			<Body status={status} onChanged={onChanged} />
 		</Card>
@@ -45,9 +46,10 @@ function Stage({
 	if (update.state === "installing") {
 		return <Line text={`Installing Xsocial ${update.version}. It restarts when it is done.`} />;
 	}
-	if (update.state === "available") {
-		return <Available version={version} newer={update.version} />;
+	if (update.state === "downloading") {
+		return <Line text={`Downloading Xsocial ${update.version}; you have ${version}.`} />;
 	}
+	if (update.state === "ready") return <Ready version={version} newer={update.version} />;
 	return <Check version={version} current={update.state === "current"} onChanged={onChanged} />;
 }
 
@@ -55,9 +57,10 @@ function Line({ text }: { text: string }) {
 	return <p className="text-body-md text-ink">{text}</p>;
 }
 
-// "Xsocial 1.2.0 is out; you have 1.1.0.   [Install and restart]". The button holds while the
-// update downloads; on success the app restarts, and a failure shows as a toast and frees it.
-function Available({ version, newer }: { version: string; newer: string }) {
+// "Xsocial 1.2.0 is ready; you have 1.1.0. It installs itself when you are not using Xsocial.
+// [Restart now]". The button holds while it installs; on success the app restarts, and a failure
+// shows as a toast and frees it.
+function Ready({ version, newer }: { version: string; newer: string }) {
 	const [installing, setInstalling] = useState(false);
 
 	async function install() {
@@ -69,10 +72,11 @@ function Available({ version, newer }: { version: string; newer: string }) {
 	return (
 		<div className="flex items-center gap-3">
 			<p className="flex-1 text-body-md text-ink">
-				Xsocial {newer} is out; you have {version}.
+				Xsocial {newer} is ready; you have {version}. It installs itself when you are not using
+				Xsocial.
 			</p>
 			<Button variant="primary" disabled={installing} onClick={install}>
-				Install and restart
+				Restart now
 			</Button>
 		</div>
 	);

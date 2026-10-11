@@ -1,11 +1,17 @@
-//! The installed app updating itself to each GitHub release, through Tauri's updater plugin.
+//! The installed app updating itself to each GitHub release, in the background, through Tauri's
+//! updater plugin.
 //!
 //! Each release uploads its update files and a small manifest, `update.json`, to R2
 //! (.github/workflows/release.yml); the endpoint and the public key that every update must be
 //! signed with are in tauri.conf.json (`plugins.updater`). The app checks the manifest at launch
-//! and every six hours, and Settings (or Claude, through MCP) checks again on demand. An update
-//! newer than this copy shows in Settings; installing it downloads it, checks its signature,
-//! replaces the app and restarts it, the user's data untouched (it lives outside the app).
+//! and every hour. A newer release is downloaded at once and its signature checked, then
+//! installed at the first quiet moment, and the app restarts into it, the user's data untouched
+//! (it lives outside the app). Nobody has to click anything.
+//!
+//! A quiet moment is one where a restart cuts nothing short and nobody is using the window: no
+//! run collecting, no chat being answered, no comment being sent (`AppState::is_quiet`), and the
+//! window not focused. It is looked for every minute. Until then the window's top bar offers
+//! the update, to restart into it now; so do Settings and Claude, through MCP.
 //!
 //! Only the installed app updates itself ([`crate::channel::Channel::updates_itself`]); the dev
 //! build and the tests are [`Updates::off`].
@@ -13,28 +19,36 @@
 //! ```text
 //!   unknown ──check──> current
 //!      │                  │ (a release comes out)
-//!      └────check────> available ──install──> installing ──> the app restarts, updated
-//!                          ↑                      │
-//!                          └──(install failed)────┘
+//!      └────check────> downloading ──> ready ──(quiet, or "Restart to update")──> installing
+//!                          │             ↑                                            │
+//!                          │             └────────────(install failed)────────────────┘
+//!                          └──(download failed)──> unknown, tried again at the next check
 //! ```
 
 use std::fmt;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use schemars::JsonSchema;
 use serde::Serialize;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use tauri_plugin_updater::UpdaterExt;
 
 use crate::channel;
 use crate::state::Notify;
 
 /// How often the running app looks for a new release, besides at launch.
-const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
 
-/// Where updating stands, as Settings and `get_status` show it:
-/// `{ "state": "available", "version": "1.2.0" }`.
+/// How often a downloaded update looks for a quiet moment to install itself.
+const QUIET_EVERY: Duration = Duration::from_secs(60);
+
+/// The argument that starts the app without its window (src/lib.rs), given to the app restarted
+/// by an update the user did not ask for while its window was closed.
+const HIDDEN: &str = crate::HIDDEN;
+
+/// Where updating stands, as the window and `get_status` show it:
+/// `{ "state": "ready", "version": "1.2.0" }`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(tag = "state", rename_all = "kebab-case")]
 pub enum Update {
@@ -44,9 +58,12 @@ pub enum Update {
     Unknown,
     /// This copy is the latest release.
     Current,
-    /// A newer release is out, waiting for the user to install it.
-    Available { version: String },
-    /// Being downloaded and installed; the app restarts when it is done.
+    /// A newer release is out, being downloaded in the background.
+    Downloading { version: String },
+    /// Downloaded and its signature checked: it installs itself at the next quiet moment, or now
+    /// when the user asks.
+    Ready { version: String },
+    /// Being installed; the app restarts when it is done.
     Installing { version: String },
 }
 
@@ -81,11 +98,29 @@ impl From<tauri_plugin_updater::Error> for Error {
     }
 }
 
+/// Whether the app could restart now without cutting anything short (`AppState::is_quiet`).
+pub type Quiet = Box<dyn Fn() -> bool + Send + Sync>;
+
+/// A release downloaded and checked, waiting to be installed.
+struct Pending {
+    update: tauri_plugin_updater::Update,
+    bytes: Vec<u8>,
+}
+
 /// The updater of the running app, and where updating stands.
 pub struct Updates {
-    /// The app, to reach the updater plugin; `None` in a copy that does not update itself.
+    /// The app, to reach the updater plugin and the window; `None` in a copy that does not update
+    /// itself.
     app: Option<AppHandle>,
     state: Mutex<Update>,
+    /// The release downloaded, once it is.
+    pending: Mutex<Option<Pending>>,
+    /// Held while checking and downloading, so the hourly check and one from Settings do not
+    /// download the same release twice.
+    checking: tokio::sync::Mutex<()>,
+    /// Whether the rest of the app is quiet; given once the app's state exists
+    /// ([`Self::wait_for`]). Until then an update never installs itself.
+    quiet: OnceLock<Quiet>,
     /// Tells the window to fetch again when the state changes on its own (a background check).
     changed: Notify,
 }
@@ -96,12 +131,16 @@ impl Updates {
         Self {
             app: None,
             state: Mutex::new(Update::Off),
+            pending: Mutex::new(None),
+            checking: tokio::sync::Mutex::new(()),
+            quiet: OnceLock::new(),
             changed: Arc::new(|| {}),
         }
     }
 
-    /// The updater of the installed app, which checks at launch and every [`EVERY`] after; off
-    /// in a copy that does not update itself.
+    /// The updater of the installed app, which checks (and downloads) at launch and every
+    /// [`CHECK_EVERY`] after, and every [`QUIET_EVERY`] in between installs a downloaded release
+    /// if the app is quiet; off in a copy that does not update itself.
     pub fn start(app: AppHandle, changed: Notify) -> Arc<Self> {
         if !channel::CURRENT.updates_itself() {
             return Arc::new(Self::off());
@@ -109,17 +148,31 @@ impl Updates {
         let updates = Arc::new(Self {
             app: Some(app),
             state: Mutex::new(Update::Unknown),
+            pending: Mutex::new(None),
+            checking: tokio::sync::Mutex::new(()),
+            quiet: OnceLock::new(),
             changed,
         });
-        let checking = updates.clone();
+        let running = updates.clone();
         tauri::async_runtime::spawn(async move {
+            let rounds = CHECK_EVERY.as_secs() / QUIET_EVERY.as_secs();
             loop {
                 // A failed check (offline at login) leaves the state unknown until the next.
-                let _ = checking.check().await;
-                tokio::time::sleep(EVERY).await;
+                let _ = running.check().await;
+                for _ in 0..rounds {
+                    tokio::time::sleep(QUIET_EVERY).await;
+                    running.install_if_quiet();
+                }
             }
         });
         updates
+    }
+
+    /// Gives the updater the question it asks before installing on its own: whether the rest of
+    /// the app is quiet. Asked once the app's state exists, which holds the updater; set once,
+    /// a second call is ignored.
+    pub fn wait_for(&self, quiet: Quiet) {
+        let _ = self.quiet.set(quiet);
     }
 
     /// Where updating stands now, without checking.
@@ -127,13 +180,17 @@ impl Updates {
         self.lock().clone()
     }
 
-    /// Asks the release manifest whether a newer version is out, and records the answer. An
-    /// update being installed stays so. A failed check leaves the state unknown.
+    /// Asks the release manifest whether a newer version is out, and if so downloads it and
+    /// checks its signature, so it is ready to install. A release being downloaded, ready or
+    /// being installed stays so. A failed check or download leaves the state unknown.
     pub async fn check(&self) -> Result<Update, Error> {
         let Some(app) = &self.app else {
             return Ok(Update::Off);
         };
-        if let Update::Installing { .. } = self.state() {
+        let _checking = self.checking.lock().await;
+        if let Update::Downloading { .. } | Update::Ready { .. } | Update::Installing { .. } =
+            self.state()
+        {
             return Ok(self.state());
         }
         let found = match app.updater()?.check().await {
@@ -143,39 +200,100 @@ impl Updates {
                 return Err(error.into());
             }
         };
-        let state = checked(found.map(|update| update.version));
-        self.set(state.clone());
-        Ok(state)
+        let Some(update) = found else {
+            self.set(Update::Current);
+            return Ok(Update::Current);
+        };
+        let version = update.version.clone();
+        self.set(Update::Downloading {
+            version: version.clone(),
+        });
+        match update.download(|_, _| {}, || {}).await {
+            Ok(bytes) => {
+                *self.pending() = Some(Pending { update, bytes });
+                self.set(Update::Ready { version });
+                Ok(self.state())
+            }
+            Err(error) => {
+                self.set(Update::Unknown);
+                Err(error.into())
+            }
+        }
     }
 
-    /// Downloads the newer version, checks its signature, installs it and restarts the app. On
-    /// success it does not return: the app restarts (on Windows, the installer closes it and
-    /// opens it again). On failure the update stays available, to try again.
+    /// Installs the newer release now and restarts the app into it, the window open: "Restart to
+    /// update" in the top bar, Settings, or Claude. Downloads it first when it is not ready yet.
+    /// On success it does not return: the app restarts (on Windows, the installer closes it and
+    /// opens it again). On failure the update stays ready, to try again.
     pub async fn install(&self) -> Result<(), Error> {
-        let Some(app) = &self.app else {
+        if self.app.is_none() {
             return Err(Error::Off);
-        };
+        }
         if let Update::Installing { .. } = self.state() {
             return Err(Error::Installing);
         }
-        // Checked again rather than trusting the last answer: a newer release may be out since.
-        let Some(update) = app.updater()?.check().await? else {
-            self.set(Update::Current);
+        if !matches!(self.state(), Update::Ready { .. }) {
+            self.check().await?;
+        }
+        if !matches!(self.state(), Update::Ready { .. }) {
+            return Err(Error::UpToDate);
+        }
+        self.install_pending(false)
+    }
+
+    // Installs the downloaded release if the app is quiet and the user is not in its window, and
+    // restarts into it, the window as it was: hidden when it was closed. Nothing happens
+    // otherwise, or when nothing is ready.
+    fn install_if_quiet(&self) {
+        let (Some(app), Some(quiet)) = (&self.app, self.quiet.get()) else {
+            return;
+        };
+        if !matches!(self.state(), Update::Ready { .. }) || !quiet() {
+            return;
+        }
+        let window = app.get_webview_window("main");
+        let focused = window
+            .as_ref()
+            .is_some_and(|window| window.is_focused().unwrap_or(true));
+        if focused {
+            return;
+        }
+        let visible = window
+            .as_ref()
+            .is_some_and(|window| window.is_visible().unwrap_or(true));
+        // A failure leaves it ready, for the next quiet moment or the user's click.
+        let _ = self.install_pending(!visible);
+    }
+
+    // Installs the release downloaded and restarts into it, `hidden` without the window. Does not
+    // return when it succeeds. On failure the release stays ready.
+    fn install_pending(&self, hidden: bool) -> Result<(), Error> {
+        let Some(app) = &self.app else {
+            return Err(Error::Off);
+        };
+        let Some(pending) = self.pending().take() else {
             return Err(Error::UpToDate);
         };
-        let version = update.version.clone();
+        let version = pending.update.version.clone();
         self.set(Update::Installing {
             version: version.clone(),
         });
-        if let Err(error) = update.download_and_install(|_, _| {}, || {}).await {
-            self.set(Update::Available { version });
+        if let Err(error) = pending.update.install(&pending.bytes) {
+            *self.pending() = Some(pending);
+            self.set(Update::Ready { version });
             return Err(error.into());
         }
-        app.restart()
+        restart(app, hidden)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Update> {
         self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn pending(&self) -> std::sync::MutexGuard<'_, Option<Pending>> {
+        self.pending
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -194,18 +312,32 @@ impl Updates {
     }
 }
 
-/// The state after a check that found `newer`, the version of a newer release, if any. The
-/// plugin only reports a release newer than this copy, so `None` means this is the latest.
+// Restarts the app into the version just installed, as Tauri's own restart does (its resources
+// released, then the same executable started again with the same arguments), adding
+// [`HIDDEN`] when `hidden`, so an app updated while its window was closed comes back to the menu
+// bar only. On Windows the installer has closed the app and opened it again already, with the
+// arguments it was started with.
+fn restart(app: &AppHandle, hidden: bool) -> ! {
+    // A copy of this process's environment, changed in place: `Env` cannot be built anew.
+    let mut env = app.env();
+    env.args_os = launch_args(std::mem::take(&mut env.args_os), hidden);
+    app.cleanup_before_exit();
+    tauri::process::restart(&env)
+}
+
+/// The arguments to start the updated app with: the ones this copy was started with, plus
+/// [`HIDDEN`] when it should come back without its window and does not have it already.
 ///
-/// | newer           | state                                  |
-/// | --------------- | -------------------------------------- |
-/// | `Some("1.2.0")` | `Available { version: "1.2.0" }`       |
-/// | `None`          | `Current`                              |
-fn checked(newer: Option<String>) -> Update {
-    match newer {
-        Some(version) => Update::Available { version },
-        None => Update::Current,
+/// | started with            | hidden | restarted with          |
+/// | ----------------------- | ------ | ----------------------- |
+/// | `xsocial`               | false  | `xsocial`               |
+/// | `xsocial`               | true   | `xsocial --hidden`      |
+/// | `xsocial --hidden`      | true   | `xsocial --hidden`      |
+fn launch_args(mut args: Vec<std::ffi::OsString>, hidden: bool) -> Vec<std::ffi::OsString> {
+    if hidden && !args.iter().any(|arg| arg == HIDDEN) {
+        args.push(HIDDEN.into());
     }
+    args
 }
 
 #[cfg(test)]
@@ -213,25 +345,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_a_check_as_available_or_current() {
-        assert_eq!(
-            checked(Some("1.2.0".to_string())),
-            Update::Available {
-                version: "1.2.0".to_string()
-            }
-        );
-        assert_eq!(checked(None), Update::Current);
-    }
-
-    #[test]
     fn says_each_state_in_kebab_case_with_its_version() {
-        let available = Update::Available {
+        let ready = Update::Ready {
             version: "1.2.0".to_string(),
         };
 
         assert_eq!(
-            serde_json::to_value(available).unwrap(),
-            serde_json::json!({ "state": "available", "version": "1.2.0" })
+            serde_json::to_value(ready).unwrap(),
+            serde_json::json!({ "state": "ready", "version": "1.2.0" })
         );
         assert_eq!(
             serde_json::to_value(Update::Off).unwrap(),
@@ -239,12 +360,31 @@ mod tests {
         );
     }
 
+    #[test]
+    fn restarts_hidden_only_when_asked_and_once() {
+        let args = |list: &[&str]| -> Vec<std::ffi::OsString> {
+            list.iter().map(|arg| arg.into()).collect()
+        };
+
+        assert_eq!(launch_args(args(&["xsocial"]), false), args(&["xsocial"]));
+        assert_eq!(
+            launch_args(args(&["xsocial"]), true),
+            args(&["xsocial", "--hidden"])
+        );
+        assert_eq!(
+            launch_args(args(&["xsocial", "--hidden"]), true),
+            args(&["xsocial", "--hidden"])
+        );
+    }
+
     #[tokio::test]
     async fn never_checks_or_installs_when_off() {
         let updates = Updates::off();
+        updates.wait_for(Box::new(|| true));
 
         assert_eq!(updates.check().await.unwrap(), Update::Off);
         assert!(matches!(updates.install().await, Err(Error::Off)));
+        updates.install_if_quiet();
         assert_eq!(updates.state(), Update::Off);
     }
 }

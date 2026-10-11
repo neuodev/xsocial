@@ -97,6 +97,12 @@ impl Monitor {
         Ok(finished.unwrap_or(run))
     }
 
+    /// Whether a run is in progress now, so an update waits rather than cutting it short (its
+    /// scrapes would stay "running").
+    pub fn is_running(&self) -> bool {
+        self.lock.try_lock().is_err()
+    }
+
     /// Whether a run could start now, for the "Run now" button to answer at once and run in
     /// the background. `run` checks the same again: something can change in between.
     pub fn check(&self) -> Result<(), NotStarted> {

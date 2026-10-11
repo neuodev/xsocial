@@ -1,6 +1,8 @@
-import { Logo } from "@xsocial/ui";
+import { Button, Logo, Tooltip } from "@xsocial/ui";
+import { RefreshCw } from "lucide-react";
+import { useState } from "react";
 
-import type { Status } from "@/api";
+import { api, attempt, type Status } from "@/api";
 import type { Loaded } from "@/hooks/command";
 
 export const TABS = ["activity", "proposals", "leads", "runs", "settings"] as const;
@@ -14,8 +16,8 @@ const TAB_LABELS: Record<Tab, string> = {
 	settings: "Settings",
 };
 
-// The nav bar: the wordmark and the screens, with their counts. Where the monitor stands, and
-// Run now, are on the Runs screen.
+// The nav bar: the wordmark, the screens with their counts, and an update waiting to install.
+// Where the monitor stands, and Run now, are on the Runs screen.
 export function Header({
 	tab,
 	onTab,
@@ -39,8 +41,46 @@ export function Header({
 					/>
 				))}
 			</nav>
+			<UpdateNow status={status} />
 		</header>
 	);
+}
+
+// "↻ Update to 1.7.0" at the end of the bar while a newer version is downloaded and waiting:
+// it installs itself when Xsocial is idle (src-tauri/src/updates.rs), and this restarts into it
+// now. "Updating…" while it installs. Nothing otherwise.
+function UpdateNow({ status }: { status: Loaded<Status> }) {
+	const [asked, setAsked] = useState(false);
+	if (status.state !== "ready") return null;
+	const { update } = status.data;
+	if (update.state !== "ready" && update.state !== "installing") return null;
+	const installing = asked || update.state === "installing";
+	async function install() {
+		setAsked(true);
+		await attempt(api.installUpdate);
+		setAsked(false);
+	}
+	return (
+		<Tooltip
+			label={`Xsocial ${update.version} is ready`}
+			hint="Restarts Xsocial into it now. Otherwise it updates itself the next time you are not using it."
+		>
+			<Button
+				variant="primary"
+				disabled={installing}
+				onClick={install}
+				className="ms-auto flex items-center gap-1.5"
+			>
+				<RefreshCw aria-hidden="true" className="size-4" />
+				<UpdateLabel installing={installing} version={update.version} />
+			</Button>
+		</Tooltip>
+	);
+}
+
+function UpdateLabel({ installing, version }: { installing: boolean; version: string }) {
+	if (installing) return "Updating…";
+	return `Update to ${version}`;
 }
 
 // A tab's number, and what it counts, for screen readers: "3 new". `calls` marks a number that

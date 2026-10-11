@@ -147,6 +147,11 @@ impl Assistant {
         })
     }
 
+    /// Whether Claude is answering in any chat now, so an update waits for the answer.
+    pub fn is_answering_any(&self) -> bool {
+        !self.answering().is_empty()
+    }
+
     /// Whether Claude is answering in this chat now.
     pub fn is_answering(&self, chat_id: &str) -> bool {
         self.answering().contains(chat_id)

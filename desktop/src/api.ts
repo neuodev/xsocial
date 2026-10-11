@@ -117,7 +117,10 @@ const UpdateSchema = z.discriminatedUnion("state", [
 	z.strictObject({ state: z.literal("off") }),
 	z.strictObject({ state: z.literal("unknown") }),
 	z.strictObject({ state: z.literal("current") }),
-	z.strictObject({ state: z.literal("available"), version: z.string() }),
+	// A newer release, being downloaded in the background.
+	z.strictObject({ state: z.literal("downloading"), version: z.string() }),
+	// Downloaded: it installs itself when Xsocial is idle, or now from the top bar.
+	z.strictObject({ state: z.literal("ready"), version: z.string() }),
 	z.strictObject({ state: z.literal("installing"), version: z.string() }),
 ]);
 
