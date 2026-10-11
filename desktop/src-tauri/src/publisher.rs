@@ -125,14 +125,55 @@ pub async fn send(db: &Database, proposal: &Proposal) -> Result<(), NotSent> {
     }
 }
 
-// Comments `proposal`'s text where its activity is on LinkedIn, and returns the comment's URN;
-// or why it could not, in words for the user.
-async fn comment(
+/// Liking or reposting the lead's post a proposal answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Engagement {
+    Like,
+    Repost,
+}
+
+/// Likes or reposts the post `proposal` answers, at once, and records it on the proposal (which
+/// settles a post still in review). Unlike a comment, nothing is queued or marked failed: the
+/// reason it could not is returned, for the user to see and try again.
+pub async fn engage(
     db: &Database,
-    publora: &Publora,
-    platform: &str,
     proposal: &Proposal,
-) -> Result<String, String> {
+    engagement: Engagement,
+) -> Result<(), String> {
+    let database = |error: rusqlite::Error| format!("the database failed: {error}");
+    let settings = db.settings();
+    let (Some(key), Some(platform)) = (
+        settings.publora_key().map_err(database)?,
+        settings.publora_platform().map_err(database)?,
+    ) else {
+        return Err("set up publishing first: in Settings, save your Publora API key and choose the LinkedIn account".to_string());
+    };
+    let post = target(db, proposal)?.posted_id;
+    let publora = Publora::new(key);
+    match engagement {
+        Engagement::Like => {
+            publora
+                .like(&platform, &post)
+                .await
+                .map_err(|error| error.to_string())?;
+            db.proposals().like(&proposal.id, now()).map_err(database)?;
+        }
+        Engagement::Repost => {
+            let urn = publora
+                .repost(&platform, &post)
+                .await
+                .map_err(|error| error.to_string())?;
+            db.proposals()
+                .repost(&proposal.id, &urn, now())
+                .map_err(database)?;
+        }
+    }
+    Ok(())
+}
+
+// Where the activity `proposal` answers is on LinkedIn; or why that cannot be told, in words
+// for the user.
+fn target(db: &Database, proposal: &Proposal) -> Result<publora::Target, String> {
     let database = |error: rusqlite::Error| format!("the database failed: {error}");
     let activity = db
         .activities()
@@ -146,8 +187,20 @@ async fn comment(
         .unwrap_or_default();
     // An item that is not JSON is read as empty: a comment's target is in its URL anyway.
     let raw = serde_json::from_str(&raw).unwrap_or_default();
-    let target = publora::target(activity.kind, &activity.url, &raw)
-        .ok_or("could not tell where it goes on LinkedIn from what Apify collected")?;
+    publora::target(activity.kind, &activity.url, &raw).ok_or_else(|| {
+        "could not tell where it is on LinkedIn from what Apify collected".to_string()
+    })
+}
+
+// Comments `proposal`'s text where its activity is on LinkedIn, and returns the comment's URN;
+// or why it could not, in words for the user.
+async fn comment(
+    db: &Database,
+    publora: &Publora,
+    platform: &str,
+    proposal: &Proposal,
+) -> Result<String, String> {
+    let target = target(db, proposal)?;
     let text = proposal
         .text
         .as_deref()

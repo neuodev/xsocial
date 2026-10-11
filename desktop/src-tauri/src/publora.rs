@@ -57,7 +57,7 @@ impl fmt::Display for Error {
             Self::Status { code: 429, .. } => {
                 write!(
                     f,
-                    "LinkedIn is limiting comments for now (429): retry later"
+                    "LinkedIn is limiting this account's comments, likes and reposts for now (429): retry later"
                 )
             }
             Self::Status { code, body } => write!(f, "Publora answered {code}: {}", excerpt(body)),
@@ -110,6 +110,18 @@ struct CreatedComment {
     comment_urn: String,
 }
 
+// A repost's answer: `{ "reshare": { "id": "urn:li:share:…" } }`. Not strict: only the id is
+// read, and Publora may add fields.
+#[derive(Deserialize)]
+struct Reshared {
+    reshare: Reshare,
+}
+
+#[derive(Deserialize)]
+struct Reshare {
+    id: String,
+}
+
 impl Publora {
     pub fn new(key: String) -> Self {
         Self {
@@ -152,6 +164,38 @@ impl Publora {
             .json(&body);
         let created: Created = self.send(request).await?;
         Ok(created.comment.comment_urn)
+    }
+
+    /// Likes the post `posted_id` as the LinkedIn connection `platform_id`. A post the account
+    /// has already reacted to (409, `REACTION_ALREADY_EXISTS`) counts as liked: the user sees
+    /// the reaction on LinkedIn either way.
+    pub async fn like(&self, platform_id: &str, posted_id: &str) -> Result<(), Error> {
+        let body = json!({
+            "postedId": posted_id,
+            "platformId": platform_id,
+            "reactionType": "LIKE",
+        });
+        let request = self
+            .http
+            .post(format!("{API}/linkedin-reactions"))
+            .json(&body);
+        match self.send::<Value>(request).await {
+            Ok(_) | Err(Error::Status { code: 409, .. }) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Reposts the post `parent` as the LinkedIn connection `platform_id`, with no text of its
+    /// own, and returns the repost's URN. LinkedIn only reposts a "urn:li:share:…" or
+    /// "urn:li:ugcPost:…"; an "urn:li:activity:…" is refused (400).
+    pub async fn repost(&self, platform_id: &str, parent: &str) -> Result<String, Error> {
+        let body = json!({ "platformId": platform_id, "parent": parent });
+        let request = self
+            .http
+            .post(format!("{API}/linkedin-reshare"))
+            .json(&body);
+        let reshared: Reshared = self.send(request).await?;
+        Ok(reshared.reshare.id)
     }
 
     // Sends a request with the account's key and reads a JSON answer, turning an error status
@@ -368,6 +412,17 @@ mod tests {
         );
     }
 
+    // As docs.publora.com/endpoints/linkedin-reshare shows it.
+    #[test]
+    fn reads_a_reposts_urn() {
+        let reshared: Reshared = serde_json::from_str(
+            r#"{"success":true,"reshare":{"id":"urn:li:share:7517","parent":"urn:li:share:1"}}"#,
+        )
+        .unwrap();
+
+        assert_eq!(reshared.reshare.id, "urn:li:share:7517");
+    }
+
     #[test]
     fn explains_failures_in_words_a_user_can_act_on() {
         let status = |code| Error::Status {
@@ -381,7 +436,7 @@ mod tests {
         );
         assert_eq!(
             status(429).to_string(),
-            "LinkedIn is limiting comments for now (429): retry later"
+            "LinkedIn is limiting this account's comments, likes and reposts for now (429): retry later"
         );
         assert_eq!(
             status(500).to_string(),

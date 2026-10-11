@@ -47,6 +47,20 @@ text_enum!(Status {
     Failed => "failed",
 });
 
+/// What Claude suggests doing with a lead's post: some only deserve a like or a repost.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Like,
+    Repost,
+    Comment,
+}
+
+text_enum!(Action {
+    Like => "like",
+    Repost => "repost",
+    Comment => "comment",
+});
+
 /// One way to engage that Claude proposed.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -99,6 +113,13 @@ pub struct Proposal {
     pub linkedin_urn: Option<String>,
     /// Why it failed; set when it did.
     pub error: Option<String>,
+    /// What Claude suggests doing with the post, and why in a line; `None` for a reply, and for
+    /// a proposal written before Claude suggested one.
+    pub action: Option<Action>,
+    pub action_reason: Option<String>,
+    /// When the user liked or reposted the post, which happens at once, beside the comment.
+    pub liked_at: Option<i64>,
+    pub reposted_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -117,6 +138,10 @@ impl Proposal {
             published_at: row.get("published_at")?,
             linkedin_urn: row.get("linkedin_urn")?,
             error: row.get("error")?,
+            action: row.get("action")?,
+            action_reason: row.get("action_reason")?,
+            liked_at: row.get("liked_at")?,
+            reposted_at: row.get("reposted_at")?,
             created_at: row.get("created_at")?,
             updated_at: row.get("updated_at")?,
         })
@@ -310,6 +335,47 @@ impl<'a> Proposals<'a> {
             "UPDATE proposals SET status = 'queued', text = ?2, scheduled_at = ?3, updated_at = ?4
              WHERE id = ?1 AND status = 'proposed'",
             params![id, text, scheduled_at, now()],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Records what Claude suggests doing with the post, and why. Stored as it is written,
+    /// before its choices are proposed, as the post's summary is.
+    pub fn suggest(&self, id: &str, action: Action, reason: &str) -> rusqlite::Result<bool> {
+        let changed = self.db.connection().execute(
+            "UPDATE proposals SET action = ?2, action_reason = ?3, updated_at = ?4 WHERE id = ?1",
+            params![id, action, reason.trim(), now()],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Records that the user liked the post at `at`. A post still in review is settled by it,
+    /// without a comment: it is declined. False when it was liked already.
+    ///
+    /// | status before | after      |
+    /// | ------------- | ---------- |
+    /// | `proposed`    | `declined` |
+    /// | anything else | unchanged  |
+    pub fn like(&self, id: &str, at: i64) -> rusqlite::Result<bool> {
+        let changed = self.db.connection().execute(
+            "UPDATE proposals
+             SET liked_at = ?2, updated_at = ?2,
+                 status = CASE WHEN status = 'proposed' THEN 'declined' ELSE status END
+             WHERE id = ?1 AND liked_at IS NULL",
+            params![id, at],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Records that the user reposted the post at `at`, as the post `urn` on LinkedIn; settles a
+    /// post still in review as [`Self::like`] does. False when it was reposted already.
+    pub fn repost(&self, id: &str, urn: &str, at: i64) -> rusqlite::Result<bool> {
+        let changed = self.db.connection().execute(
+            "UPDATE proposals
+             SET reposted_at = ?2, repost_urn = ?3, updated_at = ?2,
+                 status = CASE WHEN status = 'proposed' THEN 'declined' ELSE status END
+             WHERE id = ?1 AND reposted_at IS NULL",
+            params![id, at, urn],
         )?;
         Ok(changed == 1)
     }
@@ -845,6 +911,87 @@ mod tests {
         assert_eq!(db.proposals().next_due(9_000).unwrap(), None);
         assert_eq!(db.proposals().last_published().unwrap(), Some(8_000));
         assert!(!db.proposals().publish(&proposal.id, urn, 9_000).unwrap());
+    }
+
+    #[test]
+    fn stores_what_claude_suggests_doing_with_the_post() {
+        let db = Database::open_in_memory().unwrap();
+        let activity = with_post(&db);
+        let proposal = db
+            .proposals()
+            .open(&activity, Kind::Comment)
+            .unwrap()
+            .unwrap();
+        assert_eq!(proposal.action, None);
+
+        assert!(
+            db.proposals()
+                .suggest(&proposal.id, Action::Like, " A milestone to cheer. ")
+                .unwrap()
+        );
+
+        let suggested = db.proposals().get(&proposal.id).unwrap().unwrap();
+        assert_eq!(suggested.action, Some(Action::Like));
+        assert_eq!(
+            suggested.action_reason.as_deref(),
+            Some("A milestone to cheer.")
+        );
+    }
+
+    #[test]
+    fn a_like_or_repost_settles_a_post_in_review_once() {
+        let db = Database::open_in_memory().unwrap();
+        let activity = with_post(&db);
+        let proposal = db
+            .proposals()
+            .open(&activity, Kind::Comment)
+            .unwrap()
+            .unwrap();
+        db.proposals()
+            .propose(&proposal.id, &[written("a", true)])
+            .unwrap();
+
+        assert!(db.proposals().like(&proposal.id, 5_000).unwrap());
+        assert!(!db.proposals().like(&proposal.id, 6_000).unwrap());
+        let liked = db.proposals().get(&proposal.id).unwrap().unwrap();
+        assert_eq!(liked.status, Status::Declined);
+        assert_eq!(liked.liked_at, Some(5_000));
+
+        // Reposting it too leaves it declined, and records the repost once.
+        assert!(
+            db.proposals()
+                .repost(&proposal.id, "urn:li:share:9", 7_000)
+                .unwrap()
+        );
+        assert!(
+            !db.proposals()
+                .repost(&proposal.id, "urn:li:share:9", 8_000)
+                .unwrap()
+        );
+        let reposted = db.proposals().get(&proposal.id).unwrap().unwrap();
+        assert_eq!(reposted.status, Status::Declined);
+        assert_eq!(reposted.reposted_at, Some(7_000));
+    }
+
+    #[test]
+    fn a_like_leaves_a_queued_comment_queued() {
+        let db = Database::open_in_memory().unwrap();
+        let activity = with_post(&db);
+        let proposal = db
+            .proposals()
+            .open(&activity, Kind::Comment)
+            .unwrap()
+            .unwrap();
+        db.proposals()
+            .propose(&proposal.id, &[written("a", true)])
+            .unwrap();
+        db.proposals().approve(&proposal.id, "a", 7_000).unwrap();
+
+        assert!(db.proposals().like(&proposal.id, 5_000).unwrap());
+
+        let liked = db.proposals().get(&proposal.id).unwrap().unwrap();
+        assert_eq!(liked.status, Status::Queued);
+        assert_eq!(liked.liked_at, Some(5_000));
     }
 
     #[test]

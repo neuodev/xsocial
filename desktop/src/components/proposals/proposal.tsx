@@ -1,4 +1,5 @@
-import { Button, Clamped, Skeleton } from "@xsocial/ui";
+import { Clamped, IconButton, Skeleton } from "@xsocial/ui";
+import { Check, Repeat2, RotateCcw, Send, Sparkles, ThumbsUp, Undo2, X } from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -6,6 +7,7 @@ import {
 	api,
 	attempt,
 	type Choice,
+	type PostAction,
 	type ProposalCard,
 	type Proposal as ProposalData,
 } from "@/api";
@@ -112,6 +114,7 @@ function Reviewing({
 				onSelect={select}
 			/>
 			<Editor proposal={proposal} text={text} onText={setText} />
+			<Suggestion proposal={proposal} />
 			<ReviewActions proposal={proposal} text={text} draft={draft} />
 		</div>
 	);
@@ -146,10 +149,15 @@ function Editor({
 	);
 }
 
-// Approve queues it a random 20 to 90 minutes after the comments already queued, from 9am to
-// 9pm. Post now publishes it on LinkedIn at once, skipping the queue and the hours; both buttons
-// hold still while it goes out. Revise with Xsocial opens the agent, the draft naming this
-// proposal in its box.
+// The review's actions, as icons named by their tooltips:
+//
+//   [✓ Approve] [➤ Post now] [👍 Like] [⟳ Repost] [✦ Revise with Xsocial]        [✕ Decline]
+//
+// Approve queues the comment a random 20 to 90 minutes after the ones already queued, from 9am to
+// 9pm; Post now publishes it at once, skipping the queue and the hours. Like and Repost act on
+// the post at once and settle the review without a comment, for a post that only deserves that
+// (posts only, not replies). Revise opens the agent, its draft naming this proposal. Whatever
+// Xsocial suggests is ringed in blue. The buttons hold still while something goes out.
 function ReviewActions({
 	proposal,
 	text,
@@ -160,40 +168,130 @@ function ReviewActions({
 	draft: string;
 }) {
 	const ask = useAgent();
-	const [posting, setPosting] = useState(false);
-	const blocked = text.trim() === "" || posting;
-	const approve = (now: boolean) =>
-		attempt(() => api.approveProposal({ id: proposal.id, text, now }));
-	async function postNow() {
-		setPosting(true);
-		await approve(true);
-		setPosting(false);
-	}
+	const [busy, run] = useBusy();
+	const blocked = text.trim() === "" || busy;
+	const approve = (now: boolean) => run(() => api.approveProposal({ id: proposal.id, text, now }));
 	return (
-		<div className="flex flex-wrap gap-2">
-			<Button variant="primary" disabled={blocked} onClick={() => approve(false)}>
-				Approve
-			</Button>
-			<Button variant="ghost" disabled={blocked} onClick={postNow}>
-				<PostNowLabel posting={posting} />
-			</Button>
-			<Button
-				variant="ghost"
-				className="flex items-center gap-1.5"
+		<div className="flex flex-wrap items-center gap-2">
+			<IconButton
+				label="Approve: queue it for later today"
+				icon={<Check className={ICON} aria-hidden="true" />}
+				tone="primary"
+				disabled={blocked}
+				onClick={() => approve(false)}
+			/>
+			<IconButton
+				label="Post now"
+				icon={<Send className={ICON} aria-hidden="true" />}
+				tone={suggestedTone(proposal, "comment")}
+				disabled={blocked}
+				onClick={() => approve(true)}
+			/>
+			<PostActions proposal={proposal} busy={busy} run={run} />
+			<IconButton
+				label="Revise with Xsocial"
+				icon={<AgentIcon />}
 				onClick={() => ask({ draft, proposalId: proposal.id })}
-			>
-				<AgentIcon />
-				Revise with Xsocial
-			</Button>
-			<Button
-				variant="ghost"
+			/>
+			<IconButton
+				label="Decline"
+				icon={<X className={ICON} aria-hidden="true" />}
+				disabled={busy}
 				className="ms-auto"
 				onClick={() => attempt(() => api.declineProposal(proposal.id))}
-			>
-				Decline
-			</Button>
+			/>
 		</div>
 	);
+}
+
+const ICON = "size-4";
+
+// Runs one action at a time: `busy` while it goes out, so the buttons hold still. A failure
+// shows as a toast (`attempt`).
+function useBusy() {
+	const [busy, setBusy] = useState(false);
+	async function run(action: () => Promise<unknown>) {
+		setBusy(true);
+		await attempt(action);
+		setBusy(false);
+	}
+	return [busy, run] as const;
+}
+
+// Ringed when it is what Xsocial suggests doing with the post.
+function suggestedTone(proposal: ProposalData, action: PostAction) {
+	if (proposal.action === action) return "accent";
+	return "ghost";
+}
+
+// Like and Repost, for a post (not a reply), on any of its cards: in review, queued, published or
+// declined. One already done stays ringed, and cannot be done twice.
+function PostActions({
+	proposal,
+	busy,
+	run,
+}: {
+	proposal: ProposalData;
+	busy: boolean;
+	run: (action: () => Promise<unknown>) => Promise<void>;
+}) {
+	if (proposal.kind !== "comment") return null;
+	return (
+		<>
+			<IconButton
+				label={doneLabel(proposal.likedAt, "Like the post", "Liked")}
+				icon={<ThumbsUp className={ICON} aria-hidden="true" />}
+				tone={engagedTone(proposal, proposal.likedAt, "like")}
+				disabled={busy || proposal.likedAt !== null}
+				onClick={() => run(() => api.likeProposal(proposal.id))}
+			/>
+			<IconButton
+				label={doneLabel(proposal.repostedAt, "Repost it", "Reposted")}
+				icon={<Repeat2 className={ICON} aria-hidden="true" />}
+				tone={engagedTone(proposal, proposal.repostedAt, "repost")}
+				disabled={busy || proposal.repostedAt !== null}
+				onClick={() => run(() => api.repostProposal(proposal.id))}
+			/>
+		</>
+	);
+}
+
+// "Liked 2 hr ago" once done, else what the button does.
+function doneLabel(at: number | null, todo: string, done: string): string {
+	if (at === null) return todo;
+	return `${done} ${upcoming(at)}`;
+}
+
+// Ringed once done, or while it is what Xsocial suggests.
+function engagedTone(proposal: ProposalData, at: number | null, action: PostAction) {
+	if (at !== null) return "accent";
+	return suggestedTone(proposal, action);
+}
+
+// "✦ Xsocial suggests a like: A milestone to cheer." above the review's actions; nothing for a
+// reply or a proposal written before Xsocial suggested one.
+const SUGGESTIONS: Record<PostAction, string> = {
+	like: "a like",
+	repost: "a repost",
+	comment: "a comment",
+};
+
+function Suggestion({ proposal }: { proposal: ProposalData }) {
+	if (proposal.action === null) return null;
+	return (
+		<p className="flex items-start gap-2 text-body-sm text-mute">
+			<Sparkles aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-link" />
+			<span>
+				<span className="text-ink">Xsocial suggests {SUGGESTIONS[proposal.action]}</span>
+				<SuggestionReason reason={proposal.actionReason} />
+			</span>
+		</p>
+	);
+}
+
+function SuggestionReason({ reason }: { reason: string | null }) {
+	if (reason === null) return null;
+	return <span>: {reason}</span>;
 }
 
 // Three choices on their way, in their shape; Claude writes one proposal at a time, so this can
@@ -214,71 +312,97 @@ function Failed({ proposal }: { proposal: ProposalData }) {
 		<div className="flex flex-col gap-3">
 			<p className="text-body-md text-error">{proposal.error}</p>
 			<div className="flex gap-2">
-				<Button variant="primary" onClick={() => attempt(() => api.retryProposal(proposal.id))}>
-					Retry
-				</Button>
-				<Button variant="ghost" onClick={() => attempt(() => api.declineProposal(proposal.id))}>
-					Decline
-				</Button>
+				<IconButton
+					label="Retry"
+					icon={<RotateCcw className={ICON} aria-hidden="true" />}
+					tone="primary"
+					onClick={() => attempt(() => api.retryProposal(proposal.id))}
+				/>
+				<IconButton
+					label="Decline"
+					icon={<X className={ICON} aria-hidden="true" />}
+					onClick={() => attempt(() => api.declineProposal(proposal.id))}
+				/>
 			</div>
 		</div>
 	);
 }
 
-// What Claude proposed and the user turned down. A proposal declined after failing to be
-// written has no choices, so it only says it was declined.
+// What Claude proposed and the user turned down, or settled with a like or a repost instead of
+// a comment. A proposal declined after failing to be written has no choices, so it only says
+// it was declined. The post can still be liked or reposted from here.
 function Declined({ proposal }: { proposal: ProposalData }) {
+	const [busy, run] = useBusy();
 	return (
 		<div className="flex flex-col gap-3">
-			<p className="text-body-sm text-mute">You declined these.</p>
+			<p className="text-body-sm text-mute">{settled(proposal)}</p>
 			<ChoiceList choices={proposal.choices} />
+			<div className="flex gap-2">
+				<PostActions proposal={proposal} busy={busy} run={run} />
+			</div>
 		</div>
 	);
 }
 
-function PostNowLabel({ posting }: { posting: boolean }) {
-	if (posting) return "Posting…";
-	return "Post now";
+// How a proposal without a comment was settled:
+//
+//   liked and reposted → "You liked and reposted the post, without a comment."
+//   liked              → "You liked the post, without a comment."
+//   neither            → "You declined these."
+function settled(proposal: ProposalData): string {
+	const done = [
+		proposal.likedAt !== null ? "liked" : null,
+		proposal.repostedAt !== null ? "reposted" : null,
+	].filter((word) => word !== null);
+	if (done.length === 0) return "You declined these.";
+	return `You ${done.join(" and ")} the post, without a comment.`;
 }
 
-// What was approved, and when it publishes or published; while it waits in the queue, what can
-// still be done about it.
+// What was approved, and when it publishes or published, then what can still be done: a queued
+// comment can go out at once or come out of the queue, and the post can be liked or reposted.
 function Approved({ proposal }: { proposal: ProposalData }) {
+	const [busy, run] = useBusy();
 	return (
 		<div className="flex flex-col gap-2">
 			<When proposal={proposal} />
 			<ApprovedText text={proposal.text} />
-			<QueuedActions proposal={proposal} />
+			<div className="mt-2 flex flex-wrap gap-2">
+				<QueuedActions proposal={proposal} busy={busy} run={run} />
+				<PostActions proposal={proposal} busy={busy} run={run} />
+			</div>
 		</div>
 	);
 }
 
-// A queued comment can still go out at once, skipping the queue and the hours, or come out of the
-// queue: Cancel takes it back to To review with its choices, to approve again or decline. Both
-// buttons hold still while it is being posted. The app refuses either once the publisher has
+// A queued comment: Post now skips the queue and the hours; Cancel takes it back to To review
+// with its choices, to approve again or decline. The app refuses either once the publisher has
 // started sending it, which shows as a toast.
-function QueuedActions({ proposal }: { proposal: ProposalData }) {
-	const [posting, setPosting] = useState(false);
+function QueuedActions({
+	proposal,
+	busy,
+	run,
+}: {
+	proposal: ProposalData;
+	busy: boolean;
+	run: (action: () => Promise<unknown>) => Promise<void>;
+}) {
 	if (proposal.status !== "queued") return null;
-	async function postNow() {
-		setPosting(true);
-		await attempt(() => api.publishProposalNow(proposal.id));
-		setPosting(false);
-	}
 	return (
-		<div className="mt-2 flex flex-wrap gap-2">
-			<Button variant="primary" disabled={posting} onClick={postNow}>
-				<PostNowLabel posting={posting} />
-			</Button>
-			<Button
-				variant="ghost"
-				disabled={posting}
-				title="Take it out of the queue, back to To review"
-				onClick={() => attempt(() => api.cancelProposal(proposal.id))}
-			>
-				Cancel
-			</Button>
-		</div>
+		<>
+			<IconButton
+				label="Post now"
+				icon={<Send className={ICON} aria-hidden="true" />}
+				tone="primary"
+				disabled={busy}
+				onClick={() => run(() => api.publishProposalNow(proposal.id))}
+			/>
+			<IconButton
+				label="Cancel: back to To review"
+				icon={<Undo2 className={ICON} aria-hidden="true" />}
+				disabled={busy}
+				onClick={() => run(() => api.cancelProposal(proposal.id))}
+			/>
+		</>
 	);
 }
 

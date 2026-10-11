@@ -84,6 +84,18 @@ pub async fn publish_proposal_now(state: State<'_, Arc<AppState>>, id: String) -
     state.publish_proposal_now(&id).await
 }
 
+/// Likes the lead's post a proposal answers, on LinkedIn at once.
+#[tauri::command]
+pub async fn like_proposal(state: State<'_, Arc<AppState>>, id: String) -> Result<Proposal> {
+    state.like_proposal(&id).await
+}
+
+/// Reposts the lead's post a proposal answers, on LinkedIn at once.
+#[tauri::command]
+pub async fn repost_proposal(state: State<'_, Arc<AppState>>, id: String) -> Result<Proposal> {
+    state.repost_proposal(&id).await
+}
+
 #[tauri::command]
 pub async fn decline_proposal(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
     state.decline_proposal(&id)
