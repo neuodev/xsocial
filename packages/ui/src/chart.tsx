@@ -37,7 +37,9 @@ const HEIGHT = 160;
 
 // A line chart in the manner of Linear's cycle charts: smooth lines on a bare plot, a legend at
 // the top, a few dates along the bottom, and on hover a guide line with each series' value that
-// day. `labels` names each point ("Oct 11"); `format` writes a value ("1,240").
+// day. `labels` names each point ("Oct 11"); `format` writes a value ("1,240"). There is no
+// axis: the top sits a little above the highest value (curve.ts, `top`), reference lines carry
+// their value at their end, and the rest is read on hover.
 //
 // For example, a month of usage against its budget and demand:
 // <Chart labels={days} series={[used, budget, demand]} format={(n) => n.toLocaleString()} />
@@ -68,7 +70,6 @@ export function Chart({
 		<figure className="flex flex-col gap-3" aria-label={label}>
 			<Legend series={series} />
 			<div className="relative h-44">
-				<Scale max={max} format={format} />
 				<svg
 					viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
 					preserveAspectRatio="none"
@@ -87,6 +88,9 @@ export function Chart({
 						<Line key={line.name} line={line} pts={points(line.values, plot)} />
 					))}
 				</svg>
+				{series.map((line) => (
+					<LineLabel key={line.name} line={line} max={max} format={format} />
+				))}
 				<Hover index={hovered} labels={labels} series={series} max={max} format={format} />
 				<div
 					className="absolute inset-0"
@@ -120,12 +124,33 @@ function LegendItem({ line }: { line: Series }) {
 	);
 }
 
-// The top of the scale, faint at the plot's top left, over a dashed hairline; the baseline is 0.
-function Scale({ max, format }: { max: number; format: (value: number) => string }) {
+// A reference line's name and value, just above its right end: "Budget 400". The chart has no
+// axis, so this is what tells a limit from the scale; the lines it measures are read on hover.
+// Nothing for the other styles.
+//
+// | series                         | label         |
+// | ------------------------------ | ------------- |
+// | Budget, style line, last 400   | "Budget 400"  |
+// | Used, style area               | none          |
+function LineLabel({
+	line,
+	max,
+	format,
+}: {
+	line: Series;
+	max: number;
+	format: (value: number) => string;
+}) {
+	if (line.style !== "line") return null;
+	const value = line.values.at(-1) ?? 0;
+	const from = 100 - (Math.min(value, max) / max) * 100;
 	return (
-		<div className="pointer-events-none absolute inset-x-0 top-0 border-hairline border-t border-dashed">
-			<span className="absolute top-1 left-0 text-eyebrow text-faint">{format(max)}</span>
-		</div>
+		<span
+			className="pointer-events-none absolute right-0 -translate-y-full pb-1 text-eyebrow text-mute tabular-nums"
+			style={{ top: `${from}%` }}
+		>
+			{line.name} {format(value)}
+		</span>
 	);
 }
 
@@ -243,7 +268,7 @@ function Hover({
 				<Dot key={line.name} line={line} index={index} max={max} />
 			))}
 			<div
-				className={`absolute top-2 ${side} min-w-36 rounded-md border border-hairline bg-canvas-elevated p-3 shadow-[0_2px_2px_rgba(0,0,0,0.04),0_8px_16px_-4px_rgba(0,0,0,0.08)]`}
+				className={`absolute top-2 ${side} min-w-48 rounded-md border border-hairline bg-canvas-elevated p-3 shadow-[0_2px_2px_rgba(0,0,0,0.04),0_8px_16px_-4px_rgba(0,0,0,0.08)]`}
 			>
 				<p className="text-label-sm text-ink">{labels.at(index)}</p>
 				<dl className="mt-2 flex flex-col gap-1">
@@ -280,7 +305,7 @@ function Value({
 	return (
 		<div className="flex items-center gap-2 text-body-sm">
 			<span className={`size-2 rounded-full ${DOTS[line.tone]}`} aria-hidden />
-			<dt className="text-mute">{line.name}</dt>
+			<dt className="whitespace-nowrap text-mute">{line.name}</dt>
 			<dd className="ms-auto ps-3 text-ink tabular-nums">{format(value)}</dd>
 		</div>
 	);
