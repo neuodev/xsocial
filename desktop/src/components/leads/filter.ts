@@ -5,18 +5,23 @@ import { leadLabel } from "@/format";
 // tested on their own (filter.test.ts).
 
 // Whether a lead matches what was typed in the search: every word of it, in any order and any
-// case, somewhere in their name (or slug, until a scrape names them) or their profile's address.
-// Nothing typed matches everyone.
+// case, somewhere in their name (or slug, until a scrape names them), their profile's address,
+// their headline or their location. Nothing typed matches everyone.
 //
-//   Jane Doe, https://www.linkedin.com/in/jane-doe-42
-//     ""             → true
-//     "jane"         → true
-//     "DOE jane"     → true   (any order, any case)
-//     "doe-42"       → true   (the address)
-//     "jane smith"   → false  (every word must match)
+//   Jane Doe, https://www.linkedin.com/in/jane-doe-42, "Recruiter at Acme", "Cairo, Egypt"
+//     ""               → true
+//     "jane"           → true
+//     "DOE jane"       → true   (any order, any case)
+//     "doe-42"         → true   (the address)
+//     "recruiter cairo"→ true   (the headline and the location)
+//     "jane smith"     → false  (every word must match)
 export function matches(lead: Lead, query: string): boolean {
 	const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-	const text = `${leadLabel(lead)} ${lead.linkedinUrl}`.toLowerCase();
+	const known = [leadLabel(lead), lead.linkedinUrl, lead.headline, lead.location];
+	const text = known
+		.filter((part) => part !== null)
+		.join(" ")
+		.toLowerCase();
 	return words.every((word) => text.includes(word));
 }
 

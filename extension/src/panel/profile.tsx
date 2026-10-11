@@ -1,6 +1,7 @@
 import { Avatar, Button, Notice, Skeleton } from "@xsocial/ui";
 
-import type { Lead, Versions } from "@/desktop";
+import type { Lead, Seen, Versions } from "@/desktop";
+import { seenOn } from "@/header";
 import { nameFromTitle, profileUrl } from "@/linkedin";
 import { type Lookup, useLookup } from "@/panel/lookup";
 import type { Tab } from "@/panel/tab";
@@ -8,12 +9,15 @@ import { updateAdvice } from "@/versions";
 
 const added = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
-// Where the tab's profile stands with the app, or a hint when the tab is not on a profile.
+// Where the tab's profile stands with the app, or a hint when the tab is not on a profile. Adding
+// it sends what the profile's header shows (header.ts), read at that moment.
 export function Profile({ tab }: { tab: Tab }) {
 	const profile = profileUrl(tab.url);
-	if (!profile) return <NotAProfile />;
+	const tabId = tab.id;
+	if (!profile || tabId === undefined) return <NotAProfile />;
+	const see = () => seenOn(tabId, profile, tab.title);
 	// Keyed by profile, so moving to another profile starts from a fresh lookup.
-	return <Standing key={profile} profile={profile} name={nameFromTitle(tab.title)} />;
+	return <Standing key={profile} profile={profile} name={nameFromTitle(tab.title)} see={see} />;
 }
 
 function NotAProfile() {
@@ -25,16 +29,25 @@ function NotAProfile() {
 	);
 }
 
-type StandingProps = { profile: string; name: string | null };
+type StandingProps = {
+	profile: string;
+	name: string | null;
+	// What to send when the profile is added: it and what its page shows about the person.
+	see: () => Promise<Seen>;
+};
 
 // Where one LinkedIn profile stands with the app, whichever page it was found on (a LinkedIn
 // profile, an Apollo person).
-export function Standing({ profile, name }: StandingProps) {
-	const { lookup, add, retry } = useLookup(profile);
+export function Standing({ profile, name, see }: StandingProps) {
+	const { lookup, add, retry } = useLookup(profile, see);
 	return <Card lookup={lookup} profile={profile} name={name} add={add} retry={retry} />;
 }
 
-type CardProps = StandingProps & { lookup: Lookup; add: () => void; retry: () => void };
+type CardProps = Omit<StandingProps, "see"> & {
+	lookup: Lookup;
+	add: () => void;
+	retry: () => void;
+};
 
 function Card({ lookup, profile, name, add, retry }: CardProps) {
 	if (lookup.state === "loading") return <Loading />;
@@ -92,10 +105,12 @@ export function Outdated({ versions, retry }: { versions: Versions; retry: () =>
 function Person({
 	label,
 	picture,
+	headline,
 	caption,
 }: {
 	label: string;
 	picture: string | null;
+	headline: string | null;
 	caption: string;
 }) {
 	return (
@@ -103,9 +118,20 @@ function Person({
 			<Avatar label={label} url={picture} size="lg" />
 			<div className="min-w-0">
 				<p className="truncate text-label-sm text-ink">{label}</p>
+				<Headline headline={headline} />
 				<p className="text-body-sm text-mute">{caption}</p>
 			</div>
 		</div>
+	);
+}
+
+// What they do, one line, as the page they were added from showed it.
+function Headline({ headline }: { headline: string | null }) {
+	if (headline === null) return null;
+	return (
+		<p dir="auto" className="truncate text-body-sm text-body">
+			{headline}
+		</p>
 	);
 }
 
@@ -116,6 +142,7 @@ function LeadCard({ lead, name }: { lead: Lead; name: string | null }) {
 			<Person
 				label={label}
 				picture={lead.pictureUrl}
+				headline={lead.headline}
 				caption={`One of your leads since ${added.format(lead.createdAt)}`}
 			/>
 		</div>
@@ -127,7 +154,12 @@ type ProspectProps = { profile: string; name: string | null; adding: boolean; ad
 function Prospect({ profile, name, adding, add }: ProspectProps) {
 	return (
 		<div className="flex flex-col gap-4 rounded-md border border-hairline bg-canvas-elevated p-4">
-			<Person label={name ?? profile} picture={null} caption="Not one of your leads yet" />
+			<Person
+				label={name ?? profile}
+				picture={null}
+				headline={null}
+				caption="Not one of your leads yet"
+			/>
 			<Button variant="primary" onClick={add} disabled={adding} className="self-start">
 				<AddLabel adding={adding} />
 			</Button>

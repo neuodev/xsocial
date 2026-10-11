@@ -56,8 +56,10 @@ export function Apollo({ tabId }: { tabId: number }) {
 	const reading = useApolloPerson(tabId);
 	if (reading.state === "reading") return <Loading />;
 	if (reading.state === "missing") return <NoLinkedIn />;
-	const { profile, name } = reading.person;
-	return <Standing key={profile} profile={profile} name={name} />;
+	const person = reading.person;
+	// Adding sends what the header showed: name, title at company, location.
+	const see = async () => ({ ...person, pictureUrl: null });
+	return <Standing key={person.profile} profile={person.profile} name={person.name} see={see} />;
 }
 
 // The card's shape while Apollo draws the person: picture, name, one line.

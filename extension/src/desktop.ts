@@ -26,6 +26,9 @@ export const LeadSchema = z.strictObject({
 	name: z.string().nullable(),
 	// Their LinkedIn profile picture; the link expires after a few weeks, so it may not load.
 	pictureUrl: z.string().nullable(),
+	// What they do and where they are, as the page they were added from showed it.
+	headline: z.string().nullable(),
+	location: z.string().nullable(),
 	createdAt: z.int(),
 	removedAt: z.int().nullable(),
 });
@@ -77,6 +80,24 @@ function explain(message: string): string {
 	return message;
 }
 
+// A profile to add, with what its page shows about the person, any of it unknown; mirrors
+// `Seen` in src-tauri/src/models/leads.rs. The app fills only what it does not know yet.
+//
+//   { profile: "https://www.linkedin.com/in/nada", name: "Nada Moussa",
+//     headline: "SR HR at Estarta Solutions", location: "Egypt", pictureUrl: null }
+export type Seen = {
+	profile: string;
+	name: string | null;
+	headline: string | null;
+	location: string | null;
+	pictureUrl: string | null;
+};
+
+// A profile to add with nothing known about the person but its address.
+export function unseen(profile: string): Seen {
+	return { profile, name: null, headline: null, location: null, pictureUrl: null };
+}
+
 export type Desktop = {
 	// Whether the connection is gone (the app quit, or never answered); a closed one is
 	// replaced by a new `connect()`.
@@ -89,9 +110,10 @@ export type Desktop = {
 	// Every lead on the list, removed ones left out.
 	listLeads: () => Promise<Lead[]>;
 	findLead: (profile: string) => Promise<Lead | null>;
-	addLead: (profile: string) => Promise<Lead>;
-	// Adds several profiles in one call; one already on the list comes back as it is.
-	addLeads: (profiles: string[]) => Promise<Added>;
+	addLead: (person: Seen) => Promise<Lead>;
+	// Adds several profiles in one call, with what their pages show; one already on the list
+	// comes back as it is, with anything it was missing filled in.
+	addLeads: (people: Seen[]) => Promise<Added>;
 };
 
 // Opens the connection and returns the app's actions. A failure to connect, or the app going
@@ -162,8 +184,8 @@ export function connect(): Desktop {
 		},
 		listLeads: async () => LeadsSchema.parse(await call("list_leads", {})).leads,
 		findLead: async (profile) => FoundSchema.parse(await call("find_lead", { profile })).lead,
-		addLead: async (profile) => {
-			const added = await addLeads([profile]);
+		addLead: async (person) => {
+			const added = await addLeads([person]);
 			const lead = added.leads.at(0);
 			if (!lead) throw new Error("The Xsocial app did not recognise this page as a profile.");
 			return lead;
@@ -171,7 +193,8 @@ export function connect(): Desktop {
 		addLeads,
 	};
 
-	async function addLeads(profiles: string[]): Promise<Added> {
-		return AddedSchema.parse(await call("add_leads", { profiles }));
+	async function addLeads(people: Seen[]): Promise<Added> {
+		const profiles = people.map((person) => person.profile);
+		return AddedSchema.parse(await call("add_leads", { profiles, details: people }));
 	}
 }

@@ -29,6 +29,10 @@ export const LeadSchema = z.strictObject({
 	name: z.string().nullable(),
 	// Their LinkedIn profile picture; the link expires after a few weeks, so it may not load.
 	pictureUrl: z.string().nullable(),
+	// What they do and where they are, as the page they were added from showed it (the Chrome
+	// extension sends it): "SR HR at Estarta Solutions", "Egypt".
+	headline: z.string().nullable(),
+	location: z.string().nullable(),
 	createdAt: z.int(),
 	removedAt: z.int().nullable(),
 });

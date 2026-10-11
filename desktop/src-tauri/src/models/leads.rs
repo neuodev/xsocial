@@ -3,7 +3,7 @@
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use rusqlite::{Row, params};
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::db::{Database, new_id, now};
@@ -14,11 +14,15 @@ pub struct Lead {
     pub id: String,
     /// Always canonical: see [`canonical_url`].
     pub linkedin_url: String,
-    /// Null until a scrape names them.
+    /// Null until the page they were added from, or a scrape, names them.
     pub name: Option<String>,
-    /// Their profile picture on LinkedIn's servers, as the latest scrape found it; null until a
-    /// scrape does. The link expires after a few weeks, so it may already be dead.
+    /// Their profile picture on LinkedIn's servers, as the latest scrape (or the page they were
+    /// added from) found it. The link expires after a few weeks, so it may already be dead.
     pub picture_url: Option<String>,
+    /// What they do, as the page they were added from showed it: "SR HR at Estarta Solutions".
+    pub headline: Option<String>,
+    /// Where they are, as that page showed it: "Cairo, Egypt".
+    pub location: Option<String>,
     pub created_at: i64,
     pub removed_at: Option<i64>,
 }
@@ -30,9 +34,55 @@ impl Lead {
             linkedin_url: row.get("linkedin_url")?,
             name: row.get("name")?,
             picture_url: row.get("picture_url")?,
+            headline: row.get("headline")?,
+            location: row.get("location")?,
             created_at: row.get("created_at")?,
             removed_at: row.get("removed_at")?,
         })
+    }
+}
+
+/// What a page shows about a person as they are added as a lead, any of it absent: the Chrome
+/// extension reads it from the LinkedIn or Apollo page it adds them from.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Details {
+    pub name: Option<String>,
+    /// What they do: "SR HR at Estarta Solutions".
+    pub headline: Option<String>,
+    /// Where they are: "Cairo, Egypt".
+    pub location: Option<String>,
+    /// Their profile picture's address on LinkedIn's servers.
+    pub picture_url: Option<String>,
+}
+
+/// One profile's [`Details`], as `add_leads` takes them alongside its list of profiles: the
+/// profile in any form [`canonical_url`] accepts, then what its page shows. Flat rather than
+/// nesting `Details`, which serde cannot combine with `deny_unknown_fields`.
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Seen {
+    /// The LinkedIn profile, as in `profiles`.
+    pub profile: String,
+    pub name: Option<String>,
+    /// What they do: "SR HR at Estarta Solutions".
+    pub headline: Option<String>,
+    /// Where they are: "Cairo, Egypt".
+    pub location: Option<String>,
+    /// Their profile picture's address on LinkedIn's servers.
+    pub picture_url: Option<String>,
+}
+
+impl Seen {
+    /// The profile, and the details to remember for it.
+    pub fn into_parts(self) -> (String, Details) {
+        let details = Details {
+            name: self.name,
+            headline: self.headline,
+            location: self.location,
+            picture_url: self.picture_url,
+        };
+        (self.profile, details)
     }
 }
 
@@ -137,6 +187,39 @@ impl<'a> Leads<'a> {
         self.db.connection().execute(
             "UPDATE leads SET name = ?2 WHERE id = ?1 AND name IS NULL",
             params![id, name],
+        )?;
+        Ok(())
+    }
+
+    /// Records what the page the lead was added from says about them, each detail only where
+    /// nothing is known yet: a run's findings, or an earlier page's, are kept. A blank detail
+    /// counts as none.
+    ///
+    /// | known before            | the page says                | after                        |
+    /// | ----------------------- | ---------------------------- | ---------------------------- |
+    /// | nothing                 | name "Nada", headline "HR"   | name "Nada", headline "HR"   |
+    /// | name "Nada Moussa"      | name "Nada", location "Egypt"| name "Nada Moussa", location "Egypt" |
+    /// | headline "HR"           | headline "  "                | headline "HR"                |
+    pub fn remember_details(&self, id: &str, details: &Details) -> rusqlite::Result<()> {
+        let given = |detail: &Option<String>| {
+            detail
+                .as_deref()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_string)
+        };
+        self.db.connection().execute(
+            "UPDATE leads
+             SET name = COALESCE(name, ?2), headline = COALESCE(headline, ?3),
+                 location = COALESCE(location, ?4), picture_url = COALESCE(picture_url, ?5)
+             WHERE id = ?1",
+            params![
+                id,
+                given(&details.name),
+                given(&details.headline),
+                given(&details.location),
+                given(&details.picture_url),
+            ],
         )?;
         Ok(())
     }
@@ -421,6 +504,44 @@ mod tests {
 
         let picture = db.leads().get(&lead.id).unwrap().unwrap().picture_url;
         assert_eq!(picture.as_deref(), Some("https://b"));
+    }
+
+    #[test]
+    fn fills_in_what_the_page_says_only_where_nothing_is_known() {
+        let db = Database::open_in_memory().unwrap();
+        let lead = db.leads().add("linkedin.com/in/nada").unwrap().unwrap();
+        db.leads().remember_name(&lead.id, "Nada Moussa").unwrap();
+
+        let page = Details {
+            name: Some("Nada".to_string()),
+            headline: Some(" SR HR at Estarta Solutions ".to_string()),
+            location: Some("   ".to_string()),
+            picture_url: None,
+        };
+        db.leads().remember_details(&lead.id, &page).unwrap();
+
+        let known = db.leads().get(&lead.id).unwrap().unwrap();
+        // The name a run found stays; the headline is new, trimmed; a blank location is none.
+        assert_eq!(known.name.as_deref(), Some("Nada Moussa"));
+        assert_eq!(
+            known.headline.as_deref(),
+            Some("SR HR at Estarta Solutions")
+        );
+        assert_eq!(known.location, None);
+
+        // A later page fills what is still missing, and changes nothing else.
+        let later = Details {
+            headline: Some("Recruiter".to_string()),
+            location: Some("Egypt".to_string()),
+            ..Details::default()
+        };
+        db.leads().remember_details(&lead.id, &later).unwrap();
+        let known = db.leads().get(&lead.id).unwrap().unwrap();
+        assert_eq!(
+            known.headline.as_deref(),
+            Some("SR HR at Estarta Solutions")
+        );
+        assert_eq!(known.location.as_deref(), Some("Egypt"));
     }
 
     #[test]

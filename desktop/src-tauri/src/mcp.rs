@@ -21,7 +21,7 @@ use crate::engagement::Revision;
 use crate::extension::Versions;
 use crate::models::activities::{FeedPage, FeedQuery, Kind};
 use crate::models::feedback::Note;
-use crate::models::leads::Lead;
+use crate::models::leads::{Lead, Seen};
 use crate::models::links::Link;
 use crate::models::proposals::{Proposal, Reaction, Status as ProposalStatus};
 use crate::models::scrapes::Source;
@@ -64,6 +64,11 @@ pub struct AddLeadsArgs {
     /// LinkedIn profile URLs, in any form (with or without https://, a country subdomain,
     /// tracking parameters, a trailing slash): "linkedin.com/in/jane-doe".
     pub profiles: Vec<String>,
+    /// What is already known about some of these profiles, e.g. from the page they are added
+    /// from: their name, headline, location and picture. Optional; fills only what the app does
+    /// not know yet.
+    #[serde(default)]
+    pub details: Vec<Seen>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -418,14 +423,14 @@ impl Server {
     }
 
     #[tool(
-        description = "Adds LinkedIn profiles to monitor. Returns the leads added (or already on the list) and the entries that were not LinkedIn profiles. Collection starts at the next run."
+        description = "Adds LinkedIn profiles to monitor, with what is already known about them if anything (`details`: name, headline, location, picture), so it shows before the first run. Returns the leads added (or already on the list) and the entries that were not LinkedIn profiles. Collection starts at the next run."
     )]
     async fn add_leads(
         &self,
         Parameters(args): Parameters<AddLeadsArgs>,
     ) -> Result<Json<Added>, String> {
         self.state
-            .add_leads(&args.profiles.join("\n"))
+            .add_seen_leads(&args.profiles.join("\n"), args.details)
             .map(Json)
             .map_err(message)
     }
@@ -1142,6 +1147,7 @@ mod tests {
         let Json(added) = server
             .add_leads(Parameters(AddLeadsArgs {
                 profiles: vec!["linkedin.com/in/jane".into(), "acme.com".into()],
+                details: Vec::new(),
             }))
             .await
             .unwrap();

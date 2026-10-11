@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Lead } from "@/desktop";
-import { addable, shortfall, tally, toggled, without } from "@/panel/people";
+import { addable, seen, shortfall, tally, toggled, without } from "@/panel/people";
 import type { Person } from "@/search";
 
 const person = (slug: string): Person => ({
@@ -17,8 +17,40 @@ const lead = (slug: string): Lead => ({
 	linkedinUrl: `https://www.linkedin.com/in/${slug}`,
 	name: null,
 	pictureUrl: null,
+	headline: null,
+	location: null,
 	createdAt: 1791000000000,
 	removedAt: null,
+});
+
+describe("seen", () => {
+	it("sends what the search shows about each person picked", () => {
+		const jane: Person = {
+			profile: "https://www.linkedin.com/in/jane",
+			name: "Jane Doe",
+			headline: "Recruiter at Acme",
+			location: "Cairo, Egypt",
+			picture: "https://media.licdn.com/jane.jpg",
+		};
+
+		expect(seen([jane.profile], [jane, person("john")])).toEqual([
+			{
+				profile: jane.profile,
+				name: "Jane Doe",
+				headline: "Recruiter at Acme",
+				location: "Cairo, Egypt",
+				pictureUrl: "https://media.licdn.com/jane.jpg",
+			},
+		]);
+	});
+
+	it("sends the address alone for a profile no longer on the page, or a page not read", () => {
+		const sam = "https://www.linkedin.com/in/sam";
+		const alone = { profile: sam, name: null, headline: null, location: null, pictureUrl: null };
+
+		expect(seen([sam], [person("jane")])).toEqual([alone]);
+		expect(seen([sam], null)).toEqual([alone]);
+	});
 });
 
 describe("addable", () => {
