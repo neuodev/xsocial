@@ -476,6 +476,9 @@ export const api = {
 	// (with a toast) until Publora is set up, or with Publora's reason.
 	approveProposal: (approval: { id: string; text: string; now: boolean }) =>
 		call(ProposalSchema, "approve_proposal", approval),
+	// A queued comment, back to review before it goes out; or published at once instead.
+	cancelProposal: (id: string) => call(ProposalSchema, "cancel_proposal", { id }),
+	publishProposalNow: (id: string) => call(ProposalSchema, "publish_proposal_now", { id }),
 	declineProposal: (id: string) => call(z.boolean(), "decline_proposal", { id }),
 	retryProposal: (id: string) => call(z.boolean(), "retry_proposal", { id }),
 	leadNotes: (leadId: string) => call(z.array(NoteSchema), "lead_feedback", { leadId }),

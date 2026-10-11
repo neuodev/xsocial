@@ -813,6 +813,33 @@ impl Server {
             .map_err(message)
     }
 
+    #[tool(
+        description = "Takes a queued comment out of the queue before it is published, back to the user's review with its choices. Refused once it is being published. Only when the user asks for it."
+    )]
+    async fn cancel_proposal(
+        &self,
+        Parameters(args): Parameters<ProposalArgs>,
+    ) -> Result<Json<Proposal>, String> {
+        self.state
+            .cancel_proposal(&args.proposal_id)
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "Publishes a queued comment on LinkedIn now, before its scheduled time and outside working hours, which needs Publora set up. Only when the user asks for it."
+    )]
+    async fn publish_proposal_now(
+        &self,
+        Parameters(args): Parameters<ProposalArgs>,
+    ) -> Result<Json<Proposal>, String> {
+        self.state
+            .publish_proposal_now(&args.proposal_id)
+            .await
+            .map(Json)
+            .map_err(message)
+    }
+
     #[tool(description = "Declines a proposal waiting for the user, or one that failed.")]
     async fn decline_proposal(
         &self,
@@ -1046,6 +1073,8 @@ mod tests {
             "add_link",
             "refresh_link",
             "remove_link",
+            "cancel_proposal",
+            "publish_proposal_now",
         ] {
             assert!(names.iter().any(|name| name == expected), "{expected}");
         }

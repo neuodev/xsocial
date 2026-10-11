@@ -733,6 +733,35 @@ impl AppState {
         }
     }
 
+    /// Takes a queued comment out of the queue, back to the user's review. Refused once it is on
+    /// its way to LinkedIn, or when it is not queued.
+    pub fn cancel_proposal(&self, id: &str) -> Result<Proposal, Error> {
+        if !self.db.proposals().unqueue(id)? {
+            return Err(Error(
+                "only a queued comment that is not already being published can be cancelled"
+                    .to_string(),
+            ));
+        }
+        (self.notify)();
+        self.proposal(id)
+    }
+
+    /// Publishes a queued comment on LinkedIn now, before its time and whatever the working
+    /// hours, as "Post now" does for one being approved. Needs Publora set up.
+    pub async fn publish_proposal_now(&self, id: &str) -> Result<Proposal, Error> {
+        let settings = self.db.settings();
+        if settings.publora_key()?.is_none() || settings.publora_platform()?.is_none() {
+            return Err(Error(
+                "set up publishing first: in Settings, save your Publora API key and choose the LinkedIn account".to_string(),
+            ));
+        }
+        if self.proposal(id)?.status != ProposalStatus::Queued {
+            return Err(Error("only a queued comment can be posted now".to_string()));
+        }
+        self.post_now(id).await?;
+        self.proposal(id)
+    }
+
     /// Turns a proposal down. False when it was not waiting for the user.
     pub fn decline_proposal(&self, id: &str) -> Result<bool, Error> {
         let declined = self.db.proposals().decline(id)?;
@@ -1273,6 +1302,34 @@ pub mod tests {
         assert!(error.0.starts_with("set up publishing first"));
         let proposal = app.db.proposals().get(&ids[1]).unwrap().unwrap();
         assert_eq!(proposal.status, ProposalStatus::Proposed);
+    }
+
+    #[tokio::test]
+    async fn cancels_a_queued_comment_back_to_review() {
+        let (app, ids) = with_proposals();
+        app.approve_proposal(&ids[0], "Well said!", false)
+            .await
+            .unwrap();
+
+        let back = app.cancel_proposal(&ids[0]).unwrap();
+
+        assert_eq!(back.status, ProposalStatus::Proposed);
+        assert!(app.cancel_proposal(&ids[0]).is_err());
+    }
+
+    // Like approving with "Post now": without Publora the queued comment stays queued.
+    #[tokio::test]
+    async fn refuses_to_publish_a_queued_comment_now_until_publishing_is_set_up() {
+        let (app, ids) = with_proposals();
+        app.approve_proposal(&ids[0], "Well said!", false)
+            .await
+            .unwrap();
+
+        let error = app.publish_proposal_now(&ids[0]).await.unwrap_err();
+
+        assert!(error.0.starts_with("set up publishing first"));
+        let proposal = app.db.proposals().get(&ids[0]).unwrap().unwrap();
+        assert_eq!(proposal.status, ProposalStatus::Queued);
     }
 
     #[test]

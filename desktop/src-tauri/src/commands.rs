@@ -72,6 +72,18 @@ pub async fn approve_proposal(
     state.approve_proposal(&id, &text, now).await
 }
 
+/// Takes a queued comment back to review, before it is published.
+#[tauri::command]
+pub async fn cancel_proposal(state: State<'_, Arc<AppState>>, id: String) -> Result<Proposal> {
+    state.cancel_proposal(&id)
+}
+
+/// Publishes a queued comment on LinkedIn now, before its time.
+#[tauri::command]
+pub async fn publish_proposal_now(state: State<'_, Arc<AppState>>, id: String) -> Result<Proposal> {
+    state.publish_proposal_now(&id).await
+}
+
 #[tauri::command]
 pub async fn decline_proposal(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
     state.decline_proposal(&id)

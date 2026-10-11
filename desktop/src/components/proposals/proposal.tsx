@@ -241,12 +241,43 @@ function PostNowLabel({ posting }: { posting: boolean }) {
 	return "Post now";
 }
 
-// What was approved, and when it publishes or published.
+// What was approved, and when it publishes or published; while it waits in the queue, what can
+// still be done about it.
 function Approved({ proposal }: { proposal: ProposalData }) {
 	return (
 		<div className="flex flex-col gap-2">
 			<When proposal={proposal} />
 			<ApprovedText text={proposal.text} />
+			<QueuedActions proposal={proposal} />
+		</div>
+	);
+}
+
+// A queued comment can still go out at once, skipping the queue and the hours, or come out of the
+// queue: Cancel takes it back to To review with its choices, to approve again or decline. Both
+// buttons hold still while it is being posted. The app refuses either once the publisher has
+// started sending it, which shows as a toast.
+function QueuedActions({ proposal }: { proposal: ProposalData }) {
+	const [posting, setPosting] = useState(false);
+	if (proposal.status !== "queued") return null;
+	async function postNow() {
+		setPosting(true);
+		await attempt(() => api.publishProposalNow(proposal.id));
+		setPosting(false);
+	}
+	return (
+		<div className="mt-2 flex flex-wrap gap-2">
+			<Button variant="primary" disabled={posting} onClick={postNow}>
+				<PostNowLabel posting={posting} />
+			</Button>
+			<Button
+				variant="ghost"
+				disabled={posting}
+				title="Take it out of the queue, back to To review"
+				onClick={() => attempt(() => api.cancelProposal(proposal.id))}
+			>
+				Cancel
+			</Button>
 		</div>
 	);
 }
