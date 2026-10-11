@@ -3,6 +3,7 @@ import { useState } from "react";
 
 import { api, attempt, type Lead, type Run, type Scrape, type Status } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
+import { Usage } from "@/components/runs/usage";
 import { clock, date, leadLabel, upcoming } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 
@@ -20,8 +21,8 @@ const STATUS_LABELS: Record<Run["status"], string> = {
 	failed: "Failed",
 };
 
-// The Runs screen: where the monitor stands and Run now, then the latest monitor runs; open one
-// to see each lead's scrapes and why any failed. The bar takes the rows' side padding (px-5), so
+// The Runs screen: where the monitor stands and Run now, what runs spent on Apify, then the
+// latest monitor runs; open one to see each lead's scrapes and why any failed. The bar takes the rows' side padding (px-5), so
 // its text and button line up with the rows' text and status.
 export function Runs({ status }: { status: Loaded<Status> }) {
 	const [leads] = useCommand(api.leads);
@@ -32,6 +33,7 @@ export function Runs({ status }: { status: Loaded<Status> }) {
 				<MonitorState status={status} />
 				<RunNow status={status} />
 			</div>
+			<Usage />
 			<RunList status={status} leads={leads} />
 		</Page>
 	);

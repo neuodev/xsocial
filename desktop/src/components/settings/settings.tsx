@@ -5,6 +5,7 @@ import { Snippet } from "@/components/common/snippet";
 import { Unavailable } from "@/components/common/unavailable";
 import { ClaudeCode } from "@/components/settings/agent";
 import { Appearance } from "@/components/settings/appearance";
+import { Budgets } from "@/components/settings/budgets";
 import { Card } from "@/components/settings/card";
 import { ChromeExtension } from "@/components/settings/extension";
 import { Instructions } from "@/components/settings/instructions";
@@ -14,7 +15,7 @@ import { Secret } from "@/components/settings/secret";
 import { Updates } from "@/components/settings/updates";
 import { type Loaded, useCommand } from "@/hooks/command";
 
-// The Settings screen: the Apify token, publishing through Publora, starting at login, what the
+// The Settings screen: the Apify token and what runs may spend there, publishing through Publora, starting at login, what the
 // AI engine knows about the user (their instructions and material), the window's theme, the AI
 // engine itself (which writes the proposals), connecting Claude Desktop, the Chrome extension, and
 // last, the app's version and its updates.
@@ -42,6 +43,7 @@ function Preferences({ status, onChanged }: { status: Loaded<Status>; onChanged:
 	return (
 		<>
 			<ApifyToken hint={status.data.apifyTokenHint} onChanged={onChanged} />
+			<Budgets status={status.data} onChanged={onChanged} />
 			<Publishing status={status.data} onChanged={onChanged} />
 			<LaunchAtLogin enabled={status.data.launchAtLogin} onChanged={onChanged} />
 		</>
@@ -53,7 +55,7 @@ function ApifyToken({ hint, onChanged }: { hint: string | null; onChanged: () =>
 	return (
 		<Card
 			title="Apify API token"
-			help="From console.apify.com, under Settings, then API & Integrations. Runs are billed to that account, about $2 per 1,000 activities collected."
+			help="From console.apify.com, under Settings, then API & Integrations. Runs are billed to that account, within the budget below."
 		>
 			<Secret
 				label="Apify API token"

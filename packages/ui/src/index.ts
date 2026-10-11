@@ -4,6 +4,7 @@
 // The styles come separately, once, from the app's entry: `import "@xsocial/ui/styles.css"`.
 export { Avatar } from "@/avatar";
 export { Button, IconButton } from "@/button";
+export { Chart, type Series } from "@/chart";
 export { Clamped } from "@/clamped";
 export { initials } from "@/initials";
 export { Logo, Mark } from "@/logo";
@@ -12,3 +13,4 @@ export { Page } from "@/page";
 export { Pill } from "@/pill";
 export { type Option, Select } from "@/select";
 export { Skeleton } from "@/skeleton";
+export { Switch } from "@/switch";

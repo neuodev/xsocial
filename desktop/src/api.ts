@@ -129,6 +129,11 @@ const StatusSchema = z.strictObject({
 	// saved. The token itself never reaches the window.
 	apifyTokenHint: z.string().nullable(),
 	launchAtLogin: z.boolean(),
+	// Whether runs collect the leads' comments as well as their posts; off until turned on.
+	collectComments: z.boolean(),
+	// The most posts, and comments, one run may collect across every lead: Apify stops it there.
+	postsBudget: z.int(),
+	commentsBudget: z.int(),
 	// The saved Publora API key with its middle hidden; null when none is saved. The key itself
 	// never reaches the window.
 	publoraKeyHint: z.string().nullable(),
@@ -150,6 +155,42 @@ const StatusSchema = z.strictObject({
 });
 
 export type Status = z.infer<typeof StatusSchema>;
+
+// The sources a run collects, each with its own budget (src-tauri/src/budget.rs).
+export type Source = "posts" | "comments";
+
+// One day of one source on the usage chart, in items as HarvestAPI bills them.
+const DaySchema = z.strictObject({
+	// The local date, "2026-10-11".
+	date: z.string(),
+	// Items Apify returned, each billed.
+	used: z.int(),
+	// Items the budget allows a day: the budget per run times the runs a day; 0 while off.
+	budget: z.int(),
+	// Items the runs would have returned without a budget; estimated when one was cut short.
+	demand: z.int(),
+	// What Apify charged that day, in US dollars.
+	costUsd: z.number(),
+});
+
+export type Day = z.infer<typeof DaySchema>;
+
+const SourceUsageSchema = z.strictObject({
+	enabled: z.boolean(),
+	// The most items one run may collect, across every lead.
+	budget: z.int(),
+	// Oldest first, today last.
+	days: z.array(DaySchema),
+});
+
+export type SourceUsage = z.infer<typeof SourceUsageSchema>;
+
+const UsageSchema = z.strictObject({
+	posts: SourceUsageSchema,
+	comments: SourceUsageSchema,
+});
+
+export type Usage = z.infer<typeof UsageSchema>;
 
 // A LinkedIn account connected to the user's Publora account (src-tauri/src/publora.rs).
 const LinkedinSchema = z.strictObject({
@@ -393,6 +434,11 @@ export const api = {
 	installUpdate: () => call(z.null(), "install_update"),
 	setApifyToken: (token: string) => call(z.null(), "set_apify_token", { token }),
 	setLaunchAtLogin: (enabled: boolean) => call(z.null(), "set_launch_at_login", { enabled }),
+	// What runs spent on Apify over the last `days` days, today included.
+	usage: (days: number) => call(UsageSchema, "usage", { days }),
+	setCollectComments: (enabled: boolean) => call(z.null(), "set_collect_comments", { enabled }),
+	// Between 1 and 10,000 items; a toast says why otherwise.
+	setBudget: (budget: { source: Source; items: number }) => call(z.null(), "set_budget", budget),
 	setPubloraKey: (key: string) => call(z.null(), "set_publora_key", { key }),
 	// Asks Publora, so it fails (with a toast) while the key is missing or wrong.
 	publoraConnections: () => call(z.array(LinkedinSchema), "publora_connections"),

@@ -33,6 +33,28 @@ export function shortDate(ms: number): string {
 	return shortDateFormat.format(ms);
 }
 
+// A local calendar date as the native side writes it, "2026-10-11", read short: "Oct 11". Read
+// as local midnight, not UTC, so it never shows as the day before west of Greenwich. Anything
+// else stays as it is.
+export function calendarDay(day: string): string {
+	const [year, month, date] = day.split("-").map(Number);
+	if (year === undefined || month === undefined || date === undefined) return day;
+	if ([year, month, date].some(Number.isNaN)) return day;
+	return shortDateFormat.format(new Date(year, month - 1, date));
+}
+
+const countFormat = new Intl.NumberFormat();
+
+// A count with its thousands grouped: 1240 -> "1,240".
+export function count(value: number): string {
+	return countFormat.format(value);
+}
+
+// US dollars to the cent: 2.481 -> "$2.48", 0 -> "$0.00".
+export function dollars(value: number): string {
+	return `$${value.toFixed(2)}`;
+}
+
 // The time of day: "1:00 PM".
 export function clock(ms: number): string {
 	return clockFormat.format(ms);
