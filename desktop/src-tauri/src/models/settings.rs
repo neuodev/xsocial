@@ -4,6 +4,7 @@
 use rusqlite::{OptionalExtension, params};
 
 use crate::db::Database;
+use crate::models::scrapes::Source;
 use crate::models::text_enum;
 
 /// A setting's key in the table.
@@ -14,6 +15,9 @@ enum Setting {
     PubloraKey,
     PubloraPlatform,
     Instructions,
+    CollectComments,
+    PostsBudget,
+    CommentsBudget,
 }
 
 text_enum!(Setting {
@@ -22,7 +26,18 @@ text_enum!(Setting {
     PubloraKey => "publora-key",
     PubloraPlatform => "publora-platform",
     Instructions => "instructions",
+    CollectComments => "collect-comments",
+    PostsBudget => "posts-budget",
+    CommentsBudget => "comments-budget",
 });
+
+/// The items one run may collect from one source until the user sets another budget: 100 posts
+/// is about $0.20, so two runs a day for a month come to about $12, inside Apify's Starter plan.
+pub const DEFAULT_BUDGET: u32 = 100;
+
+/// The largest budget the user may set: 10,000 items, about $20 for a single run, so a typo
+/// cannot spend a month's credit at once.
+pub const MAX_BUDGET: u32 = 10_000;
 
 pub struct Settings<'a> {
     db: &'a Database,
@@ -111,6 +126,33 @@ impl<'a> Settings<'a> {
         }
     }
 
+    /// Whether runs collect the leads' comments as well as their posts. Off until turned on:
+    /// most leads rarely comment, and comments cost as much per item as posts.
+    pub fn collect_comments(&self) -> rusqlite::Result<bool> {
+        Ok(self.get(Setting::CollectComments)?.as_deref() == Some("true"))
+    }
+
+    pub fn set_collect_comments(&self, enabled: bool) -> rusqlite::Result<()> {
+        self.set(
+            Setting::CollectComments,
+            if enabled { "true" } else { "false" },
+        )
+    }
+
+    /// The most items one run may collect from `source`, across every lead: [`DEFAULT_BUDGET`]
+    /// until the user sets one. A saved value that is not a number reads as the default.
+    pub fn budget(&self, source: Source) -> rusqlite::Result<u32> {
+        let saved = self.get(budget_key(source))?;
+        Ok(saved
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(DEFAULT_BUDGET))
+    }
+
+    /// Saves the budget of `source`; the caller checks it is within 1 and [`MAX_BUDGET`].
+    pub fn set_budget(&self, source: Source, items: u32) -> rusqlite::Result<()> {
+        self.set(budget_key(source), &items.to_string())
+    }
+
     fn get(&self, key: Setting) -> rusqlite::Result<Option<String>> {
         self.db
             .connection()
@@ -135,6 +177,32 @@ impl<'a> Settings<'a> {
             .execute("DELETE FROM settings WHERE key = ?1", [key])?;
         Ok(())
     }
+}
+
+// The setting holding a source's budget. Reactions are no longer collected, so they share the
+// comments' budget rather than having a key of their own.
+fn budget_key(source: Source) -> Setting {
+    match source {
+        Source::Posts => Setting::PostsBudget,
+        Source::Comments | Source::Reactions => Setting::CommentsBudget,
+    }
+}
+
+/// Why `items` cannot be a run's budget, or `None` when it can.
+///
+/// | items  | result                      |
+/// | ------ | --------------------------- |
+/// | 100    | `None`                      |
+/// | 0      | at least 1                  |
+/// | 10,001 | at most 10,000              |
+pub fn check_budget(items: u32) -> Option<String> {
+    if items == 0 {
+        return Some("a budget is at least 1 item".to_string());
+    }
+    if items > MAX_BUDGET {
+        return Some(format!("a budget is at most {MAX_BUDGET} items per run"));
+    }
+    None
 }
 
 /// Why `token` cannot be an Apify API token, or `None` when it could be. Only what is plainly
@@ -182,8 +250,45 @@ pub fn hint(secret: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_apify_token, hint};
+    use super::{DEFAULT_BUDGET, check_apify_token, check_budget, hint};
     use crate::db::Database;
+    use crate::models::scrapes::Source;
+
+    #[test]
+    fn collects_comments_only_once_turned_on() {
+        let db = Database::open_in_memory().unwrap();
+        assert!(!db.settings().collect_comments().unwrap());
+
+        db.settings().set_collect_comments(true).unwrap();
+        assert!(db.settings().collect_comments().unwrap());
+
+        db.settings().set_collect_comments(false).unwrap();
+        assert!(!db.settings().collect_comments().unwrap());
+    }
+
+    #[test]
+    fn keeps_a_budget_per_source() {
+        let db = Database::open_in_memory().unwrap();
+        assert_eq!(db.settings().budget(Source::Posts).unwrap(), DEFAULT_BUDGET);
+        assert_eq!(
+            db.settings().budget(Source::Comments).unwrap(),
+            DEFAULT_BUDGET
+        );
+
+        db.settings().set_budget(Source::Posts, 250).unwrap();
+        db.settings().set_budget(Source::Comments, 40).unwrap();
+
+        assert_eq!(db.settings().budget(Source::Posts).unwrap(), 250);
+        assert_eq!(db.settings().budget(Source::Comments).unwrap(), 40);
+    }
+
+    #[test]
+    fn refuses_a_budget_out_of_bounds() {
+        assert_eq!(check_budget(1), None);
+        assert_eq!(check_budget(10_000), None);
+        assert!(check_budget(0).is_some());
+        assert!(check_budget(10_001).is_some());
+    }
 
     #[test]
     fn refuses_what_is_plainly_not_an_apify_token() {
