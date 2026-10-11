@@ -81,6 +81,9 @@ export type Desktop = {
 	// Whether the connection is gone (the app quit, or never answered); a closed one is
 	// replaced by a new `connect()`.
 	closed: () => boolean;
+	// Ends the connection, so Chrome stops the host it started; for callers that only need it
+	// for a moment (the service worker's visit.ts), unlike the panel, which keeps its own.
+	close: () => void;
 	// Reports this extension's version (its manifest's) and hears whether the app works with it.
 	checkVersion: () => Promise<Versions>;
 	// Every lead on the list, removed ones left out.
@@ -148,6 +151,11 @@ export function connect(): Desktop {
 
 	return {
 		closed: () => closed !== null,
+		// Chrome reports no `onDisconnect` to the side that disconnects, so it is marked here.
+		close: () => {
+			port.disconnect();
+			closed = new Error("The connection to the Xsocial app was closed.");
+		},
 		checkVersion: async () => {
 			const version = chrome.runtime.getManifest().version;
 			return VersionsSchema.parse(await call("check_extension", { version }));

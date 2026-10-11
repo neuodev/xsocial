@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 
 // The tab the panel sits beside: the active tab of the panel's window. Chrome only gives the
-// extension the URL and title of LinkedIn tabs (its host permission), so on any other site
-// both are undefined. `id` is Chrome's, for reading the page (snapshot.ts); undefined only when
+// extension the URL and title of LinkedIn and Apollo tabs (its host permissions), so on any
+// other site both are undefined. `id` is Chrome's, for reading the page (snapshot.ts); undefined only when
 // the window has no tab.
 export type Tab = { id: number | undefined; url: string | undefined; title: string | undefined };
 

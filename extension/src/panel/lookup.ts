@@ -2,6 +2,7 @@ import { type Result, safeAsync } from "@xsocial/common";
 import { useCallback, useEffect, useState } from "react";
 
 import type { Lead } from "@/desktop";
+import { onLeadAdded } from "@/messages";
 import { type Blocked, blocked, desktop } from "@/panel/connection";
 
 // Where the profile stands with the app:
@@ -41,7 +42,8 @@ async function lookUp(profile: string): Promise<Lookup> {
 	return settled(await safeAsync(() => desktop().findLead(profile)));
 }
 
-// Looks the profile up on mount, and again on `retry`; `add` puts it on the list. The caller
+// Looks the profile up on mount, again on `retry`, and again when the service worker adds it on
+// its own (auto-add, visit.ts); `add` puts it on the list. The caller
 // keys its component by profile, so another profile gets a fresh hook rather than a stale
 // answer arriving late.
 export function useLookup(profile: string) {
@@ -60,6 +62,15 @@ export function useLookup(profile: string) {
 	useEffect(() => {
 		void find();
 	}, [find]);
+
+	// Without the skeleton in between: the card goes straight from "not a lead" to the lead.
+	useEffect(
+		() =>
+			onLeadAdded((added) => {
+				if (added === profile) void lookUp(profile).then(setLookup);
+			}),
+		[profile],
+	);
 
 	return { lookup, add, retry: find };
 }
