@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use url::Url;
 
 use crate::models::activities::Kind;
+use crate::models::proposals::Reaction;
 
 const API: &str = "https://api.publora.com/api/v1";
 
@@ -110,6 +111,28 @@ struct CreatedComment {
     comment_urn: String,
 }
 
+/// A reaction as Publora (and LinkedIn's API) names it, which differs from the name LinkedIn
+/// shows for four of the six:
+///
+/// | LinkedIn shows | API           |
+/// | -------------- | ------------- |
+/// | Like           | LIKE          |
+/// | Celebrate      | PRAISE        |
+/// | Support        | APPRECIATION  |
+/// | Love           | EMPATHY       |
+/// | Insightful     | INTEREST      |
+/// | Funny          | ENTERTAINMENT |
+pub fn reaction_type(reaction: Reaction) -> &'static str {
+    match reaction {
+        Reaction::Like => "LIKE",
+        Reaction::Celebrate => "PRAISE",
+        Reaction::Support => "APPRECIATION",
+        Reaction::Love => "EMPATHY",
+        Reaction::Insightful => "INTEREST",
+        Reaction::Funny => "ENTERTAINMENT",
+    }
+}
+
 // A repost's answer: `{ "reshare": { "id": "urn:li:share:…" } }`. Not strict: only the id is
 // read, and Publora may add fields.
 #[derive(Deserialize)]
@@ -166,23 +189,43 @@ impl Publora {
         Ok(created.comment.comment_urn)
     }
 
-    /// Likes the post `posted_id` as the LinkedIn connection `platform_id`. A post the account
-    /// has already reacted to (409, `REACTION_ALREADY_EXISTS`) counts as liked: the user sees
-    /// the reaction on LinkedIn either way.
-    pub async fn like(&self, platform_id: &str, posted_id: &str) -> Result<(), Error> {
+    /// Reacts to the post `posted_id` with `reaction` as the LinkedIn connection `platform_id`,
+    /// in place of any reaction the account gave it. LinkedIn keeps one reaction per account and
+    /// post, and refuses a second (409, `REACTION_ALREADY_EXISTS`), so the one there is taken
+    /// back first, then the new one given.
+    pub async fn react(
+        &self,
+        platform_id: &str,
+        posted_id: &str,
+        reaction: Reaction,
+    ) -> Result<(), Error> {
         let body = json!({
             "postedId": posted_id,
             "platformId": platform_id,
-            "reactionType": "LIKE",
+            "reactionType": reaction_type(reaction),
         });
+        let given = || {
+            self.http
+                .post(format!("{API}/linkedin-reactions"))
+                .json(&body)
+        };
+        match self.send::<Value>(given()).await {
+            Err(Error::Status { code: 409, .. }) => {
+                self.unreact(platform_id, posted_id).await?;
+                self.send::<Value>(given()).await.map(|_| ())
+            }
+            other => other.map(|_| ()),
+        }
+    }
+
+    /// Takes back the reaction the connection `platform_id` gave the post `posted_id`.
+    pub async fn unreact(&self, platform_id: &str, posted_id: &str) -> Result<(), Error> {
+        let body = json!({ "postedId": posted_id, "platformId": platform_id });
         let request = self
             .http
-            .post(format!("{API}/linkedin-reactions"))
+            .delete(format!("{API}/linkedin-reactions"))
             .json(&body);
-        match self.send::<Value>(request).await {
-            Ok(_) | Err(Error::Status { code: 409, .. }) => Ok(()),
-            Err(error) => Err(error),
-        }
+        self.send::<Value>(request).await.map(|_| ())
     }
 
     /// Reposts the post `parent` as the LinkedIn connection `platform_id`, with no text of its
@@ -409,6 +452,31 @@ mod tests {
         assert_eq!(
             created.comment.comment_urn,
             "urn:li:comment:(urn:li:activity:1,7516)"
+        );
+    }
+
+    // The names docs.publora.com/endpoints/linkedin-reactions accepts.
+    #[test]
+    fn names_each_reaction_as_the_api_does() {
+        let all = [
+            Reaction::Like,
+            Reaction::Celebrate,
+            Reaction::Support,
+            Reaction::Love,
+            Reaction::Insightful,
+            Reaction::Funny,
+        ];
+
+        assert_eq!(
+            all.map(reaction_type),
+            [
+                "LIKE",
+                "PRAISE",
+                "APPRECIATION",
+                "EMPATHY",
+                "INTEREST",
+                "ENTERTAINMENT"
+            ]
         );
     }
 

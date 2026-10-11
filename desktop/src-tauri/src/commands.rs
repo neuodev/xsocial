@@ -26,7 +26,7 @@ use crate::models::feedback::Note;
 use crate::models::leads::Lead;
 use crate::models::links::Link;
 use crate::models::messages::Message;
-use crate::models::proposals::{Proposal, Status as ProposalStatus};
+use crate::models::proposals::{Proposal, Reaction, Status as ProposalStatus};
 use crate::models::scrapes::{Scrape, Source};
 // Publora's LinkedIn connection, renamed apart from MCP's `Connection` above.
 use crate::publora::Connection as Linkedin;
@@ -84,10 +84,21 @@ pub async fn publish_proposal_now(state: State<'_, Arc<AppState>>, id: String) -
     state.publish_proposal_now(&id).await
 }
 
-/// Likes the lead's post a proposal answers, on LinkedIn at once.
+/// Reacts to the lead's post a proposal answers, on LinkedIn at once, in place of any reaction
+/// given before.
 #[tauri::command]
-pub async fn like_proposal(state: State<'_, Arc<AppState>>, id: String) -> Result<Proposal> {
-    state.like_proposal(&id).await
+pub async fn react_proposal(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+    reaction: Reaction,
+) -> Result<Proposal> {
+    state.react_proposal(&id, reaction).await
+}
+
+/// Takes back the user's reaction to the lead's post a proposal answers.
+#[tauri::command]
+pub async fn unreact_proposal(state: State<'_, Arc<AppState>>, id: String) -> Result<Proposal> {
+    state.unreact_proposal(&id).await
 }
 
 /// Reposts the lead's post a proposal answers, on LinkedIn at once.

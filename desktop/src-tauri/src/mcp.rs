@@ -23,7 +23,7 @@ use crate::models::activities::{FeedPage, FeedQuery, Kind};
 use crate::models::feedback::Note;
 use crate::models::leads::Lead;
 use crate::models::links::Link;
-use crate::models::proposals::{Proposal, Status as ProposalStatus};
+use crate::models::proposals::{Proposal, Reaction, Status as ProposalStatus};
 use crate::models::scrapes::Source;
 use crate::publora::Connection as Linkedin;
 use crate::state::{Added, AppState, Error, ProposalCard, RunDetails, Status, Usage};
@@ -252,6 +252,15 @@ pub struct ApproveArgs {
     /// Publish at once instead of a random 20 to 90 minutes after the comments already
     /// queued. Only when the user asks for it.
     pub now: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReactArgs {
+    /// The proposal's id, from list_proposals.
+    pub proposal_id: String,
+    /// The reaction, as LinkedIn names it: like, celebrate, support, love, insightful or funny.
+    pub reaction: Reaction,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -841,14 +850,28 @@ impl Server {
     }
 
     #[tool(
-        description = "Likes the lead's post a proposal answers, on LinkedIn at once through Publora. A post still in review is settled by it, without a comment. Only for a post, not a reply, and only when the user asks for it."
+        description = "Reacts to the lead's post a proposal answers (like, celebrate, support, love, insightful or funny), on LinkedIn at once through Publora, in place of any reaction given before. A post still in review is settled by it, without a comment. Only for a post, not a reply, and only when the user asks for it."
     )]
-    async fn like_proposal(
+    async fn react_proposal(
+        &self,
+        Parameters(args): Parameters<ReactArgs>,
+    ) -> Result<Json<Proposal>, String> {
+        self.state
+            .react_proposal(&args.proposal_id, args.reaction)
+            .await
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "Takes back the user's reaction to the lead's post a proposal answers, on LinkedIn at once through Publora. Only when the user asks for it."
+    )]
+    async fn unreact_proposal(
         &self,
         Parameters(args): Parameters<ProposalArgs>,
     ) -> Result<Json<Proposal>, String> {
         self.state
-            .like_proposal(&args.proposal_id)
+            .unreact_proposal(&args.proposal_id)
             .await
             .map(Json)
             .map_err(message)
@@ -1103,7 +1126,8 @@ mod tests {
             "remove_link",
             "cancel_proposal",
             "publish_proposal_now",
-            "like_proposal",
+            "react_proposal",
+            "unreact_proposal",
             "repost_proposal",
         ] {
             assert!(names.iter().any(|name| name == expected), "{expected}");

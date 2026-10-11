@@ -24,7 +24,7 @@ use crate::db::Database;
 use crate::knowledge::{self, Knowledge};
 use crate::models::activities::{Activity, FeedQuery, Kind as ActivityKind};
 use crate::models::feedback::Note;
-use crate::models::proposals::{Action, Kind, Status, Written};
+use crate::models::proposals::{Kind, Status, Suggestion, Written};
 use crate::prompt::{Section, compose, render, section};
 
 /// How many of the lead's recent activities Claude reads besides the one it answers: enough to
@@ -427,15 +427,66 @@ const SUMMARY: &str = "Before anything else, for the user to grasp the post at a
                        the post's language. Keep English terms the post uses, such as AI. For a \
                        repost, what the shared post is about.";
 
-/// What Claude reads about the `action` it suggests for a post, last, once it has written its
+/// What Claude reads about the `suggestion` it makes for a post, last, once it has written its
 /// comments and knows whether any is worth posting. In the schema, as [`SUMMARY`] is.
-const ACTION: &str = "Last, what the user should do with this post, whatever you wrote above: \
-                      \"comment\" when one of your choices can start a real conversation with \
-                      this lead; \"like\" when the post only deserves a nod, such as news of a \
-                      job, a milestone, thanks, or a post a comment would add nothing to; \
-                      \"repost\" when the post is worth showing to the user's own network: \
-                      useful to their audience and in their field. In actionRationale, say why \
-                      in one short line of English, for the user.";
+const SUGGESTION: &str = "Last, what the user should do with this post, whatever you wrote \
+                          above. \"comment\" when one of your choices can start a real \
+                          conversation with this lead. \"react\" when the post only deserves a \
+                          reaction, with the one LinkedIn members would give it: \"like\" for a \
+                          nod, \"celebrate\" for news of a job or a milestone, \"support\" for \
+                          hard news or a cause, \"love\" for something heartfelt, \"insightful\" \
+                          for a sharp idea, \"funny\" for humour. \"repost\" when the post is \
+                          worth showing to the user's own network: useful to their audience and \
+                          in their field. Start with `reason`: why, in one short line of English, \
+                          for the user.";
+
+/// The reactions Claude may suggest, as `Reaction` stores them.
+const REACTIONS: [&str; 6] = [
+    "like",
+    "celebrate",
+    "support",
+    "love",
+    "insightful",
+    "funny",
+];
+
+/// The schema of a suggestion: one object per action, each closed, so a reaction comes only with
+/// `react` and a suggestion is exactly one of
+///
+/// ```json
+/// { "reason": "…", "action": "react", "reaction": "celebrate" }
+/// { "reason": "…", "action": "repost" }
+/// { "reason": "…", "action": "comment" }
+/// ```
+///
+/// `reason` first, so Claude reasons before it decides. `anyOf` rather than `oneOf`: the
+/// branches cannot overlap anyway (each fixes `action`), and structured outputs support it.
+fn suggestion_schema() -> Value {
+    let reason = json!({ "type": "string", "minLength": 1 });
+    let branch = |action: &str, reaction: Option<Value>| {
+        let mut properties = serde_json::Map::new();
+        properties.insert("reason".to_string(), reason.clone());
+        properties.insert("action".to_string(), json!({ "const": action }));
+        if let Some(reaction) = reaction {
+            properties.insert("reaction".to_string(), reaction);
+        }
+        let required: Vec<&String> = properties.keys().collect();
+        json!({
+            "type": "object",
+            "properties": properties,
+            "required": required,
+            "additionalProperties": false,
+        })
+    };
+    json!({
+        "description": SUGGESTION,
+        "anyOf": [
+            branch("react", Some(json!({ "enum": REACTIONS }))),
+            branch("repost", None),
+            branch("comment", None),
+        ],
+    })
+}
 
 /// The JSON Schema of Claude's answer, ARQ-ordered: it reasons before it writes and checks
 /// after, the way aguru's writers do.
@@ -450,8 +501,8 @@ const ACTION: &str = "Last, what the user should do with this post, whatever you
 ///    all required, so Claude must consider each against what it just wrote.
 /// 3. `pickRationale`, then `pick`: the number of the choice it would post. A number rather than
 ///    a flag on each choice, so there is always exactly one.
-/// 4. `actionRationale`, then `action`, only when `summarize` (a post): whether the post
-///    deserves a comment, or only a like or a repost ([`ACTION`]). Last, once Claude has
+/// 4. `suggestion`, only when `summarize` (a post): whether the post deserves a comment, or only
+///    a reaction or a repost, as a strict union ([`suggestion_schema`]). Last, once Claude has
 ///    written the comments and can judge them.
 pub fn schema(checks: &[Check], summarize: bool) -> Value {
     let check_properties: serde_json::Map<String, Value> = checks
@@ -546,22 +597,11 @@ pub fn schema(checks: &[Check], summarize: bool) -> Value {
             json!({ "type": "integer", "minimum": 1, "maximum": 3 }),
         ),
     ];
-    let action = summarize.then(|| {
-        [
-            (
-                "actionRationale".to_string(),
-                json!({ "type": "string", "minLength": 1, "description": ACTION }),
-            ),
-            (
-                "action".to_string(),
-                json!({ "type": "string", "enum": ["like", "repost", "comment"] }),
-            ),
-        ]
-    });
+    let suggestion = summarize.then(|| ("suggestion".to_string(), suggestion_schema()));
     let properties: serde_json::Map<String, Value> = summary
         .into_iter()
         .chain(rest.map(|(key, property)| (key.to_string(), property)))
-        .chain(action.into_iter().flatten())
+        .chain(suggestion)
         .collect();
     let required: Vec<&String> = properties.keys().collect();
     json!({
@@ -587,11 +627,10 @@ struct Answer {
     #[allow(dead_code)]
     pick_rationale: String,
     pick: usize,
-    /// Asked for a post only ([`schema`]), as `summary` is.
+    /// Asked for a post only ([`schema`]), as `summary` is. Read straight into the union, which
+    /// refuses any other shape.
     #[serde(default)]
-    action_rationale: Option<String>,
-    #[serde(default)]
-    action: Option<String>,
+    suggestion: Option<Suggestion>,
 }
 
 #[derive(Deserialize)]
@@ -649,7 +688,7 @@ pub struct Proposed {
     /// What the post is about, in Arabic; `None` for a reply.
     pub summary: Option<String>,
     /// What Claude suggests doing with the post, and why; `None` for a reply.
-    pub suggestion: Option<(Action, String)>,
+    pub suggestion: Option<Suggestion>,
     /// The three choices, the pick marked.
     pub choices: Vec<Written>,
 }
@@ -695,11 +734,7 @@ pub fn read(answer: Value, checks: &[Check], summarize: bool) -> Result<Proposed
         .map(|choice| (choice.text, choice.reason))
         .collect();
     let choices = choices(texts, answer.pick)?;
-    let suggestion = suggestion(
-        answer.action.as_deref(),
-        answer.action_rationale.as_deref(),
-        summarize,
-    )?;
+    let suggestion = suggestion(answer.suggestion, summarize)?;
     Ok(Proposed {
         summary,
         suggestion,
@@ -707,37 +742,36 @@ pub fn read(answer: Value, checks: &[Check], summarize: bool) -> Result<Proposed
     })
 }
 
-/// The action Claude suggests for a post and its reason, trimmed, when one was asked for
-/// (`post`, the `summarize` given to [`schema`]); `None` for a reply.
+/// The suggestion to store, its reason trimmed, when one was asked for (`post`, the `summarize`
+/// given to [`schema`]); `None` for a reply. Its shape was checked when the answer was read: an
+/// unknown action or reaction, a reaction on anything but `react`, or an extra field fails it.
 ///
-/// | action, reason, post         | result                                   |
-/// | ---------------------------- | ---------------------------------------- |
-/// | `"like"`, `" A milestone. "`, true | `Some((Like, "A milestone."))`     |
-/// | `None`, `None`, false        | `None`                                   |
-/// | `None` or a blank reason, true | `Err("the post has no suggested action")` |
-/// | `"share"`, …, true           | `Err("\"share\" is not like, repost or comment")` |
-/// | `"like"`, …, false           | `Err("a reply has no suggested action")` |
-fn suggestion(
-    action: Option<&str>,
-    reason: Option<&str>,
-    post: bool,
-) -> Result<Option<(Action, String)>, String> {
-    let reason = reason.map(str::trim).filter(|reason| !reason.is_empty());
-    match (action, reason, post) {
-        (None, None, false) => Ok(None),
-        (Some(_), _, false) | (_, Some(_), false) => {
-            Err("a reply has no suggested action".to_string())
-        }
-        (None, _, true) | (_, None, true) => Err("the post has no suggested action".to_string()),
-        (Some(action), Some(reason), true) => {
-            let action = match action {
-                "like" => Action::Like,
-                "repost" => Action::Repost,
-                "comment" => Action::Comment,
-                other => return Err(format!("\"{other}\" is not like, repost or comment")),
-            };
-            Ok(Some((action, reason.to_string())))
-        }
+/// | suggestion, post                                       | result                          |
+/// | ------------------------------------------------------ | ------------------------------- |
+/// | `react` `celebrate`, reason `" A milestone. "`, true   | the same, reason `"A milestone."` |
+/// | none, false                                            | `None`                          |
+/// | none, or a blank reason, true                          | `Err("the post has no suggestion")` |
+/// | any, false                                             | `Err("a reply has no suggestion")` |
+fn suggestion(suggestion: Option<Suggestion>, post: bool) -> Result<Option<Suggestion>, String> {
+    let trimmed = suggestion
+        .map(|suggestion| match suggestion {
+            Suggestion::React { reaction, reason } => Suggestion::React {
+                reaction,
+                reason: reason.trim().to_string(),
+            },
+            Suggestion::Repost { reason } => Suggestion::Repost {
+                reason: reason.trim().to_string(),
+            },
+            Suggestion::Comment { reason } => Suggestion::Comment {
+                reason: reason.trim().to_string(),
+            },
+        })
+        .filter(|suggestion| !suggestion.reason().is_empty());
+    match (trimmed, post) {
+        (None, false) => Ok(None),
+        (Some(_), false) => Err("a reply has no suggestion".to_string()),
+        (None, true) => Err("the post has no suggestion".to_string()),
+        (Some(suggestion), true) => Ok(Some(suggestion)),
     }
 }
 
@@ -902,8 +936,8 @@ pub async fn write(db: &Database, knowledge: &Knowledge, proposal_id: &str) -> R
     if let Some(summary) = &proposed.summary {
         db.activities().summarize(&activity.id, summary)?;
     }
-    if let Some((action, reason)) = &proposed.suggestion {
-        db.proposals().suggest(&proposal.id, *action, reason)?;
+    if let Some(suggestion) = &proposed.suggestion {
+        db.proposals().suggest(&proposal.id, suggestion)?;
     }
     Ok(db.proposals().propose(&proposal.id, &proposed.choices)?)
 }
@@ -934,6 +968,7 @@ async fn ask_until_read(
 mod tests {
     use super::*;
     use crate::models::activities::Target;
+    use crate::models::proposals::Reaction;
 
     fn activity(kind: ActivityKind, text: Option<&str>) -> Activity {
         Activity {
@@ -1181,25 +1216,65 @@ mod tests {
                 "choices",
                 "pickRationale",
                 "pick",
-                "actionRationale",
-                "action"
+                "suggestion"
             ]
         );
-        assert_eq!(schema["required"].as_array().unwrap().len(), 8);
+        assert_eq!(schema["required"].as_array().unwrap().len(), 7);
         assert_eq!(schema["properties"]["summary"]["description"], SUMMARY);
+    }
+
+    // A strict union: one closed object per action, a reaction only on `react`, reason first.
+    #[test]
+    fn asks_for_the_suggestion_as_a_strict_union() {
+        let schema = schema(&checks(&[], false), true);
+
+        let branches = schema["properties"]["suggestion"]["anyOf"]
+            .as_array()
+            .unwrap();
+        let shapes: Vec<(Value, Vec<&str>)> = branches
+            .iter()
+            .map(|branch| {
+                assert_eq!(branch["additionalProperties"], false);
+                assert_eq!(
+                    branch["required"],
+                    json!(
+                        branch["properties"]
+                            .as_object()
+                            .unwrap()
+                            .keys()
+                            .collect::<Vec<_>>()
+                    )
+                );
+                let keys = branch["properties"]
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .map(String::as_str)
+                    .collect();
+                (branch["properties"]["action"]["const"].clone(), keys)
+            })
+            .collect();
         assert_eq!(
-            schema["properties"]["action"]["enum"],
-            json!(["like", "repost", "comment"])
+            shapes,
+            [
+                (json!("react"), vec!["reason", "action", "reaction"]),
+                (json!("repost"), vec!["reason", "action"]),
+                (json!("comment"), vec!["reason", "action"]),
+            ]
+        );
+        assert_eq!(
+            branches[0]["properties"]["reaction"]["enum"],
+            json!(REACTIONS)
         );
     }
 
     #[test]
-    fn asks_a_reply_for_neither_a_summary_nor_an_action() {
+    fn asks_a_reply_for_neither_a_summary_nor_a_suggestion() {
         let schema = schema(&checks(&[], false), false);
 
         let properties = schema["properties"].as_object().unwrap();
         assert!(!properties.contains_key("summary"));
-        assert!(!properties.contains_key("action"));
+        assert!(!properties.contains_key("suggestion"));
     }
 
     #[test]
@@ -1209,8 +1284,7 @@ mod tests {
         let with = |summary: Value| {
             let mut answer = answer(vec![hi.clone(), hi.clone(), hi.clone()], 1);
             answer["summary"] = summary;
-            answer["action"] = json!("comment");
-            answer["actionRationale"] = json!("Worth a conversation.");
+            answer["suggestion"] = json!({ "reason": "Worth it.", "action": "comment" });
             answer
         };
 
@@ -1218,8 +1292,7 @@ mod tests {
         assert_eq!(proposed.summary.as_deref(), Some("منشور عن التوظيف."));
 
         let mut without = answer(vec![hi.clone(), hi.clone(), hi.clone()], 1);
-        without["action"] = json!("comment");
-        without["actionRationale"] = json!("Worth a conversation.");
+        without["suggestion"] = json!({ "reason": "Worth it.", "action": "comment" });
         assert_eq!(
             read(without, &checks, true).unwrap_err(),
             "the post has no summary"
@@ -1239,29 +1312,49 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_suggested_action_of_a_post_only() {
+    fn reads_the_suggestion_of_a_post_only() {
         let checks = checks(&[], false);
         let hi = choice("Hi", &checks);
-        let post = |action: Value, reason: Value| {
+        let post = |suggestion: Value| {
             let mut answer = answer(vec![hi.clone(), hi.clone(), hi.clone()], 1);
             answer["summary"] = json!("منشور");
-            answer["action"] = action;
-            answer["actionRationale"] = reason;
+            answer["suggestion"] = suggestion;
             answer
         };
+        let celebrate =
+            json!({ "reason": " A milestone. ", "action": "react", "reaction": "celebrate" });
 
-        let proposed = read(post(json!("like"), json!(" A milestone. ")), &checks, true).unwrap();
+        let proposed = read(post(celebrate), &checks, true).unwrap();
         assert_eq!(
             proposed.suggestion,
-            Some((Action::Like, "A milestone.".to_string()))
+            Some(Suggestion::React {
+                reaction: Reaction::Celebrate,
+                reason: "A milestone.".to_string(),
+            })
         );
+
+        // Shapes the union refuses: an unknown action or reaction, a reaction off `react`,
+        // `react` without one, an extra field.
+        for refused in [
+            json!({ "reason": "Why", "action": "share" }),
+            json!({ "reason": "Why", "action": "react", "reaction": "wow" }),
+            json!({ "reason": "Why", "action": "repost", "reaction": "like" }),
+            json!({ "reason": "Why", "action": "react" }),
+            json!({ "reason": "Why", "action": "comment", "note": "x" }),
+        ] {
+            assert!(
+                read(post(refused.clone()), &checks, true).is_err(),
+                "{refused}"
+            );
+        }
         assert_eq!(
-            read(post(json!("share"), json!("Why")), &checks, true).unwrap_err(),
-            "\"share\" is not like, repost or comment"
-        );
-        assert_eq!(
-            read(post(json!("repost"), json!("  ")), &checks, true).unwrap_err(),
-            "the post has no suggested action"
+            read(
+                post(json!({ "reason": "  ", "action": "repost" })),
+                &checks,
+                true
+            )
+            .unwrap_err(),
+            "the post has no suggestion"
         );
 
         let mut reply = answer(vec![hi.clone(), hi.clone(), hi.clone()], 1);
@@ -1269,11 +1362,10 @@ mod tests {
             read(reply.clone(), &checks, false).unwrap().suggestion,
             None
         );
-        reply["action"] = json!("like");
-        reply["actionRationale"] = json!("Why");
+        reply["suggestion"] = json!({ "reason": "Why", "action": "repost" });
         assert_eq!(
             read(reply, &checks, false).unwrap_err(),
-            "a reply has no suggested action"
+            "a reply has no suggestion"
         );
     }
 

@@ -1,5 +1,5 @@
 import { Clamped, IconButton, Skeleton } from "@xsocial/ui";
-import { Check, Repeat2, RotateCcw, Send, Sparkles, ThumbsUp, Undo2, X } from "lucide-react";
+import { Check, RotateCcw, Send, Undo2, X } from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -7,13 +7,13 @@ import {
 	api,
 	attempt,
 	type Choice,
-	type PostAction,
 	type ProposalCard,
 	type Proposal as ProposalData,
 } from "@/api";
 import { AgentIcon } from "@/components/agent/icon";
 import { ActivityBody } from "@/components/feed/activity";
 import { ChoiceList, Choices } from "@/components/proposals/choices";
+import { PostActions, Suggestion } from "@/components/proposals/engage";
 import { leadLabel, shortDate, upcoming } from "@/format";
 import { useAgent } from "@/hooks/agent";
 
@@ -114,7 +114,7 @@ function Reviewing({
 				onSelect={select}
 			/>
 			<Editor proposal={proposal} text={text} onText={setText} />
-			<Suggestion proposal={proposal} />
+			<Suggestion suggestion={proposal.suggestion} />
 			<ReviewActions proposal={proposal} text={text} draft={draft} />
 		</div>
 	);
@@ -151,13 +151,14 @@ function Editor({
 
 // The review's actions, as icons named by their tooltips:
 //
-//   [✓ Approve] [➤ Post now] [👍 Like] [⟳ Repost] [✦ Revise with Xsocial]        [✕ Decline]
+//   [✓ Approve] [➤ Post now] [👍 React] [⟳ Repost] [✦ Revise with Xsocial]       [✕ Decline]
 //
 // Approve queues the comment a random 20 to 90 minutes after the ones already queued, from 9am to
-// 9pm; Post now publishes it at once, skipping the queue and the hours. Like and Repost act on
-// the post at once and settle the review without a comment, for a post that only deserves that
-// (posts only, not replies). Revise opens the agent, its draft naming this proposal. Whatever
-// Xsocial suggests is ringed in blue. The buttons hold still while something goes out.
+// 9pm; Post now publishes it at once, skipping the queue and the hours. React (any of LinkedIn's
+// six reactions) and Repost act on the post at once and settle the review without a comment, for
+// a post that only deserves that (posts only, not replies; engage.tsx). Revise opens the agent,
+// its draft naming this proposal. Whatever Xsocial suggests is ringed in blue. The buttons hold
+// still while something goes out.
 function ReviewActions({
 	proposal,
 	text,
@@ -183,7 +184,7 @@ function ReviewActions({
 			<IconButton
 				label="Post now"
 				icon={<Send className={ICON} aria-hidden="true" />}
-				tone={suggestedTone(proposal, "comment")}
+				tone={commentTone(proposal)}
 				disabled={blocked}
 				onClick={() => approve(true)}
 			/>
@@ -218,80 +219,10 @@ function useBusy() {
 	return [busy, run] as const;
 }
 
-// Ringed when it is what Xsocial suggests doing with the post.
-function suggestedTone(proposal: ProposalData, action: PostAction) {
-	if (proposal.action === action) return "accent";
+// Post now is ringed when Xsocial suggests commenting.
+function commentTone(proposal: ProposalData) {
+	if (proposal.suggestion?.action === "comment") return "accent";
 	return "ghost";
-}
-
-// Like and Repost, for a post (not a reply), on any of its cards: in review, queued, published or
-// declined. One already done stays ringed, and cannot be done twice.
-function PostActions({
-	proposal,
-	busy,
-	run,
-}: {
-	proposal: ProposalData;
-	busy: boolean;
-	run: (action: () => Promise<unknown>) => Promise<void>;
-}) {
-	if (proposal.kind !== "comment") return null;
-	return (
-		<>
-			<IconButton
-				label={doneLabel(proposal.likedAt, "Like the post", "Liked")}
-				icon={<ThumbsUp className={ICON} aria-hidden="true" />}
-				tone={engagedTone(proposal, proposal.likedAt, "like")}
-				disabled={busy || proposal.likedAt !== null}
-				onClick={() => run(() => api.likeProposal(proposal.id))}
-			/>
-			<IconButton
-				label={doneLabel(proposal.repostedAt, "Repost it", "Reposted")}
-				icon={<Repeat2 className={ICON} aria-hidden="true" />}
-				tone={engagedTone(proposal, proposal.repostedAt, "repost")}
-				disabled={busy || proposal.repostedAt !== null}
-				onClick={() => run(() => api.repostProposal(proposal.id))}
-			/>
-		</>
-	);
-}
-
-// "Liked 2 hr ago" once done, else what the button does.
-function doneLabel(at: number | null, todo: string, done: string): string {
-	if (at === null) return todo;
-	return `${done} ${upcoming(at)}`;
-}
-
-// Ringed once done, or while it is what Xsocial suggests.
-function engagedTone(proposal: ProposalData, at: number | null, action: PostAction) {
-	if (at !== null) return "accent";
-	return suggestedTone(proposal, action);
-}
-
-// "✦ Xsocial suggests a like: A milestone to cheer." above the review's actions; nothing for a
-// reply or a proposal written before Xsocial suggested one.
-const SUGGESTIONS: Record<PostAction, string> = {
-	like: "a like",
-	repost: "a repost",
-	comment: "a comment",
-};
-
-function Suggestion({ proposal }: { proposal: ProposalData }) {
-	if (proposal.action === null) return null;
-	return (
-		<p className="flex items-start gap-2 text-body-sm text-mute">
-			<Sparkles aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-link" />
-			<span>
-				<span className="text-ink">Xsocial suggests {SUGGESTIONS[proposal.action]}</span>
-				<SuggestionReason reason={proposal.actionReason} />
-			</span>
-		</p>
-	);
-}
-
-function SuggestionReason({ reason }: { reason: string | null }) {
-	if (reason === null) return null;
-	return <span>: {reason}</span>;
 }
 
 // Three choices on their way, in their shape; Claude writes one proposal at a time, so this can
@@ -346,12 +277,12 @@ function Declined({ proposal }: { proposal: ProposalData }) {
 
 // How a proposal without a comment was settled:
 //
-//   liked and reposted → "You liked and reposted the post, without a comment."
-//   liked              → "You liked the post, without a comment."
-//   neither            → "You declined these."
+//   reacted and reposted → "You reacted to and reposted the post, without a comment."
+//   reacted              → "You reacted to the post, without a comment."
+//   neither              → "You declined these."
 function settled(proposal: ProposalData): string {
 	const done = [
-		proposal.likedAt !== null ? "liked" : null,
+		proposal.reaction !== null ? "reacted to" : null,
 		proposal.repostedAt !== null ? "reposted" : null,
 	].filter((word) => word !== null);
 	if (done.length === 0) return "You declined these.";
