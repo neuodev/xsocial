@@ -5,14 +5,14 @@ import { area, curve, points, top } from "@/curve";
 describe("top", () => {
 	it.each([
 		[0, 1],
-		[1, 1],
-		[7, 10],
+		[0.5, 1],
+		[7, 8],
 		[180, 200],
-		[200, 200],
-		[3400, 5000],
-		[9001, 10000],
-	])("rounds %d up to %d", (highest, expected) => {
-		expect(top(highest)).toBe(expected);
+		[200, 250],
+		[3400, 4000],
+		[9500, 15000],
+	])("puts the top of %d at %d", (highest, expected) => {
+		expect(top(highest)).toBeCloseTo(expected);
 	});
 });
 

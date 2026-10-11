@@ -22,14 +22,14 @@ const STATUS_LABELS: Record<Run["status"], string> = {
 };
 
 // The Runs screen: where the monitor stands and Run now, what runs spent on Apify, then the
-// latest monitor runs; open one to see each lead's scrapes and why any failed. The bar takes the rows' side padding (px-5), so
-// its text and button line up with the rows' text and status.
+// latest monitor runs; open one to see each lead's scrapes and why any failed. The bar lines up
+// with the page's title and the cards' edges below it.
 export function Runs({ status }: { status: Loaded<Status> }) {
 	const [leads] = useCommand(api.leads);
 
 	return (
 		<Page eyebrow="8am and 1pm, plus Run now" title="Runs">
-			<div className="flex items-center gap-3 px-5">
+			<div className="flex items-center gap-3">
 				<MonitorState status={status} />
 				<RunNow status={status} />
 			</div>
