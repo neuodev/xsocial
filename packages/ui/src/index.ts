@@ -14,3 +14,4 @@ export { Pill } from "@/pill";
 export { type Option, Select } from "@/select";
 export { Skeleton } from "@/skeleton";
 export { Switch } from "@/switch";
+export { Tooltip } from "@/tooltip";
