@@ -134,13 +134,19 @@ jobs:
           path: installers
           merge-multiple: true
 
-      # Tauri names the macOS update file after the app alone, `Xsocial.app.tar.gz`; it takes
-      # the version, as every file of a release does, so versions never overwrite each other.
-      - name: Name the macOS update file
+      # One flat folder of the release's files. An artifact keeps the folders of files gathered
+      # from several (the macOS one holds dmg/ and macos/), so they are moved up first. Then
+      # the macOS update file, which Tauri names after the app alone, `Xsocial.app.tar.gz`,
+      # takes the version, as every file of a release does, so versions never overwrite each
+      # other.
+      - name: Gather the release's files
         run: |
           version="${TAG#v}"
+          find installers -mindepth 2 -type f -exec mv -n {} installers/ \;
+          find installers -mindepth 1 -type d -empty -delete
           mv installers/Xsocial.app.tar.gz "installers/Xsocial_${version}_universal.app.tar.gz"
           mv installers/Xsocial.app.tar.gz.sig "installers/Xsocial_${version}_universal.app.tar.gz.sig"
+          ls -l installers
 
       - name: Attach to the GitHub release
         run: gh release upload "$TAG" installers/* --clobber --repo "$GITHUB_REPOSITORY"
