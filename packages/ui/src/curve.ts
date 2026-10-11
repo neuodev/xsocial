@@ -79,22 +79,24 @@ function slopes(pts: readonly Point[]): number[] {
 	});
 }
 
-// The top of a chart's scale: the smallest round number (1, 2 or 5 times a power of ten) at or
-// above the highest value, so the top line reads as a plain number. At least 1, so a chart of
-// zeros still has a scale.
+// The top of a chart's scale: the smallest round number at least 10% above the highest value,
+// so the highest line keeps some air above it and the top reads as a plain number. Round means
+// 1, 1.5, 2, 2.5, 3, 4, 5, 6 or 8 times a power of ten. At least 1, so a chart of zeros still has
+// a scale.
 //
-// | highest | top   |
-// | ------- | ----- |
-// | 0       | 1     |
-// | 7       | 10    |
-// | 180     | 200   |
-// | 200     | 200   |
-// | 3,400   | 5,000 |
+// | highest | above it by 10% | top   |
+// | ------- | --------------- | ----- |
+// | 0       | 0               | 1     |
+// | 7       | 7.7             | 8     |
+// | 180     | 198             | 200   |
+// | 200     | 220             | 250   |
+// | 3,400   | 3,740           | 4,000 |
 export function top(highest: number): number {
-	if (highest <= 1) return 1;
-	const power = 10 ** Math.floor(Math.log10(highest));
-	const steps = [1, 2, 5, 10].map((step) => step * power);
-	return steps.find((step) => step >= highest) ?? 10 * power;
+	const wanted = highest * 1.1;
+	if (wanted <= 1) return 1;
+	const power = 10 ** Math.floor(Math.log10(wanted));
+	const steps = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].map((step) => step * power);
+	return steps.find((step) => step >= wanted) ?? 10 * power;
 }
 
 // Two decimals keep the path short without a visible difference.
