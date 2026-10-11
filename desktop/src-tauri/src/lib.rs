@@ -158,6 +158,8 @@ pub fn run() {
             commands::open_link,
             commands::proposals,
             commands::approve_proposal,
+            commands::cancel_proposal,
+            commands::publish_proposal_now,
             commands::decline_proposal,
             commands::retry_proposal,
             commands::lead_feedback,

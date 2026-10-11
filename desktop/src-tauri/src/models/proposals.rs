@@ -314,6 +314,19 @@ impl<'a> Proposals<'a> {
         Ok(changed == 1)
     }
 
+    /// Takes a queued proposal out of the queue, back to the user's review with its choices, as
+    /// if it had never been approved: its text and time are cleared. False when it is not
+    /// queued, or a sender has already claimed it (it is on its way to LinkedIn).
+    pub fn unqueue(&self, id: &str) -> rusqlite::Result<bool> {
+        let changed = self.db.connection().execute(
+            "UPDATE proposals
+             SET status = 'proposed', text = NULL, scheduled_at = NULL, updated_at = ?2
+             WHERE id = ?1 AND status = 'queued' AND publishing_at IS NULL",
+            params![id, now()],
+        )?;
+        Ok(changed == 1)
+    }
+
     /// Tries a failed proposal again, from the step that failed: writing, when it has no text
     /// yet; publishing, when it was approved. False when it has not failed.
     ///
@@ -832,6 +845,37 @@ mod tests {
         assert_eq!(db.proposals().next_due(9_000).unwrap(), None);
         assert_eq!(db.proposals().last_published().unwrap(), Some(8_000));
         assert!(!db.proposals().publish(&proposal.id, urn, 9_000).unwrap());
+    }
+
+    #[test]
+    fn unqueues_a_proposal_back_to_review_unless_it_is_on_its_way() {
+        let db = Database::open_in_memory().unwrap();
+        let activity = with_post(&db);
+        let proposal = db
+            .proposals()
+            .open(&activity, Kind::Comment)
+            .unwrap()
+            .unwrap();
+        db.proposals()
+            .propose(&proposal.id, &[written("a", true)])
+            .unwrap();
+        // Not queued yet: nothing to take back.
+        assert!(!db.proposals().unqueue(&proposal.id).unwrap());
+
+        db.proposals().approve(&proposal.id, "a", 7_000).unwrap();
+        assert!(db.proposals().unqueue(&proposal.id).unwrap());
+
+        let back = db.proposals().get(&proposal.id).unwrap().unwrap();
+        assert_eq!(back.status, Status::Proposed);
+        assert_eq!(back.text, None);
+        assert_eq!(back.scheduled_at, None);
+        assert_eq!(back.choices.len(), 1);
+        assert_eq!(db.proposals().next_due(9_000).unwrap(), None);
+
+        // Approved again and claimed by a sender, it can no longer be taken back.
+        db.proposals().approve(&proposal.id, "a", 7_000).unwrap();
+        db.proposals().claim(&proposal.id, 7_000).unwrap();
+        assert!(!db.proposals().unqueue(&proposal.id).unwrap());
     }
 
     #[test]
