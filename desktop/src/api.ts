@@ -112,7 +112,7 @@ export type Run = z.infer<typeof RunSchema>;
 
 // Where updating to the latest GitHub release stands (src-tauri/src/updates.rs): `off` in the dev
 // build, `unknown` before the first check or after one failed (offline), `current` when this is
-// the latest, `available` or `installing` with the new version.
+// the latest, `downloading`, `ready` or `installing` with the new version.
 const UpdateSchema = z.discriminatedUnion("state", [
 	z.strictObject({ state: z.literal("off") }),
 	z.strictObject({ state: z.literal("unknown") }),
