@@ -175,7 +175,8 @@ function ReviewActions({
 	return (
 		<div className="flex flex-wrap items-center gap-2">
 			<IconButton
-				label="Approve: queue it for later today"
+				label="Approve"
+				hint="Queues your comment to go out later, 20 to 90 minutes after the others, between 9am and 9pm."
 				icon={<Check className={ICON} aria-hidden="true" />}
 				tone="primary"
 				disabled={blocked}
@@ -183,6 +184,7 @@ function ReviewActions({
 			/>
 			<IconButton
 				label="Post now"
+				hint="Publishes your comment on LinkedIn at once, skipping the queue and the hours."
 				icon={<Send className={ICON} aria-hidden="true" />}
 				tone={commentTone(proposal)}
 				disabled={blocked}
@@ -191,12 +193,16 @@ function ReviewActions({
 			<PostActions proposal={proposal} busy={busy} run={run} />
 			<IconButton
 				label="Revise with Xsocial"
+				hint="Opens a chat to rewrite these three suggestions with you."
 				icon={<AgentIcon />}
+				tone="outline"
 				onClick={() => ask({ draft, proposalId: proposal.id })}
 			/>
 			<IconButton
 				label="Decline"
+				hint="Posts nothing and moves it to Declined. You can still react or repost from there."
 				icon={<X className={ICON} aria-hidden="true" />}
+				tone="outline"
 				disabled={busy}
 				className="ms-auto"
 				onClick={() => attempt(() => api.declineProposal(proposal.id))}
@@ -222,7 +228,7 @@ function useBusy() {
 // Post now is ringed when Xsocial suggests commenting.
 function commentTone(proposal: ProposalData) {
 	if (proposal.suggestion?.action === "comment") return "accent";
-	return "ghost";
+	return "outline";
 }
 
 // Three choices on their way, in their shape; Claude writes one proposal at a time, so this can
@@ -245,13 +251,16 @@ function Failed({ proposal }: { proposal: ProposalData }) {
 			<div className="flex gap-2">
 				<IconButton
 					label="Retry"
+					hint="Tries again from the step that failed: writing the suggestions, or publishing the comment."
 					icon={<RotateCcw className={ICON} aria-hidden="true" />}
 					tone="primary"
 					onClick={() => attempt(() => api.retryProposal(proposal.id))}
 				/>
 				<IconButton
 					label="Decline"
+					hint="Gives up on it and moves it to Declined."
 					icon={<X className={ICON} aria-hidden="true" />}
+					tone="outline"
 					onClick={() => attempt(() => api.declineProposal(proposal.id))}
 				/>
 			</div>
@@ -322,14 +331,17 @@ function QueuedActions({
 		<>
 			<IconButton
 				label="Post now"
+				hint="Publishes the comment on LinkedIn at once, instead of at its time."
 				icon={<Send className={ICON} aria-hidden="true" />}
 				tone="primary"
 				disabled={busy}
 				onClick={() => run(() => api.publishProposalNow(proposal.id))}
 			/>
 			<IconButton
-				label="Cancel: back to To review"
+				label="Cancel"
+				hint="Takes the comment out of the queue, back to To review, to edit it or choose another."
 				icon={<Undo2 className={ICON} aria-hidden="true" />}
+				tone="outline"
 				disabled={busy}
 				onClick={() => run(() => api.cancelProposal(proposal.id))}
 			/>

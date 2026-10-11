@@ -78,6 +78,7 @@ function Reactions({ proposal, busy, run }: { proposal: Proposal; busy: boolean;
 		<>
 			<IconButton
 				label={reactedLabel(proposal)}
+				hint={reactHint(proposal)}
 				icon={<GivenIcon reaction={given} />}
 				tone={pickerTone(proposal)}
 				aria-expanded={open}
@@ -100,6 +101,15 @@ function GivenIcon({ reaction }: { reaction: Reaction | null }) {
 function reactedLabel(proposal: Proposal): string {
 	if (proposal.reaction === null || proposal.reactedAt === null) return "React";
 	return `${REACTION_LOOKS[proposal.reaction].label}, ${upcoming(proposal.reactedAt)}`;
+}
+
+// What pressing it does, which depends on whether a reaction is given and the post in review.
+function reactHint(proposal: Proposal): string {
+	if (proposal.reaction !== null) return "Change your reaction on LinkedIn, or take it back.";
+	if (proposal.status === "proposed") {
+		return "Pick a reaction to give on LinkedIn at once. It settles this post without a comment.";
+	}
+	return "Pick a reaction to give on LinkedIn at once.";
 }
 
 function Picker({
@@ -135,6 +145,7 @@ function ReactionOption({
 	return (
 		<IconButton
 			label={optionLabel(label, reaction === proposal.reaction)}
+			hint={optionHint(proposal, reaction)}
 			icon={<Icon className={ICON} aria-hidden="true" />}
 			tone={optionTone(proposal, reaction)}
 			onClick={() => pick(reaction)}
@@ -147,10 +158,16 @@ function optionLabel(label: string, given: boolean): string {
 	return label;
 }
 
+// Says when it is the reaction Xsocial suggests, and why.
+function optionHint(proposal: Proposal, reaction: Reaction): string | undefined {
+	if (suggestedReaction(proposal.suggestion) !== reaction) return undefined;
+	return `Xsocial suggests this one: ${proposal.suggestion?.reason}`;
+}
+
 // The picker's button is ringed once a reaction is given, or while Xsocial suggests reacting.
 function pickerTone(proposal: Proposal) {
 	if (proposal.reaction !== null || proposal.suggestion?.action === "react") return "accent";
-	return "ghost";
+	return "outline";
 }
 
 // A reaction in the picker is ringed when it is the one given, or the one Xsocial suggests.
@@ -170,6 +187,7 @@ function Repost({ proposal, busy, run }: { proposal: Proposal; busy: boolean; ru
 	return (
 		<IconButton
 			label={repostLabel(proposal.repostedAt)}
+			hint={repostHint(proposal)}
 			icon={<Repeat2 className={ICON} aria-hidden="true" />}
 			tone={repostTone(proposal)}
 			disabled={busy || proposal.repostedAt !== null}
@@ -185,7 +203,16 @@ function repostLabel(at: number | null): string {
 
 function repostTone(proposal: Proposal) {
 	if (proposal.repostedAt !== null || proposal.suggestion?.action === "repost") return "accent";
-	return "ghost";
+	return "outline";
+}
+
+// What pressing it does; nothing more once reposted, which the label says.
+function repostHint(proposal: Proposal): string | undefined {
+	if (proposal.repostedAt !== null) return undefined;
+	if (proposal.status === "proposed") {
+		return "Shares the post with your network on LinkedIn at once, with no text of your own. It settles this post without a comment.";
+	}
+	return "Shares the post with your network on LinkedIn at once, with no text of your own.";
 }
 
 // "✦ Xsocial suggests reacting with Celebrate: A milestone to cheer." above the review's

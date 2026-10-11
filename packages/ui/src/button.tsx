@@ -1,5 +1,7 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
+import { Tooltip } from "@/tooltip";
+
 // DESIGN.md's app buttons, as pills: Xsocial makes every button fully rounded (DESIGN.md notes
 // it departs from Vercel's 6px squares there).
 // `primary` is the black button-primary-sm, for the one main action on a screen; `ghost` the
@@ -24,36 +26,74 @@ export function Button({ variant, className, type = "button", ...props }: Props)
 	return <button type={type} className={classes} {...props} />;
 }
 
-type IconProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "type"> & {
-	// What it does, read to screen readers and shown as a tooltip, since the icon says it alone.
+type IconProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "type" | "title"> & {
+	// What it does, read to screen readers and shown in its tooltip, since the icon says it alone.
 	label: string;
+	// A line more in the tooltip on what happens when it is pressed, e.g. "Publishes it on
+	// LinkedIn at once, skipping the queue."
+	hint?: string;
 	icon: ReactNode;
 	tone?: keyof typeof ICON_TONES;
 };
 
-// How an icon button stands out: `ghost`, the quiet default; `primary`, the ink circle of the one
-// main action, as the primary button; `accent`, ringed in the accent blue DESIGN.md keeps for
-// what is active, for an action that is suggested or already done.
+// How an icon button stands out. Every tone draws the same 32px circle, with a 1px border (a
+// transparent one when there is none to see), so buttons of mixed tones side by side are one
+// size:
+//
+// | tone      | looks                                   | for                                   |
+// | --------- | --------------------------------------- | ------------------------------------- |
+// | `ghost`   | the icon alone, a wash on hover         | a lone secondary action               |
+// | `outline` | a hairline circle                       | the quiet actions in a row of buttons |
+// | `primary` | the ink circle, as the primary button   | the one main action                   |
+// | `accent`  | ringed in the accent blue               | what is suggested or already done     |
+//
+// DESIGN.md keeps the accent blue for what is active.
 const ICON_TONES = {
-	ghost: "text-mute enabled:hover:bg-hairline-soft enabled:hover:text-ink",
-	primary: "bg-primary text-on-primary enabled:hover:bg-primary/85",
-	accent: "text-link ring-1 ring-link enabled:hover:bg-link-soft",
+	ghost:
+		"border-transparent text-mute hover:not-aria-disabled:bg-hairline-soft hover:not-aria-disabled:text-ink",
+	outline:
+		"border-hairline text-mute hover:not-aria-disabled:bg-hairline-soft hover:not-aria-disabled:text-ink",
+	primary: "border-primary bg-primary text-on-primary hover:not-aria-disabled:bg-primary/85",
+	accent: "border-link text-link hover:not-aria-disabled:bg-link-soft",
 };
 
-// DESIGN.md's circular icon button: a 32px circle around a 16px icon, for an action that an
-// icon names clearly, such as opening a post on LinkedIn. A disabled one fades and does not
-// react.
-export function IconButton({ label, icon, tone = "ghost", className, ...props }: IconProps) {
+// DESIGN.md's circular icon button: a 32px circle around a 16px icon, whatever size the icon
+// was drawn at, for an action that an icon names clearly, such as opening a post on LinkedIn.
+// Hovering or focusing it shows a tooltip with its label and hint.
+//
+// A disabled one fades and ignores clicks, but is marked `aria-disabled` rather than `disabled`:
+// a disabled button gets no hover, and its tooltip ("Reposted 2 hr ago") is still worth reading.
+export function IconButton({
+	label,
+	hint,
+	icon,
+	tone = "ghost",
+	disabled = false,
+	onClick,
+	className,
+	...props
+}: IconProps) {
 	const classes = [
-		"flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors disabled:cursor-default disabled:opacity-50",
+		"flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border transition-colors [&_svg]:size-4 aria-disabled:cursor-default aria-disabled:opacity-50",
 		ICON_TONES[tone],
 		className,
 	]
 		.filter(Boolean)
 		.join(" ");
 	return (
-		<button type="button" aria-label={label} title={label} className={classes} {...props}>
-			{icon}
-		</button>
+		<Tooltip label={label} hint={hint}>
+			<button
+				type="button"
+				aria-label={label}
+				aria-disabled={disabled}
+				className={classes}
+				onClick={(event) => {
+					if (!disabled) onClick?.(event);
+				}}
+				{...props}
+			>
+				{icon}
+			</button>
+		</Tooltip>
 	);
 }
