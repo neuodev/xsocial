@@ -24,20 +24,22 @@ use crate::models::feedback::Note;
 use crate::models::leads::Lead;
 use crate::models::links::Link;
 use crate::models::proposals::{Proposal, Status as ProposalStatus};
+use crate::models::scrapes::Source;
 use crate::publora::Connection as Linkedin;
-use crate::state::{Added, AppState, Error, ProposalCard, RunDetails, Status};
+use crate::state::{Added, AppState, Error, ProposalCard, RunDetails, Status, Usage};
 use crate::updates::Update;
 use crate::{ipc, knowledge};
 
 /// What the instructions tell Claude about the app, sent when a client connects.
 pub const INSTRUCTIONS: &str = "Xsocial monitors LinkedIn leads. The user keeps a list of leads \
 (LinkedIn profiles); twice a day, at the times in get_status's schedule, the app collects each \
-lead's posts and comments through Apify (the last 24 hours, or 72 for a lead added \
-since the last run) and stores each \
-activity once, however many runs find it again. Use get_status first to see where things stand \
+lead's posts, and their comments if turned on (set_collect_comments), through Apify (since the \
+last run, or the last 72 hours for a lead added since) and stores each activity once, however \
+many runs find it again. Use get_status first to see where things stand \
 (the run in progress, recent runs, the next run, whether an Apify token is saved). Times are \
 milliseconds since the Unix epoch. A run is billed to the user's Apify account (about $2 per \
-1,000 activities), so only call run_now when the user asks for fresh data. For each new post \
+1,000 items), capped per run and source by a budget in items (set_budget; get_usage charts what \
+was spent against it), so only call run_now when the user asks for fresh data. For each new post \
 or comment, the app has Claude Code propose three comments or replies (list_proposals); the user \
 approves one, edited or not, and it is published later through Publora. Approve only what the \
 user approves, and save what they want remembered about a lead with add_lead_feedback. What the \
@@ -207,6 +209,29 @@ pub struct LinkArgs {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LaunchArgs {
     pub enabled: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CommentsArgs {
+    pub enabled: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BudgetArgs {
+    /// "posts" or "comments".
+    pub source: Source,
+    /// The most items one run may collect from that source across every lead, 1 to 10,000.
+    /// About $2 per 1,000.
+    pub items: u32,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UsageArgs {
+    /// How many days back, today included: 30 for the last month. At most 365.
+    pub days: u32,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -693,6 +718,43 @@ impl Server {
     }
 
     #[tool(
+        description = "What runs spent on Apify, per source (posts, comments) and day, oldest first: `used` items returned and billed, `budget` items allowed that day (the budget per run times the scheduled runs a day; 0 while a source is off), `demand` items the runs would have returned without a budget (estimated when a run was cut short), and `costUsd` as Apify charged. Demand above budget means leads' activity is being missed; suggest raising the budget with set_budget."
+    )]
+    async fn get_usage(
+        &self,
+        Parameters(args): Parameters<UsageArgs>,
+    ) -> Result<Json<Usage>, String> {
+        let days = args.days.clamp(1, 365);
+        self.state.usage(days).map(Json).map_err(message)
+    }
+
+    #[tool(
+        description = "Turns collecting the leads' comments on or off, from the next run on. Off by default: comments cost as much per item as posts, and most leads rarely comment. Only when the user asks."
+    )]
+    async fn set_collect_comments(
+        &self,
+        Parameters(args): Parameters<CommentsArgs>,
+    ) -> Result<Json<Done>, String> {
+        self.state
+            .set_collect_comments(args.enabled)
+            .map_err(message)?;
+        Ok(done("Saved."))
+    }
+
+    #[tool(
+        description = "Sets the budget of a source (posts or comments): the most items one run may collect from it across every lead, enforced by Apify, from the next run on. Each item is billed (about $2 per 1,000), so only when the user asks."
+    )]
+    async fn set_budget(
+        &self,
+        Parameters(args): Parameters<BudgetArgs>,
+    ) -> Result<Json<Done>, String> {
+        self.state
+            .set_budget(args.source, args.items)
+            .map_err(message)?;
+        Ok(done("Saved."))
+    }
+
+    #[tool(
         description = "Engagement proposals in one status, oldest first, each with the activity it answers. For each new post or comment of a lead, the app has Claude Code propose three comments (or replies) in the lead's language, one marked as its pick; the user approves one, edited or not, or declines them."
     )]
     async fn list_proposals(
@@ -967,6 +1029,9 @@ mod tests {
             "install_update",
             "set_apify_token",
             "set_launch_at_login",
+            "get_usage",
+            "set_collect_comments",
+            "set_budget",
             "download_chrome_extension",
             "check_extension",
             "set_publora_key",

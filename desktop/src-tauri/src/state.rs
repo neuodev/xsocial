@@ -7,11 +7,12 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use chrono::Local;
+use chrono::{DateTime, Days, Local, NaiveDate, NaiveTime};
 use schemars::JsonSchema;
 use serde::{Serialize, Serializer};
 
 use crate::assistant::{Assistant, Busy};
+use crate::budget::{self, Day};
 use crate::db::{self, Database};
 use crate::engagement::{self, Revision};
 use crate::extension::{Extension, Versions};
@@ -24,8 +25,8 @@ use crate::models::links::Link;
 use crate::models::messages::{Message, Role};
 use crate::models::proposals::{Proposal, Status as ProposalStatus};
 use crate::models::runs::Run;
-use crate::models::scrapes::Scrape;
-use crate::models::settings::check_apify_token;
+use crate::models::scrapes::{Scrape, Source};
+use crate::models::settings::{check_apify_token, check_budget};
 use crate::monitor::{Monitor, NotStarted};
 use crate::publisher::{self, NotSent};
 use crate::publora::{Connection, Publora};
@@ -152,6 +153,11 @@ pub struct Status {
     /// saved, in which case the monitor cannot run. The token itself is never sent.
     pub apify_token_hint: Option<String>,
     pub launch_at_login: bool,
+    /// Whether runs collect the leads' comments as well as their posts.
+    pub collect_comments: bool,
+    /// The most posts, and comments, one run may collect across every lead (src/budget.rs).
+    pub posts_budget: u32,
+    pub comments_budget: u32,
     /// The saved Publora API key with its middle hidden; null when none is saved, in which case
     /// approved comments wait in the queue. The key itself is never sent.
     pub publora_key_hint: Option<String>,
@@ -170,6 +176,26 @@ pub struct Status {
     pub version: String,
     /// Whether a newer release is out to install, as last checked (src/updates.rs).
     pub update: Update,
+}
+
+/// What the monitor spent on Apify, day by day, per source: the usage chart.
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Usage {
+    pub posts: SourceUsage,
+    pub comments: SourceUsage,
+}
+
+/// One source on the usage chart.
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceUsage {
+    /// Whether runs collect it now; comments are off until turned on.
+    pub enabled: bool,
+    /// The most items one run may collect, across every lead.
+    pub budget: u32,
+    /// The last days, oldest first, today last.
+    pub days: Vec<Day>,
 }
 
 /// A chat with the Xsocial agent, its messages oldest first, and whether Claude is answering in
@@ -371,6 +397,9 @@ impl AppState {
             // Off in a copy that never starts at login (the dev build), whatever is saved.
             launch_at_login: channel::CURRENT.starts_at_login()
                 && self.db.settings().launch_at_login()?,
+            collect_comments: self.db.settings().collect_comments()?,
+            posts_budget: self.db.settings().budget(Source::Posts)?,
+            comments_budget: self.db.settings().budget(Source::Comments)?,
             publora_key_hint: self.db.settings().publora_key_hint()?,
             publora_platform: self.db.settings().publora_platform()?,
             queued: self.db.proposals().count(ProposalStatus::Queued)?,
@@ -403,6 +432,65 @@ impl AppState {
         tauri::async_runtime::spawn(async move {
             let _ = monitor.run(None).await;
         });
+        Ok(())
+    }
+
+    /// What runs spent on Apify over the last `days` days (today included), per source and day,
+    /// with each day's budget and estimated demand (src/budget.rs). A day's budget is the
+    /// source's budget per run times the scheduled runs a day, or none while it is off.
+    pub fn usage(&self, days: u32) -> Result<Usage, Error> {
+        let today = Local::now().date_naive();
+        let first = today
+            .checked_sub_days(Days::new(u64::from(days.saturating_sub(1))))
+            .unwrap_or(today);
+        let dates: Vec<NaiveDate> = first.iter_days().take_while(|day| *day <= today).collect();
+        let since = schedule::to_epoch_ms(first.and_time(NaiveTime::MIN)).unwrap_or(0);
+        let rows = self.db.usage().since(since)?;
+        let runs_a_day = i64::try_from(schedule::TIMES.len()).unwrap_or(i64::MAX);
+        let comments = self.db.settings().collect_comments()?;
+
+        let source = |source: Source, enabled: bool| -> Result<SourceUsage, Error> {
+            let budget = self.db.settings().budget(source)?;
+            let rows: Vec<_> = rows
+                .iter()
+                .filter(|row| row.source == source)
+                .cloned()
+                .collect();
+            let budget_per_day = if enabled {
+                i64::from(budget) * runs_a_day
+            } else {
+                0
+            };
+            Ok(SourceUsage {
+                enabled,
+                budget,
+                days: budget::daily(&rows, &dates, budget_per_day, local_date),
+            })
+        };
+        Ok(Usage {
+            posts: source(Source::Posts, true)?,
+            comments: source(Source::Comments, comments)?,
+        })
+    }
+
+    /// Turns collecting the leads' comments on or off, from the next run on.
+    pub fn set_collect_comments(&self, enabled: bool) -> Result<(), Error> {
+        self.db.settings().set_collect_comments(enabled)?;
+        (self.notify)();
+        Ok(())
+    }
+
+    /// Sets the most items one run may collect from `source` across every lead, from the next
+    /// run on. Between 1 and 10,000; reactions are not collected, so they have none.
+    pub fn set_budget(&self, source: Source, items: u32) -> Result<(), Error> {
+        if source == Source::Reactions {
+            return Err(Error("reactions are not collected".to_string()));
+        }
+        if let Some(problem) = check_budget(items) {
+            return Err(Error(problem));
+        }
+        self.db.settings().set_budget(source, items)?;
+        (self.notify)();
         Ok(())
     }
 
@@ -811,6 +899,14 @@ impl AppState {
     }
 }
 
+// The local date of a moment in milliseconds, for grouping usage by day. A moment out of
+// chrono's range (none the database holds) reads as 1970-01-01.
+fn local_date(ms: i64) -> NaiveDate {
+    DateTime::from_timestamp_millis(ms)
+        .map(|moment| moment.with_timezone(&Local).date_naive())
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 pub mod tests {
     use std::sync::Mutex;
@@ -1021,6 +1117,48 @@ pub mod tests {
             Some("Write as me, in first person.")
         );
         assert_eq!(*refreshes.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn checks_a_budget_before_saving_it() {
+        let (app, refreshes) = app();
+
+        assert!(app.set_budget(Source::Posts, 0).is_err());
+        assert!(app.set_budget(Source::Reactions, 10).is_err());
+        assert_eq!(*refreshes.lock().unwrap(), 0);
+
+        app.set_budget(Source::Comments, 40).unwrap();
+        app.set_collect_comments(true).unwrap();
+
+        let status = app.status(1).unwrap();
+        assert_eq!((status.posts_budget, status.comments_budget), (100, 40));
+        assert!(status.collect_comments);
+        assert_eq!(*refreshes.lock().unwrap(), 2);
+    }
+
+    #[test]
+    fn charts_usage_day_by_day_against_the_budget() {
+        let (app, _) = app();
+        let run = app.db.runs().start(None).unwrap();
+        let spent = crate::models::usage::Spent {
+            leads: 20,
+            active: 4,
+            budget: 100,
+            returned: 7,
+            cost_usd: Some(0.014),
+        };
+        app.db
+            .usage()
+            .record(&run.id, Source::Posts, spent)
+            .unwrap();
+
+        let usage = app.usage(7).unwrap();
+
+        assert_eq!(usage.posts.days.len(), 7);
+        let today = usage.posts.days.last().unwrap();
+        assert_eq!((today.used, today.demand, today.budget), (7, 7, 200));
+        assert!(!usage.comments.enabled);
+        assert!(usage.comments.days.iter().all(|day| day.budget == 0));
     }
 
     #[test]
