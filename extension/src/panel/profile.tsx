@@ -18,16 +18,18 @@ export function Profile({ tab }: { tab: Tab }) {
 
 function NotAProfile() {
 	return (
-		<Notice tone="info" title="Open a LinkedIn profile">
+		<Notice tone="info" title="Open a LinkedIn profile or an Apollo person">
 			Xsocial shows here whether the person is one of your leads, and adds them in a click. On a
-			people search, it lists everyone on the page to add at once.
+			LinkedIn people search, it lists everyone on the page to add at once.
 		</Notice>
 	);
 }
 
 type StandingProps = { profile: string; name: string | null };
 
-function Standing({ profile, name }: StandingProps) {
+// Where one LinkedIn profile stands with the app, whichever page it was found on (a LinkedIn
+// profile, an Apollo person).
+export function Standing({ profile, name }: StandingProps) {
 	const { lookup, add, retry } = useLookup(profile);
 	return <Card lookup={lookup} profile={profile} name={name} add={add} retry={retry} />;
 }
