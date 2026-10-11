@@ -755,6 +755,7 @@ impl AppState {
                 "only a proposal waiting for you can be approved, with some text".to_string(),
             ));
         }
+        self.seen_by_acting(id)?;
         (self.notify)();
         if now {
             self.post_now(id).await?;
@@ -785,6 +786,7 @@ impl AppState {
                     .to_string(),
             ));
         }
+        self.seen_by_acting(id)?;
         (self.notify)();
         self.proposal(id)
     }
@@ -801,6 +803,7 @@ impl AppState {
         if self.proposal(id)?.status != ProposalStatus::Queued {
             return Err(Error("only a queued comment can be posted now".to_string()));
         }
+        self.seen_by_acting(id)?;
         self.post_now(id).await?;
         self.proposal(id)
     }
@@ -836,6 +839,7 @@ impl AppState {
                 "only a post can be liked or reposted, not a comment".to_string(),
             ));
         }
+        self.seen_by_acting(id)?;
         let result = publisher::engage(&self.db, &proposal, engagement).await;
         (self.notify)();
         result.map_err(|reason| Error(format!("could not do it: {reason}")))?;
@@ -845,6 +849,9 @@ impl AppState {
     /// Turns a proposal down. False when it was not waiting for the user.
     pub fn decline_proposal(&self, id: &str) -> Result<bool, Error> {
         let declined = self.db.proposals().decline(id)?;
+        if declined {
+            self.seen_by_acting(id)?;
+        }
         (self.notify)();
         Ok(declined)
     }
@@ -852,6 +859,9 @@ impl AppState {
     /// Tries a failed proposal again from the step that failed. False when it had not failed.
     pub fn retry_proposal(&self, id: &str) -> Result<bool, Error> {
         let retried = self.db.proposals().retry(id)?;
+        if retried {
+            self.seen_by_acting(id)?;
+        }
         // Back to writing or to the queue, depending on where it failed: wake whichever.
         (self.wake.writer)();
         (self.wake.publisher)();
@@ -1005,6 +1015,18 @@ impl AppState {
             .proposals()
             .get(id)?
             .ok_or_else(|| Error(format!("no proposal with id {id}")))
+    }
+
+    // Marks the activity a proposal answers as seen, because the user acted on the proposal
+    // (approved, declined, reacted…): they have seen the post, so the feed stops calling it
+    // "New" and the Activity tab stops counting it. The window is told by the action itself. An
+    // unknown proposal marks nothing.
+    fn seen_by_acting(&self, proposal_id: &str) -> Result<(), Error> {
+        let Some(proposal) = self.db.proposals().get(proposal_id)? else {
+            return Ok(());
+        };
+        self.db.activities().mark_seen(&[proposal.activity_id])?;
+        Ok(())
     }
 }
 
@@ -1609,6 +1631,23 @@ pub mod tests {
         assert!(context.contains("\"activity\""));
         assert!(context.contains("Congrats!"));
         assert!(context.contains("\"leadNotes\": []"));
+    }
+
+    // Approving or declining a proposal marks its activity seen, and only its own; a refused
+    // action (declining one already declined) marks nothing more.
+    #[tokio::test]
+    async fn acting_on_a_proposal_marks_its_activity_seen() {
+        let (app, ids) = with_proposals();
+        assert_eq!(app.db.activities().unseen().unwrap(), 2);
+
+        app.approve_proposal(&ids[0], "Well said!", false)
+            .await
+            .unwrap();
+        assert_eq!(app.db.activities().unseen().unwrap(), 1);
+
+        assert!(app.decline_proposal(&ids[1]).unwrap());
+        assert_eq!(app.db.activities().unseen().unwrap(), 0);
+        assert!(!app.decline_proposal(&ids[1]).unwrap());
     }
 
     // Quiet until a comment is on its way to LinkedIn, and again once it is published.
