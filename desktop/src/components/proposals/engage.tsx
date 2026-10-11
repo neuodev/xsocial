@@ -1,0 +1,217 @@
+import { IconButton } from "@xsocial/ui";
+import {
+	HandHeart,
+	Heart,
+	Laugh,
+	Lightbulb,
+	type LucideIcon,
+	PartyPopper,
+	Repeat2,
+	Sparkles,
+	ThumbsUp,
+} from "lucide-react";
+import { useState } from "react";
+
+import {
+	api,
+	type Proposal,
+	REACTIONS,
+	type Reaction,
+	type Suggestion as SuggestionData,
+} from "@/api";
+import { upcoming } from "@/format";
+
+// Engaging with the lead's post itself, beside the comment: reacting to it and reposting it,
+// both at once through Publora, and what Xsocial suggests doing with it. Posts only: a reply
+// answers a lead's comment.
+
+const ICON = "size-4";
+
+// Each reaction as LinkedIn shows it.
+const REACTION_LOOKS: Record<Reaction, { label: string; Icon: LucideIcon }> = {
+	like: { label: "Like", Icon: ThumbsUp },
+	celebrate: { label: "Celebrate", Icon: PartyPopper },
+	support: { label: "Support", Icon: HandHeart },
+	love: { label: "Love", Icon: Heart },
+	insightful: { label: "Insightful", Icon: Lightbulb },
+	funny: { label: "Funny", Icon: Laugh },
+};
+
+type Run = (action: () => Promise<unknown>) => Promise<void>;
+
+// React and Repost, for a post, on any of its cards: in review, queued, published or declined.
+// On a post still in review, either settles it without a comment.
+export function PostActions({
+	proposal,
+	busy,
+	run,
+}: {
+	proposal: Proposal;
+	busy: boolean;
+	run: Run;
+}) {
+	if (proposal.kind !== "comment") return null;
+	return (
+		<>
+			<Reactions proposal={proposal} busy={busy} run={run} />
+			<Repost proposal={proposal} busy={busy} run={run} />
+		</>
+	);
+}
+
+// One button showing the user's reaction (or a thumbs up when there is none), which opens the
+// six to pick from:
+//
+//   [👍]  →  [👍] ( 👍 🎉 🫶 ❤ 💡 😄 )
+//
+// Picking one reacts with it, in place of the one before; picking the one given takes it back.
+// The suggested reaction and the given one are ringed in blue.
+function Reactions({ proposal, busy, run }: { proposal: Proposal; busy: boolean; run: Run }) {
+	const [open, setOpen] = useState(false);
+	const given = proposal.reaction;
+	async function pick(reaction: Reaction) {
+		setOpen(false);
+		if (reaction === given) return run(() => api.unreactProposal(proposal.id));
+		return run(() => api.reactProposal({ id: proposal.id, reaction }));
+	}
+	return (
+		<>
+			<IconButton
+				label={reactedLabel(proposal)}
+				icon={<GivenIcon reaction={given} />}
+				tone={pickerTone(proposal)}
+				aria-expanded={open}
+				disabled={busy}
+				onClick={() => setOpen(!open)}
+			/>
+			<Picker open={open} proposal={proposal} pick={pick} />
+		</>
+	);
+}
+
+// The reaction given, or a thumbs up while there is none.
+function GivenIcon({ reaction }: { reaction: Reaction | null }) {
+	if (reaction === null) return <ThumbsUp className={ICON} aria-hidden="true" />;
+	const { Icon } = REACTION_LOOKS[reaction];
+	return <Icon className={ICON} aria-hidden="true" />;
+}
+
+// "React" until a reaction is given, then which and when: "Celebrate, 2 hr ago".
+function reactedLabel(proposal: Proposal): string {
+	if (proposal.reaction === null || proposal.reactedAt === null) return "React";
+	return `${REACTION_LOOKS[proposal.reaction].label}, ${upcoming(proposal.reactedAt)}`;
+}
+
+function Picker({
+	open,
+	proposal,
+	pick,
+}: {
+	open: boolean;
+	proposal: Proposal;
+	pick: (reaction: Reaction) => void;
+}) {
+	if (!open) return null;
+	return (
+		<fieldset className="flex rounded-full border border-hairline">
+			<legend className="sr-only">Reactions</legend>
+			{REACTIONS.map((reaction) => (
+				<ReactionOption key={reaction} reaction={reaction} proposal={proposal} pick={pick} />
+			))}
+		</fieldset>
+	);
+}
+
+function ReactionOption({
+	reaction,
+	proposal,
+	pick,
+}: {
+	reaction: Reaction;
+	proposal: Proposal;
+	pick: (reaction: Reaction) => void;
+}) {
+	const { label, Icon } = REACTION_LOOKS[reaction];
+	return (
+		<IconButton
+			label={optionLabel(label, reaction === proposal.reaction)}
+			icon={<Icon className={ICON} aria-hidden="true" />}
+			tone={optionTone(proposal, reaction)}
+			onClick={() => pick(reaction)}
+		/>
+	);
+}
+
+function optionLabel(label: string, given: boolean): string {
+	if (given) return `Take back ${label}`;
+	return label;
+}
+
+// The picker's button is ringed once a reaction is given, or while Xsocial suggests reacting.
+function pickerTone(proposal: Proposal) {
+	if (proposal.reaction !== null || proposal.suggestion?.action === "react") return "accent";
+	return "ghost";
+}
+
+// A reaction in the picker is ringed when it is the one given, or the one Xsocial suggests.
+function optionTone(proposal: Proposal, reaction: Reaction) {
+	if (reaction === proposal.reaction) return "accent";
+	if (suggestedReaction(proposal.suggestion) === reaction) return "accent";
+	return "ghost";
+}
+
+function suggestedReaction(suggestion: SuggestionData | null): Reaction | null {
+	if (suggestion?.action !== "react") return null;
+	return suggestion.reaction;
+}
+
+// Reposts the post once, with no text of its own.
+function Repost({ proposal, busy, run }: { proposal: Proposal; busy: boolean; run: Run }) {
+	return (
+		<IconButton
+			label={repostLabel(proposal.repostedAt)}
+			icon={<Repeat2 className={ICON} aria-hidden="true" />}
+			tone={repostTone(proposal)}
+			disabled={busy || proposal.repostedAt !== null}
+			onClick={() => run(() => api.repostProposal(proposal.id))}
+		/>
+	);
+}
+
+function repostLabel(at: number | null): string {
+	if (at === null) return "Repost";
+	return `Reposted ${upcoming(at)}`;
+}
+
+function repostTone(proposal: Proposal) {
+	if (proposal.repostedAt !== null || proposal.suggestion?.action === "repost") return "accent";
+	return "ghost";
+}
+
+// "✦ Xsocial suggests reacting with Celebrate: A milestone to cheer." above the review's
+// actions; nothing for a reply or a proposal written before Xsocial suggested one.
+export function Suggestion({ suggestion }: { suggestion: SuggestionData | null }) {
+	if (suggestion === null) return null;
+	return (
+		<p className="flex items-start gap-2 text-body-sm text-mute">
+			<Sparkles aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-link" />
+			<span>
+				<span className="text-ink">Xsocial suggests {suggested(suggestion)}</span>:{" "}
+				{suggestion.reason}
+			</span>
+		</p>
+	);
+}
+
+// What a suggestion reads as:
+//
+//   { action: "react", reaction: "celebrate" } → "reacting with Celebrate"
+//   { action: "repost" }                       → "a repost"
+//   { action: "comment" }                      → "a comment"
+function suggested(suggestion: SuggestionData): string {
+	if (suggestion.action === "react") {
+		return `reacting with ${REACTION_LOOKS[suggestion.reaction].label}`;
+	}
+	if (suggestion.action === "repost") return "a repost";
+	return "a comment";
+}

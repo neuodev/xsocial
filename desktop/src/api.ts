@@ -328,6 +328,25 @@ const ChoiceSchema = z.strictObject({
 
 export type Choice = z.infer<typeof ChoiceSchema>;
 
+// LinkedIn's reactions to a post, by the names LinkedIn shows; mirrors `Reaction` in
+// src-tauri/src/models/proposals.rs.
+export const REACTIONS = ["like", "celebrate", "support", "love", "insightful", "funny"] as const;
+export type Reaction = (typeof REACTIONS)[number];
+
+// What Xsocial suggests doing with a post, and why: a union tagged by `action`, each shape
+// closed, so a reaction comes only with "react". Mirrors `Suggestion` in
+// src-tauri/src/models/proposals.rs:
+//
+//   { action: "react", reaction: "celebrate", reason: "A milestone to cheer." }
+//   { action: "repost", reason: "Useful to your audience." }
+//   { action: "comment", reason: "Asks a question you can answer." }
+export const SuggestionSchema = z.discriminatedUnion("action", [
+	z.strictObject({ action: z.literal("react"), reaction: z.enum(REACTIONS), reason: z.string() }),
+	z.strictObject({ action: z.literal("repost"), reason: z.string() }),
+	z.strictObject({ action: z.literal("comment"), reason: z.string() }),
+]);
+export type Suggestion = z.infer<typeof SuggestionSchema>;
+
 const ProposalSchema = z.strictObject({
 	id: z.string(),
 	activityId: z.string(),
@@ -342,19 +361,19 @@ const ProposalSchema = z.strictObject({
 	publishedAt: z.int().nullable(),
 	linkedinUrn: z.string().nullable(),
 	error: z.string().nullable(),
-	// What Xsocial suggests doing with a post, and why; null for a reply, and for a proposal
-	// written before it suggested one.
-	action: z.enum(["like", "repost", "comment"]).nullable(),
-	actionReason: z.string().nullable(),
-	// When the user liked or reposted the post, which happens at once, beside the comment.
-	likedAt: z.int().nullable(),
+	// What Xsocial suggests doing with a post; null for a reply, and for a proposal written
+	// before it suggested one.
+	suggestion: SuggestionSchema.nullable(),
+	// The user's reaction to the post and when they gave it, and when they reposted it: both
+	// happen at once, beside the comment.
+	reaction: z.enum(REACTIONS).nullable(),
+	reactedAt: z.int().nullable(),
 	repostedAt: z.int().nullable(),
 	createdAt: z.int(),
 	updatedAt: z.int(),
 });
 
 export type Proposal = z.infer<typeof ProposalSchema>;
-export type PostAction = NonNullable<Proposal["action"]>;
 export type ProposalStatus = Proposal["status"];
 
 const ProposalCardSchema = z.strictObject({
@@ -487,8 +506,11 @@ export const api = {
 	// A queued comment, back to review before it goes out; or published at once instead.
 	cancelProposal: (id: string) => call(ProposalSchema, "cancel_proposal", { id }),
 	publishProposalNow: (id: string) => call(ProposalSchema, "publish_proposal_now", { id }),
-	// The lead's post, liked or reposted on LinkedIn at once.
-	likeProposal: (id: string) => call(ProposalSchema, "like_proposal", { id }),
+	// The lead's post, reacted to (in place of any reaction before), unreacted to or reposted on
+	// LinkedIn at once.
+	reactProposal: (reaction: { id: string; reaction: Reaction }) =>
+		call(ProposalSchema, "react_proposal", reaction),
+	unreactProposal: (id: string) => call(ProposalSchema, "unreact_proposal", { id }),
 	repostProposal: (id: string) => call(ProposalSchema, "repost_proposal", { id }),
 	declineProposal: (id: string) => call(z.boolean(), "decline_proposal", { id }),
 	retryProposal: (id: string) => call(z.boolean(), "retry_proposal", { id }),

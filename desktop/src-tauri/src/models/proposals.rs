@@ -4,7 +4,7 @@
 
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::db::{Database, new_id, now};
 use crate::models::text_enum;
@@ -47,19 +47,79 @@ text_enum!(Status {
     Failed => "failed",
 });
 
-/// What Claude suggests doing with a lead's post: some only deserve a like or a repost.
+/// One of LinkedIn's reactions to a post, by the name LinkedIn shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Action {
+pub enum Reaction {
     Like,
-    Repost,
-    Comment,
+    Celebrate,
+    Support,
+    Love,
+    Insightful,
+    Funny,
 }
 
-text_enum!(Action {
+text_enum!(Reaction {
     Like => "like",
-    Repost => "repost",
-    Comment => "comment",
+    Celebrate => "celebrate",
+    Support => "support",
+    Love => "love",
+    Insightful => "insightful",
+    Funny => "funny",
 });
+
+/// What Claude suggests doing with a lead's post, and why in a line for the user: some posts
+/// only deserve a reaction or a repost. A union tagged by `action`, strict both ways, so a
+/// reaction comes only with `react` and nothing else rides along:
+///
+/// ```json
+/// { "action": "react", "reaction": "celebrate", "reason": "A milestone to cheer." }
+/// { "action": "repost", "reason": "Useful to your audience." }
+/// { "action": "comment", "reason": "Asks a question you can answer." }
+/// ```
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "action", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Suggestion {
+    React { reaction: Reaction, reason: String },
+    Repost { reason: String },
+    Comment { reason: String },
+}
+
+impl Suggestion {
+    /// Why Claude suggests it.
+    pub fn reason(&self) -> &str {
+        match self {
+            Self::React { reason, .. } | Self::Repost { reason } | Self::Comment { reason } => {
+                reason
+            }
+        }
+    }
+
+    // As its columns store it: the action, the reaction (with `react` only) and the reason.
+    fn columns(&self) -> (&'static str, Option<Reaction>, &str) {
+        match self {
+            Self::React { reaction, reason } => ("react", Some(*reaction), reason),
+            Self::Repost { reason } => ("repost", None, reason),
+            Self::Comment { reason } => ("comment", None, reason),
+        }
+    }
+
+    // Back from its columns; `None` when there is none. The table's CHECKs allow no other
+    // combination, so one is an error rather than a guess.
+    fn from_columns(
+        action: Option<String>,
+        reaction: Option<Reaction>,
+        reason: Option<String>,
+    ) -> rusqlite::Result<Option<Self>> {
+        let suggestion = match (action.as_deref(), reaction, reason) {
+            (None, None, None) => None,
+            (Some("react"), Some(reaction), Some(reason)) => Some(Self::React { reaction, reason }),
+            (Some("repost"), None, Some(reason)) => Some(Self::Repost { reason }),
+            (Some("comment"), None, Some(reason)) => Some(Self::Comment { reason }),
+            _ => return Err(rusqlite::Error::InvalidQuery),
+        };
+        Ok(suggestion)
+    }
+}
 
 /// One way to engage that Claude proposed.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
@@ -113,12 +173,13 @@ pub struct Proposal {
     pub linkedin_urn: Option<String>,
     /// Why it failed; set when it did.
     pub error: Option<String>,
-    /// What Claude suggests doing with the post, and why in a line; `None` for a reply, and for
-    /// a proposal written before Claude suggested one.
-    pub action: Option<Action>,
-    pub action_reason: Option<String>,
-    /// When the user liked or reposted the post, which happens at once, beside the comment.
-    pub liked_at: Option<i64>,
+    /// What Claude suggests doing with the post; `None` for a reply, and for a proposal written
+    /// before Claude suggested one.
+    pub suggestion: Option<Suggestion>,
+    /// The user's reaction to the post, and when they gave it; done at once, beside the comment.
+    pub reaction: Option<Reaction>,
+    pub reacted_at: Option<i64>,
+    /// When the user reposted the post, at once too.
     pub reposted_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -138,9 +199,13 @@ impl Proposal {
             published_at: row.get("published_at")?,
             linkedin_urn: row.get("linkedin_urn")?,
             error: row.get("error")?,
-            action: row.get("action")?,
-            action_reason: row.get("action_reason")?,
-            liked_at: row.get("liked_at")?,
+            suggestion: Suggestion::from_columns(
+                row.get("suggested_action")?,
+                row.get("suggested_reaction")?,
+                row.get("suggestion_reason")?,
+            )?,
+            reaction: row.get("reaction")?,
+            reacted_at: row.get("reacted_at")?,
             reposted_at: row.get("reposted_at")?,
             created_at: row.get("created_at")?,
             updated_at: row.get("updated_at")?,
@@ -341,34 +406,50 @@ impl<'a> Proposals<'a> {
 
     /// Records what Claude suggests doing with the post, and why. Stored as it is written,
     /// before its choices are proposed, as the post's summary is.
-    pub fn suggest(&self, id: &str, action: Action, reason: &str) -> rusqlite::Result<bool> {
+    pub fn suggest(&self, id: &str, suggestion: &Suggestion) -> rusqlite::Result<bool> {
+        let (action, reaction, reason) = suggestion.columns();
         let changed = self.db.connection().execute(
-            "UPDATE proposals SET action = ?2, action_reason = ?3, updated_at = ?4 WHERE id = ?1",
-            params![id, action, reason.trim(), now()],
+            "UPDATE proposals
+             SET suggested_action = ?2, suggested_reaction = ?3, suggestion_reason = ?4,
+                 updated_at = ?5
+             WHERE id = ?1",
+            params![id, action, reaction, reason, now()],
         )?;
         Ok(changed == 1)
     }
 
-    /// Records that the user liked the post at `at`. A post still in review is settled by it,
-    /// without a comment: it is declined. False when it was liked already.
+    /// Records that the user reacted to the post with `reaction` at `at`, in place of any
+    /// reaction they gave before. A post still in review is settled by it, without a comment: it
+    /// is declined. False for an unknown id.
     ///
     /// | status before | after      |
     /// | ------------- | ---------- |
     /// | `proposed`    | `declined` |
     /// | anything else | unchanged  |
-    pub fn like(&self, id: &str, at: i64) -> rusqlite::Result<bool> {
+    pub fn react(&self, id: &str, reaction: Reaction, at: i64) -> rusqlite::Result<bool> {
         let changed = self.db.connection().execute(
             "UPDATE proposals
-             SET liked_at = ?2, updated_at = ?2,
+             SET reaction = ?2, reacted_at = ?3, updated_at = ?3,
                  status = CASE WHEN status = 'proposed' THEN 'declined' ELSE status END
-             WHERE id = ?1 AND liked_at IS NULL",
-            params![id, at],
+             WHERE id = ?1",
+            params![id, reaction, at],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Records that the user took their reaction back. The proposal's status stays as it is.
+    /// False when they had none.
+    pub fn unreact(&self, id: &str) -> rusqlite::Result<bool> {
+        let changed = self.db.connection().execute(
+            "UPDATE proposals SET reaction = NULL, reacted_at = NULL, updated_at = ?2
+             WHERE id = ?1 AND reaction IS NOT NULL",
+            params![id, now()],
         )?;
         Ok(changed == 1)
     }
 
     /// Records that the user reposted the post at `at`, as the post `urn` on LinkedIn; settles a
-    /// post still in review as [`Self::like`] does. False when it was reposted already.
+    /// post still in review as [`Self::react`] does. False when it was reposted already.
     pub fn repost(&self, id: &str, urn: &str, at: i64) -> rusqlite::Result<bool> {
         let changed = self.db.connection().execute(
             "UPDATE proposals
@@ -922,24 +1003,48 @@ mod tests {
             .open(&activity, Kind::Comment)
             .unwrap()
             .unwrap();
-        assert_eq!(proposal.action, None);
+        assert_eq!(proposal.suggestion, None);
 
-        assert!(
-            db.proposals()
-                .suggest(&proposal.id, Action::Like, " A milestone to cheer. ")
-                .unwrap()
-        );
-
-        let suggested = db.proposals().get(&proposal.id).unwrap().unwrap();
-        assert_eq!(suggested.action, Some(Action::Like));
-        assert_eq!(
-            suggested.action_reason.as_deref(),
-            Some("A milestone to cheer.")
-        );
+        // Each shape of the union goes in and comes back as it was.
+        for suggestion in [
+            Suggestion::React {
+                reaction: Reaction::Celebrate,
+                reason: "A milestone to cheer.".to_string(),
+            },
+            Suggestion::Repost {
+                reason: "Useful to your audience.".to_string(),
+            },
+            Suggestion::Comment {
+                reason: "Asks a question.".to_string(),
+            },
+        ] {
+            assert!(db.proposals().suggest(&proposal.id, &suggestion).unwrap());
+            let suggested = db.proposals().get(&proposal.id).unwrap().unwrap();
+            assert_eq!(suggested.suggestion, Some(suggestion));
+        }
     }
 
     #[test]
-    fn a_like_or_repost_settles_a_post_in_review_once() {
+    fn a_suggestion_goes_to_json_as_a_union_tagged_by_its_action() {
+        let react = Suggestion::React {
+            reaction: Reaction::Support,
+            reason: "Hard news.".to_string(),
+        };
+
+        assert_eq!(
+            serde_json::to_value(&react).unwrap(),
+            serde_json::json!({ "action": "react", "reaction": "support", "reason": "Hard news." })
+        );
+        // Strict: a reaction rides only with `react`, and nothing unknown rides along.
+        let repost_with_reaction =
+            serde_json::json!({ "action": "repost", "reaction": "like", "reason": "x" });
+        assert!(serde_json::from_value::<Suggestion>(repost_with_reaction).is_err());
+        let react_without_reaction = serde_json::json!({ "action": "react", "reason": "x" });
+        assert!(serde_json::from_value::<Suggestion>(react_without_reaction).is_err());
+    }
+
+    #[test]
+    fn a_reaction_or_repost_settles_a_post_in_review() {
         let db = Database::open_in_memory().unwrap();
         let activity = with_post(&db);
         let proposal = db
@@ -951,11 +1056,27 @@ mod tests {
             .propose(&proposal.id, &[written("a", true)])
             .unwrap();
 
-        assert!(db.proposals().like(&proposal.id, 5_000).unwrap());
-        assert!(!db.proposals().like(&proposal.id, 6_000).unwrap());
+        assert!(
+            db.proposals()
+                .react(&proposal.id, Reaction::Like, 5_000)
+                .unwrap()
+        );
         let liked = db.proposals().get(&proposal.id).unwrap().unwrap();
         assert_eq!(liked.status, Status::Declined);
-        assert_eq!(liked.liked_at, Some(5_000));
+        assert_eq!(liked.reaction, Some(Reaction::Like));
+        assert_eq!(liked.reacted_at, Some(5_000));
+
+        // Changed, then taken back; the post stays settled.
+        db.proposals()
+            .react(&proposal.id, Reaction::Insightful, 6_000)
+            .unwrap();
+        let changed = db.proposals().get(&proposal.id).unwrap().unwrap();
+        assert_eq!(changed.reaction, Some(Reaction::Insightful));
+        assert!(db.proposals().unreact(&proposal.id).unwrap());
+        assert!(!db.proposals().unreact(&proposal.id).unwrap());
+        let taken_back = db.proposals().get(&proposal.id).unwrap().unwrap();
+        assert_eq!(taken_back.reaction, None);
+        assert_eq!(taken_back.status, Status::Declined);
 
         // Reposting it too leaves it declined, and records the repost once.
         assert!(
@@ -974,7 +1095,7 @@ mod tests {
     }
 
     #[test]
-    fn a_like_leaves_a_queued_comment_queued() {
+    fn a_reaction_leaves_a_queued_comment_queued() {
         let db = Database::open_in_memory().unwrap();
         let activity = with_post(&db);
         let proposal = db
@@ -987,11 +1108,15 @@ mod tests {
             .unwrap();
         db.proposals().approve(&proposal.id, "a", 7_000).unwrap();
 
-        assert!(db.proposals().like(&proposal.id, 5_000).unwrap());
+        assert!(
+            db.proposals()
+                .react(&proposal.id, Reaction::Love, 5_000)
+                .unwrap()
+        );
 
-        let liked = db.proposals().get(&proposal.id).unwrap().unwrap();
-        assert_eq!(liked.status, Status::Queued);
-        assert_eq!(liked.liked_at, Some(5_000));
+        let loved = db.proposals().get(&proposal.id).unwrap().unwrap();
+        assert_eq!(loved.status, Status::Queued);
+        assert_eq!(loved.reaction, Some(Reaction::Love));
     }
 
     #[test]

@@ -17,7 +17,7 @@ use tokio::sync::Notify;
 use tokio::time::{MissedTickBehavior, interval};
 
 use crate::db::{Database, now};
-use crate::models::proposals::Proposal;
+use crate::models::proposals::{Proposal, Reaction};
 use crate::pacing;
 use crate::publora::{self, Publora};
 
@@ -125,16 +125,19 @@ pub async fn send(db: &Database, proposal: &Proposal) -> Result<(), NotSent> {
     }
 }
 
-/// Liking or reposting the lead's post a proposal answers.
+/// Reacting to, taking back a reaction to, or reposting the lead's post a proposal answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Engagement {
-    Like,
+    /// In place of any reaction given before.
+    React(Reaction),
+    Unreact,
     Repost,
 }
 
-/// Likes or reposts the post `proposal` answers, at once, and records it on the proposal (which
-/// settles a post still in review). Unlike a comment, nothing is queued or marked failed: the
-/// reason it could not is returned, for the user to see and try again.
+/// Reacts to, unreacts to or reposts the post `proposal` answers, at once, and records it on the
+/// proposal (a reaction or a repost settles a post still in review). Unlike a comment, nothing
+/// is queued or marked failed: the reason it could not is returned, for the user to see and try
+/// again.
 pub async fn engage(
     db: &Database,
     proposal: &Proposal,
@@ -151,12 +154,21 @@ pub async fn engage(
     let post = target(db, proposal)?.posted_id;
     let publora = Publora::new(key);
     match engagement {
-        Engagement::Like => {
+        Engagement::React(reaction) => {
             publora
-                .like(&platform, &post)
+                .react(&platform, &post, reaction)
                 .await
                 .map_err(|error| error.to_string())?;
-            db.proposals().like(&proposal.id, now()).map_err(database)?;
+            db.proposals()
+                .react(&proposal.id, reaction, now())
+                .map_err(database)?;
+        }
+        Engagement::Unreact => {
+            publora
+                .unreact(&platform, &post)
+                .await
+                .map_err(|error| error.to_string())?;
+            db.proposals().unreact(&proposal.id).map_err(database)?;
         }
         Engagement::Repost => {
             let urn = publora

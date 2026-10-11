@@ -23,7 +23,9 @@ use crate::models::feedback::Note;
 use crate::models::leads::{Lead, canonical_url};
 use crate::models::links::Link;
 use crate::models::messages::{Message, Role};
-use crate::models::proposals::{Kind as ProposalKind, Proposal, Status as ProposalStatus};
+use crate::models::proposals::{
+    Kind as ProposalKind, Proposal, Reaction, Status as ProposalStatus,
+};
 use crate::models::runs::Run;
 use crate::models::scrapes::{Scrape, Source};
 use crate::models::settings::{check_apify_token, check_budget};
@@ -762,15 +764,27 @@ impl AppState {
         self.proposal(id)
     }
 
-    /// Likes the lead's post a proposal answers, on LinkedIn at once. A post still in review is
-    /// settled by it, without a comment. Only posts: a reply answers a comment.
-    pub async fn like_proposal(&self, id: &str) -> Result<Proposal, Error> {
-        self.engage(id, Engagement::Like).await
+    /// Reacts to the lead's post a proposal answers with `reaction`, on LinkedIn at once, in
+    /// place of any reaction given before. A post still in review is settled by it, without a
+    /// comment. Only posts: a reply answers a comment.
+    pub async fn react_proposal(&self, id: &str, reaction: Reaction) -> Result<Proposal, Error> {
+        self.engage(id, Engagement::React(reaction)).await
     }
 
-    /// Reposts the lead's post a proposal answers, on LinkedIn at once, as [`Self::like_proposal`]
-    /// likes it.
+    /// Takes back the user's reaction to the lead's post a proposal answers, on LinkedIn at once.
+    pub async fn unreact_proposal(&self, id: &str) -> Result<Proposal, Error> {
+        if self.proposal(id)?.reaction.is_none() {
+            return Err(Error("you have not reacted to this post".to_string()));
+        }
+        self.engage(id, Engagement::Unreact).await
+    }
+
+    /// Reposts the lead's post a proposal answers, on LinkedIn at once, as
+    /// [`Self::react_proposal`] reacts to it. Refused once reposted.
     pub async fn repost_proposal(&self, id: &str) -> Result<Proposal, Error> {
+        if self.proposal(id)?.reposted_at.is_some() {
+            return Err(Error("you have reposted this post already".to_string()));
+        }
         self.engage(id, Engagement::Repost).await
     }
 
@@ -1332,16 +1346,21 @@ pub mod tests {
     // Liking talks to Publora, so only the refusals before it are tested here; the model's
     // tests cover what a like records. These proposals answer the lead's comments.
     #[tokio::test]
-    async fn refuses_to_like_or_repost_a_comment() {
+    async fn refuses_to_react_to_or_repost_a_comment() {
         let (app, ids) = with_proposals();
 
-        let error = app.like_proposal(&ids[0]).await.unwrap_err();
+        let error = app
+            .react_proposal(&ids[0], Reaction::Celebrate)
+            .await
+            .unwrap_err();
         assert!(error.0.starts_with("only a post"));
         assert!(app.repost_proposal(&ids[0]).await.is_err());
+        // Nothing to take back either.
+        assert!(app.unreact_proposal(&ids[0]).await.is_err());
 
         let proposal = app.db.proposals().get(&ids[0]).unwrap().unwrap();
         assert_eq!(proposal.status, ProposalStatus::Proposed);
-        assert_eq!(proposal.liked_at, None);
+        assert_eq!(proposal.reaction, None);
     }
 
     #[tokio::test]
