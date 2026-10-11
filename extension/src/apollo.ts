@@ -48,9 +48,21 @@ export function personId(url: string | undefined): string | null {
 }
 
 // A link to LinkedIn on the page, beside the person it belongs to: the first `/people/…` route
-// in the closest block around the link that has one (the header's, for the person's own link).
-// Null when no block around it has a person route.
-export type Link = { href: string; owner: string | null };
+// in the closest block around the link that has one (the header's, for the person's own link),
+// and that block's name, title and location, each from the part Apollo marks with
+// `data-interaction-boundary="Contact Header - <Name|Title|Location> Inline Edit"`, its text
+// with runs of spaces made one. Null where the block has none, or there is no block.
+//
+//   { href: "http://www.linkedin.com/in/maryam-amer-0092ab202",
+//     owner: "/people/6791…?organizationId=5fc7…",
+//     name: "Maryam Amer", title: "Technical Recruiter at World Of Systems", location: "·Cairo, Egypt" }
+export type Link = {
+	href: string;
+	owner: string | null;
+	name: string | null;
+	title: string | null;
+	location: string | null;
+};
 
 // The raw strings `read` takes from the page, for `person` to make sense of.
 export type Page = { url: string; title: string; links: Link[] };
@@ -58,8 +70,12 @@ export type Page = { url: string; title: string; links: Link[] };
 export type ApolloPerson = {
 	// In the app's form (`leadUrl`), so it matches a lead's `linkedinUrl` as it is.
 	profile: string;
-	// From the tab's title; null when it has none.
+	// From the header, else the tab's title; null when neither has one.
 	name: string | null;
+	// What they do, as the header says: "Technical Recruiter at World Of Systems".
+	headline: string | null;
+	// Where they are: "Cairo, Egypt".
+	location: string | null;
 };
 
 // The person on the page, by the LinkedIn profile their header links to. Null when the page is
@@ -71,19 +87,41 @@ export type ApolloPerson = {
 //
 //   url "…/#/people/6791…", title "Maryam Amer - Apollo",
 //   links [{ href: "http://www.linkedin.com/in/maryam-amer-0092ab202",
-//            owner: "/people/6791…?organizationId=5fc7…" }]
-//     → { profile: "https://www.linkedin.com/in/maryam-amer-0092ab202", name: "Maryam Amer" }
+//            owner: "/people/6791…?organizationId=5fc7…",
+//            name: "Maryam Amer", title: "Technical Recruiter at WOS", location: "·Cairo, Egypt" }]
+//     → { profile: "https://www.linkedin.com/in/maryam-amer-0092ab202", name: "Maryam Amer",
+//         headline: "Technical Recruiter at WOS", location: "Cairo, Egypt" }
 //   the same, but owner "/people/5d60…" (the page still shows the person before) → null
 //   no link to a LinkedIn profile                                                 → null
 export function person(page: Page): ApolloPerson | null {
 	const id = personId(page.url);
 	if (!id) return null;
-	const profile = page.links
+	const found = page.links
 		.filter((link) => link.owner !== null && routePerson(link.owner) === id)
-		.map((link) => profileLink(link.href))
-		.find((url) => url !== null);
-	if (!profile) return null;
-	return { profile, name: nameFromTitle(page.title) };
+		.flatMap((link) => {
+			const profile = profileLink(link.href);
+			if (!profile) return [];
+			return [{ link, profile }];
+		})
+		.at(0);
+	if (!found) return null;
+	const { link, profile } = found;
+	return {
+		profile,
+		name: cleaned(link.name) ?? nameFromTitle(page.title),
+		headline: cleaned(link.title),
+		location: cleaned(link.location?.replace(/^\s*·\s*/, "") ?? null),
+	};
+}
+
+// A header part's text, trimmed; null when there is none or it is blank.
+//
+//   cleaned("  Cairo, Egypt ") → "Cairo, Egypt"
+//   cleaned("  ")              → null
+function cleaned(text: string | null): string | null {
+	const trimmed = text?.trim();
+	if (!trimmed) return null;
+	return trimmed;
 }
 
 // The person id an in-app route leads to; null for a route anywhere else.
@@ -118,25 +156,41 @@ export function nameFromTitle(title: string): string | null {
 
 // Reads the page in tab `tabId` as it is now, as snapshot.ts does: a function run in the
 // extension's isolated world, which only reads the DOM. It cannot reach this module's helpers,
-// so it gathers the raw strings for `person`: each link to LinkedIn, and the person route of the
-// closest block around it that has one. Null when the tab is not on Apollo (the extension has no
-// access to it) or has closed.
+// so it gathers the raw strings for `person`: each link to LinkedIn, the person route of the
+// closest block around it that has one, and that block's name, title and location. Null when the
+// tab is not on Apollo (the extension has no access to it) or has closed.
 export async function read(tabId: number): Promise<Page | null> {
 	const injected = await safeAsync(() =>
 		chrome.scripting.executeScript({
 			target: { tabId },
 			func: () => {
 				const ROUTE = '[data-to^="/people/"]';
-				const owner = (link: Element) => {
+				const blockOf = (link: Element) => {
 					let block = link.parentElement;
 					while (block && !block.querySelector(ROUTE)) block = block.parentElement;
-					return block?.querySelector(ROUTE)?.getAttribute("data-to") ?? null;
+					return block;
+				};
+				const part = (block: Element | null, name: string) => {
+					const boundary = `[data-interaction-boundary="Contact Header - ${name} Inline Edit"]`;
+					const text = block?.querySelector(boundary)?.textContent;
+					if (text === undefined || text === null) return null;
+					return text.replace(/\s+/g, " ");
 				};
 				const links = [...document.querySelectorAll('a[href*="linkedin.com/in/"]')].flatMap(
 					(link) => {
 						const href = link.getAttribute("href");
 						if (href === null) return [];
-						return [{ href, owner: owner(link) }];
+						const block = blockOf(link);
+						const owner = block?.querySelector(ROUTE)?.getAttribute("data-to");
+						return [
+							{
+								href,
+								owner: owner ?? null,
+								name: part(block, "Name"),
+								title: part(block, "Title"),
+								location: part(block, "Location"),
+							},
+						];
 					},
 				);
 				return { url: window.location.href, title: document.title, links };

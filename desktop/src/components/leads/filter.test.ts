@@ -8,11 +8,17 @@ const lead = (id: string, name: string | null, slug: string): Lead => ({
 	linkedinUrl: `https://www.linkedin.com/in/${slug}`,
 	name,
 	pictureUrl: null,
+	headline: null,
+	location: null,
 	createdAt: 1791000000000,
 	removedAt: null,
 });
 
-const jane = lead("a", "Jane Doe", "jane-doe-42");
+const jane = {
+	...lead("a", "Jane Doe", "jane-doe-42"),
+	headline: "Recruiter at Acme",
+	location: "Cairo, Egypt",
+};
 const sam = lead("b", null, "sam-smith");
 const kim = lead("c", "Kim Lee", "kim-lee");
 
@@ -23,6 +29,7 @@ describe("matches", () => {
 		["jane", true],
 		["DOE jane", true],
 		["doe-42", true],
+		["recruiter cairo", true],
 		["jane smith", false],
 		["kim", false],
 	])("Jane Doe with %j → %s", (query, expected) => {

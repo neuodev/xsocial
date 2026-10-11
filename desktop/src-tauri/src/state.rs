@@ -20,7 +20,7 @@ use crate::knowledge::{self, Knowledge};
 use crate::models::activities::{Activity, FeedPage, FeedQuery};
 use crate::models::chats::Chat;
 use crate::models::feedback::Note;
-use crate::models::leads::{Lead, canonical_url};
+use crate::models::leads::{Lead, Seen, canonical_url};
 use crate::models::links::Link;
 use crate::models::messages::{Message, Role};
 use crate::models::proposals::{
@@ -312,6 +312,14 @@ impl AppState {
     /// from a spreadsheet. A profile already on the list comes back as it is; blank entries are
     /// ignored.
     pub fn add_leads(&self, text: &str) -> Result<Added, Error> {
+        let added = self.insert_leads(text)?;
+        (self.notify)();
+        Ok(added)
+    }
+
+    // Puts every profile in `text` on the list, without telling the window, so each public
+    // action tells it once.
+    fn insert_leads(&self, text: &str) -> Result<Added, Error> {
         let mut added = Added {
             leads: Vec::new(),
             rejected: Vec::new(),
@@ -323,6 +331,27 @@ impl AppState {
             match self.db.leads().add(entry)? {
                 Some(lead) => added.leads.push(lead),
                 None => added.rejected.push(entry.to_string()),
+            }
+        }
+        Ok(added)
+    }
+
+    /// Adds the profiles in `text`, as [`Self::add_leads`] does, and remembers what their pages
+    /// show about them (`seen`), so their name, headline and picture are there before the next
+    /// run. Details only fill what is not known yet (models::leads::Leads::remember_details).
+    /// Details for a profile that was not added (not in `text`, or not a profile) are left out.
+    pub fn add_seen_leads(&self, text: &str, seen: Vec<Seen>) -> Result<Added, Error> {
+        let mut added = self.insert_leads(text)?;
+        for (profile, details) in seen.into_iter().map(Seen::into_parts) {
+            let Some(url) = canonical_url(&profile) else {
+                continue;
+            };
+            let Some(lead) = added.leads.iter_mut().find(|lead| lead.linkedin_url == url) else {
+                continue;
+            };
+            self.db.leads().remember_details(&lead.id, &details)?;
+            if let Some(known) = self.db.leads().find(&url)? {
+                *lead = known;
             }
         }
         (self.notify)();
@@ -1041,6 +1070,42 @@ pub mod tests {
         );
         assert_eq!(added.rejected, ["acme.com"]);
         assert_eq!(*refreshes.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn adds_leads_with_what_their_pages_show() {
+        let (app, _) = app();
+        let seen = |profile: &str, name: &str| Seen {
+            profile: profile.to_string(),
+            name: Some(name.to_string()),
+            headline: Some("SR HR at Estarta Solutions".to_string()),
+            location: Some("Egypt".to_string()),
+            picture_url: None,
+        };
+
+        let added = app
+            .add_seen_leads(
+                "linkedin.com/in/nada acme.com",
+                vec![
+                    // Matched in another form than in the text.
+                    seen("https://eg.linkedin.com/in/NADA/", "Nada Moussa"),
+                    // Not among the profiles added: left out.
+                    seen("linkedin.com/in/someone-else", "Someone"),
+                ],
+            )
+            .unwrap();
+
+        let nada = added.leads.first().unwrap();
+        assert_eq!(nada.name.as_deref(), Some("Nada Moussa"));
+        assert_eq!(nada.headline.as_deref(), Some("SR HR at Estarta Solutions"));
+        assert_eq!(nada.location.as_deref(), Some("Egypt"));
+        assert_eq!(added.leads.len(), 1);
+        assert_eq!(added.rejected, ["acme.com"]);
+        assert!(
+            app.find_lead("linkedin.com/in/someone-else")
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

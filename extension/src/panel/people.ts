@@ -1,7 +1,7 @@
 import { safeAsync } from "@xsocial/common";
 import { useCallback, useEffect, useState } from "react";
 
-import type { Added } from "@/desktop";
+import { type Added, type Seen, unseen } from "@/desktop";
 import { type Blocked, blocked, desktop } from "@/panel/connection";
 import { type Person, searchResults } from "@/search";
 import { snapshot } from "@/snapshot";
@@ -50,6 +50,22 @@ export function toggled(selected: ReadonlySet<string>, profile: string): Readonl
 //   without({jane, john}, ["jane", "sam"]) → {john}
 export function without(selected: ReadonlySet<string>, profiles: string[]): ReadonlySet<string> {
 	return new Set([...selected].filter((profile) => !profiles.includes(profile)));
+}
+
+// The profiles to add, each with what the search shows about its person: name, headline,
+// location and picture. A profile no longer on the page (or a page not read yet) goes with its
+// address alone.
+//
+//   seen(["…/in/jane"], [{ profile: "…/in/jane", name: "Jane", headline: "Recruiter", … }])
+//     → [{ profile: "…/in/jane", name: "Jane", headline: "Recruiter", location: …, pictureUrl: … }]
+//   seen(["…/in/sam"], null) → [{ profile: "…/in/sam", name: null, headline: null, … }]
+export function seen(profiles: string[], people: Person[] | null): Seen[] {
+	return profiles.map((profile) => {
+		const person = people?.find((one) => one.profile === profile);
+		if (person === undefined) return unseen(profile);
+		const { name, headline, location, picture } = person;
+		return { profile, name, headline, location, pictureUrl: picture };
+	});
 }
 
 // What to tell the user after adding, when not everything went on the list; null when it all did.
@@ -119,22 +135,26 @@ export function usePeople(tabId: number) {
 		};
 	}, [tabId]);
 
-	// Puts the profiles on the list. Those the app took become leads on the page and leave the
-	// selection; the rest stay picked, with a word on why.
-	const add = useCallback(async (profiles: string[]) => {
-		setAdding(true);
-		setProblem(null);
-		const added = await safeAsync(() => desktop().addLeads(profiles));
-		setAdding(false);
-		if (added.errored()) return setProblem(added.error().message);
-		const taken = added.unwrap().leads.map((lead) => lead.linkedinUrl);
-		setApp((now) => {
-			if (now.state !== "ready") return now;
-			return { state: "ready", leads: new Set([...now.leads, ...taken]) };
-		});
-		setSelected((now) => without(now, taken));
-		setProblem(shortfall(added.unwrap()));
-	}, []);
+	// Puts the profiles on the list, with what the page shows about each person. Those the app
+	// took become leads on the page and leave the selection; the rest stay picked, with a word on
+	// why.
+	const add = useCallback(
+		async (profiles: string[]) => {
+			setAdding(true);
+			setProblem(null);
+			const added = await safeAsync(() => desktop().addLeads(seen(profiles, people)));
+			setAdding(false);
+			if (added.errored()) return setProblem(added.error().message);
+			const taken = added.unwrap().leads.map((lead) => lead.linkedinUrl);
+			setApp((now) => {
+				if (now.state !== "ready") return now;
+				return { state: "ready", leads: new Set([...now.leads, ...taken]) };
+			});
+			setSelected((now) => without(now, taken));
+			setProblem(shortfall(added.unwrap()));
+		},
+		[people],
+	);
 
 	const toggle = useCallback((profile: string) => setSelected((now) => toggled(now, profile)), []);
 

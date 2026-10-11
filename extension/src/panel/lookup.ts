@@ -1,7 +1,7 @@
 import { type Result, safeAsync } from "@xsocial/common";
 import { useCallback, useEffect, useState } from "react";
 
-import type { Lead } from "@/desktop";
+import type { Lead, Seen } from "@/desktop";
 import { onLeadAdded } from "@/messages";
 import { type Blocked, blocked, desktop } from "@/panel/connection";
 
@@ -43,10 +43,10 @@ async function lookUp(profile: string): Promise<Lookup> {
 }
 
 // Looks the profile up on mount, again on `retry`, and again when the service worker adds it on
-// its own (auto-add, visit.ts); `add` puts it on the list. The caller
-// keys its component by profile, so another profile gets a fresh hook rather than a stale
-// answer arriving late.
-export function useLookup(profile: string) {
+// its own (auto-add, visit.ts); `add` puts it on the list with what `see` reads from the page
+// then. The caller keys its component by profile, so another profile gets a fresh hook rather
+// than a stale answer arriving late.
+export function useLookup(profile: string, see: () => Promise<Seen>) {
 	const [lookup, setLookup] = useState<Lookup>({ state: "loading" });
 
 	const find = useCallback(async () => {
@@ -56,8 +56,8 @@ export function useLookup(profile: string) {
 
 	const add = useCallback(async () => {
 		setLookup({ state: "adding" });
-		setLookup(settled(await safeAsync(() => desktop().addLead(profile))));
-	}, [profile]);
+		setLookup(settled(await safeAsync(async () => desktop().addLead(await see()))));
+	}, [see]);
 
 	useEffect(() => {
 		void find();

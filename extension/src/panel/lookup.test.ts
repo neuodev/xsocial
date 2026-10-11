@@ -9,6 +9,8 @@ const lead: Lead = {
 	linkedinUrl: "https://www.linkedin.com/in/jane-doe",
 	name: "Jane Doe",
 	pictureUrl: null,
+	headline: "Recruiter at Acme",
+	location: null,
 	createdAt: 1791000000000,
 	removedAt: null,
 };

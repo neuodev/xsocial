@@ -260,7 +260,7 @@ function LeadRow({ lead, picked, onToggle, onRemove }: LeadRowProps) {
 					>
 						<bdi>{name}</bdi>
 					</button>
-					<p className="truncate font-mono text-body-sm text-mute">{lead.linkedinUrl}</p>
+					<About lead={lead} />
 				</div>
 				<span className="ms-auto shrink-0 text-body-sm text-mute">
 					Added {date(lead.createdAt)}
@@ -279,6 +279,24 @@ function LeadRow({ lead, picked, onToggle, onRemove }: LeadRowProps) {
 			</div>
 			<Notes open={notes} lead={lead} />
 		</li>
+	);
+}
+
+// The line under a lead's name: what they do and where, as the page they were added from showed
+// it, else their profile's address.
+//
+//   headline "SR HR at Estarta Solutions", location "Egypt" → "SR HR at Estarta Solutions · Egypt"
+//   headline only                                           → "SR HR at Estarta Solutions"
+//   neither                                                 → "https://www.linkedin.com/in/nada"
+function About({ lead }: { lead: Lead }) {
+	const known = [lead.headline, lead.location].filter((part) => part !== null);
+	if (known.length === 0) {
+		return <p className="truncate font-mono text-body-sm text-mute">{lead.linkedinUrl}</p>;
+	}
+	return (
+		<p dir="auto" className="truncate text-body-sm text-mute">
+			{known.join(" · ")}
+		</p>
 	);
 }
 
