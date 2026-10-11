@@ -28,13 +28,25 @@ type IconProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "typ
 	// What it does, read to screen readers and shown as a tooltip, since the icon says it alone.
 	label: string;
 	icon: ReactNode;
+	tone?: keyof typeof ICON_TONES;
 };
 
-// DESIGN.md's circular icon button: a 32px ghost circle around a 16px icon, for a secondary
-// action that an icon names clearly, such as opening a post on LinkedIn.
-export function IconButton({ label, icon, className, ...props }: IconProps) {
+// How an icon button stands out: `ghost`, the quiet default; `primary`, the ink circle of the one
+// main action, as the primary button; `accent`, ringed in the accent blue DESIGN.md keeps for
+// what is active, for an action that is suggested or already done.
+const ICON_TONES = {
+	ghost: "text-mute enabled:hover:bg-hairline-soft enabled:hover:text-ink",
+	primary: "bg-primary text-on-primary enabled:hover:bg-primary/85",
+	accent: "text-link ring-1 ring-link enabled:hover:bg-link-soft",
+};
+
+// DESIGN.md's circular icon button: a 32px circle around a 16px icon, for an action that an
+// icon names clearly, such as opening a post on LinkedIn. A disabled one fades and does not
+// react.
+export function IconButton({ label, icon, tone = "ghost", className, ...props }: IconProps) {
 	const classes = [
-		"flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-mute transition-colors hover:bg-hairline-soft hover:text-ink",
+		"flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors disabled:cursor-default disabled:opacity-50",
+		ICON_TONES[tone],
 		className,
 	]
 		.filter(Boolean)

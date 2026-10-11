@@ -23,12 +23,12 @@ use crate::models::feedback::Note;
 use crate::models::leads::{Lead, canonical_url};
 use crate::models::links::Link;
 use crate::models::messages::{Message, Role};
-use crate::models::proposals::{Proposal, Status as ProposalStatus};
+use crate::models::proposals::{Kind as ProposalKind, Proposal, Status as ProposalStatus};
 use crate::models::runs::Run;
 use crate::models::scrapes::{Scrape, Source};
 use crate::models::settings::{check_apify_token, check_budget};
 use crate::monitor::{Monitor, NotStarted};
-use crate::publisher::{self, NotSent};
+use crate::publisher::{self, Engagement, NotSent};
 use crate::publora::{Connection, Publora};
 use crate::updates::{self, Update, Updates};
 use crate::{channel, pacing, schedule};
@@ -762,6 +762,31 @@ impl AppState {
         self.proposal(id)
     }
 
+    /// Likes the lead's post a proposal answers, on LinkedIn at once. A post still in review is
+    /// settled by it, without a comment. Only posts: a reply answers a comment.
+    pub async fn like_proposal(&self, id: &str) -> Result<Proposal, Error> {
+        self.engage(id, Engagement::Like).await
+    }
+
+    /// Reposts the lead's post a proposal answers, on LinkedIn at once, as [`Self::like_proposal`]
+    /// likes it.
+    pub async fn repost_proposal(&self, id: &str) -> Result<Proposal, Error> {
+        self.engage(id, Engagement::Repost).await
+    }
+
+    async fn engage(&self, id: &str, engagement: Engagement) -> Result<Proposal, Error> {
+        let proposal = self.proposal(id)?;
+        if proposal.kind != ProposalKind::Comment {
+            return Err(Error(
+                "only a post can be liked or reposted, not a comment".to_string(),
+            ));
+        }
+        let result = publisher::engage(&self.db, &proposal, engagement).await;
+        (self.notify)();
+        result.map_err(|reason| Error(format!("could not do it: {reason}")))?;
+        self.proposal(id)
+    }
+
     /// Turns a proposal down. False when it was not waiting for the user.
     pub fn decline_proposal(&self, id: &str) -> Result<bool, Error> {
         let declined = self.db.proposals().decline(id)?;
@@ -1302,6 +1327,21 @@ pub mod tests {
         assert!(error.0.starts_with("set up publishing first"));
         let proposal = app.db.proposals().get(&ids[1]).unwrap().unwrap();
         assert_eq!(proposal.status, ProposalStatus::Proposed);
+    }
+
+    // Liking talks to Publora, so only the refusals before it are tested here; the model's
+    // tests cover what a like records. These proposals answer the lead's comments.
+    #[tokio::test]
+    async fn refuses_to_like_or_repost_a_comment() {
+        let (app, ids) = with_proposals();
+
+        let error = app.like_proposal(&ids[0]).await.unwrap_err();
+        assert!(error.0.starts_with("only a post"));
+        assert!(app.repost_proposal(&ids[0]).await.is_err());
+
+        let proposal = app.db.proposals().get(&ids[0]).unwrap().unwrap();
+        assert_eq!(proposal.status, ProposalStatus::Proposed);
+        assert_eq!(proposal.liked_at, None);
     }
 
     #[tokio::test]

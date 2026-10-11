@@ -840,6 +840,34 @@ impl Server {
             .map_err(message)
     }
 
+    #[tool(
+        description = "Likes the lead's post a proposal answers, on LinkedIn at once through Publora. A post still in review is settled by it, without a comment. Only for a post, not a reply, and only when the user asks for it."
+    )]
+    async fn like_proposal(
+        &self,
+        Parameters(args): Parameters<ProposalArgs>,
+    ) -> Result<Json<Proposal>, String> {
+        self.state
+            .like_proposal(&args.proposal_id)
+            .await
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "Reposts the lead's post a proposal answers, with no text of its own, on LinkedIn at once through Publora. A post still in review is settled by it, without a comment. Only for a post, not a reply, and only when the user asks for it."
+    )]
+    async fn repost_proposal(
+        &self,
+        Parameters(args): Parameters<ProposalArgs>,
+    ) -> Result<Json<Proposal>, String> {
+        self.state
+            .repost_proposal(&args.proposal_id)
+            .await
+            .map(Json)
+            .map_err(message)
+    }
+
     #[tool(description = "Declines a proposal waiting for the user, or one that failed.")]
     async fn decline_proposal(
         &self,
@@ -1075,6 +1103,8 @@ mod tests {
             "remove_link",
             "cancel_proposal",
             "publish_proposal_now",
+            "like_proposal",
+            "repost_proposal",
         ] {
             assert!(names.iter().any(|name| name == expected), "{expected}");
         }

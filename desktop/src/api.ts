@@ -342,11 +342,19 @@ const ProposalSchema = z.strictObject({
 	publishedAt: z.int().nullable(),
 	linkedinUrn: z.string().nullable(),
 	error: z.string().nullable(),
+	// What Xsocial suggests doing with a post, and why; null for a reply, and for a proposal
+	// written before it suggested one.
+	action: z.enum(["like", "repost", "comment"]).nullable(),
+	actionReason: z.string().nullable(),
+	// When the user liked or reposted the post, which happens at once, beside the comment.
+	likedAt: z.int().nullable(),
+	repostedAt: z.int().nullable(),
 	createdAt: z.int(),
 	updatedAt: z.int(),
 });
 
 export type Proposal = z.infer<typeof ProposalSchema>;
+export type PostAction = NonNullable<Proposal["action"]>;
 export type ProposalStatus = Proposal["status"];
 
 const ProposalCardSchema = z.strictObject({
@@ -479,6 +487,9 @@ export const api = {
 	// A queued comment, back to review before it goes out; or published at once instead.
 	cancelProposal: (id: string) => call(ProposalSchema, "cancel_proposal", { id }),
 	publishProposalNow: (id: string) => call(ProposalSchema, "publish_proposal_now", { id }),
+	// The lead's post, liked or reposted on LinkedIn at once.
+	likeProposal: (id: string) => call(ProposalSchema, "like_proposal", { id }),
+	repostProposal: (id: string) => call(ProposalSchema, "repost_proposal", { id }),
 	declineProposal: (id: string) => call(z.boolean(), "decline_proposal", { id }),
 	retryProposal: (id: string) => call(z.boolean(), "retry_proposal", { id }),
 	leadNotes: (leadId: string) => call(z.array(NoteSchema), "lead_feedback", { leadId }),
