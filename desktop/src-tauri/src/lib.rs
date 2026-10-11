@@ -9,6 +9,7 @@ mod agent;
 mod apify;
 mod assistant;
 mod bridge;
+mod budget;
 mod channel;
 mod chrome;
 mod claude;
@@ -132,6 +133,9 @@ pub fn run() {
             commands::install_update,
             commands::set_apify_token,
             commands::set_launch_at_login,
+            commands::usage,
+            commands::set_collect_comments,
+            commands::set_budget,
             commands::knowledge,
             commands::set_instructions,
             commands::choose_knowledge_folder,

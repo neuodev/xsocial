@@ -27,10 +27,10 @@ use crate::models::leads::Lead;
 use crate::models::links::Link;
 use crate::models::messages::Message;
 use crate::models::proposals::{Proposal, Status as ProposalStatus};
-use crate::models::scrapes::Scrape;
+use crate::models::scrapes::{Scrape, Source};
 // Publora's LinkedIn connection, renamed apart from MCP's `Connection` above.
 use crate::publora::Connection as Linkedin;
-use crate::state::{Added, AppState, ChatView, Error, ProposalCard, Status};
+use crate::state::{Added, AppState, ChatView, Error, ProposalCard, Status, Usage};
 use crate::updates::Update;
 use crate::{agent, channel, claude};
 
@@ -273,6 +273,23 @@ pub async fn set_publora_platform(
 #[tauri::command]
 pub async fn set_launch_at_login(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<()> {
     state.set_launch_at_login(enabled)
+}
+
+/// What runs spent on Apify over the last `days` days, for the usage chart.
+#[tauri::command]
+pub async fn usage(state: State<'_, Arc<AppState>>, days: u32) -> Result<Usage> {
+    state.usage(days)
+}
+
+#[tauri::command]
+pub async fn set_collect_comments(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<()> {
+    state.set_collect_comments(enabled)
+}
+
+/// Sets a source's budget: the most items one run may collect across every lead.
+#[tauri::command]
+pub async fn set_budget(state: State<'_, Arc<AppState>>, source: Source, items: u32) -> Result<()> {
+    state.set_budget(source, items)
 }
 
 /// Everything the AI engine knows about the user, for Settings.

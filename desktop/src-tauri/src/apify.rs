@@ -14,8 +14,9 @@ use serde_json::Value;
 const API: &str = "https://api.apify.com/v2";
 
 /// How long one actor run may take before Apify stops it, so a stuck actor cannot keep billing.
-/// Profile scrapes usually finish in under a minute.
-const RUN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+/// One run collects a source for every lead at once: a few leads take under a minute, a
+/// thousand can take most of an hour.
+const RUN_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
 /// How long each poll asks Apify to hold the request open while the run is still going: the
 /// most it allows.
@@ -84,6 +85,16 @@ pub struct ActorRun {
     /// ABORTING or ABORTED.
     pub status: String,
     pub default_dataset_id: String,
+    /// What the run cost the account, in US dollars: for a pay-per-event actor like HarvestAPI's,
+    /// the items it was charged for. Apify leaves it out until it has counted.
+    pub usage_total_usd: Option<f64>,
+}
+
+/// What a finished actor run collected, and what Apify charged for it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Finished {
+    pub items: Vec<Value>,
+    pub cost_usd: Option<f64>,
 }
 
 impl ActorRun {
@@ -105,23 +116,28 @@ impl Apify {
         }
     }
 
-    /// Runs an actor to the end and returns the items it collected. `max_items` caps how many
-    /// it may produce, and so what a pay-per-result actor can charge. `started` is told the
-    /// run's id as soon as Apify has accepted it, before the wait.
+    /// Runs an actor to the end and returns the items it collected with what it cost.
+    /// `max_items` caps how many it may produce across the whole run, and so what a
+    /// pay-per-result actor can charge: Apify itself stops charging past it. `started` is told
+    /// the run's id as soon as Apify has accepted it, before the wait.
     pub async fn run(
         &self,
         actor: &str,
         input: &Value,
         max_items: u32,
         started: impl FnOnce(&str),
-    ) -> Result<Vec<Value>, Error> {
+    ) -> Result<Finished, Error> {
         let run = self.start(actor, input, max_items).await?;
         started(&run.id);
         let run = self.wait(run).await?;
         if run.status != "SUCCEEDED" {
             return Err(Error::RunEnded(run.status));
         }
-        self.items(&run.default_dataset_id).await
+        let items = self.items(&run.default_dataset_id).await?;
+        Ok(Finished {
+            items,
+            cost_usd: run.usage_total_usd,
+        })
     }
 
     async fn start(&self, actor: &str, input: &Value, max_items: u32) -> Result<ActorRun, Error> {
@@ -202,6 +218,7 @@ mod tests {
             id: "run-1".to_string(),
             status: status.to_string(),
             default_dataset_id: "dataset-1".to_string(),
+            usage_total_usd: None,
         }
     }
 
@@ -214,7 +231,18 @@ mod tests {
 
         assert_eq!(envelope.data.id, "HG7ML7M8z78YcAPEB");
         assert_eq!(envelope.data.default_dataset_id, "wmKPijuyDnPZAPRMk");
+        assert_eq!(envelope.data.usage_total_usd, None);
         assert!(!envelope.data.ended());
+    }
+
+    #[test]
+    fn reads_what_a_finished_run_cost() {
+        let json = r#"{"data":{"id":"HG7ML7M8z78YcAPEB","status":"SUCCEEDED",
+            "defaultDatasetId":"wmKPijuyDnPZAPRMk","usageTotalUsd":0.042}}"#;
+
+        let envelope: Envelope<ActorRun> = serde_json::from_str(json).unwrap();
+
+        assert_eq!(envelope.data.usage_total_usd, Some(0.042));
     }
 
     #[test]
