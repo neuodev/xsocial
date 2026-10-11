@@ -60,15 +60,22 @@ export function ActivityBody({ activity, isNew }: { activity: Activity; isNew: b
 
 // What the post is about, in Arabic, so the user grasps it before reading it: written by Xsocial
 // with the post's suggested comments, so a post without them yet (or a comment) has none. Right
-// to left, marked with the sparkle the suggestions use for what Xsocial wrote.
+// to left. Set apart from what the lead wrote, so the two never read as one: headed "Summary"
+// with the sparkle the suggestions use for what Xsocial wrote, in the smaller grey body type,
+// behind a hairline rule on its starting (right) side. Not the grey box, which the feed keeps
+// for the post an activity was on (`Target`).
 function Summary({ summary }: { summary: string | null }) {
 	if (summary === null) return null;
 	return (
-		<p dir="rtl" lang="ar" className="mt-3 flex items-start gap-2 text-body-md text-ink">
-			<Sparkles aria-hidden="true" className="mt-1 size-4 shrink-0 text-mute" />
-			<span className="sr-only">Summary: </span>
-			<span>{summary}</span>
-		</p>
+		<div dir="rtl" className="mt-3 border-hairline border-s-2 ps-3">
+			<p className="flex items-center gap-1 text-eyebrow text-mute">
+				<Sparkles aria-hidden="true" className="size-3.5 shrink-0" />
+				<span dir="ltr">Summary</span>
+			</p>
+			<p lang="ar" className="mt-1 text-body-sm text-body">
+				{summary}
+			</p>
+		</div>
 	);
 }
 
