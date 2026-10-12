@@ -5,6 +5,7 @@ import { useState } from "react";
 import { type Activity, api, type ProposalStatus } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { Outcome } from "@/components/proposals/proposal";
+import { Transcript } from "@/components/proposals/transcript";
 import { useCommand } from "@/hooks/command";
 
 // What Xsocial suggests for each kind of activity: for a post, how to engage with it (react,
@@ -35,31 +36,48 @@ export function Answer({ activity }: { activity: Activity }) {
 	if (activity.proposalStatus === null) return null;
 	const status = activity.proposalStatus;
 	const tone = status === "proposed" ? "text-link" : "text-mute";
+	const toggle = () => setOpen(!open);
+	// One line: the fold's title and status (a toggle), the transcript's button (with the
+	// advanced setting on), and the chevron, a second toggle out of the tab order and hidden from
+	// screen readers, which hear the first. Not one button for all: a button cannot hold another.
 	return (
 		<div className="mt-4 border-hairline border-t pt-3">
-			<button
-				type="button"
-				aria-expanded={open}
-				className="flex w-full cursor-pointer items-center gap-2 rounded-sm py-1 text-body-sm hover:text-ink"
-				onClick={() => setOpen(!open)}
-			>
-				<Sparkles aria-hidden="true" className="size-4 text-mute" />
-				<span className="text-label-sm text-ink">{TITLES[activity.kind]}</span>
-				<span className={tone}>· {STATUS_LABELS[status]}</span>
-				<Chevron open={open} />
-			</button>
+			<div className="flex items-center gap-2">
+				<button
+					type="button"
+					aria-expanded={open}
+					className="flex flex-1 cursor-pointer items-center gap-2 rounded-sm py-1 text-body-sm hover:text-ink"
+					onClick={toggle}
+				>
+					<Sparkles aria-hidden="true" className="size-4 text-mute" />
+					<span className="text-label-sm text-ink">{TITLES[activity.kind]}</span>
+					<span className={tone}>· {STATUS_LABELS[status]}</span>
+				</button>
+				<ProposalTranscript proposalId={activity.proposalId} />
+				<Chevron open={open} onClick={toggle} />
+			</div>
 			<Opened open={open} activity={activity} />
 		</div>
 	);
 }
 
-function Chevron({ open }: { open: boolean }) {
+function ProposalTranscript({ proposalId }: { proposalId: string | null }) {
+	if (proposalId === null) return null;
+	return <Transcript proposalId={proposalId} />;
+}
+
+function Chevron({ open, onClick }: { open: boolean; onClick: () => void }) {
 	const turn = open ? "rotate-180" : "";
 	return (
-		<ChevronDown
+		<button
+			type="button"
 			aria-hidden="true"
-			className={`ms-auto size-4 text-mute transition-transform ${turn}`}
-		/>
+			tabIndex={-1}
+			className="flex size-8 cursor-pointer items-center justify-center rounded-full text-mute hover:bg-hairline-soft hover:text-ink"
+			onClick={onClick}
+		>
+			<ChevronDown className={`size-4 transition-transform ${turn}`} />
+		</button>
 	);
 }
 

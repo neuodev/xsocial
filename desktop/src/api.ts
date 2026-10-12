@@ -91,8 +91,9 @@ export const ActivitySchema = z.strictObject({
 	createdAt: z.int(),
 	// When the user first saw it in the feed; null while it is new to them.
 	seenAt: z.int().nullable(),
-	// Where the proposal answering it stands; null when it has none. The proposal itself is read
-	// with `activityProposal` when its card opens it.
+	// The proposal answering it, and where it stands; both null when it has none. The proposal
+	// itself is read with `activityProposal` when its card opens it.
+	proposalId: z.string().nullable(),
 	proposalStatus: z.enum(PROPOSAL_STATUSES).nullable(),
 });
 
@@ -463,6 +464,60 @@ const MessageSchema = z.strictObject({
 
 export type Message = z.infer<typeof MessageSchema>;
 
+// One thing the AI engine did while writing a proposal (src-tauri/src/transcript.rs), tagged by
+// `kind`: what it wrote, what it thought, or a tool it called with what it gave the tool (any
+// JSON) and what the tool returned (its text, which may be JSON; null when the attempt ended
+// before the tool answered).
+const StepSchema = z.discriminatedUnion("kind", [
+	z.strictObject({ kind: z.literal("text"), text: z.string() }),
+	z.strictObject({ kind: z.literal("thinking"), text: z.string() }),
+	z.strictObject({
+		kind: z.literal("tool"),
+		name: z.string(),
+		input: z.json(),
+		output: z.string().nullable(),
+		failed: z.boolean(),
+	}),
+]);
+
+export type Step = z.infer<typeof StepSchema>;
+
+// One time the AI engine was asked: how it ended (`accepted`; `refused` for breaking a rule, or
+// `failed` for not answering, each with why), the model, its steps, its end (the answer, an
+// error, cost, duration and turns; null when cut short), and every raw message (any JSON).
+const AttemptSchema = z.strictObject({
+	outcome: z.enum(["accepted", "refused", "failed"]),
+	reason: z.string().nullable(),
+	model: z.string().nullable(),
+	steps: z.array(StepSchema),
+	end: z
+		.strictObject({
+			answer: z.json().nullable(),
+			error: z.string().nullable(),
+			costUsd: z.number().nullable(),
+			durationMs: z.int().nullable(),
+			turns: z.int().nullable(),
+		})
+		.nullable(),
+	messages: z.array(z.json()),
+});
+
+export type Attempt = z.infer<typeof AttemptSchema>;
+
+// What the AI engine was given and did while writing a proposal: the system prompt and the
+// question (Markdown), the schema its answer had to match (any JSON), the tools and folders it
+// could read, and each attempt.
+const TranscriptSchema = z.strictObject({
+	system: z.string(),
+	prompt: z.string(),
+	schema: z.json(),
+	tools: z.array(z.string()),
+	folders: z.array(z.string()),
+	attempts: z.array(AttemptSchema),
+});
+
+export type Transcript = z.infer<typeof TranscriptSchema>;
+
 const ChatViewSchema = z.strictObject({
 	chat: ChatSchema,
 	messages: z.array(MessageSchema),
@@ -510,11 +565,10 @@ export const api = {
 	setAdvanced: (enabled: boolean) => call(z.null(), "set_advanced", { enabled }),
 	// Turned back on, the runs start with the next scheduled time; one missed while off is skipped.
 	setAutoRun: (enabled: boolean) => call(z.null(), "set_auto_run", { enabled }),
-	// What the AI engine was given and did while writing a proposal: the system prompt, the
-	// question, the schema, its tools and folders, and every message of each attempt. Any JSON,
-	// shown as it is and never interpreted; null when there is none (still being written, or
-	// written before transcripts were kept).
-	proposalTranscript: (id: string) => call(z.json().nullable(), "proposal_transcript", { id }),
+	// What the AI engine was given and did while writing a proposal (src-tauri/src/transcript.rs);
+	// null when there is none (still being written, or written before transcripts were kept).
+	proposalTranscript: (id: string) =>
+		call(TranscriptSchema.nullable(), "proposal_transcript", { id }),
 	// Between 1 and 10,000 items; a toast says why otherwise.
 	setBudget: (budget: { source: Source; items: number }) => call(z.null(), "set_budget", budget),
 	setPubloraKey: (key: string) => call(z.null(), "set_publora_key", { key }),
