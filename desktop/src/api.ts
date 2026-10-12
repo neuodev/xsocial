@@ -177,6 +177,8 @@ const StatusSchema = z.strictObject({
 	publoraPlatform: z.string().nullable(),
 	// How many approved comments wait to be published.
 	queued: z.int(),
+	// How many proposals failed, to be written or published, and wait to be retried or declined.
+	failed: z.int(),
 	// How many leads are monitored.
 	leads: z.int(),
 	// How many activities the user has not seen yet: the Activity tab's count.
