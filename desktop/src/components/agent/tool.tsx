@@ -51,10 +51,10 @@ const LABELS = new Map([
 	["remove_link", "Removed a link"],
 	["check_extension", "Checked the Chrome extension"],
 	["download_chrome_extension", "Downloaded the Chrome extension"],
-	["get_lead_feedback", "Read the notes"],
-	["add_lead_feedback", "Saved a note"],
-	["update_lead_feedback", "Rewrote a note"],
-	["remove_lead_feedback", "Removed a note"],
+	["get_lead_notes", "Read the notes"],
+	["add_lead_note", "Saved a note"],
+	["update_lead_note", "Rewrote a note"],
+	["remove_lead_note", "Removed a note"],
 ]);
 
 // A tool's label; a tool added to the app without one shows by its name until it gets one.

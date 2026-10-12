@@ -2,7 +2,7 @@
 //! to comment on it (or reply to it), in its language, and picks the one it would post.
 //!
 //! Claude sees the whole picture, not just the one activity: the lead's recent activity, what
-//! the user taught it about this lead ([`crate::models::feedback`]), and what the user approved
+//! the user's notes about this lead ([`crate::models::notes`]), and what the user approved
 //! for them before. The prompt is split the way Claude Code takes it:
 //!
 //! - the system prompt ([`system`]): who Claude is and how it answers, the same for every
@@ -24,7 +24,7 @@ use crate::agent::{self, Reading, Request};
 use crate::db::{Database, now};
 use crate::knowledge::{self, Knowledge};
 use crate::models::activities::{Activity, FeedQuery, Kind as ActivityKind};
-use crate::models::feedback::Note;
+use crate::models::notes::Note;
 use crate::models::proposals::{Kind, Plan, Status, Suggestion, Written};
 use crate::pacing;
 use crate::prompt::{Section, compose, render, section};
@@ -153,8 +153,10 @@ section! {
     }
 }
 
+// How the user's notes about a lead rank: above the rules. The notes themselves are in the
+// question ([`Notes`]), each also a selfCheck of its own.
 section! {
-    struct Feedback {
+    struct NotesRule {
         title: "The user's notes",
         body: "
             The user's notes about a lead come from reviewing your earlier proposals. Follow
@@ -172,7 +174,7 @@ pub fn system(user: &[Box<dyn Section + '_>]) -> String {
         &Output {},
         &Language {},
         &Pick {},
-        &Feedback {},
+        &NotesRule {},
     ];
     let sections: Vec<&dyn Section> = own
         .into_iter()
@@ -942,7 +944,7 @@ pub async fn write(db: &Database, knowledge: &Knowledge, proposal_id: &str) -> R
         .filter(|other| other.id != activity.id)
         .take(HISTORY as usize)
         .collect();
-    let notes = db.feedback().for_lead(&activity.lead_id)?;
+    let notes = db.notes().for_lead(&activity.lead_id)?;
     let approved = db
         .proposals()
         .approved_for_lead(&activity.lead_id, APPROVED)?;

@@ -20,9 +20,9 @@ use serde::{Deserialize, Serialize};
 use crate::engagement::Revision;
 use crate::extension::Versions;
 use crate::models::activities::{FeedPage, FeedQuery, Kind};
-use crate::models::feedback::Note;
 use crate::models::leads::{Lead, Seen};
 use crate::models::links::Link;
+use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Reaction, Status as ProposalStatus, Suggestion};
 use crate::models::scrapes::Source;
 use crate::publora::Connection as Linkedin;
@@ -42,7 +42,7 @@ milliseconds since the Unix epoch. A run is billed to the user's Apify account (
 was spent against it), so only call run_now when the user asks for fresh data. For each new post \
 or comment, the app has Claude Code propose three comments or replies (list_proposals); the user \
 approves one, edited or not, and it is published later through Publora. Approve only what the \
-user approves, and save what they want remembered about a lead with add_lead_feedback. What the \
+user approves, and save what they want remembered about a lead with add_lead_note. What the \
 app knows about the user themselves, their instructions and their material (folders, files, \
 links), is in get_knowledge.";
 
@@ -284,7 +284,7 @@ pub struct LeadArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FeedbackArgs {
+pub struct LeadNoteArgs {
     /// The lead's id, from list_leads.
     pub lead_id: String,
     /// One thing to remember about engaging with this lead, in the user's words: "Keep it
@@ -295,14 +295,14 @@ pub struct FeedbackArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NoteArgs {
-    /// The note's id, from get_lead_feedback.
+    /// The note's id, from get_lead_notes.
     pub note_id: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NoteTextArgs {
-    /// The note's id, from get_lead_feedback.
+    /// The note's id, from get_lead_notes.
     pub note_id: String,
     /// Its new text: one thing to remember about engaging with the lead.
     pub text: String,
@@ -956,47 +956,47 @@ impl Server {
     }
 
     #[tool(
-        description = "What the user taught Claude about engaging with a lead, oldest first. Every proposal for the lead is written to follow all of it."
+        description = "The user's notes about engaging with a lead, oldest first. Every proposal for the lead is written to follow all of them."
     )]
-    async fn get_lead_feedback(
+    async fn get_lead_notes(
         &self,
         Parameters(args): Parameters<LeadArgs>,
     ) -> Result<Json<Notes>, String> {
-        let notes = self.state.lead_feedback(&args.lead_id).map_err(message)?;
+        let notes = self.state.lead_notes(&args.lead_id).map_err(message)?;
         Ok(Json(Notes { notes }))
     }
 
     #[tool(
-        description = "Remembers one thing about engaging with a lead, for every proposal for them from now on. Save what the user asks you to remember, one note per thing, in their words."
+        description = "Saves a note about engaging with a lead, for every proposal for them from now on. Save what the user asks you to remember, one note per thing, in their words."
     )]
-    async fn add_lead_feedback(
+    async fn add_lead_note(
         &self,
-        Parameters(args): Parameters<FeedbackArgs>,
+        Parameters(args): Parameters<LeadNoteArgs>,
     ) -> Result<Json<Note>, String> {
         self.state
-            .add_feedback(&args.lead_id, &args.text)
+            .add_note(&args.lead_id, &args.text)
             .map(Json)
             .map_err(message)
     }
 
     #[tool(description = "Forgets a note about a lead.")]
-    async fn remove_lead_feedback(
+    async fn remove_lead_note(
         &self,
         Parameters(args): Parameters<NoteArgs>,
     ) -> Result<Json<Changed>, String> {
-        let changed = self.state.remove_feedback(&args.note_id).map_err(message)?;
+        let changed = self.state.remove_note(&args.note_id).map_err(message)?;
         Ok(Json(Changed { changed }))
     }
 
     #[tool(
         description = "Rewrites a note about a lead, e.g. to make it clearer or merge another into it (then remove the other)."
     )]
-    async fn update_lead_feedback(
+    async fn update_lead_note(
         &self,
         Parameters(args): Parameters<NoteTextArgs>,
     ) -> Result<Json<Note>, String> {
         self.state
-            .update_feedback(&args.note_id, &args.text)
+            .update_note(&args.note_id, &args.text)
             .map(Json)
             .map_err(message)
     }

@@ -19,10 +19,10 @@ use crate::extension::{Extension, Versions};
 use crate::knowledge::{self, Knowledge};
 use crate::models::activities::{Activity, FeedPage, FeedQuery};
 use crate::models::chats::Chat;
-use crate::models::feedback::Note;
 use crate::models::leads::{Lead, Seen, canonical_url};
 use crate::models::links::Link;
 use crate::models::messages::{Message, Role};
+use crate::models::notes::Note;
 use crate::models::proposals::{
     Kind as ProposalKind, PlanAction, Proposal, Reaction, Status as ProposalStatus, Suggestion,
 };
@@ -899,14 +899,14 @@ impl AppState {
     }
 
     /// What the user taught Claude about a lead, oldest first.
-    pub fn lead_feedback(&self, lead_id: &str) -> Result<Vec<Note>, Error> {
-        Ok(self.db.feedback().for_lead(lead_id)?)
+    pub fn lead_notes(&self, lead_id: &str) -> Result<Vec<Note>, Error> {
+        Ok(self.db.notes().for_lead(lead_id)?)
     }
 
     /// Teaches Claude something about engaging with a lead, used for every proposal for them
     /// from now on.
-    pub fn add_feedback(&self, lead_id: &str, text: &str) -> Result<Note, Error> {
-        let Some(note) = self.db.feedback().add(lead_id, text)? else {
+    pub fn add_note(&self, lead_id: &str, text: &str) -> Result<Note, Error> {
+        let Some(note) = self.db.notes().add(lead_id, text)? else {
             return Err(Error("a note needs some text".to_string()));
         };
         (self.notify)();
@@ -914,15 +914,15 @@ impl AppState {
     }
 
     /// Forgets a note about a lead. False for an unknown id.
-    pub fn remove_feedback(&self, id: &str) -> Result<bool, Error> {
-        let removed = self.db.feedback().remove(id)?;
+    pub fn remove_note(&self, id: &str) -> Result<bool, Error> {
+        let removed = self.db.notes().remove(id)?;
         (self.notify)();
         Ok(removed)
     }
 
     /// Rewrites a note about a lead, by hand in the window or by Claude.
-    pub fn update_feedback(&self, id: &str, text: &str) -> Result<Note, Error> {
-        let Some(note) = self.db.feedback().update(id, text)? else {
+    pub fn update_note(&self, id: &str, text: &str) -> Result<Note, Error> {
+        let Some(note) = self.db.notes().update(id, text)? else {
             return Err(Error(
                 "no note with this id, or no text: to forget a note, remove it".to_string(),
             ));
@@ -1035,7 +1035,7 @@ impl AppState {
         let proposal = self.proposal(proposal_id)?;
         let activity = self.db.activities().get(&proposal.activity_id)?;
         let notes = match &activity {
-            Some(activity) => self.db.feedback().for_lead(&activity.lead_id)?,
+            Some(activity) => self.db.notes().for_lead(&activity.lead_id)?,
             None => Vec::new(),
         };
         let context = serde_json::json!({
@@ -1654,12 +1654,12 @@ pub mod tests {
     fn edits_a_note_by_hand() {
         let (app, _) = app();
         let lead = app.db.leads().add("linkedin.com/in/jane").unwrap().unwrap();
-        let note = app.add_feedback(&lead.id, "Short.").unwrap();
+        let note = app.add_note(&lead.id, "Short.").unwrap();
 
-        let edited = app.update_feedback(&note.id, "Two lines at most.").unwrap();
+        let edited = app.update_note(&note.id, "Two lines at most.").unwrap();
 
         assert_eq!(edited.text, "Two lines at most.");
-        assert!(app.update_feedback(&note.id, "   ").is_err());
+        assert!(app.update_note(&note.id, "   ").is_err());
     }
 
     #[test]

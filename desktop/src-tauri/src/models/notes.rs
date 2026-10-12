@@ -28,11 +28,11 @@ impl Note {
     }
 }
 
-pub struct Feedback<'a> {
+pub struct Notes<'a> {
     db: &'a Database,
 }
 
-impl<'a> Feedback<'a> {
+impl<'a> Notes<'a> {
     pub(crate) fn new(db: &'a Database) -> Self {
         Self { db }
     }
@@ -47,7 +47,7 @@ impl<'a> Feedback<'a> {
         self.db
             .connection()
             .query_row(
-                "INSERT INTO feedback (id, lead_id, text, created_at)
+                "INSERT INTO notes (id, lead_id, text, created_at)
                  VALUES (?1, ?2, ?3, ?4) RETURNING *",
                 params![new_id(), lead_id, text, now()],
                 Note::from_row,
@@ -59,7 +59,7 @@ impl<'a> Feedback<'a> {
     pub fn for_lead(&self, lead_id: &str) -> rusqlite::Result<Vec<Note>> {
         let connection = self.db.connection();
         let mut statement = connection
-            .prepare("SELECT * FROM feedback WHERE lead_id = ?1 ORDER BY created_at, rowid")?;
+            .prepare("SELECT * FROM notes WHERE lead_id = ?1 ORDER BY created_at, rowid")?;
         let rows = statement.query_map([lead_id], Note::from_row)?;
         rows.collect()
     }
@@ -74,7 +74,7 @@ impl<'a> Feedback<'a> {
         self.db
             .connection()
             .query_row(
-                "UPDATE feedback SET text = ?2 WHERE id = ?1 RETURNING *",
+                "UPDATE notes SET text = ?2 WHERE id = ?1 RETURNING *",
                 params![id, text],
                 Note::from_row,
             )
@@ -86,7 +86,7 @@ impl<'a> Feedback<'a> {
         let changed = self
             .db
             .connection()
-            .execute("DELETE FROM feedback WHERE id = ?1", [id])?;
+            .execute("DELETE FROM notes WHERE id = ?1", [id])?;
         Ok(changed == 1)
     }
 }
@@ -101,12 +101,12 @@ mod tests {
         let jane = db.leads().add("linkedin.com/in/jane").unwrap().unwrap();
         let john = db.leads().add("linkedin.com/in/john").unwrap().unwrap();
 
-        db.feedback().add(&jane.id, "  Keep it short.  ").unwrap();
-        db.feedback().add(&john.id, "Be formal.").unwrap();
-        db.feedback().add(&jane.id, "Use Egyptian Arabic.").unwrap();
+        db.notes().add(&jane.id, "  Keep it short.  ").unwrap();
+        db.notes().add(&john.id, "Be formal.").unwrap();
+        db.notes().add(&jane.id, "Use Egyptian Arabic.").unwrap();
 
         let texts: Vec<String> = db
-            .feedback()
+            .notes()
             .for_lead(&jane.id)
             .unwrap()
             .into_iter()
@@ -120,19 +120,19 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let jane = db.leads().add("linkedin.com/in/jane").unwrap().unwrap();
 
-        assert_eq!(db.feedback().add(&jane.id, "   ").unwrap(), None);
-        assert!(db.feedback().for_lead(&jane.id).unwrap().is_empty());
+        assert_eq!(db.notes().add(&jane.id, "   ").unwrap(), None);
+        assert!(db.notes().for_lead(&jane.id).unwrap().is_empty());
     }
 
     #[test]
     fn rewrites_a_note_keeping_its_place() {
         let db = Database::open_in_memory().unwrap();
         let jane = db.leads().add("linkedin.com/in/jane").unwrap().unwrap();
-        let first = db.feedback().add(&jane.id, "Short.").unwrap().unwrap();
-        db.feedback().add(&jane.id, "Formal.").unwrap();
+        let first = db.notes().add(&jane.id, "Short.").unwrap().unwrap();
+        db.notes().add(&jane.id, "Formal.").unwrap();
 
         let rewritten = db
-            .feedback()
+            .notes()
             .update(&first.id, "  Two lines at most. ")
             .unwrap();
 
@@ -141,25 +141,25 @@ mod tests {
             Some("Two lines at most.")
         );
         let texts: Vec<String> = db
-            .feedback()
+            .notes()
             .for_lead(&jane.id)
             .unwrap()
             .into_iter()
             .map(|note| note.text)
             .collect();
         assert_eq!(texts, ["Two lines at most.", "Formal."]);
-        assert_eq!(db.feedback().update(&first.id, "  ").unwrap(), None);
-        assert_eq!(db.feedback().update("nope", "Hi").unwrap(), None);
+        assert_eq!(db.notes().update(&first.id, "  ").unwrap(), None);
+        assert_eq!(db.notes().update("nope", "Hi").unwrap(), None);
     }
 
     #[test]
     fn forgets_a_note() {
         let db = Database::open_in_memory().unwrap();
         let jane = db.leads().add("linkedin.com/in/jane").unwrap().unwrap();
-        let note = db.feedback().add(&jane.id, "Short.").unwrap().unwrap();
+        let note = db.notes().add(&jane.id, "Short.").unwrap().unwrap();
 
-        assert!(db.feedback().remove(&note.id).unwrap());
-        assert!(!db.feedback().remove(&note.id).unwrap());
-        assert!(db.feedback().for_lead(&jane.id).unwrap().is_empty());
+        assert!(db.notes().remove(&note.id).unwrap());
+        assert!(!db.notes().remove(&note.id).unwrap());
+        assert!(db.notes().for_lead(&jane.id).unwrap().is_empty());
     }
 }

@@ -22,10 +22,10 @@ use crate::knowledge;
 use crate::mcp::{self, Connection};
 use crate::models::activities::{FeedPage, FeedQuery};
 use crate::models::chats::Chat;
-use crate::models::feedback::Note;
 use crate::models::leads::Lead;
 use crate::models::links::Link;
 use crate::models::messages::Message;
+use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Reaction, Status as ProposalStatus};
 use crate::models::scrapes::{Scrape, Source};
 // Publora's LinkedIn connection, renamed apart from MCP's `Connection` above.
@@ -118,31 +118,31 @@ pub async fn retry_proposal(state: State<'_, Arc<AppState>>, id: String) -> Resu
 }
 
 #[tauri::command]
-pub async fn lead_feedback(state: State<'_, Arc<AppState>>, lead_id: String) -> Result<Vec<Note>> {
-    state.lead_feedback(&lead_id)
+pub async fn lead_notes(state: State<'_, Arc<AppState>>, lead_id: String) -> Result<Vec<Note>> {
+    state.lead_notes(&lead_id)
 }
 
 #[tauri::command]
-pub async fn add_feedback(
+pub async fn add_note(
     state: State<'_, Arc<AppState>>,
     lead_id: String,
     text: String,
 ) -> Result<Note> {
-    state.add_feedback(&lead_id, &text)
+    state.add_note(&lead_id, &text)
 }
 
 #[tauri::command]
-pub async fn remove_feedback(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
-    state.remove_feedback(&id)
+pub async fn remove_note(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
+    state.remove_note(&id)
 }
 
 #[tauri::command]
-pub async fn update_feedback(
+pub async fn update_note(
     state: State<'_, Arc<AppState>>,
     id: String,
     text: String,
 ) -> Result<Note> {
-    state.update_feedback(&id, &text)
+    state.update_note(&id, &text)
 }
 
 // Chats with the Xsocial agent. Window-only, not MCP tools: the agent is Claude itself, so it

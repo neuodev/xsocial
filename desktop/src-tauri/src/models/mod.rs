@@ -8,11 +8,11 @@
 
 pub mod activities;
 pub mod chats;
-pub mod feedback;
 pub mod folders;
 pub mod leads;
 pub mod links;
 pub mod messages;
+pub mod notes;
 pub mod proposals;
 pub mod runs;
 pub mod scrapes;
@@ -30,10 +30,6 @@ impl Database {
         chats::Chats::new(self)
     }
 
-    pub fn feedback(&self) -> feedback::Feedback<'_> {
-        feedback::Feedback::new(self)
-    }
-
     pub fn folders(&self) -> folders::Folders<'_> {
         folders::Folders::new(self)
     }
@@ -48,6 +44,10 @@ impl Database {
 
     pub fn messages(&self) -> messages::Messages<'_> {
         messages::Messages::new(self)
+    }
+
+    pub fn notes(&self) -> notes::Notes<'_> {
+        notes::Notes::new(self)
     }
 
     pub fn proposals(&self) -> proposals::Proposals<'_> {
