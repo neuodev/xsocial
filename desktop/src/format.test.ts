@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ago, calendarDay, dollars, fileSize, leadLabel, plural } from "@/format";
+import { ago, ahead, calendarDay, dollars, fileSize, leadLabel, plural } from "@/format";
 
 const MINUTE = 60 * 1000;
 
@@ -20,6 +20,21 @@ describe("ago", () => {
 
 	it("reads a time in the future as now", () => {
 		expect(ago(now + MINUTE, now)).toBe("now");
+	});
+});
+
+describe("ahead", () => {
+	const now = Date.UTC(2026, 9, 10, 12);
+
+	it.each([
+		[-5 * MINUTE, "now"],
+		[30 * 1000, "now"],
+		[40 * MINUTE, "in 40 min."],
+		[160 * MINUTE, "in 3 hr."],
+		[26 * 60 * MINUTE, "tomorrow"],
+		[3 * 24 * 60 * MINUTE, "in 3 days"],
+	])("reads %i ms ahead as %s", (left, expected) => {
+		expect(ahead(now + left, now)).toBe(expected);
 	});
 });
 
