@@ -1,6 +1,6 @@
 import { Skeleton } from "@xsocial/ui";
 import { ArrowUp } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { api, attempt, type ChatView, type Message } from "@/api";
 import { Markdown } from "@/components/agent/markdown";
@@ -204,24 +204,39 @@ function Composer({
 	onSend: (text: string) => Promise<boolean>;
 }) {
 	const [text, setText] = useState(draft);
+	const input = useRef<HTMLTextAreaElement>(null);
 	const empty = text.trim() === "";
+	useGrow(input, text);
 
 	async function send() {
 		if (empty || answering) return;
 		if (await onSend(text)) setText("");
 	}
 
+	// A press anywhere in the box but the send button writes in it, as if the box were the text
+	// area: the empty space under the text and around the button included. Pressing in the text
+	// area itself is left to the browser, to place the caret.
+	function focusInput(event: React.MouseEvent) {
+		if (!(event.target instanceof Element)) return;
+		if (event.target.closest("textarea, button")) return;
+		event.preventDefault();
+		input.current?.focus();
+	}
+
 	// One soft box with a hairline edge, the same focused or not, the text area borderless and
-	// outline-free inside it and the send button in its bottom corner.
+	// outline-free inside it and the send button in its bottom corner. The text area grows with
+	// its lines up to `max-h-48` (12rem, about eight lines), then scrolls.
 	return (
 		<form
-			className="m-3 flex flex-col gap-2 rounded-lg border border-hairline bg-hairline-soft p-3"
+			className="m-3 flex cursor-text flex-col gap-2 rounded-lg border border-hairline bg-hairline-soft p-3"
+			onMouseDown={focusInput}
 			onSubmit={(event) => {
 				event.preventDefault();
 				send();
 			}}
 		>
 			<textarea
+				ref={input}
 				aria-label="Message the Xsocial agent"
 				dir="auto"
 				rows={2}
@@ -233,13 +248,28 @@ function Composer({
 					event.preventDefault();
 					send();
 				}}
-				className="min-w-0 resize-none bg-transparent text-body-md text-ink outline-none placeholder:text-faint"
+				className="max-h-48 min-w-0 resize-none overflow-y-auto bg-transparent text-body-md text-ink outline-none placeholder:text-faint"
 			/>
 			<div className="flex items-center justify-end">
 				<SendButton disabled={empty || answering} />
 			</div>
 		</form>
 	);
+}
+
+// Sizes a text area to its text on every change, so it grows a line at a time as the user writes
+// and shrinks back once the text is sent; its CSS `max-height` caps it, and past that it scrolls.
+// The height is reset first, as `scrollHeight` never reports less than the current height.
+// E.g. two lines of text: `auto` → 48px of content → height 48px; twenty lines: 480px → capped at
+// 192px (`max-h-48`), scrolling.
+function useGrow(input: React.RefObject<HTMLTextAreaElement | null>, text: string) {
+	// biome-ignore lint/correctness/useExhaustiveDependencies: resizes whenever the text changes.
+	useLayoutEffect(() => {
+		const area = input.current;
+		if (area === null) return;
+		area.style.height = "auto";
+		area.style.height = `${area.scrollHeight}px`;
+	}, [input, text]);
 }
 
 // The round arrow that sends: ink when there is something to send, a faint circle otherwise.
