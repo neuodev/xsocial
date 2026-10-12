@@ -1,4 +1,4 @@
-import { Button, Page, Skeleton } from "@xsocial/ui";
+import { Button, Page, Skeleton, Switch } from "@xsocial/ui";
 
 import { api, attempt, type Connection, type Status } from "@/api";
 import { Snippet } from "@/components/common/snippet";
@@ -16,7 +16,8 @@ import { Secret } from "@/components/settings/secret";
 import { Updates } from "@/components/settings/updates";
 import { type Loaded, useCommand } from "@/hooks/command";
 
-// The Settings screen: the Apify token and what runs may spend there, publishing through Publora, starting at login, what the
+// The Settings screen: the Apify token, whether runs happen at the scheduled times and what they
+// may spend, publishing through Publora, starting at login, what the
 // AI engine knows about the user (their instructions and material), the window's theme, the AI
 // engine itself (which writes the proposals), the advanced views, connecting Claude Desktop, the
 // Chrome extension, and last, the app's version and its updates.
@@ -45,6 +46,7 @@ function Preferences({ status, onChanged }: { status: Loaded<Status>; onChanged:
 	return (
 		<>
 			<ApifyToken hint={status.data.apifyTokenHint} onChanged={onChanged} />
+			<AutomaticRuns status={status.data} onChanged={onChanged} />
 			<Budgets status={status.data} onChanged={onChanged} />
 			<Publishing status={status.data} onChanged={onChanged} />
 			<LaunchAtLogin enabled={status.data.launchAtLogin} onChanged={onChanged} />
@@ -66,6 +68,31 @@ function ApifyToken({ hint, onChanged }: { hint: string | null; onChanged: () =>
 				save={api.setApifyToken}
 				onSaved={onChanged}
 			/>
+		</Card>
+	);
+}
+
+// Whether the runs at the scheduled times happen on their own; Run now works either way. Turned
+// back on, they start with the next scheduled time, skipping one missed while off.
+//
+//   Automatic runs
+//   Collects your leads' activity at 08:00 and 13:00 every day. …
+//   Run at the scheduled times                                  [ ●]
+function AutomaticRuns({ status, onChanged }: { status: Status; onChanged: () => void }) {
+	async function change(next: boolean) {
+		await attempt(() => api.setAutoRun(next));
+		onChanged();
+	}
+
+	return (
+		<Card
+			title="Automatic runs"
+			help={`Collects your leads' activity at ${status.schedule.join(" and ")} every day. Off, nothing is collected unless you press Run now; turned back on, runs start with the next scheduled time.`}
+		>
+			<div className="flex items-center gap-3">
+				<p className="flex-1 text-label-sm text-ink">Run at the scheduled times</p>
+				<Switch checked={status.autoRun} onChange={change} label="Run at the scheduled times" />
+			</div>
 		</Card>
 	);
 }
