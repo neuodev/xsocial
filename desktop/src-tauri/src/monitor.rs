@@ -438,6 +438,9 @@ pub fn store(
     if let Some(picture) = inside.iter().find_map(|item| item.lead_picture.as_deref()) {
         db.leads().remember_picture(&lead.id, picture)?;
     }
+    if let Some(headline) = inside.iter().find_map(|item| item.lead_headline.as_deref()) {
+        db.leads().remember_headline(&lead.id, headline)?;
+    }
 
     let found: Vec<_> = inside.into_iter().map(|item| item.activity).collect();
     let added = db.activities().record(&lead.id, &scrape.id, &found)?;
