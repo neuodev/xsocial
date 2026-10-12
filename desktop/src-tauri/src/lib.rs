@@ -138,6 +138,7 @@ pub fn run() {
             commands::set_auto_react,
             commands::set_auto_repost,
             commands::set_advanced,
+            commands::set_auto_run,
             commands::proposal_transcript,
             commands::set_budget,
             commands::knowledge,

@@ -49,6 +49,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0026_plans.sql"),
     include_str!("../migrations/0027_notes.sql"),
     include_str!("../migrations/0028_transcripts.sql"),
+    include_str!("../migrations/0029_auto_run.sql"),
 ];
 
 /// The open database, shared by the commands the window calls and the background monitor.

@@ -21,6 +21,7 @@ enum Setting {
     AutoReact,
     AutoRepost,
     Advanced,
+    AutoRun,
 }
 
 text_enum!(Setting {
@@ -35,6 +36,7 @@ text_enum!(Setting {
     AutoReact => "auto-react",
     AutoRepost => "auto-repost",
     Advanced => "advanced",
+    AutoRun => "auto-run",
 });
 
 /// The items one run may collect from one source until the user sets another budget: 100 posts
@@ -174,6 +176,35 @@ impl<'a> Settings<'a> {
 
     pub fn set_advanced(&self, enabled: bool) -> rusqlite::Result<()> {
         self.set(Setting::Advanced, if enabled { "true" } else { "false" })
+    }
+
+    /// When the automatic runs (8am and 1pm) were last turned on, in milliseconds; `None` while
+    /// they are off. On until turned off, as since forever (0): the app has always run them.
+    /// Stored as `"off"`, or the time they were turned on.
+    ///
+    /// | stored            | read           |
+    /// | ----------------- | -------------- |
+    /// | nothing           | `Some(0)`      |
+    /// | `"off"`           | `None`         |
+    /// | `"1791450000000"` | `Some(1791450000000)` |
+    /// | anything else     | `Some(0)`, on, as before the setting existed |
+    pub fn auto_run(&self) -> rusqlite::Result<Option<i64>> {
+        let stored = self.get(Setting::AutoRun)?;
+        if stored.as_deref() == Some("off") {
+            return Ok(None);
+        }
+        Ok(Some(
+            stored.and_then(|since| since.parse().ok()).unwrap_or(0),
+        ))
+    }
+
+    /// Turns the automatic runs on, as of `now`, so a slot that passed while they were off is
+    /// not run (schedule::covers); or off.
+    pub fn set_auto_run(&self, enabled: bool, now: i64) -> rusqlite::Result<()> {
+        if !enabled {
+            return self.set(Setting::AutoRun, "off");
+        }
+        self.set(Setting::AutoRun, &now.to_string())
     }
 
     /// The most items one run may collect from `source`, across every lead: [`DEFAULT_BUDGET`]
@@ -317,6 +348,18 @@ mod tests {
         db.settings().set_auto_react(false).unwrap();
         assert!(!db.settings().auto_react().unwrap());
         assert!(db.settings().auto_repost().unwrap());
+    }
+
+    #[test]
+    fn runs_automatically_until_turned_off_and_from_when_turned_back_on() {
+        let db = Database::open_in_memory().unwrap();
+        assert_eq!(db.settings().auto_run().unwrap(), Some(0));
+
+        db.settings().set_auto_run(false, 5_000).unwrap();
+        assert_eq!(db.settings().auto_run().unwrap(), None);
+
+        db.settings().set_auto_run(true, 9_000).unwrap();
+        assert_eq!(db.settings().auto_run().unwrap(), Some(9_000));
     }
 
     #[test]

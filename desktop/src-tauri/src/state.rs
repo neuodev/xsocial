@@ -148,10 +148,13 @@ pub struct Status {
     pub running: Option<Run>,
     /// The latest runs, newest first.
     pub recent: Vec<Run>,
-    /// When the next scheduled run starts, in milliseconds since the epoch.
+    /// When the next scheduled run starts, in milliseconds since the epoch; `None` while the
+    /// automatic runs are off.
     pub next_run_at: Option<i64>,
     /// The schedule, as local times of day: ["08:00", "13:00"].
     pub schedule: Vec<String>,
+    /// Whether the scheduled runs happen on their own; when off, only Run now collects.
+    pub auto_run: bool,
     /// The saved Apify token with its middle hidden ("apify_api_4b…NoP6"); null when none is
     /// saved, in which case the monitor cannot run. The token itself is never sent.
     pub apify_token_hint: Option<String>,
@@ -435,10 +438,14 @@ impl AppState {
     /// Where the monitor stands, with the latest `recent` runs.
     pub fn status(&self, recent: u32) -> Result<Status, Error> {
         let next = schedule::next_slot(Local::now().naive_local());
+        let auto_run = self.db.settings().auto_run()?.is_some();
         Ok(Status {
             running: self.db.runs().running()?,
             recent: self.db.runs().recent(recent)?,
-            next_run_at: schedule::to_epoch_ms(next),
+            // The next slot is always after now, so after the runs were last turned on: on, it
+            // runs; off, there is none.
+            next_run_at: schedule::to_epoch_ms(next).filter(|_| auto_run),
+            auto_run,
             schedule: schedule::TIMES
                 .iter()
                 .map(|(hour, minute)| format!("{hour:02}:{minute:02}"))
@@ -552,6 +559,14 @@ impl AppState {
         if !enabled {
             self.db.proposals().unplan_all(PlanAction::Repost)?;
         }
+        (self.notify)();
+        Ok(())
+    }
+
+    /// Turns the automatic runs at 8am and 1pm on or off; Run now works either way. Turned
+    /// back on, they start with the next slot: one that passed while they were off is skipped.
+    pub fn set_auto_run(&self, enabled: bool) -> Result<(), Error> {
+        self.db.settings().set_auto_run(enabled, db::now())?;
         (self.notify)();
         Ok(())
     }
@@ -1272,6 +1287,20 @@ pub mod tests {
         assert!(status.next_run_at.is_some());
         let json = serde_json::to_string(&status).unwrap();
         assert!(!json.contains("mNoP6x") && !json.contains("AWuXzYq"));
+    }
+
+    #[test]
+    fn has_no_next_run_while_the_automatic_runs_are_off() {
+        let (app, _) = app();
+        assert!(app.status(5).unwrap().auto_run);
+
+        app.set_auto_run(false).unwrap();
+        let off = app.status(5).unwrap();
+        assert!(!off.auto_run);
+        assert_eq!(off.next_run_at, None);
+
+        app.set_auto_run(true).unwrap();
+        assert!(app.status(5).unwrap().next_run_at.is_some());
     }
 
     #[test]
