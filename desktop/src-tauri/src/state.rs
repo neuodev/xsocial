@@ -178,6 +178,9 @@ pub struct Status {
     pub advanced: bool,
     /// How many approved comments wait to be published.
     pub queued: i64,
+    /// How many proposals failed, to be written or published, and wait for the user to retry
+    /// or decline them.
+    pub failed: i64,
     /// How many leads are being monitored.
     pub leads: usize,
     /// How many activities the user has not seen in the feed yet: the Activity tab's count.
@@ -463,6 +466,7 @@ impl AppState {
             publora_key_hint: self.db.settings().publora_key_hint()?,
             publora_platform: self.db.settings().publora_platform()?,
             queued: self.db.proposals().count(ProposalStatus::Queued)?,
+            failed: self.db.proposals().count(ProposalStatus::Failed)?,
             leads: self.db.leads().list()?.len(),
             unseen_activities: self.db.activities().unseen()?,
             to_review: self.db.proposals().count(ProposalStatus::Proposed)?,
@@ -1296,6 +1300,20 @@ pub mod tests {
         assert!(status.next_run_at.is_some());
         let json = serde_json::to_string(&status).unwrap();
         assert!(!json.contains("mNoP6x") && !json.contains("AWuXzYq"));
+    }
+
+    #[test]
+    fn counts_the_failed_proposals() {
+        let (app, ids) = with_proposals();
+        assert_eq!(app.status(5).unwrap().failed, 0);
+
+        // Approved, then failed to publish.
+        let failed = ids.first().unwrap();
+        app.db.proposals().approve(failed, "Well said.", 0).unwrap();
+        app.db.proposals().fail(failed, "Publora is down").unwrap();
+
+        let status = app.status(5).unwrap();
+        assert_eq!((status.failed, status.to_review), (1, 1));
     }
 
     #[test]

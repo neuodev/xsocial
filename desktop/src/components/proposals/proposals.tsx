@@ -56,18 +56,21 @@ export function Proposals({ app }: { app: Loaded<Status> }) {
 }
 
 // How many proposals a pill's status holds, for the ones the app's status counts: waiting for
-// review, and approved and waiting to be published. None for the others, or while it loads.
+// review, approved and waiting to be published, and failed and waiting to be retried or
+// declined. None for the others, or while it loads.
 //
-// | status     | app status                    | count     |
-// | ---------- | ----------------------------- | --------- |
-// | `queued`   | `{ queued: 3, toReview: 4 }`  | 3         |
-// | `proposed` | `{ queued: 3, toReview: 4 }`  | 4         |
-// | `declined` | any                           | undefined |
-// | `queued`   | loading                       | undefined |
+// | status     | app status                               | count     |
+// | ---------- | ---------------------------------------- | --------- |
+// | `queued`   | `{ queued: 3, toReview: 4, failed: 2 }`  | 3         |
+// | `proposed` | `{ queued: 3, toReview: 4, failed: 2 }`  | 4         |
+// | `failed`   | `{ queued: 3, toReview: 4, failed: 2 }`  | 2         |
+// | `declined` | any                                      | undefined |
+// | `queued`   | loading                                  | undefined |
 function countOf(status: ProposalStatus, app: Loaded<Status>): number | undefined {
 	if (app.state !== "ready") return undefined;
 	if (status === "proposed") return app.data.toReview;
 	if (status === "queued") return app.data.queued;
+	if (status === "failed") return app.data.failed;
 	return undefined;
 }
 
