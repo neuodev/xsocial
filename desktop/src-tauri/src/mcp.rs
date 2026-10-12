@@ -28,7 +28,7 @@ use crate::models::scrapes::Source;
 use crate::publora::Connection as Linkedin;
 use crate::state::{Added, AppState, Error, ProposalCard, RunDetails, Status, Usage};
 use crate::updates::Update;
-use crate::{ipc, knowledge};
+use crate::{channel, ipc, knowledge};
 
 /// What the instructions tell Claude about the app, sent when a client connects.
 pub const INSTRUCTIONS: &str = "Xsocial monitors LinkedIn leads. The user keeps a list of leads \
@@ -1093,11 +1093,15 @@ pub struct Connection {
 }
 
 /// How to connect Claude to this app: the `claude_desktop_config.json` entry that starts this
-/// executable with `--mcp`, at its current path (so copy it again after moving the app).
+/// executable with `--mcp`, at its current path (so copy it again after moving the app). Under
+/// this copy's own name (src/channel.rs), as "Add to Claude Desktop" writes it, so the installed
+/// app and the dev build each keep an entry: `{ "mcpServers": { "xsocial-dev": { … } } }` from
+/// the dev build, `"xsocial"` from the installed one.
 pub fn connection() -> Result<Connection, Error> {
     let entry = crate::claude::entry()
         .map_err(|error| Error(format!("could not find the app's executable: {error}")))?;
-    let desktop = serde_json::json!({ "mcpServers": { "xsocial": entry } });
+    let server = channel::CURRENT.claude_server();
+    let desktop = serde_json::json!({ "mcpServers": { server: entry } });
     let claude_desktop = serde_json::to_string_pretty(&desktop)
         .map_err(|error| Error(format!("could not write the config: {error}")))?;
     Ok(Connection { claude_desktop })
@@ -1298,7 +1302,8 @@ mod tests {
     fn tells_claude_desktop_how_to_start_the_bridge() {
         let connection = connection().unwrap();
         let config: serde_json::Value = serde_json::from_str(&connection.claude_desktop).unwrap();
-        let entry = &config["mcpServers"]["xsocial"];
+        // Under this copy's own name: "xsocial-dev" in a debug build such as the tests'.
+        let entry = &config["mcpServers"][channel::CURRENT.claude_server()];
 
         assert_eq!(entry["args"], serde_json::json!(["--mcp"]));
         let executable = std::env::current_exe().unwrap();
