@@ -54,6 +54,10 @@ tauri-plugin-dialog = "2.8.1"
 # Tauri's own plugin; doing this by hand would mean verifying minisign signatures and replacing
 # a running app on both macOS and Windows.
 tauri-plugin-updater = "2.13.3"
+# The window opens where the user left it, at the size they left it (src/lib.rs). Tauri's own
+# plugin; by hand it would mean saving every move and resize, and checking the saved place is
+# still on a connected display.
+tauri-plugin-window-state = "2.5.0"
 
 # Smallest, fastest release binary: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

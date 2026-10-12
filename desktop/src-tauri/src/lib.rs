@@ -43,6 +43,7 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{App, AppHandle, Emitter, Manager, Theme, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
+use tauri_plugin_window_state::StateFlags;
 
 use crate::db::Database;
 use crate::extension::Extension;
@@ -107,6 +108,21 @@ pub fn run() {
         // Updating to each GitHub release (src/updates.rs), driven from Rust; the window is given
         // no permission to use it itself. Registered in the dev build too, where it is never used.
         .plugin(tauri_plugin_updater::Builder::new().build())
+        // The window opens where the user left it, at the size they left it: remembered as it
+        // moves and resizes, saved when the app quits, in the channel's own config folder (so
+        // the dev window and the installed one each keep theirs), and put back when the window
+        // is created. Only its place and size: whether it shows is still up to the app (hidden
+        // at login, shown otherwise). A place on a display no longer connected is not restored.
+        .plugin(
+            tauri_plugin_window_state::Builder::new()
+                .with_state_flags(
+                    StateFlags::SIZE
+                        | StateFlags::POSITION
+                        | StateFlags::MAXIMIZED
+                        | StateFlags::FULLSCREEN,
+                )
+                .build(),
+        )
         .setup(setup)
         .on_window_event(|window, event| match event {
             // Closing hides the window; the app keeps running for the schedule.
