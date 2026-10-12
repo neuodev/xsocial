@@ -3,6 +3,7 @@ import { Button, Page, Skeleton } from "@xsocial/ui";
 import { api, attempt, type Connection, type Status } from "@/api";
 import { Snippet } from "@/components/common/snippet";
 import { Unavailable } from "@/components/common/unavailable";
+import { Advanced } from "@/components/settings/advanced";
 import { ClaudeCode } from "@/components/settings/agent";
 import { Appearance } from "@/components/settings/appearance";
 import { Budgets } from "@/components/settings/budgets";
@@ -17,8 +18,8 @@ import { type Loaded, useCommand } from "@/hooks/command";
 
 // The Settings screen: the Apify token and what runs may spend there, publishing through Publora, starting at login, what the
 // AI engine knows about the user (their instructions and material), the window's theme, the AI
-// engine itself (which writes the proposals), connecting Claude Desktop, the Chrome extension, and
-// last, the app's version and its updates.
+// engine itself (which writes the proposals), the advanced views, connecting Claude Desktop, the
+// Chrome extension, and last, the app's version and its updates.
 export function Settings({ status, onChanged }: { status: Loaded<Status>; onChanged: () => void }) {
 	const [knowledge] = useCommand(api.knowledge);
 	return (
@@ -28,6 +29,7 @@ export function Settings({ status, onChanged }: { status: Loaded<Status>; onChan
 			<Knowledge knowledge={knowledge} />
 			<Appearance />
 			<ClaudeCode />
+			<Advanced status={status} onChanged={onChanged} />
 			<ConnectClaude />
 			<ChromeExtension />
 			<Updates status={status} onChanged={onChanged} />

@@ -6,6 +6,7 @@ export { Avatar } from "@/avatar";
 export { Button, IconButton } from "@/button";
 export { Chart, type Series } from "@/chart";
 export { Clamped } from "@/clamped";
+export { Dialog } from "@/dialog";
 export { initials } from "@/initials";
 export { Logo, Mark } from "@/logo";
 export { Notice } from "@/notice";

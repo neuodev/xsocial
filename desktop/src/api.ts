@@ -160,6 +160,8 @@ const StatusSchema = z.strictObject({
 	// ones it suggests reposting; each paced in the queue with the comments.
 	autoReact: z.boolean(),
 	autoRepost: z.boolean(),
+	// Whether the window shows its advanced views, such as a proposal's transcript.
+	advanced: z.boolean(),
 	// The most posts, and comments, one run may collect across every lead: Apify stops it there.
 	postsBudget: z.int(),
 	commentsBudget: z.int(),
@@ -502,6 +504,12 @@ export const api = {
 	// Turning one off also drops what it planned and has not done yet.
 	setAutoReact: (enabled: boolean) => call(z.null(), "set_auto_react", { enabled }),
 	setAutoRepost: (enabled: boolean) => call(z.null(), "set_auto_repost", { enabled }),
+	setAdvanced: (enabled: boolean) => call(z.null(), "set_advanced", { enabled }),
+	// What the AI engine was given and did while writing a proposal: the system prompt, the
+	// question, the schema, its tools and folders, and every message of each attempt. Any JSON,
+	// shown as it is and never interpreted; null when there is none (still being written, or
+	// written before transcripts were kept).
+	proposalTranscript: (id: string) => call(z.json().nullable(), "proposal_transcript", { id }),
 	// Between 1 and 10,000 items; a toast says why otherwise.
 	setBudget: (budget: { source: Source; items: number }) => call(z.null(), "set_budget", budget),
 	setPubloraKey: (key: string) => call(z.null(), "set_publora_key", { key }),

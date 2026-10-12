@@ -9,6 +9,7 @@ import { Proposals } from "@/components/proposals/proposals";
 import { Runs } from "@/components/runs/runs";
 import { Settings } from "@/components/settings/settings";
 import { Toasts } from "@/components/toasts";
+import { AdvancedContext } from "@/hooks/advanced";
 import { AgentContext, type AskRequest } from "@/hooks/agent";
 import { type Loaded, useCommand } from "@/hooks/command";
 
@@ -36,14 +37,22 @@ export function App() {
 
 	return (
 		<AgentContext.Provider value={ask}>
-			<div className="min-h-screen">
-				<Header tab={tab} onTab={setTab} status={status} />
-				<Screen tab={tab} status={status} onTab={setTab} onSettingsChanged={reloadStatus} />
-				<AgentPanel state={agent} onChange={setAgent} />
-				<Toasts />
-			</div>
+			<AdvancedContext.Provider value={advanced(status)}>
+				<div className="min-h-screen">
+					<Header tab={tab} onTab={setTab} status={status} />
+					<Screen tab={tab} status={status} onTab={setTab} onSettingsChanged={reloadStatus} />
+					<AgentPanel state={agent} onChange={setAgent} />
+					<Toasts />
+				</div>
+			</AdvancedContext.Provider>
 		</AgentContext.Provider>
 	);
+}
+
+// Whether the advanced views show: the setting, once the status is loaded; off until then.
+function advanced(status: Loaded<Status>): boolean {
+	if (status.state !== "ready") return false;
+	return status.data.advanced;
 }
 
 function Screen({
