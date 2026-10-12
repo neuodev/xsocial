@@ -10,8 +10,9 @@ A desktop app built with Tauri, backed by a Cloudflare Worker.
 
 ## Development
 
-Requirements: Node 24 (`.nvmrc`), pnpm 11, and a Rust toolchain
-([Tauri prerequisites](https://tauri.app/start/prerequisites/)).
+Requirements: Node 24 (`.nvmrc`), pnpm 11, and rustup
+([Tauri prerequisites](https://tauri.app/start/prerequisites/)), which installs the Rust version
+pinned in `desktop/src-tauri/rust-toolchain.toml` on the first `cargo` run.
 
 ```sh
 pnpm install

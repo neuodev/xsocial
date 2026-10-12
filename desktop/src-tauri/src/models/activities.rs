@@ -93,7 +93,7 @@ impl Engagement {
     pub fn kinds(counts: impl IntoIterator<Item = ReactionCount>) -> Vec<ReactionCount> {
         let mut kinds: Vec<ReactionCount> =
             counts.into_iter().filter(|kind| kind.count > 0).collect();
-        kinds.sort_by(|a, b| b.count.cmp(&a.count));
+        kinds.sort_by_key(|kind| std::cmp::Reverse(kind.count));
         kinds
     }
 

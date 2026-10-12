@@ -25,6 +25,7 @@
 //!                          └──(download failed)──> unknown, tried again at the next check
 //! ```
 
+use std::ffi::OsString;
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -33,6 +34,7 @@ use schemars::JsonSchema;
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_updater::UpdaterExt;
+use tauri_plugin_window_state::AppHandleExt;
 
 use crate::channel;
 use crate::state::Notify;
@@ -121,6 +123,9 @@ pub struct Updates {
     /// Whether the rest of the app is quiet; given once the app's state exists
     /// ([`Self::wait_for`]). Until then an update never installs itself.
     quiet: OnceLock<Quiet>,
+    /// The arguments to restart with, once an update is installed and the app asked to exit;
+    /// read on the main thread when it does ([`Self::restart_if_installed`]).
+    restart: OnceLock<Vec<OsString>>,
     /// Tells the window to fetch again when the state changes on its own (a background check).
     changed: Notify,
 }
@@ -134,6 +139,7 @@ impl Updates {
             pending: Mutex::new(None),
             checking: tokio::sync::Mutex::new(()),
             quiet: OnceLock::new(),
+            restart: OnceLock::new(),
             changed: Arc::new(|| {}),
         }
     }
@@ -151,6 +157,7 @@ impl Updates {
             pending: Mutex::new(None),
             checking: tokio::sync::Mutex::new(()),
             quiet: OnceLock::new(),
+            restart: OnceLock::new(),
             changed,
         });
         let running = updates.clone();
@@ -193,7 +200,7 @@ impl Updates {
         {
             return Ok(self.state());
         }
-        let found = match app.updater()?.check().await {
+        let found = match updater(app)?.check().await {
             Ok(found) => found,
             Err(error) => {
                 self.set(Update::Unknown);
@@ -223,8 +230,9 @@ impl Updates {
 
     /// Installs the newer release now and restarts the app into it, the window open: "Restart to
     /// update" in the top bar, Settings, or Claude. Downloads it first when it is not ready yet.
-    /// On success it does not return: the app restarts (on Windows, the installer closes it and
-    /// opens it again). On failure the update stays ready, to try again.
+    /// On success the app exits and restarts into the new version right after this returns (on
+    /// Windows, the installer closes it and opens it again before it returns). On failure the
+    /// update stays ready, to try again.
     pub async fn install(&self) -> Result<(), Error> {
         if self.app.is_none() {
             return Err(Error::Off);
@@ -265,8 +273,9 @@ impl Updates {
         let _ = self.install_pending(!visible);
     }
 
-    // Installs the release downloaded and restarts into it, `hidden` without the window. Does not
-    // return when it succeeds. On failure the release stays ready.
+    // Installs the release downloaded and restarts into it, `hidden` without the window. On
+    // success the app is on its way out (see [`Self::exit_to_restart`]). On failure the release
+    // stays ready.
     fn install_pending(&self, hidden: bool) -> Result<(), Error> {
         let Some(app) = &self.app else {
             return Err(Error::Off);
@@ -283,7 +292,35 @@ impl Updates {
             self.set(Update::Ready { version });
             return Err(error.into());
         }
-        restart(app, hidden)
+        self.exit_to_restart(app, hidden);
+        Ok(())
+    }
+
+    // Asks the app to exit, to restart into the version just installed once it has
+    // ([`Self::restart_if_installed`]), `hidden` without its window. Not a restart on the spot:
+    // this runs on a background thread, and a process ended there, while the main thread still
+    // runs the window, is ended under macOS's feet, which then says the app "quit unexpectedly".
+    // Exiting through the event loop shuts everything down in order first, the window's place
+    // saved (window-state plugin) and the tray icon removed.
+    fn exit_to_restart(&self, app: &AppHandle, hidden: bool) {
+        // Set once: a second install cannot happen, the first being on its way out.
+        let _ = self.restart.set(launch_args(app.env().args_os, hidden));
+        app.exit(0);
+    }
+
+    /// Restarts the app into the version just installed, when it exits after one: called on the
+    /// main thread from `RunEvent::Exit` (src/lib.rs), once everything is shut down. Does nothing
+    /// for any other exit (Quit in the tray menu). Restarts as Tauri's own restart does: the same
+    /// executable, or on macOS the same app through LaunchServices, with the arguments this copy
+    /// was started with, plus `--hidden` when the update came while the window was closed.
+    pub fn restart_if_installed(&self, app: &AppHandle) {
+        let Some(args) = self.restart.get() else {
+            return;
+        };
+        // A copy of this process's environment, changed in place: `Env` cannot be built anew.
+        let mut env = app.env();
+        env.args_os = args.clone();
+        tauri::process::restart(&env)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Update> {
@@ -312,28 +349,32 @@ impl Updates {
     }
 }
 
-// Restarts the app into the version just installed, as Tauri's own restart does (its resources
-// released, then the same executable started again with the same arguments), adding
-// [`HIDDEN`] when `hidden`, so an app updated while its window was closed comes back to the menu
-// bar only. On Windows the installer has closed the app and opened it again already, with the
-// arguments it was started with.
-fn restart(app: &AppHandle, hidden: bool) -> ! {
-    // A copy of this process's environment, changed in place: `Env` cannot be built anew.
-    let mut env = app.env();
-    env.args_os = launch_args(std::mem::take(&mut env.args_os), hidden);
-    app.cleanup_before_exit();
-    tauri::process::restart(&env)
+// The updater plugin, told how to leave on Windows. There, installing runs the installer and
+// ends the process at once from the plugin (`std::process::exit`), skipping the event loop's
+// orderly exit ([`Updates::exit_to_restart`]); so first the window's place is saved, as the
+// window-state plugin would on a normal exit, and the tray icon and windows are released, as
+// Tauri's exit would. Unused on macOS, where installing returns and the app exits on its own.
+fn updater(app: &AppHandle) -> tauri_plugin_updater::Result<tauri_plugin_updater::Updater> {
+    let leaving = app.clone();
+    app.updater_builder()
+        .on_before_exit(move || {
+            let _ = leaving.save_window_state(crate::WINDOW_STATE);
+            leaving.cleanup_before_exit();
+        })
+        .build()
 }
 
 /// The arguments to start the updated app with: the ones this copy was started with, plus
-/// [`HIDDEN`] when it should come back without its window and does not have it already.
+/// [`HIDDEN`] when it should come back without its window (so an app updated while its window was
+/// closed comes back to the menu bar only) and does not have it already. On Windows the installer
+/// closes the app and opens it again itself, with the arguments it was started with.
 ///
 /// | started with            | hidden | restarted with          |
 /// | ----------------------- | ------ | ----------------------- |
 /// | `xsocial`               | false  | `xsocial`               |
 /// | `xsocial`               | true   | `xsocial --hidden`      |
 /// | `xsocial --hidden`      | true   | `xsocial --hidden`      |
-fn launch_args(mut args: Vec<std::ffi::OsString>, hidden: bool) -> Vec<std::ffi::OsString> {
+fn launch_args(mut args: Vec<OsString>, hidden: bool) -> Vec<OsString> {
     if hidden && !args.iter().any(|arg| arg == HIDDEN) {
         args.push(HIDDEN.into());
     }
