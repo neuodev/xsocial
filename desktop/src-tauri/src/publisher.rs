@@ -1,13 +1,15 @@
-//! Publishes the approved comments on LinkedIn through Publora, in the background, for as long
-//! as the app runs. Once a minute, or when woken (a comment retried, the Publora settings
-//! saved), it publishes the queued comment due earliest, if src/pacing.rs allows one now: in
-//! working hours, and a gap after the last. "Post now" skips all of that: it sends its comment
-//! at once through [`send`], the same way the publisher does.
+//! Makes what the user approved on LinkedIn through Publora, in the background, for as long as
+//! the app runs: each proposal's reaction, repost and comment, every one a part of its own in the
+//! paced queue, and the reactions and reposts the user lets the app make on its own (Settings).
+//! Once a minute, or when woken (a proposal approved or retried, the Publora settings saved), it
+//! makes the part due earliest, if src/pacing.rs allows one now: in working hours, and a gap
+//! after the last. "Post now" skips all of that: it sends every part of its proposal at once
+//! through [`send`], the same way the publisher does.
 //!
-//! One comment per check, at most: the gap keeps the next one at least 10 minutes away anyway.
-//! A comment that cannot be published is marked failed with the reason, for the user to retry
-//! or decline, rather than tried again every minute. Until a Publora key and a LinkedIn
-//! connection are saved, comments simply wait in the queue.
+//! One part per check, at most: the gap keeps the next one at least 10 minutes away anyway. An
+//! approved part that cannot be made marks its proposal failed with the reason, for the user to
+//! retry or decline, rather than tried again every minute. Until a Publora key and a LinkedIn
+//! connection are saved, everything simply waits in the queue.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,7 +19,7 @@ use tokio::sync::Notify;
 use tokio::time::{MissedTickBehavior, interval};
 
 use crate::db::{Database, now};
-use crate::models::proposals::{Plan, Proposal, Reaction};
+use crate::models::proposals::{Part, Proposal, Reaction, Status};
 use crate::pacing;
 use crate::publora::{self, Publora};
 
@@ -62,10 +64,10 @@ impl Publisher {
         self.wake.notify_one();
     }
 
-    // Takes the action due earliest, if one is due and pacing allows it now: a queued comment,
-    // or a reaction or repost planned on the user's settings. Every kind keeps the same gap
-    // after the last action of any kind. Does nothing until Publora is set up, or when the
-    // database fails (the next check tries again).
+    // Makes the part due earliest, of any proposal, if one is due and pacing allows it now: a
+    // comment, reaction or repost the user approved, or a reaction or repost planned on their
+    // settings. Every kind keeps the same gap after the last action of any kind. Does nothing
+    // until Publora is set up, or when the database fails (the next check tries again).
     async fn publish_due(&self) {
         let Ok(last_acted) = self.db.proposals().last_acted() else {
             return;
@@ -73,86 +75,27 @@ impl Publisher {
         if !pacing::may_publish(now(), last_acted, &Local) {
             return;
         }
-        let proposals = self.db.proposals();
-        let (Ok(comment), Ok(planned)) = (proposals.next_due(now()), proposals.next_planned(now()))
-        else {
+        let Ok(Some((proposal, part))) = self.db.proposals().next_due(now()) else {
             return;
         };
-        match earliest(comment, planned) {
-            Some(Due::Comment(proposal)) => {
-                if let Ok(()) | Err(NotSent::Failed(_)) = send(&self.db, &proposal).await {
-                    (self.changed)();
-                }
-            }
-            Some(Due::Plan(proposal, plan)) => self.make(&proposal, plan).await,
-            None => {}
+        if let Ok(()) | Err(NotSent::Failed(_)) = send(&self.db, &proposal, part).await {
+            (self.changed)();
         }
-    }
-
-    // Makes a planned reaction or repost. Waits, as comments do, until Publora is set up. One
-    // that cannot be made is dropped, leaving the post in review for the user, rather than tried
-    // again every minute: unlike a comment, it has nothing of the user's to keep.
-    async fn make(&self, proposal: &Proposal, plan: Plan) {
-        let settings = self.db.settings();
-        let (Ok(Some(_)), Ok(Some(_))) = (settings.publora_key(), settings.publora_platform())
-        else {
-            return;
-        };
-        let engagement = match plan {
-            Plan::React { reaction } => Engagement::React(reaction),
-            Plan::Repost => Engagement::Repost,
-        };
-        if engage(&self.db, proposal, engagement).await.is_err() {
-            let _ = self.db.proposals().unplan(&proposal.id);
-        }
-        (self.changed)();
     }
 }
 
-/// The action the publisher takes next.
-#[derive(Debug, PartialEq)]
-enum Due {
-    Comment(Proposal),
-    Plan(Proposal, Plan),
-}
-
-/// Of the comment due earliest and the plan due earliest, the one due first; the comment when
-/// both are due at the same time.
-///
-/// | comment due | plan due | next      |
-/// | ----------- | -------- | --------- |
-/// | 12:10       | 12:05    | the plan  |
-/// | 12:10       | 12:10    | the comment |
-/// | none        | 12:05    | the plan  |
-/// | none        | none     | nothing   |
-fn earliest(comment: Option<Proposal>, planned: Option<Proposal>) -> Option<Due> {
-    let plan = planned.and_then(|proposal| {
-        let planned = proposal.plan?;
-        Some((proposal, planned))
-    });
-    match (comment, plan) {
-        (Some(comment), Some((proposal, planned)))
-            if planned.at < comment.scheduled_at.unwrap_or(i64::MAX) =>
-        {
-            Some(Due::Plan(proposal, planned.plan))
-        }
-        (Some(comment), _) => Some(Due::Comment(comment)),
-        (None, Some((proposal, planned))) => Some(Due::Plan(proposal, planned.plan)),
-        (None, None) => None,
-    }
-}
-
-/// Why [`send`] did not publish a comment.
+/// Why [`send`] did not make a part.
 #[derive(Debug)]
 pub enum NotSent {
-    /// No Publora key or LinkedIn account is saved yet; the comment stays queued.
+    /// No Publora key or LinkedIn account is saved yet; the part stays due.
     NotSetUp,
-    /// It is no longer queued, or another sender already holds it.
+    /// It is neither approved nor in review any more, or another sender already holds it.
     Taken,
-    /// It could not be published, and is marked failed with this reason, for the user to retry
-    /// or decline.
+    /// It could not be made, for this reason. An approved proposal is marked failed with it, for
+    /// the user to retry or decline; one still in review only drops the part the app planned
+    /// on its own, which the user can still approve.
     Failed(String),
-    /// The database failed before anything was sent; the comment stays queued.
+    /// The database failed; the part stays due, unless it was already made.
     Database(rusqlite::Error),
 }
 
@@ -162,11 +105,12 @@ impl From<rusqlite::Error> for NotSent {
     }
 }
 
-/// Publishes one queued comment on LinkedIn now, whatever pacing says, and records the outcome:
-/// published with its URN, or failed with the reason. The background publisher calls it for
-/// the comment due next; "Post now" (AppState::approve_proposal) for the one just approved.
-/// The comment is claimed first, so it is sent once even when both reach it at the same time.
-pub async fn send(db: &Database, proposal: &Proposal) -> Result<(), NotSent> {
+/// Makes one part of a proposal on LinkedIn now, whatever pacing says, and records the outcome:
+/// made (the proposal published once nothing is left), or not, with the reason ([`NotSent`]).
+/// The background publisher calls it for the part due next; "Post now" (AppState) for each
+/// part of the proposal it sends. The proposal is claimed first, so a part is sent once even
+/// when both reach it at the same time.
+pub async fn send(db: &Database, proposal: &Proposal, part: Part) -> Result<(), NotSent> {
     let settings = db.settings();
     let (Some(key), Some(platform)) = (settings.publora_key()?, settings.publora_platform()?)
     else {
@@ -175,15 +119,65 @@ pub async fn send(db: &Database, proposal: &Proposal) -> Result<(), NotSent> {
     if !db.proposals().claim(&proposal.id, now())? {
         return Err(NotSent::Taken);
     }
-    match comment(db, &Publora::new(key), &platform, proposal).await {
-        Ok(urn) => {
-            db.proposals().publish(&proposal.id, &urn, now())?;
-            Ok(())
-        }
+    let publora = Publora::new(key);
+    let proposals = db.proposals();
+    match make(db, &publora, &platform, proposal, part).await {
+        Ok(Made::Reaction(reaction)) => proposals.react(&proposal.id, reaction, now())?,
+        Ok(Made::Repost(urn)) => proposals.repost(&proposal.id, &urn, now())?,
+        Ok(Made::Comment(urn)) => proposals.publish(&proposal.id, &urn, now())?,
         Err(reason) => {
-            db.proposals().fail(&proposal.id, &reason)?;
-            Err(NotSent::Failed(reason))
+            if proposal.status == Status::Proposed {
+                proposals.unplan(&proposal.id, part)?;
+            } else {
+                proposals.fail(&proposal.id, &reason)?;
+            }
+            return Err(NotSent::Failed(reason));
         }
+    };
+    Ok(())
+}
+
+/// What [`make`] did on LinkedIn, for [`send`] to record.
+enum Made {
+    Reaction(Reaction),
+    /// The repost, as its post's URN.
+    Repost(String),
+    /// The comment's URN.
+    Comment(String),
+}
+
+// Makes one part of `proposal` through Publora: its planned reaction, its repost, or its
+// comment; or says why it could not, in words for the user.
+async fn make(
+    db: &Database,
+    publora: &Publora,
+    platform: &str,
+    proposal: &Proposal,
+    part: Part,
+) -> Result<Made, String> {
+    match part {
+        Part::Reaction => {
+            let reaction = proposal
+                .planned_reaction
+                .ok_or("it has no reaction to give")?;
+            let post = target(db, proposal)?.posted_id;
+            publora
+                .react(platform, &post, reaction)
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok(Made::Reaction(reaction))
+        }
+        Part::Repost => {
+            let post = target(db, proposal)?.posted_id;
+            let urn = publora
+                .repost(platform, &post)
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok(Made::Repost(urn))
+        }
+        Part::Comment => comment(db, publora, platform, proposal)
+            .await
+            .map(Made::Comment),
     }
 }
 
@@ -197,9 +191,10 @@ pub enum Engagement {
 }
 
 /// Reacts to, unreacts to or reposts the post `proposal` answers, at once, and records it on the
-/// proposal (a reaction or a repost settles a post still in review). Unlike a comment, nothing
-/// is queued or marked failed: the reason it could not is returned, for the user to see and try
-/// again.
+/// proposal: for a post already settled (published or declined), which has no approval left to
+/// schedule it. A post in review or queued goes through the queue instead (AppState refuses it
+/// here). Nothing is marked failed: the reason it could not is returned, for the user to see and
+/// try again.
 pub async fn engage(
     db: &Database,
     proposal: &Proposal,
@@ -283,68 +278,4 @@ async fn comment(
         .comment(platform, &target, text)
         .await
         .map_err(|error| error.to_string())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::models::proposals::{Kind, Planned, Status};
-
-    // A post's proposal: queued for `scheduled_at` when given, else waiting with a like
-    // planned for `planned_at`.
-    fn proposal(id: &str, scheduled_at: Option<i64>, planned_at: Option<i64>) -> Proposal {
-        Proposal {
-            id: id.to_string(),
-            activity_id: "a".to_string(),
-            kind: Kind::Comment,
-            status: if scheduled_at.is_some() {
-                Status::Queued
-            } else {
-                Status::Proposed
-            },
-            choices: Vec::new(),
-            text: None,
-            scheduled_at,
-            published_at: None,
-            linkedin_urn: None,
-            error: None,
-            suggestion: None,
-            reaction: None,
-            reacted_at: None,
-            reposted_at: None,
-            plan: planned_at.map(|at| Planned {
-                plan: Plan::React {
-                    reaction: Reaction::Like,
-                },
-                at,
-            }),
-            created_at: 0,
-            updated_at: 0,
-        }
-    }
-
-    const LIKE: Plan = Plan::React {
-        reaction: Reaction::Like,
-    };
-
-    #[test]
-    fn takes_whichever_action_is_due_first() {
-        let comment = || Some(proposal("c", Some(10), None));
-        let planned = |at| Some(proposal("p", None, Some(at)));
-
-        assert_eq!(
-            earliest(comment(), planned(5)),
-            Some(Due::Plan(proposal("p", None, Some(5)), LIKE))
-        );
-        // At the same time, the comment the user approved goes first.
-        assert_eq!(
-            earliest(comment(), planned(10)),
-            Some(Due::Comment(proposal("c", Some(10), None)))
-        );
-        assert_eq!(
-            earliest(None, planned(5)),
-            Some(Due::Plan(proposal("p", None, Some(5)), LIKE))
-        );
-        assert_eq!(earliest(None, None), None);
-    }
 }

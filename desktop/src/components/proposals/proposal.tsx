@@ -1,5 +1,5 @@
 import { Clamped, IconButton, Skeleton } from "@xsocial/ui";
-import { Check, RotateCcw, Send, Undo2, X } from "lucide-react";
+import { Check, MessageSquareOff, RotateCcw, Send, Undo2, X } from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -13,9 +13,9 @@ import {
 import { AgentIcon } from "@/components/agent/icon";
 import { ActivityBody } from "@/components/feed/activity";
 import { ChoiceList, Choices } from "@/components/proposals/choices";
-import { Planned, PostActions, Suggestion } from "@/components/proposals/engage";
+import { PlanActions, PostActions, Scheduled, Suggestion } from "@/components/proposals/engage";
 import { Transcript } from "@/components/proposals/transcript";
-import { ago, ahead, date, leadLabel, shortDate } from "@/format";
+import { ago, date, leadLabel, shortDate } from "@/format";
 import { useAgent } from "@/hooks/agent";
 
 // One proposal: the lead's post or comment it answers, as the feed shows it, then what became of
@@ -84,10 +84,16 @@ function from(ms: number | null): string {
 	return ` from ${shortDate(ms)}`;
 }
 
-// Claude's three choices, its pick loaded into an editor to change before approving. Picking
-// another choice loads it instead, replacing any edit. A proposal always has a pick once
-// written (the native side refuses one without); should one arrive without, it says so.
+// What approving will do, to change before approving: for a post, its reaction and repost, and
+// Claude's three comments when it will comment, its pick loaded into an editor. Picking another
+// choice loads it instead, replacing any edit. A post Claude or the user chose not to comment on
+// has no comments, so approving sends only its reaction and repost. A reply always has its
+// choices, a pick among them (the native side refuses one without); should one arrive without,
+// it says so.
 function Review({ proposal, draft }: { proposal: ProposalData; draft: string }) {
+	if (proposal.choices.length === 0 && proposal.kind === "comment") {
+		return <Uncommented proposal={proposal} draft={draft} />;
+	}
 	const pick = proposal.choices.find((choice) => choice.pick);
 	if (pick === undefined) {
 		return <p className="text-body-md text-error">Its choices are missing. Decline it.</p>;
@@ -122,8 +128,19 @@ function Reviewing({
 			/>
 			<Editor proposal={proposal} text={text} onText={setText} />
 			<Suggestion suggestion={proposal.suggestion} />
-			<Planned proposal={proposal} />
+			<Scheduled proposal={proposal} />
 			<ReviewActions proposal={proposal} text={text} draft={draft} />
+		</div>
+	);
+}
+
+// A post without comments: what Xsocial suggests, what is due on its own, and the actions.
+function Uncommented({ proposal, draft }: { proposal: ProposalData; draft: string }) {
+	return (
+		<div className="flex flex-col gap-4">
+			<Suggestion suggestion={proposal.suggestion} />
+			<Scheduled proposal={proposal} />
+			<ReviewActions proposal={proposal} text={null} draft={draft} />
 		</div>
 	);
 }
@@ -159,32 +176,32 @@ function Editor({
 
 // The review's actions, as icons named by their tooltips:
 //
-//   [✓ Approve] [➤ Post now] [👍 React] [⟳ Repost] [✦ Revise with Xsocial]       [✕ Decline]
+//   [✓ Approve] [➤ Post now] [👍 Reacts with Like] [⟳ Repost] [⊘ Remove comment] [✦ Revise]  [✕ Decline]
 //
-// Approve queues the comment a random 10 to 20 minutes after the ones already queued, from 9am to
-// 9pm; Post now publishes it at once, skipping the queue and the hours. React (any of LinkedIn's
-// six reactions) and Repost act on the post at once and settle the review without a comment, for
-// a post that only deserves that (posts only, not replies; engage.tsx). Revise opens the agent,
-// its draft naming this proposal. Whatever Xsocial suggests is ringed in blue. The buttons hold
-// still while something goes out.
+// Approve queues everything the proposal will do, each part a random 10 to 20 minutes after the
+// one before, from 9am to 9pm: the reaction, the repost, then the comment (`text`, the editor's;
+// null for a post without comments). Post now sends all of it at once instead, skipping the queue
+// and the hours. The reaction and repost buttons change what approving does (engage.tsx); Remove
+// comment drops the comments of a post, so approving sends none. Revise opens the agent, its
+// draft naming this proposal. The buttons hold still while something goes out.
 function ReviewActions({
 	proposal,
 	text,
 	draft,
 }: {
 	proposal: ProposalData;
-	text: string;
+	text: string | null;
 	draft: string;
 }) {
 	const ask = useAgent();
 	const [busy, run] = useBusy();
-	const blocked = text.trim() === "" || busy;
+	const blocked = text?.trim() === "" || busy;
 	const approve = (now: boolean) => run(() => api.approveProposal({ id: proposal.id, text, now }));
 	return (
 		<div className="flex flex-wrap items-center gap-2">
 			<IconButton
 				label="Approve"
-				hint="Queues your comment to go out later, 10 to 20 minutes after the others, between 9am and 9pm."
+				hint={`Queues ${sending(proposal, text)} to go out later, each 10 to 20 minutes after the one before, between 9am and 9pm.`}
 				icon={<Check className={ICON} aria-hidden="true" />}
 				tone="primary"
 				disabled={blocked}
@@ -192,23 +209,24 @@ function ReviewActions({
 			/>
 			<IconButton
 				label="Post now"
-				hint="Publishes your comment on LinkedIn at once, skipping the queue and the hours."
+				hint={`Sends ${sending(proposal, text)} on LinkedIn at once, skipping the queue and the hours.`}
 				icon={<Send className={ICON} aria-hidden="true" />}
-				tone={commentTone(proposal)}
+				tone="outline"
 				disabled={blocked}
 				onClick={() => approve(true)}
 			/>
-			<PostActions proposal={proposal} busy={busy} run={run} />
+			<PlanActions proposal={proposal} busy={busy} run={run} />
+			<RemoveComment proposal={proposal} text={text} busy={busy} run={run} />
 			<IconButton
 				label="Revise with Xsocial"
-				hint="Opens a chat to rewrite these three suggestions with you."
+				hint="Opens a chat with Xsocial about this suggestion, to rewrite its comments or write one after all."
 				icon={<AgentIcon />}
 				tone="outline"
 				onClick={() => ask({ draft, proposalId: proposal.id })}
 			/>
 			<IconButton
 				label="Decline"
-				hint="Posts nothing and moves it to Declined. You can still react or repost from there."
+				hint="Sends nothing and moves it to Declined. You can still react or repost from there."
 				icon={<X className={ICON} aria-hidden="true" />}
 				tone="outline"
 				disabled={busy}
@@ -216,6 +234,50 @@ function ReviewActions({
 				onClick={() => attempt(() => api.declineProposal(proposal.id))}
 			/>
 		</div>
+	);
+}
+
+// What approving sends, for its buttons' hints:
+//
+// | proposal                              | sending                                 |
+// | ------------------------------------- | --------------------------------------- |
+// | a post: like, a repost, a comment     | `its reaction, its repost and your comment` |
+// | a post: like, no comment              | `its reaction`                          |
+// | a reply                               | `your reply`                            |
+function sending(proposal: ProposalData, text: string | null): string {
+	if (proposal.kind === "reply") return "your reply";
+	const parts = [
+		proposal.plannedReaction === null ? null : "its reaction",
+		proposal.plannedRepost ? "its repost" : null,
+		text === null ? null : "your comment",
+	].filter((part) => part !== null);
+	if (parts.length === 0) return "nothing";
+	return parts.join(", ").replace(/, ([^,]*)$/, " and $1");
+}
+
+// Drops the comments of a post in review, so approving sends only its reaction and repost; for
+// a post with comments only (a reply is only its comment, so it is declined instead).
+function RemoveComment({
+	proposal,
+	text,
+	busy,
+	run,
+}: {
+	proposal: ProposalData;
+	text: string | null;
+	busy: boolean;
+	run: (action: () => Promise<unknown>) => Promise<void>;
+}) {
+	if (proposal.kind !== "comment" || text === null) return null;
+	return (
+		<IconButton
+			label="Remove comment"
+			hint="Drops the comments, so approving sends only the reaction and the repost. Revise with Xsocial to write new ones."
+			icon={<MessageSquareOff className={ICON} aria-hidden="true" />}
+			tone="outline"
+			disabled={busy}
+			onClick={() => run(() => api.removeComment(proposal.id))}
+		/>
 	);
 }
 
@@ -233,18 +295,12 @@ function useBusy() {
 	return [busy, run] as const;
 }
 
-// Post now is ringed when Xsocial suggests commenting.
-function commentTone(proposal: ProposalData) {
-	if (proposal.suggestion?.action === "comment") return "accent";
-	return "outline";
-}
-
-// Three choices on their way, in their shape; Claude writes one proposal at a time, so this can
-// take a few minutes behind others.
+// The suggestion on its way, in the shape of three choices; Claude writes one proposal at a
+// time, so this can take a few minutes behind others.
 function Writing() {
 	return (
 		<div className="flex flex-col gap-2">
-			<Skeleton className="h-16 w-full" label="Xsocial is writing three choices" />
+			<Skeleton className="h-16 w-full" label="Xsocial is writing its suggestion" />
 			<Skeleton className="h-16 w-full" />
 			<Skeleton className="h-16 w-full" />
 		</div>
@@ -259,7 +315,7 @@ function Failed({ proposal }: { proposal: ProposalData }) {
 			<div className="flex gap-2">
 				<IconButton
 					label="Retry"
-					hint="Tries again from the step that failed: writing the suggestions, or publishing the comment."
+					hint="Tries again from the step that failed: writing the suggestion, or sending what was approved and is not out yet."
 					icon={<RotateCcw className={ICON} aria-hidden="true" />}
 					tone="primary"
 					onClick={() => attempt(() => api.retryProposal(proposal.id))}
@@ -276,9 +332,9 @@ function Failed({ proposal }: { proposal: ProposalData }) {
 	);
 }
 
-// What Claude proposed and the user turned down, or settled with a like or a repost instead of
-// a comment. A proposal declined after failing to be written has no choices, so it only says
-// it was declined. The post can still be liked or reposted from here.
+// What Claude proposed and the user turned down, then reacted to or reposted from here, at once.
+// A proposal declined without comments (after failing to be written, or for a post Claude
+// suggested no comment on) only says it was declined.
 function Declined({ proposal }: { proposal: ProposalData }) {
 	const [busy, run] = useBusy();
 	return (
@@ -306,14 +362,16 @@ function settled(proposal: ProposalData): string {
 	return `You ${done.join(" and ")} the post, without a comment.`;
 }
 
-// What was approved, and when it publishes or published, then what can still be done: a queued
-// comment can go out at once or come out of the queue, and the post can be liked or reposted.
+// What was approved: when its comment was published, the comment, and what is still due, then
+// what can still be done: a queued proposal can go out at once or come out of the queue; a
+// published post can be reacted to or reposted again, at once.
 function Approved({ proposal }: { proposal: ProposalData }) {
 	const [busy, run] = useBusy();
 	return (
 		<div className="flex flex-col gap-2">
 			<When proposal={proposal} />
 			<ApprovedText text={proposal.text} />
+			<Scheduled proposal={proposal} />
 			<div className="mt-2 flex flex-wrap gap-2">
 				<QueuedActions proposal={proposal} busy={busy} run={run} />
 				<PostActions proposal={proposal} busy={busy} run={run} />
@@ -322,9 +380,10 @@ function Approved({ proposal }: { proposal: ProposalData }) {
 	);
 }
 
-// A queued comment: Post now skips the queue and the hours; Cancel takes it back to To review
-// with its choices, to approve again or decline. The app refuses either once the publisher has
-// started sending it, which shows as a toast.
+// A queued proposal: Post now sends what it has left at once, skipping the queue and the
+// hours; Cancel takes it back to To review with its choices, to change and approve again or
+// decline. The app refuses either once the publisher has started sending a part of it, which
+// shows as a toast.
 function QueuedActions({
 	proposal,
 	busy,
@@ -339,7 +398,7 @@ function QueuedActions({
 		<>
 			<IconButton
 				label="Post now"
-				hint="Publishes the comment on LinkedIn at once, instead of at its time."
+				hint="Sends what it has left on LinkedIn at once, instead of at its times."
 				icon={<Send className={ICON} aria-hidden="true" />}
 				tone="primary"
 				disabled={busy}
@@ -347,7 +406,7 @@ function QueuedActions({
 			/>
 			<IconButton
 				label="Cancel"
-				hint="Takes the comment out of the queue, back to To review, to edit it or choose another."
+				hint="Takes it out of the queue, back to To review, to change it. What already went out stays."
 				icon={<Undo2 className={ICON} aria-hidden="true" />}
 				tone="outline"
 				disabled={busy}
@@ -357,27 +416,25 @@ function QueuedActions({
 	);
 }
 
-// Always set once approved; the null case only satisfies the type.
+// The approved comment; none for a post approved without one.
 function ApprovedText({ text }: { text: string | null }) {
 	if (text === null) return null;
 	return <Clamped text={text} lines={6} className="text-body-md text-ink" />;
 }
 
-// When the comment was or will be published, relative to now ("Published 3 hr. ago",
-// "Publishes in 40 min."), the exact time on hover.
+// When the comment was published, relative to now ("Published 3 hr. ago"), the exact time on
+// hover; what is still due shows below it (Scheduled). A post published without a comment says
+// so.
 function When({ proposal }: { proposal: ProposalData }) {
-	const now = Date.now();
 	if (proposal.publishedAt !== null) {
 		return (
 			<p className="text-body-sm text-mute" title={date(proposal.publishedAt)}>
-				Published {ago(proposal.publishedAt, now)}
+				Published {ago(proposal.publishedAt, Date.now())}
 			</p>
 		);
 	}
-	if (proposal.scheduledAt === null) return null;
-	return (
-		<p className="text-body-sm text-mute" title={date(proposal.scheduledAt)}>
-			Publishes {ahead(proposal.scheduledAt, now)}
-		</p>
-	);
+	if (proposal.status === "published") {
+		return <p className="text-body-sm text-mute">Done, without a comment.</p>;
+	}
+	return null;
 }

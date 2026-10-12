@@ -8,6 +8,7 @@
 mod agent;
 mod analytics;
 mod apify;
+mod approval;
 mod assistant;
 mod bridge;
 mod budget;
@@ -171,6 +172,8 @@ pub fn run() {
             commands::react_proposal,
             commands::unreact_proposal,
             commands::repost_proposal,
+            commands::unrepost_proposal,
+            commands::remove_comment,
             commands::decline_proposal,
             commands::retry_proposal,
             commands::lead_notes,

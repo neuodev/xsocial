@@ -41,8 +41,10 @@ many runs find it again. Use get_status first to see where things stand \
 milliseconds since the Unix epoch. A run is billed to the user's Apify account (about $2 per \
 1,000 items), capped per run and source by a budget in items (set_budget; get_usage charts what \
 was spent against it), so only call run_now when the user asks for fresh data. For each new post \
-or comment, the app has Claude Code propose three comments or replies (list_proposals); the user \
-approves one, edited or not, and it is published later through Publora. Approve only what the \
+or comment, the app has Claude Code write a proposal (list_proposals): for a post, the reaction it \
+gets and at most one thing more, a repost or one of three comments; for a comment, three replies. \
+The user changes what they want and approves it, and each part goes out later through Publora, \
+paced in one queue. Approve only what the \
 user approves, and save what they want remembered about a lead with add_lead_note. What the \
 app knows about the user themselves, their instructions and their material (folders, files, \
 links), is in get_knowledge.";
@@ -253,10 +255,11 @@ pub struct ProposalsArgs {
 pub struct ApproveArgs {
     /// The proposal's id, from list_proposals.
     pub proposal_id: String,
-    /// What to publish: one of its choices' text, edited as the user wants it.
-    pub text: String,
-    /// Publish at once instead of a random 10 to 20 minutes after the comments already
-    /// queued. Only when the user asks for it.
+    /// The comment to publish: one of its choices' text, edited as the user wants it. Null for
+    /// a post with no choices (its comment removed), which sends only its reaction and repost.
+    pub text: Option<String>,
+    /// Send every part at once instead of queueing each a random 10 to 20 minutes after the
+    /// one before. Only when the user asks for it.
     pub now: bool,
 }
 
@@ -324,9 +327,9 @@ pub struct ReviseArgs {
 pub struct SuggestArgs {
     /// The proposal's id, from list_proposals or get_activity_proposal.
     pub proposal_id: String,
-    /// What to suggest doing with the post, tagged by `action`, with a reason in a line for the
-    /// user: `{ "action": "react", "reaction": "like", "reason": "A job post: a like is enough." }`,
-    /// `{ "action": "repost", "reason": … }` or `{ "action": "comment", "reason": … }`.
+    /// What to suggest doing with the post: always a reaction, then `none` more, a `repost` or a
+    /// `comment`, with a reason in a line for the user, e.g.
+    /// `{ "reaction": "like", "action": "none", "reason": "A job post: a like is enough." }`.
     pub suggestion: Suggestion,
 }
 
@@ -862,7 +865,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Engagement proposals in one status, oldest first, each with the activity it answers. For each new post or comment of a lead, the app has Claude Code propose three comments (or replies) in the lead's language, one marked as its pick; the user approves one, edited or not, or declines them."
+        description = "Engagement proposals in one status, oldest first, each with the activity it answers. For a lead's post: `suggestion` (what Claude suggested: a reaction, then none more, a repost or a comment), `plannedReaction` and `plannedRepost` (what approving it will do, as the user left them), and three comment choices, one marked as its pick, only when it will comment. For a lead's comment: three replies. The user approves it, or declines it."
     )]
     async fn list_proposals(
         &self,
@@ -907,21 +910,21 @@ impl Server {
     }
 
     #[tool(
-        description = "Approves a proposal with the text to publish: one of its choices, edited as the user wants. It is queued and published through Publora a random 10 to 20 minutes after the comments already queued, from 9am to 9pm. With `now`, it is published on LinkedIn at once instead, skipping the queue and the hours, which needs Publora set up. Only when the user approves it."
+        description = "Approves a proposal: everything it will do goes through Publora, each part queued a random 10 to 20 minutes after the one before, from 9am to 9pm: for a post, its planned reaction, its repost if planned, then its comment; for a reply, its comment. `text` is the comment, one of its choices edited as the user wants; null for a post with no choices. With `now`, every part is sent on LinkedIn at once instead, skipping the queue and the hours, which needs Publora set up. Only when the user approves it."
     )]
     async fn approve_proposal(
         &self,
         Parameters(args): Parameters<ApproveArgs>,
     ) -> Result<Json<Proposal>, String> {
         self.state
-            .approve_proposal(&args.proposal_id, &args.text, args.now)
+            .approve_proposal(&args.proposal_id, args.text.as_deref(), args.now)
             .await
             .map(Json)
             .map_err(message)
     }
 
     #[tool(
-        description = "Takes a queued comment out of the queue before it is published, back to the user's review with its choices. Refused once it is being published. Only when the user asks for it."
+        description = "Takes a queued proposal out of the queue, back to the user's review with its choices; what it already did on LinkedIn stays done. Refused once its comment is published or a part is being sent. Only when the user asks for it."
     )]
     async fn cancel_proposal(
         &self,
@@ -934,7 +937,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Publishes a queued comment on LinkedIn now, before its scheduled time and outside working hours, which needs Publora set up. Only when the user asks for it."
+        description = "Sends everything a queued proposal has left (reaction, repost, comment) on LinkedIn now, before its scheduled times and outside working hours, which needs Publora set up. Only when the user asks for it."
     )]
     async fn publish_proposal_now(
         &self,
@@ -948,7 +951,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Reacts to the lead's post a proposal answers (like, celebrate, support, love, insightful or funny), on LinkedIn at once through Publora, in place of any reaction given before. A post still in review is settled by it, without a comment. Only for a post, not a reply, and only when the user asks for it."
+        description = "Sets the reaction (like, celebrate, support, love, insightful or funny) of the lead's post a proposal answers. For a post in review, it changes the reaction approving it will give, and sends nothing. For a post already published or declined, it reacts on LinkedIn at once through Publora, in place of any reaction given before. Refused while approved and queued. Only for a post, not a reply, and only when the user asks for it."
     )]
     async fn react_proposal(
         &self,
@@ -962,7 +965,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Takes back the user's reaction to the lead's post a proposal answers, on LinkedIn at once through Publora. Only when the user asks for it."
+        description = "Takes back the reaction given to the lead's post of a proposal already published or declined, on LinkedIn at once through Publora. A post in review always gets a reaction: use react_proposal to choose another. Only when the user asks for it."
     )]
     async fn unreact_proposal(
         &self,
@@ -976,7 +979,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Reposts the lead's post a proposal answers, with no text of its own, on LinkedIn at once through Publora. A post still in review is settled by it, without a comment. Only for a post, not a reply, and only when the user asks for it."
+        description = "Reposts the lead's post a proposal answers, with no text of its own. For a post in review, approving it will repost it (or the app does on its own, when the user turned auto-reposting on); nothing is sent now. For a post already published or declined, it reposts on LinkedIn at once through Publora. Refused once reposted, or while approved and queued. Only for a post, not a reply, and only when the user asks for it."
     )]
     async fn repost_proposal(
         &self,
@@ -985,6 +988,32 @@ impl Server {
         self.state
             .repost_proposal(&args.proposal_id)
             .await
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "Takes the repost out of a post in review: approving it no longer reposts it. A repost already made cannot be taken back. Only when the user asks for it."
+    )]
+    async fn unrepost_proposal(
+        &self,
+        Parameters(args): Parameters<ProposalArgs>,
+    ) -> Result<Json<Proposal>, String> {
+        self.state
+            .unrepost_proposal(&args.proposal_id)
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "Removes the comment choices of a post in review, so approving it sends only its reaction, and its repost if planned. To comment after all, write new ones with revise_proposal. Not for a reply, which is only its comment: decline it instead. Only when the user asks for it, e.g. \"no comment on this one\"."
+    )]
+    async fn remove_comment(
+        &self,
+        Parameters(args): Parameters<ProposalArgs>,
+    ) -> Result<Json<Proposal>, String> {
+        self.state
+            .remove_comment(&args.proposal_id)
             .map(Json)
             .map_err(message)
     }
@@ -1062,7 +1091,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Replaces the three choices of a proposal waiting for the user's review with three new ones, written as the user asked, your pick among them. Only when the user asks to change a proposal. Each choice is a comment or reply ready to post, in the language of what it answers, at most 1,250 characters."
+        description = "Replaces the three choices of a proposal waiting for the user's review with three new ones, written as the user asked, your pick among them; for a post with no choices, gives it a comment again. Only when the user asks to change a proposal. Each choice is a comment or reply ready to post, in the language of what it answers, at most 1,250 characters."
     )]
     async fn revise_proposal(
         &self,
@@ -1075,7 +1104,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Changes what you suggest doing with a lead's post waiting for the user's review: react (with which reaction), repost, or comment, with a reason in a line. Only when the user asks, e.g. \"just like job posts\". Its three comment choices stay as they are. Replies to comments take no suggestion."
+        description = "Changes what you suggest doing with a lead's post waiting for the user's review, and what approving it will do: the reaction it gets, then `none` more, a `repost` or a `comment`, with a reason in a line. Only when the user asks, e.g. \"no comments on reposts, just a like\". Anything but `comment` removes its comment choices; suggesting `comment` for a post with none needs revise_proposal to write them. Replies to comments take no suggestion."
     )]
     async fn suggest_proposal(
         &self,

@@ -25,7 +25,7 @@ use crate::models::links::Link;
 use crate::models::messages::{Message, Role};
 use crate::models::notes::Note;
 use crate::models::proposals::{
-    Kind as ProposalKind, PlanAction, Proposal, Reaction, Status as ProposalStatus, Suggestion,
+    Kind as ProposalKind, Part, Proposal, Reaction, Status as ProposalStatus, Suggestion,
 };
 use crate::models::runs::Run;
 use crate::models::scrapes::{Scrape, Source};
@@ -35,7 +35,7 @@ use crate::publisher::{self, Engagement, NotSent};
 use crate::publora::{Connection, Publora};
 use crate::transcript::{self, Transcript};
 use crate::updates::{self, Update, Updates};
-use crate::{channel, pacing, schedule};
+use crate::{approval, channel, pacing, schedule};
 
 /// Tells the window to fetch again, after anything it shows has changed.
 pub type Notify = Arc<dyn Fn() + Send + Sync>;
@@ -569,13 +569,13 @@ impl AppState {
         Ok(())
     }
 
-    /// Turns reacting on its own to the posts Xsocial suggests reacting to on or off, for the
-    /// proposals written from now on. Turning it off also drops the reactions already planned,
-    /// so nothing the user switched off is still done.
+    /// Turns giving every post its reaction on its own, before the user reviews it, on or off,
+    /// for the proposals written from now on. Turning it off also drops the reactions planned on
+    /// their own, so nothing the user switched off is still done; the approved ones stay.
     pub fn set_auto_react(&self, enabled: bool) -> Result<(), Error> {
         self.db.settings().set_auto_react(enabled)?;
         if !enabled {
-            self.db.proposals().unplan_all(PlanAction::React)?;
+            self.db.proposals().unplan_all(Part::Reaction)?;
         }
         (self.notify)();
         Ok(())
@@ -586,7 +586,7 @@ impl AppState {
     pub fn set_auto_repost(&self, enabled: bool) -> Result<(), Error> {
         self.db.settings().set_auto_repost(enabled)?;
         if !enabled {
-            self.db.proposals().unplan_all(PlanAction::Repost)?;
+            self.db.proposals().unplan_all(Part::Repost)?;
         }
         (self.notify)();
         Ok(())
@@ -822,60 +822,81 @@ impl AppState {
         Ok(Some(ProposalCard { proposal, activity }))
     }
 
-    /// Approves a proposal with the text to publish: a choice, edited or not. It is queued a
-    /// random gap after the comments already queued, in working hours (src/pacing.rs).
+    /// Approves a proposal: everything it will do goes in the paced queue (src/approval.rs), its
+    /// reaction, its repost and its comment (`text`, a choice as the user left it; none for a
+    /// post without comments), each a random gap after the one before, in working hours
+    /// (src/pacing.rs).
     ///
-    /// With `now` ("Post now") it skips the queue, the gap and working hours, and is published
-    /// on LinkedIn before this returns. That needs Publora set up, which is checked first, so a
-    /// proposal is not approved to post now when it cannot be. If Publora or LinkedIn refuses
-    /// it, it is marked failed with the reason, which is also the error returned.
+    /// With `now` ("Post now") every part skips the queue, the gap and working hours, and goes
+    /// out on LinkedIn before this returns. That needs Publora set up, which is checked first,
+    /// so a proposal is not approved to post now when it cannot be. If Publora or LinkedIn
+    /// refuses a part, the proposal is marked failed with the reason, which is also the error
+    /// returned.
     pub async fn approve_proposal(
         &self,
         id: &str,
-        text: &str,
+        text: Option<&str>,
         now: bool,
     ) -> Result<Proposal, Error> {
-        let settings = self.db.settings();
-        if now && (settings.publora_key()?.is_none() || settings.publora_platform()?.is_none()) {
-            return Err(Error(
-                "set up publishing first: in Settings, save your Publora API key and choose the LinkedIn account".to_string(),
-            ));
+        if now {
+            self.check_publishing()?;
         }
-        let due = if now {
-            db::now()
+        let proposal = self.proposal(id)?;
+        let approval = if now {
+            approval::approval(&proposal, text, db::now)
         } else {
-            pacing::due(
-                self.db.proposals().last_scheduled()?,
-                db::now(),
-                pacing::random(),
-                &Local,
-            )
-        };
-        if !self.db.proposals().approve(id, text, due)? {
+            let mut last = self.db.proposals().last_scheduled()?;
+            approval::approval(&proposal, text, move || {
+                let at = pacing::due(last, db::now(), pacing::random(), &Local);
+                last = Some(at);
+                at
+            })
+        }
+        .map_err(Error)?;
+        if !self.db.proposals().approve(id, &approval)? {
             return Err(Error(
-                "only a proposal waiting for you can be approved, with some text".to_string(),
+                "only a proposal waiting for you can be approved".to_string(),
             ));
         }
         self.seen_by_acting(id)?;
         (self.notify)();
         if now {
-            self.post_now(id).await?;
+            self.send_now(id).await?;
         }
+        (self.wake.publisher)();
         self.proposal(id)
     }
 
-    // Publishes a just-approved proposal at once (publisher::send). The publisher may have
-    // claimed it first, being due, in which case it is on its way anyway; Publora set up since
-    // the check but cleared since leaves it queued for later.
-    async fn post_now(&self, id: &str) -> Result<(), Error> {
-        let proposal = self.proposal(id)?;
-        let sent = publisher::send(&self.db, &proposal).await;
-        (self.notify)();
-        match sent {
-            Ok(()) | Err(NotSent::Taken | NotSent::NotSetUp) => Ok(()),
-            Err(NotSent::Failed(reason)) => Err(Error(format!("could not publish it: {reason}"))),
-            Err(NotSent::Database(error)) => Err(error.into()),
+    // Refused, with what to do, until Publora is set up: "Post now" needs it at once.
+    fn check_publishing(&self) -> Result<(), Error> {
+        let settings = self.db.settings();
+        if settings.publora_key()?.is_none() || settings.publora_platform()?.is_none() {
+            return Err(Error(
+                "set up publishing first: in Settings, save your Publora API key and choose the LinkedIn account".to_string(),
+            ));
         }
+        Ok(())
+    }
+
+    // Sends every part of an approved proposal still to go out at once, in order
+    // (publisher::send), stopping at the first that fails. A part the publisher claimed first,
+    // being due, is on its way anyway; Publora set up since the check but cleared since leaves
+    // the rest in the queue for later.
+    async fn send_now(&self, id: &str) -> Result<(), Error> {
+        for part in self.proposal(id)?.pending() {
+            // Read again for each part: the one before may have changed it.
+            let proposal = self.proposal(id)?;
+            let sent = publisher::send(&self.db, &proposal, part).await;
+            (self.notify)();
+            match sent {
+                Ok(()) | Err(NotSent::Taken | NotSent::NotSetUp) => {}
+                Err(NotSent::Failed(reason)) => {
+                    return Err(Error(format!("could not publish it: {reason}")));
+                }
+                Err(NotSent::Database(error)) => return Err(error.into()),
+            }
+        }
+        Ok(())
     }
 
     /// Takes a queued comment out of the queue, back to the user's review. Refused once it is on
@@ -892,59 +913,126 @@ impl AppState {
         self.proposal(id)
     }
 
-    /// Publishes a queued comment on LinkedIn now, before its time and whatever the working
-    /// hours, as "Post now" does for one being approved. Needs Publora set up.
+    /// Sends every part of a queued proposal still to go out on LinkedIn now, before its time and
+    /// whatever the working hours, as "Post now" does for one being approved. Needs Publora set
+    /// up.
     pub async fn publish_proposal_now(&self, id: &str) -> Result<Proposal, Error> {
-        let settings = self.db.settings();
-        if settings.publora_key()?.is_none() || settings.publora_platform()?.is_none() {
+        self.check_publishing()?;
+        if self.proposal(id)?.status != ProposalStatus::Queued {
             return Err(Error(
-                "set up publishing first: in Settings, save your Publora API key and choose the LinkedIn account".to_string(),
+                "only a queued proposal can be posted now".to_string(),
             ));
         }
-        if self.proposal(id)?.status != ProposalStatus::Queued {
-            return Err(Error("only a queued comment can be posted now".to_string()));
-        }
         self.seen_by_acting(id)?;
-        self.post_now(id).await?;
+        self.send_now(id).await?;
         self.proposal(id)
     }
 
-    /// Reacts to the lead's post a proposal answers with `reaction`, on LinkedIn at once, in
-    /// place of any reaction given before. A post still in review is settled by it, without a
-    /// comment. Only posts: a reply answers a comment.
+    /// The reaction the lead's post gets. In review, it changes the reaction the proposal will
+    /// give once approved, nothing more. On a post already settled (published or declined), it
+    /// reacts on LinkedIn at once, in place of any reaction given before. Refused while approved
+    /// and in the queue (cancel it first), and for a reply, which answers a comment.
     pub async fn react_proposal(&self, id: &str, reaction: Reaction) -> Result<Proposal, Error> {
-        self.engage(id, Engagement::React(reaction)).await
+        let proposal = self.post(id)?;
+        if proposal.status == ProposalStatus::Proposed {
+            self.db.proposals().plan_reaction(id, reaction)?;
+            return self.changed(id);
+        }
+        self.engage(proposal, Engagement::React(reaction)).await
     }
 
-    /// Takes back the user's reaction to the lead's post a proposal answers, on LinkedIn at once.
+    /// Takes back the reaction given to a settled post, on LinkedIn at once. A post in review
+    /// always gets a reaction: [`Self::react_proposal`] picks another.
     pub async fn unreact_proposal(&self, id: &str) -> Result<Proposal, Error> {
-        if self.proposal(id)?.reaction.is_none() {
+        let proposal = self.post(id)?;
+        if proposal.status == ProposalStatus::Proposed {
+            return Err(Error(
+                "a post in review always gets a reaction: choose another one instead".to_string(),
+            ));
+        }
+        if proposal.reaction.is_none() {
             return Err(Error("you have not reacted to this post".to_string()));
         }
-        self.engage(id, Engagement::Unreact).await
+        self.engage(proposal, Engagement::Unreact).await
     }
 
-    /// Reposts the lead's post a proposal answers, on LinkedIn at once, as
-    /// [`Self::react_proposal`] reacts to it. Refused once reposted.
+    /// Reposts the lead's post. In review, the proposal will repost it once approved (or on its
+    /// own, with auto-reposting on); on a post already settled, it reposts at once. Refused once
+    /// reposted, while approved and in the queue, and for a reply.
     pub async fn repost_proposal(&self, id: &str) -> Result<Proposal, Error> {
-        if self.proposal(id)?.reposted_at.is_some() {
+        let proposal = self.post(id)?;
+        if proposal.reposted_at.is_some() {
             return Err(Error("you have reposted this post already".to_string()));
         }
-        self.engage(id, Engagement::Repost).await
+        if proposal.status == ProposalStatus::Proposed {
+            self.db.proposals().plan_repost(id, true)?;
+            if engagement::Auto::from_settings(&self.db)?.repost {
+                engagement::plan_on_its_own(&self.db, id, &[Part::Repost])?;
+            }
+            return self.changed(id);
+        }
+        self.engage(proposal, Engagement::Repost).await
     }
 
-    async fn engage(&self, id: &str, engagement: Engagement) -> Result<Proposal, Error> {
+    /// Takes the repost out of a post in review: approving it no longer reposts it. A repost
+    /// made cannot be taken back.
+    pub fn unrepost_proposal(&self, id: &str) -> Result<Proposal, Error> {
+        if !self.db.proposals().plan_repost(id, false)? {
+            return Err(Error(
+                "only a post in review can drop its repost: one made stays".to_string(),
+            ));
+        }
+        self.changed(id)
+    }
+
+    /// Removes the comments of a post in review: approving it sends only its reaction, and its
+    /// repost if it has one. To comment after all, revise it with Xsocial, which writes new
+    /// ones.
+    pub fn remove_comment(&self, id: &str) -> Result<Proposal, Error> {
+        if !self.db.proposals().remove_choices(id)? {
+            return Err(Error(
+                "only a post in review can drop its comment: a reply is only its comment, so decline it instead".to_string(),
+            ));
+        }
+        self.changed(id)
+    }
+
+    // A proposal for a lead's post; refused, with why, for a reply or an unknown id.
+    fn post(&self, id: &str) -> Result<Proposal, Error> {
         let proposal = self.proposal(id)?;
         if proposal.kind != ProposalKind::Comment {
             return Err(Error(
                 "only a post can be liked or reposted, not a comment".to_string(),
             ));
         }
+        Ok(proposal)
+    }
+
+    // After the user changed a proposal: its activity is seen, the window refreshes, and the
+    // publisher looks again, in case it can now be published.
+    fn changed(&self, id: &str) -> Result<Proposal, Error> {
         self.seen_by_acting(id)?;
+        (self.notify)();
+        (self.wake.publisher)();
+        self.proposal(id)
+    }
+
+    // Reacts to, unreacts to or reposts a settled post at once; refused for a post not settled
+    // yet, whose engagement goes through the queue.
+    async fn engage(&self, proposal: Proposal, engagement: Engagement) -> Result<Proposal, Error> {
+        if !matches!(
+            proposal.status,
+            ProposalStatus::Published | ProposalStatus::Declined
+        ) {
+            return Err(Error(
+                "it is approved and in the queue: cancel it to change what it does".to_string(),
+            ));
+        }
+        self.seen_by_acting(&proposal.id)?;
         let result = publisher::engage(&self.db, &proposal, engagement).await;
         (self.notify)();
         result.map_err(|reason| Error(format!("could not do it: {reason}")))?;
-        self.proposal(id)
+        self.proposal(&proposal.id)
     }
 
     /// Turns a proposal down. False when it was not waiting for the user.
@@ -1334,7 +1422,12 @@ pub mod tests {
 
         // Approved, then failed to publish.
         let failed = ids.first().unwrap();
-        app.db.proposals().approve(failed, "Well said.", 0).unwrap();
+        let approval = crate::models::proposals::Approval {
+            comment: Some(("Well said.".to_string(), 0)),
+            reaction_at: None,
+            repost_at: None,
+        };
+        app.db.proposals().approve(failed, &approval).unwrap();
         app.db.proposals().fail(failed, "Publora is down").unwrap();
 
         let status = app.status(5).unwrap();
@@ -1579,7 +1672,7 @@ pub mod tests {
         let before = db::now();
 
         let queued = app
-            .approve_proposal(&ids[0], "Well said!", false)
+            .approve_proposal(&ids[0], Some("Well said!"), false)
             .await
             .unwrap();
 
@@ -1588,7 +1681,11 @@ pub mod tests {
         let queued_at = queued.scheduled_at.unwrap();
         assert!(queued_at >= before + pacing::MIN_GAP);
         assert_eq!(queued.text.as_deref(), Some("Well said!"));
-        assert!(app.approve_proposal(&ids[0], "Again", false).await.is_err());
+        assert!(
+            app.approve_proposal(&ids[0], Some("Again"), false)
+                .await
+                .is_err()
+        );
     }
 
     // Posting now needs Publora; without it the proposal is left waiting for the user, not
@@ -1599,7 +1696,7 @@ pub mod tests {
         let (app, ids) = with_proposals();
 
         let error = app
-            .approve_proposal(&ids[1], "Agreed.", true)
+            .approve_proposal(&ids[1], Some("Agreed."), true)
             .await
             .unwrap_err();
 
@@ -1631,7 +1728,7 @@ pub mod tests {
     #[tokio::test]
     async fn cancels_a_queued_comment_back_to_review() {
         let (app, ids) = with_proposals();
-        app.approve_proposal(&ids[0], "Well said!", false)
+        app.approve_proposal(&ids[0], Some("Well said!"), false)
             .await
             .unwrap();
 
@@ -1645,7 +1742,7 @@ pub mod tests {
     #[tokio::test]
     async fn refuses_to_publish_a_queued_comment_now_until_publishing_is_set_up() {
         let (app, ids) = with_proposals();
-        app.approve_proposal(&ids[0], "Well said!", false)
+        app.approve_proposal(&ids[0], Some("Well said!"), false)
             .await
             .unwrap();
 
@@ -1758,8 +1855,9 @@ pub mod tests {
     fn refuses_a_suggestion_for_a_reply_or_without_a_reason() {
         // with_proposals' proposals answer comments: replies, which take no suggestion.
         let (app, ids) = with_proposals();
-        let like = |reason: &str| Suggestion::React {
+        let like = |reason: &str| Suggestion {
             reaction: Reaction::Like,
+            action: crate::models::proposals::Action::None,
             reason: reason.to_string(),
         };
 
@@ -1820,7 +1918,7 @@ pub mod tests {
         let (app, ids) = with_proposals();
         assert_eq!(app.db.activities().unseen().unwrap(), 2);
 
-        app.approve_proposal(&ids[0], "Well said!", false)
+        app.approve_proposal(&ids[0], Some("Well said!"), false)
             .await
             .unwrap();
         assert_eq!(app.db.activities().unseen().unwrap(), 1);
@@ -1836,7 +1934,7 @@ pub mod tests {
         let (app, ids) = with_proposals();
         assert!(app.is_quiet());
 
-        app.approve_proposal(&ids[0], "Well said!", false)
+        app.approve_proposal(&ids[0], Some("Well said!"), false)
             .await
             .unwrap();
         app.db.proposals().claim(&ids[0], 5_000).unwrap();
