@@ -135,6 +135,8 @@ pub fn run() {
             commands::set_launch_at_login,
             commands::usage,
             commands::set_collect_comments,
+            commands::set_auto_react,
+            commands::set_auto_repost,
             commands::set_budget,
             commands::knowledge,
             commands::set_instructions,

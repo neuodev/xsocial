@@ -147,6 +147,68 @@ impl Choice {
     }
 }
 
+/// What the app will do with a lead's post on its own, when the user turned it on in Settings:
+/// react to it, or repost it. Goes to JSON tagged by `action`, as [`Suggestion`] does:
+/// `{ "action": "react", "reaction": "like" }`, `{ "action": "repost" }`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
+#[serde(tag = "action", rename_all = "kebab-case")]
+pub enum Plan {
+    React { reaction: Reaction },
+    Repost,
+}
+
+impl Plan {
+    // As its columns store it: the action, and the reaction with `react` only.
+    fn columns(self) -> (PlanAction, Option<Reaction>) {
+        match self {
+            Self::React { reaction } => (PlanAction::React, Some(reaction)),
+            Self::Repost => (PlanAction::Repost, None),
+        }
+    }
+}
+
+/// The kind of a [`Plan`], as `planned_action` stores it, without its reaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlanAction {
+    React,
+    Repost,
+}
+
+text_enum!(PlanAction {
+    React => "react",
+    Repost => "repost",
+});
+
+/// A plan and when it is due, as a proposal carries it: `{ "action": "react", "reaction":
+/// "like", "at": 1791450000000 }`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
+pub struct Planned {
+    #[serde(flatten)]
+    pub plan: Plan,
+    pub at: i64,
+}
+
+impl Planned {
+    // Back from its columns; `None` when there is none. Any other combination is one the
+    // table's CHECKs refuse, so it is an error rather than a guess.
+    fn from_columns(
+        action: Option<String>,
+        reaction: Option<Reaction>,
+        at: Option<i64>,
+    ) -> rusqlite::Result<Option<Self>> {
+        let plan = match (action.as_deref(), reaction) {
+            (None, None) => return Ok(None),
+            (Some("react"), Some(reaction)) => Plan::React { reaction },
+            (Some("repost"), None) => Plan::Repost,
+            _ => return Err(rusqlite::Error::InvalidQuery),
+        };
+        let Some(at) = at else {
+            return Err(rusqlite::Error::InvalidQuery);
+        };
+        Ok(Some(Self { plan, at }))
+    }
+}
+
 /// A choice as Claude wrote it, before it is stored.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Written {
@@ -181,6 +243,9 @@ pub struct Proposal {
     pub reacted_at: Option<i64>,
     /// When the user reposted the post, at once too.
     pub reposted_at: Option<i64>,
+    /// The reaction or repost the app will make on its own, and when. Only made while the
+    /// proposal still waits for the user: once they settle it, it is left as it was.
+    pub plan: Option<Planned>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -207,6 +272,11 @@ impl Proposal {
             reaction: row.get("reaction")?,
             reacted_at: row.get("reacted_at")?,
             reposted_at: row.get("reposted_at")?,
+            plan: Planned::from_columns(
+                row.get("planned_action")?,
+                row.get("planned_reaction")?,
+                row.get("planned_at")?,
+            )?,
             created_at: row.get("created_at")?,
             updated_at: row.get("updated_at")?,
         })
@@ -590,24 +660,85 @@ impl<'a> Proposals<'a> {
         )
     }
 
-    /// When the latest comment was published, to keep the next one a gap after it; `None`
-    /// before the first.
-    pub fn last_published(&self) -> rusqlite::Result<Option<i64>> {
+    /// When the app last acted on LinkedIn for the user: published a comment, reacted to a post
+    /// or reposted one, so the next action, whichever kind, keeps its gap after it (src/pacing.rs);
+    /// `None` before the first. E.g. a comment published at 11:00 and a like at 11:15 → 11:15.
+    pub fn last_acted(&self) -> rusqlite::Result<Option<i64>> {
         self.db.connection().query_row(
-            "SELECT max(published_at) FROM proposals WHERE status = 'published'",
+            "SELECT max(at) FROM (
+                 SELECT published_at AS at FROM proposals WHERE status = 'published'
+                 UNION ALL SELECT reacted_at FROM proposals
+                 UNION ALL SELECT reposted_at FROM proposals
+             )",
             [],
             |row| row.get(0),
         )
     }
 
-    /// When the latest queued proposal is due, to space the next one after it; `None` when the
-    /// queue is empty.
+    /// When the latest action in the queue is due, a queued comment or a planned reaction or
+    /// repost, to space the next one after it; `None` when the queue is empty.
     pub fn last_scheduled(&self) -> rusqlite::Result<Option<i64>> {
         self.db.connection().query_row(
-            "SELECT max(scheduled_at) FROM proposals WHERE status = 'queued'",
+            "SELECT max(at) FROM (
+                 SELECT scheduled_at AS at FROM proposals WHERE status = 'queued'
+                 UNION ALL SELECT planned_at FROM proposals WHERE status = 'proposed'
+             )",
             [],
             |row| row.get(0),
         )
+    }
+
+    /// Plans a reaction or repost for `at`, which the publisher will make on its own. False,
+    /// planning nothing, unless the proposal answers a post and waits for the user.
+    pub fn plan(&self, id: &str, plan: Plan, at: i64) -> rusqlite::Result<bool> {
+        let (action, reaction) = plan.columns();
+        let changed = self.db.connection().execute(
+            "UPDATE proposals
+             SET planned_action = ?2, planned_reaction = ?3, planned_at = ?4, updated_at = ?5
+             WHERE id = ?1 AND kind = 'comment' AND status = 'proposed'",
+            params![id, action, reaction, at, now()],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Drops a proposal's plan, e.g. after it could not be made; the proposal still waits for
+    /// the user. False when it had none.
+    pub fn unplan(&self, id: &str) -> rusqlite::Result<bool> {
+        let changed = self.db.connection().execute(
+            "UPDATE proposals
+             SET planned_action = NULL, planned_reaction = NULL, planned_at = NULL, updated_at = ?2
+             WHERE id = ?1 AND planned_action IS NOT NULL",
+            params![id, now()],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Drops every plan of one kind not made yet, when the user turns that kind off. Returns
+    /// how many were dropped.
+    pub fn unplan_all(&self, action: PlanAction) -> rusqlite::Result<usize> {
+        self.db.connection().execute(
+            "UPDATE proposals
+             SET planned_action = NULL, planned_reaction = NULL, planned_at = NULL, updated_at = ?2
+             WHERE planned_action = ?1",
+            params![action, now()],
+        )
+    }
+
+    /// The planned reaction or repost due earliest by `now`, of a proposal still waiting for
+    /// the user; `None` when none is due. A proposal the user settled meanwhile (approved,
+    /// declined, reacted to or reposted) is left out: their choice wins over the plan.
+    pub fn next_planned(&self, now: i64) -> rusqlite::Result<Option<Proposal>> {
+        self.db
+            .connection()
+            .query_row(
+                "SELECT * FROM proposals
+                 WHERE status = 'proposed' AND planned_at <= ?1
+                 ORDER BY planned_at, rowid
+                 LIMIT 1",
+                [now],
+                Proposal::from_row,
+            )
+            .optional()
     }
 
     /// Turns a proposal down: one whose choices wait for the user, or one that failed and is
@@ -935,6 +1066,47 @@ mod tests {
     }
 
     #[test]
+    fn plans_a_reaction_and_drops_it_once_the_user_settles_the_post() {
+        let db = Database::open_in_memory().unwrap();
+        let activity = with_post(&db);
+        let proposal = db
+            .proposals()
+            .open(&activity, Kind::Comment)
+            .unwrap()
+            .unwrap();
+        let like = Plan::React {
+            reaction: Reaction::Like,
+        };
+
+        // Still being written: nothing to plan yet.
+        assert!(!db.proposals().plan(&proposal.id, like, 5_000).unwrap());
+        db.proposals()
+            .propose(&proposal.id, &[written("a", true)])
+            .unwrap();
+        assert!(db.proposals().plan(&proposal.id, like, 5_000).unwrap());
+        let planned = db.proposals().get(&proposal.id).unwrap().unwrap();
+        assert_eq!(
+            planned.plan,
+            Some(Planned {
+                plan: like,
+                at: 5_000
+            })
+        );
+        // Paced with the queue, and due only once its time comes.
+        assert_eq!(db.proposals().last_scheduled().unwrap(), Some(5_000));
+        assert_eq!(db.proposals().next_planned(4_999).unwrap(), None);
+        let due = db.proposals().next_planned(5_000).unwrap().unwrap();
+        assert_eq!(due.id, proposal.id);
+
+        // The user reacts first: the post is settled, and the plan is no longer made.
+        db.proposals()
+            .react(&proposal.id, Reaction::Celebrate, 4_000)
+            .unwrap();
+        assert_eq!(db.proposals().next_planned(9_000).unwrap(), None);
+        assert_eq!(db.proposals().last_acted().unwrap(), Some(4_000));
+    }
+
+    #[test]
     fn revises_only_what_waits_for_the_user() {
         let db = Database::open_in_memory().unwrap();
         let activity = with_post(&db);
@@ -1010,7 +1182,7 @@ mod tests {
         assert_eq!(db.proposals().next_due(6_999).unwrap(), None);
         let due = db.proposals().next_due(7_000).unwrap().unwrap();
         assert_eq!(due.id, proposal.id);
-        assert_eq!(db.proposals().last_published().unwrap(), None);
+        assert_eq!(db.proposals().last_acted().unwrap(), None);
 
         // Claimed by one sender: the other cannot claim it, and it is no longer next.
         assert!(!db.proposals().sending().unwrap());
@@ -1027,7 +1199,7 @@ mod tests {
         assert!(!db.proposals().sending().unwrap());
         assert_eq!(published.linkedin_urn.as_deref(), Some(urn));
         assert_eq!(db.proposals().next_due(9_000).unwrap(), None);
-        assert_eq!(db.proposals().last_published().unwrap(), Some(8_000));
+        assert_eq!(db.proposals().last_acted().unwrap(), Some(8_000));
         assert!(!db.proposals().publish(&proposal.id, urn, 9_000).unwrap());
     }
 

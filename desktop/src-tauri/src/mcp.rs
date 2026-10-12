@@ -767,6 +767,28 @@ impl Server {
     }
 
     #[tool(
+        description = "Turns on or off reacting on LinkedIn, on its own, to the posts you suggest reacting to, with the reaction you suggest, paced in the queue with the comments (10 to 20 minutes apart, 9am to 9pm). Applies to proposals written from then on; turning it off drops the reactions planned and not made yet. Only when the user asks."
+    )]
+    async fn set_auto_react(
+        &self,
+        Parameters(args): Parameters<CommentsArgs>,
+    ) -> Result<Json<Done>, String> {
+        self.state.set_auto_react(args.enabled).map_err(message)?;
+        Ok(done("Saved."))
+    }
+
+    #[tool(
+        description = "Turns on or off reposting on LinkedIn, on its own, the posts you suggest reposting, paced as set_auto_react's reactions are. Only when the user asks."
+    )]
+    async fn set_auto_repost(
+        &self,
+        Parameters(args): Parameters<CommentsArgs>,
+    ) -> Result<Json<Done>, String> {
+        self.state.set_auto_repost(args.enabled).map_err(message)?;
+        Ok(done("Saved."))
+    }
+
+    #[tool(
         description = "Sets the budget of a source (posts or comments): the most items one run may collect from it across every lead, enforced by Apify, from the next run on. Each item is billed (about $2 per 1,000), so only when the user asks."
     )]
     async fn set_budget(
@@ -1138,6 +1160,8 @@ mod tests {
             "set_launch_at_login",
             "get_usage",
             "set_collect_comments",
+            "set_auto_react",
+            "set_auto_repost",
             "set_budget",
             "download_chrome_extension",
             "check_extension",

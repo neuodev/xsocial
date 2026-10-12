@@ -18,6 +18,8 @@ enum Setting {
     CollectComments,
     PostsBudget,
     CommentsBudget,
+    AutoReact,
+    AutoRepost,
 }
 
 text_enum!(Setting {
@@ -29,6 +31,8 @@ text_enum!(Setting {
     CollectComments => "collect-comments",
     PostsBudget => "posts-budget",
     CommentsBudget => "comments-budget",
+    AutoReact => "auto-react",
+    AutoRepost => "auto-repost",
 });
 
 /// The items one run may collect from one source until the user sets another budget: 100 posts
@@ -137,6 +141,27 @@ impl<'a> Settings<'a> {
             Setting::CollectComments,
             if enabled { "true" } else { "false" },
         )
+    }
+
+    /// Whether the app reacts on its own to the posts Xsocial suggests reacting to, with the
+    /// reaction it suggests, paced like the comments. Off until turned on: it acts on LinkedIn
+    /// without the user looking first.
+    pub fn auto_react(&self) -> rusqlite::Result<bool> {
+        Ok(self.get(Setting::AutoReact)?.as_deref() == Some("true"))
+    }
+
+    pub fn set_auto_react(&self, enabled: bool) -> rusqlite::Result<()> {
+        self.set(Setting::AutoReact, if enabled { "true" } else { "false" })
+    }
+
+    /// Whether the app reposts on its own the posts Xsocial suggests reposting, paced like the
+    /// comments. Off until turned on, as [`Self::auto_react`] is.
+    pub fn auto_repost(&self) -> rusqlite::Result<bool> {
+        Ok(self.get(Setting::AutoRepost)?.as_deref() == Some("true"))
+    }
+
+    pub fn set_auto_repost(&self, enabled: bool) -> rusqlite::Result<()> {
+        self.set(Setting::AutoRepost, if enabled { "true" } else { "false" })
     }
 
     /// The most items one run may collect from `source`, across every lead: [`DEFAULT_BUDGET`]
@@ -264,6 +289,22 @@ mod tests {
 
         db.settings().set_collect_comments(false).unwrap();
         assert!(!db.settings().collect_comments().unwrap());
+    }
+
+    #[test]
+    fn reacts_and_reposts_on_its_own_only_once_each_is_turned_on() {
+        let db = Database::open_in_memory().unwrap();
+        assert!(!db.settings().auto_react().unwrap());
+        assert!(!db.settings().auto_repost().unwrap());
+
+        db.settings().set_auto_react(true).unwrap();
+        assert!(db.settings().auto_react().unwrap());
+        assert!(!db.settings().auto_repost().unwrap());
+
+        db.settings().set_auto_repost(true).unwrap();
+        db.settings().set_auto_react(false).unwrap();
+        assert!(!db.settings().auto_react().unwrap());
+        assert!(db.settings().auto_repost().unwrap());
     }
 
     #[test]

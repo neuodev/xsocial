@@ -321,6 +321,18 @@ pub async fn set_collect_comments(state: State<'_, Arc<AppState>>, enabled: bool
     state.set_collect_comments(enabled)
 }
 
+/// Turns reacting on its own to the posts Xsocial suggests reacting to on or off.
+#[tauri::command]
+pub async fn set_auto_react(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<()> {
+    state.set_auto_react(enabled)
+}
+
+/// Turns reposting on its own the posts Xsocial suggests reposting on or off.
+#[tauri::command]
+pub async fn set_auto_repost(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<()> {
+    state.set_auto_repost(enabled)
+}
+
 /// Sets a source's budget: the most items one run may collect across every lead.
 #[tauri::command]
 pub async fn set_budget(state: State<'_, Arc<AppState>>, source: Source, items: u32) -> Result<()> {

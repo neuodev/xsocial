@@ -1,5 +1,5 @@
 import { IconButton } from "@xsocial/ui";
-import { Repeat2, Sparkles, ThumbsUp } from "lucide-react";
+import { Clock, Repeat2, Sparkles, ThumbsUp } from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -10,7 +10,7 @@ import {
 	type Suggestion as SuggestionData,
 } from "@/api";
 import { REACTION_LOOKS } from "@/components/common/reaction";
-import { upcoming } from "@/format";
+import { ahead, date, upcoming } from "@/format";
 
 // Engaging with the lead's post itself, beside the comment: reacting to it and reposting it,
 // both at once through Publora, and what Xsocial suggests doing with it. Posts only: a reply
@@ -209,6 +209,32 @@ export function Suggestion({ suggestion }: { suggestion: SuggestionData | null }
 			</span>
 		</p>
 	);
+}
+
+// "◷ Reacts with Like on its own in 12 min." under the suggestion, when the user's settings
+// planned it, with the exact time on hover; reacting, reposting, approving or declining first
+// cancels it, which the line says. Nothing once the post is settled, as the plan is then left
+// undone.
+export function Planned({ proposal }: { proposal: Proposal }) {
+	if (proposal.plan === null || proposal.status !== "proposed") return null;
+	const { plan } = proposal;
+	return (
+		<p className="flex items-start gap-2 text-body-sm text-mute" title={date(plan.at)}>
+			<Clock aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+			<span>
+				<span className="text-ink">
+					{planned(plan)} on its own {ahead(plan.at, Date.now())}
+				</span>
+				, unless you act on it first.
+			</span>
+		</p>
+	);
+}
+
+// "Reacts with Like", "Reposts it".
+function planned(plan: NonNullable<Proposal["plan"]>): string {
+	if (plan.action === "repost") return "Reposts it";
+	return `Reacts with ${REACTION_LOOKS[plan.reaction].label}`;
 }
 
 // What a suggestion reads as:

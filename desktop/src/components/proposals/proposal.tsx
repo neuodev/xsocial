@@ -13,7 +13,7 @@ import {
 import { AgentIcon } from "@/components/agent/icon";
 import { ActivityBody } from "@/components/feed/activity";
 import { ChoiceList, Choices } from "@/components/proposals/choices";
-import { PostActions, Suggestion } from "@/components/proposals/engage";
+import { Planned, PostActions, Suggestion } from "@/components/proposals/engage";
 import { ago, ahead, date, leadLabel, shortDate } from "@/format";
 import { useAgent } from "@/hooks/agent";
 
@@ -115,6 +115,7 @@ function Reviewing({
 			/>
 			<Editor proposal={proposal} text={text} onText={setText} />
 			<Suggestion suggestion={proposal.suggestion} />
+			<Planned proposal={proposal} />
 			<ReviewActions proposal={proposal} text={text} draft={draft} />
 		</div>
 	);

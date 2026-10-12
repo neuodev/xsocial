@@ -156,6 +156,10 @@ const StatusSchema = z.strictObject({
 	launchAtLogin: z.boolean(),
 	// Whether runs collect the leads' comments as well as their posts; off until turned on.
 	collectComments: z.boolean(),
+	// Whether the app reacts on its own to the posts Xsocial suggests reacting to, and reposts the
+	// ones it suggests reposting; each paced in the queue with the comments.
+	autoReact: z.boolean(),
+	autoRepost: z.boolean(),
 	// The most posts, and comments, one run may collect across every lead: Apify stops it there.
 	postsBudget: z.int(),
 	commentsBudget: z.int(),
@@ -389,6 +393,14 @@ const ProposalSchema = z.strictObject({
 	reaction: z.enum(REACTIONS).nullable(),
 	reactedAt: z.int().nullable(),
 	repostedAt: z.int().nullable(),
+	// The reaction or repost the app will make on its own at `at`, when the user turned that on
+	// in Settings; made only while the proposal still waits for the user.
+	plan: z
+		.discriminatedUnion("action", [
+			z.strictObject({ action: z.literal("react"), reaction: z.enum(REACTIONS), at: z.int() }),
+			z.strictObject({ action: z.literal("repost"), at: z.int() }),
+		])
+		.nullable(),
 	createdAt: z.int(),
 	updatedAt: z.int(),
 });
@@ -487,6 +499,9 @@ export const api = {
 	// What runs spent on Apify over the last `days` days, today included.
 	usage: (days: number) => call(UsageSchema, "usage", { days }),
 	setCollectComments: (enabled: boolean) => call(z.null(), "set_collect_comments", { enabled }),
+	// Turning one off also drops what it planned and has not done yet.
+	setAutoReact: (enabled: boolean) => call(z.null(), "set_auto_react", { enabled }),
+	setAutoRepost: (enabled: boolean) => call(z.null(), "set_auto_repost", { enabled }),
 	// Between 1 and 10,000 items; a toast says why otherwise.
 	setBudget: (budget: { source: Source; items: number }) => call(z.null(), "set_budget", budget),
 	setPubloraKey: (key: string) => call(z.null(), "set_publora_key", { key }),

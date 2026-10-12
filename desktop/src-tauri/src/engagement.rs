@@ -14,17 +14,18 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use chrono::DateTime;
+use chrono::{DateTime, Local};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::agent::{self, Reading, Request};
-use crate::db::Database;
+use crate::db::{Database, now};
 use crate::knowledge::{self, Knowledge};
 use crate::models::activities::{Activity, FeedQuery, Kind as ActivityKind};
 use crate::models::feedback::Note;
-use crate::models::proposals::{Kind, Status, Suggestion, Written};
+use crate::models::proposals::{Kind, Plan, Status, Suggestion, Written};
+use crate::pacing;
 use crate::prompt::{Section, compose, render, section};
 
 /// How many of the lead's recent activities Claude reads besides the one it answers: enough to
@@ -956,7 +957,50 @@ pub async fn write(db: &Database, knowledge: &Knowledge, proposal_id: &str) -> R
     if let Some(suggestion) = &proposed.suggestion {
         db.proposals().suggest(&proposal.id, suggestion)?;
     }
-    Ok(db.proposals().propose(&proposal.id, &proposed.choices)?)
+    if !db.proposals().propose(&proposal.id, &proposed.choices)? {
+        return Ok(false);
+    }
+    let auto = Auto {
+        react: db.settings().auto_react()?,
+        repost: db.settings().auto_repost()?,
+    };
+    if let Some(plan) = plan(proposed.suggestion.as_ref(), auto) {
+        let at = pacing::due(
+            db.proposals().last_scheduled()?,
+            now(),
+            pacing::random(),
+            &Local,
+        );
+        db.proposals().plan(&proposal.id, plan, at)?;
+    }
+    Ok(true)
+}
+
+/// Which of the actions the user lets the app take on its own (Settings).
+#[derive(Debug, Clone, Copy)]
+pub struct Auto {
+    pub react: bool,
+    pub repost: bool,
+}
+
+/// What the app does on its own with a post it has just written for: what Claude suggests,
+/// when the user turned that kind of action on. Commenting always waits for the user.
+///
+/// | suggestion                | auto react | auto repost | plan                 |
+/// | ------------------------- | ---------- | ----------- | -------------------- |
+/// | react `like`              | on         | any         | react `like`         |
+/// | react `celebrate`         | off        | on          | none                 |
+/// | repost                    | any        | on          | repost               |
+/// | repost                    | on         | off         | none                 |
+/// | comment, or none (reply)  | on         | on          | none                 |
+pub fn plan(suggestion: Option<&Suggestion>, auto: Auto) -> Option<Plan> {
+    match suggestion? {
+        Suggestion::React { reaction, .. } if auto.react => Some(Plan::React {
+            reaction: *reaction,
+        }),
+        Suggestion::Repost { .. } if auto.repost => Some(Plan::Repost),
+        _ => None,
+    }
 }
 
 /// How many times Claude is asked before a refused answer fails the proposal: a second try
@@ -1476,6 +1520,46 @@ mod tests {
         for case in cases {
             assert!(read(case.clone(), &checks, false).is_err(), "{case}");
         }
+    }
+
+    #[test]
+    fn plans_only_the_actions_the_user_turned_on() {
+        use crate::models::proposals::Reaction;
+
+        let react = Suggestion::React {
+            reaction: Reaction::Like,
+            reason: "A job post.".to_string(),
+        };
+        let repost = Suggestion::Repost {
+            reason: "Useful.".to_string(),
+        };
+        let comment = Suggestion::Comment {
+            reason: "Asks a question.".to_string(),
+        };
+        let both = Auto {
+            react: true,
+            repost: true,
+        };
+        let react_only = Auto {
+            react: true,
+            repost: false,
+        };
+        let repost_only = Auto {
+            react: false,
+            repost: true,
+        };
+
+        assert_eq!(
+            plan(Some(&react), react_only),
+            Some(Plan::React {
+                reaction: Reaction::Like
+            })
+        );
+        assert_eq!(plan(Some(&react), repost_only), None);
+        assert_eq!(plan(Some(&repost), repost_only), Some(Plan::Repost));
+        assert_eq!(plan(Some(&repost), react_only), None);
+        assert_eq!(plan(Some(&comment), both), None);
+        assert_eq!(plan(None, both), None);
     }
 
     #[test]
