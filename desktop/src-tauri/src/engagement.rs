@@ -386,6 +386,15 @@ fn date(ms: &Option<i64>) -> String {
 /// own check.
 const MAX_CHARS: usize = 1_250;
 
+/// How an instruction or note about what to do with a post, rather than what to write, is
+/// checked: by the suggestion, not by each comment. Without it, "Only a Like on job posts"
+/// fails every comment on a job post, as no comment can be a Like, and the whole proposal with
+/// them; with it, the suggestion is a Like and the comments stay, for the user who wants one.
+const ABOUT_THE_ACTION: &str = "An instruction about whether to comment at all (only react to, \
+                                or repost, some posts) is followed by the suggestion, not by \
+                                this choice: it holds for this choice if what it says is written \
+                                as the rest asks.";
+
 /// One self-check of a choice: a key in its `selfCheck`, and the question Claude answers there.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Check {
@@ -407,11 +416,14 @@ pub fn checks(notes: &[Note], instructed: bool) -> Vec<Check> {
     });
     let instructions = instructed.then(|| Check {
         key: "userInstructions".to_string(),
-        question: "It follows every one of the user's instructions.".to_string(),
+        question: format!("It follows every one of the user's instructions. {ABOUT_THE_ACTION}"),
     });
     let notes = (1..).zip(notes).map(|(number, note)| Check {
         key: format!("note{number}"),
-        question: format!("It follows the user's note: {:?}", note.text),
+        question: format!(
+            "It follows the user's note: {:?}. {ABOUT_THE_ACTION}",
+            note.text
+        ),
     });
     rules.chain(instructions).chain(notes).collect()
 }
@@ -437,8 +449,10 @@ const SUGGESTION: &str = "Last, what the user should do with this post, whatever
                           hard news or a cause, \"love\" for something heartfelt, \"insightful\" \
                           for a sharp idea, \"funny\" for humour. \"repost\" when the post is \
                           worth showing to the user's own network: useful to their audience and \
-                          in their field. Start with `reason`: why, in one short line of English, \
-                          for the user.";
+                          in their field. Where the user's instructions or notes say what to do \
+                          with posts like this one (e.g. only a like on job posts), follow them \
+                          here. Start with `reason`: why, in one short line of English, for the \
+                          user.";
 
 /// The reactions Claude may suggest, as `Reaction` stores them.
 const REACTIONS: [&str; 6] = [
@@ -1167,7 +1181,7 @@ mod tests {
         assert_eq!(keys[RULES.len()..], ["note1", "note2"]);
         assert_eq!(
             checks.last().unwrap().question,
-            "It follows the user's note: \"No jokes.\""
+            format!("It follows the user's note: \"No jokes.\". {ABOUT_THE_ACTION}")
         );
     }
 
@@ -1192,7 +1206,7 @@ mod tests {
         );
         assert_eq!(
             self_check["properties"]["note1"]["description"],
-            "It follows the user's note: \"Keep it short.\""
+            format!("It follows the user's note: \"Keep it short.\". {ABOUT_THE_ACTION}")
         );
         let order: Vec<&str> = schema["required"]
             .as_array()
