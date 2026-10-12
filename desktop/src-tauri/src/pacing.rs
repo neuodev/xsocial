@@ -11,10 +11,10 @@ use uuid::Uuid;
 const MINUTE: i64 = 60 * 1000;
 
 /// The shortest gap between two published comments.
-pub const MIN_GAP: i64 = 20 * MINUTE;
+pub const MIN_GAP: i64 = 10 * MINUTE;
 
 /// The longest gap between two published comments.
-pub const MAX_GAP: i64 = 90 * MINUTE;
+pub const MAX_GAP: i64 = 20 * MINUTE;
 
 /// The hour working hours open, local time: comments go out from 9:00…
 pub const OPENS: u32 = 9;
@@ -30,14 +30,14 @@ pub const CLOSES: u32 = 21;
 ///
 /// | latest queued | now   | random | due                                    |
 /// | ------------- | ----- | ------ | -------------------------------------- |
-/// | none          | 12:00 | 0      | 12:20                                  |
-/// | none          | 12:00 | 1      | 13:30                                  |
-/// | none          | 12:00 | 0.5    | 12:55                                  |
-/// | 14:00         | 12:00 | 0      | 14:20, after the queue                 |
-/// | 11:00 (late)  | 12:00 | 0      | 12:20, after now                       |
-/// | none          | 20:30 | 0.5    | 9:35 the next day, not 21:25           |
-/// | none          | 08:00 | 0      | 9:00 the same day, not 8:20            |
-/// | none          | 23:00 | 1      | 10:10 the next day                     |
+/// | none          | 12:00 | 0      | 12:10                                  |
+/// | none          | 12:00 | 1      | 12:20                                  |
+/// | none          | 12:00 | 0.5    | 12:15                                  |
+/// | 14:00         | 12:00 | 0      | 14:10, after the queue                 |
+/// | 11:00 (late)  | 12:00 | 0      | 12:10, after now                       |
+/// | none          | 20:55 | 0.5    | 9:05 the next day, not 21:10           |
+/// | none          | 08:00 | 0      | 9:00 the same day, not 8:10            |
+/// | none          | 23:00 | 1      | 9:10 the next day                      |
 pub fn due<Tz: TimeZone>(latest_queued: Option<i64>, now: i64, random: f64, zone: &Tz) -> i64 {
     let after = latest_queued.map_or(now, |latest| latest.max(now));
     let spread = ((MAX_GAP - MIN_GAP) as f64 * random.clamp(0.0, 1.0)).round() as i64;
@@ -58,8 +58,8 @@ pub fn due<Tz: TimeZone>(latest_queued: Option<i64>, now: i64, random: f64, zone
 /// | 09:00 | none           | yes                           |
 /// | 20:59 | none           | yes                           |
 /// | 21:00 | none           | no, after working hours       |
-/// | 12:00 | 11:41          | no, 19 minutes is too soon    |
-/// | 12:00 | 11:40          | yes                           |
+/// | 12:00 | 11:51          | no, 9 minutes is too soon     |
+/// | 12:00 | 11:50          | yes                           |
 pub fn may_publish<Tz: TimeZone>(now: i64, last_published: Option<i64>, zone: &Tz) -> bool {
     in_hours(now, zone) && last_published.is_none_or(|last| now - last >= MIN_GAP)
 }
@@ -118,41 +118,41 @@ mod tests {
 
     #[test]
     fn spaces_the_first_comment_after_now() {
-        assert_eq!(due(None, at(10, 12, 0), 0.0, &zone()), at(10, 12, 20));
-        assert_eq!(due(None, at(10, 12, 0), 1.0, &zone()), at(10, 13, 30));
-        assert_eq!(due(None, at(10, 12, 0), 0.5, &zone()), at(10, 12, 55));
+        assert_eq!(due(None, at(10, 12, 0), 0.0, &zone()), at(10, 12, 10));
+        assert_eq!(due(None, at(10, 12, 0), 1.0, &zone()), at(10, 12, 20));
+        assert_eq!(due(None, at(10, 12, 0), 0.5, &zone()), at(10, 12, 15));
     }
 
     #[test]
     fn spaces_the_next_comment_after_the_queue() {
         let queued = Some(at(10, 14, 0));
 
-        assert_eq!(due(queued, at(10, 12, 0), 0.0, &zone()), at(10, 14, 20));
+        assert_eq!(due(queued, at(10, 12, 0), 0.0, &zone()), at(10, 14, 10));
     }
 
     #[test]
     fn does_not_space_after_an_overdue_comment() {
         let overdue = Some(at(10, 11, 0));
 
-        assert_eq!(due(overdue, at(10, 12, 0), 0.0, &zone()), at(10, 12, 20));
+        assert_eq!(due(overdue, at(10, 12, 0), 0.0, &zone()), at(10, 12, 10));
     }
 
     #[test]
     fn keeps_an_out_of_range_random_within_the_gaps() {
-        assert_eq!(due(None, at(10, 12, 0), -1.0, &zone()), at(10, 12, 20));
-        assert_eq!(due(None, at(10, 12, 0), 2.0, &zone()), at(10, 13, 30));
+        assert_eq!(due(None, at(10, 12, 0), -1.0, &zone()), at(10, 12, 10));
+        assert_eq!(due(None, at(10, 12, 0), 2.0, &zone()), at(10, 12, 20));
     }
 
     #[test]
     fn moves_a_comment_due_after_closing_to_the_next_morning() {
-        assert_eq!(due(None, at(10, 20, 30), 0.5, &zone()), at(11, 9, 35));
-        assert_eq!(due(None, at(10, 23, 0), 1.0, &zone()), at(11, 10, 10));
+        assert_eq!(due(None, at(10, 20, 55), 0.5, &zone()), at(11, 9, 5));
+        assert_eq!(due(None, at(10, 23, 0), 1.0, &zone()), at(11, 9, 10));
     }
 
     #[test]
     fn moves_a_comment_due_before_opening_to_the_same_morning() {
         assert_eq!(due(None, at(10, 8, 0), 0.0, &zone()), at(10, 9, 0));
-        assert_eq!(due(None, at(10, 2, 0), 0.5, &zone()), at(10, 9, 35));
+        assert_eq!(due(None, at(10, 2, 0), 0.5, &zone()), at(10, 9, 5));
     }
 
     #[test]
@@ -165,8 +165,8 @@ mod tests {
 
     #[test]
     fn publishes_a_gap_after_the_last_comment() {
-        assert!(!may_publish(at(10, 12, 0), Some(at(10, 11, 41)), &zone()));
-        assert!(may_publish(at(10, 12, 0), Some(at(10, 11, 40)), &zone()));
+        assert!(!may_publish(at(10, 12, 0), Some(at(10, 11, 51)), &zone()));
+        assert!(may_publish(at(10, 12, 0), Some(at(10, 11, 50)), &zone()));
     }
 
     #[test]
