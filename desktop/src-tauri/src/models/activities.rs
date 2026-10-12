@@ -247,6 +247,15 @@ pub struct FeedQuery {
     pub new_as_of: Option<i64>,
 }
 
+/// An activity as the analytics count it: when it was collected, where the proposal answering
+/// it stands (`None` when it has none), and whether the user reacted to or reposted the post.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Collected {
+    pub at: i64,
+    pub proposal: Option<ProposalStatus>,
+    pub engaged: bool,
+}
+
 /// A page of the feed, and the activity the next page starts at; `None` after the last page.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -345,6 +354,29 @@ impl<'a> Activities<'a> {
         }
         transaction.commit()?;
         Ok(added)
+    }
+
+    /// Every activity collected at or after `since` (milliseconds), oldest first, with what became
+    /// of the proposal answering it, for the analytics (src/analytics.rs). Leads removed since
+    /// count too: what was collected for them was collected.
+    pub fn collected_since(&self, since: i64) -> rusqlite::Result<Vec<Collected>> {
+        let connection = self.db.connection();
+        let mut statement = connection.prepare(
+            "SELECT activities.created_at, proposals.status,
+                 (proposals.reacted_at IS NOT NULL OR proposals.reposted_at IS NOT NULL) AS engaged
+             FROM activities
+             LEFT JOIN proposals ON proposals.activity_id = activities.id
+             WHERE activities.created_at >= ?1
+             ORDER BY activities.created_at",
+        )?;
+        let rows = statement.query_map([since], |row| {
+            Ok(Collected {
+                at: row.get(0)?,
+                proposal: row.get(1)?,
+                engaged: row.get::<_, Option<bool>>(2)?.unwrap_or(false),
+            })
+        })?;
+        rows.collect()
     }
 
     /// The Apify item an activity was stored from, as received (JSON text): everything the actor
