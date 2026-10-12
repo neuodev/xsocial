@@ -6,6 +6,7 @@
 //! tray's menu ends the app. While it runs, Claude can drive it through MCP (`mcp.rs`).
 
 mod agent;
+mod analytics;
 mod apify;
 mod assistant;
 mod bridge;
@@ -135,6 +136,7 @@ pub fn run() {
             commands::set_apify_token,
             commands::set_launch_at_login,
             commands::usage,
+            commands::analytics,
             commands::set_collect_comments,
             commands::set_auto_react,
             commands::set_auto_repost,

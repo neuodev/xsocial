@@ -30,7 +30,7 @@ use crate::models::proposals::{Proposal, Reaction, Status as ProposalStatus};
 use crate::models::scrapes::{Scrape, Source};
 // Publora's LinkedIn connection, renamed apart from MCP's `Connection` above.
 use crate::publora::Connection as Linkedin;
-use crate::state::{Added, AppState, ChatView, Error, ProposalCard, Status, Usage};
+use crate::state::{Added, Analytics, AppState, ChatView, Error, ProposalCard, Status, Usage};
 use crate::transcript::Transcript;
 use crate::updates::Update;
 use crate::{agent, channel, claude};
@@ -315,6 +315,12 @@ pub async fn set_launch_at_login(state: State<'_, Arc<AppState>>, enabled: bool)
 #[tauri::command]
 pub async fn usage(state: State<'_, Arc<AppState>>, days: u32) -> Result<Usage> {
     state.usage(days)
+}
+
+/// How engagement went over the last `days` days, for the Analytics screen.
+#[tauri::command]
+pub async fn analytics(state: State<'_, Arc<AppState>>, days: u32) -> Result<Analytics> {
+    state.analytics(days)
 }
 
 #[tauri::command]

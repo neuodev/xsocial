@@ -11,6 +11,7 @@ use chrono::{DateTime, Days, Local, NaiveDate, NaiveTime};
 use schemars::JsonSchema;
 use serde::{Serialize, Serializer};
 
+use crate::analytics;
 use crate::assistant::{Assistant, Busy};
 use crate::budget::{self, Day};
 use crate::db::{self, Database};
@@ -191,6 +192,12 @@ pub struct Status {
     pub version: String,
     /// Whether a newer release is out to install, as last checked (src/updates.rs).
     pub update: Update,
+}
+
+/// How engagement went, day by day, oldest first: the Analytics screen.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Analytics {
+    pub days: Vec<analytics::Day>,
 }
 
 /// What the monitor spent on Apify, day by day, per source: the usage chart.
@@ -497,6 +504,21 @@ impl AppState {
             let _ = monitor.run(None).await;
         });
         Ok(())
+    }
+
+    /// How engagement went over the last `days` days (today included, the last): for each local
+    /// day, the activities collected and what became of their proposals so far
+    /// (src/analytics.rs).
+    pub fn analytics(&self, days: u32) -> Result<Analytics, Error> {
+        let today = Local::now().date_naive();
+        let first = today
+            .checked_sub_days(Days::new(u64::from(days.saturating_sub(1))))
+            .unwrap_or(today);
+        let since = schedule::to_epoch_ms(first.and_time(NaiveTime::MIN)).unwrap_or(0);
+        let collected = self.db.activities().collected_since(since)?;
+        Ok(Analytics {
+            days: analytics::days(&collected, first, today, &Local),
+        })
     }
 
     /// What runs spent on Apify over the last `days` days (today included), per source and day,

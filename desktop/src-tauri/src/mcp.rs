@@ -26,7 +26,7 @@ use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Reaction, Status as ProposalStatus, Suggestion};
 use crate::models::scrapes::Source;
 use crate::publora::Connection as Linkedin;
-use crate::state::{Added, AppState, Error, ProposalCard, RunDetails, Status, Usage};
+use crate::state::{Added, Analytics, AppState, Error, ProposalCard, RunDetails, Status, Usage};
 use crate::updates::Update;
 use crate::{channel, ipc, knowledge};
 
@@ -761,6 +761,17 @@ impl Server {
     }
 
     #[tool(
+        description = "How engagement went, per local day, oldest first, today last: `collected` activities, how many of them got a proposal (`proposed`), and what became of those so far: `approved` (queued or published), `engaged` (settled with a reaction or repost instead of a comment), `declined`, `toReview`, `writing`, `failed`. Each day counts what came of the activities collected that day, as they stand now."
+    )]
+    async fn get_analytics(
+        &self,
+        Parameters(args): Parameters<UsageArgs>,
+    ) -> Result<Json<Analytics>, String> {
+        let days = args.days.clamp(1, 365);
+        self.state.analytics(days).map(Json).map_err(message)
+    }
+
+    #[tool(
         description = "Turns collecting the leads' comments on or off, from the next run on. Off by default: comments cost as much per item as posts, and most leads rarely comment. Only when the user asks."
     )]
     async fn set_collect_comments(
@@ -1212,6 +1223,7 @@ mod tests {
             "set_apify_token",
             "set_launch_at_login",
             "get_usage",
+            "get_analytics",
             "set_collect_comments",
             "set_auto_react",
             "set_auto_repost",
