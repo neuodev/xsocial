@@ -30,7 +30,7 @@ export function ClaudeCode() {
 	return (
 		<Card
 			title="AI engine"
-			help="Writes the suggested comments and replies and runs the Xsocial agent, on an AI plan you already have (Pro or Max), so Xsocial needs no separate AI subscription."
+			help="Suggests how to engage with each post and comment and runs the Xsocial agent, on an AI plan you already have (Pro or Max), so Xsocial needs no separate AI subscription."
 		>
 			<Preview value={preview} onChange={setPreview} />
 			<Body setup={previewed(setup, preview)} platform={previewPlatform(preview)} onCheck={check} />
