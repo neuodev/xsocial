@@ -15,6 +15,7 @@ export function Budgets({ status, onChanged }: { status: Status; onChanged: () =
 		<Card
 			title="Apify budget"
 			help="Each run asks Apify once per source for every lead and stops at its budget. Leads with nothing new cost nothing. About $2 per 1,000 items; Runs charts what was used."
+			keywords={["Posts per run", "Collect comments", "Comments per run", "cost", "spend"]}
 		>
 			<BudgetField
 				source="posts"

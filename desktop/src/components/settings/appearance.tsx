@@ -18,6 +18,7 @@ export function Appearance() {
 		<Card
 			title="Appearance"
 			help="Light, dark, or the same as your computer; and how big the text is."
+			keywords={["Theme", "system", "Text size", "font"]}
 		>
 			<Themes />
 			<TextSize />

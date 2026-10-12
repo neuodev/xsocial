@@ -23,6 +23,7 @@ export function Knowledge({ knowledge }: { knowledge: Loaded<KnowledgeData> }) {
 		<Card
 			title="What Xsocial knows about you"
 			help="Your bio, talks, articles and notes, which Xsocial searches while it writes for you, to sound like you and mention what you have really done. It reads text files and PDFs. Your folders are only read, never changed."
+			keywords={["Your folders", "Uploaded files", "Links", "material"]}
 		>
 			<KnowledgeBody knowledge={knowledge} />
 		</Card>
