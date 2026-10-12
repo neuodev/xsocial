@@ -161,6 +161,7 @@ fn model(messages: &[Value]) -> Option<String> {
 /// | assistant `tool_use` t1 Read, and no result (it timed out)                | tool Read, no output |
 /// | user `tool_result` t1 with `is_error: true` "No such file"                | that call failed |
 /// | assistant `tool_use` StructuredOutput                                     | none: it is the answer |
+/// | assistant `thinking` "" with a `signature` (print mode hides the text)    | none: nothing to read |
 pub fn steps(messages: &[Value]) -> Vec<Step> {
     let results: HashMap<&str, (String, bool)> = messages
         .iter()
@@ -196,9 +197,14 @@ fn step(block: &Value, results: &HashMap<&str, (String, bool)>) -> Option<Step> 
         "text" => Some(Step::Text {
             text: block["text"].as_str()?.to_string(),
         }),
-        "thinking" => Some(Step::Thinking {
-            text: block["thinking"].as_str()?.to_string(),
-        }),
+        // Claude Code streams its thinking signed but, in print mode, without the text (an empty
+        // `thinking`): a step with nothing to read is left out.
+        "thinking" => block["thinking"]
+            .as_str()
+            .filter(|text| !text.trim().is_empty())
+            .map(|text| Step::Thinking {
+                text: text.to_string(),
+            }),
         "tool_use" => {
             let name = block["name"].as_str()?;
             if name == ANSWER_TOOL {
@@ -309,6 +315,16 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn leaves_out_thinking_it_was_not_shown() {
+        // As Claude Code streams it in print mode: signed, without the text.
+        let messages = [said(
+            json!({ "type": "thinking", "thinking": "", "signature": "EqoBCkgIBxAB…" }),
+        )];
+
+        assert_eq!(steps(&messages), []);
     }
 
     #[test]
