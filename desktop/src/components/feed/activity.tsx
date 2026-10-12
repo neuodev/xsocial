@@ -4,6 +4,7 @@ import { type ReactNode, useRef } from "react";
 
 import type { Activity, Kind, Target as TargetData } from "@/api";
 import { api, attempt } from "@/api";
+import { Engagement } from "@/components/feed/engagement";
 import { postUrl } from "@/components/feed/link";
 import { ago, leadLabel } from "@/format";
 import { useSeen } from "@/hooks/seen";
@@ -22,7 +23,8 @@ function action(activity: Activity): string {
 
 // One activity, read like a post on LinkedIn: the lead's picture and name, what they did and
 // when, then, for a post, what it is about in Arabic, what they wrote and, inset, the post it was
-// on with its author's picture. The
+// on with its author's picture, and for a post how it is doing (reactions by kind, comments,
+// reposts). The
 // LinkedIn button is an icon in the corner. What people wrote is in any language, so its
 // blocks take `dir="auto"` (right to left when they start in Arabic) and names sit in <bdi>,
 // so an Arabic name cannot reorder the words around it.
@@ -54,6 +56,7 @@ export function ActivityBody({ activity, isNew }: { activity: Activity; isNew: b
 			<Summary summary={activity.summary} />
 			<Text text={activity.text} />
 			<Target target={activity.target} />
+			<Engagement engagement={activity.engagement} repost={activity.target !== null} />
 		</>
 	);
 }

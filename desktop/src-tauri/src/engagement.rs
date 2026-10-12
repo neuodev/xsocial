@@ -993,6 +993,7 @@ mod tests {
                 author_url: None,
             }),
             summary: None,
+            engagement: None,
             created_at: 1_791_450_000_000,
             seen_at: None,
             proposal_status: None,

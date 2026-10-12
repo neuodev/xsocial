@@ -676,6 +676,7 @@ mod tests {
             text: Some("We're hiring!".to_string()),
             occurred_at: Some(1),
             target: None,
+            engagement: None,
             raw: "{}".to_string(),
         };
         db.activities()
@@ -839,6 +840,7 @@ mod tests {
                 author_picture: None,
                 author_url: None,
             }),
+            engagement: None,
             raw: "{}".to_string(),
         };
         db.activities()
