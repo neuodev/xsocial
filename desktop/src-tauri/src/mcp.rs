@@ -332,10 +332,10 @@ pub struct SuggestArgs {
 
 // Tool results. Each is an object, as MCP's structured results must be.
 
-/// A proposal's transcript, its shape in src/engagement.rs (`transcript`).
+/// A proposal's transcript, read for people (src/transcript.rs).
 #[derive(Debug, Serialize, JsonSchema)]
-pub struct Transcript {
-    pub transcript: serde_json::Value,
+pub struct TranscriptResult {
+    pub transcript: crate::transcript::Transcript,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -818,18 +818,18 @@ impl Server {
     }
 
     #[tool(
-        description = "What the AI engine was given and did while writing a proposal: the system prompt, the question, the schema of its answer, the tools and folders it could read, and each attempt (accepted, refused or failed, with why) with every message it streamed, tool calls and their results included. Use it to explain why a proposal came out as it did or failed. Large: the files it read are in it."
+        description = "What the AI engine was given and did while writing a proposal: the system prompt, the question, the schema of its answer, the tools and folders it could read, and each attempt (accepted, refused or failed, with why) with its steps (its text and thinking, each tool call with its input and output), how it ended (the answer, cost, duration) and every raw message. Use it to explain why a proposal came out as it did or failed. Large: the files it read are in it."
     )]
     async fn get_proposal_transcript(
         &self,
         Parameters(args): Parameters<ProposalArgs>,
-    ) -> Result<Json<Transcript>, String> {
+    ) -> Result<Json<TranscriptResult>, String> {
         match self
             .state
             .proposal_transcript(&args.proposal_id)
             .map_err(message)?
         {
-            Some(transcript) => Ok(Json(Transcript { transcript })),
+            Some(transcript) => Ok(Json(TranscriptResult { transcript })),
             None => Err(format!(
                 "proposal {} has no transcript: still being written, or written before transcripts were kept",
                 args.proposal_id

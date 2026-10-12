@@ -10,7 +10,6 @@ use std::sync::Arc;
 use chrono::{DateTime, Days, Local, NaiveDate, NaiveTime};
 use schemars::JsonSchema;
 use serde::{Serialize, Serializer};
-use serde_json::Value;
 
 use crate::assistant::{Assistant, Busy};
 use crate::budget::{self, Day};
@@ -33,6 +32,7 @@ use crate::models::settings::{check_apify_token, check_budget};
 use crate::monitor::{Monitor, NotStarted};
 use crate::publisher::{self, Engagement, NotSent};
 use crate::publora::{Connection, Publora};
+use crate::transcript::{self, Transcript};
 use crate::updates::{self, Update, Updates};
 use crate::{channel, pacing, schedule};
 
@@ -762,11 +762,20 @@ impl AppState {
             .collect()
     }
 
-    /// What Claude was given and did while writing a proposal (src/engagement.rs, `transcript`):
-    /// the system prompt, the question, the schema, its tools and every message of each attempt.
-    /// `None` when it has none: still being written, or written before transcripts were kept.
-    pub fn proposal_transcript(&self, id: &str) -> Result<Option<Value>, Error> {
-        Ok(self.db.transcripts().get(id)?)
+    /// What Claude was given and did while writing a proposal, read for people
+    /// (src/transcript.rs): the system prompt, the question, the schema, its tools, and the
+    /// steps and messages of each attempt. `None` when it has none: still being written, or
+    /// written before transcripts were kept.
+    pub fn proposal_transcript(&self, id: &str) -> Result<Option<Transcript>, Error> {
+        let Some(stored) = self.db.transcripts().get(id)? else {
+            return Ok(None);
+        };
+        let Some(transcript) = transcript::read(stored) else {
+            return Err(Error(
+                "the stored transcript is not in its expected shape".to_string(),
+            ));
+        };
+        Ok(Some(transcript))
     }
 
     /// The proposal answering an activity, with its choices; `None` when it has none.

@@ -30,6 +30,7 @@ mod schedule;
 mod scheduler;
 mod sources;
 mod state;
+mod transcript;
 mod updates;
 mod writer;
 
