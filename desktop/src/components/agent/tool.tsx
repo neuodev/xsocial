@@ -1,3 +1,4 @@
+import { safe } from "@xsocial/common";
 import { Check, ChevronRight, X } from "lucide-react";
 import { useState } from "react";
 
@@ -27,6 +28,29 @@ const LABELS = new Map([
 	["retry_proposal", "Retried suggestions"],
 	["revise_proposal", "Rewrote the suggestions"],
 	["suggest_proposal", "Changed the recommended action"],
+	["cancel_proposal", "Cancelled a queued comment"],
+	["publish_proposal_now", "Published a comment now"],
+	["react_proposal", "Reacted to a post"],
+	["unreact_proposal", "Took back a reaction"],
+	["repost_proposal", "Reposted a post"],
+	["find_lead", "Looked up a lead"],
+	["remove_leads", "Removed leads"],
+	["check_for_update", "Checked for an update"],
+	["install_update", "Installed an update"],
+	["set_publora_key", "Saved the Publora key"],
+	["list_publora_connections", "Read the Publora accounts"],
+	["set_publora_platform", "Changed the Publora account"],
+	["get_knowledge", "Read what the app knows about you"],
+	["set_instructions", "Changed your instructions"],
+	["add_knowledge_folder", "Added a folder"],
+	["remove_knowledge_folder", "Removed a folder"],
+	["add_knowledge_file", "Added a file"],
+	["remove_knowledge_file", "Removed a file"],
+	["add_link", "Added a link"],
+	["refresh_link", "Refreshed a link"],
+	["remove_link", "Removed a link"],
+	["check_extension", "Checked the Chrome extension"],
+	["download_chrome_extension", "Downloaded the Chrome extension"],
 	["get_lead_feedback", "Read the notes"],
 	["add_lead_feedback", "Saved a note"],
 	["update_lead_feedback", "Rewrote a note"],
@@ -41,8 +65,8 @@ function label(tool: string): string {
 }
 
 // A tool the agent called, as one quiet line: its status (a pulsing dot while it runs, a check
-// once done, a cross if it failed) and what it did. It opens to what the agent gave it, so the
-// user can see exactly what was done on their behalf.
+// once done, a cross if it failed) and what it did. It opens to what the agent gave it and what
+// it returned, so the user can see exactly what was done on their behalf, and why a call failed.
 export function ToolCall({ message }: { message: Message }) {
 	const [open, setOpen] = useState(false);
 	return (
@@ -60,7 +84,7 @@ export function ToolCall({ message }: { message: Message }) {
 					className={`size-3.5 transition-transform ${open ? "rotate-90" : ""}`}
 				/>
 			</button>
-			<Input open={open} input={message.toolInput} />
+			<Details open={open} message={message} />
 		</div>
 	);
 }
@@ -80,12 +104,48 @@ function Status({ status }: { status: Message["toolStatus"] }) {
 	return <Check aria-label="Done" className="size-3.5 text-link" />;
 }
 
-// What the agent gave the tool, as indented JSON, shown as it is.
-function Input({ open, input }: { open: boolean; input: Message["toolInput"] }) {
+// The call opened: what the agent gave the tool, then what it returned (once it has).
+function Details({ open, message }: { open: boolean; message: Message }) {
 	if (!open) return null;
 	return (
-		<pre className="ms-5 overflow-x-auto rounded-sm bg-hairline-soft p-2 font-mono text-body-sm text-body">
-			{JSON.stringify(input, null, 2)}
-		</pre>
+		<div className="ms-5 flex flex-col gap-2">
+			<Block title="Input" text={JSON.stringify(message.toolInput, null, 2)} />
+			<Output output={message.toolOutput} failed={message.toolStatus === "failed"} />
+		</div>
+	);
+}
+
+// What the tool returned: its JSON indented, or its text as it is (an error is plain text), in
+// the error red when the call failed. Nothing while it runs, or for a call recorded before the app
+// kept what tools return.
+function Output({ output, failed }: { output: string | null; failed: boolean }) {
+	if (output === null) return null;
+	return <Block title="Output" text={readable(output)} failed={failed} />;
+}
+
+// A tool's output for reading: JSON indented, anything else unchanged.
+//
+// | output                         | shown                                |
+// | ------------------------------ | ------------------------------------ |
+// | `{"changed":true}`             | `{\n  "changed": true\n}`            |
+// | `only a proposal for a post…`  | `only a proposal for a post…`        |
+function readable(output: string): string {
+	const parsed = safe(() => JSON.parse(output));
+	if (parsed.errored()) return output;
+	return JSON.stringify(parsed.unwrap(), null, 2);
+}
+
+// A titled block of monospace text, scrolling past a dozen lines rather than flooding the chat.
+function Block({ title, text, failed }: { title: string; text: string; failed?: boolean }) {
+	const color = failed ? "text-error" : "text-body";
+	return (
+		<section className="flex flex-col gap-1">
+			<h4 className="text-eyebrow text-mute">{title}</h4>
+			<pre
+				className={`max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-hairline-soft p-2 font-mono text-body-sm ${color}`}
+			>
+				{text}
+			</pre>
+		</section>
 	);
 }

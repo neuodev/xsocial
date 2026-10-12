@@ -16,7 +16,7 @@ use serde_json::Value;
 use crate::agent::{self, Event, Reading, Session, Turn};
 use crate::db::Database;
 use crate::knowledge::Knowledge;
-use crate::models::messages::{Role, ToolStatus};
+use crate::models::messages::{Finished, Role, ToolStatus};
 use crate::prompt::{Section, compose, section};
 use crate::state::Notify;
 
@@ -266,10 +266,12 @@ impl Assistant {
                     ToolStatus::Done
                 };
                 let proposal = proposal_of(&input, &output);
-                let _ = self
-                    .db
-                    .messages()
-                    .finish_tool(&message_id, status, proposal.as_deref());
+                let finished = Finished {
+                    status,
+                    output: &output,
+                    proposal_id: proposal.as_deref(),
+                };
+                let _ = self.db.messages().finish_tool(&message_id, finished);
             }
             Event::Answered(_) => {}
         }

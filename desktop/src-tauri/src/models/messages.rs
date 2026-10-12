@@ -55,6 +55,9 @@ pub struct Message {
     pub tool_input: Option<Value>,
     /// Where the tool call stands; only for a tool.
     pub tool_status: Option<ToolStatus>,
+    /// What the tool returned, as text: its JSON, or why it failed. Only for a tool once it
+    /// returned, and not for one recorded before this was kept.
+    pub tool_output: Option<String>,
     /// The proposal it carries, shown as its card: the one the user asked to revise, or the one
     /// a tool read or rewrote.
     pub proposal_id: Option<String>,
@@ -82,10 +85,20 @@ impl Message {
             text: row.get("text")?,
             tool_input,
             tool_status: row.get("tool_status")?,
+            tool_output: row.get("tool_output")?,
             proposal_id: row.get("proposal_id")?,
             created_at: row.get("created_at")?,
         })
     }
+}
+
+/// How a tool call ended, as [`Messages::finish_tool`] records it.
+pub struct Finished<'a> {
+    pub status: ToolStatus,
+    /// What the tool returned, as text: its JSON, or why it failed.
+    pub output: &'a str,
+    /// The proposal it read or rewrote, if any.
+    pub proposal_id: Option<&'a str>,
 }
 
 /// What tells the user Claude's answer was lost, when the app closed while Claude was answering.
@@ -146,18 +159,14 @@ impl<'a> Messages<'a> {
         )
     }
 
-    /// Records how a tool call ended, and the proposal it read or rewrote, if any, for the chat
-    /// to show as its card.
-    pub fn finish_tool(
-        &self,
-        id: &str,
-        status: ToolStatus,
-        proposal_id: Option<&str>,
-    ) -> rusqlite::Result<()> {
+    /// Records how a tool call ended: its status, what it returned (`output`), and the proposal
+    /// it read or rewrote, if any, for the chat to show as its card.
+    pub fn finish_tool(&self, id: &str, finished: Finished) -> rusqlite::Result<()> {
         self.db.connection().execute(
-            "UPDATE messages SET tool_status = ?2, proposal_id = coalesce(?3, proposal_id)
+            "UPDATE messages
+             SET tool_status = ?2, tool_output = ?3, proposal_id = coalesce(?4, proposal_id)
              WHERE id = ?1 AND role = 'tool'",
-            params![id, status, proposal_id],
+            params![id, finished.status, finished.output, finished.proposal_id],
         )?;
         Ok(())
     }
@@ -288,8 +297,16 @@ mod tests {
             .unwrap();
         assert_eq!(call.tool_status, Some(ToolStatus::Running));
         assert_eq!(call.tool_input, Some(input));
+        assert_eq!(call.tool_output, None);
         db.messages()
-            .finish_tool(&call.id, ToolStatus::Done, None)
+            .finish_tool(
+                &call.id,
+                Finished {
+                    status: ToolStatus::Done,
+                    output: r#"{"proposals":[]}"#,
+                    proposal_id: None,
+                },
+            )
             .unwrap();
 
         let done = db.messages().for_chat(&chat).unwrap().pop().unwrap();
@@ -298,6 +315,7 @@ mod tests {
             (Role::Tool, "list_proposals")
         );
         assert_eq!(done.tool_status, Some(ToolStatus::Done));
+        assert_eq!(done.tool_output.as_deref(), Some(r#"{"proposals":[]}"#));
         assert_eq!(done.proposal_id, None);
     }
 

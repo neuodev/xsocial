@@ -423,6 +423,9 @@ const MessageSchema = z.strictObject({
 	toolInput: z.json().nullable(),
 	// Only for a tool.
 	toolStatus: z.enum(["running", "done", "failed"]).nullable(),
+	// What the tool returned, as text (its JSON, or why it failed); only for a tool once it
+	// returned, and null for one recorded before the app kept it.
+	toolOutput: z.string().nullable(),
 	// The proposal it carries, shown as its card.
 	proposalId: z.string().nullable(),
 	createdAt: z.int(),
