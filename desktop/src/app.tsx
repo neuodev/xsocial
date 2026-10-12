@@ -57,7 +57,7 @@ function Screen({
 	onTab: (tab: Tab) => void;
 	onSettingsChanged: () => void;
 }) {
-	if (tab === "proposals") return <Proposals />;
+	if (tab === "proposals") return <Proposals app={status} />;
 	if (tab === "leads") return <Leads />;
 	if (tab === "runs") return <Runs status={status} />;
 	if (tab === "settings") return <Settings status={status} onChanged={onSettingsChanged} />;
