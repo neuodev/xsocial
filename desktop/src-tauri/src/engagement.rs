@@ -1,5 +1,7 @@
-//! Writing engagement proposals: for a lead's new post (or comment), Claude proposes three ways
-//! to comment on it (or reply to it), in its language, and picks the one it would post.
+//! Writing engagement proposals. For a lead's new post, Claude recommends one of three actions,
+//! reacting to it, reposting it or commenting on it, and writes three comments to choose from,
+//! its pick marked; for a lead's comment, three replies. Each in the language of what it
+//! answers.
 //!
 //! Claude sees the whole picture, not just the one activity: the lead's recent activity, what
 //! the user's notes about this lead ([`crate::models::notes`]), and what the user approved
@@ -42,10 +44,11 @@ const APPROVED: u32 = 10;
 section! {
     struct Identity {
         body: "
-            You write LinkedIn engagement for the person using Xsocial: comments on the posts of
-            people they follow closely, their leads, and replies to those people's comments. The
-            aim is a real relationship: the lead should feel heard and want to answer, never feel
-            targeted, flattered or sold to.
+            You decide how the person using Xsocial engages on LinkedIn with the people they
+            follow closely, their leads. For a lead's post, you recommend one of three actions,
+            react to it, repost it or comment on it, and write the comments to choose from; for
+            a lead's comment, you write replies to it. The aim is a real relationship: the lead
+            should feel heard and want to answer, never feel targeted, flattered or sold to.
         ",
     }
 }
@@ -112,19 +115,25 @@ pub const RULES: [Rule; 10] = [
     },
 ];
 
-// How the answer is built, without the rules themselves: those are the fields of each choice's
-// `selfCheck` in the answer's schema ([`schema`]), met as Claude fills them in, not recalled
-// from a list here.
+// How the answer is built, in the schema's order: for a post, the comments and then the action
+// recommended, written last so it weighs the comments just written. Without the rules
+// themselves: those are the fields of each choice's `selfCheck` in the answer's schema
+// ([`schema`]), met as Claude fills them in, not recalled from a list here.
 section! {
     struct Output {
         title: "Your answer",
         body: "
-            Propose three choices. Before writing them, recap what this lead cares about and
-            name the language you will write in; give each choice its approach before its
-            text. After its text, each choice has a selfCheck: one field per rule it must
-            follow, and per note the user left about this lead, each saying what it asks.
-            Answer every field honestly for the choice as written; a choice that fails one is
-            refused, so rewrite it until all of them hold.
+            Write three choices of comment, for a post, or of reply, for a comment. Before
+            writing them, recap what this lead cares about and name the language you will write
+            in; give each choice its approach before its text. After its text, each choice has
+            a selfCheck: one field per rule it must follow, and per note the user left about
+            this lead, each saying what it asks. Answer every field honestly for the choice as
+            written; a choice that fails one is refused, so rewrite it until all of them hold.
+
+            For a post, the comments are one way to engage, not the answer: last, recommend the
+            action the user should take with it, reacting, reposting or commenting, whichever
+            fits the post best. Write the comments either way, so the user can still comment
+            when you recommend something else.
         ",
     }
 }
@@ -1638,7 +1647,8 @@ mod tests {
         let schema = schema(&checks(&[], false), false);
         let self_check = &schema["properties"]["choices"]["items"]["properties"]["selfCheck"];
 
-        assert!(text.starts_with("You write LinkedIn engagement"));
+        assert!(text.starts_with("You decide how the person using Xsocial engages"));
+        assert!(text.contains("react to it, repost it or comment on it"));
         assert!(text.contains("\n\n# Your answer\n\n"));
         for rule in &RULES {
             assert!(
