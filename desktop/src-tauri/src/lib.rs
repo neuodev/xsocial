@@ -137,6 +137,8 @@ pub fn run() {
             commands::set_collect_comments,
             commands::set_auto_react,
             commands::set_auto_repost,
+            commands::set_advanced,
+            commands::proposal_transcript,
             commands::set_budget,
             commands::knowledge,
             commands::set_instructions,
