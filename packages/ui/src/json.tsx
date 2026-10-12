@@ -1,9 +1,12 @@
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, ChevronsDownUp, ChevronsUpDown } from "lucide-react";
 import { useState } from "react";
 
-// Any JSON value as a tree to read and fold, in Geist Mono, under Expand all and Collapse all:
+import { IconButton } from "@/button";
+
+// Any JSON value as a tree to read and fold, in Geist Mono, under two icon buttons, Expand all
+// (⇕) and Collapse all (⇳):
 //
-//                                         Expand all · Collapse all
+//                                                       [⇕] [⇳]
 //   ▾ {3}
 //       type: "object"
 //     ▸ properties: {6}
@@ -34,8 +37,9 @@ export function Json({ value, open = 1 }: { value: unknown; open?: number }) {
 	);
 }
 
-// "Expand all · Collapse all", at the end of the line above the tree; nothing for a value with
-// nothing to fold.
+// Expand all and Collapse all as two icon buttons at the end of the line above the tree, each
+// named by its tooltip: chevrons pulling apart to unfold, pushing together to fold. Nothing for a
+// value with nothing to fold.
 function FoldAll({
 	value,
 	onExpand,
@@ -47,19 +51,18 @@ function FoldAll({
 }) {
 	if (children(value) === null) return null;
 	return (
-		<div className="flex justify-end gap-2 text-body-sm text-faint">
-			<FoldButton label="Expand all" onClick={onExpand} />
-			<span aria-hidden="true">·</span>
-			<FoldButton label="Collapse all" onClick={onCollapse} />
+		<div className="flex justify-end gap-1">
+			<IconButton
+				label="Expand all"
+				icon={<ChevronsUpDown aria-hidden="true" />}
+				onClick={onExpand}
+			/>
+			<IconButton
+				label="Collapse all"
+				icon={<ChevronsDownUp aria-hidden="true" />}
+				onClick={onCollapse}
+			/>
 		</div>
-	);
-}
-
-function FoldButton({ label, onClick }: { label: string; onClick: () => void }) {
-	return (
-		<button type="button" className="cursor-pointer text-mute hover:text-ink" onClick={onClick}>
-			{label}
-		</button>
 	);
 }
 
