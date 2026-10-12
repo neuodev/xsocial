@@ -229,6 +229,32 @@ const UsageSchema = z.strictObject({
 
 export type Usage = z.infer<typeof UsageSchema>;
 
+// One day of the analytics (src-tauri/src/analytics.rs): the activities collected that local day,
+// how many got a proposal, and what became of those so far. `proposed` is the sum of the
+// outcomes after it.
+const EngagementDaySchema = z.strictObject({
+	// "2026-10-12"
+	date: z.string(),
+	collected: z.int(),
+	proposed: z.int(),
+	// Queued to be published, or published.
+	approved: z.int(),
+	// Settled with a reaction or a repost instead of a comment.
+	engaged: z.int(),
+	// Declined without a reaction or a repost.
+	declined: z.int(),
+	toReview: z.int(),
+	writing: z.int(),
+	failed: z.int(),
+});
+
+export type EngagementDay = z.infer<typeof EngagementDaySchema>;
+
+// Oldest first, today last.
+const AnalyticsSchema = z.strictObject({ days: z.array(EngagementDaySchema) });
+
+export type Analytics = z.infer<typeof AnalyticsSchema>;
+
 // A LinkedIn account connected to the user's Publora account (src-tauri/src/publora.rs).
 const LinkedinSchema = z.strictObject({
 	platformId: z.string(),
@@ -560,6 +586,7 @@ export const api = {
 	setLaunchAtLogin: (enabled: boolean) => call(z.null(), "set_launch_at_login", { enabled }),
 	// What runs spent on Apify over the last `days` days, today included.
 	usage: (days: number) => call(UsageSchema, "usage", { days }),
+	analytics: (days: number) => call(AnalyticsSchema, "analytics", { days }),
 	setCollectComments: (enabled: boolean) => call(z.null(), "set_collect_comments", { enabled }),
 	// Turning one off also drops what it planned and has not done yet.
 	setAutoReact: (enabled: boolean) => call(z.null(), "set_auto_react", { enabled }),
