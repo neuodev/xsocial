@@ -427,7 +427,7 @@ pub fn store(
         .filter_map(
             |item| match sources::read(scrape.source, item, &lead.linkedin_url, since) {
                 Read::Inside(item) => Some(*item),
-                Read::Outside | Read::Unreadable => None,
+                Read::Outside | Read::OwnPost | Read::Unreadable => None,
             },
         )
         .collect();
