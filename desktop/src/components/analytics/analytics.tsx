@@ -58,8 +58,8 @@ function Today({ today }: { today: EngagementDay | undefined }) {
 	);
 }
 
-// The last 30 days: the totals, then a chart of what was collected each day against the
-// proposals and their outcomes.
+// The last 30 days: the totals, then a chart of what was collected each day against how much of
+// it was approved and declined.
 function Month({ days }: { days: EngagementDay[] }) {
 	const sum = total(days);
 	return (
@@ -69,7 +69,7 @@ function Month({ days }: { days: EngagementDay[] }) {
 		>
 			<Tiles day={sum} />
 			<Chart
-				label={`Activities collected a day over the last ${DAYS} days, against their proposals, approvals and declines`}
+				label={`Activities collected a day over the last ${DAYS} days, against their approvals and declines`}
 				labels={days.map((day) => calendarDay(day.date))}
 				series={series(days)}
 				format={count}
@@ -78,34 +78,34 @@ function Month({ days }: { days: EngagementDay[] }) {
 	);
 }
 
-// The four lines: what was collected (the subject), the proposals made for it, and the two
-// outcomes that matter, approved and declined.
+// The three lines: what was collected (the subject) and the two outcomes that matter, approved
+// and declined. No line for the proposals: one is made for every activity collected, so it
+// would lie on the collected one.
 function series(days: EngagementDay[]): Series[] {
 	return [
 		{ name: "Collected", values: days.map((day) => day.collected), style: "area", tone: "link" },
-		{ name: "Proposals", values: days.map((day) => day.proposed), style: "line", tone: "mute" },
 		{ name: "Approved", values: days.map((day) => day.approved), style: "line", tone: "warning" },
 		{ name: "Declined", values: days.map((day) => day.declined), style: "line", tone: "error" },
 	];
 }
 
-// A day's (or a total's) numbers as a row of tiles: each count, and under the outcomes, their
-// share of the proposals.
+// A day's (or a total's) numbers as a row of tiles: what was collected, then what became of it,
+// each outcome with its share of the proposals. No tile for the proposals themselves: one is
+// made for every activity collected, so it would repeat the first.
 //
-//   Collected   Proposals   Approved      Reacted or reposted   Declined      To review
-//   12          10          3             2                     4             1
-//                           30% of them   20% of them           40% of them   10% of them
+//   Collected   Approved      Reacted or reposted   Declined      To review
+//   10          3             2                     4             1
+//               30% of them   20% of them           40% of them   10% of them
 function Tiles({ day }: { day: Counts }) {
 	const tiles: TileData[] = [
 		{ label: "Collected", value: day.collected, share: null },
-		{ label: "Proposals", value: day.proposed, share: null },
 		{ label: "Approved", value: day.approved, share: rate(day.approved, day.proposed) },
 		{ label: "Reacted or reposted", value: day.engaged, share: rate(day.engaged, day.proposed) },
 		{ label: "Declined", value: day.declined, share: rate(day.declined, day.proposed) },
 		{ label: "To review", value: day.toReview, share: rate(day.toReview, day.proposed) },
 	];
 	return (
-		<dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+		<dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
 			{tiles.map((tile) => (
 				<Tile key={tile.label} tile={tile} />
 			))}
