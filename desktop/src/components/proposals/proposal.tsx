@@ -14,7 +14,7 @@ import { AgentIcon } from "@/components/agent/icon";
 import { ActivityBody } from "@/components/feed/activity";
 import { ChoiceList, Choices } from "@/components/proposals/choices";
 import { PostActions, Suggestion } from "@/components/proposals/engage";
-import { leadLabel, shortDate, upcoming } from "@/format";
+import { ago, ahead, date, leadLabel, shortDate } from "@/format";
 import { useAgent } from "@/hooks/agent";
 
 // One proposal: the lead's post or comment it answers, as the feed shows it, then what became of
@@ -355,10 +355,21 @@ function ApprovedText({ text }: { text: string | null }) {
 	return <Clamped text={text} lines={6} className="text-body-md text-ink" />;
 }
 
+// When the comment was or will be published, relative to now ("Published 3 hr. ago",
+// "Publishes in 40 min."), the exact time on hover.
 function When({ proposal }: { proposal: ProposalData }) {
+	const now = Date.now();
 	if (proposal.publishedAt !== null) {
-		return <p className="text-body-sm text-mute">Published {upcoming(proposal.publishedAt)}</p>;
+		return (
+			<p className="text-body-sm text-mute" title={date(proposal.publishedAt)}>
+				Published {ago(proposal.publishedAt, now)}
+			</p>
+		);
 	}
 	if (proposal.scheduledAt === null) return null;
-	return <p className="text-body-sm text-mute">Publishes {upcoming(proposal.scheduledAt)}</p>;
+	return (
+		<p className="text-body-sm text-mute" title={date(proposal.scheduledAt)}>
+			Publishes {ahead(proposal.scheduledAt, now)}
+		</p>
+	);
 }

@@ -19,6 +19,24 @@ export function ago(ms: number, now: number): string {
 	return relative.format(-Math.floor(elapsed / DAY), "day");
 }
 
+// How long until, in the largest whole unit, rounded to the nearest: "now" under a minute (or
+// past, for a time already due), then "in 40 min.", "in 3 hr.", "tomorrow", "in 2 days".
+//
+// | until         | reads         |
+// | ------------- | ------------- |
+// | -5 min        | `now`         |
+// | 30 s          | `now`         |
+// | 40 min        | `in 40 min.`  |
+// | 2 h 40 min    | `in 3 hr.`    |
+// | 26 h          | `tomorrow`    |
+export function ahead(ms: number, now: number): string {
+	const left = ms - now;
+	if (left < MINUTE) return relative.format(0, "second");
+	if (left < HOUR) return relative.format(Math.round(left / MINUTE), "minute");
+	if (left < DAY) return relative.format(Math.round(left / HOUR), "hour");
+	return relative.format(Math.round(left / DAY), "day");
+}
+
 const clockFormat = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const dayFormat = new Intl.DateTimeFormat(undefined, {
 	weekday: "short",
