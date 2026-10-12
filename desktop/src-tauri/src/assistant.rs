@@ -67,7 +67,9 @@ section! {
             To change a proposal's choices, read it (list_proposals, get_activity_proposal) and
             the lead's notes first, then write three new choices as the user asks and save them
             with revise_proposal, marking the one you would post. Write them in the language of
-            the post or comment they answer.
+            the post or comment they answer. To change what you suggest doing with a post instead
+            (react, and with which reaction, repost, or comment), save it with suggest_proposal;
+            e.g. for \"just like job posts\", give every job post waiting for review a like.
         ",
     }
 }

@@ -418,6 +418,27 @@ impl<'a> Proposals<'a> {
         Ok(changed == 1)
     }
 
+    /// Replaces what Claude suggests doing with a post, as the user asked it to in a chat (e.g.
+    /// "only like job posts"). False when the proposal is not waiting for the user's review, or
+    /// answers a comment (a reply has no suggestion), so it is changed nowhere else.
+    ///
+    /// | kind      | status before | result                    |
+    /// | --------- | ------------- | ------------------------- |
+    /// | `comment` | `proposed`    | true, suggestion replaced |
+    /// | `comment` | anything else | false, unchanged          |
+    /// | `reply`   | any           | false, unchanged          |
+    pub fn resuggest(&self, id: &str, suggestion: &Suggestion) -> rusqlite::Result<bool> {
+        let (action, reaction, reason) = suggestion.columns();
+        let changed = self.db.connection().execute(
+            "UPDATE proposals
+             SET suggested_action = ?2, suggested_reaction = ?3, suggestion_reason = ?4,
+                 updated_at = ?5
+             WHERE id = ?1 AND status = 'proposed' AND kind = 'comment'",
+            params![id, action, reaction, reason, now()],
+        )?;
+        Ok(changed == 1)
+    }
+
     /// Records that the user reacted to the post with `reaction` at `at`, in place of any
     /// reaction they gave before. A post still in review is settled by it, without a comment: it
     /// is declined. False for an unknown id.
@@ -1036,6 +1057,33 @@ mod tests {
             let suggested = db.proposals().get(&proposal.id).unwrap().unwrap();
             assert_eq!(suggested.suggestion, Some(suggestion));
         }
+    }
+
+    #[test]
+    fn resuggests_only_a_post_waiting_for_the_user() {
+        let db = Database::open_in_memory().unwrap();
+        let activity = with_post(&db);
+        let proposal = db
+            .proposals()
+            .open(&activity, Kind::Comment)
+            .unwrap()
+            .unwrap();
+        let like = Suggestion::React {
+            reaction: Reaction::Like,
+            reason: "A job post: a like is enough.".to_string(),
+        };
+
+        // Still being written: not the user's to review yet.
+        assert!(!db.proposals().resuggest(&proposal.id, &like).unwrap());
+        db.proposals()
+            .propose(&proposal.id, &[written("a", true)])
+            .unwrap();
+        assert!(db.proposals().resuggest(&proposal.id, &like).unwrap());
+        let resuggested = db.proposals().get(&proposal.id).unwrap().unwrap();
+        assert_eq!(resuggested.suggestion, Some(like.clone()));
+        // Settled by the user: left as it was.
+        db.proposals().decline(&proposal.id).unwrap();
+        assert!(!db.proposals().resuggest(&proposal.id, &like).unwrap());
     }
 
     #[test]

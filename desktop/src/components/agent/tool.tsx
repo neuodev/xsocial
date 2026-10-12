@@ -26,6 +26,7 @@ const LABELS = new Map([
 	["decline_proposal", "Declined suggestions"],
 	["retry_proposal", "Retried suggestions"],
 	["revise_proposal", "Rewrote the suggestions"],
+	["suggest_proposal", "Changed the recommended action"],
 	["get_lead_feedback", "Read the notes"],
 	["add_lead_feedback", "Saved a note"],
 	["update_lead_feedback", "Rewrote a note"],

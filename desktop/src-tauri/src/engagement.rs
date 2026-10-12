@@ -752,7 +752,10 @@ pub fn read(answer: Value, checks: &[Check], summarize: bool) -> Result<Proposed
 /// | none, false                                            | `None`                          |
 /// | none, or a blank reason, true                          | `Err("the post has no suggestion")` |
 /// | any, false                                             | `Err("a reply has no suggestion")` |
-fn suggestion(suggestion: Option<Suggestion>, post: bool) -> Result<Option<Suggestion>, String> {
+pub fn suggestion(
+    suggestion: Option<Suggestion>,
+    post: bool,
+) -> Result<Option<Suggestion>, String> {
     let trimmed = suggestion
         .map(|suggestion| match suggestion {
             Suggestion::React { reaction, reason } => Suggestion::React {
