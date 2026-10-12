@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::db::{Database, new_id, now};
-use crate::models::proposals::Status as ProposalStatus;
+use crate::models::proposals::{Reaction, Status as ProposalStatus};
 use crate::models::text_enum;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +38,9 @@ pub struct Found {
     pub occurred_at: Option<i64>,
     /// The post a comment or reaction was made on; `None` for the lead's own posts.
     pub target: Option<Target>,
+    /// How a post is doing, as the item counted it; `None` for a comment or a reaction, and
+    /// for a post whose item had no counts.
+    pub engagement: Option<Engagement>,
     /// The Apify item as received, as JSON.
     pub raw: String,
 }
@@ -53,6 +56,66 @@ pub struct Target {
     pub author_picture: Option<String>,
     /// The author's LinkedIn page, a person's or a company's, without tracking parameters.
     pub author_url: Option<String>,
+}
+
+/// How a post is doing: its reactions in all (LinkedIn calls them likes), comments and reposts,
+/// and its reactions by kind, the most given first, without the kinds nobody gave. For a
+/// repost, the original post's. Stored in the activity's `*_count` columns.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct Engagement {
+    pub reactions: i64,
+    pub comments: i64,
+    pub shares: i64,
+    pub kinds: Vec<ReactionCount>,
+}
+
+/// How many gave the post one kind of reaction.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct ReactionCount {
+    pub reaction: Reaction,
+    pub count: i64,
+}
+
+/// Every kind of reaction, in the order their columns are written: `like_count`,
+/// `celebrate_count`, and so on.
+const REACTIONS: [Reaction; 6] = [
+    Reaction::Like,
+    Reaction::Celebrate,
+    Reaction::Support,
+    Reaction::Love,
+    Reaction::Insightful,
+    Reaction::Funny,
+];
+
+impl Engagement {
+    /// The kinds of reactions, in any order, kept the most given first, the ones nobody gave
+    /// dropped. E.g. like 3, love 8, celebrate 0 → love 8, like 3.
+    pub fn kinds(counts: impl IntoIterator<Item = ReactionCount>) -> Vec<ReactionCount> {
+        let mut kinds: Vec<ReactionCount> =
+            counts.into_iter().filter(|kind| kind.count > 0).collect();
+        kinds.sort_by(|a, b| b.count.cmp(&a.count));
+        kinds
+    }
+
+    /// How many gave this kind of reaction; 0 when nobody did.
+    fn count_of(&self, reaction: Reaction) -> i64 {
+        self.kinds
+            .iter()
+            .filter(|kind| kind.reaction == reaction)
+            .map(|kind| kind.count)
+            .sum()
+    }
+}
+
+/// A post's engagement and when it was counted: when the run that last found the post stored
+/// it. The counts only change when a run finds the post again, so they say as much about how
+/// long it had been up then as about how well it does.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Counted {
+    #[serde(flatten)]
+    pub engagement: Engagement,
+    pub counted_at: i64,
 }
 
 /// The start of every query that reads activities as the feed shows them: each with its lead's
@@ -84,6 +147,9 @@ pub struct Activity {
     /// What a post is about, in one or two Arabic sentences, written with its proposal
     /// (src/engagement.rs); `None` for a comment, and until the proposal is written.
     pub summary: Option<String>,
+    /// How a post is doing, as last counted; `None` for a comment, and for a post whose item
+    /// had no counts.
+    pub engagement: Option<Counted>,
     /// When we first saw it.
     pub created_at: i64,
     /// When the user first saw it in the feed; `None` while it is new to them.
@@ -107,6 +173,7 @@ impl Activity {
             None => None,
         };
         Ok(Self {
+            engagement: counted(row)?,
             id: row.get("id")?,
             lead_id: row.get("lead_id")?,
             lead_name: row.get("lead_name")?,
@@ -123,6 +190,37 @@ impl Activity {
             proposal_status: row.get("proposal_status")?,
         })
     }
+}
+
+// A post's counts from its columns; `None` when it has none (`counted_at` is null, and with it,
+// by the table's CHECKs, every count).
+fn counted(row: &Row) -> rusqlite::Result<Option<Counted>> {
+    let Some(counted_at) = row.get::<_, Option<i64>>("counted_at")? else {
+        return Ok(None);
+    };
+    let kinds = REACTIONS
+        .into_iter()
+        .map(|reaction| {
+            Ok(ReactionCount {
+                reaction,
+                count: row.get(count_column(reaction).as_str())?,
+            })
+        })
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(Some(Counted {
+        engagement: Engagement {
+            reactions: row.get("reaction_count")?,
+            comments: row.get("comment_count")?,
+            shares: row.get("share_count")?,
+            kinds: Engagement::kinds(kinds),
+        },
+        counted_at,
+    }))
+}
+
+// The column a kind of reaction is counted in: `like` → `like_count`.
+fn count_column(reaction: Reaction) -> String {
+    format!("{}_count", reaction.as_str())
 }
 
 /// Which activities the feed shows; every field left `None` (or empty) widens it. Sent by the
@@ -164,8 +262,9 @@ impl<'a> Activities<'a> {
     }
 
     /// Stores what a scrape found for a lead and returns how many of them were new. An activity
-    /// already stored for the lead (same kind, same LinkedIn ID) is skipped: that is the dedup.
-    /// One transaction, so a failure part-way stores none of them.
+    /// already stored for the lead (same kind, same LinkedIn ID) is skipped: that is the dedup;
+    /// only its engagement counts are updated, to the ones just found. One transaction, so a
+    /// failure part-way stores none of them.
     ///
     /// For example, the 8am run finds posts A and B (2 new); the 1pm run finds A, B and C, since
     /// A and B are still inside the 72-hour window, and only C is new (1).
@@ -207,6 +306,37 @@ impl<'a> Activities<'a> {
                     target.and_then(|t| t.author_url.as_ref()),
                     activity.raw,
                     created_at,
+                ])?;
+            }
+            // Then the counts of every post that came with them, new or found again, so each
+            // post shows its latest.
+            let mut count = transaction.prepare(
+                "UPDATE activities
+                 SET counted_at = ?4, reaction_count = ?5, comment_count = ?6, share_count = ?7,
+                     like_count = ?8, celebrate_count = ?9, support_count = ?10,
+                     love_count = ?11, insightful_count = ?12, funny_count = ?13
+                 WHERE lead_id = ?1 AND kind = ?2 AND external_id = ?3",
+            )?;
+            for activity in found {
+                let Some(engagement) = &activity.engagement else {
+                    continue;
+                };
+                let [like, celebrate, support, love, insightful, funny] =
+                    REACTIONS.map(|reaction| engagement.count_of(reaction));
+                count.execute(params![
+                    lead_id,
+                    activity.kind,
+                    activity.external_id,
+                    created_at,
+                    engagement.reactions,
+                    engagement.comments,
+                    engagement.shares,
+                    like,
+                    celebrate,
+                    support,
+                    love,
+                    insightful,
+                    funny,
                 ])?;
             }
         }
@@ -348,6 +478,7 @@ mod tests {
             text: Some("Hiring!".to_string()),
             occurred_at: Some(1_000),
             target: None,
+            engagement: None,
             raw: "{}".to_string(),
         }
     }
@@ -366,6 +497,7 @@ mod tests {
                 author_picture: Some("https://media.licdn.com/acme".to_string()),
                 author_url: Some("https://www.linkedin.com/company/acme".to_string()),
             }),
+            engagement: None,
             raw: "{}".to_string(),
         }
     }
@@ -449,6 +581,62 @@ mod tests {
         db.leads().remove(&lead_id).unwrap();
 
         assert_eq!(db.activities().unseen().unwrap(), 0);
+    }
+
+    #[test]
+    fn stores_a_posts_counts_and_updates_them_when_found_again() {
+        let db = Database::open_in_memory().unwrap();
+        let (lead_id, scrape_id) = setup(&db, "linkedin.com/in/jane");
+        let counted = |reactions: i64, love: i64| Found {
+            engagement: Some(Engagement {
+                reactions,
+                comments: 2,
+                shares: 1,
+                kinds: vec![
+                    ReactionCount {
+                        reaction: Reaction::Like,
+                        count: reactions - love,
+                    },
+                    ReactionCount {
+                        reaction: Reaction::Love,
+                        count: love,
+                    },
+                ],
+            }),
+            ..post("a")
+        };
+        let engagement = |db: &Database| {
+            let page = db.activities().feed(&FeedQuery::default(), 10).unwrap();
+            page.activities.first().unwrap().engagement.clone().unwrap()
+        };
+
+        db.activities()
+            .record(&lead_id, &scrape_id, &[counted(5, 1)])
+            .unwrap();
+        let first = engagement(&db).engagement;
+        assert_eq!((first.reactions, first.comments, first.shares), (5, 2, 1));
+        let kinds: Vec<(Reaction, i64)> =
+            first.kinds.iter().map(|k| (k.reaction, k.count)).collect();
+        assert_eq!(kinds, [(Reaction::Like, 4), (Reaction::Love, 1)]);
+
+        // Found again later, with more: not new, but counted again.
+        let added = db
+            .activities()
+            .record(&lead_id, &scrape_id, &[counted(20, 15)])
+            .unwrap();
+        assert_eq!(added, 0);
+        let kinds: Vec<(Reaction, i64)> = engagement(&db)
+            .engagement
+            .kinds
+            .iter()
+            .map(|k| (k.reaction, k.count))
+            .collect();
+        assert_eq!(kinds, [(Reaction::Love, 15), (Reaction::Like, 5)]);
+        // A post found without counts keeps the last ones.
+        db.activities()
+            .record(&lead_id, &scrape_id, &[post("a")])
+            .unwrap();
+        assert_eq!(engagement(&db).engagement.reactions, 20);
     }
 
     #[test]

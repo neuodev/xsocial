@@ -14,8 +14,9 @@ use chrono::{DateTime, SecondsFormat};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::models::activities::{Found, Kind, Target};
+use crate::models::activities::{Engagement, Found, Kind, ReactionCount, Target};
 use crate::models::leads::canonical_url;
+use crate::models::proposals::Reaction;
 use crate::models::scrapes::Source;
 
 const HOUR_MS: i64 = 60 * 60 * 1000;
@@ -278,8 +279,11 @@ struct PostedAt {
 
 fn post(item: &Value, lead_url: &str, raw: String) -> Option<(Item, Option<i64>)> {
     let mut post = PostItem::deserialize(item).ok()?;
+    let counts = engagement(item);
     if let Some(reposter) = post.reposted_by.take() {
-        return Some(repost(post, reposter, lead_url, raw));
+        let (mut read, date) = repost(post, reposter, lead_url, raw);
+        read.activity.engagement = counts;
+        return Some((read, date));
     }
     let date = post.posted_at.as_ref().map(|posted| posted.timestamp);
     // The author is the lead only when the author's profile is the lead's, which it always is
@@ -297,6 +301,7 @@ fn post(item: &Value, lead_url: &str, raw: String) -> Option<(Item, Option<i64>)
         text: post.content,
         occurred_at: date,
         target: None,
+        engagement: counts,
         raw,
     };
     Some((
@@ -343,6 +348,8 @@ fn repost(post: PostItem, reposter: Author, lead_url: &str, raw: String) -> (Ite
         text: None,
         occurred_at: date,
         target: Some(target(original)),
+        // The original post's counts, which `post` reads from the whole item.
+        engagement: None,
         raw,
     };
     let item = Item {
@@ -372,6 +379,7 @@ fn comment(item: &Value, raw: String) -> Option<(Item, Option<i64>)> {
         text: comment.commentary,
         occurred_at: comment.created_at_timestamp,
         target: Some(target(comment.post)),
+        engagement: None,
         raw,
     };
     // The comments actor lists the comments of the profile in the item's query, so whoever
@@ -405,6 +413,7 @@ fn reaction(item: &Value, raw: String) -> Option<(Item, Option<i64>)> {
         text: None,
         occurred_at: None,
         target: Some(target(reaction.post)),
+        engagement: None,
         raw,
     };
     Some((
@@ -445,9 +454,109 @@ pub fn page_link(link: &str) -> Option<String> {
     Some(url.to_string())
 }
 
+/// A post item's `engagement`, as the posts actor gives it with every post:
+///
+/// ```json
+/// { "likes": 9, "comments": 2, "shares": 1,
+///   "reactions": [{ "type": "LIKE", "count": 8 }, { "type": "APPRECIATION", "count": 1 }] }
+/// ```
+///
+/// read into the counts, the reactions by kind the most given first, named as the app names
+/// them. LinkedIn's names for them:
+///
+/// | LinkedIn        | app          |
+/// | --------------- | ------------ |
+/// | `LIKE`          | `like`       |
+/// | `PRAISE`        | `celebrate`  |
+/// | `APPRECIATION`  | `support`    |
+/// | `EMPATHY`       | `love`       |
+/// | `INTEREST`      | `insightful` |
+/// | `ENTERTAINMENT` | `funny`      |
+///
+/// A kind LinkedIn adds later is left out of the list (still counted in `likes`). `None` when
+/// the item has no `engagement` or it is not this shape (a count missing, negative or not a
+/// whole number): read apart from the rest of the item, so a format change loses the counts,
+/// never the post. On a repost, they are the original post's.
+fn engagement(item: &Value) -> Option<Engagement> {
+    let counts = Counts::deserialize(item.get("engagement")?).ok()?;
+    let kinds = counts.reactions.into_iter().filter_map(|count| {
+        Some(ReactionCount {
+            reaction: linkedin_reaction(&count.kind)?,
+            count: i64::from(count.count),
+        })
+    });
+    Some(Engagement {
+        reactions: i64::from(counts.likes),
+        comments: i64::from(counts.comments),
+        shares: i64::from(counts.shares),
+        kinds: Engagement::kinds(kinds),
+    })
+}
+
+// `u32`, so a negative count or a fraction fails the read rather than reaching the table.
+#[derive(Deserialize)]
+struct Counts {
+    likes: u32,
+    comments: u32,
+    shares: u32,
+    #[serde(default)]
+    reactions: Vec<KindCount>,
+}
+
+#[derive(Deserialize)]
+struct KindCount {
+    #[serde(rename = "type")]
+    kind: String,
+    count: u32,
+}
+
+// LinkedIn's name for a reaction, as the app names it (see the table on [`engagement`]).
+fn linkedin_reaction(name: &str) -> Option<Reaction> {
+    match name {
+        "LIKE" => Some(Reaction::Like),
+        "PRAISE" => Some(Reaction::Celebrate),
+        "APPRECIATION" => Some(Reaction::Support),
+        "EMPATHY" => Some(Reaction::Love),
+        "INTEREST" => Some(Reaction::Insightful),
+        "ENTERTAINMENT" => Some(Reaction::Funny),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_a_posts_engagement_most_given_reaction_first() {
+        let item = json!({ "engagement": {
+            "id": "7", "likes": 12, "comments": 2, "shares": 1, "reactions": [
+                { "type": "LIKE", "count": 3 }, { "type": "EMPATHY", "count": 8 },
+                { "type": "SOMETHING_NEW", "count": 1 }, { "type": "PRAISE", "count": 0 }
+            ]
+        } });
+
+        let read = engagement(&item).unwrap();
+
+        assert_eq!((read.reactions, read.comments, read.shares), (12, 2, 1));
+        let kinds: Vec<(Reaction, i64)> = read
+            .kinds
+            .iter()
+            .map(|count| (count.reaction, count.count))
+            .collect();
+        assert_eq!(kinds, [(Reaction::Love, 8), (Reaction::Like, 3)]);
+    }
+
+    #[test]
+    fn loses_only_the_counts_when_they_are_not_the_expected_shape() {
+        let mut item = post_item(LEAD);
+        item["engagement"] = json!({ "likes": -1, "comments": 0, "shares": 0 });
+
+        let post = read_inside(Source::Posts, &item);
+
+        assert_eq!(post.activity.engagement, None);
+        assert_eq!(engagement(&json!({ "id": "7" })), None);
+    }
 
     const LEAD: &str = "https://www.linkedin.com/in/jane-doe";
     // 2025-07-09T21:53:51.291Z, the samples' post date.

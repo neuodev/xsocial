@@ -46,6 +46,11 @@ const AddedSchema = z.strictObject({
 
 export type Added = z.infer<typeof AddedSchema>;
 
+// LinkedIn's reactions to a post, by the names LinkedIn shows; mirrors `Reaction` in
+// src-tauri/src/models/proposals.rs.
+export const REACTIONS = ["like", "celebrate", "support", "love", "insightful", "funny"] as const;
+export type Reaction = (typeof REACTIONS)[number];
+
 const TargetSchema = z.strictObject({
 	url: z.string(),
 	text: z.string().nullable(),
@@ -71,6 +76,18 @@ export const ActivitySchema = z.strictObject({
 	// What a post is about, in one or two Arabic sentences, written with its proposal; null for a
 	// comment, and until the proposal is written.
 	summary: z.string().nullable(),
+	// How a post is doing (for a repost, the original's), as a run last counted it: its reactions
+	// in all, comments and reposts, and its reactions by kind, the most given first. Null for a
+	// comment, and for a post collected without counts.
+	engagement: z
+		.strictObject({
+			reactions: z.int(),
+			comments: z.int(),
+			shares: z.int(),
+			kinds: z.array(z.strictObject({ reaction: z.enum(REACTIONS), count: z.int() })),
+			countedAt: z.int(),
+		})
+		.nullable(),
 	createdAt: z.int(),
 	// When the user first saw it in the feed; null while it is new to them.
 	seenAt: z.int().nullable(),
@@ -80,6 +97,7 @@ export const ActivitySchema = z.strictObject({
 });
 
 export type Activity = z.infer<typeof ActivitySchema>;
+export type Engagement = NonNullable<Activity["engagement"]>;
 export type Kind = Activity["kind"];
 
 const FeedPageSchema = z.strictObject({
@@ -334,11 +352,6 @@ const ChoiceSchema = z.strictObject({
 });
 
 export type Choice = z.infer<typeof ChoiceSchema>;
-
-// LinkedIn's reactions to a post, by the names LinkedIn shows; mirrors `Reaction` in
-// src-tauri/src/models/proposals.rs.
-export const REACTIONS = ["like", "celebrate", "support", "love", "insightful", "funny"] as const;
-export type Reaction = (typeof REACTIONS)[number];
 
 // What Xsocial suggests doing with a post, and why: a union tagged by `action`, each shape
 // closed, so a reaction comes only with "react". Mirrors `Suggestion` in

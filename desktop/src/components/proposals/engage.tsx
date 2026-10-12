@@ -1,15 +1,5 @@
 import { IconButton } from "@xsocial/ui";
-import {
-	HandHeart,
-	Heart,
-	Laugh,
-	Lightbulb,
-	type LucideIcon,
-	PartyPopper,
-	Repeat2,
-	Sparkles,
-	ThumbsUp,
-} from "lucide-react";
+import { Repeat2, Sparkles, ThumbsUp } from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -19,6 +9,7 @@ import {
 	type Reaction,
 	type Suggestion as SuggestionData,
 } from "@/api";
+import { REACTION_LOOKS } from "@/components/common/reaction";
 import { upcoming } from "@/format";
 
 // Engaging with the lead's post itself, beside the comment: reacting to it and reposting it,
@@ -26,16 +17,6 @@ import { upcoming } from "@/format";
 // answers a lead's comment.
 
 const ICON = "size-4";
-
-// Each reaction as LinkedIn shows it.
-const REACTION_LOOKS: Record<Reaction, { label: string; Icon: LucideIcon }> = {
-	like: { label: "Like", Icon: ThumbsUp },
-	celebrate: { label: "Celebrate", Icon: PartyPopper },
-	support: { label: "Support", Icon: HandHeart },
-	love: { label: "Love", Icon: Heart },
-	insightful: { label: "Insightful", Icon: Lightbulb },
-	funny: { label: "Funny", Icon: Laugh },
-};
 
 type Run = (action: () => Promise<unknown>) => Promise<void>;
 
