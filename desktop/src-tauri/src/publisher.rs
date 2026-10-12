@@ -4,7 +4,7 @@
 //! working hours, and a gap after the last. "Post now" skips all of that: it sends its comment
 //! at once through [`send`], the same way the publisher does.
 //!
-//! One comment per check, at most: the gap keeps the next one at least 20 minutes away anyway.
+//! One comment per check, at most: the gap keeps the next one at least 10 minutes away anyway.
 //! A comment that cannot be published is marked failed with the reason, for the user to retry
 //! or decline, rather than tried again every minute. Until a Publora key and a LinkedIn
 //! connection are saved, comments simply wait in the queue.

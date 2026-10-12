@@ -521,7 +521,7 @@ export const api = {
 	activityProposal: (activityId: string) =>
 		call(ProposalSchema.nullable(), "activity_proposal", { activityId }),
 	proposal: (id: string) => call(ProposalCardSchema.nullable(), "proposal", { id }),
-	// Queued a random 20 to 90 minutes after the comments already queued, from 9am to 9pm. With
+	// Queued a random 10 to 20 minutes after the comments already queued, from 9am to 9pm. With
 	// `now`, published on LinkedIn before it answers, skipping the queue and the hours; it fails
 	// (with a toast) until Publora is set up, or with Publora's reason.
 	approveProposal: (approval: { id: string; text: string; now: boolean }) =>

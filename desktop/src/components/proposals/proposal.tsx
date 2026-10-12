@@ -153,7 +153,7 @@ function Editor({
 //
 //   [✓ Approve] [➤ Post now] [👍 React] [⟳ Repost] [✦ Revise with Xsocial]       [✕ Decline]
 //
-// Approve queues the comment a random 20 to 90 minutes after the ones already queued, from 9am to
+// Approve queues the comment a random 10 to 20 minutes after the ones already queued, from 9am to
 // 9pm; Post now publishes it at once, skipping the queue and the hours. React (any of LinkedIn's
 // six reactions) and Repost act on the post at once and settle the review without a comment, for
 // a post that only deserves that (posts only, not replies; engage.tsx). Revise opens the agent,
@@ -176,7 +176,7 @@ function ReviewActions({
 		<div className="flex flex-wrap items-center gap-2">
 			<IconButton
 				label="Approve"
-				hint="Queues your comment to go out later, 20 to 90 minutes after the others, between 9am and 9pm."
+				hint="Queues your comment to go out later, 10 to 20 minutes after the others, between 9am and 9pm."
 				icon={<Check className={ICON} aria-hidden="true" />}
 				tone="primary"
 				disabled={blocked}

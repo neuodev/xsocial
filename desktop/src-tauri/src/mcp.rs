@@ -254,7 +254,7 @@ pub struct ApproveArgs {
     pub proposal_id: String,
     /// What to publish: one of its choices' text, edited as the user wants it.
     pub text: String,
-    /// Publish at once instead of a random 20 to 90 minutes after the comments already
+    /// Publish at once instead of a random 10 to 20 minutes after the comments already
     /// queued. Only when the user asks for it.
     pub now: bool,
 }
@@ -825,7 +825,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Approves a proposal with the text to publish: one of its choices, edited as the user wants. It is queued and published through Publora a random 20 to 90 minutes after the comments already queued, from 9am to 9pm. With `now`, it is published on LinkedIn at once instead, skipping the queue and the hours, which needs Publora set up. Only when the user approves it."
+        description = "Approves a proposal with the text to publish: one of its choices, edited as the user wants. It is queued and published through Publora a random 10 to 20 minutes after the comments already queued, from 9am to 9pm. With `now`, it is published on LinkedIn at once instead, skipping the queue and the hours, which needs Publora set up. Only when the user approves it."
     )]
     async fn approve_proposal(
         &self,
