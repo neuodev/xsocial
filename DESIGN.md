@@ -266,6 +266,7 @@ Surfaces barely lift. Cards are white (`{colors.canvas-elevated}`) on the #fafaf
 - **Canvas** (`{colors.canvas}` — #fafafa): the default page background — the near-white sheet everything sits on.
 - **Elevated** (`{colors.canvas-elevated}` — #ffffff): pure white for cards, buttons, inputs, and code blocks lifted off the canvas.
 - **Hairline-Soft Surface** (`{colors.hairline-soft}` — #f2f2f2): the faintest grey fill for subtle alternating panels and inset wells.
+- **Scrim** (`scrim` — rgba(10, 10, 10, 0.35); rgba(0, 0, 0, 0.6) in dark): what dims and, with a light blur, softens the window behind a dialog. Dark in both themes: an ink-based veil turns near-white in dark mode and washes the window out instead.
 
 ### Text
 

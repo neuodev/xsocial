@@ -32,6 +32,9 @@
 	--color-warning: #f5a623;
 	--color-warning-soft: #ffefcf;
 	--color-warning-deep: #ab570a;
+	/* What dims the window behind a dialog: dark in both themes, so the dialog stands out (an
+	   ink-based veil turns near-white in dark mode and washes the window out instead). */
+	--color-scrim: rgba(10, 10, 10, 0.35);
 
 	--font-sans: "Geist Variable", Arial, sans-serif;
 	--font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -98,6 +101,7 @@
 	--color-warning: #f5a623;
 	--color-warning-soft: #2e1f05;
 	--color-warning-deep: #ffb84d;
+	--color-scrim: rgba(0, 0, 0, 0.6);
 	--shadow-whisper: 0px 1px 1px rgba(0, 0, 0, 0.4);
 	color-scheme: dark;
 }
