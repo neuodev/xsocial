@@ -4,9 +4,24 @@ import { api, attempt, type Status } from "@/api";
 import { Card } from "@/components/settings/card";
 import type { Loaded } from "@/hooks/command";
 
-// Views for looking under the hood, off until turned on: for now, a button on each proposal that
-// opens its transcript, what the AI engine was given and did while writing it. Only what the
-// window shows changes: transcripts are kept either way. Nothing while the status loads.
+// What the advanced switch shows, each in a line under it. Add one here when a new advanced
+// feature checks `useAdvanced()` (hooks/advanced.ts), so the user knows what turning it on does.
+const FEATURES = [
+	{
+		name: "Transcripts",
+		what: "a button on each proposal opens what the AI engine was given and did while writing it, as JSON: the prompts, the tools it used and every message.",
+	},
+];
+
+// One switch for every advanced feature, off until turned on: views for looking under the hood,
+// listed under it. Only what the window shows changes: what they show is kept either way (a
+// transcript is stored whether or not it is shown). Nothing while the status loads.
+//
+//   Advanced
+//   Features for looking under the hood, hidden until you turn them on.
+//   Show advanced features                                      [ ●]
+//   ─────────────────────────────────────────────────────────────────
+//   Transcripts: a button on each proposal opens …
 export function Advanced({ status, onChanged }: { status: Loaded<Status>; onChanged: () => void }) {
 	if (status.state !== "ready") return null;
 
@@ -16,17 +31,28 @@ export function Advanced({ status, onChanged }: { status: Loaded<Status>; onChan
 	}
 
 	return (
-		<Card title="Advanced" help="For looking under the hood.">
-			<div className="flex items-start gap-3">
-				<div className="flex-1">
-					<p className="text-label-sm text-ink">Show transcripts</p>
-					<p className="text-body-sm text-mute">
-						A button on each proposal opens what the AI engine was given and did while writing it,
-						as JSON: the prompts, the tools it used and every message.
-					</p>
-				</div>
-				<Switch checked={status.data.advanced} onChange={change} label="Show transcripts" />
+		<Card
+			title="Advanced"
+			help="Features for looking under the hood, hidden until you turn them on."
+		>
+			<div className="flex items-center gap-3">
+				<p className="flex-1 text-label-sm text-ink">Show advanced features</p>
+				<Switch checked={status.data.advanced} onChange={change} label="Show advanced features" />
 			</div>
+			<ul className="flex flex-col gap-1 border-hairline-soft border-t pt-3">
+				{FEATURES.map((feature) => (
+					<Feature key={feature.name} feature={feature} />
+				))}
+			</ul>
 		</Card>
+	);
+}
+
+// "Transcripts: a button on each proposal opens …", the name in ink.
+function Feature({ feature }: { feature: { name: string; what: string } }) {
+	return (
+		<li className="text-body-sm text-mute">
+			<span className="text-ink">{feature.name}</span>: {feature.what}
+		</li>
 	);
 }
