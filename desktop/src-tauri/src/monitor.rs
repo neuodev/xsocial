@@ -408,6 +408,24 @@ fn by_lead(source: Source, items: Vec<Value>) -> HashMap<String, Vec<Value>> {
         })
 }
 
+/// The lead's headline as their most recent item gives it: the one of their latest post or
+/// comment, so a headline they changed this week wins over last week's. Items without a date
+/// count as the oldest. `None` when no item gives one.
+///
+/// | items (when, headline)                         | latest            |
+/// | ---------------------------------------------- | ----------------- |
+/// | (Oct 10, "CTO @ Aguru"), (Oct 12, "CAIO @ URCA") | "CAIO @ URCA"   |
+/// | (Oct 12, none), (Oct 10, "CTO @ Aguru")         | "CTO @ Aguru"    |
+/// | (no date, "Founder"), (Oct 10, "CTO @ Aguru")   | "CTO @ Aguru"    |
+/// | none with a headline                            | none             |
+pub fn latest_headline(items: &[sources::Item]) -> Option<&str> {
+    items
+        .iter()
+        .filter_map(|item| Some((item.activity.occurred_at, item.lead_headline.as_deref()?)))
+        .max_by_key(|(at, _)| *at)
+        .map(|(_, headline)| headline)
+}
+
 /// Stores the items one scrape returned: reads each, keeps those inside the window, records
 /// them (deduplicated), learns the lead's name and picture if an item gives them, and opens a
 /// proposal for each new post and comment, for the writer to write. Returns how many were
@@ -438,7 +456,7 @@ pub fn store(
     if let Some(picture) = inside.iter().find_map(|item| item.lead_picture.as_deref()) {
         db.leads().remember_picture(&lead.id, picture)?;
     }
-    if let Some(headline) = inside.iter().find_map(|item| item.lead_headline.as_deref()) {
+    if let Some(headline) = latest_headline(&inside) {
         db.leads().remember_headline(&lead.id, headline)?;
     }
 
@@ -477,6 +495,70 @@ mod tests {
         let lead = db.leads().add("linkedin.com/in/jane-doe").unwrap().unwrap();
         let scrape = db.scrapes().start(&run.id, &lead.id, source).unwrap();
         (lead, scrape)
+    }
+
+    // An item from `at` (None: no date) whose lead's headline is `headline`.
+    fn item(at: Option<i64>, headline: Option<&str>) -> sources::Item {
+        sources::Item {
+            activity: crate::models::activities::Found {
+                kind: crate::models::activities::Kind::Comment,
+                external_id: "1".to_string(),
+                url: "https://www.linkedin.com/feed/update/1".to_string(),
+                text: None,
+                occurred_at: at,
+                target: None,
+                engagement: None,
+                raw: "{}".to_string(),
+            },
+            lead_name: None,
+            lead_picture: None,
+            lead_headline: headline.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn takes_the_headline_of_the_latest_item() {
+        let changed = [
+            item(Some(10), Some("CTO @ Aguru")),
+            item(Some(12), Some("CAIO @ URCA")),
+        ];
+        let latest_has_none = [item(Some(12), None), item(Some(10), Some("CTO @ Aguru"))];
+        let undated = [
+            item(None, Some("Founder")),
+            item(Some(10), Some("CTO @ Aguru")),
+        ];
+
+        assert_eq!(latest_headline(&changed), Some("CAIO @ URCA"));
+        assert_eq!(latest_headline(&latest_has_none), Some("CTO @ Aguru"));
+        assert_eq!(latest_headline(&undated), Some("CTO @ Aguru"));
+        assert_eq!(latest_headline(&[item(Some(1), None)]), None);
+    }
+
+    #[test]
+    fn writes_a_headline_only_when_it_differs() {
+        let db = Database::open_in_memory().unwrap();
+        let (lead, _) = setup(&db, Source::Comments);
+
+        assert!(
+            db.leads()
+                .remember_headline(&lead.id, "CTO @ Aguru")
+                .unwrap()
+        );
+        assert!(
+            !db.leads()
+                .remember_headline(&lead.id, "CTO @ Aguru")
+                .unwrap()
+        );
+        assert!(
+            db.leads()
+                .remember_headline(&lead.id, "CAIO @ URCA")
+                .unwrap()
+        );
+        let stored = db.leads().list().unwrap();
+        assert_eq!(
+            stored.first().and_then(|lead| lead.headline.as_deref()),
+            Some("CAIO @ URCA")
+        );
     }
 
     fn comment(id: &str, created_at: i64) -> serde_json::Value {
