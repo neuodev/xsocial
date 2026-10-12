@@ -177,6 +177,8 @@ pub struct Status {
     pub auto_repost: bool,
     /// Whether the window shows its advanced views, such as a proposal's transcript.
     pub advanced: bool,
+    /// How many proposals Claude is writing right now.
+    pub writing: i64,
     /// How many approved comments wait to be published.
     pub queued: i64,
     /// How many proposals failed, to be written or published, and wait for the user to retry
@@ -472,6 +474,7 @@ impl AppState {
             comments_budget: self.db.settings().budget(Source::Comments)?,
             publora_key_hint: self.db.settings().publora_key_hint()?,
             publora_platform: self.db.settings().publora_platform()?,
+            writing: self.db.proposals().count(ProposalStatus::Writing)?,
             queued: self.db.proposals().count(ProposalStatus::Queued)?,
             failed: self.db.proposals().count(ProposalStatus::Failed)?,
             leads: self.db.leads().list()?.len(),
@@ -1514,6 +1517,23 @@ pub mod tests {
     fn with_proposals() -> (AppState, Vec<String>) {
         use crate::models::proposals::Written;
 
+        let (app, ids) = being_written();
+        let choice = Written {
+            text: "Well said.".to_string(),
+            reason: "Agrees.".to_string(),
+            pick: true,
+        };
+        for id in &ids {
+            app.db
+                .proposals()
+                .propose(id, std::slice::from_ref(&choice))
+                .unwrap();
+        }
+        (app, ids)
+    }
+
+    /// An app with two new comments of a lead, each with a proposal Claude is still writing.
+    fn being_written() -> (AppState, Vec<String>) {
         let (app, _) = app();
         let lead = app.db.leads().add("linkedin.com/in/jane").unwrap().unwrap();
         let run = app.db.runs().start(None).unwrap();
@@ -1538,18 +1558,19 @@ pub mod tests {
             .into_iter()
             .map(|card| card.proposal.id)
             .collect();
-        let choice = Written {
-            text: "Well said.".to_string(),
-            reason: "Agrees.".to_string(),
-            pick: true,
-        };
-        for id in &ids {
-            app.db
-                .proposals()
-                .propose(id, std::slice::from_ref(&choice))
-                .unwrap();
-        }
         (app, ids)
+    }
+
+    #[test]
+    fn counts_the_proposals_being_written() {
+        let (app, ids) = being_written();
+        assert_eq!(app.status(5).unwrap().writing, 2);
+
+        // One fails while being written: it leaves the count for the failed one.
+        app.db.proposals().fail(&ids[0], "Claude is down").unwrap();
+
+        let status = app.status(5).unwrap();
+        assert_eq!((status.writing, status.failed), (1, 1));
     }
 
     #[tokio::test]

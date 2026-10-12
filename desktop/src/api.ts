@@ -175,6 +175,8 @@ const StatusSchema = z.strictObject({
 	// The LinkedIn connection comments are published as, "linkedin-Tz9W5i6ZYG"; null until one
 	// is chosen.
 	publoraPlatform: z.string().nullable(),
+	// How many proposals Claude is writing right now.
+	writing: z.int(),
 	// How many approved comments wait to be published.
 	queued: z.int(),
 	// How many proposals failed, to be written or published, and wait to be retried or declined.
