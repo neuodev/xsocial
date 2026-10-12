@@ -14,6 +14,7 @@ import { AgentIcon } from "@/components/agent/icon";
 import { ActivityBody } from "@/components/feed/activity";
 import { ChoiceList, Choices } from "@/components/proposals/choices";
 import { Planned, PostActions, Suggestion } from "@/components/proposals/engage";
+import { Transcript } from "@/components/proposals/transcript";
 import { ago, ahead, date, leadLabel, shortDate } from "@/format";
 import { useAgent } from "@/hooks/agent";
 
@@ -35,9 +36,10 @@ function Answered({ card }: { card: ProposalCard }) {
 	return <ActivityBody activity={card.activity} isNew={false} />;
 }
 
-// What became of a proposal, by its status: Claude's choices to review, the skeleton of those
-// being written, why it failed, what was declined, or what was approved and when it publishes.
-// Shown on its own card here, and folded under the activity's card in the feed (answer.tsx).
+// What became of a proposal, under the button to its transcript (shown only with the advanced
+// setting on): Claude's choices to review, the skeleton of those being written, why it failed,
+// what was declined, or what was approved and when it publishes. Shown on its own card here, and
+// folded under the activity's card in the feed (answer.tsx).
 export function Outcome({
 	proposal,
 	activity,
@@ -45,6 +47,15 @@ export function Outcome({
 	proposal: ProposalData;
 	activity: Activity | null;
 }) {
+	return (
+		<>
+			<Transcript proposalId={proposal.id} />
+			<ByStatus proposal={proposal} activity={activity} />
+		</>
+	);
+}
+
+function ByStatus({ proposal, activity }: { proposal: ProposalData; activity: Activity | null }) {
 	if (proposal.status === "proposed") {
 		return <Review proposal={proposal} draft={revisionDraft(proposal, activity)} />;
 	}
