@@ -41,7 +41,7 @@ use std::sync::Arc;
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{App, AppHandle, Emitter, Manager, Theme, WindowEvent};
+use tauri::{App, AppHandle, Emitter, Manager, RunEvent, Theme, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_window_state::StateFlags;
 
@@ -87,6 +87,14 @@ const TRAY: &str = "main";
 const MARK_BLACK: &[u8] = include_bytes!("../icons/tray/black.png");
 const MARK_WHITE: &[u8] = include_bytes!("../icons/tray/white.png");
 
+/// What the window-state plugin remembers of the window: its place and size, maximised or full
+/// screen, but not whether it shows, which stays the app's call. Also saved before an update on
+/// Windows, which exits without the plugin's own save (src/updates.rs).
+pub(crate) const WINDOW_STATE: StateFlags = StateFlags::SIZE
+    .union(StateFlags::POSITION)
+    .union(StateFlags::MAXIMIZED)
+    .union(StateFlags::FULLSCREEN);
+
 // The app's entry point, shared by the desktop binary (main.rs) and the mobile targets.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -115,12 +123,7 @@ pub fn run() {
         // at login, shown otherwise). A place on a display no longer connected is not restored.
         .plugin(
             tauri_plugin_window_state::Builder::new()
-                .with_state_flags(
-                    StateFlags::SIZE
-                        | StateFlags::POSITION
-                        | StateFlags::MAXIMIZED
-                        | StateFlags::FULLSCREEN,
-                )
+                .with_state_flags(WINDOW_STATE)
                 .build(),
         )
         .setup(setup)
@@ -210,14 +213,18 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
-    app.run(|app, event| {
+    app.run(|app, event| match event {
+        // The app is exiting, everything shut down in order, on the main thread: if it exits to
+        // finish an update, start the new version (src/updates.rs). Any other exit just ends.
+        RunEvent::Exit => {
+            if let Some(updates) = app.try_state::<Arc<Updates>>() {
+                updates.restart_if_installed(app);
+            }
+        }
         // macOS: a click on the Dock icon while the window is hidden brings it back.
         #[cfg(target_os = "macos")]
-        if let tauri::RunEvent::Reopen { .. } = event {
-            show(app);
-        }
-        #[cfg(not(target_os = "macos"))]
-        let _ = (app, event);
+        RunEvent::Reopen { .. } => show(app),
+        _ => {}
     });
 }
 
@@ -319,6 +326,8 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     updates.wait_for(Box::new(move || {
         quiet.upgrade().is_some_and(|state| state.is_quiet())
     }));
+    // For `RunEvent::Exit` (in `run`), which restarts into an update just installed.
+    app.manage(updates.clone());
     mcp::start(state.clone());
     // If Claude Desktop already has Xsocial but at another path (the app moved), point it here.
     // Never adds it, and a failure (no Claude, an odd config) leaves the app running.

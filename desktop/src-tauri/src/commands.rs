@@ -287,8 +287,8 @@ pub async fn check_for_update(state: State<'_, Arc<AppState>>) -> Result<Update>
     state.check_for_update().await
 }
 
-/// Installs the newer release and restarts into it; the window's call never returns when it
-/// succeeds, as the app restarts.
+/// Installs the newer release and restarts into it: when it succeeds, the app exits right after
+/// the window's call returns, so the window has no time to act on the answer.
 #[tauri::command]
 pub async fn install_update(state: State<'_, Arc<AppState>>) -> Result<()> {
     state.install_update().await
