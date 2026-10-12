@@ -32,7 +32,7 @@ const VIEWS: Record<ProposalStatus, { label: string; empty: string }> = {
 // The Proposals screen: for each new post or comment of a lead, Claude proposes three comments
 // or replies and marks its pick; the user approves one, edited or not, or declines them. One
 // status at a time, picked with pills, "To review" first. The pills of what is still to happen
-// show how many are there ("To review 4", "Queued 3"), from the app's status.
+// show how many are there ("To review 4", "Writing 2", "Queued 3"), from the app's status.
 export function Proposals({ app }: { app: Loaded<Status> }) {
 	const [status, setStatus] = useState<ProposalStatus>("proposed");
 	const [cards] = useCommand(() => api.proposals(status), status);
@@ -56,19 +56,21 @@ export function Proposals({ app }: { app: Loaded<Status> }) {
 }
 
 // How many proposals a pill's status holds, for the ones the app's status counts: waiting for
-// review, approved and waiting to be published, and failed and waiting to be retried or
-// declined. None for the others, or while it loads.
+// review, being written, approved and waiting to be published, and failed and waiting to be
+// retried or declined. None for the others, or while it loads.
 //
-// | status     | app status                               | count     |
-// | ---------- | ---------------------------------------- | --------- |
-// | `queued`   | `{ queued: 3, toReview: 4, failed: 2 }`  | 3         |
-// | `proposed` | `{ queued: 3, toReview: 4, failed: 2 }`  | 4         |
-// | `failed`   | `{ queued: 3, toReview: 4, failed: 2 }`  | 2         |
-// | `declined` | any                                      | undefined |
-// | `queued`   | loading                                  | undefined |
+// | status     | app status                                           | count     |
+// | ---------- | ---------------------------------------------------- | --------- |
+// | `queued`   | `{ queued: 3, toReview: 4, writing: 1, failed: 2 }`  | 3         |
+// | `proposed` | `{ queued: 3, toReview: 4, writing: 1, failed: 2 }`  | 4         |
+// | `writing`  | `{ queued: 3, toReview: 4, writing: 1, failed: 2 }`  | 1         |
+// | `failed`   | `{ queued: 3, toReview: 4, writing: 1, failed: 2 }`  | 2         |
+// | `declined` | any                                                  | undefined |
+// | `queued`   | loading                                              | undefined |
 function countOf(status: ProposalStatus, app: Loaded<Status>): number | undefined {
 	if (app.state !== "ready") return undefined;
 	if (status === "proposed") return app.data.toReview;
+	if (status === "writing") return app.data.writing;
 	if (status === "queued") return app.data.queued;
 	if (status === "failed") return app.data.failed;
 	return undefined;
