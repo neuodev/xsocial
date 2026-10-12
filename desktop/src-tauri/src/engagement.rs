@@ -69,7 +69,8 @@ pub const RULES: [Rule; 10] = [
     },
     Rule {
         key: "inTheirLanguage",
-        rule: "It is in the language and dialect of what it answers (see Language).",
+        rule: "It is in the language of what it answers, English or Arabic, written the way \
+               the user writes in that language, not in the lead's dialect (see Language).",
     },
     Rule {
         key: "isShort",
@@ -132,9 +133,12 @@ section! {
     struct Language {
         title: "Language",
         body: "
-            Write in the language of what you answer: the lead's post for a comment, the lead's
-            comment for a reply. In Arabic, match their dialect, Egyptian, Gulf or Modern
-            Standard, and keep English terms where they use them, such as AI or startup.
+            Decide only the language, English or Arabic: the one of what you answer, the lead's
+            post for a comment, the lead's comment for a reply. How to write in it is the
+            user's, not the lead's: never copy the lead's dialect. Write it the way the user
+            writes in their material, above all their own LinkedIn comments and posts: their
+            dialect, register, phrasing, and the English terms they keep in Arabic. Where their
+            material shows nothing in that language, write it plainly and simply.
         ",
     }
 }
@@ -518,8 +522,9 @@ fn suggestion_schema() -> Value {
 /// 0. `summary`, only when `summarize` (a comment on a post or a repost): what the post is about,
 ///    in Arabic, for the feed ([`SUMMARY`]). Written first, while Claude reads the post, and in
 ///    the same answer as the choices, so it costs a few dozen tokens rather than a call.
-/// 1. `leadRecap` and `language`: what this lead cares about, and the language and dialect to
-///    write in, decided once for all three choices.
+/// 1. `leadRecap` and `language`: what this lead cares about, and the language to write in,
+///    `english` or `arabic` only, decided once for all three choices. How to write in it comes
+///    from the user's own writing (the Language section), so no dialect is named here.
 /// 2. `choices`, each: its `approach` (planned before its text), its `text`, a `reason` for the
 ///    user, and its `selfCheck`: an `{ isSatisfied, rationale }` for every [`checks`] entry,
 ///    all required, so Claude must consider each against what it just wrote.
@@ -571,7 +576,8 @@ pub fn schema(checks: &[Check], summarize: bool) -> Value {
             "language",
             json!({
                 "type": "string",
-                "description": "The language and dialect of what you answer, e.g. \"Egyptian Arabic\" or \"English\". Every choice is written in it.",
+                "enum": ["english", "arabic"],
+                "description": "The language of what you answer, English or Arabic. Every choice is written in it, the way the user writes in it (see Language), whatever dialect the lead uses.",
             }),
         ),
         (
@@ -646,7 +652,7 @@ struct Answer {
     #[allow(dead_code)]
     lead_recap: String,
     #[allow(dead_code)]
-    language: String,
+    language: AnswerLanguage,
     choices: Vec<AnswerChoice>,
     #[allow(dead_code)]
     pick_rationale: String,
@@ -655,6 +661,15 @@ struct Answer {
     /// refuses any other shape.
     #[serde(default)]
     suggestion: Option<Suggestion>,
+}
+
+/// The language Claude writes the choices in: only which one, as the schema's enum allows, so
+/// an answer naming a dialect ("Gulf Arabic") is refused, not read.
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum AnswerLanguage {
+    English,
+    Arabic,
 }
 
 #[derive(Deserialize)]
@@ -1217,7 +1232,7 @@ mod tests {
     fn answer(choices: Vec<Value>, pick: usize) -> Value {
         json!({
             "leadRecap": "Hiring engineers.",
-            "language": "English",
+            "language": "english",
             "choices": choices,
             "pickRationale": "It asks.",
             "pick": pick,
@@ -1518,7 +1533,11 @@ mod tests {
         let blank = choice("   ", &checks);
         let mut extra = answer(vec![hi.clone(), hi.clone(), hi.clone()], 1);
         extra["extra"] = json!(true);
+        // A dialect, not just a language: how to write it is the user's, so it is no answer.
+        let mut dialect = answer(vec![hi.clone(), hi.clone(), hi.clone()], 1);
+        dialect["language"] = json!("Gulf Arabic");
         let cases = [
+            dialect,
             answer(vec![hi.clone(), hi.clone()], 1),
             answer(vec![hi.clone(), hi.clone(), hi.clone(), hi.clone()], 1),
             answer(vec![hi.clone(), hi.clone(), hi.clone()], 0),
