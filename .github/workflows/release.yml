@@ -72,9 +72,13 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.rust-targets }}
+      # The Rust version pinned in desktop/src-tauri/rust-toolchain.toml, which rustup reads there,
+      # with the targets this build needs (both Macs for the universal app).
+      - name: Install Rust
+        working-directory: desktop/src-tauri
+        run: |
+          rustup toolchain install
+          rustup target add $(echo "${{ matrix.rust-targets }}" | tr ',' ' ')
 
       - uses: swatinem/rust-cache@v2
         with:
