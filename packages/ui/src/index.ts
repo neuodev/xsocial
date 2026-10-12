@@ -8,6 +8,7 @@ export { Chart, type Series } from "@/chart";
 export { Clamped } from "@/clamped";
 export { Dialog } from "@/dialog";
 export { initials } from "@/initials";
+export { Json } from "@/json";
 export { Logo, Mark } from "@/logo";
 export { Notice } from "@/notice";
 export { Page } from "@/page";

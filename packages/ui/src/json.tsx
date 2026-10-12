@@ -1,0 +1,100 @@
+import { ChevronRight } from "lucide-react";
+
+// Any JSON value as a tree to read and fold, in Geist Mono:
+//
+//   ▾ {3}
+//       type: "object"
+//     ▸ properties: {6}
+//       required: [6] ▸
+//
+// Objects and arrays fold and unfold on a click (the browser's own <details>, so no state is
+// kept), showing how many entries they hold while folded. The first `open` levels start
+// unfolded, the deeper ones folded, so a large document opens readable. Strings are the body
+// grey, numbers and booleans the accent blue, null faint.
+export function Json({ value, open = 1 }: { value: unknown; open?: number }) {
+	return (
+		<div className="overflow-x-auto font-mono text-body-sm">
+			<Node label={null} value={value} depth={0} open={open} />
+		</div>
+	);
+}
+
+// One value under its key (or index), or alone at the root (`label` null).
+function Node({
+	label,
+	value,
+	depth,
+	open,
+}: {
+	label: string | null;
+	value: unknown;
+	depth: number;
+	open: number;
+}) {
+	const entries = children(value);
+	if (entries === null) {
+		return (
+			<div className="whitespace-pre-wrap break-words ps-5">
+				<Label label={label} />
+				<Leaf value={value} />
+			</div>
+		);
+	}
+	return (
+		<details open={depth < open} className="group">
+			<summary className="flex cursor-pointer list-none items-center gap-1 rounded-sm hover:bg-hairline-soft [&::-webkit-details-marker]:hidden">
+				<ChevronRight
+					aria-hidden="true"
+					className="size-4 shrink-0 text-mute transition-transform group-open:rotate-90"
+				/>
+				<Label label={label} />
+				<span className="text-faint">{summary(value, entries.length)}</span>
+			</summary>
+			<div className="ms-2 border-hairline border-s ps-2">
+				{entries.map(([key, child]) => (
+					<Node key={key} label={key} value={child} depth={depth + 1} open={open} />
+				))}
+			</div>
+		</details>
+	);
+}
+
+function Label({ label }: { label: string | null }) {
+	if (label === null) return null;
+	return <span className="text-ink">{label}: </span>;
+}
+
+// A value with nothing under it, coloured by its kind.
+//
+// | value     | shows       | colour      |
+// | --------- | ----------- | ----------- |
+// | `"hi"`    | `"hi"`      | body grey   |
+// | `3`       | `3`         | accent blue |
+// | `true`    | `true`      | accent blue |
+// | `null`    | `null`      | faint       |
+function Leaf({ value }: { value: unknown }) {
+	if (typeof value === "string") return <span className="text-body">{JSON.stringify(value)}</span>;
+	if (value === null || value === undefined) return <span className="text-faint">null</span>;
+	return <span className="text-link">{String(value)}</span>;
+}
+
+// An object's or an array's entries, as [key, value] pairs (an array's keys its indexes);
+// `null` for any other value, which has none.
+//
+// | value          | entries                     |
+// | -------------- | --------------------------- |
+// | `{ a: 1 }`     | `[["a", 1]]`                |
+// | `["x", "y"]`   | `[["0", "x"], ["1", "y"]]`  |
+// | `"x"`, `null`  | `null`                      |
+export function children(value: unknown): [string, unknown][] | null {
+	if (Array.isArray(value)) return value.map((child, index) => [String(index), child]);
+	if (typeof value === "object" && value !== null) return Object.entries(value);
+	return null;
+}
+
+// What a folded object or array says of itself: `{3}` for an object of three keys, `[6]` for an
+// array of six items.
+function summary(value: unknown, count: number): string {
+	if (Array.isArray(value)) return `[${count}]`;
+	return `{${count}}`;
+}

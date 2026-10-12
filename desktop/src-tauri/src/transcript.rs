@@ -370,4 +370,41 @@ mod tests {
         assert_eq!(attempt.messages.len(), 1);
         assert_eq!(read(json!({ "attempts": "no" })), None);
     }
+
+    // Reads every transcript in a copy of a real database and prints what each attempt holds:
+    // for checking this against what Claude Code really streams. Left out of `cargo test`:
+    // `XSOCIAL_DB=/path/to/copy.db cargo test transcript -- --ignored --nocapture`
+    #[test]
+    #[ignore = "reads a real database"]
+    fn reads_the_transcripts_of_a_real_database() {
+        let path = std::env::var("XSOCIAL_DB").expect("XSOCIAL_DB names a copy of a database");
+        let db = crate::db::Database::open(path).unwrap();
+        let ids: Vec<String> = {
+            let connection = db.connection();
+            let mut statement = connection
+                .prepare("SELECT proposal_id FROM transcripts")
+                .unwrap();
+            let rows = statement.query_map([], |row| row.get(0)).unwrap();
+            rows.collect::<rusqlite::Result<_>>().unwrap()
+        };
+        assert!(!ids.is_empty(), "the database has no transcripts");
+        for id in ids {
+            let stored = db.transcripts().get(&id).unwrap().unwrap();
+            let transcript = read(stored).expect("a transcript in the stored shape");
+            for attempt in &transcript.attempts {
+                let tools = attempt
+                    .steps
+                    .iter()
+                    .filter(|step| matches!(step, Step::Tool { .. }))
+                    .count();
+                println!(
+                    "{id}: {:?}, {} steps ({tools} tools), {} messages, answer: {}",
+                    attempt.outcome,
+                    attempt.steps.len(),
+                    attempt.messages.len(),
+                    attempt.end.as_ref().is_some_and(|end| end.answer.is_some()),
+                );
+            }
+        }
+    }
 }

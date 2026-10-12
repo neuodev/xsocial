@@ -20,11 +20,17 @@ import { useAgent } from "@/hooks/agent";
 
 // One proposal: the lead's post or comment it answers, as the feed shows it, then what became of
 // it, which depends on its status.
+//
+// With the advanced setting on, the transcript's button sits at the end of the line above the
+// outcome; the line takes no room without it.
 export function Proposal({ card }: { card: ProposalCard }) {
 	return (
 		<article className="rounded-md border border-hairline bg-canvas-elevated p-5 shadow-whisper">
 			<Answered card={card} />
 			<div className="mt-5 border-hairline border-t pt-5">
+				<div className="flex justify-end">
+					<Transcript proposalId={card.proposal.id} />
+				</div>
 				<Outcome proposal={card.proposal} activity={card.activity} />
 			</div>
 		</article>
@@ -36,10 +42,9 @@ function Answered({ card }: { card: ProposalCard }) {
 	return <ActivityBody activity={card.activity} isNew={false} />;
 }
 
-// What became of a proposal, under the button to its transcript (shown only with the advanced
-// setting on): Claude's choices to review, the skeleton of those being written, why it failed,
-// what was declined, or what was approved and when it publishes. Shown on its own card here, and
-// folded under the activity's card in the feed (answer.tsx).
+// What became of a proposal, by its status: Claude's choices to review, the skeleton of those
+// being written, why it failed, what was declined, or what was approved and when it publishes.
+// Shown on its own card here, and folded under the activity's card in the feed (answer.tsx).
 export function Outcome({
 	proposal,
 	activity,
@@ -47,15 +52,6 @@ export function Outcome({
 	proposal: ProposalData;
 	activity: Activity | null;
 }) {
-	return (
-		<>
-			<Transcript proposalId={proposal.id} />
-			<ByStatus proposal={proposal} activity={activity} />
-		</>
-	);
-}
-
-function ByStatus({ proposal, activity }: { proposal: ProposalData; activity: Activity | null }) {
 	if (proposal.status === "proposed") {
 		return <Review proposal={proposal} draft={revisionDraft(proposal, activity)} />;
 	}
