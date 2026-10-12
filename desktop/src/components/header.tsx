@@ -5,7 +5,7 @@ import { useState } from "react";
 import { api, attempt, type Status } from "@/api";
 import type { Loaded } from "@/hooks/command";
 
-export const TABS = ["activity", "proposals", "leads", "runs", "settings"] as const;
+export const TABS = ["activity", "proposals", "leads", "runs", "analytics", "settings"] as const;
 export type Tab = (typeof TABS)[number];
 
 const TAB_LABELS: Record<Tab, string> = {
@@ -13,6 +13,7 @@ const TAB_LABELS: Record<Tab, string> = {
 	proposals: "Proposals",
 	leads: "Leads",
 	runs: "Runs",
+	analytics: "Analytics",
 	settings: "Settings",
 };
 

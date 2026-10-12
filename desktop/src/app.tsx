@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 
 import { api, type Status } from "@/api";
 import { AgentPanel, type AgentState, CLOSED } from "@/components/agent/panel";
+import { Analytics } from "@/components/analytics/analytics";
 import { Activity } from "@/components/feed/feed";
 import { Header, type Tab } from "@/components/header";
 import { Leads } from "@/components/leads/leads";
@@ -69,6 +70,7 @@ function Screen({
 	if (tab === "proposals") return <Proposals app={status} />;
 	if (tab === "leads") return <Leads />;
 	if (tab === "runs") return <Runs status={status} />;
+	if (tab === "analytics") return <Analytics />;
 	if (tab === "settings") return <Settings status={status} onChanged={onSettingsChanged} />;
 	return <Activity status={status} onTab={onTab} />;
 }

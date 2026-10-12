@@ -18,7 +18,7 @@ export type Series = {
 	name: string;
 	values: readonly number[];
 	style: "area" | "line";
-	tone: "link" | "mute" | "warning";
+	tone: "link" | "mute" | "warning" | "error";
 };
 
 // Each tone's colour, as the theme's CSS variable, so a chart follows light and dark mode.
@@ -26,18 +26,21 @@ const COLORS: Record<Series["tone"], string> = {
 	link: "var(--color-link)",
 	mute: "var(--color-mute)",
 	warning: "var(--color-warning)",
+	error: "var(--color-error)",
 };
 
 const DOTS: Record<Series["tone"], string> = {
 	link: "bg-link",
 	mute: "bg-mute",
 	warning: "bg-warning",
+	error: "bg-error",
 };
 
 const SWATCHES: Record<Series["tone"], string> = {
 	link: "border-link",
 	mute: "border-mute",
 	warning: "border-warning",
+	error: "border-error",
 };
 
 // A line chart drawn by Recharts in DESIGN.md's manner: smooth lines on a bare plot, the legend
