@@ -1,21 +1,65 @@
 import { ChevronRight } from "lucide-react";
+import { useState } from "react";
 
-// Any JSON value as a tree to read and fold, in Geist Mono:
+// Any JSON value as a tree to read and fold, in Geist Mono, under Expand all and Collapse all:
 //
+//                                         Expand all · Collapse all
 //   ▾ {3}
 //       type: "object"
 //     ▸ properties: {6}
 //       required: [6] ▸
 //
-// Objects and arrays fold and unfold on a click (the browser's own <details>, so no state is
-// kept), showing how many entries they hold while folded. The first `open` levels start
-// unfolded, the deeper ones folded, so a large document opens readable. Strings are the body
-// grey, numbers and booleans the accent blue, null faint.
+// Objects and arrays fold and unfold on a click (the browser's own <details>), showing how many
+// entries they hold while folded. The first `open` levels start unfolded, the deeper ones
+// folded, so a large document opens readable. Expand all unfolds every level, Collapse all folds
+// them all: the tree is drawn again with every level open or shut, over whatever was folded by
+// hand. Strings are the body grey, numbers and booleans the accent blue, null faint. A value
+// with nothing to fold (a string, a number) shows without the buttons.
 export function Json({ value, open = 1 }: { value: unknown; open?: number }) {
+	// How many levels are open, and a count that changes with each button, drawing the tree
+	// again (`key`) so the buttons win over what was folded by hand.
+	const [levels, setLevels] = useState({ open, drawn: 0 });
+	const show = (next: number) => setLevels(({ drawn }) => ({ open: next, drawn: drawn + 1 }));
 	return (
-		<div className="overflow-x-auto font-mono text-body-sm">
-			<Node label={null} value={value} depth={0} open={open} />
+		<div className="flex flex-col gap-1">
+			<FoldAll
+				value={value}
+				onExpand={() => show(Number.POSITIVE_INFINITY)}
+				onCollapse={() => show(0)}
+			/>
+			<div className="overflow-x-auto font-mono text-body-sm">
+				<Node key={levels.drawn} label={null} value={value} depth={0} open={levels.open} />
+			</div>
 		</div>
+	);
+}
+
+// "Expand all · Collapse all", at the end of the line above the tree; nothing for a value with
+// nothing to fold.
+function FoldAll({
+	value,
+	onExpand,
+	onCollapse,
+}: {
+	value: unknown;
+	onExpand: () => void;
+	onCollapse: () => void;
+}) {
+	if (children(value) === null) return null;
+	return (
+		<div className="flex justify-end gap-2 text-body-sm text-faint">
+			<FoldButton label="Expand all" onClick={onExpand} />
+			<span aria-hidden="true">·</span>
+			<FoldButton label="Collapse all" onClick={onCollapse} />
+		</div>
+	);
+}
+
+function FoldButton({ label, onClick }: { label: string; onClick: () => void }) {
+	return (
+		<button type="button" className="cursor-pointer text-mute hover:text-ink" onClick={onClick}>
+			{label}
+		</button>
 	);
 }
 
