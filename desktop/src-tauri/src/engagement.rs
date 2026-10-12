@@ -984,7 +984,11 @@ pub async fn write(db: &Database, knowledge: &Knowledge, proposal_id: &str) -> R
             tools: !summary.is_empty(),
         },
     };
-    let proposed = ask_until_read(&request, &checks, summarize).await?;
+    let (proposed, attempts) = ask_until_read(&request, &checks, summarize).await;
+    // Kept first, so a proposal that failed has its transcript too: that is when it is read.
+    db.transcripts()
+        .save(&proposal.id, &transcript(&request, attempts))?;
+    let proposed = proposed?;
     // Stored before the choices, so the post's card shows them by the time they are proposed.
     if let Some(summary) = &proposed.summary {
         db.activities().summarize(&activity.id, summary)?;
@@ -1043,21 +1047,69 @@ pub fn plan(suggestion: Option<&Suggestion>, auto: Auto) -> Option<Plan> {
 const ATTEMPTS: usize = 2;
 
 // Asks Claude until [`read`] accepts its answer, at most ATTEMPTS times. Claude not answering at
-// all (not installed, not signed in) fails at once: asking again would not change it.
+// all (not installed, not signed in, too slow) fails at once: asking again would not change it.
+// Returns the outcome with every attempt made, each with all Claude streamed ([`attempt`]),
+// whatever the outcome.
 async fn ask_until_read(
     request: &Request<'_>,
     checks: &[Check],
     summarize: bool,
-) -> Result<Proposed, Error> {
+) -> (Result<Proposed, Error>, Vec<Value>) {
+    let mut attempts = Vec::new();
     let mut refused = String::new();
     for _ in 0..ATTEMPTS {
-        let answer = agent::ask(request).await.map_err(Error::Agent)?;
+        let asked = agent::ask(request).await;
+        let answer = match asked.answer {
+            Ok(answer) => answer,
+            Err(error) => {
+                attempts.push(attempt(asked.messages, "failed", Some(&error.to_string())));
+                return (Err(Error::Agent(error)), attempts);
+            }
+        };
         match read(answer, checks, summarize) {
-            Ok(proposed) => return Ok(proposed),
-            Err(reason) => refused = reason,
+            Ok(proposed) => {
+                attempts.push(attempt(asked.messages, "accepted", None));
+                return (Ok(proposed), attempts);
+            }
+            Err(reason) => {
+                attempts.push(attempt(asked.messages, "refused", Some(&reason)));
+                refused = reason;
+            }
         }
     }
-    Err(Error::Unreadable(refused))
+    (Err(Error::Unreadable(refused)), attempts)
+}
+
+/// One time Claude was asked, as the transcript keeps it: how it ended, `accepted`, `refused`
+/// (by [`read`]) or `failed` (Claude did not answer), with why, and every message it streamed.
+///
+/// ```json
+/// { "outcome": "refused", "reason": "choice 2 breaks noPitch: asks for a call",
+///   "messages": [{ "type": "system", … }, { "type": "assistant", … }, { "type": "result", … }] }
+/// ```
+fn attempt(messages: Vec<Value>, outcome: &str, reason: Option<&str>) -> Value {
+    json!({ "outcome": outcome, "reason": reason, "messages": messages })
+}
+
+/// Everything about writing one proposal, for the user to see what Claude was given and did:
+/// the system prompt, the question, the schema its answer had to match, what it could read
+/// (its tools and the user's folders), and each attempt with all its messages, tool calls and
+/// their results included. Kept whether the proposal was written or failed.
+///
+/// ```json
+/// { "system": "You decide how …", "prompt": "# The lead …", "schema": { … },
+///   "tools": ["Read", "Grep", "Glob"], "folders": ["/Users/jane/Notes"],
+///   "attempts": [{ "outcome": "accepted", "reason": null, "messages": [ … ] }] }
+/// ```
+pub fn transcript(request: &Request<'_>, attempts: Vec<Value>) -> Value {
+    json!({
+        "system": request.system,
+        "prompt": request.prompt,
+        "schema": request.schema,
+        "tools": request.reading.tool_names(),
+        "folders": request.reading.folders,
+        "attempts": attempts,
+    })
 }
 
 #[cfg(test)]
@@ -1559,6 +1611,46 @@ mod tests {
         for case in cases {
             assert!(read(case.clone(), &checks, false).is_err(), "{case}");
         }
+    }
+
+    #[test]
+    fn keeps_everything_claude_was_given_and_each_attempt() {
+        let schema = json!({ "type": "object" });
+        let folders = [std::path::PathBuf::from("/Users/jane/Notes")];
+        let request = Request {
+            system: "You decide how …",
+            prompt: "# The lead",
+            schema: &schema,
+            reading: Reading {
+                workspace: std::path::Path::new("/app/knowledge"),
+                folders: &folders,
+                tools: true,
+            },
+        };
+        let attempts = vec![
+            attempt(
+                vec![json!({ "type": "result" })],
+                "refused",
+                Some("choice 2 breaks noPitch"),
+            ),
+            attempt(vec![json!({ "type": "result" })], "accepted", None),
+        ];
+
+        let kept = transcript(&request, attempts);
+
+        assert_eq!(kept["system"], "You decide how …");
+        assert_eq!(kept["prompt"], "# The lead");
+        assert_eq!(kept["schema"], schema);
+        assert_eq!(kept["tools"], json!(["Read", "Grep", "Glob"]));
+        assert_eq!(kept["folders"], json!(["/Users/jane/Notes"]));
+        assert_eq!(
+            kept["attempts"],
+            json!([
+                { "outcome": "refused", "reason": "choice 2 breaks noPitch",
+                  "messages": [{ "type": "result" }] },
+                { "outcome": "accepted", "reason": null, "messages": [{ "type": "result" }] },
+            ])
+        );
     }
 
     #[test]

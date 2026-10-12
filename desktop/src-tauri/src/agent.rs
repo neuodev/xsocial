@@ -51,6 +51,14 @@ pub struct Reading<'a> {
 const READ_TOOLS: &str = "Read,Grep,Glob";
 
 impl Reading<'_> {
+    /// The tools Claude gets: the three that read, or none. E.g. `["Read", "Grep", "Glob"]`.
+    pub fn tool_names(&self) -> Vec<&'static str> {
+        if !self.tools {
+            return Vec::new();
+        }
+        READ_TOOLS.split(',').collect()
+    }
+
     // The arguments that give Claude these tools and folders.
     fn arguments(&self) -> Vec<String> {
         let tools = if self.tools { READ_TOOLS } else { "" };
@@ -239,7 +247,9 @@ pub fn arguments(request: &Request) -> Vec<String> {
         "--json-schema",
     ]
     .map(str::to_string);
-    ["--print", "--output-format", "json"]
+    // Streamed, one JSON message per line, so every message and tool call is kept ([`ask`]),
+    // not only the answer; print mode streams only with `--verbose`.
+    ["--print", "--output-format", "stream-json", "--verbose"]
         .map(str::to_string)
         .into_iter()
         .chain(reading)
@@ -248,8 +258,8 @@ pub fn arguments(request: &Request) -> Vec<String> {
         .collect()
 }
 
-/// What Claude Code prints in `--output-format json`; serde ignores its many other fields
-/// (usage, cost, timings).
+/// The last message Claude Code streams, `{"type": "result", …}`; serde ignores its many other
+/// fields (usage, cost, timings).
 #[derive(Deserialize)]
 struct Outcome {
     is_error: bool,
@@ -259,19 +269,33 @@ struct Outcome {
     structured_output: Option<Value>,
 }
 
-/// Reads Claude Code's output into the answer the schema asked for.
+/// One line Claude Code streamed, as kept: its JSON message, or, for a line that is not JSON (a
+/// stray warning), the line as a string, so nothing it said is lost.
 ///
-/// | output                                                     | result                    |
-/// | ---------------------------------------------------------- | ------------------------- |
-/// | `{"is_error": false, "structured_output": {"text": "hi"}}` | `Ok({"text": "hi"})`      |
-/// | `{"is_error": true, "result": "Not logged in"}`            | `Err(Failed("Not logged in"))` |
-/// | `{"is_error": false, "result": "hi"}` (no structured answer) | `Err(Unreadable)`       |
-/// | `Error: unknown option` (not JSON)                         | `Err(Unreadable)`         |
-pub fn read(stdout: &[u8]) -> Result<Value, Error> {
-    let outcome: Outcome = serde_json::from_slice(stdout).map_err(|error| {
-        let text = String::from_utf8_lossy(stdout);
-        Error::Unreadable(format!("{error}: {}", text.trim()))
-    })?;
+/// | line                                 | kept as                                  |
+/// | ------------------------------------ | ---------------------------------------- |
+/// | `{"type":"system","subtype":"init"}` | `{"type": "system", "subtype": "init"}`  |
+/// | `Warning: low disk space`            | `"Warning: low disk space"`              |
+pub fn message(line: &str) -> Value {
+    serde_json::from_str(line).unwrap_or_else(|_| Value::String(line.to_string()))
+}
+
+/// Reads the streamed messages into the answer the schema asked for, from the last `result`
+/// message, which ends every run Claude Code finishes.
+///
+/// | last `result` message                                        | answer                         |
+/// | ------------------------------------------------------------ | ------------------------------ |
+/// | `{"is_error": false, "structured_output": {"text": "hi"}}`   | `Ok({"text": "hi"})`           |
+/// | `{"is_error": true, "result": "Not logged in"}`              | `Err(Failed("Not logged in"))` |
+/// | `{"is_error": false, "result": "hi"}` (no structured answer) | `Err(Unreadable)`              |
+/// | none: it stopped early, or printed no JSON                   | `Err(Unreadable)`              |
+pub fn read(messages: &[Value]) -> Result<Value, Error> {
+    let last = messages
+        .iter()
+        .rfind(|message| message["type"] == "result")
+        .ok_or_else(|| Error::Unreadable("it ended without a result".to_string()))?;
+    let outcome = Outcome::deserialize(last)
+        .map_err(|error| Error::Unreadable(format!("{error}: {last}")))?;
     if outcome.is_error {
         let reason = outcome
             .result
@@ -283,15 +307,29 @@ pub fn read(stdout: &[u8]) -> Result<Value, Error> {
         .ok_or_else(|| Error::Unreadable("it answered in text, not the JSON asked for".to_string()))
 }
 
-/// Asks Claude one question and returns its answer, which matches `request.schema`.
-pub async fn ask(request: &Request<'_>) -> Result<Value, Error> {
-    let output = print(
+/// One question asked: Claude's answer, which matches `request.schema`, or why there is none;
+/// and every message it streamed on the way (its setup, its text, each tool it called and what
+/// that returned, and the result), kept whatever the outcome, for the user to see what it did.
+pub struct Asked {
+    pub answer: Result<Value, Error>,
+    pub messages: Vec<Value>,
+}
+
+/// Asks Claude one question. Each message is kept as it streams ([`converse`]), so a question
+/// that times out still has everything Claude did until then.
+pub async fn ask(request: &Request<'_>) -> Asked {
+    let mut messages = Vec::new();
+    let keep = |line: &str| messages.push(message(line));
+    let ended = converse(
         &arguments(request),
         request.prompt,
         request.reading.workspace,
+        keep,
     )
-    .await?;
-    read(&output.stdout).map_err(|error| with_stderr(error, &output.stderr))
+    .await;
+    let answer =
+        ended.and_then(|stderr| read(&messages).map_err(|error| with_stderr(error, &stderr)));
+    Asked { answer, messages }
 }
 
 /// Which Claude Code session a chat message goes to: a new one, under an id the app chose and
@@ -466,52 +504,70 @@ fn result_text(content: &Value) -> String {
 /// while answering, which change the app as it goes; `on_event` hears of each call as it starts
 /// and ends, so the window can show the work as it happens.
 pub async fn reply(turn: &Turn<'_>, mut on_event: impl FnMut(Event)) -> Result<String, Error> {
-    tokio::time::timeout(TIMEOUT, async {
-        let mut child = spawn(&turn_arguments(turn), turn.prompt, turn.reading.workspace).await?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| Error::Launch(io::Error::other("no stdout to read the answer from")))?;
-        let mut lines = BufReader::new(stdout).lines();
-        let mut answer = None;
-        while let Some(line) = lines.next_line().await.map_err(Error::Launch)? {
-            for event in read_events(&line)? {
-                match event {
-                    Event::Answered(text) => answer = Some(text),
-                    event => on_event(event),
-                }
-            }
-        }
-        let output = child.wait_with_output().await.map_err(Error::Launch)?;
-        answer.ok_or_else(|| {
-            with_stderr(
-                Error::Unreadable("it ended without answering".to_string()),
-                &output.stderr,
-            )
-        })
+    // What the stream held: the answer, or Claude Code's own error, reported once it ends.
+    let mut answer = None;
+    let mut failed = None;
+    let hear = |line: &str| match read_events(line) {
+        Ok(events) => events.into_iter().for_each(|event| match event {
+            Event::Answered(text) => answer = Some(text),
+            event => on_event(event),
+        }),
+        Err(error) => failed = Some(error),
+    };
+    let stderr = converse(
+        &turn_arguments(turn),
+        turn.prompt,
+        turn.reading.workspace,
+        hear,
+    )
+    .await?;
+    if let Some(error) = failed {
+        return Err(error);
+    }
+    answer.ok_or_else(|| {
+        with_stderr(
+            Error::Unreadable("it ended without answering".to_string()),
+            &stderr,
+        )
     })
-    .await
-    .map_err(|_| Error::TimedOut)?
 }
 
-// Runs `claude` in print mode with these arguments, writes `prompt` to its stdin, and waits for
-// it to finish, at most TIMEOUT.
-async fn print(
+// The one place `claude` is talked to, for a question ([`ask`]) and a chat reply ([`reply`])
+// alike, at most TIMEOUT: starts it with these arguments, writes `prompt` to it, hands `on_line`
+// each line it prints as it prints it (a question keeps them; a reply turns them into events),
+// and waits for it to end. Returns what it wrote to stderr, which only says more when it failed
+// before printing its JSON (see `with_stderr`). Giving up on a timeout drops the process, which
+// stops it (`kill_on_drop`).
+async fn converse(
     arguments: &[String],
     prompt: &str,
     workspace: &Path,
-) -> Result<std::process::Output, Error> {
-    let child = spawn(arguments, prompt, workspace).await?;
-    tokio::time::timeout(TIMEOUT, child.wait_with_output())
+    mut on_line: impl FnMut(&str),
+) -> Result<Vec<u8>, Error> {
+    let mut child = spawn(arguments, prompt, workspace).await?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| Error::Launch(io::Error::other("no stdout to read the answer from")))?;
+    let mut lines = BufReader::new(stdout).lines();
+    let streamed = async {
+        while let Some(line) = lines.next_line().await? {
+            on_line(&line);
+        }
+        Ok::<(), io::Error>(())
+    };
+    tokio::time::timeout(TIMEOUT, streamed)
         .await
         .map_err(|_| Error::TimedOut)?
-        .map_err(Error::Launch)
+        .map_err(Error::Launch)?;
+    let output = child.wait_with_output().await.map_err(Error::Launch)?;
+    Ok(output.stderr)
 }
 
-// Starts `claude` with these arguments and writes `prompt` to its stdin, for the caller to read
-// its output, all at once (print) or as it streams (reply). From the app's knowledge folder
-// (`workspace`), so no project's files or CLAUDE.md come in and the only files at hand are the
-// material; a chat's sessions are kept under that folder, which stays put between runs.
+// Starts `claude` with these arguments and writes `prompt` to its stdin, for `converse` to read
+// its output as it streams. From the app's knowledge folder (`workspace`), so no project's files
+// or CLAUDE.md come in and the only files at hand are the material; a chat's sessions are kept
+// under that folder, which stays put between runs.
 async fn spawn(arguments: &[String], prompt: &str, workspace: &Path) -> Result<Child, Error> {
     let program = locate().ok_or(Error::NotInstalled)?;
     let mut child = Command::new(program)
@@ -625,7 +681,8 @@ mod tests {
             [
                 "--print",
                 "--output-format",
-                "json",
+                "stream-json",
+                "--verbose",
                 "--tools",
                 "",
                 "--strict-mcp-config",
@@ -661,7 +718,7 @@ mod tests {
         let found = arguments(&request);
 
         assert_eq!(
-            found.get(3..10),
+            found.get(4..11),
             Some(
                 [
                     "--tools",
@@ -797,20 +854,39 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_structured_answer() {
-        // Trimmed from a real run of Claude Code 2.1.285.
-        let stdout = br#"{"type":"result","subtype":"success","is_error":false,
-            "result":"{\"text\":\"hi\"}","session_id":"600b19f8","total_cost_usd":0.003,
-            "structured_output":{"text":"hi"}}"#;
+    fn keeps_each_streamed_line_as_its_message() {
+        assert_eq!(
+            message(r#"{"type":"system","subtype":"init"}"#),
+            json!({ "type": "system", "subtype": "init" })
+        );
+        assert_eq!(
+            message("Warning: low disk space"),
+            json!("Warning: low disk space")
+        );
+    }
 
-        assert_eq!(read(stdout).unwrap(), json!({ "text": "hi" }));
+    #[test]
+    fn reads_the_structured_answer_from_the_last_result() {
+        // Trimmed from a real run of Claude Code: the setup, the answer as a tool call, then
+        // the result.
+        let messages = [
+            message(r#"{"type":"system","subtype":"init","tools":[]}"#),
+            message(
+                r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"StructuredOutput","input":{"text":"hi"}}]}}"#,
+            ),
+            message(
+                r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.003,"structured_output":{"text":"hi"}}"#,
+            ),
+        ];
+
+        assert_eq!(read(&messages).unwrap(), json!({ "text": "hi" }));
     }
 
     #[test]
     fn reports_claude_codes_own_error() {
-        let stdout = br#"{"is_error":true,"result":"Not logged in \u00b7 Please run /login"}"#;
+        let stdout = r#"{"type":"result","is_error":true,"result":"Not logged in \u00b7 Please run /login"}"#;
 
-        let error = read(stdout).unwrap_err();
+        let error = read(&[message(stdout)]).unwrap_err();
 
         assert_eq!(
             error.to_string(),
@@ -819,12 +895,17 @@ mod tests {
     }
 
     #[test]
-    fn refuses_an_answer_in_text_or_not_json() {
-        let text = br#"{"is_error":false,"result":"hi"}"#;
-        assert!(matches!(read(text), Err(Error::Unreadable(_))));
+    fn refuses_an_answer_in_text_or_a_run_without_a_result() {
+        let text = [message(
+            r#"{"type":"result","is_error":false,"result":"hi"}"#,
+        )];
+        assert!(matches!(read(&text), Err(Error::Unreadable(_))));
 
-        let garbage = b"error: unknown option '--json-schema'";
-        assert!(matches!(read(garbage), Err(Error::Unreadable(_))));
+        let cut_short = [
+            message(r#"{"type":"system","subtype":"init"}"#),
+            message("error: unknown option '--json-schema'"),
+        ];
+        assert!(matches!(read(&cut_short), Err(Error::Unreadable(_))));
     }
 
     // Runs the real `claude`, on the plan of whoever runs it, so it is left out of `cargo test`.
@@ -849,8 +930,18 @@ mod tests {
             },
         };
 
-        let answer = ask(&request).await.unwrap();
+        let asked = ask(&request).await;
+        let answer = asked.answer.unwrap();
 
         assert!(answer["word"].is_string(), "{answer}");
+        // Every message was kept, from the setup to the result.
+        assert_eq!(
+            asked.messages.first().map(|first| &first["type"]),
+            Some(&json!("system"))
+        );
+        assert_eq!(
+            asked.messages.last().map(|last| &last["type"]),
+            Some(&json!("result"))
+        );
     }
 }

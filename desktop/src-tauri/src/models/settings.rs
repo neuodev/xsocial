@@ -20,6 +20,7 @@ enum Setting {
     CommentsBudget,
     AutoReact,
     AutoRepost,
+    Advanced,
 }
 
 text_enum!(Setting {
@@ -33,6 +34,7 @@ text_enum!(Setting {
     CommentsBudget => "comments-budget",
     AutoReact => "auto-react",
     AutoRepost => "auto-repost",
+    Advanced => "advanced",
 });
 
 /// The items one run may collect from one source until the user sets another budget: 100 posts
@@ -162,6 +164,16 @@ impl<'a> Settings<'a> {
 
     pub fn set_auto_repost(&self, enabled: bool) -> rusqlite::Result<()> {
         self.set(Setting::AutoRepost, if enabled { "true" } else { "false" })
+    }
+
+    /// Whether the window shows its advanced views, such as what Claude was given and did for
+    /// each proposal. Off until turned on: they are for looking under the hood.
+    pub fn advanced(&self) -> rusqlite::Result<bool> {
+        Ok(self.get(Setting::Advanced)?.as_deref() == Some("true"))
+    }
+
+    pub fn set_advanced(&self, enabled: bool) -> rusqlite::Result<()> {
+        self.set(Setting::Advanced, if enabled { "true" } else { "false" })
     }
 
     /// The most items one run may collect from `source`, across every lead: [`DEFAULT_BUDGET`]
@@ -305,6 +317,15 @@ mod tests {
         db.settings().set_auto_react(false).unwrap();
         assert!(!db.settings().auto_react().unwrap());
         assert!(db.settings().auto_repost().unwrap());
+    }
+
+    #[test]
+    fn shows_the_advanced_views_only_once_turned_on() {
+        let db = Database::open_in_memory().unwrap();
+        assert!(!db.settings().advanced().unwrap());
+
+        db.settings().set_advanced(true).unwrap();
+        assert!(db.settings().advanced().unwrap());
     }
 
     #[test]

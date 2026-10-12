@@ -17,6 +17,7 @@ pub mod proposals;
 pub mod runs;
 pub mod scrapes;
 pub mod settings;
+pub mod transcripts;
 pub mod usage;
 
 use crate::db::Database;
@@ -64,6 +65,10 @@ impl Database {
 
     pub fn settings(&self) -> settings::Settings<'_> {
         settings::Settings::new(self)
+    }
+
+    pub fn transcripts(&self) -> transcripts::Transcripts<'_> {
+        transcripts::Transcripts::new(self)
     }
 
     pub fn usage(&self) -> usage::Usages<'_> {

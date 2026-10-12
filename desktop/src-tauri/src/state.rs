@@ -10,6 +10,7 @@ use std::sync::Arc;
 use chrono::{DateTime, Days, Local, NaiveDate, NaiveTime};
 use schemars::JsonSchema;
 use serde::{Serialize, Serializer};
+use serde_json::Value;
 
 use crate::assistant::{Assistant, Busy};
 use crate::budget::{self, Day};
@@ -170,6 +171,8 @@ pub struct Status {
     /// on its own the ones it suggests reposting; each paced like the comments.
     pub auto_react: bool,
     pub auto_repost: bool,
+    /// Whether the window shows its advanced views, such as a proposal's transcript.
+    pub advanced: bool,
     /// How many approved comments wait to be published.
     pub queued: i64,
     /// How many leads are being monitored.
@@ -447,6 +450,7 @@ impl AppState {
             collect_comments: self.db.settings().collect_comments()?,
             auto_react: self.db.settings().auto_react()?,
             auto_repost: self.db.settings().auto_repost()?,
+            advanced: self.db.settings().advanced()?,
             posts_budget: self.db.settings().budget(Source::Posts)?,
             comments_budget: self.db.settings().budget(Source::Comments)?,
             publora_key_hint: self.db.settings().publora_key_hint()?,
@@ -548,6 +552,14 @@ impl AppState {
         if !enabled {
             self.db.proposals().unplan_all(PlanAction::Repost)?;
         }
+        (self.notify)();
+        Ok(())
+    }
+
+    /// Shows or hides the window's advanced views, such as a proposal's transcript. Only what
+    /// the window shows changes: transcripts are kept either way.
+    pub fn set_advanced(&self, enabled: bool) -> Result<(), Error> {
+        self.db.settings().set_advanced(enabled)?;
         (self.notify)();
         Ok(())
     }
@@ -733,6 +745,13 @@ impl AppState {
                 Ok(ProposalCard { proposal, activity })
             })
             .collect()
+    }
+
+    /// What Claude was given and did while writing a proposal (src/engagement.rs, `transcript`):
+    /// the system prompt, the question, the schema, its tools and every message of each attempt.
+    /// `None` when it has none: still being written, or written before transcripts were kept.
+    pub fn proposal_transcript(&self, id: &str) -> Result<Option<Value>, Error> {
+        Ok(self.db.transcripts().get(id)?)
     }
 
     /// The proposal answering an activity, with its choices; `None` when it has none.

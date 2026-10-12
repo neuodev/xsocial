@@ -12,6 +12,7 @@
 use std::sync::Arc;
 
 use serde::Deserialize;
+use serde_json::Value;
 use tauri::{AppHandle, State};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
@@ -331,6 +332,21 @@ pub async fn set_auto_react(state: State<'_, Arc<AppState>>, enabled: bool) -> R
 #[tauri::command]
 pub async fn set_auto_repost(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<()> {
     state.set_auto_repost(enabled)
+}
+
+/// Shows or hides the advanced views, such as a proposal's transcript.
+#[tauri::command]
+pub async fn set_advanced(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<()> {
+    state.set_advanced(enabled)
+}
+
+/// What Claude was given and did while writing a proposal, as JSON; null when it has none.
+#[tauri::command]
+pub async fn proposal_transcript(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+) -> Result<Option<Value>> {
+    state.proposal_transcript(&id)
 }
 
 /// Sets a source's budget: the most items one run may collect across every lead.

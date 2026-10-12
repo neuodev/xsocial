@@ -331,6 +331,12 @@ pub struct SuggestArgs {
 
 // Tool results. Each is an object, as MCP's structured results must be.
 
+/// A proposal's transcript, its shape in src/engagement.rs (`transcript`).
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Transcript {
+    pub transcript: serde_json::Value,
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Leads {
     pub leads: Vec<Lead>,
@@ -789,6 +795,37 @@ impl Server {
     }
 
     #[tool(
+        description = "Shows or hides the window's advanced views, such as the button that opens a proposal's transcript. Only when the user asks."
+    )]
+    async fn set_advanced(
+        &self,
+        Parameters(args): Parameters<CommentsArgs>,
+    ) -> Result<Json<Done>, String> {
+        self.state.set_advanced(args.enabled).map_err(message)?;
+        Ok(done("Saved."))
+    }
+
+    #[tool(
+        description = "What the AI engine was given and did while writing a proposal: the system prompt, the question, the schema of its answer, the tools and folders it could read, and each attempt (accepted, refused or failed, with why) with every message it streamed, tool calls and their results included. Use it to explain why a proposal came out as it did or failed. Large: the files it read are in it."
+    )]
+    async fn get_proposal_transcript(
+        &self,
+        Parameters(args): Parameters<ProposalArgs>,
+    ) -> Result<Json<Transcript>, String> {
+        match self
+            .state
+            .proposal_transcript(&args.proposal_id)
+            .map_err(message)?
+        {
+            Some(transcript) => Ok(Json(Transcript { transcript })),
+            None => Err(format!(
+                "proposal {} has no transcript: still being written, or written before transcripts were kept",
+                args.proposal_id
+            )),
+        }
+    }
+
+    #[tool(
         description = "Sets the budget of a source (posts or comments): the most items one run may collect from it across every lead, enforced by Apify, from the next run on. Each item is billed (about $2 per 1,000), so only when the user asks."
     )]
     async fn set_budget(
@@ -1162,6 +1199,8 @@ mod tests {
             "set_collect_comments",
             "set_auto_react",
             "set_auto_repost",
+            "set_advanced",
+            "get_proposal_transcript",
             "set_budget",
             "download_chrome_extension",
             "check_extension",
