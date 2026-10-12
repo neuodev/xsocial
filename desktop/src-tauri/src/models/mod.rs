@@ -164,7 +164,7 @@ mod tests {
         let values = |name: &str| defs[name]["enum"].clone();
 
         assert_eq!(
-            values("xsocial_lib::models::proposals::Kind"),
+            values("xsocial_lib::models::proposals::kinds::Kind"),
             serde_json::json!(["comment", "reply"])
         );
         assert_eq!(

@@ -61,32 +61,32 @@ pub async fn proposal(state: State<'_, Arc<AppState>>, id: String) -> Result<Opt
     state.proposal_card(&id)
 }
 
-/// Approves a proposal with `text`, queued a random gap after the others, or due at once with
-/// `now`.
+/// Approves a proposal: its reaction, repost and comment (`text`; null for a post without
+/// comments) each queued a random gap after the one before, or all sent at once with `now`.
 #[tauri::command]
 pub async fn approve_proposal(
     state: State<'_, Arc<AppState>>,
     id: String,
-    text: String,
+    text: Option<String>,
     now: bool,
 ) -> Result<Proposal> {
-    state.approve_proposal(&id, &text, now).await
+    state.approve_proposal(&id, text.as_deref(), now).await
 }
 
-/// Takes a queued comment back to review, before it is published.
+/// Takes a queued proposal back to review, before it is published.
 #[tauri::command]
 pub async fn cancel_proposal(state: State<'_, Arc<AppState>>, id: String) -> Result<Proposal> {
     state.cancel_proposal(&id)
 }
 
-/// Publishes a queued comment on LinkedIn now, before its time.
+/// Sends what a queued proposal has left on LinkedIn now, before its time.
 #[tauri::command]
 pub async fn publish_proposal_now(state: State<'_, Arc<AppState>>, id: String) -> Result<Proposal> {
     state.publish_proposal_now(&id).await
 }
 
-/// Reacts to the lead's post a proposal answers, on LinkedIn at once, in place of any reaction
-/// given before.
+/// The reaction the lead's post gets: in review, the one approving it gives; on a settled post,
+/// given at once.
 #[tauri::command]
 pub async fn react_proposal(
     state: State<'_, Arc<AppState>>,
@@ -96,16 +96,28 @@ pub async fn react_proposal(
     state.react_proposal(&id, reaction).await
 }
 
-/// Takes back the user's reaction to the lead's post a proposal answers.
+/// Takes back the reaction given to a settled post.
 #[tauri::command]
 pub async fn unreact_proposal(state: State<'_, Arc<AppState>>, id: String) -> Result<Proposal> {
     state.unreact_proposal(&id).await
 }
 
-/// Reposts the lead's post a proposal answers, on LinkedIn at once.
+/// Reposts the lead's post: in review, once approved; on a settled post, at once.
 #[tauri::command]
 pub async fn repost_proposal(state: State<'_, Arc<AppState>>, id: String) -> Result<Proposal> {
     state.repost_proposal(&id).await
+}
+
+/// Takes the repost out of a post in review.
+#[tauri::command]
+pub async fn unrepost_proposal(state: State<'_, Arc<AppState>>, id: String) -> Result<Proposal> {
+    state.unrepost_proposal(&id)
+}
+
+/// Removes the comments of a post in review, so approving it sends no comment.
+#[tauri::command]
+pub async fn remove_comment(state: State<'_, Arc<AppState>>, id: String) -> Result<Proposal> {
+    state.remove_comment(&id)
 }
 
 #[tauri::command]

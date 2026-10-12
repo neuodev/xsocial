@@ -160,8 +160,8 @@ const StatusSchema = z.strictObject({
 	launchAtLogin: z.boolean(),
 	// Whether runs collect the leads' comments as well as their posts; off until turned on.
 	collectComments: z.boolean(),
-	// Whether the app reacts on its own to the posts Xsocial suggests reacting to, and reposts the
-	// ones it suggests reposting; each paced in the queue with the comments.
+	// Whether the app gives every post its suggested reaction on its own, and reposts the ones
+	// Xsocial suggests reposting, before the user approves; each paced in the queue.
 	autoReact: z.boolean(),
 	autoRepost: z.boolean(),
 	// Whether the window shows its advanced views, such as a proposal's transcript.
@@ -393,18 +393,17 @@ const ChoiceSchema = z.strictObject({
 
 export type Choice = z.infer<typeof ChoiceSchema>;
 
-// What Xsocial suggests doing with a post, and why: a union tagged by `action`, each shape
-// closed, so a reaction comes only with "react". Mirrors `Suggestion` in
-// src-tauri/src/models/proposals.rs:
+// What Xsocial suggests doing with a post, and why: always a reaction, then "none" more, a
+// "repost" or a "comment". Mirrors `Suggestion` in src-tauri/src/models/proposals.rs:
 //
-//   { action: "react", reaction: "celebrate", reason: "A milestone to cheer." }
-//   { action: "repost", reason: "Useful to your audience." }
-//   { action: "comment", reason: "Asks a question you can answer." }
-export const SuggestionSchema = z.discriminatedUnion("action", [
-	z.strictObject({ action: z.literal("react"), reaction: z.enum(REACTIONS), reason: z.string() }),
-	z.strictObject({ action: z.literal("repost"), reason: z.string() }),
-	z.strictObject({ action: z.literal("comment"), reason: z.string() }),
-]);
+//   { reaction: "celebrate", action: "none", reason: "A milestone to cheer." }
+//   { reaction: "like", action: "repost", reason: "Useful to your audience." }
+//   { reaction: "insightful", action: "comment", reason: "Asks a question you can answer." }
+export const SuggestionSchema = z.strictObject({
+	reaction: z.enum(REACTIONS),
+	action: z.enum(["none", "repost", "comment"]),
+	reason: z.string(),
+});
 export type Suggestion = z.infer<typeof SuggestionSchema>;
 
 const ProposalSchema = z.strictObject({
@@ -413,30 +412,31 @@ const ProposalSchema = z.strictObject({
 	// A comment on the lead's post, or a reply to the lead's comment.
 	kind: z.enum(["comment", "reply"]),
 	status: z.enum(PROPOSAL_STATUSES),
-	// Empty until Claude has written them.
+	// Empty until Claude has written them, and for a post the user or Claude chose not to
+	// comment on: approving it then sends no comment.
 	choices: z.array(ChoiceSchema),
-	// What is published: set once approved.
+	// What Xsocial suggests doing with a post; null for a reply, and for a proposal written
+	// before it suggested one.
+	suggestion: SuggestionSchema.nullable(),
+	// What approving it will do to the post: the suggestion's reaction and repost, as the user
+	// left them. Null and false for a reply.
+	plannedReaction: z.enum(REACTIONS).nullable(),
+	plannedRepost: z.boolean(),
+	// When the reaction and the repost are due: once approved, or before that when the user lets
+	// the app make them on its own (Settings); cleared once made.
+	reactionDueAt: z.int().nullable(),
+	repostDueAt: z.int().nullable(),
+	// The comment: the approved choice as the user left it and when it is due, set once
+	// approved; when it was published.
 	text: z.string().nullable(),
 	scheduledAt: z.int().nullable(),
 	publishedAt: z.int().nullable(),
 	linkedinUrn: z.string().nullable(),
-	error: z.string().nullable(),
-	// What Xsocial suggests doing with a post; null for a reply, and for a proposal written
-	// before it suggested one.
-	suggestion: SuggestionSchema.nullable(),
-	// The user's reaction to the post and when they gave it, and when they reposted it: both
-	// happen at once, beside the comment.
+	// The reaction given to the post and when, and when it was reposted.
 	reaction: z.enum(REACTIONS).nullable(),
 	reactedAt: z.int().nullable(),
 	repostedAt: z.int().nullable(),
-	// The reaction or repost the app will make on its own at `at`, when the user turned that on
-	// in Settings; made only while the proposal still waits for the user.
-	plan: z
-		.discriminatedUnion("action", [
-			z.strictObject({ action: z.literal("react"), reaction: z.enum(REACTIONS), at: z.int() }),
-			z.strictObject({ action: z.literal("repost"), at: z.int() }),
-		])
-		.nullable(),
+	error: z.string().nullable(),
 	createdAt: z.int(),
 	updatedAt: z.int(),
 });
@@ -637,17 +637,22 @@ export const api = {
 	// Queued a random 10 to 20 minutes after the comments already queued, from 9am to 9pm. With
 	// `now`, published on LinkedIn before it answers, skipping the queue and the hours; it fails
 	// (with a toast) until Publora is set up, or with Publora's reason.
-	approveProposal: (approval: { id: string; text: string; now: boolean }) =>
+	// Everything the proposal will do, queued part by part; or sent at once with `now`. `text`
+	// is the comment, null for a post without one.
+	approveProposal: (approval: { id: string; text: string | null; now: boolean }) =>
 		call(ProposalSchema, "approve_proposal", approval),
-	// A queued comment, back to review before it goes out; or published at once instead.
+	// A queued proposal, back to review before it goes out; or sent at once instead.
 	cancelProposal: (id: string) => call(ProposalSchema, "cancel_proposal", { id }),
 	publishProposalNow: (id: string) => call(ProposalSchema, "publish_proposal_now", { id }),
-	// The lead's post, reacted to (in place of any reaction before), unreacted to or reposted on
-	// LinkedIn at once.
+	// The lead's post's reaction and repost. In review, they change what approving it does; on
+	// a settled post, they act on LinkedIn at once.
 	reactProposal: (reaction: { id: string; reaction: Reaction }) =>
 		call(ProposalSchema, "react_proposal", reaction),
 	unreactProposal: (id: string) => call(ProposalSchema, "unreact_proposal", { id }),
 	repostProposal: (id: string) => call(ProposalSchema, "repost_proposal", { id }),
+	unrepostProposal: (id: string) => call(ProposalSchema, "unrepost_proposal", { id }),
+	// A post in review, without its comment: approving it sends only its reaction and repost.
+	removeComment: (id: string) => call(ProposalSchema, "remove_comment", { id }),
 	declineProposal: (id: string) => call(z.boolean(), "decline_proposal", { id }),
 	retryProposal: (id: string) => call(z.boolean(), "retry_proposal", { id }),
 	leadNotes: (leadId: string) => call(z.array(NoteSchema), "lead_notes", { leadId }),

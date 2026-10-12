@@ -38,15 +38,15 @@ export function Publishing({ status, onChanged }: { status: Status; onChanged: (
 			<Accounts status={status} onChanged={onChanged} />
 			<Queue status={status} />
 			<Auto
-				title="Like on its own"
-				help="When Xsocial suggests reacting to a post, it reacts as suggested, in the queue with your comments. Turning this off cancels the ones not done yet."
+				title="React on its own"
+				help="Every post gets a reaction. With this on, it is given as soon as Xsocial suggests it, in the queue, without waiting for your approval; a suggested comment still waits for you. Turning this off cancels the ones not done yet."
 				enabled={status.autoReact}
 				change={api.setAutoReact}
 				onChanged={onChanged}
 			/>
 			<Auto
 				title="Repost on its own"
-				help="When Xsocial suggests reposting a post, it reposts it, in the queue with your comments. Turning this off cancels the ones not done yet."
+				help="When Xsocial suggests reposting a post, it reposts it in the queue, without waiting for your approval. Turning this off cancels the ones not done yet."
 				enabled={status.autoRepost}
 				change={api.setAutoRepost}
 				onChanged={onChanged}

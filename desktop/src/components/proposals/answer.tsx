@@ -8,8 +8,8 @@ import { Outcome } from "@/components/proposals/proposal";
 import { Transcript } from "@/components/proposals/transcript";
 import { useCommand } from "@/hooks/command";
 
-// What Xsocial suggests for each kind of activity: for a post, how to engage with it (react,
-// repost or comment, with comments to choose from); for a comment, replies. The window never
+// What Xsocial suggests for each kind of activity: for a post, how to engage with it (a reaction,
+// then a repost, a comment to choose from, or nothing more); for a comment, replies. The window never
 // names the model behind it: to the user, it is all Xsocial.
 const TITLES: Record<Activity["kind"], string> = {
 	post: "Suggested engagement",
