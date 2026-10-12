@@ -85,7 +85,7 @@ function Summary({ usage }: { usage: SourceUsage }) {
 }
 
 // The chart's three lines: used (the subject, filled), the budget (a flat reference) and the
-// estimated demand (dashed, since it is an estimate whenever a run was cut short).
+// estimated demand (in the warning colour, an estimate whenever a run was cut short).
 function UsageChart({ usage }: { usage: SourceUsage }) {
 	const series: Series[] = [
 		{ name: "Used", values: usage.days.map((day) => day.used), style: "area", tone: "link" },
@@ -93,7 +93,7 @@ function UsageChart({ usage }: { usage: SourceUsage }) {
 		{
 			name: "Estimated demand",
 			values: usage.days.map((day) => day.demand),
-			style: "dashed",
+			style: "line",
 			tone: "warning",
 		},
 	];
