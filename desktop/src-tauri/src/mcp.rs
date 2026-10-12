@@ -32,7 +32,8 @@ use crate::{channel, ipc, knowledge};
 
 /// What the instructions tell Claude about the app, sent when a client connects.
 pub const INSTRUCTIONS: &str = "Xsocial monitors LinkedIn leads. The user keeps a list of leads \
-(LinkedIn profiles); twice a day, at the times in get_status's schedule, the app collects each \
+(LinkedIn profiles); twice a day, at the times in get_status's schedule, unless the user turned \
+the automatic runs off (set_auto_run), the app collects each \
 lead's posts, and their comments if turned on (set_collect_comments), through Apify (since the \
 last run, or the last 72 hours for a lead added since) and stores each activity once, however \
 many runs find it again. Use get_status first to see where things stand \
@@ -795,6 +796,17 @@ impl Server {
     }
 
     #[tool(
+        description = "Turns the automatic runs (the times in get_status's schedule) on or off. Off, nothing is collected unless the user starts a run (run_now). Turned back on, they start with the next scheduled time: one that passed while they were off is skipped. Only when the user asks."
+    )]
+    async fn set_auto_run(
+        &self,
+        Parameters(args): Parameters<CommentsArgs>,
+    ) -> Result<Json<Done>, String> {
+        self.state.set_auto_run(args.enabled).map_err(message)?;
+        Ok(done("Saved."))
+    }
+
+    #[tool(
         description = "Shows or hides the window's advanced views, such as the button that opens a proposal's transcript. Only when the user asks."
     )]
     async fn set_advanced(
@@ -1204,6 +1216,7 @@ mod tests {
             "set_auto_react",
             "set_auto_repost",
             "set_advanced",
+            "set_auto_run",
             "get_proposal_transcript",
             "set_budget",
             "download_chrome_extension",

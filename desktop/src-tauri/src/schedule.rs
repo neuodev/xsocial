@@ -82,6 +82,21 @@ pub fn is_due(runs: &[Run], now_ms: i64) -> bool {
     }
 }
 
+/// Whether the automatic runs cover a slot, by when they were last turned on (`on_since`, in
+/// milliseconds; `None` while they are off). A slot that passed while they were off is skipped,
+/// not run once they are back on: turning them off means no runs in that time.
+///
+/// | on since                         | slot           | covered                      |
+/// | -------------------------------- | -------------- | ---------------------------- |
+/// | off                              | any            | no                           |
+/// | 0 (never turned off)             | today 08:00    | yes                          |
+/// | today 09:30 (turned back on)     | today 08:00    | no, it passed while off      |
+/// | today 09:30                      | today 13:00    | yes                          |
+/// | today 08:00 exactly              | today 08:00    | yes                          |
+pub fn covers(on_since: Option<i64>, slot_ms: i64) -> bool {
+    on_since.is_some_and(|since| slot_ms >= since)
+}
+
 /// A local wall-clock time as milliseconds since the epoch, for showing "next run" in the
 /// window. On the night clocks go forward, a time that does not exist (02:30) has no instant;
 /// it is taken as the first moment after the gap. `None` only if no instant fits at all.
@@ -119,6 +134,19 @@ mod tests {
     }
 
     const MINUTE: i64 = 60 * 1000;
+
+    #[test]
+    fn covers_only_the_slots_from_when_automatic_runs_were_turned_on() {
+        let eight = 8 * 60 * MINUTE;
+        let half_past_nine = eight + 90 * MINUTE;
+        let one = 13 * 60 * MINUTE;
+
+        assert!(!covers(None, eight));
+        assert!(covers(Some(0), eight));
+        assert!(!covers(Some(half_past_nine), eight));
+        assert!(covers(Some(half_past_nine), one));
+        assert!(covers(Some(eight), eight));
+    }
 
     #[test]
     fn finds_the_latest_slot_that_has_passed() {

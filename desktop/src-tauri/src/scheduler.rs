@@ -1,5 +1,6 @@
 //! Applies the schedule (src/schedule.rs): once a minute, starts the latest slot's run if it is
-//! due. Runs in the background for as long as the app does, window open or not.
+//! due, unless the user turned the automatic runs off. Runs in the background for as long as the
+//! app does, window open or not.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,10 +29,19 @@ pub fn start(db: Arc<Database>, monitor: Arc<Monitor>) {
     });
 }
 
-// Runs the latest slot if it is due. A run that cannot start (no token or no lead yet, or a
-// manual run in progress) records nothing, so the next check tries again.
+// Runs the latest slot if the automatic runs cover it (they are on, and were on by its time:
+// schedule::covers) and it is due. A run that cannot start (no token or no lead yet, or a manual
+// run in progress) records nothing, so the next check tries again.
 async fn check(db: &Database, monitor: &Monitor) {
-    let slot = schedule::slot_name(schedule::latest_slot(Local::now().naive_local()));
+    let latest = schedule::latest_slot(Local::now().naive_local());
+    let (Ok(on_since), Some(latest_ms)) = (db.settings().auto_run(), schedule::to_epoch_ms(latest))
+    else {
+        return;
+    };
+    if !schedule::covers(on_since, latest_ms) {
+        return;
+    }
+    let slot = schedule::slot_name(latest);
     let Ok(runs) = db.runs().for_slot(&slot) else {
         return;
     };

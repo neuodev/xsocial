@@ -150,6 +150,9 @@ const StatusSchema = z.strictObject({
 	nextRunAt: z.int().nullable(),
 	// The schedule as local times of day: ["08:00", "13:00"].
 	schedule: z.array(z.string()),
+	// Whether the scheduled runs happen on their own; when off, only Run now collects, and
+	// `nextRunAt` is null.
+	autoRun: z.boolean(),
 	// The saved Apify token with its middle hidden ("apify_api_4b…NoP6"); null when none is
 	// saved. The token itself never reaches the window.
 	apifyTokenHint: z.string().nullable(),
@@ -505,6 +508,8 @@ export const api = {
 	setAutoReact: (enabled: boolean) => call(z.null(), "set_auto_react", { enabled }),
 	setAutoRepost: (enabled: boolean) => call(z.null(), "set_auto_repost", { enabled }),
 	setAdvanced: (enabled: boolean) => call(z.null(), "set_advanced", { enabled }),
+	// Turned back on, the runs start with the next scheduled time; one missed while off is skipped.
+	setAutoRun: (enabled: boolean) => call(z.null(), "set_auto_run", { enabled }),
 	// What the AI engine was given and did while writing a proposal: the system prompt, the
 	// question, the schema, its tools and folders, and every message of each attempt. Any JSON,
 	// shown as it is and never interpreted; null when there is none (still being written, or
