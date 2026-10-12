@@ -1,4 +1,5 @@
 import { Button, Page, Skeleton, Switch } from "@xsocial/ui";
+import { useState } from "react";
 
 import { api, attempt, type Connection, type Status } from "@/api";
 import { Snippet } from "@/components/common/snippet";
@@ -12,6 +13,7 @@ import { ChromeExtension } from "@/components/settings/extension";
 import { Instructions } from "@/components/settings/instructions";
 import { Knowledge } from "@/components/settings/knowledge";
 import { Publishing } from "@/components/settings/publishing";
+import { NoMatch, SearchBox, SearchContext } from "@/components/settings/search";
 import { Secret } from "@/components/settings/secret";
 import { Updates } from "@/components/settings/updates";
 import { type Loaded, useCommand } from "@/hooks/command";
@@ -20,20 +22,28 @@ import { type Loaded, useCommand } from "@/hooks/command";
 // may spend, publishing through Publora, starting at login, what the
 // AI engine knows about the user (their instructions and material), the window's theme, the AI
 // engine itself (which writes the proposals), the advanced views, connecting Claude Desktop, the
-// Chrome extension, and last, the app's version and its updates.
+// Chrome extension, and last, the app's version and its updates. A search box above them keeps
+// only the cards that match what is typed (search.tsx), and says so when none does.
 export function Settings({ status, onChanged }: { status: Loaded<Status>; onChanged: () => void }) {
 	const [knowledge] = useCommand(api.knowledge);
+	const [query, setQuery] = useState("");
 	return (
 		<Page eyebrow="Preferences" title="Settings">
-			<Preferences status={status} onChanged={onChanged} />
-			<Instructions knowledge={knowledge} />
-			<Knowledge knowledge={knowledge} />
-			<Appearance />
-			<ClaudeCode />
-			<Advanced status={status} onChanged={onChanged} />
-			<ConnectClaude />
-			<ChromeExtension />
-			<Updates status={status} onChanged={onChanged} />
+			<SearchBox query={query} onQuery={setQuery} />
+			<SearchContext.Provider value={query}>
+				<div className="flex flex-col gap-4">
+					<Preferences status={status} onChanged={onChanged} />
+					<Instructions knowledge={knowledge} />
+					<Knowledge knowledge={knowledge} />
+					<Appearance />
+					<ClaudeCode />
+					<Advanced status={status} onChanged={onChanged} />
+					<ConnectClaude />
+					<ChromeExtension />
+					<Updates status={status} onChanged={onChanged} />
+					<NoMatch />
+				</div>
+			</SearchContext.Provider>
 		</Page>
 	);
 }
@@ -88,6 +98,7 @@ function AutomaticRuns({ status, onChanged }: { status: Status; onChanged: () =>
 		<Card
 			title="Automatic runs"
 			help={`Collects your leads' activity at ${status.schedule.join(" and ")} every day. Off, nothing is collected unless you press Run now; turned back on, runs start with the next scheduled time.`}
+			keywords={["Run at the scheduled times", "schedule", "pause"]}
 		>
 			<div className="flex items-center gap-3">
 				<p className="flex-1 text-label-sm text-ink">Run at the scheduled times</p>
@@ -100,30 +111,22 @@ function AutomaticRuns({ status, onChanged }: { status: Status; onChanged: () =>
 // Whether the app starts, in the menu bar, when the user logs in, so the scheduled runs happen
 // without opening it.
 function LaunchAtLogin({ enabled, onChanged }: { enabled: boolean; onChanged: () => void }) {
-	async function toggle() {
-		await attempt(() => api.setLaunchAtLogin(!enabled));
+	async function change(next: boolean) {
+		await attempt(() => api.setLaunchAtLogin(next));
 		onChanged();
 	}
 
 	return (
-		<div className="flex items-start gap-3 rounded-md border border-hairline bg-canvas-elevated p-5">
-			<input
-				id="launch-at-login"
-				type="checkbox"
-				checked={enabled}
-				onChange={toggle}
-				className="mt-1 size-4 accent-primary"
-			/>
-			<div>
-				<label htmlFor="launch-at-login" className="text-label-sm text-ink">
-					Start at login
-				</label>
-				<p className="text-body-sm text-mute">
-					Runs in the menu bar so the 8am and 1pm runs happen with the window closed. A run missed
-					while the computer was asleep or off happens as soon as it is back.
-				</p>
+		<Card
+			title="Start at login"
+			help="Runs in the menu bar so the 8am and 1pm runs happen with the window closed. A run missed while the computer was asleep or off happens as soon as it is back."
+			keywords={["startup", "menu bar", "background"]}
+		>
+			<div className="flex items-center gap-3">
+				<p className="flex-1 text-label-sm text-ink">Start Xsocial when you log in</p>
+				<Switch checked={enabled} onChange={change} label="Start Xsocial when you log in" />
 			</div>
-		</div>
+		</Card>
 	);
 }
 
@@ -134,6 +137,7 @@ function ConnectClaude() {
 		<Card
 			title="Desktop AI app"
 			help="Lets your desktop AI app see your leads, activity and runs, and act on them (add leads, run now, change settings). It starts Xsocial if it is not running."
+			keywords={["Claude Desktop", "MCP", "Cowork"]}
 		>
 			<ClaudeDesktop />
 			<ByHand />

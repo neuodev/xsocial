@@ -16,6 +16,7 @@ export function Updates({ status, onChanged }: { status: Loaded<Status>; onChang
 		<Card
 			title="Updates"
 			help="Xsocial updates itself: it downloads each new version and installs it when you are not using it. Updating keeps your leads, activity and settings."
+			keywords={["version", "release"]}
 		>
 			<Body status={status} onChanged={onChanged} />
 		</Card>

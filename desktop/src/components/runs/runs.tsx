@@ -23,14 +23,17 @@ const STATUS_LABELS: Record<Run["status"], string> = {
 
 // The Runs screen: where the monitor stands and Run now, what runs spent on Apify, then the
 // latest monitor runs; open one to see each lead's scrapes and why any failed. The bar lines up
-// with the page's title and the cards' edges below it.
+// with the page's title and the cards' edges below it: where the monitor stands on the left, Run
+// now on the far right, whether or not there is anything on the left.
 export function Runs({ status }: { status: Loaded<Status> }) {
 	const [leads] = useCommand(api.leads);
 
 	return (
 		<Page eyebrow="8am and 1pm, plus Run now" title="Runs">
 			<div className="flex items-center gap-3">
-				<MonitorState status={status} />
+				<div className="flex-1">
+					<MonitorState status={status} />
+				</div>
 				<RunNow status={status} />
 			</div>
 			<Usage />
@@ -71,12 +74,7 @@ function MonitorState({ status }: { status: Loaded<Status> }) {
 function RunNow({ status }: { status: Loaded<Status> }) {
 	const running = status.state === "ready" && status.data.running !== null;
 	return (
-		<Button
-			variant="primary"
-			className="ms-auto"
-			disabled={running}
-			onClick={() => attempt(api.runNow)}
-		>
+		<Button variant="primary" disabled={running} onClick={() => attempt(api.runNow)}>
 			Run now
 		</Button>
 	);
