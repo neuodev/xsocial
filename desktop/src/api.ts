@@ -416,7 +416,7 @@ const ProposalCardSchema = z.strictObject({
 
 export type ProposalCard = z.infer<typeof ProposalCardSchema>;
 
-// One thing the user taught Claude about engaging with a lead (src-tauri/src/models/feedback.rs).
+// One thing the user taught Claude about engaging with a lead (src-tauri/src/models/notes.rs).
 const NoteSchema = z.strictObject({
 	id: z.string(),
 	leadId: z.string(),
@@ -552,10 +552,10 @@ export const api = {
 	repostProposal: (id: string) => call(ProposalSchema, "repost_proposal", { id }),
 	declineProposal: (id: string) => call(z.boolean(), "decline_proposal", { id }),
 	retryProposal: (id: string) => call(z.boolean(), "retry_proposal", { id }),
-	leadNotes: (leadId: string) => call(z.array(NoteSchema), "lead_feedback", { leadId }),
-	addNote: (note: { leadId: string; text: string }) => call(NoteSchema, "add_feedback", note),
-	updateNote: (note: { id: string; text: string }) => call(NoteSchema, "update_feedback", note),
-	removeNote: (id: string) => call(z.boolean(), "remove_feedback", { id }),
+	leadNotes: (leadId: string) => call(z.array(NoteSchema), "lead_notes", { leadId }),
+	addNote: (note: { leadId: string; text: string }) => call(NoteSchema, "add_note", note),
+	updateNote: (note: { id: string; text: string }) => call(NoteSchema, "update_note", note),
+	removeNote: (id: string) => call(z.boolean(), "remove_note", { id }),
 	chats: () => call(z.array(ChatSchema), "chats"),
 	startChat: () => call(ChatSchema, "start_chat"),
 	chat: (id: string) => call(ChatViewSchema.nullable(), "chat", { id }),

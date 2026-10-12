@@ -50,11 +50,11 @@ section! {
     struct Notes {
         title: "Notes about leads",
         body: "
-            The notes about a lead (get_lead_feedback) are what the app follows when it writes
+            The notes about a lead (get_lead_notes) are what the app follows when it writes
             proposals for them. When the user says how they want to engage with a lead in
-            general, not just with one post, save it as a note (add_lead_feedback), one thing per
+            general, not just with one post, save it as a note (add_lead_note), one thing per
             note, in their words. Help them improve the notes when asked: rewrite one with
-            update_lead_feedback, merge or drop ones with remove_lead_feedback, and say what you
+            update_lead_note, merge or drop ones with remove_lead_note, and say what you
             changed.
         ",
     }
