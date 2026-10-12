@@ -343,6 +343,11 @@ The system runs entirely on **Geist** — Vercel's own type family. **Geist Sans
 | `{typography.button-md}`    | 14px | 500    | 20px        | 0              | Nav / app button labels               |
 | `{typography.code}`         | 14px | 400    | 20px        | 0              | Code blocks, inline code (Geist Mono) |
 
+These are the sizes at the default text size. The desktop window lets the user pick another
+body size in Settings (14, 16, 18 or a custom 12–24px), and the whole scale follows in step:
+`@xsocial/ui`'s text tokens are multiplied by `--text-scale`, the pick over 14. Use the tokens,
+never a fixed `px` font size, so that text follows the pick.
+
 ### Principles
 
 - Display type is defined by tight negative tracking — the larger the heading, the tighter (-2.4px at hero scale, -1.28px at section scale). Body type sits at neutral spacing.

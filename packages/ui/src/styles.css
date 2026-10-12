@@ -43,29 +43,33 @@
 	--radius-pill: 100px;
 	--radius-full: 9999px;
 
-	--text-heading-lg: 32px;
-	--text-heading-lg--line-height: 40px;
-	--text-heading-lg--letter-spacing: -1.28px;
+	/* Every size is DESIGN.md's, times `--text-scale` (below): 1 by default, so 14px body text;
+	   an app that lets the user pick a text size sets it on <html> as the size over 14, and the
+	   whole type scale follows in step. E.g. a 16px pick: scale 16/14 ≈ 1.143, body 16px,
+	   heading-lg 32px × 1.143 ≈ 36.6px. Spacing and radii stay as they are. */
+	--text-heading-lg: calc(32px * var(--text-scale));
+	--text-heading-lg--line-height: calc(40px * var(--text-scale));
+	--text-heading-lg--letter-spacing: calc(-1.28px * var(--text-scale));
 	--text-heading-lg--font-weight: 600;
-	--text-heading-md: 20px;
-	--text-heading-md--line-height: 28px;
-	--text-heading-md--letter-spacing: -0.4px;
+	--text-heading-md: calc(20px * var(--text-scale));
+	--text-heading-md--line-height: calc(28px * var(--text-scale));
+	--text-heading-md--letter-spacing: calc(-0.4px * var(--text-scale));
 	--text-heading-md--font-weight: 600;
-	--text-label-sm: 14px;
-	--text-label-sm--line-height: 20px;
-	--text-label-sm--letter-spacing: -0.28px;
+	--text-label-sm: calc(14px * var(--text-scale));
+	--text-label-sm--line-height: calc(20px * var(--text-scale));
+	--text-label-sm--letter-spacing: calc(-0.28px * var(--text-scale));
 	--text-label-sm--font-weight: 500;
-	--text-eyebrow: 12px;
-	--text-eyebrow--line-height: 16px;
+	--text-eyebrow: calc(12px * var(--text-scale));
+	--text-eyebrow--line-height: calc(16px * var(--text-scale));
 	--text-eyebrow--font-weight: 500;
-	--text-body-lg: 16px;
-	--text-body-lg--line-height: 24px;
-	--text-body-md: 14px;
-	--text-body-md--line-height: 20px;
-	--text-body-sm: 12px;
-	--text-body-sm--line-height: 16px;
-	--text-button-md: 14px;
-	--text-button-md--line-height: 20px;
+	--text-body-lg: calc(16px * var(--text-scale));
+	--text-body-lg--line-height: calc(24px * var(--text-scale));
+	--text-body-md: calc(14px * var(--text-scale));
+	--text-body-md--line-height: calc(20px * var(--text-scale));
+	--text-body-sm: calc(12px * var(--text-scale));
+	--text-body-sm--line-height: calc(16px * var(--text-scale));
+	--text-button-md: calc(14px * var(--text-scale));
+	--text-button-md--line-height: calc(20px * var(--text-scale));
 	--text-button-md--font-weight: 500;
 
 	--shadow-whisper: 0px 1px 1px rgba(0, 0, 0, 0.04);
@@ -96,6 +100,12 @@
 	--color-warning-deep: #ffb84d;
 	--shadow-whisper: 0px 1px 1px rgba(0, 0, 0, 0.4);
 	color-scheme: dark;
+}
+
+/* The type scale's multiplier (see the text tokens above), outside @theme so it makes no
+   utility. An app overrides it inline on <html>. */
+:root {
+	--text-scale: 1;
 }
 
 /* Native controls (checkboxes, scroll bars) follow the theme too. */
