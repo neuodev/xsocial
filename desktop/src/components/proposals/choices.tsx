@@ -73,14 +73,17 @@ export function ChoiceList({ choices }: { choices: ChoiceData[] }) {
 	);
 }
 
-// What Claude wrote, then its one-line reason, after a "MY PICK" badge on its pick.
+// What Claude wrote, then its one-line reason, after a "MY PICK" badge on its pick. Each line
+// takes the card's full width and lays itself out by its own language (`dir="auto"`): an Arabic
+// comment flush right, its English reason flush left. Without the full width, the text would be
+// only as wide as its longest line and an Arabic comment would sit in the middle of the card.
 function ChoiceText({ choice }: { choice: ChoiceData }) {
 	return (
-		<span className="flex min-w-0 flex-col gap-1">
-			<span dir="auto" className="text-body-md text-ink">
+		<span className="flex min-w-0 flex-1 flex-col gap-1">
+			<span dir="auto" className="block text-body-md text-ink">
 				{choice.text}
 			</span>
-			<span className="flex items-center gap-2 text-body-sm text-mute">
+			<span dir="auto" className="flex items-center gap-2 text-body-sm text-mute">
 				<Pick pick={choice.pick} />
 				{choice.reason}
 			</span>
