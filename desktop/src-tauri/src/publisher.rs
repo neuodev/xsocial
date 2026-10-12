@@ -17,7 +17,7 @@ use tokio::sync::Notify;
 use tokio::time::{MissedTickBehavior, interval};
 
 use crate::db::{Database, now};
-use crate::models::proposals::{Proposal, Reaction};
+use crate::models::proposals::{Plan, Proposal, Reaction};
 use crate::pacing;
 use crate::publora::{self, Publora};
 
@@ -62,21 +62,83 @@ impl Publisher {
         self.wake.notify_one();
     }
 
-    // Publishes the comment due earliest, if one is due and pacing allows it now. Does nothing
-    // until Publora is set up, or when the database fails (the next check tries again).
+    // Takes the action due earliest, if one is due and pacing allows it now: a queued comment,
+    // or a reaction or repost planned on the user's settings. Every kind keeps the same gap
+    // after the last action of any kind. Does nothing until Publora is set up, or when the
+    // database fails (the next check tries again).
     async fn publish_due(&self) {
-        let Ok(last_published) = self.db.proposals().last_published() else {
+        let Ok(last_acted) = self.db.proposals().last_acted() else {
             return;
         };
-        if !pacing::may_publish(now(), last_published, &Local) {
+        if !pacing::may_publish(now(), last_acted, &Local) {
             return;
         }
-        let Ok(Some(proposal)) = self.db.proposals().next_due(now()) else {
+        let proposals = self.db.proposals();
+        let (Ok(comment), Ok(planned)) = (proposals.next_due(now()), proposals.next_planned(now()))
+        else {
             return;
         };
-        if let Ok(()) | Err(NotSent::Failed(_)) = send(&self.db, &proposal).await {
-            (self.changed)();
+        match earliest(comment, planned) {
+            Some(Due::Comment(proposal)) => {
+                if let Ok(()) | Err(NotSent::Failed(_)) = send(&self.db, &proposal).await {
+                    (self.changed)();
+                }
+            }
+            Some(Due::Plan(proposal, plan)) => self.make(&proposal, plan).await,
+            None => {}
         }
+    }
+
+    // Makes a planned reaction or repost. Waits, as comments do, until Publora is set up. One
+    // that cannot be made is dropped, leaving the post in review for the user, rather than tried
+    // again every minute: unlike a comment, it has nothing of the user's to keep.
+    async fn make(&self, proposal: &Proposal, plan: Plan) {
+        let settings = self.db.settings();
+        let (Ok(Some(_)), Ok(Some(_))) = (settings.publora_key(), settings.publora_platform())
+        else {
+            return;
+        };
+        let engagement = match plan {
+            Plan::React { reaction } => Engagement::React(reaction),
+            Plan::Repost => Engagement::Repost,
+        };
+        if engage(&self.db, proposal, engagement).await.is_err() {
+            let _ = self.db.proposals().unplan(&proposal.id);
+        }
+        (self.changed)();
+    }
+}
+
+/// The action the publisher takes next.
+#[derive(Debug, PartialEq)]
+enum Due {
+    Comment(Proposal),
+    Plan(Proposal, Plan),
+}
+
+/// Of the comment due earliest and the plan due earliest, the one due first; the comment when
+/// both are due at the same time.
+///
+/// | comment due | plan due | next      |
+/// | ----------- | -------- | --------- |
+/// | 12:10       | 12:05    | the plan  |
+/// | 12:10       | 12:10    | the comment |
+/// | none        | 12:05    | the plan  |
+/// | none        | none     | nothing   |
+fn earliest(comment: Option<Proposal>, planned: Option<Proposal>) -> Option<Due> {
+    let plan = planned.and_then(|proposal| {
+        let planned = proposal.plan?;
+        Some((proposal, planned))
+    });
+    match (comment, plan) {
+        (Some(comment), Some((proposal, planned)))
+            if planned.at < comment.scheduled_at.unwrap_or(i64::MAX) =>
+        {
+            Some(Due::Plan(proposal, planned.plan))
+        }
+        (Some(comment), _) => Some(Due::Comment(comment)),
+        (None, Some((proposal, planned))) => Some(Due::Plan(proposal, planned.plan)),
+        (None, None) => None,
     }
 }
 
@@ -221,4 +283,68 @@ async fn comment(
         .comment(platform, &target, text)
         .await
         .map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::proposals::{Kind, Planned, Status};
+
+    // A post's proposal: queued for `scheduled_at` when given, else waiting with a like
+    // planned for `planned_at`.
+    fn proposal(id: &str, scheduled_at: Option<i64>, planned_at: Option<i64>) -> Proposal {
+        Proposal {
+            id: id.to_string(),
+            activity_id: "a".to_string(),
+            kind: Kind::Comment,
+            status: if scheduled_at.is_some() {
+                Status::Queued
+            } else {
+                Status::Proposed
+            },
+            choices: Vec::new(),
+            text: None,
+            scheduled_at,
+            published_at: None,
+            linkedin_urn: None,
+            error: None,
+            suggestion: None,
+            reaction: None,
+            reacted_at: None,
+            reposted_at: None,
+            plan: planned_at.map(|at| Planned {
+                plan: Plan::React {
+                    reaction: Reaction::Like,
+                },
+                at,
+            }),
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
+    const LIKE: Plan = Plan::React {
+        reaction: Reaction::Like,
+    };
+
+    #[test]
+    fn takes_whichever_action_is_due_first() {
+        let comment = || Some(proposal("c", Some(10), None));
+        let planned = |at| Some(proposal("p", None, Some(at)));
+
+        assert_eq!(
+            earliest(comment(), planned(5)),
+            Some(Due::Plan(proposal("p", None, Some(5)), LIKE))
+        );
+        // At the same time, the comment the user approved goes first.
+        assert_eq!(
+            earliest(comment(), planned(10)),
+            Some(Due::Comment(proposal("c", Some(10), None)))
+        );
+        assert_eq!(
+            earliest(None, planned(5)),
+            Some(Due::Plan(proposal("p", None, Some(5)), LIKE))
+        );
+        assert_eq!(earliest(None, None), None);
+    }
 }

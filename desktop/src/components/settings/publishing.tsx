@@ -1,5 +1,5 @@
 import { safeAsync } from "@xsocial/common";
-import { Avatar, Button, Skeleton } from "@xsocial/ui";
+import { Avatar, Button, Skeleton, Switch } from "@xsocial/ui";
 import { useEffect, useState } from "react";
 
 import { api, attempt, type Linkedin, type Status } from "@/api";
@@ -11,7 +11,8 @@ import type { Loaded } from "@/hooks/command";
 import { toast } from "@/toasts";
 
 // Publishing approved comments on LinkedIn through Publora: the API key, then which connected
-// LinkedIn account comments. Until both are set, approved comments wait in the queue.
+// LinkedIn account comments. Until both are set, approved comments wait in the queue. Last,
+// the reactions and reposts the app may make on its own, each with its own switch.
 export function Publishing({ status, onChanged }: { status: Status; onChanged: () => void }) {
 	return (
 		<Card
@@ -27,7 +28,52 @@ export function Publishing({ status, onChanged }: { status: Status; onChanged: (
 			/>
 			<Accounts status={status} onChanged={onChanged} />
 			<Queue status={status} />
+			<Auto
+				title="Like on its own"
+				help="When Xsocial suggests reacting to a post, it reacts as suggested, in the queue with your comments. Turning this off cancels the ones not done yet."
+				enabled={status.autoReact}
+				change={api.setAutoReact}
+				onChanged={onChanged}
+			/>
+			<Auto
+				title="Repost on its own"
+				help="When Xsocial suggests reposting a post, it reposts it, in the queue with your comments. Turning this off cancels the ones not done yet."
+				enabled={status.autoRepost}
+				change={api.setAutoRepost}
+				onChanged={onChanged}
+			/>
 		</Card>
+	);
+}
+
+// One action the app may take on its own, as a switch with what it does: applies at once, to
+// the posts written for from then on. Comments always wait for the user's approval.
+function Auto({
+	title,
+	help,
+	enabled,
+	change,
+	onChanged,
+}: {
+	title: string;
+	help: string;
+	enabled: boolean;
+	change: (enabled: boolean) => Promise<null>;
+	onChanged: () => void;
+}) {
+	async function toggle(next: boolean) {
+		await attempt(() => change(next));
+		onChanged();
+	}
+
+	return (
+		<div className="flex items-start gap-3 border-hairline-soft border-t pt-3">
+			<div className="flex-1">
+				<p className="text-label-sm text-ink">{title}</p>
+				<p className="text-body-sm text-mute">{help}</p>
+			</div>
+			<Switch checked={enabled} onChange={toggle} label={title} />
+		</div>
 	);
 }
 

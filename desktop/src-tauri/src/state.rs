@@ -24,7 +24,7 @@ use crate::models::leads::{Lead, Seen, canonical_url};
 use crate::models::links::Link;
 use crate::models::messages::{Message, Role};
 use crate::models::proposals::{
-    Kind as ProposalKind, Proposal, Reaction, Status as ProposalStatus, Suggestion,
+    Kind as ProposalKind, PlanAction, Proposal, Reaction, Status as ProposalStatus, Suggestion,
 };
 use crate::models::runs::Run;
 use crate::models::scrapes::{Scrape, Source};
@@ -166,6 +166,10 @@ pub struct Status {
     /// The LinkedIn connection comments are published as, its id in Publora
     /// ("linkedin-Tz9W5i6ZYG"); null until the user chooses one, comments waiting until then.
     pub publora_platform: Option<String>,
+    /// Whether the app reacts on its own to the posts Xsocial suggests reacting to, and reposts
+    /// on its own the ones it suggests reposting; each paced like the comments.
+    pub auto_react: bool,
+    pub auto_repost: bool,
     /// How many approved comments wait to be published.
     pub queued: i64,
     /// How many leads are being monitored.
@@ -441,6 +445,8 @@ impl AppState {
             launch_at_login: channel::CURRENT.starts_at_login()
                 && self.db.settings().launch_at_login()?,
             collect_comments: self.db.settings().collect_comments()?,
+            auto_react: self.db.settings().auto_react()?,
+            auto_repost: self.db.settings().auto_repost()?,
             posts_budget: self.db.settings().budget(Source::Posts)?,
             comments_budget: self.db.settings().budget(Source::Comments)?,
             publora_key_hint: self.db.settings().publora_key_hint()?,
@@ -519,6 +525,29 @@ impl AppState {
     /// Turns collecting the leads' comments on or off, from the next run on.
     pub fn set_collect_comments(&self, enabled: bool) -> Result<(), Error> {
         self.db.settings().set_collect_comments(enabled)?;
+        (self.notify)();
+        Ok(())
+    }
+
+    /// Turns reacting on its own to the posts Xsocial suggests reacting to on or off, for the
+    /// proposals written from now on. Turning it off also drops the reactions already planned,
+    /// so nothing the user switched off is still done.
+    pub fn set_auto_react(&self, enabled: bool) -> Result<(), Error> {
+        self.db.settings().set_auto_react(enabled)?;
+        if !enabled {
+            self.db.proposals().unplan_all(PlanAction::React)?;
+        }
+        (self.notify)();
+        Ok(())
+    }
+
+    /// Turns reposting on its own the posts Xsocial suggests reposting on or off, as
+    /// [`Self::set_auto_react`] does for reactions.
+    pub fn set_auto_repost(&self, enabled: bool) -> Result<(), Error> {
+        self.db.settings().set_auto_repost(enabled)?;
+        if !enabled {
+            self.db.proposals().unplan_all(PlanAction::Repost)?;
+        }
         (self.notify)();
         Ok(())
     }
