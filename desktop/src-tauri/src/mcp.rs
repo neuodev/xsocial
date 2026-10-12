@@ -23,7 +23,7 @@ use crate::models::activities::{FeedPage, FeedQuery, Kind};
 use crate::models::feedback::Note;
 use crate::models::leads::{Lead, Seen};
 use crate::models::links::Link;
-use crate::models::proposals::{Proposal, Reaction, Status as ProposalStatus};
+use crate::models::proposals::{Proposal, Reaction, Status as ProposalStatus, Suggestion};
 use crate::models::scrapes::Source;
 use crate::publora::Connection as Linkedin;
 use crate::state::{Added, AppState, Error, ProposalCard, RunDetails, Status, Usage};
@@ -316,6 +316,17 @@ pub struct ReviseArgs {
     /// The three new choices and your pick.
     #[serde(flatten)]
     pub revision: Revision,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SuggestArgs {
+    /// The proposal's id, from list_proposals or get_activity_proposal.
+    pub proposal_id: String,
+    /// What to suggest doing with the post, tagged by `action`, with a reason in a line for the
+    /// user: `{ "action": "react", "reaction": "like", "reason": "A job post: a like is enough." }`,
+    /// `{ "action": "repost", "reason": … }` or `{ "action": "comment", "reason": … }`.
+    pub suggestion: Suggestion,
 }
 
 // Tool results. Each is an object, as MCP's structured results must be.
@@ -977,6 +988,19 @@ impl Server {
     ) -> Result<Json<Proposal>, String> {
         self.state
             .revise_proposal(&args.proposal_id, args.revision)
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "Changes what you suggest doing with a lead's post waiting for the user's review: react (with which reaction), repost, or comment, with a reason in a line. Only when the user asks, e.g. \"just like job posts\". Its three comment choices stay as they are. Replies to comments take no suggestion."
+    )]
+    async fn suggest_proposal(
+        &self,
+        Parameters(args): Parameters<SuggestArgs>,
+    ) -> Result<Json<Proposal>, String> {
+        self.state
+            .suggest_proposal(&args.proposal_id, args.suggestion)
             .map(Json)
             .map_err(message)
     }

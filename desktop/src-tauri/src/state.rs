@@ -24,7 +24,7 @@ use crate::models::leads::{Lead, Seen, canonical_url};
 use crate::models::links::Link;
 use crate::models::messages::{Message, Role};
 use crate::models::proposals::{
-    Kind as ProposalKind, Proposal, Reaction, Status as ProposalStatus,
+    Kind as ProposalKind, Proposal, Reaction, Status as ProposalStatus, Suggestion,
 };
 use crate::models::runs::Run;
 use crate::models::scrapes::{Scrape, Source};
@@ -917,6 +917,25 @@ impl AppState {
         self.proposal(id)
     }
 
+    /// Replaces what Claude suggests doing with a post waiting for the user's review (react with
+    /// which reaction, repost, or comment, and why), as the user asked in a chat, e.g. a like
+    /// for every job post. Refused, with why, for a blank reason, or a proposal that is no
+    /// longer waiting for the user or answers a comment.
+    pub fn suggest_proposal(&self, id: &str, suggestion: Suggestion) -> Result<Proposal, Error> {
+        // Trimmed as a written one is; for a post it fails only on a blank reason.
+        let Ok(Some(suggestion)) = engagement::suggestion(Some(suggestion), true) else {
+            return Err(Error("the suggestion needs a reason".to_string()));
+        };
+        if !self.db.proposals().resuggest(id, &suggestion)? {
+            return Err(Error(
+                "only a proposal for a post, waiting for the user's review, takes a suggestion"
+                    .to_string(),
+            ));
+        }
+        (self.notify)();
+        self.proposal(id)
+    }
+
     /// The chats with the Xsocial agent, the latest written in first.
     pub fn chats(&self) -> Result<Vec<Chat>, Error> {
         Ok(self.db.chats().list()?)
@@ -1586,6 +1605,20 @@ pub mod tests {
             app.revise_proposal(&ids[1], revision(["a", "b", "c"]))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn refuses_a_suggestion_for_a_reply_or_without_a_reason() {
+        // with_proposals' proposals answer comments: replies, which take no suggestion.
+        let (app, ids) = with_proposals();
+        let like = |reason: &str| Suggestion::React {
+            reaction: Reaction::Like,
+            reason: reason.to_string(),
+        };
+
+        let blank = app.suggest_proposal(&ids[0], like("  "));
+        assert_eq!(blank.unwrap_err().0, "the suggestion needs a reason");
+        assert!(app.suggest_proposal(&ids[0], like("A job post.")).is_err());
     }
 
     #[test]
