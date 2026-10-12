@@ -76,6 +76,8 @@ pub struct Item {
     pub activity: Found,
     pub lead_name: Option<String>,
     pub lead_picture: Option<String>,
+    /// The lead's LinkedIn headline, which usually says what they do: "Chief AI Officer @ URCA".
+    pub lead_headline: Option<String>,
 }
 
 /// What an item read as: an activity inside the window, one outside it, a comment the lead made
@@ -264,12 +266,33 @@ struct Author {
     linkedin_url: Option<String>,
     avatar: Option<Picture>,
     picture: Option<Picture>,
+    /// Their LinkedIn headline, as a post's author gives it: "Chief AI Officer @ URCA".
+    info: Option<String>,
+    /// The same headline, as a comment's or reaction's actor gives it.
+    position: Option<String>,
 }
 
 impl Author {
     fn picture_url(&self) -> Option<String> {
         let picture = self.avatar.as_ref().or(self.picture.as_ref())?;
         Some(picture.url.clone())
+    }
+
+    /// Their headline, trimmed, from whichever field the actor gives it in; `None` when it gives
+    /// none, or a blank one.
+    ///
+    /// | info                    | position      | headline                  |
+    /// | ----------------------- | ------------- | ------------------------- |
+    /// | " Chief AI Officer "    | none          | "Chief AI Officer"        |
+    /// | none                    | "CTO"         | "CTO"                     |
+    /// | "  "                    | none          | none                      |
+    fn headline(&self) -> Option<String> {
+        self.info
+            .as_deref()
+            .or(self.position.as_deref())
+            .map(str::trim)
+            .filter(|headline| !headline.is_empty())
+            .map(str::to_string)
     }
 }
 
@@ -302,6 +325,7 @@ fn post(item: &Value, lead_url: &str, raw: String) -> Option<(Item, Option<i64>)
         .filter(|author| is_lead(author, lead_url));
     let lead_name = lead.and_then(|author| author.name.clone());
     let lead_picture = lead.and_then(Author::picture_url);
+    let lead_headline = lead.and_then(Author::headline);
     let activity = Found {
         kind: Kind::Post,
         external_id: post.id,
@@ -317,6 +341,7 @@ fn post(item: &Value, lead_url: &str, raw: String) -> Option<(Item, Option<i64>)
             activity,
             lead_name,
             lead_picture,
+            lead_headline,
         },
         date,
     ))
@@ -362,6 +387,7 @@ fn repost(post: PostItem, reposter: Author, lead_url: &str, raw: String) -> (Ite
     };
     let item = Item {
         activity,
+        lead_headline: reposter.headline().filter(|_| lead),
         lead_name: reposter.name.filter(|_| lead),
         lead_picture,
     };
@@ -409,12 +435,14 @@ fn comment(item: &Value, raw: String) -> Option<(Item, Option<i64>)> {
     // The comments actor lists the comments of the profile in the item's query, so whoever
     // commented is the lead.
     let lead_picture = comment.actor.as_ref().and_then(Author::picture_url);
+    let lead_headline = comment.actor.as_ref().and_then(Author::headline);
     let lead_name = comment.actor.and_then(|actor| actor.name);
     Some((
         Item {
             activity,
             lead_name,
             lead_picture,
+            lead_headline,
         },
         comment.created_at_timestamp,
     ))
@@ -429,6 +457,7 @@ fn reaction(item: &Value, raw: String) -> Option<(Item, Option<i64>)> {
         .map(|posted| posted.timestamp);
     // Likewise, whoever reacted is the lead. The actor gives their picture but not their name.
     let lead_picture = reaction.actor.as_ref().and_then(Author::picture_url);
+    let lead_headline = reaction.actor.as_ref().and_then(Author::headline);
     let activity = Found {
         kind: Kind::Reaction,
         external_id: reaction.id,
@@ -445,6 +474,7 @@ fn reaction(item: &Value, raw: String) -> Option<(Item, Option<i64>)> {
             activity,
             lead_name: None,
             lead_picture,
+            lead_headline,
         },
         date,
     ))
@@ -823,6 +853,30 @@ mod tests {
             target.author_url.as_deref(),
             Some("https://www.linkedin.com/in/aboutasha")
         );
+    }
+
+    #[test]
+    fn reads_the_leads_headline_from_their_post_and_their_comment() {
+        let mut post = post_item(LEAD);
+        post["author"]["info"] = json!(" Chief AI Officer @ URCA ");
+        let mut comment = comment_item(POSTED + 1);
+        comment["actor"]["position"] = json!("CTO | Tech Lead");
+
+        let from_post = read_inside(Source::Posts, &post);
+        let from_comment = read_inside(Source::Comments, &comment);
+
+        assert_eq!(
+            from_post.lead_headline.as_deref(),
+            Some("Chief AI Officer @ URCA")
+        );
+        assert_eq!(
+            from_comment.lead_headline.as_deref(),
+            Some("CTO | Tech Lead")
+        );
+        // Someone else's post says nothing of the lead.
+        let mut theirs = post_item("https://www.linkedin.com/in/someone-else");
+        theirs["author"]["info"] = json!("Recruiter");
+        assert_eq!(read_inside(Source::Posts, &theirs).lead_headline, None);
     }
 
     #[test]

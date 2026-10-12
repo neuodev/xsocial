@@ -191,6 +191,17 @@ impl<'a> Leads<'a> {
         Ok(())
     }
 
+    /// Records the lead's LinkedIn headline, as a run found it, if none is known yet: one the
+    /// page they were added from gave (it may be the fuller one, as a search result shows it) is
+    /// kept. E.g. none known, a run finds "Chief AI Officer @ URCA": it is recorded.
+    pub fn remember_headline(&self, id: &str, headline: &str) -> rusqlite::Result<()> {
+        self.db.connection().execute(
+            "UPDATE leads SET headline = ?2 WHERE id = ?1 AND headline IS NULL",
+            params![id, headline],
+        )?;
+        Ok(())
+    }
+
     /// Records what the page the lead was added from says about them, each detail only where
     /// nothing is known yet: a run's findings, or an earlier page's, are kept. A blank detail
     /// counts as none.
