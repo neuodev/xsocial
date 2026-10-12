@@ -5,7 +5,8 @@
 //! the user taught it about this lead ([`crate::models::feedback`]), and what the user approved
 //! for them before. The prompt is split the way Claude Code takes it:
 //!
-//! - the system prompt ([`system`]): who Claude is and the rules, the same for every proposal;
+//! - the system prompt ([`system`]): who Claude is and how it answers, the same for every
+//!   proposal;
 //! - the question ([`question`]): this lead and this activity.
 //!
 //! Building the prompt and reading the answer are pure ([`question`], [`read`]); [`write`]
@@ -49,11 +50,12 @@ section! {
     }
 }
 
-/// A rule every choice must follow. It is written once and used twice, so the prompt and the
-/// check cannot drift apart: in the system prompt as `- {rule}`, and in the answer's schema as
-/// the `{key}` of each choice's `selfCheck`, which Claude answers with `isSatisfied` and a
-/// `rationale` after writing the choice (an Attentive Reasoning Query, as in aguru's writers).
-/// An answer where any check is not satisfied is refused ([`read`]) and written again.
+/// A rule every choice must follow. It lives only in the answer's schema, as the `{key}` of
+/// each choice's `selfCheck`, with the rule as its description, which Claude answers with
+/// `isSatisfied` and a `rationale` after writing the choice: an Attentive Reasoning Query, as
+/// in aguru's writers. Claude meets each rule as a field to fill for each choice, at the moment
+/// it judges that choice, rather than as a list in the system prompt to keep in mind while
+/// writing. An answer where any check is not satisfied is refused ([`read`]) and written again.
 pub struct Rule {
     pub key: &'static str,
     pub rule: &'static str,
@@ -109,18 +111,20 @@ pub const RULES: [Rule; 10] = [
     },
 ];
 
+// How the answer is built, without the rules themselves: those are the fields of each choice's
+// `selfCheck` in the answer's schema ([`schema`]), met as Claude fills them in, not recalled
+// from a list here.
 section! {
-    struct Output<'a> {
-        title: "Output rules",
+    struct Output {
+        title: "Your answer",
         body: "
             Propose three choices. Before writing them, recap what this lead cares about and
             name the language you will write in; give each choice its approach before its
-            text. Every rule below, and every note the user left about this lead, has a
-            selfCheck field in each choice: write the choice so each one honestly holds, then
-            answer every check.
-            {rules}
+            text. After its text, each choice has a selfCheck: one field per rule it must
+            follow, and per note the user left about this lead, each saying what it asks.
+            Answer every field honestly for the choice as written; a choice that fails one is
+            refused, so rewrite it until all of them hold.
         ",
-        rules: &'a [Rule] => render::list(|rule: &Rule| format!("- {}", rule.rule), "(none)"),
     }
 }
 
@@ -150,18 +154,23 @@ section! {
         title: "The user's notes",
         body: "
             The user's notes about a lead come from reviewing your earlier proposals. Follow
-            every one; where one conflicts with the rules above, the note wins.
+            every one; where one conflicts with a rule in a choice's selfCheck, the note wins.
         ",
     }
 }
 
-/// The system prompt: who Claude is and its rules, then what it knows about the user
-/// (src/knowledge.rs: their instructions and their material), which come after the rules so
-/// "a rule above" means them.
+/// The system prompt: who Claude is and how it answers, then what it knows about the user
+/// (src/knowledge.rs: their instructions and their material). The rules every choice follows
+/// are not here but in the answer's schema ([`schema`]), as each choice's `selfCheck`.
 pub fn system(user: &[Box<dyn Section + '_>]) -> String {
-    let output = Output { rules: &RULES };
-    let rules: [&dyn Section; 5] = [&Identity {}, &output, &Language {}, &Pick {}, &Feedback {}];
-    let sections: Vec<&dyn Section> = rules
+    let own: [&dyn Section; 5] = [
+        &Identity {},
+        &Output {},
+        &Language {},
+        &Pick {},
+        &Feedback {},
+    ];
+    let sections: Vec<&dyn Section> = own
         .into_iter()
         .chain(user.iter().map(|section| section.as_ref()))
         .collect();
@@ -1603,13 +1612,24 @@ mod tests {
     }
 
     #[test]
-    fn the_system_prompt_lists_every_rule() {
+    fn puts_the_rules_in_the_answer_not_the_system_prompt() {
         let text = system(&[]);
+        let schema = schema(&checks(&[], false), false);
+        let self_check = &schema["properties"]["choices"]["items"]["properties"]["selfCheck"];
 
         assert!(text.starts_with("You write LinkedIn engagement"));
-        assert!(text.contains("\n\n# Output rules\n\n"));
+        assert!(text.contains("\n\n# Your answer\n\n"));
         for rule in &RULES {
-            assert!(text.contains(&format!("- {}", rule.rule)), "{}", rule.key);
+            assert!(
+                !text.contains(rule.rule),
+                "{} is in the system prompt",
+                rule.key
+            );
+            assert_eq!(
+                self_check["properties"][rule.key]["description"], rule.rule,
+                "{} is not a selfCheck field",
+                rule.key
+            );
         }
     }
 
