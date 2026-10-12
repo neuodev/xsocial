@@ -2,8 +2,9 @@ import { Dialog as Base } from "@base-ui/react/dialog";
 import { X } from "lucide-react";
 import type { ReactNode } from "react";
 
-// A modal card over a dimmed window, for a look at something too large for its place, such as a
-// proposal's transcript:
+// A modal card over the window, dimmed by the scrim token and blurred so the card stands out in
+// either theme, for a look at something too large for its place, such as a proposal's
+// transcript:
 //
 //   ┌──────────────────────────────────────────────┐
 //   │ Transcript                               [×] │
@@ -34,7 +35,7 @@ export function Dialog({
 	return (
 		<Base.Root open={open} onOpenChange={(next) => onOpenChange(next)}>
 			<Base.Portal>
-				<Base.Backdrop className="fixed inset-0 z-40 bg-primary/40" />
+				<Base.Backdrop className="fixed inset-0 z-40 bg-scrim backdrop-blur-sm" />
 				<Base.Popup className="fixed top-1/2 left-1/2 z-50 flex max-h-[85vh] w-[min(56rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-md border border-hairline bg-canvas-elevated p-5 shadow-whisper">
 					<div className="flex items-start gap-3">
 						<div className="min-w-0 flex-1">
