@@ -78,15 +78,19 @@ pub struct Item {
     pub lead_picture: Option<String>,
 }
 
-/// What an item read as: an activity inside the window, one outside it, or something that is
-/// not the shape we expect (an error item an actor pushed, or a format change), which is
-/// skipped and counted rather than failing the scrape.
+/// What an item read as: an activity inside the window, one outside it, a comment the lead made
+/// on their own post, or something that is not the shape we expect (an error item an actor
+/// pushed, or a format change), which is skipped and counted rather than failing the scrape.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Read {
     // Boxed: an Item is a few hundred bytes and the other variants none, so every Read would
     // otherwise be that big.
     Inside(Box<Item>),
     Outside,
+    /// The lead replying under their own post: not wanted, as what matters is how they engage
+    /// with other people's posts. The comments actor cannot leave these out (it takes only the
+    /// profiles, a cap and an age), so they are returned, and billed, and dropped here.
+    OwnPost,
     Unreadable,
 }
 
@@ -178,8 +182,12 @@ fn iso(ms: i64) -> String {
 ///   what is fresh in their feed, so this keeps nearly all of them, and keeps old ones out of
 ///   the very first run.
 ///
-/// Something without a date is kept: better shown once than missed.
+/// Something without a date is kept: better shown once than missed. A comment the lead wrote
+/// under their own post is dropped whatever its date ([`Read::OwnPost`]).
 pub fn read(source: Source, item: &Value, lead_url: &str, since: i64) -> Read {
+    if matches!(source, Source::Comments) && on_own_post(item, lead_url) {
+        return Read::OwnPost;
+    }
     let raw = item.to_string();
     let parsed = match source {
         Source::Posts => post(item, lead_url, raw),
@@ -368,6 +376,22 @@ fn is_lead(person: &Author, lead_url: &str) -> bool {
         .and_then(canonical_url)
         .as_deref()
         == Some(lead_url)
+}
+
+/// Whether a comment item was written under one of the lead's own posts: its post's author is
+/// the lead, by profile link, whatever tracking the actor adds to it.
+///
+/// | `post.author.linkedinUrl`                                   | lead          | own post |
+/// | ----------------------------------------------------------- | ------------- | -------- |
+/// | `…/in/jane-doe?miniProfileUrn=urn%3Ali%3A…`                 | `…/in/jane-doe` | yes    |
+/// | `…/in/mahmoud-soliman`                                      | `…/in/jane-doe` | no     |
+/// | `…/company/oxigen-ai/posts` (a company's post)              | `…/in/jane-doe` | no     |
+/// | none (the item does not say)                                | any           | no: kept |
+fn on_own_post(item: &Value, lead_url: &str) -> bool {
+    PostRef::deserialize(&item["post"])
+        .ok()
+        .and_then(|post| post.author)
+        .is_some_and(|author| is_lead(&author, lead_url))
 }
 
 fn comment(item: &Value, raw: String) -> Option<(Item, Option<i64>)> {
@@ -799,6 +823,28 @@ mod tests {
             target.author_url.as_deref(),
             Some("https://www.linkedin.com/in/aboutasha")
         );
+    }
+
+    #[test]
+    fn drops_a_comment_the_lead_wrote_under_their_own_post() {
+        let mut own = comment_item(POSTED + 1);
+        // As the actor gives it: the lead's profile with tracking after it.
+        own["post"]["author"]["linkedinUrl"] = json!(format!(
+            "{LEAD}?miniProfileUrn=urn%3Ali%3Afsd_profile%3AACoAA"
+        ));
+
+        assert_eq!(read(Source::Comments, &own, LEAD, POSTED), Read::OwnPost);
+        // Someone else's post, and a post that does not say whose it is, are kept.
+        assert!(matches!(
+            read(Source::Comments, &comment_item(POSTED + 1), LEAD, POSTED),
+            Read::Inside(_)
+        ));
+        let mut unknown = comment_item(POSTED + 1);
+        unknown["post"]["author"] = Value::Null;
+        assert!(matches!(
+            read(Source::Comments, &unknown, LEAD, POSTED),
+            Read::Inside(_)
+        ));
     }
 
     #[test]
