@@ -119,12 +119,13 @@ pub struct Counted {
 }
 
 /// The start of every query that reads activities as the feed shows them: each with its lead's
-/// name, profile and picture, and the status of the proposal answering it, if any (a LEFT JOIN,
-/// so an activity without one still comes back, with a null status). Each query adds its own
-/// `WHERE` and `ORDER BY`.
+/// name, profile and picture, and the id and status of the proposal answering it, if any (a LEFT
+/// JOIN, so an activity without one still comes back, with a null id and status). Each query
+/// adds its own `WHERE` and `ORDER BY`.
 const SELECT_ACTIVITY: &str = "
     SELECT activities.*, leads.name AS lead_name, leads.linkedin_url AS lead_url,
-        leads.picture_url AS lead_picture, proposals.status AS proposal_status
+        leads.picture_url AS lead_picture, proposals.id AS proposal_id,
+        proposals.status AS proposal_status
     FROM activities
     JOIN leads ON leads.id = activities.lead_id
     LEFT JOIN proposals ON proposals.activity_id = activities.id";
@@ -154,8 +155,9 @@ pub struct Activity {
     pub created_at: i64,
     /// When the user first saw it in the feed; `None` while it is new to them.
     pub seen_at: Option<i64>,
-    /// Where the proposal answering it stands; `None` when it has none (a reaction, or an
-    /// activity collected before proposals existed). The proposal itself is read on demand.
+    /// The proposal answering it, and where it stands; both `None` when it has none (a reaction,
+    /// or an activity collected before proposals existed). The proposal itself is read on demand.
+    pub proposal_id: Option<String>,
     pub proposal_status: Option<ProposalStatus>,
 }
 
@@ -187,6 +189,7 @@ impl Activity {
             summary: row.get("summary")?,
             created_at: row.get("created_at")?,
             seen_at: row.get("seen_at")?,
+            proposal_id: row.get("proposal_id")?,
             proposal_status: row.get("proposal_status")?,
         })
     }

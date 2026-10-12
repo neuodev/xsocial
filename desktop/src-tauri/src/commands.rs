@@ -12,7 +12,6 @@
 use std::sync::Arc;
 
 use serde::Deserialize;
-use serde_json::Value;
 use tauri::{AppHandle, State};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
@@ -32,6 +31,7 @@ use crate::models::scrapes::{Scrape, Source};
 // Publora's LinkedIn connection, renamed apart from MCP's `Connection` above.
 use crate::publora::Connection as Linkedin;
 use crate::state::{Added, AppState, ChatView, Error, ProposalCard, Status, Usage};
+use crate::transcript::Transcript;
 use crate::updates::Update;
 use crate::{agent, channel, claude};
 
@@ -346,12 +346,13 @@ pub async fn set_advanced(state: State<'_, Arc<AppState>>, enabled: bool) -> Res
     state.set_advanced(enabled)
 }
 
-/// What Claude was given and did while writing a proposal, as JSON; null when it has none.
+/// What Claude was given and did while writing a proposal, read for people (src/transcript.rs);
+/// null when it has none.
 #[tauri::command]
 pub async fn proposal_transcript(
     state: State<'_, Arc<AppState>>,
     id: String,
-) -> Result<Option<Value>> {
+) -> Result<Option<Transcript>> {
     state.proposal_transcript(&id)
 }
 
