@@ -76,7 +76,7 @@ function Opening({
 	return (
 		<>
 			<p className="text-body-md text-ink">
-				Ask anything about your leads, their activity and the suggested comments, or ask for
+				Ask anything about your leads, their activity and the suggested engagement, or ask for
 				something to be done.
 			</p>
 			<Suggestions onPick={onPick} />

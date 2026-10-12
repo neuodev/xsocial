@@ -7,10 +7,11 @@ import { Unavailable } from "@/components/common/unavailable";
 import { Outcome } from "@/components/proposals/proposal";
 import { useCommand } from "@/hooks/command";
 
-// What Xsocial writes for each kind of activity: comments on a post, replies to a comment. The
-// window never names the model behind it: to the user, it is all Xsocial.
+// What Xsocial suggests for each kind of activity: for a post, how to engage with it (react,
+// repost or comment, with comments to choose from); for a comment, replies. The window never
+// names the model behind it: to the user, it is all Xsocial.
 const TITLES: Record<Activity["kind"], string> = {
-	post: "Suggested comments",
+	post: "Suggested engagement",
 	comment: "Suggested replies",
 };
 
