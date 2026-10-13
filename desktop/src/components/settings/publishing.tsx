@@ -5,14 +5,16 @@ import { useEffect, useState } from "react";
 import { api, attempt, type Linkedin, type Status } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { Card } from "@/components/settings/card";
+import { DailyLimit } from "@/components/settings/limit";
 import { Secret } from "@/components/settings/secret";
 import { plural } from "@/format";
 import type { Loaded } from "@/hooks/command";
 import { toast } from "@/toasts";
 
 // Publishing approved comments on LinkedIn through Publora: the API key, then which connected
-// LinkedIn account comments. Until both are set, approved comments wait in the queue. Last,
-// the reactions and reposts the app may make on its own, each with its own switch.
+// LinkedIn account comments. Until both are set, approved comments wait in the queue. Then the
+// reactions and reposts the app may make on its own, each with its own switch, and last the most
+// proposals of one person that go out a day.
 export function Publishing({ status, onChanged }: { status: Status; onChanged: () => void }) {
 	return (
 		<Card
@@ -26,6 +28,9 @@ export function Publishing({ status, onChanged }: { status: Status; onChanged: (
 				"Repost on its own",
 				"react",
 				"automatic",
+				"Limit per person a day",
+				"per lead",
+				"daily",
 			]}
 		>
 			<Secret
@@ -51,6 +56,7 @@ export function Publishing({ status, onChanged }: { status: Status; onChanged: (
 				change={api.setAutoRepost}
 				onChanged={onChanged}
 			/>
+			<DailyLimit status={status} onChanged={onChanged} />
 		</Card>
 	);
 }

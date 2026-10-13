@@ -3,8 +3,10 @@
 //! paced queue, and the reactions and reposts the user lets the app make on its own (Settings).
 //! Once a minute, or when woken (a proposal approved or retried, the Publora settings saved), it
 //! makes the part due earliest, if src/pacing.rs allows one now: in working hours, and a gap
-//! after the last. "Post now" skips all of that: it sends every part of its proposal at once
-//! through [`send`], the same way the publisher does.
+//! after the last, and its lead has not had the most proposals a day the user allows go out
+//! today (Settings; the rest move to a later day, models::proposals' `hold_back`). "Post now"
+//! skips all of that: it sends every part of its proposal at once through [`send`], the same way
+//! the publisher does.
 //!
 //! One part per check, at most: the gap keeps the next one at least 10 minutes away anyway. An
 //! approved part that cannot be made marks its proposal failed with the reason, for the user to
@@ -74,6 +76,16 @@ impl Publisher {
         };
         if !pacing::may_publish(now(), last_acted, &Local) {
             return;
+        }
+        // First, a lead at the most a day (Settings) has the rest of theirs moved to a later day,
+        // so what is next below is a part that may go out today.
+        if let Ok(Some(limit)) = self.db.settings().daily_limit() {
+            let today = pacing::day_of(now(), &Local);
+            if let Ok(held) = self.db.proposals().hold_back(now(), limit, today)
+                && held > 0
+            {
+                (self.changed)();
+            }
         }
         let Ok(Some((proposal, part))) = self.db.proposals().next_due(now()) else {
             return;

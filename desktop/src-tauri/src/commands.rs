@@ -374,6 +374,12 @@ pub async fn proposal_transcript(
     state.proposal_transcript(&id)
 }
 
+/// Sets the most proposals of one lead that go out a day, or removes the limit (`null`).
+#[tauri::command]
+pub async fn set_daily_limit(state: State<'_, Arc<AppState>>, limit: Option<u32>) -> Result<()> {
+    state.set_daily_limit(limit)
+}
+
 /// Sets a source's budget: the most items one run may collect across every lead.
 #[tauri::command]
 pub async fn set_budget(state: State<'_, Arc<AppState>>, source: Source, items: u32) -> Result<()> {

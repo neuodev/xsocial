@@ -31,13 +31,13 @@ use crate::models::proposals::{
 };
 use crate::models::runs::Run;
 use crate::models::scrapes::{Scrape, Source};
-use crate::models::settings::{check_apify_token, check_budget};
+use crate::models::settings::{check_apify_token, check_budget, check_daily_limit};
 use crate::monitor::{Monitor, NotStarted};
 use crate::publisher::{self, Engagement, NotSent};
 use crate::publora::{Connection, Publora};
 use crate::transcript::{self, Transcript};
 use crate::updates::{self, Update, Updates};
-use crate::{approval, channel, pacing, schedule};
+use crate::{approval, channel, schedule};
 
 /// Tells the window to fetch again, after anything it shows has changed.
 pub type Notify = Arc<dyn Fn() + Send + Sync>;
@@ -177,6 +177,8 @@ pub struct Status {
     /// on its own the ones it suggests reposting; each paced like the comments.
     pub auto_react: bool,
     pub auto_repost: bool,
+    /// The most proposals of one lead that go out a day through the queue; null for no limit.
+    pub daily_limit: Option<u32>,
     /// Whether the window shows its advanced views, such as a proposal's transcript.
     pub advanced: bool,
     /// How many proposals Claude is writing right now.
@@ -488,6 +490,7 @@ impl AppState {
             collect_comments: self.db.settings().collect_comments()?,
             auto_react: self.db.settings().auto_react()?,
             auto_repost: self.db.settings().auto_repost()?,
+            daily_limit: self.db.settings().daily_limit()?,
             advanced: self.db.settings().advanced()?,
             posts_budget: self.db.settings().budget(Source::Posts)?,
             comments_budget: self.db.settings().budget(Source::Comments)?,
@@ -629,6 +632,20 @@ impl AppState {
 
     /// Sets the most items one run may collect from `source` across every lead, from the next
     /// run on. Between 1 and 10,000; reactions are not collected, so they have none.
+    /// Sets the most proposals of one lead that go out a day, through the queue, or removes the
+    /// limit (`None`). From now on: what is approved or planned next is scheduled by it, and the
+    /// publisher holds back what was queued before, a day at a time. "Post now" is not held to
+    /// it.
+    pub fn set_daily_limit(&self, limit: Option<u32>) -> Result<(), Error> {
+        if let Some(problem) = limit.and_then(check_daily_limit) {
+            return Err(Error(problem));
+        }
+        self.db.settings().set_daily_limit(limit)?;
+        (self.notify)();
+        (self.wake.publisher)();
+        Ok(())
+    }
+
     pub fn set_budget(&self, source: Source, items: u32) -> Result<(), Error> {
         if source == Source::Reactions {
             return Err(Error("reactions are not collected".to_string()));
@@ -864,11 +881,16 @@ impl AppState {
         let approval = if now {
             approval::approval(&proposal, text, db::now)
         } else {
-            let mut last = self.db.proposals().last_scheduled()?;
+            // A slot for each part it could have (reaction, repost, comment), on the first day
+            // its lead is under the daily limit; approving takes the first ones in order.
+            let limit = self.db.settings().daily_limit()?;
+            let mut slots = self
+                .db
+                .proposals()
+                .slots(id, 3, limit, db::now())?
+                .into_iter();
             approval::approval(&proposal, text, move || {
-                let at = pacing::due(last, db::now(), pacing::random(), &Local);
-                last = Some(at);
-                at
+                slots.next().unwrap_or_else(db::now)
             })
         }
         .map_err(Error)?;
@@ -1698,13 +1720,40 @@ pub mod tests {
         // At least the shortest gap later; how much later depends on the hour the test runs at
         // (after 21:00 it is the next morning), which pacing's own tests cover.
         let queued_at = queued.scheduled_at.unwrap();
-        assert!(queued_at >= before + pacing::MIN_GAP);
+        assert!(queued_at >= before + crate::pacing::MIN_GAP);
         assert_eq!(queued.text.as_deref(), Some("Well said!"));
         assert!(
             app.approve_proposal(&ids[0], Some("Again"), false)
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn queues_a_leads_proposals_past_the_daily_limit_on_a_later_day() {
+        use crate::pacing::day_of;
+
+        let (app, ids) = with_proposals();
+        assert!(app.set_daily_limit(Some(0)).is_err());
+        app.set_daily_limit(Some(1)).unwrap();
+        assert_eq!(app.status(5).unwrap().daily_limit, Some(1));
+
+        // Both are the same lead's: the second goes the day after the first, at the earliest.
+        let mut due = Vec::new();
+        for id in &ids {
+            let queued = app
+                .approve_proposal(id, Some("Agreed."), false)
+                .await
+                .unwrap();
+            due.push(queued.scheduled_at.unwrap());
+        }
+        let [first, second] = due[..] else {
+            panic!("two were approved");
+        };
+        assert!(day_of(second, &Local).start >= day_of(first, &Local).end);
+
+        app.set_daily_limit(None).unwrap();
+        assert_eq!(app.status(5).unwrap().daily_limit, None);
     }
 
     // Posting now needs Publora; without it the proposal is left waiting for the user, not

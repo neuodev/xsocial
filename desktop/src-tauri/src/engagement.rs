@@ -17,7 +17,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use chrono::{DateTime, Local};
+use chrono::DateTime;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -30,7 +30,6 @@ use crate::media::{Card, CardKind, ImageKind, Media};
 use crate::models::activities::{Activity, FeedQuery, Kind as ActivityKind};
 use crate::models::notes::Note;
 use crate::models::proposals::{Action, Kind, Part, Status, Suggestion, Written};
-use crate::pacing;
 use crate::prompt::{Section, compose, render, section};
 
 /// How many of the lead's recent activities Claude reads besides the one it answers: enough to
@@ -1142,16 +1141,15 @@ pub fn auto_parts(suggestion: Option<&Suggestion>, auto: Auto) -> Vec<Part> {
 }
 
 /// Plans `parts` of a post in review for the app to make on its own, each in the next slot of
-/// the paced queue, in order. Used when a post is written, and when the user, in review, asks
-/// for a repost while auto-reposting is on.
+/// the paced queue, in order, on the first day its lead is under the daily limit (Settings).
+/// Used when a post is written, and when the user, in review, asks for a repost while
+/// auto-reposting is on.
 pub fn plan_on_its_own(db: &Database, proposal_id: &str, parts: &[Part]) -> rusqlite::Result<()> {
-    for part in parts {
-        let at = pacing::due(
-            db.proposals().last_scheduled()?,
-            now(),
-            pacing::random(),
-            &Local,
-        );
+    let limit = db.settings().daily_limit()?;
+    let slots = db
+        .proposals()
+        .slots(proposal_id, parts.len(), limit, now())?;
+    for (part, at) in parts.iter().zip(slots) {
         db.proposals().plan(proposal_id, *part, at)?;
     }
     Ok(())
