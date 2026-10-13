@@ -12,13 +12,14 @@ use std::sync::Arc;
 
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{Implementation, ServerCapabilities, ServerConfig};
+use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::{Json, ServerHandler, ServiceExt, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::engagement::Revision;
 use crate::extension::Versions;
+use crate::media::Media;
 use crate::models::activities::{FeedPage, FeedQuery, Kind};
 use crate::models::leads::{Lead, Seen};
 use crate::models::links::Link;
@@ -51,6 +52,20 @@ links), is in get_knowledge.";
 
 /// The most activities one get_activity call returns.
 const MAX_PAGE: u32 = 100;
+
+/// The most images one view_activity_media call returns: a post's photos (LinkedIn takes up to
+/// 20, few post more than a handful) or a document's first pages, without filling Claude's
+/// context with them.
+const MAX_IMAGES: usize = 10;
+
+/// The line before view_activity_media's images: what the post shows, and how many of its
+/// images follow (fewer than it lists when some could not be downloaded, or past the tenth).
+#[derive(Debug, Serialize)]
+struct Viewed {
+    attached: usize,
+    #[serde(flatten)]
+    media: Media,
+}
 
 /// The MCP server: one per connection, all sharing the app's state.
 #[derive(Clone)]
@@ -523,6 +538,36 @@ impl Server {
             Some(item) => Ok(Json(Item { item })),
             None => Err(format!("no activity with id {}", args.activity_id)),
         }
+    }
+
+    #[tool(
+        description = "Shows you what one activity's post shows besides its text, as images to look at: its photos, a video's cover, a document's first pages, then the picture of the card it links to (an article's preview, a job's logo), at most 10, after a line listing them. For a comment, the post it was on; for a repost, the original. An activity's `media` (in get_activity, list_proposals, get_proposal) says whether it has any. Look at them whenever what a post shows matters: judging it, or revising or suggesting a proposal for it."
+    )]
+    async fn view_activity_media(
+        &self,
+        Parameters(args): Parameters<ActivityItemArgs>,
+    ) -> Result<CallToolResult, String> {
+        let Some((media, pictures)) = self
+            .state
+            .activity_pictures(&args.activity_id, MAX_IMAGES)
+            .await
+            .map_err(message)?
+        else {
+            return Err(format!("no activity with id {}", args.activity_id));
+        };
+        let listed = serde_json::to_string(&Viewed {
+            attached: pictures.len(),
+            media,
+        })
+        .map_err(|error| error.to_string())?;
+        let images = pictures
+            .into_iter()
+            .map(|picture| ContentBlock::image(picture.data, picture.media_type));
+        Ok(CallToolResult::success(
+            std::iter::once(ContentBlock::text(listed))
+                .chain(images)
+                .collect(),
+        ))
     }
 
     #[tool(
@@ -1245,6 +1290,7 @@ mod tests {
             "remove_leads",
             "get_activity",
             "get_activity_item",
+            "view_activity_media",
             "get_run",
             "run_now",
             "check_for_update",

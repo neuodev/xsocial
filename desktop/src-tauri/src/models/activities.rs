@@ -6,6 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::db::{Database, new_id, now};
+use crate::media::{self, Media};
 use crate::models::proposals::{Reaction, Status as ProposalStatus};
 use crate::models::text_enum;
 
@@ -145,6 +146,11 @@ pub struct Activity {
     pub text: Option<String>,
     pub occurred_at: Option<i64>,
     pub target: Option<Target>,
+    /// What the post shows besides its text (photos, a video's cover, a document's pages, the
+    /// card of a link or job), read from the stored Apify item (src/media.rs): the lead's own
+    /// post's, or, for a comment or repost, the post it was on. Images whose links expired are
+    /// left out.
+    pub media: Media,
     /// What a post is about, in one or two Arabic sentences, written with its proposal
     /// (src/engagement.rs); `None` for a comment, and until the proposal is written.
     pub summary: Option<String>,
@@ -174,14 +180,17 @@ impl Activity {
             }),
             None => None,
         };
+        let kind: Kind = row.get("kind")?;
+        let raw: String = row.get("raw")?;
         Ok(Self {
+            media: media::read(&raw, kind, now()),
             engagement: counted(row)?,
             id: row.get("id")?,
             lead_id: row.get("lead_id")?,
             lead_name: row.get("lead_name")?,
             lead_url: row.get("lead_url")?,
             lead_picture: row.get("lead_picture")?,
-            kind: row.get("kind")?,
+            kind,
             url: row.get("url")?,
             text: row.get("text")?,
             occurred_at: row.get("occurred_at")?,

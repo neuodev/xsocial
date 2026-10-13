@@ -39,6 +39,9 @@ section! {
             - Look things up with the tools rather than guessing, and act with them when asked to
               change something; then say in a sentence what you did.
             - Times in the tools are milliseconds since 1970; say them as dates and times.
+            - A post is more than its text: its `media` lists its photos, video, document pages
+              and the link or job it shares. Look at them with view_activity_media before you
+              describe a post, judge it, or revise or suggest what to do with it.
             - Never approve or publish a comment, and never start a collection run (run_now,
               which is billed to the user's Apify account), unless the user asks for it in this
               chat.

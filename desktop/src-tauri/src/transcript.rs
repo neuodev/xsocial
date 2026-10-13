@@ -16,6 +16,9 @@ use serde_json::Value;
 struct Stored {
     system: String,
     prompt: String,
+    /// Absent from transcripts kept before images were attached: none were.
+    #[serde(default)]
+    images: Vec<String>,
     schema: Value,
     tools: Vec<String>,
     folders: Vec<String>,
@@ -47,6 +50,9 @@ pub struct Transcript {
     pub system: String,
     /// The question: the lead and what they posted or commented, as Markdown.
     pub prompt: String,
+    /// The links of the post's images attached to the question, in order; one whose download
+    /// failed is listed but was not attached.
+    pub images: Vec<String>,
     /// The JSON Schema Claude's answer had to match.
     pub schema: Value,
     /// The tools Claude could use, e.g. `["Read", "Grep", "Glob"]`, and the user's folders it
@@ -121,6 +127,7 @@ pub fn read(stored: Value) -> Option<Transcript> {
     Some(Transcript {
         system: stored.system,
         prompt: stored.prompt,
+        images: stored.images,
         schema: stored.schema,
         tools: stored.tools,
         folders: stored.folders,
@@ -378,8 +385,13 @@ mod tests {
                            "messages": [said(json!({ "type": "text", "text": "Hi" }))] }]
         });
 
-        let transcript = read(stored).unwrap();
+        let transcript = read(stored.clone()).unwrap();
 
+        // Kept before images were attached, so it lists none; a newer one lists them.
+        assert!(transcript.images.is_empty());
+        let mut with_images = stored;
+        with_images["images"] = json!(["https://media.licdn.com/dms/image/v2/a/0"]);
+        assert_eq!(read(with_images).unwrap().images.len(), 1);
         let attempt = transcript.attempts.first().unwrap();
         assert_eq!(attempt.outcome, Outcome::Refused);
         assert_eq!(attempt.steps.len(), 1);

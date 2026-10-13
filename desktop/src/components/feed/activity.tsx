@@ -6,6 +6,7 @@ import type { Activity, Kind, Target as TargetData } from "@/api";
 import { api, attempt } from "@/api";
 import { Engagement } from "@/components/feed/engagement";
 import { postUrl } from "@/components/feed/link";
+import { Media } from "@/components/feed/media";
 import { ago, leadLabel } from "@/format";
 import { useSeen } from "@/hooks/seen";
 
@@ -22,8 +23,9 @@ function action(activity: Activity): string {
 }
 
 // One activity, read like a post on LinkedIn: the lead's picture and name, what they did and
-// when, then, for a post, what it is about in Arabic, what they wrote and, inset, the post it was
-// on with its author's picture, and for a post how it is doing (reactions by kind, comments,
+// when, then, for a post, what it is about in Arabic, what they wrote and what it shows (its
+// pictures, the card of its link), or, inset, the post it was on with its author's picture and
+// what that shows, and for a post how it is doing (reactions by kind, comments,
 // reposts). The
 // LinkedIn button is an icon in the corner. What people wrote is in any language, so its
 // blocks take `dir="auto"` (right to left when they start in Arabic) and names sit in <bdi>,
@@ -55,7 +57,8 @@ export function ActivityBody({ activity, isNew }: { activity: Activity; isNew: b
 			<Header activity={activity} isNew={isNew} />
 			<Summary summary={activity.summary} />
 			<Text text={activity.text} />
-			<Target target={activity.target} />
+			<OwnMedia activity={activity} />
+			<Target activity={activity} />
 			<Engagement engagement={activity.engagement} repost={activity.target !== null} />
 		</>
 	);
@@ -117,7 +120,7 @@ function Header({ activity, isNew }: { activity: Activity; isNew: boolean }) {
 				label="Open the post on LinkedIn"
 				icon={<ExternalLink className="size-4" aria-hidden="true" />}
 				className="ms-auto"
-				onClick={() => attempt(() => api.openLinkedin(postUrl(activity)))}
+				onClick={() => openPost(activity)}
 			/>
 		</div>
 	);
@@ -150,15 +153,29 @@ function Text({ text }: { text: string | null }) {
 	);
 }
 
-// The post a comment was made on, or the original of a repost, inset, headed by its author.
-function Target({ target }: { target: TargetData | null }) {
+// What the lead's own post shows besides its text, under it. A comment's or a repost's media
+// are the post it is on, so they go in that post's inset (`Target`) instead.
+function OwnMedia({ activity }: { activity: Activity }) {
+	if (activity.target !== null) return null;
+	return <Media media={activity.media} onOpen={() => openPost(activity)} />;
+}
+
+// The post a comment was made on, or the original of a repost, inset, headed by its author, with
+// what it shows.
+function Target({ activity }: { activity: Activity }) {
+	const { target } = activity;
 	if (target === null) return null;
 	return (
 		<div className="mt-3 rounded-sm bg-hairline-soft p-3">
 			<TargetAuthor target={target} />
 			<TargetText text={target.text} />
+			<Media media={activity.media} onOpen={() => openPost(activity)} />
 		</div>
 	);
+}
+
+function openPost(activity: Activity) {
+	attempt(() => api.openLinkedin(postUrl(activity)));
 }
 
 // "[photo] Mahmoud Soliman, MSc's post", or "On a post" when the author is unknown. The photo and

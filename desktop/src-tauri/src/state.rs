@@ -17,7 +17,9 @@ use crate::budget::{self, Day};
 use crate::db::{self, Database};
 use crate::engagement::{self, Revision};
 use crate::extension::{Extension, Versions};
+use crate::images::{self, Picture};
 use crate::knowledge::{self, Knowledge};
+use crate::media::Media;
 use crate::models::activities::{Activity, FeedPage, FeedQuery};
 use crate::models::chats::Chat;
 use crate::models::leads::{Lead, Seen, canonical_url};
@@ -445,6 +447,21 @@ impl AppState {
         let value = serde_json::from_str(&raw)
             .map_err(|error| Error(format!("the stored item is not JSON: {error}")))?;
         Ok(Some(value))
+    }
+
+    /// What an activity's post shows, with its images downloaded for Claude to look at: the
+    /// first `limit` of them, each that downloads (src/images.rs). `None` for an unknown id.
+    pub async fn activity_pictures(
+        &self,
+        id: &str,
+        limit: usize,
+    ) -> Result<Option<(Media, Vec<Picture>)>, Error> {
+        let Some(activity) = self.db.activities().get(id)? else {
+            return Ok(None);
+        };
+        let urls: Vec<&str> = activity.media.image_urls().take(limit).collect();
+        let pictures = images::fetch(&urls).await;
+        Ok(Some((activity.media, pictures)))
     }
 
     /// Where the monitor stands, with the latest `recent` runs.

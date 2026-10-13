@@ -24,7 +24,9 @@ use serde_json::{Value, json};
 
 use crate::agent::{self, Reading, Request};
 use crate::db::{Database, now};
+use crate::images;
 use crate::knowledge::{self, Knowledge};
+use crate::media::{Card, CardKind, ImageKind, Media};
 use crate::models::activities::{Activity, FeedQuery, Kind as ActivityKind};
 use crate::models::notes::Note;
 use crate::models::proposals::{Action, Kind, Part, Status, Suggestion, Written};
@@ -247,10 +249,13 @@ section! {
             Their post, from {when}:
             {text}
 
+            {media}
+
             Propose three comments on it.
         ",
         when: Option<i64> => date,
-        text: Option<&'a str> => render::or("(no text: an image, a video or a plain repost)"),
+        text: Option<&'a str> => render::or("(no text)"),
+        media: &'a Media => shows,
     }
 }
 
@@ -261,6 +266,8 @@ section! {
             They reposted {author}'s post, on {when}:
             {post}
 
+            {media}
+
             Propose three comments on it. The comment goes on {author}'s post, where the lead's \
             network sees it through their repost; it may speak to the post, and to why the lead \
             shared it.
@@ -268,6 +275,7 @@ section! {
         when: Option<i64> => date,
         author: Option<&'a str> => render::or("someone"),
         post: Option<&'a str> => render::or("(no text)"),
+        media: &'a Media => shows,
     }
 }
 
@@ -281,12 +289,87 @@ section! {
             On {author}'s post:
             {post}
 
+            {media}
+
             Propose three replies to their comment.
         ",
         when: Option<i64> => date,
         text: Option<&'a str> => render::or("(no text)"),
         author: Option<&'a str> => render::or("someone"),
         post: Option<&'a str> => render::or("(no text)"),
+        media: &'a Media => shows,
+    }
+}
+
+/// The most images Claude sees with a question: enough for a post's photos or a document's first
+/// pages, few enough to keep each question cheap on the user's plan (an image costs about as
+/// much as 1,500 words of text).
+pub const MAX_IMAGES: usize = 6;
+
+/// What a post shows besides its text, for Claude, which sees its images too: they are attached
+/// after the question, the first [`MAX_IMAGES`] of [`Media::image_urls`].
+///
+/// | media                                   | line                                                                                     |
+/// | --------------------------------------- | ---------------------------------------------------------------------------------------- |
+/// | none                                    | `It shows nothing besides its text.`                                                     |
+/// | 2 photos                                | `It shows 2 photos. They are attached as images after this question: look at them.`      |
+/// | a video                                 | `It shows 1 video cover. …`                                                              |
+/// | a shared job                            | `It shows a job: "Devops Engineer" (Job by eyouth · Cairo). Its logo is attached as an image after this question: look at it.` |
+/// | 9 pages of a document "CV"              | `It shows 9 document pages; a document: "CV". The first 6 images are attached …`         |
+fn shows(media: &&Media) -> String {
+    let counts = [ImageKind::Photo, ImageKind::Video, ImageKind::Page]
+        .into_iter()
+        .filter_map(|kind| {
+            let count = media
+                .images
+                .iter()
+                .filter(|image| image.kind == kind)
+                .count();
+            (count > 0).then(|| counted(kind, count))
+        });
+    let card = media.card.as_ref().map(card_line);
+    let parts: Vec<String> = counts.chain(card).collect();
+    if parts.is_empty() {
+        return "It shows nothing besides its text.".to_string();
+    }
+    let total = media.image_urls().count();
+    let attached = match total {
+        0 => String::new(),
+        1 if media.images.is_empty() => {
+            " Its picture is attached as an image after this question: look at it.".to_string()
+        }
+        1 => " It is attached as an image after this question: look at it.".to_string(),
+        total if total <= MAX_IMAGES => {
+            " They are attached as images after this question: look at them.".to_string()
+        }
+        _ => format!(
+            " The first {MAX_IMAGES} images are attached after this question: look at them."
+        ),
+    };
+    format!("It shows {}.{attached}", parts.join("; "))
+}
+
+// "1 photo", "2 photos", "1 video cover", "3 document pages".
+fn counted(kind: ImageKind, count: usize) -> String {
+    let noun = match kind {
+        ImageKind::Photo => "photo",
+        ImageKind::Video => "video cover",
+        ImageKind::Page => "document page",
+    };
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {noun}{plural}")
+}
+
+// `a link to an article: "Physical AI explained" (youtube.com)`, `a job: "Devops Engineer"`.
+fn card_line(card: &Card) -> String {
+    let what = match card.kind {
+        CardKind::Article => "a link to an article",
+        CardKind::Job => "a job",
+        CardKind::Document => "a document",
+    };
+    match &card.subtitle {
+        Some(subtitle) => format!("{what}: \"{}\" ({subtitle})", card.title),
+        None => format!("{what}: \"{}\"", card.title),
     }
 }
 
@@ -317,9 +400,12 @@ pub fn question(context: &Context) -> String {
     let history = History {
         activities: context.history,
     };
+    // The post's media: the lead's own post's, or for a repost or a comment, the post it is on.
+    let media = &activity.media;
     let post = PostTarget {
         when: activity.occurred_at,
         text: activity.text.as_deref(),
+        media,
     };
     let target = activity.target.as_ref();
     let comment = CommentTarget {
@@ -327,12 +413,14 @@ pub fn question(context: &Context) -> String {
         text: activity.text.as_deref(),
         author: target.and_then(|target| target.author.as_deref()),
         post: target.and_then(|target| target.text.as_deref()),
+        media,
     };
     // A post with a target is a repost (sources::repost): answered on the original.
     let repost = RepostTarget {
         when: activity.occurred_at,
         author: comment.author,
         post: comment.post,
+        media,
     };
     let answer: &dyn Section = match (context.kind, target) {
         (Kind::Comment, None) => &post,
@@ -970,9 +1058,13 @@ pub async fn write(db: &Database, knowledge: &Knowledge, proposal_id: &str) -> R
     // Only posts, reposts included, are summarized: a comment is short enough to read as it is.
     let summarize = proposal.kind == Kind::Comment;
     let schema = schema(&checks, summarize);
+    // The post's images, as `shows` tells Claude: the first MAX_IMAGES, each that downloads.
+    let urls: Vec<&str> = activity.media.image_urls().take(MAX_IMAGES).collect();
+    let pictures = images::fetch(&urls).await;
     let request = Request {
         system: &system,
         prompt: &prompt,
+        images: &pictures,
         schema: &schema,
         reading: Reading {
             workspace: knowledge.root(),
@@ -983,7 +1075,7 @@ pub async fn write(db: &Database, knowledge: &Knowledge, proposal_id: &str) -> R
     let (proposed, attempts) = ask_until_read(&request, &checks, summarize).await;
     // Kept first, so a proposal that failed has its transcript too: that is when it is read.
     db.transcripts()
-        .save(&proposal.id, &transcript(&request, attempts))?;
+        .save(&proposal.id, &transcript(&request, &urls, attempts))?;
     let proposed = proposed?;
     // Stored before the choices, so the post's card shows them by the time they are proposed.
     if let Some(summary) = &proposed.summary {
@@ -1115,19 +1207,23 @@ fn attempt(messages: Vec<Value>, outcome: &str, reason: Option<&str>) -> Value {
 }
 
 /// Everything about writing one proposal, for the user to see what Claude was given and did:
-/// the system prompt, the question, the schema its answer had to match, what it could read
-/// (its tools and the user's folders), and each attempt with all its messages, tool calls and
-/// their results included. Kept whether the proposal was written or failed.
+/// the system prompt, the question, the links of the images attached to it (not their bytes,
+/// which would make the transcript megabytes long; one that failed to download is listed too),
+/// the schema its answer had to match, what it could read (its tools and the user's folders),
+/// and each attempt with all its messages, tool calls and their results included. Kept whether
+/// the proposal was written or failed.
 ///
 /// ```json
-/// { "system": "You decide how …", "prompt": "# The lead …", "schema": { … },
+/// { "system": "You decide how …", "prompt": "# The lead …",
+///   "images": ["https://media.licdn.com/dms/image/…"], "schema": { … },
 ///   "tools": ["Read", "Grep", "Glob"], "folders": ["/Users/jane/Notes"],
 ///   "attempts": [{ "outcome": "accepted", "reason": null, "messages": [ … ] }] }
 /// ```
-pub fn transcript(request: &Request<'_>, attempts: Vec<Value>) -> Value {
+pub fn transcript(request: &Request<'_>, images: &[&str], attempts: Vec<Value>) -> Value {
     json!({
         "system": request.system,
         "prompt": request.prompt,
+        "images": images,
         "schema": request.schema,
         "tools": request.reading.tool_names(),
         "folders": request.reading.folders,
@@ -1160,6 +1256,7 @@ mod tests {
                 author_picture: None,
                 author_url: None,
             }),
+            media: Media::default(),
             summary: None,
             engagement: None,
             created_at: 1_791_450_000_000,
@@ -1207,6 +1304,7 @@ mod tests {
              # Answer this\n\n\
              Their post, from 2026-10-08:\n\
              We're hiring!\n\n\
+             It shows nothing besides its text.\n\n\
              Propose three comments on it."
         );
     }
@@ -1228,6 +1326,7 @@ mod tests {
         assert!(text.ends_with(
             "Their comment, from 2026-10-08:\nCongrats!\n\n\
              On Asha Sharma's post:\nWe just launched Phi-4.\n\n\
+             It shows nothing besides its text.\n\n\
              Propose three replies to their comment."
         ));
     }
@@ -1251,6 +1350,7 @@ mod tests {
 
         assert!(text.contains(
             "They reposted Asha Sharma's post, on 2026-10-08:\nWe just launched Phi-4.\n\n\
+             It shows nothing besides its text.\n\n\
              Propose three comments on it."
         ));
         assert_eq!(
@@ -1273,7 +1373,73 @@ mod tests {
         });
 
         assert!(text.starts_with("# The lead\n\njane-doe, https://www.linkedin.com/in/jane-doe"));
-        assert!(text.contains("(no text: an image, a video or a plain repost)"));
+        assert!(text.contains("Their post, from 2026-10-08:\n(no text)"));
+    }
+
+    #[test]
+    fn says_what_a_post_shows_and_that_its_images_are_attached() {
+        use crate::media::Image;
+
+        let image = |kind| Image {
+            kind,
+            url: "https://media.licdn.com/dms/image/v2/a/0".to_string(),
+            width: None,
+            height: None,
+        };
+        let job = Card {
+            kind: CardKind::Job,
+            title: "Devops Engineer".to_string(),
+            subtitle: Some("Job by eyouth · Cairo".to_string()),
+            url: None,
+            image: Some("https://media.licdn.com/dms/image/v2/logo/0".to_string()),
+        };
+        let photos = Media {
+            images: vec![image(ImageKind::Photo), image(ImageKind::Photo)],
+            card: None,
+        };
+        let shared_job = Media {
+            images: Vec::new(),
+            card: Some(job.clone()),
+        };
+        let document = Media {
+            images: vec![image(ImageKind::Page); 9],
+            card: Some(Card {
+                kind: CardKind::Document,
+                title: "CV".to_string(),
+                subtitle: None,
+                url: None,
+                image: None,
+            }),
+        };
+
+        assert_eq!(
+            shows(&&photos),
+            "It shows 2 photos. They are attached as images after this question: look at them."
+        );
+        assert_eq!(
+            shows(&&shared_job),
+            "It shows a job: \"Devops Engineer\" (Job by eyouth · Cairo). Its picture is \
+             attached as an image after this question: look at it."
+        );
+        assert_eq!(
+            shows(&&document),
+            "It shows 9 document pages; a document: \"CV\". The first 6 images are attached \
+             after this question: look at them."
+        );
+        assert_eq!(
+            shows(&&Media::default()),
+            "It shows nothing besides its text."
+        );
+        let mut post = activity(ActivityKind::Post, None);
+        post.media = shared_job;
+        let text = question(&Context {
+            kind: Kind::Comment,
+            activity: &post,
+            history: &[],
+            notes: &[],
+            approved: &[],
+        });
+        assert!(text.contains("(no text)\n\nIt shows a job: \"Devops Engineer\""));
     }
 
     #[test]
@@ -1646,6 +1812,7 @@ mod tests {
         let request = Request {
             system: "You decide how …",
             prompt: "# The lead",
+            images: &[],
             schema: &schema,
             reading: Reading {
                 workspace: std::path::Path::new("/app/knowledge"),
@@ -1653,6 +1820,7 @@ mod tests {
                 tools: true,
             },
         };
+        let photo = "https://media.licdn.com/dms/image/v2/a/0";
         let attempts = vec![
             attempt(
                 vec![json!({ "type": "result" })],
@@ -1662,10 +1830,11 @@ mod tests {
             attempt(vec![json!({ "type": "result" })], "accepted", None),
         ];
 
-        let kept = transcript(&request, attempts);
+        let kept = transcript(&request, &[photo], attempts);
 
         assert_eq!(kept["system"], "You decide how …");
         assert_eq!(kept["prompt"], "# The lead");
+        assert_eq!(kept["images"], json!([photo]));
         assert_eq!(kept["schema"], schema);
         assert_eq!(kept["tools"], json!(["Read", "Grep", "Glob"]));
         assert_eq!(kept["folders"], json!(["/Users/jane/Notes"]));

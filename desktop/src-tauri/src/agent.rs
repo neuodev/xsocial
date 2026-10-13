@@ -27,9 +27,11 @@ use std::time::Duration;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
+
+use crate::images::Picture;
 
 /// How long one answer may take before it is abandoned. A few proposals take well under a
 /// minute; this only stops a run that hangs.
@@ -79,6 +81,8 @@ pub struct Request<'a> {
     pub system: &'a str,
     /// The question itself, with its context.
     pub prompt: &'a str,
+    /// Images Claude sees with the question, after its text: the post's (src/images.rs).
+    pub images: &'a [Picture],
     /// The JSON Schema the answer must match.
     pub schema: &'a Value,
     pub reading: Reading<'a>,
@@ -233,8 +237,9 @@ pub fn read_signed_in(stdout: &str) -> bool {
     serde_json::from_str::<AuthStatus>(stdout).is_ok_and(|status| status.logged_in)
 }
 
-/// The command-line arguments for one question; the prompt itself goes in on stdin, which has
-/// no length limit (Windows caps a command line at 32,767 characters).
+/// The command-line arguments for one question; the question itself goes in on stdin, which has
+/// no length limit (Windows caps a command line at 32,767 characters), as one JSON message
+/// ([`input`]), so it can carry images.
 pub fn arguments(request: &Request) -> Vec<String> {
     let reading = request.reading.arguments();
     let rest = [
@@ -248,14 +253,43 @@ pub fn arguments(request: &Request) -> Vec<String> {
     ]
     .map(str::to_string);
     // Streamed, one JSON message per line, so every message and tool call is kept ([`ask`]),
-    // not only the answer; print mode streams only with `--verbose`.
-    ["--print", "--output-format", "stream-json", "--verbose"]
-        .map(str::to_string)
-        .into_iter()
-        .chain(reading)
-        .chain(rest)
-        .chain([request.schema.to_string()])
-        .collect()
+    // not only the answer; print mode streams only with `--verbose`. The question goes in the
+    // same way, as a message rather than plain text.
+    [
+        "--print",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+    ]
+    .map(str::to_string)
+    .into_iter()
+    .chain(reading)
+    .chain(rest)
+    .chain([request.schema.to_string()])
+    .collect()
+}
+
+/// A question as Claude Code reads it on stdin with `--input-format stream-json`: one user
+/// message, its text then each image, as the Anthropic API takes them, ending the line.
+///
+/// ```json
+/// {"type":"user","message":{"role":"user","content":[
+///   {"type":"text","text":"# The lead …"},
+///   {"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"/9j/4AAQ…"}}]}}
+/// ```
+pub fn input(prompt: &str, images: &[Picture]) -> String {
+    let text = json!({ "type": "text", "text": prompt });
+    let images = images.iter().map(|picture| {
+        json!({
+            "type": "image",
+            "source": { "type": "base64", "media_type": picture.media_type, "data": picture.data },
+        })
+    });
+    let content: Vec<Value> = std::iter::once(text).chain(images).collect();
+    let message = json!({ "type": "user", "message": { "role": "user", "content": content } });
+    format!("{message}\n")
 }
 
 /// The last message Claude Code streams, `{"type": "result", …}`; serde ignores its many other
@@ -322,7 +356,7 @@ pub async fn ask(request: &Request<'_>) -> Asked {
     let keep = |line: &str| messages.push(message(line));
     let ended = converse(
         &arguments(request),
-        request.prompt,
+        &input(request.prompt, request.images),
         request.reading.workspace,
         keep,
     )
@@ -672,6 +706,7 @@ mod tests {
         let request = Request {
             system: "You write comments.",
             prompt: "unused here",
+            images: &[],
             schema: &schema,
             reading: nothing(),
         };
@@ -680,6 +715,8 @@ mod tests {
             arguments(&request),
             [
                 "--print",
+                "--input-format",
+                "stream-json",
                 "--output-format",
                 "stream-json",
                 "--verbose",
@@ -707,6 +744,7 @@ mod tests {
         let request = Request {
             system: "You write comments.",
             prompt: "unused here",
+            images: &[],
             schema: &schema,
             reading: Reading {
                 workspace: Path::new("/app/knowledge"),
@@ -718,7 +756,7 @@ mod tests {
         let found = arguments(&request);
 
         assert_eq!(
-            found.get(4..11),
+            found.get(6..13),
             Some(
                 [
                     "--tools",
@@ -732,6 +770,26 @@ mod tests {
                 .map(String::from)
                 .as_slice()
             )
+        );
+    }
+
+    #[test]
+    fn sends_the_question_as_one_message_its_text_then_its_images() {
+        let photo = Picture {
+            media_type: "image/jpeg",
+            data: "/9j/4AAQ".to_string(),
+        };
+
+        let line = input("# The lead", &[photo]);
+
+        assert!(line.ends_with('\n'));
+        assert_eq!(
+            serde_json::from_str::<Value>(&line).unwrap(),
+            json!({ "type": "user", "message": { "role": "user", "content": [
+                { "type": "text", "text": "# The lead" },
+                { "type": "image", "source":
+                    { "type": "base64", "media_type": "image/jpeg", "data": "/9j/4AAQ" } },
+            ] } })
         );
     }
 
@@ -922,6 +980,7 @@ mod tests {
         let request = Request {
             system: "You answer with one word.",
             prompt: "Name a colour.",
+            images: &[],
             schema: &schema,
             reading: Reading {
                 workspace: &std::env::temp_dir(),

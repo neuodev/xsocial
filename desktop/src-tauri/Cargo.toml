@@ -58,6 +58,9 @@ tauri-plugin-updater = "2.13.3"
 # plugin; by hand it would mean saving every move and resize, and checking the saved place is
 # still on a connected display.
 tauri-plugin-window-state = "2.5.0"
+# A post's images, downloaded and handed to Claude inline (src/images.rs): the Anthropic API
+# and MCP both take an image's bytes as base64 text, which the standard library cannot write.
+base64 = "0.23.1"
 
 # Smallest, fastest release binary: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

@@ -62,6 +62,37 @@ const TargetSchema = z.strictObject({
 
 export type Target = z.infer<typeof TargetSchema>;
 
+// What a post shows besides its text, read from its Apify item; mirrors `Media` in
+// src-tauri/src/media.rs. Its pictures in order (`photo`s, a `video`'s cover, a document's
+// `page`s), and the card of what it links to: an article, a job or the document itself. Every
+// picture link is LinkedIn's, signed: one that expired is left out on the native side.
+const MediaSchema = z.strictObject({
+	images: z.array(
+		z.strictObject({
+			kind: z.enum(["photo", "video", "page"]),
+			url: z.string(),
+			width: z.int().nullable(),
+			height: z.int().nullable(),
+		}),
+	),
+	card: z
+		.strictObject({
+			kind: z.enum(["article", "job", "document"]),
+			title: z.string(),
+			// The site ("youtube.com"), or for a job who hires and where.
+			subtitle: z.string().nullable(),
+			// Where it opens; null for a document, which opens on the post.
+			url: z.string().nullable(),
+			// An article's preview, a job's company logo.
+			image: z.string().nullable(),
+		})
+		.nullable(),
+});
+
+export type Media = z.infer<typeof MediaSchema>;
+export type MediaImage = Media["images"][number];
+export type MediaCard = NonNullable<Media["card"]>;
+
 export const ActivitySchema = z.strictObject({
 	id: z.string(),
 	leadId: z.string(),
@@ -73,6 +104,9 @@ export const ActivitySchema = z.strictObject({
 	text: z.string().nullable(),
 	occurredAt: z.int().nullable(),
 	target: TargetSchema.nullable(),
+	// What the post shows besides its text: the lead's own post's, or for a comment or a repost,
+	// the post it is on (its target).
+	media: MediaSchema,
 	// What a post is about, in one or two Arabic sentences, written with its proposal; null for a
 	// comment, and until the proposal is written.
 	summary: z.string().nullable(),
@@ -540,6 +574,9 @@ export type Attempt = z.infer<typeof AttemptSchema>;
 const TranscriptSchema = z.strictObject({
 	system: z.string(),
 	prompt: z.string(),
+	// The links of the post's images attached to the prompt, in order; empty for a transcript
+	// kept before images were attached.
+	images: z.array(z.string()),
 	schema: z.json(),
 	tools: z.array(z.string()),
 	folders: z.array(z.string()),
