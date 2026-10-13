@@ -242,6 +242,13 @@ pub struct CommentsArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DailyLimitArgs {
+    /// The most proposals of one lead that go out a day, 1 to 50; null for no limit.
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BudgetArgs {
     /// "posts" or "comments".
     pub source: Source,
@@ -910,6 +917,17 @@ impl Server {
     }
 
     #[tool(
+        description = "Sets the most proposals of one lead (person) that go out on LinkedIn a day through the queue, or removes the limit with null. A proposal counts on each day one of its parts (reaction, repost, comment) is due or made; the rest wait for the next day with room, e.g. 10 queued for one lead with a limit of 3 go out over 4 days. Publishing now (publish_proposal_now, approve_proposal with `now`) is not held to it. get_status's `dailyLimit` is the current one. Only when the user asks."
+    )]
+    async fn set_daily_limit(
+        &self,
+        Parameters(args): Parameters<DailyLimitArgs>,
+    ) -> Result<Json<Done>, String> {
+        self.state.set_daily_limit(args.limit).map_err(message)?;
+        Ok(done("Saved."))
+    }
+
+    #[tool(
         description = "Engagement proposals in one status, oldest first, each with the activity it answers. For a lead's post: `suggestion` (what Claude suggested: a reaction, then none more, a repost or a comment), `plannedReaction` and `plannedRepost` (what approving it will do, as the user left them), and three comment choices, one marked as its pick, only when it will comment. For a lead's comment: three replies. The user approves it, or declines it. `queued` also lists the posts still in review (status `proposed`) with a reaction the app makes on its own and no comment; `proposed` leaves them out."
     )]
     async fn list_proposals(
@@ -1306,6 +1324,7 @@ mod tests {
             "set_auto_run",
             "get_proposal_transcript",
             "set_budget",
+            "set_daily_limit",
             "download_chrome_extension",
             "check_extension",
             "set_publora_key",

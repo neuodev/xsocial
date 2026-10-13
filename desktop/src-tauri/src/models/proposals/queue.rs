@@ -12,10 +12,35 @@
 //!    ([`settle`]). If Publora refused it, `fail` (write.rs) marks an approved proposal failed,
 //!    and [`Proposals::unplan`] drops a part planned on its own.
 
+use chrono::Local;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{Part, Proposal, Proposals, Reaction};
 use crate::db::now;
+use crate::pacing::{self, Day};
+
+/// A day in milliseconds, which [`Proposals::hold_back`] moves a part by.
+const DAY: i64 = 24 * 60 * 60 * 1000;
+
+/// Every part still to go out, one row each, as `(id, activity_id, at)`: its proposal, the
+/// activity it answers, and when it is due. A comment only once approved; a reaction or repost
+/// approved or planned on its own.
+const DUE: &str = "SELECT id, activity_id, scheduled_at AS at FROM proposals
+     WHERE status = 'queued' AND published_at IS NULL AND scheduled_at IS NOT NULL
+     UNION ALL SELECT id, activity_id, reaction_due_at FROM proposals
+     WHERE status IN ('proposed', 'queued') AND reaction_due_at IS NOT NULL
+     UNION ALL SELECT id, activity_id, repost_due_at FROM proposals
+     WHERE status IN ('proposed', 'queued') AND repost_due_at IS NOT NULL";
+
+/// Every part made on LinkedIn, one row each, as [`DUE`] lists them, `at` when it was made.
+const MADE: &str = "SELECT id, activity_id, published_at AS at FROM proposals
+     WHERE published_at IS NOT NULL
+     UNION ALL SELECT id, activity_id, reacted_at FROM proposals WHERE reacted_at IS NOT NULL
+     UNION ALL SELECT id, activity_id, reposted_at FROM proposals WHERE reposted_at IS NOT NULL";
+
+/// The lead of the proposal whose id is `?1`.
+const LEAD_OF: &str = "SELECT activities.lead_id FROM proposals AS asked
+     JOIN activities ON activities.id = asked.activity_id WHERE asked.id = ?1";
 
 impl Proposals<'_> {
     /// The part to make next and its proposal: the one due earliest of any proposal's, if it is
@@ -160,22 +185,121 @@ impl Proposals<'_> {
         )
     }
 
-    /// When the latest part in the queue is due, a comment, reaction or repost, approved or
-    /// planned on its own, to space the next one after it; `None` when the queue is empty. E.g.
-    /// a comment due at 10:31 and a repost planned for 10:48 → 10:48.
-    pub fn last_scheduled(&self) -> rusqlite::Result<Option<i64>> {
+    /// When the latest part in the queue due on `day` is due, a comment, reaction or repost,
+    /// approved or planned on its own, to space the next one that day after it; `None` when
+    /// nothing is due that day. E.g. a comment due at 10:31 and a repost planned for 10:48 →
+    /// 10:48.
+    pub fn latest_due_on(&self, day: Day) -> rusqlite::Result<Option<i64>> {
         self.db.connection().query_row(
-            "SELECT max(at) FROM (
-                 SELECT scheduled_at AS at FROM proposals
-                 WHERE status = 'queued' AND published_at IS NULL
-                 UNION ALL SELECT reaction_due_at FROM proposals
-                 WHERE status IN ('proposed', 'queued')
-                 UNION ALL SELECT repost_due_at FROM proposals
-                 WHERE status IN ('proposed', 'queued')
-             )",
-            [],
+            &format!("SELECT max(at) FROM ({DUE}) WHERE at >= ?1 AND at < ?2"),
+            params![day.start, day.end],
             |row| row.get(0),
         )
+    }
+
+    /// How many proposals of the lead `proposal_id` answers, other than it, go out on `day`:
+    /// with a part due that day, or made that day, each counted once whatever its parts. What
+    /// the most a lead gets a day (Settings) is held against when scheduling ([`Self::slots`]).
+    ///
+    /// For example, Jane's post A liked at 10:00 and commented at 10:40, and her post B due to be
+    /// liked at 15:00, that day: 2.
+    pub fn lead_used_on(&self, proposal_id: &str, day: Day) -> rusqlite::Result<u32> {
+        self.db.connection().query_row(
+            &format!(
+                "SELECT count(DISTINCT parts.id) FROM ({DUE} UNION ALL {MADE}) AS parts
+                 JOIN activities ON activities.id = parts.activity_id
+                 WHERE activities.lead_id = ({LEAD_OF})
+                     AND parts.id <> ?1 AND parts.at >= ?2 AND parts.at < ?3"
+            ),
+            params![proposal_id, day.start, day.end],
+            |row| row.get(0),
+        )
+    }
+
+    /// When the next `count` parts of `proposal_id` are due, in the order they go out, each in
+    /// the paced queue after the one before, on the first day its lead is under `limit`
+    /// (Settings; `None` for no limit; src/pacing.rs, `slot`). Its approval or the parts planned
+    /// on its own take them, in that order.
+    pub fn slots(
+        &self,
+        proposal_id: &str,
+        count: usize,
+        limit: Option<u32>,
+        now: i64,
+    ) -> rusqlite::Result<Vec<i64>> {
+        let mut taken: Vec<i64> = Vec::new();
+        for _ in 0..count {
+            // The latest due that day: in the table, or among the parts just given a slot here,
+            // which are not stored until the caller saves them.
+            let latest_on = |day: Day| {
+                let ours = taken
+                    .iter()
+                    .copied()
+                    .filter(|at| (day.start..day.end).contains(at));
+                Ok(self.latest_due_on(day)?.into_iter().chain(ours).max())
+            };
+            let used_on = |day: Day| self.lead_used_on(proposal_id, day);
+            let at = pacing::slot(now, pacing::random(), &Local, limit, latest_on, used_on)?;
+            taken.push(at);
+        }
+        Ok(taken)
+    }
+
+    /// Holds back to a later day the proposals whose lead had `limit` others go out on `today`
+    /// (Settings): one with a part due by `now`, none of its parts made today, while `limit`
+    /// other proposals of its lead had a part made today. Each of its parts still due before
+    /// tomorrow moves by whole days to the same time on the first day after today, so it keeps
+    /// its place in that day's queue. Returns how many were held. The publisher does this
+    /// before it picks the next part, so the limit holds even for what was queued before it was
+    /// set, or slid to today when the computer slept; "Post now" does not go through it.
+    ///
+    /// | due                 | Jane's others made today | limit | after                     |
+    /// | ------------------- | ------------------------ | ----- | ------------------------- |
+    /// | like 14:10 today    | 3                        | 3     | like 14:10 tomorrow       |
+    /// | like 14:10 today    | 2                        | 3     | as it was: it goes today  |
+    /// | like 9:05 yesterday | 3                        | 3     | like 9:05 tomorrow        |
+    /// | its comment, today; its like made today | 3      | 3     | as it was: counted already |
+    pub fn hold_back(&self, now: i64, limit: u32, today: Day) -> rusqlite::Result<usize> {
+        let held: Vec<String> = {
+            let connection = self.db.connection();
+            let mut statement = connection.prepare(&format!(
+                "SELECT DISTINCT due.id FROM ({DUE}) AS due
+                 JOIN proposals ON proposals.id = due.id
+                 JOIN activities ON activities.id = due.activity_id
+                 WHERE due.at <= ?1 AND proposals.publishing_at IS NULL
+                     AND NOT EXISTS (
+                         SELECT 1 FROM ({MADE}) AS own
+                         WHERE own.id = due.id AND own.at >= ?2 AND own.at < ?3)
+                     AND (SELECT count(DISTINCT made.id) FROM ({MADE}) AS made
+                          JOIN activities AS theirs ON theirs.id = made.activity_id
+                          WHERE theirs.lead_id = activities.lead_id AND made.id <> due.id
+                              AND made.at >= ?2 AND made.at < ?3) >= ?4"
+            ))?;
+            let rows = statement.query_map(params![now, today.start, today.end, limit], |row| {
+                row.get(0)
+            })?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let connection = self.db.connection();
+        let mut moved = 0;
+        for id in &held {
+            moved += connection.execute(
+                "UPDATE proposals SET
+                     reaction_due_at = CASE WHEN reaction_due_at < ?2
+                         THEN reaction_due_at + (?2 - reaction_due_at + ?3 - 1) / ?3 * ?3
+                         ELSE reaction_due_at END,
+                     repost_due_at = CASE WHEN repost_due_at < ?2
+                         THEN repost_due_at + (?2 - repost_due_at + ?3 - 1) / ?3 * ?3
+                         ELSE repost_due_at END,
+                     scheduled_at = CASE WHEN published_at IS NULL AND scheduled_at < ?2
+                         THEN scheduled_at + (?2 - scheduled_at + ?3 - 1) / ?3 * ?3
+                         ELSE scheduled_at END,
+                     updated_at = ?4
+                 WHERE id = ?1",
+                params![id, today.end, DAY, now],
+            )?;
+        }
+        Ok(moved)
     }
 
     /// Plans a post's reaction or repost for `at`, which the publisher will make on its own while
@@ -294,9 +418,17 @@ pub(super) fn settle(connection: &Connection, id: &str, at: i64) -> rusqlite::Re
 
 #[cfg(test)]
 mod tests {
+    use super::DAY;
     use crate::db::Database;
     use crate::models::proposals::fixtures::{comment_at, get, in_review};
     use crate::models::proposals::{Action, Approval, Part, Reaction, Status};
+    use crate::pacing::Day;
+
+    // A day holding every time.
+    const EVER: Day = Day {
+        start: i64::MIN,
+        end: i64::MAX,
+    };
 
     #[test]
     fn makes_a_reaction_on_its_own_and_publishes_a_post_with_nothing_else_left() {
@@ -305,7 +437,7 @@ mod tests {
 
         assert!(db.proposals().plan(&like, Part::Reaction, 5_000).unwrap());
         // Paced with the queue, and due only once its time comes.
-        assert_eq!(db.proposals().last_scheduled().unwrap(), Some(5_000));
+        assert_eq!(db.proposals().latest_due_on(EVER).unwrap(), Some(5_000));
         assert_eq!(db.proposals().next_due(4_999).unwrap(), None);
         let (due, part) = db.proposals().next_due(5_000).unwrap().unwrap();
         assert_eq!((due.id.as_str(), part), (like.as_str(), Part::Reaction));
@@ -385,20 +517,135 @@ mod tests {
     }
 
     #[test]
-    fn knows_when_the_queue_ends() {
+    fn knows_when_the_queue_ends_each_day() {
         let db = Database::open_in_memory().unwrap();
-        assert_eq!(db.proposals().last_scheduled().unwrap(), None);
+        assert_eq!(db.proposals().latest_due_on(EVER).unwrap(), None);
         let id = in_review(&db, Reaction::Like, Action::Comment);
 
         db.proposals()
             .approve(&id, &comment_at("a", 7_000))
             .unwrap();
-        assert_eq!(db.proposals().last_scheduled().unwrap(), Some(7_000));
+        assert_eq!(db.proposals().latest_due_on(EVER).unwrap(), Some(7_000));
 
         // A repost planned on its own after it counts too.
         let repost = in_review(&db, Reaction::Like, Action::Repost);
         db.proposals().plan(&repost, Part::Repost, 8_000).unwrap();
-        assert_eq!(db.proposals().last_scheduled().unwrap(), Some(8_000));
+        assert_eq!(db.proposals().latest_due_on(EVER).unwrap(), Some(8_000));
+        // Only what is due that day: a day ending at 8,000 ends before the repost.
+        let before = Day {
+            start: 0,
+            end: 8_000,
+        };
+        assert_eq!(db.proposals().latest_due_on(before).unwrap(), Some(7_000));
+    }
+
+    #[test]
+    fn counts_a_leads_other_proposals_going_out_that_day_once_each() {
+        let db = Database::open_in_memory().unwrap();
+        let (first, second, asked) = same_lead(&db);
+        // The first: liked at 1,000, and its comment due at 2,000. The second: like due at 3,000.
+        db.proposals()
+            .approve(&first, &comment_at("a", 2_000))
+            .unwrap();
+        db.proposals().react(&first, Reaction::Like, 1_000).unwrap();
+        db.proposals().plan(&second, Part::Reaction, 3_000).unwrap();
+
+        let used = |start, end| {
+            db.proposals()
+                .lead_used_on(&asked, Day { start, end })
+                .unwrap()
+        };
+        assert_eq!(used(0, 10_000), 2);
+        assert_eq!(used(2_500, 10_000), 1);
+        assert_eq!(used(5_000, 10_000), 0);
+        // Not counting itself, nor another lead's.
+        db.proposals().plan(&asked, Part::Reaction, 4_000).unwrap();
+        let other = in_review(&db, Reaction::Like, Action::None);
+        db.proposals().plan(&other, Part::Reaction, 4_000).unwrap();
+        assert_eq!(used(0, 10_000), 2);
+    }
+
+    #[test]
+    fn holds_a_lead_at_their_limit_back_to_the_same_time_the_next_day() {
+        let db = Database::open_in_memory().unwrap();
+        let (first, second, third) = same_lead(&db);
+        let today = Day {
+            start: 10 * DAY,
+            end: 11 * DAY,
+        };
+        let noon = 10 * DAY + DAY / 2;
+        // Two of the lead's posts were liked this morning; the third is due at noon.
+        for id in [&first, &second] {
+            db.proposals()
+                .react(id, Reaction::Like, noon - 1_000)
+                .unwrap();
+        }
+        db.proposals().plan(&third, Part::Reaction, noon).unwrap();
+
+        // Under a limit of 3, it goes; at 2, it is held to noon tomorrow.
+        assert_eq!(db.proposals().hold_back(noon, 3, today).unwrap(), 0);
+        assert_eq!(db.proposals().hold_back(noon, 2, today).unwrap(), 1);
+        assert_eq!(get(&db, &third).reaction_due_at, Some(noon + DAY));
+        assert_eq!(db.proposals().next_due(noon).unwrap(), None);
+        // Yesterday's, overdue, moves to tomorrow too, not to today.
+        db.proposals().unplan(&third, Part::Reaction).unwrap();
+        db.proposals()
+            .plan(&third, Part::Reaction, noon - DAY)
+            .unwrap();
+        db.proposals().hold_back(noon, 2, today).unwrap();
+        assert_eq!(get(&db, &third).reaction_due_at, Some(noon + DAY));
+    }
+
+    #[test]
+    fn lets_a_proposal_already_counted_today_finish() {
+        let db = Database::open_in_memory().unwrap();
+        let (first, second, _) = same_lead(&db);
+        let today = Day {
+            start: 10 * DAY,
+            end: 11 * DAY,
+        };
+        let noon = 10 * DAY + DAY / 2;
+        db.proposals()
+            .approve(&first, &comment_at("a", noon))
+            .unwrap();
+        db.proposals()
+            .react(&first, Reaction::Like, noon - 2_000)
+            .unwrap();
+        db.proposals()
+            .react(&second, Reaction::Like, noon - 1_000)
+            .unwrap();
+
+        // The first's like went out today, so its comment does not count again.
+        assert_eq!(db.proposals().hold_back(noon, 1, today).unwrap(), 0);
+    }
+
+    // Three posts in review of one lead, each to be liked.
+    fn same_lead(db: &Database) -> (String, String, String) {
+        let ids: Vec<String> = (0..3)
+            .map(|_| in_review(db, Reaction::Like, Action::None))
+            .collect();
+        let lead: String = db
+            .connection()
+            .query_row(
+                "SELECT activities.lead_id FROM proposals
+                 JOIN activities ON activities.id = proposals.activity_id WHERE proposals.id = ?1",
+                [ids.first().unwrap()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        db.connection()
+            .execute(
+                "UPDATE activities SET lead_id = ?1
+                 WHERE id IN (SELECT activity_id FROM proposals)",
+                [&lead],
+            )
+            .unwrap();
+        let mut ids = ids.into_iter();
+        (
+            ids.next().unwrap(),
+            ids.next().unwrap(),
+            ids.next().unwrap(),
+        )
     }
 
     #[test]

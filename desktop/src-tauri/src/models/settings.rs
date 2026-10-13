@@ -22,6 +22,7 @@ enum Setting {
     AutoRepost,
     Advanced,
     AutoRun,
+    DailyLimit,
 }
 
 text_enum!(Setting {
@@ -37,7 +38,11 @@ text_enum!(Setting {
     AutoRepost => "auto-repost",
     Advanced => "advanced",
     AutoRun => "auto-run",
+    DailyLimit => "daily-limit",
 });
+
+/// The most proposals of one lead the user may let go out a day.
+pub const MAX_DAILY_LIMIT: u32 = 50;
 
 /// The items one run may collect from one source until the user sets another budget: 100 posts
 /// is about $0.20, so two runs a day for a month come to about $12, inside Apify's Starter plan.
@@ -207,6 +212,31 @@ impl<'a> Settings<'a> {
         self.set(Setting::AutoRun, &now.to_string())
     }
 
+    /// The most proposals of one lead that go out on LinkedIn a day, through the queue
+    /// (src/pacing.rs, `slot`); `None`, the default, for no limit. A proposal counts on each
+    /// day one of its parts (its reaction, repost or comment) is due or made. "Post now" is not
+    /// held to it. A saved value that is not a number reads as no limit.
+    ///
+    /// | stored    | read      |
+    /// | --------- | --------- |
+    /// | nothing   | `None`    |
+    /// | `"3"`     | `Some(3)` |
+    /// | `"x"`     | `None`    |
+    pub fn daily_limit(&self) -> rusqlite::Result<Option<u32>> {
+        Ok(self
+            .get(Setting::DailyLimit)?
+            .and_then(|value| value.parse().ok()))
+    }
+
+    /// Saves the daily limit, or removes it (`None`); the caller checks it is within 1 and
+    /// [`MAX_DAILY_LIMIT`] ([`check_daily_limit`]).
+    pub fn set_daily_limit(&self, limit: Option<u32>) -> rusqlite::Result<()> {
+        match limit {
+            Some(limit) => self.set(Setting::DailyLimit, &limit.to_string()),
+            None => self.clear(Setting::DailyLimit),
+        }
+    }
+
     /// The most items one run may collect from `source`, across every lead: [`DEFAULT_BUDGET`]
     /// until the user sets one. A saved value that is not a number reads as the default.
     pub fn budget(&self, source: Source) -> rusqlite::Result<u32> {
@@ -273,6 +303,25 @@ pub fn check_budget(items: u32) -> Option<String> {
     None
 }
 
+/// Why `limit` cannot be the most proposals per lead a day, or `None` when it can.
+///
+/// | limit | result         |
+/// | ----- | -------------- |
+/// | 3     | `None`         |
+/// | 0     | at least 1     |
+/// | 51    | at most 50     |
+pub fn check_daily_limit(limit: u32) -> Option<String> {
+    if limit == 0 {
+        return Some("the limit is at least 1 a day: turn it off for no limit".to_string());
+    }
+    if limit > MAX_DAILY_LIMIT {
+        return Some(format!(
+            "the limit is at most {MAX_DAILY_LIMIT} a day per person"
+        ));
+    }
+    None
+}
+
 /// Why `token` cannot be an Apify API token, or `None` when it could be. Only what is plainly
 /// something else is refused: older Apify tokens do not all start with `apify_api_`, so the
 /// prefix is not required.
@@ -318,7 +367,7 @@ pub fn hint(secret: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_BUDGET, check_apify_token, check_budget, hint};
+    use super::{DEFAULT_BUDGET, check_apify_token, check_budget, check_daily_limit, hint};
     use crate::db::Database;
     use crate::models::scrapes::Source;
 
@@ -393,6 +442,22 @@ mod tests {
         assert_eq!(check_budget(10_000), None);
         assert!(check_budget(0).is_some());
         assert!(check_budget(10_001).is_some());
+    }
+
+    #[test]
+    fn limits_proposals_per_lead_a_day_only_once_set() {
+        let db = Database::open_in_memory().unwrap();
+        assert_eq!(db.settings().daily_limit().unwrap(), None);
+
+        db.settings().set_daily_limit(Some(3)).unwrap();
+        assert_eq!(db.settings().daily_limit().unwrap(), Some(3));
+
+        db.settings().set_daily_limit(None).unwrap();
+        assert_eq!(db.settings().daily_limit().unwrap(), None);
+        assert_eq!(check_daily_limit(1), None);
+        assert_eq!(check_daily_limit(50), None);
+        assert!(check_daily_limit(0).is_some());
+        assert!(check_daily_limit(51).is_some());
     }
 
     #[test]

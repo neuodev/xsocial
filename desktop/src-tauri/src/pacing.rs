@@ -48,6 +48,83 @@ pub fn due<Tz: TimeZone>(latest_queued: Option<i64>, now: i64, random: f64, zone
     next_opening(due, zone) + spread
 }
 
+/// One local day, as the milliseconds it starts at and the next day starts at: where the most a
+/// lead gets in a day ([`slot`]) is counted. E.g. 2026-10-14 in Cairo is 2026-10-13T21:00Z to
+/// 2026-10-14T21:00Z.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Day {
+    pub start: i64,
+    pub end: i64,
+}
+
+/// The local day `at` falls on, in `zone`.
+pub fn day_of<Tz: TimeZone>(at: i64, zone: &Tz) -> Day {
+    let start_of = |date: chrono::NaiveDate| {
+        let midnight = date.and_time(NaiveTime::MIN);
+        zone.from_local_datetime(&midnight)
+            .earliest()
+            .map_or(at, |time| time.timestamp_millis())
+    };
+    let Some(local) = local(at, zone) else {
+        return Day { start: at, end: at };
+    };
+    let today = local.date_naive();
+    Day {
+        start: start_of(today),
+        end: start_of(today + Days::new(1)),
+    }
+}
+
+/// How many days ahead [`slot`] looks for one with room: a year, far more than any queue, so a
+/// lead with hundreds queued still gets a time rather than none.
+const LOOK_AHEAD: u32 = 366;
+
+/// When one part of a lead's proposal is due, when the user allows at most `limit` proposals per
+/// lead a day (Settings; `None` for no limit): on the first day, from today, the lead has room
+/// (`used_on` of the day, the lead's other proposals due or made then, is under `limit`), a
+/// [`due`] gap after the latest part due that day of anyone's (`latest_on`), if that still falls
+/// in that day's working hours. Each day keeps its own queue, so a lead at their limit waits
+/// for a later day without holding up the others today.
+///
+/// With 10 approved for Jane, a limit of 3 and an empty queue, at 12:00: 3 go today at about
+/// 12:15, 12:30, 12:45, 3 tomorrow from about 9:05, 3 the day after, and the last on the fourth
+/// day; John's, approved after them, still goes today at about 13:00.
+///
+/// | limit | Jane's today | today's latest | due                                   |
+/// | ----- | ------------ | -------------- | ------------------------------------- |
+/// | none  | 7            | 14:00          | about 14:15 today, as [`due`] alone    |
+/// | 3     | 2            | 14:00          | about 14:15 today                      |
+/// | 3     | 3            | 14:00          | about 9:05 tomorrow, its queue empty   |
+/// | 3     | 0            | 20:55          | tomorrow: today's hours are over       |
+///
+/// The two questions are asked of the database, so they may fail; the first failure is
+/// returned as it is.
+pub fn slot<Tz: TimeZone, E>(
+    now: i64,
+    random: f64,
+    zone: &Tz,
+    limit: Option<u32>,
+    mut latest_on: impl FnMut(Day) -> Result<Option<i64>, E>,
+    mut used_on: impl FnMut(Day) -> Result<u32, E>,
+) -> Result<i64, E> {
+    let mut day = day_of(now, zone);
+    let mut at = due(latest_on(day)?, now, random, zone);
+    for _ in 0..LOOK_AHEAD {
+        let full = match limit {
+            Some(limit) => used_on(day)? >= limit,
+            None => false,
+        };
+        if !full {
+            at = due(latest_on(day)?, now.max(day.start), random, zone);
+            if day_of(at, zone) == day {
+                return Ok(at);
+            }
+        }
+        day = day_of(day.end, zone);
+    }
+    Ok(at)
+}
+
 /// Whether the publisher may publish a due comment at `now`: in working hours, and at least
 /// [`MIN_GAP`] after the last one it published. The gap holds even for comments that are all
 /// overdue at once, after the computer slept through their times, and for "Post now".
@@ -153,6 +230,95 @@ mod tests {
     fn moves_a_comment_due_before_opening_to_the_same_morning() {
         assert_eq!(due(None, at(10, 8, 0), 0.0, &zone()), at(10, 9, 0));
         assert_eq!(due(None, at(10, 2, 0), 0.5, &zone()), at(10, 9, 5));
+    }
+
+    #[test]
+    fn knows_where_a_local_day_starts_and_ends() {
+        assert_eq!(
+            day_of(at(10, 12, 0), &zone()),
+            Day {
+                start: at(10, 0, 0),
+                end: at(11, 0, 0),
+            }
+        );
+        assert_eq!(day_of(at(10, 0, 0), &zone()).start, at(10, 0, 0));
+        assert_eq!(day_of(at(10, 23, 59), &zone()).end, at(11, 0, 0));
+    }
+
+    // A queue for `slot`: the latest part due each day, and how many of the lead's proposals
+    // are due or made each day, both by the day's start.
+    struct Queue {
+        latest: Vec<(i64, i64)>,
+        used: Vec<(i64, u32)>,
+    }
+
+    impl Queue {
+        fn slot(&self, now: i64, limit: Option<u32>) -> i64 {
+            let find = |list: &[(i64, i64)], day: Day| {
+                list.iter()
+                    .find(|(start, _)| *start == day.start)
+                    .map(|(_, at)| *at)
+            };
+            let slotted: Result<i64, ()> = slot(
+                now,
+                0.0,
+                &zone(),
+                limit,
+                |day| Ok(find(&self.latest, day)),
+                |day| {
+                    Ok(self
+                        .used
+                        .iter()
+                        .find(|(start, _)| *start == day.start)
+                        .map_or(0, |(_, used)| *used))
+                },
+            );
+            slotted.unwrap()
+        }
+    }
+
+    #[test]
+    fn slots_as_due_does_without_a_limit_or_under_it() {
+        let queue = Queue {
+            latest: vec![(at(10, 0, 0), at(10, 14, 0))],
+            used: vec![(at(10, 0, 0), 7)],
+        };
+
+        assert_eq!(queue.slot(at(10, 12, 0), None), at(10, 14, 10));
+        assert_eq!(queue.slot(at(10, 12, 0), Some(8)), at(10, 14, 10));
+    }
+
+    #[test]
+    fn moves_a_lead_at_their_limit_to_the_first_day_with_room() {
+        let queue = Queue {
+            // Others fill today until 14:00 and tomorrow until 9:30.
+            latest: vec![(at(10, 0, 0), at(10, 14, 0)), (at(11, 0, 0), at(11, 9, 30))],
+            // Jane has 3 today and 3 tomorrow.
+            used: vec![(at(10, 0, 0), 3), (at(11, 0, 0), 3)],
+        };
+
+        assert_eq!(queue.slot(at(10, 12, 0), Some(4)), at(10, 14, 10));
+        assert_eq!(queue.slot(at(10, 12, 0), Some(3)), at(12, 9, 0));
+    }
+
+    #[test]
+    fn goes_after_the_days_queue_when_a_lead_moves_to_a_later_day() {
+        let queue = Queue {
+            latest: vec![(at(11, 0, 0), at(11, 9, 30))],
+            used: vec![(at(10, 0, 0), 3)],
+        };
+
+        assert_eq!(queue.slot(at(10, 12, 0), Some(3)), at(11, 9, 40));
+    }
+
+    #[test]
+    fn moves_to_the_next_day_once_todays_hours_are_over() {
+        let queue = Queue {
+            latest: vec![(at(10, 0, 0), at(10, 20, 55))],
+            used: Vec::new(),
+        };
+
+        assert_eq!(queue.slot(at(10, 12, 0), Some(3)), at(11, 9, 0));
     }
 
     #[test]

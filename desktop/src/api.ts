@@ -198,6 +198,9 @@ const StatusSchema = z.strictObject({
 	// Xsocial suggests reposting, before the user approves; each paced in the queue.
 	autoReact: z.boolean(),
 	autoRepost: z.boolean(),
+	// The most proposals of one lead that go out a day through the queue, 1 to 50; null for no
+	// limit. "Post now" is not held to it.
+	dailyLimit: z.int().min(1).max(50).nullable(),
 	// Whether the window shows its advanced views, such as a proposal's transcript.
 	advanced: z.boolean(),
 	// The most posts, and comments, one run may collect across every lead: Apify stops it there.
@@ -639,6 +642,8 @@ export const api = {
 		call(TranscriptSchema.nullable(), "proposal_transcript", { id }),
 	// Between 1 and 10,000 items; a toast says why otherwise.
 	setBudget: (budget: { source: Source; items: number }) => call(z.null(), "set_budget", budget),
+	// Between 1 and 50, or null for no limit; a toast says why otherwise.
+	setDailyLimit: (limit: number | null) => call(z.null(), "set_daily_limit", { limit }),
 	setPubloraKey: (key: string) => call(z.null(), "set_publora_key", { key }),
 	// Asks Publora, so it fails (with a toast) while the key is missing or wrong.
 	publoraConnections: () => call(z.array(LinkedinSchema), "publora_connections"),

@@ -166,6 +166,7 @@ pub fn run() {
             commands::set_auto_run,
             commands::proposal_transcript,
             commands::set_budget,
+            commands::set_daily_limit,
             commands::knowledge,
             commands::set_instructions,
             commands::choose_knowledge_folder,
