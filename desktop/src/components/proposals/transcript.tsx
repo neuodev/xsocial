@@ -106,6 +106,7 @@ function Conversation({ transcript, attempt }: { transcript: TranscriptData; att
 			</Message>
 			<Message from="User">
 				<Markdown text={transcript.prompt} />
+				<Attached images={transcript.images} />
 			</Message>
 			{attempt.steps.map((step, index) => (
 				// biome-ignore lint/suspicious/noArrayIndexKey: steps never move or change.
@@ -113,6 +114,30 @@ function Conversation({ transcript, attempt }: { transcript: TranscriptData; att
 			))}
 			<Answer attempt={attempt} />
 		</div>
+	);
+}
+
+// The post's images attached after the prompt, as small thumbnails in order, so the user sees
+// what Claude looked at. One whose link has expired since shows as a grey tile.
+function Attached({ images }: { images: string[] }) {
+	if (images.length === 0) return null;
+	return (
+		<div className="mt-3 flex flex-wrap gap-2">
+			{images.map((url) => (
+				<Thumbnail key={url} url={url} />
+			))}
+		</div>
+	);
+}
+
+function Thumbnail({ url }: { url: string }) {
+	return (
+		<img
+			src={url}
+			alt="Attached to the prompt: the post's"
+			referrerPolicy="no-referrer"
+			className="size-20 rounded-sm border border-hairline bg-hairline-soft object-cover"
+		/>
 	);
 }
 
