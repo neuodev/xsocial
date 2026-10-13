@@ -21,13 +21,16 @@ use crate::engagement::Revision;
 use crate::extension::Versions;
 use crate::media::Media;
 use crate::models::activities::{FeedPage, FeedQuery, Kind};
+use crate::models::blocklist::Blocked;
 use crate::models::leads::{Lead, Seen};
 use crate::models::links::Link;
 use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Reaction, Status as ProposalStatus, Suggestion};
 use crate::models::scrapes::Source;
 use crate::publora::Connection as Linkedin;
-use crate::state::{Added, Analytics, AppState, Error, ProposalCard, RunDetails, Status, Usage};
+use crate::state::{
+    Added, Analytics, AppState, BlockedAdded, Error, ProposalCard, RunDetails, Status, Usage,
+};
 use crate::updates::Update;
 use crate::{channel, ipc, knowledge};
 
@@ -376,8 +379,20 @@ pub struct Found {
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Removed {
-    /// False when no lead on the list matched.
+    /// False when nothing matched: no lead on the list, or no profile on the blocklist.
     pub removed: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct BlocklistView {
+    pub blocked: Vec<Blocked>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BlockArgs {
+    /// LinkedIn profile URLs, in any form: "linkedin.com/in/jane-doe".
+    pub profiles: Vec<String>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -466,16 +481,52 @@ impl Server {
     }
 
     #[tool(
-        description = "Adds LinkedIn profiles to monitor, with what is already known about them if anything (`details`: name, headline, location, picture), so it shows before the first run. Returns the leads added (or already on the list) and the entries that were not LinkedIn profiles. Collection starts at the next run."
+        description = "Adds LinkedIn profiles to monitor, with what is already known about them if anything (`details`: name, headline, location, picture), so it shows before the first run. Returns the leads added (or already on the list), the entries that were not LinkedIn profiles, and `blocked`: the profiles not added for being on the user's blocklist (list_blocklist); tell the user about those. Fails when every profile given is blocked. Collection starts at the next run."
     )]
     async fn add_leads(
         &self,
         Parameters(args): Parameters<AddLeadsArgs>,
     ) -> Result<Json<Added>, String> {
-        self.state
+        let added = self
+            .state
             .add_seen_leads(&args.profiles.join("\n"), args.details)
+            .map_err(message)?;
+        match added.refusal() {
+            Some(refusal) => Err(refusal),
+            None => Ok(Json(added)),
+        }
+    }
+
+    #[tool(
+        description = "The user's blocklist: the LinkedIn profiles they never want as leads, which add_leads refuses, the latest blocked first."
+    )]
+    async fn list_blocklist(&self) -> Result<Json<BlocklistView>, String> {
+        let blocked = self.state.blocklist().map_err(message)?;
+        Ok(Json(BlocklistView { blocked }))
+    }
+
+    #[tool(
+        description = "Puts LinkedIn profiles on the blocklist, so they cannot be added as leads, from the app, Claude or the Chrome extension, until unblocked. One that is a lead now is taken off the leads (its collected activity is kept); `removedLeads` says how many. Returns the profiles blocked and the entries that were not LinkedIn profiles. Only when the user asks."
+    )]
+    async fn block_profiles(
+        &self,
+        Parameters(args): Parameters<BlockArgs>,
+    ) -> Result<Json<BlockedAdded>, String> {
+        self.state
+            .block_profiles(&args.profiles.join("\n"))
             .map(Json)
             .map_err(message)
+    }
+
+    #[tool(
+        description = "Takes a LinkedIn profile off the blocklist, so it can be added as a lead again; it is not added by this. Only when the user asks."
+    )]
+    async fn unblock_profile(
+        &self,
+        Parameters(args): Parameters<FindLeadArgs>,
+    ) -> Result<Json<Removed>, String> {
+        let removed = self.state.unblock_profile(&args.profile).map_err(message)?;
+        Ok(Json(Removed { removed }))
     }
 
     #[tool(
@@ -1306,6 +1357,9 @@ mod tests {
             "add_leads",
             "remove_lead",
             "remove_leads",
+            "list_blocklist",
+            "block_profiles",
+            "unblock_profile",
             "get_activity",
             "get_activity_item",
             "view_activity_media",
@@ -1374,6 +1428,51 @@ mod tests {
         assert_eq!(listed.leads.len(), 1);
         assert_eq!(found.lead, listed.leads.first().cloned());
         assert_eq!(*refreshes.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn refuses_to_add_a_blocked_profile_until_it_is_unblocked() {
+        let (state, _) = app();
+        let server = Server::new(Arc::new(state));
+        let add = |profiles: Vec<&str>| {
+            server.add_leads(Parameters(AddLeadsArgs {
+                profiles: profiles.into_iter().map(String::from).collect(),
+                details: Vec::new(),
+            }))
+        };
+        // Jane is a lead, then blocked: she is taken off the leads.
+        add(vec!["linkedin.com/in/jane"]).await.unwrap();
+        let Json(blocked) = server
+            .block_profiles(Parameters(BlockArgs {
+                profiles: vec![
+                    "https://www.linkedin.com/in/Jane/".into(),
+                    "acme.com".into(),
+                ],
+            }))
+            .await
+            .unwrap();
+        assert_eq!((blocked.removed_leads, blocked.rejected.len()), (1, 1));
+        assert!(server.list_leads().await.unwrap().0.leads.is_empty());
+
+        // Adding her alone fails, saying why; with John, John is added and she is listed.
+        let refused = add(vec!["eg.linkedin.com/in/jane"]).await.err().unwrap();
+        assert!(refused.contains("is on your blocklist"), "{refused}");
+        let Json(mixed) = add(vec!["linkedin.com/in/jane", "linkedin.com/in/john"])
+            .await
+            .unwrap();
+        assert_eq!(mixed.leads.len(), 1);
+        assert_eq!(mixed.blocked, ["linkedin.com/in/jane"]);
+
+        let Json(listed) = server.list_blocklist().await.unwrap();
+        assert_eq!(listed.blocked.len(), 1);
+        let Json(unblocked) = server
+            .unblock_profile(Parameters(FindLeadArgs {
+                profile: "linkedin.com/in/jane".into(),
+            }))
+            .await
+            .unwrap();
+        assert!(unblocked.removed);
+        assert!(add(vec!["linkedin.com/in/jane"]).await.is_ok());
     }
 
     #[tokio::test]

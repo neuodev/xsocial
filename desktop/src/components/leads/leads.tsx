@@ -65,16 +65,23 @@ function AddForm({ onAdded }: { onAdded: () => void }) {
 	);
 }
 
-// "Added 3 leads." and, when some lines were not profiles, which ones: about what was just typed,
-// so shown by the form rather than as a toast.
+// "Added 3 leads." and, when some lines were not profiles or are on the blocklist, which ones:
+// about what was just typed, so shown by the form rather than as a toast.
 function AddResult({ result }: { result: Added | null }) {
 	if (result === null) return null;
 	return (
 		<span className="text-body-sm text-body">
 			Added {plural(result.leads.length, "lead", "leads")}.
 			<Rejected rejected={result.rejected} />
+			<Blocked blocked={result.blocked} />
 		</span>
 	);
+}
+
+// Profiles on the blocklist (kept in the Chrome extension's settings), which are never added.
+function Blocked({ blocked }: { blocked: string[] }) {
+	if (blocked.length === 0) return null;
+	return <span className="text-error"> On your blocklist, not added: {blocked.join(", ")}</span>;
 }
 
 function Rejected({ rejected }: { rejected: string[] }) {

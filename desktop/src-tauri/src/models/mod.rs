@@ -7,6 +7,7 @@
 //! second call would wait for ever on its own thread.)
 
 pub mod activities;
+pub mod blocklist;
 pub mod chats;
 pub mod folders;
 pub mod leads;
@@ -25,6 +26,10 @@ use crate::db::Database;
 impl Database {
     pub fn activities(&self) -> activities::Activities<'_> {
         activities::Activities::new(self)
+    }
+
+    pub fn blocklist(&self) -> blocklist::Blocklist<'_> {
+        blocklist::Blocklist::new(self)
     }
 
     pub fn chats(&self) -> chats::Chats<'_> {

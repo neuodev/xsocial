@@ -47,11 +47,37 @@ export const VersionsSchema = z.strictObject({
 export type Versions = z.infer<typeof VersionsSchema>;
 
 // The tools' results, mirroring `Leads`, `Found` and `Added` in src-tauri/src/mcp.rs and
-// state.rs. `rejected` holds what was given that is not a profile, as it was given.
+// state.rs. `rejected` holds what was given that is not a profile, `blocked` the profiles on the
+// blocklist, which are never added, each as it was given.
 const LeadsSchema = z.strictObject({ leads: z.array(LeadSchema) });
 const FoundSchema = z.strictObject({ lead: LeadSchema.nullable() });
-const AddedSchema = z.strictObject({ leads: z.array(LeadSchema), rejected: z.array(z.string()) });
+const AddedSchema = z.strictObject({
+	leads: z.array(LeadSchema),
+	rejected: z.array(z.string()),
+	blocked: z.array(z.string()),
+});
 export type Added = z.infer<typeof AddedSchema>;
+
+// A profile on the blocklist, which the app never adds as a lead; mirrors `Blocked` in
+// src-tauri/src/models/blocklist.rs.
+export const BlockedSchema = z.strictObject({
+	id: z.string(),
+	// Canonical: "https://www.linkedin.com/in/jane-doe".
+	linkedinUrl: z.string(),
+	createdAt: z.int(),
+});
+export type Blocked = z.infer<typeof BlockedSchema>;
+
+// The blocklist tools' results, mirroring `BlocklistView`, `BlockedAdded` and `Removed` in
+// src-tauri/src/mcp.rs and state.rs.
+const BlocklistSchema = z.strictObject({ blocked: z.array(BlockedSchema) });
+const BlockedAddedSchema = z.strictObject({
+	blocked: z.array(BlockedSchema),
+	rejected: z.array(z.string()),
+	removedLeads: z.int(),
+});
+export type BlockedAdded = z.infer<typeof BlockedAddedSchema>;
+const RemovedSchema = z.strictObject({ removed: z.boolean() });
 
 // JSON-RPC and MCP envelopes, reduced to the fields used here. `z.object`, not strict: the
 // protocol allows fields this client does not use (`_meta`, annotations), and a strict schema
@@ -112,8 +138,15 @@ export type Desktop = {
 	findLead: (profile: string) => Promise<Lead | null>;
 	addLead: (person: Seen) => Promise<Lead>;
 	// Adds several profiles in one call, with what their pages show; one already on the list
-	// comes back as it is, with anything it was missing filled in.
+	// comes back as it is, with anything it was missing filled in. Fails when every one of them
+	// is on the blocklist, saying so; otherwise the blocked ones are in `blocked`.
 	addLeads: (people: Seen[]) => Promise<Added>;
+	// The profiles never added as leads, the latest blocked first.
+	listBlocklist: () => Promise<Blocked[]>;
+	// Blocks profiles, in any form; one that is a lead is taken off the leads.
+	block: (profiles: string[]) => Promise<BlockedAdded>;
+	// Takes a profile off the blocklist; false when it was not on it.
+	unblock: (profile: string) => Promise<boolean>;
 };
 
 // Opens the connection and returns the app's actions. A failure to connect, or the app going
@@ -191,6 +224,10 @@ export function connect(): Desktop {
 			return lead;
 		},
 		addLeads,
+		listBlocklist: async () => BlocklistSchema.parse(await call("list_blocklist", {})).blocked,
+		block: async (profiles) => BlockedAddedSchema.parse(await call("block_profiles", { profiles })),
+		unblock: async (profile) =>
+			RemovedSchema.parse(await call("unblock_profile", { profile })).removed,
 	};
 
 	async function addLeads(people: Seen[]): Promise<Added> {

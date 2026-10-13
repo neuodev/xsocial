@@ -39,9 +39,12 @@ export const LeadSchema = z.strictObject({
 
 export type Lead = z.infer<typeof LeadSchema>;
 
+// What adding did; mirrors `Added` in src-tauri/src/state.rs. `rejected` holds what was not a
+// profile, `blocked` the profiles on the blocklist, which are never added; each as given.
 const AddedSchema = z.strictObject({
 	leads: z.array(LeadSchema),
 	rejected: z.array(z.string()),
+	blocked: z.array(z.string()),
 });
 
 export type Added = z.infer<typeof AddedSchema>;

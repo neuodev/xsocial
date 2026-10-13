@@ -21,6 +21,7 @@ use crate::images::{self, Picture};
 use crate::knowledge::{self, Knowledge};
 use crate::media::Media;
 use crate::models::activities::{Activity, FeedPage, FeedQuery};
+use crate::models::blocklist::Blocked;
 use crate::models::chats::Chat;
 use crate::models::leads::{Lead, Seen, canonical_url};
 use crate::models::links::Link;
@@ -134,13 +135,45 @@ impl From<NotStarted> for Error {
     }
 }
 
-/// What adding a pasted list did: the leads it put on the list (or found already there), and
-/// the entries that were not LinkedIn profiles.
+/// What adding a pasted list did: the leads it put on the list (or found already there), the
+/// entries that were not LinkedIn profiles, and the profiles left out for being on the
+/// blocklist, each as it was given.
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Added {
     pub leads: Vec<Lead>,
     pub rejected: Vec<String>,
+    pub blocked: Vec<String>,
+}
+
+impl Added {
+    /// Why nothing was added because everything given was blocked, for a caller that adds one
+    /// profile at a time (the extension, Claude) to fail with; `None` when anything was added,
+    /// or nothing was blocked.
+    ///
+    /// | given                         | refusal                                               |
+    /// | ----------------------------- | ----------------------------------------------------- |
+    /// | `…/in/jane`, blocked          | "…/in/jane is on your blocklist, so it was not added…" |
+    /// | `…/in/jane` blocked, `…/in/john` | none: John was added, Jane is listed in `blocked`  |
+    pub fn refusal(&self) -> Option<String> {
+        if !self.leads.is_empty() || self.blocked.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "{} is on your blocklist, so it was not added: remove it from the blocklist first (the Chrome extension's settings)",
+            self.blocked.join(", ")
+        ))
+    }
+}
+
+/// What blocking a pasted list did: the profiles now on the blocklist, the entries that were not
+/// LinkedIn profiles, and how many of them were leads, now taken off the list.
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockedAdded {
+    pub blocked: Vec<Blocked>,
+    pub rejected: Vec<String>,
+    pub removed_leads: usize,
 }
 
 /// Where the monitor stands and how it is set up.
@@ -256,6 +289,13 @@ pub struct RunDetails {
     pub scrapes: Vec<Scrape>,
 }
 
+/// The entries of a pasted list: one per line, or separated by spaces or commas, as from a
+/// spreadsheet; blanks left out. `"a, b\n\nc"` → `["a", "b", "c"]`.
+fn entries(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|entry| !entry.is_empty())
+}
+
 impl AppState {
     // Built once, in src/lib.rs and the tests' `app()`, from parts that share nothing else, so
     // one struct of them would only rename this list.
@@ -363,17 +403,57 @@ impl AppState {
         let mut added = Added {
             leads: Vec::new(),
             rejected: Vec::new(),
+            blocked: Vec::new(),
         };
-        let entries = text
-            .split(|c: char| c.is_whitespace() || c == ',')
-            .filter(|entry| !entry.is_empty());
-        for entry in entries {
+        for entry in entries(text) {
+            if self.db.blocklist().contains(entry)? {
+                added.blocked.push(entry.to_string());
+                continue;
+            }
             match self.db.leads().add(entry)? {
                 Some(lead) => added.leads.push(lead),
                 None => added.rejected.push(entry.to_string()),
             }
         }
         Ok(added)
+    }
+
+    /// The profiles the user never wants as leads, the latest blocked first.
+    pub fn blocklist(&self) -> Result<Vec<Blocked>, Error> {
+        Ok(self.db.blocklist().list()?)
+    }
+
+    /// Puts every profile in `text` (as [`Self::add_leads`] reads it) on the blocklist, so it
+    /// cannot be added as a lead, from anywhere, until it is taken off. One that is a lead now is
+    /// taken off the list of leads too; its collected activity is kept.
+    pub fn block_profiles(&self, text: &str) -> Result<BlockedAdded, Error> {
+        let mut result = BlockedAdded {
+            blocked: Vec::new(),
+            rejected: Vec::new(),
+            removed_leads: 0,
+        };
+        for entry in entries(text) {
+            match self.db.blocklist().add(entry)? {
+                Some(blocked) => result.blocked.push(blocked),
+                None => result.rejected.push(entry.to_string()),
+            }
+        }
+        let urls: Vec<String> = result
+            .blocked
+            .iter()
+            .map(|blocked| blocked.linkedin_url.clone())
+            .collect();
+        result.removed_leads = self.remove_leads(&urls)?;
+        (self.notify)();
+        Ok(result)
+    }
+
+    /// Takes a profile, in any form, off the blocklist, so it can be added again; it is not added
+    /// back by this. False when it was not on it.
+    pub fn unblock_profile(&self, profile: &str) -> Result<bool, Error> {
+        let removed = self.db.blocklist().remove(profile)?;
+        (self.notify)();
+        Ok(removed)
     }
 
     /// Adds the profiles in `text`, as [`Self::add_leads`] does, and remembers what their pages

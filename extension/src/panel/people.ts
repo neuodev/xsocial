@@ -69,15 +69,30 @@ export function seen(profiles: string[], people: Person[] | null): Seen[] {
 }
 
 // What to tell the user after adding, when not everything went on the list; null when it all did.
+// Profiles on the blocklist are told apart from the ones that could not be read.
 //
-//   2 given, 2 leads back, nothing rejected → null
-//   3 given, 2 back, rejected ["…/in/x"]    → "1 profile could not be added."
-//   3 given, 1 back, 2 rejected             → "2 profiles could not be added."
+//   2 given, 2 leads back, nothing left out     → null
+//   3 given, 2 back, rejected ["…/in/x"]        → "1 profile could not be added."
+//   3 given, 1 back, 2 rejected                 → "2 profiles could not be added."
+//   3 given, 2 back, blocked ["…/in/y"]         → "1 is on your blocklist."
+//   4 given, 1 back, 1 rejected, 2 blocked      → "1 profile could not be added. 2 are on your blocklist."
 export function shortfall(added: Added): string | null {
-	const count = added.rejected.length;
+	const parts = [rejectedLine(added.rejected.length), blockedLine(added.blocked.length)];
+	const said = parts.filter((part) => part !== null);
+	if (said.length === 0) return null;
+	return said.join(" ");
+}
+
+function rejectedLine(count: number): string | null {
 	if (count === 0) return null;
 	if (count === 1) return "1 profile could not be added.";
 	return `${count} profiles could not be added.`;
+}
+
+function blockedLine(count: number): string | null {
+	if (count === 0) return null;
+	if (count === 1) return "1 is on your blocklist.";
+	return `${count} are on your blocklist.`;
 }
 
 // How many people the page shows and how many of them are leads already:
