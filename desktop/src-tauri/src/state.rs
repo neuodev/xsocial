@@ -181,7 +181,8 @@ pub struct Status {
     pub advanced: bool,
     /// How many proposals Claude is writing right now.
     pub writing: i64,
-    /// How many approved comments wait to be published.
+    /// How many proposals wait for their turn in the queue: the approved ones, and the posts in
+    /// review with a reaction the app makes on its own and no comment.
     pub queued: i64,
     /// How many proposals failed, to be written or published, and wait for the user to retry
     /// or decline them.
@@ -190,7 +191,8 @@ pub struct Status {
     pub leads: usize,
     /// How many activities the user has not seen in the feed yet: the Activity tab's count.
     pub unseen_activities: i64,
-    /// How many proposals wait for the user's review: the Proposals tab's count.
+    /// How many proposals wait for the user's review, leaving out the posts with a reaction the
+    /// app makes on its own and no comment: the Proposals tab's count.
     pub to_review: i64,
     /// This copy's version: the GitHub release's, "1.1.0", for an installed copy.
     pub version: String,

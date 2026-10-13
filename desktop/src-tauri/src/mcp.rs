@@ -910,7 +910,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Engagement proposals in one status, oldest first, each with the activity it answers. For a lead's post: `suggestion` (what Claude suggested: a reaction, then none more, a repost or a comment), `plannedReaction` and `plannedRepost` (what approving it will do, as the user left them), and three comment choices, one marked as its pick, only when it will comment. For a lead's comment: three replies. The user approves it, or declines it."
+        description = "Engagement proposals in one status, oldest first, each with the activity it answers. For a lead's post: `suggestion` (what Claude suggested: a reaction, then none more, a repost or a comment), `plannedReaction` and `plannedRepost` (what approving it will do, as the user left them), and three comment choices, one marked as its pick, only when it will comment. For a lead's comment: three replies. The user approves it, or declines it. `queued` also lists the posts still in review (status `proposed`) with a reaction the app makes on its own and no comment; `proposed` leaves them out."
     )]
     async fn list_proposals(
         &self,
