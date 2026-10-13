@@ -1,6 +1,7 @@
 import { Button, Skeleton, Switch } from "@xsocial/ui";
 import { useEffect, useState } from "react";
 
+import { Blocklist } from "@/panel/blocklist";
 import { loadSettings, saveSettings, type Settings as Values, watchSettings } from "@/settings";
 
 // The settings stored for this copy of the extension (settings.ts), kept current when they
@@ -28,7 +29,8 @@ function useSettings() {
 	return { settings, change };
 }
 
-// The panel's settings page, opened from the gear in its header; `close` goes back to the page.
+// The panel's settings page, opened from the gear in its header: adding as you visit, then the
+// blocklist, which the desktop app keeps. `close` goes back to the page.
 export function Settings({ close }: { close: () => void }) {
 	const { settings, change } = useSettings();
 	return (
@@ -41,6 +43,9 @@ export function Settings({ close }: { close: () => void }) {
 			</div>
 			<div className="rounded-md border border-hairline bg-canvas-elevated p-4">
 				<AutoAdd settings={settings} change={change} />
+			</div>
+			<div className="rounded-md border border-hairline bg-canvas-elevated p-4">
+				<Blocklist />
 			</div>
 		</div>
 	);

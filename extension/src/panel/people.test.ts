@@ -82,14 +82,27 @@ describe("without", () => {
 
 describe("shortfall", () => {
 	it("says nothing when every profile was added", () => {
-		expect(shortfall({ leads: [lead("jane"), lead("john")], rejected: [] })).toBeNull();
+		expect(
+			shortfall({ leads: [lead("jane"), lead("john")], rejected: [], blocked: [] }),
+		).toBeNull();
 	});
 
 	it("counts the profiles the app turned down", () => {
-		expect(shortfall({ leads: [lead("jane")], rejected: ["x"] })).toBe(
+		expect(shortfall({ leads: [lead("jane")], rejected: ["x"], blocked: [] })).toBe(
 			"1 profile could not be added.",
 		);
-		expect(shortfall({ leads: [], rejected: ["x", "y"] })).toBe("2 profiles could not be added.");
+		expect(shortfall({ leads: [], rejected: ["x", "y"], blocked: [] })).toBe(
+			"2 profiles could not be added.",
+		);
+	});
+
+	it("tells the blocked profiles apart", () => {
+		expect(shortfall({ leads: [lead("jane")], rejected: [], blocked: ["y"] })).toBe(
+			"1 is on your blocklist.",
+		);
+		expect(shortfall({ leads: [lead("jane")], rejected: ["x"], blocked: ["y", "z"] })).toBe(
+			"1 profile could not be added. 2 are on your blocklist.",
+		);
 	});
 });
 
