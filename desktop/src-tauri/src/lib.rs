@@ -315,7 +315,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let extension = Extension::new(bundled, app.path().download_dir()?);
 
     // The app's version, "1.1.0": desktop/package.json's, which tauri.conf.json points to and
-    // every GitHub release is tagged with (release.yml checks), so Settings and MCP show the
+    // every GitHub release is tagged with (scripts/release.sh), so Settings and MCP show the
     // release's. Cargo.toml's is the same, kept in step by a test below, so cargo's own output
     // ("Compiling xsocial v1.12.0") names it too.
     let version = app.package_info().version.to_string();
