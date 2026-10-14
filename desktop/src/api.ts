@@ -67,6 +67,18 @@ export const RUN_STATUSES = ["running", "succeeded", "partial", "failed"] as con
 export const SOURCES = ["posts", "comments", "reactions"] as const;
 export const SCRAPE_STATUSES = ["running", "succeeded", "failed"] as const;
 
+// The Claude models the AI engine may answer with, and how hard it may think; mirror `Model` and
+// `Effort` in src-tauri/src/models/settings.rs, Sonnet 5.5 and "high" by default.
+export const MODELS = [
+	"claude-sonnet-5-5",
+	"claude-opus-5-5",
+	"claude-fable-5-1",
+	"claude-haiku-5-5",
+] as const;
+export type Model = (typeof MODELS)[number];
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type Effort = (typeof EFFORTS)[number];
+
 export const LeadSchema = z.strictObject({
 	id: z.string(),
 	linkedinUrl: z.string(),
@@ -162,6 +174,8 @@ const StatusSchema = z.strictObject({
 	dailyLimit: z.int().min(1).max(50).nullable(),
 	// Whether the window shows its advanced views, such as a proposal's transcript.
 	advanced: z.boolean(),
+	model: z.enum(MODELS),
+	effort: z.enum(EFFORTS),
 	// The most posts, and comments, one run may collect across every lead: Apify stops it there.
 	postsBudget: z.int(),
 	commentsBudget: z.int(),
@@ -520,6 +534,9 @@ export const api = {
 	// Turning one off also drops what it planned and has not done yet.
 	setAutoReact: (enabled: boolean) => call(z.null(), "set_auto_react", { enabled }),
 	setAutoRepost: (enabled: boolean) => call(z.null(), "set_auto_repost", { enabled }),
+	// From the next proposal written and the next chat message on.
+	setModel: (model: Model) => call(z.null(), "set_model", { model }),
+	setEffort: (effort: Effort) => call(z.null(), "set_effort", { effort }),
 	// Turning it off pauses the queue and drops the reactions and reposts planned on their own.
 	setScheduling: (enabled: boolean) => call(z.null(), "set_scheduling", { enabled }),
 	setAdvanced: (enabled: boolean) => call(z.null(), "set_advanced", { enabled }),

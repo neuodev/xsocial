@@ -31,6 +31,7 @@ use crate::models::proposals::{Proposal, Status as ProposalStatus};
 use crate::models::scrapes::{Scrape, Source};
 // Publora's LinkedIn connection, renamed apart from MCP's `Connection` above.
 use crate::models::schedules::Status as ScheduleStatus;
+use crate::models::settings::{Effort, Model};
 use crate::publora::Connection as Linkedin;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, ChatView, Engage, Error, ProposalCard, ScheduleCard,
@@ -285,6 +286,18 @@ pub async fn set_auto_react(state: State<'_, Arc<AppState>>, enabled: bool) -> R
 #[tauri::command]
 pub async fn set_auto_repost(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<()> {
     state.set_auto_repost(enabled)
+}
+
+/// Picks the Claude model the AI engine answers with.
+#[tauri::command]
+pub async fn set_model(state: State<'_, Arc<AppState>>, model: Model) -> Result<()> {
+    state.set_model(model)
+}
+
+/// Picks how hard the AI engine thinks.
+#[tauri::command]
+pub async fn set_effort(state: State<'_, Arc<AppState>>, effort: Effort) -> Result<()> {
+    state.set_effort(effort)
 }
 
 /// Records a reaction, repost or comment the user made by hand on LinkedIn on an activity, as

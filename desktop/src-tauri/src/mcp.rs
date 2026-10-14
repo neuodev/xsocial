@@ -29,6 +29,7 @@ use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Status as ProposalStatus, Suggestion};
 use crate::models::schedules::Status as ScheduleStatus;
 use crate::models::scrapes::Source;
+use crate::models::settings::{Effort, Model};
 use crate::publora::Connection as Linkedin;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, BlockedAdded, Engage, Error, ProposalCard,
@@ -269,6 +270,21 @@ pub struct LaunchArgs {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CommentsArgs {
     pub enabled: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelArgs {
+    /// The Claude model: "claude-sonnet-5-5" (the default), "claude-opus-5-5",
+    /// "claude-fable-5-1" or "claude-haiku-5-5".
+    pub model: Model,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EffortArgs {
+    /// How hard it thinks: "low", "medium", "high" (the default), "xhigh" or "max".
+    pub effort: Effort,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -952,6 +968,28 @@ impl Server {
     }
 
     #[tool(
+        description = "Picks the Claude model the app's AI engine writes proposals and answers the Xsocial agent's chats with, from the next one on: Sonnet 5.5 (the default, fast and able), Opus 5.5 or Fable 5.1 (more capable, slower and heavier on the user's plan) or Haiku 5.5 (fastest and lightest). get_status's `model` is the current one. Only when the user asks."
+    )]
+    async fn set_model(
+        &self,
+        Parameters(args): Parameters<ModelArgs>,
+    ) -> Result<Json<Done>, String> {
+        self.state.set_model(args.model).map_err(message)?;
+        Ok(done("Saved."))
+    }
+
+    #[tool(
+        description = "Picks how hard the app's AI engine thinks before it writes a proposal or answers in a chat, from the next one on: low, medium, high (the default), xhigh or max; more is slower and heavier on the user's plan. get_status's `effort` is the current one. Only when the user asks."
+    )]
+    async fn set_effort(
+        &self,
+        Parameters(args): Parameters<EffortArgs>,
+    ) -> Result<Json<Done>, String> {
+        self.state.set_effort(args.effort).map_err(message)?;
+        Ok(done("Saved."))
+    }
+
+    #[tool(
         description = "Turns scheduling on or off: sending the scheduled reactions, reposts and comments on LinkedIn through Publora, in the paced queue or at once. Off, the queue pauses (what is scheduled waits), scheduling and posting now are refused, nothing is planned on its own, and the user engages on LinkedIn by hand. get_status tells which. Only when the user asks."
     )]
     async fn set_scheduling(
@@ -1435,6 +1473,8 @@ mod tests {
             "set_collect_comments",
             "set_auto_react",
             "set_auto_repost",
+            "set_model",
+            "set_effort",
             "set_scheduling",
             "set_advanced",
             "set_auto_run",

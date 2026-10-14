@@ -24,6 +24,8 @@ enum Setting {
     AutoRun,
     DailyLimit,
     Scheduling,
+    Model,
+    Effort,
 }
 
 text_enum!(Setting {
@@ -41,7 +43,59 @@ text_enum!(Setting {
     AutoRun => "auto-run",
     DailyLimit => "daily-limit",
     Scheduling => "scheduling",
+    Model => "model",
+    Effort => "effort",
 });
+
+/// The Claude model the AI engine answers with, by its full name, which Claude Code takes as
+/// `--model` and which pins the version, unlike an alias such as "sonnet".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Model {
+    /// Fast and able: the default.
+    #[default]
+    Sonnet,
+    /// The most capable of the 5.5 models, slower and heavier on the user's plan.
+    Opus,
+    /// The most capable of all.
+    Fable,
+    /// The fastest and lightest.
+    Haiku,
+}
+
+text_enum!(Model {
+    Sonnet => "claude-sonnet-5-5",
+    Opus => "claude-opus-5-5",
+    Fable => "claude-fable-5-1",
+    Haiku => "claude-haiku-5-5",
+});
+
+/// How much the AI engine thinks before it answers, as Claude Code takes `--effort`: more is
+/// slower and heavier on the user's plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Effort {
+    Low,
+    Medium,
+    #[default]
+    High,
+    Xhigh,
+    Max,
+}
+
+text_enum!(Effort {
+    Low => "low",
+    Medium => "medium",
+    High => "high",
+    Xhigh => "xhigh",
+    Max => "max",
+});
+
+/// The model and the thinking level every run of the AI engine uses: the proposals it writes
+/// and the agent's chats alike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Engine {
+    pub model: Model,
+    pub effort: Effort,
+}
 
 /// The most proposals of one lead the user may let go out a day.
 pub const MAX_DAILY_LIMIT: u32 = 50;
@@ -265,6 +319,31 @@ impl<'a> Settings<'a> {
         self.set(budget_key(source), &items.to_string())
     }
 
+    /// The model and thinking level the AI engine runs with: Sonnet 5.5 and high until the user
+    /// picks others. The table's CHECKs keep a saved value one of them.
+    pub fn engine(&self) -> rusqlite::Result<Engine> {
+        let connection = self.db.connection();
+        let mut statement = connection.prepare("SELECT value FROM settings WHERE key = ?1")?;
+        let model: Option<Model> = statement
+            .query_row([Setting::Model], |row| row.get(0))
+            .optional()?;
+        let effort: Option<Effort> = statement
+            .query_row([Setting::Effort], |row| row.get(0))
+            .optional()?;
+        Ok(Engine {
+            model: model.unwrap_or_default(),
+            effort: effort.unwrap_or_default(),
+        })
+    }
+
+    pub fn set_model(&self, model: Model) -> rusqlite::Result<()> {
+        self.set(Setting::Model, model.as_str())
+    }
+
+    pub fn set_effort(&self, effort: Effort) -> rusqlite::Result<()> {
+        self.set(Setting::Effort, effort.as_str())
+    }
+
     fn get(&self, key: Setting) -> rusqlite::Result<Option<String>> {
         self.db
             .connection()
@@ -384,6 +463,29 @@ mod tests {
     use super::{DEFAULT_BUDGET, check_apify_token, check_budget, check_daily_limit, hint};
     use crate::db::Database;
     use crate::models::scrapes::Source;
+
+    // Sonnet 5.5, thinking hard, until the user picks others; each is saved on its own.
+    #[test]
+    fn runs_the_engine_as_the_user_picked_it() {
+        use super::{Effort, Engine, Model};
+
+        let db = Database::open_in_memory().unwrap();
+        let engine = db.settings().engine().unwrap();
+        assert_eq!(
+            engine,
+            Engine {
+                model: Model::Sonnet,
+                effort: Effort::High,
+            }
+        );
+
+        db.settings().set_model(Model::Opus).unwrap();
+        assert_eq!(db.settings().engine().unwrap().model, Model::Opus);
+        assert_eq!(db.settings().engine().unwrap().effort, Effort::High);
+
+        db.settings().set_effort(Effort::Max).unwrap();
+        assert_eq!(db.settings().engine().unwrap().effort, Effort::Max);
+    }
 
     #[test]
     fn collects_comments_only_once_turned_on() {

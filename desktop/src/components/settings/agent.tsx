@@ -2,10 +2,11 @@ import { Button, Skeleton } from "@xsocial/ui";
 import { useState } from "react";
 import { z } from "zod";
 
-import { api, attempt, type ClaudeCodeSetup, type Guide } from "@/api";
+import { api, attempt, type ClaudeCodeSetup, type Guide, type Status } from "@/api";
 import { Snippet } from "@/components/common/snippet";
 import { Unavailable } from "@/components/common/unavailable";
 import { Card } from "@/components/settings/card";
+import { EngineChoice } from "@/components/settings/engine";
 import { type Loaded, useCommand } from "@/hooks/command";
 
 // Anthropic's installers, which put `claude` where the app looks for it
@@ -20,21 +21,34 @@ const PLATFORM = navigator.userAgent.includes("Windows") ? "windows" : "mac";
 
 // Xsocial's AI engine (Claude Code underneath) writes the suggestions and runs the Xsocial agent,
 // on the user's own AI plan, so it must be installed and signed in. The window calls it the AI
-// engine and never names the model; the product name shows only where the user must type or
-// find it (the install command, Anthropic's guides). The people using Xsocial may never have used
-// a terminal, so each step says what to do in plain words, and links to those guides, which show
-// it with pictures: how to open a terminal and paste into it, and how to install.
-export function ClaudeCode() {
+// engine; the product name shows only where the user must type or find it (the install command,
+// Anthropic's guides), and the models only where the user picks one (engine.tsx), once it is
+// ready. The people using Xsocial may never have used a terminal, so each step says what to do in
+// plain words, and links to those guides, which show it with pictures: how to open a terminal and
+// paste into it, and how to install.
+export function ClaudeCode({
+	status,
+	onChanged,
+}: {
+	status: Loaded<Status>;
+	onChanged: () => void;
+}) {
 	const [setup, check] = useCommand(api.claudeCode);
 	const [preview, setPreview] = useState<PreviewCase>("real");
 	return (
 		<Card
 			title="AI engine"
 			help="Suggests how to engage with each post and comment and runs the Xsocial agent, on an AI plan you already have (Pro or Max), so Xsocial needs no separate AI subscription."
-			keywords={["Claude Code", "install", "sign in"]}
+			keywords={["Claude Code", "install", "sign in", "model", "thinking", "effort"]}
 		>
 			<Preview value={preview} onChange={setPreview} />
-			<Body setup={previewed(setup, preview)} platform={previewPlatform(preview)} onCheck={check} />
+			<Body
+				setup={previewed(setup, preview)}
+				platform={previewPlatform(preview)}
+				onCheck={check}
+				status={status}
+				onChanged={onChanged}
+			/>
 		</Card>
 	);
 }
@@ -45,10 +59,14 @@ function Body({
 	setup,
 	platform,
 	onCheck,
+	status,
+	onChanged,
 }: {
 	setup: Loaded<ClaudeCodeSetup>;
 	platform: Platform;
 	onCheck: () => void;
+	status: Loaded<Status>;
+	onChanged: () => void;
 }) {
 	if (setup.state === "loading")
 		return <Skeleton className="h-8 w-56" label="Checking the AI engine" />;
@@ -56,10 +74,20 @@ function Body({
 	if (setup.data.version === null) return <Install platform={platform} onCheck={onCheck} />;
 	if (!setup.data.signedIn) return <SignIn onCheck={onCheck} />;
 	return (
-		<p className="text-body-md text-ink">
-			Ready and signed in. New posts and comments get suggestions on their own.
-		</p>
+		<>
+			<p className="text-body-md text-ink">
+				Ready and signed in. New posts and comments get suggestions on their own.
+			</p>
+			<Choice status={status} onChanged={onChanged} />
+		</>
 	);
+}
+
+// The model and thinking level, once the app's settings have loaded; the card's own skeleton
+// covers the wait before that.
+function Choice({ status, onChanged }: { status: Loaded<Status>; onChanged: () => void }) {
+	if (status.state !== "ready") return null;
+	return <EngineChoice status={status.data} onChanged={onChanged} />;
 }
 
 // Development only: shows the card as someone without Claude Code, or not signed in, would see

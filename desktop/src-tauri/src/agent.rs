@@ -32,6 +32,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 
 use crate::images::Picture;
+use crate::models::settings::Engine;
 
 /// How long one answer may take before it is abandoned. A few proposals take well under a
 /// minute; this only stops a run that hangs.
@@ -75,8 +76,22 @@ impl Reading<'_> {
     }
 }
 
+/// The arguments that pick the model and how hard it thinks (Settings), e.g.
+/// `["--model", "claude-sonnet-5-5", "--effort", "high"]`.
+fn engine_arguments(engine: Engine) -> [String; 4] {
+    [
+        "--model",
+        engine.model.as_str(),
+        "--effort",
+        engine.effort.as_str(),
+    ]
+    .map(str::to_string)
+}
+
 /// One question for Claude.
 pub struct Request<'a> {
+    /// The model it answers with and how hard it thinks.
+    pub engine: Engine,
     /// Who Claude is and how it works: the prompt's sections (src/prompt.rs).
     pub system: &'a str,
     /// The question itself, with its context.
@@ -265,6 +280,7 @@ pub fn arguments(request: &Request) -> Vec<String> {
     ]
     .map(str::to_string)
     .into_iter()
+    .chain(engine_arguments(request.engine))
     .chain(reading)
     .chain(rest)
     .chain([request.schema.to_string()])
@@ -377,6 +393,8 @@ pub enum Session<'a> {
 /// One message of a chat with the Xsocial agent, for Claude to answer, using the app's tools.
 pub struct Turn<'a> {
     pub session: Session<'a>,
+    /// The model the agent answers with and how hard it thinks.
+    pub engine: Engine,
     /// Who the agent is and how it works (src/assistant.rs).
     pub system: &'a str,
     /// What the user wrote.
@@ -418,6 +436,7 @@ pub fn turn_arguments(turn: &Turn) -> Vec<String> {
     streaming
         .map(str::to_string)
         .into_iter()
+        .chain(engine_arguments(turn.engine))
         .chain(turn.reading.arguments())
         .chain(rest.into_iter().chain(session).map(str::to_string))
         .collect()
@@ -643,6 +662,7 @@ fn with_stderr(error: Error, stderr: &[u8]) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::settings::{Effort, Model};
     use serde_json::json;
 
     #[test]
@@ -704,6 +724,7 @@ mod tests {
     fn asks_for_a_structured_answer_with_no_tools_and_no_settings() {
         let schema = json!({ "type": "object" });
         let request = Request {
+            engine: Engine::default(),
             system: "You write comments.",
             prompt: "unused here",
             images: &[],
@@ -720,6 +741,10 @@ mod tests {
                 "--output-format",
                 "stream-json",
                 "--verbose",
+                "--model",
+                "claude-sonnet-5-5",
+                "--effort",
+                "high",
                 "--tools",
                 "",
                 "--strict-mcp-config",
@@ -742,6 +767,7 @@ mod tests {
             PathBuf::from("/Users/jane/Talks"),
         ];
         let request = Request {
+            engine: Engine::default(),
             system: "You write comments.",
             prompt: "unused here",
             images: &[],
@@ -755,8 +781,9 @@ mod tests {
 
         let found = arguments(&request);
 
+        // After the six that stream, and the four that pick the model and its effort.
         assert_eq!(
-            found.get(6..13),
+            found.get(10..17),
             Some(
                 [
                     "--tools",
@@ -795,8 +822,14 @@ mod tests {
 
     #[test]
     fn starts_a_chat_session_then_resumes_it_with_every_app_tool_allowed() {
+        // Opus thinking at its most, as the user may pick in Settings.
+        let engine = Engine {
+            model: Model::Opus,
+            effort: Effort::Max,
+        };
         let turn = |session| Turn {
             session,
+            engine,
             system: "You are the Xsocial agent.",
             prompt: "unused here",
             mcp_config: r#"{"mcpServers":{}}"#,
@@ -813,6 +846,10 @@ mod tests {
                 "--output-format",
                 "stream-json",
                 "--verbose",
+                "--model",
+                "claude-opus-5-5",
+                "--effort",
+                "max",
                 "--tools",
                 "",
                 "--strict-mcp-config",
@@ -978,6 +1015,7 @@ mod tests {
             "additionalProperties": false,
         });
         let request = Request {
+            engine: Engine::default(),
             system: "You answer with one word.",
             prompt: "Name a colour.",
             images: &[],
