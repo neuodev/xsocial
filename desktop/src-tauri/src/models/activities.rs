@@ -543,14 +543,20 @@ impl<'a> Activities<'a> {
         Ok(changed == 1)
     }
 
-    /// The activities waiting for the user's review, newest first (by when the lead posted or
-    /// commented): those not settled, of leads still on the list, whose proposal Claude has
-    /// written. One still being written, or whose writing failed, waits in Writing instead.
+    /// The activities waiting for the user's review, the most important first, then newest
+    /// first (by when the lead posted or commented): those not settled, of leads still on the
+    /// list, whose proposal Claude has written. One still being written, or whose writing failed,
+    /// waits in Writing instead. One not ranked (no level described, or written before ranking)
+    /// stands with medium, as what fits neither high nor low does.
+    ///
+    /// For a low post from today, a high one from yesterday and an unranked one from an hour
+    /// ago: the high one, the unranked one, then the low one.
     pub fn to_review(&self) -> rusqlite::Result<Vec<Activity>> {
         let connection = self.db.connection();
         let mut statement = connection.prepare(&format!(
             "{SELECT_ACTIVITY} WHERE {TO_REVIEW}
-             ORDER BY coalesce(activities.occurred_at, activities.created_at) DESC,
+             ORDER BY CASE activities.importance WHEN 'high' THEN 0 WHEN 'low' THEN 2 ELSE 1 END,
+                 coalesce(activities.occurred_at, activities.created_at) DESC,
                  activities.rowid DESC"
         ))?;
         let rows = statement.query_map([], Activity::from_row)?;
@@ -725,6 +731,52 @@ mod tests {
         fn external_id_for_test(&self) -> &str {
             self.url.rsplit('/').next().unwrap()
         }
+    }
+
+    // A low post from today, a high one from two days ago and an unranked one from yesterday:
+    // high first, then the unranked one as medium, then low, whatever their age.
+    #[test]
+    fn lists_what_to_review_the_most_important_first_then_newest() {
+        use crate::models::proposals::fixtures::{get, written_post};
+        use crate::models::proposals::{Action, Reaction};
+
+        let db = Database::open_in_memory().unwrap();
+        let post = |occurred_at: i64, importance: Option<Importance>| {
+            let proposal = written_post(&db, Reaction::Like, Action::None);
+            let activity = get(&db, &proposal).activity_id;
+            db.connection()
+                .execute(
+                    "UPDATE activities SET occurred_at = ?2 WHERE id = ?1",
+                    params![activity, occurred_at],
+                )
+                .unwrap();
+            if let Some(importance) = importance {
+                db.activities().rank(&activity, importance).unwrap();
+            }
+            activity
+        };
+        let low_today = post(3, Some(Importance::Low));
+        let high_two_days_ago = post(1, Some(Importance::High));
+        let unranked_yesterday = post(2, None);
+        let medium_two_days_ago = post(1, Some(Importance::Medium));
+
+        let order: Vec<String> = db
+            .activities()
+            .to_review()
+            .unwrap()
+            .into_iter()
+            .map(|activity| activity.id)
+            .collect();
+
+        assert_eq!(
+            order,
+            [
+                high_two_days_ago,
+                unranked_yesterday,
+                medium_two_days_ago,
+                low_today
+            ]
+        );
     }
 
     #[test]

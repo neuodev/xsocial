@@ -8,7 +8,7 @@ import {
 	type Reaction,
 	type Schedule,
 } from "@xsocial/common";
-import { Avatar, Clamped, IconButton, Notice, REACTION_LOOKS } from "@xsocial/ui";
+import { Avatar, Clamped, IconButton, Labels, Notice, REACTION_LOOKS } from "@xsocial/ui";
 import { ArrowRight, Check, Copy, MessageSquare, Repeat2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
@@ -27,6 +27,7 @@ type CardProps = {
 // One activity to review, as a to-do for the user on LinkedIn, read top to bottom:
 //
 //   (avatar) Jane Doe · Posted 12 Oct 2026, 09:14            [→] [✓]
+//   [High] [Funding]: how much it matters and its tags, when it has any
 //   the post (or the comment, under the post it is on)
 //   what it is about, in a line or two
 //   ─ why Xsocial suggests what it does, then the steps: react, repost, comment or reply, each
@@ -61,6 +62,7 @@ export function Card({ card, settle }: CardProps) {
 					onClick={settled}
 				/>
 			</div>
+			<Labels importance={activity.importance} tags={activity.tags} />
 			<Answered activity={activity} />
 			<Summary summary={activity.summary} />
 			<Suggested card={card} />
