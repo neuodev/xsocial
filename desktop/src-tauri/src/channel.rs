@@ -12,6 +12,7 @@
 //! | extension download folder              | ~/Downloads/Xsocial Extension      | ~/Downloads/Xsocial Dev Extension       |
 //! | starts at login                        | when the setting is on             | never                                   |
 //! | started by Claude or the extension     | yes, hidden in the menu bar        | never: start it with `pnpm desktop dev` |
+//! | extension it works with                | the copy it bundles                | the repo's extension/dist-dev, live     |
 //! | updates itself to each GitHub release  | yes                                | never                                   |
 //!
 //! The build decides: a debug build (`pnpm desktop dev`, which runs `tauri dev`) is dev, a
@@ -113,6 +114,21 @@ impl Channel {
             Channel::Dev => "Xsocial Dev Extension",
         }
     }
+
+    /// Where this copy reads the extension it works with from (extension.rs), when not the copy
+    /// bundled inside it. The dev build reads the repo's `extension/dist-dev`, which
+    /// `pnpm desktop dev` keeps rebuilding (`pnpm extension dev`, through turbo's `with`) and
+    /// Chrome loads unpacked, so a rebuilt extension and the app agree on its version at once,
+    /// with no copy to download. The installed app reads the copy it bundles.
+    pub const fn extension_source(self) -> Option<&'static str> {
+        match self {
+            Channel::Prod => None,
+            Channel::Dev => Some(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../extension/dist-dev"
+            )),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -154,6 +170,19 @@ mod tests {
     fn starts_only_the_installed_copy_on_demand() {
         assert!(Channel::Prod.starts_on_demand());
         assert!(!Channel::Dev.starts_on_demand());
+    }
+
+    // The dev build reads the repo's built dev extension, which every cargo command needs built
+    // first (AGENTS.md); the installed app, the copy it bundles.
+    #[test]
+    fn reads_the_dev_extension_from_the_repo() {
+        let source = Channel::Dev.extension_source().unwrap();
+        let manifest = std::path::Path::new(source).join("manifest.json");
+        let text = std::fs::read_to_string(manifest).unwrap();
+        let manifest: serde_json::Value = serde_json::from_str(&text).unwrap();
+
+        assert_eq!(manifest["name"], "Xsocial Dev");
+        assert_eq!(Channel::Prod.extension_source(), None);
     }
 
     #[test]

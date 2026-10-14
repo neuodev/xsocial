@@ -39,8 +39,12 @@ commit scope.
   exported from the settings page.
   `pnpm extension build` writes two unpacked copies, which Chrome loads from
   chrome://extensions → "Load unpacked": `extension/dist` (prod) and `extension/dist-dev` (dev);
-  `pnpm extension dev` rebuilds the dev copy on every change. Each copy's manifest `key` fixes
-  its ID, which the desktop app of the same channel allows by name (see Channels below).
+  `pnpm extension dev` rebuilds the dev copy on every change, and `pnpm desktop dev` runs it
+  too (turbo's `with`). Load `extension/dist-dev` in Chrome once: the dev app reads its version
+  from there (no download), and the dev copy reloads itself after each rebuild, told over a
+  WebSocket on localhost (`src/reload.ts`, `reloader` in `vite.config.ts`). Each copy's manifest
+  `key` fixes its ID, which the desktop app of the same channel allows by name (see Channels
+  below).
 - `worker`: our backend, a Cloudflare Worker the desktop app talks to. `pnpm worker dev`
   serves it locally through wrangler; `pnpm worker deploy` ships it.
 - `common` (`packages/common`): utilities shared by the TypeScript workspaces, and the zod
