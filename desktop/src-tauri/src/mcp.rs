@@ -27,10 +27,12 @@ use crate::models::leads::{Lead, Seen};
 use crate::models::links::Link;
 use crate::models::notes::Note;
 use crate::models::proposals::{ByHand, Proposal, Reaction, Status as ProposalStatus, Suggestion};
+use crate::models::schedules::Status as ScheduleStatus;
 use crate::models::scrapes::Source;
 use crate::publora::Connection as Linkedin;
 use crate::state::{
-    Added, Analytics, AppState, BlockedAdded, Error, ProposalCard, RunDetails, Status, Usage,
+    ActivityCard, Added, Analytics, AppState, BlockedAdded, Error, ProposalCard, RunDetails,
+    ScheduleCard, Status, Usage,
 };
 use crate::updates::Update;
 use crate::{channel, ipc, knowledge};
@@ -168,6 +170,20 @@ pub struct ActivityItemArgs {
 pub struct EngagementArgs {
     /// The engagement's id, from list_engagements.
     pub engagement_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScheduleArgs {
+    /// The schedule's id, from list_schedules or review.
+    pub schedule_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SchedulesArgs {
+    /// Only schedules in these statuses, e.g. ["scheduled", "sending"] for the queue.
+    pub statuses: Vec<ScheduleStatus>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -471,6 +487,18 @@ pub struct Recorded {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Engagements {
     pub engagements: Vec<Engagement>,
+}
+
+/// The activities waiting for the user's review, as review returns them.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Review {
+    pub activities: Vec<ActivityCard>,
+}
+
+/// Schedules with their activities, as list_schedules returns them.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Schedules {
+    pub schedules: Vec<ScheduleCard>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -1233,6 +1261,68 @@ impl Server {
     }
 
     #[tool(
+        description = "Lists the lead activities waiting for the user's review, newest first: each post or comment with what you proposed for it, what is scheduled for it (each schedule with its status: scheduled, sending, done, failed or cancelled) and what was done on LinkedIn (its engagements). An activity leaves the list once marked done (mark_activity_done)."
+    )]
+    async fn review(&self) -> Result<Json<Review>, String> {
+        let activities = self.state.review().map_err(message)?;
+        Ok(Json(Review { activities }))
+    }
+
+    #[tool(
+        description = "Marks a lead activity done (by its id from review or get_activity): the user engaged with it, or chose not to, and it leaves their review. What is still scheduled for it goes out all the same. Only when the user asks."
+    )]
+    async fn mark_activity_done(
+        &self,
+        Parameters(args): Parameters<ActivityItemArgs>,
+    ) -> Result<Json<ActivityCard>, String> {
+        self.state
+            .mark_activity_done(&args.activity_id)
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "Lists what the app will send or sent through Publora, each schedule with the activity it engages with, filtered by status: 'scheduled' and 'sending' (the queue, soonest first), 'done' (published, latest first, with the engagement it made), 'failed' (with its error), 'cancelled'."
+    )]
+    async fn list_schedules(
+        &self,
+        Parameters(args): Parameters<SchedulesArgs>,
+    ) -> Result<Json<Schedules>, String> {
+        let schedules = self.state.schedules(&args.statuses).map_err(message)?;
+        Ok(Json(Schedules { schedules }))
+    }
+
+    #[tool(
+        description = "Sends a failed schedule again (by its id from list_schedules): what it held is scheduled anew, due now, and goes out next, paced as everything is. Refused for one that did not fail, or whose part was made since. Only when the user asks."
+    )]
+    async fn retry_schedule(
+        &self,
+        Parameters(args): Parameters<ScheduleArgs>,
+    ) -> Result<Json<Done>, String> {
+        self.state
+            .retry_schedule(&args.schedule_id)
+            .map_err(message)?;
+        Ok(Json(Done {
+            message: "Scheduled again.".to_string(),
+        }))
+    }
+
+    #[tool(
+        description = "Cancels a schedule still waiting (by its id from list_schedules): it will not go out. Refused once it is being sent or finished. Only when the user asks."
+    )]
+    async fn cancel_schedule(
+        &self,
+        Parameters(args): Parameters<ScheduleArgs>,
+    ) -> Result<Json<Done>, String> {
+        self.state
+            .cancel_schedule(&args.schedule_id)
+            .map_err(message)?;
+        Ok(Json(Done {
+            message: "Cancelled.".to_string(),
+        }))
+    }
+
+    #[tool(
         description = "Records what the user made by hand on a lead's post or comment, named by LinkedIn's id for it (a post's activity id, \"7515743575968473088\" from urn:li:activity:7515743575968473088; a comment's id, \"7516091798717480963\" from urn:li:comment:(activity:…,7516091798717480963)), as the Chrome extension sees it in LinkedIn's own requests: on the proposal answering it, as record_by_hand does; a reply to the lead's comment is that proposal's comment. Returns the proposals it changed: none for one no lead wrote, or one already recorded. For the Chrome extension; Claude uses record_by_hand."
     )]
     async fn record_by_hand_on_activity(
@@ -1518,6 +1608,11 @@ mod tests {
             "record_by_hand_on_activity",
             "list_engagements",
             "delete_engagement",
+            "review",
+            "mark_activity_done",
+            "list_schedules",
+            "retry_schedule",
+            "cancel_schedule",
             "unreact_proposal",
             "repost_proposal",
         ] {

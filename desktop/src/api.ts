@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import {
+	ActivityCardSchema,
 	ActivitySchema,
 	type ByHand,
 	EngagementSchema,
@@ -8,6 +9,8 @@ import {
 	ProposalSchema,
 	type ProposalStatus,
 	type Reaction,
+	ScheduleCardSchema,
+	type ScheduleStatus,
 	safeAsync,
 } from "@xsocial/common";
 import { z } from "zod";
@@ -23,6 +26,7 @@ import { toast } from "@/toasts";
 // reaches everything the app answers through this one module.
 export {
 	type Activity,
+	type ActivityCard,
 	ActivitySchema,
 	type ByHand,
 	type Choice,
@@ -41,6 +45,10 @@ export {
 	type ProposalStatus,
 	REACTIONS,
 	type Reaction,
+	SCHEDULE_STATUSES,
+	type Schedule,
+	type ScheduleCard,
+	type ScheduleStatus,
 	type Suggestion,
 	SuggestionSchema,
 	type Target,
@@ -579,6 +587,20 @@ export const api = {
 		call(z.array(EngagementSchema), "list_engagements", { activityId }),
 	// Deletes an engagement recorded by mistake; refused for one made through Publora.
 	deleteEngagement: (id: string) => call(z.null(), "delete_engagement", { id }),
+	// The lead activities waiting for review, newest first, each with its proposal, schedules
+	// and engagements.
+	review: () => call(z.array(ActivityCardSchema), "review"),
+	// Marks an activity done: it leaves the review.
+	markActivityDone: (activityId: string) =>
+		call(ActivityCardSchema, "mark_activity_done", { activityId }),
+	// The schedules in any of `statuses`, each with its activity: the queue is
+	// ["scheduled", "sending"].
+	schedules: (statuses: ScheduleStatus[]) =>
+		call(z.array(ScheduleCardSchema), "schedules", { statuses }),
+	// Sends a failed schedule again, due now.
+	retrySchedule: (id: string) => call(z.null(), "retry_schedule", { id }),
+	// Cancels a schedule still waiting.
+	cancelSchedule: (id: string) => call(z.null(), "cancel_schedule", { id }),
 	retryProposal: (id: string) => call(z.boolean(), "retry_proposal", { id }),
 	leadNotes: (leadId: string) => call(z.array(NoteSchema), "lead_notes", { leadId }),
 	addNote: (note: { leadId: string; text: string }) => call(NoteSchema, "add_note", note),

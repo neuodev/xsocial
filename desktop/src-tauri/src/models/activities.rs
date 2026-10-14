@@ -131,6 +131,11 @@ const SELECT_ACTIVITY: &str = "
     JOIN leads ON leads.id = activities.lead_id
     LEFT JOIN proposals ON proposals.activity_id = activities.id";
 
+/// Which activities wait for the user's review, as a condition on `activities`, `leads` and
+/// `proposals` ([`Activities::to_review`]).
+const TO_REVIEW: &str = "activities.done_at IS NULL AND leads.removed_at IS NULL
+     AND proposals.status NOT IN ('writing', 'failed')";
+
 /// An activity in the feed, with the lead who did it.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -161,6 +166,9 @@ pub struct Activity {
     pub created_at: i64,
     /// When the user first saw it in the feed; `None` while it is new to them.
     pub seen_at: Option<i64>,
+    /// When the user marked it done, having engaged with it or chosen not to; `None` while it
+    /// waits in their review.
+    pub done_at: Option<i64>,
     /// The proposal answering it, and where it stands; both `None` when it has none (a reaction,
     /// or an activity collected before proposals existed). The proposal itself is read on demand.
     pub proposal_id: Option<String>,
@@ -198,6 +206,7 @@ impl Activity {
             summary: row.get("summary")?,
             created_at: row.get("created_at")?,
             seen_at: row.get("seen_at")?,
+            done_at: row.get("done_at")?,
             proposal_id: row.get("proposal_id")?,
             proposal_status: row.get("proposal_status")?,
         })
@@ -462,6 +471,30 @@ impl<'a> Activities<'a> {
             [],
             |row| row.get(0),
         )
+    }
+
+    /// The activities waiting for the user's review, newest first (by when the lead posted or
+    /// commented): those not marked done, of leads still on the list, whose proposal Claude has
+    /// written. One still being written, or whose writing failed, waits in Writing instead.
+    pub fn to_review(&self) -> rusqlite::Result<Vec<Activity>> {
+        let connection = self.db.connection();
+        let mut statement = connection.prepare(&format!(
+            "{SELECT_ACTIVITY} WHERE {TO_REVIEW}
+             ORDER BY coalesce(activities.occurred_at, activities.created_at) DESC,
+                 activities.rowid DESC"
+        ))?;
+        let rows = statement.query_map([], Activity::from_row)?;
+        rows.collect()
+    }
+
+    /// Marks an activity done at `at`: the user engaged with it, or chose not to, and it leaves
+    /// their review. False for an unknown id, or one done already, which keeps its time.
+    pub fn mark_done(&self, id: &str, at: i64) -> rusqlite::Result<bool> {
+        let changed = self.db.connection().execute(
+            "UPDATE activities SET done_at = ?2 WHERE id = ?1 AND done_at IS NULL",
+            params![id, at],
+        )?;
+        Ok(changed == 1)
     }
 
     /// The activity with this id, as the feed shows it, whether or not its lead is still on the

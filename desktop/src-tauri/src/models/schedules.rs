@@ -49,7 +49,6 @@ text_enum!(Status {
     Failed => "failed",
     Cancelled => "cancelled",
 });
-
 /// One part of an approved proposal, to send through Publora. In JSON, its content's fields sit
 /// beside the others:
 ///
@@ -130,12 +129,43 @@ impl<'a> Schedules<'a> {
     }
 
     /// A proposal's schedules, the earliest made first, finished ones included.
-    #[cfg(test)]
     pub fn for_proposal(&self, proposal_id: &str) -> rusqlite::Result<Vec<Schedule>> {
         let connection = self.db.connection();
         let mut statement = connection
             .prepare("SELECT * FROM schedules WHERE proposal_id = ?1 ORDER BY created_at, rowid")?;
         let rows = statement.query_map([proposal_id], Schedule::from_row)?;
+        rows.collect()
+    }
+
+    /// The schedule with this id; `None` for an unknown id.
+    pub fn get(&self, id: &str) -> rusqlite::Result<Option<Schedule>> {
+        self.db
+            .connection()
+            .query_row(
+                "SELECT * FROM schedules WHERE id = ?1",
+                [id],
+                Schedule::from_row,
+            )
+            .optional()
+    }
+
+    /// The schedules in any of `statuses`, those still to go out (scheduled or sending) soonest
+    /// due first, the others latest changed first; none for no statuses.
+    ///
+    /// | statuses             | order                                  |
+    /// | -------------------- | -------------------------------------- |
+    /// | scheduled, sending   | due 10:14, then 10:31                  |
+    /// | done                 | sent at 11:00, then 10:40              |
+    /// | failed               | failed at 9:15, then yesterday's       |
+    pub fn with_status(&self, statuses: &[Status]) -> rusqlite::Result<Vec<Schedule>> {
+        let connection = self.db.connection();
+        let mut statement = connection.prepare(
+            "SELECT * FROM schedules WHERE status IN (SELECT value FROM json_each(?1))
+             ORDER BY CASE WHEN status IN ('scheduled', 'sending') THEN due_at
+                     ELSE -updated_at END,
+                 rowid",
+        )?;
+        let rows = statement.query_map([statuses_json(statuses)], Schedule::from_row)?;
         rows.collect()
     }
 
@@ -169,8 +199,31 @@ impl<'a> Schedules<'a> {
         Ok(changed == 1)
     }
 
+    /// Schedules what a failed schedule held again, due `at`, as a schedule of its own; the
+    /// failed one stays, as what happened. False, scheduling nothing, when it did not fail, its
+    /// part is scheduled again already, or was made on LinkedIn since.
+    pub fn retry(&self, id: &str, at: i64) -> rusqlite::Result<bool> {
+        let connection = self.db.connection();
+        let failed = connection
+            .query_row(
+                "SELECT * FROM schedules AS failed WHERE id = ?1 AND status = 'failed'
+                     AND NOT EXISTS (
+                         SELECT 1 FROM engagements
+                         JOIN proposals ON proposals.activity_id = engagements.activity_id
+                         WHERE proposals.id = failed.proposal_id
+                             AND engagements.part = failed.part
+                             AND engagements.undone_at IS NULL)",
+                [id],
+                Schedule::from_row,
+            )
+            .optional()?;
+        let Some(failed) = failed else {
+            return Ok(false);
+        };
+        schedule(&connection, &failed.proposal_id, &failed.content, at)
+    }
+
     /// Cancels a waiting schedule; false once it is being sent or finished.
-    #[cfg(test)]
     pub fn cancel(&self, id: &str) -> rusqlite::Result<bool> {
         let changed = self.db.connection().execute(
             "UPDATE schedules SET status = 'cancelled', updated_at = ?2
@@ -189,6 +242,16 @@ impl<'a> Schedules<'a> {
             |row| row.get(0),
         )
     }
+}
+
+// Statuses as one JSON array, which SQLite's json_each reads as rows: one parameter, however
+// many statuses. `[Scheduled, Sending]` → `["scheduled","sending"]`; none → `[]`.
+fn statuses_json(statuses: &[Status]) -> String {
+    let quoted: Vec<String> = statuses
+        .iter()
+        .map(|status| format!("\"{}\"", status.as_str()))
+        .collect();
+    format!("[{}]", quoted.join(","))
 }
 
 /// Schedules `content` of a proposal for `due_at` on `connection`, which may be a transaction
@@ -503,6 +566,33 @@ mod tests {
                 1_000
             )
         );
+    }
+
+    // What is still to go out lists soonest due first; what is finished, latest changed first.
+    #[test]
+    fn lists_by_status_the_queue_soonest_first() {
+        let db = Database::open_in_memory().unwrap();
+        let first = in_review(&db, Reaction::Like, Action::None);
+        let second = in_review(&db, Reaction::Like, Action::None);
+        let later = db.schedules().add(&first, &like(), 2_000).unwrap();
+        let sooner = db.schedules().add(&second, &like(), 1_000).unwrap();
+        let repost = db.schedules().add(&first, &Content::Repost, 3_000).unwrap();
+        db.schedules().cancel(&repost.id).unwrap();
+        let ids = |statuses: &[Status]| -> Vec<String> {
+            db.schedules()
+                .with_status(statuses)
+                .unwrap()
+                .into_iter()
+                .map(|schedule| schedule.id)
+                .collect()
+        };
+
+        assert_eq!(
+            ids(&[Status::Scheduled, Status::Sending]),
+            [sooner.id, later.id]
+        );
+        assert_eq!(ids(&[Status::Cancelled]), [repost.id]);
+        assert!(ids(&[]).is_empty());
     }
 
     #[test]
