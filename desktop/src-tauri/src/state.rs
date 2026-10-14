@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Days, Local, NaiveDate, NaiveTime};
 use schemars::JsonSchema;
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 
 use crate::analytics;
 use crate::assistant::{Assistant, Busy};
@@ -23,7 +23,9 @@ use crate::media::Media;
 use crate::models::activities::{Activity, FeedPage, FeedQuery, Kind as ActivityKind};
 use crate::models::blocklist::Blocked;
 use crate::models::chats::Chat;
-use crate::models::engagements::{Engagement as Engaged, Made, Source as EngagementSource};
+use crate::models::engagements::{
+    Content, Engagement as Engaged, Made, Source as EngagementSource,
+};
 use crate::models::leads::{Lead, Seen, canonical_url};
 use crate::models::links::Link;
 use crate::models::messages::{Message, Role};
@@ -294,6 +296,58 @@ pub struct ActivityCard {
     pub proposal: Option<Proposal>,
     pub schedules: Vec<Schedule>,
     pub engagements: Vec<Engaged>,
+}
+
+/// The engagement the user chose for a lead's activity, for the app to send through Publora: the
+/// reaction to give the post and whether to repost it (a post only), and the comment, or the
+/// reply to a comment, as they left it. In JSON:
+///
+/// ```json
+/// { "reaction": "celebrate", "repost": false, "comment": "Congrats, Jane!" }
+/// { "reaction": null, "repost": false, "comment": "Thank you!" }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Engage {
+    /// The reaction to give the lead's post; null for none, and always for a reply.
+    pub reaction: Option<Reaction>,
+    /// Whether to repost the lead's post, with no text of its own; always false for a reply.
+    pub repost: bool,
+    /// The comment on the post, or the reply to the comment, to write; null for none.
+    pub comment: Option<String>,
+}
+
+impl Engage {
+    /// What it sends, in the order it goes out (the reaction, the repost, then the comment),
+    /// the comment trimmed; or why it cannot be sent, in words for the user.
+    ///
+    /// | answers  | engage                                        | sends                     |
+    /// | -------- | --------------------------------------------- | ------------------------- |
+    /// | a post   | like, repost, " Nice! "                       | like, repost, "Nice!"     |
+    /// | a post   | celebrate, no repost, no comment              | celebrate                 |
+    /// | a reply  | no reaction, no repost, "Thanks!"             | "Thanks!"                 |
+    /// | a reply  | like                                          | refused: a comment        |
+    /// | any      | "   "                                         | refused: empty            |
+    /// | any      | nothing                                       | refused: nothing          |
+    pub fn contents(&self, kind: ProposalKind) -> Result<Vec<Content>, &'static str> {
+        if kind == ProposalKind::Reply && (self.reaction.is_some() || self.repost) {
+            return Err("a lead's comment only gets a reply: it cannot be reacted to or reposted");
+        }
+        let comment = match self.comment.as_deref().map(str::trim) {
+            Some("") => return Err("the comment is empty: write one, or send none"),
+            Some(text) => Some(Content::Comment {
+                text: text.to_string(),
+            }),
+            None => None,
+        };
+        let reaction = self.reaction.map(|reaction| Content::Reaction { reaction });
+        let repost = self.repost.then_some(Content::Repost);
+        let contents: Vec<Content> = [reaction, repost, comment].into_iter().flatten().collect();
+        if contents.is_empty() {
+            return Err("there is nothing to send: pick a reaction, a repost or a comment");
+        }
+        Ok(contents)
+    }
 }
 
 /// A schedule with the activity it engages with; `None` only if that was deleted, which the app
@@ -1060,12 +1114,18 @@ impl AppState {
         Ok(())
     }
 
-    // Sends every part of an approved proposal still to go out at once, in order
+    // Sends every part of an approved proposal still to go out at once, as `send_parts` does.
+    async fn send_now(&self, id: &str) -> Result<(), Error> {
+        let pending = self.proposal(id)?.pending();
+        self.send_parts(id, &pending).await
+    }
+
+    // Sends these parts of a proposal at once, in order, through their schedules
     // (publisher::send), stopping at the first that fails. A part the publisher claimed first,
     // being due, is on its way anyway; Publora set up since the check but cleared since leaves
     // the rest in the queue for later.
-    async fn send_now(&self, id: &str) -> Result<(), Error> {
-        for part in self.proposal(id)?.pending() {
+    async fn send_parts(&self, id: &str, parts: &[Part]) -> Result<(), Error> {
+        for part in parts.iter().copied() {
             // Read again for each part: the one before may have changed it.
             let proposal = self.proposal(id)?;
             let sent = publisher::send(&self.db, &proposal, part).await;
@@ -1364,6 +1424,60 @@ impl AppState {
         self.db.activities().mark_seen(&[activity_id.to_string()])?;
         (self.notify)();
         self.activity_card(&card.activity.id)
+    }
+
+    /// Schedules the engagement the user chose for an activity ([`Engage`]): each part in its own
+    /// slot of the paced queue, in the order they go out, on the first day its lead is under
+    /// the daily limit (Settings), a random gap after the one before, in working hours
+    /// (src/pacing.rs). Nothing is written on its proposal, which stays what Claude proposed.
+    /// A part already scheduled keeps its time.
+    ///
+    /// With `now` ("Post now") every part skips the queue, the gap and working hours, and goes
+    /// out on LinkedIn before this returns; that needs Publora set up, which is checked first.
+    /// A part Publora refuses fails its schedule, and its reason is the error returned.
+    ///
+    /// Refused, with why: while scheduling is off (Settings), for an activity Claude has
+    /// proposed nothing for yet, for a reaction or repost on a lead's comment, an empty comment,
+    /// nothing chosen, or only what is scheduled already. Returns the activity as the review
+    /// shows it.
+    pub async fn schedule_engagement(
+        &self,
+        activity_id: &str,
+        engage: &Engage,
+        now: bool,
+    ) -> Result<ActivityCard, Error> {
+        self.check_scheduling()?;
+        if now {
+            self.check_publishing()?;
+        }
+        let Some(proposal) = self.db.proposals().for_activity(activity_id)? else {
+            return Err(Error(
+                "Xsocial has not proposed anything for it yet".to_string(),
+            ));
+        };
+        let contents = engage
+            .contents(proposal.kind)
+            .map_err(|reason| Error(reason.to_string()))?;
+        let times = if now {
+            vec![db::now(); contents.len()]
+        } else {
+            let limit = self.db.settings().daily_limit()?;
+            self.db
+                .proposals()
+                .slots(&proposal.id, contents.len(), limit, db::now())?
+        };
+        let parts: Vec<(Content, i64)> = contents.into_iter().zip(times).collect();
+        let scheduled = self.db.schedules().add_all(&proposal.id, &parts)?;
+        if scheduled.is_empty() {
+            return Err(Error("all of it is scheduled already".to_string()));
+        }
+        self.db.activities().mark_seen(&[activity_id.to_string()])?;
+        (self.notify)();
+        if now {
+            self.send_parts(&proposal.id, &scheduled).await?;
+        }
+        (self.wake.publisher)();
+        self.activity_card(activity_id)
     }
 
     /// The schedules in any of `statuses`, each with the activity it engages with, those still
@@ -2406,6 +2520,80 @@ pub mod tests {
         assert!(done.activity.done_at.is_some());
         assert!(done.activity.seen_at.is_some());
         assert!(app.review().unwrap().is_empty());
+    }
+
+    fn engage(reaction: Option<Reaction>, repost: bool, comment: Option<&str>) -> Engage {
+        Engage {
+            reaction,
+            repost,
+            comment: comment.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn sends_what_the_user_chose_in_the_order_it_goes_out() {
+        let like = Content::Reaction {
+            reaction: Reaction::Like,
+        };
+        let nice = Content::Comment {
+            text: "Nice!".to_string(),
+        };
+        let all = engage(Some(Reaction::Like), true, Some(" Nice! "));
+
+        assert_eq!(
+            all.contents(ProposalKind::Comment).unwrap(),
+            [like, Content::Repost, nice]
+        );
+        let reply = engage(None, false, Some("Thanks!"));
+        assert_eq!(reply.contents(ProposalKind::Reply).unwrap().len(), 1);
+        assert!(all.contents(ProposalKind::Reply).is_err());
+        assert!(
+            engage(None, false, Some("  "))
+                .contents(ProposalKind::Comment)
+                .is_err()
+        );
+        assert!(
+            engage(None, false, None)
+                .contents(ProposalKind::Comment)
+                .is_err()
+        );
+    }
+
+    // What the user chose for an activity is scheduled, paced, with nothing written on its
+    // proposal; choosing it again schedules nothing new.
+    #[tokio::test]
+    async fn schedules_the_engagement_the_user_chose() {
+        let (app, ids) = with_proposals();
+        let before = app.db.proposals().get(&ids[0]).unwrap().unwrap();
+        let reply = engage(None, false, Some(" Thank you! "));
+
+        let card = app
+            .schedule_engagement(&before.activity_id, &reply, false)
+            .await
+            .unwrap();
+
+        assert_eq!(card.schedules.len(), 1);
+        assert_eq!(
+            card.schedules[0].content,
+            Content::Comment {
+                text: "Thank you!".to_string()
+            }
+        );
+        assert_eq!(card.schedules[0].status, ScheduleStatus::Scheduled);
+        let after = app.db.proposals().get(&ids[0]).unwrap().unwrap();
+        assert_eq!(after.status, before.status);
+        let error = app
+            .schedule_engagement(&before.activity_id, &reply, false)
+            .await
+            .unwrap_err();
+        assert_eq!(error.0, "all of it is scheduled already");
+        // A lead's comment only gets a reply.
+        let like = engage(Some(Reaction::Like), false, None);
+        assert!(
+            app.schedule_engagement(&before.activity_id, &like, false)
+                .await
+                .is_err()
+        );
     }
 
     // The schedules list, filtered by status, each with its activity; a waiting one can be

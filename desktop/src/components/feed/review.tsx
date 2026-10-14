@@ -11,8 +11,8 @@ import {
 } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { ActivityCard } from "@/components/feed/activity";
+import { Composer } from "@/components/feed/composer";
 import { Engaged } from "@/components/feed/engaged";
-import { Outcome } from "@/components/proposals/proposal";
 import { Transcript } from "@/components/proposals/transcript";
 import { ScheduleLine } from "@/components/schedules/line";
 import { useCommand } from "@/hooks/command";
@@ -72,6 +72,8 @@ function Part({ children }: { children: ReactNode }) {
 	return <div className="mt-5 border-hairline border-t pt-5 empty:hidden">{children}</div>;
 }
 
+// What Xsocial suggests, to compose the engagement from (composer.tsx). Keyed by when the
+// proposal last changed, so a revision Xsocial makes starts the composer afresh from it.
 function Suggested({ proposal, card }: { proposal: Proposal | null; card: ActivityCardData }) {
 	if (proposal === null) return null;
 	return (
@@ -79,7 +81,7 @@ function Suggested({ proposal, card }: { proposal: Proposal | null; card: Activi
 			<div className="flex justify-end">
 				<Transcript proposalId={proposal.id} />
 			</div>
-			<Outcome proposal={proposal} activity={card.activity} />
+			<Composer key={proposal.updatedAt} proposal={proposal} activity={card.activity} />
 		</Part>
 	);
 }

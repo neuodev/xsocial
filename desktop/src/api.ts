@@ -54,6 +54,14 @@ export {
 	type Target,
 } from "@xsocial/common";
 
+// The engagement the user chose for an activity, for the app to send through Publora: the
+// reaction to give the post (null for none) and whether to repost it, a post only, and the
+// comment or reply (null for none). Mirrors `Engage` in src-tauri/src/state.rs:
+//
+//   { reaction: "celebrate", repost: false, comment: "Congrats, Jane!" }
+//   { reaction: null, repost: false, comment: "Thank you!" }
+export type Engage = { reaction: Reaction | null; repost: boolean; comment: string | null };
+
 export const RUN_STATUSES = ["running", "succeeded", "partial", "failed"] as const;
 // Past runs scraped reactions too, so a run's scrapes can still name that source.
 export const SOURCES = ["posts", "comments", "reactions"] as const;
@@ -592,6 +600,10 @@ export const api = {
 	// The lead activities waiting for review, newest first, each with its proposal, schedules
 	// and engagements.
 	review: () => call(z.array(ActivityCardSchema), "review"),
+	// Schedules the engagement the user chose for an activity, paced in the queue, or sent at once
+	// with `now`.
+	scheduleEngagement: (request: { activityId: string; engage: Engage; now: boolean }) =>
+		call(ActivityCardSchema, "schedule_engagement", request),
 	// Marks an activity done: it leaves the review.
 	markActivityDone: (activityId: string) =>
 		call(ActivityCardSchema, "mark_activity_done", { activityId }),

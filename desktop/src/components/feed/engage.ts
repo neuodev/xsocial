@@ -1,0 +1,45 @@
+import type { Engage, Proposal, Reaction } from "@/api";
+
+// The engagement the user is composing for an activity, as the composer holds it
+// (composer.tsx): the reaction to give the post and whether to repost it (a post only), and the
+// comment as it stands in the editor, empty for none.
+export type Draft = { reaction: Reaction | null; repost: boolean; comment: string };
+
+// What the composer starts from: what Xsocial suggests, as the user would most likely send it.
+// A post gets the suggested reaction, the repost when suggested, and Xsocial's pick when it
+// suggests commenting; a reply, Xsocial's pick. A proposal written before Xsocial suggested
+// anything starts with nothing but its pick.
+//
+// | proposal                                         | draft                                |
+// | ------------------------------------------------ | ------------------------------------ |
+// | post: celebrate, then none                       | celebrate, no repost, ""             |
+// | post: like, then repost                          | like, repost, ""                     |
+// | post: insightful, then comment (pick "Agreed.")  | insightful, no repost, "Agreed."     |
+// | reply (pick "Thank you!")                        | none, no repost, "Thank you!"        |
+export function suggested(proposal: Proposal): Draft {
+	const pick = proposal.choices.find((choice) => choice.pick);
+	const comment = pick === undefined ? "" : pick.text;
+	const { suggestion } = proposal;
+	if (proposal.kind === "reply") return { reaction: null, repost: false, comment };
+	if (suggestion === null) return { reaction: null, repost: false, comment };
+	return {
+		reaction: suggestion.reaction,
+		repost: suggestion.action === "repost",
+		comment: suggestion.action === "comment" ? comment : "",
+	};
+}
+
+// What the draft sends, for the app to schedule: an editor left empty (or only spaces) sends no
+// comment.
+//
+//   { reaction: "like", repost: false, comment: "  " }   → { …, comment: null }
+//   { reaction: null, repost: false, comment: "Thanks!" } → { …, comment: "Thanks!" }
+export function engageOf(draft: Draft): Engage {
+	const comment = draft.comment.trim() === "" ? null : draft.comment;
+	return { reaction: draft.reaction, repost: draft.repost, comment };
+}
+
+// Whether the draft sends nothing at all, so there is nothing to schedule.
+export function isEmpty(draft: Draft): boolean {
+	return draft.reaction === null && !draft.repost && draft.comment.trim() === "";
+}

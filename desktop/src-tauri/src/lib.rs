@@ -203,6 +203,7 @@ pub fn run() {
             commands::delete_engagement,
             commands::review,
             commands::mark_activity_done,
+            commands::schedule_engagement,
             commands::schedules,
             commands::retry_schedule,
             commands::cancel_schedule,
