@@ -324,6 +324,32 @@ const LinkSchema = z.strictObject({
 
 export type Link = z.infer<typeof LinkSchema>;
 
+// What the user said each level of importance means, which Claude ranks every activity by; null
+// for a level they did not describe. Mirrors `ImportanceLevels` in
+// src-tauri/src/models/settings.rs:
+//
+//   { high: "A lead's launch or funding.", medium: null, low: "Job posts." }
+const ImportanceLevelsSchema = z.strictObject({
+	high: z.string().nullable(),
+	// Optional: what fits neither high nor low is medium anyway.
+	medium: z.string().nullable(),
+	low: z.string().nullable(),
+});
+
+export type ImportanceLevels = z.infer<typeof ImportanceLevelsSchema>;
+
+// A tag the user defined, which Claude attaches to the activities its description fits. Mirrors
+// `Tag` in src-tauri/src/models/tags.rs.
+const TagSchema = z.strictObject({
+	id: z.string(),
+	// "Job post"; unique whatever its case, at most 40 characters.
+	name: z.string(),
+	description: z.string(),
+	createdAt: z.int(),
+});
+
+export type Tag = z.infer<typeof TagSchema>;
+
 // Everything the AI engine knows about the user.
 const KnowledgeSchema = z.strictObject({
 	// Followed in everything written for them; null when they wrote none.
@@ -522,6 +548,17 @@ export const api = {
 		call(z.null(), "set_publora_platform", { platformId }),
 	knowledge: () => call(KnowledgeSchema, "knowledge"),
 	setInstructions: (text: string) => call(z.null(), "set_instructions", { text }),
+	importanceLevels: () => call(ImportanceLevelsSchema, "importance_levels"),
+	// All three at once; a blank level clears it. From the next proposal written on.
+	setImportanceLevels: (levels: ImportanceLevels) =>
+		call(z.null(), "set_importance_levels", { levels }),
+	tags: () => call(z.array(TagSchema), "tags"),
+	// Refused, with a toast saying why, without a name or a description, or with a name taken.
+	addTag: (tag: { name: string; description: string }) => call(TagSchema, "add_tag", tag),
+	updateTag: (tag: { id: string; name: string; description: string }) =>
+		call(TagSchema, "update_tag", tag),
+	// Also takes it off every activity that has it.
+	removeTag: (id: string) => call(z.boolean(), "remove_tag", { id }),
 	// Opens the system's folder picker; null when the user cancelled.
 	chooseFolder: () => call(FolderSchema.nullable(), "choose_knowledge_folder"),
 	removeFolder: (id: string) => call(z.boolean(), "remove_knowledge_folder", { id }),

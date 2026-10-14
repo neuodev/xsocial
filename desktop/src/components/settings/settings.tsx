@@ -10,17 +10,20 @@ import { Appearance } from "@/components/settings/appearance";
 import { Budgets } from "@/components/settings/budgets";
 import { Card } from "@/components/settings/card";
 import { ChromeExtension } from "@/components/settings/extension";
+import { Importance } from "@/components/settings/importance";
 import { Instructions } from "@/components/settings/instructions";
 import { Knowledge } from "@/components/settings/knowledge";
 import { Publishing } from "@/components/settings/publishing";
 import { NoMatch, SearchBox, SearchContext } from "@/components/settings/search";
 import { Secret } from "@/components/settings/secret";
+import { Tags } from "@/components/settings/tags";
 import { Updates } from "@/components/settings/updates";
 import { type Loaded, useCommand } from "@/hooks/command";
 
 // The Settings screen: the Apify token, whether runs happen at the scheduled times and what they
 // may spend, publishing through Publora, starting at login, what the
-// AI engine knows about the user (their instructions and material), the window's theme, the AI
+// AI engine knows about the user (their instructions, what makes an activity important, their
+// tags, and their material), the window's theme, the AI
 // engine itself (which writes the proposals), the advanced views, connecting Claude Desktop, the
 // Chrome extension, and last, the app's version and its updates. A search box above them keeps
 // only the cards that match what is typed (search.tsx), and says so when none does.
@@ -34,6 +37,8 @@ export function Settings({ status, onChanged }: { status: Loaded<Status>; onChan
 				<div className="flex flex-col gap-4">
 					<Preferences status={status} onChanged={onChanged} />
 					<Instructions knowledge={knowledge} />
+					<Importance />
+					<Tags />
 					<Knowledge knowledge={knowledge} />
 					<Appearance />
 					<ClaudeCode status={status} onChanged={onChanged} />

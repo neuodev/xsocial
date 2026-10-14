@@ -12,7 +12,7 @@ export function Instructions({ knowledge }: { knowledge: Loaded<Knowledge> }) {
 	return (
 		<Card
 			title="Your instructions"
-			help="Followed in every comment and reply Xsocial writes for you, and in its chats: who you are, how you write, what to stay away from."
+			help="Followed in every comment and reply Xsocial writes for you, and in its chats: who you are, how you write, what to stay away from. What makes a post important, and how to tag it, go in Importance and Tags below."
 		>
 			<InstructionsBody knowledge={knowledge} />
 		</Card>
