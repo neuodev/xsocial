@@ -26,7 +26,7 @@ use crate::models::leads::Lead;
 use crate::models::links::Link;
 use crate::models::messages::Message;
 use crate::models::notes::Note;
-use crate::models::proposals::{Proposal, Reaction, Status as ProposalStatus};
+use crate::models::proposals::{ByHand, Proposal, Reaction, Status as ProposalStatus};
 use crate::models::scrapes::{Scrape, Source};
 // Publora's LinkedIn connection, renamed apart from MCP's `Connection` above.
 use crate::publora::Connection as Linkedin;
@@ -350,6 +350,16 @@ pub async fn set_auto_react(state: State<'_, Arc<AppState>>, enabled: bool) -> R
 #[tauri::command]
 pub async fn set_auto_repost(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<()> {
     state.set_auto_repost(enabled)
+}
+
+/// Records a reaction, repost or comment the user made by hand on LinkedIn for a proposal.
+#[tauri::command]
+pub async fn record_by_hand(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+    made: ByHand,
+) -> Result<Proposal> {
+    state.record_by_hand(&id, made)
 }
 
 /// Turns making things on LinkedIn through Publora (the queue, "Post now") on or off.

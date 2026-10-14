@@ -99,8 +99,8 @@ impl Proposals<'_> {
             id,
             at,
             "UPDATE proposals
-             SET reaction = ?2, reacted_at = ?3, reaction_due_at = NULL, publishing_at = NULL,
-                 updated_at = ?3
+             SET reaction = ?2, reacted_at = ?3, reacted_by = 'publora', reaction_due_at = NULL,
+                 publishing_at = NULL, updated_at = ?3
              WHERE id = ?1",
             params![id, reaction, at],
         )
@@ -110,7 +110,8 @@ impl Proposals<'_> {
     /// it is. False when it had none.
     pub fn unreact(&self, id: &str) -> rusqlite::Result<bool> {
         let changed = self.db.connection().execute(
-            "UPDATE proposals SET reaction = NULL, reacted_at = NULL, updated_at = ?2
+            "UPDATE proposals
+             SET reaction = NULL, reacted_at = NULL, reacted_by = NULL, updated_at = ?2
              WHERE id = ?1 AND reaction IS NOT NULL",
             params![id, now()],
         )?;
@@ -125,8 +126,8 @@ impl Proposals<'_> {
             id,
             at,
             "UPDATE proposals
-             SET reposted_at = ?2, repost_urn = ?3, repost_due_at = NULL, publishing_at = NULL,
-                 updated_at = ?2
+             SET reposted_at = ?2, repost_urn = ?3, reposted_by = 'publora', repost_due_at = NULL,
+                 publishing_at = NULL, updated_at = ?2
              WHERE id = ?1 AND reposted_at IS NULL",
             params![id, at, urn],
         )
@@ -140,8 +141,9 @@ impl Proposals<'_> {
             id,
             at,
             "UPDATE proposals
-             SET linkedin_urn = ?2, published_at = ?3, publishing_at = NULL, updated_at = ?3
-             WHERE id = ?1 AND status = 'queued'",
+             SET linkedin_urn = ?2, published_at = ?3, commented_by = 'publora',
+                 publishing_at = NULL, updated_at = ?3
+             WHERE id = ?1 AND status = 'queued' AND published_at IS NULL",
             params![id, linkedin_urn, at],
         )
     }
@@ -369,8 +371,8 @@ impl Proposals<'_> {
     }
 
     /// Runs `sql`, which records a part made at `at`, then settles the proposal, in one
-    /// transaction. True when `sql` changed its row.
-    fn record(
+    /// transaction. True when `sql` changed its row. Also how hand.rs records what the user made.
+    pub(super) fn record(
         &self,
         id: &str,
         at: i64,
@@ -388,9 +390,9 @@ impl Proposals<'_> {
 
 /// Publishes a proposal whose every part is done, at `at`: nothing is due or being sent, the
 /// reaction it will give is given, the repost it will make is made, and its comment, if any, is
-/// out. In review, that means it has no comment to approve and the app did everything else on
-/// its own. Nothing changes for one with something left, or that is neither in review nor
-/// approved.
+/// out. In review, that means it has no comment to approve, or the user commented by hand, and
+/// everything else was made, on its own or by hand. Nothing changes for one with something left,
+/// or that is neither in review nor approved.
 ///
 /// | status     | reaction           | repost         | comment              | after       |
 /// | ---------- | ------------------ | -------------- | -------------------- | ----------- |
@@ -398,6 +400,7 @@ impl Proposals<'_> {
 /// | `queued`   | given              | due            | published            | `queued`    |
 /// | `proposed` | given on its own   | none           | none (no choices)    | `published` |
 /// | `proposed` | given on its own   | none           | three choices        | `proposed`  |
+/// | `proposed` | given by hand      | none           | commented by hand    | `published` |
 /// | `proposed` | like given, celebrate planned | none | none               | `proposed`  |
 /// | `declined` | any                | any            | any                  | `declined`  |
 pub(super) fn settle(connection: &Connection, id: &str, at: i64) -> rusqlite::Result<()> {
@@ -407,10 +410,10 @@ pub(super) fn settle(connection: &Connection, id: &str, at: i64) -> rusqlite::Re
              AND reaction_due_at IS NULL AND repost_due_at IS NULL
              AND (planned_reaction IS NULL OR reaction IS planned_reaction)
              AND (planned_repost = 0 OR reposted_at IS NOT NULL)
-             AND CASE status
-                 WHEN 'queued' THEN text IS NULL OR published_at IS NOT NULL
+             AND (published_at IS NOT NULL OR CASE status
+                 WHEN 'queued' THEN text IS NULL
                  ELSE NOT EXISTS (SELECT 1 FROM choices WHERE proposal_id = proposals.id)
-             END",
+             END)",
         params![id, at],
     )?;
     Ok(())

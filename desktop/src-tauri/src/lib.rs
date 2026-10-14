@@ -198,6 +198,7 @@ pub fn run() {
             commands::unrepost_proposal,
             commands::remove_comment,
             commands::decline_proposal,
+            commands::record_by_hand,
             commands::retry_proposal,
             commands::lead_notes,
             commands::add_note,

@@ -25,7 +25,7 @@ use crate::models::blocklist::Blocked;
 use crate::models::leads::{Lead, Seen};
 use crate::models::links::Link;
 use crate::models::notes::Note;
-use crate::models::proposals::{Proposal, Reaction, Status as ProposalStatus, Suggestion};
+use crate::models::proposals::{ByHand, Proposal, Reaction, Status as ProposalStatus, Suggestion};
 use crate::models::scrapes::Source;
 use crate::publora::Connection as Linkedin;
 use crate::state::{
@@ -49,7 +49,9 @@ or comment, the app has Claude Code write a proposal (list_proposals): for a pos
 gets and at most one thing more, a repost or one of three comments; for a comment, three replies. \
 The user changes what they want and approves it, and each part goes out later through Publora, \
 paced in one queue; unless they turned scheduling off (get_status, set_scheduling), in which case \
-they react, repost and comment on LinkedIn by hand and nothing can be approved. Approve only what the \
+they react, repost and comment on LinkedIn by hand and nothing can be approved. What the user \
+made by hand is recorded on its proposal (record_by_hand; reactedBy, repostedBy and commentedBy \
+tell 'user' from 'publora'). Approve only what the \
 user approves, and save what they want remembered about a lead with add_lead_note. What the \
 app knows about the user themselves, their instructions and their material (folders, files, \
 links), is in get_knowledge.";
@@ -296,6 +298,17 @@ pub struct ReactArgs {
     pub proposal_id: String,
     /// The reaction, as LinkedIn names it: like, celebrate, support, love, insightful or funny.
     pub reaction: Reaction,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ByHandArgs {
+    /// The proposal's id, from list_proposals.
+    pub proposal_id: String,
+    /// What the user made, by its part: `{ "part": "reaction", "reaction": "celebrate" }`,
+    /// `{ "part": "repost", "urn": null }` or `{ "part": "comment", "text": "Well said!",
+    /// "urn": null }`.
+    pub made: ByHand,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1144,6 +1157,19 @@ impl Server {
             .map_err(message)
     }
 
+    #[tool(
+        description = "Records what the user made by hand on LinkedIn for a proposal, rather than through Publora: a reaction to the lead's post, a repost of it, or a comment (a reply, for a proposal answering a comment), with its URN on LinkedIn when known. It becomes what the proposal does, leaves the queue so it never goes out twice, and publishes the proposal once nothing it does is left. Works whether scheduling is on or off. Only for what the user says they did."
+    )]
+    async fn record_by_hand(
+        &self,
+        Parameters(args): Parameters<ByHandArgs>,
+    ) -> Result<Json<Proposal>, String> {
+        self.state
+            .record_by_hand(&args.proposal_id, args.made)
+            .map(Json)
+            .map_err(message)
+    }
+
     #[tool(description = "Declines a proposal waiting for the user, or one that failed.")]
     async fn decline_proposal(
         &self,
@@ -1409,6 +1435,7 @@ mod tests {
             "cancel_proposal",
             "publish_proposal_now",
             "react_proposal",
+            "record_by_hand",
             "unreact_proposal",
             "repost_proposal",
         ] {
