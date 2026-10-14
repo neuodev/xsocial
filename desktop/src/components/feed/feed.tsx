@@ -15,58 +15,39 @@ import { type Loaded, useCommand } from "@/hooks/command";
 // opens on To review, one card per activity to engage with (review.tsx); Writing holds the ones
 // whose suggestion is on its way (writing.tsx); the feed's views show every activity, newest
 // finds first, each once however many runs found it.
-//
-// "New" shows what was unseen when it was picked (`openedAt`), not what is unseen now: cards
-// count as seen as they are read, and would otherwise drop out of the list mid-read. They are
-// gone the next time New is picked or the screen opens.
 export function Activity({ status, onTab }: { status: Loaded<Status>; onTab: (tab: Tab) => void }) {
 	const [view, setView] = useState<View>("review");
-	const [openedAt, setOpenedAt] = useState(() => Date.now());
 	const [leadIds, setLeadIds] = useState<string[]>([]);
 	const [leads] = useCommand(api.leads);
-
-	function pick(next: View) {
-		if (next === "new") setOpenedAt(Date.now());
-		setView(next);
-	}
 
 	return (
 		<Page eyebrow="Collected twice a day, deduplicated" title="Activity">
 			<Setup status={status} leads={leads} onTab={onTab} />
 			<Filters
 				view={view}
-				onView={pick}
+				onView={setView}
 				leadIds={leadIds}
 				onLeads={setLeadIds}
 				leads={leads}
 				status={status}
 			/>
-			<Body view={view} leadIds={leadIds} openedAt={openedAt} />
+			<Body view={view} leadIds={leadIds} />
 		</Page>
 	);
 }
 
-function Body({ view, leadIds, openedAt }: { view: View; leadIds: string[]; openedAt: number }) {
+function Body({ view, leadIds }: { view: View; leadIds: string[] }) {
 	if (view === "review") return <Review />;
 	if (view === "writing") return <Writing />;
-	const query = feedQuery({ view, leadIds, openedAt });
-	return <Feed key={JSON.stringify(query)} query={query} isNew={view === "new"} />;
+	const query = feedQuery(view, leadIds);
+	return <Feed key={JSON.stringify(query)} query={query} />;
 }
 
-// The feed's first page for one of its views: New is what was new as of when it was picked; the
-// others show everything, of one kind or all. No lead chosen means every lead.
-function feedQuery({
-	view,
-	leadIds,
-	openedAt,
-}: {
-	view: Exclude<View, "review" | "writing">;
-	leadIds: string[];
-	openedAt: number;
-}): FeedQuery {
-	if (view === "new") return { kind: null, leadIds, from: null, newAsOf: openedAt };
-	if (view === "all") return { kind: null, leadIds, from: null, newAsOf: null };
-	return { kind: view, leadIds, from: null, newAsOf: null };
+// The feed's first page for one of its views: everything, of one kind or all. No lead chosen
+// means every lead.
+function feedQuery(view: Exclude<View, "review" | "writing">, leadIds: string[]): FeedQuery {
+	if (view === "all") return { kind: null, leadIds, from: null };
+	return { kind: view, leadIds, from: null };
 }
 
 // What still stops the monitor from running, and where to fix it.
@@ -109,7 +90,7 @@ function LinkButton({ onClick, children }: { onClick: () => void; children: stri
 // The first page of the feed for this query, then further pages on demand. Refreshed when a
 // run finds something; the query's key in Activity starts it afresh, with no extra pages, when
 // it changes.
-function Feed({ query, isNew }: { query: FeedQuery; isNew: boolean }) {
+function Feed({ query }: { query: FeedQuery }) {
 	const key = JSON.stringify(query);
 	const [first] = useCommand(() => api.feed(query), key);
 	// The pages loaded after the first, in order.
@@ -130,7 +111,7 @@ function Feed({ query, isNew }: { query: FeedQuery; isNew: boolean }) {
 		});
 	}
 
-	if (activities.length === 0) return <Empty isNew={isNew} />;
+	if (activities.length === 0) return <Empty />;
 	return (
 		<div className="flex flex-col gap-3">
 			{activities.map((activity) => (
@@ -152,14 +133,7 @@ function LoadMore({ next, onLoad }: { next: string | null; onLoad: (from: string
 	);
 }
 
-function Empty({ isNew }: { isNew: boolean }) {
-	if (isNew) {
-		return (
-			<p className="py-12 text-center text-body-md text-mute">
-				You're all caught up. Everything collected so far is under All.
-			</p>
-		);
-	}
+function Empty() {
 	return (
 		<p className="py-12 text-center text-body-md text-mute">
 			Nothing yet. Activity shows up here after the next run.

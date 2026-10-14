@@ -40,7 +40,7 @@ export function ProposalInChat({ proposalId }: { proposalId: string }) {
 
 function Answered({ activity }: { activity: Activity | null }) {
 	if (activity === null) return <p className="text-body-sm text-mute">The post is gone.</p>;
-	return <ActivityBody activity={activity} isNew={false} />;
+	return <ActivityBody activity={activity} />;
 }
 
 // Its choices, which an unwritten proposal, or a post Xsocial suggests no comment on, has none of.

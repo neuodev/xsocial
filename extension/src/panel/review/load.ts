@@ -30,8 +30,8 @@ async function load(): Promise<Loaded> {
 
 // Loads the activities on mount, then every REFRESH_EVERY, after each change, and as soon as
 // the service worker records something the user made by hand (record.ts), without the skeleton
-// in between, so the list does not flash; `retry` starts over from the skeleton. `done` marks
-// one done, taking it off the list, and resolves with why it could not, or null once it did.
+// in between, so the list does not flash; `retry` starts over from the skeleton. `settle`
+// settles one, taking it off the list, and resolves with why it could not, or null once it did.
 export function useReview() {
 	const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
 
@@ -59,9 +59,9 @@ export function useReview() {
 		};
 	}, []);
 
-	const done = useCallback(
+	const settle = useCallback(
 		async (activityId: string): Promise<string | null> => {
-			const answer = await safeAsync(() => desktop().markActivityDone(activityId));
+			const answer = await safeAsync(() => desktop().settleActivity(activityId));
 			await refresh();
 			if (answer.errored()) return answer.error().message;
 			return null;
@@ -69,5 +69,5 @@ export function useReview() {
 		[refresh],
 	);
 
-	return { loaded, retry, done };
+	return { loaded, retry, settle };
 }

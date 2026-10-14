@@ -10,16 +10,15 @@ const KIND_LABELS: Record<Kind, string> = {
 };
 
 // Which part of the Activity screen shows: what waits for the user's review (the default), what
-// Xsocial is writing its suggestion for, or the feed: what is new to the user, everything, or one
-// kind.
-export type View = "review" | "writing" | "new" | "all" | Kind;
+// Xsocial is writing its suggestion for, or the feed: everything, or one kind.
+export type View = "review" | "writing" | "all" | Kind;
 
 // Whether a view is the feed, which a lead can narrow; To review and Writing list everything.
 function isFeed(view: View): boolean {
 	return view !== "review" && view !== "writing";
 }
 
-// Picks the view with pills (To review, Writing, New, All, Posts, Comments), To review and
+// Picks the view with pills (To review, Writing, All, Posts, Comments), To review and
 // Writing with how many they hold, and narrows the feed to some leads (a select).
 export function Filters({
 	view,
@@ -51,7 +50,6 @@ export function Filters({
 				count={counts?.writing}
 				onClick={() => onView("writing")}
 			/>
-			<Pill label="New" active={view === "new"} onClick={() => onView("new")} />
 			<Pill label="All" active={view === "all"} onClick={() => onView("all")} />
 			{KINDS.map((item) => (
 				<Pill

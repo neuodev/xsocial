@@ -61,6 +61,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0038_scheduled.sql"),
     include_str!("../migrations/0039_done.sql"),
     include_str!("../migrations/0040_proposals.sql"),
+    include_str!("../migrations/0041_settled.sql"),
 ];
 
 /// The open database, shared by the commands the window calls and the background monitor.
@@ -430,8 +431,9 @@ mod tests {
 
         migrate(&mut connection).unwrap();
 
+        // 0041 renamed `done_at` to `settled_at`, its values kept.
         let done: Vec<String> = connection
-            .prepare("SELECT id || ' ' || coalesce(done_at, '-') FROM activities ORDER BY id")
+            .prepare("SELECT id || ' ' || coalesce(settled_at, '-') FROM activities ORDER BY id")
             .unwrap()
             .query_map([], |row| row.get(0))
             .unwrap()

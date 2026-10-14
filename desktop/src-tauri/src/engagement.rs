@@ -1265,8 +1265,7 @@ mod tests {
             summary: None,
             engagement: None,
             created_at: 1_791_450_000_000,
-            seen_at: None,
-            done_at: None,
+            settled_at: None,
             proposal_id: None,
             proposal_status: None,
         }

@@ -1,4 +1,4 @@
-import { Button, Skeleton } from "@xsocial/ui";
+import { IconButton, Skeleton } from "@xsocial/ui";
 import { Check } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
@@ -18,9 +18,9 @@ import { ScheduleLine } from "@/components/schedules/line";
 import { useCommand } from "@/hooks/command";
 
 // To review: the leads' activities Xsocial has written its suggestion for and the user has not
-// marked done, newest first. Each is one card holding all of it: the post or comment, what
-// Xsocial suggests, what is scheduled for it and what was done on LinkedIn, and Done, which takes
-// it off the list for the next one. Refreshed whenever the app says something changed.
+// settled, newest first. Each is one card holding all of it: the post or comment, what Xsocial
+// suggests, what is scheduled for it and what was done on LinkedIn, and Settled, which takes it
+// off the list for the next one. Refreshed whenever the app says something changed.
 export function Review() {
 	const [cards] = useCommand(api.review);
 	if (cards.state === "loading") return <ReviewSkeleton />;
@@ -45,10 +45,10 @@ export function Review() {
 // One activity to review, read top to bottom, each part separated by a hairline:
 //
 //   the post or comment, the LinkedIn icon in its corner
-//   ─ Xsocial's suggestion, with its transcript (advanced setting on)
+//   ─ Xsocial's suggestion, with its transcript (advanced setting on), its buttons ending with
+//     [✓], which settles the activity
 //   ─ Scheduled: what the app will send, or sent
 //   ─ Done on LinkedIn: what was done, by whom
-//   ─ [✓ Done]
 function ReviewCard({ card }: { card: ActivityCardData }) {
 	return (
 		<ActivityCard activity={card.activity}>
@@ -59,9 +59,6 @@ function ReviewCard({ card }: { card: ActivityCardData }) {
 			<Part>
 				<Engaged engagements={card.engagements} />
 			</Part>
-			<div className="mt-5 flex justify-end border-hairline border-t pt-4">
-				<Done activityId={card.activity.id} />
-			</div>
 		</ActivityCard>
 	);
 }
@@ -81,7 +78,12 @@ function Suggested({ proposal, card }: { proposal: Proposal | null; card: Activi
 			<div className="flex justify-end">
 				<Transcript proposalId={proposal.id} />
 			</div>
-			<Composer key={proposal.updatedAt} proposal={proposal} activity={card.activity} />
+			<Composer
+				key={proposal.updatedAt}
+				proposal={proposal}
+				activity={card.activity}
+				more={<Settle activityId={card.activity.id} />}
+			/>
 		</Part>
 	);
 }
@@ -105,18 +107,22 @@ function Scheduled({ schedules }: { schedules: Schedule[] }) {
 
 // Takes the activity off To review: the user engaged with it, or chose not to. What is still
 // scheduled for it goes out all the same. Holds still while it goes.
-function Done({ activityId }: { activityId: string }) {
+function Settle({ activityId }: { activityId: string }) {
 	const [busy, setBusy] = useState(false);
-	async function done() {
+	async function settle() {
 		setBusy(true);
-		await attempt(() => api.markActivityDone(activityId));
+		await attempt(() => api.settleActivity(activityId));
 		setBusy(false);
 	}
 	return (
-		<Button variant="primary" disabled={busy} onClick={done} className="flex items-center gap-1.5">
-			<Check aria-hidden="true" className="size-4" />
-			Done
-		</Button>
+		<IconButton
+			label="Settled"
+			hint="Takes it off To review: you engaged with it, or chose not to. What is scheduled for it still goes out."
+			icon={<Check aria-hidden="true" className="size-4" />}
+			tone="outline"
+			disabled={busy}
+			onClick={settle}
+		/>
 	);
 }
 

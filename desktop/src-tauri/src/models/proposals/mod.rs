@@ -12,7 +12,7 @@
 //! | ------------------------------------------ | ------------------------------------------- |
 //! | chooses what to send, to go out later      | a schedule (models::schedules)              |
 //! | did it on LinkedIn, or the app did         | an engagement (models::engagements)         |
-//! | is done with the post or comment           | the activity's `done_at` (models::activities) |
+//! | settled the post or comment                | the activity's `settled_at` (models::activities) |
 //!
 //! # Its life
 //!

@@ -231,8 +231,6 @@ pub struct Status {
     pub failed: i64,
     /// How many leads are being monitored.
     pub leads: usize,
-    /// How many activities the user has not seen in the feed yet.
-    pub unseen_activities: i64,
     /// How many activities wait for the user's review: the Activity tab's count.
     pub to_review: i64,
     /// This copy's version: the GitHub release's, "1.1.0", for an installed copy.
@@ -592,16 +590,6 @@ impl AppState {
         Ok(self.db.activities().feed(query, limit)?)
     }
 
-    /// Marks activities as seen by the user, so they no longer count as new. Returns how many
-    /// were new; the window is told to refresh only when some were, so its counts follow.
-    pub fn mark_seen(&self, ids: &[String]) -> Result<usize, Error> {
-        let marked = self.db.activities().mark_seen(ids)?;
-        if marked > 0 {
-            (self.notify)();
-        }
-        Ok(marked)
-    }
-
     /// The Apify item an activity came from, parsed; `None` for an unknown id.
     pub fn activity_raw(&self, id: &str) -> Result<Option<serde_json::Value>, Error> {
         let Some(raw) = self.db.activities().raw(id)? else {
@@ -664,7 +652,6 @@ impl AppState {
                 .count(&[ScheduleStatus::Scheduled, ScheduleStatus::Sending])?,
             failed: self.db.schedules().count(&[ScheduleStatus::Failed])?,
             leads: self.db.leads().list()?.len(),
-            unseen_activities: self.db.activities().unseen()?,
             to_review: self.db.activities().count_to_review()?,
             version: self.version.clone(),
             update: self.updates.state(),
@@ -1098,7 +1085,6 @@ impl AppState {
         {
             return Err(Error(by_hand_refusal(&made).to_string()));
         }
-        self.db.activities().mark_seen(&[activity_id.to_string()])?;
         (self.notify)();
         (self.wake.publisher)();
         self.activity_card(activity_id)
@@ -1127,9 +1113,6 @@ impl AppState {
                 EngagementSource::Extension,
                 at,
             )? {
-                self.db
-                    .activities()
-                    .mark_seen(std::slice::from_ref(&activity_id))?;
                 recorded.push(self.activity_card(&activity_id)?);
             }
         }
@@ -1165,7 +1148,7 @@ impl AppState {
 
     /// The lead activities waiting for the user's review, newest first, each with what Claude
     /// proposed for it, what is scheduled and what was done on LinkedIn ([`ActivityCard`]). An
-    /// activity leaves the list once marked done ([`Self::mark_activity_done`]).
+    /// activity leaves the list once settled ([`Self::settle_activity`]).
     pub fn review(&self) -> Result<Vec<ActivityCard>, Error> {
         self.db
             .activities()
@@ -1199,13 +1182,12 @@ impl AppState {
         })
     }
 
-    /// Marks an activity done: the user engaged with it, or chose not to, and it leaves their
-    /// review. What is still scheduled for it goes out all the same. Also marks it seen. Returns
-    /// it as the review shows it; refused for an unknown id.
-    pub fn mark_activity_done(&self, activity_id: &str) -> Result<ActivityCard, Error> {
+    /// Settles an activity: the user engaged with it, or chose not to, and it leaves their
+    /// review. What is still scheduled for it goes out all the same. Returns it as the review
+    /// shows it; refused for an unknown id.
+    pub fn settle_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
         let card = self.activity_card(activity_id)?;
-        self.db.activities().mark_done(activity_id, db::now())?;
-        self.db.activities().mark_seen(&[activity_id.to_string()])?;
+        self.db.activities().settle(activity_id, db::now())?;
         (self.notify)();
         self.activity_card(&card.activity.id)
     }
@@ -1255,7 +1237,6 @@ impl AppState {
         if scheduled.is_empty() {
             return Err(Error("all of it is scheduled already".to_string()));
         }
-        self.db.activities().mark_seen(&[activity_id.to_string()])?;
         (self.notify)();
         if now {
             self.send_parts(&proposal.id, &scheduled).await?;
@@ -1325,9 +1306,6 @@ impl AppState {
     /// Tries writing a failed proposal again. False when it had not failed.
     pub fn retry_proposal(&self, id: &str) -> Result<bool, Error> {
         let retried = self.db.proposals().retry(id)?;
-        if retried {
-            self.seen_by_acting(id)?;
-        }
         (self.wake.writer)();
         (self.notify)();
         Ok(retried)
@@ -1498,18 +1476,6 @@ impl AppState {
             .proposals()
             .get(id)?
             .ok_or_else(|| Error(format!("no proposal with id {id}")))
-    }
-
-    // Marks the activity a proposal answers as seen, because the user acted on the proposal
-    // (retried or revised it): they have seen the post, so the feed stops calling it
-    // "New" and the Activity tab stops counting it. The window is told by the action itself. An
-    // unknown proposal marks nothing.
-    fn seen_by_acting(&self, proposal_id: &str) -> Result<(), Error> {
-        let Some(proposal) = self.db.proposals().get(proposal_id)? else {
-            return Ok(());
-        };
-        self.db.activities().mark_seen(&[proposal.activity_id])?;
-        Ok(())
     }
 }
 
@@ -2261,9 +2227,9 @@ pub mod tests {
     }
 
     // The review lists each activity whose proposal is written, with what was done on it, until
-    // the user marks it done; one still being written waits in Writing instead.
+    // the user settles it; one still being written waits in Writing instead.
     #[test]
-    fn reviews_each_written_activity_until_it_is_marked_done() {
+    fn reviews_each_written_activity_until_it_is_settled() {
         let (app, ids) = being_written();
         assert!(app.review().unwrap().is_empty());
         let choice = crate::models::proposals::Written {
@@ -2289,9 +2255,8 @@ pub mod tests {
         assert_eq!(card.engagements.len(), 1);
         assert!(card.schedules.is_empty());
 
-        let done = app.mark_activity_done(&card.activity.id).unwrap();
-        assert!(done.activity.done_at.is_some());
-        assert!(done.activity.seen_at.is_some());
+        let settled = app.settle_activity(&card.activity.id).unwrap();
+        assert!(settled.activity.settled_at.is_some());
         assert!(app.review().unwrap().is_empty());
     }
 
@@ -2436,32 +2401,13 @@ pub mod tests {
     }
 
     #[test]
-    fn counts_unseen_activities_and_proposals_to_review_for_the_tabs() {
+    fn counts_the_activities_to_review_for_the_tab() {
         let (app, ids) = with_proposals();
-        let status = app.status(5).unwrap();
-        assert_eq!((status.unseen_activities, status.to_review), (2, 2));
+        assert_eq!(app.status(5).unwrap().to_review, 2);
 
-        let activities: Vec<String> = app
-            .proposals(ProposalStatus::Written)
-            .unwrap()
-            .into_iter()
-            .map(|card| card.proposal.activity_id)
-            .collect();
-        assert_eq!(app.mark_seen(&activities).unwrap(), 2);
-        assert_eq!(app.mark_seen(&activities).unwrap(), 0);
-        app.mark_activity_done(&activity_of(&app, &ids[0])).unwrap();
+        app.settle_activity(&activity_of(&app, &ids[0])).unwrap();
 
-        let status = app.status(5).unwrap();
-        assert_eq!((status.unseen_activities, status.to_review), (0, 1));
-    }
-
-    #[test]
-    fn refreshes_the_window_only_when_something_was_new() {
-        let (app, refreshes) = app();
-
-        app.mark_seen(&["nope".to_string()]).unwrap();
-
-        assert_eq!(*refreshes.lock().unwrap(), 0);
+        assert_eq!(app.status(5).unwrap().to_review, 1);
     }
 
     #[test]
@@ -2602,22 +2548,6 @@ pub mod tests {
         assert!(context.contains("\"activity\""));
         assert!(context.contains("Congrats!"));
         assert!(context.contains("\"leadNotes\": []"));
-    }
-
-    // Scheduling an engagement for an activity, or marking it done, marks it seen, and only it.
-    #[tokio::test]
-    async fn acting_on_an_activity_marks_it_seen() {
-        let (app, ids) = with_proposals();
-        assert_eq!(app.db.activities().unseen().unwrap(), 2);
-
-        let reply = engage(None, false, Some("Well said!"));
-        app.schedule_engagement(&activity_of(&app, &ids[0]), &reply, false)
-            .await
-            .unwrap();
-        assert_eq!(app.db.activities().unseen().unwrap(), 1);
-
-        app.mark_activity_done(&activity_of(&app, &ids[1])).unwrap();
-        assert_eq!(app.db.activities().unseen().unwrap(), 0);
     }
 
     // Quiet until a comment is on its way to LinkedIn, and again once it is published.

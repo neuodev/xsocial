@@ -1,6 +1,6 @@
 import { Avatar, Clamped, IconButton } from "@xsocial/ui";
 import { ExternalLink, Sparkles } from "lucide-react";
-import { type ReactNode, useRef } from "react";
+import type { ReactNode } from "react";
 
 import type { Activity, Kind, Target as TargetData } from "@/api";
 import { api, attempt } from "@/api";
@@ -8,7 +8,6 @@ import { Engagement } from "@/components/feed/engagement";
 import { postUrl } from "@/components/feed/link";
 import { Media } from "@/components/feed/media";
 import { ago, leadLabel } from "@/format";
-import { useSeen } from "@/hooks/seen";
 
 const KIND_LABELS: Record<Kind, string> = {
 	post: "Posted",
@@ -31,30 +30,21 @@ function action(activity: Activity): string {
 // blocks take `dir="auto"` (right to left when they start in Arabic) and names sit in <bdi>,
 // so an Arabic name cannot reorder the words around it.
 //
-// A card new to the user is marked "New" and counts as seen once it has been on screen
-// (hooks/seen.ts); the mark stays until the feed is next opened.
-//
 // `children` goes below the content, inside the card: the feed puts Claude's proposal there.
 export function ActivityCard({ activity, children }: { activity: Activity; children?: ReactNode }) {
-	const card = useRef<HTMLElement>(null);
-	const isNew = useSeen(card, activity);
 	return (
-		<article
-			ref={card}
-			className="rounded-md border border-hairline bg-canvas-elevated p-5 shadow-whisper"
-		>
-			<ActivityBody activity={activity} isNew={isNew} />
+		<article className="rounded-md border border-hairline bg-canvas-elevated p-5 shadow-whisper">
+			<ActivityBody activity={activity} />
 			{children}
 		</article>
 	);
 }
 
-// The card's content without its frame, for a card that shows more below it (a proposal, where
-// `isNew` is false: only the feed tells what is new).
-export function ActivityBody({ activity, isNew }: { activity: Activity; isNew: boolean }) {
+// The card's content without its frame, for a card that shows more below it (a proposal).
+export function ActivityBody({ activity }: { activity: Activity }) {
 	return (
 		<>
-			<Header activity={activity} isNew={isNew} />
+			<Header activity={activity} />
 			<Summary summary={activity.summary} />
 			<Text text={activity.text} />
 			<OwnMedia activity={activity} />
@@ -85,10 +75,10 @@ function Summary({ summary }: { summary: string | null }) {
 	);
 }
 
-// "[photo] Mohamed Hatem / ● New · Commented · 6 hr ago            [↗]". The photo and the name
-// open the lead's profile; the icon opens the post (for a comment, the post it is on). A failure
-// to open shows as a toast.
-function Header({ activity, isNew }: { activity: Activity; isNew: boolean }) {
+// "[photo] Mohamed Hatem / Commented · 6 hr ago            [↗]". The photo and the name open
+// the lead's profile; the icon opens the post (for a comment, the post it is on). A failure to
+// open shows as a toast.
+function Header({ activity }: { activity: Activity }) {
 	const label = leadLabel({ name: activity.leadName, linkedinUrl: activity.leadUrl });
 	const openProfile = () => attempt(() => api.openLinkedin(activity.leadUrl));
 	return (
@@ -112,7 +102,6 @@ function Header({ activity, isNew }: { activity: Activity; isNew: boolean }) {
 					<bdi>{label}</bdi>
 				</button>
 				<p className="flex items-center gap-1 text-body-sm text-mute">
-					<New isNew={isNew} />
 					{action(activity)} · <When activity={activity} />
 				</p>
 			</div>
@@ -123,17 +112,6 @@ function Header({ activity, isNew }: { activity: Activity; isNew: boolean }) {
 				onClick={() => openPost(activity)}
 			/>
 		</div>
-	);
-}
-
-// "● New ·" in the accent blue, which DESIGN.md keeps for what is active.
-function New({ isNew }: { isNew: boolean }) {
-	if (!isNew) return null;
-	return (
-		<span className="flex items-center gap-1 text-link">
-			<span aria-hidden="true" className="size-2 rounded-full bg-link" />
-			New ·
-		</span>
 	);
 }
 

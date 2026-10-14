@@ -10,7 +10,7 @@ const SOURCES: Record<EngagementSource, string> = {
 	schedule: "by Xsocial",
 	extension: "by you, seen by the extension",
 	claude: "by you, as you told Xsocial",
-	manual: "by you, marked done",
+	manual: "by you, recorded in Xsocial",
 };
 
 // What was done on LinkedIn on an activity, the earliest first, one line each, with who did it

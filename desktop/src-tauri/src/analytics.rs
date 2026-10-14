@@ -32,7 +32,7 @@ pub struct Day {
     pub engaged: u32,
     /// Something waits to go out for it, nothing done yet.
     pub scheduled: u32,
-    /// Marked done with nothing done on it.
+    /// Settled with nothing done on it.
     pub skipped: u32,
     /// Written, waiting for the user.
     pub to_review: u32,
@@ -58,18 +58,18 @@ enum Outcome {
 
 /// An activity's outcome, the furthest it got: what was done on LinkedIn first (a comment is the
 /// bigger step than a reaction or repost), then what waits to go out, then whether the user
-/// marked it done, and last where writing its proposal stands.
+/// settled it, and last where writing its proposal stands.
 ///
-/// | proposal | commented | engaged | scheduled | done | outcome     |
-/// | -------- | --------- | ------- | --------- | ---- | ----------- |
-/// | none     | any       | any     | any       | any  | unproposed  |
-/// | any      | yes       | any     | any       | any  | commented   |
-/// | any      | no        | yes     | any       | any  | engaged     |
-/// | any      | no        | no      | yes       | any  | scheduled   |
-/// | any      | no        | no      | no        | yes  | skipped     |
-/// | written  | no        | no      | no        | no   | to review   |
-/// | writing  | no        | no      | no        | no   | writing     |
-/// | failed   | no        | no      | no        | no   | failed      |
+/// | proposal | commented | engaged | scheduled | settled | outcome     |
+/// | -------- | --------- | ------- | --------- | ------- | ----------- |
+/// | none     | any       | any     | any       | any     | unproposed  |
+/// | any      | yes       | any     | any       | any     | commented   |
+/// | any      | no        | yes     | any       | any     | engaged     |
+/// | any      | no        | no      | yes       | any     | scheduled   |
+/// | any      | no        | no      | no        | yes     | skipped     |
+/// | written  | no        | no      | no        | no      | to review   |
+/// | writing  | no        | no      | no        | no      | writing     |
+/// | failed   | no        | no      | no        | no      | failed      |
 fn outcome(activity: &Collected) -> Outcome {
     let Some(status) = activity.proposal else {
         return Outcome::Unproposed;
@@ -83,7 +83,7 @@ fn outcome(activity: &Collected) -> Outcome {
     if activity.scheduled {
         return Outcome::Scheduled;
     }
-    if activity.done {
+    if activity.settled {
         return Outcome::Skipped;
     }
     match status {
@@ -189,7 +189,7 @@ mod tests {
             },
             Collected {
                 engaged: true,
-                done: true,
+                settled: true,
                 ..written
             },
             Collected {
@@ -197,7 +197,7 @@ mod tests {
                 ..written
             },
             Collected {
-                done: true,
+                settled: true,
                 ..written
             },
             written,
