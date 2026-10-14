@@ -1103,11 +1103,18 @@ pub struct Auto {
 }
 
 impl Auto {
-    /// As the user left them in Settings.
+    /// As the user left them in Settings; both off while scheduling is off, as nothing goes out
+    /// through Publora then.
+    ///
+    /// | scheduling | auto react | auto repost | react | repost |
+    /// | ---------- | ---------- | ----------- | ----- | ------ |
+    /// | on         | on         | off         | true  | false  |
+    /// | off        | on         | on          | false | false  |
     pub fn from_settings(db: &Database) -> rusqlite::Result<Self> {
+        let scheduling = db.settings().scheduling()?;
         Ok(Self {
-            react: db.settings().auto_react()?,
-            repost: db.settings().auto_repost()?,
+            react: scheduling && db.settings().auto_react()?,
+            repost: scheduling && db.settings().auto_repost()?,
         })
     }
 }

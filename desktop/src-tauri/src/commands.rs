@@ -352,6 +352,12 @@ pub async fn set_auto_repost(state: State<'_, Arc<AppState>>, enabled: bool) -> 
     state.set_auto_repost(enabled)
 }
 
+/// Turns making things on LinkedIn through Publora (the queue, "Post now") on or off.
+#[tauri::command]
+pub async fn set_scheduling(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<()> {
+    state.set_scheduling(enabled)
+}
+
 /// Turns the automatic runs at 8am and 1pm on or off.
 #[tauri::command]
 pub async fn set_auto_run(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<()> {
