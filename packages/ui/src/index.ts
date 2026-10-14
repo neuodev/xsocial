@@ -12,6 +12,7 @@ export { Clamped } from "@/clamped";
 export { Dialog } from "@/dialog";
 export { initials } from "@/initials";
 export { Json } from "@/json";
+export { type Importance, Labels } from "@/labels";
 export { Logo, Mark } from "@/logo";
 export { Markdown } from "@/markdown";
 export { Notice } from "@/notice";

@@ -1,5 +1,5 @@
 import { postUrl } from "@xsocial/common";
-import { Avatar, Clamped, IconButton } from "@xsocial/ui";
+import { Avatar, Clamped, IconButton, Labels } from "@xsocial/ui";
 import { ExternalLink, Sparkles } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -22,7 +22,7 @@ function action(activity: Activity): string {
 }
 
 // One activity, read like a post on LinkedIn: the lead's picture and name, what they did and
-// when, then, for a post, what it is about in Arabic, what they wrote and what it shows (its
+// when, how much it matters and its tags (`Labels`), then, for a post, what it is about in Arabic, what they wrote and what it shows (its
 // pictures, the card of its link), or, inset, the post it was on with its author's picture and
 // what that shows, and for a post how it is doing (reactions by kind, comments,
 // reposts). The
@@ -45,6 +45,7 @@ export function ActivityBody({ activity }: { activity: Activity }) {
 	return (
 		<>
 			<Header activity={activity} />
+			<Labels importance={activity.importance} tags={activity.tags} className="mt-3" />
 			<Summary summary={activity.summary} />
 			<Text text={activity.text} />
 			<OwnMedia activity={activity} />
