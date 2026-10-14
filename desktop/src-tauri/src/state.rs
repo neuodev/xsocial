@@ -36,7 +36,7 @@ use crate::models::proposals::{
 use crate::models::runs::Run;
 use crate::models::schedules::{Schedule, Status as ScheduleStatus};
 use crate::models::scrapes::{Scrape, Source};
-use crate::models::settings::{check_apify_token, check_budget, check_daily_limit};
+use crate::models::settings::{Effort, Model, check_apify_token, check_budget, check_daily_limit};
 use crate::monitor::{Monitor, NotStarted};
 use crate::publisher::{self, NotSent};
 use crate::publora::{Connection, Publora};
@@ -221,6 +221,10 @@ pub struct Status {
     pub daily_limit: Option<u32>,
     /// Whether the window shows its advanced views, such as a proposal's transcript.
     pub advanced: bool,
+    /// The Claude model the AI engine answers with, and how hard it thinks: Sonnet 5.5 and
+    /// "high" until the user picks others.
+    pub model: Model,
+    pub effort: Effort,
     /// How many proposals Claude is writing right now, and how many it failed to write and wait
     /// for the user to retry: the Writing pill's count is their sum.
     pub writing: i64,
@@ -619,6 +623,7 @@ impl AppState {
     pub fn status(&self, recent: u32) -> Result<Status, Error> {
         let next = schedule::next_slot(Local::now().naive_local());
         let auto_run = self.db.settings().auto_run()?.is_some();
+        let engine = self.db.settings().engine()?;
         Ok(Status {
             running: self.db.runs().running()?,
             recent: self.db.runs().recent(recent)?,
@@ -640,6 +645,8 @@ impl AppState {
             auto_repost: self.db.settings().auto_repost()?,
             daily_limit: self.db.settings().daily_limit()?,
             advanced: self.db.settings().advanced()?,
+            model: engine.model,
+            effort: engine.effort,
             posts_budget: self.db.settings().budget(Source::Posts)?,
             comments_budget: self.db.settings().budget(Source::Comments)?,
             publora_key_hint: self.db.settings().publora_key_hint()?,
@@ -755,6 +762,21 @@ impl AppState {
     /// [`Self::set_auto_react`] does for reactions.
     pub fn set_auto_repost(&self, enabled: bool) -> Result<(), Error> {
         self.db.settings().set_auto_repost(enabled)?;
+        (self.notify)();
+        Ok(())
+    }
+
+    /// Picks the Claude model the AI engine answers with, from the next proposal it writes and
+    /// the next message of a chat on; one under way finishes with the model it started with.
+    pub fn set_model(&self, model: Model) -> Result<(), Error> {
+        self.db.settings().set_model(model)?;
+        (self.notify)();
+        Ok(())
+    }
+
+    /// Picks how hard the AI engine thinks, as [`Self::set_model`] picks its model.
+    pub fn set_effort(&self, effort: Effort) -> Result<(), Error> {
+        self.db.settings().set_effort(effort)?;
         (self.notify)();
         Ok(())
     }

@@ -480,6 +480,37 @@ impl<'a> Activities<'a> {
         )
     }
 
+    /// A lead's activities that have an outcome, besides `except`, newest first (by when the lead
+    /// posted or commented), at most `limit`: those engaged with on LinkedIn, or settled. The
+    /// writer shows Claude what came of its earlier proposals for them (src/engagement.rs). One
+    /// still waiting for review, with nothing done on it, has no outcome yet, so it is left out.
+    ///
+    /// | Jane's activity                   | in the list   |
+    /// | --------------------------------- | ------------- |
+    /// | liked, not settled yet            | yes           |
+    /// | settled, nothing engaged          | yes (skipped) |
+    /// | to review, nothing engaged        | no            |
+    /// | `except`, the one being answered  | no            |
+    pub fn settled_for_lead(
+        &self,
+        lead_id: &str,
+        except: &str,
+        limit: u32,
+    ) -> rusqlite::Result<Vec<Activity>> {
+        let connection = self.db.connection();
+        let mut statement = connection.prepare(&format!(
+            "{SELECT_ACTIVITY}
+             WHERE activities.lead_id = ?1 AND activities.id <> ?2
+                 AND (activities.settled_at IS NOT NULL OR EXISTS (
+                     SELECT 1 FROM engagements WHERE engagements.activity_id = activities.id))
+             ORDER BY coalesce(activities.occurred_at, activities.created_at) DESC,
+                 activities.rowid DESC
+             LIMIT ?3"
+        ))?;
+        let rows = statement.query_map(params![lead_id, except, limit], Activity::from_row)?;
+        rows.collect()
+    }
+
     /// Settles an activity at `at`: the user engaged with it, or chose not to, and it leaves
     /// their review. False for an unknown id, or one settled already, which keeps its time.
     pub fn settle(&self, id: &str, at: i64) -> rusqlite::Result<bool> {
@@ -696,6 +727,54 @@ mod tests {
 
         let activity = db.activities().get(&id).unwrap().unwrap();
         assert_eq!(activity.settled_at, Some(5_000));
+    }
+
+    // What the writer shows Claude: Jane's liked post and the one she skipped, newest first;
+    // neither the one still to review nor the one being answered.
+    #[test]
+    fn lists_what_came_of_a_leads_activities_newest_first() {
+        use crate::models::engagements::{Content, Made, Source};
+        use crate::models::proposals::Reaction;
+
+        let db = Database::open_in_memory().unwrap();
+        let (lead_id, scrape_id) = setup(&db, "linkedin.com/in/jane");
+        let found = [
+            post("liked"),
+            post("skipped"),
+            post("waiting"),
+            post("answered"),
+        ];
+        db.activities()
+            .record(&lead_id, &scrape_id, &found)
+            .unwrap();
+        let id = |external_id: &str| {
+            db.activities()
+                .with_linkedin_id(Kind::Post, external_id)
+                .unwrap()
+                .remove(0)
+        };
+        for liked in ["liked", "answered"] {
+            let like = Made {
+                activity_id: id(liked),
+                content: Content::Reaction {
+                    reaction: Reaction::Like,
+                },
+                linkedin_urn: None,
+                source: Source::Extension,
+                made_at: 5_000,
+            };
+            db.engagements().record(&like).unwrap();
+        }
+        db.activities().settle(&id("skipped"), 6_000).unwrap();
+
+        let settled: Vec<String> = db
+            .activities()
+            .settled_for_lead(&lead_id, &id("answered"), 10)
+            .unwrap()
+            .into_iter()
+            .map(|activity| activity.id)
+            .collect();
+        assert_eq!(settled, [id("skipped"), id("liked")]);
     }
 
     #[test]

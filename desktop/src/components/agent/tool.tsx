@@ -22,6 +22,8 @@ const LABELS = new Map([
 	["list_proposals", "Read the suggestions"],
 	["get_proposal", "Opened a suggestion"],
 	["get_activity_proposal", "Opened a suggestion"],
+	["set_model", "Changed the AI model"],
+	["set_effort", "Changed how hard the AI thinks"],
 	["retry_proposal", "Retried suggestions"],
 	["revise_proposal", "Rewrote the suggestions"],
 	["suggest_proposal", "Changed the recommended action"],

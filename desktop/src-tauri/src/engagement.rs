@@ -3,9 +3,11 @@
 //! its pick marked; for a lead's comment, three replies. Each in the language of what it
 //! answers.
 //!
-//! Claude sees the whole picture, not just the one activity: the lead's recent activity, what
-//! the user's notes about this lead ([`crate::models::notes`]), and the comments made on their
-//! activities before (engagements, [`crate::models::engagements`]). The prompt is split the way Claude Code takes it:
+//! Claude sees the whole picture, not just the one activity: the lead's recent activity, the
+//! user's notes about this lead ([`crate::models::notes`]), and what came of its earlier
+//! proposals to them: what it proposed, and what was actually done on LinkedIn (engagements,
+//! [`crate::models::engagements`]), which is the truth it learns from. The prompt is split the
+//! way Claude Code takes it:
 //!
 //! - the system prompt ([`system`]): who Claude is and how it answers, the same for every
 //!   proposal;
@@ -28,8 +30,9 @@ use crate::images;
 use crate::knowledge::{self, Knowledge};
 use crate::media::{Card, CardKind, ImageKind, Media};
 use crate::models::activities::{Activity, FeedQuery, Kind as ActivityKind};
+use crate::models::engagements::{Content, Engagement};
 use crate::models::notes::Note;
-use crate::models::proposals::{Action, Kind, Part, Status, Suggestion, Written};
+use crate::models::proposals::{Action, Kind, Part, Proposal, Status, Suggestion, Written};
 use crate::prompt::{Section, compose, render, section};
 
 /// How many of the lead's recent activities Claude reads besides the one it answers: enough to
@@ -37,9 +40,10 @@ use crate::prompt::{Section, compose, render, section};
 /// few hundred characters, so at most about 15,000 characters).
 const HISTORY: u32 = 40;
 
-/// How many of the comments made on the lead's activities before Claude sees, as examples:
-/// engagements, what was actually sent, whoever sent it.
-const APPROVED: u32 = 10;
+/// How many of the lead's earlier activities with an outcome Claude sees, each with what it
+/// proposed and what was actually done ([`Past`]): enough to learn the user's ways with this
+/// lead, few enough to keep the prompt small (each about three clipped lines).
+const PAST: u32 = 10;
 
 // The system prompt, the same for every proposal.
 
@@ -177,16 +181,33 @@ section! {
     }
 }
 
+// How Claude learns from what came of its earlier proposals, which the question lists
+// ([`Outcomes`]).
+section! {
+    struct Truth {
+        title: "What was done is the truth",
+        body: "
+            Your earlier proposals to this lead were only suggestions; what was done on LinkedIn
+            is what the user actually wanted. Where the two differ, learn from it: another
+            reaction than yours, a comment of their own or another choice than your pick, a
+            reaction alone where you suggested commenting, a comment where you suggested none,
+            or nothing at all. Write like what they actually sent, suggest what they actually do
+            with posts like this one, and never repeat a comment already made to this lead.
+        ",
+    }
+}
+
 /// The system prompt: who Claude is and how it answers, then what it knows about the user
 /// (src/knowledge.rs: their instructions and their material). The rules every choice follows
 /// are not here but in the answer's schema ([`schema`]), as each choice's `selfCheck`.
 pub fn system(user: &[Box<dyn Section + '_>]) -> String {
-    let own: [&dyn Section; 5] = [
+    let own: [&dyn Section; 6] = [
         &Identity {},
         &Output {},
         &Language {},
         &Pick {},
         &NotesRule {},
+        &Truth {},
     ];
     let sections: Vec<&dyn Section> = own
         .into_iter()
@@ -219,13 +240,112 @@ section! {
 }
 
 section! {
-    struct Approved<'a> {
-        title: "What the user commented to this lead before",
+    struct Outcomes<'a> {
+        title: "What came of your earlier proposals to this lead",
         body: "
-            {texts}
+            Newest first: their earlier posts and comments that the user is done with, what you
+            proposed for each, and what was actually done on LinkedIn.
+            {past}
         ",
-        texts: &'a [String] => render::list(|text: &String| format!("- {text}"), "(nothing yet)"),
+        past: &'a [Past] => render::list(Past::render, "(nothing yet)"),
     }
+}
+
+/// One of the lead's earlier activities with an outcome (models::activities'
+/// `settled_for_lead`): what Claude proposed for it, if anything, and what was done on it on
+/// LinkedIn, whoever did it. Gathered by [`write`].
+pub struct Past {
+    pub activity: Activity,
+    pub proposal: Option<Proposal>,
+    pub engagements: Vec<Engagement>,
+}
+
+impl Past {
+    /// Three lines: what the lead did ([`line`]), what Claude proposed, what was done.
+    ///
+    /// ```text
+    /// - 2026-10-08, posted: We're hiring…
+    ///   You suggested: react with insightful and comment. Your pick: "Which roles?"
+    ///   Done: reacted with like; commented: "Congrats on the round!"
+    /// ```
+    ///
+    /// The last line is the truth; the one above it only what Claude suggested.
+    fn render(&self) -> String {
+        format!(
+            "{}\n  {}\n  {}",
+            line(&self.activity),
+            proposed(self.proposal.as_ref()),
+            done(&self.engagements),
+        )
+    }
+}
+
+/// What Claude proposed for an earlier activity, as a line.
+///
+/// | proposal                                 | line                                                         |
+/// | ---------------------------------------- | ------------------------------------------------------------ |
+/// | none                                     | `You proposed nothing for it.`                               |
+/// | still being written, or failed           | `Your proposal for it was never written.`                    |
+/// | like, a repost                           | `You suggested: react with like and repost.`                 |
+/// | insightful, a comment, its pick "Agreed" | `You suggested: react with insightful and comment. Your pick: "Agreed"` |
+/// | a reply, its pick "Thanks!"              | `You suggested a reply. Your pick: "Thanks!"`                |
+/// | a post written before suggestions        | `You suggested a comment. Your pick: "…"`                    |
+fn proposed(proposal: Option<&Proposal>) -> String {
+    let Some(proposal) = proposal else {
+        return "You proposed nothing for it.".to_string();
+    };
+    if proposal.status != Status::Written {
+        return "Your proposal for it was never written.".to_string();
+    }
+    let suggested = match (&proposal.suggestion, proposal.kind) {
+        (Some(suggestion), _) => {
+            let reaction = suggestion.reaction.as_str();
+            match suggestion.action {
+                Action::None => format!("You suggested: react with {reaction}."),
+                Action::Repost => format!("You suggested: react with {reaction} and repost."),
+                Action::Comment => format!("You suggested: react with {reaction} and comment."),
+            }
+        }
+        (None, Kind::Reply) => "You suggested a reply.".to_string(),
+        (None, Kind::Comment) => "You suggested a comment.".to_string(),
+    };
+    let clip = render::clip::<String>(300);
+    match proposal.choices.iter().find(|choice| choice.pick) {
+        Some(pick) => format!("{suggested} Your pick: \"{}\"", clip(&pick.text)),
+        None => suggested,
+    }
+}
+
+/// What was done on an earlier activity, the earliest first, as a line; nothing done says so,
+/// as the user letting it pass is an answer too.
+///
+/// | engagements                       | line                                                   |
+/// | --------------------------------- | ------------------------------------------------------ |
+/// | none                              | `Done: nothing, the user let it pass`                  |
+/// | a like, then a comment            | `Done: reacted with like; commented: "Congrats!"`      |
+/// | a like taken back                 | `Done: reacted with like, then took it back`           |
+/// | a repost                          | `Done: reposted`                                       |
+fn done(engagements: &[Engagement]) -> String {
+    if engagements.is_empty() {
+        return "Done: nothing, the user let it pass".to_string();
+    }
+    let clip = render::clip::<String>(300);
+    let parts: Vec<String> = engagements
+        .iter()
+        .map(
+            |engagement| match (&engagement.content, engagement.undone_at) {
+                (Content::Reaction { reaction }, None) => {
+                    format!("reacted with {}", reaction.as_str())
+                }
+                (Content::Reaction { reaction }, Some(_)) => {
+                    format!("reacted with {}, then took it back", reaction.as_str())
+                }
+                (Content::Repost, _) => "reposted".to_string(),
+                (Content::Comment { text }, _) => format!("commented: \"{}\"", clip(text)),
+            },
+        )
+        .collect();
+    format!("Done: {}", parts.join("; "))
 }
 
 section! {
@@ -379,11 +499,11 @@ pub struct Context<'a> {
     pub activity: &'a Activity,
     pub history: &'a [Activity],
     pub notes: &'a [Note],
-    pub approved: &'a [String],
+    pub past: &'a [Past],
 }
 
-/// The question for one proposal: the lead, what the user taught Claude about them, the comments
-/// made on their activities before, the lead's recent activity, and the activity to answer.
+/// The question for one proposal: the lead, what the user taught Claude about them, what came
+/// of Claude's earlier proposals to them, the lead's recent activity, and the activity to answer.
 pub fn question(context: &Context) -> String {
     let activity = context.activity;
     let name = lead_name(activity);
@@ -394,9 +514,7 @@ pub fn question(context: &Context) -> String {
     let notes = Notes {
         notes: context.notes,
     };
-    let approved = Approved {
-        texts: context.approved,
-    };
+    let outcomes = Outcomes { past: context.past };
     let history = History {
         activities: context.history,
     };
@@ -427,7 +545,7 @@ pub fn question(context: &Context) -> String {
         (Kind::Comment, Some(_)) => &repost,
         (Kind::Reply, _) => &comment,
     };
-    compose(&[&lead, &notes, &approved, &history, answer])
+    compose(&[&lead, &notes, &outcomes, &history, answer])
 }
 
 // The lead's name, or their profile's slug when no scrape has named them yet.
@@ -1038,9 +1156,18 @@ pub async fn write(db: &Database, knowledge: &Knowledge, proposal_id: &str) -> R
         .take(HISTORY as usize)
         .collect();
     let notes = db.notes().for_lead(&activity.lead_id)?;
-    let approved = db
-        .engagements()
-        .comments_for_lead(&activity.lead_id, APPROVED)?;
+    let past = db
+        .activities()
+        .settled_for_lead(&activity.lead_id, &activity.id, PAST)?
+        .into_iter()
+        .map(|earlier| {
+            Ok(Past {
+                proposal: db.proposals().for_activity(&earlier.id)?,
+                engagements: db.engagements().for_activity(&earlier.id)?,
+                activity: earlier,
+            })
+        })
+        .collect::<rusqlite::Result<Vec<_>>>()?;
 
     let instructions = db.settings().instructions()?;
     let summary = knowledge.summary().map_err(Error::Knowledge)?;
@@ -1052,7 +1179,7 @@ pub async fn write(db: &Database, knowledge: &Knowledge, proposal_id: &str) -> R
         activity: &activity,
         history: &history,
         notes: &notes,
-        approved: &approved,
+        past: &past,
     });
     let checks = checks(&notes, instructions.is_some());
     // Only posts, reposts included, are summarized: a comment is short enough to read as it is.
@@ -1062,6 +1189,7 @@ pub async fn write(db: &Database, knowledge: &Knowledge, proposal_id: &str) -> R
     let urls: Vec<&str> = activity.media.image_urls().take(MAX_IMAGES).collect();
     let pictures = images::fetch(&urls).await;
     let request = Request {
+        engine: db.settings().engine()?,
         system: &system,
         prompt: &prompt,
         images: &pictures,
@@ -1280,19 +1408,138 @@ mod tests {
         }
     }
 
+    // A written proposal for a post with this suggestion, and its pick when it has one.
+    fn proposal(suggestion: Option<Suggestion>, pick: Option<&str>) -> Proposal {
+        let choices = pick
+            .map(|text| crate::models::proposals::Choice {
+                id: "c1".to_string(),
+                position: 1,
+                text: text.to_string(),
+                reason: "Warm.".to_string(),
+                pick: true,
+            })
+            .into_iter()
+            .collect();
+        Proposal {
+            id: "p1".to_string(),
+            activity_id: "a1".to_string(),
+            kind: Kind::Comment,
+            status: Status::Written,
+            choices,
+            suggestion,
+            error: None,
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
+    // What the extension saw the user do on LinkedIn.
+    fn made(content: Content) -> Engagement {
+        Engagement {
+            id: "e1".to_string(),
+            activity_id: "a1".to_string(),
+            content,
+            linkedin_urn: None,
+            source: crate::models::engagements::Source::Extension,
+            made_at: 0,
+            undone_at: None,
+            created_at: 0,
+        }
+    }
+
+    #[test]
+    fn says_what_claude_proposed_for_an_earlier_activity() {
+        let suggestion = |action| {
+            Some(Suggestion {
+                reaction: Reaction::Like,
+                action,
+                reason: "Fits.".to_string(),
+            })
+        };
+        let failed = Proposal {
+            status: Status::Failed,
+            ..proposal(None, None)
+        };
+        let reply = Proposal {
+            kind: Kind::Reply,
+            ..proposal(None, Some("Thanks!"))
+        };
+
+        assert_eq!(proposed(None), "You proposed nothing for it.");
+        assert_eq!(
+            proposed(Some(&failed)),
+            "Your proposal for it was never written."
+        );
+        assert_eq!(
+            proposed(Some(&proposal(suggestion(Action::None), None))),
+            "You suggested: react with like."
+        );
+        assert_eq!(
+            proposed(Some(&proposal(suggestion(Action::Repost), None))),
+            "You suggested: react with like and repost."
+        );
+        assert_eq!(
+            proposed(Some(&proposal(suggestion(Action::Comment), Some("Agreed")))),
+            "You suggested: react with like and comment. Your pick: \"Agreed\""
+        );
+        assert_eq!(
+            proposed(Some(&reply)),
+            "You suggested a reply. Your pick: \"Thanks!\""
+        );
+    }
+
+    #[test]
+    fn says_what_was_done_on_an_earlier_activity() {
+        let like = made(Content::Reaction {
+            reaction: Reaction::Like,
+        });
+        let comment = made(Content::Comment {
+            text: "Congrats!".to_string(),
+        });
+        let taken_back = Engagement {
+            undone_at: Some(5),
+            ..like.clone()
+        };
+
+        assert_eq!(done(&[]), "Done: nothing, the user let it pass");
+        assert_eq!(
+            done(&[like, comment]),
+            "Done: reacted with like; commented: \"Congrats!\""
+        );
+        assert_eq!(
+            done(&[taken_back]),
+            "Done: reacted with like, then took it back"
+        );
+        assert_eq!(done(&[made(Content::Repost)]), "Done: reposted");
+    }
+
     #[test]
     fn asks_for_comments_on_a_post_with_everything_known_about_the_lead() {
         let post = activity(ActivityKind::Post, Some("We're hiring!"));
         let history = [activity(ActivityKind::Comment, Some("Congrats!"))];
         let notes = [note("Keep it short.")];
-        let approved = ["Which roles?".to_string()];
+        // An earlier post Claude suggested commenting on, where the user only liked it.
+        let past = [Past {
+            activity: activity(ActivityKind::Post, Some("We raised!")),
+            proposal: Some(proposal(
+                Some(Suggestion {
+                    reaction: Reaction::Celebrate,
+                    action: Action::Comment,
+                    reason: "A milestone.".to_string(),
+                }),
+                Some("Congrats!"),
+            )),
+            engagements: vec![made(Content::Reaction {
+                reaction: Reaction::Like,
+            })],
+        }];
 
         let text = question(&Context {
             kind: Kind::Comment,
             activity: &post,
             history: &history,
             notes: &notes,
-            approved: &approved,
+            past: &past,
         });
 
         assert_eq!(
@@ -1301,8 +1548,12 @@ mod tests {
              Jane Doe, https://www.linkedin.com/in/jane-doe\n\n\
              # What the user taught you about this lead\n\n\
              - Keep it short.\n\n\
-             # What the user commented to this lead before\n\n\
-             - Which roles?\n\n\
+             # What came of your earlier proposals to this lead\n\n\
+             Newest first: their earlier posts and comments that the user is done with, what you\n\
+             proposed for each, and what was actually done on LinkedIn.\n\
+             - 2026-10-08, posted: We raised!\n  \
+             You suggested: react with celebrate and comment. Your pick: \"Congrats!\"\n  \
+             Done: reacted with like\n\n\
              # Their recent activity\n\n\
              Newest first, besides the one you answer:\n\
              - 2026-10-08, commented on Asha Sharma's post: Congrats!\n\n\
@@ -1323,7 +1574,7 @@ mod tests {
             activity: &comment,
             history: &[],
             notes: &[],
-            approved: &[],
+            past: &[],
         });
 
         assert!(text.contains("# What the user taught you about this lead\n\n(nothing yet)"));
@@ -1350,7 +1601,7 @@ mod tests {
             activity: &repost(),
             history: &[],
             notes: &[],
-            approved: &[],
+            past: &[],
         });
 
         assert!(text.contains(
@@ -1374,7 +1625,7 @@ mod tests {
             activity: &post,
             history: &[],
             notes: &[],
-            approved: &[],
+            past: &[],
         });
 
         assert!(text.starts_with("# The lead\n\njane-doe, https://www.linkedin.com/in/jane-doe"));
@@ -1442,7 +1693,7 @@ mod tests {
             activity: &post,
             history: &[],
             notes: &[],
-            approved: &[],
+            past: &[],
         });
         assert!(text.contains("(no text)\n\nIt shows a job: \"Devops Engineer\""));
     }
@@ -1815,6 +2066,7 @@ mod tests {
         let schema = json!({ "type": "object" });
         let folders = [std::path::PathBuf::from("/Users/jane/Notes")];
         let request = Request {
+            engine: crate::models::settings::Engine::default(),
             system: "You decide how …",
             prompt: "# The lead",
             images: &[],

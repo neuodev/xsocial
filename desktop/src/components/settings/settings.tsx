@@ -36,7 +36,7 @@ export function Settings({ status, onChanged }: { status: Loaded<Status>; onChan
 					<Instructions knowledge={knowledge} />
 					<Knowledge knowledge={knowledge} />
 					<Appearance />
-					<ClaudeCode />
+					<ClaudeCode status={status} onChanged={onChanged} />
 					<Advanced status={status} onChanged={onChanged} />
 					<ConnectClaude />
 					<ChromeExtension />

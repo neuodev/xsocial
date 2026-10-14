@@ -246,23 +246,6 @@ impl<'a> Engagements<'a> {
         Ok(recorded.is_some())
     }
 
-    /// The comments made on a lead's activities (posts and comments alike), newest first, at most
-    /// `limit`, whoever made them: what was actually said to the lead, shown to Claude as examples
-    /// of what the user sends. For example, "Congrats!" then "Well said." on Jane's posts, with
-    /// `limit` 10: `["Well said.", "Congrats!"]`.
-    pub fn comments_for_lead(&self, lead_id: &str, limit: u32) -> rusqlite::Result<Vec<String>> {
-        let connection = self.db.connection();
-        let mut statement = connection.prepare(
-            "SELECT engagements.text FROM engagements
-             JOIN activities ON activities.id = engagements.activity_id
-             WHERE activities.lead_id = ?1 AND engagements.part = 'comment'
-             ORDER BY engagements.made_at DESC, engagements.rowid DESC
-             LIMIT ?2",
-        )?;
-        let rows = statement.query_map(params![lead_id, limit], |row| row.get(0))?;
-        rows.collect()
-    }
-
     /// The engagement with this id; `None` for an unknown id.
     pub fn get(&self, id: &str) -> rusqlite::Result<Option<Engagement>> {
         self.db

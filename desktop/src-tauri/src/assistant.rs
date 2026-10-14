@@ -207,8 +207,10 @@ impl Assistant {
             .map_err(|error| error.to_string())?;
         let system = system(&summary.sections(instructions.as_deref()));
         let mcp_config = mcp_config()?;
+        let engine = self.db.settings().engine().map_err(database)?;
         let turn = |session| Turn {
             session,
+            engine,
             system: &system,
             prompt: message,
             mcp_config: &mcp_config,

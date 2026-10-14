@@ -161,6 +161,8 @@ pub fn run() {
             commands::set_collect_comments,
             commands::set_auto_react,
             commands::set_auto_repost,
+            commands::set_model,
+            commands::set_effort,
             commands::set_scheduling,
             commands::set_advanced,
             commands::set_auto_run,
