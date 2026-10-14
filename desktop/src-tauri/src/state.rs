@@ -28,7 +28,7 @@ use crate::models::links::Link;
 use crate::models::messages::{Message, Role};
 use crate::models::notes::Note;
 use crate::models::proposals::{
-    Kind as ProposalKind, Part, Proposal, Reaction, Status as ProposalStatus, Suggestion,
+    ByHand, Kind as ProposalKind, Part, Proposal, Reaction, Status as ProposalStatus, Suggestion,
 };
 use crate::models::runs::Run;
 use crate::models::scrapes::{Scrape, Source};
@@ -1193,6 +1193,33 @@ impl AppState {
         self.proposal(&proposal.id)
     }
 
+    /// Records what the user made by hand on LinkedIn for a proposal: a reaction, a repost or a
+    /// comment, as the Chrome extension saw it or the user said. It becomes what the proposal
+    /// does, leaves the queue so it never goes out twice, and publishes the proposal once
+    /// nothing is left (models::proposals' hand.rs). Works whether scheduling is on or off.
+    /// Refused, with why, for an unknown id, an empty comment, a reaction or repost on a reply,
+    /// a post reposted already, or a comment when one is out already.
+    pub fn record_by_hand(&self, id: &str, made: ByHand) -> Result<Proposal, Error> {
+        let proposal = self.proposal(id)?;
+        let made = match made {
+            ByHand::Comment { text, urn } => {
+                let text = text.trim();
+                if text.is_empty() {
+                    return Err(Error("the comment is empty".to_string()));
+                }
+                ByHand::Comment {
+                    text: text.to_string(),
+                    urn,
+                }
+            }
+            other => other,
+        };
+        if !self.db.proposals().by_hand(id, &made, db::now())? {
+            return Err(Error(by_hand_refusal(&proposal, &made).to_string()));
+        }
+        self.changed(id)
+    }
+
     /// Turns a proposal down. False when it was not waiting for the user.
     pub fn decline_proposal(&self, id: &str) -> Result<bool, Error> {
         let declined = self.db.proposals().decline(id)?;
@@ -1393,6 +1420,24 @@ impl AppState {
         };
         self.db.activities().mark_seen(&[proposal.activity_id])?;
         Ok(())
+    }
+}
+
+// Why recording `made` by hand changed nothing on `proposal`, which exists.
+//
+// | made              | proposal          | why                                  |
+// | ----------------- | ----------------- | ------------------------------------ |
+// | reaction, repost  | a reply           | only a post is reacted to, reposted  |
+// | repost            | reposted already  | a post is reposted once              |
+// | comment           | commented already | its comment is out already           |
+fn by_hand_refusal(proposal: &Proposal, made: &ByHand) -> &'static str {
+    match made {
+        ByHand::Reaction { .. } | ByHand::Repost { .. } if proposal.kind == ProposalKind::Reply => {
+            "only a post can be reacted to or reposted, not a comment"
+        }
+        ByHand::Reaction { .. } => "the reaction could not be recorded",
+        ByHand::Repost { .. } => "this post is reposted already",
+        ByHand::Comment { .. } => "its comment is out already",
     }
 }
 
@@ -1914,6 +1959,37 @@ pub mod tests {
         assert!(error.0.starts_with("set up publishing first"));
         let proposal = app.db.proposals().get(&ids[1]).unwrap().unwrap();
         assert_eq!(proposal.status, ProposalStatus::Proposed);
+    }
+
+    // With scheduling off, a reply the user wrote on LinkedIn themselves is recorded, trimmed,
+    // and publishes its proposal; a reaction to the lead's comment, or an empty reply, is not.
+    // These proposals answer the lead's comments.
+    #[test]
+    fn records_a_reply_made_by_hand() {
+        let (app, ids) = with_proposals();
+        app.set_scheduling(false).unwrap();
+
+        let like = ByHand::Reaction {
+            reaction: Reaction::Like,
+        };
+        let error = app.record_by_hand(&ids[0], like).unwrap_err();
+        assert!(error.0.starts_with("only a post can be reacted to"));
+        let empty = ByHand::Comment {
+            text: "  ".to_string(),
+            urn: None,
+        };
+        assert!(app.record_by_hand(&ids[0], empty).is_err());
+
+        let reply = ByHand::Comment {
+            text: " Thank you! ".to_string(),
+            urn: None,
+        };
+        let recorded = app.record_by_hand(&ids[0], reply.clone()).unwrap();
+        assert_eq!(recorded.status, ProposalStatus::Published);
+        assert_eq!(recorded.text.as_deref(), Some("Thank you!"));
+
+        let error = app.record_by_hand(&ids[0], reply).unwrap_err();
+        assert_eq!(error.0, "its comment is out already");
     }
 
     // Liking talks to Publora, so only the refusals before it are tested here; the model's

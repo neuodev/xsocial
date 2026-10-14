@@ -5,7 +5,7 @@ use rusqlite::Row;
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use super::{Kind, Part, Reaction, Status, Suggestion};
+use super::{Kind, Maker, Part, Reaction, Status, Suggestion};
 
 /// One comment (or reply) Claude proposed, as stored.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
@@ -82,14 +82,19 @@ pub struct Proposal {
     /// approved.
     pub text: Option<String>,
     pub scheduled_at: Option<i64>,
-    /// When the comment was published, as which comment on LinkedIn (its URN).
+    /// When the comment was published, as which comment on LinkedIn (its URN), and who made it.
+    /// A comment made by hand has the text the user wrote, and no URN when the user marked it
+    /// done themselves.
     pub published_at: Option<i64>,
     pub linkedin_urn: Option<String>,
-    /// The reaction given to the post, and when.
+    pub commented_by: Option<Maker>,
+    /// The reaction given to the post, when, and who gave it.
     pub reaction: Option<Reaction>,
     pub reacted_at: Option<i64>,
-    /// When the post was reposted.
+    pub reacted_by: Option<Maker>,
+    /// When the post was reposted, and who reposted it.
     pub reposted_at: Option<i64>,
+    pub reposted_by: Option<Maker>,
     /// Why it failed; set when it did.
     pub error: Option<String>,
     pub created_at: i64,
@@ -118,9 +123,12 @@ impl Proposal {
             scheduled_at: row.get("scheduled_at")?,
             published_at: row.get("published_at")?,
             linkedin_urn: row.get("linkedin_urn")?,
+            commented_by: row.get("commented_by")?,
             reaction: row.get("reaction")?,
             reacted_at: row.get("reacted_at")?,
+            reacted_by: row.get("reacted_by")?,
             reposted_at: row.get("reposted_at")?,
+            reposted_by: row.get("reposted_by")?,
             error: row.get("error")?,
             created_at: row.get("created_at")?,
             updated_at: row.get("updated_at")?,

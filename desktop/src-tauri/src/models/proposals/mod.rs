@@ -13,6 +13,10 @@
 //! | repost   | `planned_repost`                  | `repost_due_at`    | `reposted_at`         |
 //! | comment  | its `choices`, then `text`        | `scheduled_at`     | `published_at`        |
 //!
+//! Each part is made either by the app through Publora, when it is due, or by the user by hand on
+//! LinkedIn, which the app records ([`ByHand`]); `reacted_by`, `reposted_by` and `commented_by`
+//! say which ([`Maker`]). With scheduling off (Settings) only the user makes them.
+//!
 //! A proposal for a lead's comment (`Kind::Reply`) only has the comment part: the reply.
 //!
 //! What it will do starts as Claude's [`Suggestion`] (a reaction, then a repost, a comment or
@@ -50,7 +54,10 @@
 //!   taking it back out of the queue.
 //! - queue.rs: what the publisher does (src/publisher.rs): what is due next, claiming, recording
 //!   what was made, and publishing a proposal once nothing is left.
+//! - hand.rs: what the user made by hand on LinkedIn, as the Chrome extension saw it or the user
+//!   said ([`ByHand`]).
 
+mod hand;
 mod kinds;
 mod proposal;
 mod queue;
@@ -62,7 +69,8 @@ mod write;
 #[cfg(test)]
 mod fixtures;
 
-pub use kinds::{Action, Kind, Part, Reaction, Status};
+pub use hand::ByHand;
+pub use kinds::{Action, Kind, Maker, Part, Reaction, Status};
 pub use proposal::{Approval, Choice, Proposal, Written};
 pub use suggestion::Suggestion;
 

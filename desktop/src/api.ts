@@ -449,6 +449,21 @@ export const SuggestionSchema = z.strictObject({
 });
 export type Suggestion = z.infer<typeof SuggestionSchema>;
 
+// Who made a part on LinkedIn: the app through Publora, or the user by hand, which the app only
+// recorded. Mirrors `Maker` in src-tauri/src/models/proposals/kinds.rs.
+const MAKERS = ["publora", "user"] as const;
+
+// What the user made by hand on LinkedIn, tagged by its part; mirrors `ByHand` in
+// src-tauri/src/models/proposals/hand.rs:
+//
+//   { part: "reaction", reaction: "celebrate" }
+//   { part: "repost", urn: null }
+//   { part: "comment", text: "Well said!", urn: "urn:li:comment:(…)" }
+export type ByHand =
+	| { part: "reaction"; reaction: Reaction }
+	| { part: "repost"; urn: string | null }
+	| { part: "comment"; text: string; urn: string | null };
+
 const ProposalSchema = z.strictObject({
 	id: z.string(),
 	activityId: z.string(),
@@ -470,15 +485,19 @@ const ProposalSchema = z.strictObject({
 	reactionDueAt: z.int().nullable(),
 	repostDueAt: z.int().nullable(),
 	// The comment: the approved choice as the user left it and when it is due, set once
-	// approved; when it was published.
+	// approved, or what the user wrote by hand; when it was published, and who made it. A
+	// comment made by hand has no URN when the user marked it done themselves.
 	text: z.string().nullable(),
 	scheduledAt: z.int().nullable(),
 	publishedAt: z.int().nullable(),
 	linkedinUrn: z.string().nullable(),
-	// The reaction given to the post and when, and when it was reposted.
+	commentedBy: z.enum(MAKERS).nullable(),
+	// The reaction given to the post, when and by whom, and when it was reposted, by whom.
 	reaction: z.enum(REACTIONS).nullable(),
 	reactedAt: z.int().nullable(),
+	reactedBy: z.enum(MAKERS).nullable(),
 	repostedAt: z.int().nullable(),
+	repostedBy: z.enum(MAKERS).nullable(),
 	error: z.string().nullable(),
 	createdAt: z.int(),
 	updatedAt: z.int(),
@@ -704,6 +723,10 @@ export const api = {
 	// A post in review, without its comment: approving it sends only its reaction and repost.
 	removeComment: (id: string) => call(ProposalSchema, "remove_comment", { id }),
 	declineProposal: (id: string) => call(z.boolean(), "decline_proposal", { id }),
+	// What the user made by hand on LinkedIn: it becomes what the proposal does, leaves the queue,
+	// and publishes the proposal once nothing is left. Works with scheduling on or off.
+	recordByHand: (record: { id: string; made: ByHand }) =>
+		call(ProposalSchema, "record_by_hand", record),
 	retryProposal: (id: string) => call(z.boolean(), "retry_proposal", { id }),
 	leadNotes: (leadId: string) => call(z.array(NoteSchema), "lead_notes", { leadId }),
 	addNote: (note: { leadId: string; text: string }) => call(NoteSchema, "add_note", note),

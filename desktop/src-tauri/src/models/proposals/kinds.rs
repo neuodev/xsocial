@@ -80,6 +80,20 @@ text_enum!(Action {
     Comment => "comment",
 });
 
+/// Who made a part on LinkedIn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Maker {
+    /// The app, through Publora: approved in the queue, posted now, or planned on its own.
+    Publora,
+    /// The user themselves on LinkedIn; the app only recorded it (hand.rs).
+    User,
+}
+
+text_enum!(Maker {
+    Publora => "publora",
+    User => "user",
+});
+
 /// One thing a proposal does on LinkedIn, scheduled and made on its own: reacting to the post,
 /// reposting it, or commenting (a reply is a comment too). Declared in the order they go out
 /// when approved together: the reaction, the repost, then the comment.
