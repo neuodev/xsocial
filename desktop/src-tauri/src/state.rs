@@ -20,7 +20,7 @@ use crate::extension::{Extension, Versions};
 use crate::images::{self, Picture};
 use crate::knowledge::{self, Knowledge};
 use crate::media::Media;
-use crate::models::activities::{Activity, FeedPage, FeedQuery};
+use crate::models::activities::{Activity, FeedPage, FeedQuery, Kind as ActivityKind};
 use crate::models::blocklist::Blocked;
 use crate::models::chats::Chat;
 use crate::models::leads::{Lead, Seen, canonical_url};
@@ -1201,23 +1201,46 @@ impl AppState {
     /// a post reposted already, or a comment when one is out already.
     pub fn record_by_hand(&self, id: &str, made: ByHand) -> Result<Proposal, Error> {
         let proposal = self.proposal(id)?;
-        let made = match made {
-            ByHand::Comment { text, urn } => {
-                let text = text.trim();
-                if text.is_empty() {
-                    return Err(Error("the comment is empty".to_string()));
-                }
-                ByHand::Comment {
-                    text: text.to_string(),
-                    urn,
-                }
-            }
-            other => other,
-        };
+        let made = trimmed(made)?;
         if !self.db.proposals().by_hand(id, &made, db::now())? {
             return Err(Error(by_hand_refusal(&proposal, &made).to_string()));
         }
         self.changed(id)
+    }
+
+    /// Records what the user made by hand on a lead's post or comment, named by its LinkedIn id
+    /// (models::activities' `with_linkedin_id`), as the Chrome extension saw it in LinkedIn's own
+    /// requests: on the proposal answering each lead activity with that id, as
+    /// [`Self::record_by_hand`] does; a reply to a comment is its proposal's comment. Returns the
+    /// proposals it changed: none for an activity no lead wrote, or one without a proposal, and
+    /// none when it was recorded already (a repost seen twice), as the extension reports every
+    /// time it sees one and only a change matters.
+    pub fn record_by_hand_on_activity(
+        &self,
+        kind: ActivityKind,
+        linkedin_id: &str,
+        made: ByHand,
+    ) -> Result<Vec<Proposal>, Error> {
+        let made = trimmed(made)?;
+        let mut recorded = Vec::new();
+        for activity_id in self.db.activities().with_linkedin_id(kind, linkedin_id)? {
+            let Some(proposal) = self.db.proposals().for_activity(&activity_id)? else {
+                continue;
+            };
+            if self
+                .db
+                .proposals()
+                .by_hand(&proposal.id, &made, db::now())?
+            {
+                self.seen_by_acting(&proposal.id)?;
+                recorded.push(self.proposal(&proposal.id)?);
+            }
+        }
+        if !recorded.is_empty() {
+            (self.notify)();
+            (self.wake.publisher)();
+        }
+        Ok(recorded)
     }
 
     /// Turns a proposal down. False when it was not waiting for the user.
@@ -1423,6 +1446,25 @@ impl AppState {
     }
 }
 
+// What the user made, with a comment's text trimmed; refused when the comment is empty.
+//
+//   Comment " Thanks! " → Comment "Thanks!"
+//   Comment "   "       → "the comment is empty"
+//   Reaction like       → Reaction like
+fn trimmed(made: ByHand) -> Result<ByHand, Error> {
+    let ByHand::Comment { text, urn } = made else {
+        return Ok(made);
+    };
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(Error("the comment is empty".to_string()));
+    }
+    Ok(ByHand::Comment {
+        text: text.to_string(),
+        urn,
+    })
+}
+
 // Why recording `made` by hand changed nothing on `proposal`, which exists.
 //
 // | made              | proposal          | why                                  |
@@ -1432,10 +1474,13 @@ impl AppState {
 // | comment           | commented already | its comment is out already           |
 fn by_hand_refusal(proposal: &Proposal, made: &ByHand) -> &'static str {
     match made {
-        ByHand::Reaction { .. } | ByHand::Repost { .. } if proposal.kind == ProposalKind::Reply => {
+        ByHand::Reaction { .. } | ByHand::Unreaction | ByHand::Repost { .. }
+            if proposal.kind == ProposalKind::Reply =>
+        {
             "only a post can be reacted to or reposted, not a comment"
         }
         ByHand::Reaction { .. } => "the reaction could not be recorded",
+        ByHand::Unreaction => "there is no reaction to take back",
         ByHand::Repost { .. } => "this post is reposted already",
         ByHand::Comment { .. } => "its comment is out already",
     }
@@ -1807,6 +1852,85 @@ pub mod tests {
             "Xsocial Dev never starts at login; only the installed app does."
         );
         assert!(app.set_launch_at_login(false).is_ok());
+    }
+
+    // The extension saw the user like the lead's post 7515 on LinkedIn: its proposal, which
+    // suggested only a like, is done. Seeing it again changes nothing, and a like on a post no
+    // lead wrote is no error.
+    #[test]
+    fn records_a_like_the_extension_saw_on_a_leads_post() {
+        use crate::models::activities::{Found, Kind as ActivityKind};
+        use crate::models::proposals::{Action, Suggestion};
+
+        let (app, _) = app();
+        let lead = app.db.leads().add("linkedin.com/in/jane").unwrap().unwrap();
+        let run = app.db.runs().start(None).unwrap();
+        let scrape = app
+            .db
+            .scrapes()
+            .start(&run.id, &lead.id, Source::Posts)
+            .unwrap();
+        let post = Found {
+            kind: ActivityKind::Post,
+            external_id: "7515".to_string(),
+            url: "https://www.linkedin.com/feed/update/urn:li:activity:7515".to_string(),
+            text: Some("We're hiring!".to_string()),
+            occurred_at: Some(1),
+            target: None,
+            engagement: None,
+            raw: "{}".to_string(),
+        };
+        app.db
+            .activities()
+            .record(&lead.id, &scrape.id, &[post])
+            .unwrap();
+        let activity = app
+            .db
+            .activities()
+            .with_linkedin_id(ActivityKind::Post, "7515")
+            .unwrap();
+        let id = app
+            .db
+            .proposals()
+            .open(&activity[0], ProposalKind::Comment)
+            .unwrap()
+            .unwrap()
+            .id;
+        let suggestion = Suggestion {
+            reaction: Reaction::Like,
+            action: Action::None,
+            reason: "A milestone.".to_string(),
+        };
+        app.db.proposals().suggest(&id, &suggestion).unwrap();
+        app.db.proposals().propose(&id, &[]).unwrap();
+        let like = ByHand::Reaction {
+            reaction: Reaction::Like,
+        };
+
+        let on_post = |id: &str, made: ByHand| {
+            app.record_by_hand_on_activity(ActivityKind::Post, id, made)
+                .unwrap()
+        };
+
+        let recorded = on_post("7515", like.clone());
+
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].status, ProposalStatus::Published);
+        assert_eq!(recorded[0].reaction, Some(Reaction::Like));
+        // A like given again is recorded again, in place of the first: nothing new to report
+        // but the same proposal.
+        assert_eq!(on_post("7515", like.clone()).len(), 1);
+        assert!(on_post("elsewhere", like).is_empty());
+        // The same id names no lead's comment.
+        let reply = ByHand::Comment {
+            text: "Thanks!".to_string(),
+            urn: None,
+        };
+        assert!(
+            app.record_by_hand_on_activity(ActivityKind::Comment, "7515", reply)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     // An app with two of a lead's comments, each with a proposal waiting for the user.

@@ -12,8 +12,10 @@ import { z } from "zod";
 // While attached, Chrome shows "Xsocial started debugging this browser" above the tab. Closing
 // that bar detaches, and the tab is then left alone (see `declined`) until it is closed.
 
-// One request LinkedIn made, as the debugger saw it. Bodies are text or null: null when there
-// was no body, or the request body was too large for the debugger to include.
+// One request LinkedIn made, as the debugger saw it. Bodies are text or null: a request body is
+// null when there was none, or it was too large for the debugger to include; a response body
+// when the debugger no longer had it once the response finished (DevTools then shows "No data
+// found for resource with given identifier"), as happens to LinkedIn's post sharing request.
 //
 // Example, a profile lookup through LinkedIn's API:
 //   {
@@ -39,7 +41,7 @@ export const Captured = z.strictObject({
 	requestHeaders: z.record(z.string(), z.string()),
 	requestBody: z.string().nullable(),
 	responseHeaders: z.record(z.string(), z.string()),
-	responseBody: z.string(),
+	responseBody: z.string().nullable(),
 	startedAt: z.number(),
 	finishedAt: z.number(),
 });
@@ -168,7 +170,7 @@ export function decode(base64: string): string {
 }
 
 // The response body as text; null when the debugger no longer has it (the tab navigated away
-// before it was read) or answered something unexpected.
+// before it was read, or Chrome did not keep it) or answered something unexpected.
 async function bodyOf({ tabId, requestId }: { tabId: number; requestId: string }) {
 	const answer = await safeAsync(() =>
 		chrome.debugger.sendCommand({ tabId }, "Network.getResponseBody", { requestId }),
@@ -192,7 +194,7 @@ export function toCaptured({
 }: {
 	request: Pending["request"];
 	response: Received;
-	responseBody: string;
+	responseBody: string | null;
 	finishedAt: number;
 }): Captured {
 	return {
@@ -213,7 +215,8 @@ export function toCaptured({
 //
 //   Network.requestWillBeSent → remember the request (again on each redirect, same id)
 //   Network.responseReceived  → keep it if it is a readable fetch/xhr, else forget it
-//   Network.loadingFinished   → forget it, read its body and hand the whole to `onCaptured`
+//   Network.loadingFinished   → forget it, read its body (null if gone) and hand the whole to
+//                               `onCaptured`
 //   Network.loadingFailed     → forget it (a network error, an abort)
 //
 // Every other event the Network domain sends (data chunks, cache hits, websockets) has no
@@ -262,7 +265,6 @@ const handlers: Record<string, Handler> = {
 		const response = entry?.response;
 		if (!entry || !response) return;
 		void bodyOf({ tabId, requestId: entry.request.requestId }).then((responseBody) => {
-			if (responseBody === null) return;
 			const request = toCaptured({ ...entry, response, responseBody, finishedAt: Date.now() });
 			onCaptured({ tabId, request });
 		});

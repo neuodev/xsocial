@@ -313,6 +313,19 @@ pub struct ByHandArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ByHandOnActivityArgs {
+    /// What the user engaged with: the lead's "post", or their "comment".
+    pub kind: Kind,
+    /// LinkedIn's id of it: for a post, its activity id, "7515743575968473088" in
+    /// urn:li:activity:7515743575968473088; for a comment, its comment id,
+    /// "7516091798717480963" in urn:li:comment:(activity:7515389700782817280,7516091798717480963).
+    pub linkedin_id: String,
+    /// What the user made, as in record_by_hand.
+    pub made: ByHand,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProposalArgs {
     /// The proposal's id, from list_proposals.
     pub proposal_id: String,
@@ -435,6 +448,12 @@ pub struct Done {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Proposals {
     pub proposals: Vec<ProposalCard>,
+}
+
+/// The proposals record_by_hand_on_activity changed.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Recorded {
+    pub proposals: Vec<Proposal>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -1170,6 +1189,23 @@ impl Server {
             .map_err(message)
     }
 
+    #[tool(
+        description = "Records what the user made by hand on a lead's post or comment, named by LinkedIn's id for it (a post's activity id, \"7515743575968473088\" from urn:li:activity:7515743575968473088; a comment's id, \"7516091798717480963\" from urn:li:comment:(activity:…,7516091798717480963)), as the Chrome extension sees it in LinkedIn's own requests: on the proposal answering it, as record_by_hand does; a reply to the lead's comment is that proposal's comment. Returns the proposals it changed: none for one no lead wrote, or one already recorded. For the Chrome extension; Claude uses record_by_hand."
+    )]
+    async fn record_by_hand_on_activity(
+        &self,
+        Parameters(args): Parameters<ByHandOnActivityArgs>,
+    ) -> Result<Json<Recorded>, String> {
+        if args.kind == Kind::Reaction {
+            return Err("only a lead's post or comment can be engaged with".to_string());
+        }
+        let proposals = self
+            .state
+            .record_by_hand_on_activity(args.kind, &args.linkedin_id, args.made)
+            .map_err(message)?;
+        Ok(Json(Recorded { proposals }))
+    }
+
     #[tool(description = "Declines a proposal waiting for the user, or one that failed.")]
     async fn decline_proposal(
         &self,
@@ -1436,6 +1472,7 @@ mod tests {
             "publish_proposal_now",
             "react_proposal",
             "record_by_hand",
+            "record_by_hand_on_activity",
             "unreact_proposal",
             "repost_proposal",
         ] {

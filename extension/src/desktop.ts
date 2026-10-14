@@ -1,7 +1,14 @@
-import { type ProposalCard, ProposalCardSchema, type ProposalStatus } from "@xsocial/common";
+import {
+	type Proposal,
+	type ProposalCard,
+	ProposalCardSchema,
+	ProposalSchema,
+	type ProposalStatus,
+} from "@xsocial/common";
 import { z } from "zod";
 
 import { channelFor } from "@/channel";
+import type { Engaged } from "@/engaged";
 
 // The Xsocial desktop app, reached through Chrome's native messaging: Chrome starts the app's
 // executable as a "host" (src-tauri/src/chrome.rs), which relays to the running app's MCP server
@@ -85,6 +92,7 @@ const RemovedSchema = z.strictObject({ removed: z.boolean() });
 // (@xsocial/common).
 const ProposalsSchema = z.strictObject({ proposals: z.array(ProposalCardSchema) });
 const ChangedSchema = z.strictObject({ changed: z.boolean() });
+const RecordedSchema = z.strictObject({ proposals: z.array(ProposalSchema) });
 
 // JSON-RPC and MCP envelopes, reduced to the fields used here. `z.object`, not strict: the
 // protocol allows fields this client does not use (`_meta`, annotations), and a strict schema
@@ -158,6 +166,9 @@ export type Desktop = {
 	listProposals: (status: ProposalStatus) => Promise<ProposalCard[]>;
 	// Turns a proposal down; false when it was not waiting for the user any more.
 	declineProposal: (id: string) => Promise<boolean>;
+	// Records what the user made by hand on the post LinkedIn calls `linkedinId` (engaged.ts),
+	// on its proposal; the proposals it changed, none for a post no lead wrote.
+	recordEngaged: (engaged: Engaged) => Promise<Proposal[]>;
 };
 
 // Opens the connection and returns the app's actions. A failure to connect, or the app going
@@ -243,6 +254,8 @@ export function connect(): Desktop {
 			ProposalsSchema.parse(await call("list_proposals", { status })).proposals,
 		declineProposal: async (id) =>
 			ChangedSchema.parse(await call("decline_proposal", { proposalId: id })).changed,
+		recordEngaged: async (engaged) =>
+			RecordedSchema.parse(await call("record_by_hand_on_activity", engaged)).proposals,
 	};
 
 	async function addLeads(people: Seen[]): Promise<Added> {

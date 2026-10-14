@@ -28,7 +28,9 @@ commit scope.
   (`desktop/src-tauri/src/chrome.rs`). Its settings page (the gear) can turn on auto-add, which
   makes the service worker add each such person as you open their page (`src/visit.ts`). Its service worker records the
   API calls LinkedIn tabs make, response bodies included, through `chrome.debugger` (Network
-  domain only, nothing injected into the page), and reads a tab's rendered HTML on demand.
+  domain only, nothing injected into the page), recognises among them what the user does by
+  hand on their leads' posts and records it on the posts' proposals in the app (`src/engaged.ts`,
+  `src/record.ts`), and reads a tab's rendered HTML on demand.
   `pnpm extension build` writes two unpacked copies, which Chrome loads from
   chrome://extensions → "Load unpacked": `extension/dist` (prod) and `extension/dist-dev` (dev);
   `pnpm extension dev` rebuilds the dev copy on every change. Each copy's manifest `key` fixes

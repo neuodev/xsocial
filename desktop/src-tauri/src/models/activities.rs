@@ -400,6 +400,26 @@ impl<'a> Activities<'a> {
             .optional()
     }
 
+    /// The leads' activities of `kind` with this LinkedIn id, as LinkedIn names them in its own
+    /// requests (the Chrome extension sees them when the user reacts, comments or replies): their
+    /// ids here, oldest first.
+    ///
+    /// | kind      | LinkedIn id                                   | e.g.                  |
+    /// | --------- | --------------------------------------------- | --------------------- |
+    /// | `post`    | the post's activity, urn:li:activity:{id}     | "7515743575968473088" |
+    /// | `comment` | the comment, urn:li:comment:(activity:…,{id}) | "7516091798717480963" |
+    ///
+    /// Usually one; more when two leads' runs both stored it. Empty for one no lead wrote.
+    pub fn with_linkedin_id(&self, kind: Kind, linkedin_id: &str) -> rusqlite::Result<Vec<String>> {
+        let connection = self.db.connection();
+        let mut statement = connection.prepare(
+            "SELECT id FROM activities WHERE kind = ?1 AND external_id = ?2
+             ORDER BY created_at, id",
+        )?;
+        let rows = statement.query_map(params![kind, linkedin_id], |row| row.get(0))?;
+        rows.collect()
+    }
+
     /// Marks activities as seen by the user, now; one seen before keeps its first time. Returns
     /// how many were new to them. One transaction, so the count updates once.
     ///
@@ -559,6 +579,33 @@ mod tests {
         fn external_id_for_test(&self) -> &str {
             self.url.rsplit('/').next().unwrap()
         }
+    }
+
+    // Two leads' runs stored the same post; a comment with that id is found as a comment, not a
+    // post, and no lead wrote "elsewhere".
+    #[test]
+    fn finds_the_leads_activities_by_their_linkedin_id() {
+        let db = Database::open_in_memory().unwrap();
+        let (jane, jane_scrape) = setup(&db, "linkedin.com/in/jane");
+        let (omar, omar_scrape) = setup(&db, "linkedin.com/in/omar");
+        db.activities()
+            .record(&jane, &jane_scrape, &[post("7515"), post("other")])
+            .unwrap();
+        db.activities()
+            .record(&omar, &omar_scrape, &[post("7515")])
+            .unwrap();
+        let comment = Found {
+            kind: Kind::Comment,
+            ..reaction("7515")
+        };
+        db.activities()
+            .record(&omar, &omar_scrape, &[comment])
+            .unwrap();
+
+        let found = |kind: Kind, id: &str| db.activities().with_linkedin_id(kind, id).unwrap();
+        assert_eq!(found(Kind::Post, "7515").len(), 2);
+        assert_eq!(found(Kind::Comment, "7515").len(), 1);
+        assert!(found(Kind::Post, "elsewhere").is_empty());
     }
 
     #[test]

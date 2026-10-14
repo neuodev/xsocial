@@ -1,10 +1,14 @@
 import { isLinkedIn } from "@/linkedin";
 import { type Captured, capture, unwatch, watch } from "@/network";
+import { recordEngaged } from "@/record";
 import { snapshot } from "@/snapshot";
 import { closed, visited } from "@/visit";
 
 // The extension's service worker. It records every LinkedIn tab's API calls through the
-// debugger (network.ts), reads a tab's rendered HTML on demand (snapshot.ts), adds the person
+// debugger (network.ts), and among them the user's own reactions, comments and reposts on their
+// leads' posts, which it
+// records on their proposals in the app (record.ts); reads a tab's rendered HTML on demand
+// (snapshot.ts), adds the person
 // of each LinkedIn profile or Apollo person page you open when auto-add is on (visit.ts), and
 // opens the side panel (src/panel) when you click the toolbar icon. Nothing is injected into
 // LinkedIn's or Apollo's pages.
@@ -27,6 +31,7 @@ capture((entry) => {
 	if (requests.length > LIMIT) requests.splice(0, requests.length - LIMIT);
 	const { method, status, url } = entry.request;
 	console.debug(`[tab ${entry.tabId}] ${method} ${status} ${url}`);
+	void recordEngaged(entry.request);
 });
 
 // The toolbar icon opens the side panel, docked beside the page rather than over it.
