@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { KINDS, PROPOSAL_STATUSES, REACTIONS } from "@/app/enums";
+import { IMPORTANCES, KINDS, PROPOSAL_STATUSES, REACTIONS } from "@/app/enums";
 
 // A lead's activity as the desktop app answers it, to the window and through MCP alike; mirrors
 // `Activity` in src-tauri/src/models/activities.rs.
@@ -65,6 +65,12 @@ export const ActivitySchema = z.strictObject({
 	// What a post is about, in one or two Arabic sentences, written with its proposal; null for a
 	// comment, and until the proposal is written.
 	summary: z.string().nullable(),
+	// How much it matters to the user, ranked with its proposal; null until the proposal is
+	// written, and for one written before importance existed.
+	importance: z.enum(IMPORTANCES).nullable(),
+	// The names of the user's tags Claude attached to it with its proposal, in the order the user
+	// added them: ["Job post"], or [] when none fits.
+	tags: z.array(z.string()),
 	// How a post is doing (for a repost, the original's), as a run last counted it: its reactions
 	// in all, comments and reposts, and its reactions by kind, the most given first. Null for a
 	// comment, and for a post collected without counts.

@@ -36,7 +36,10 @@ use crate::models::proposals::{
 use crate::models::runs::Run;
 use crate::models::schedules::{Schedule, Status as ScheduleStatus};
 use crate::models::scrapes::{Scrape, Source};
-use crate::models::settings::{Effort, Model, check_apify_token, check_budget, check_daily_limit};
+use crate::models::settings::{
+    Effort, ImportanceLevels, Model, check_apify_token, check_budget, check_daily_limit,
+};
+use crate::models::tags::{self, Tag};
 use crate::monitor::{Monitor, NotStarted};
 use crate::publisher::{self, NotSent};
 use crate::publora::{Connection, Publora};
@@ -920,6 +923,61 @@ impl AppState {
         self.db.settings().set_instructions(text)?;
         (self.notify)();
         Ok(())
+    }
+
+    /// What the user said each level of importance means, which Claude ranks every activity by.
+    pub fn importance_levels(&self) -> Result<ImportanceLevels, Error> {
+        Ok(self.db.settings().importance_levels()?)
+    }
+
+    /// Saves what each level of importance means, all three at once, followed from the next
+    /// proposal on; a blank level clears it. Activities ranked before keep their level.
+    pub fn set_importance_levels(&self, levels: &ImportanceLevels) -> Result<(), Error> {
+        self.db.settings().set_importance_levels(levels)?;
+        (self.notify)();
+        Ok(())
+    }
+
+    /// The tags the user defined, in the order they added them.
+    pub fn tags(&self) -> Result<Vec<Tag>, Error> {
+        Ok(self.db.tags().list()?)
+    }
+
+    /// Defines a tag, which Claude attaches from the next proposal on to the activities its
+    /// description fits. Refused, with why, without a name or a description, with a name too
+    /// long, or one another tag has.
+    pub fn add_tag(&self, name: &str, description: &str) -> Result<Tag, Error> {
+        if let Some(problem) = tags::check(name, description) {
+            return Err(Error(problem));
+        }
+        let Some(tag) = self.db.tags().add(name, description)? else {
+            return Err(Error(format!("a tag named \"{}\" exists", name.trim())));
+        };
+        (self.notify)();
+        Ok(tag)
+    }
+
+    /// Renames a tag or rewrites its description; the activities that have it keep it. Refused as
+    /// [`Self::add_tag`] is, and for an unknown id.
+    pub fn update_tag(&self, id: &str, name: &str, description: &str) -> Result<Tag, Error> {
+        if let Some(problem) = tags::check(name, description) {
+            return Err(Error(problem));
+        }
+        let Some(tag) = self.db.tags().update(id, name, description)? else {
+            return Err(Error(format!(
+                "no tag with this id, or another tag is named \"{}\"",
+                name.trim()
+            )));
+        };
+        (self.notify)();
+        Ok(tag)
+    }
+
+    /// Removes a tag, and takes it off every activity that has it. False for an unknown id.
+    pub fn remove_tag(&self, id: &str) -> Result<bool, Error> {
+        let removed = self.db.tags().remove(id)?;
+        (self.notify)();
+        Ok(removed)
     }
 
     /// Lets the AI engine read a folder of the user's, where it is: never written to.
@@ -1832,6 +1890,53 @@ pub mod tests {
             Some("Write as me, in first person.")
         );
         assert_eq!(*refreshes.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn saves_what_each_level_of_importance_means() {
+        let (app, refreshes) = app();
+        let levels = ImportanceLevels {
+            high: Some("A lead's launch.".to_string()),
+            medium: None,
+            low: Some("Job posts.".to_string()),
+        };
+
+        app.set_importance_levels(&levels).unwrap();
+
+        assert_eq!(app.importance_levels().unwrap(), levels);
+        assert_eq!(*refreshes.lock().unwrap(), 1);
+    }
+
+    // Defined, renamed and removed, the window told each time; a blank description, or a name
+    // another tag has, is refused with why.
+    #[test]
+    fn defines_tags_and_refuses_unclear_ones() {
+        let (app, refreshes) = app();
+
+        let job = app.add_tag("Job post", "A job they share.").unwrap();
+        let funding = app.add_tag("Funding", "A round raised.").unwrap();
+        let blank = app.add_tag("Hiring", "  ").unwrap_err();
+        let taken = app.add_tag("job post", "Again.").unwrap_err();
+        let clash = app
+            .update_tag(&funding.id, "JOB POST", "A round.")
+            .unwrap_err();
+        let renamed = app
+            .update_tag(&job.id, "Hiring", "A job they share.")
+            .unwrap();
+        assert!(app.remove_tag(&funding.id).unwrap());
+
+        assert!(blank.0.contains("description"));
+        assert_eq!(taken.0, "a tag named \"job post\" exists");
+        assert!(clash.0.contains("JOB POST"));
+        assert_eq!(renamed.name, "Hiring");
+        let names: Vec<String> = app
+            .tags()
+            .unwrap()
+            .into_iter()
+            .map(|tag| tag.name)
+            .collect();
+        assert_eq!(names, ["Hiring"]);
+        assert_eq!(*refreshes.lock().unwrap(), 4);
     }
 
     #[test]

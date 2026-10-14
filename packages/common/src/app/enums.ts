@@ -11,6 +11,12 @@ export type Kind = (typeof KINDS)[number];
 export const REACTIONS = ["like", "celebrate", "support", "love", "insightful", "funny"] as const;
 export type Reaction = (typeof REACTIONS)[number];
 
+// How much an activity matters to the user, as Claude ranked it from what the user said each
+// level means, from the most to the least. Mirrors `Importance` in
+// src-tauri/src/models/activities.rs.
+export const IMPORTANCES = ["high", "medium", "low"] as const;
+export type Importance = (typeof IMPORTANCES)[number];
+
 // Where writing a proposal stands: being written, written, or failed to be written. Nothing the
 // user does changes it. Mirrors `Status` in src-tauri/src/models/proposals/kinds.rs.
 export const PROPOSAL_STATUSES = ["writing", "written", "failed"] as const;

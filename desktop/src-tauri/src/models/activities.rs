@@ -26,6 +26,28 @@ text_enum!(Kind {
     Reaction => "reaction",
 });
 
+/// How much an activity matters to the user, as Claude judges it with its proposal from what the
+/// user described for each level in Settings (src/engagement.rs). Declared from the most to the
+/// least, the order the review lists them in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Importance {
+    High,
+    /// Also what fits neither high nor low.
+    Medium,
+    Low,
+}
+
+text_enum!(Importance {
+    High => "high",
+    Medium => "medium",
+    Low => "low",
+});
+
+impl Importance {
+    /// Every level, from the most to the least.
+    pub const ALL: [Self; 3] = [Self::High, Self::Medium, Self::Low];
+}
+
 /// An activity as a scrape found it, before it is stored.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Found {
@@ -120,13 +142,17 @@ pub struct Counted {
 }
 
 /// The start of every query that reads activities as the feed shows them: each with its lead's
-/// name, profile and picture, and the id and status of the proposal answering it, if any (a LEFT
-/// JOIN, so an activity without one still comes back, with a null id and status). Each query
-/// adds its own `WHERE` and `ORDER BY`.
+/// name, profile and picture, the id and status of the proposal answering it, if any (a LEFT
+/// JOIN, so an activity without one still comes back, with a null id and status), and the names
+/// of its tags as a JSON array, in the order the user added them (`["Job post", "Hiring"]`, or
+/// `[]`). Each query adds its own `WHERE` and `ORDER BY`.
 const SELECT_ACTIVITY: &str = "
     SELECT activities.*, leads.name AS lead_name, leads.linkedin_url AS lead_url,
         leads.picture_url AS lead_picture, proposals.id AS proposal_id,
-        proposals.status AS proposal_status
+        proposals.status AS proposal_status,
+        (SELECT json_group_array(tags.name ORDER BY tags.created_at, tags.rowid)
+         FROM activity_tags JOIN tags ON tags.id = activity_tags.tag_id
+         WHERE activity_tags.activity_id = activities.id) AS tag_names
     FROM activities
     JOIN leads ON leads.id = activities.lead_id
     LEFT JOIN proposals ON proposals.activity_id = activities.id";
@@ -191,6 +217,12 @@ pub struct Activity {
     /// What a post is about, in one or two Arabic sentences, written with its proposal
     /// (src/engagement.rs); `None` for a comment, and until the proposal is written.
     pub summary: Option<String>,
+    /// How much it matters to the user, judged with its proposal; `None` until the proposal is
+    /// written, and for one written before importance existed.
+    pub importance: Option<Importance>,
+    /// The names of the user's tags Claude attached to it with its proposal, in the order the
+    /// user added them; empty when none fits, or until the proposal is written.
+    pub tags: Vec<String>,
     /// How a post is doing, as last counted; `None` for a comment, and for a post whose item
     /// had no counts.
     pub engagement: Option<Counted>,
@@ -234,6 +266,8 @@ impl Activity {
             occurred_at: row.get("occurred_at")?,
             target,
             summary: row.get("summary")?,
+            importance: row.get("importance")?,
+            tags: tag_names(row)?,
             created_at: row.get("created_at")?,
             settled_at: row.get("settled_at")?,
             proposal_id: row.get("proposal_id")?,
@@ -266,6 +300,16 @@ fn counted(row: &Row) -> rusqlite::Result<Option<Counted>> {
         },
         counted_at,
     }))
+}
+
+// The names of an activity's tags, from the JSON array SELECT_ACTIVITY builds:
+// `["Job post", "Hiring"]` → ["Job post", "Hiring"]. Anything else would be a bug in that query,
+// so it fails the read rather than showing no tags.
+fn tag_names(row: &Row) -> rusqlite::Result<Vec<String>> {
+    let json: String = row.get("tag_names")?;
+    serde_json::from_str(&json).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))
+    })
 }
 
 // The column a kind of reaction is counted in: `like` → `like_count`.

@@ -2,8 +2,11 @@
 //! never handle the raw key or its text value.
 
 use rusqlite::{OptionalExtension, params};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 use crate::db::Database;
+use crate::models::activities::Importance;
 use crate::models::scrapes::Source;
 use crate::models::text_enum;
 
@@ -26,6 +29,9 @@ enum Setting {
     Scheduling,
     Model,
     Effort,
+    ImportanceHigh,
+    ImportanceMedium,
+    ImportanceLow,
 }
 
 text_enum!(Setting {
@@ -45,7 +51,47 @@ text_enum!(Setting {
     Scheduling => "scheduling",
     Model => "model",
     Effort => "effort",
+    ImportanceHigh => "importance-high",
+    ImportanceMedium => "importance-medium",
+    ImportanceLow => "importance-low",
 });
+
+/// What the user said each level of importance means, which Claude follows to rank each activity
+/// (src/engagement.rs); `None` for a level they did not describe. Sent to and from the window as
+/// `{ "high": "A lead's launch or funding.", "medium": null, "low": "Job posts." }`.
+///
+/// Medium needs no description: an activity that fits neither high nor low is medium anyway.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImportanceLevels {
+    /// What makes a post or comment matter most: "A lead announcing a new role, funding or a
+    /// launch".
+    pub high: Option<String>,
+    /// Optional: what fits neither high nor low is medium anyway.
+    pub medium: Option<String>,
+    /// What matters least: "Job posts, hiring announcements and event promotions".
+    pub low: Option<String>,
+}
+
+impl ImportanceLevels {
+    /// What `level` means, as the user described it; `None` when they did not.
+    pub fn of(&self, level: Importance) -> Option<&str> {
+        match level {
+            Importance::High => self.high.as_deref(),
+            Importance::Medium => self.medium.as_deref(),
+            Importance::Low => self.low.as_deref(),
+        }
+    }
+}
+
+// The setting holding what a level of importance means.
+fn importance_key(level: Importance) -> Setting {
+    match level {
+        Importance::High => Setting::ImportanceHigh,
+        Importance::Medium => Setting::ImportanceMedium,
+        Importance::Low => Setting::ImportanceLow,
+    }
+}
 
 /// The Claude model the AI engine answers with, by its full name, which Claude Code takes as
 /// `--model` and which pins the version, unlike an alias such as "sonnet".
@@ -344,6 +390,29 @@ impl<'a> Settings<'a> {
         self.set(Setting::Effort, effort.as_str())
     }
 
+    /// What the user said each level of importance means; every level `None` until they
+    /// describe some.
+    pub fn importance_levels(&self) -> rusqlite::Result<ImportanceLevels> {
+        Ok(ImportanceLevels {
+            high: self.get(importance_key(Importance::High))?,
+            medium: self.get(importance_key(Importance::Medium))?,
+            low: self.get(importance_key(Importance::Low))?,
+        })
+    }
+
+    /// Saves what each level of importance means, all three at once, each trimmed; an empty or
+    /// missing one clears that level's.
+    pub fn set_importance_levels(&self, levels: &ImportanceLevels) -> rusqlite::Result<()> {
+        for level in Importance::ALL {
+            let key = importance_key(level);
+            match levels.of(level).map(str::trim) {
+                None | Some("") => self.clear(key)?,
+                Some(text) => self.set(key, text)?,
+            }
+        }
+        Ok(())
+    }
+
     fn get(&self, key: Setting) -> rusqlite::Result<Option<String>> {
         self.db
             .connection()
@@ -463,6 +532,40 @@ mod tests {
     use super::{DEFAULT_BUDGET, check_apify_token, check_budget, check_daily_limit, hint};
     use crate::db::Database;
     use crate::models::scrapes::Source;
+
+    // Nothing described at first; saved trimmed, all three at once; a blank one clears its own.
+    #[test]
+    fn saves_what_each_level_of_importance_means() {
+        use super::ImportanceLevels;
+        use crate::models::activities::Importance;
+
+        let db = Database::open_in_memory().unwrap();
+        let levels = db.settings().importance_levels().unwrap();
+        assert_eq!(levels, ImportanceLevels::default());
+
+        db.settings()
+            .set_importance_levels(&ImportanceLevels {
+                high: Some("  A lead's launch. ".to_string()),
+                medium: None,
+                low: Some("Job posts.".to_string()),
+            })
+            .unwrap();
+        let levels = db.settings().importance_levels().unwrap();
+        assert_eq!(levels.of(Importance::High), Some("A lead's launch."));
+        assert_eq!(levels.of(Importance::Medium), None);
+        assert_eq!(levels.of(Importance::Low), Some("Job posts."));
+
+        db.settings()
+            .set_importance_levels(&ImportanceLevels {
+                high: Some("A lead's launch.".to_string()),
+                medium: None,
+                low: Some("   ".to_string()),
+            })
+            .unwrap();
+        let levels = db.settings().importance_levels().unwrap();
+        assert_eq!(levels.of(Importance::Low), None);
+        assert_eq!(levels.of(Importance::High), Some("A lead's launch."));
+    }
 
     // Sonnet 5.5, thinking hard, until the user picks others; each is saved on its own.
     #[test]

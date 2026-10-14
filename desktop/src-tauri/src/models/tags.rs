@@ -1,0 +1,188 @@
+//! The tags the user defines in Settings, each a name and what it means, e.g. "Job post": "A
+//! lead's company hiring, or a job they share". Claude reads every one with each proposal and
+//! attaches those whose meaning fits the activity (src/engagement.rs), so the user can tell at a
+//! glance what an activity is about, and filter by it.
+
+use rusqlite::{OptionalExtension, Row, params};
+use schemars::JsonSchema;
+use serde::Serialize;
+
+use crate::db::{Database, new_id, now};
+
+/// The longest tag name, in characters: it shows as a small label on each activity, so a
+/// sentence belongs in its description instead.
+pub const MAX_NAME_CHARS: usize = 40;
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Tag {
+    pub id: String,
+    /// "Job post"; unique whatever its case.
+    pub name: String,
+    /// What it means, which Claude follows to decide whether an activity gets it.
+    pub description: String,
+    pub created_at: i64,
+}
+
+impl Tag {
+    fn from_row(row: &Row) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get("id")?,
+            name: row.get("name")?,
+            description: row.get("description")?,
+            created_at: row.get("created_at")?,
+        })
+    }
+}
+
+/// Why a tag cannot have this name and description, or `None` when it can. Both are trimmed
+/// first, as they are stored.
+///
+/// | name                 | description               | result                                 |
+/// | -------------------- | ------------------------- | -------------------------------------- |
+/// | `"Job post"`         | `"A job they share."`     | `None`                                 |
+/// | `"  "`               | any                       | `"a tag needs a name"`                 |
+/// | `"Job post"`         | `""`                      | `"a tag needs a description …"`        |
+/// | 41 characters        | any                       | `"a tag's name is at most 40 characters"` |
+pub fn check(name: &str, description: &str) -> Option<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Some("a tag needs a name".to_string());
+    }
+    if name.chars().count() > MAX_NAME_CHARS {
+        return Some(format!(
+            "a tag's name is at most {MAX_NAME_CHARS} characters; say more in its description"
+        ));
+    }
+    if description.trim().is_empty() {
+        return Some(
+            "a tag needs a description: what an activity must be about to get it".to_string(),
+        );
+    }
+    None
+}
+
+pub struct Tags<'a> {
+    db: &'a Database,
+}
+
+impl<'a> Tags<'a> {
+    pub(crate) fn new(db: &'a Database) -> Self {
+        Self { db }
+    }
+
+    /// Every tag, in the order the user added them: the order Claude reads them in and each
+    /// activity shows them in.
+    pub fn list(&self) -> rusqlite::Result<Vec<Tag>> {
+        let connection = self.db.connection();
+        let mut statement = connection.prepare("SELECT * FROM tags ORDER BY created_at, rowid")?;
+        let rows = statement.query_map([], Tag::from_row)?;
+        rows.collect()
+    }
+
+    /// Adds a tag, its name and description trimmed; check them first with [`check`]. `None`
+    /// when another tag has this name, whatever its case ("job post" beside "Job post").
+    pub fn add(&self, name: &str, description: &str) -> rusqlite::Result<Option<Tag>> {
+        let time = now();
+        self.db
+            .connection()
+            .query_row(
+                "INSERT INTO tags (id, name, description, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?4)
+                 ON CONFLICT (name) DO NOTHING
+                 RETURNING *",
+                params![new_id(), name.trim(), description.trim(), time],
+                Tag::from_row,
+            )
+            .optional()
+    }
+
+    /// Renames a tag or rewrites its description, both trimmed; check them first with
+    /// [`check`]. It stays on the activities that have it. `None` for an unknown id, or when
+    /// another tag has this name.
+    pub fn update(&self, id: &str, name: &str, description: &str) -> rusqlite::Result<Option<Tag>> {
+        self.db
+            .connection()
+            .query_row(
+                "UPDATE OR IGNORE tags SET name = ?2, description = ?3, updated_at = ?4
+                 WHERE id = ?1
+                 RETURNING *",
+                params![id, name.trim(), description.trim(), now()],
+                Tag::from_row,
+            )
+            .optional()
+    }
+
+    /// Removes a tag, and takes it off every activity that has it. False for an unknown id.
+    pub fn remove(&self, id: &str) -> rusqlite::Result<bool> {
+        let changed = self
+            .db
+            .connection()
+            .execute("DELETE FROM tags WHERE id = ?1", [id])?;
+        Ok(changed == 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(tags: &[Tag]) -> Vec<&str> {
+        tags.iter().map(|tag| tag.name.as_str()).collect()
+    }
+
+    #[test]
+    fn checks_a_name_and_a_description() {
+        assert_eq!(check("Job post", "A job they share."), None);
+        assert_eq!(
+            check("  ", "A job they share."),
+            Some("a tag needs a name".to_string())
+        );
+        assert!(check("Job post", "  ").is_some());
+        assert!(check(&"x".repeat(MAX_NAME_CHARS), "Fine.").is_none());
+        assert!(check(&"x".repeat(MAX_NAME_CHARS + 1), "Fine.").is_some());
+        // Characters, not bytes: 40 Arabic letters are 80 bytes, and fit.
+        assert!(check(&"ع".repeat(MAX_NAME_CHARS), "Fine.").is_none());
+    }
+
+    #[test]
+    fn lists_tags_in_the_order_they_were_added_trimmed() {
+        let db = Database::open_in_memory().unwrap();
+        db.tags().add("  Job post ", " A job they share. ").unwrap();
+        db.tags().add("Funding", "A round raised.").unwrap();
+
+        let tags = db.tags().list().unwrap();
+
+        assert_eq!(names(&tags), ["Job post", "Funding"]);
+        assert_eq!(tags[0].description, "A job they share.");
+    }
+
+    #[test]
+    fn refuses_a_name_taken_whatever_its_case() {
+        let db = Database::open_in_memory().unwrap();
+        let job = db.tags().add("Job post", "A job.").unwrap().unwrap();
+        let funding = db.tags().add("Funding", "A round.").unwrap().unwrap();
+
+        assert_eq!(db.tags().add("job POST", "Another.").unwrap(), None);
+        assert_eq!(
+            db.tags()
+                .update(&funding.id, "JOB post", "A round.")
+                .unwrap(),
+            None
+        );
+        // Its own name, in another case, is not taken by another tag.
+        let renamed = db.tags().update(&job.id, "Job Post", "A job.").unwrap();
+        assert_eq!(renamed.map(|tag| tag.name).as_deref(), Some("Job Post"));
+        assert_eq!(names(&db.tags().list().unwrap()), ["Job Post", "Funding"]);
+    }
+
+    #[test]
+    fn removes_a_tag() {
+        let db = Database::open_in_memory().unwrap();
+        let job = db.tags().add("Job post", "A job.").unwrap().unwrap();
+
+        assert!(db.tags().remove(&job.id).unwrap());
+        assert!(!db.tags().remove(&job.id).unwrap());
+        assert!(db.tags().list().unwrap().is_empty());
+    }
+}

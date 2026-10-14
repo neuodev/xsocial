@@ -1391,6 +1391,8 @@ mod tests {
             }),
             media: Media::default(),
             summary: None,
+            importance: None,
+            tags: Vec::new(),
             engagement: None,
             created_at: 1_791_450_000_000,
             settled_at: None,

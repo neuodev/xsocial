@@ -36,7 +36,8 @@ use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Status as ProposalStatus, Suggestion};
 use crate::models::schedules::Status as ScheduleStatus;
 use crate::models::scrapes::Source;
-use crate::models::settings::{Effort, Model};
+use crate::models::settings::{Effort, ImportanceLevels, Model};
+use crate::models::tags::Tag;
 use crate::publora::Connection as Linkedin;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, BlockedAdded, ChatView, Engage, Error, ProposalCard,
@@ -71,7 +72,9 @@ removes one recorded by mistake. Engagements are the truth of what the user sent
 proposals are only what you suggested. Schedule only what the user approves, and save what \
 they want remembered about a lead with add_lead_note. What the app knows about the user \
 themselves, their instructions and their material (folders, files, links), is in \
-get_knowledge.";
+get_knowledge. With each proposal, the app also ranks the post or comment high, medium or low, \
+and tags it, by what the user said each level and each tag means (get_importance_levels, \
+list_tags).";
 
 /// The most activities one get_activity call returns.
 const MAX_PAGE: u32 = 100;
@@ -235,6 +238,34 @@ pub struct PlatformArgs {
 pub struct InstructionsArgs {
     /// All of the user's instructions, replacing the saved ones; an empty string removes them.
     pub text: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TagArgs {
+    /// A short label, at most 40 characters, unique whatever its case: "Job post".
+    pub name: String,
+    /// What an activity must be about to get it, which the app's AI engine follows: "A lead's
+    /// company hiring, or a job they share; not a post about hiring in general".
+    pub description: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TagEditArgs {
+    /// The tag's id, from list_tags.
+    pub tag_id: String,
+    /// Its name, new or as it was.
+    pub name: String,
+    /// Its description, new or as it was.
+    pub description: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TagIdArgs {
+    /// The tag's id, from list_tags.
+    pub tag_id: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -509,6 +540,11 @@ pub struct Schedules {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Notes {
     pub notes: Vec<Note>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Tags {
+    pub tags: Vec<Tag>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -840,6 +876,64 @@ impl Server {
     ) -> Result<Json<Done>, String> {
         self.state.set_instructions(&args.text).map_err(message)?;
         Ok(done("Saved."))
+    }
+
+    #[tool(
+        description = "What the user said each level of importance means: high, medium and low, each null when they did not describe it. The app's AI engine ranks every post and comment by them with its proposal; one that fits neither high nor low is medium."
+    )]
+    async fn get_importance_levels(&self) -> Result<Json<ImportanceLevels>, String> {
+        self.state.importance_levels().map(Json).map_err(message)
+    }
+
+    #[tool(
+        description = "Replaces what each level of importance means, all three at once; a null or empty level clears it. Followed from the next proposal on. Read the current ones with get_importance_levels first, and change only what the user asked."
+    )]
+    async fn set_importance_levels(
+        &self,
+        Parameters(levels): Parameters<ImportanceLevels>,
+    ) -> Result<Json<Done>, String> {
+        self.state.set_importance_levels(&levels).map_err(message)?;
+        Ok(done("Saved."))
+    }
+
+    #[tool(
+        description = "The tags the user defined, in the order they added them, each with what it means. The app's AI engine attaches to every post and comment, with its proposal, the tags whose description fits it."
+    )]
+    async fn list_tags(&self) -> Result<Json<Tags>, String> {
+        let tags = self.state.tags().map_err(message)?;
+        Ok(Json(Tags { tags }))
+    }
+
+    #[tool(
+        description = "Defines a tag, attached from the next proposal on to the posts and comments its description fits. Write the description as a test the AI engine can apply: what is in, and what is not."
+    )]
+    async fn add_tag(&self, Parameters(args): Parameters<TagArgs>) -> Result<Json<Tag>, String> {
+        self.state
+            .add_tag(&args.name, &args.description)
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "Renames a tag or rewrites its description; the posts and comments that have it keep it."
+    )]
+    async fn update_tag(
+        &self,
+        Parameters(args): Parameters<TagEditArgs>,
+    ) -> Result<Json<Tag>, String> {
+        self.state
+            .update_tag(&args.tag_id, &args.name, &args.description)
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(description = "Removes a tag, and takes it off every post and comment that has it.")]
+    async fn remove_tag(
+        &self,
+        Parameters(args): Parameters<TagIdArgs>,
+    ) -> Result<Json<Changed>, String> {
+        let changed = self.state.remove_tag(&args.tag_id).map_err(message)?;
+        Ok(Json(Changed { changed }))
     }
 
     #[tool(

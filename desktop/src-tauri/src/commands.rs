@@ -31,7 +31,8 @@ use crate::models::proposals::{Proposal, Status as ProposalStatus};
 use crate::models::scrapes::{Scrape, Source};
 // Publora's LinkedIn connection, renamed apart from MCP's `Connection` above.
 use crate::models::schedules::Status as ScheduleStatus;
-use crate::models::settings::{Effort, Model};
+use crate::models::settings::{Effort, ImportanceLevels, Model};
+use crate::models::tags::Tag;
 use crate::publora::Connection as Linkedin;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, ChatView, Engage, Error, ProposalCard, ScheduleCard,
@@ -424,6 +425,50 @@ pub async fn knowledge(state: State<'_, Arc<AppState>>) -> Result<knowledge::Vie
 #[tauri::command]
 pub async fn set_instructions(state: State<'_, Arc<AppState>>, text: String) -> Result<()> {
     state.set_instructions(&text)
+}
+
+/// What the user said each level of importance means, for Settings.
+#[tauri::command]
+pub async fn importance_levels(state: State<'_, Arc<AppState>>) -> Result<ImportanceLevels> {
+    state.importance_levels()
+}
+
+#[tauri::command]
+pub async fn set_importance_levels(
+    state: State<'_, Arc<AppState>>,
+    levels: ImportanceLevels,
+) -> Result<()> {
+    state.set_importance_levels(&levels)
+}
+
+/// The tags the user defined, for Settings.
+#[tauri::command]
+pub async fn tags(state: State<'_, Arc<AppState>>) -> Result<Vec<Tag>> {
+    state.tags()
+}
+
+#[tauri::command]
+pub async fn add_tag(
+    state: State<'_, Arc<AppState>>,
+    name: String,
+    description: String,
+) -> Result<Tag> {
+    state.add_tag(&name, &description)
+}
+
+#[tauri::command]
+pub async fn update_tag(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+    name: String,
+    description: String,
+) -> Result<Tag> {
+    state.update_tag(&id, &name, &description)
+}
+
+#[tauri::command]
+pub async fn remove_tag(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
+    state.remove_tag(&id)
 }
 
 /// Opens the system's folder picker, and lets the AI engine read the folder chosen; null when
