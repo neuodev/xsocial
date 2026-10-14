@@ -13,6 +13,7 @@ export { Logo, Mark } from "@/logo";
 export { Notice } from "@/notice";
 export { Page } from "@/page";
 export { Pill } from "@/pill";
+export { REACTION_LOOKS } from "@/reaction";
 export { type Option, Select } from "@/select";
 export { Skeleton } from "@/skeleton";
 export { Switch } from "@/switch";

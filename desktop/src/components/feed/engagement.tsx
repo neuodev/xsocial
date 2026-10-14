@@ -1,5 +1,6 @@
+import { REACTION_LOOKS } from "@xsocial/ui";
+
 import type { Engagement as EngagementData, Reaction } from "@/api";
-import { REACTION_LOOKS } from "@/components/common/reaction";
 import { ago, count, date } from "@/format";
 
 // How a post is doing, under it, behind a hairline rule, to get a feeling for how it performs:

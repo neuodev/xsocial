@@ -1,5 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
-import { safeAsync } from "@xsocial/common";
+import {
+	ActivitySchema,
+	type ByHand,
+	type Kind,
+	ProposalCardSchema,
+	ProposalSchema,
+	type ProposalStatus,
+	type Reaction,
+	safeAsync,
+} from "@xsocial/common";
 import { z } from "zod";
 
 import { toast } from "@/toasts";
@@ -7,21 +16,36 @@ import { toast } from "@/toasts";
 // The native side's commands (src-tauri/src/commands.rs), one function each. Every answer is
 // parsed with a strict schema mirroring the Rust struct it comes from, so a field renamed on one
 // side fails loudly here instead of rendering as undefined.
+//
+// The schemas the Chrome extension's panel reads too (activities, proposals) live in
+// @xsocial/common, as MCP answers with the same JSON; they are re-exported here, so the window
+// reaches everything the app answers through this one module.
+export {
+	type Activity,
+	ActivitySchema,
+	type ByHand,
+	type Choice,
+	type Engagement,
+	KINDS,
+	type Kind,
+	type Media,
+	type MediaCard,
+	type MediaImage,
+	PROPOSAL_STATUSES,
+	type Proposal,
+	type ProposalCard,
+	type ProposalStatus,
+	REACTIONS,
+	type Reaction,
+	type Suggestion,
+	SuggestionSchema,
+	type Target,
+} from "@xsocial/common";
 
-// Reactions are no longer collected (src-tauri/src/models/scrapes.rs), so the feed has none.
-export const KINDS = ["post", "comment"] as const;
 export const RUN_STATUSES = ["running", "succeeded", "partial", "failed"] as const;
 // Past runs scraped reactions too, so a run's scrapes can still name that source.
 export const SOURCES = ["posts", "comments", "reactions"] as const;
 export const SCRAPE_STATUSES = ["running", "succeeded", "failed"] as const;
-export const PROPOSAL_STATUSES = [
-	"writing",
-	"proposed",
-	"declined",
-	"queued",
-	"published",
-	"failed",
-] as const;
 
 export const LeadSchema = z.strictObject({
 	id: z.string(),
@@ -48,95 +72,6 @@ const AddedSchema = z.strictObject({
 });
 
 export type Added = z.infer<typeof AddedSchema>;
-
-// LinkedIn's reactions to a post, by the names LinkedIn shows; mirrors `Reaction` in
-// src-tauri/src/models/proposals.rs.
-export const REACTIONS = ["like", "celebrate", "support", "love", "insightful", "funny"] as const;
-export type Reaction = (typeof REACTIONS)[number];
-
-const TargetSchema = z.strictObject({
-	url: z.string(),
-	text: z.string().nullable(),
-	author: z.string().nullable(),
-	authorPicture: z.string().nullable(),
-	// The author's LinkedIn page, a person's or a company's.
-	authorUrl: z.string().nullable(),
-});
-
-export type Target = z.infer<typeof TargetSchema>;
-
-// What a post shows besides its text, read from its Apify item; mirrors `Media` in
-// src-tauri/src/media.rs. Its pictures in order (`photo`s, a `video`'s cover, a document's
-// `page`s), and the card of what it links to: an article, a job or the document itself. Every
-// picture link is LinkedIn's, signed: one that expired is left out on the native side.
-const MediaSchema = z.strictObject({
-	images: z.array(
-		z.strictObject({
-			kind: z.enum(["photo", "video", "page"]),
-			url: z.string(),
-			width: z.int().nullable(),
-			height: z.int().nullable(),
-		}),
-	),
-	card: z
-		.strictObject({
-			kind: z.enum(["article", "job", "document"]),
-			title: z.string(),
-			// The site ("youtube.com"), or for a job who hires and where.
-			subtitle: z.string().nullable(),
-			// Where it opens; null for a document, which opens on the post.
-			url: z.string().nullable(),
-			// An article's preview, a job's company logo.
-			image: z.string().nullable(),
-		})
-		.nullable(),
-});
-
-export type Media = z.infer<typeof MediaSchema>;
-export type MediaImage = Media["images"][number];
-export type MediaCard = NonNullable<Media["card"]>;
-
-export const ActivitySchema = z.strictObject({
-	id: z.string(),
-	leadId: z.string(),
-	leadName: z.string().nullable(),
-	leadUrl: z.string(),
-	leadPicture: z.string().nullable(),
-	kind: z.enum(KINDS),
-	url: z.string(),
-	text: z.string().nullable(),
-	occurredAt: z.int().nullable(),
-	target: TargetSchema.nullable(),
-	// What the post shows besides its text: the lead's own post's, or for a comment or a repost,
-	// the post it is on (its target).
-	media: MediaSchema,
-	// What a post is about, in one or two Arabic sentences, written with its proposal; null for a
-	// comment, and until the proposal is written.
-	summary: z.string().nullable(),
-	// How a post is doing (for a repost, the original's), as a run last counted it: its reactions
-	// in all, comments and reposts, and its reactions by kind, the most given first. Null for a
-	// comment, and for a post collected without counts.
-	engagement: z
-		.strictObject({
-			reactions: z.int(),
-			comments: z.int(),
-			shares: z.int(),
-			kinds: z.array(z.strictObject({ reaction: z.enum(REACTIONS), count: z.int() })),
-			countedAt: z.int(),
-		})
-		.nullable(),
-	createdAt: z.int(),
-	// When the user first saw it in the feed; null while it is new to them.
-	seenAt: z.int().nullable(),
-	// The proposal answering it, and where it stands; both null when it has none. The proposal
-	// itself is read with `activityProposal` when its card opens it.
-	proposalId: z.string().nullable(),
-	proposalStatus: z.enum(PROPOSAL_STATUSES).nullable(),
-});
-
-export type Activity = z.infer<typeof ActivitySchema>;
-export type Engagement = NonNullable<Activity["engagement"]>;
-export type Kind = Activity["kind"];
 
 const FeedPageSchema = z.strictObject({
 	activities: z.array(ActivitySchema),
@@ -421,98 +356,6 @@ export type ClaudeCodeSetup = z.infer<typeof ClaudeCodeSetupSchema>;
 
 // Anthropic's Claude Code guides Settings links to: opening a terminal, and installing.
 export type Guide = "terminal" | "install";
-
-// One way to engage that Claude proposed (src-tauri/src/models/proposals.rs).
-const ChoiceSchema = z.strictObject({
-	id: z.string(),
-	// 1 to 3, in Claude's order.
-	position: z.int(),
-	text: z.string(),
-	// Claude's one-line reason for it.
-	reason: z.string(),
-	// Claude's pick, shown as "MY PICK"; exactly one choice of a proposal has it.
-	pick: z.boolean(),
-});
-
-export type Choice = z.infer<typeof ChoiceSchema>;
-
-// What Xsocial suggests doing with a post, and why: always a reaction, then "none" more, a
-// "repost" or a "comment". Mirrors `Suggestion` in src-tauri/src/models/proposals.rs:
-//
-//   { reaction: "celebrate", action: "none", reason: "A milestone to cheer." }
-//   { reaction: "like", action: "repost", reason: "Useful to your audience." }
-//   { reaction: "insightful", action: "comment", reason: "Asks a question you can answer." }
-export const SuggestionSchema = z.strictObject({
-	reaction: z.enum(REACTIONS),
-	action: z.enum(["none", "repost", "comment"]),
-	reason: z.string(),
-});
-export type Suggestion = z.infer<typeof SuggestionSchema>;
-
-// Who made a part on LinkedIn: the app through Publora, or the user by hand, which the app only
-// recorded. Mirrors `Maker` in src-tauri/src/models/proposals/kinds.rs.
-const MAKERS = ["publora", "user"] as const;
-
-// What the user made by hand on LinkedIn, tagged by its part; mirrors `ByHand` in
-// src-tauri/src/models/proposals/hand.rs:
-//
-//   { part: "reaction", reaction: "celebrate" }
-//   { part: "repost", urn: null }
-//   { part: "comment", text: "Well said!", urn: "urn:li:comment:(…)" }
-export type ByHand =
-	| { part: "reaction"; reaction: Reaction }
-	| { part: "repost"; urn: string | null }
-	| { part: "comment"; text: string; urn: string | null };
-
-const ProposalSchema = z.strictObject({
-	id: z.string(),
-	activityId: z.string(),
-	// A comment on the lead's post, or a reply to the lead's comment.
-	kind: z.enum(["comment", "reply"]),
-	status: z.enum(PROPOSAL_STATUSES),
-	// Empty until Claude has written them, and for a post the user or Claude chose not to
-	// comment on: approving it then sends no comment.
-	choices: z.array(ChoiceSchema),
-	// What Xsocial suggests doing with a post; null for a reply, and for a proposal written
-	// before it suggested one.
-	suggestion: SuggestionSchema.nullable(),
-	// What approving it will do to the post: the suggestion's reaction and repost, as the user
-	// left them. Null and false for a reply.
-	plannedReaction: z.enum(REACTIONS).nullable(),
-	plannedRepost: z.boolean(),
-	// When the reaction and the repost are due: once approved, or before that when the user lets
-	// the app make them on its own (Settings); cleared once made.
-	reactionDueAt: z.int().nullable(),
-	repostDueAt: z.int().nullable(),
-	// The comment: the approved choice as the user left it and when it is due, set once
-	// approved, or what the user wrote by hand; when it was published, and who made it. A
-	// comment made by hand has no URN when the user marked it done themselves.
-	text: z.string().nullable(),
-	scheduledAt: z.int().nullable(),
-	publishedAt: z.int().nullable(),
-	linkedinUrn: z.string().nullable(),
-	commentedBy: z.enum(MAKERS).nullable(),
-	// The reaction given to the post, when and by whom, and when it was reposted, by whom.
-	reaction: z.enum(REACTIONS).nullable(),
-	reactedAt: z.int().nullable(),
-	reactedBy: z.enum(MAKERS).nullable(),
-	repostedAt: z.int().nullable(),
-	repostedBy: z.enum(MAKERS).nullable(),
-	error: z.string().nullable(),
-	createdAt: z.int(),
-	updatedAt: z.int(),
-});
-
-export type Proposal = z.infer<typeof ProposalSchema>;
-export type ProposalStatus = Proposal["status"];
-
-const ProposalCardSchema = z.strictObject({
-	proposal: ProposalSchema,
-	// The activity it answers; null only if it was deleted, which the app never does.
-	activity: ActivitySchema.nullable(),
-});
-
-export type ProposalCard = z.infer<typeof ProposalCardSchema>;
 
 // One thing the user taught Claude about engaging with a lead (src-tauri/src/models/notes.rs).
 const NoteSchema = z.strictObject({

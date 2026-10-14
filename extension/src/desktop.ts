@@ -1,3 +1,4 @@
+import { type ProposalCard, ProposalCardSchema, type ProposalStatus } from "@xsocial/common";
 import { z } from "zod";
 
 import { channelFor } from "@/channel";
@@ -79,6 +80,12 @@ const BlockedAddedSchema = z.strictObject({
 export type BlockedAdded = z.infer<typeof BlockedAddedSchema>;
 const RemovedSchema = z.strictObject({ removed: z.boolean() });
 
+// The proposals tools' results, mirroring `Proposals` and `Changed` in src-tauri/src/mcp.rs. A
+// proposal and its activity are the very JSON the window reads, so their schemas are shared
+// (@xsocial/common).
+const ProposalsSchema = z.strictObject({ proposals: z.array(ProposalCardSchema) });
+const ChangedSchema = z.strictObject({ changed: z.boolean() });
+
 // JSON-RPC and MCP envelopes, reduced to the fields used here. `z.object`, not strict: the
 // protocol allows fields this client does not use (`_meta`, annotations), and a strict schema
 // would reject every answer that has them. The tools' own results above are strict.
@@ -147,6 +154,10 @@ export type Desktop = {
 	block: (profiles: string[]) => Promise<BlockedAdded>;
 	// Takes a profile off the blocklist; false when it was not on it.
 	unblock: (profile: string) => Promise<boolean>;
+	// The proposals in one status, oldest first, each with the activity it answers.
+	listProposals: (status: ProposalStatus) => Promise<ProposalCard[]>;
+	// Turns a proposal down; false when it was not waiting for the user any more.
+	declineProposal: (id: string) => Promise<boolean>;
 };
 
 // Opens the connection and returns the app's actions. A failure to connect, or the app going
@@ -228,6 +239,10 @@ export function connect(): Desktop {
 		block: async (profiles) => BlockedAddedSchema.parse(await call("block_profiles", { profiles })),
 		unblock: async (profile) =>
 			RemovedSchema.parse(await call("unblock_profile", { profile })).removed,
+		listProposals: async (status) =>
+			ProposalsSchema.parse(await call("list_proposals", { status })).proposals,
+		declineProposal: async (id) =>
+			ChangedSchema.parse(await call("decline_proposal", { proposalId: id })).changed,
 	};
 
 	async function addLeads(people: Seen[]): Promise<Added> {

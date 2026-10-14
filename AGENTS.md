@@ -23,7 +23,8 @@ commit scope.
 - `extension`: the Xsocial Chrome extension (Manifest V3). Its side panel (React and
   `@xsocial/ui`, built by Vite) shows whether the LinkedIn
   profile in the current tab, or the LinkedIn profile an Apollo person page links to, is a lead
-  and adds it, talking MCP to the desktop app through Chrome's native messaging
+  and adds it, and lists the proposals waiting for the user to act on by hand on LinkedIn
+  (`src/panel/proposals/`), talking MCP to the desktop app through Chrome's native messaging
   (`desktop/src-tauri/src/chrome.rs`). Its settings page (the gear) can turn on auto-add, which
   makes the service worker add each such person as you open their page (`src/visit.ts`). Its service worker records the
   API calls LinkedIn tabs make, response bodies included, through `chrome.debugger` (Network
@@ -34,7 +35,9 @@ commit scope.
   its ID, which the desktop app of the same channel allows by name (see Channels below).
 - `worker`: our backend, a Cloudflare Worker the desktop app talks to. `pnpm worker dev`
   serves it locally through wrangler; `pnpm worker deploy` ships it.
-- `common` (`packages/common`): utilities shared by the TypeScript workspaces.
+- `common` (`packages/common`): utilities shared by the TypeScript workspaces, and the zod
+  schemas of what the desktop app answers (`src/app/`), which the window and the extension's
+  panel both read, as the window's commands and MCP answer the same JSON.
 - `ui` (`packages/ui`): the React UI shared by the desktop window and the extension's panel:
   DESIGN.md's tokens and Tailwind setup (`@xsocial/ui/styles.css`, imported once by each app's
   entry) and its primitive components. See Design below.

@@ -1,0 +1,89 @@
+import { z } from "zod";
+
+import { KINDS, PROPOSAL_STATUSES, REACTIONS } from "@/app/enums";
+
+// A lead's activity as the desktop app answers it, to the window and through MCP alike; mirrors
+// `Activity` in src-tauri/src/models/activities.rs.
+
+// What a comment is on: the post, its text and its author.
+const TargetSchema = z.strictObject({
+	url: z.string(),
+	text: z.string().nullable(),
+	author: z.string().nullable(),
+	authorPicture: z.string().nullable(),
+	// The author's LinkedIn page, a person's or a company's.
+	authorUrl: z.string().nullable(),
+});
+
+export type Target = z.infer<typeof TargetSchema>;
+
+// What a post shows besides its text, read from its Apify item; mirrors `Media` in
+// src-tauri/src/media.rs. Its pictures in order (`photo`s, a `video`'s cover, a document's
+// `page`s), and the card of what it links to: an article, a job or the document itself. Every
+// picture link is LinkedIn's, signed: one that expired is left out on the native side.
+const MediaSchema = z.strictObject({
+	images: z.array(
+		z.strictObject({
+			kind: z.enum(["photo", "video", "page"]),
+			url: z.string(),
+			width: z.int().nullable(),
+			height: z.int().nullable(),
+		}),
+	),
+	card: z
+		.strictObject({
+			kind: z.enum(["article", "job", "document"]),
+			title: z.string(),
+			// The site ("youtube.com"), or for a job who hires and where.
+			subtitle: z.string().nullable(),
+			// Where it opens; null for a document, which opens on the post.
+			url: z.string().nullable(),
+			// An article's preview, a job's company logo.
+			image: z.string().nullable(),
+		})
+		.nullable(),
+});
+
+export type Media = z.infer<typeof MediaSchema>;
+export type MediaImage = Media["images"][number];
+export type MediaCard = NonNullable<Media["card"]>;
+
+export const ActivitySchema = z.strictObject({
+	id: z.string(),
+	leadId: z.string(),
+	leadName: z.string().nullable(),
+	leadUrl: z.string(),
+	leadPicture: z.string().nullable(),
+	kind: z.enum(KINDS),
+	url: z.string(),
+	text: z.string().nullable(),
+	occurredAt: z.int().nullable(),
+	target: TargetSchema.nullable(),
+	// What the post shows besides its text: the lead's own post's, or for a comment or a repost,
+	// the post it is on (its target).
+	media: MediaSchema,
+	// What a post is about, in one or two Arabic sentences, written with its proposal; null for a
+	// comment, and until the proposal is written.
+	summary: z.string().nullable(),
+	// How a post is doing (for a repost, the original's), as a run last counted it: its reactions
+	// in all, comments and reposts, and its reactions by kind, the most given first. Null for a
+	// comment, and for a post collected without counts.
+	engagement: z
+		.strictObject({
+			reactions: z.int(),
+			comments: z.int(),
+			shares: z.int(),
+			kinds: z.array(z.strictObject({ reaction: z.enum(REACTIONS), count: z.int() })),
+			countedAt: z.int(),
+		})
+		.nullable(),
+	createdAt: z.int(),
+	// When the user first saw it in the feed; null while it is new to them.
+	seenAt: z.int().nullable(),
+	// The proposal answering it, and where it stands; both null when it has none.
+	proposalId: z.string().nullable(),
+	proposalStatus: z.enum(PROPOSAL_STATUSES).nullable(),
+});
+
+export type Activity = z.infer<typeof ActivitySchema>;
+export type Engagement = NonNullable<Activity["engagement"]>;
