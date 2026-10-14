@@ -7,20 +7,20 @@ import { CHANNELS, channelFor } from "@/channel";
 import { isPeopleSearch } from "@/linkedin";
 import { Apollo } from "@/panel/apollo";
 import { Profile } from "@/panel/profile";
-import { Proposals } from "@/panel/proposals/list";
+import { Review } from "@/panel/review/list";
 import { Search } from "@/panel/search";
 import { Settings } from "@/panel/settings";
 import { useActiveTab } from "@/panel/tab";
 
-// The panel's views: what the page beside it offers to add, the proposals waiting for the user,
-// and the extension's settings (the gear in the header).
-const VIEWS = ["page", "proposals", "settings"] as const;
+// The panel's views: what the page beside it offers to add, the activities waiting for the
+// user's review, and the extension's settings (the gear in the header).
+const VIEWS = ["page", "review", "settings"] as const;
 type View = (typeof VIEWS)[number];
 
 // The views the nav pills switch between, in their order; settings has the gear instead.
 const PILLS: { view: View; label: string }[] = [
 	{ view: "page", label: "This page" },
-	{ view: "proposals", label: "Proposals" },
+	{ view: "review", label: "To review" },
 ];
 
 // The side panel: the Xsocial header, the nav, then the view picked. It opens on the page beside
@@ -60,7 +60,7 @@ export function App() {
 
 function Body({ view, closeSettings }: { view: View; closeSettings: () => void }) {
 	if (view === "settings") return <Settings close={closeSettings} />;
-	if (view === "proposals") return <Proposals />;
+	if (view === "review") return <Review />;
 	return <Current />;
 }
 

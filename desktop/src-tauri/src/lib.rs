@@ -8,7 +8,6 @@
 mod agent;
 mod analytics;
 mod apify;
-mod approval;
 mod assistant;
 mod bridge;
 mod budget;
@@ -189,16 +188,7 @@ pub fn run() {
             commands::open_linkedin,
             commands::open_link,
             commands::proposals,
-            commands::approve_proposal,
-            commands::cancel_proposal,
-            commands::publish_proposal_now,
-            commands::react_proposal,
-            commands::unreact_proposal,
-            commands::repost_proposal,
-            commands::unrepost_proposal,
-            commands::remove_comment,
-            commands::decline_proposal,
-            commands::record_by_hand,
+            commands::record_engagement,
             commands::list_engagements,
             commands::delete_engagement,
             commands::review,
@@ -267,9 +257,9 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     db.scrapes().fail_interrupted()?;
     // A chat whose answer was cut short says so, rather than waiting for ever.
     db.messages().answer_interrupted()?;
-    // A comment cut short mid-send may be on LinkedIn already: failed, for the user to check,
+    // A schedule cut short mid-send may be on LinkedIn already: failed, for the user to check,
     // rather than sent again.
-    db.proposals().fail_interrupted()?;
+    db.schedules().fail_interrupted()?;
 
     // Tells the window to fetch again; shared by the monitor and every change made through the
     // window or MCP.

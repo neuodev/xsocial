@@ -8,11 +8,58 @@
 
 use rusqlite::{Connection, OptionalExtension, Params, Row, params};
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::db::{Database, new_id, now};
 use crate::models::proposals::{Part, Reaction};
+use crate::models::schedules;
 use crate::models::text_enum;
+
+/// One thing the user made by hand on LinkedIn on a lead's post or comment, as the Chrome
+/// extension saw it, or as they or Claude said. In JSON (the window, MCP), tagged by its `part`:
+///
+/// ```json
+/// { "part": "reaction", "reaction": "celebrate" }
+/// { "part": "repost", "urn": "urn:li:share:7350000000000000000" }
+/// { "part": "comment", "text": "Well said!", "urn": null }
+/// { "part": "unreaction" }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(tag = "part", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum ByHand {
+    /// Reacted to the lead's post, in place of any reaction before.
+    Reaction { reaction: Reaction },
+    /// Took back their reaction to the lead's post.
+    Unreaction,
+    /// Reposted the lead's post, as the post `urn` on LinkedIn when it was seen.
+    Repost { urn: Option<String> },
+    /// Commented on the lead's post, or replied to their comment, with `text`, as the comment
+    /// `urn` on LinkedIn when it was seen.
+    Comment { text: String, urn: Option<String> },
+}
+
+impl ByHand {
+    /// What it records, as an engagement's content and URN; `None` for an unreaction, which
+    /// takes a reaction back rather than recording one.
+    ///
+    ///   { part: "repost", urn: "urn:li:share:7" } → (Content::Repost, Some("urn:li:share:7"))
+    ///   { part: "unreaction" }                    → None
+    pub fn engagement(&self) -> Option<(Content, Option<String>)> {
+        match self {
+            Self::Reaction { reaction } => Some((
+                Content::Reaction {
+                    reaction: *reaction,
+                },
+                None,
+            )),
+            Self::Unreaction => None,
+            Self::Repost { urn } => Some((Content::Repost, urn.clone())),
+            Self::Comment { text, urn } => {
+                Some((Content::Comment { text: text.clone() }, urn.clone()))
+            }
+        }
+    }
+}
 
 /// Where the app learned of an engagement: it made it, or the user did and something told it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,9 +198,69 @@ impl<'a> Engagements<'a> {
         Self { db }
     }
 
-    /// Records what was done, as [`record`] does; `None` when it was recorded already.
+    /// Records what was done, as [`record`] does; `None` when it was recorded already. The app
+    /// records through the schedules it sends and [`Self::record_by_hand`]; only the tests record
+    /// an engagement alone.
+    #[cfg(test)]
     pub fn record(&self, made: &Made) -> rusqlite::Result<Option<Engagement>> {
         record(&self.db.connection(), made)
+    }
+
+    /// Records what the user made by hand on an activity at `at`, told by `source` (the
+    /// extension, Claude, or the user themselves), and cancels the schedule of that part still
+    /// waiting for it, so the app never makes it twice; in one transaction. An unreaction takes
+    /// the standing reaction back instead. True when it changed something: false for what was
+    /// recorded already (the reaction standing, the repost, a comment as the same URN), or an
+    /// unreaction with none standing.
+    ///
+    /// | made by hand | waiting before       | after                                  |
+    /// | ------------ | -------------------- | -------------------------------------- |
+    /// | like         | like due at 10:14    | the like recorded, the schedule cancelled |
+    /// | comment      | nothing              | the comment recorded                   |
+    /// | unreaction   | like standing        | the like marked undone                 |
+    pub fn record_by_hand(
+        &self,
+        activity_id: &str,
+        made: &ByHand,
+        source: Source,
+        at: i64,
+    ) -> rusqlite::Result<bool> {
+        let mut connection = self.db.connection();
+        let transaction = connection.transaction()?;
+        let Some((content, linkedin_urn)) = made.engagement() else {
+            let undone = undo_reaction(&transaction, activity_id, at)?;
+            transaction.commit()?;
+            return Ok(undone);
+        };
+        let part = content.part();
+        let made = Made {
+            activity_id: activity_id.to_string(),
+            content,
+            linkedin_urn,
+            source,
+            made_at: at,
+        };
+        let recorded = record(&transaction, &made)?;
+        schedules::cancel_waiting(&transaction, activity_id, part)?;
+        transaction.commit()?;
+        Ok(recorded.is_some())
+    }
+
+    /// The comments made on a lead's activities (posts and comments alike), newest first, at most
+    /// `limit`, whoever made them: what was actually said to the lead, shown to Claude as examples
+    /// of what the user sends. For example, "Congrats!" then "Well said." on Jane's posts, with
+    /// `limit` 10: `["Well said.", "Congrats!"]`.
+    pub fn comments_for_lead(&self, lead_id: &str, limit: u32) -> rusqlite::Result<Vec<String>> {
+        let connection = self.db.connection();
+        let mut statement = connection.prepare(
+            "SELECT engagements.text FROM engagements
+             JOIN activities ON activities.id = engagements.activity_id
+             WHERE activities.lead_id = ?1 AND engagements.part = 'comment'
+             ORDER BY engagements.made_at DESC, engagements.rowid DESC
+             LIMIT ?2",
+        )?;
+        let rows = statement.query_map(params![lead_id, limit], |row| row.get(0))?;
+        rows.collect()
     }
 
     /// The engagement with this id; `None` for an unknown id.
@@ -178,7 +285,8 @@ impl<'a> Engagements<'a> {
     }
 
     /// Marks the reaction standing on an activity taken back at `at`, as [`undo_reaction`] does;
-    /// false when none stands.
+    /// false when none stands. The app takes one back through [`Self::record_by_hand`].
+    #[cfg(test)]
     pub fn undo_reaction(&self, activity_id: &str, at: i64) -> rusqlite::Result<bool> {
         undo_reaction(&self.db.connection(), activity_id, at)
     }

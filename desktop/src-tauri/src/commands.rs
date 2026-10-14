@@ -22,12 +22,12 @@ use crate::knowledge;
 use crate::mcp::{self, Connection};
 use crate::models::activities::{FeedPage, FeedQuery};
 use crate::models::chats::Chat;
-use crate::models::engagements::{Engagement, Source as EngagementSource};
+use crate::models::engagements::{ByHand, Engagement, Source as EngagementSource};
 use crate::models::leads::Lead;
 use crate::models::links::Link;
 use crate::models::messages::Message;
 use crate::models::notes::Note;
-use crate::models::proposals::{ByHand, Proposal, Reaction, Status as ProposalStatus};
+use crate::models::proposals::{Proposal, Status as ProposalStatus};
 use crate::models::scrapes::{Scrape, Source};
 // Publora's LinkedIn connection, renamed apart from MCP's `Connection` above.
 use crate::models::schedules::Status as ScheduleStatus;
@@ -64,70 +64,6 @@ pub async fn activity_proposal(
 #[tauri::command]
 pub async fn proposal(state: State<'_, Arc<AppState>>, id: String) -> Result<Option<ProposalCard>> {
     state.proposal_card(&id)
-}
-
-/// Approves a proposal: its reaction, repost and comment (`text`; null for a post without
-/// comments) each queued a random gap after the one before, or all sent at once with `now`.
-#[tauri::command]
-pub async fn approve_proposal(
-    state: State<'_, Arc<AppState>>,
-    id: String,
-    text: Option<String>,
-    now: bool,
-) -> Result<Proposal> {
-    state.approve_proposal(&id, text.as_deref(), now).await
-}
-
-/// Takes a queued proposal back to review, before it is published.
-#[tauri::command]
-pub async fn cancel_proposal(state: State<'_, Arc<AppState>>, id: String) -> Result<Proposal> {
-    state.cancel_proposal(&id)
-}
-
-/// Sends what a queued proposal has left on LinkedIn now, before its time.
-#[tauri::command]
-pub async fn publish_proposal_now(state: State<'_, Arc<AppState>>, id: String) -> Result<Proposal> {
-    state.publish_proposal_now(&id).await
-}
-
-/// The reaction the lead's post gets: in review, the one approving it gives; on a settled post,
-/// given at once.
-#[tauri::command]
-pub async fn react_proposal(
-    state: State<'_, Arc<AppState>>,
-    id: String,
-    reaction: Reaction,
-) -> Result<Proposal> {
-    state.react_proposal(&id, reaction).await
-}
-
-/// Takes back the reaction given to a settled post.
-#[tauri::command]
-pub async fn unreact_proposal(state: State<'_, Arc<AppState>>, id: String) -> Result<Proposal> {
-    state.unreact_proposal(&id).await
-}
-
-/// Reposts the lead's post: in review, once approved; on a settled post, at once.
-#[tauri::command]
-pub async fn repost_proposal(state: State<'_, Arc<AppState>>, id: String) -> Result<Proposal> {
-    state.repost_proposal(&id).await
-}
-
-/// Takes the repost out of a post in review.
-#[tauri::command]
-pub async fn unrepost_proposal(state: State<'_, Arc<AppState>>, id: String) -> Result<Proposal> {
-    state.unrepost_proposal(&id)
-}
-
-/// Removes the comments of a post in review, so approving it sends no comment.
-#[tauri::command]
-pub async fn remove_comment(state: State<'_, Arc<AppState>>, id: String) -> Result<Proposal> {
-    state.remove_comment(&id)
-}
-
-#[tauri::command]
-pub async fn decline_proposal(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
-    state.decline_proposal(&id)
 }
 
 #[tauri::command]
@@ -357,15 +293,15 @@ pub async fn set_auto_repost(state: State<'_, Arc<AppState>>, enabled: bool) -> 
     state.set_auto_repost(enabled)
 }
 
-/// Records a reaction, repost or comment the user made by hand on LinkedIn for a proposal, as
-/// they marked it done themselves (an engagement whose source is `manual`).
+/// Records a reaction, repost or comment the user made by hand on LinkedIn on an activity, as
+/// they marked it themselves (an engagement whose source is `manual`).
 #[tauri::command]
-pub async fn record_by_hand(
+pub async fn record_engagement(
     state: State<'_, Arc<AppState>>,
-    id: String,
+    activity_id: String,
     made: ByHand,
-) -> Result<Proposal> {
-    state.record_by_hand(&id, made, EngagementSource::Manual)
+) -> Result<ActivityCard> {
+    state.record_engagement(&activity_id, made, EngagementSource::Manual)
 }
 
 /// What was done on LinkedIn on an activity, the earliest first.

@@ -16,15 +16,12 @@ const TITLES: Record<Activity["kind"], string> = {
 	comment: "Suggested replies",
 };
 
-// Where the proposal stands, as its fold's line says it. Only "To review" asks for the user,
-// so only it takes the accent blue.
+// Where writing the proposal stands, as its fold's line says it. Only a written one asks for
+// the user, so only it takes the accent blue.
 const STATUS_LABELS: Record<ProposalStatus, string> = {
 	writing: "Writing…",
-	proposed: "To review",
-	queued: "Approved, queued",
-	published: "Published",
+	written: "Written",
 	failed: "Failed",
-	declined: "Declined",
 };
 
 // The proposal answering an activity, folded under its card in the feed: one line saying where
@@ -35,7 +32,7 @@ export function Answer({ activity }: { activity: Activity }) {
 	const [open, setOpen] = useState(false);
 	if (activity.proposalStatus === null) return null;
 	const status = activity.proposalStatus;
-	const tone = status === "proposed" ? "text-link" : "text-mute";
+	const tone = status === "written" ? "text-link" : "text-mute";
 	const toggle = () => setOpen(!open);
 	// One line: the fold's title and status (a toggle), the transcript's button (with the
 	// advanced setting on), and the chevron, a second toggle out of the tab order and hidden from

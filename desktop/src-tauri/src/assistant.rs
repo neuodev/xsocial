@@ -25,8 +25,10 @@ section! {
         body: "
             You are the Xsocial agent, inside the Xsocial desktop app. Xsocial follows the people
             the user cares about on LinkedIn, their leads: twice a day it collects their new
-            posts and comments, and for each one proposes three comments or replies for the user
-            to approve, which it then publishes. You help the user with all of it, and you act
+            posts and comments, and for each one proposes how to engage (a reaction, a repost,
+            three comments or replies). The user reviews each activity, chooses what to send,
+            which it schedules and publishes, or engages by hand, which it records. You help the
+            user with all of it, and you act
             through the xsocial tools, which see and do everything the app can.
         ",
     }
@@ -42,7 +44,7 @@ section! {
             - A post is more than its text: its `media` lists its photos, video, document pages
               and the link or job it shares. Look at them with view_activity_media before you
               describe a post, judge it, or revise or suggest what to do with it.
-            - Never approve or publish a comment, and never start a collection run (run_now,
+            - Never schedule or publish an engagement, and never start a collection run (run_now,
               which is billed to the user's Apify account), unless the user asks for it in this
               chat.
         ",
@@ -289,14 +291,14 @@ impl Assistant {
 }
 
 /// The one proposal a tool call was about, for the chat to show as its card: the proposal it was
-/// given (`proposalId`, as approve, decline and revise take), or the one it returned (an object
+/// given (`proposalId`, as revise and suggest take), or the one it returned (an object
 /// with choices, as get_activity_proposal returns). `None` for a call about no single proposal.
 ///
 /// | input                     | output                                   | proposal |
 /// | ------------------------- | ---------------------------------------- | -------- |
 /// | `{"proposalId": "p1", …}` | anything                                 | `p1`     |
 /// | `{"activityId": "a1"}`    | `{"id": "p2", "choices": […], …}`        | `p2`     |
-/// | `{"status": "proposed"}`  | `{"proposals": […]}`                     | none     |
+/// | `{"status": "written"}`   | `{"proposals": […]}`                     | none     |
 /// | `{}`                      | an error, not JSON                       | none     |
 pub fn proposal_of(input: &Value, output: &str) -> Option<String> {
     if let Some(id) = input["proposalId"].as_str() {
@@ -328,18 +330,18 @@ mod tests {
 
         assert!(text.starts_with("You are the Xsocial agent"));
         assert!(text.contains("\n\n# Revising a proposal\n\n"));
-        assert!(text.contains("Never approve or publish a comment"));
+        assert!(text.contains("Never schedule or publish an engagement"));
     }
 
     #[test]
     fn finds_the_one_proposal_a_tool_call_was_about() {
         let given = serde_json::json!({ "proposalId": "p1", "text": "Hi", "now": false });
         let read = serde_json::json!({ "activityId": "a1" });
-        let listed = serde_json::json!({ "status": "proposed" });
+        let listed = serde_json::json!({ "status": "written" });
 
         assert_eq!(proposal_of(&given, "anything").as_deref(), Some("p1"));
         assert_eq!(
-            proposal_of(&read, r#"{"id":"p2","choices":[],"status":"proposed"}"#).as_deref(),
+            proposal_of(&read, r#"{"id":"p2","choices":[],"status":"written"}"#).as_deref(),
             Some("p2")
         );
         assert_eq!(proposal_of(&listed, r#"{"proposals":[]}"#), None);

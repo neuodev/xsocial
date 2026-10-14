@@ -14,7 +14,7 @@ import {
 import { AgentIcon } from "@/components/agent/icon";
 import { type Draft, engageOf, isEmpty, suggested } from "@/components/feed/engage";
 import { Choices } from "@/components/proposals/choices";
-import { Suggestion } from "@/components/proposals/engage";
+import { Suggestion } from "@/components/proposals/suggestion";
 import { leadLabel, shortDate } from "@/format";
 import { useAgent } from "@/hooks/agent";
 

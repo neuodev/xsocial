@@ -1,0 +1,436 @@
+import type {
+	Activity,
+	ActivityCard,
+	Choice,
+	Engagement,
+	EngagementSource,
+	Reaction,
+	Schedule,
+} from "@xsocial/common";
+import { Avatar, Button, Clamped, IconButton, Notice, REACTION_LOOKS } from "@xsocial/ui";
+import { Check, Copy, ExternalLink, MessageSquare, Repeat2 } from "lucide-react";
+import { type ReactNode, useState } from "react";
+
+import { type Step, steps } from "@/panel/review/steps";
+
+const when = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+// How long "Copied" shows on a copy button after it was pressed.
+const COPIED_FOR = 2000;
+
+type CardProps = {
+	card: ActivityCard;
+	done: (activityId: string) => Promise<string | null>;
+};
+
+// One activity to review, as a to-do for the user on LinkedIn, read top to bottom:
+//
+//   (avatar) Jane Doe · Posted 12 Oct 2026, 09:14                 [↗]
+//   the post (or the comment, under the post it is on)
+//   what it is about, in a line or two
+//   ─ why Xsocial suggests what it does, then the steps: react, repost, comment or reply, each
+//     comment to copy, each step checked once done
+//   ─ Scheduled: what the app will send for it
+//   ─ Done on LinkedIn: what was done, by whom
+//                                                              [✓ Done]
+//
+// The icon opens the post in the tab beside the panel; Done takes the activity off the list.
+export function Card({ card, done }: CardProps) {
+	const { activity } = card;
+	const [error, setError] = useState<string | null>(null);
+	const [marking, setMarking] = useState(false);
+
+	async function markDone() {
+		setMarking(true);
+		setError(await done(activity.id));
+		setMarking(false);
+	}
+
+	return (
+		<li className="flex flex-col gap-3 rounded-md border border-hairline bg-canvas-elevated p-4">
+			<div className="flex items-start gap-2">
+				<Lead activity={activity} />
+				<Open url={activity.url} />
+			</div>
+			<Answered activity={activity} />
+			<Summary summary={activity.summary} />
+			<Suggested card={card} />
+			<Scheduled schedules={card.schedules} />
+			<Engaged engagements={card.engagements} />
+			<Failure error={error} />
+			<div className="flex justify-end">
+				<Button variant="primary" disabled={marking} onClick={markDone}>
+					<span className="flex items-center gap-1.5">
+						<Check className="size-4" aria-hidden="true" />
+						Done
+					</span>
+				</Button>
+			</div>
+		</li>
+	);
+}
+
+// The lead whose post or comment it is, and when they wrote it.
+function Lead({ activity }: { activity: Activity }) {
+	const name = activity.leadName ?? activity.leadUrl;
+	return (
+		<div className="flex min-w-0 flex-1 items-center gap-3">
+			<Avatar label={name} url={activity.leadPicture} size="md" />
+			<div className="min-w-0 flex-1">
+				<p className="truncate text-label-sm text-ink">
+					<bdi>{name}</bdi>
+				</p>
+				<Written activity={activity} />
+			</div>
+		</div>
+	);
+}
+
+function Written({ activity }: { activity: Activity }) {
+	const verb = activity.kind === "post" ? "Posted" : "Commented";
+	if (activity.occurredAt === null) return <p className="text-body-sm text-mute">{verb}</p>;
+	return (
+		<p className="text-body-sm text-mute">
+			{verb} {when.format(activity.occurredAt)}
+		</p>
+	);
+}
+
+// Opens the post (or the comment) in the tab beside the panel, so the panel stays open on it.
+function Open({ url }: { url: string }) {
+	async function open() {
+		const tab = (await chrome.tabs.query({ active: true, currentWindow: true })).at(0);
+		if (tab?.id === undefined) {
+			await chrome.tabs.create({ url });
+			return;
+		}
+		await chrome.tabs.update(tab.id, { url });
+	}
+	return (
+		<IconButton
+			label="Open on LinkedIn"
+			icon={<ExternalLink className="size-4" aria-hidden="true" />}
+			tone="outline"
+			onClick={open}
+		/>
+	);
+}
+
+// What the user reviews: the lead's post, or their comment under the post it is on.
+function Answered({ activity }: { activity: Activity }) {
+	return (
+		<div className="flex flex-col gap-2">
+			<OnPost activity={activity} />
+			<Text text={activity.text} />
+		</div>
+	);
+}
+
+// For a comment, the post it is on, quieter, so the lead's own words stand out below it.
+function OnPost({ activity }: { activity: Activity }) {
+	const target = activity.target;
+	if (activity.kind !== "comment" || !target?.text) return null;
+	return (
+		<div className="border-hairline border-s-2 ps-3">
+			<p className="text-body-sm text-mute">{onWhose(target.author)}</p>
+			<Clamped text={target.text} lines={3} className="text-body-sm text-mute" />
+		</div>
+	);
+}
+
+// Whose post the comment is on: "On Acme's post:", or "On a post:" when its author is unknown.
+function onWhose(author: string | null): string {
+	if (author === null) return "On a post:";
+	return `On ${author}'s post:`;
+}
+
+function Text({ text }: { text: string | null }) {
+	if (!text) return null;
+	return <Clamped text={text} lines={3} className="text-body-md text-ink" />;
+}
+
+// What a post is about, written with its proposal; none for a comment.
+function Summary({ summary }: { summary: string | null }) {
+	if (summary === null) return null;
+	return (
+		<p dir="auto" className="rounded-sm bg-hairline-soft p-3 text-body-sm text-ink">
+			{summary}
+		</p>
+	);
+}
+
+// A section of the card below a hairline, titled like the window's.
+function Section({ title, children }: { title: string; children: ReactNode }) {
+	return (
+		<section className="flex flex-col gap-2 border-hairline border-t pt-3">
+			<h3 className="font-mono text-eyebrow text-mute uppercase">{title}</h3>
+			{children}
+		</section>
+	);
+}
+
+// What Xsocial suggests, and why, as steps; nothing while it proposed nothing.
+function Suggested({ card }: { card: ActivityCard }) {
+	const todo = steps(card);
+	if (todo.length === 0) return null;
+	return (
+		<Section title="Xsocial suggests">
+			<Reason reason={card.proposal?.suggestion?.reason} />
+			<ol className="flex flex-col gap-3">
+				{todo.map((step) => (
+					<StepItem key={step.kind} step={step} />
+				))}
+			</ol>
+		</Section>
+	);
+}
+
+// Why Xsocial suggests what it does, in a line.
+function Reason({ reason }: { reason: string | undefined }) {
+	if (!reason) return null;
+	return (
+		<p dir="auto" className="text-body-sm text-mute">
+			{reason}
+		</p>
+	);
+}
+
+function StepItem({ step }: { step: Step }) {
+	if (step.kind === "react") return <ReactStep reaction={step.reaction} done={step.done} />;
+	if (step.kind === "repost") return <RepostStep done={step.done} />;
+	return <CommentStep kind={step.kind} choices={step.choices} done={step.done} />;
+}
+
+function ReactStep({ reaction, done }: { reaction: Reaction; done: boolean }) {
+	const { label, Icon } = REACTION_LOOKS[reaction];
+	return (
+		<li className="flex items-center gap-2 text-label-sm text-ink">
+			<Icon className="size-4 text-link" aria-hidden="true" />
+			React with {label}
+			<DoneMark done={done} />
+		</li>
+	);
+}
+
+function RepostStep({ done }: { done: boolean }) {
+	return (
+		<li className="flex items-center gap-2 text-label-sm text-ink">
+			<Repeat2 className="size-4 text-link" aria-hidden="true" />
+			Repost it
+			<DoneMark done={done} />
+		</li>
+	);
+}
+
+// The comment to write, or the reply: Claude's choices, each to copy and paste on LinkedIn.
+function CommentStep({
+	kind,
+	choices,
+	done,
+}: {
+	kind: "comment" | "reply";
+	choices: Choice[];
+	done: boolean;
+}) {
+	const title = kind === "comment" ? "Comment with one of these" : "Reply with one of these";
+	return (
+		<li className="flex flex-col gap-2">
+			<p className="flex items-center gap-2 text-label-sm text-ink">
+				<MessageSquare className="size-4 text-link" aria-hidden="true" />
+				{title}
+				<DoneMark done={done} />
+			</p>
+			<ul className="flex flex-col gap-2">
+				{choices.map((choice) => (
+					<ChoiceItem key={choice.id} choice={choice} />
+				))}
+			</ul>
+		</li>
+	);
+}
+
+// One of Claude's comments, its reason under it, and a button to copy it.
+function ChoiceItem({ choice }: { choice: Choice }) {
+	return (
+		<li className="flex items-start gap-2 rounded-sm border border-hairline p-3">
+			<div className="flex min-w-0 flex-1 flex-col gap-1">
+				<p dir="auto" className="whitespace-pre-line text-body-md text-ink">
+					{choice.text}
+				</p>
+				<p dir="auto" className="flex items-center gap-2 text-body-sm text-mute">
+					<Pick pick={choice.pick} />
+					{choice.reason}
+				</p>
+			</div>
+			<CopyButton text={choice.text} />
+		</li>
+	);
+}
+
+function Pick({ pick }: { pick: boolean }) {
+	if (!pick) return null;
+	return (
+		<span className="shrink-0 rounded-full bg-link-soft px-2 font-mono text-eyebrow text-link-deep uppercase">
+			My pick
+		</span>
+	);
+}
+
+// Copies a comment to paste on LinkedIn; a check for a moment once it is copied.
+function CopyButton({ text }: { text: string }) {
+	const [copied, setCopied] = useState(false);
+	async function copy() {
+		await navigator.clipboard.writeText(text);
+		setCopied(true);
+		setTimeout(() => setCopied(false), COPIED_FOR);
+	}
+	return (
+		<IconButton
+			label={copied ? "Copied" : "Copy"}
+			icon={<CopyIcon copied={copied} />}
+			tone="outline"
+			onClick={copy}
+		/>
+	);
+}
+
+function CopyIcon({ copied }: { copied: boolean }) {
+	if (copied) return <Check className="size-4" aria-hidden="true" />;
+	return <Copy className="size-4" aria-hidden="true" />;
+}
+
+// A check after a step an engagement shows done.
+function DoneMark({ done }: { done: boolean }) {
+	if (!done) return null;
+	return (
+		<span className="flex items-center gap-1 text-body-sm text-link">
+			<Check className="size-4" aria-hidden="true" />
+			Done
+		</span>
+	);
+}
+
+// What the app will send for the activity through Publora, or failed to. One sent shows under
+// Done on LinkedIn instead, and a cancelled one never goes out, so both are left out.
+function Scheduled({ schedules }: { schedules: Schedule[] }) {
+	const waiting = schedules.filter(
+		(schedule) => schedule.status !== "done" && schedule.status !== "cancelled",
+	);
+	if (waiting.length === 0) return null;
+	return (
+		<Section title="Scheduled">
+			<ul className="flex flex-col gap-2">
+				{waiting.map((schedule) => (
+					<ScheduleItem key={schedule.id} schedule={schedule} />
+				))}
+			</ul>
+		</Section>
+	);
+}
+
+function ScheduleItem({ schedule }: { schedule: Schedule }) {
+	return (
+		<li className="flex items-start gap-2">
+			<PartIcon of={schedule} />
+			<div className="flex min-w-0 flex-1 flex-col gap-1">
+				<Part of={schedule} reacted="Reacts with" reposted="Reposts it" />
+				<Standing schedule={schedule} />
+			</div>
+		</li>
+	);
+}
+
+// Where a schedule stands:
+//
+// | status    | reads                          |
+// | --------- | ------------------------------ |
+// | scheduled | "Due 14 Oct 2026, 11:20"       |
+// | sending   | "Sending now…"                 |
+// | failed    | "Failed: Publora is down"      |
+function Standing({ schedule }: { schedule: Schedule }) {
+	if (schedule.status === "failed") {
+		return <span className="text-body-sm text-error">Failed: {schedule.error}</span>;
+	}
+	if (schedule.status === "sending") {
+		return <span className="text-body-sm text-mute">Sending now…</span>;
+	}
+	return <span className="text-body-sm text-mute">Due {when.format(schedule.dueAt)}</span>;
+}
+
+// Who made an engagement, as its line says it: the app through Publora, or the user by hand, as
+// something told the app.
+const SOURCES: Record<EngagementSource, string> = {
+	schedule: "by Xsocial",
+	extension: "by you, seen by the extension",
+	claude: "by you, as you told Xsocial",
+	manual: "by you, marked done",
+};
+
+// What was done on LinkedIn on the activity, the earliest first, one line each:
+//
+//   👍 Reacted with Like
+//      by you, seen by the extension · 14 Oct 2026, 09:30
+//
+// A reaction taken back since stays, struck through.
+function Engaged({ engagements }: { engagements: Engagement[] }) {
+	if (engagements.length === 0) return null;
+	return (
+		<Section title="Done on LinkedIn">
+			<ul className="flex flex-col gap-2">
+				{engagements.map((engagement) => (
+					<EngagementItem key={engagement.id} engagement={engagement} />
+				))}
+			</ul>
+		</Section>
+	);
+}
+
+function EngagementItem({ engagement }: { engagement: Engagement }) {
+	const taken = engagement.undoneAt === null ? "" : "line-through opacity-60";
+	return (
+		<li className={`flex items-start gap-2 ${taken}`}>
+			<PartIcon of={engagement} />
+			<div className="flex min-w-0 flex-1 flex-col gap-1">
+				<Part of={engagement} reacted="Reacted with" reposted="Reposted it" />
+				<span className="text-body-sm text-mute">
+					{SOURCES[engagement.source]} · {when.format(engagement.madeAt)}
+				</span>
+			</div>
+		</li>
+	);
+}
+
+// A schedule or an engagement: what each is, tagged by its part.
+type Made = Schedule | Engagement;
+
+function PartIcon({ of }: { of: Made }) {
+	const className = "mt-0.5 size-4 shrink-0 text-mute";
+	if (of.part === "reaction") {
+		const { Icon } = REACTION_LOOKS[of.reaction];
+		return <Icon aria-hidden="true" className={className} />;
+	}
+	if (of.part === "repost") return <Repeat2 aria-hidden="true" className={className} />;
+	return <MessageSquare aria-hidden="true" className={className} />;
+}
+
+// "Reacted with Like" (or "Reacts with Like"), the repost's words, or the comment's own words.
+function Part({ of, reacted, reposted }: { of: Made; reacted: string; reposted: string }) {
+	if (of.part === "reaction") {
+		return (
+			<span className="text-body-md text-ink">
+				{reacted} {REACTION_LOOKS[of.reaction].label}
+			</span>
+		);
+	}
+	if (of.part === "repost") return <span className="text-body-md text-ink">{reposted}</span>;
+	return <Clamped text={of.text} lines={3} className="text-body-md text-ink" />;
+}
+
+function Failure({ error }: { error: string | null }) {
+	if (!error) return null;
+	return (
+		<Notice tone="warning" title="Could not mark it done">
+			{error}
+		</Notice>
+	);
+}

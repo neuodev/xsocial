@@ -4,8 +4,8 @@
 //! answers.
 //!
 //! Claude sees the whole picture, not just the one activity: the lead's recent activity, what
-//! the user's notes about this lead ([`crate::models::notes`]), and what the user approved
-//! for them before. The prompt is split the way Claude Code takes it:
+//! the user's notes about this lead ([`crate::models::notes`]), and the comments made on their
+//! activities before (engagements, [`crate::models::engagements`]). The prompt is split the way Claude Code takes it:
 //!
 //! - the system prompt ([`system`]): who Claude is and how it answers, the same for every
 //!   proposal;
@@ -37,7 +37,8 @@ use crate::prompt::{Section, compose, render, section};
 /// few hundred characters, so at most about 15,000 characters).
 const HISTORY: u32 = 40;
 
-/// How many of the comments the user approved for the lead before Claude sees, as examples.
+/// How many of the comments made on the lead's activities before Claude sees, as examples:
+/// engagements, what was actually sent, whoever sent it.
 const APPROVED: u32 = 10;
 
 // The system prompt, the same for every proposal.
@@ -219,7 +220,7 @@ section! {
 
 section! {
     struct Approved<'a> {
-        title: "What the user approved for this lead before",
+        title: "What the user commented to this lead before",
         body: "
             {texts}
         ",
@@ -381,8 +382,8 @@ pub struct Context<'a> {
     pub approved: &'a [String],
 }
 
-/// The question for one proposal: the lead, what the user taught Claude about them, what they
-/// approved before, the lead's recent activity, and the activity to answer.
+/// The question for one proposal: the lead, what the user taught Claude about them, the comments
+/// made on their activities before, the lead's recent activity, and the activity to answer.
 pub fn question(context: &Context) -> String {
     let activity = context.activity;
     let name = lead_name(activity);
@@ -1038,8 +1039,8 @@ pub async fn write(db: &Database, knowledge: &Knowledge, proposal_id: &str) -> R
         .collect();
     let notes = db.notes().for_lead(&activity.lead_id)?;
     let approved = db
-        .proposals()
-        .approved_for_lead(&activity.lead_id, APPROVED)?;
+        .engagements()
+        .comments_for_lead(&activity.lead_id, APPROVED)?;
 
     let instructions = db.settings().instructions()?;
     let summary = knowledge.summary().map_err(Error::Knowledge)?;
@@ -1147,10 +1148,9 @@ pub fn auto_parts(suggestion: Option<&Suggestion>, auto: Auto) -> Vec<Part> {
     .collect()
 }
 
-/// Plans `parts` of a post in review for the app to make on its own, each in the next slot of
-/// the paced queue, in order, on the first day its lead is under the daily limit (Settings).
-/// Used when a post is written, and when the user, in review, asks for a repost while
-/// auto-reposting is on.
+/// Plans `parts` of a written post for the app to make on its own (auto-react, auto-repost) as
+/// schedules, each in the next slot of the paced queue, in order, on the first day its lead is
+/// under the daily limit (Settings). Used once, when the post's proposal is written.
 pub fn plan_on_its_own(db: &Database, proposal_id: &str, parts: &[Part]) -> rusqlite::Result<()> {
     let limit = db.settings().daily_limit()?;
     let slots = db
@@ -1302,7 +1302,7 @@ mod tests {
              Jane Doe, https://www.linkedin.com/in/jane-doe\n\n\
              # What the user taught you about this lead\n\n\
              - Keep it short.\n\n\
-             # What the user approved for this lead before\n\n\
+             # What the user commented to this lead before\n\n\
              - Which roles?\n\n\
              # Their recent activity\n\n\
              Newest first, besides the one you answer:\n\

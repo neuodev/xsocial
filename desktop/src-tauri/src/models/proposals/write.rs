@@ -1,12 +1,11 @@
 //! What the writer does (src/engagement.rs, src/writer.rs): opening a proposal for each new post
 //! and comment, storing what Claude suggests and writes, and recording a failure. Retrying a
-//! failed proposal, which the user asks for, sends it back to the writer or to the queue.
+//! failed proposal, which the user asks for, sends it back to the writer.
 
 use rusqlite::{Transaction, params};
 
-use super::{Kind, Proposals, Suggestion, Written};
+use super::{Action, Kind, Proposals, Suggestion, Written};
 use crate::db::{new_id, now};
-use crate::models::schedules;
 
 impl Proposals<'_> {
     /// Starts a proposal for an activity, waiting to be written. `None` when the activity
@@ -21,7 +20,6 @@ impl Proposals<'_> {
              ON CONFLICT (activity_id) DO NOTHING",
             params![id, activity_id, kind, now()],
         )?;
-        // Read back as every proposal is, with what was done on its activity (read.rs).
         if opened == 0 {
             return Ok(None);
         }
@@ -66,20 +64,14 @@ impl Proposals<'_> {
         Ok(opened)
     }
 
-    /// Records what Claude suggests doing with a post, and why, and makes it what the proposal
-    /// will do: its reaction, and a repost when it suggests one. Stored as it is written, before
-    /// its choices are proposed, as the post's summary is.
-    ///
-    /// | suggestion          | planned reaction | planned repost |
-    /// | ------------------- | ---------------- | -------------- |
-    /// | celebrate, `none`   | celebrate        | no             |
-    /// | like, `repost`      | like             | yes            |
-    /// | like, `comment`     | like             | no             |
+    /// Records what Claude suggests doing with a post, and why: stored as it is written, before
+    /// its choices are proposed, as the post's summary is. Also how Claude replaces it when the
+    /// user asks it to in a chat. False for an unknown id.
     pub fn suggest(&self, id: &str, suggestion: &Suggestion) -> rusqlite::Result<bool> {
         let changed = self.db.connection().execute(
             "UPDATE proposals
              SET suggested_reaction = ?2, suggested_action = ?3, suggestion_reason = ?4,
-                 planned_reaction = ?2, planned_repost = ?3 = 'repost', updated_at = ?5
+                 updated_at = ?5
              WHERE id = ?1",
             params![
                 id,
@@ -92,15 +84,50 @@ impl Proposals<'_> {
         Ok(changed == 1)
     }
 
-    /// Stores Claude's choices for a proposal being written, replacing any it had, and puts it
-    /// before the user. No choices for a post Claude suggests no comment on. False when the
-    /// proposal is not being written (the user declined it meanwhile). One transaction, so the
-    /// user never sees half of them.
+    /// Replaces what Claude suggests doing with a written post, as the user asked it to in a chat
+    /// (e.g. "no comments on reposts"). A suggestion other than commenting removes the comments,
+    /// which it no longer suggests. False when the proposal is not a written post.
+    ///
+    /// | kind      | status    | action             | result                          |
+    /// | --------- | --------- | ------------------ | ------------------------------- |
+    /// | `comment` | `written` | `comment`          | true, replaced, choices kept    |
+    /// | `comment` | `written` | `none` or `repost` | true, replaced, choices removed |
+    /// | `comment` | other     | any                | false, unchanged                |
+    /// | `reply`   | any       | any                | false, unchanged                |
+    pub fn resuggest(&self, id: &str, suggestion: &Suggestion) -> rusqlite::Result<bool> {
+        let mut connection = self.db.connection();
+        let transaction = connection.transaction()?;
+        let changed = transaction.execute(
+            "UPDATE proposals
+             SET suggested_reaction = ?2, suggested_action = ?3, suggestion_reason = ?4,
+                 updated_at = ?5
+             WHERE id = ?1 AND status = 'written' AND kind = 'comment'",
+            params![
+                id,
+                suggestion.reaction,
+                suggestion.action,
+                suggestion.reason,
+                now()
+            ],
+        )?;
+        if changed == 0 {
+            return Ok(false);
+        }
+        if suggestion.action != Action::Comment {
+            transaction.execute("DELETE FROM choices WHERE proposal_id = ?1", [id])?;
+        }
+        transaction.commit()?;
+        Ok(true)
+    }
+
+    /// Stores Claude's choices for a proposal being written, replacing any it had: it is
+    /// written. No choices for a post Claude suggests no comment on. False when the proposal is
+    /// not being written. One transaction, so the user never sees half of them.
     pub fn propose(&self, id: &str, choices: &[Written]) -> rusqlite::Result<bool> {
         let mut connection = self.db.connection();
         let transaction = connection.transaction()?;
         let changed = transaction.execute(
-            "UPDATE proposals SET status = 'proposed', error = NULL, updated_at = ?2
+            "UPDATE proposals SET status = 'written', error = NULL, updated_at = ?2
              WHERE id = ?1 AND status = 'writing'",
             params![id, now()],
         )?;
@@ -112,15 +139,15 @@ impl Proposals<'_> {
         Ok(true)
     }
 
-    /// Replaces the choices of a proposal waiting for the user with ones Claude rewrote while
-    /// revising it with them; for a post without comments, it gives it some again. False when it
-    /// is not waiting for the user (approved or declined meanwhile). One transaction, so the
-    /// user never sees half of them.
+    /// Replaces the choices of a written proposal with ones Claude rewrote while revising it with
+    /// the user; for a post without comments, it gives it some again. False when it is not
+    /// written (still being written, or failed). One transaction, so the user never sees half of
+    /// them.
     pub fn revise(&self, id: &str, choices: &[Written]) -> rusqlite::Result<bool> {
         let mut connection = self.db.connection();
         let transaction = connection.transaction()?;
         let changed = transaction.execute(
-            "UPDATE proposals SET updated_at = ?2 WHERE id = ?1 AND status = 'proposed'",
+            "UPDATE proposals SET updated_at = ?2 WHERE id = ?1 AND status = 'written'",
             params![id, now()],
         )?;
         if changed == 0 {
@@ -131,57 +158,27 @@ impl Proposals<'_> {
         Ok(true)
     }
 
-    /// Records why a proposal could not be written, or why an approved part of it could not be
-    /// made (its schedule failed with it, models::schedules). False when it is neither being
-    /// written nor queued: a part the app makes on its own for a post in review only fails its
-    /// schedule, and the post stays in review.
+    /// Records why a proposal could not be written. False when it is not being written. A
+    /// schedule that fails to go out fails on its own (models::schedules): the proposal is not
+    /// what failed.
     pub fn fail(&self, id: &str, error: &str) -> rusqlite::Result<bool> {
         let changed = self.db.connection().execute(
             "UPDATE proposals SET status = 'failed', error = ?2, updated_at = ?3
-             WHERE id = ?1 AND status IN ('writing', 'queued')",
+             WHERE id = ?1 AND status = 'writing'",
             params![id, error, now()],
         )?;
         Ok(changed == 1)
     }
 
-    /// Tries a failed proposal again, from the step that failed: writing, when nothing of it was
-    /// approved; the queue, when it was, where each part whose schedule failed is scheduled
-    /// again at its time (models::schedules, `reschedule_failed`), so it goes out next. A part
-    /// made before the failure is not scheduled any more, so it is not made twice. False when
-    /// it has not failed.
-    ///
-    /// | failed while                          | scheduled after       | back to   |
-    /// | ------------------------------------- | --------------------- | --------- |
-    /// | being written                         | nothing               | `writing` |
-    /// | publishing its comment                | the comment, again    | `queued`  |
-    /// | reacting, for a post with no comment  | the reaction, again   | `queued`  |
+    /// Tries writing a failed proposal again: back to `writing`, its error cleared, for the
+    /// writer to take. False when it has not failed.
     pub fn retry(&self, id: &str) -> rusqlite::Result<bool> {
-        let mut connection = self.db.connection();
-        let transaction = connection.transaction()?;
-        let failed: bool = transaction.query_row(
-            "SELECT EXISTS (SELECT 1 FROM proposals WHERE id = ?1 AND status = 'failed')",
-            [id],
-            |row| row.get(0),
-        )?;
-        if !failed {
-            return Ok(false);
-        }
-        schedules::reschedule_failed(&transaction, id)?;
-        transaction.execute(
-            "UPDATE proposals
-             SET status = CASE
-                     WHEN EXISTS (
-                         SELECT 1 FROM schedules
-                         WHERE proposal_id = ?1 AND status IN ('scheduled', 'sending'))
-                         THEN 'queued'
-                     ELSE 'writing'
-                 END,
-                 error = NULL, updated_at = ?2
-             WHERE id = ?1",
+        let changed = self.db.connection().execute(
+            "UPDATE proposals SET status = 'writing', error = NULL, updated_at = ?2
+             WHERE id = ?1 AND status = 'failed'",
             params![id, now()],
         )?;
-        transaction.commit()?;
-        Ok(true)
+        Ok(changed == 1)
     }
 }
 
@@ -217,9 +214,9 @@ mod tests {
     use crate::db::Database;
     use crate::models::activities::{Found, Kind as ActivityKind, Target};
     use crate::models::proposals::fixtures::{
-        being_written, comment_at, get, in_review, suggestion, with_post, written,
+        being_written, get, suggestion, with_post, written, written_post,
     };
-    use crate::models::proposals::{Action, Approval, Kind, Part, Reaction, Status};
+    use crate::models::proposals::{Action, Kind, Reaction, Status};
     use crate::models::scrapes::Source;
 
     #[test]
@@ -287,23 +284,40 @@ mod tests {
     }
 
     #[test]
-    fn stores_what_claude_suggests_and_makes_it_what_the_post_will_get() {
+    fn stores_what_claude_suggests() {
         let db = Database::open_in_memory().unwrap();
         let id = being_written(&db);
         assert_eq!(get(&db, &id).suggestion, None);
 
-        // Each one goes in and comes back as it was; only a repost is planned to be reposted.
-        for (suggested, repost) in [
-            (suggestion(Reaction::Celebrate, Action::None), false),
-            (suggestion(Reaction::Like, Action::Repost), true),
-            (suggestion(Reaction::Insightful, Action::Comment), false),
+        // Each one goes in and comes back as it was.
+        for suggested in [
+            suggestion(Reaction::Celebrate, Action::None),
+            suggestion(Reaction::Like, Action::Repost),
+            suggestion(Reaction::Insightful, Action::Comment),
         ] {
             assert!(db.proposals().suggest(&id, &suggested).unwrap());
-            let stored = get(&db, &id);
-            assert_eq!(stored.planned_reaction, Some(suggested.reaction));
-            assert_eq!(stored.planned_repost, repost);
-            assert_eq!(stored.suggestion, Some(suggested));
+            assert_eq!(get(&db, &id).suggestion, Some(suggested));
         }
+    }
+
+    #[test]
+    fn resuggests_only_a_written_post_dropping_comments_it_no_longer_suggests() {
+        let db = Database::open_in_memory().unwrap();
+        let id = being_written(&db);
+        let comment = suggestion(Reaction::Like, Action::Comment);
+
+        // Still being written: not Claude's to change yet.
+        assert!(!db.proposals().resuggest(&id, &comment).unwrap());
+        db.proposals().propose(&id, &[written("a", true)]).unwrap();
+
+        assert!(db.proposals().resuggest(&id, &comment).unwrap());
+        assert_eq!(get(&db, &id).choices.len(), 1);
+
+        let repost = suggestion(Reaction::Insightful, Action::Repost);
+        assert!(db.proposals().resuggest(&id, &repost).unwrap());
+        let resuggested = get(&db, &id);
+        assert!(resuggested.choices.is_empty());
+        assert_eq!(resuggested.suggestion, Some(repost));
     }
 
     #[test]
@@ -321,7 +335,7 @@ mod tests {
 
         assert!(stored);
         let proposal = get(&db, &id);
-        assert_eq!(proposal.status, Status::Proposed);
+        assert_eq!(proposal.status, Status::Written);
         let summary: Vec<(i64, &str, bool)> = proposal
             .choices
             .iter()
@@ -332,13 +346,13 @@ mod tests {
     }
 
     #[test]
-    fn puts_a_post_before_the_user_without_comments() {
+    fn writes_a_post_without_comments() {
         let db = Database::open_in_memory().unwrap();
 
-        let id = in_review(&db, Reaction::Like, Action::None);
+        let id = written_post(&db, Reaction::Like, Action::None);
 
         let proposal = get(&db, &id);
-        assert_eq!(proposal.status, Status::Proposed);
+        assert_eq!(proposal.status, Status::Written);
         assert!(proposal.choices.is_empty());
     }
 
@@ -359,22 +373,21 @@ mod tests {
     }
 
     #[test]
-    fn does_not_propose_what_the_user_already_declined() {
+    fn does_not_propose_what_failed_to_be_written() {
         let db = Database::open_in_memory().unwrap();
         let id = being_written(&db);
         db.proposals()
             .fail(&id, "Claude Code is not installed")
             .unwrap();
-        assert!(db.proposals().decline(&id).unwrap());
 
         let stored = db.proposals().propose(&id, &[written("a", true)]);
 
         assert!(!stored.unwrap());
-        assert_eq!(get(&db, &id).status, Status::Declined);
+        assert_eq!(get(&db, &id).status, Status::Failed);
     }
 
     #[test]
-    fn revises_only_what_waits_for_the_user() {
+    fn revises_only_what_is_written() {
         let db = Database::open_in_memory().unwrap();
         let id = being_written(&db);
         assert!(!db.proposals().revise(&id, &[written("x", true)]).unwrap());
@@ -395,15 +408,13 @@ mod tests {
             .map(|choice| (choice.text.as_str(), choice.pick))
             .collect();
         assert_eq!(texts, [("c", false), ("d", true)]);
-        assert_eq!(revised.status, Status::Proposed);
-        db.proposals().decline(&id).unwrap();
-        assert!(!db.proposals().revise(&id, &[written("e", true)]).unwrap());
+        assert_eq!(revised.status, Status::Written);
     }
 
     #[test]
     fn gives_a_post_without_comments_some_again_when_revised() {
         let db = Database::open_in_memory().unwrap();
-        let id = in_review(&db, Reaction::Like, Action::None);
+        let id = written_post(&db, Reaction::Like, Action::None);
 
         assert!(db.proposals().revise(&id, &[written("a", true)]).unwrap());
 
@@ -424,7 +435,7 @@ mod tests {
     }
 
     #[test]
-    fn retries_from_the_step_that_failed() {
+    fn retries_writing_what_failed() {
         let db = Database::open_in_memory().unwrap();
         let id = being_written(&db);
 
@@ -434,23 +445,8 @@ mod tests {
         let retried = get(&db, &id);
         assert_eq!((retried.status, retried.error), (Status::Writing, None));
 
-        // Its comment failed to publish: back to the queue.
+        // A written one cannot fail: what goes wrong after is its schedules'.
         db.proposals().propose(&id, &[written("a", true)]).unwrap();
-        db.proposals().approve(&id, &comment_at("a", 5)).unwrap();
-        db.proposals().fail(&id, "Publora is down").unwrap();
-        assert!(db.proposals().retry(&id).unwrap());
-        assert_eq!(get(&db, &id).status, Status::Queued);
-
-        // A post approved for its reaction alone, which failed: back to the queue too.
-        let like = in_review(&db, Reaction::Like, Action::None);
-        let reaction = Approval {
-            comment: None,
-            reaction_at: Some(5),
-            repost_at: None,
-        };
-        db.proposals().approve(&like, &reaction).unwrap();
-        db.proposals().fail(&like, "Publora is down").unwrap();
-        assert!(db.proposals().retry(&like).unwrap());
-        assert_eq!(get(&db, &like).pending(), [Part::Reaction]);
+        assert!(!db.proposals().fail(&id, "Publora is down").unwrap());
     }
 }

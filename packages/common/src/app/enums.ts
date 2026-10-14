@@ -11,15 +11,9 @@ export type Kind = (typeof KINDS)[number];
 export const REACTIONS = ["like", "celebrate", "support", "love", "insightful", "funny"] as const;
 export type Reaction = (typeof REACTIONS)[number];
 
-// Where a proposal stands; mirrors `Status` in src-tauri/src/models/proposals/kinds.rs.
-export const PROPOSAL_STATUSES = [
-	"writing",
-	"proposed",
-	"declined",
-	"queued",
-	"published",
-	"failed",
-] as const;
+// Where writing a proposal stands: being written, written, or failed to be written. Nothing the
+// user does changes it. Mirrors `Status` in src-tauri/src/models/proposals/kinds.rs.
+export const PROPOSAL_STATUSES = ["writing", "written", "failed"] as const;
 export type ProposalStatus = (typeof PROPOSAL_STATUSES)[number];
 
 // Where the app learned of an engagement: it made it through Publora (`schedule`), or the user
@@ -33,8 +27,3 @@ export type EngagementSource = (typeof ENGAGEMENT_SOURCES)[number];
 // src-tauri/src/models/schedules.rs.
 export const SCHEDULE_STATUSES = ["scheduled", "sending", "done", "failed", "cancelled"] as const;
 export type ScheduleStatus = (typeof SCHEDULE_STATUSES)[number];
-
-// Who made a part of a proposal on LinkedIn: the app through Publora, or the user by hand, which
-// the app only recorded. Mirrors `Maker` in src-tauri/src/models/proposals/kinds.rs.
-export const MAKERS = ["publora", "user"] as const;
-export type Maker = (typeof MAKERS)[number];

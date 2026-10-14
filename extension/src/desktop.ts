@@ -1,10 +1,4 @@
-import {
-	type Proposal,
-	type ProposalCard,
-	ProposalCardSchema,
-	ProposalSchema,
-	type ProposalStatus,
-} from "@xsocial/common";
+import { type ActivityCard, ActivityCardSchema } from "@xsocial/common";
 import { z } from "zod";
 
 import { channelFor } from "@/channel";
@@ -87,12 +81,11 @@ const BlockedAddedSchema = z.strictObject({
 export type BlockedAdded = z.infer<typeof BlockedAddedSchema>;
 const RemovedSchema = z.strictObject({ removed: z.boolean() });
 
-// The proposals tools' results, mirroring `Proposals` and `Changed` in src-tauri/src/mcp.rs. A
-// proposal and its activity are the very JSON the window reads, so their schemas are shared
-// (@xsocial/common).
-const ProposalsSchema = z.strictObject({ proposals: z.array(ProposalCardSchema) });
-const ChangedSchema = z.strictObject({ changed: z.boolean() });
-const RecordedSchema = z.strictObject({ proposals: z.array(ProposalSchema) });
+// The review tools' results, mirroring `Review` and `Recorded` in src-tauri/src/mcp.rs. An
+// activity card (the activity, its proposal, schedules and engagements) is the very JSON the
+// window reads, so its schema is shared (@xsocial/common).
+const ReviewSchema = z.strictObject({ activities: z.array(ActivityCardSchema) });
+const RecordedSchema = z.strictObject({ activities: z.array(ActivityCardSchema) });
 
 // JSON-RPC and MCP envelopes, reduced to the fields used here. `z.object`, not strict: the
 // protocol allows fields this client does not use (`_meta`, annotations), and a strict schema
@@ -162,13 +155,14 @@ export type Desktop = {
 	block: (profiles: string[]) => Promise<BlockedAdded>;
 	// Takes a profile off the blocklist; false when it was not on it.
 	unblock: (profile: string) => Promise<boolean>;
-	// The proposals in one status, oldest first, each with the activity it answers.
-	listProposals: (status: ProposalStatus) => Promise<ProposalCard[]>;
-	// Turns a proposal down; false when it was not waiting for the user any more.
-	declineProposal: (id: string) => Promise<boolean>;
-	// Records what the user made by hand on the post LinkedIn calls `linkedinId` (engaged.ts),
-	// on its proposal; the proposals it changed, none for a post no lead wrote.
-	recordEngaged: (engaged: Engaged) => Promise<Proposal[]>;
+	// The leads' activities waiting for the user's review, newest first, each with its proposal,
+	// schedules and engagements.
+	review: () => Promise<ActivityCard[]>;
+	// Takes an activity off the review: the user engaged with it, or chose not to.
+	markActivityDone: (activityId: string) => Promise<ActivityCard>;
+	// Records what the user made by hand on the post or comment LinkedIn calls `linkedinId`
+	// (engaged.ts), as an engagement; the activities it changed, none for one no lead wrote.
+	recordEngaged: (engaged: Engaged) => Promise<ActivityCard[]>;
 };
 
 // Opens the connection and returns the app's actions. A failure to connect, or the app going
@@ -250,12 +244,11 @@ export function connect(): Desktop {
 		block: async (profiles) => BlockedAddedSchema.parse(await call("block_profiles", { profiles })),
 		unblock: async (profile) =>
 			RemovedSchema.parse(await call("unblock_profile", { profile })).removed,
-		listProposals: async (status) =>
-			ProposalsSchema.parse(await call("list_proposals", { status })).proposals,
-		declineProposal: async (id) =>
-			ChangedSchema.parse(await call("decline_proposal", { proposalId: id })).changed,
+		review: async () => ReviewSchema.parse(await call("review", {})).activities,
+		markActivityDone: async (activityId) =>
+			ActivityCardSchema.parse(await call("mark_activity_done", { activityId })),
 		recordEngaged: async (engaged) =>
-			RecordedSchema.parse(await call("record_by_hand_on_activity", engaged)).proposals,
+			RecordedSchema.parse(await call("record_by_hand_on_activity", engaged)).activities,
 	};
 
 	async function addLeads(people: Seen[]): Promise<Added> {

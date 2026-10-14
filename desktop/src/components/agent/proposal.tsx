@@ -1,4 +1,4 @@
-import { Clamped, Skeleton } from "@xsocial/ui";
+import { Skeleton } from "@xsocial/ui";
 
 import { type Activity, api, type Proposal } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
@@ -6,20 +6,17 @@ import { ActivityBody } from "@/components/feed/activity";
 import { ChoiceList } from "@/components/proposals/choices";
 import { useCommand } from "@/hooks/command";
 
-// Where a proposal stands, said once above its choices.
+// Where writing a proposal stands, said once above its choices.
 const STATUS_LABELS: Record<Proposal["status"], string> = {
 	writing: "Being written",
-	proposed: "Waiting for your review",
-	queued: "Approved, queued to publish",
-	published: "Published",
+	written: "Written",
 	failed: "Failed",
-	declined: "Declined",
 };
 
 // A proposal inside a chat, as the real card rather than a description of it, to read: the lead's
-// post or comment, where the proposal stands, and its choices with the pick marked (or what was
-// approved). No editor and no buttons: in a chat the user acts by asking the agent, or on the
-// Activity screen's To review. Read live, so a revision the agent makes shows here at once.
+// post or comment, where writing the proposal stands, and its choices with the pick marked. No
+// editor and no buttons: in a chat the user acts by asking the agent, or on the Activity screen's
+// To review. Read live, so a revision the agent makes shows here at once.
 export function ProposalInChat({ proposalId }: { proposalId: string }) {
 	const [card] = useCommand(() => api.proposal(proposalId), proposalId);
 	if (card.state === "loading") {
@@ -46,11 +43,8 @@ function Answered({ activity }: { activity: Activity | null }) {
 	return <ActivityBody activity={activity} isNew={false} />;
 }
 
-// What was approved, once it was; otherwise the choices, which an unwritten proposal has none of.
+// Its choices, which an unwritten proposal, or a post Xsocial suggests no comment on, has none of.
 function Content({ proposal }: { proposal: Proposal }) {
-	if (proposal.text !== null) {
-		return <Clamped text={proposal.text} lines={6} className="text-body-md text-ink" />;
-	}
 	if (proposal.choices.length === 0) return null;
 	return <ChoiceList choices={proposal.choices} />;
 }

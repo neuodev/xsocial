@@ -60,6 +60,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0037_engagements.sql"),
     include_str!("../migrations/0038_scheduled.sql"),
     include_str!("../migrations/0039_done.sql"),
+    include_str!("../migrations/0040_proposals.sql"),
 ];
 
 /// The open database, shared by the commands the window calls and the background monitor.
@@ -176,6 +177,28 @@ mod tests {
         i64::try_from(MIGRATIONS.len()).unwrap()
     }
 
+    // Runs the migrations after the database's version through `last` and no further, with
+    // foreign keys off as `migrate` does, so a test checks one migration before later ones change
+    // the schema again: at version 36, `migrate_through(connection, 37)` runs 0037 alone.
+    fn migrate_through(connection: &mut Connection, last: usize) {
+        let applied: i64 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        let applied = usize::try_from(applied).unwrap();
+        connection
+            .pragma_update(None, "foreign_keys", false)
+            .unwrap();
+        for sql in MIGRATIONS.iter().take(last).skip(applied) {
+            connection.execute_batch(sql).unwrap();
+        }
+        connection
+            .pragma_update(None, "user_version", i64::try_from(last).unwrap())
+            .unwrap();
+        connection
+            .pragma_update(None, "foreign_keys", true)
+            .unwrap();
+    }
+
     #[test]
     fn migrates_a_new_database_to_the_latest_version() {
         let db = Database::open_in_memory().unwrap();
@@ -261,7 +284,7 @@ mod tests {
             )
             .unwrap();
 
-        migrate(&mut connection).unwrap();
+        migrate_through(&mut connection, 37);
 
         let engagements: Vec<String> = connection
             .prepare(
@@ -296,7 +319,7 @@ mod tests {
         // A comment made by hand keeps its text on its engagement, no longer on the proposal.
         assert_eq!(read("p2"), "- user Well said user");
         assert_eq!(read("p3"), "- - - -");
-        // Nothing was approved for it, so 0038 schedules nothing.
+        // 0037 moves what was made, not what was due: nothing is scheduled.
         let scheduled: i64 = connection
             .query_row("SELECT count(*) FROM schedules", [], |row| row.get(0))
             .unwrap();
@@ -339,7 +362,7 @@ mod tests {
             )
             .unwrap();
 
-        migrate(&mut connection).unwrap();
+        migrate_through(&mut connection, 38);
 
         let schedules: Vec<String> = connection
             .prepare(
@@ -415,6 +438,64 @@ mod tests {
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert_eq!(done, ["a1 40", "a2 -", "a3 -"]);
+    }
+
+    // A database at 0039 with five proposals, one of each old status, and one that failed to
+    // send with a schedule of its own. 0040 keeps only where writing stands: written, but for one
+    // still being written and one whose writing failed.
+    #[test]
+    fn keeps_only_where_writing_a_proposal_stands() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        for sql in MIGRATIONS.iter().take(39) {
+            connection.execute_batch(sql).unwrap();
+        }
+        connection.pragma_update(None, "user_version", 39).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO leads (id, linkedin_url, created_at)
+                     VALUES ('jane', 'https://www.linkedin.com/in/jane', 1);
+                 INSERT INTO runs (id, trigger, started_at) VALUES ('run', 'manual', 1);
+                 INSERT INTO scrapes (id, run_id, lead_id, source, started_at)
+                     VALUES ('scrape', 'run', 'jane', 'posts', 1);
+                 INSERT INTO activities (id, lead_id, scrape_id, kind, external_id, url, raw,
+                     created_at)
+                 VALUES ('a1', 'jane', 'scrape', 'post', '1', 'u', '{}', 1),
+                     ('a2', 'jane', 'scrape', 'post', '2', 'u', '{}', 1),
+                     ('a3', 'jane', 'scrape', 'post', '3', 'u', '{}', 1),
+                     ('a4', 'jane', 'scrape', 'post', '4', 'u', '{}', 1),
+                     ('a5', 'jane', 'scrape', 'post', '5', 'u', '{}', 1);
+                 INSERT INTO proposals (id, activity_id, kind, status, error, created_at,
+                     updated_at)
+                 VALUES ('p1', 'a1', 'reply', 'writing', NULL, 1, 1),
+                     ('p2', 'a2', 'reply', 'failed', 'Claude is down', 1, 1),
+                     ('p3', 'a3', 'reply', 'failed', 'Publora is down', 1, 1),
+                     ('p4', 'a4', 'reply', 'queued', NULL, 1, 1),
+                     ('p5', 'a5', 'reply', 'declined', NULL, 1, 1);
+                 INSERT INTO schedules (id, proposal_id, part, text, due_at, status, error,
+                     created_at, updated_at)
+                 VALUES ('s3', 'p3', 'comment', 'Hi', 5, 'failed', 'Publora is down', 1, 1);",
+            )
+            .unwrap();
+
+        migrate(&mut connection).unwrap();
+
+        let proposals: Vec<String> = connection
+            .prepare("SELECT id || ' ' || status || ' ' || coalesce(error, '-') FROM proposals ORDER BY id")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            proposals,
+            [
+                "p1 writing -",
+                "p2 failed Claude is down",
+                "p3 written -",
+                "p4 written -",
+                "p5 written -",
+            ]
+        );
     }
 
     #[test]
