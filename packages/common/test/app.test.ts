@@ -32,6 +32,8 @@ const card = {
 		target: null,
 		media: { images: [], card: null },
 		summary: null,
+		importance: "low",
+		tags: ["Job post"],
 		engagement: {
 			reactions: 3,
 			comments: 1,

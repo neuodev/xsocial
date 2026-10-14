@@ -20,6 +20,7 @@ pub mod runs;
 pub mod schedules;
 pub mod scrapes;
 pub mod settings;
+pub mod tags;
 pub mod transcripts;
 pub mod usage;
 
@@ -80,6 +81,10 @@ impl Database {
 
     pub fn settings(&self) -> settings::Settings<'_> {
         settings::Settings::new(self)
+    }
+
+    pub fn tags(&self) -> tags::Tags<'_> {
+        tags::Tags::new(self)
     }
 
     pub fn transcripts(&self) -> transcripts::Transcripts<'_> {

@@ -58,6 +58,8 @@ function card(proposal: Proposal | null, engagements: Engagement[] = []): Activi
 			target: null,
 			media: { images: [], card: null },
 			summary: null,
+			importance: null,
+			tags: [],
 			engagement: null,
 			createdAt: 1,
 			settledAt: null,
