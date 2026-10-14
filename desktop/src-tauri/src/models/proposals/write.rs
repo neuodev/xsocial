@@ -13,22 +13,18 @@ impl Proposals<'_> {
     /// opens them a scrape at a time ([`Self::open_for_scrape`]); only the tests open one alone.
     #[cfg(test)]
     pub fn open(&self, activity_id: &str, kind: Kind) -> rusqlite::Result<Option<super::Proposal>> {
-        // Imported here, as only the tests build this function.
-        use super::Proposal;
-        use rusqlite::OptionalExtension;
-
-        let time = now();
-        self.db
-            .connection()
-            .query_row(
-                "INSERT INTO proposals (id, activity_id, kind, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?4)
-                 ON CONFLICT (activity_id) DO NOTHING
-                 RETURNING *",
-                params![new_id(), activity_id, kind, time],
-                Proposal::from_row,
-            )
-            .optional()
+        let id = new_id();
+        let opened = self.db.connection().execute(
+            "INSERT INTO proposals (id, activity_id, kind, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?4)
+             ON CONFLICT (activity_id) DO NOTHING",
+            params![id, activity_id, kind, now()],
+        )?;
+        // Read back as every proposal is, with what was done on its activity (read.rs).
+        if opened == 0 {
+            return Ok(None);
+        }
+        self.get(&id)
     }
 
     /// Starts a proposal for each post and comment a scrape stored, and returns how many it

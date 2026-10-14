@@ -23,6 +23,7 @@ use crate::media::Media;
 use crate::models::activities::{Activity, FeedPage, FeedQuery, Kind as ActivityKind};
 use crate::models::blocklist::Blocked;
 use crate::models::chats::Chat;
+use crate::models::engagements::{Engagement as Engaged, Made, Source as EngagementSource};
 use crate::models::leads::{Lead, Seen, canonical_url};
 use crate::models::links::Link;
 use crate::models::messages::{Message, Role};
@@ -1194,15 +1195,21 @@ impl AppState {
     }
 
     /// Records what the user made by hand on LinkedIn for a proposal: a reaction, a repost or a
-    /// comment, as the Chrome extension saw it or the user said. It becomes what the proposal
-    /// does, leaves the queue so it never goes out twice, and publishes the proposal once
-    /// nothing is left (models::proposals' hand.rs). Works whether scheduling is on or off.
-    /// Refused, with why, for an unknown id, an empty comment, a reaction or repost on a reply,
-    /// a post reposted already, or a comment when one is out already.
-    pub fn record_by_hand(&self, id: &str, made: ByHand) -> Result<Proposal, Error> {
+    /// comment, as an engagement on its activity, told by `source` (Claude, or the user in the
+    /// window or panel). It becomes what the proposal does, leaves the queue so it never goes out
+    /// twice, and publishes the proposal once nothing is left (models::proposals' hand.rs).
+    /// Works whether scheduling is on or off. Refused, with why, for an unknown id, an empty
+    /// comment, a reaction or repost on a reply, or what was recorded already (the reaction
+    /// standing, the repost).
+    pub fn record_by_hand(
+        &self,
+        id: &str,
+        made: ByHand,
+        source: EngagementSource,
+    ) -> Result<Proposal, Error> {
         let proposal = self.proposal(id)?;
         let made = trimmed(made)?;
-        if !self.db.proposals().by_hand(id, &made, db::now())? {
+        if !self.db.proposals().by_hand(id, &made, source, db::now())? {
             return Err(Error(by_hand_refusal(&proposal, &made).to_string()));
         }
         self.changed(id)
@@ -1210,11 +1217,12 @@ impl AppState {
 
     /// Records what the user made by hand on a lead's post or comment, named by its LinkedIn id
     /// (models::activities' `with_linkedin_id`), as the Chrome extension saw it in LinkedIn's own
-    /// requests: on the proposal answering each lead activity with that id, as
-    /// [`Self::record_by_hand`] does; a reply to a comment is its proposal's comment. Returns the
-    /// proposals it changed: none for an activity no lead wrote, or one without a proposal, and
-    /// none when it was recorded already (a repost seen twice), as the extension reports every
-    /// time it sees one and only a change matters.
+    /// requests: an engagement on each lead activity with that id, and on the proposal answering
+    /// it, as [`Self::record_by_hand`] does; a reply to a comment is its proposal's comment. An
+    /// activity with no proposal (found before proposals existed, or still unanswered) gets its
+    /// engagement all the same. Returns the proposals it changed: none for an activity no lead
+    /// wrote, or one without a proposal, and none when it was recorded already (a repost seen
+    /// twice), as the extension reports every time it sees one and only a change matters.
     pub fn record_by_hand_on_activity(
         &self,
         kind: ActivityKind,
@@ -1222,25 +1230,68 @@ impl AppState {
         made: ByHand,
     ) -> Result<Vec<Proposal>, Error> {
         let made = trimmed(made)?;
+        let at = db::now();
         let mut recorded = Vec::new();
+        let mut changed = false;
         for activity_id in self.db.activities().with_linkedin_id(kind, linkedin_id)? {
             let Some(proposal) = self.db.proposals().for_activity(&activity_id)? else {
+                changed |= self.engage_activity(&activity_id, &made, at)?;
                 continue;
             };
             if self
                 .db
                 .proposals()
-                .by_hand(&proposal.id, &made, db::now())?
+                .by_hand(&proposal.id, &made, EngagementSource::Extension, at)?
             {
                 self.seen_by_acting(&proposal.id)?;
                 recorded.push(self.proposal(&proposal.id)?);
+                changed = true;
             }
         }
-        if !recorded.is_empty() {
+        if changed {
             (self.notify)();
             (self.wake.publisher)();
         }
         Ok(recorded)
+    }
+
+    // Records what the extension saw the user make on an activity with no proposal, as an
+    // engagement alone; true when it was new.
+    fn engage_activity(&self, activity_id: &str, made: &ByHand, at: i64) -> Result<bool, Error> {
+        let Some((content, linkedin_urn)) = made.engagement() else {
+            return Ok(self.db.engagements().undo_reaction(activity_id, at)?);
+        };
+        let made = Made {
+            activity_id: activity_id.to_string(),
+            content,
+            linkedin_urn,
+            source: EngagementSource::Extension,
+            made_at: at,
+        };
+        Ok(self.db.engagements().record(&made)?.is_some())
+    }
+
+    /// What was done on LinkedIn on an activity (a lead's post or comment), the earliest first:
+    /// its reactions (one taken back is marked `undoneAt`), repost and comments, each with who
+    /// made it. Empty for an activity nothing was done on, or an unknown id.
+    pub fn engagements(&self, activity_id: &str) -> Result<Vec<Engaged>, Error> {
+        Ok(self.db.engagements().for_activity(activity_id)?)
+    }
+
+    /// Deletes an engagement recorded by mistake, e.g. one the user says they never made; its
+    /// proposal reads what is left, and keeps its status. Refused, with why, for an unknown id,
+    /// and for one the app made through Publora, which is on LinkedIn for sure.
+    pub fn delete_engagement(&self, id: &str) -> Result<(), Error> {
+        if self.db.engagements().get(id)?.is_none() {
+            return Err(Error("no such engagement".to_string()));
+        }
+        if !self.db.engagements().delete(id)? {
+            return Err(Error(
+                "the app made this one through Publora: it is on LinkedIn".to_string(),
+            ));
+        }
+        (self.notify)();
+        Ok(())
     }
 
     /// Turns a proposal down. False when it was not waiting for the user.
@@ -1469,9 +1520,10 @@ fn trimmed(made: ByHand) -> Result<ByHand, Error> {
 //
 // | made              | proposal          | why                                  |
 // | ----------------- | ----------------- | ------------------------------------ |
-// | reaction, repost  | a reply           | only a post is reacted to, reposted  |
-// | repost            | reposted already  | a post is reposted once              |
-// | comment           | commented already | its comment is out already           |
+// | reaction, repost  | a reply                 | only a post is reacted to, reposted  |
+// | reaction          | that reaction standing  | it is recorded already               |
+// | repost            | reposted already        | a post is reposted once              |
+// | comment           | that comment's URN seen | it is recorded already               |
 fn by_hand_refusal(proposal: &Proposal, made: &ByHand) -> &'static str {
     match made {
         ByHand::Reaction { .. } | ByHand::Unreaction | ByHand::Repost { .. }
@@ -1479,10 +1531,10 @@ fn by_hand_refusal(proposal: &Proposal, made: &ByHand) -> &'static str {
         {
             "only a post can be reacted to or reposted, not a comment"
         }
-        ByHand::Reaction { .. } => "the reaction could not be recorded",
+        ByHand::Reaction { .. } => "this reaction is recorded already",
         ByHand::Unreaction => "there is no reaction to take back",
         ByHand::Repost { .. } => "this post is reposted already",
-        ByHand::Comment { .. } => "its comment is out already",
+        ByHand::Comment { .. } => "this comment is recorded already",
     }
 }
 
@@ -1917,9 +1969,9 @@ pub mod tests {
         assert_eq!(recorded.len(), 1);
         assert_eq!(recorded[0].status, ProposalStatus::Published);
         assert_eq!(recorded[0].reaction, Some(Reaction::Like));
-        // A like given again is recorded again, in place of the first: nothing new to report
-        // but the same proposal.
-        assert_eq!(on_post("7515", like.clone()).len(), 1);
+        // The same like seen again is recorded once: nothing new to report.
+        assert!(on_post("7515", like.clone()).is_empty());
+        assert_eq!(app.engagements(&activity[0]).unwrap().len(), 1);
         assert!(on_post("elsewhere", like).is_empty());
         // The same id names no lead's comment.
         let reply = ByHand::Comment {
@@ -1931,6 +1983,51 @@ pub mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    // A lead's post with no proposal (found before proposals existed, or still unanswered) gets
+    // the engagement all the same, with no proposal to report.
+    #[test]
+    fn records_what_the_extension_saw_on_a_post_with_no_proposal() {
+        use crate::models::activities::{Found, Kind as ActivityKind};
+
+        let (app, _) = app();
+        let lead = app.db.leads().add("linkedin.com/in/jane").unwrap().unwrap();
+        let run = app.db.runs().start(None).unwrap();
+        let scrape = app
+            .db
+            .scrapes()
+            .start(&run.id, &lead.id, Source::Posts)
+            .unwrap();
+        let post = Found {
+            kind: ActivityKind::Post,
+            external_id: "7515".to_string(),
+            url: "https://www.linkedin.com/feed/update/urn:li:activity:7515".to_string(),
+            text: None,
+            occurred_at: Some(1),
+            target: None,
+            engagement: None,
+            raw: "{}".to_string(),
+        };
+        app.db
+            .activities()
+            .record(&lead.id, &scrape.id, &[post])
+            .unwrap();
+        let activity = app
+            .db
+            .activities()
+            .with_linkedin_id(ActivityKind::Post, "7515")
+            .unwrap();
+
+        let repost = ByHand::Repost { urn: None };
+        let recorded = app
+            .record_by_hand_on_activity(ActivityKind::Post, "7515", repost)
+            .unwrap();
+
+        assert!(recorded.is_empty());
+        let engagements = app.engagements(&activity[0]).unwrap();
+        assert_eq!(engagements.len(), 1);
+        assert_eq!(engagements[0].source, EngagementSource::Extension);
     }
 
     // An app with two of a lead's comments, each with a proposal waiting for the user.
@@ -2096,24 +2193,48 @@ pub mod tests {
         let like = ByHand::Reaction {
             reaction: Reaction::Like,
         };
-        let error = app.record_by_hand(&ids[0], like).unwrap_err();
+        let manual = EngagementSource::Manual;
+        let error = app.record_by_hand(&ids[0], like, manual).unwrap_err();
         assert!(error.0.starts_with("only a post can be reacted to"));
         let empty = ByHand::Comment {
             text: "  ".to_string(),
             urn: None,
         };
-        assert!(app.record_by_hand(&ids[0], empty).is_err());
+        assert!(app.record_by_hand(&ids[0], empty, manual).is_err());
 
         let reply = ByHand::Comment {
             text: " Thank you! ".to_string(),
-            urn: None,
+            urn: Some("urn:li:comment:1".to_string()),
         };
-        let recorded = app.record_by_hand(&ids[0], reply.clone()).unwrap();
+        let recorded = app.record_by_hand(&ids[0], reply.clone(), manual).unwrap();
         assert_eq!(recorded.status, ProposalStatus::Published);
         assert_eq!(recorded.text.as_deref(), Some("Thank you!"));
+        let engagements = app.engagements(&recorded.activity_id).unwrap();
+        assert_eq!(engagements.len(), 1);
+        assert_eq!(engagements[0].source, manual);
 
-        let error = app.record_by_hand(&ids[0], reply).unwrap_err();
-        assert_eq!(error.0, "its comment is out already");
+        let error = app.record_by_hand(&ids[0], reply, manual).unwrap_err();
+        assert_eq!(error.0, "this comment is recorded already");
+    }
+
+    // An engagement recorded by mistake can be deleted, but not one Publora made.
+    #[test]
+    fn deletes_an_engagement_recorded_by_mistake() {
+        let (app, ids) = with_proposals();
+        let reply = ByHand::Comment {
+            text: "Thank you!".to_string(),
+            urn: None,
+        };
+        let recorded = app
+            .record_by_hand(&ids[0], reply, EngagementSource::Claude)
+            .unwrap();
+        let engagement = app.engagements(&recorded.activity_id).unwrap().remove(0);
+
+        app.delete_engagement(&engagement.id).unwrap();
+
+        assert!(app.engagements(&recorded.activity_id).unwrap().is_empty());
+        let error = app.delete_engagement(&engagement.id).unwrap_err();
+        assert_eq!(error.0, "no such engagement");
     }
 
     // Liking talks to Publora, so only the refusals before it are tested here; the model's

@@ -7,9 +7,9 @@
 //! 1. [`Proposals::next_due`] picks the part due earliest, e.g. a like due at 10:14.
 //! 2. [`Proposals::claim`] holds its proposal, so two senders cannot both send it.
 //! 3. Publora makes it on LinkedIn.
-//! 4. [`Proposals::react`], [`Proposals::repost`] or [`Proposals::publish`] records it, which
-//!    clears its due time, releases the claim and publishes the proposal once nothing is left
-//!    ([`settle`]). If Publora refused it, `fail` (write.rs) marks an approved proposal failed,
+//! 4. [`Proposals::react`], [`Proposals::repost`] or [`Proposals::publish`] records it as an
+//!    engagement on the proposal's activity (source `schedule`), which clears its due time,
+//!    releases the claim and publishes the proposal once nothing is left ([`settle`]). If Publora refused it, `fail` (write.rs) marks an approved proposal failed,
 //!    and [`Proposals::unplan`] drops a part planned on its own.
 
 use chrono::Local;
@@ -17,6 +17,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{Part, Proposal, Proposals, Reaction};
 use crate::db::now;
+use crate::models::engagements::{self, Content, Made, Source};
 use crate::pacing::{self, Day};
 
 /// A day in milliseconds, which [`Proposals::hold_back`] moves a part by.
@@ -25,18 +26,17 @@ const DAY: i64 = 24 * 60 * 60 * 1000;
 /// Every part still to go out, one row each, as `(id, activity_id, at)`: its proposal, the
 /// activity it answers, and when it is due. A comment only once approved; a reaction or repost
 /// approved or planned on its own.
-const DUE: &str = "SELECT id, activity_id, scheduled_at AS at FROM proposals
+const DUE: &str = "SELECT id, activity_id, scheduled_at AS at FROM proposals_engaged_view
      WHERE status = 'queued' AND published_at IS NULL AND scheduled_at IS NOT NULL
      UNION ALL SELECT id, activity_id, reaction_due_at FROM proposals
      WHERE status IN ('proposed', 'queued') AND reaction_due_at IS NOT NULL
      UNION ALL SELECT id, activity_id, repost_due_at FROM proposals
      WHERE status IN ('proposed', 'queued') AND repost_due_at IS NOT NULL";
 
-/// Every part made on LinkedIn, one row each, as [`DUE`] lists them, `at` when it was made.
-const MADE: &str = "SELECT id, activity_id, published_at AS at FROM proposals
-     WHERE published_at IS NOT NULL
-     UNION ALL SELECT id, activity_id, reacted_at FROM proposals WHERE reacted_at IS NOT NULL
-     UNION ALL SELECT id, activity_id, reposted_at FROM proposals WHERE reposted_at IS NOT NULL";
+/// Every part made on LinkedIn on a proposal's activity, one row each, as [`DUE`] lists them,
+/// `at` when it was made: its engagements, a reaction taken back since included (it was made).
+const MADE: &str = "SELECT proposals.id, proposals.activity_id, engagements.made_at AS at
+     FROM engagements JOIN proposals ON proposals.activity_id = engagements.activity_id";
 
 /// The lead of the proposal whose id is `?1`.
 const LEAD_OF: &str = "SELECT activities.lead_id FROM proposals AS asked
@@ -59,14 +59,14 @@ impl Proposals<'_> {
             .connection()
             .query_row(
                 "SELECT * FROM (
-                     SELECT *, 'reaction' AS part, reaction_due_at AS due FROM proposals
+                     SELECT *, 'reaction' AS part, reaction_due_at AS due FROM proposals_engaged_view
                      WHERE status IN ('proposed', 'queued') AND reaction_due_at IS NOT NULL
                      UNION ALL
-                     SELECT *, 'repost', repost_due_at FROM proposals
+                     SELECT *, 'repost', repost_due_at FROM proposals_engaged_view
                      WHERE status IN ('proposed', 'queued') AND repost_due_at IS NOT NULL
                      UNION ALL
-                     SELECT *, 'comment', scheduled_at FROM proposals
-                     WHERE status = 'queued' AND text IS NOT NULL AND published_at IS NULL
+                     SELECT *, 'comment', scheduled_at FROM proposals_engaged_view
+                     WHERE status = 'queued' AND scheduled_at IS NOT NULL AND published_at IS NULL
                  )
                  WHERE due <= ?1 AND publishing_at IS NULL
                  ORDER BY due, created_at
@@ -90,61 +90,78 @@ impl Proposals<'_> {
         Ok(changed == 1)
     }
 
-    /// Records that the post was reacted to with `reaction` at `at`, in place of any reaction
-    /// before: the reaction is no longer due, the claim is released, and the proposal is
-    /// published if that was all it had left ([`settle`]). Also how a reaction given at once to a
-    /// settled post is recorded, which leaves its status as it is. False for an unknown id.
+    /// Records that Publora reacted to the post with `reaction` at `at`, as an engagement on its
+    /// activity, in place of any reaction before: the reaction is no longer due, the claim is
+    /// released, and the proposal is published if that was all it had left ([`settle`]). Also
+    /// how a reaction given at once to a settled post is recorded, which leaves its status as it
+    /// is. False for an unknown id, and when that reaction stood already.
     pub fn react(&self, id: &str, reaction: Reaction, at: i64) -> rusqlite::Result<bool> {
-        self.record(
+        self.engage(
             id,
+            Engaged::through_publora(Content::Reaction { reaction }, None),
             at,
             "UPDATE proposals
-             SET reaction = ?2, reacted_at = ?3, reacted_by = 'publora', reaction_due_at = NULL,
-                 publishing_at = NULL, updated_at = ?3
+             SET reaction_due_at = NULL, publishing_at = NULL, updated_at = ?2
              WHERE id = ?1",
-            params![id, reaction, at],
+            params![id, at],
         )
     }
 
-    /// Records that the user took back the reaction they gave a settled post. Its status stays as
-    /// it is. False when it had none.
+    /// Records that the user took back the reaction they gave a settled post: its engagement is
+    /// marked undone. Its status stays as it is. False when none stood.
     pub fn unreact(&self, id: &str) -> rusqlite::Result<bool> {
-        let changed = self.db.connection().execute(
-            "UPDATE proposals
-             SET reaction = NULL, reacted_at = NULL, reacted_by = NULL, updated_at = ?2
-             WHERE id = ?1 AND reaction IS NOT NULL",
-            params![id, now()],
-        )?;
-        Ok(changed == 1)
+        let connection = self.db.connection();
+        let activity_id: Option<String> = connection
+            .query_row(
+                "SELECT activity_id FROM proposals WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(activity_id) = activity_id else {
+            return Ok(false);
+        };
+        engagements::undo_reaction(&connection, &activity_id, now())
     }
 
-    /// Records that the post was reposted at `at`, as the post `urn` on LinkedIn, as
+    /// Records that Publora reposted the post at `at`, as the post `urn` on LinkedIn, as
     /// [`Self::react`] records a reaction. False when it was reposted already: a repost is made
     /// once.
     pub fn repost(&self, id: &str, urn: &str, at: i64) -> rusqlite::Result<bool> {
-        self.record(
+        self.engage(
             id,
+            Engaged::through_publora(Content::Repost, Some(urn)),
             at,
             "UPDATE proposals
-             SET reposted_at = ?2, repost_urn = ?3, reposted_by = 'publora', repost_due_at = NULL,
-                 publishing_at = NULL, updated_at = ?2
-             WHERE id = ?1 AND reposted_at IS NULL",
-            params![id, at, urn],
+             SET repost_due_at = NULL, publishing_at = NULL, updated_at = ?2
+             WHERE id = ?1",
+            params![id, at],
         )
     }
 
-    /// Records that a queued proposal's comment was published on LinkedIn, as the comment
-    /// `linkedin_urn`, at `at`, as [`Self::react`] records a reaction. False when it is not
-    /// queued.
+    /// Records that Publora published a queued proposal's comment, its approved text, on
+    /// LinkedIn, as the comment `linkedin_urn`, at `at`, as [`Self::react`] records a reaction.
+    /// False when it is not queued with a comment, or that comment was recorded already.
     pub fn publish(&self, id: &str, linkedin_urn: &str, at: i64) -> rusqlite::Result<bool> {
-        self.record(
+        let text: Option<String> = self
+            .db
+            .connection()
+            .query_row(
+                "SELECT text FROM proposals WHERE id = ?1 AND status = 'queued'",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        let Some(text) = text else {
+            return Ok(false);
+        };
+        self.engage(
             id,
+            Engaged::through_publora(Content::Comment { text }, Some(linkedin_urn)),
             at,
-            "UPDATE proposals
-             SET linkedin_urn = ?2, published_at = ?3, commented_by = 'publora',
-                 publishing_at = NULL, updated_at = ?3
-             WHERE id = ?1 AND status = 'queued' AND published_at IS NULL",
-            params![id, linkedin_urn, at],
+            "UPDATE proposals SET publishing_at = NULL, updated_at = ?2 WHERE id = ?1",
+            params![id, at],
         )
     }
 
@@ -176,15 +193,11 @@ impl Proposals<'_> {
     /// (src/pacing.rs); `None` before the first. E.g. a comment published at 11:00 and a like at
     /// 11:15 → 11:15.
     pub fn last_acted(&self) -> rusqlite::Result<Option<i64>> {
-        self.db.connection().query_row(
-            "SELECT max(at) FROM (
-                 SELECT published_at AS at FROM proposals
-                 UNION ALL SELECT reacted_at FROM proposals
-                 UNION ALL SELECT reposted_at FROM proposals
-             )",
-            [],
-            |row| row.get(0),
-        )
+        self.db
+            .connection()
+            .query_row(&format!("SELECT max(at) FROM ({MADE})"), [], |row| {
+                row.get(0)
+            })
     }
 
     /// When the latest part in the queue due on `day` is due, a comment, reaction or repost,
@@ -293,7 +306,8 @@ impl Proposals<'_> {
                      repost_due_at = CASE WHEN repost_due_at < ?2
                          THEN repost_due_at + (?2 - repost_due_at + ?3 - 1) / ?3 * ?3
                          ELSE repost_due_at END,
-                     scheduled_at = CASE WHEN published_at IS NULL AND scheduled_at < ?2
+                     scheduled_at = CASE WHEN scheduled_at < ?2 AND id IN (
+                             SELECT id FROM proposals_engaged_view WHERE published_at IS NULL)
                          THEN scheduled_at + (?2 - scheduled_at + ?3 - 1) / ?3 * ?3
                          ELSE scheduled_at END,
                      updated_at = ?4
@@ -323,7 +337,8 @@ impl Proposals<'_> {
             Part::Repost => {
                 "UPDATE proposals SET repost_due_at = ?2, updated_at = ?3
                  WHERE id = ?1 AND kind = 'comment' AND status = 'proposed'
-                     AND planned_repost = 1 AND reposted_at IS NULL"
+                     AND planned_repost = 1
+                     AND id IN (SELECT id FROM proposals_engaged_view WHERE reposted_at IS NULL)"
             }
             Part::Comment => return Ok(false),
         };
@@ -370,21 +385,63 @@ impl Proposals<'_> {
         self.db.connection().execute(sql, [now()])
     }
 
-    /// Runs `sql`, which records a part made at `at`, then settles the proposal, in one
-    /// transaction. True when `sql` changed its row. Also how hand.rs records what the user made.
-    pub(super) fn record(
+    /// Records a part made on the proposal's activity at `at`, all in one transaction: runs `sql`
+    /// on the proposal (what making it changes there, such as its due time), records `made` as an
+    /// engagement (models::engagements, `record`), then settles the proposal. True when it
+    /// recorded something new. False, changing nothing, when `sql` matched no row: an unknown id,
+    /// or a proposal its WHERE refuses (a reaction on a reply). Also how hand.rs records what the
+    /// user made.
+    pub(super) fn engage(
         &self,
         id: &str,
+        made: Engaged,
         at: i64,
         sql: &str,
         params: impl rusqlite::Params,
     ) -> rusqlite::Result<bool> {
         let mut connection = self.db.connection();
         let transaction = connection.transaction()?;
-        let changed = transaction.execute(sql, params)?;
+        // Dropping the transaction without committing rolls it back.
+        if transaction.execute(sql, params)? == 0 {
+            return Ok(false);
+        }
+        let activity_id: String = transaction.query_row(
+            "SELECT activity_id FROM proposals WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )?;
+        let recorded = engagements::record(
+            &transaction,
+            &Made {
+                activity_id,
+                content: made.content,
+                linkedin_urn: made.linkedin_urn,
+                source: made.source,
+                made_at: at,
+            },
+        )?;
         settle(&transaction, id, at)?;
         transaction.commit()?;
-        Ok(changed == 1)
+        Ok(recorded.is_some())
+    }
+}
+
+/// A part made on a proposal's activity, as [`Proposals::engage`] records it: what it is, as
+/// which post or comment on LinkedIn when known, and who made it.
+pub(super) struct Engaged {
+    pub content: Content,
+    pub linkedin_urn: Option<String>,
+    pub source: Source,
+}
+
+impl Engaged {
+    /// Made by the app through Publora, as `urn` (none for a reaction).
+    fn through_publora(content: Content, urn: Option<&str>) -> Self {
+        Self {
+            content,
+            linkedin_urn: urn.map(str::to_string),
+            source: Source::Schedule,
+        }
     }
 }
 
@@ -403,17 +460,21 @@ impl Proposals<'_> {
 /// | `proposed` | given by hand      | none           | commented by hand    | `published` |
 /// | `proposed` | like given, celebrate planned | none | none               | `proposed`  |
 /// | `declined` | any                | any            | any                  | `declined`  |
+///
+/// What was made is read from its engagements, through the view `proposals_engaged_view`.
 pub(super) fn settle(connection: &Connection, id: &str, at: i64) -> rusqlite::Result<()> {
     connection.execute(
         "UPDATE proposals SET status = 'published', updated_at = ?2
-         WHERE id = ?1 AND status IN ('proposed', 'queued') AND publishing_at IS NULL
-             AND reaction_due_at IS NULL AND repost_due_at IS NULL
-             AND (planned_reaction IS NULL OR reaction IS planned_reaction)
-             AND (planned_repost = 0 OR reposted_at IS NOT NULL)
-             AND (published_at IS NOT NULL OR CASE status
-                 WHEN 'queued' THEN text IS NULL
-                 ELSE NOT EXISTS (SELECT 1 FROM choices WHERE proposal_id = proposals.id)
-             END)",
+         WHERE id = ?1 AND id IN (
+             SELECT id FROM proposals_engaged_view AS engaged
+             WHERE status IN ('proposed', 'queued') AND publishing_at IS NULL
+                 AND reaction_due_at IS NULL AND repost_due_at IS NULL
+                 AND (planned_reaction IS NULL OR reaction IS planned_reaction)
+                 AND (planned_repost = 0 OR reposted_at IS NOT NULL)
+                 AND (published_at IS NOT NULL OR CASE status
+                     WHEN 'queued' THEN text IS NULL
+                     ELSE NOT EXISTS (SELECT 1 FROM choices WHERE proposal_id = engaged.id)
+                 END))",
         params![id, at],
     )?;
     Ok(())

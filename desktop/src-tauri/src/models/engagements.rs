@@ -6,7 +6,7 @@
 //! proposal: the Chrome extension only knows which post the user liked. Taking a reaction back
 //! keeps it, marked undone ([`Engagements::undo_reaction`]).
 
-use rusqlite::{Row, params};
+use rusqlite::{Connection, OptionalExtension, Params, Row, params};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -151,10 +151,95 @@ impl<'a> Engagements<'a> {
         Self { db }
     }
 
-    /// Records what was done. Fails, recording nothing, for an activity that does not exist, and
-    /// for one made through a schedule with no URN (Publora always returns one).
-    pub fn add(&self, made: &Made) -> rusqlite::Result<Engagement> {
-        self.db.connection().query_row(
+    /// Records what was done, as [`record`] does; `None` when it was recorded already.
+    pub fn record(&self, made: &Made) -> rusqlite::Result<Option<Engagement>> {
+        record(&self.db.connection(), made)
+    }
+
+    /// The engagement with this id; `None` for an unknown id.
+    pub fn get(&self, id: &str) -> rusqlite::Result<Option<Engagement>> {
+        self.db
+            .connection()
+            .query_row(
+                "SELECT * FROM engagements WHERE id = ?1",
+                [id],
+                Engagement::from_row,
+            )
+            .optional()
+    }
+
+    /// Everything done on an activity, the earliest first, undone reactions included.
+    pub fn for_activity(&self, activity_id: &str) -> rusqlite::Result<Vec<Engagement>> {
+        let connection = self.db.connection();
+        let mut statement = connection
+            .prepare("SELECT * FROM engagements WHERE activity_id = ?1 ORDER BY made_at, rowid")?;
+        let rows = statement.query_map([activity_id], Engagement::from_row)?;
+        rows.collect()
+    }
+
+    /// Marks the reaction standing on an activity taken back at `at`, as [`undo_reaction`] does;
+    /// false when none stands.
+    pub fn undo_reaction(&self, activity_id: &str, at: i64) -> rusqlite::Result<bool> {
+        undo_reaction(&self.db.connection(), activity_id, at)
+    }
+
+    /// Deletes an engagement recorded by mistake, e.g. a comment Claude was told about that the
+    /// user never posted; false for an unknown id, and for one a schedule made, which is on
+    /// LinkedIn for sure.
+    pub fn delete(&self, id: &str) -> rusqlite::Result<bool> {
+        let deleted = self.db.connection().execute(
+            "DELETE FROM engagements WHERE id = ?1 AND source <> 'schedule'",
+            [id],
+        )?;
+        Ok(deleted == 1)
+    }
+}
+
+/// Records what was done on `connection`, which may be a transaction the caller holds (as the
+/// proposals do, to settle the proposal in the same one), unless it is recorded already; `None`
+/// then, with nothing changed. LinkedIn keeps one reaction per person on a post, so a new one
+/// takes the place of the one standing:
+///
+/// | made                 | already recorded       | after                                   |
+/// | -------------------- | ---------------------- | --------------------------------------- |
+/// | reaction like        | nothing                | like                                    |
+/// | reaction like        | like, standing         | as it was: `None`                       |
+/// | reaction celebrate   | like, standing         | like undone at its time, celebrate      |
+/// | repost               | a repost               | as it was: `None` (a post is reposted once) |
+/// | comment as URN u     | a comment as URN u     | as it was: `None` (seen twice)          |
+/// | comment              | another comment        | both                                    |
+///
+/// Fails, recording nothing, for an activity that does not exist, and for a repost or comment
+/// made through a schedule with no URN (Publora always returns one).
+pub(crate) fn record(connection: &Connection, made: &Made) -> rusqlite::Result<Option<Engagement>> {
+    let activity = made.activity_id.as_str();
+    let recorded = match &made.content {
+        Content::Reaction { reaction } => {
+            standing_reaction(connection, activity)? == Some(*reaction)
+        }
+        Content::Repost => exists(
+            connection,
+            "SELECT 1 FROM engagements WHERE activity_id = ?1 AND part = 'repost'",
+            [activity],
+        )?,
+        Content::Comment { .. } => match &made.linkedin_urn {
+            Some(urn) => exists(
+                connection,
+                "SELECT 1 FROM engagements
+                 WHERE activity_id = ?1 AND part = 'comment' AND linkedin_urn = ?2",
+                [activity, urn.as_str()],
+            )?,
+            None => false,
+        },
+    };
+    if recorded {
+        return Ok(None);
+    }
+    if made.content.part() == Part::Reaction {
+        undo_reaction(connection, activity, made.made_at)?;
+    }
+    connection
+        .query_row(
             "INSERT INTO engagements (id, activity_id, part, reaction, text, linkedin_urn, source,
                  made_at, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
@@ -172,26 +257,45 @@ impl<'a> Engagements<'a> {
             ],
             Engagement::from_row,
         )
-    }
+        .map(Some)
+}
 
-    /// Everything done on an activity, the earliest first, undone reactions included.
-    pub fn for_activity(&self, activity_id: &str) -> rusqlite::Result<Vec<Engagement>> {
-        let connection = self.db.connection();
-        let mut statement = connection
-            .prepare("SELECT * FROM engagements WHERE activity_id = ?1 ORDER BY made_at, rowid")?;
-        let rows = statement.query_map([activity_id], Engagement::from_row)?;
-        rows.collect()
-    }
+/// Marks the reaction standing on an activity taken back at `at`, on `connection` (see
+/// [`record`]); false when none stands.
+pub(crate) fn undo_reaction(
+    connection: &Connection,
+    activity_id: &str,
+    at: i64,
+) -> rusqlite::Result<bool> {
+    let changed = connection.execute(
+        "UPDATE engagements SET undone_at = ?2
+         WHERE activity_id = ?1 AND part = 'reaction' AND undone_at IS NULL",
+        params![activity_id, at],
+    )?;
+    Ok(changed > 0)
+}
 
-    /// Marks the reaction standing on an activity taken back at `at`; false when none stands.
-    pub fn undo_reaction(&self, activity_id: &str, at: i64) -> rusqlite::Result<bool> {
-        let changed = self.db.connection().execute(
-            "UPDATE engagements SET undone_at = ?2
+// The reaction standing on an activity: the one not taken back, if any.
+fn standing_reaction(
+    connection: &Connection,
+    activity_id: &str,
+) -> rusqlite::Result<Option<Reaction>> {
+    connection
+        .query_row(
+            "SELECT reaction FROM engagements
              WHERE activity_id = ?1 AND part = 'reaction' AND undone_at IS NULL",
-            params![activity_id, at],
-        )?;
-        Ok(changed > 0)
-    }
+            [activity_id],
+            |row| row.get(0),
+        )
+        .optional()
+}
+
+// Whether `sql`, run with `params`, finds a row.
+fn exists(connection: &Connection, sql: &str, params: impl Params) -> rusqlite::Result<bool> {
+    connection
+        .query_row(sql, params, |_| Ok(()))
+        .optional()
+        .map(|found| found.is_some())
 }
 
 #[cfg(test)]
@@ -215,32 +319,38 @@ mod tests {
         }
     }
 
+    fn comment(text: &str) -> Content {
+        Content::Comment {
+            text: text.to_string(),
+        }
+    }
+
+    // Records `made`, which the test knows is new.
+    fn recorded(db: &Database, made: &Made) -> Engagement {
+        db.engagements().record(made).unwrap().unwrap()
+    }
+
     #[test]
     fn records_each_part_and_reads_it_back_in_order() {
         let db = Database::open_in_memory().unwrap();
         let post = with_post(&db);
-        let comment = Content::Comment {
-            text: "Well said!".to_string(),
-        };
 
-        let liked = db
-            .engagements()
-            .add(&made(&post, like(), Source::Extension))
-            .unwrap();
-        let commented = db
-            .engagements()
-            .add(&Made {
+        let liked = recorded(&db, &made(&post, like(), Source::Extension));
+        let commented = recorded(
+            &db,
+            &Made {
                 made_at: 6_000,
-                ..made(&post, comment.clone(), Source::Manual)
-            })
-            .unwrap();
+                ..made(&post, comment("Well said!"), Source::Manual)
+            },
+        );
 
         assert_eq!(liked.content, like());
-        assert_eq!(commented.content, comment);
+        assert_eq!(commented.content, comment("Well said!"));
         assert_eq!(
             db.engagements().for_activity(&post).unwrap(),
-            [liked, commented]
+            [liked.clone(), commented]
         );
+        assert_eq!(db.engagements().get(&liked.id).unwrap(), Some(liked));
     }
 
     // Every source the enum names, the table's CHECK allows too.
@@ -255,13 +365,14 @@ mod tests {
             Source::Manual,
         ];
 
-        for source in sources {
-            db.engagements()
-                .add(&Made {
-                    linkedin_urn: Some("urn:li:share:1".to_string()),
-                    ..made(&post, Content::Repost, source)
-                })
-                .unwrap();
+        for (n, source) in sources.into_iter().enumerate() {
+            recorded(
+                &db,
+                &Made {
+                    linkedin_urn: Some(format!("urn:li:comment:{n}")),
+                    ..made(&post, comment("Hi"), source)
+                },
+            );
         }
 
         let stored: Vec<Source> = db
@@ -274,24 +385,26 @@ mod tests {
         assert_eq!(stored, sources);
     }
 
+    // Publora returns the URN of a repost or comment it made, never of a reaction.
     #[test]
-    fn needs_the_urn_of_what_publora_made() {
+    fn needs_the_urn_of_a_repost_or_comment_publora_made() {
         let db = Database::open_in_memory().unwrap();
         let post = with_post(&db);
 
         assert!(
             db.engagements()
-                .add(&made(&post, Content::Repost, Source::Schedule))
+                .record(&made(&post, Content::Repost, Source::Schedule))
                 .is_err()
         );
-        let repost = db
-            .engagements()
-            .add(&Made {
+        let repost = recorded(
+            &db,
+            &Made {
                 linkedin_urn: Some("urn:li:share:1".to_string()),
                 ..made(&post, Content::Repost, Source::Schedule)
-            })
-            .unwrap();
+            },
+        );
         assert_eq!(repost.linkedin_urn.as_deref(), Some("urn:li:share:1"));
+        recorded(&db, &made(&post, like(), Source::Schedule));
     }
 
     #[test]
@@ -300,18 +413,76 @@ mod tests {
 
         assert!(
             db.engagements()
-                .add(&made("nowhere", like(), Source::Extension))
+                .record(&made("nowhere", like(), Source::Extension))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn records_a_reaction_once_and_a_new_one_in_place_of_the_one_standing() {
+        let db = Database::open_in_memory().unwrap();
+        let post = with_post(&db);
+        let celebrate = Content::Reaction {
+            reaction: Reaction::Celebrate,
+        };
+        recorded(&db, &made(&post, like(), Source::Extension));
+
+        let again = Made {
+            made_at: 6_000,
+            ..made(&post, like(), Source::Extension)
+        };
+        assert_eq!(db.engagements().record(&again).unwrap(), None);
+        recorded(
+            &db,
+            &Made {
+                made_at: 7_000,
+                ..made(&post, celebrate.clone(), Source::Extension)
+            },
+        );
+
+        let all = db.engagements().for_activity(&post).unwrap();
+        let reactions: Vec<(Content, Option<i64>)> = all
+            .into_iter()
+            .map(|engagement| (engagement.content, engagement.undone_at))
+            .collect();
+        assert_eq!(reactions, [(like(), Some(7_000)), (celebrate, None)]);
+    }
+
+    #[test]
+    fn records_a_repost_once_and_a_comment_once_per_urn() {
+        let db = Database::open_in_memory().unwrap();
+        let post = with_post(&db);
+        let seen = |urn: Option<&str>| Made {
+            linkedin_urn: urn.map(str::to_string),
+            ..made(&post, comment("Hi"), Source::Extension)
+        };
+
+        recorded(&db, &made(&post, Content::Repost, Source::Extension));
+        assert_eq!(
+            db.engagements()
+                .record(&made(&post, Content::Repost, Source::Claude))
+                .unwrap(),
+            None
+        );
+        recorded(&db, &seen(Some("urn:li:comment:1")));
+        assert_eq!(
+            db.engagements()
+                .record(&seen(Some("urn:li:comment:1")))
+                .unwrap(),
+            None
+        );
+        // A second comment, or one whose URN is not known, is one more.
+        recorded(&db, &seen(Some("urn:li:comment:2")));
+        recorded(&db, &seen(None));
+
+        assert_eq!(db.engagements().for_activity(&post).unwrap().len(), 4);
     }
 
     #[test]
     fn takes_back_the_standing_reaction_and_keeps_it_marked_undone() {
         let db = Database::open_in_memory().unwrap();
         let post = with_post(&db);
-        db.engagements()
-            .add(&made(&post, like(), Source::Extension))
-            .unwrap();
+        recorded(&db, &made(&post, like(), Source::Extension));
 
         assert!(db.engagements().undo_reaction(&post, 7_000).unwrap());
         assert!(!db.engagements().undo_reaction(&post, 8_000).unwrap());
@@ -322,13 +493,23 @@ mod tests {
     }
 
     #[test]
+    fn deletes_a_mistake_but_never_what_publora_made() {
+        let db = Database::open_in_memory().unwrap();
+        let post = with_post(&db);
+        let told = recorded(&db, &made(&post, comment("Hi"), Source::Claude));
+        let sent = recorded(&db, &made(&post, like(), Source::Schedule));
+
+        assert!(db.engagements().delete(&told.id).unwrap());
+        assert!(!db.engagements().delete(&told.id).unwrap());
+        assert!(!db.engagements().delete(&sent.id).unwrap());
+        assert_eq!(db.engagements().for_activity(&post).unwrap(), [sent]);
+    }
+
+    #[test]
     fn writes_its_content_beside_its_other_fields_in_json() {
         let db = Database::open_in_memory().unwrap();
         let post = with_post(&db);
-        let liked = db
-            .engagements()
-            .add(&made(&post, like(), Source::Extension))
-            .unwrap();
+        let liked = recorded(&db, &made(&post, like(), Source::Extension));
 
         let json = serde_json::to_value(&liked).unwrap();
 

@@ -29,8 +29,8 @@ commit scope.
   makes the service worker add each such person as you open their page (`src/visit.ts`). Its service worker records the
   API calls LinkedIn tabs make, response bodies included, through `chrome.debugger` (Network
   domain only, nothing injected into the page), recognises among them what the user does by
-  hand on their leads' posts and records it on the posts' proposals in the app (`src/engaged.ts`,
-  `src/record.ts`), and reads a tab's rendered HTML on demand.
+  hand on their leads' posts and records it in the app as engagements on those posts, which their
+  proposals read (`src/engaged.ts`, `src/record.ts`), and reads a tab's rendered HTML on demand.
   `pnpm extension build` writes two unpacked copies, which Chrome loads from
   chrome://extensions → "Load unpacked": `extension/dist` (prod) and `extension/dist-dev` (dev);
   `pnpm extension dev` rebuilds the dev copy on every change. Each copy's manifest `key` fixes
@@ -131,7 +131,9 @@ programmers. When writing or changing Rust:
 - The database follows xhire's model style in Rust: `migrations/` is the only source of the
   schema (STRICT tables, millisecond timestamps, UUIDs, kebab-case enums with `CHECK`s),
   `db.rs` opens and migrates it, and `models/` holds one module per table, reached as
-  `db.leads().add(…)`. Every query lives in a model; enums use `text_enum!`.
+  `db.leads().add(…)`. Every query lives in a model; enums use `text_enum!`. A view's name ends
+  in `_view` (`proposals_engaged_view`), so a query shows at a glance whether it reads a table,
+  which it can write to, or a view, which it cannot.
 - Keep pure rules apart from effects so they are tested without a clock, a network or a
   window: `schedule.rs` (when to run), `sources.rs` (reading Apify items), `monitor::store`.
 - Every action lives once, on `AppState` (`state.rs`). The window's commands (`commands.rs`)

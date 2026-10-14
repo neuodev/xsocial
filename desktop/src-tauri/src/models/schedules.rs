@@ -237,13 +237,14 @@ mod tests {
             .unwrap()
             .activity_id;
         db.engagements()
-            .add(&Made {
+            .record(&Made {
                 activity_id,
                 content: schedule.content.clone(),
                 linkedin_urn: Some("urn:li:comment:1".to_string()),
                 source: Source::Schedule,
                 made_at: 6_000,
             })
+            .unwrap()
             .unwrap()
             .id
     }

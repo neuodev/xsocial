@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import {
 	ActivitySchema,
 	type ByHand,
+	EngagementSchema,
 	type Kind,
 	ProposalCardSchema,
 	ProposalSchema,
@@ -26,6 +27,9 @@ export {
 	type ByHand,
 	type Choice,
 	type Engagement,
+	type EngagementCounts,
+	EngagementSchema,
+	type EngagementSource,
 	KINDS,
 	type Kind,
 	type Media,
@@ -570,6 +574,11 @@ export const api = {
 	// and publishes the proposal once nothing is left. Works with scheduling on or off.
 	recordByHand: (record: { id: string; made: ByHand }) =>
 		call(ProposalSchema, "record_by_hand", record),
+	// What was done on LinkedIn on an activity, the earliest first, whoever made it.
+	engagements: (activityId: string) =>
+		call(z.array(EngagementSchema), "list_engagements", { activityId }),
+	// Deletes an engagement recorded by mistake; refused for one made through Publora.
+	deleteEngagement: (id: string) => call(z.null(), "delete_engagement", { id }),
 	retryProposal: (id: string) => call(z.boolean(), "retry_proposal", { id }),
 	leadNotes: (leadId: string) => call(z.array(NoteSchema), "lead_notes", { leadId }),
 	addNote: (note: { leadId: string; text: string }) => call(NoteSchema, "add_note", note),

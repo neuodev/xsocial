@@ -1,6 +1,8 @@
 //! What the user made by hand on LinkedIn, rather than through Publora: a reaction to the lead's
 //! post, a repost of it, or a comment (on the post, or replying to the lead's comment). The Chrome
-//! extension sees LinkedIn's answer and tells the app, or the user says they did it.
+//! extension sees LinkedIn's answer and tells the app, or Claude or the user says they did it.
+//! Each is recorded as an engagement on the proposal's activity (models::engagements), its
+//! `source` telling which of them told the app.
 //!
 //! Recording a part makes it done, whatever was planned for it, so it never goes out twice:
 //!
@@ -22,12 +24,14 @@
 //! Recorded whatever the proposal's status, even while Claude is still writing it or after the
 //! user declined it: it happened on LinkedIn either way. Only its status follows the rules above.
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::Proposals;
 use super::Reaction;
+use super::queue::Engaged;
+use crate::models::engagements::{self, Content, Source};
 
 /// One thing the user made by hand on LinkedIn, on the activity a proposal answers. In JSON (the
 /// window, MCP), tagged by its `part`:
@@ -53,49 +57,93 @@ pub enum ByHand {
     Comment { text: String, urn: Option<String> },
 }
 
+impl ByHand {
+    /// What it records, as an engagement's content and URN; `None` for an unreaction, which
+    /// takes a reaction back rather than recording one.
+    ///
+    ///   { part: "repost", urn: "urn:li:share:7" } → (Content::Repost, Some("urn:li:share:7"))
+    ///   { part: "unreaction" }                    → None
+    pub fn engagement(&self) -> Option<(Content, Option<String>)> {
+        match self {
+            Self::Reaction { reaction } => Some((
+                Content::Reaction {
+                    reaction: *reaction,
+                },
+                None,
+            )),
+            Self::Unreaction => None,
+            Self::Repost { urn } => Some((Content::Repost, urn.clone())),
+            Self::Comment { text, urn } => {
+                Some((Content::Comment { text: text.clone() }, urn.clone()))
+            }
+        }
+    }
+}
+
 impl Proposals<'_> {
-    /// Records that the user made `made` by hand at `at`, and settles the proposal (see above).
-    /// False, with nothing changed, for an unknown id, a reaction or repost on a reply (a
-    /// comment of the lead's, which only gets a reply), a post reposted already, a comment
-    /// when one is out already, or an unreaction with no reaction to take back. The text must
-    /// not be empty.
-    pub fn by_hand(&self, id: &str, made: &ByHand, at: i64) -> rusqlite::Result<bool> {
+    /// Records that the user made `made` by hand at `at`, as an engagement on the proposal's
+    /// activity, told by `source` (the extension, Claude, or the user themselves), and settles
+    /// the proposal (see above). False, with nothing changed, for an unknown id, a reaction or
+    /// repost on a reply (a comment of the lead's, which only gets a reply), what was recorded
+    /// already (the reaction standing, the repost, a comment as the same URN), or an unreaction
+    /// with no reaction to take back. A second comment is recorded too; the proposal shows the
+    /// first. The text must not be empty.
+    pub fn by_hand(
+        &self,
+        id: &str,
+        made: &ByHand,
+        source: Source,
+        at: i64,
+    ) -> rusqlite::Result<bool> {
+        let engaged = |content: Content, urn: &Option<String>| Engaged {
+            content,
+            linkedin_urn: urn.clone(),
+            source,
+        };
         match made {
-            ByHand::Reaction { reaction } => self.record(
+            ByHand::Reaction { reaction } => self.engage(
                 id,
+                engaged(
+                    Content::Reaction {
+                        reaction: *reaction,
+                    },
+                    &None,
+                ),
                 at,
                 "UPDATE proposals
-                 SET reaction = ?2, reacted_at = ?3, reacted_by = 'user', planned_reaction = ?2,
-                     reaction_due_at = NULL, updated_at = ?3
+                 SET planned_reaction = ?3, reaction_due_at = NULL, updated_at = ?2
                  WHERE id = ?1 AND kind = 'comment'",
-                params![id, reaction, at],
+                params![id, at, reaction],
             ),
             ByHand::Unreaction => {
-                let changed = self.db.connection().execute(
-                    "UPDATE proposals
-                     SET reaction = NULL, reacted_at = NULL, reacted_by = NULL, updated_at = ?2
-                     WHERE id = ?1 AND kind = 'comment' AND reaction IS NOT NULL",
-                    params![id, at],
-                )?;
-                Ok(changed == 1)
+                let connection = self.db.connection();
+                let activity_id: Option<String> = connection
+                    .query_row(
+                        "SELECT activity_id FROM proposals WHERE id = ?1 AND kind = 'comment'",
+                        [id],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                let Some(activity_id) = activity_id else {
+                    return Ok(false);
+                };
+                engagements::undo_reaction(&connection, &activity_id, at)
             }
-            ByHand::Repost { urn } => self.record(
+            ByHand::Repost { urn } => self.engage(
                 id,
+                engaged(Content::Repost, urn),
                 at,
                 "UPDATE proposals
-                 SET reposted_at = ?2, repost_urn = ?3, reposted_by = 'user', planned_repost = 1,
-                     repost_due_at = NULL, updated_at = ?2
-                 WHERE id = ?1 AND kind = 'comment' AND reposted_at IS NULL",
-                params![id, at, urn],
+                 SET planned_repost = 1, repost_due_at = NULL, updated_at = ?2
+                 WHERE id = ?1 AND kind = 'comment'",
+                params![id, at],
             ),
-            ByHand::Comment { text, urn } => self.record(
+            ByHand::Comment { text, urn } => self.engage(
                 id,
+                engaged(Content::Comment { text: text.clone() }, urn),
                 at,
-                "UPDATE proposals
-                 SET text = ?2, linkedin_urn = ?3, published_at = ?4, commented_by = 'user',
-                     updated_at = ?4
-                 WHERE id = ?1 AND published_at IS NULL",
-                params![id, text, urn, at],
+                "UPDATE proposals SET updated_at = ?2 WHERE id = ?1",
+                params![id, at],
             ),
         }
     }
@@ -113,10 +161,21 @@ mod tests {
     }
 
     fn comment(text: &str) -> ByHand {
+        comment_as(text, "urn:li:comment:1")
+    }
+
+    fn comment_as(text: &str, urn: &str) -> ByHand {
         ByHand::Comment {
             text: text.to_string(),
-            urn: Some("urn:li:comment:1".to_string()),
+            urn: Some(urn.to_string()),
         }
+    }
+
+    // Records `made` on proposal `id` at `at`, as the extension saw it; whether it was new.
+    fn by_hand(db: &Database, id: &str, made: &ByHand, at: i64) -> bool {
+        db.proposals()
+            .by_hand(id, made, Source::Extension, at)
+            .unwrap()
     }
 
     #[test]
@@ -124,8 +183,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let id = in_review(&db, Reaction::Like, Action::None);
 
-        let celebrate = reacted(Reaction::Celebrate);
-        assert!(db.proposals().by_hand(&id, &celebrate, 5_000).unwrap());
+        assert!(by_hand(&db, &id, &reacted(Reaction::Celebrate), 5_000));
 
         let proposal = get(&db, &id);
         assert_eq!(proposal.status, Status::Published);
@@ -136,31 +194,51 @@ mod tests {
     }
 
     #[test]
+    fn records_what_was_made_as_an_engagement_on_the_activity_with_who_told() {
+        let db = Database::open_in_memory().unwrap();
+        let id = in_review(&db, Reaction::Like, Action::None);
+
+        db.proposals()
+            .by_hand(&id, &reacted(Reaction::Like), Source::Claude, 5_000)
+            .unwrap();
+
+        let activity = get(&db, &id).activity_id;
+        let engagements = db.engagements().for_activity(&activity).unwrap();
+        assert_eq!(engagements.len(), 1);
+        assert_eq!(engagements[0].source, Source::Claude);
+        assert_eq!(
+            engagements[0].content,
+            Content::Reaction {
+                reaction: Reaction::Like
+            }
+        );
+    }
+
+    #[test]
     fn waits_for_the_comment_then_publishes_once_it_is_made_by_hand() {
         let db = Database::open_in_memory().unwrap();
         let id = in_review(&db, Reaction::Like, Action::Comment);
 
-        let like = reacted(Reaction::Like);
-        db.proposals().by_hand(&id, &like, 5_000).unwrap();
+        by_hand(&db, &id, &reacted(Reaction::Like), 5_000);
         assert_eq!(get(&db, &id).status, Status::Proposed);
 
-        assert!(
-            db.proposals()
-                .by_hand(&id, &comment("Well said"), 6_000)
-                .unwrap()
-        );
+        assert!(by_hand(&db, &id, &comment("Well said"), 6_000));
         let proposal = get(&db, &id);
         assert_eq!(proposal.status, Status::Published);
         assert_eq!(proposal.text.as_deref(), Some("Well said"));
         assert_eq!(proposal.scheduled_at, None);
         assert_eq!(proposal.commented_by, Some(Maker::User));
 
-        // Once out, a second comment is not recorded over it.
-        assert!(
-            !db.proposals()
-                .by_hand(&id, &comment("Again"), 7_000)
-                .unwrap()
-        );
+        // The same comment seen again is recorded once; a second one is recorded too, and the
+        // proposal still shows the first.
+        assert!(!by_hand(&db, &id, &comment("Well said"), 6_500));
+        assert!(by_hand(
+            &db,
+            &id,
+            &comment_as("Again", "urn:li:comment:2"),
+            7_000
+        ));
+        assert_eq!(get(&db, &id).text.as_deref(), Some("Well said"));
     }
 
     #[test]
@@ -173,12 +251,8 @@ mod tests {
         };
         db.proposals().approve(&id, &approval).unwrap();
 
-        db.proposals()
-            .by_hand(&id, &reacted(Reaction::Like), 5_500)
-            .unwrap();
-        db.proposals()
-            .by_hand(&id, &comment("Nice one!"), 5_600)
-            .unwrap();
+        by_hand(&db, &id, &reacted(Reaction::Like), 5_500);
+        by_hand(&db, &id, &comment("Nice one!"), 5_600);
 
         let proposal = get(&db, &id);
         assert!(proposal.pending().is_empty());
@@ -192,44 +266,32 @@ mod tests {
         let id = in_review(&db, Reaction::Like, Action::Repost);
         db.proposals().plan_repost(&id, true).unwrap();
 
-        db.proposals()
-            .by_hand(&id, &reacted(Reaction::Like), 5_000)
-            .unwrap();
+        by_hand(&db, &id, &reacted(Reaction::Like), 5_000);
         assert_eq!(get(&db, &id).status, Status::Proposed);
 
         // Marked done by the user, so LinkedIn's URN for it is not known.
         let repost = ByHand::Repost { urn: None };
-        assert!(db.proposals().by_hand(&id, &repost, 6_000).unwrap());
+        assert!(by_hand(&db, &id, &repost, 6_000));
         let proposal = get(&db, &id);
         assert_eq!(proposal.status, Status::Published);
         assert_eq!(proposal.reposted_by, Some(Maker::User));
-        assert!(!db.proposals().by_hand(&id, &repost, 7_000).unwrap());
+        assert!(!by_hand(&db, &id, &repost, 7_000));
     }
 
     #[test]
     fn takes_back_a_reaction_without_reopening_the_proposal() {
         let db = Database::open_in_memory().unwrap();
         let id = in_review(&db, Reaction::Like, Action::None);
-        db.proposals()
-            .by_hand(&id, &reacted(Reaction::Like), 5_000)
-            .unwrap();
+        by_hand(&db, &id, &reacted(Reaction::Like), 5_000);
         assert_eq!(get(&db, &id).status, Status::Published);
 
-        assert!(
-            db.proposals()
-                .by_hand(&id, &ByHand::Unreaction, 6_000)
-                .unwrap()
-        );
+        assert!(by_hand(&db, &id, &ByHand::Unreaction, 6_000));
 
         let proposal = get(&db, &id);
         assert_eq!(proposal.status, Status::Published);
         assert_eq!((proposal.reaction, proposal.reacted_by), (None, None));
         // Nothing left to take back.
-        assert!(
-            !db.proposals()
-                .by_hand(&id, &ByHand::Unreaction, 7_000)
-                .unwrap()
-        );
+        assert!(!by_hand(&db, &id, &ByHand::Unreaction, 7_000));
     }
 
     #[test]
@@ -238,9 +300,7 @@ mod tests {
         let id = in_review(&db, Reaction::Like, Action::None);
         db.proposals().decline(&id).unwrap();
 
-        db.proposals()
-            .by_hand(&id, &reacted(Reaction::Love), 5_000)
-            .unwrap();
+        by_hand(&db, &id, &reacted(Reaction::Love), 5_000);
 
         let proposal = get(&db, &id);
         assert_eq!(proposal.status, Status::Declined);
@@ -258,19 +318,12 @@ mod tests {
             .unwrap()
             .id;
 
-        let like = reacted(Reaction::Like);
-        assert!(!db.proposals().by_hand(&id, &like, 5_000).unwrap());
-        assert!(
-            !db.proposals()
-                .by_hand(&id, &ByHand::Repost { urn: None }, 5_000)
-                .unwrap()
-        );
-        assert!(
-            db.proposals()
-                .by_hand(&id, &comment("Thanks!"), 5_000)
-                .unwrap()
-        );
+        assert!(!by_hand(&db, &id, &reacted(Reaction::Like), 5_000));
+        assert!(!by_hand(&db, &id, &ByHand::Repost { urn: None }, 5_000));
+        assert!(by_hand(&db, &id, &comment("Thanks!"), 5_000));
         assert_eq!(get(&db, &id).commented_by, Some(Maker::User));
+        // Refused, nothing was recorded on the comment but the reply.
+        assert_eq!(db.engagements().for_activity(&activity).unwrap().len(), 1);
     }
 
     #[test]
