@@ -28,8 +28,8 @@
 #   pnpm --dir worker exec wrangler login
 #
 # The update files are signed with the private key at ~/.tauri/xsocial-updater.key (see
-# "Updates" in the README), or the one in TAURI_SIGNING_PRIVATE_KEY if set; set
-# TAURI_SIGNING_PRIVATE_KEY_PASSWORD too for a key with a password.
+# "Updates" in the README), or the one in TAURI_SIGNING_PRIVATE_KEY if set. The key has no
+# password.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -71,6 +71,11 @@ if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
 	[ -f "$key" ] || fail "no updater key at $key, nor in TAURI_SIGNING_PRIVATE_KEY"
 	export TAURI_SIGNING_PRIVATE_KEY="$(cat "$key")"
 fi
+
+# Our key has no password, which Tauri must be told by an empty one: unset, it asks for one
+# after each build, through turbo, which gives it no keyboard to read the answer from, so the
+# release hangs there.
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
 
 # --- Build ------------------------------------------------------------------------------
 
