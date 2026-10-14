@@ -31,8 +31,8 @@ use crate::models::schedules::Status as ScheduleStatus;
 use crate::models::scrapes::Source;
 use crate::publora::Connection as Linkedin;
 use crate::state::{
-    ActivityCard, Added, Analytics, AppState, BlockedAdded, Error, ProposalCard, RunDetails,
-    ScheduleCard, Status, Usage,
+    ActivityCard, Added, Analytics, AppState, BlockedAdded, Engage, Error, ProposalCard,
+    RunDetails, ScheduleCard, Status, Usage,
 };
 use crate::updates::Update;
 use crate::{channel, ipc, knowledge};
@@ -170,6 +170,17 @@ pub struct ActivityItemArgs {
 pub struct EngagementArgs {
     /// The engagement's id, from list_engagements.
     pub engagement_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScheduleEngagementArgs {
+    /// The activity's id, from review or get_activity.
+    pub activity_id: String,
+    /// What to send: `{ "reaction": "like", "repost": false, "comment": "Well said!" }`.
+    pub engage: Engage,
+    /// True to send all of it at once, skipping the queue; false to pace it.
+    pub now: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1282,6 +1293,20 @@ impl Server {
     }
 
     #[tool(
+        description = "Schedules the engagement the user chose for a lead's activity (by its id from review or get_activity), for the app to send through Publora: a reaction to the post (null for none), whether to repost it, and the comment, or the reply to a lead's comment (null for none), as the user wants it worded. Each part goes in the paced queue, a random gap after the one before, in working hours; with now true, all of it goes out at once instead. Nothing is written on the proposal, which stays what you proposed. Refused while scheduling is off, for a reaction or repost on a lead's comment, and for nothing chosen. Only what the user approves."
+    )]
+    async fn schedule_engagement(
+        &self,
+        Parameters(args): Parameters<ScheduleEngagementArgs>,
+    ) -> Result<Json<ActivityCard>, String> {
+        self.state
+            .schedule_engagement(&args.activity_id, &args.engage, args.now)
+            .await
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
         description = "Lists what the app will send or sent through Publora, each schedule with the activity it engages with, filtered by status: 'scheduled' and 'sending' (the queue, soonest first), 'done' (published, latest first, with the engagement it made), 'failed' (with its error), 'cancelled'."
     )]
     async fn list_schedules(
@@ -1610,6 +1635,7 @@ mod tests {
             "delete_engagement",
             "review",
             "mark_activity_done",
+            "schedule_engagement",
             "list_schedules",
             "retry_schedule",
             "cancel_schedule",

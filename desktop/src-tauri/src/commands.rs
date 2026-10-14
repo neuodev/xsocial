@@ -33,8 +33,8 @@ use crate::models::scrapes::{Scrape, Source};
 use crate::models::schedules::Status as ScheduleStatus;
 use crate::publora::Connection as Linkedin;
 use crate::state::{
-    ActivityCard, Added, Analytics, AppState, ChatView, Error, ProposalCard, ScheduleCard, Status,
-    Usage,
+    ActivityCard, Added, Analytics, AppState, ChatView, Engage, Error, ProposalCard, ScheduleCard,
+    Status, Usage,
 };
 use crate::transcript::Transcript;
 use crate::updates::Update;
@@ -397,6 +397,18 @@ pub async fn mark_activity_done(
     activity_id: String,
 ) -> Result<ActivityCard> {
     state.mark_activity_done(&activity_id)
+}
+
+/// Schedules the engagement the user chose for an activity, paced in the queue, or sent at once
+/// with `now` ("Post now").
+#[tauri::command]
+pub async fn schedule_engagement(
+    state: State<'_, Arc<AppState>>,
+    activity_id: String,
+    engage: Engage,
+    now: bool,
+) -> Result<ActivityCard> {
+    state.schedule_engagement(&activity_id, &engage, now).await
 }
 
 /// The schedules in any of `statuses`, each with its activity.

@@ -128,6 +128,31 @@ impl<'a> Schedules<'a> {
         )
     }
 
+    /// Schedules each of `parts` of a proposal, what it sends at its time, in one transaction,
+    /// as [`schedule`] does: a part already waiting or being sent keeps its own. Returns the
+    /// parts it scheduled, in order.
+    ///
+    /// | parts                         | already waiting   | scheduled            |
+    /// | ----------------------------- | ----------------- | -------------------- |
+    /// | like at 10:14, comment 10:31  | nothing           | like, comment        |
+    /// | like at 10:14, comment 10:31  | like at 10:05     | comment              |
+    pub fn add_all(
+        &self,
+        proposal_id: &str,
+        parts: &[(Content, i64)],
+    ) -> rusqlite::Result<Vec<Part>> {
+        let mut connection = self.db.connection();
+        let transaction = connection.transaction()?;
+        let mut scheduled = Vec::new();
+        for (content, at) in parts {
+            if schedule(&transaction, proposal_id, content, *at)? {
+                scheduled.push(content.part());
+            }
+        }
+        transaction.commit()?;
+        Ok(scheduled)
+    }
+
     /// A proposal's schedules, the earliest made first, finished ones included.
     pub fn for_proposal(&self, proposal_id: &str) -> rusqlite::Result<Vec<Schedule>> {
         let connection = self.db.connection();
@@ -180,17 +205,16 @@ impl<'a> Schedules<'a> {
 
     /// Claims the waiting schedule of one part of a proposal for sending, and returns it, for the
     /// caller to send what it holds. `None`, claiming nothing, when that part has none waiting
-    /// (another sender claimed it first, or it was cancelled), or the proposal is neither in
-    /// review nor approved; the caller must then not send it. One UPDATE, so two senders cannot
-    /// both get it: the second finds it `sending` and changes nothing.
+    /// (another sender claimed it first, or it was cancelled); the caller must then not send it.
+    /// Whatever the proposal's status: a schedule waits because the user chose to send it. One
+    /// UPDATE, so two senders cannot both get it: the second finds it `sending` and changes
+    /// nothing.
     pub fn claim(&self, proposal_id: &str, part: Part) -> rusqlite::Result<Option<Schedule>> {
         self.db
             .connection()
             .query_row(
                 "UPDATE schedules SET status = 'sending', updated_at = ?3
                  WHERE proposal_id = ?1 AND part = ?2 AND status = 'scheduled'
-                     AND proposal_id IN (
-                         SELECT id FROM proposals WHERE status IN ('proposed', 'queued'))
                  RETURNING *",
                 params![proposal_id, part, now()],
                 Schedule::from_row,
@@ -451,19 +475,6 @@ mod tests {
         assert_eq!(sent.status, Status::Done);
         assert_eq!(sent.engagement_id, Some(engagement.id));
         assert!(!db.schedules().sending().unwrap());
-    }
-
-    // A proposal still being written is not the queue's: nothing of it is claimed.
-    #[test]
-    fn claims_nothing_of_a_proposal_neither_in_review_nor_approved() {
-        let db = Database::open_in_memory().unwrap();
-        let proposal = being_written(&db);
-        db.schedules().add(&proposal, &like(), 1_000).unwrap();
-
-        assert_eq!(
-            db.schedules().claim(&proposal, Part::Reaction).unwrap(),
-            None
-        );
     }
 
     #[test]

@@ -26,13 +26,11 @@ use crate::pacing::{self, Day};
 const DAY: i64 = 24 * 60 * 60 * 1000;
 
 /// Every part still to go out, one row each, as `(id, activity_id, at)`: its proposal, the
-/// activity it answers, and when it is due: its schedules waiting or being sent. A reaction or
-/// repost of a proposal approved, or in review when the app makes it on its own (Settings); a
-/// comment only once approved.
+/// activity it answers, and when it is due: its schedules waiting or being sent, whatever the
+/// proposal's status.
 const DUE: &str = "SELECT proposals.id, proposals.activity_id, schedules.due_at AS at
      FROM schedules JOIN proposals ON proposals.id = schedules.proposal_id
-     WHERE schedules.status IN ('scheduled', 'sending') AND (proposals.status = 'queued'
-         OR (proposals.status = 'proposed' AND schedules.part <> 'comment'))";
+     WHERE schedules.status IN ('scheduled', 'sending')";
 
 /// Every part made on LinkedIn on a proposal's activity, one row each, as [`DUE`] lists them,
 /// `at` when it was made: its engagements, a reaction taken back since included (it was made).
@@ -44,11 +42,11 @@ const LEAD_OF: &str = "SELECT activities.lead_id FROM proposals AS asked
      JOIN activities ON activities.id = asked.activity_id WHERE asked.id = ?1";
 
 impl Proposals<'_> {
-    /// The part to make next and its proposal: the one due earliest of any proposal's, if it is
-    /// due by `now`; `None` when nothing is due yet. A reaction or repost is made for a proposal
-    /// approved, or still in review when the app makes it on its own (Settings); a comment only
-    /// once approved. A proposal a sender holds is skipped. Its choices are not read: the
-    /// publisher only needs what it sends.
+    /// The part to make next and its proposal: the one whose schedule is due earliest, if it is
+    /// due by `now`; `None` when nothing is due yet. Whatever the proposal's status: a schedule
+    /// waits because the user chose to send it, or let the app make it on its own (Settings). A
+    /// proposal a sender holds is skipped. Its choices are not read: the publisher only needs
+    /// what it sends.
     ///
     /// | due                                  | now   | next      |
     /// | ------------------------------------ | ----- | --------- |
@@ -64,8 +62,6 @@ impl Proposals<'_> {
                      ON proposals.id = schedules.proposal_id
                  WHERE schedules.status = 'scheduled' AND schedules.due_at <= ?1
                      AND proposals.publishing_at IS NULL
-                     AND (proposals.status = 'queued'
-                         OR (proposals.status = 'proposed' AND schedules.part <> 'comment'))
                  ORDER BY schedules.due_at, proposals.created_at
                  LIMIT 1",
                 [now],
