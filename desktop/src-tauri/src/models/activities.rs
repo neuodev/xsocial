@@ -372,7 +372,11 @@ impl<'a> Activities<'a> {
         let connection = self.db.connection();
         let mut statement = connection.prepare(
             "SELECT activities.created_at, proposals.status,
-                 (proposals.reacted_at IS NOT NULL OR proposals.reposted_at IS NOT NULL) AS engaged
+                 EXISTS (
+                     SELECT 1 FROM engagements
+                     WHERE engagements.activity_id = activities.id
+                         AND engagements.part IN ('reaction', 'repost')
+                 ) AS engaged
              FROM activities
              LEFT JOIN proposals ON proposals.activity_id = activities.id
              WHERE activities.created_at >= ?1
@@ -606,6 +610,50 @@ mod tests {
         assert_eq!(found(Kind::Post, "7515").len(), 2);
         assert_eq!(found(Kind::Comment, "7515").len(), 1);
         assert!(found(Kind::Post, "elsewhere").is_empty());
+    }
+
+    // For the analytics: a post counts as engaged with once it was reacted to or reposted,
+    // whoever did it and whether or not it has a proposal; a comment alone does not count.
+    #[test]
+    fn tells_which_activities_were_reacted_to_or_reposted() {
+        use crate::models::engagements::{Content, Made, Source};
+
+        let db = Database::open_in_memory().unwrap();
+        let (lead_id, scrape_id) = setup(&db, "linkedin.com/in/jane");
+        db.activities()
+            .record(&lead_id, &scrape_id, &[post("a"), post("b"), post("c")])
+            .unwrap();
+        let engage = |external_id: &str, content: Content| {
+            let activity_id = db
+                .activities()
+                .with_linkedin_id(Kind::Post, external_id)
+                .unwrap();
+            db.engagements()
+                .record(&Made {
+                    activity_id: activity_id[0].clone(),
+                    content,
+                    linkedin_urn: None,
+                    source: Source::Extension,
+                    made_at: 5_000,
+                })
+                .unwrap();
+        };
+        engage("a", Content::Repost);
+        engage(
+            "b",
+            Content::Comment {
+                text: "Hi".to_string(),
+            },
+        );
+
+        let engaged: Vec<bool> = db
+            .activities()
+            .collected_since(0)
+            .unwrap()
+            .iter()
+            .map(|collected| collected.engaged)
+            .collect();
+        assert_eq!(engaged, [true, false, false]);
     }
 
     #[test]

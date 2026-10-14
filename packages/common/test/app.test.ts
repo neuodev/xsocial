@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { EngagementSchema } from "@/app/engagements";
 import { REACTIONS } from "@/app/enums";
 import { ProposalCardSchema } from "@/app/proposals";
 
@@ -75,5 +76,41 @@ describe("ProposalCardSchema", () => {
 
 	it("knows LinkedIn's six reactions", () => {
 		expect(REACTIONS).toHaveLength(6);
+	});
+});
+
+// A like the Chrome extension saw, as list_engagements answers it (src-tauri/src/models/
+// engagements.rs, `Engagement`).
+const like = {
+	id: "e",
+	activityId: "a",
+	part: "reaction",
+	reaction: "like",
+	linkedinUrn: null,
+	source: "extension",
+	madeAt: 5,
+	undoneAt: null,
+	createdAt: 6,
+};
+
+describe("EngagementSchema", () => {
+	const { reaction: _, ...bare } = like;
+
+	it("reads each part with what it carries", () => {
+		const repost = { ...bare, part: "repost", linkedinUrn: "urn:li:share:7", source: "schedule" };
+		const comment = { ...bare, part: "comment", text: "Well said!", source: "manual" };
+
+		expect(EngagementSchema.parse(like)).toEqual(like);
+		expect(EngagementSchema.parse(repost)).toEqual(repost);
+		expect(EngagementSchema.parse(comment)).toEqual(comment);
+	});
+
+	it("refuses a part missing what it carries, or with a field another part has", () => {
+		expect(EngagementSchema.safeParse(bare).success).toBe(false);
+		expect(EngagementSchema.safeParse({ ...like, text: "Hi" }).success).toBe(false);
+	});
+
+	it("refuses a source the app does not name", () => {
+		expect(EngagementSchema.safeParse({ ...like, source: "zapier" }).success).toBe(false);
 	});
 });

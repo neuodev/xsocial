@@ -57,6 +57,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0034_scheduling.sql"),
     include_str!("../migrations/0035_by_hand.sql"),
     include_str!("../migrations/0036_schedules.sql"),
+    include_str!("../migrations/0037_engagements.sql"),
 ];
 
 /// The open database, shared by the commands the window calls and the background monitor.
@@ -220,6 +221,85 @@ mod tests {
             [],
         );
         assert!(refused.is_err());
+    }
+
+    // A database at 0036 with three of a lead's posts: one liked through Publora, one reposted and
+    // commented on by hand, one in review with nothing made. 0037 moves what was made to the
+    // engagements, and a proposal still reads it as before, through `proposals_engaged_view`.
+    #[test]
+    fn moves_what_proposals_made_to_the_engagements() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        for sql in MIGRATIONS.iter().take(36) {
+            connection.execute_batch(sql).unwrap();
+        }
+        connection.pragma_update(None, "user_version", 36).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO leads (id, linkedin_url, created_at)
+                     VALUES ('jane', 'https://www.linkedin.com/in/jane', 1);
+                 INSERT INTO runs (id, trigger, started_at) VALUES ('run', 'manual', 1);
+                 INSERT INTO scrapes (id, run_id, lead_id, source, started_at)
+                     VALUES ('scrape', 'run', 'jane', 'posts', 1);
+                 INSERT INTO activities (id, lead_id, scrape_id, kind, external_id, url, raw,
+                     created_at)
+                 VALUES ('a1', 'jane', 'scrape', 'post', '1', 'u', '{}', 1),
+                     ('a2', 'jane', 'scrape', 'post', '2', 'u', '{}', 1),
+                     ('a3', 'jane', 'scrape', 'post', '3', 'u', '{}', 1);
+                 INSERT INTO proposals (id, activity_id, kind, status, planned_reaction, reaction,
+                     reacted_at, reacted_by, created_at, updated_at)
+                 VALUES ('p1', 'a1', 'comment', 'published', 'like', 'like', 10, 'publora', 1, 10);
+                 INSERT INTO proposals (id, activity_id, kind, status, planned_repost,
+                     reposted_at, reposted_by, text, published_at, commented_by, created_at,
+                     updated_at)
+                 VALUES ('p2', 'a2', 'comment', 'published', 1, 20, 'user', 'Well said', 21,
+                     'user', 1, 21);
+                 INSERT INTO proposals (id, activity_id, kind, status, planned_reaction,
+                     created_at, updated_at)
+                 VALUES ('p3', 'a3', 'comment', 'proposed', 'like', 1, 1);",
+            )
+            .unwrap();
+
+        migrate(&mut connection).unwrap();
+
+        let engagements: Vec<String> = connection
+            .prepare(
+                "SELECT activity_id || ' ' || part || ' ' || source || ' ' || made_at
+                 FROM engagements ORDER BY activity_id, made_at",
+            )
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            engagements,
+            [
+                "a1 reaction schedule 10",
+                "a2 repost extension 20",
+                "a2 comment extension 21",
+            ]
+        );
+        let read = |id: &str| {
+            connection
+                .query_row(
+                    "SELECT coalesce(reacted_by, '-') || ' ' || coalesce(reposted_by, '-') || ' '
+                         || coalesce(text, '-') || ' ' || coalesce(commented_by, '-')
+                     FROM proposals_engaged_view WHERE id = ?1",
+                    [id],
+                    |row| row.get::<_, String>(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(read("p1"), "publora - - -");
+        // A comment made by hand keeps its text on its engagement, no longer on the proposal.
+        assert_eq!(read("p2"), "- user Well said user");
+        assert_eq!(read("p3"), "- - - -");
+        let text: Option<String> = connection
+            .query_row("SELECT text FROM proposals WHERE id = 'p2'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(text, None);
     }
 
     #[test]

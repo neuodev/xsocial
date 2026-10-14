@@ -9,13 +9,6 @@
 pub mod activities;
 pub mod blocklist;
 pub mod chats;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "recorded from the publisher and the extension in the next stage"
-    )
-)]
 pub mod engagements;
 pub mod folders;
 pub mod leads;
@@ -52,7 +45,6 @@ impl Database {
         chats::Chats::new(self)
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from the next stage"))]
     pub fn engagements(&self) -> engagements::Engagements<'_> {
         engagements::Engagements::new(self)
     }

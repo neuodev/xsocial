@@ -22,6 +22,7 @@ use crate::extension::Versions;
 use crate::media::Media;
 use crate::models::activities::{FeedPage, FeedQuery, Kind};
 use crate::models::blocklist::Blocked;
+use crate::models::engagements::{Engagement, Source as EngagementSource};
 use crate::models::leads::{Lead, Seen};
 use crate::models::links::Link;
 use crate::models::notes::Note;
@@ -49,9 +50,12 @@ or comment, the app has Claude Code write a proposal (list_proposals): for a pos
 gets and at most one thing more, a repost or one of three comments; for a comment, three replies. \
 The user changes what they want and approves it, and each part goes out later through Publora, \
 paced in one queue; unless they turned scheduling off (get_status, set_scheduling), in which case \
-they react, repost and comment on LinkedIn by hand and nothing can be approved. What the user \
-made by hand is recorded on its proposal (record_by_hand; reactedBy, repostedBy and commentedBy \
-tell 'user' from 'publora'). Approve only what the \
+they react, repost and comment on LinkedIn by hand and nothing can be approved. Everything done \
+on LinkedIn on a lead's post or comment is an engagement (list_engagements), whoever made it: \
+the app through Publora, or the user by hand, as the Chrome extension saw it, as you recorded it \
+when they told you (record_by_hand), or as they marked it themselves; a proposal shows its \
+activity's (reactedBy, repostedBy and commentedBy tell 'user' from 'publora'), and \
+delete_engagement removes one recorded by mistake. Approve only what the \
 user approves, and save what they want remembered about a lead with add_lead_note. What the \
 app knows about the user themselves, their instructions and their material (folders, files, \
 links), is in get_knowledge.";
@@ -157,6 +161,13 @@ pub struct Marked {
 pub struct ActivityItemArgs {
     /// The activity's id, from get_activity.
     pub activity_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EngagementArgs {
+    /// The engagement's id, from list_engagements.
+    pub engagement_id: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -454,6 +465,12 @@ pub struct Proposals {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Recorded {
     pub proposals: Vec<Proposal>,
+}
+
+/// What was done on an activity, as list_engagements returns it.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Engagements {
+    pub engagements: Vec<Engagement>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -1184,9 +1201,35 @@ impl Server {
         Parameters(args): Parameters<ByHandArgs>,
     ) -> Result<Json<Proposal>, String> {
         self.state
-            .record_by_hand(&args.proposal_id, args.made)
+            .record_by_hand(&args.proposal_id, args.made, EngagementSource::Claude)
             .map(Json)
             .map_err(message)
+    }
+
+    #[tool(
+        description = "Lists what was done on LinkedIn on a lead's post or comment (an activity, by its id from get_activity or a proposal's activityId), the earliest first: each reaction (one taken back has undoneAt), repost and comment, with its source: 'schedule' (the app sent it through Publora), 'extension' (the Chrome extension saw the user do it), 'claude' (you recorded it with record_by_hand) or 'manual' (the user marked it done)."
+    )]
+    async fn list_engagements(
+        &self,
+        Parameters(args): Parameters<ActivityItemArgs>,
+    ) -> Result<Json<Engagements>, String> {
+        let engagements = self.state.engagements(&args.activity_id).map_err(message)?;
+        Ok(Json(Engagements { engagements }))
+    }
+
+    #[tool(
+        description = "Deletes an engagement recorded by mistake (by its id from list_engagements), e.g. one the user says they never made. Refused for one the app sent through Publora, which is on LinkedIn for sure. Only when the user asks."
+    )]
+    async fn delete_engagement(
+        &self,
+        Parameters(args): Parameters<EngagementArgs>,
+    ) -> Result<Json<Done>, String> {
+        self.state
+            .delete_engagement(&args.engagement_id)
+            .map_err(message)?;
+        Ok(Json(Done {
+            message: "Deleted.".to_string(),
+        }))
     }
 
     #[tool(
@@ -1473,6 +1516,8 @@ mod tests {
             "react_proposal",
             "record_by_hand",
             "record_by_hand_on_activity",
+            "list_engagements",
+            "delete_engagement",
             "unreact_proposal",
             "repost_proposal",
         ] {

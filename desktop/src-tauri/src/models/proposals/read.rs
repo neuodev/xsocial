@@ -1,5 +1,7 @@
 //! Reading proposals: one by its id or its activity, those in one status, and the counts and
-//! history the rest of the app asks for.
+//! history the rest of the app asks for. A proposal is read from the view `proposals_engaged_view`
+//! (migrations/0037_engagements.sql): its row, with what was done on its activity (its reaction,
+//! repost and comment, from the engagements) under the names those columns had.
 
 use rusqlite::{OptionalExtension, params};
 
@@ -42,7 +44,7 @@ impl Proposals<'_> {
             .db
             .connection()
             .query_row(
-                "SELECT * FROM proposals WHERE id = ?1",
+                "SELECT * FROM proposals_engaged_view WHERE id = ?1",
                 [id],
                 Proposal::from_row,
             )
@@ -59,7 +61,7 @@ impl Proposals<'_> {
             .db
             .connection()
             .query_row(
-                "SELECT * FROM proposals WHERE activity_id = ?1",
+                "SELECT * FROM proposals_engaged_view WHERE activity_id = ?1",
                 [activity_id],
                 Proposal::from_row,
             )
@@ -75,7 +77,7 @@ impl Proposals<'_> {
         let proposals = {
             let connection = self.db.connection();
             let mut statement = connection.prepare(&format!(
-                "SELECT * FROM proposals WHERE {} ORDER BY created_at, rowid",
+                "SELECT * FROM proposals_engaged_view AS proposals WHERE {} ORDER BY created_at, rowid",
                 listed_as(status)
             ))?;
             let rows = statement.query_map([], Proposal::from_row)?;
@@ -91,7 +93,10 @@ impl Proposals<'_> {
     /// user's review: the counts on the Proposals screen's pills.
     pub fn count(&self, status: Status) -> rusqlite::Result<i64> {
         self.db.connection().query_row(
-            &format!("SELECT count(*) FROM proposals WHERE {}", listed_as(status)),
+            &format!(
+                "SELECT count(*) FROM proposals_engaged_view AS proposals WHERE {}",
+                listed_as(status)
+            ),
             [],
             |row| row.get(0),
         )

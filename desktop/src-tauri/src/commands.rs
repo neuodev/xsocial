@@ -22,6 +22,7 @@ use crate::knowledge;
 use crate::mcp::{self, Connection};
 use crate::models::activities::{FeedPage, FeedQuery};
 use crate::models::chats::Chat;
+use crate::models::engagements::{Engagement, Source as EngagementSource};
 use crate::models::leads::Lead;
 use crate::models::links::Link;
 use crate::models::messages::Message;
@@ -352,14 +353,30 @@ pub async fn set_auto_repost(state: State<'_, Arc<AppState>>, enabled: bool) -> 
     state.set_auto_repost(enabled)
 }
 
-/// Records a reaction, repost or comment the user made by hand on LinkedIn for a proposal.
+/// Records a reaction, repost or comment the user made by hand on LinkedIn for a proposal, as
+/// they marked it done themselves (an engagement whose source is `manual`).
 #[tauri::command]
 pub async fn record_by_hand(
     state: State<'_, Arc<AppState>>,
     id: String,
     made: ByHand,
 ) -> Result<Proposal> {
-    state.record_by_hand(&id, made)
+    state.record_by_hand(&id, made, EngagementSource::Manual)
+}
+
+/// What was done on LinkedIn on an activity, the earliest first.
+#[tauri::command]
+pub async fn list_engagements(
+    state: State<'_, Arc<AppState>>,
+    activity_id: String,
+) -> Result<Vec<Engagement>> {
+    state.engagements(&activity_id)
+}
+
+/// Deletes an engagement recorded by mistake.
+#[tauri::command]
+pub async fn delete_engagement(state: State<'_, Arc<AppState>>, id: String) -> Result<()> {
+    state.delete_engagement(&id)
 }
 
 /// Turns making things on LinkedIn through Publora (the queue, "Post now") on or off.

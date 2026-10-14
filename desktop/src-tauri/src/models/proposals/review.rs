@@ -147,7 +147,7 @@ impl Proposals<'_> {
              SET status = 'proposed', text = NULL, scheduled_at = NULL, reaction_due_at = NULL,
                  repost_due_at = NULL, updated_at = ?2
              WHERE id = ?1 AND status = 'queued' AND publishing_at IS NULL
-                 AND published_at IS NULL",
+                 AND id IN (SELECT id FROM proposals_engaged_view WHERE published_at IS NULL)",
             params![id, now()],
         )?;
         Ok(changed == 1)

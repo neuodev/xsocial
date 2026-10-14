@@ -199,6 +199,8 @@ pub fn run() {
             commands::remove_comment,
             commands::decline_proposal,
             commands::record_by_hand,
+            commands::list_engagements,
+            commands::delete_engagement,
             commands::retry_proposal,
             commands::lead_notes,
             commands::add_note,

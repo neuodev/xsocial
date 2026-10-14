@@ -86,4 +86,6 @@ export const ActivitySchema = z.strictObject({
 });
 
 export type Activity = z.infer<typeof ActivitySchema>;
-export type Engagement = NonNullable<Activity["engagement"]>;
+// A post's reaction, comment and share counts. Not to be confused with an `Engagement`
+// (engagements.ts), one thing done on LinkedIn.
+export type EngagementCounts = NonNullable<Activity["engagement"]>;

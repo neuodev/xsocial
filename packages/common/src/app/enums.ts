@@ -22,6 +22,12 @@ export const PROPOSAL_STATUSES = [
 ] as const;
 export type ProposalStatus = (typeof PROPOSAL_STATUSES)[number];
 
+// Where the app learned of an engagement: it made it through Publora (`schedule`), or the user
+// made it on LinkedIn and the Chrome extension saw it, Claude recorded it, or they marked it done
+// themselves (`manual`). Mirrors `Source` in src-tauri/src/models/engagements.rs.
+export const ENGAGEMENT_SOURCES = ["schedule", "extension", "claude", "manual"] as const;
+export type EngagementSource = (typeof ENGAGEMENT_SOURCES)[number];
+
 // Who made a part of a proposal on LinkedIn: the app through Publora, or the user by hand, which
 // the app only recorded. Mirrors `Maker` in src-tauri/src/models/proposals/kinds.rs.
 export const MAKERS = ["publora", "user"] as const;
