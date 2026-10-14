@@ -28,6 +28,12 @@ export type ProposalStatus = (typeof PROPOSAL_STATUSES)[number];
 export const ENGAGEMENT_SOURCES = ["schedule", "extension", "claude", "manual"] as const;
 export type EngagementSource = (typeof ENGAGEMENT_SOURCES)[number];
 
+// Where a schedule stands: waiting for its time, being sent, sent (as its engagement), failed
+// (with why), or cancelled (never to be sent). Mirrors `Status` in
+// src-tauri/src/models/schedules.rs.
+export const SCHEDULE_STATUSES = ["scheduled", "sending", "done", "failed", "cancelled"] as const;
+export type ScheduleStatus = (typeof SCHEDULE_STATUSES)[number];
+
 // Who made a part of a proposal on LinkedIn: the app through Publora, or the user by hand, which
 // the app only recorded. Mirrors `Maker` in src-tauri/src/models/proposals/kinds.rs.
 export const MAKERS = ["publora", "user"] as const;

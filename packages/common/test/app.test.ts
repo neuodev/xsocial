@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { EngagementSchema } from "@/app/engagements";
 import { REACTIONS } from "@/app/enums";
 import { ProposalCardSchema } from "@/app/proposals";
+import { ActivityCardSchema, ScheduleCardSchema, ScheduleSchema } from "@/app/schedules";
 
 // A proposal for a lead's post with the post it answers, as the app answers it to the window and
 // through MCP (src-tauri/src/state.rs, `ProposalCard`).
@@ -54,6 +55,7 @@ const card = {
 		},
 		createdAt: 1,
 		seenAt: null,
+		doneAt: null,
 		proposalId: "p",
 		proposalStatus: "proposed",
 	},
@@ -112,5 +114,47 @@ describe("EngagementSchema", () => {
 
 	it("refuses a source the app does not name", () => {
 		expect(EngagementSchema.safeParse({ ...like, source: "zapier" }).success).toBe(false);
+	});
+});
+
+// The comment approved for the card's proposal, Publora having refused it, as list_schedules and
+// review answer it (src-tauri/src/models/schedules.rs, `Schedule`).
+const failed = {
+	id: "s",
+	proposalId: "p",
+	part: "comment",
+	text: "Well said",
+	dueAt: 10,
+	status: "failed",
+	engagementId: null,
+	error: "Publora is down",
+	createdAt: 1,
+	updatedAt: 11,
+};
+
+describe("ScheduleSchema", () => {
+	it("reads a schedule with what it sends", () => {
+		expect(ScheduleSchema.parse(failed)).toEqual(failed);
+	});
+
+	it("refuses a status the app does not name, or a comment without its text", () => {
+		const { text: _, ...bare } = failed;
+		expect(ScheduleSchema.safeParse({ ...failed, status: "queued" }).success).toBe(false);
+		expect(ScheduleSchema.safeParse(bare).success).toBe(false);
+	});
+});
+
+describe("ActivityCardSchema and ScheduleCardSchema", () => {
+	it("read an activity with its proposal, schedules and engagements, and a schedule with its activity", () => {
+		const review = {
+			activity: card.activity,
+			proposal: card.proposal,
+			schedules: [failed],
+			engagements: [like],
+		};
+		const scheduled = { schedule: failed, activity: card.activity };
+
+		expect(ActivityCardSchema.parse(review)).toEqual(review);
+		expect(ScheduleCardSchema.parse(scheduled)).toEqual(scheduled);
 	});
 });

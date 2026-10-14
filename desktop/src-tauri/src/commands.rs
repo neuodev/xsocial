@@ -30,8 +30,12 @@ use crate::models::notes::Note;
 use crate::models::proposals::{ByHand, Proposal, Reaction, Status as ProposalStatus};
 use crate::models::scrapes::{Scrape, Source};
 // Publora's LinkedIn connection, renamed apart from MCP's `Connection` above.
+use crate::models::schedules::Status as ScheduleStatus;
 use crate::publora::Connection as Linkedin;
-use crate::state::{Added, Analytics, AppState, ChatView, Error, ProposalCard, Status, Usage};
+use crate::state::{
+    ActivityCard, Added, Analytics, AppState, ChatView, Error, ProposalCard, ScheduleCard, Status,
+    Usage,
+};
 use crate::transcript::Transcript;
 use crate::updates::Update;
 use crate::{agent, channel, claude};
@@ -377,6 +381,43 @@ pub async fn list_engagements(
 #[tauri::command]
 pub async fn delete_engagement(state: State<'_, Arc<AppState>>, id: String) -> Result<()> {
     state.delete_engagement(&id)
+}
+
+/// The lead activities waiting for the user's review, newest first, each with its proposal,
+/// schedules and engagements.
+#[tauri::command]
+pub async fn review(state: State<'_, Arc<AppState>>) -> Result<Vec<ActivityCard>> {
+    state.review()
+}
+
+/// Marks an activity done: it leaves the review.
+#[tauri::command]
+pub async fn mark_activity_done(
+    state: State<'_, Arc<AppState>>,
+    activity_id: String,
+) -> Result<ActivityCard> {
+    state.mark_activity_done(&activity_id)
+}
+
+/// The schedules in any of `statuses`, each with its activity.
+#[tauri::command]
+pub async fn schedules(
+    state: State<'_, Arc<AppState>>,
+    statuses: Vec<ScheduleStatus>,
+) -> Result<Vec<ScheduleCard>> {
+    state.schedules(&statuses)
+}
+
+/// Sends a failed schedule again.
+#[tauri::command]
+pub async fn retry_schedule(state: State<'_, Arc<AppState>>, id: String) -> Result<()> {
+    state.retry_schedule(&id)
+}
+
+/// Cancels a schedule still waiting.
+#[tauri::command]
+pub async fn cancel_schedule(state: State<'_, Arc<AppState>>, id: String) -> Result<()> {
+    state.cancel_schedule(&id)
 }
 
 /// Turns making things on LinkedIn through Publora (the queue, "Post now") on or off.

@@ -32,6 +32,7 @@ use crate::models::proposals::{
     ByHand, Kind as ProposalKind, Part, Proposal, Reaction, Status as ProposalStatus, Suggestion,
 };
 use crate::models::runs::Run;
+use crate::models::schedules::{Schedule, Status as ScheduleStatus};
 use crate::models::scrapes::{Scrape, Source};
 use crate::models::settings::{check_apify_token, check_budget, check_daily_limit};
 use crate::monitor::{Monitor, NotStarted};
@@ -281,6 +282,27 @@ pub struct ChatView {
 #[serde(rename_all = "camelCase")]
 pub struct ProposalCard {
     pub proposal: Proposal,
+    pub activity: Option<Activity>,
+}
+
+/// A lead's activity as the user reviews it: the post or comment, what Claude proposed for it
+/// (`None` while it has none), what is scheduled for it, the earliest made first, and what was
+/// done on LinkedIn, the earliest first.
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityCard {
+    pub activity: Activity,
+    pub proposal: Option<Proposal>,
+    pub schedules: Vec<Schedule>,
+    pub engagements: Vec<Engaged>,
+}
+
+/// A schedule with the activity it engages with; `None` only if that was deleted, which the app
+/// never does.
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleCard {
+    pub schedule: Schedule,
     pub activity: Option<Activity>,
 }
 
@@ -1294,6 +1316,118 @@ impl AppState {
         Ok(())
     }
 
+    /// The lead activities waiting for the user's review, newest first, each with what Claude
+    /// proposed for it, what is scheduled and what was done on LinkedIn ([`ActivityCard`]). An
+    /// activity leaves the list once marked done ([`Self::mark_activity_done`]).
+    pub fn review(&self) -> Result<Vec<ActivityCard>, Error> {
+        self.db
+            .activities()
+            .to_review()?
+            .into_iter()
+            .map(|activity| self.card(activity))
+            .collect()
+    }
+
+    /// One activity as the review shows it ([`ActivityCard`]); refused for an unknown id.
+    pub fn activity_card(&self, activity_id: &str) -> Result<ActivityCard, Error> {
+        let Some(activity) = self.db.activities().get(activity_id)? else {
+            return Err(Error("no such activity".to_string()));
+        };
+        self.card(activity)
+    }
+
+    // An activity with its proposal, the proposal's schedules and the activity's engagements.
+    fn card(&self, activity: Activity) -> Result<ActivityCard, Error> {
+        let proposal = self.db.proposals().for_activity(&activity.id)?;
+        let schedules = match &proposal {
+            Some(proposal) => self.db.schedules().for_proposal(&proposal.id)?,
+            None => Vec::new(),
+        };
+        let engagements = self.db.engagements().for_activity(&activity.id)?;
+        Ok(ActivityCard {
+            activity,
+            proposal,
+            schedules,
+            engagements,
+        })
+    }
+
+    /// Marks an activity done: the user engaged with it, or chose not to, and it leaves their
+    /// review. What is still scheduled for it goes out all the same. Also marks it seen. Returns
+    /// it as the review shows it; refused for an unknown id.
+    pub fn mark_activity_done(&self, activity_id: &str) -> Result<ActivityCard, Error> {
+        let card = self.activity_card(activity_id)?;
+        self.db.activities().mark_done(activity_id, db::now())?;
+        self.db.activities().mark_seen(&[activity_id.to_string()])?;
+        (self.notify)();
+        self.activity_card(&card.activity.id)
+    }
+
+    /// The schedules in any of `statuses`, each with the activity it engages with, those still
+    /// to go out soonest first, the others latest first.
+    pub fn schedules(&self, statuses: &[ScheduleStatus]) -> Result<Vec<ScheduleCard>, Error> {
+        self.db
+            .schedules()
+            .with_status(statuses)?
+            .into_iter()
+            .map(|schedule| {
+                let activity = match self.db.proposals().get(&schedule.proposal_id)? {
+                    Some(proposal) => self.db.activities().get(&proposal.activity_id)?,
+                    None => None,
+                };
+                Ok(ScheduleCard { schedule, activity })
+            })
+            .collect()
+    }
+
+    /// Sends a failed schedule again: what it held is scheduled anew, due now, so it goes out
+    /// next (paced as everything is). An approved proposal that failed with it goes back to the
+    /// queue (`retry`, models::proposals). Refused, with why, for an unknown id, one that did not
+    /// fail, or a part made since.
+    pub fn retry_schedule(&self, id: &str) -> Result<(), Error> {
+        let schedule = self.schedule(id)?;
+        if schedule.status != ScheduleStatus::Failed {
+            return Err(Error(
+                "only a schedule that failed can be retried".to_string(),
+            ));
+        }
+        let retried = match self.db.proposals().get(&schedule.proposal_id)? {
+            Some(proposal) if proposal.status == ProposalStatus::Failed => {
+                self.db.proposals().retry(&proposal.id)?
+            }
+            _ => self.db.schedules().retry(id, db::now())?,
+        };
+        if !retried {
+            return Err(Error(
+                "it is scheduled again already, or was made since".to_string(),
+            ));
+        }
+        (self.notify)();
+        (self.wake.publisher)();
+        Ok(())
+    }
+
+    /// Cancels a schedule still waiting: it will not go out. Refused, with why, for an unknown
+    /// id, or one being sent or finished.
+    pub fn cancel_schedule(&self, id: &str) -> Result<(), Error> {
+        self.schedule(id)?;
+        if !self.db.schedules().cancel(id)? {
+            return Err(Error(
+                "only a schedule still waiting can be cancelled".to_string(),
+            ));
+        }
+        (self.notify)();
+        Ok(())
+    }
+
+    // The schedule with this id; refused for an unknown id.
+    fn schedule(&self, id: &str) -> Result<Schedule, Error> {
+        self.db
+            .schedules()
+            .get(id)?
+            .ok_or_else(|| Error("no such schedule".to_string()))
+    }
+
     /// Turns a proposal down. False when it was not waiting for the user.
     pub fn decline_proposal(&self, id: &str) -> Result<bool, Error> {
         let declined = self.db.proposals().decline(id)?;
@@ -2215,6 +2349,91 @@ pub mod tests {
 
         let error = app.record_by_hand(&ids[0], reply, manual).unwrap_err();
         assert_eq!(error.0, "this comment is recorded already");
+    }
+
+    // The review lists each activity whose proposal is written, with what was done on it, until
+    // the user marks it done; one still being written waits in Writing instead.
+    #[test]
+    fn reviews_each_written_activity_until_it_is_marked_done() {
+        let (app, ids) = being_written();
+        assert!(app.review().unwrap().is_empty());
+        let choice = crate::models::proposals::Written {
+            text: "Well said.".to_string(),
+            reason: "Agrees.".to_string(),
+            pick: true,
+        };
+        app.db.proposals().propose(&ids[0], &[choice]).unwrap();
+        let reply = ByHand::Comment {
+            text: "Thanks!".to_string(),
+            urn: None,
+        };
+        app.record_by_hand(&ids[0], reply, EngagementSource::Manual)
+            .unwrap();
+
+        let review = app.review().unwrap();
+        assert_eq!(review.len(), 1);
+        let card = &review[0];
+        assert_eq!(
+            card.proposal.as_ref().map(|p| p.id.as_str()),
+            Some(ids[0].as_str())
+        );
+        assert_eq!(card.engagements.len(), 1);
+        assert!(card.schedules.is_empty());
+
+        let done = app.mark_activity_done(&card.activity.id).unwrap();
+        assert!(done.activity.done_at.is_some());
+        assert!(done.activity.seen_at.is_some());
+        assert!(app.review().unwrap().is_empty());
+    }
+
+    // The schedules list, filtered by status, each with its activity; a waiting one can be
+    // cancelled, a failed one retried, each only then.
+    #[tokio::test]
+    async fn lists_cancels_and_retries_schedules() {
+        let (app, ids) = with_proposals();
+        app.approve_proposal(&ids[0], Some("Well said!"), false)
+            .await
+            .unwrap();
+        let queue = [ScheduleStatus::Scheduled, ScheduleStatus::Sending];
+
+        let waiting = app.schedules(&queue).unwrap();
+        assert_eq!(waiting.len(), 1);
+        assert!(waiting[0].activity.is_some());
+        let comment = waiting[0].schedule.id.clone();
+        assert!(app.retry_schedule(&comment).is_err());
+
+        app.cancel_schedule(&comment).unwrap();
+        assert!(app.schedules(&queue).unwrap().is_empty());
+        assert_eq!(
+            app.schedules(&[ScheduleStatus::Cancelled]).unwrap().len(),
+            1
+        );
+        let error = app.cancel_schedule(&comment).unwrap_err();
+        assert_eq!(error.0, "only a schedule still waiting can be cancelled");
+
+        // Publora refused the second's comment: retrying it schedules it again, due now.
+        app.approve_proposal(&ids[1], Some("Agreed."), false)
+            .await
+            .unwrap();
+        let claimed = app
+            .db
+            .schedules()
+            .claim(&ids[1], Part::Comment)
+            .unwrap()
+            .unwrap();
+        app.db
+            .schedules()
+            .fail(&claimed.id, "Publora is down")
+            .unwrap();
+        app.db.proposals().fail(&ids[1], "Publora is down").unwrap();
+        app.retry_schedule(&claimed.id).unwrap();
+        let again = app.schedules(&queue).unwrap();
+        assert_eq!(again.len(), 1);
+        assert_eq!(
+            app.db.proposals().get(&ids[1]).unwrap().unwrap().status,
+            ProposalStatus::Queued
+        );
+        assert!(app.retry_schedule(&claimed.id).is_err());
     }
 
     // An engagement recorded by mistake can be deleted, but not one Publora made.
