@@ -69,8 +69,8 @@ keeps the user's data, which lives outside the app. The dev build never updates 
 
 Each release signs its update files, and the app installs only files signed with the key whose
 public half is `plugins.updater.pubkey` in `tauri.conf.json`. The script signs with the
-private half, the key file `~/.tauri/xsocial-updater.key` (or `TAURI_SIGNING_PRIVATE_KEY`, with
-`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` for a key with a password); with no key, the release
+private half, the key file `~/.tauri/xsocial-updater.key` (or `TAURI_SIGNING_PRIVATE_KEY`),
+which has no password; with no key, the release
 fails. Keep a copy of the private key somewhere safe, such as a password manager:
 lost, the installed apps can never be updated again, only reinstalled from the DMG or setup
 `.exe`; leaked, anyone could sign an update they would install. To release from another Mac,
