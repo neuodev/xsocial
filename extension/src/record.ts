@@ -5,26 +5,37 @@ import { type Engaged, engagedIn, isAction, sduiIdOf } from "@/engaged";
 import { log } from "@/log";
 import { announceEngaged } from "@/messages";
 import type { Captured } from "@/network";
-import { reactionsIn } from "@/seen";
+import { commentsIn, reactionsIn, shownComments } from "@/seen";
 
 // Records as engagements what the user did on their leads' posts and comments, as the service
 // worker sees it in LinkedIn's requests, in two ways that back each other up:
 //
 // - live (engaged.ts): the request of a reaction, comment or repost as the user makes it;
 // - backfilled (seen.ts): the reaction each post LinkedIn shows says the user gave it, as the
-//   page or the feed loads, so a reaction the live reader missed is recorded the next time the
-//   post is seen, and one taken back is taken back.
+//   page or the feed loads, and the user's own comments a post's page shows, so what the live
+//   reader missed is recorded the next time the post is seen, and a reaction taken back is
+//   taken back.
 //
 // Called with every request LinkedIn tabs make; most carry neither and are passed over at once.
-// The app ignores what it has already (the same reaction standing, no reaction to take back), so
-// seeing a post again changes nothing.
+// The app ignores what it has already (the same reaction standing, no reaction to take back, a
+// comment it has by URN or by its words), so seeing a post again changes nothing.
 export async function recordEngaged(request: Captured): Promise<void> {
 	const live = engagedIn(request);
-	const seen = reactionsIn(request);
+	const reactions = reactionsIn(request);
+	const comments = commentsIn(request);
 	if (live !== null) log("info", "engaged-read", { url: request.url, ...live });
 	if (live === null) unread(request);
-	if (seen.length > 0) log("info", "reactions-seen", { url: request.url, seen: seen.map(brief) });
-	const found = [...(live === null ? [] : [live]), ...seen];
+	if (reactions.length > 0) {
+		log("info", "reactions-seen", { url: request.url, seen: reactions.map(brief) });
+	}
+	if (comments.length > 0) {
+		log("info", "comments-seen", { url: request.url, seen: comments.map(brief) });
+	}
+	const shown = shownComments(request);
+	if (shown !== null) {
+		log("debug", "comments-read", { url: request.url, shown, mine: comments.length });
+	}
+	const found = [...(live === null ? [] : [live]), ...reactions, ...comments];
 	if (found.length > 0) await record(found);
 }
 
@@ -47,9 +58,18 @@ function unread(request: Captured): void {
 }
 
 // One engagement in a line of the log: "7515701586623561729 reaction insightful".
+//   "7514376744083030019 comment "Use branch protection or merge rules in GitHub: e.g., requi…""
 function brief({ linkedinId, made }: Engaged): string {
 	if (made.part === "reaction") return `${linkedinId} reaction ${made.reaction}`;
+	if (made.part === "comment") return `${linkedinId} comment "${clipped(made.text)}"`;
 	return `${linkedinId} ${made.part}`;
+}
+
+// The start of a comment, enough to tell it in the log.
+function clipped(text: string): string {
+	const BRIEF = 60;
+	if (text.length <= BRIEF) return text;
+	return `${text.slice(0, BRIEF)}…`;
 }
 
 // Tells the app through a connection opened for this alone, and an open panel when an activity

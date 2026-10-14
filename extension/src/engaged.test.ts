@@ -523,6 +523,11 @@ describe("madeCommentUrn", () => {
 		expect(madeCommentUrn(answer, "7516091798717480963")).toBeNull();
 		expect(madeCommentUrn("0:{}", null)).toBeNull();
 	});
+
+	it("finds a comment on a post LinkedIn names by its ugcPost", () => {
+		const urn = "urn:li:comment:(ugcPost:7514314028903628801,7516091798717480963)";
+		expect(madeCommentUrn(commentAnswer(urn), null)).toBe(urn);
+	});
 });
 
 describe("sduiIdOf", () => {

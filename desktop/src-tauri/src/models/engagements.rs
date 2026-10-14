@@ -298,6 +298,9 @@ impl<'a> Engagements<'a> {
 /// | reaction celebrate   | like, standing         | like undone at its time, celebrate      |
 /// | repost               | a repost               | as it was: `None` (a post is reposted once) |
 /// | comment as URN u     | a comment as URN u     | as it was: `None` (seen twice)          |
+/// | comment "Well said" as URN u | "Well said", no URN | it, now as URN u: `None`        |
+/// | comment "Well said" as URN v | "Well said" as URN u | both: two comments             |
+/// | comment "Well said"  | "Well said", any URN   | as it was: `None`                       |
 /// | comment              | another comment        | both                                    |
 ///
 /// Fails, recording nothing, for an activity that does not exist, and for a repost or comment
@@ -313,15 +316,9 @@ pub(crate) fn record(connection: &Connection, made: &Made) -> rusqlite::Result<O
             "SELECT 1 FROM engagements WHERE activity_id = ?1 AND part = 'repost'",
             [activity],
         )?,
-        Content::Comment { .. } => match &made.linkedin_urn {
-            Some(urn) => exists(
-                connection,
-                "SELECT 1 FROM engagements
-                 WHERE activity_id = ?1 AND part = 'comment' AND linkedin_urn = ?2",
-                [activity, urn.as_str()],
-            )?,
-            None => false,
-        },
+        Content::Comment { text } => {
+            comment_recorded(connection, activity, text, made.linkedin_urn.as_deref())?
+        }
     };
     if recorded {
         return Ok(None);
@@ -382,6 +379,76 @@ fn standing_reaction(
 }
 
 // Whether `sql`, run with `params`, finds a row.
+// Whether a comment is recorded on the activity already, so seeing it again adds nothing: one as
+// the same URN, or one with the same words (`same_words`) and no URN to tell them apart, as when
+// the extension recorded it as it was made, with no URN (its request's answer is not read), and
+// then saw it on the post's page, with one. That one is then given the URN, so the next time it
+// is found by it. Two comments of the same words, each with its own URN, are two.
+//
+// | made                      | recorded                | already |
+// | ------------------------- | ----------------------- | ------- |
+// | "Hi" as URN u             | "Hi" as URN u           | yes     |
+// | "Hi" as URN u             | "Hi", no URN            | yes, and it gets URN u |
+// | "Hi" as URN v             | "Hi" as URN u           | no: another comment |
+// | "Hi", no URN              | "Hi", any URN or none   | yes     |
+// | "Hi", no URN              | "Hello"                 | no      |
+fn comment_recorded(
+    connection: &Connection,
+    activity_id: &str,
+    text: &str,
+    urn: Option<&str>,
+) -> rusqlite::Result<bool> {
+    if let Some(urn) = urn {
+        let same_urn = exists(
+            connection,
+            "SELECT 1 FROM engagements
+             WHERE activity_id = ?1 AND part = 'comment' AND linkedin_urn = ?2",
+            [activity_id, urn],
+        )?;
+        if same_urn {
+            return Ok(true);
+        }
+    }
+    let mut statement = connection.prepare(
+        "SELECT id, text, linkedin_urn FROM engagements
+         WHERE activity_id = ?1 AND part = 'comment'",
+    )?;
+    let comments = statement
+        .query_map([activity_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    // With a URN, only one recorded without any can be it; without one, any of the same words.
+    let Some((id, _, _)) = comments.into_iter().find(|(_, recorded, known)| {
+        same_words(recorded, text) && (urn.is_none() || known.is_none())
+    }) else {
+        return Ok(false);
+    };
+    if let Some(urn) = urn {
+        connection.execute(
+            "UPDATE engagements SET linkedin_urn = ?2 WHERE id = ?1",
+            params![id, urn],
+        )?;
+    }
+    Ok(true)
+}
+
+// Whether two texts say the same, whatever their spacing and line breaks: a comment's text as
+// its request sent it and as its post's page shows it may break lines differently.
+//
+// | a                     | b                    | same |
+// | --------------------- | -------------------- | ---- |
+// | "Well said, Jane!"    | "Well said,  Jane!\n" | yes  |
+// | "Line one\nLine two"  | "Line one Line two"  | yes  |
+// | "Well said"           | "Well put"           | no   |
+fn same_words(a: &str, b: &str) -> bool {
+    a.split_whitespace().eq(b.split_whitespace())
+}
+
 fn exists(connection: &Connection, sql: &str, params: impl Params) -> rusqlite::Result<bool> {
     connection
         .query_row(sql, params, |_| Ok(()))
@@ -476,6 +543,52 @@ mod tests {
         assert_eq!(stored, sources);
     }
 
+    // A comment the extension saw made, with no URN, then saw again on its post's page, with
+    // one: recorded once, and given its URN. Another comment of the same words is another.
+    #[test]
+    fn records_a_comment_seen_made_then_on_its_page_once() {
+        let db = Database::open_in_memory().unwrap();
+        let post = with_post(&db);
+        let with_urn = |text: &str, urn: &str| Made {
+            linkedin_urn: Some(urn.to_string()),
+            ..made(&post, comment(text), Source::Extension)
+        };
+
+        recorded(
+            &db,
+            &made(&post, comment("Well said,\nJane!"), Source::Extension),
+        );
+        let seen = db
+            .engagements()
+            .record(&with_urn("Well said, Jane!", "urn:li:comment:1"))
+            .unwrap();
+        let again = db
+            .engagements()
+            .record(&made(&post, comment("Well said, Jane!"), Source::Extension))
+            .unwrap();
+        let twice = db
+            .engagements()
+            .record(&with_urn("Well said, Jane!", "urn:li:comment:2"))
+            .unwrap();
+
+        assert_eq!((seen, again), (None, None));
+        assert!(twice.is_some());
+        let urns: Vec<Option<String>> = db
+            .engagements()
+            .for_activity(&post)
+            .unwrap()
+            .into_iter()
+            .map(|engagement| engagement.linkedin_urn)
+            .collect();
+        assert_eq!(
+            urns,
+            [
+                Some("urn:li:comment:1".to_string()),
+                Some("urn:li:comment:2".to_string())
+            ]
+        );
+    }
+
     // Publora returns the URN of a repost or comment it made, never of a reaction.
     #[test]
     fn needs_the_urn_of_a_repost_or_comment_publora_made() {
@@ -562,9 +675,9 @@ mod tests {
                 .unwrap(),
             None
         );
-        // A second comment, or one whose URN is not known, is one more.
+        // A second comment, or one of other words whose URN is not known, is one more.
         recorded(&db, &seen(Some("urn:li:comment:2")));
-        recorded(&db, &seen(None));
+        recorded(&db, &made(&post, comment("Hello"), Source::Extension));
 
         assert_eq!(db.engagements().for_activity(&post).unwrap().len(), 4);
     }

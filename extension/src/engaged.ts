@@ -164,8 +164,10 @@ const ActivityUrn = z.string().regex(/^urn:li:activity:\d+$/);
 // names the box ("commentBoxText-CgsI…FEED_DETAIL").
 const COMMENT_TEXT = "commentBoxText-";
 
-// A comment the answer shows, by its URN, and the comment's own id.
-const SHOWN_COMMENT = /replaceableComment_(urn:li:comment:\(activity:\d+,(\d+)\))/g;
+// A comment the answer shows, by its URN, and the comment's own id. A comment is named by the
+// post it is on as LinkedIn names that post's thread: its activity, or its ugcPost for a post
+// shared that way ("urn:li:comment:(ugcPost:7514739564368855040,7515415479541428225)").
+const SHOWN_COMMENT = /replaceableComment_(urn:li:comment:\((?:activity|ugcPost):\d+,(\d+)\))/g;
 
 const Answer = z.object({ response: z.object({ errors: z.array(z.unknown()) }) });
 
@@ -238,6 +240,8 @@ export function accepted(answer: string): boolean {
 //   "…replaceableComment_urn:li:comment:(activity:7515,7516)…", except null
 //     → "urn:li:comment:(activity:7515,7516)"
 //   "…replaceableComment_urn:li:comment:(activity:7515,7516)…", except "7516" → null
+//   "…replaceableComment_urn:li:comment:(ugcPost:7514,7516)…", except null
+//     → "urn:li:comment:(ugcPost:7514,7516)"
 export function madeCommentUrn(answer: string, except: string | null): string | null {
 	for (const [, urn, id] of answer.matchAll(SHOWN_COMMENT)) {
 		if (urn !== undefined && id !== except) return urn;
