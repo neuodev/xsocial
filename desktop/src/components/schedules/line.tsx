@@ -1,0 +1,113 @@
+import { Clamped, IconButton, REACTION_LOOKS } from "@xsocial/ui";
+import { MessageSquare, Repeat2, RotateCcw, X } from "lucide-react";
+
+import { api, attempt, type Schedule } from "@/api";
+import { ago, ahead, date } from "@/format";
+
+const ICON = "size-4";
+
+// One thing the app sends through Publora for an activity, on one line: what it sends, where it
+// stands and when, then what can still be done with it.
+//
+//   👍 Reacts with Like                           in 12 min.          [✕]
+//   ⟳ Reposts it                                 Published 3 hr. ago
+//   💬 "Well said, Jane!"                         Failed: Publora is down   [↻]
+//
+// Shown under an activity in To review, and on the Schedules screen.
+export function ScheduleLine({ schedule }: { schedule: Schedule }) {
+	return (
+		<li className="flex items-start gap-3">
+			<PartIcon schedule={schedule} />
+			<div className="flex min-w-0 flex-1 flex-col gap-1">
+				<What schedule={schedule} />
+				<Where schedule={schedule} />
+			</div>
+			<Actions schedule={schedule} />
+		</li>
+	);
+}
+
+function PartIcon({ schedule }: { schedule: Schedule }) {
+	const className = `mt-0.5 shrink-0 text-mute ${ICON}`;
+	if (schedule.part === "reaction") {
+		const { Icon } = REACTION_LOOKS[schedule.reaction];
+		return <Icon aria-hidden="true" className={className} />;
+	}
+	if (schedule.part === "repost") return <Repeat2 aria-hidden="true" className={className} />;
+	return <MessageSquare aria-hidden="true" className={className} />;
+}
+
+// What it sends: the reaction, the repost, or the comment's own words.
+function What({ schedule }: { schedule: Schedule }) {
+	if (schedule.part === "reaction") {
+		return (
+			<span className="text-body-md text-ink">
+				Reacts with {REACTION_LOOKS[schedule.reaction].label}
+			</span>
+		);
+	}
+	if (schedule.part === "repost") return <span className="text-body-md text-ink">Reposts it</span>;
+	return <Clamped text={schedule.text} lines={3} className="text-body-md text-ink" />;
+}
+
+// Where it stands, the exact time on hover; a failure in the error colour, with why.
+//
+// | status    | reads                          |
+// | --------- | ------------------------------ |
+// | scheduled | "in 12 min."                   |
+// | sending   | "Sending now…"                 |
+// | done      | "Published 3 hr. ago"          |
+// | failed    | "Failed: Publora is down"      |
+// | cancelled | "Cancelled"                    |
+function Where({ schedule }: { schedule: Schedule }) {
+	const now = Date.now();
+	if (schedule.status === "failed") {
+		return <span className="text-body-sm text-error">Failed: {schedule.error}</span>;
+	}
+	return (
+		<span className="text-body-sm text-mute" title={date(when(schedule))}>
+			{standing(schedule, now)}
+		</span>
+	);
+}
+
+function standing(schedule: Schedule, now: number): string {
+	if (schedule.status === "scheduled") return ahead(schedule.dueAt, now);
+	if (schedule.status === "sending") return "Sending now…";
+	if (schedule.status === "done") return `Published ${ago(schedule.updatedAt, now)}`;
+	return "Cancelled";
+}
+
+// The moment its line is about: when it is due while it waits, when it last changed after.
+function when(schedule: Schedule): number {
+	if (schedule.status === "scheduled") return schedule.dueAt;
+	return schedule.updatedAt;
+}
+
+// Cancel while it waits; Retry once it failed. Nothing for the others. A refusal (it started
+// sending meanwhile) shows as a toast.
+function Actions({ schedule }: { schedule: Schedule }) {
+	if (schedule.status === "scheduled") {
+		return (
+			<IconButton
+				label="Cancel"
+				hint="It will not go out. What else is scheduled for this activity still does."
+				icon={<X className={ICON} aria-hidden="true" />}
+				tone="outline"
+				onClick={() => attempt(() => api.cancelSchedule(schedule.id))}
+			/>
+		);
+	}
+	if (schedule.status === "failed") {
+		return (
+			<IconButton
+				label="Retry"
+				hint="Schedules it again, due now: it goes out next, paced as everything is."
+				icon={<RotateCcw className={ICON} aria-hidden="true" />}
+				tone="primary"
+				onClick={() => attempt(() => api.retrySchedule(schedule.id))}
+			/>
+		);
+	}
+	return null;
+}

@@ -6,8 +6,8 @@ import { Analytics } from "@/components/analytics/analytics";
 import { Activity } from "@/components/feed/feed";
 import { Header, type Tab } from "@/components/header";
 import { Leads } from "@/components/leads/leads";
-import { Proposals } from "@/components/proposals/proposals";
 import { Runs } from "@/components/runs/runs";
+import { Schedules } from "@/components/schedules/schedules";
 import { Settings } from "@/components/settings/settings";
 import { Toasts } from "@/components/toasts";
 import { AdvancedContext } from "@/hooks/advanced";
@@ -67,7 +67,7 @@ function Screen({
 	onTab: (tab: Tab) => void;
 	onSettingsChanged: () => void;
 }) {
-	if (tab === "proposals") return <Proposals app={status} />;
+	if (tab === "schedules") return <Schedules status={status} />;
 	if (tab === "leads") return <Leads />;
 	if (tab === "runs") return <Runs status={status} />;
 	if (tab === "analytics") return <Analytics />;
