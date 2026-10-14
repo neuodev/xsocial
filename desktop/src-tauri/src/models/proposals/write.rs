@@ -6,6 +6,7 @@ use rusqlite::{Transaction, params};
 
 use super::{Kind, Proposals, Suggestion, Written};
 use crate::db::{new_id, now};
+use crate::models::schedules;
 
 impl Proposals<'_> {
     /// Starts a proposal for an activity, waiting to be written. `None` when the activity
@@ -131,13 +132,12 @@ impl Proposals<'_> {
     }
 
     /// Records why a proposal could not be written, or why an approved part of it could not be
-    /// made, releasing its claim if it had one. False when it is neither being written nor
-    /// queued: a part the app makes on its own for a post in review is dropped instead
-    /// (`unplan`, queue.rs).
+    /// made (its schedule failed with it, models::schedules). False when it is neither being
+    /// written nor queued: a part the app makes on its own for a post in review only fails its
+    /// schedule, and the post stays in review.
     pub fn fail(&self, id: &str, error: &str) -> rusqlite::Result<bool> {
         let changed = self.db.connection().execute(
-            "UPDATE proposals
-             SET status = 'failed', error = ?2, publishing_at = NULL, updated_at = ?3
+            "UPDATE proposals SET status = 'failed', error = ?2, updated_at = ?3
              WHERE id = ?1 AND status IN ('writing', 'queued')",
             params![id, error, now()],
         )?;
@@ -145,28 +145,43 @@ impl Proposals<'_> {
     }
 
     /// Tries a failed proposal again, from the step that failed: writing, when nothing of it was
-    /// approved; the queue, when it was, where the parts still due go out again (a part made
-    /// before the failure is not due any more, so it is not made twice). False when it has not
-    /// failed.
+    /// approved; the queue, when it was, where each part whose schedule failed is scheduled
+    /// again at its time (models::schedules, `reschedule_failed`), so it goes out next. A part
+    /// made before the failure is not scheduled any more, so it is not made twice. False when
+    /// it has not failed.
     ///
-    /// | failed while                          | approved parts | back to   |
-    /// | ------------------------------------- | -------------- | --------- |
-    /// | being written                         | none           | `writing` |
-    /// | publishing its comment                | the comment    | `queued`  |
-    /// | reacting, for a post with no comment  | the reaction   | `queued`  |
+    /// | failed while                          | scheduled after       | back to   |
+    /// | ------------------------------------- | --------------------- | --------- |
+    /// | being written                         | nothing               | `writing` |
+    /// | publishing its comment                | the comment, again    | `queued`  |
+    /// | reacting, for a post with no comment  | the reaction, again   | `queued`  |
     pub fn retry(&self, id: &str) -> rusqlite::Result<bool> {
-        let changed = self.db.connection().execute(
+        let mut connection = self.db.connection();
+        let transaction = connection.transaction()?;
+        let failed: bool = transaction.query_row(
+            "SELECT EXISTS (SELECT 1 FROM proposals WHERE id = ?1 AND status = 'failed')",
+            [id],
+            |row| row.get(0),
+        )?;
+        if !failed {
+            return Ok(false);
+        }
+        schedules::reschedule_failed(&transaction, id)?;
+        transaction.execute(
             "UPDATE proposals
              SET status = CASE
-                     WHEN text IS NULL AND reaction_due_at IS NULL AND repost_due_at IS NULL
-                         THEN 'writing'
-                     ELSE 'queued'
+                     WHEN EXISTS (
+                         SELECT 1 FROM schedules
+                         WHERE proposal_id = ?1 AND status IN ('scheduled', 'sending'))
+                         THEN 'queued'
+                     ELSE 'writing'
                  END,
                  error = NULL, updated_at = ?2
-             WHERE id = ?1 AND status = 'failed'",
+             WHERE id = ?1",
             params![id, now()],
         )?;
-        Ok(changed == 1)
+        transaction.commit()?;
+        Ok(true)
     }
 }
 

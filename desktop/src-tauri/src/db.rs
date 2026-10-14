@@ -58,6 +58,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0035_by_hand.sql"),
     include_str!("../migrations/0036_schedules.sql"),
     include_str!("../migrations/0037_engagements.sql"),
+    include_str!("../migrations/0038_scheduled.sql"),
 ];
 
 /// The open database, shared by the commands the window calls and the background monitor.
@@ -294,12 +295,84 @@ mod tests {
         // A comment made by hand keeps its text on its engagement, no longer on the proposal.
         assert_eq!(read("p2"), "- user Well said user");
         assert_eq!(read("p3"), "- - - -");
-        let text: Option<String> = connection
-            .query_row("SELECT text FROM proposals WHERE id = 'p2'", [], |row| {
-                row.get(0)
-            })
+        // Nothing was approved for it, so 0038 schedules nothing.
+        let scheduled: i64 = connection
+            .query_row("SELECT count(*) FROM schedules", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(text, None);
+        assert_eq!(scheduled, 0);
+    }
+
+    // A database at 0037 with three proposals: one with a like planned on its own at 50, one
+    // approved with its comment due at 60, and one whose approved comment Publora published.
+    // 0038 moves what each had due to the schedules, and a proposal still reads it as before.
+    #[test]
+    fn moves_what_proposals_had_due_to_the_schedules() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        for sql in MIGRATIONS.iter().take(37) {
+            connection.execute_batch(sql).unwrap();
+        }
+        connection.pragma_update(None, "user_version", 37).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO leads (id, linkedin_url, created_at)
+                     VALUES ('jane', 'https://www.linkedin.com/in/jane', 1);
+                 INSERT INTO runs (id, trigger, started_at) VALUES ('run', 'manual', 1);
+                 INSERT INTO scrapes (id, run_id, lead_id, source, started_at)
+                     VALUES ('scrape', 'run', 'jane', 'posts', 1);
+                 INSERT INTO activities (id, lead_id, scrape_id, kind, external_id, url, raw,
+                     created_at)
+                 VALUES ('a1', 'jane', 'scrape', 'post', '1', 'u', '{}', 1),
+                     ('a2', 'jane', 'scrape', 'post', '2', 'u', '{}', 1),
+                     ('a3', 'jane', 'scrape', 'post', '3', 'u', '{}', 1);
+                 INSERT INTO proposals (id, activity_id, kind, status, planned_reaction,
+                     reaction_due_at, created_at, updated_at)
+                 VALUES ('p1', 'a1', 'comment', 'proposed', 'like', 50, 1, 1);
+                 INSERT INTO proposals (id, activity_id, kind, status, text, scheduled_at,
+                     created_at, updated_at)
+                 VALUES ('p2', 'a2', 'reply', 'queued', 'Thanks!', 60, 1, 1),
+                     ('p3', 'a3', 'reply', 'published', 'Well said', 70, 1, 71);
+                 INSERT INTO engagements (id, activity_id, part, text, linkedin_urn, source,
+                     made_at, created_at)
+                 VALUES ('e3', 'a3', 'comment', 'Well said', 'urn:li:comment:3', 'schedule', 71,
+                     71);",
+            )
+            .unwrap();
+
+        migrate(&mut connection).unwrap();
+
+        let schedules: Vec<String> = connection
+            .prepare(
+                "SELECT proposal_id || ' ' || part || ' ' || coalesce(reaction, text) || ' '
+                     || due_at || ' ' || status || ' ' || coalesce(engagement_id, '-')
+                 FROM schedules ORDER BY proposal_id",
+            )
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            schedules,
+            [
+                "p1 reaction like 50 scheduled -",
+                "p2 comment Thanks! 60 scheduled -",
+                "p3 comment Well said 70 done e3",
+            ]
+        );
+        let read = |id: &str| {
+            connection
+                .query_row(
+                    "SELECT coalesce(reaction_due_at, '-') || ' ' || coalesce(text, '-') || ' '
+                         || coalesce(scheduled_at, '-')
+                     FROM proposals_engaged_view WHERE id = ?1",
+                    [id],
+                    |row| row.get::<_, String>(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(read("p1"), "50 - -");
+        assert_eq!(read("p2"), "- Thanks! 60");
+        assert_eq!(read("p3"), "- Well said 70");
     }
 
     #[test]

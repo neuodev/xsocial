@@ -110,7 +110,7 @@ impl Proposals<'_> {
     pub fn approved_for_lead(&self, lead_id: &str, limit: u32) -> rusqlite::Result<Vec<String>> {
         let connection = self.db.connection();
         let mut statement = connection.prepare(
-            "SELECT proposals.text FROM proposals
+            "SELECT proposals.text FROM proposals_engaged_view AS proposals
              JOIN activities ON activities.id = proposals.activity_id
              WHERE activities.lead_id = ?1 AND proposals.status IN ('queued', 'published')
                  AND proposals.text IS NOT NULL
@@ -119,17 +119,6 @@ impl Proposals<'_> {
         )?;
         let rows = statement.query_map(params![lead_id, limit], |row| row.get(0))?;
         rows.collect()
-    }
-
-    /// Whether a part is being sent to LinkedIn now (claimed by a sender, not yet recorded), so
-    /// an update waits rather than cutting it off: one cut off is dealt with when the app starts
-    /// again (`fail_interrupted`, queue.rs).
-    pub fn sending(&self) -> rusqlite::Result<bool> {
-        self.db.connection().query_row(
-            "SELECT EXISTS (SELECT 1 FROM proposals WHERE publishing_at IS NOT NULL)",
-            [],
-            |row| row.get(0),
-        )
     }
 
     /// Reads a proposal's choices into it, in Claude's order.

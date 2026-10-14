@@ -22,6 +22,7 @@ use tokio::sync::Notify;
 use tokio::time::{MissedTickBehavior, interval};
 
 use crate::db::{Database, now};
+use crate::models::engagements::Content;
 use crate::models::proposals::{Part, Proposal, Reaction, Status};
 use crate::pacing;
 use crate::publora::{self, Publora};
@@ -125,28 +126,29 @@ impl From<rusqlite::Error> for NotSent {
 /// Makes one part of a proposal on LinkedIn now, whatever pacing says, and records the outcome:
 /// made (the proposal published once nothing is left), or not, with the reason ([`NotSent`]).
 /// The background publisher calls it for the part due next; "Post now" (AppState) for each
-/// part of the proposal it sends. The proposal is claimed first, so a part is sent once even
-/// when both reach it at the same time.
+/// part of the proposal it sends. The part's schedule is claimed first (models::schedules), so
+/// a part is sent once even when both reach it at the same time, and what it sends is what the
+/// schedule holds.
 pub async fn send(db: &Database, proposal: &Proposal, part: Part) -> Result<(), NotSent> {
     let settings = db.settings();
     let (Some(key), Some(platform)) = (settings.publora_key()?, settings.publora_platform()?)
     else {
         return Err(NotSent::NotSetUp);
     };
-    if !db.proposals().claim(&proposal.id, now())? {
+    let Some(schedule) = db.schedules().claim(&proposal.id, part)? else {
         return Err(NotSent::Taken);
-    }
+    };
     let publora = Publora::new(key);
-    let proposals = db.proposals();
-    match make(db, &publora, &platform, proposal, part).await {
-        Ok(Made::Reaction(reaction)) => proposals.react(&proposal.id, reaction, now())?,
-        Ok(Made::Repost(urn)) => proposals.repost(&proposal.id, &urn, now())?,
-        Ok(Made::Comment(urn)) => proposals.publish(&proposal.id, &urn, now())?,
+    match make(db, &publora, &platform, proposal, &schedule.content).await {
+        Ok(urn) => {
+            db.proposals().sent(&schedule, urn.as_deref(), now())?;
+        }
         Err(reason) => {
-            if proposal.status == Status::Proposed {
-                proposals.unplan(&proposal.id, part)?;
-            } else {
-                proposals.fail(&proposal.id, &reason)?;
+            // A proposal in review only loses the part the app planned on its own, which the
+            // user can still approve; an approved one fails, for them to retry or decline.
+            db.schedules().fail(&schedule.id, &reason)?;
+            if proposal.status != Status::Proposed {
+                db.proposals().fail(&proposal.id, &reason)?;
             }
             return Err(NotSent::Failed(reason));
         }
@@ -154,47 +156,36 @@ pub async fn send(db: &Database, proposal: &Proposal, part: Part) -> Result<(), 
     Ok(())
 }
 
-/// What [`make`] did on LinkedIn, for [`send`] to record.
-enum Made {
-    Reaction(Reaction),
-    /// The repost, as its post's URN.
-    Repost(String),
-    /// The comment's URN.
-    Comment(String),
-}
-
-// Makes one part of `proposal` through Publora: its planned reaction, its repost, or its
-// comment; or says why it could not, in words for the user.
+// Makes `content` (what a schedule of `proposal` holds) through Publora: its reaction, its
+// repost, or its comment. Returns what it made as its URN on LinkedIn (none for a reaction), or
+// why it could not, in words for the user.
 async fn make(
     db: &Database,
     publora: &Publora,
     platform: &str,
     proposal: &Proposal,
-    part: Part,
-) -> Result<Made, String> {
-    match part {
-        Part::Reaction => {
-            let reaction = proposal
-                .planned_reaction
-                .ok_or("it has no reaction to give")?;
+    content: &Content,
+) -> Result<Option<String>, String> {
+    match content {
+        Content::Reaction { reaction } => {
             let post = target(db, proposal)?.posted_id;
             publora
-                .react(platform, &post, reaction)
+                .react(platform, &post, *reaction)
                 .await
                 .map_err(|error| error.to_string())?;
-            Ok(Made::Reaction(reaction))
+            Ok(None)
         }
-        Part::Repost => {
+        Content::Repost => {
             let post = target(db, proposal)?.posted_id;
             let urn = publora
                 .repost(platform, &post)
                 .await
                 .map_err(|error| error.to_string())?;
-            Ok(Made::Repost(urn))
+            Ok(Some(urn))
         }
-        Part::Comment => comment(db, publora, platform, proposal)
+        Content::Comment { text } => comment(db, publora, platform, proposal, text)
             .await
-            .map(Made::Comment),
+            .map(Some),
     }
 }
 
@@ -278,19 +269,16 @@ fn target(db: &Database, proposal: &Proposal) -> Result<publora::Target, String>
     })
 }
 
-// Comments `proposal`'s text where its activity is on LinkedIn, and returns the comment's URN;
-// or why it could not, in words for the user.
+// Comments `text` where `proposal`'s activity is on LinkedIn, and returns the comment's URN; or
+// why it could not, in words for the user.
 async fn comment(
     db: &Database,
     publora: &Publora,
     platform: &str,
     proposal: &Proposal,
+    text: &str,
 ) -> Result<String, String> {
     let target = target(db, proposal)?;
-    let text = proposal
-        .text
-        .as_deref()
-        .ok_or("it has no text to publish")?;
     publora
         .comment(platform, &target, text)
         .await

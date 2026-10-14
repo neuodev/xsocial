@@ -1,16 +1,17 @@
-//! The paced queue the publisher works through (src/publisher.rs): every part due, of every
-//! proposal, approved or planned on its own (Settings), one at a time, a gap apart
-//! (src/pacing.rs).
+//! The paced queue the publisher works through (src/publisher.rs): every part scheduled, of
+//! every proposal, approved or planned on its own (Settings), one at a time, a gap apart
+//! (src/pacing.rs). Each part is a schedule (models::schedules) holding what it sends.
 //!
 //! A part goes out in four steps:
 //!
 //! 1. [`Proposals::next_due`] picks the part due earliest, e.g. a like due at 10:14.
-//! 2. [`Proposals::claim`] holds its proposal, so two senders cannot both send it.
+//! 2. `claim` (models::schedules) marks its schedule `sending`, so two senders cannot both send
+//!    it.
 //! 3. Publora makes it on LinkedIn.
-//! 4. [`Proposals::react`], [`Proposals::repost`] or [`Proposals::publish`] records it as an
-//!    engagement on the proposal's activity (source `schedule`), which clears its due time,
-//!    releases the claim and publishes the proposal once nothing is left ([`settle`]). If Publora refused it, `fail` (write.rs) marks an approved proposal failed,
-//!    and [`Proposals::unplan`] drops a part planned on its own.
+//! 4. [`Proposals::sent`] records it as an engagement on the proposal's activity (source
+//!    `schedule`), marks the schedule `done`, and publishes the proposal once nothing is left
+//!    ([`settle`]). If Publora refused it, `fail` (models::schedules) marks the schedule failed,
+//!    and `fail` (write.rs) an approved proposal with it; a post still in review stays there.
 
 use chrono::Local;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -18,20 +19,20 @@ use rusqlite::{Connection, OptionalExtension, params};
 use super::{Part, Proposal, Proposals, Reaction};
 use crate::db::now;
 use crate::models::engagements::{self, Content, Made, Source};
+use crate::models::schedules::{self, Schedule};
 use crate::pacing::{self, Day};
 
 /// A day in milliseconds, which [`Proposals::hold_back`] moves a part by.
 const DAY: i64 = 24 * 60 * 60 * 1000;
 
 /// Every part still to go out, one row each, as `(id, activity_id, at)`: its proposal, the
-/// activity it answers, and when it is due. A comment only once approved; a reaction or repost
-/// approved or planned on its own.
-const DUE: &str = "SELECT id, activity_id, scheduled_at AS at FROM proposals_engaged_view
-     WHERE status = 'queued' AND published_at IS NULL AND scheduled_at IS NOT NULL
-     UNION ALL SELECT id, activity_id, reaction_due_at FROM proposals
-     WHERE status IN ('proposed', 'queued') AND reaction_due_at IS NOT NULL
-     UNION ALL SELECT id, activity_id, repost_due_at FROM proposals
-     WHERE status IN ('proposed', 'queued') AND repost_due_at IS NOT NULL";
+/// activity it answers, and when it is due: its schedules waiting or being sent. A reaction or
+/// repost of a proposal approved, or in review when the app makes it on its own (Settings); a
+/// comment only once approved.
+const DUE: &str = "SELECT proposals.id, proposals.activity_id, schedules.due_at AS at
+     FROM schedules JOIN proposals ON proposals.id = schedules.proposal_id
+     WHERE schedules.status IN ('scheduled', 'sending') AND (proposals.status = 'queued'
+         OR (proposals.status = 'proposed' AND schedules.part <> 'comment'))";
 
 /// Every part made on LinkedIn on a proposal's activity, one row each, as [`DUE`] lists them,
 /// `at` when it was made: its engagements, a reaction taken back since included (it was made).
@@ -58,18 +59,14 @@ impl Proposals<'_> {
         self.db
             .connection()
             .query_row(
-                "SELECT * FROM (
-                     SELECT *, 'reaction' AS part, reaction_due_at AS due FROM proposals_engaged_view
-                     WHERE status IN ('proposed', 'queued') AND reaction_due_at IS NOT NULL
-                     UNION ALL
-                     SELECT *, 'repost', repost_due_at FROM proposals_engaged_view
-                     WHERE status IN ('proposed', 'queued') AND repost_due_at IS NOT NULL
-                     UNION ALL
-                     SELECT *, 'comment', scheduled_at FROM proposals_engaged_view
-                     WHERE status = 'queued' AND scheduled_at IS NOT NULL AND published_at IS NULL
-                 )
-                 WHERE due <= ?1 AND publishing_at IS NULL
-                 ORDER BY due, created_at
+                "SELECT proposals.*, schedules.part AS part
+                 FROM schedules JOIN proposals_engaged_view AS proposals
+                     ON proposals.id = schedules.proposal_id
+                 WHERE schedules.status = 'scheduled' AND schedules.due_at <= ?1
+                     AND proposals.publishing_at IS NULL
+                     AND (proposals.status = 'queued'
+                         OR (proposals.status = 'proposed' AND schedules.part <> 'comment'))
+                 ORDER BY schedules.due_at, proposals.created_at
                  LIMIT 1",
                 [now],
                 |row| Ok((Proposal::from_row(row)?, row.get("part")?)),
@@ -77,32 +74,44 @@ impl Proposals<'_> {
             .optional()
     }
 
-    /// Claims a proposal to send one of its parts to Publora, at `at`. True for the one caller
-    /// that got it; false when it is neither approved nor in review, or another sender (the
-    /// background publisher, or "Post now") already holds it. One UPDATE, so two senders cannot
-    /// both get it: the second finds `publishing_at` set and changes nothing.
-    pub fn claim(&self, id: &str, at: i64) -> rusqlite::Result<bool> {
-        let changed = self.db.connection().execute(
-            "UPDATE proposals SET publishing_at = ?2, updated_at = ?2
-             WHERE id = ?1 AND status IN ('proposed', 'queued') AND publishing_at IS NULL",
-            params![id, at],
+    /// Records that Publora sent `schedule` (claimed, models::schedules) at `at`, as the post or
+    /// comment `urn` on LinkedIn (none for a reaction): an engagement on the proposal's activity,
+    /// what the schedule held, in place of any reaction before. The schedule is `done`, as that
+    /// engagement, and the proposal published if that was all it had left ([`settle`]). True
+    /// when it was new; false when the user made the same by hand meanwhile, which leaves the
+    /// schedule `cancelled`.
+    pub fn sent(&self, schedule: &Schedule, urn: Option<&str>, at: i64) -> rusqlite::Result<bool> {
+        let mut connection = self.db.connection();
+        let transaction = connection.transaction()?;
+        let activity_id: String = transaction.query_row(
+            "SELECT activity_id FROM proposals WHERE id = ?1",
+            [&schedule.proposal_id],
+            |row| row.get(0),
         )?;
-        Ok(changed == 1)
+        let made = Made {
+            activity_id,
+            content: schedule.content.clone(),
+            linkedin_urn: urn.map(str::to_string),
+            source: Source::Schedule,
+            made_at: at,
+        };
+        let recorded = engagements::record(&transaction, &made)?;
+        let engagement_id = recorded.as_ref().map(|engagement| engagement.id.as_str());
+        schedules::finish(&transaction, &schedule.id, engagement_id)?;
+        settle(&transaction, &schedule.proposal_id, at)?;
+        transaction.commit()?;
+        Ok(recorded.is_some())
     }
 
-    /// Records that Publora reacted to the post with `reaction` at `at`, as an engagement on its
-    /// activity, in place of any reaction before: the reaction is no longer due, the claim is
-    /// released, and the proposal is published if that was all it had left ([`settle`]). Also
-    /// how a reaction given at once to a settled post is recorded, which leaves its status as it
-    /// is. False for an unknown id, and when that reaction stood already.
+    /// Records that Publora reacted at once to a settled post with `reaction` at `at`, as an
+    /// engagement on its activity, in place of any reaction before; its status stays as it is.
+    /// False for an unknown id, and when that reaction stood already.
     pub fn react(&self, id: &str, reaction: Reaction, at: i64) -> rusqlite::Result<bool> {
         self.engage(
             id,
             Engaged::through_publora(Content::Reaction { reaction }, None),
             at,
-            "UPDATE proposals
-             SET reaction_due_at = NULL, publishing_at = NULL, updated_at = ?2
-             WHERE id = ?1",
+            "UPDATE proposals SET updated_at = ?2 WHERE id = ?1",
             params![id, at],
         )
     }
@@ -124,68 +133,41 @@ impl Proposals<'_> {
         engagements::undo_reaction(&connection, &activity_id, now())
     }
 
-    /// Records that Publora reposted the post at `at`, as the post `urn` on LinkedIn, as
-    /// [`Self::react`] records a reaction. False when it was reposted already: a repost is made
-    /// once.
+    /// Records that Publora reposted a settled post at once at `at`, as the post `urn` on
+    /// LinkedIn, as [`Self::react`] records a reaction. False when it was reposted already: a
+    /// repost is made once.
     pub fn repost(&self, id: &str, urn: &str, at: i64) -> rusqlite::Result<bool> {
         self.engage(
             id,
             Engaged::through_publora(Content::Repost, Some(urn)),
             at,
-            "UPDATE proposals
-             SET repost_due_at = NULL, publishing_at = NULL, updated_at = ?2
-             WHERE id = ?1",
+            "UPDATE proposals SET updated_at = ?2 WHERE id = ?1",
             params![id, at],
         )
     }
 
-    /// Records that Publora published a queued proposal's comment, its approved text, on
-    /// LinkedIn, as the comment `linkedin_urn`, at `at`, as [`Self::react`] records a reaction.
-    /// False when it is not queued with a comment, or that comment was recorded already.
-    pub fn publish(&self, id: &str, linkedin_urn: &str, at: i64) -> rusqlite::Result<bool> {
-        let text: Option<String> = self
-            .db
-            .connection()
-            .query_row(
-                "SELECT text FROM proposals WHERE id = ?1 AND status = 'queued'",
-                [id],
-                |row| row.get(0),
-            )
-            .optional()?
-            .flatten();
-        let Some(text) = text else {
-            return Ok(false);
-        };
-        self.engage(
-            id,
-            Engaged::through_publora(Content::Comment { text }, Some(linkedin_urn)),
-            at,
-            "UPDATE proposals SET publishing_at = NULL, updated_at = ?2 WHERE id = ?1",
-            params![id, at],
-        )
-    }
-
-    /// Clears the claims still held when the app starts: it quit while sending a part, so it may
-    /// or may not be on LinkedIn. Sending it again could do it twice, so an approved proposal is
-    /// marked failed, for the user to check and retry; one still in review only drops what the
-    /// app planned on its own, which the user can still approve. Returns how many there were.
+    /// Fails the schedules still being sent when the app starts: it quit while sending them, so
+    /// they may or may not be on LinkedIn. Sending one again could make it twice, so an approved
+    /// proposal is marked failed too, for the user to check and retry; one still in review only
+    /// loses what the app planned on its own, which the user can still approve. Returns how many
+    /// schedules there were.
     pub fn fail_interrupted(&self) -> rusqlite::Result<usize> {
-        let connection = self.db.connection();
-        let failed = connection.execute(
-            "UPDATE proposals
-             SET status = 'failed', publishing_at = NULL, updated_at = ?1,
-                 error = 'the app quit while publishing it: check LinkedIn before you retry, it may be there already'
-             WHERE publishing_at IS NOT NULL AND status = 'queued'",
-            [now()],
+        let error = "the app quit while publishing it: check LinkedIn before you retry, it may be there already";
+        let mut connection = self.db.connection();
+        let transaction = connection.transaction()?;
+        transaction.execute(
+            "UPDATE proposals SET status = 'failed', error = ?1, updated_at = ?2
+             WHERE status = 'queued'
+                 AND id IN (SELECT proposal_id FROM schedules WHERE status = 'sending')",
+            params![error, now()],
         )?;
-        let dropped = connection.execute(
-            "UPDATE proposals
-             SET publishing_at = NULL, reaction_due_at = NULL, repost_due_at = NULL,
-                 updated_at = ?1
-             WHERE publishing_at IS NOT NULL AND status = 'proposed'",
-            [now()],
+        let failed = transaction.execute(
+            "UPDATE schedules SET status = 'failed', error = ?1, updated_at = ?2
+             WHERE status = 'sending'",
+            params![error, now()],
         )?;
-        Ok(failed + dropped)
+        transaction.commit()?;
+        Ok(failed)
     }
 
     /// When the app last acted on LinkedIn for the user: published a comment, reacted to a post
@@ -279,9 +261,11 @@ impl Proposals<'_> {
             let connection = self.db.connection();
             let mut statement = connection.prepare(&format!(
                 "SELECT DISTINCT due.id FROM ({DUE}) AS due
-                 JOIN proposals ON proposals.id = due.id
                  JOIN activities ON activities.id = due.activity_id
-                 WHERE due.at <= ?1 AND proposals.publishing_at IS NULL
+                 WHERE due.at <= ?1
+                     AND NOT EXISTS (
+                         SELECT 1 FROM schedules
+                         WHERE schedules.proposal_id = due.id AND schedules.status = 'sending')
                      AND NOT EXISTS (
                          SELECT 1 FROM ({MADE}) AS own
                          WHERE own.id = due.id AND own.at >= ?2 AND own.at < ?3)
@@ -296,26 +280,17 @@ impl Proposals<'_> {
             rows.collect::<rusqlite::Result<_>>()?
         };
         let connection = self.db.connection();
-        let mut moved = 0;
         for id in &held {
-            moved += connection.execute(
-                "UPDATE proposals SET
-                     reaction_due_at = CASE WHEN reaction_due_at < ?2
-                         THEN reaction_due_at + (?2 - reaction_due_at + ?3 - 1) / ?3 * ?3
-                         ELSE reaction_due_at END,
-                     repost_due_at = CASE WHEN repost_due_at < ?2
-                         THEN repost_due_at + (?2 - repost_due_at + ?3 - 1) / ?3 * ?3
-                         ELSE repost_due_at END,
-                     scheduled_at = CASE WHEN scheduled_at < ?2 AND id IN (
-                             SELECT id FROM proposals_engaged_view WHERE published_at IS NULL)
-                         THEN scheduled_at + (?2 - scheduled_at + ?3 - 1) / ?3 * ?3
-                         ELSE scheduled_at END,
-                     updated_at = ?4
-                 WHERE id = ?1",
+            // E.g. due at 9:05 yesterday, with today ending at midnight: moved by
+            // ceil((midnight - 9:05 yesterday) / a day) = 2 days, to 9:05 tomorrow.
+            connection.execute(
+                "UPDATE schedules
+                 SET due_at = due_at + (?2 - due_at + ?3 - 1) / ?3 * ?3, updated_at = ?4
+                 WHERE proposal_id = ?1 AND status = 'scheduled' AND due_at < ?2",
                 params![id, today.end, DAY, now],
             )?;
         }
-        Ok(moved)
+        Ok(held.len())
     }
 
     /// Plans a post's reaction or repost for `at`, which the publisher will make on its own while
@@ -328,69 +303,48 @@ impl Proposals<'_> {
     /// | repost   | will be reposted, and is not yet          |
     /// | comment  | never: a comment waits for the user       |
     pub fn plan(&self, id: &str, part: Part, at: i64) -> rusqlite::Result<bool> {
-        let sql = match part {
-            Part::Reaction => {
-                "UPDATE proposals SET reaction_due_at = ?2, updated_at = ?3
-                 WHERE id = ?1 AND kind = 'comment' AND status = 'proposed'
-                     AND planned_reaction IS NOT NULL"
-            }
-            Part::Repost => {
-                "UPDATE proposals SET repost_due_at = ?2, updated_at = ?3
-                 WHERE id = ?1 AND kind = 'comment' AND status = 'proposed'
-                     AND planned_repost = 1
-                     AND id IN (SELECT id FROM proposals_engaged_view WHERE reposted_at IS NULL)"
-            }
-            Part::Comment => return Ok(false),
+        let connection = self.db.connection();
+        let plan: Option<(Option<Reaction>, bool)> = connection
+            .query_row(
+                "SELECT planned_reaction, planned_repost AND reposted_at IS NULL
+                 FROM proposals_engaged_view
+                 WHERE id = ?1 AND kind = 'comment' AND status = 'proposed'",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((reaction, repost)) = plan else {
+            return Ok(false);
         };
-        let changed = self.db.connection().execute(sql, params![id, at, now()])?;
-        Ok(changed == 1)
-    }
-
-    /// Drops one part's due time and releases the claim, after the app could not make it on its
-    /// own; the proposal still waits for the user, who can approve it again. False when that part
-    /// was not due (and always for a comment, which is never planned).
-    pub fn unplan(&self, id: &str, part: Part) -> rusqlite::Result<bool> {
-        let sql = match part {
-            Part::Reaction => {
-                "UPDATE proposals
-                 SET reaction_due_at = NULL, publishing_at = NULL, updated_at = ?2
-                 WHERE id = ?1 AND reaction_due_at IS NOT NULL"
-            }
-            Part::Repost => {
-                "UPDATE proposals
-                 SET repost_due_at = NULL, publishing_at = NULL, updated_at = ?2
-                 WHERE id = ?1 AND repost_due_at IS NOT NULL"
-            }
-            Part::Comment => return Ok(false),
+        let content = match part {
+            Part::Reaction => reaction.map(|reaction| Content::Reaction { reaction }),
+            Part::Repost => repost.then_some(Content::Repost),
+            Part::Comment => None,
         };
-        let changed = self.db.connection().execute(sql, params![id, now()])?;
-        Ok(changed == 1)
+        let Some(content) = content else {
+            return Ok(false);
+        };
+        schedules::schedule(&connection, id, &content, at)
     }
 
     /// Drops every reaction or repost the app planned on its own for posts still in review, when
-    /// the user turns that kind off in Settings; what they approved stays scheduled. Returns how
-    /// many were dropped.
+    /// the user turns that kind off in Settings: their schedules are cancelled. What they
+    /// approved stays scheduled. Returns how many were dropped.
     pub fn unplan_all(&self, part: Part) -> rusqlite::Result<usize> {
-        let sql = match part {
-            Part::Reaction => {
-                "UPDATE proposals SET reaction_due_at = NULL, updated_at = ?1
-                 WHERE status = 'proposed' AND reaction_due_at IS NOT NULL"
-            }
-            Part::Repost => {
-                "UPDATE proposals SET repost_due_at = NULL, updated_at = ?1
-                 WHERE status = 'proposed' AND repost_due_at IS NOT NULL"
-            }
-            Part::Comment => return Ok(0),
-        };
-        self.db.connection().execute(sql, [now()])
+        self.db.connection().execute(
+            "UPDATE schedules SET status = 'cancelled', updated_at = ?2
+             WHERE part = ?1 AND status = 'scheduled'
+                 AND proposal_id IN (SELECT id FROM proposals WHERE status = 'proposed')",
+            params![part, now()],
+        )
     }
 
     /// Records a part made on the proposal's activity at `at`, all in one transaction: runs `sql`
-    /// on the proposal (what making it changes there, such as its due time), records `made` as an
-    /// engagement (models::engagements, `record`), then settles the proposal. True when it
-    /// recorded something new. False, changing nothing, when `sql` matched no row: an unknown id,
-    /// or a proposal its WHERE refuses (a reaction on a reply). Also how hand.rs records what the
-    /// user made.
+    /// on the proposal (what making it changes there), records `made` as an engagement
+    /// (models::engagements, `record`), cancels that part's schedule still waiting, so it never
+    /// goes out twice, then settles the proposal. True when it recorded something new. False,
+    /// changing nothing, when `sql` matched no row: an unknown id, or a proposal its WHERE
+    /// refuses (a reaction on a reply). Also how hand.rs records what the user made.
     pub(super) fn engage(
         &self,
         id: &str,
@@ -410,6 +364,7 @@ impl Proposals<'_> {
             [id],
             |row| row.get(0),
         )?;
+        let part = made.content.part();
         let recorded = engagements::record(
             &transaction,
             &Made {
@@ -420,6 +375,7 @@ impl Proposals<'_> {
                 made_at: at,
             },
         )?;
+        schedules::cancel_waiting(&transaction, id, Some(part))?;
         settle(&transaction, id, at)?;
         transaction.commit()?;
         Ok(recorded.is_some())
@@ -494,6 +450,13 @@ mod tests {
         end: i64::MAX,
     };
 
+    // Sends one part of a proposal as the publisher does (src/publisher.rs): claims its
+    // schedule, then records it sent at `at`, as Publora made it as `urn`. Whether it was new.
+    fn send(db: &Database, id: &str, part: Part, urn: Option<&str>, at: i64) -> bool {
+        let schedule = db.schedules().claim(id, part).unwrap().unwrap();
+        db.proposals().sent(&schedule, urn, at).unwrap()
+    }
+
     #[test]
     fn makes_a_reaction_on_its_own_and_publishes_a_post_with_nothing_else_left() {
         let db = Database::open_in_memory().unwrap();
@@ -506,8 +469,7 @@ mod tests {
         let (due, part) = db.proposals().next_due(5_000).unwrap().unwrap();
         assert_eq!((due.id.as_str(), part), (like.as_str(), Part::Reaction));
 
-        db.proposals().claim(&like, 5_000).unwrap();
-        assert!(db.proposals().react(&like, Reaction::Like, 5_100).unwrap());
+        assert!(send(&db, &like, Part::Reaction, None, 5_100));
 
         let liked = get(&db, &like);
         assert_eq!(liked.status, Status::Published);
@@ -522,9 +484,7 @@ mod tests {
         let id = in_review(&db, Reaction::Insightful, Action::Comment);
         db.proposals().plan(&id, Part::Reaction, 5_000).unwrap();
 
-        db.proposals()
-            .react(&id, Reaction::Insightful, 5_000)
-            .unwrap();
+        send(&db, &id, Part::Reaction, None, 5_000);
 
         let reacted = get(&db, &id);
         assert_eq!(reacted.status, Status::Proposed);
@@ -563,21 +523,21 @@ mod tests {
         assert_eq!(get(&db, &id).reaction_due_at, Some(5_000));
     }
 
+    // What the publisher does when Publora refuses a part planned on its own (src/publisher.rs).
     #[test]
     fn drops_a_part_the_app_could_not_make_on_its_own() {
         let db = Database::open_in_memory().unwrap();
         let id = in_review(&db, Reaction::Like, Action::None);
         db.proposals().plan(&id, Part::Reaction, 5_000).unwrap();
-        db.proposals().claim(&id, 5_000).unwrap();
+        let claimed = db.schedules().claim(&id, Part::Reaction).unwrap().unwrap();
 
-        assert!(db.proposals().unplan(&id, Part::Reaction).unwrap());
-        assert!(!db.proposals().unplan(&id, Part::Reaction).unwrap());
+        assert!(db.schedules().fail(&claimed.id, "Publora is down").unwrap());
 
         let dropped = get(&db, &id);
         assert_eq!(dropped.status, Status::Proposed);
         assert_eq!(dropped.reaction_due_at, None);
-        // Released: it can be claimed again, e.g. once approved.
-        assert!(db.proposals().claim(&id, 6_000).unwrap());
+        // It can be scheduled again, e.g. once approved.
+        assert!(db.proposals().plan(&id, Part::Reaction, 6_000).unwrap());
     }
 
     #[test]
@@ -652,7 +612,7 @@ mod tests {
         assert_eq!(get(&db, &third).reaction_due_at, Some(noon + DAY));
         assert_eq!(db.proposals().next_due(noon).unwrap(), None);
         // Yesterday's, overdue, moves to tomorrow too, not to today.
-        db.proposals().unplan(&third, Part::Reaction).unwrap();
+        db.proposals().unplan_all(Part::Reaction).unwrap();
         db.proposals()
             .plan(&third, Part::Reaction, noon - DAY)
             .unwrap();
@@ -734,32 +694,53 @@ mod tests {
         assert_eq!(due(7_000), Some((id.clone(), Part::Reaction)));
 
         // Claimed by one sender: the other cannot claim it, and nothing of it is next.
-        assert!(!db.proposals().sending().unwrap());
-        assert!(db.proposals().claim(&id, 7_000).unwrap());
-        assert!(db.proposals().sending().unwrap());
-        assert!(!db.proposals().claim(&id, 7_100).unwrap());
+        assert!(!db.schedules().sending().unwrap());
+        let reaction = db.schedules().claim(&id, Part::Reaction).unwrap().unwrap();
+        assert!(db.schedules().sending().unwrap());
+        assert_eq!(db.schedules().claim(&id, Part::Reaction).unwrap(), None);
         assert_eq!(due(9_000), None);
 
-        db.proposals().react(&id, Reaction::Like, 7_100).unwrap();
+        db.proposals().sent(&reaction, None, 7_100).unwrap();
         assert_eq!(get(&db, &id).status, Status::Queued);
         assert_eq!(due(9_000), Some((id.clone(), Part::Repost)));
 
-        db.proposals().claim(&id, 8_000).unwrap();
-        db.proposals().repost(&id, "urn:li:share:9", 8_000).unwrap();
+        send(&db, &id, Part::Repost, Some("urn:li:share:9"), 8_000);
         assert_eq!(due(9_000), Some((id.clone(), Part::Comment)));
 
         let urn = "urn:li:comment:(urn:li:activity:1,2)";
-        db.proposals().claim(&id, 9_000).unwrap();
-        assert!(db.proposals().publish(&id, urn, 9_100).unwrap());
+        assert!(send(&db, &id, Part::Comment, Some(urn), 9_100));
 
         let published = get(&db, &id);
         assert_eq!(published.status, Status::Published);
         assert!(published.pending().is_empty());
-        assert!(!db.proposals().sending().unwrap());
+        assert!(!db.schedules().sending().unwrap());
+        assert_eq!(published.text.as_deref(), Some("a"));
         assert_eq!(published.linkedin_urn.as_deref(), Some(urn));
         assert_eq!(due(20_000), None);
         assert_eq!(db.proposals().last_acted().unwrap(), Some(9_100));
-        assert!(!db.proposals().publish(&id, urn, 10_000).unwrap());
+        // Each schedule is done, as the engagement it made.
+        let schedules = db.schedules().for_proposal(&id).unwrap();
+        assert!(
+            schedules
+                .iter()
+                .all(|schedule| schedule.engagement_id.is_some())
+        );
+    }
+
+    // The user commented by hand while Publora was sending the same: Publora's is on LinkedIn
+    // too, but the schedule points at no engagement of its own.
+    #[test]
+    fn cancels_a_schedule_whose_part_was_recorded_meanwhile() {
+        let db = Database::open_in_memory().unwrap();
+        let id = in_review(&db, Reaction::Like, Action::None);
+        db.proposals().plan(&id, Part::Reaction, 5_000).unwrap();
+        let claimed = db.schedules().claim(&id, Part::Reaction).unwrap().unwrap();
+        db.proposals().react(&id, Reaction::Like, 5_050).unwrap();
+
+        assert!(!db.proposals().sent(&claimed, None, 5_100).unwrap());
+
+        let schedule = db.schedules().for_proposal(&id).unwrap().remove(0);
+        assert_eq!(schedule.status, crate::models::schedules::Status::Cancelled);
     }
 
     #[test]
@@ -798,20 +779,25 @@ mod tests {
         db.proposals()
             .approve(&id, &comment_at("a", 7_000))
             .unwrap();
-        db.proposals().claim(&id, 7_000).unwrap();
+        db.schedules().claim(&id, Part::Comment).unwrap().unwrap();
         // A reaction the app was making on its own for a post still in review.
         let like = in_review(&db, Reaction::Like, Action::None);
         db.proposals().plan(&like, Part::Reaction, 7_000).unwrap();
-        db.proposals().claim(&like, 7_000).unwrap();
+        db.schedules()
+            .claim(&like, Part::Reaction)
+            .unwrap()
+            .unwrap();
 
         assert_eq!(db.proposals().fail_interrupted().unwrap(), 2);
 
         let failed = get(&db, &id);
         assert_eq!(failed.status, Status::Failed);
         assert!(failed.error.unwrap().contains("check LinkedIn"));
-        // Retried by the user, it is queued again and can be claimed afresh.
+        assert!(!db.schedules().sending().unwrap());
+        // Retried by the user, it is queued again and its comment can be claimed afresh.
         assert!(db.proposals().retry(&id).unwrap());
-        assert!(db.proposals().claim(&id, 9_000).unwrap());
+        assert_eq!(get(&db, &id).status, Status::Queued);
+        assert!(db.schedules().claim(&id, Part::Comment).unwrap().is_some());
         // The one in review stays there, its plan dropped, for the user to approve.
         let dropped = get(&db, &like);
         assert_eq!(dropped.status, Status::Proposed);

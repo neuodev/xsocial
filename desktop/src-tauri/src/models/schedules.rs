@@ -18,12 +18,13 @@
 //! | reaction | like                    | 10:14 | done, its engagement   |
 //! | comment  | "Well said!"            | 10:31 | done, its engagement   |
 
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::db::{Database, new_id, now};
 use crate::models::engagements::Content;
+use crate::models::proposals::{Part, Reaction};
 use crate::models::text_enum;
 
 /// Where a schedule stands; see the life drawn above.
@@ -100,16 +101,16 @@ impl<'a> Schedules<'a> {
         Self { db }
     }
 
-    /// Schedules `content` of a proposal for `due_at`. Fails, scheduling nothing, while the same
-    /// part of it is already scheduled or sending (cancel that one first), and for a proposal
-    /// that does not exist.
+    /// Schedules `content` of a proposal for `due_at`, as [`schedule`] does, and returns it.
+    /// Fails while the same part of it is waiting or sending, and for a proposal that does not
+    /// exist. Only the tests schedule a part alone: the app schedules through its proposals.
+    #[cfg(test)]
     pub fn add(
         &self,
         proposal_id: &str,
         content: &Content,
         due_at: i64,
     ) -> rusqlite::Result<Schedule> {
-        let at = now();
         self.db.connection().query_row(
             "INSERT INTO schedules (id, proposal_id, part, reaction, text, due_at, created_at,
                  updated_at)
@@ -122,13 +123,14 @@ impl<'a> Schedules<'a> {
                 content.reaction(),
                 content.text(),
                 due_at,
-                at,
+                now(),
             ],
             Schedule::from_row,
         )
     }
 
     /// A proposal's schedules, the earliest made first, finished ones included.
+    #[cfg(test)]
     pub fn for_proposal(&self, proposal_id: &str) -> rusqlite::Result<Vec<Schedule>> {
         let connection = self.db.connection();
         let mut statement = connection
@@ -137,37 +139,24 @@ impl<'a> Schedules<'a> {
         rows.collect()
     }
 
-    /// The schedule to send next: the one due earliest that is due by `now` and still waiting.
-    pub fn next_due(&self, now: i64) -> rusqlite::Result<Option<Schedule>> {
+    /// Claims the waiting schedule of one part of a proposal for sending, and returns it, for the
+    /// caller to send what it holds. `None`, claiming nothing, when that part has none waiting
+    /// (another sender claimed it first, or it was cancelled), or the proposal is neither in
+    /// review nor approved; the caller must then not send it. One UPDATE, so two senders cannot
+    /// both get it: the second finds it `sending` and changes nothing.
+    pub fn claim(&self, proposal_id: &str, part: Part) -> rusqlite::Result<Option<Schedule>> {
         self.db
             .connection()
             .query_row(
-                "SELECT * FROM schedules WHERE status = 'scheduled' AND due_at <= ?1
-                 ORDER BY due_at, rowid LIMIT 1",
-                [now],
+                "UPDATE schedules SET status = 'sending', updated_at = ?3
+                 WHERE proposal_id = ?1 AND part = ?2 AND status = 'scheduled'
+                     AND proposal_id IN (
+                         SELECT id FROM proposals WHERE status IN ('proposed', 'queued'))
+                 RETURNING *",
+                params![proposal_id, part, now()],
                 Schedule::from_row,
             )
             .optional()
-    }
-
-    /// Claims a waiting schedule for sending; false when another sender claimed it first, or it
-    /// was cancelled meanwhile, so the caller must not send it.
-    pub fn claim(&self, id: &str) -> rusqlite::Result<bool> {
-        self.change(
-            id,
-            "UPDATE schedules SET status = 'sending', updated_at = ?2
-             WHERE id = ?1 AND status = 'scheduled'",
-        )
-    }
-
-    /// Records a claimed schedule sent, as `engagement_id`; false when it was not being sent.
-    pub fn done(&self, id: &str, engagement_id: &str) -> rusqlite::Result<bool> {
-        let changed = self.db.connection().execute(
-            "UPDATE schedules SET status = 'done', engagement_id = ?2, updated_at = ?3
-             WHERE id = ?1 AND status = 'sending'",
-            params![id, engagement_id, now()],
-        )?;
-        Ok(changed == 1)
     }
 
     /// Records a claimed schedule failed, with why; false when it was not being sent.
@@ -181,40 +170,150 @@ impl<'a> Schedules<'a> {
     }
 
     /// Cancels a waiting schedule; false once it is being sent or finished.
+    #[cfg(test)]
     pub fn cancel(&self, id: &str) -> rusqlite::Result<bool> {
-        self.change(
-            id,
+        let changed = self.db.connection().execute(
             "UPDATE schedules SET status = 'cancelled', updated_at = ?2
              WHERE id = ?1 AND status = 'scheduled'",
-        )
-    }
-
-    /// Fails every schedule still being sent, as when the app starts: it was cut short mid-send,
-    /// and may or may not be on LinkedIn, so it is not sent again. Returns how many.
-    pub fn fail_interrupted(&self) -> rusqlite::Result<usize> {
-        self.db.connection().execute(
-            "UPDATE schedules
-             SET status = 'failed', error = 'The app closed while sending it; check LinkedIn.',
-                 updated_at = ?1
-             WHERE status = 'sending'",
-            [now()],
-        )
-    }
-
-    // Runs an UPDATE that takes the schedule's id as ?1 and the time as ?2; true when it changed
-    // the schedule, false when its WHERE no longer matched.
-    fn change(&self, id: &str, sql: &str) -> rusqlite::Result<bool> {
-        let changed = self.db.connection().execute(sql, params![id, now()])?;
+            params![id, now()],
+        )?;
         Ok(changed == 1)
     }
+
+    /// Whether a part is being sent now (claimed by a sender, not yet recorded), so an update
+    /// waits rather than cutting it off.
+    pub fn sending(&self) -> rusqlite::Result<bool> {
+        self.db.connection().query_row(
+            "SELECT EXISTS (SELECT 1 FROM schedules WHERE status = 'sending')",
+            [],
+            |row| row.get(0),
+        )
+    }
+}
+
+/// Schedules `content` of a proposal for `due_at` on `connection`, which may be a transaction
+/// the caller holds (as the proposals do). False, scheduling nothing, while the same part of it
+/// is already waiting or being sent: it keeps its time, e.g. a like planned on its own at 10:05
+/// stays at 10:05 when the post is approved with a like at 10:14.
+pub(crate) fn schedule(
+    connection: &Connection,
+    proposal_id: &str,
+    content: &Content,
+    due_at: i64,
+) -> rusqlite::Result<bool> {
+    let at = now();
+    let added = connection.execute(
+        "INSERT INTO schedules (id, proposal_id, part, reaction, text, due_at, created_at,
+             updated_at)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7
+         WHERE NOT EXISTS (
+             SELECT 1 FROM schedules
+             WHERE proposal_id = ?2 AND part = ?3 AND status IN ('scheduled', 'sending'))",
+        params![
+            new_id(),
+            proposal_id,
+            content.part(),
+            content.reaction(),
+            content.text(),
+            due_at,
+            at,
+        ],
+    )?;
+    Ok(added == 1)
+}
+
+/// Cancels a proposal's schedules still waiting, of one part or (`None`) of every part, on
+/// `connection`; one being sent goes on. Returns how many.
+pub(crate) fn cancel_waiting(
+    connection: &Connection,
+    proposal_id: &str,
+    part: Option<Part>,
+) -> rusqlite::Result<usize> {
+    connection.execute(
+        "UPDATE schedules SET status = 'cancelled', updated_at = ?3
+         WHERE proposal_id = ?1 AND (?2 IS NULL OR part = ?2) AND status = 'scheduled'",
+        params![proposal_id, part, now()],
+    )
+}
+
+/// Schedules again, on `connection`, each part of a proposal whose latest schedule failed, at
+/// the time it had, as the proposal is retried: it goes out next. A part scheduled since, or
+/// made on LinkedIn since (by hand), is left alone. Returns how many it scheduled.
+///
+/// | part's schedules, oldest first | made on LinkedIn | after                         |
+/// | ------------------------------ | ---------------- | ----------------------------- |
+/// | comment failed                 | nothing          | comment failed, comment again |
+/// | like failed, like done         | the like         | as it was                     |
+/// | like failed                    | liked by hand    | as it was                     |
+pub(crate) fn reschedule_failed(
+    connection: &Connection,
+    proposal_id: &str,
+) -> rusqlite::Result<usize> {
+    let failed: Vec<Schedule> = {
+        let mut statement = connection.prepare(
+            "SELECT * FROM schedules AS failed
+             WHERE proposal_id = ?1 AND status = 'failed'
+                 AND NOT EXISTS (
+                     SELECT 1 FROM schedules AS later
+                     WHERE later.proposal_id = failed.proposal_id AND later.part = failed.part
+                         AND later.rowid > failed.rowid)
+                 AND NOT EXISTS (
+                     SELECT 1 FROM engagements
+                     JOIN proposals ON proposals.activity_id = engagements.activity_id
+                     WHERE proposals.id = failed.proposal_id AND engagements.part = failed.part
+                         AND engagements.undone_at IS NULL)",
+        )?;
+        let rows = statement.query_map([proposal_id], Schedule::from_row)?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    let mut scheduled = 0;
+    for schedule in &failed {
+        if self::schedule(connection, proposal_id, &schedule.content, schedule.due_at)? {
+            scheduled += 1;
+        }
+    }
+    Ok(scheduled)
+}
+
+/// Changes the reaction a proposal's reaction schedule still waiting will give, on `connection`,
+/// as the user changes it in review: a like planned on its own at 10:05 becomes a celebrate, still
+/// at 10:05. Returns how many it changed: 0 or 1.
+pub(crate) fn retarget_reaction(
+    connection: &Connection,
+    proposal_id: &str,
+    reaction: Reaction,
+) -> rusqlite::Result<usize> {
+    connection.execute(
+        "UPDATE schedules SET reaction = ?2, updated_at = ?3
+         WHERE proposal_id = ?1 AND part = 'reaction' AND status = 'scheduled'",
+        params![proposal_id, reaction, now()],
+    )
+}
+
+/// Finishes a schedule that was sent, on `connection`: `done`, as `engagement_id`, or
+/// `cancelled` when what it sent was recorded already (the user made it by hand meanwhile), so
+/// it points at no engagement of its own. False when it was not being sent.
+pub(crate) fn finish(
+    connection: &Connection,
+    id: &str,
+    engagement_id: Option<&str>,
+) -> rusqlite::Result<bool> {
+    let changed = connection.execute(
+        "UPDATE schedules
+         SET status = CASE WHEN ?2 IS NULL THEN 'cancelled' ELSE 'done' END,
+             engagement_id = ?2, updated_at = ?3
+         WHERE id = ?1 AND status = 'sending'",
+        params![id, engagement_id, now()],
+    )?;
+    Ok(changed == 1)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::models::engagements::{Made, Source};
-    use crate::models::proposals::Reaction;
-    use crate::models::proposals::fixtures::being_written;
+    use crate::models::proposals::fixtures::{being_written, in_review};
+    use crate::models::proposals::{Action, Reaction};
 
     fn comment(text: &str) -> Content {
         Content::Comment {
@@ -228,51 +327,70 @@ mod tests {
         }
     }
 
-    // The engagement a schedule's sending made, on the activity its proposal answers.
-    fn engagement(db: &Database, schedule: &Schedule) -> String {
-        let activity_id = db
-            .proposals()
-            .get(&schedule.proposal_id)
+    // A proposal's schedules' statuses, in the order they were made.
+    fn statuses(db: &Database, proposal: &str) -> Vec<Status> {
+        db.schedules()
+            .for_proposal(proposal)
             .unwrap()
-            .unwrap()
-            .activity_id;
-        db.engagements()
-            .record(&Made {
-                activity_id,
-                content: schedule.content.clone(),
-                linkedin_urn: Some("urn:li:comment:1".to_string()),
-                source: Source::Schedule,
-                made_at: 6_000,
-            })
-            .unwrap()
-            .unwrap()
-            .id
+            .iter()
+            .map(|schedule| schedule.status)
+            .collect()
+    }
+
+    // Runs `change` on the database's connection, as the proposals do in their transactions.
+    fn on<T>(db: &Database, change: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> T {
+        change(&db.connection()).unwrap()
     }
 
     #[test]
-    fn sends_the_part_due_first_once_claimed() {
+    fn claims_a_waiting_part_once_and_finishes_it_as_its_engagement() {
+        let db = Database::open_in_memory().unwrap();
+        let proposal = in_review(&db, Reaction::Like, Action::None);
+        db.schedules().add(&proposal, &like(), 1_000).unwrap();
+
+        let claimed = db
+            .schedules()
+            .claim(&proposal, Part::Reaction)
+            .unwrap()
+            .unwrap();
+        // Claimed once only: a second sender must not send it too.
+        assert_eq!(
+            db.schedules().claim(&proposal, Part::Reaction).unwrap(),
+            None
+        );
+        assert!(db.schedules().sending().unwrap());
+
+        let activity_id = db.proposals().get(&proposal).unwrap().unwrap().activity_id;
+        let made = Made {
+            activity_id,
+            content: like(),
+            linkedin_urn: None,
+            source: Source::Schedule,
+            made_at: 6_000,
+        };
+        let engagement = db.engagements().record(&made).unwrap().unwrap();
+        assert!(on(&db, |connection| finish(
+            connection,
+            &claimed.id,
+            Some(&engagement.id)
+        )));
+
+        let sent = db.schedules().for_proposal(&proposal).unwrap().remove(0);
+        assert_eq!(sent.status, Status::Done);
+        assert_eq!(sent.engagement_id, Some(engagement.id));
+        assert!(!db.schedules().sending().unwrap());
+    }
+
+    // A proposal still being written is not the queue's: nothing of it is claimed.
+    #[test]
+    fn claims_nothing_of_a_proposal_neither_in_review_nor_approved() {
         let db = Database::open_in_memory().unwrap();
         let proposal = being_written(&db);
-        let later = db
-            .schedules()
-            .add(&proposal, &comment("Well said!"), 2_000)
-            .unwrap();
-        let first = db.schedules().add(&proposal, &like(), 1_000).unwrap();
+        db.schedules().add(&proposal, &like(), 1_000).unwrap();
 
-        assert_eq!(db.schedules().next_due(999).unwrap(), None);
-        assert_eq!(db.schedules().next_due(5_000).unwrap(), Some(first.clone()));
-
-        assert!(db.schedules().claim(&first.id).unwrap());
-        // Claimed once only: a second sender must not send it too.
-        assert!(!db.schedules().claim(&first.id).unwrap());
-        assert_eq!(db.schedules().next_due(5_000).unwrap(), Some(later));
-
-        let made = engagement(&db, &first);
-        assert!(db.schedules().done(&first.id, &made).unwrap());
-        let sent = &db.schedules().for_proposal(&proposal).unwrap()[1];
         assert_eq!(
-            (sent.status, sent.engagement_id.as_deref()),
-            (Status::Done, Some(made.as_str()))
+            db.schedules().claim(&proposal, Part::Reaction).unwrap(),
+            None
         );
     }
 
@@ -283,51 +401,108 @@ mod tests {
         let first = db.schedules().add(&proposal, &like(), 1_000).unwrap();
 
         assert!(db.schedules().add(&proposal, &like(), 2_000).is_err());
+        // Scheduling a part already waiting keeps it at its time.
+        assert!(!on(&db, |connection| schedule(
+            connection,
+            &proposal,
+            &like(),
+            2_000
+        )));
 
         // Cancelled, it makes room for the part to be scheduled again.
         assert!(db.schedules().cancel(&first.id).unwrap());
-        assert!(db.schedules().add(&proposal, &like(), 2_000).is_ok());
+        assert!(on(&db, |connection| schedule(
+            connection,
+            &proposal,
+            &like(),
+            2_000
+        )));
     }
 
     #[test]
     fn cancels_only_what_is_still_waiting() {
         let db = Database::open_in_memory().unwrap();
-        let proposal = being_written(&db);
+        let proposal = in_review(&db, Reaction::Like, Action::None);
         let schedule = db.schedules().add(&proposal, &like(), 1_000).unwrap();
-        db.schedules().claim(&schedule.id).unwrap();
+        db.schedules()
+            .add(&proposal, &Content::Repost, 2_000)
+            .unwrap();
+        db.schedules().claim(&proposal, Part::Reaction).unwrap();
 
         assert!(!db.schedules().cancel(&schedule.id).unwrap());
+        assert_eq!(
+            on(&db, |connection| cancel_waiting(
+                connection, &proposal, None
+            )),
+            1
+        );
         assert!(
             db.schedules()
                 .fail(&schedule.id, "Publora is down")
                 .unwrap()
         );
 
-        let failed = &db.schedules().for_proposal(&proposal).unwrap()[0];
-        assert_eq!(failed.status, Status::Failed);
+        assert_eq!(
+            statuses(&db, &proposal),
+            [Status::Failed, Status::Cancelled]
+        );
+        let failed = db.schedules().for_proposal(&proposal).unwrap().remove(0);
         assert_eq!(failed.error.as_deref(), Some("Publora is down"));
     }
 
     #[test]
-    fn fails_what_was_cut_short_mid_send() {
+    fn schedules_again_only_a_part_that_failed_last_and_was_not_made_since() {
         let db = Database::open_in_memory().unwrap();
-        let proposal = being_written(&db);
-        let sending = db.schedules().add(&proposal, &like(), 1_000).unwrap();
-        db.schedules().claim(&sending.id).unwrap();
+        let proposal = in_review(&db, Reaction::Like, Action::None);
+        db.schedules().add(&proposal, &like(), 1_000).unwrap();
         db.schedules()
             .add(&proposal, &comment("Nice"), 2_000)
             .unwrap();
+        for part in [Part::Reaction, Part::Comment] {
+            let claimed = db.schedules().claim(&proposal, part).unwrap().unwrap();
+            db.schedules().fail(&claimed.id, "Publora is down").unwrap();
+        }
+        // The like was made by hand since; the comment was not.
+        let activity_id = db.proposals().get(&proposal).unwrap().unwrap().activity_id;
+        let liked = Made {
+            activity_id,
+            content: like(),
+            linkedin_urn: None,
+            source: Source::Extension,
+            made_at: 3_000,
+        };
+        db.engagements().record(&liked).unwrap();
 
-        assert_eq!(db.schedules().fail_interrupted().unwrap(), 1);
+        assert_eq!(
+            on(&db, |connection| reschedule_failed(connection, &proposal)),
+            1
+        );
 
-        let statuses: Vec<Status> = db
-            .schedules()
-            .for_proposal(&proposal)
-            .unwrap()
-            .iter()
-            .map(|schedule| schedule.status)
-            .collect();
-        assert_eq!(statuses, [Status::Failed, Status::Scheduled]);
+        let again = db.schedules().for_proposal(&proposal).unwrap().remove(2);
+        assert_eq!((again.content, again.due_at), (comment("Nice"), 2_000));
+        assert_eq!(again.status, Status::Scheduled);
+    }
+
+    #[test]
+    fn gives_a_waiting_reaction_the_one_the_user_chose() {
+        let db = Database::open_in_memory().unwrap();
+        let proposal = in_review(&db, Reaction::Like, Action::None);
+        db.schedules().add(&proposal, &like(), 1_000).unwrap();
+
+        on(&db, |connection| {
+            retarget_reaction(connection, &proposal, Reaction::Celebrate)
+        });
+
+        let schedule = db.schedules().for_proposal(&proposal).unwrap().remove(0);
+        assert_eq!(
+            (schedule.content, schedule.due_at),
+            (
+                Content::Reaction {
+                    reaction: Reaction::Celebrate
+                },
+                1_000
+            )
+        );
     }
 
     #[test]

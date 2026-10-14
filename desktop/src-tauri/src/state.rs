@@ -354,7 +354,7 @@ impl AppState {
     /// A proposal being written is not waited for: one cut short stays `writing`, and is written
     /// again after the restart.
     pub fn is_quiet(&self) -> bool {
-        let sending = self.db.proposals().sending().unwrap_or(true);
+        let sending = self.db.schedules().sending().unwrap_or(true);
         !self.monitor.is_running() && !self.assistant.is_answering_any() && !sending
     }
 
@@ -2469,10 +2469,18 @@ pub mod tests {
         app.approve_proposal(&ids[0], Some("Well said!"), false)
             .await
             .unwrap();
-        app.db.proposals().claim(&ids[0], 5_000).unwrap();
+        let comment = app
+            .db
+            .schedules()
+            .claim(&ids[0], Part::Comment)
+            .unwrap()
+            .unwrap();
         assert!(!app.is_quiet());
 
-        app.db.proposals().publish(&ids[0], "urn", 6_000).unwrap();
+        app.db
+            .proposals()
+            .sent(&comment, Some("urn"), 6_000)
+            .unwrap();
         assert!(app.is_quiet());
     }
 }

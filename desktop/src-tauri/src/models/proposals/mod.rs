@@ -1,21 +1,24 @@
 //! Engagement proposals: for one new post or comment of a lead, what Claude proposes doing with
 //! it, what the user changes and approves, and what becomes of it, from being written to being
-//! out on LinkedIn. The schema is migrations/0031_engagement.sql.
+//! out on LinkedIn. The table holds only the proposal and the user's review of it
+//! (migrations/0038_scheduled.sql); what approving it schedules is in `schedules`
+//! (models::schedules) and what was done on LinkedIn in `engagements` (models::engagements),
+//! which a proposal reads back through the view `proposals_engaged_view` as its fields below.
 //!
 //! # What a proposal does
 //!
 //! A proposal for a lead's post (`Kind::Comment`) does up to three things on LinkedIn, each a
 //! [`Part`] of its own, scheduled and made on its own:
 //!
-//! | part     | will do                           | due                | done                  |
+//! | part     | will do                           | due (a schedule)   | done (an engagement)  |
 //! | -------- | --------------------------------- | ------------------ | --------------------- |
 //! | reaction | `planned_reaction` (every post)   | `reaction_due_at`  | `reaction`, `reacted_at` |
 //! | repost   | `planned_repost`                  | `repost_due_at`    | `reposted_at`         |
 //! | comment  | its `choices`, then `text`        | `scheduled_at`     | `published_at`        |
 //!
-//! Each part is made either by the app through Publora, when it is due, or by the user by hand on
-//! LinkedIn, which the app records ([`ByHand`]); `reacted_by`, `reposted_by` and `commented_by`
-//! say which ([`Maker`]). With scheduling off (Settings) only the user makes them.
+//! Each part is made either by the app through Publora, when its schedule is due, or by the user
+//! by hand on LinkedIn, which the app records ([`ByHand`]); `reacted_by`, `reposted_by` and
+//! `commented_by` say which ([`Maker`]). With scheduling off (Settings) only the user makes them.
 //!
 //! A proposal for a lead's comment (`Kind::Reply`) only has the comment part: the reply.
 //!
