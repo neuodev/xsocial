@@ -8,7 +8,9 @@
 //!                                "args": ["--mcp"] } } }
 //! ```
 //!
-//! If the app is not running, it is started, hidden in the menu bar as at login, and waited for.
+//! If the app is not running, it is started, hidden in the menu bar as at login, and waited for;
+//! but not the dev build, which only `pnpm desktop dev` starts (src/channel.rs), so the bridge
+//! then fails, saying so.
 //! The bridge starts before, and instead of, the window (src/main.rs): no tray, no scheduler, no
 //! single-instance check, which would otherwise hand control to the running app and exit.
 
@@ -18,7 +20,7 @@ use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite, copy, split};
 
-use crate::ipc;
+use crate::{channel, ipc};
 
 /// The argument that starts the bridge instead of the app.
 pub const FLAG: &str = "--mcp";
@@ -38,10 +40,16 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     })
 }
 
-// A connection to the running app, starting it first if it is not running.
+// A connection to the running app, starting it first if it is not running; but for the dev
+// build, which only `pnpm desktop dev` starts (channel.rs, `starts_on_demand`), it says so.
 pub(crate) async fn reach_app() -> io::Result<Box<dyn ipc::Stream>> {
     if let Ok(app) = ipc::connect().await {
         return Ok(app);
+    }
+    if !channel::CURRENT.starts_on_demand() {
+        return Err(io::Error::other(
+            "Xsocial Dev is not running. Start it with `pnpm desktop dev`.",
+        ));
     }
     start_app()?;
     let deadline = tokio::time::Instant::now() + STARTUP;

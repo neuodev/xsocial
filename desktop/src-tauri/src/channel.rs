@@ -11,6 +11,7 @@
 //! | entry in Claude Desktop's config       | xsocial                            | xsocial-dev                             |
 //! | extension download folder              | ~/Downloads/Xsocial Extension      | ~/Downloads/Xsocial Dev Extension       |
 //! | starts at login                        | when the setting is on             | never                                   |
+//! | started by Claude or the extension     | yes, hidden in the menu bar        | never: start it with `pnpm desktop dev` |
 //! | updates itself to each GitHub release  | yes                                | never                                   |
 //!
 //! The build decides: a debug build (`pnpm desktop dev`, which runs `tauri dev`) is dev, a
@@ -84,6 +85,17 @@ impl Channel {
         }
     }
 
+    /// Whether Claude's bridge or the Chrome extension's host starts this copy when it is not
+    /// running (bridge.rs). Never the dev build: its window loads from the Vite server that
+    /// `pnpm desktop dev` runs, so a copy started without it shows a blank window, and, holding
+    /// the single-instance lock, makes the next `pnpm desktop dev` hand over to it and stop.
+    pub const fn starts_on_demand(self) -> bool {
+        match self {
+            Channel::Prod => true,
+            Channel::Dev => false,
+        }
+    }
+
     /// Whether this copy updates itself to each GitHub release (updates.rs). Never the dev
     /// build: it is rebuilt from the code, and installing a release over it would replace the
     /// copy being developed with the installed one.
@@ -134,6 +146,14 @@ mod tests {
         assert_ne!(prod.extension_id(), dev.extension_id());
         assert_ne!(prod.claude_server(), dev.claude_server());
         assert_ne!(prod.extension_folder(), dev.extension_folder());
+    }
+
+    // Only the installed app is started by Claude or the extension; the dev build needs the
+    // Vite server `pnpm desktop dev` runs.
+    #[test]
+    fn starts_only_the_installed_copy_on_demand() {
+        assert!(Channel::Prod.starts_on_demand());
+        assert!(!Channel::Dev.starts_on_demand());
     }
 
     #[test]
