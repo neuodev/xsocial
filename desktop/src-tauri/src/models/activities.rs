@@ -131,6 +131,38 @@ const SELECT_ACTIVITY: &str = "
     JOIN leads ON leads.id = activities.lead_id
     LEFT JOIN proposals ON proposals.activity_id = activities.id";
 
+/// A post's share id, from the Apify item being inserted (`?14`, its raw JSON, and `?4`, its
+/// kind), as migration 0043 reads it for the posts stored before: the number in its `shareUrn`.
+/// LinkedIn's requests and pages name a post by it at times instead of its activity id
+/// ([`Activities::with_linkedin_id`]).
+///
+/// | kind    | `shareUrn`                            | share_id                |
+/// | ------- | ------------------------------------- | ----------------------- |
+/// | post    | `"urn:li:ugcPost:7514314028903628801"` | `"7514314028903628801"` |
+/// | post    | `"urn:li:share:7515701585461559296"`   | `"7515701585461559296"` |
+/// | post    | none, or raw that is not JSON         | null                    |
+/// | comment | anything                              | null                    |
+const SHARE_ID: &str = "CASE WHEN ?4 = 'post' AND json_valid(?14) THEN CASE
+         WHEN json_extract(?14, '$.shareUrn') LIKE 'urn:li:share:%'
+             THEN substr(json_extract(?14, '$.shareUrn'), length('urn:li:share:') + 1)
+         WHEN json_extract(?14, '$.shareUrn') LIKE 'urn:li:ugcPost:%'
+             THEN substr(json_extract(?14, '$.shareUrn'), length('urn:li:ugcPost:') + 1)
+     END END";
+
+/// The post a post's reactions and comments go to, from the Apify item being inserted, as
+/// migration 0044 reads it for the posts stored before: its `engagement.id`. LinkedIn's
+/// requests name a post by it when the user reacts or comments ([`Activities::with_linkedin_id`]),
+/// which for a repost is the original post's, not the repost's own id.
+///
+/// | kind    | item                                                   | thread_id               |
+/// | ------- | ------------------------------------------------------ | ----------------------- |
+/// | post    | a repost, id `7515742371234562048`, engagement.id `7511362482314268672` | `"7511362482314268672"` |
+/// | post    | a post of their own, engagement.id its own id          | its own id              |
+/// | post    | no `engagement`, or raw that is not JSON               | null                    |
+/// | comment | anything                                               | null                    |
+const THREAD_ID: &str = "CASE WHEN ?4 = 'post' AND json_valid(?14)
+         THEN CAST(json_extract(?14, '$.engagement.id') AS TEXT) END";
+
 /// Which activities wait for the user's review, as a condition on `activities`, `leads` and
 /// `proposals` ([`Activities::to_review`]).
 const TO_REVIEW: &str = "activities.settled_at IS NULL AND leads.removed_at IS NULL
@@ -305,13 +337,14 @@ impl<'a> Activities<'a> {
         let transaction = connection.transaction()?;
         let mut added = 0;
         {
-            let mut insert = transaction.prepare(
+            let mut insert = transaction.prepare(&format!(
                 "INSERT INTO activities (id, lead_id, scrape_id, kind, external_id, url, text,
                      occurred_at, target_url, target_text, target_author, target_author_picture,
-                     target_author_url, raw, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
-                 ON CONFLICT (lead_id, kind, external_id) DO NOTHING",
-            )?;
+                     target_author_url, raw, created_at, share_id, thread_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
+                     {SHARE_ID}, {THREAD_ID})
+                 ON CONFLICT (lead_id, kind, external_id) DO NOTHING"
+            ))?;
             let created_at = now();
             for activity in found {
                 let target = activity.target.as_ref();
@@ -428,13 +461,18 @@ impl<'a> Activities<'a> {
     /// | kind      | LinkedIn id                                   | e.g.                  |
     /// | --------- | --------------------------------------------- | --------------------- |
     /// | `post`    | the post's activity, urn:li:activity:{id}     | "7515743575968473088" |
+    /// | `post`    | or its share, urn:li:ugcPost:{id} or urn:li:share:{id} ([`SHARE_ID`]) | "7514314028903628801" |
+    /// | `post`    | or the post its reactions go to, the original of a repost ([`THREAD_ID`]) | "7511362482314268672" |
     /// | `comment` | the comment, urn:li:comment:(activity:…,{id}) | "7516091798717480963" |
     ///
-    /// Usually one; more when two leads' runs both stored it. Empty for one no lead wrote.
+    /// Usually one; more when two leads' runs both stored it, or when a lead's post and their
+    /// repost of it are both stored (the user reacted to the one post both are about).
+    /// Empty for one no lead wrote.
     pub fn with_linkedin_id(&self, kind: Kind, linkedin_id: &str) -> rusqlite::Result<Vec<String>> {
         let connection = self.db.connection();
         let mut statement = connection.prepare(
-            "SELECT id FROM activities WHERE kind = ?1 AND external_id = ?2
+            "SELECT id FROM activities
+             WHERE kind = ?1 AND (external_id = ?2 OR share_id = ?2 OR thread_id = ?2)
              ORDER BY created_at, id",
         )?;
         let rows = statement.query_map(params![kind, linkedin_id], |row| row.get(0))?;
@@ -660,6 +698,62 @@ mod tests {
         assert_eq!(found(Kind::Post, "7515").len(), 2);
         assert_eq!(found(Kind::Comment, "7515").len(), 1);
         assert!(found(Kind::Post, "elsewhere").is_empty());
+    }
+
+    // Ammar's post, which LinkedIn named by its share when the user reacted to it: found by its
+    // activity id and by its share's alike; a comment's item with a shareUrn is not a post's.
+    #[test]
+    fn finds_a_post_by_its_share_too() {
+        let db = Database::open_in_memory().unwrap();
+        let (lead_id, scrape_id) = setup(&db, "linkedin.com/in/ammar");
+        let ugc = Found {
+            raw: r#"{"shareUrn":"urn:li:ugcPost:7514314028903628801"}"#.to_string(),
+            ..post("7515992340226887680")
+        };
+        let share = Found {
+            raw: r#"{"shareUrn":"urn:li:share:7515701585461559296"}"#.to_string(),
+            ..post("7515701586623561729")
+        };
+        let comment = Found {
+            kind: Kind::Comment,
+            raw: r#"{"shareUrn":"urn:li:share:1"}"#.to_string(),
+            ..reaction("7516")
+        };
+        db.activities()
+            .record(&lead_id, &scrape_id, &[ugc, share, comment])
+            .unwrap();
+
+        let found = |kind: Kind, id: &str| db.activities().with_linkedin_id(kind, id).unwrap();
+        assert_eq!(
+            found(Kind::Post, "7515992340226887680"),
+            found(Kind::Post, "7514314028903628801")
+        );
+        assert_eq!(found(Kind::Post, "7515701585461559296").len(), 1);
+        assert!(found(Kind::Post, "1").is_empty());
+        assert!(found(Kind::Comment, "1").is_empty());
+    }
+
+    // Ammar's repost of his own post: the user's like goes to the original, which LinkedIn names
+    // by the original's activity id, and finds the repost by it.
+    #[test]
+    fn finds_a_repost_by_the_post_its_reactions_go_to() {
+        let db = Database::open_in_memory().unwrap();
+        let (lead_id, scrape_id) = setup(&db, "linkedin.com/in/ammar");
+        let repost = Found {
+            raw: r#"{"shareUrn":"urn:li:share:7510397338985578496",
+                     "engagement":{"id":"7511362482314268672"}}"#
+                .to_string(),
+            ..post("7515742371234562048")
+        };
+        db.activities()
+            .record(&lead_id, &scrape_id, &[repost])
+            .unwrap();
+
+        let found = |id: &str| db.activities().with_linkedin_id(Kind::Post, id).unwrap();
+        let by_own = found("7515742371234562048");
+        assert_eq!(by_own.len(), 1);
+        assert_eq!(found("7511362482314268672"), by_own);
+        assert_eq!(found("7510397338985578496"), by_own);
     }
 
     // For the analytics: a post counts as engaged with once it was reacted to or reposted,
