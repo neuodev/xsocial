@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { Captured } from "@/network";
-import { reactionsIn } from "@/seen";
+// `plain` is the text of a comment's HTML; this file's own `plain` writes a reaction state.
+import { commentsIn, reactionsIn, shownComments, plain as textOf } from "@/seen";
 
 // A post's reaction state as LinkedIn's web app answers it when the feed loads (plain), trimmed
 // from Downloads/www.linkedin.com-3.har.
@@ -100,5 +101,145 @@ describe("reactionsIn", () => {
 			[],
 		);
 		expect(reactionsIn(answer({ responseBody: null }))).toEqual([]);
+	});
+});
+
+// A comment as a post's page renders it, trimmed from Downloads/www.linkedin.com-2.har: its
+// block, named by its URN (the post's thread, then the comment), the author's degree (" • You"
+// for the user's own), and its text.
+function rendered({
+	thread = "activity:7514376744083030019",
+	comment,
+	degree,
+	text,
+}: {
+	thread?: string;
+	comment: string;
+	degree: string;
+	text: string;
+}) {
+	return [
+		`<div class="hcbk0d" componentkey="replaceableComment_urn:li:comment:(${thread},${comment})">`,
+		`<p><span><span class="hcblgs">Ahmed Ghait Premium Profile You</span></span>`,
+		`<span><span class="hcbk9t hcbk7r"> • ${degree}</span></span></p>`,
+		`<p class="hcbiud"><span tabindex="-1" data-testid="expandable-text-box">${text}</span></p>`,
+		"</div>",
+	].join("");
+}
+
+const MINE = rendered({
+	comment: "7514490210546499584",
+	degree: "You",
+	text: "Use branch protection or merge rules in GitHub: e.g., require at least one approval.",
+});
+
+const THEIRS = rendered({
+	comment: "7514587167818678272",
+	degree: "1st",
+	text: "فيه protection rules على github",
+});
+
+describe("commentsIn", () => {
+	it("reads the user's own comment on a post's page, with its URN, and no one else's", () => {
+		const page = answer({ responseBody: `<main>${THEIRS}${MINE}</main>` });
+
+		expect(commentsIn(page)).toEqual([
+			{
+				kind: "post",
+				linkedinId: "7514376744083030019",
+				made: {
+					part: "comment",
+					text: "Use branch protection or merge rules in GitHub: e.g., require at least one approval.",
+					urn: "urn:li:comment:(activity:7514376744083030019,7514490210546499584)",
+				},
+			},
+		]);
+	});
+
+	it("keeps its line breaks and words, without its tags and entities", () => {
+		const text = 'Well said, <a href="/in/jane">Jane</a>!<br>Q&amp;A &#x1F44F;';
+		const page = answer({ responseBody: rendered({ comment: "1", degree: "You", text }) });
+
+		expect(commentsIn(page).map((seen) => seen.made)).toEqual([
+			{
+				part: "comment",
+				text: "Well said, Jane!\nQ&A 👏",
+				urn: "urn:li:comment:(activity:7514376744083030019,1)",
+			},
+		]);
+	});
+
+	it("reads a comment on a post named by its ugcPost, as made on that share", () => {
+		const page = answer({
+			responseBody: rendered({
+				thread: "ugcPost:7515394705287716864",
+				comment: "7515415479541428225",
+				degree: "You",
+				text: "Congratulations!",
+			}),
+		});
+
+		expect(commentsIn(page)).toEqual([
+			{
+				kind: "post",
+				linkedinId: "7515394705287716864",
+				made: {
+					part: "comment",
+					text: "Congratulations!",
+					urn: "urn:li:comment:(ugcPost:7515394705287716864,7515415479541428225)",
+				},
+			},
+		]);
+	});
+
+	// As Chrome holds the page once LinkedIn's scripts have rendered it (a page saved from it,
+	// Downloads/Ahmed Ghait _ LinkedIn.html): the mark's leading space in a span of its own, and
+	// a long text's "… more" button within its box.
+	it("reads the user's comment as the page holds it once rendered", () => {
+		const more = '<button type="button"><span><span>…</span><span> more</span></span></button>';
+		const page = answer({
+			responseBody: rendered({ comment: "1", degree: "You", text: `A long one${more}` }).replace(
+				'<span class="hcbk9t hcbk7r"> • You</span>',
+				'<span class="gflkzv gfllgi"> </span>• You</span>',
+			),
+		});
+
+		expect(commentsIn(page).map((seen) => seen.made)).toEqual([
+			{
+				part: "comment",
+				text: "A long one",
+				urn: "urn:li:comment:(activity:7514376744083030019,1)",
+			},
+		]);
+	});
+
+	it("reads a comment the page renders twice once", () => {
+		const page = answer({ responseBody: `${MINE}${MINE}` });
+
+		expect(commentsIn(page)).toHaveLength(1);
+	});
+
+	it("reads nothing but a page: not a request's answer, nor another site's", () => {
+		expect(commentsIn(answer({ kind: "request", responseBody: MINE }))).toEqual([]);
+		expect(commentsIn(answer({ url: "https://evil.example/posts/x", responseBody: MINE }))).toEqual(
+			[],
+		);
+		expect(commentsIn(answer({ responseBody: null }))).toEqual([]);
+	});
+});
+
+describe("shownComments", () => {
+	it("counts every comment a page shows, the user's and others', and nothing but a page", () => {
+		expect(shownComments(answer({ responseBody: `${THEIRS}${MINE}` }))).toBe(2);
+		expect(shownComments(answer({ responseBody: "<main></main>" }))).toBe(0);
+		expect(shownComments(answer({ kind: "request", responseBody: MINE }))).toBeNull();
+	});
+});
+
+describe("plain", () => {
+	it("decodes the entities LinkedIn writes, and leaves one it does not know", () => {
+		expect(textOf("&lt;b&gt; &quot;hi&quot; &apos;x&apos;&nbsp;&#128079; &bogus;")).toBe(
+			"<b> \"hi\" 'x' 👏 &bogus;",
+		);
 	});
 });
