@@ -5,18 +5,22 @@ import { api, attempt, type FeedPage, type FeedQuery, type Lead, type Status } f
 import { Unavailable } from "@/components/common/unavailable";
 import { ActivityCard } from "@/components/feed/activity";
 import { Filters, type View } from "@/components/feed/filters";
+import { Review } from "@/components/feed/review";
+import { Writing } from "@/components/feed/writing";
 import type { Tab } from "@/components/header";
 import { Answer } from "@/components/proposals/answer";
 import { type Loaded, useCommand } from "@/hooks/command";
 
-// The Activity screen: what the leads did on LinkedIn, newest finds first, each shown once
-// however many runs found it. It opens on what is new to the user.
+// The Activity screen: what the leads did on LinkedIn, with what Xsocial suggests for each. It
+// opens on To review, one card per activity to engage with (review.tsx); Writing holds the ones
+// whose suggestion is on its way (writing.tsx); the feed's views show every activity, newest
+// finds first, each once however many runs found it.
 //
 // "New" shows what was unseen when it was picked (`openedAt`), not what is unseen now: cards
 // count as seen as they are read, and would otherwise drop out of the list mid-read. They are
 // gone the next time New is picked or the screen opens.
 export function Activity({ status, onTab }: { status: Loaded<Status>; onTab: (tab: Tab) => void }) {
-	const [view, setView] = useState<View>("new");
+	const [view, setView] = useState<View>("review");
 	const [openedAt, setOpenedAt] = useState(() => Date.now());
 	const [leadIds, setLeadIds] = useState<string[]>([]);
 	const [leads] = useCommand(api.leads);
@@ -26,24 +30,37 @@ export function Activity({ status, onTab }: { status: Loaded<Status>; onTab: (ta
 		setView(next);
 	}
 
-	const query = feedQuery({ view, leadIds, openedAt });
 	return (
 		<Page eyebrow="Collected twice a day, deduplicated" title="Activity">
 			<Setup status={status} leads={leads} onTab={onTab} />
-			<Filters view={view} onView={pick} leadIds={leadIds} onLeads={setLeadIds} leads={leads} />
-			<Feed key={JSON.stringify(query)} query={query} isNew={view === "new"} />
+			<Filters
+				view={view}
+				onView={pick}
+				leadIds={leadIds}
+				onLeads={setLeadIds}
+				leads={leads}
+				status={status}
+			/>
+			<Body view={view} leadIds={leadIds} openedAt={openedAt} />
 		</Page>
 	);
 }
 
-// The feed's first page for a view: New is what was new as of when it was picked; the other
-// views show everything, of one kind or all. No lead chosen means every lead.
+function Body({ view, leadIds, openedAt }: { view: View; leadIds: string[]; openedAt: number }) {
+	if (view === "review") return <Review />;
+	if (view === "writing") return <Writing />;
+	const query = feedQuery({ view, leadIds, openedAt });
+	return <Feed key={JSON.stringify(query)} query={query} isNew={view === "new"} />;
+}
+
+// The feed's first page for one of its views: New is what was new as of when it was picked; the
+// others show everything, of one kind or all. No lead chosen means every lead.
 function feedQuery({
 	view,
 	leadIds,
 	openedAt,
 }: {
-	view: View;
+	view: Exclude<View, "review" | "writing">;
 	leadIds: string[];
 	openedAt: number;
 }): FeedQuery {

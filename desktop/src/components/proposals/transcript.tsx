@@ -12,7 +12,7 @@ import { useCommand } from "@/hooks/command";
 // A proposal's transcript behind a small button: what the AI engine was given and did while
 // writing it, in a dialog. Only with the advanced setting on (Settings, then Advanced); nothing
 // otherwise. Where the button sits is up to the caller (the feed puts it beside its fold's
-// chevron, the Proposals screen above the review).
+// chevron, To review and Writing above the suggestion).
 export function Transcript({ proposalId }: { proposalId: string }) {
 	const advanced = useAdvanced();
 	const [open, setOpen] = useState(false);

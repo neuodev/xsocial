@@ -487,6 +487,21 @@ impl<'a> Activities<'a> {
         rows.collect()
     }
 
+    /// How many activities wait for the user's review ([`Self::to_review`]): the Activity tab's
+    /// count.
+    pub fn count_to_review(&self) -> rusqlite::Result<i64> {
+        self.db.connection().query_row(
+            &format!(
+                "SELECT count(*) FROM activities
+                 JOIN leads ON leads.id = activities.lead_id
+                 LEFT JOIN proposals ON proposals.activity_id = activities.id
+                 WHERE {TO_REVIEW}"
+            ),
+            [],
+            |row| row.get(0),
+        )
+    }
+
     /// Marks an activity done at `at`: the user engaged with it, or chose not to, and it leaves
     /// their review. False for an unknown id, or one done already, which keeps its time.
     pub fn mark_done(&self, id: &str, at: i64) -> rusqlite::Result<bool> {

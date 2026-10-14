@@ -19,7 +19,7 @@ const STATUS_LABELS: Record<Proposal["status"], string> = {
 // A proposal inside a chat, as the real card rather than a description of it, to read: the lead's
 // post or comment, where the proposal stands, and its choices with the pick marked (or what was
 // approved). No editor and no buttons: in a chat the user acts by asking the agent, or on the
-// Proposals screen. Read live, so a revision the agent makes shows here at once.
+// Activity screen's To review. Read live, so a revision the agent makes shows here at once.
 export function ProposalInChat({ proposalId }: { proposalId: string }) {
 	const [card] = useCommand(() => api.proposal(proposalId), proposalId);
 	if (card.state === "loading") {

@@ -219,20 +219,19 @@ pub struct Status {
     pub daily_limit: Option<u32>,
     /// Whether the window shows its advanced views, such as a proposal's transcript.
     pub advanced: bool,
-    /// How many proposals Claude is writing right now.
+    /// How many proposals Claude is writing right now, and how many it failed to write and wait
+    /// for the user to retry: the Writing pill's count is their sum.
     pub writing: i64,
-    /// How many proposals wait for their turn in the queue: the approved ones, and the posts in
-    /// review with a reaction the app makes on its own and no comment.
+    pub failed_writing: i64,
+    /// How many schedules wait for their turn in the queue or are being sent, and how many
+    /// failed: the Schedules tab's counts.
     pub queued: i64,
-    /// How many proposals failed, to be written or published, and wait for the user to retry
-    /// or decline them.
     pub failed: i64,
     /// How many leads are being monitored.
     pub leads: usize,
-    /// How many activities the user has not seen in the feed yet: the Activity tab's count.
+    /// How many activities the user has not seen in the feed yet.
     pub unseen_activities: i64,
-    /// How many proposals wait for the user's review, leaving out the posts with a reaction the
-    /// app makes on its own and no comment: the Proposals tab's count.
+    /// How many activities wait for the user's review: the Activity tab's count.
     pub to_review: i64,
     /// This copy's version: the GitHub release's, "1.1.0", for an installed copy.
     pub version: String,
@@ -604,11 +603,15 @@ impl AppState {
             publora_key_hint: self.db.settings().publora_key_hint()?,
             publora_platform: self.db.settings().publora_platform()?,
             writing: self.db.proposals().count(ProposalStatus::Writing)?,
-            queued: self.db.proposals().count(ProposalStatus::Queued)?,
-            failed: self.db.proposals().count(ProposalStatus::Failed)?,
+            failed_writing: self.db.proposals().count(ProposalStatus::Failed)?,
+            queued: self
+                .db
+                .schedules()
+                .count(&[ScheduleStatus::Scheduled, ScheduleStatus::Sending])?,
+            failed: self.db.schedules().count(&[ScheduleStatus::Failed])?,
             leads: self.db.leads().list()?.len(),
             unseen_activities: self.db.activities().unseen()?,
-            to_review: self.db.proposals().count(ProposalStatus::Proposed)?,
+            to_review: self.db.activities().count_to_review()?,
             version: self.version.clone(),
             update: self.updates.state(),
         })
@@ -1433,6 +1436,12 @@ impl AppState {
         let declined = self.db.proposals().decline(id)?;
         if declined {
             self.seen_by_acting(id)?;
+            // Turning it down is being done with its activity: it leaves the review.
+            if let Some(proposal) = self.db.proposals().get(id)? {
+                self.db
+                    .activities()
+                    .mark_done(&proposal.activity_id, db::now())?;
+            }
         }
         (self.notify)();
         Ok(declined)
@@ -1850,22 +1859,35 @@ pub mod tests {
     }
 
     #[test]
-    fn counts_the_failed_proposals() {
+    fn counts_the_queued_and_failed_schedules() {
         let (app, ids) = with_proposals();
         assert_eq!(app.status(5).unwrap().failed, 0);
 
-        // Approved, then failed to publish.
-        let failed = ids.first().unwrap();
+        // Approved: its comment waits in the queue.
+        let approved = ids.first().unwrap();
         let approval = crate::models::proposals::Approval {
             comment: Some(("Well said.".to_string(), 0)),
             reaction_at: None,
             repost_at: None,
         };
-        app.db.proposals().approve(failed, &approval).unwrap();
-        app.db.proposals().fail(failed, "Publora is down").unwrap();
+        app.db.proposals().approve(approved, &approval).unwrap();
+        let status = app.status(5).unwrap();
+        assert_eq!((status.queued, status.failed), (1, 0));
+
+        // Then failed to publish.
+        let comment = app
+            .db
+            .schedules()
+            .claim(approved, Part::Comment)
+            .unwrap()
+            .unwrap();
+        app.db
+            .schedules()
+            .fail(&comment.id, "Publora is down")
+            .unwrap();
 
         let status = app.status(5).unwrap();
-        assert_eq!((status.failed, status.to_review), (1, 1));
+        assert_eq!((status.queued, status.failed), (0, 1));
     }
 
     #[test]
@@ -2217,11 +2239,11 @@ pub mod tests {
         let (app, ids) = being_written();
         assert_eq!(app.status(5).unwrap().writing, 2);
 
-        // One fails while being written: it leaves the count for the failed one.
+        // One fails while being written: it leaves the count for the failed ones.
         app.db.proposals().fail(&ids[0], "Claude is down").unwrap();
 
         let status = app.status(5).unwrap();
-        assert_eq!((status.writing, status.failed), (1, 1));
+        assert_eq!((status.writing, status.failed_writing), (1, 1));
     }
 
     #[tokio::test]

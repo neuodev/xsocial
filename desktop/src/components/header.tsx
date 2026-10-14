@@ -5,12 +5,12 @@ import { useState } from "react";
 import { api, attempt, type Status } from "@/api";
 import type { Loaded } from "@/hooks/command";
 
-export const TABS = ["activity", "proposals", "leads", "runs", "analytics", "settings"] as const;
+export const TABS = ["activity", "schedules", "leads", "runs", "analytics", "settings"] as const;
 export type Tab = (typeof TABS)[number];
 
 const TAB_LABELS: Record<Tab, string> = {
 	activity: "Activity",
-	proposals: "Proposals",
+	schedules: "Schedules",
 	leads: "Leads",
 	runs: "Runs",
 	analytics: "Analytics",
@@ -88,14 +88,21 @@ function UpdateLabel({ installing, version }: { installing: boolean; version: st
 // asks for the user's attention when it is above zero.
 type TabCount = { value: number; means: string; calls: boolean };
 
-// The number a tab shows: on Activity, the activities the user has not seen; on Proposals, the
-// proposals waiting for their review; on Leads, how many are monitored. None on Runs and
-// Settings, or while the status loads.
+// The number a tab shows: on Activity, the activities waiting for the user's review; on
+// Schedules, what failed, which asks for them, or else what waits in the queue, which does not;
+// on Leads, how many are monitored. None on Runs and Settings, or while the status loads.
+//
+// | tab       | app status                                  | count                  |
+// | --------- | ------------------------------------------- | ---------------------- |
+// | Activity  | `{ toReview: 4 }`                           | 4, to review (blue)    |
+// | Schedules | `{ queued: 3, failed: 1 }`                  | 1, failed (blue)       |
+// | Schedules | `{ queued: 3, failed: 0 }`                  | 3, queued (grey)       |
 function tabCount(tab: Tab, status: Loaded<Status>): TabCount | null {
 	if (status.state !== "ready") return null;
-	const { unseenActivities, toReview, leads } = status.data;
-	if (tab === "activity") return { value: unseenActivities, means: "new", calls: true };
-	if (tab === "proposals") return { value: toReview, means: "to review", calls: true };
+	const { toReview, queued, failed, leads } = status.data;
+	if (tab === "activity") return { value: toReview, means: "to review", calls: true };
+	if (tab === "schedules" && failed > 0) return { value: failed, means: "failed", calls: true };
+	if (tab === "schedules") return { value: queued, means: "queued", calls: false };
 	if (tab === "leads") return { value: leads, means: "monitored", calls: false };
 	return null;
 }

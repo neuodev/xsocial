@@ -165,17 +165,19 @@ const StatusSchema = z.strictObject({
 	// The LinkedIn connection comments are published as, "linkedin-Tz9W5i6ZYG"; null until one
 	// is chosen.
 	publoraPlatform: z.string().nullable(),
-	// How many proposals Claude is writing right now.
+	// How many proposals Claude is writing right now, and how many it failed to write: the
+	// Writing pill's count is their sum.
 	writing: z.int(),
-	// How many approved comments wait to be published.
+	failedWriting: z.int(),
+	// How many schedules wait in the queue or are being sent, and how many failed: the
+	// Schedules tab's counts.
 	queued: z.int(),
-	// How many proposals failed, to be written or published, and wait to be retried or declined.
 	failed: z.int(),
 	// How many leads are monitored.
 	leads: z.int(),
-	// How many activities the user has not seen yet: the Activity tab's count.
+	// How many activities the user has not seen yet.
 	unseenActivities: z.int(),
-	// How many proposals wait for the user's review: the Proposals tab's count.
+	// How many activities wait for the user's review: the Activity tab's count.
 	toReview: z.int(),
 	// The app's version, "1.1.0": desktop/package.json's, which its GitHub release is tagged with.
 	version: z.string(),

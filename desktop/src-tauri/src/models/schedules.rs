@@ -169,6 +169,15 @@ impl<'a> Schedules<'a> {
         rows.collect()
     }
 
+    /// How many schedules are in any of `statuses`, e.g. 3 scheduled or sending.
+    pub fn count(&self, statuses: &[Status]) -> rusqlite::Result<i64> {
+        self.db.connection().query_row(
+            "SELECT count(*) FROM schedules WHERE status IN (SELECT value FROM json_each(?1))",
+            [statuses_json(statuses)],
+            |row| row.get(0),
+        )
+    }
+
     /// Claims the waiting schedule of one part of a proposal for sending, and returns it, for the
     /// caller to send what it holds. `None`, claiming nothing, when that part has none waiting
     /// (another sender claimed it first, or it was cancelled), or the proposal is neither in
