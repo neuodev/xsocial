@@ -206,6 +206,9 @@ pub struct Status {
     /// The LinkedIn connection comments are published as, its id in Publora
     /// ("linkedin-Tz9W5i6ZYG"); null until the user chooses one, comments waiting until then.
     pub publora_platform: Option<String>,
+    /// Whether the app makes things on LinkedIn through Publora (the queue, "Post now"); off,
+    /// the user reacts, reposts and comments by hand, and approving is refused.
+    pub scheduling: bool,
     /// Whether the app reacts on its own to the posts Xsocial suggests reacting to, and reposts
     /// on its own the ones it suggests reposting; each paced like the comments.
     pub auto_react: bool,
@@ -568,6 +571,7 @@ impl AppState {
             launch_at_login: channel::CURRENT.starts_at_login()
                 && self.db.settings().launch_at_login()?,
             collect_comments: self.db.settings().collect_comments()?,
+            scheduling: self.db.settings().scheduling()?,
             auto_react: self.db.settings().auto_react()?,
             auto_repost: self.db.settings().auto_repost()?,
             daily_limit: self.db.settings().daily_limit()?,
@@ -691,6 +695,22 @@ impl AppState {
             self.db.proposals().unplan_all(Part::Repost)?;
         }
         (self.notify)();
+        Ok(())
+    }
+
+    /// Turns making things on LinkedIn through Publora on or off. Off, the queue pauses (what
+    /// is approved waits for it to be turned back on), nothing new can be approved or sent at
+    /// once, and the reactions and reposts planned on their own are dropped, so the user can
+    /// make them by hand without them going out twice. Back on, the queue picks up where it
+    /// stopped.
+    pub fn set_scheduling(&self, enabled: bool) -> Result<(), Error> {
+        self.db.settings().set_scheduling(enabled)?;
+        if !enabled {
+            self.db.proposals().unplan_all(Part::Reaction)?;
+            self.db.proposals().unplan_all(Part::Repost)?;
+        }
+        (self.notify)();
+        (self.wake.publisher)();
         Ok(())
     }
 
@@ -948,12 +968,16 @@ impl AppState {
     /// so a proposal is not approved to post now when it cannot be. If Publora or LinkedIn
     /// refuses a part, the proposal is marked failed with the reason, which is also the error
     /// returned.
+    ///
+    /// Refused either way while scheduling is off (Settings), as is every action that goes out
+    /// through Publora: then the user reacts, reposts and comments on LinkedIn themselves.
     pub async fn approve_proposal(
         &self,
         id: &str,
         text: Option<&str>,
         now: bool,
     ) -> Result<Proposal, Error> {
+        self.check_scheduling()?;
         if now {
             self.check_publishing()?;
         }
@@ -986,6 +1010,17 @@ impl AppState {
         }
         (self.wake.publisher)();
         self.proposal(id)
+    }
+
+    // Refused, with what to do, while scheduling is off (Settings): then nothing is made through
+    // Publora, neither approved into the queue nor sent at once, and the user engages by hand.
+    fn check_scheduling(&self) -> Result<(), Error> {
+        if !self.db.settings().scheduling()? {
+            return Err(Error(
+                "scheduling is off: react, repost and comment on LinkedIn yourself, or turn scheduling on in Settings".to_string(),
+            ));
+        }
+        Ok(())
     }
 
     // Refused, with what to do, until Publora is set up: "Post now" needs it at once.
@@ -1038,6 +1073,7 @@ impl AppState {
     /// whatever the working hours, as "Post now" does for one being approved. Needs Publora set
     /// up.
     pub async fn publish_proposal_now(&self, id: &str) -> Result<Proposal, Error> {
+        self.check_scheduling()?;
         self.check_publishing()?;
         if self.proposal(id)?.status != ProposalStatus::Queued {
             return Err(Error(
@@ -1149,6 +1185,7 @@ impl AppState {
                 "it is approved and in the queue: cancel it to change what it does".to_string(),
             ));
         }
+        self.check_scheduling()?;
         self.seen_by_acting(&proposal.id)?;
         let result = publisher::engage(&self.db, &proposal, engagement).await;
         (self.notify)();
@@ -1834,6 +1871,32 @@ pub mod tests {
 
         app.set_daily_limit(None).unwrap();
         assert_eq!(app.status(5).unwrap().daily_limit, None);
+    }
+
+    // With scheduling off nothing is approved, to the queue or to post now: the proposal stays
+    // in review for the user to engage with by hand. Turned back on, approving works again.
+    #[tokio::test]
+    async fn refuses_to_approve_while_scheduling_is_off() {
+        let (app, ids) = with_proposals();
+        app.set_scheduling(false).unwrap();
+        assert!(!app.status(5).unwrap().scheduling);
+
+        for now in [false, true] {
+            let error = app
+                .approve_proposal(&ids[0], Some("Agreed."), now)
+                .await
+                .unwrap_err();
+            assert!(error.0.starts_with("scheduling is off"));
+        }
+        let proposal = app.db.proposals().get(&ids[0]).unwrap().unwrap();
+        assert_eq!(proposal.status, ProposalStatus::Proposed);
+
+        app.set_scheduling(true).unwrap();
+        let queued = app
+            .approve_proposal(&ids[0], Some("Agreed."), false)
+            .await
+            .unwrap();
+        assert_eq!(queued.status, ProposalStatus::Queued);
     }
 
     // Posting now needs Publora; without it the proposal is left waiting for the user, not
