@@ -1,4 +1,4 @@
-import { IconButton, REACTION_LOOKS } from "@xsocial/ui";
+import { AgentIcon, IconButton, REACTION_LOOKS } from "@xsocial/ui";
 import { CalendarClock, Repeat2, Send } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
@@ -11,7 +11,6 @@ import {
 	REACTIONS,
 	type Reaction,
 } from "@/api";
-import { AgentIcon } from "@/components/agent/icon";
 import { type Draft, engageOf, isEmpty, suggested } from "@/components/feed/engage";
 import { Choices } from "@/components/proposals/choices";
 import { Suggestion } from "@/components/proposals/suggestion";

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "@/toasts";
 
 // What the native side emits whenever a lead, a run or the feed changes (src-tauri/src/lib.rs).
-const CHANGED = "monitor-changed";
+export const CHANGED = "monitor-changed";
 
 export type Loaded<T> =
 	| { state: "loading" }

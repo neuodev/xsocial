@@ -71,8 +71,9 @@ export function Card({ card, settle }: CardProps) {
 	);
 }
 
-// The lead whose post or comment it is, and when they wrote it.
-function Lead({ activity }: { activity: Activity }) {
+// The lead whose post or comment it is, and when they wrote it. Also the head of a proposal's card
+// in a chat with the agent (panel/agent/proposal.tsx).
+export function Lead({ activity }: { activity: Activity }) {
 	const name = activity.leadName ?? activity.leadUrl;
 	return (
 		<div className="flex min-w-0 flex-1 items-center gap-3">
@@ -120,7 +121,7 @@ function Open({ url }: { url: string }) {
 }
 
 // What the user reviews: the lead's post, or their comment under the post it is on.
-function Answered({ activity }: { activity: Activity }) {
+export function Answered({ activity }: { activity: Activity }) {
 	return (
 		<div className="flex flex-col gap-2">
 			<OnPost activity={activity} />
@@ -253,7 +254,7 @@ function CommentStep({
 }
 
 // One of Claude's comments, its reason under it, and a button to copy it.
-function ChoiceItem({ choice }: { choice: Choice }) {
+export function ChoiceItem({ choice }: { choice: Choice }) {
 	return (
 		<li className="flex items-start gap-2 rounded-sm border border-hairline p-3">
 			<div className="flex min-w-0 flex-1 flex-col gap-1">

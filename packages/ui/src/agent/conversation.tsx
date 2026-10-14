@@ -1,13 +1,12 @@
-import { Skeleton } from "@xsocial/ui";
+import type { ChatView, Message } from "@xsocial/common";
 import { ArrowUp } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { api, attempt, type ChatView, type Message } from "@/api";
-import { Markdown } from "@/components/agent/markdown";
-import { ProposalInChat } from "@/components/agent/proposal";
-import { ToolCall } from "@/components/agent/tool";
-import { Unavailable } from "@/components/common/unavailable";
-import { useCommand } from "@/hooks/command";
+import { attempt, useLoad, useSource } from "@/agent/source";
+import { ToolCall } from "@/agent/tool";
+import { Unavailable } from "@/agent/unavailable";
+import { Markdown } from "@/markdown";
+import { Skeleton } from "@/skeleton";
 
 // What a new chat offers to ask, to show what the agent can do.
 const SUGGESTIONS = [
@@ -45,10 +44,12 @@ function NewChat({
 	proposalId: string | null;
 	onStarted: (chatId: string) => void;
 }) {
+	const source = useSource();
+
 	async function send(text: string) {
-		return attempt(async () => {
-			const chat = await api.startChat();
-			await api.sendMessage({ chatId: chat.id, text, proposalId });
+		return attempt(source, async () => {
+			const chat = await source.startChat();
+			await source.sendMessage({ chatId: chat.id, text, proposalId });
 			onStarted(chat.id);
 		});
 	}
@@ -72,7 +73,7 @@ function Opening({
 	proposalId: string | null;
 	onPick: (text: string) => void;
 }) {
-	if (proposalId !== null) return <ProposalInChat proposalId={proposalId} />;
+	if (proposalId !== null) return <Carried proposalId={proposalId} />;
 	return (
 		<>
 			<p className="text-body-md text-ink">
@@ -102,13 +103,14 @@ function Suggestions({ onPick }: { onPick: (text: string) => void }) {
 	);
 }
 
-// A chat already started, read again whenever the app says something changed (Claude's answer
+// A chat already started, read again whenever the source says something changed (Claude's answer
 // arriving, or a tool it used changing something).
 function Existing({ chatId, draft }: { chatId: string; draft: string }) {
-	const [view] = useCommand(() => api.chat(chatId), chatId);
+	const source = useSource();
+	const view = useLoad(() => source.chat(chatId), chatId);
 
 	async function send(text: string) {
-		return attempt(() => api.sendMessage({ chatId, text, proposalId: null }));
+		return attempt(source, () => source.sendMessage({ chatId, text, proposalId: null }));
 	}
 
 	if (view.state === "loading") return <ChatSkeleton />;
@@ -173,12 +175,20 @@ function Bubble({ message }: { message: Message }) {
 	if (message.role === "error") {
 		return <p className="text-body-sm text-error">{message.text}</p>;
 	}
-	return <Markdown text={message.text} />;
+	return <Answer text={message.text} />;
 }
 
+// The agent's answer, its links opened by the app.
+function Answer({ text }: { text: string }) {
+	const source = useSource();
+	return <Markdown text={text} openLink={(url) => attempt(source, () => source.openLink(url))} />;
+}
+
+// A proposal's card, as the app draws it (the source's `Proposal`).
 function Carried({ proposalId }: { proposalId: string | null }) {
+	const { Proposal } = useSource();
 	if (proposalId === null) return null;
-	return <ProposalInChat proposalId={proposalId} />;
+	return <Proposal proposalId={proposalId} />;
 }
 
 // Claude's answer on its way: a few lines in its shape. Answers that use tools can take a minute.

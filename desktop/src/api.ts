@@ -3,8 +3,11 @@ import {
 	ActivityCardSchema,
 	ActivitySchema,
 	type ByHand,
+	ChatSchema,
+	ChatViewSchema,
 	EngagementSchema,
 	type Kind,
+	MessageSchema,
 	ProposalCardSchema,
 	ProposalSchema,
 	type ProposalStatus,
@@ -21,7 +24,7 @@ import { toast } from "@/toasts";
 // parsed with a strict schema mirroring the Rust struct it comes from, so a field renamed on one
 // side fails loudly here instead of rendering as undefined.
 //
-// The schemas the Chrome extension's panel reads too (activities, proposals) live in
+// The schemas the Chrome extension's panel reads too (activities, proposals, chats) live in
 // @xsocial/common, as MCP answers with the same JSON; they are re-exported here, so the window
 // reaches everything the app answers through this one module.
 export {
@@ -29,6 +32,8 @@ export {
 	type ActivityCard,
 	ActivitySchema,
 	type ByHand,
+	type Chat,
+	type ChatView,
 	type Choice,
 	type Engagement,
 	type EngagementCounts,
@@ -39,6 +44,7 @@ export {
 	type Media,
 	type MediaCard,
 	type MediaImage,
+	type Message,
 	PROPOSAL_STATUSES,
 	type Proposal,
 	type ProposalCard,
@@ -401,38 +407,6 @@ const NoteSchema = z.strictObject({
 
 export type Note = z.infer<typeof NoteSchema>;
 
-// A conversation with the Xsocial agent (src-tauri/src/models/chats.rs).
-const ChatSchema = z.strictObject({
-	id: z.string(),
-	// The start of its first message; null until the user writes in it.
-	title: z.string().nullable(),
-	createdAt: z.int(),
-	updatedAt: z.int(),
-});
-
-export type Chat = z.infer<typeof ChatSchema>;
-
-const MessageSchema = z.strictObject({
-	id: z.string(),
-	chatId: z.string(),
-	// `claude`: the agent's answer; `error`: why it could not answer the message before it;
-	// `tool`: a tool it called while answering, whose name is the text.
-	role: z.enum(["user", "claude", "error", "tool"]),
-	text: z.string(),
-	// What the agent gave the tool, any JSON; only for a tool. Shown as it is, never interpreted.
-	toolInput: z.json().nullable(),
-	// Only for a tool.
-	toolStatus: z.enum(["running", "done", "failed"]).nullable(),
-	// What the tool returned, as text (its JSON, or why it failed); only for a tool once it
-	// returned, and null for one recorded before the app kept it.
-	toolOutput: z.string().nullable(),
-	// The proposal it carries, shown as its card.
-	proposalId: z.string().nullable(),
-	createdAt: z.int(),
-});
-
-export type Message = z.infer<typeof MessageSchema>;
-
 // One thing the AI engine did while writing a proposal (src-tauri/src/transcript.rs), tagged by
 // `kind`: what it wrote, what it thought, or a tool it called with what it gave the tool (any
 // JSON) and what the tool returned (its text, which may be JSON; null when the attempt ended
@@ -489,15 +463,6 @@ const TranscriptSchema = z.strictObject({
 });
 
 export type Transcript = z.infer<typeof TranscriptSchema>;
-
-const ChatViewSchema = z.strictObject({
-	chat: ChatSchema,
-	messages: z.array(MessageSchema),
-	// Claude is answering the last message now.
-	answering: z.boolean(),
-});
-
-export type ChatView = z.infer<typeof ChatViewSchema>;
 
 // Calls a command and parses its answer. A command that fails rejects with its message. An
 // answer that does not fit its schema means the window and the native side are out of step (an

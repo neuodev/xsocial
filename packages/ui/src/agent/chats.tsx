@@ -1,10 +1,11 @@
-import { IconButton, Skeleton } from "@xsocial/ui";
+import type { Chat } from "@xsocial/common";
 import { Trash2 } from "lucide-react";
 
-import { api, attempt, type Chat } from "@/api";
-import { Unavailable } from "@/components/common/unavailable";
-import { ago } from "@/format";
-import { useCommand } from "@/hooks/command";
+import { attempt, useLoad, useSource } from "@/agent/source";
+import { Unavailable } from "@/agent/unavailable";
+import { IconButton } from "@/button";
+import { Skeleton } from "@/skeleton";
+import { ago } from "@/time";
 
 // The chats with the agent, the latest written in first: one to pick, or to delete.
 export function Chats({
@@ -14,7 +15,8 @@ export function Chats({
 	current: string | null;
 	onOpen: (chatId: string | null) => void;
 }) {
-	const [chats] = useCommand(api.chats);
+	const source = useSource();
+	const chats = useLoad(() => source.chats());
 	if (chats.state === "loading") {
 		return <Skeleton className="m-4 h-24" label="Loading the chats" />;
 	}
@@ -41,10 +43,11 @@ function ChatItem({
 	current: boolean;
 	onOpen: (chatId: string | null) => void;
 }) {
+	const source = useSource();
 	const background = current ? "bg-hairline-soft" : "hover:bg-hairline-soft";
 
 	async function remove() {
-		await attempt(() => api.deleteChat(chat.id));
+		await attempt(source, () => source.deleteChat(chat.id));
 		if (current) onOpen(null);
 	}
 

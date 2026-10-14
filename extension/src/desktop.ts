@@ -1,4 +1,15 @@
-import { type ActivityCard, ActivityCardSchema } from "@xsocial/common";
+import {
+	type ActivityCard,
+	ActivityCardSchema,
+	type Chat,
+	ChatSchema,
+	type ChatView,
+	ChatViewSchema,
+	type Message,
+	MessageSchema,
+	type ProposalCard,
+	ProposalCardSchema,
+} from "@xsocial/common";
 import { z } from "zod";
 
 import { channelFor } from "@/channel";
@@ -7,7 +18,8 @@ import type { Engaged } from "@/engaged";
 // The Xsocial desktop app, reached through Chrome's native messaging: Chrome starts the app's
 // executable as a "host" (src-tauri/src/chrome.rs), which relays to the running app's MCP server
 // (src-tauri/src/mcp.rs), starting the app if needed. So the panel calls the same tools Claude
-// does, as JSON-RPC:
+// does, and the chats with the Xsocial agent, which the app serves to this extension alone (it
+// names itself `xsocial-extension` in the handshake), as JSON-RPC:
 //
 //   panel → app:  { jsonrpc: "2.0", id: 2, method: "tools/call",
 //                   params: { name: "find_lead", arguments: { profile: "https://…/in/jane" } } }
@@ -87,6 +99,12 @@ const RemovedSchema = z.strictObject({ removed: z.boolean() });
 const ReviewSchema = z.strictObject({ activities: z.array(ActivityCardSchema) });
 const RecordedSchema = z.strictObject({ activities: z.array(ActivityCardSchema) });
 
+// The chat tools' results, mirroring `Chats`, `Opened` and `Deleted` in src-tauri/src/mcp.rs. A
+// chat, its messages and a proposal card are the very JSON the window reads (@xsocial/common).
+const ChatsSchema = z.strictObject({ chats: z.array(ChatSchema) });
+const OpenedSchema = z.strictObject({ chat: ChatViewSchema.nullable() });
+const DeletedSchema = z.strictObject({ deleted: z.boolean() });
+
 // JSON-RPC and MCP envelopes, reduced to the fields used here. `z.object`, not strict: the
 // protocol allows fields this client does not use (`_meta`, annotations), and a strict schema
 // would reject every answer that has them. The tools' own results above are strict.
@@ -163,6 +181,21 @@ export type Desktop = {
 	// Records what the user made by hand on the post or comment LinkedIn calls `linkedinId`
 	// (engaged.ts), as an engagement; the activities it changed, none for one no lead wrote.
 	recordEngaged: (engaged: Engaged) => Promise<ActivityCard[]>;
+	// One proposal with the activity it answers, for its card in a chat with the agent.
+	proposal: (proposalId: string) => Promise<ProposalCard>;
+	// The chats with the Xsocial agent, the same as the desktop window's, the latest written in
+	// first.
+	chats: () => Promise<Chat[]>;
+	startChat: () => Promise<Chat>;
+	// A chat with its messages, and whether the agent is answering in it; null for an unknown id.
+	chat: (chatId: string) => Promise<ChatView | null>;
+	// Writes in a chat; the agent answers in the background, its answer arriving in `chat`.
+	sendMessage: (message: {
+		chatId: string;
+		text: string;
+		proposalId: string | null;
+	}) => Promise<Message>;
+	deleteChat: (chatId: string) => Promise<boolean>;
 };
 
 // Opens the connection and returns the app's actions. A failure to connect, or the app going
@@ -249,6 +282,14 @@ export function connect(): Desktop {
 			ActivityCardSchema.parse(await call("settle_activity", { activityId })),
 		recordEngaged: async (engaged) =>
 			RecordedSchema.parse(await call("record_by_hand_on_activity", engaged)).activities,
+		proposal: async (proposalId) =>
+			ProposalCardSchema.parse(await call("get_proposal", { proposalId })),
+		chats: async () => ChatsSchema.parse(await call("list_chats", {})).chats,
+		startChat: async () => ChatSchema.parse(await call("start_chat", {})),
+		chat: async (chatId) => OpenedSchema.parse(await call("get_chat", { chatId })).chat,
+		sendMessage: async (message) => MessageSchema.parse(await call("send_message", message)),
+		deleteChat: async (chatId) =>
+			DeletedSchema.parse(await call("delete_chat", { chatId })).deleted,
 	};
 
 	async function addLeads(people: Seen[]): Promise<Added> {

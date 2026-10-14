@@ -1,7 +1,8 @@
+import { AgentPanel, type AgentState, CLOSED, Toasts } from "@xsocial/ui";
 import { useCallback, useState } from "react";
 
 import { api, type Status } from "@/api";
-import { AgentPanel, type AgentState, CLOSED } from "@/components/agent/panel";
+import { SOURCE } from "@/components/agent/source";
 import { Analytics } from "@/components/analytics/analytics";
 import { Activity } from "@/components/feed/feed";
 import { Header, type Tab } from "@/components/header";
@@ -9,7 +10,6 @@ import { Leads } from "@/components/leads/leads";
 import { Runs } from "@/components/runs/runs";
 import { Schedules } from "@/components/schedules/schedules";
 import { Settings } from "@/components/settings/settings";
-import { Toasts } from "@/components/toasts";
 import { AdvancedContext } from "@/hooks/advanced";
 import { AgentContext, type AskRequest } from "@/hooks/agent";
 import { type Loaded, useCommand } from "@/hooks/command";
@@ -42,7 +42,7 @@ export function App() {
 				<div className="min-h-screen">
 					<Header tab={tab} onTab={setTab} status={status} />
 					<Screen tab={tab} status={status} onTab={setTab} onSettingsChanged={reloadStatus} />
-					<AgentPanel state={agent} onChange={setAgent} />
+					<AgentPanel source={SOURCE} state={agent} onChange={setAgent} />
 					<Toasts />
 				</div>
 			</AdvancedContext.Provider>
