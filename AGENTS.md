@@ -1,5 +1,15 @@
 # Working agreements
 
+## Working in stages
+
+- Split any change larger than a single focused edit into stages, each one a coherent step
+  that builds and passes its checks on its own.
+- Before each stage, brief the user: what you are about to do, and what you deliberately will
+  not do in it. Then start at once; do not wait for feedback on the brief.
+- Once a stage is done, do not commit it. Stop, brief the user on what you did (what changed,
+  what was checked, anything left open), and wait for their feedback before committing or
+  starting the next stage.
+
 ## Workspaces
 
 A pnpm + turbo monorepo, linted and formatted by Biome. Each workspace name is also its
@@ -192,7 +202,8 @@ programmers. When writing or changing Rust:
 - Never commit to `main`. Before the first commit of a change, create a branch for it off
   `main` (`git switch -c feat/post-composer`), named `<type>/<short-kebab-summary>` after
   the change's commit type, and commit there.
-- Commit after every meaningful change. Never push; pushing is the user's call.
+- Commit after every meaningful change once the user has seen it (see Working in stages). Never
+  push; pushing is the user's call.
 
 <!-- BEGIN:turborepo-agent-rules -->
 
