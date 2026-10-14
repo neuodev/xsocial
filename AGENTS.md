@@ -28,10 +28,15 @@ commit scope.
   (`src/panel/review/`), talking MCP to the desktop app through Chrome's native messaging
   (`desktop/src-tauri/src/chrome.rs`). Its settings page (the gear) can turn on auto-add, which
   makes the service worker add each such person as you open their page (`src/visit.ts`). Its service worker records the
-  API calls LinkedIn tabs make, response bodies included, through `chrome.debugger` (Network
-  domain only, nothing injected into the page), recognises among them what the user does by
-  hand on their leads' posts and records it in the app as engagements on those posts
-  (`src/engaged.ts`, `src/record.ts`), and reads a tab's rendered HTML on demand.
+  requests LinkedIn tabs make through `chrome.webRequest` (what was sent and the status; Chrome
+  gives no answers' bodies), and each LinkedIn page once loaded, as rendered, through
+  `chrome.scripting` in the extension's isolated world (`src/network.ts`, `src/snapshot.ts`).
+  Nothing runs in LinkedIn's own scripts, and Chrome shows no "started debugging" bar. It
+  recognises among them what the user does by hand on their leads' posts as they do it
+  (`src/engaged.ts`) and what they already did as the posts load (`src/seen.ts`), and records
+  it in the app as engagements (`src/record.ts`). Everything the service worker does goes through
+  `log()` (`src/log.ts`), never `console.*`: buffered, kept in IndexedDB for a week, and
+  exported from the settings page.
   `pnpm extension build` writes two unpacked copies, which Chrome loads from
   chrome://extensions → "Load unpacked": `extension/dist` (prod) and `extension/dist-dev` (dev);
   `pnpm extension dev` rebuilds the dev copy on every change. Each copy's manifest `key` fixes
@@ -155,7 +160,8 @@ programmers. When writing or changing Rust:
   `cargo` command: turbo builds them first for every `pnpm desktop …` task; run
   `pnpm extension build` once before calling `cargo` directly.
 - The app's own version is the `version` in `desktop/package.json`, the only place it is written
-  (`tauri.conf.json` points to it; `Cargo.toml`'s is unused). A GitHub release must be tagged
+  (`tauri.conf.json` points to it; `Cargo.toml` repeats it so cargo names the same version, and a
+  test fails when the two differ, so bump both). A GitHub release must be tagged
   with it (`release.yml` checks), so bump it in a PR before releasing (see the README). The
   installed app updates itself to each release (`updates.rs`); the dev build never does.
 - The app works with exactly the extension version it bundles: the `version` in

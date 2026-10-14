@@ -1,8 +1,9 @@
-import type { Activity } from "@/api";
+import type { Activity } from "@/app/activities";
 
 // The post an activity is about, as LinkedIn's own page for it (`/posts/…`), never a
 // `/feed/update/…` link, which opens the feed around it (and which users may block, as with
-// Cold Turkey, to stay out of the feed):
+// Cold Turkey, to stay out of the feed). The desktop window and the extension's panel both open
+// a post through it:
 //
 // | activity  | opens                                                     |
 // | --------- | --------------------------------------------------------- |

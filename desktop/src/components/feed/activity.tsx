@@ -1,3 +1,4 @@
+import { postUrl } from "@xsocial/common";
 import { Avatar, Clamped, IconButton } from "@xsocial/ui";
 import { ExternalLink, Sparkles } from "lucide-react";
 import type { ReactNode } from "react";
@@ -5,7 +6,6 @@ import type { ReactNode } from "react";
 import type { Activity, Kind, Target as TargetData } from "@/api";
 import { api, attempt } from "@/api";
 import { Engagement } from "@/components/feed/engagement";
-import { postUrl } from "@/components/feed/link";
 import { Media } from "@/components/feed/media";
 import { ago, leadLabel } from "@/format";
 

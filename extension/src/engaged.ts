@@ -4,8 +4,8 @@ import { z } from "zod";
 import type { Captured } from "@/network";
 
 // What the user does on LinkedIn by hand, read from LinkedIn's own requests as the service
-// worker records them (network.ts), so the app can mark the proposal of a lead's post or comment
-// done without the user saying so.
+// worker records them (network.ts), so the app records it as an engagement on the lead's post
+// or comment without the user saying so.
 //
 // LinkedIn's web app sends each action as a "server request" to one address, named by its
 // `sduiid`, with a JSON body, and answers in React's streaming format, one `index:JSON` per line:
@@ -60,9 +60,10 @@ import type { Captured } from "@/network";
 //                        { "key": "ShareBoxscheduledPublishTime",
 //                          "value": { "type": "bigint", "value": "0" }, … }, …], … }
 //
-// Chrome does not always keep the answer of a request (network.ts), the share box's least of
-// all. A request whose answer is gone counts on its 2xx status alone, so an action is not lost
-// with it; a comment's URN, which only its answer shows, is then null.
+// The service worker reads requests through chrome.webRequest (network.ts), which gives what
+// was sent and the status, but never LinkedIn's answer. So an action counts on its 2xx status
+// alone, and a comment's URN, which only the answer shows, is null. Should an answer ever be
+// given, it is still read: one with errors is not counted, and a comment's URN is taken from it.
 //
 // Not handled yet: the plain one-click repost ("Repost", not "Repost with your thoughts"), which
 // sends its own request. It gets a reader here once that request is recorded; until then the
@@ -89,30 +90,61 @@ const REACTIONS = new Map<string, Reaction>([
 // action. Unknown fields are dropped, never trusted.
 const Id = z.string().regex(/^\d+$/);
 
-// A thread that is a post, and one that is a comment.
+// A thread that is a post, named by its activity or by its share (a "ugcPost"), and one that is
+// a comment. Which of a post's two ids LinkedIn sends depends on the post; the app finds a post
+// by either (activities.rs, `with_linkedin_id`):
+//
+//   { "threadUrnActivityThreadUrn": { "activityUrn": { "activityId": "7515992340226887680" } } }
+//   { "threadUrnUgcPostThreadUrn": { "userGeneratedContentPostUrn":
+//                                      { "userGeneratedContentId": "7514314028903628801" } } }
 const PostThread = z.object({
 	threadUrnActivityThreadUrn: z.object({ activityUrn: z.object({ activityId: Id }) }),
+});
+const UgcPostThread = z.object({
+	threadUrnUgcPostThreadUrn: z.object({
+		userGeneratedContentPostUrn: z.object({ userGeneratedContentId: Id }),
+	}),
 });
 const CommentThread = z.object({
 	threadUrnCommentThreadUrn: z.object({ commentUrn: z.object({ commentId: Id }) }),
 });
-type Thread = z.infer<typeof PostThread> | z.infer<typeof CommentThread>;
+type Thread =
+	| z.infer<typeof PostThread>
+	| z.infer<typeof UgcPostThread>
+	| z.infer<typeof CommentThread>;
+
+const AnyPostThread = z.union([PostThread, UgcPostThread]);
 
 const ReactionBody = z.object({
 	requestedArguments: z.object({
-		payload: z.object({ threadUrn: PostThread, reactionType: z.string() }),
+		payload: z.object({ threadUrn: AnyPostThread, reactionType: z.string() }),
 	}),
 });
 
 // The page's states a request sends along, each a key and its value.
 const States = z.array(z.object({ key: z.string(), value: z.unknown() }));
 
+// What a comment is on: its thread, in the payload itself, or, as LinkedIn sends it since
+// October 2026, in the payload's `collection`:
+//
+//   { "payload": { "threadUrn": { … } } }
+//   { "payload": { "optimisticKey": "…", "collection": { "updateKey": { … }, "threadUrn": { … } } } }
+const AnyThread = z.union([PostThread, UgcPostThread, CommentThread]);
+const CommentPayload = z.union([
+	z.object({ threadUrn: AnyThread }),
+	z.object({ collection: z.object({ threadUrn: AnyThread }) }),
+]);
+
 const CommentBody = z.object({
-	requestedArguments: z.object({
-		payload: z.object({ threadUrn: z.union([PostThread, CommentThread]) }),
-	}),
+	requestedArguments: z.object({ payload: CommentPayload }),
 	states: States,
 });
+
+// The thread a comment's payload names, wherever it is.
+function threadOf(payload: z.infer<typeof CommentPayload>): Thread {
+	if ("threadUrn" in payload) return payload.threadUrn;
+	return payload.collection.threadUrn;
+}
 
 const ShareBody = z.object({ states: States });
 
@@ -243,7 +275,7 @@ function comment(body: unknown, answer: string | null): Engaged | null {
 		.map((state) => state.value)
 		.find((value) => typeof value === "string" && value.trim() !== "");
 	if (typeof text !== "string") return null;
-	const target = on(parsed.data.requestedArguments.payload.threadUrn);
+	const target = on(threadOf(parsed.data.requestedArguments.payload));
 	const replyingTo = target.kind === "comment" ? target.linkedinId : null;
 	const urn = answer === null ? null : madeCommentUrn(answer, replyingTo);
 	return { ...target, made: { part: "comment", text, urn } };
@@ -285,15 +317,30 @@ function isScheduled(scheduledAt: unknown): boolean {
 	return !parsed.success || parsed.data.value !== "0";
 }
 
-// What a thread is: a post, by its activity id, or a comment, by its own id.
+// What a thread is: a post, by its activity id or its share's, or a comment, by its own id.
 //
 //   { threadUrnActivityThreadUrn: { activityUrn: { activityId: "7515" } } }
 //     → { kind: "post", linkedinId: "7515" }
+//   { threadUrnUgcPostThreadUrn: { userGeneratedContentPostUrn: { userGeneratedContentId: "7514" } } }
+//     → { kind: "post", linkedinId: "7514" }
 //   { threadUrnCommentThreadUrn: { commentUrn: { commentId: "7516" } } }
 //     → { kind: "comment", linkedinId: "7516" }
 function on(thread: Thread): Omit<Engaged, "made"> {
 	if ("threadUrnActivityThreadUrn" in thread) {
 		return { kind: "post", linkedinId: thread.threadUrnActivityThreadUrn.activityUrn.activityId };
 	}
+	if ("threadUrnUgcPostThreadUrn" in thread) {
+		const urn = thread.threadUrnUgcPostThreadUrn.userGeneratedContentPostUrn;
+		return { kind: "post", linkedinId: urn.userGeneratedContentId };
+	}
 	return { kind: "comment", linkedinId: thread.threadUrnCommentThreadUrn.commentUrn.commentId };
+}
+
+// Whether a server request is one of the actions read here: one whose body does not read as
+// expected is then worth telling about (record.ts logs it), as LinkedIn may have changed it.
+//
+//   "com.linkedin.sdui.reactions.create"                  → true
+//   "com.linkedin.sdui.search.requests.searchHomeRequestAction" → false
+export function isAction(sduiId: string): boolean {
+	return READERS.has(sduiId);
 }
