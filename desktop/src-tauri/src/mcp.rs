@@ -48,7 +48,8 @@ was spent against it), so only call run_now when the user asks for fresh data. F
 or comment, the app has Claude Code write a proposal (list_proposals): for a post, the reaction it \
 gets and at most one thing more, a repost or one of three comments; for a comment, three replies. \
 The user changes what they want and approves it, and each part goes out later through Publora, \
-paced in one queue. Approve only what the \
+paced in one queue; unless they turned scheduling off (get_status, set_scheduling), in which case \
+they react, repost and comment on LinkedIn by hand and nothing can be approved. Approve only what the \
 user approves, and save what they want remembered about a lead with add_lead_note. What the \
 app knows about the user themselves, their instructions and their material (folders, files, \
 links), is in get_knowledge.";
@@ -913,6 +914,17 @@ impl Server {
     }
 
     #[tool(
+        description = "Turns scheduling on or off: making the approved reactions, reposts and comments on LinkedIn through Publora, in the paced queue or at once. Off, the queue pauses, approving and posting now are refused, the reactions and reposts planned on their own are dropped, and the user engages on LinkedIn by hand. get_status tells which. Only when the user asks."
+    )]
+    async fn set_scheduling(
+        &self,
+        Parameters(args): Parameters<CommentsArgs>,
+    ) -> Result<Json<Done>, String> {
+        self.state.set_scheduling(args.enabled).map_err(message)?;
+        Ok(done("Saved."))
+    }
+
+    #[tool(
         description = "Turns the automatic runs (the times in get_status's schedule) on or off. Off, nothing is collected unless the user starts a run (run_now). Turned back on, they start with the next scheduled time: one that passed while they were off is skipped. Only when the user asks."
     )]
     async fn set_auto_run(
@@ -1374,6 +1386,7 @@ mod tests {
             "set_collect_comments",
             "set_auto_react",
             "set_auto_repost",
+            "set_scheduling",
             "set_advanced",
             "set_auto_run",
             "get_proposal_transcript",

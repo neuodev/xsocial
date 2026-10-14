@@ -197,6 +197,9 @@ const StatusSchema = z.strictObject({
 	launchAtLogin: z.boolean(),
 	// Whether runs collect the leads' comments as well as their posts; off until turned on.
 	collectComments: z.boolean(),
+	// Whether the app makes things on LinkedIn through Publora (the queue, "Post now"); on until
+	// turned off. Off, the user engages by hand, and approving is refused.
+	scheduling: z.boolean(),
 	// Whether the app gives every post its suggested reaction on its own, and reposts the ones
 	// Xsocial suggests reposting, before the user approves; each paced in the queue.
 	autoReact: z.boolean(),
@@ -636,6 +639,8 @@ export const api = {
 	// Turning one off also drops what it planned and has not done yet.
 	setAutoReact: (enabled: boolean) => call(z.null(), "set_auto_react", { enabled }),
 	setAutoRepost: (enabled: boolean) => call(z.null(), "set_auto_repost", { enabled }),
+	// Turning it off pauses the queue and drops the reactions and reposts planned on their own.
+	setScheduling: (enabled: boolean) => call(z.null(), "set_scheduling", { enabled }),
 	setAdvanced: (enabled: boolean) => call(z.null(), "set_advanced", { enabled }),
 	// Turned back on, the runs start with the next scheduled time; one missed while off is skipped.
 	setAutoRun: (enabled: boolean) => call(z.null(), "set_auto_run", { enabled }),

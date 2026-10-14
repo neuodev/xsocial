@@ -11,7 +11,8 @@
 //! One part per check, at most: the gap keeps the next one at least 10 minutes away anyway. An
 //! approved part that cannot be made marks its proposal failed with the reason, for the user to
 //! retry or decline, rather than tried again every minute. Until a Publora key and a LinkedIn
-//! connection are saved, everything simply waits in the queue.
+//! connection are saved, or while the user has turned scheduling off (Settings), everything
+//! simply waits in the queue.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -69,8 +70,12 @@ impl Publisher {
     // Makes the part due earliest, of any proposal, if one is due and pacing allows it now: a
     // comment, reaction or repost the user approved, or a reaction or repost planned on their
     // settings. Every kind keeps the same gap after the last action of any kind. Does nothing
-    // until Publora is set up, or when the database fails (the next check tries again).
+    // until Publora is set up, while scheduling is off (Settings), or when the database fails
+    // (the next check tries again).
     async fn publish_due(&self) {
+        if !matches!(self.db.settings().scheduling(), Ok(true)) {
+            return;
+        }
         let Ok(last_acted) = self.db.proposals().last_acted() else {
             return;
         };

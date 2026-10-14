@@ -23,6 +23,7 @@ enum Setting {
     Advanced,
     AutoRun,
     DailyLimit,
+    Scheduling,
 }
 
 text_enum!(Setting {
@@ -39,6 +40,7 @@ text_enum!(Setting {
     Advanced => "advanced",
     AutoRun => "auto-run",
     DailyLimit => "daily-limit",
+    Scheduling => "scheduling",
 });
 
 /// The most proposals of one lead the user may let go out a day.
@@ -181,6 +183,18 @@ impl<'a> Settings<'a> {
 
     pub fn set_advanced(&self, enabled: bool) -> rusqlite::Result<()> {
         self.set(Setting::Advanced, if enabled { "true" } else { "false" })
+    }
+
+    /// Whether the app makes things on LinkedIn through Publora: the paced queue, "Post now" and
+    /// the reactions and reposts made at once or on their own. On until turned off, as the app
+    /// always scheduled; off, the user engages by hand on LinkedIn instead, and what is queued
+    /// waits until it is turned back on.
+    pub fn scheduling(&self) -> rusqlite::Result<bool> {
+        Ok(self.get(Setting::Scheduling)?.as_deref() != Some("false"))
+    }
+
+    pub fn set_scheduling(&self, enabled: bool) -> rusqlite::Result<()> {
+        self.set(Setting::Scheduling, if enabled { "true" } else { "false" })
     }
 
     /// When the automatic runs (8am and 1pm) were last turned on, in milliseconds; `None` while
@@ -418,6 +432,18 @@ mod tests {
 
         db.settings().set_advanced(true).unwrap();
         assert!(db.settings().advanced().unwrap());
+    }
+
+    #[test]
+    fn schedules_until_turned_off() {
+        let db = Database::open_in_memory().unwrap();
+        assert!(db.settings().scheduling().unwrap());
+
+        db.settings().set_scheduling(false).unwrap();
+        assert!(!db.settings().scheduling().unwrap());
+
+        db.settings().set_scheduling(true).unwrap();
+        assert!(db.settings().scheduling().unwrap());
     }
 
     #[test]
