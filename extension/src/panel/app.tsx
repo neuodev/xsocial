@@ -1,10 +1,11 @@
-import { IconButton, Logo, Pill } from "@xsocial/ui";
+import { AgentPanel, type AgentState, CLOSED, IconButton, Logo, Pill, Toasts } from "@xsocial/ui";
 import { Settings as Gear } from "lucide-react";
 import { useState } from "react";
 
 import { personId } from "@/apollo";
 import { CHANNELS, channelFor } from "@/channel";
 import { isPeopleSearch } from "@/linkedin";
+import { SOURCE } from "@/panel/agent/source";
 import { Apollo } from "@/panel/apollo";
 import { Profile } from "@/panel/profile";
 import { Review } from "@/panel/review/list";
@@ -24,9 +25,13 @@ const PILLS: { view: View; label: string }[] = [
 ];
 
 // The side panel: the Xsocial header, the nav, then the view picked. It opens on the page beside
-// it, as it always did; the gear opens the settings and closes them again.
+// it, as it always did; the gear opens the settings and closes them again. The Xsocial agent is
+// within reach over every view, as in the desktop window: the round button in the bottom corner
+// opens the same chats. The view keeps room under it (`pb-20`) for that button, so it never
+// hides the end of the view.
 export function App() {
 	const [view, setView] = useState<View>("page");
+	const [agent, setAgent] = useState<AgentState>(CLOSED);
 	return (
 		<div className="flex min-h-screen flex-col">
 			<header className="flex flex-col gap-3 border-b border-hairline px-4 py-3">
@@ -51,9 +56,11 @@ export function App() {
 					))}
 				</nav>
 			</header>
-			<main className="flex-1 p-4">
+			<main className="flex-1 p-4 pb-20">
 				<Body view={view} closeSettings={() => setView("page")} />
 			</main>
+			<AgentPanel source={SOURCE} state={agent} onChange={setAgent} />
+			<Toasts />
 		</div>
 	);
 }

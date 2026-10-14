@@ -1,8 +1,6 @@
-import { safe } from "@xsocial/common";
+import { type Message, safe } from "@xsocial/common";
 import { Check, ChevronRight, X } from "lucide-react";
 import { useState } from "react";
-
-import type { Message } from "@/api";
 
 // What each of the app's tools does, as the chat says it.
 const LABELS = new Map([

@@ -1,0 +1,105 @@
+import { type Chat, type ChatView, type Message, safeAsync } from "@xsocial/common";
+import {
+	type ComponentType,
+	createContext,
+	useCallback,
+	useContext,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
+
+// Where the agent's UI gets its chats, and what it does with what goes wrong: the one thing that
+// differs between the desktop window (its commands, its `monitor-changed` event, its toasts) and
+// the extension's panel (the app's MCP chat tools, read again on a timer, a notice). Everything
+// else about the agent looks and works the same in both.
+export type AgentSource = {
+	// The chats, the latest written in first.
+	chats: () => Promise<Chat[]>;
+	startChat: () => Promise<Chat>;
+	// A chat with its messages; null for an unknown id (deleted, perhaps from the other app).
+	chat: (id: string) => Promise<ChatView | null>;
+	// Writes in a chat; the agent's answer arrives later, which `onChange` tells of.
+	sendMessage: (message: {
+		chatId: string;
+		text: string;
+		proposalId: string | null;
+	}) => Promise<Message>;
+	deleteChat: (id: string) => Promise<boolean>;
+	// Opens a link from an answer in the browser.
+	openLink: (url: string) => Promise<void>;
+	// Calls `listener` whenever the chats may have changed (an answer arriving, a tool the agent
+	// called changing something); returns the function that stops it.
+	onChange: (listener: () => void) => () => void;
+	// Shows an error not tied to one part of the screen, in full: why a chat could not load, or a
+	// message could not be sent.
+	report: (error: string) => void;
+	// A proposal a message carries, as its card in the app it is shown in.
+	Proposal: ComponentType<{ proposalId: string }>;
+};
+
+const SourceContext = createContext<AgentSource | null>(null);
+
+export const SourceProvider = SourceContext.Provider;
+
+// The source the `Agent` around this component was given.
+export function useSource(): AgentSource {
+	const source = useContext(SourceContext);
+	if (source === null) throw new Error("useSource must be used inside an Agent");
+	return source;
+}
+
+// What a load has come to: on its way, failed (reported already), or its answer.
+export type Loaded<T> =
+	| { state: "loading" }
+	| { state: "failed"; error: string }
+	| { state: "ready"; data: T };
+
+const LOADING = { state: "loading" } as const;
+
+// Loads `load`'s answer, and loads it again whenever the source says something changed. A failure
+// is reported once, in full, by the source; the part of the screen only shows its content is
+// missing. Read again after a failure, it reports again only once it has loaded in between, so a
+// panel that reads every second while the app is closed does not raise one error a second.
+//
+// `key` names the inputs: `useLoad(() => source.chat(chatId), chatId)`. A new key loads afresh and
+// shows loading meanwhile, rather than the previous key's answer.
+export function useLoad<T>(load: () => Promise<T>, key = ""): Loaded<T> {
+	const source = useSource();
+	const [answer, setAnswer] = useState<{ key: string; loaded: Loaded<T> } | null>(null);
+
+	// The latest `load` and source, so `reload` stays the same function across renders.
+	const latest = useRef({ load, source });
+	useEffect(() => {
+		latest.current = { load, source };
+	});
+	const failed = useRef(false);
+
+	const reload = useCallback(async () => {
+		const result = await safeAsync(() => latest.current.load());
+		const error = result.error();
+		if (error) {
+			if (!failed.current) latest.current.source.report(error.message);
+			failed.current = true;
+			return setAnswer({ key, loaded: { state: "failed", error: error.message } });
+		}
+		failed.current = false;
+		setAnswer({ key, loaded: { state: "ready", data: result.unwrap() } });
+	}, [key]);
+
+	useEffect(() => {
+		reload();
+		return source.onChange(() => reload());
+	}, [reload, source]);
+
+	if (answer === null || answer.key !== key) return LOADING;
+	return answer.loaded;
+}
+
+// Runs an action, reporting why it failed; resolves with whether it succeeded.
+export async function attempt(source: AgentSource, action: () => Promise<unknown>) {
+	const result = await safeAsync(action);
+	const error = result.error();
+	if (error) source.report(error.message);
+	return error === undefined;
+}

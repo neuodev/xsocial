@@ -1,7 +1,10 @@
 // Xsocial's shared UI: DESIGN.md's primitives, used by the desktop window and the extension's
-// side panel alike. Each takes what varies as props and knows nothing of either app.
+// side panel alike, and what both show the same: the Xsocial agent and the toasts. Each takes what
+// varies as props (the agent, its `AgentSource`) and knows nothing of either app.
 //
 // The styles come separately, once, from the app's entry: `import "@xsocial/ui/styles.css"`.
+export { AgentIcon, AgentPanel, type AgentState, CLOSED } from "@/agent/panel";
+export { type AgentSource, type Loaded, useLoad } from "@/agent/source";
 export { Avatar } from "@/avatar";
 export { Button, IconButton } from "@/button";
 export { Chart, type Series } from "@/chart";
@@ -10,6 +13,7 @@ export { Dialog } from "@/dialog";
 export { initials } from "@/initials";
 export { Json } from "@/json";
 export { Logo, Mark } from "@/logo";
+export { Markdown } from "@/markdown";
 export { Notice } from "@/notice";
 export { Page } from "@/page";
 export { Pill } from "@/pill";
@@ -17,4 +21,6 @@ export { REACTION_LOOKS } from "@/reaction";
 export { type Option, Select } from "@/select";
 export { Skeleton } from "@/skeleton";
 export { Switch } from "@/switch";
+export { ago } from "@/time";
+export { Toasts, toast } from "@/toasts";
 export { Tooltip } from "@/tooltip";

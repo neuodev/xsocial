@@ -11,9 +11,14 @@
 use std::sync::Arc;
 
 use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
-use rmcp::{Json, ServerHandler, ServiceExt, tool, tool_handler, tool_router};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
+    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+};
+use rmcp::service::RequestContext;
+use rmcp::{ErrorData, Json, RoleServer, ServerHandler, ServiceExt, tool, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -22,9 +27,11 @@ use crate::extension::Versions;
 use crate::media::Media;
 use crate::models::activities::{FeedPage, FeedQuery, Kind};
 use crate::models::blocklist::Blocked;
+use crate::models::chats::Chat;
 use crate::models::engagements::{ByHand, Engagement, Source as EngagementSource};
 use crate::models::leads::{Lead, Seen};
 use crate::models::links::Link;
+use crate::models::messages::Message;
 use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Status as ProposalStatus, Suggestion};
 use crate::models::schedules::Status as ScheduleStatus;
@@ -32,7 +39,7 @@ use crate::models::scrapes::Source;
 use crate::models::settings::{Effort, Model};
 use crate::publora::Connection as Linkedin;
 use crate::state::{
-    ActivityCard, Added, Analytics, AppState, BlockedAdded, Engage, Error, ProposalCard,
+    ActivityCard, Added, Analytics, AppState, BlockedAdded, ChatView, Engage, Error, ProposalCard,
     RunDetails, ScheduleCard, Status, Usage,
 };
 use crate::updates::Update;
@@ -83,11 +90,18 @@ struct Viewed {
     media: Media,
 }
 
+/// The name the Chrome extension's panel gives itself when it connects (extension/src/desktop.ts),
+/// which gets it the chat tools ([`Server::router_for`]).
+pub const EXTENSION: &str = "xsocial-extension";
+
 /// The MCP server: one per connection, all sharing the app's state.
 #[derive(Clone)]
 pub struct Server {
     state: Arc<AppState>,
+    /// The app's tools, for every client.
     tool_router: ToolRouter<Self>,
+    /// The app's tools and the chats, for the extension's panel alone.
+    extension_router: ToolRouter<Self>,
 }
 
 // Tool arguments. Doc comments become the descriptions Claude reads.
@@ -510,6 +524,44 @@ pub struct UpdateCheck {
     pub update: Update,
 }
 
+// The chat tools' arguments and results, for the extension's panel only (see [`EXTENSION`]).
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChatArgs {
+    /// The chat's id, from list_chats or start_chat.
+    pub chat_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SendArgs {
+    pub chat_id: String,
+    /// What the user wrote.
+    pub text: String,
+    /// The proposal the message carries, when the user asked to revise it; the agent is given
+    /// all of it.
+    pub proposal_id: Option<String>,
+}
+
+/// The chats with the Xsocial agent, the latest written in first.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Chats {
+    pub chats: Vec<Chat>,
+}
+
+/// One chat with its messages; null for an unknown id (deleted, perhaps from the window).
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Opened {
+    pub chat: Option<ChatView>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Deleted {
+    /// False for an unknown id.
+    pub deleted: bool,
+}
+
 fn done(message: &str) -> Json<Done> {
     Json(Done {
         message: message.to_string(),
@@ -522,6 +574,8 @@ impl Server {
         Self {
             state,
             tool_router: Self::tool_router(),
+            // `+` merges two routers into one with the tools of both.
+            extension_router: Self::tool_router() + Self::chat_router(),
         }
     }
 
@@ -1330,10 +1384,106 @@ impl Server {
     }
 }
 
-#[tool_handler(router = self.tool_router)]
+// Chats with the Xsocial agent (src/assistant.rs), the window's own, served to the extension's
+// panel alone so it can be a second window onto them: the agent is Claude itself, so Claude has
+// no use for tools that chat with it, and must never start a chat that runs Claude again.
+#[tool_router(router = chat_router)]
+impl Server {
+    #[tool(description = "The chats with the Xsocial agent, the latest written in first.")]
+    async fn list_chats(&self) -> Result<Json<Chats>, String> {
+        let chats = self.state.chats().map_err(message)?;
+        Ok(Json(Chats { chats }))
+    }
+
+    #[tool(description = "Starts a new, empty chat with the Xsocial agent.")]
+    async fn start_chat(&self) -> Result<Json<Chat>, String> {
+        self.state.start_chat().map(Json).map_err(message)
+    }
+
+    #[tool(
+        description = "A chat with its messages, oldest first, and whether the agent is answering in it now; null for an unknown id."
+    )]
+    async fn get_chat(
+        &self,
+        Parameters(args): Parameters<ChatArgs>,
+    ) -> Result<Json<Opened>, String> {
+        let chat = self.state.chat(&args.chat_id).map_err(message)?;
+        Ok(Json(Opened { chat }))
+    }
+
+    #[tool(
+        description = "Writes in a chat; the agent answers in the background, its tool calls and its answer arriving in get_chat as they come. Refused while it is still answering the message before."
+    )]
+    async fn send_message(
+        &self,
+        Parameters(args): Parameters<SendArgs>,
+    ) -> Result<Json<Message>, String> {
+        self.state
+            .send(&args.chat_id, &args.text, args.proposal_id.as_deref())
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(description = "Deletes a chat and its messages.")]
+    async fn delete_chat(
+        &self,
+        Parameters(args): Parameters<ChatArgs>,
+    ) -> Result<Json<Deleted>, String> {
+        let deleted = self.state.delete_chat(&args.chat_id).map_err(message)?;
+        Ok(Json(Deleted { deleted }))
+    }
+}
+
 impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
         info(self.state.version())
+    }
+
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        let tools = self.router_for(&context).list_all();
+        Ok(ListToolsResult::with_all_items(tools))
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        // Picked before `context` moves into the call, which consumes it.
+        let router = self.router_for(&context);
+        router
+            .call(ToolCallContext::new(self, request, context))
+            .await
+    }
+
+    fn get_tool(&self, name: &str) -> Option<Tool> {
+        self.tool_router.get(name).cloned()
+    }
+}
+
+impl Server {
+    // The tools this connection's client may see and call: the extension's panel gets the chats
+    // too, every other client (Claude Desktop, the agent itself) the app's tools alone. The client
+    // names itself in the handshake, before any tool is listed or called.
+    //
+    // | client name (`clientInfo.name`) | tools                          |
+    // | ------------------------------- | ------------------------------ |
+    // | `xsocial-extension`             | the app's tools and the chats  |
+    // | `claude-ai`, `claude-code`, …   | the app's tools                |
+    //
+    // Not a lock: anything running as this user can open the private channel and name itself
+    // the extension. It keeps Claude from ever chatting with itself.
+    fn router_for(&self, context: &RequestContext<RoleServer>) -> &ToolRouter<Self> {
+        let client = context.peer.peer_info();
+        let is_extension = client.is_some_and(|info| info.client_info.name == EXTENSION);
+        if is_extension {
+            return &self.extension_router;
+        }
+        &self.tool_router
     }
 }
 
@@ -1439,6 +1589,101 @@ mod tests {
         assert_eq!(hello["result"]["serverInfo"]["name"], "xsocial");
         let leads = &answer["result"]["structuredContent"]["leads"];
         assert_eq!(leads[0]["linkedinUrl"], "https://www.linkedin.com/in/jane");
+    }
+
+    // The tools a client sees, after a handshake naming it `client`, then what calling
+    // `start_chat` answers it.
+    async fn tools_seen_by(client: &str) -> (Vec<String>, serde_json::Value) {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let (state, _) = app();
+        let (app_end, client_end) = tokio::io::duplex(256 * 1024);
+        tokio::spawn(serve(Server::new(Arc::new(state)), Box::new(app_end)));
+        let (from_app, mut to_app) = tokio::io::split(client_end);
+        let mut lines = BufReader::new(from_app).lines();
+
+        let initialize = serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": { "name": client, "version": "1" },
+            },
+        });
+        to_app
+            .write_all(format!("{initialize}\n").as_bytes())
+            .await
+            .unwrap();
+        lines.next_line().await.unwrap().unwrap();
+        let requests = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"start_chat","arguments":{}}}
+"#;
+        to_app.write_all(requests.as_bytes()).await.unwrap();
+        let listed: serde_json::Value =
+            serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+        let started: serde_json::Value =
+            serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+
+        let names = listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap().to_string())
+            .collect();
+        (names, started)
+    }
+
+    const CHAT_TOOLS: [&str; 5] = [
+        "list_chats",
+        "start_chat",
+        "get_chat",
+        "send_message",
+        "delete_chat",
+    ];
+
+    #[tokio::test]
+    async fn serves_the_chats_to_the_extension_alone() {
+        let (extension, started) = tools_seen_by(EXTENSION).await;
+        let (claude, refused) = tools_seen_by("claude-code").await;
+
+        for tool in CHAT_TOOLS {
+            assert!(extension.iter().any(|name| name == tool), "{tool}");
+            assert!(!claude.iter().any(|name| name == tool), "{tool}");
+        }
+        assert!(extension.iter().any(|name| name == "review"));
+        assert!(claude.iter().any(|name| name == "review"));
+        assert!(started["result"]["structuredContent"]["id"].is_string());
+        assert!(refused["error"].is_object());
+    }
+
+    #[tokio::test]
+    async fn chats_through_the_tools() {
+        let server = Server::new(Arc::new(app().0));
+
+        let Json(chat) = server.start_chat().await.unwrap();
+        let Json(Chats { chats }) = server.list_chats().await.unwrap();
+        let Json(Opened { chat: opened }) = server
+            .get_chat(Parameters(ChatArgs {
+                chat_id: chat.id.clone(),
+            }))
+            .await
+            .unwrap();
+        let Json(Deleted { deleted }) = server
+            .delete_chat(Parameters(ChatArgs {
+                chat_id: chat.id.clone(),
+            }))
+            .await
+            .unwrap();
+        let Json(Opened { chat: gone }) = server
+            .get_chat(Parameters(ChatArgs { chat_id: chat.id }))
+            .await
+            .unwrap();
+
+        assert_eq!(chats.len(), 1);
+        assert!(opened.is_some_and(|view| view.messages.is_empty() && !view.answering));
+        assert!(deleted);
+        assert!(gone.is_none());
     }
 
     #[test]

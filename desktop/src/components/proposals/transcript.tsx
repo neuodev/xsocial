@@ -1,10 +1,9 @@
 import { safe } from "@xsocial/common";
-import { Dialog, IconButton, Json, Skeleton } from "@xsocial/ui";
+import { Dialog, IconButton, Json, Markdown, Skeleton } from "@xsocial/ui";
 import { Braces, ChevronRight } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
-import { type Attempt, api, type Step, type Transcript as TranscriptData } from "@/api";
-import { Markdown } from "@/components/agent/markdown";
+import { type Attempt, api, attempt, type Step, type Transcript as TranscriptData } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { useAdvanced } from "@/hooks/advanced";
 import { useCommand } from "@/hooks/command";
@@ -102,10 +101,10 @@ function Conversation({ transcript, attempt }: { transcript: TranscriptData; att
 			<AttemptLine attempt={attempt} />
 			<Reason attempt={attempt} />
 			<Message from="System" detail={tools(transcript)}>
-				<Markdown text={transcript.system} />
+				<Text text={transcript.system} />
 			</Message>
 			<Message from="User">
-				<Markdown text={transcript.prompt} />
+				<Text text={transcript.prompt} />
 				<Attached images={transcript.images} />
 			</Message>
 			{attempt.steps.map((step, index) => (
@@ -189,13 +188,18 @@ function tools(transcript: TranscriptData): string {
 	return `tools: ${transcript.tools.join(", ")}`;
 }
 
+// Markdown in a transcript, its links opened in the browser.
+function Text({ text }: { text: string }) {
+	return <Markdown text={text} openLink={(url) => attempt(() => api.openLink(url))} />;
+}
+
 // A step as its message: what the assistant wrote, what it thought (quieter), or a tool call
 // with what it was given and what it returned.
 function StepMessage({ step }: { step: Step }) {
 	if (step.kind === "text") {
 		return (
 			<Message from="Assistant">
-				<Markdown text={step.text} />
+				<Text text={step.text} />
 			</Message>
 		);
 	}
@@ -203,7 +207,7 @@ function StepMessage({ step }: { step: Step }) {
 		return (
 			<Message from="Assistant" detail="thinking">
 				<div className="text-mute italic">
-					<Markdown text={step.text} />
+					<Text text={step.text} />
 				</div>
 			</Message>
 		);

@@ -1,0 +1,29 @@
+import { listen } from "@tauri-apps/api/event";
+import type { AgentSource } from "@xsocial/ui";
+
+import { api } from "@/api";
+import { ProposalInChat } from "@/components/agent/proposal";
+import { CHANGED } from "@/hooks/command";
+import { toast } from "@/toasts";
+
+// The agent's chats as the window reaches them: the native side's commands, read again on its
+// `monitor-changed` event (which an answer arriving, or a tool the agent called, emits), with
+// what goes wrong in a toast and a proposal as the window's own card.
+export const SOURCE: AgentSource = {
+	chats: api.chats,
+	startChat: api.startChat,
+	chat: api.chat,
+	sendMessage: api.sendMessage,
+	deleteChat: api.deleteChat,
+	openLink: async (url) => {
+		await api.openLink(url);
+	},
+	onChange: (listener) => {
+		const unlisten = listen(CHANGED, () => listener());
+		return () => {
+			unlisten.then((stop) => stop());
+		};
+	},
+	report: toast,
+	Proposal: ProposalInChat,
+};
