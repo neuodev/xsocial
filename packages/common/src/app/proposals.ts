@@ -40,8 +40,10 @@ export type Suggestion = z.infer<typeof SuggestionSchema>;
 //   { part: "reaction", reaction: "celebrate" }
 //   { part: "repost", urn: null }
 //   { part: "comment", text: "Well said!", urn: "urn:li:comment:(…)" }
+//   { part: "unreaction" }
 export type ByHand =
 	| { part: "reaction"; reaction: Reaction }
+	| { part: "unreaction" }
 	| { part: "repost"; urn: string | null }
 	| { part: "comment"; text: string; urn: string | null };
 

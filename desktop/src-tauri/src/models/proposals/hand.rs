@@ -17,6 +17,7 @@
 //! | comment      | in review, liked, a comment          | `published`, its text       |
 //! | comment      | queued, comment due at 10:31         | `published`, never sent     |
 //! | like         | declined                             | `declined`, liked           |
+//! | unreaction   | published, liked                     | `published`, no reaction    |
 //!
 //! Recorded whatever the proposal's status, even while Claude is still writing it or after the
 //! user declined it: it happened on LinkedIn either way. Only its status follows the rules above.
@@ -35,12 +36,16 @@ use super::Reaction;
 /// { "part": "reaction", "reaction": "celebrate" }
 /// { "part": "repost", "urn": "urn:li:share:7350000000000000000" }
 /// { "part": "comment", "text": "Well said!", "urn": null }
+/// { "part": "unreaction" }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(tag = "part", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum ByHand {
     /// Reacted to the lead's post, in place of any reaction before.
     Reaction { reaction: Reaction },
+    /// Took back their reaction to the lead's post. The proposal's status stays as it is: one
+    /// published is not reopened, and one in review waits for a reaction again.
+    Unreaction,
     /// Reposted the lead's post, as the post `urn` on LinkedIn when it was seen.
     Repost { urn: Option<String> },
     /// Commented on the lead's post, or replied to their comment, with `text`, as the comment
@@ -51,8 +56,9 @@ pub enum ByHand {
 impl Proposals<'_> {
     /// Records that the user made `made` by hand at `at`, and settles the proposal (see above).
     /// False, with nothing changed, for an unknown id, a reaction or repost on a reply (a
-    /// comment of the lead's, which only gets a reply), a post reposted already, or a comment
-    /// when one is out already. The text must not be empty.
+    /// comment of the lead's, which only gets a reply), a post reposted already, a comment
+    /// when one is out already, or an unreaction with no reaction to take back. The text must
+    /// not be empty.
     pub fn by_hand(&self, id: &str, made: &ByHand, at: i64) -> rusqlite::Result<bool> {
         match made {
             ByHand::Reaction { reaction } => self.record(
@@ -64,6 +70,15 @@ impl Proposals<'_> {
                  WHERE id = ?1 AND kind = 'comment'",
                 params![id, reaction, at],
             ),
+            ByHand::Unreaction => {
+                let changed = self.db.connection().execute(
+                    "UPDATE proposals
+                     SET reaction = NULL, reacted_at = NULL, reacted_by = NULL, updated_at = ?2
+                     WHERE id = ?1 AND kind = 'comment' AND reaction IS NOT NULL",
+                    params![id, at],
+                )?;
+                Ok(changed == 1)
+            }
             ByHand::Repost { urn } => self.record(
                 id,
                 at,
@@ -189,6 +204,32 @@ mod tests {
         assert_eq!(proposal.status, Status::Published);
         assert_eq!(proposal.reposted_by, Some(Maker::User));
         assert!(!db.proposals().by_hand(&id, &repost, 7_000).unwrap());
+    }
+
+    #[test]
+    fn takes_back_a_reaction_without_reopening_the_proposal() {
+        let db = Database::open_in_memory().unwrap();
+        let id = in_review(&db, Reaction::Like, Action::None);
+        db.proposals()
+            .by_hand(&id, &reacted(Reaction::Like), 5_000)
+            .unwrap();
+        assert_eq!(get(&db, &id).status, Status::Published);
+
+        assert!(
+            db.proposals()
+                .by_hand(&id, &ByHand::Unreaction, 6_000)
+                .unwrap()
+        );
+
+        let proposal = get(&db, &id);
+        assert_eq!(proposal.status, Status::Published);
+        assert_eq!((proposal.reaction, proposal.reacted_by), (None, None));
+        // Nothing left to take back.
+        assert!(
+            !db.proposals()
+                .by_hand(&id, &ByHand::Unreaction, 7_000)
+                .unwrap()
+        );
     }
 
     #[test]
