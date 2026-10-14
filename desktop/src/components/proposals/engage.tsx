@@ -1,4 +1,4 @@
-import { IconButton } from "@xsocial/ui";
+import { IconButton, REACTION_LOOKS } from "@xsocial/ui";
 import { Clock, Repeat2, Sparkles, ThumbsUp } from "lucide-react";
 import { useState } from "react";
 
@@ -9,7 +9,6 @@ import {
 	type Reaction,
 	type Suggestion as SuggestionData,
 } from "@/api";
-import { REACTION_LOOKS } from "@/components/common/reaction";
 import { ahead, date, upcoming } from "@/format";
 
 // Engaging with the lead's post itself, beside the comment: its reaction, which every post

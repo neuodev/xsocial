@@ -13,6 +13,9 @@
 		"typecheck": "tsc --noEmit && tsc --noEmit -p test",
 		"test": "vitest run --coverage"
 	},
+	"dependencies": {
+		"zod": "4.6.5"
+	},
 	"devDependencies": {
 		"@vitest/coverage-v8": "4.1.11",
 		"tsc-alias": "1.9.5",

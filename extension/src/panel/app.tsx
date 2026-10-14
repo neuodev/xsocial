@@ -1,4 +1,4 @@
-import { IconButton, Logo } from "@xsocial/ui";
+import { IconButton, Logo, Pill } from "@xsocial/ui";
 import { Settings as Gear } from "lucide-react";
 import { useState } from "react";
 
@@ -7,35 +7,60 @@ import { CHANNELS, channelFor } from "@/channel";
 import { isPeopleSearch } from "@/linkedin";
 import { Apollo } from "@/panel/apollo";
 import { Profile } from "@/panel/profile";
+import { Proposals } from "@/panel/proposals/list";
 import { Search } from "@/panel/search";
 import { Settings } from "@/panel/settings";
 import { useActiveTab } from "@/panel/tab";
 
-// The side panel: the Xsocial header, then what the current tab offers to add, or the
-// extension's settings while they are open (the gear in the header).
+// The panel's views: what the page beside it offers to add, the proposals waiting for the user,
+// and the extension's settings (the gear in the header).
+const VIEWS = ["page", "proposals", "settings"] as const;
+type View = (typeof VIEWS)[number];
+
+// The views the nav pills switch between, in their order; settings has the gear instead.
+const PILLS: { view: View; label: string }[] = [
+	{ view: "page", label: "This page" },
+	{ view: "proposals", label: "Proposals" },
+];
+
+// The side panel: the Xsocial header, the nav, then the view picked. It opens on the page beside
+// it, as it always did; the gear opens the settings and closes them again.
 export function App() {
-	const [settings, setSettings] = useState(false);
+	const [view, setView] = useState<View>("page");
 	return (
 		<div className="flex min-h-screen flex-col">
-			<header className="flex items-center gap-2 border-b border-hairline px-4 py-3">
-				<Logo />
-				<DevLabel />
-				<IconButton
-					label="Settings"
-					icon={<Gear className="size-4" aria-hidden="true" />}
-					onClick={() => setSettings((open) => !open)}
-					className="ml-auto"
-				/>
+			<header className="flex flex-col gap-3 border-b border-hairline px-4 py-3">
+				<div className="flex items-center gap-2">
+					<Logo />
+					<DevLabel />
+					<IconButton
+						label="Settings"
+						icon={<Gear className="size-4" aria-hidden="true" />}
+						onClick={() => setView(view === "settings" ? "page" : "settings")}
+						className="ml-auto"
+					/>
+				</div>
+				<nav className="flex gap-2">
+					{PILLS.map((pill) => (
+						<Pill
+							key={pill.view}
+							label={pill.label}
+							active={pill.view === view}
+							onClick={() => setView(pill.view)}
+						/>
+					))}
+				</nav>
 			</header>
 			<main className="flex-1 p-4">
-				<Body settings={settings} closeSettings={() => setSettings(false)} />
+				<Body view={view} closeSettings={() => setView("page")} />
 			</main>
 		</div>
 	);
 }
 
-function Body({ settings, closeSettings }: { settings: boolean; closeSettings: () => void }) {
-	if (settings) return <Settings close={closeSettings} />;
+function Body({ view, closeSettings }: { view: View; closeSettings: () => void }) {
+	if (view === "settings") return <Settings close={closeSettings} />;
+	if (view === "proposals") return <Proposals />;
 	return <Current />;
 }
 
