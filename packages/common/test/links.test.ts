@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { Target } from "@/api";
-import { postUrl } from "@/components/feed/link";
+import type { Target } from "@/app/activities";
+import { postUrl } from "@/app/links";
 
 const ORIGINAL = "https://www.linkedin.com/posts/aboutasha_phi-4";
 

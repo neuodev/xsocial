@@ -4,6 +4,7 @@ import { type ApolloPerson, person, personId, read } from "@/apollo";
 import { connect, type Seen } from "@/desktop";
 import { details, read as readHeader, seenOn } from "@/header";
 import { leadUrl } from "@/linkedin";
+import { log } from "@/log";
 import { announceAdded } from "@/messages";
 import { loadSettings } from "@/settings";
 
@@ -114,6 +115,10 @@ async function add(seen: Seen): Promise<void> {
 		return true;
 	});
 	app.close();
-	if (done.errored()) return console.warn(`Could not add ${profile}:`, done.error().message);
-	if (done.unwrap()) await announceAdded(profile);
+	if (done.errored()) {
+		return log("warn", "lead-add-failed", { profile, message: done.error().message });
+	}
+	if (!done.unwrap()) return;
+	log("info", "lead-added", { profile });
+	await announceAdded(profile);
 }

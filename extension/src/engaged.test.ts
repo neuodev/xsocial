@@ -11,7 +11,9 @@ const LIKE_URL =
 function likeBody(reactionType: string): string {
 	const payload = {
 		threadUrn: {
-			threadUrnActivityThreadUrn: { activityUrn: { activityId: "7515743575968473088" } },
+			threadUrnActivityThreadUrn: {
+				activityUrn: { activityId: "7515743575968473088" },
+			},
 		},
 		reactionType,
 		reactionSource: "Update",
@@ -46,13 +48,11 @@ const LIKE_ANSWER = [
 
 function captured(overrides: Partial<Captured>): Captured {
 	return {
-		kind: "fetch",
+		kind: "request",
 		method: "POST",
 		url: LIKE_URL,
 		status: 200,
-		requestHeaders: { "content-type": "application/json" },
 		requestBody: likeBody("ReactionType_LIKE"),
-		responseHeaders: {},
 		responseBody: LIKE_ANSWER,
 		startedAt: 1,
 		finishedAt: 2,
@@ -61,6 +61,30 @@ function captured(overrides: Partial<Captured>): Captured {
 }
 
 describe("engagedIn", () => {
+	// As the user reacted with Support to Ammar's post, which LinkedIn named by its share
+	// (Downloads/xsocial-logs-2026-10-14T17-23.jsonl), with no answer to read (webRequest).
+	it("reads a reaction to a post named by its share", () => {
+		const payload = {
+			threadUrn: {
+				threadUrnUgcPostThreadUrn: {
+					userGeneratedContentPostUrn: { userGeneratedContentId: "7514314028903628801" },
+				},
+			},
+			reactionType: "ReactionType_APPRECIATION",
+			reactionSource: "Update",
+		};
+		const body = JSON.stringify({
+			requestId: "com.linkedin.sdui.reactions.create",
+			requestedArguments: { requestedStateKeys: [], payload },
+		});
+
+		expect(engagedIn(captured({ requestBody: body, responseBody: null }))).toEqual({
+			kind: "post",
+			linkedinId: "7514314028903628801",
+			made: { part: "reaction", reaction: "support" },
+		});
+	});
+
 	it("reads a like on a post", () => {
 		expect(engagedIn(captured({}))).toEqual({
 			kind: "post",
@@ -70,9 +94,16 @@ describe("engagedIn", () => {
 	});
 
 	it("reads a reaction changed, and one taken back", () => {
-		const changed = captured({ url: LIKE_URL.replace("reactions.create", "reactions.update") });
-		const deleted = captured({ url: LIKE_URL.replace("reactions.create", "reactions.delete") });
-		expect(engagedIn(changed)?.made).toEqual({ part: "reaction", reaction: "like" });
+		const changed = captured({
+			url: LIKE_URL.replace("reactions.create", "reactions.update"),
+		});
+		const deleted = captured({
+			url: LIKE_URL.replace("reactions.create", "reactions.delete"),
+		});
+		expect(engagedIn(changed)?.made).toEqual({
+			part: "reaction",
+			reaction: "like",
+		});
 		expect(engagedIn(deleted)).toEqual({
 			kind: "post",
 			linkedinId: "7515743575968473088",
@@ -153,12 +184,17 @@ const BOX =
 	"commentBoxText-CgsIgIDQ/KrHg8zQAQ-g9ttSiRoT3Yk_foya1y0pUQMU6rzkRxnlPw31KAii40FeedType_FEED_DETAIL";
 
 const POST_THREAD = {
-	threadUrnActivityThreadUrn: { activityUrn: { activityId: "7515389700782817280" } },
+	threadUrnActivityThreadUrn: {
+		activityUrn: { activityId: "7515389700782817280" },
+	},
 };
 
 const COMMENT_THREAD = {
 	threadUrnCommentThreadUrn: {
-		commentUrn: { commentId: "7516091798717480963", thread: "urn:li:activity:7515389700782817280" },
+		commentUrn: {
+			commentId: "7516091798717480963",
+			thread: "urn:li:activity:7515389700782817280",
+		},
 	},
 };
 
@@ -209,7 +245,9 @@ function commentRequest({
 					items: [
 						{
 							feedUpdateUrn: {
-								updateUrnActivityUrn: { activityUrn: { activityId: "7515389700782817280" } },
+								updateUrnActivityUrn: {
+									activityUrn: { activityId: "7515389700782817280" },
+								},
 							},
 							trackingId: "5vFYqBfMQKK+t2gxSR9czg==",
 						},
@@ -247,24 +285,98 @@ function commentRequest({
 const CREATE = "com.linkedin.sdui.comments.createComment";
 
 describe("engagedIn, commenting", () => {
+	// The user's comment on Ammar's post as LinkedIn sent it since October 2026, trimmed to what
+	// is read: the thread inside the payload's `collection`, the post named by its share, and
+	// the text both as the box's plain state and its rich one. Chrome gives no answer.
+	it("reads a comment whose thread is in the payload's collection", () => {
+		const box =
+			"EgsIgoDI+P6ymsjQAQ-s6HSAQk-qFjL2v3-Eah56n22nsh8bga2pUcz1ihvbbUFeedType_FEED_DETAIL";
+		const text =
+			"وتعاونوا على البر والتقوى. جزاك الله خيرا يا عمار، وربنا يوفق خالد ويرزقه الفرصة اللي تناسبه.";
+		const threadUrn = {
+			threadUrnUgcPostThreadUrn: {
+				userGeneratedContentPostUrn: { userGeneratedContentId: "7514314028903628801" },
+			},
+		};
+		const body = {
+			requestId: CREATE,
+			states: [
+				{ key: `commentBoxText-${box}`, namespace: "MemoryNamespace", value: text },
+				{
+					key: `richCommentBoxText-${box}`,
+					namespace: "MemoryNamespace",
+					value: { text, attribute: [], $type: "TextModel", source: "local" },
+				},
+				{ key: `commentBoxExternalImageUrl-${box}`, namespace: "MemoryNamespace", value: "" },
+			],
+			requestedArguments: {
+				payload: {
+					optimisticKey: "auto-component-78cd6374-9529-4ed0-aebf-a6fefce74c35",
+					collection: {
+						updateKey: {
+							feedType: 3,
+							items: [
+								{
+									feedUpdateUrn: {
+										updateUrnActivityUrn: { activityUrn: { activityId: "7515992340226887680" } },
+									},
+								},
+							],
+						},
+						threadUrn,
+					},
+				},
+			},
+		};
+		const posted = captured({
+			url: `https://www.linkedin.com/flagship-web/rsc-action/actions/server-request?sduiid=${CREATE}`,
+			requestBody: JSON.stringify(body),
+			responseBody: null,
+		});
+
+		expect(engagedIn(posted)).toEqual({
+			kind: "post",
+			linkedinId: "7514314028903628801",
+			made: { part: "comment", text, urn: null },
+		});
+	});
+
 	it("reads a comment posted on a post, with its text and URN", () => {
-		const posted = commentRequest({ sduiId: CREATE, text: "Mystery solved ya Ahmed 😄" });
+		const posted = commentRequest({
+			sduiId: CREATE,
+			text: "Mystery solved ya Ahmed 😄",
+		});
 		expect(engagedIn(posted)).toEqual({
 			kind: "post",
 			linkedinId: "7515389700782817280",
-			made: { part: "comment", text: "Mystery solved ya Ahmed 😄", urn: COMMENT_URN },
+			made: {
+				part: "comment",
+				text: "Mystery solved ya Ahmed 😄",
+				urn: COMMENT_URN,
+			},
 		});
 	});
 
 	it("reads a comment whose answer does not show it, with no URN", () => {
 		const answer = '4:[]\n0:{"states":[],"response":{"errors":[]}}\n';
 		const posted = commentRequest({ sduiId: CREATE, text: "Nice", answer });
-		expect(engagedIn(posted)?.made).toEqual({ part: "comment", text: "Nice", urn: null });
+		expect(engagedIn(posted)?.made).toEqual({
+			part: "comment",
+			text: "Nice",
+			urn: null,
+		});
 	});
 
 	it("reads a comment whose answer is gone, with no URN", () => {
-		const posted = { ...commentRequest({ sduiId: CREATE, text: "Nice" }), responseBody: null };
-		expect(engagedIn(posted)?.made).toEqual({ part: "comment", text: "Nice", urn: null });
+		const posted = {
+			...commentRequest({ sduiId: CREATE, text: "Nice" }),
+			responseBody: null,
+		};
+		expect(engagedIn(posted)?.made).toEqual({
+			part: "comment",
+			text: "Nice",
+			urn: null,
+		});
 	});
 
 	// The answer shows the comment replied to as well as the reply; the reply's URN is kept.
@@ -292,7 +404,10 @@ describe("engagedIn, commenting", () => {
 	});
 
 	it("ignores a comment with no words, such as an image alone", () => {
-		const blank = commentRequest({ sduiId: "com.linkedin.sdui.comments.createComment", text: " " });
+		const blank = commentRequest({
+			sduiId: "com.linkedin.sdui.comments.createComment",
+			text: " ",
+		});
 		expect(engagedIn(blank)).toBeNull();
 	});
 });
@@ -316,7 +431,10 @@ function shareRequest(states: Record<string, unknown>): Captured {
 		$type: "proto.sdui.actions.requests.RequestedArguments",
 		requestedStateKeys: [],
 		payload: {
-			shareBoxMode: { key: "ShareBoxshareBoxMode", namespace: "MemoryNamespace" },
+			shareBoxMode: {
+				key: "ShareBoxshareBoxMode",
+				namespace: "MemoryNamespace",
+			},
 			repostingThreadUrnString: {
 				key: "ShareBoxrepostingThreadUrnBinding",
 				namespace: "MemoryNamespace",
@@ -373,18 +491,27 @@ describe("engagedIn, reposting", () => {
 	it("ignores a repost scheduled for later, or whose time no longer reads as expected", () => {
 		const later = { type: "bigint", value: "1791000000000" };
 		const scheduled = { ...REPOSTING, ShareBoxscheduledPublishTime: later };
-		const unreadable = { ...REPOSTING, ShareBoxscheduledPublishTime: "tomorrow" };
+		const unreadable = {
+			...REPOSTING,
+			ShareBoxscheduledPublishTime: "tomorrow",
+		};
 		expect(engagedIn(shareRequest(scheduled))).toBeNull();
 		expect(engagedIn(shareRequest(unreadable))).toBeNull();
 	});
 
 	it("reads a repost whose box sends no scheduled time as published now", () => {
 		const { ShareBoxscheduledPublishTime: _, ...unscheduled } = REPOSTING;
-		expect(engagedIn(shareRequest(unscheduled))?.made).toEqual({ part: "repost", urn: null });
+		expect(engagedIn(shareRequest(unscheduled))?.made).toEqual({
+			part: "repost",
+			urn: null,
+		});
 	});
 
 	it("ignores a repost that names no post", () => {
-		const nameless = { ...REPOSTING, ShareBoxrepostingThreadUrnBinding: "urn:li:share:1" };
+		const nameless = {
+			...REPOSTING,
+			ShareBoxrepostingThreadUrnBinding: "urn:li:share:1",
+		};
 		expect(engagedIn(shareRequest(nameless))).toBeNull();
 	});
 });

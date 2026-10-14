@@ -1,14 +1,15 @@
-import type {
-	Activity,
-	ActivityCard,
-	Choice,
-	Engagement,
-	EngagementSource,
-	Reaction,
-	Schedule,
+import {
+	type Activity,
+	type ActivityCard,
+	type Choice,
+	type Engagement,
+	type EngagementSource,
+	postUrl,
+	type Reaction,
+	type Schedule,
 } from "@xsocial/common";
 import { Avatar, Clamped, IconButton, Notice, REACTION_LOOKS } from "@xsocial/ui";
-import { Check, Copy, ExternalLink, MessageSquare, Repeat2 } from "lucide-react";
+import { ArrowRight, Check, Copy, MessageSquare, Repeat2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { type Step, steps } from "@/panel/review/steps";
@@ -25,7 +26,7 @@ type CardProps = {
 
 // One activity to review, as a to-do for the user on LinkedIn, read top to bottom:
 //
-//   (avatar) Jane Doe · Posted 12 Oct 2026, 09:14            [↗] [✓]
+//   (avatar) Jane Doe · Posted 12 Oct 2026, 09:14            [→] [✓]
 //   the post (or the comment, under the post it is on)
 //   what it is about, in a line or two
 //   ─ why Xsocial suggests what it does, then the steps: react, repost, comment or reply, each
@@ -50,7 +51,7 @@ export function Card({ card, settle }: CardProps) {
 		<li className="flex flex-col gap-3 rounded-md border border-hairline bg-canvas-elevated p-4">
 			<div className="flex items-start gap-2">
 				<Lead activity={activity} />
-				<Open url={activity.url} />
+				<Open url={postUrl(activity)} />
 				<IconButton
 					label="Settled"
 					hint="Takes it off the list: you engaged with it, or chose not to."
@@ -96,7 +97,8 @@ function Written({ activity }: { activity: Activity }) {
 	);
 }
 
-// Opens the post (or the comment) in the tab beside the panel, so the panel stays open on it.
+// Opens the post in the tab beside the panel, so the panel stays open on it: its own `/posts/…`
+// page, or for a comment or a repost the post it is on, never the feed (`postUrl`).
 function Open({ url }: { url: string }) {
 	async function open() {
 		const tab = (await chrome.tabs.query({ active: true, currentWindow: true })).at(0);
@@ -108,8 +110,9 @@ function Open({ url }: { url: string }) {
 	}
 	return (
 		<IconButton
-			label="Open on LinkedIn"
-			icon={<ExternalLink className="size-4" aria-hidden="true" />}
+			label="Go to the post"
+			hint="Opens it in this tab, beside the panel."
+			icon={<ArrowRight className="size-4" aria-hidden="true" />}
 			tone="outline"
 			onClick={open}
 		/>
