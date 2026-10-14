@@ -29,6 +29,7 @@ mod pacing;
 mod prompt;
 mod publisher;
 mod publora;
+mod ranking;
 mod schedule;
 mod scheduler;
 mod sources;

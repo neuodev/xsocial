@@ -121,14 +121,93 @@ impl<'a> Tags<'a> {
             .execute("DELETE FROM tags WHERE id = ?1", [id])?;
         Ok(changed == 1)
     }
+
+    /// Sets the tags an activity has to exactly these, as Claude attached them with its
+    /// proposal (src/ranking.rs), replacing any it had. An id no tag has any more (removed while
+    /// Claude was writing) is skipped rather than failing the rest.
+    pub fn attach(&self, activity_id: &str, tag_ids: &[String]) -> rusqlite::Result<()> {
+        let mut connection = self.db.connection();
+        let transaction = connection.transaction()?;
+        transaction.execute(
+            "DELETE FROM activity_tags WHERE activity_id = ?1",
+            [activity_id],
+        )?;
+        {
+            let mut insert = transaction.prepare(
+                "INSERT OR IGNORE INTO activity_tags (activity_id, tag_id)
+                 SELECT ?1, id FROM tags WHERE id = ?2",
+            )?;
+            for tag_id in tag_ids {
+                insert.execute(params![activity_id, tag_id])?;
+            }
+        }
+        transaction.commit()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::proposals::fixtures::with_post;
 
     fn names(tags: &[Tag]) -> Vec<&str> {
         tags.iter().map(|tag| tag.name.as_str()).collect()
+    }
+
+    fn tags_of(db: &Database, activity_id: &str) -> Vec<String> {
+        db.activities().get(activity_id).unwrap().unwrap().tags
+    }
+
+    #[test]
+    fn attaches_tags_to_an_activity_replacing_what_it_had() {
+        let db = Database::open_in_memory().unwrap();
+        let post = with_post(&db);
+        let job = db.tags().add("Job post", "A job.").unwrap().unwrap();
+        let funding = db.tags().add("Funding", "A round.").unwrap().unwrap();
+        assert!(tags_of(&db, &post).is_empty());
+
+        // Listed in the order the tags were added, not attached.
+        db.tags()
+            .attach(&post, &[funding.id.clone(), job.id.clone()])
+            .unwrap();
+        assert_eq!(tags_of(&db, &post), ["Job post", "Funding"]);
+
+        db.tags()
+            .attach(&post, std::slice::from_ref(&funding.id))
+            .unwrap();
+        assert_eq!(tags_of(&db, &post), ["Funding"]);
+
+        db.tags().attach(&post, &[]).unwrap();
+        assert!(tags_of(&db, &post).is_empty());
+    }
+
+    #[test]
+    fn skips_a_tag_removed_while_claude_was_writing() {
+        let db = Database::open_in_memory().unwrap();
+        let post = with_post(&db);
+        let job = db.tags().add("Job post", "A job.").unwrap().unwrap();
+
+        db.tags()
+            .attach(&post, &["gone".to_string(), job.id.clone(), job.id.clone()])
+            .unwrap();
+
+        assert_eq!(tags_of(&db, &post), ["Job post"]);
+    }
+
+    #[test]
+    fn renaming_or_removing_a_tag_shows_on_its_activities() {
+        let db = Database::open_in_memory().unwrap();
+        let post = with_post(&db);
+        let job = db.tags().add("Job post", "A job.").unwrap().unwrap();
+        db.tags()
+            .attach(&post, std::slice::from_ref(&job.id))
+            .unwrap();
+
+        db.tags().update(&job.id, "Hiring", "A job.").unwrap();
+        assert_eq!(tags_of(&db, &post), ["Hiring"]);
+
+        db.tags().remove(&job.id).unwrap();
+        assert!(tags_of(&db, &post).is_empty());
     }
 
     #[test]

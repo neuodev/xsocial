@@ -533,6 +533,16 @@ impl<'a> Activities<'a> {
         Ok(changed == 1)
     }
 
+    /// Sets how much an activity matters, as Claude judged it with its proposal
+    /// (src/ranking.rs). False for an unknown id.
+    pub fn rank(&self, id: &str, importance: Importance) -> rusqlite::Result<bool> {
+        let changed = self.db.connection().execute(
+            "UPDATE activities SET importance = ?2 WHERE id = ?1",
+            params![id, importance],
+        )?;
+        Ok(changed == 1)
+    }
+
     /// The activities waiting for the user's review, newest first (by when the lead posted or
     /// commented): those not settled, of leads still on the list, whose proposal Claude has
     /// written. One still being written, or whose writing failed, waits in Writing instead.
@@ -715,6 +725,18 @@ mod tests {
         fn external_id_for_test(&self) -> &str {
             self.url.rsplit('/').next().unwrap()
         }
+    }
+
+    #[test]
+    fn ranks_an_activity() {
+        let db = Database::open_in_memory().unwrap();
+        let post = crate::models::proposals::fixtures::with_post(&db);
+        let importance = || db.activities().get(&post).unwrap().unwrap().importance;
+        assert_eq!(importance(), None);
+
+        assert!(db.activities().rank(&post, Importance::Low).unwrap());
+        assert_eq!(importance(), Some(Importance::Low));
+        assert!(!db.activities().rank("nope", Importance::High).unwrap());
     }
 
     // Two leads' runs stored the same post; a comment with that id is found as a comment, not a

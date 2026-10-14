@@ -34,6 +34,7 @@ use crate::models::engagements::{Content, Engagement};
 use crate::models::notes::Note;
 use crate::models::proposals::{Action, Kind, Part, Proposal, Status, Suggestion, Written};
 use crate::prompt::{Section, compose, render, section};
+use crate::ranking::{self, Criteria, Ranked};
 
 /// How many of the lead's recent activities Claude reads besides the one it answers: enough to
 /// know what they care about lately, few enough to keep the prompt small (each is clipped to a
@@ -725,6 +726,8 @@ fn suggestion_schema() -> Value {
 /// 0. `summary`, only when `summarize` (a comment on a post or a repost): what the post is about,
 ///    in Arabic, for the feed ([`SUMMARY`]). Written first, while Claude reads the post, and in
 ///    the same answer as the choices, so it costs a few dozen tokens rather than a call.
+///    Then `ranking`'s fields, if any (src/ranking.rs, `properties`): `importance` and `tags`,
+///    judged from the activity before Claude writes anything for it.
 /// 1. `leadRecap` and `language`: what this lead cares about, and the language to write in,
 ///    `english` or `arabic` only, decided once for all three choices. How to write in it comes
 ///    from the user's own writing (the Language section), so no dialect is named here.
@@ -736,7 +739,7 @@ fn suggestion_schema() -> Value {
 /// 4. `suggestion`, only when `summarize` (a post): the reaction the post gets, and whether it
 ///    deserves a comment or a repost on top ([`suggestion_schema`]). Last, once Claude has
 ///    written the comments and can judge them.
-pub fn schema(checks: &[Check], summarize: bool) -> Value {
+pub fn schema(checks: &[Check], summarize: bool, ranking: Vec<(String, Value)>) -> Value {
     let check_properties: serde_json::Map<String, Value> = checks
         .iter()
         .map(|check| {
@@ -833,6 +836,7 @@ pub fn schema(checks: &[Check], summarize: bool) -> Value {
     let suggestion = summarize.then(|| ("suggestion".to_string(), suggestion_schema()));
     let properties: serde_json::Map<String, Value> = summary
         .into_iter()
+        .chain(ranking)
         .chain(rest.map(|(key, property)| (key.to_string(), property)))
         .chain(suggestion)
         .collect();
@@ -1184,7 +1188,8 @@ pub async fn write(db: &Database, knowledge: &Knowledge, proposal_id: &str) -> R
     let checks = checks(&notes, instructions.is_some());
     // Only posts, reposts included, are summarized: a comment is short enough to read as it is.
     let summarize = proposal.kind == Kind::Comment;
-    let schema = schema(&checks, summarize);
+    let criteria = Criteria::load(db)?;
+    let schema = schema(&checks, summarize, ranking::properties(&criteria));
     // The post's images, as `shows` tells Claude: the first MAX_IMAGES, each that downloads.
     let urls: Vec<&str> = activity.media.image_urls().take(MAX_IMAGES).collect();
     let pictures = images::fetch(&urls).await;
@@ -1200,15 +1205,19 @@ pub async fn write(db: &Database, knowledge: &Knowledge, proposal_id: &str) -> R
             tools: !summary.is_empty(),
         },
     };
-    let (proposed, attempts) = ask_until_read(&request, &checks, summarize).await;
+    let (read, attempts) = ask_until_read(&request, &checks, summarize, &criteria).await;
     // Kept first, so a proposal that failed has its transcript too: that is when it is read.
     db.transcripts()
         .save(&proposal.id, &transcript(&request, &urls, attempts))?;
-    let proposed = proposed?;
+    let (proposed, ranked) = read?;
     // Stored before the choices, so the post's card shows them by the time they are proposed.
     if let Some(summary) = &proposed.summary {
         db.activities().summarize(&activity.id, summary)?;
     }
+    if let Some(importance) = ranked.importance {
+        db.activities().rank(&activity.id, importance)?;
+    }
+    db.tags().attach(&activity.id, &ranked.tag_ids)?;
     if let Some(suggestion) = &proposed.suggestion {
         db.proposals().suggest(&proposal.id, suggestion)?;
     }
@@ -1294,7 +1303,7 @@ pub fn plan_on_its_own(db: &Database, proposal_id: &str, parts: &[Part]) -> rusq
 /// usually passes, and more would spend the user's plan on a proposal that keeps breaking a rule.
 const ATTEMPTS: usize = 2;
 
-// Asks Claude until [`read`] accepts its answer, at most ATTEMPTS times. Claude not answering at
+// Asks Claude until [`accept`] takes its answer, at most ATTEMPTS times. Claude not answering at
 // all (not installed, not signed in, too slow) fails at once: asking again would not change it.
 // Returns the outcome with every attempt made, each with all Claude streamed ([`attempt`]),
 // whatever the outcome.
@@ -1302,7 +1311,8 @@ async fn ask_until_read(
     request: &Request<'_>,
     checks: &[Check],
     summarize: bool,
-) -> (Result<Proposed, Error>, Vec<Value>) {
+    criteria: &Criteria,
+) -> (Result<(Proposed, Ranked), Error>, Vec<Value>) {
     let mut attempts = Vec::new();
     let mut refused = String::new();
     for _ in 0..ATTEMPTS {
@@ -1314,10 +1324,10 @@ async fn ask_until_read(
                 return (Err(Error::Agent(error)), attempts);
             }
         };
-        match read(answer, checks, summarize) {
-            Ok(proposed) => {
+        match accept(answer, checks, summarize, criteria) {
+            Ok(read) => {
                 attempts.push(attempt(asked.messages, "accepted", None));
-                return (Ok(proposed), attempts);
+                return (Ok(read), attempts);
             }
             Err(reason) => {
                 attempts.push(attempt(asked.messages, "refused", Some(&reason)));
@@ -1326,6 +1336,19 @@ async fn ask_until_read(
         }
     }
     (Err(Error::Unreadable(refused)), attempts)
+}
+
+/// Reads a whole answer: how Claude ranked and tagged the activity (src/ranking.rs, which takes
+/// its fields out), then the proposal from the rest ([`read`]). Either refusing refuses the
+/// answer, so a contradicted level is asked again like a broken rule.
+fn accept(
+    answer: Value,
+    checks: &[Check],
+    summarize: bool,
+    criteria: &Criteria,
+) -> Result<(Proposed, Ranked), String> {
+    let (ranked, rest) = ranking::read(answer, criteria)?;
+    Ok((read(rest, checks, summarize)?, ranked))
 }
 
 /// One time Claude was asked, as the transcript keeps it: how it ended, `accepted`, `refused`
@@ -1776,7 +1799,7 @@ mod tests {
     fn asks_for_a_self_check_of_every_rule_and_note_on_each_choice() {
         let checks = checks(&[note("Keep it short.")], false);
 
-        let schema = schema(&checks, false);
+        let schema = schema(&checks, false, Vec::new());
 
         let self_check = &schema["properties"]["choices"]["items"]["properties"]["selfCheck"];
         assert_eq!(
@@ -1801,7 +1824,7 @@ mod tests {
 
     #[test]
     fn asks_for_a_post_summary_first() {
-        let schema = schema(&checks(&[], false), true);
+        let schema = schema(&checks(&[], false), true, Vec::new());
 
         let properties: Vec<&String> = schema["properties"].as_object().unwrap().keys().collect();
         assert_eq!(
@@ -1820,10 +1843,77 @@ mod tests {
         assert_eq!(schema["properties"]["summary"]["description"], SUMMARY);
     }
 
+    // Judged right after the summary, from the activity alone, before anything is written; for
+    // a reply, which has no summary, first.
+    #[test]
+    fn asks_for_the_ranking_after_the_summary() {
+        let ranking = || {
+            vec![
+                ("importance".to_string(), json!({})),
+                ("tags".to_string(), json!({})),
+            ]
+        };
+
+        let post = schema(&checks(&[], false), true, ranking());
+        let reply = schema(&checks(&[], false), false, ranking());
+
+        let keys = |schema: &Value| -> Vec<String> {
+            schema["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .take(4)
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        };
+        assert_eq!(keys(&post), ["summary", "importance", "tags", "leadRecap"]);
+        assert_eq!(
+            keys(&reply),
+            ["importance", "tags", "leadRecap", "language"]
+        );
+    }
+
+    // The ranking is read and taken out, the rest read as a proposal; a contradicted level
+    // refuses the whole answer.
+    #[test]
+    fn accepts_an_answer_ranked_as_its_own_checks_say() {
+        use crate::models::activities::Importance;
+        use crate::models::settings::ImportanceLevels;
+
+        let checks = checks(&[], false);
+        let hi = choice("Hi", &checks);
+        let criteria = Criteria {
+            levels: ImportanceLevels {
+                low: Some("Job posts.".to_string()),
+                ..ImportanceLevels::default()
+            },
+            tags: Vec::new(),
+        };
+        let ranked = |fits: bool, level: &str| {
+            let mut answer = answer(vec![hi.clone(), hi.clone(), hi.clone()], 1);
+            answer["importance"] = json!({
+                "low": { "evidence": "A job opening.", "fits": fits },
+                "level": level,
+            });
+            answer
+        };
+
+        let (proposed, ranked_as) = accept(ranked(true, "low"), &checks, false, &criteria).unwrap();
+        assert_eq!(proposed.choices.len(), 3);
+        assert_eq!(ranked_as.importance, Some(Importance::Low));
+        assert_eq!(
+            accept(ranked(true, "medium"), &checks, false, &criteria).unwrap_err(),
+            "importance is medium, but low fits"
+        );
+        // Without the criteria, the same fields are not part of a proposal.
+        assert!(accept(ranked(true, "low"), &checks, false, &Criteria::default()).is_err());
+    }
+
     // A strict union: one closed object per action, a reaction only on `react`, reason first.
     #[test]
     fn asks_for_a_reaction_and_what_comes_on_top_of_it() {
-        let schema = schema(&checks(&[], false), true);
+        let schema = schema(&checks(&[], false), true, Vec::new());
 
         let suggestion = &schema["properties"]["suggestion"];
         assert_eq!(suggestion["additionalProperties"], false);
@@ -1850,7 +1940,7 @@ mod tests {
 
     #[test]
     fn asks_a_reply_for_neither_a_summary_nor_a_suggestion() {
-        let schema = schema(&checks(&[], false), false);
+        let schema = schema(&checks(&[], false), false, Vec::new());
 
         let properties = schema["properties"].as_object().unwrap();
         assert!(!properties.contains_key("summary"));
@@ -2192,7 +2282,7 @@ mod tests {
     #[test]
     fn puts_the_rules_in_the_answer_not_the_system_prompt() {
         let text = system(&[]);
-        let schema = schema(&checks(&[], false), false);
+        let schema = schema(&checks(&[], false), false, Vec::new());
         let self_check = &schema["properties"]["choices"]["items"]["properties"]["selfCheck"];
 
         assert!(text.starts_with("You decide how the person using Xsocial engages"));
