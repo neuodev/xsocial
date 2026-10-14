@@ -166,7 +166,7 @@ programmers. When writing or changing Rust:
 - The app's own version is the `version` in `desktop/package.json`, the only place it is written
   (`tauri.conf.json` points to it; `Cargo.toml` repeats it so cargo names the same version, and a
   test fails when the two differ, so bump both). A GitHub release must be tagged
-  with it (`release.yml` checks), so bump it in a PR before releasing (see the README). The
+  with it (`scripts/release.sh` tags it), so bump it in a PR before releasing (see the README). The
   installed app updates itself to each release (`updates.rs`); the dev build never does.
 - The app works with exactly the extension version it bundles: the `version` in
   `extension/manifest.json`, the only place it is written. Bump it in every change to the

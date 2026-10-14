@@ -35,23 +35,28 @@ The app's version is written once, as the `version` in `desktop/package.json`
 
 1. Bump that `version`, e.g. to `1.2.0`, and the same `version` in `desktop/src-tauri/Cargo.toml`
    (`cargo test` fails while they differ), in a PR, and merge it.
-2. Publish a release on GitHub tagged with it, `v1.2.0`.
+2. On a Mac, `git switch main && git pull`, then run `./scripts/release.sh`.
 
-`.github/workflows/release.yml` refuses a release whose tag is not that version, so the repo and
-its releases cannot drift apart. It builds the installers, attaches them to the release, and
-uploads them to the `xsocial` R2 bucket, served at
+The script releases from `main` as pushed, and refuses uncommitted changes, another commit, or a
+version already released, so the repo and its releases cannot drift apart. It builds the
+installers on your Mac (GitHub's macOS and Windows runners cost far more), publishes them as the
+GitHub release `v1.2.0`, and uploads them to the `xsocial` R2 bucket, served at
 `https://xsocial.ahmedghait.com`: under `desktop/<version>/`, and under fixed names, the links
 we give users:
 
 - macOS: <https://xsocial.ahmedghait.com/desktop/latest/Xsocial.dmg>
 - Windows: <https://xsocial.ahmedghait.com/desktop/latest/Xsocial-setup.exe>
 
-The upload reads the GitHub environment `production`: its variable `CLOUDFLARE_ACCOUNT_ID` and
-its secret `CLOUDFLARE_API_TOKEN` (a token with "Workers R2 Storage: Edit").
-
 The installers are a universal macOS DMG (Apple Silicon and Intel) and a Windows setup `.exe`
-(installs for the current user, no administrator rights). "Run workflow" in the Actions tab
-builds them as artifacts, without publishing them.
+(installs for the current user, no administrator rights), cross-compiled from macOS. Once, install
+what the script needs and sign in to GitHub and Cloudflare (the upload uses your wrangler login):
+
+```sh
+brew install nsis llvm lld
+cargo install --locked cargo-xwin
+gh auth login
+pnpm --dir worker exec wrangler login
+```
 
 ### Updates
 
@@ -63,17 +68,14 @@ Until then the window's top bar offers "Update to <version>" to restart into it 
 keeps the user's data, which lives outside the app. The dev build never updates itself.
 
 Each release signs its update files, and the app installs only files signed with the key whose
-public half is `plugins.updater.pubkey` in `tauri.conf.json`. The workflow signs with the
-private half, the repository secret `TAURI_SIGNING_PRIVATE_KEY` (and
-`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, empty for a key without a password); with no key, the
-release fails. Keep a copy of the private key somewhere safe, such as a password manager:
+public half is `plugins.updater.pubkey` in `tauri.conf.json`. The script signs with the
+private half, the key file `~/.tauri/xsocial-updater.key` (or `TAURI_SIGNING_PRIVATE_KEY`, with
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` for a key with a password); with no key, the release
+fails. Keep a copy of the private key somewhere safe, such as a password manager:
 lost, the installed apps can never be updated again, only reinstalled from the DMG or setup
-`.exe`; leaked, anyone could sign an update they would install. To set it up once, from the
-key file `pnpm desktop tauri -- signer generate -w ~/.tauri/xsocial-updater.key` writes:
-
-```sh
-gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/xsocial-updater.key
-```
+`.exe`; leaked, anyone could sign an update they would install. To release from another Mac,
+copy the key file there; `pnpm desktop tauri -- signer generate -w ~/.tauri/xsocial-updater.key`
+made it, once, and a new key would lock out every installed app.
 
 Each signature also records the version it was made for, and the app refuses an update whose
 signature names another version than `update.json` does (`requireSignedVersion`), so a forged
@@ -82,8 +84,8 @@ manifest cannot pass an old release off as a new one.
 `update.json` lists, per platform, the update file and its signature: the universal
 `Xsocial_<version>_universal.app.tar.gz` for both kinds of Mac, and the setup `.exe` for
 Windows, which the app runs in its passive mode (a progress bar, no questions).
-Locally, `pnpm desktop bundle -- --target universal-apple-darwin` builds the DMG (after
-`rustup target add x86_64-apple-darwin`); the Windows installer can only be built on Windows.
+To build the installers without releasing them, `pnpm desktop bundle -- --target
+universal-apple-darwin` builds the DMG (after `rustup target add x86_64-apple-darwin`).
 
 ### Installing
 

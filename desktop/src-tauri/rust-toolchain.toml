@@ -1,4 +1,4 @@
-# The Rust version the desktop app is built and checked with, here and in the release workflow,
+# The Rust version the desktop app is built and checked with, here and by scripts/release.sh,
 # so a new Clippy lint or an editor that needs a newer toolchain is met by a deliberate bump, not
 # by whichever stable each machine happens to have. rustup installs it on the first `cargo` run
 # in this folder. Upgrade by changing the version here in a PR, with the code any new lints ask

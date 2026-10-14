@@ -2,7 +2,7 @@
 //! updater plugin.
 //!
 //! Each release uploads its update files and a small manifest, `update.json`, to R2
-//! (.github/workflows/release.yml); the endpoint and the public key that every update must be
+//! (scripts/release.sh); the endpoint and the public key that every update must be
 //! signed with are in tauri.conf.json (`plugins.updater`). The app checks the manifest at launch
 //! and every hour. A newer release is downloaded at once and its signature checked, then
 //! installed at the first quiet moment, and the app restarts into it, the user's data untouched

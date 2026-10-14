@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+# Releases the desktop app from this Mac: builds the installers for macOS and Windows, publishes
+# them as a GitHub release, and uploads them to Cloudflare R2, where users and the installed
+# apps download them. It runs here rather than on GitHub's runners, whose macOS and Windows
+# minutes cost far more than the build is worth.
+#
+#   ./scripts/release.sh
+#
+# It releases the app's version, the `version` in desktop/package.json, from `main` as pushed:
+# bump the version in a PR, merge it, pull, then run it. It refuses to start from anything
+# else (uncommitted changes, another commit than origin/main, a version already released), so
+# the repo, its builds and its releases always show the same version.
+#
+# The installers are deliberately not code signed (see "Installing" in the README):
+#
+# - macOS: one universal DMG (Apple Silicon and Intel), ad-hoc signed ("-" in
+#   tauri.conf.json), which Apple Silicon needs to run it at all.
+# - Windows: an NSIS setup .exe that installs for the current user, no administrator rights
+#   needed. It is cross-compiled: Rust's MSVC target, linked by `cargo-xwin` against
+#   Microsoft's SDK (which it downloads once to ~/.cache/cargo-xwin), and packed by NSIS.
+#   Tauri supports this only for unsigned installers, which ours are.
+#
+# Once, install what it needs and sign in:
+#
+#   brew install nsis llvm lld
+#   cargo install --locked cargo-xwin
+#   gh auth login
+#   pnpm --dir worker exec wrangler login
+#
+# The update files are signed with the private key at ~/.tauri/xsocial-updater.key (see
+# "Updates" in the README), or the one in TAURI_SIGNING_PRIVATE_KEY if set; set
+# TAURI_SIGNING_PRIVATE_KEY_PASSWORD too for a key with a password.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+
+version=$(node -p "require('./desktop/package.json').version")
+tag="v$version"
+target="$root/desktop/src-tauri/target"
+out="$target/installers/$version"
+
+# fail <message>: stops the release with the message.
+fail() {
+	echo "error: $1" >&2
+	exit 1
+}
+
+# --- Checks, before minutes of building ---------------------------------------------------
+
+# Homebrew installs LLVM and LLD without linking them into its bin/, to keep Apple's clang the
+# default. The Windows build needs their clang-cl, llvm-rc and lld-link.
+export PATH="$(brew --prefix llvm)/bin:$(brew --prefix lld)/bin:$PATH"
+
+for tool in makensis cargo-xwin clang-cl llvm-rc lld-link gh; do
+	command -v "$tool" > /dev/null || fail "$tool is missing; see the top of scripts/release.sh for what to install"
+done
+
+[ -z "$(git status --porcelain)" ] || fail "uncommitted changes; release from a clean main"
+git fetch --quiet origin main
+[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] ||
+	fail "HEAD is not origin/main; merge the version bump, then \`git switch main && git pull\`"
+if gh release view "$tag" > /dev/null 2>&1; then
+	fail "$tag is already released; bump the version in desktop/package.json and Cargo.toml"
+fi
+pnpm --dir worker exec wrangler whoami > /dev/null 2>&1 ||
+	fail "wrangler is not signed in; run \`pnpm --dir worker exec wrangler login\`"
+
+if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+	key="$HOME/.tauri/xsocial-updater.key"
+	[ -f "$key" ] || fail "no updater key at $key, nor in TAURI_SIGNING_PRIVATE_KEY"
+	export TAURI_SIGNING_PRIVATE_KEY="$(cat "$key")"
+fi
+
+# --- Build ------------------------------------------------------------------------------
+
+# The Rust targets of both builds, added to the toolchain pinned in
+# desktop/src-tauri/rust-toolchain.toml, which rustup reads from that folder. Already added
+# ones are skipped.
+(cd desktop/src-tauri && rustup target add aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-msvc)
+
+# Release builds also make the signed update files (on macOS the app as a .tar.gz, on Windows
+# the installer itself), which tauri.conf.json leaves off so a plain `pnpm desktop bundle`
+# needs no key. A config file Tauri merges over tauri.conf.json.
+updater="$(mktemp -d)/updater.json"
+echo '{"bundle":{"createUpdaterArtifacts":true}}' > "$updater"
+
+# One after the other, not in parallel: both builds share the target folder, which cargo locks.
+# Turbo builds the extension and the shared packages first.
+echo "==> Building macOS $version (universal)"
+pnpm desktop bundle -- --target universal-apple-darwin --config "$updater"
+
+echo "==> Building Windows $version (x64)"
+pnpm desktop bundle -- --runner cargo-xwin --target x86_64-pc-windows-msvc --config "$updater"
+
+# One flat folder of the release's files. Tauri names the macOS update file after the app
+# alone, `Xsocial.app.tar.gz`; it takes the version, as every file of a release does, so
+# versions never overwrite each other once uploaded.
+rm -rf "$out"
+mkdir -p "$out"
+mac="$target/universal-apple-darwin/release/bundle"
+windows="$target/x86_64-pc-windows-msvc/release/bundle/nsis"
+cp "$mac/dmg/Xsocial_${version}_universal.dmg" "$out/"
+cp "$mac/macos/Xsocial.app.tar.gz" "$out/Xsocial_${version}_universal.app.tar.gz"
+cp "$mac/macos/Xsocial.app.tar.gz.sig" "$out/Xsocial_${version}_universal.app.tar.gz.sig"
+cp "$windows/Xsocial_${version}_x64-setup.exe" "$windows/Xsocial_${version}_x64-setup.exe.sig" "$out/"
+ls -l "$out"
+
+# --- GitHub release ---------------------------------------------------------------------
+
+# Tagged on the commit just built, with notes GitHub writes from the merged PRs since the last
+# release, which the installed apps also show (update.json's `notes`).
+echo "==> Publishing the GitHub release $tag"
+gh release create "$tag" "$out"/* --target "$(git rev-parse HEAD)" --title "$tag" --generate-notes
+
+# --- R2 ---------------------------------------------------------------------------------
+
+# Uploads to the `xsocial` R2 bucket, served at https://xsocial.ahmedghait.com, each file twice:
+# under its version, kept for good, and under fixed names in `latest/`, the links we give
+# users. The update files and their signatures go under the version too, and
+# `latest/update.json`, which the installed apps read, points to them. For release 1.2.0:
+#
+#   desktop/1.2.0/Xsocial_1.2.0_universal.dmg           desktop/latest/Xsocial.dmg
+#   desktop/1.2.0/Xsocial_1.2.0_x64-setup.exe           desktop/latest/Xsocial-setup.exe
+#   desktop/1.2.0/Xsocial_1.2.0_universal.app.tar.gz    desktop/latest/update.json
+#   (and each update file's .sig)
+
+# put <file> <key> <content-type> <cache-control>: the file downloads under its key's own name.
+put() {
+	pnpm --dir worker exec wrangler r2 object put "xsocial/desktop/$2" --remote \
+		--file "$1" \
+		--content-type "$3" \
+		--content-disposition "attachment; filename=\"$(basename "$2")\"" \
+		--cache-control "$4"
+}
+
+echo "==> Uploading to R2"
+# A version's files never change; `latest/` changes with every release.
+for file in "$out"/*; do
+	put "$file" "$version/$(basename "$file")" application/octet-stream "public, max-age=31536000, immutable"
+done
+put "$out/Xsocial_${version}_universal.dmg" latest/Xsocial.dmg application/octet-stream no-cache
+put "$out/Xsocial_${version}_x64-setup.exe" latest/Xsocial-setup.exe application/octet-stream no-cache
+
+# The manifest the installed apps read (Tauri's updater format): the version, the release's
+# notes, and per platform the update file's address and signature. The universal macOS file
+# serves both kinds of Mac. Uploaded last, once every file it points to is up, so no app reads
+# of an update it cannot download yet.
+manifest="$(mktemp -d)/update.json"
+VERSION="$version" OUT="$out" NOTES="$(gh release view "$tag" --json body --jq .body)" \
+	node --input-type=module > "$manifest" << 'SCRIPT'
+import { readFileSync } from "node:fs";
+const { VERSION: version, OUT: out, NOTES: notes } = process.env;
+const update = (file) => ({
+  signature: readFileSync(`${out}/${file}.sig`, "utf8").trim(),
+  url: `https://xsocial.ahmedghait.com/desktop/${version}/${file}`,
+});
+const mac = update(`Xsocial_${version}_universal.app.tar.gz`);
+const manifest = {
+  version,
+  notes,
+  pub_date: new Date().toISOString(),
+  platforms: {
+    "darwin-aarch64": mac,
+    "darwin-x86_64": mac,
+    "windows-x86_64": update(`Xsocial_${version}_x64-setup.exe`),
+  },
+};
+console.log(JSON.stringify(manifest, null, 2));
+SCRIPT
+cat "$manifest"
+pnpm --dir worker exec wrangler r2 object put xsocial/desktop/latest/update.json --remote \
+	--file "$manifest" \
+	--content-type application/json \
+	--cache-control no-cache
+
+echo "==> Released $tag"
