@@ -67,7 +67,7 @@ mod suggestion;
 mod write;
 
 #[cfg(test)]
-mod fixtures;
+pub(crate) mod fixtures;
 
 pub use hand::ByHand;
 pub use kinds::{Action, Kind, Maker, Part, Reaction, Status};

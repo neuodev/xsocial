@@ -9,6 +9,14 @@
 pub mod activities;
 pub mod blocklist;
 pub mod chats;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "recorded from the publisher and the extension in the next stage"
+    )
+)]
+pub mod engagements;
 pub mod folders;
 pub mod leads;
 pub mod links;
@@ -16,6 +24,14 @@ pub mod messages;
 pub mod notes;
 pub mod proposals;
 pub mod runs;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "approving and the publisher move to them in a later stage"
+    )
+)]
+pub mod schedules;
 pub mod scrapes;
 pub mod settings;
 pub mod transcripts;
@@ -34,6 +50,11 @@ impl Database {
 
     pub fn chats(&self) -> chats::Chats<'_> {
         chats::Chats::new(self)
+    }
+
+    #[cfg_attr(not(test), expect(dead_code, reason = "used from the next stage"))]
+    pub fn engagements(&self) -> engagements::Engagements<'_> {
+        engagements::Engagements::new(self)
     }
 
     pub fn folders(&self) -> folders::Folders<'_> {
@@ -62,6 +83,11 @@ impl Database {
 
     pub fn runs(&self) -> runs::Runs<'_> {
         runs::Runs::new(self)
+    }
+
+    #[cfg_attr(not(test), expect(dead_code, reason = "used from a later stage"))]
+    pub fn schedules(&self) -> schedules::Schedules<'_> {
+        schedules::Schedules::new(self)
     }
 
     pub fn scrapes(&self) -> scrapes::Scrapes<'_> {

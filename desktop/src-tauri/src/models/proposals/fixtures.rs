@@ -8,8 +8,8 @@ use crate::models::scrapes::Source;
 use super::{Action, Approval, Kind, Proposal, Reaction, Status, Suggestion, Written};
 
 /// Adds a lead and one post of theirs, a new one each time (so a test can hold several), and
-/// returns the post's activity id.
-pub(super) fn with_post(db: &Database) -> String {
+/// returns the post's activity id. Also what the schedules' and engagements' tests start from.
+pub(crate) fn with_post(db: &Database) -> String {
     let external_id = new_id();
     let lead = db
         .leads()
@@ -44,7 +44,7 @@ pub(super) fn with_post(db: &Database) -> String {
 }
 
 /// A proposal for a new post, still being written; returns its id.
-pub(super) fn being_written(db: &Database) -> String {
+pub(crate) fn being_written(db: &Database) -> String {
     let activity = with_post(db);
     db.proposals()
         .open(&activity, Kind::Comment)
