@@ -134,7 +134,7 @@ const SELECT_ACTIVITY: &str = "
 /// Which activities wait for the user's review, as a condition on `activities`, `leads` and
 /// `proposals` ([`Activities::to_review`]).
 const TO_REVIEW: &str = "activities.done_at IS NULL AND leads.removed_at IS NULL
-     AND proposals.status NOT IN ('writing', 'failed')";
+     AND proposals.status = 'written'";
 
 /// An activity in the feed, with the lead who did it.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
@@ -265,13 +265,18 @@ pub struct FeedQuery {
     pub new_as_of: Option<i64>,
 }
 
-/// An activity as the analytics count it: when it was collected, where the proposal answering
-/// it stands (`None` when it has none), and whether the user reacted to or reposted the post.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// An activity as the analytics count it: when it was collected, where writing the proposal
+/// answering it stands (`None` when it has none), what was done on it on LinkedIn (a comment; a
+/// reaction or repost), whether something waits to go out for it, and whether the user marked it
+/// done.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Collected {
     pub at: i64,
     pub proposal: Option<ProposalStatus>,
+    pub commented: bool,
     pub engaged: bool,
+    pub scheduled: bool,
+    pub done: bool,
 }
 
 /// A page of the feed, and the activity the next page starts at; `None` after the last page.
@@ -375,17 +380,27 @@ impl<'a> Activities<'a> {
     }
 
     /// Every activity collected at or after `since` (milliseconds), oldest first, with what became
-    /// of the proposal answering it, for the analytics (src/analytics.rs). Leads removed since
-    /// count too: what was collected for them was collected.
+    /// of it ([`Collected`]), for the analytics (src/analytics.rs). Leads removed since count too:
+    /// what was collected for them was collected.
     pub fn collected_since(&self, since: i64) -> rusqlite::Result<Vec<Collected>> {
         let connection = self.db.connection();
         let mut statement = connection.prepare(
             "SELECT activities.created_at, proposals.status,
                  EXISTS (
                      SELECT 1 FROM engagements
+                     WHERE engagements.activity_id = activities.id AND engagements.part = 'comment'
+                 ) AS commented,
+                 EXISTS (
+                     SELECT 1 FROM engagements
                      WHERE engagements.activity_id = activities.id
                          AND engagements.part IN ('reaction', 'repost')
-                 ) AS engaged
+                 ) AS engaged,
+                 EXISTS (
+                     SELECT 1 FROM schedules
+                     WHERE schedules.proposal_id = proposals.id
+                         AND schedules.status IN ('scheduled', 'sending')
+                 ) AS scheduled,
+                 activities.done_at IS NOT NULL AS done
              FROM activities
              LEFT JOIN proposals ON proposals.activity_id = activities.id
              WHERE activities.created_at >= ?1
@@ -395,7 +410,10 @@ impl<'a> Activities<'a> {
             Ok(Collected {
                 at: row.get(0)?,
                 proposal: row.get(1)?,
-                engaged: row.get::<_, Option<bool>>(2)?.unwrap_or(false),
+                commented: row.get(2)?,
+                engaged: row.get(3)?,
+                scheduled: row.get(4)?,
+                done: row.get(5)?,
             })
         })?;
         rows.collect()

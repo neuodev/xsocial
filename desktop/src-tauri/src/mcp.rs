@@ -22,11 +22,11 @@ use crate::extension::Versions;
 use crate::media::Media;
 use crate::models::activities::{FeedPage, FeedQuery, Kind};
 use crate::models::blocklist::Blocked;
-use crate::models::engagements::{Engagement, Source as EngagementSource};
+use crate::models::engagements::{ByHand, Engagement, Source as EngagementSource};
 use crate::models::leads::{Lead, Seen};
 use crate::models::links::Link;
 use crate::models::notes::Note;
-use crate::models::proposals::{ByHand, Proposal, Reaction, Status as ProposalStatus, Suggestion};
+use crate::models::proposals::{Proposal, Status as ProposalStatus, Suggestion};
 use crate::models::schedules::Status as ScheduleStatus;
 use crate::models::scrapes::Source;
 use crate::publora::Connection as Linkedin;
@@ -48,19 +48,22 @@ many runs find it again. Use get_status first to see where things stand \
 milliseconds since the Unix epoch. A run is billed to the user's Apify account (about $2 per \
 1,000 items), capped per run and source by a budget in items (set_budget; get_usage charts what \
 was spent against it), so only call run_now when the user asks for fresh data. For each new post \
-or comment, the app has Claude Code write a proposal (list_proposals): for a post, the reaction it \
-gets and at most one thing more, a repost or one of three comments; for a comment, three replies. \
-The user changes what they want and approves it, and each part goes out later through Publora, \
-paced in one queue; unless they turned scheduling off (get_status, set_scheduling), in which case \
-they react, repost and comment on LinkedIn by hand and nothing can be approved. Everything done \
-on LinkedIn on a lead's post or comment is an engagement (list_engagements), whoever made it: \
-the app through Publora, or the user by hand, as the Chrome extension saw it, as you recorded it \
-when they told you (record_by_hand), or as they marked it themselves; a proposal shows its \
-activity's (reactedBy, repostedBy and commentedBy tell 'user' from 'publora'), and \
-delete_engagement removes one recorded by mistake. Approve only what the \
-user approves, and save what they want remembered about a lead with add_lead_note. What the \
-app knows about the user themselves, their instructions and their material (folders, files, \
-links), is in get_knowledge.";
+or comment, the app has Claude Code write a proposal (list_proposals): only what you propose, for \
+a post the reaction it suggests and at most one thing more, a repost or one of three comments; \
+for a comment, three replies. The user reviews each activity (review): the post or comment, \
+your proposal, what is scheduled for it and what was done on LinkedIn, then marks it done \
+(mark_activity_done). What they choose to send is scheduled (schedule_engagement) and goes out \
+later through Publora, paced in one queue (list_schedules; retry_schedule, cancel_schedule); \
+unless they turned scheduling off (get_status, set_scheduling), in which case they react, \
+repost and comment on LinkedIn by hand and nothing can be scheduled. Everything done on \
+LinkedIn on a lead's post or comment is an engagement (list_engagements), whoever made it: the \
+app through Publora, or the user by hand, as the Chrome extension saw it, as you recorded it \
+when they told you (record_engagement), or as they marked it themselves; delete_engagement \
+removes one recorded by mistake. Engagements are the truth of what the user sent; your \
+proposals are only what you suggested. Schedule only what the user approves, and save what \
+they want remembered about a lead with add_lead_note. What the app knows about the user \
+themselves, their instructions and their material (folders, files, links), is in \
+get_knowledge.";
 
 /// The most activities one get_activity call returns.
 const MAX_PAGE: u32 = 100;
@@ -311,41 +314,18 @@ pub struct UsageArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProposalsArgs {
-    /// "writing" (Claude is on it), "proposed" (waiting for the user), "queued" (approved,
-    /// waiting to be published), "published", "declined" or "failed".
+    /// "writing" (Claude is on it), "written", or "failed" (writing it failed).
     pub status: ProposalStatus,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ApproveArgs {
-    /// The proposal's id, from list_proposals.
-    pub proposal_id: String,
-    /// The comment to publish: one of its choices' text, edited as the user wants it. Null for
-    /// a post with no choices (its comment removed), which sends only its reaction and repost.
-    pub text: Option<String>,
-    /// Send every part at once instead of queueing each a random 10 to 20 minutes after the
-    /// one before. Only when the user asks for it.
-    pub now: bool,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ReactArgs {
-    /// The proposal's id, from list_proposals.
-    pub proposal_id: String,
-    /// The reaction, as LinkedIn names it: like, celebrate, support, love, insightful or funny.
-    pub reaction: Reaction,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ByHandArgs {
-    /// The proposal's id, from list_proposals.
-    pub proposal_id: String,
+pub struct RecordEngagementArgs {
+    /// The activity's id, from review or get_activity.
+    pub activity_id: String,
     /// What the user made, by its part: `{ "part": "reaction", "reaction": "celebrate" }`,
-    /// `{ "part": "repost", "urn": null }` or `{ "part": "comment", "text": "Well said!",
-    /// "urn": null }`.
+    /// `{ "part": "repost", "urn": null }`, `{ "part": "comment", "text": "Well said!",
+    /// "urn": null }` or `{ "part": "unreaction" }`.
     pub made: ByHand,
 }
 
@@ -358,7 +338,7 @@ pub struct ByHandOnActivityArgs {
     /// urn:li:activity:7515743575968473088; for a comment, its comment id,
     /// "7516091798717480963" in urn:li:comment:(activity:7515389700782817280,7516091798717480963).
     pub linkedin_id: String,
-    /// What the user made, as in record_by_hand.
+    /// What the user made, as in record_engagement.
     pub made: ByHand,
 }
 
@@ -488,10 +468,10 @@ pub struct Proposals {
     pub proposals: Vec<ProposalCard>,
 }
 
-/// The proposals record_by_hand_on_activity changed.
+/// The activities record_by_hand_on_activity changed, as the review shows them.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Recorded {
-    pub proposals: Vec<Proposal>,
+    pub activities: Vec<ActivityCard>,
 }
 
 /// What was done on an activity, as list_engagements returns it.
@@ -768,7 +748,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Saves the Publora API key approved comments are published with, replacing any saved one; an empty key removes it. Clears the chosen LinkedIn connection, to choose again with set_publora_platform. The key can be set but never read back."
+        description = "Saves the Publora API key schedules are sent with, replacing any saved one; an empty key removes it. Clears the chosen LinkedIn connection, to choose again with set_publora_platform. The key can be set but never read back."
     )]
     async fn set_publora_key(
         &self,
@@ -789,7 +769,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Chooses the LinkedIn account approved comments are published as, by its platformId from list_publora_connections. Only when the user chooses it."
+        description = "Chooses the LinkedIn account schedules are sent as, by its platformId from list_publora_connections. Only when the user chooses it."
     )]
     async fn set_publora_platform(
         &self,
@@ -956,7 +936,7 @@ impl Server {
     }
 
     #[tool(
-        description = "How engagement went, per local day, oldest first, today last: `collected` activities, how many of them got a proposal (`proposed`), and what became of those so far: `approved` (queued or published), `engaged` (settled with a reaction or repost instead of a comment), `declined`, `toReview`, `writing`, `failed`. Each day counts what came of the activities collected that day, as they stand now."
+        description = "How engagement went, per local day, oldest first, today last: `collected` activities, how many of them got a proposal (`proposed`), and what became of those so far, the furthest each got: `commented` (a comment or reply made on LinkedIn), `engaged` (a reaction or repost, no comment), `scheduled` (something waits to go out), `skipped` (marked done with nothing done), `toReview`, `writing`, `failed` (writing failed). Each day counts what came of the activities collected that day, as they stand now."
     )]
     async fn get_analytics(
         &self,
@@ -980,7 +960,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Turns on or off reacting on LinkedIn, on its own, to the posts you suggest reacting to, with the reaction you suggest, paced in the queue with the comments (10 to 20 minutes apart, 9am to 9pm). Applies to proposals written from then on; turning it off drops the reactions planned and not made yet. Only when the user asks."
+        description = "Turns on or off reacting on LinkedIn, on its own, to the posts you suggest reacting to, with the reaction you suggest, paced in the queue with the comments (10 to 20 minutes apart, 9am to 9pm). Applies to proposals written from then on; turning it off leaves those scheduled already in the queue, to cancel there (cancel_schedule) if the user wants. Only when the user asks."
     )]
     async fn set_auto_react(
         &self,
@@ -1002,7 +982,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Turns scheduling on or off: making the approved reactions, reposts and comments on LinkedIn through Publora, in the paced queue or at once. Off, the queue pauses, approving and posting now are refused, the reactions and reposts planned on their own are dropped, and the user engages on LinkedIn by hand. get_status tells which. Only when the user asks."
+        description = "Turns scheduling on or off: sending the scheduled reactions, reposts and comments on LinkedIn through Publora, in the paced queue or at once. Off, the queue pauses (what is scheduled waits), scheduling and posting now are refused, nothing is planned on its own, and the user engages on LinkedIn by hand. get_status tells which. Only when the user asks."
     )]
     async fn set_scheduling(
         &self,
@@ -1068,7 +1048,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Sets the most proposals of one lead (person) that go out on LinkedIn a day through the queue, or removes the limit with null. A proposal counts on each day one of its parts (reaction, repost, comment) is due or made; the rest wait for the next day with room, e.g. 10 queued for one lead with a limit of 3 go out over 4 days. Publishing now (publish_proposal_now, approve_proposal with `now`) is not held to it. get_status's `dailyLimit` is the current one. Only when the user asks."
+        description = "Sets the most proposals of one lead (person) that go out on LinkedIn a day through the queue, or removes the limit with null. A proposal counts on each day one of its parts (reaction, repost, comment) is due or made; the rest wait for the next day with room, e.g. 10 queued for one lead with a limit of 3 go out over 4 days. Sending now (schedule_engagement with `now`) is not held to it. get_status's `dailyLimit` is the current one. Only when the user asks."
     )]
     async fn set_daily_limit(
         &self,
@@ -1079,7 +1059,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Engagement proposals in one status, oldest first, each with the activity it answers. For a lead's post: `suggestion` (what Claude suggested: a reaction, then none more, a repost or a comment), `plannedReaction` and `plannedRepost` (what approving it will do, as the user left them), and three comment choices, one marked as its pick, only when it will comment. For a lead's comment: three replies. The user approves it, or declines it. `queued` also lists the posts still in review (status `proposed`) with a reaction the app makes on its own and no comment; `proposed` leaves them out."
+        description = "Engagement proposals in one status ('writing', 'written' or 'failed', when writing it failed), oldest first, each with the activity it answers. For a lead's post: `suggestion` (what you suggested: a reaction, then none more, a repost or a comment) and three comment choices, one marked as its pick, when you suggest commenting. For a lead's comment: three replies. A proposal holds only what you proposed; what the user does is in review, list_schedules and list_engagements."
     )]
     async fn list_proposals(
         &self,
@@ -1124,129 +1104,20 @@ impl Server {
     }
 
     #[tool(
-        description = "Approves a proposal: everything it will do goes through Publora, each part queued a random 10 to 20 minutes after the one before, from 9am to 9pm: for a post, its planned reaction, its repost if planned, then its comment; for a reply, its comment. `text` is the comment, one of its choices edited as the user wants; null for a post with no choices. With `now`, every part is sent on LinkedIn at once instead, skipping the queue and the hours, which needs Publora set up. Only when the user approves it."
+        description = "Records an engagement the user made by hand on LinkedIn on a lead's post or comment (an activity, by its id from review or get_activity), as they tell you: a reaction to the post, a repost of it, a comment on it (a reply, for a lead's comment), or taking a reaction back, with its URN on LinkedIn when known. The same part still waiting in the queue is cancelled, so it never goes out twice. Works whether scheduling is on or off. Only for what the user says they did."
     )]
-    async fn approve_proposal(
+    async fn record_engagement(
         &self,
-        Parameters(args): Parameters<ApproveArgs>,
-    ) -> Result<Json<Proposal>, String> {
+        Parameters(args): Parameters<RecordEngagementArgs>,
+    ) -> Result<Json<ActivityCard>, String> {
         self.state
-            .approve_proposal(&args.proposal_id, args.text.as_deref(), args.now)
-            .await
+            .record_engagement(&args.activity_id, args.made, EngagementSource::Claude)
             .map(Json)
             .map_err(message)
     }
 
     #[tool(
-        description = "Takes a queued proposal out of the queue, back to the user's review with its choices; what it already did on LinkedIn stays done. Refused once its comment is published or a part is being sent. Only when the user asks for it."
-    )]
-    async fn cancel_proposal(
-        &self,
-        Parameters(args): Parameters<ProposalArgs>,
-    ) -> Result<Json<Proposal>, String> {
-        self.state
-            .cancel_proposal(&args.proposal_id)
-            .map(Json)
-            .map_err(message)
-    }
-
-    #[tool(
-        description = "Sends everything a queued proposal has left (reaction, repost, comment) on LinkedIn now, before its scheduled times and outside working hours, which needs Publora set up. Only when the user asks for it."
-    )]
-    async fn publish_proposal_now(
-        &self,
-        Parameters(args): Parameters<ProposalArgs>,
-    ) -> Result<Json<Proposal>, String> {
-        self.state
-            .publish_proposal_now(&args.proposal_id)
-            .await
-            .map(Json)
-            .map_err(message)
-    }
-
-    #[tool(
-        description = "Sets the reaction (like, celebrate, support, love, insightful or funny) of the lead's post a proposal answers. For a post in review, it changes the reaction approving it will give, and sends nothing. For a post already published or declined, it reacts on LinkedIn at once through Publora, in place of any reaction given before. Refused while approved and queued. Only for a post, not a reply, and only when the user asks for it."
-    )]
-    async fn react_proposal(
-        &self,
-        Parameters(args): Parameters<ReactArgs>,
-    ) -> Result<Json<Proposal>, String> {
-        self.state
-            .react_proposal(&args.proposal_id, args.reaction)
-            .await
-            .map(Json)
-            .map_err(message)
-    }
-
-    #[tool(
-        description = "Takes back the reaction given to the lead's post of a proposal already published or declined, on LinkedIn at once through Publora. A post in review always gets a reaction: use react_proposal to choose another. Only when the user asks for it."
-    )]
-    async fn unreact_proposal(
-        &self,
-        Parameters(args): Parameters<ProposalArgs>,
-    ) -> Result<Json<Proposal>, String> {
-        self.state
-            .unreact_proposal(&args.proposal_id)
-            .await
-            .map(Json)
-            .map_err(message)
-    }
-
-    #[tool(
-        description = "Reposts the lead's post a proposal answers, with no text of its own. For a post in review, approving it will repost it (or the app does on its own, when the user turned auto-reposting on); nothing is sent now. For a post already published or declined, it reposts on LinkedIn at once through Publora. Refused once reposted, or while approved and queued. Only for a post, not a reply, and only when the user asks for it."
-    )]
-    async fn repost_proposal(
-        &self,
-        Parameters(args): Parameters<ProposalArgs>,
-    ) -> Result<Json<Proposal>, String> {
-        self.state
-            .repost_proposal(&args.proposal_id)
-            .await
-            .map(Json)
-            .map_err(message)
-    }
-
-    #[tool(
-        description = "Takes the repost out of a post in review: approving it no longer reposts it. A repost already made cannot be taken back. Only when the user asks for it."
-    )]
-    async fn unrepost_proposal(
-        &self,
-        Parameters(args): Parameters<ProposalArgs>,
-    ) -> Result<Json<Proposal>, String> {
-        self.state
-            .unrepost_proposal(&args.proposal_id)
-            .map(Json)
-            .map_err(message)
-    }
-
-    #[tool(
-        description = "Removes the comment choices of a post in review, so approving it sends only its reaction, and its repost if planned. To comment after all, write new ones with revise_proposal. Not for a reply, which is only its comment: decline it instead. Only when the user asks for it, e.g. \"no comment on this one\"."
-    )]
-    async fn remove_comment(
-        &self,
-        Parameters(args): Parameters<ProposalArgs>,
-    ) -> Result<Json<Proposal>, String> {
-        self.state
-            .remove_comment(&args.proposal_id)
-            .map(Json)
-            .map_err(message)
-    }
-
-    #[tool(
-        description = "Records what the user made by hand on LinkedIn for a proposal, rather than through Publora: a reaction to the lead's post, a repost of it, or a comment (a reply, for a proposal answering a comment), with its URN on LinkedIn when known. It becomes what the proposal does, leaves the queue so it never goes out twice, and publishes the proposal once nothing it does is left. Works whether scheduling is on or off. Only for what the user says they did."
-    )]
-    async fn record_by_hand(
-        &self,
-        Parameters(args): Parameters<ByHandArgs>,
-    ) -> Result<Json<Proposal>, String> {
-        self.state
-            .record_by_hand(&args.proposal_id, args.made, EngagementSource::Claude)
-            .map(Json)
-            .map_err(message)
-    }
-
-    #[tool(
-        description = "Lists what was done on LinkedIn on a lead's post or comment (an activity, by its id from get_activity or a proposal's activityId), the earliest first: each reaction (one taken back has undoneAt), repost and comment, with its source: 'schedule' (the app sent it through Publora), 'extension' (the Chrome extension saw the user do it), 'claude' (you recorded it with record_by_hand) or 'manual' (the user marked it done)."
+        description = "Lists what was done on LinkedIn on a lead's post or comment (an activity, by its id from get_activity or a proposal's activityId), the earliest first: each reaction (one taken back has undoneAt), repost and comment, with its source: 'schedule' (the app sent it through Publora), 'extension' (the Chrome extension saw the user do it), 'claude' (you recorded it with record_engagement) or 'manual' (the user marked it done)."
     )]
     async fn list_engagements(
         &self,
@@ -1348,7 +1219,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Records what the user made by hand on a lead's post or comment, named by LinkedIn's id for it (a post's activity id, \"7515743575968473088\" from urn:li:activity:7515743575968473088; a comment's id, \"7516091798717480963\" from urn:li:comment:(activity:…,7516091798717480963)), as the Chrome extension sees it in LinkedIn's own requests: on the proposal answering it, as record_by_hand does; a reply to the lead's comment is that proposal's comment. Returns the proposals it changed: none for one no lead wrote, or one already recorded. For the Chrome extension; Claude uses record_by_hand."
+        description = "Records what the user made by hand on a lead's post or comment, named by LinkedIn's id for it (a post's activity id, \"7515743575968473088\" from urn:li:activity:7515743575968473088; a comment's id, \"7516091798717480963\" from urn:li:comment:(activity:…,7516091798717480963)), as the Chrome extension sees it in LinkedIn's own requests: an engagement on each lead activity with that id, as record_engagement does; a reply to the lead's comment is a comment on it. Returns the activities it changed: none for one no lead wrote, or one already recorded. For the Chrome extension; Claude uses record_engagement."
     )]
     async fn record_by_hand_on_activity(
         &self,
@@ -1357,27 +1228,15 @@ impl Server {
         if args.kind == Kind::Reaction {
             return Err("only a lead's post or comment can be engaged with".to_string());
         }
-        let proposals = self
+        let activities = self
             .state
             .record_by_hand_on_activity(args.kind, &args.linkedin_id, args.made)
             .map_err(message)?;
-        Ok(Json(Recorded { proposals }))
-    }
-
-    #[tool(description = "Declines a proposal waiting for the user, or one that failed.")]
-    async fn decline_proposal(
-        &self,
-        Parameters(args): Parameters<ProposalArgs>,
-    ) -> Result<Json<Changed>, String> {
-        let changed = self
-            .state
-            .decline_proposal(&args.proposal_id)
-            .map_err(message)?;
-        Ok(Json(Changed { changed }))
+        Ok(Json(Recorded { activities }))
     }
 
     #[tool(
-        description = "Tries a failed proposal again from the step that failed: writing it, or publishing it."
+        description = "Writes a proposal that failed to be written again. A schedule that failed to go out is retried with retry_schedule instead."
     )]
     async fn retry_proposal(
         &self,
@@ -1437,7 +1296,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Replaces the three choices of a proposal waiting for the user's review with three new ones, written as the user asked, your pick among them; for a post with no choices, gives it a comment again. Only when the user asks to change a proposal. Each choice is a comment or reply ready to post, in the language of what it answers, at most 1,250 characters."
+        description = "Replaces the three choices of a written proposal with three new ones, written as the user asked, your pick among them; for a post with no choices, gives it a comment again. Only when the user asks to change a proposal. Each choice is a comment or reply ready to post, in the language of what it answers, at most 1,250 characters."
     )]
     async fn revise_proposal(
         &self,
@@ -1450,7 +1309,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Changes what you suggest doing with a lead's post waiting for the user's review, and what approving it will do: the reaction it gets, then `none` more, a `repost` or a `comment`, with a reason in a line. Only when the user asks, e.g. \"no comments on reposts, just a like\". Anything but `comment` removes its comment choices; suggesting `comment` for a post with none needs revise_proposal to write them. Replies to comments take no suggestion."
+        description = "Changes what you suggest doing with a lead's post you have written a proposal for: the reaction it gets, then `none` more, a `repost` or a `comment`, with a reason in a line. Only when the user asks, e.g. \"no comments on reposts, just a like\". Anything but `comment` removes its comment choices; suggesting `comment` for a post with none needs revise_proposal to write them. Replies to comments take no suggestion."
     )]
     async fn suggest_proposal(
         &self,
@@ -1626,10 +1485,7 @@ mod tests {
             "add_link",
             "refresh_link",
             "remove_link",
-            "cancel_proposal",
-            "publish_proposal_now",
-            "react_proposal",
-            "record_by_hand",
+            "record_engagement",
             "record_by_hand_on_activity",
             "list_engagements",
             "delete_engagement",
@@ -1639,8 +1495,6 @@ mod tests {
             "list_schedules",
             "retry_schedule",
             "cancel_schedule",
-            "unreact_proposal",
-            "repost_proposal",
         ] {
             assert!(names.iter().any(|name| name == expected), "{expected}");
         }

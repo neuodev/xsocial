@@ -12,23 +12,9 @@ const card = {
 		id: "p",
 		activityId: "a",
 		kind: "comment",
-		status: "proposed",
+		status: "written",
 		choices: [{ id: "c", position: 1, text: "Well said", reason: "Agrees", pick: true }],
 		suggestion: { reaction: "insightful", action: "comment", reason: "Asks a question" },
-		plannedReaction: "insightful",
-		plannedRepost: false,
-		reactionDueAt: null,
-		repostDueAt: null,
-		text: null,
-		scheduledAt: null,
-		publishedAt: null,
-		linkedinUrn: null,
-		commentedBy: null,
-		reaction: "like",
-		reactedAt: 5,
-		reactedBy: "user",
-		repostedAt: null,
-		repostedBy: null,
 		error: null,
 		createdAt: 1,
 		updatedAt: 5,
@@ -57,7 +43,7 @@ const card = {
 		seenAt: null,
 		doneAt: null,
 		proposalId: "p",
-		proposalStatus: "proposed",
+		proposalStatus: "written",
 	},
 };
 
@@ -71,9 +57,9 @@ describe("ProposalCardSchema", () => {
 		expect(ProposalCardSchema.safeParse(renamed).success).toBe(false);
 	});
 
-	it("refuses a maker other than the app or the user", () => {
-		const unknown = { ...card, proposal: { ...card.proposal, reactedBy: "zapier" } };
-		expect(ProposalCardSchema.safeParse(unknown).success).toBe(false);
+	it("refuses a status other than where writing it stands", () => {
+		const queued = { ...card, proposal: { ...card.proposal, status: "queued" } };
+		expect(ProposalCardSchema.safeParse(queued).success).toBe(false);
 	});
 
 	it("knows LinkedIn's six reactions", () => {

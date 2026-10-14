@@ -59,7 +59,7 @@ function Today({ today }: { today: EngagementDay | undefined }) {
 }
 
 // The last 30 days: the totals, then a chart of what was collected each day against how much of
-// it was approved and declined.
+// it was commented on and skipped.
 function Month({ days }: { days: EngagementDay[] }) {
 	const sum = total(days);
 	return (
@@ -69,7 +69,7 @@ function Month({ days }: { days: EngagementDay[] }) {
 		>
 			<Tiles day={sum} />
 			<Chart
-				label={`Activities collected a day over the last ${DAYS} days, against their approvals and declines`}
+				label={`Activities collected a day over the last ${DAYS} days, against those commented on and skipped`}
 				labels={days.map((day) => calendarDay(day.date))}
 				series={series(days)}
 				format={count}
@@ -78,14 +78,14 @@ function Month({ days }: { days: EngagementDay[] }) {
 	);
 }
 
-// The three lines: what was collected (the subject) and the two outcomes that matter, approved
-// and declined. No line for the proposals: one is made for every activity collected, so it
+// The three lines: what was collected (the subject) and the two outcomes that matter, commented
+// on and skipped. No line for the proposals: one is made for every activity collected, so it
 // would lie on the collected one.
 function series(days: EngagementDay[]): Series[] {
 	return [
 		{ name: "Collected", values: days.map((day) => day.collected), style: "area", tone: "link" },
-		{ name: "Approved", values: days.map((day) => day.approved), style: "line", tone: "warning" },
-		{ name: "Declined", values: days.map((day) => day.declined), style: "line", tone: "error" },
+		{ name: "Commented", values: days.map((day) => day.commented), style: "line", tone: "warning" },
+		{ name: "Skipped", values: days.map((day) => day.skipped), style: "line", tone: "error" },
 	];
 }
 
@@ -93,19 +93,20 @@ function series(days: EngagementDay[]): Series[] {
 // each outcome with its share of the proposals. No tile for the proposals themselves: one is
 // made for every activity collected, so it would repeat the first.
 //
-//   Collected   Approved      Reacted or reposted   Declined      To review
-//   10          3             2                     4             1
-//               30% of them   20% of them           40% of them   10% of them
+//   Collected   Commented     Reacted or reposted   Scheduled     Skipped       To review
+//   10          3             2                     1             3             1
+//               30% of them   20% of them           10% of them   30% of them   10% of them
 function Tiles({ day }: { day: Counts }) {
 	const tiles: TileData[] = [
 		{ label: "Collected", value: day.collected, share: null },
-		{ label: "Approved", value: day.approved, share: rate(day.approved, day.proposed) },
+		{ label: "Commented", value: day.commented, share: rate(day.commented, day.proposed) },
 		{ label: "Reacted or reposted", value: day.engaged, share: rate(day.engaged, day.proposed) },
-		{ label: "Declined", value: day.declined, share: rate(day.declined, day.proposed) },
+		{ label: "Scheduled", value: day.scheduled, share: rate(day.scheduled, day.proposed) },
+		{ label: "Skipped", value: day.skipped, share: rate(day.skipped, day.proposed) },
 		{ label: "To review", value: day.toReview, share: rate(day.toReview, day.proposed) },
 	];
 	return (
-		<dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+		<dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
 			{tiles.map((tile) => (
 				<Tile key={tile.label} tile={tile} />
 			))}
@@ -148,15 +149,16 @@ type Counts = Omit<EngagementDay, "date">;
 
 // The days added up: every count summed.
 //
-// For days of `{ collected: 2, approved: 1 }` and `{ collected: 3, approved: 0 }`:
-// `{ collected: 5, approved: 1, … }`; for none, every count 0.
+// For days of `{ collected: 2, commented: 1 }` and `{ collected: 3, commented: 0 }`:
+// `{ collected: 5, commented: 1, … }`; for none, every count 0.
 export function total(days: EngagementDay[]): Counts {
 	const empty: Counts = {
 		collected: 0,
 		proposed: 0,
-		approved: 0,
+		commented: 0,
 		engaged: 0,
-		declined: 0,
+		scheduled: 0,
+		skipped: 0,
 		toReview: 0,
 		writing: 0,
 		failed: 0,
@@ -165,9 +167,10 @@ export function total(days: EngagementDay[]): Counts {
 		(sum, day) => ({
 			collected: sum.collected + day.collected,
 			proposed: sum.proposed + day.proposed,
-			approved: sum.approved + day.approved,
+			commented: sum.commented + day.commented,
 			engaged: sum.engaged + day.engaged,
-			declined: sum.declined + day.declined,
+			scheduled: sum.scheduled + day.scheduled,
+			skipped: sum.skipped + day.skipped,
 			toReview: sum.toReview + day.toReview,
 			writing: sum.writing + day.writing,
 			failed: sum.failed + day.failed,

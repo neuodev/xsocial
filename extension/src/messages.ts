@@ -8,7 +8,7 @@ import { z } from "zod";
 //       yet" looks it up again;
 //   { type: "engaged" }
 //       it recorded something the user made by hand on a lead's post (record.ts), so the
-//       Proposals view reads its list again.
+//       To review view reads its list again.
 
 const LeadAddedSchema = z.strictObject({ type: z.literal("lead-added"), profile: z.string() });
 const EngagedSchema = z.strictObject({ type: z.literal("engaged") });

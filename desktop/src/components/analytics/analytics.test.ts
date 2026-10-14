@@ -8,9 +8,10 @@ function day(date: string, counts: Partial<EngagementDay>): EngagementDay {
 		date,
 		collected: 0,
 		proposed: 0,
-		approved: 0,
+		commented: 0,
 		engaged: 0,
-		declined: 0,
+		scheduled: 0,
+		skipped: 0,
 		toReview: 0,
 		writing: 0,
 		failed: 0,
@@ -33,16 +34,17 @@ describe("rate", () => {
 describe("total", () => {
 	it("adds every count of the days up", () => {
 		const days = [
-			day("2026-10-11", { collected: 2, proposed: 2, approved: 1, declined: 1 }),
+			day("2026-10-11", { collected: 2, proposed: 2, commented: 1, skipped: 1 }),
 			day("2026-10-12", { collected: 3, proposed: 2, toReview: 2 }),
 		];
 
 		expect(total(days)).toEqual({
 			collected: 5,
 			proposed: 4,
-			approved: 1,
+			commented: 1,
 			engaged: 0,
-			declined: 1,
+			scheduled: 0,
+			skipped: 1,
 			toReview: 2,
 			writing: 0,
 			failed: 0,

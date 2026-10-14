@@ -24,25 +24,25 @@ use crate::models::activities::{Activity, FeedPage, FeedQuery, Kind as ActivityK
 use crate::models::blocklist::Blocked;
 use crate::models::chats::Chat;
 use crate::models::engagements::{
-    Content, Engagement as Engaged, Made, Source as EngagementSource,
+    ByHand, Content, Engagement as Engaged, Source as EngagementSource,
 };
 use crate::models::leads::{Lead, Seen, canonical_url};
 use crate::models::links::Link;
 use crate::models::messages::{Message, Role};
 use crate::models::notes::Note;
 use crate::models::proposals::{
-    ByHand, Kind as ProposalKind, Part, Proposal, Reaction, Status as ProposalStatus, Suggestion,
+    Kind as ProposalKind, Part, Proposal, Reaction, Status as ProposalStatus, Suggestion,
 };
 use crate::models::runs::Run;
 use crate::models::schedules::{Schedule, Status as ScheduleStatus};
 use crate::models::scrapes::{Scrape, Source};
 use crate::models::settings::{check_apify_token, check_budget, check_daily_limit};
 use crate::monitor::{Monitor, NotStarted};
-use crate::publisher::{self, Engagement, NotSent};
+use crate::publisher::{self, NotSent};
 use crate::publora::{Connection, Publora};
 use crate::transcript::{self, Transcript};
 use crate::updates::{self, Update, Updates};
-use crate::{approval, channel, schedule};
+use crate::{channel, schedule};
 
 /// Tells the window to fetch again, after anything it shows has changed.
 pub type Notify = Arc<dyn Fn() + Send + Sync>;
@@ -76,8 +76,8 @@ pub struct AppState {
 pub struct Wake {
     /// The proposal writer (src/writer.rs), after a proposal is sent back to be written.
     pub writer: Notify,
-    /// The publisher (src/publisher.rs), after a comment is approved to post now, sent back to
-    /// be published, or Publora is set up.
+    /// The publisher (src/publisher.rs), after an engagement is scheduled, a schedule retried, or
+    /// Publora is set up.
     pub publisher: Notify,
 }
 
@@ -205,13 +205,13 @@ pub struct Status {
     pub posts_budget: u32,
     pub comments_budget: u32,
     /// The saved Publora API key with its middle hidden; null when none is saved, in which case
-    /// approved comments wait in the queue. The key itself is never sent.
+    /// what is scheduled waits in the queue. The key itself is never sent.
     pub publora_key_hint: Option<String>,
     /// The LinkedIn connection comments are published as, its id in Publora
     /// ("linkedin-Tz9W5i6ZYG"); null until the user chooses one, comments waiting until then.
     pub publora_platform: Option<String>,
     /// Whether the app makes things on LinkedIn through Publora (the queue, "Post now"); off,
-    /// the user reacts, reposts and comments by hand, and approving is refused.
+    /// the user reacts, reposts and comments by hand, and scheduling is refused.
     pub scheduling: bool,
     /// Whether the app reacts on its own to the posts Xsocial suggests reacting to, and reposts
     /// on its own the ones it suggests reposting; each paced like the comments.
@@ -755,14 +755,11 @@ impl AppState {
         Ok(())
     }
 
-    /// Turns giving every post its reaction on its own, before the user reviews it, on or off,
-    /// for the proposals written from now on. Turning it off also drops the reactions planned on
-    /// their own, so nothing the user switched off is still done; the approved ones stay.
+    /// Turns giving every post its suggested reaction on its own, before the user reviews it, on
+    /// or off, for the proposals written from now on. Those scheduled already stay in the queue,
+    /// to cancel there (Schedules) if the user no longer wants them.
     pub fn set_auto_react(&self, enabled: bool) -> Result<(), Error> {
         self.db.settings().set_auto_react(enabled)?;
-        if !enabled {
-            self.db.proposals().unplan_all(Part::Reaction)?;
-        }
         (self.notify)();
         Ok(())
     }
@@ -771,24 +768,16 @@ impl AppState {
     /// [`Self::set_auto_react`] does for reactions.
     pub fn set_auto_repost(&self, enabled: bool) -> Result<(), Error> {
         self.db.settings().set_auto_repost(enabled)?;
-        if !enabled {
-            self.db.proposals().unplan_all(Part::Repost)?;
-        }
         (self.notify)();
         Ok(())
     }
 
-    /// Turns making things on LinkedIn through Publora on or off. Off, the queue pauses (what
-    /// is approved waits for it to be turned back on), nothing new can be approved or sent at
-    /// once, and the reactions and reposts planned on their own are dropped, so the user can
-    /// make them by hand without them going out twice. Back on, the queue picks up where it
-    /// stopped.
+    /// Turns making things on LinkedIn through Publora on or off. Off, the queue pauses (what is
+    /// scheduled waits for it to be turned back on), nothing new can be scheduled or sent at once,
+    /// and nothing is planned on its own; what the user makes by hand meanwhile cancels the same
+    /// part waiting, so it never goes out twice. Back on, the queue picks up where it stopped.
     pub fn set_scheduling(&self, enabled: bool) -> Result<(), Error> {
         self.db.settings().set_scheduling(enabled)?;
-        if !enabled {
-            self.db.proposals().unplan_all(Part::Reaction)?;
-            self.db.proposals().unplan_all(Part::Repost)?;
-        }
         (self.notify)();
         (self.wake.publisher)();
         Ok(())
@@ -813,7 +802,7 @@ impl AppState {
     /// Sets the most items one run may collect from `source` across every lead, from the next
     /// run on. Between 1 and 10,000; reactions are not collected, so they have none.
     /// Sets the most proposals of one lead that go out a day, through the queue, or removes the
-    /// limit (`None`). From now on: what is approved or planned next is scheduled by it, and the
+    /// limit (`None`). From now on: what is scheduled or planned next is paced by it, and the
     /// publisher holds back what was queued before, a day at a time. "Post now" is not held to
     /// it.
     pub fn set_daily_limit(&self, limit: Option<u32>) -> Result<(), Error> {
@@ -848,7 +837,7 @@ impl AppState {
         Ok(())
     }
 
-    /// Saves the Publora API key approved comments are published with; an empty one clears it.
+    /// Saves the Publora API key schedules are sent with; an empty one clears it.
     /// Either way the LinkedIn connection to comment as is cleared too, for the user to choose
     /// it among the new key's connections.
     pub fn set_publora_key(&self, key: &str) -> Result<(), Error> {
@@ -1038,62 +1027,8 @@ impl AppState {
         Ok(Some(ProposalCard { proposal, activity }))
     }
 
-    /// Approves a proposal: everything it will do goes in the paced queue (src/approval.rs), its
-    /// reaction, its repost and its comment (`text`, a choice as the user left it; none for a
-    /// post without comments), each a random gap after the one before, in working hours
-    /// (src/pacing.rs).
-    ///
-    /// With `now` ("Post now") every part skips the queue, the gap and working hours, and goes
-    /// out on LinkedIn before this returns. That needs Publora set up, which is checked first,
-    /// so a proposal is not approved to post now when it cannot be. If Publora or LinkedIn
-    /// refuses a part, the proposal is marked failed with the reason, which is also the error
-    /// returned.
-    ///
-    /// Refused either way while scheduling is off (Settings), as is every action that goes out
-    /// through Publora: then the user reacts, reposts and comments on LinkedIn themselves.
-    pub async fn approve_proposal(
-        &self,
-        id: &str,
-        text: Option<&str>,
-        now: bool,
-    ) -> Result<Proposal, Error> {
-        self.check_scheduling()?;
-        if now {
-            self.check_publishing()?;
-        }
-        let proposal = self.proposal(id)?;
-        let approval = if now {
-            approval::approval(&proposal, text, db::now)
-        } else {
-            // A slot for each part it could have (reaction, repost, comment), on the first day
-            // its lead is under the daily limit; approving takes the first ones in order.
-            let limit = self.db.settings().daily_limit()?;
-            let mut slots = self
-                .db
-                .proposals()
-                .slots(id, 3, limit, db::now())?
-                .into_iter();
-            approval::approval(&proposal, text, move || {
-                slots.next().unwrap_or_else(db::now)
-            })
-        }
-        .map_err(Error)?;
-        if !self.db.proposals().approve(id, &approval)? {
-            return Err(Error(
-                "only a proposal waiting for you can be approved".to_string(),
-            ));
-        }
-        self.seen_by_acting(id)?;
-        (self.notify)();
-        if now {
-            self.send_now(id).await?;
-        }
-        (self.wake.publisher)();
-        self.proposal(id)
-    }
-
     // Refused, with what to do, while scheduling is off (Settings): then nothing is made through
-    // Publora, neither approved into the queue nor sent at once, and the user engages by hand.
+    // Publora, neither scheduled nor sent at once, and the user engages by hand.
     fn check_scheduling(&self) -> Result<(), Error> {
         if !self.db.settings().scheduling()? {
             return Err(Error(
@@ -1112,12 +1047,6 @@ impl AppState {
             ));
         }
         Ok(())
-    }
-
-    // Sends every part of an approved proposal still to go out at once, as `send_parts` does.
-    async fn send_now(&self, id: &str) -> Result<(), Error> {
-        let pending = self.proposal(id)?.pending();
-        self.send_parts(id, &pending).await
     }
 
     // Sends these parts of a proposal at once, in order, through their schedules
@@ -1141,219 +1070,74 @@ impl AppState {
         Ok(())
     }
 
-    /// Takes a queued comment out of the queue, back to the user's review. Refused once it is on
-    /// its way to LinkedIn, or when it is not queued.
-    pub fn cancel_proposal(&self, id: &str) -> Result<Proposal, Error> {
-        if !self.db.proposals().unqueue(id)? {
+    /// Records what the user made by hand on LinkedIn on an activity: a reaction, a repost or a
+    /// comment, as an engagement, told by `source` (Claude, or the user in the window or panel).
+    /// That part's schedule still waiting is cancelled, so it never goes out twice. Works whether
+    /// scheduling is on or off. Refused, with why, for an unknown activity, an empty comment, a
+    /// reaction or repost on a lead's comment, or what was recorded already (the reaction
+    /// standing, the repost). Returns the activity as the review shows it.
+    pub fn record_engagement(
+        &self,
+        activity_id: &str,
+        made: ByHand,
+        source: EngagementSource,
+    ) -> Result<ActivityCard, Error> {
+        let card = self.activity_card(activity_id)?;
+        let made = trimmed(made)?;
+        let on_comment = card.activity.kind == ActivityKind::Comment;
+        if on_comment && !matches!(made, ByHand::Comment { .. }) {
             return Err(Error(
-                "only a queued comment that is not already being published can be cancelled"
+                "a lead's comment only gets a reply: it cannot be reacted to or reposted"
                     .to_string(),
             ));
         }
-        self.seen_by_acting(id)?;
-        (self.notify)();
-        self.proposal(id)
-    }
-
-    /// Sends every part of a queued proposal still to go out on LinkedIn now, before its time and
-    /// whatever the working hours, as "Post now" does for one being approved. Needs Publora set
-    /// up.
-    pub async fn publish_proposal_now(&self, id: &str) -> Result<Proposal, Error> {
-        self.check_scheduling()?;
-        self.check_publishing()?;
-        if self.proposal(id)?.status != ProposalStatus::Queued {
-            return Err(Error(
-                "only a queued proposal can be posted now".to_string(),
-            ));
+        if !self
+            .db
+            .engagements()
+            .record_by_hand(activity_id, &made, source, db::now())?
+        {
+            return Err(Error(by_hand_refusal(&made).to_string()));
         }
-        self.seen_by_acting(id)?;
-        self.send_now(id).await?;
-        self.proposal(id)
-    }
-
-    /// The reaction the lead's post gets. In review, it changes the reaction the proposal will
-    /// give once approved, nothing more. On a post already settled (published or declined), it
-    /// reacts on LinkedIn at once, in place of any reaction given before. Refused while approved
-    /// and in the queue (cancel it first), and for a reply, which answers a comment.
-    pub async fn react_proposal(&self, id: &str, reaction: Reaction) -> Result<Proposal, Error> {
-        let proposal = self.post(id)?;
-        if proposal.status == ProposalStatus::Proposed {
-            self.db.proposals().plan_reaction(id, reaction)?;
-            return self.changed(id);
-        }
-        self.engage(proposal, Engagement::React(reaction)).await
-    }
-
-    /// Takes back the reaction given to a settled post, on LinkedIn at once. A post in review
-    /// always gets a reaction: [`Self::react_proposal`] picks another.
-    pub async fn unreact_proposal(&self, id: &str) -> Result<Proposal, Error> {
-        let proposal = self.post(id)?;
-        if proposal.status == ProposalStatus::Proposed {
-            return Err(Error(
-                "a post in review always gets a reaction: choose another one instead".to_string(),
-            ));
-        }
-        if proposal.reaction.is_none() {
-            return Err(Error("you have not reacted to this post".to_string()));
-        }
-        self.engage(proposal, Engagement::Unreact).await
-    }
-
-    /// Reposts the lead's post. In review, the proposal will repost it once approved (or on its
-    /// own, with auto-reposting on); on a post already settled, it reposts at once. Refused once
-    /// reposted, while approved and in the queue, and for a reply.
-    pub async fn repost_proposal(&self, id: &str) -> Result<Proposal, Error> {
-        let proposal = self.post(id)?;
-        if proposal.reposted_at.is_some() {
-            return Err(Error("you have reposted this post already".to_string()));
-        }
-        if proposal.status == ProposalStatus::Proposed {
-            self.db.proposals().plan_repost(id, true)?;
-            if engagement::Auto::from_settings(&self.db)?.repost {
-                engagement::plan_on_its_own(&self.db, id, &[Part::Repost])?;
-            }
-            return self.changed(id);
-        }
-        self.engage(proposal, Engagement::Repost).await
-    }
-
-    /// Takes the repost out of a post in review: approving it no longer reposts it. A repost
-    /// made cannot be taken back.
-    pub fn unrepost_proposal(&self, id: &str) -> Result<Proposal, Error> {
-        if !self.db.proposals().plan_repost(id, false)? {
-            return Err(Error(
-                "only a post in review can drop its repost: one made stays".to_string(),
-            ));
-        }
-        self.changed(id)
-    }
-
-    /// Removes the comments of a post in review: approving it sends only its reaction, and its
-    /// repost if it has one. To comment after all, revise it with Xsocial, which writes new
-    /// ones.
-    pub fn remove_comment(&self, id: &str) -> Result<Proposal, Error> {
-        if !self.db.proposals().remove_choices(id)? {
-            return Err(Error(
-                "only a post in review can drop its comment: a reply is only its comment, so decline it instead".to_string(),
-            ));
-        }
-        self.changed(id)
-    }
-
-    // A proposal for a lead's post; refused, with why, for a reply or an unknown id.
-    fn post(&self, id: &str) -> Result<Proposal, Error> {
-        let proposal = self.proposal(id)?;
-        if proposal.kind != ProposalKind::Comment {
-            return Err(Error(
-                "only a post can be liked or reposted, not a comment".to_string(),
-            ));
-        }
-        Ok(proposal)
-    }
-
-    // After the user changed a proposal: its activity is seen, the window refreshes, and the
-    // publisher looks again, in case it can now be published.
-    fn changed(&self, id: &str) -> Result<Proposal, Error> {
-        self.seen_by_acting(id)?;
+        self.db.activities().mark_seen(&[activity_id.to_string()])?;
         (self.notify)();
         (self.wake.publisher)();
-        self.proposal(id)
-    }
-
-    // Reacts to, unreacts to or reposts a settled post at once; refused for a post not settled
-    // yet, whose engagement goes through the queue.
-    async fn engage(&self, proposal: Proposal, engagement: Engagement) -> Result<Proposal, Error> {
-        if !matches!(
-            proposal.status,
-            ProposalStatus::Published | ProposalStatus::Declined
-        ) {
-            return Err(Error(
-                "it is approved and in the queue: cancel it to change what it does".to_string(),
-            ));
-        }
-        self.check_scheduling()?;
-        self.seen_by_acting(&proposal.id)?;
-        let result = publisher::engage(&self.db, &proposal, engagement).await;
-        (self.notify)();
-        result.map_err(|reason| Error(format!("could not do it: {reason}")))?;
-        self.proposal(&proposal.id)
-    }
-
-    /// Records what the user made by hand on LinkedIn for a proposal: a reaction, a repost or a
-    /// comment, as an engagement on its activity, told by `source` (Claude, or the user in the
-    /// window or panel). It becomes what the proposal does, leaves the queue so it never goes out
-    /// twice, and publishes the proposal once nothing is left (models::proposals' hand.rs).
-    /// Works whether scheduling is on or off. Refused, with why, for an unknown id, an empty
-    /// comment, a reaction or repost on a reply, or what was recorded already (the reaction
-    /// standing, the repost).
-    pub fn record_by_hand(
-        &self,
-        id: &str,
-        made: ByHand,
-        source: EngagementSource,
-    ) -> Result<Proposal, Error> {
-        let proposal = self.proposal(id)?;
-        let made = trimmed(made)?;
-        if !self.db.proposals().by_hand(id, &made, source, db::now())? {
-            return Err(Error(by_hand_refusal(&proposal, &made).to_string()));
-        }
-        self.changed(id)
+        self.activity_card(activity_id)
     }
 
     /// Records what the user made by hand on a lead's post or comment, named by its LinkedIn id
     /// (models::activities' `with_linkedin_id`), as the Chrome extension saw it in LinkedIn's own
-    /// requests: an engagement on each lead activity with that id, and on the proposal answering
-    /// it, as [`Self::record_by_hand`] does; a reply to a comment is its proposal's comment. An
-    /// activity with no proposal (found before proposals existed, or still unanswered) gets its
-    /// engagement all the same. Returns the proposals it changed: none for an activity no lead
-    /// wrote, or one without a proposal, and none when it was recorded already (a repost seen
-    /// twice), as the extension reports every time it sees one and only a change matters.
+    /// requests: an engagement on each lead activity with that id, as
+    /// [`Self::record_engagement`] does (a reply to a comment is a comment on it). Returns the
+    /// activities it changed: none for an activity no lead wrote, and none when it was recorded
+    /// already (a repost seen twice), as the extension reports every time it sees one and only a
+    /// change matters.
     pub fn record_by_hand_on_activity(
         &self,
         kind: ActivityKind,
         linkedin_id: &str,
         made: ByHand,
-    ) -> Result<Vec<Proposal>, Error> {
+    ) -> Result<Vec<ActivityCard>, Error> {
         let made = trimmed(made)?;
         let at = db::now();
         let mut recorded = Vec::new();
-        let mut changed = false;
         for activity_id in self.db.activities().with_linkedin_id(kind, linkedin_id)? {
-            let Some(proposal) = self.db.proposals().for_activity(&activity_id)? else {
-                changed |= self.engage_activity(&activity_id, &made, at)?;
-                continue;
-            };
-            if self
-                .db
-                .proposals()
-                .by_hand(&proposal.id, &made, EngagementSource::Extension, at)?
-            {
-                self.seen_by_acting(&proposal.id)?;
-                recorded.push(self.proposal(&proposal.id)?);
-                changed = true;
+            if self.db.engagements().record_by_hand(
+                &activity_id,
+                &made,
+                EngagementSource::Extension,
+                at,
+            )? {
+                self.db
+                    .activities()
+                    .mark_seen(std::slice::from_ref(&activity_id))?;
+                recorded.push(self.activity_card(&activity_id)?);
             }
         }
-        if changed {
+        if !recorded.is_empty() {
             (self.notify)();
             (self.wake.publisher)();
         }
         Ok(recorded)
-    }
-
-    // Records what the extension saw the user make on an activity with no proposal, as an
-    // engagement alone; true when it was new.
-    fn engage_activity(&self, activity_id: &str, made: &ByHand, at: i64) -> Result<bool, Error> {
-        let Some((content, linkedin_urn)) = made.engagement() else {
-            return Ok(self.db.engagements().undo_reaction(activity_id, at)?);
-        };
-        let made = Made {
-            activity_id: activity_id.to_string(),
-            content,
-            linkedin_urn,
-            source: EngagementSource::Extension,
-            made_at: at,
-        };
-        Ok(self.db.engagements().record(&made)?.is_some())
     }
 
     /// What was done on LinkedIn on an activity (a lead's post or comment), the earliest first:
@@ -1498,8 +1282,7 @@ impl AppState {
     }
 
     /// Sends a failed schedule again: what it held is scheduled anew, due now, so it goes out
-    /// next (paced as everything is). An approved proposal that failed with it goes back to the
-    /// queue (`retry`, models::proposals). Refused, with why, for an unknown id, one that did not
+    /// next (paced as everything is). Refused, with why, for an unknown id, one that did not
     /// fail, or a part made since.
     pub fn retry_schedule(&self, id: &str) -> Result<(), Error> {
         let schedule = self.schedule(id)?;
@@ -1508,13 +1291,7 @@ impl AppState {
                 "only a schedule that failed can be retried".to_string(),
             ));
         }
-        let retried = match self.db.proposals().get(&schedule.proposal_id)? {
-            Some(proposal) if proposal.status == ProposalStatus::Failed => {
-                self.db.proposals().retry(&proposal.id)?
-            }
-            _ => self.db.schedules().retry(id, db::now())?,
-        };
-        if !retried {
+        if !self.db.schedules().retry(id, db::now())? {
             return Err(Error(
                 "it is scheduled again already, or was made since".to_string(),
             ));
@@ -1545,31 +1322,13 @@ impl AppState {
             .ok_or_else(|| Error("no such schedule".to_string()))
     }
 
-    /// Turns a proposal down. False when it was not waiting for the user.
-    pub fn decline_proposal(&self, id: &str) -> Result<bool, Error> {
-        let declined = self.db.proposals().decline(id)?;
-        if declined {
-            self.seen_by_acting(id)?;
-            // Turning it down is being done with its activity: it leaves the review.
-            if let Some(proposal) = self.db.proposals().get(id)? {
-                self.db
-                    .activities()
-                    .mark_done(&proposal.activity_id, db::now())?;
-            }
-        }
-        (self.notify)();
-        Ok(declined)
-    }
-
-    /// Tries a failed proposal again from the step that failed. False when it had not failed.
+    /// Tries writing a failed proposal again. False when it had not failed.
     pub fn retry_proposal(&self, id: &str) -> Result<bool, Error> {
         let retried = self.db.proposals().retry(id)?;
         if retried {
             self.seen_by_acting(id)?;
         }
-        // Back to writing or to the queue, depending on where it failed: wake whichever.
         (self.wake.writer)();
-        (self.wake.publisher)();
         (self.notify)();
         Ok(retried)
     }
@@ -1742,7 +1501,7 @@ impl AppState {
     }
 
     // Marks the activity a proposal answers as seen, because the user acted on the proposal
-    // (approved, declined, reacted…): they have seen the post, so the feed stops calling it
+    // (retried or revised it): they have seen the post, so the feed stops calling it
     // "New" and the Activity tab stops counting it. The window is told by the action itself. An
     // unknown proposal marks nothing.
     fn seen_by_acting(&self, proposal_id: &str) -> Result<(), Error> {
@@ -1773,21 +1532,16 @@ fn trimmed(made: ByHand) -> Result<ByHand, Error> {
     })
 }
 
-// Why recording `made` by hand changed nothing on `proposal`, which exists.
+// Why recording `made` by hand on an activity changed nothing.
 //
-// | made              | proposal          | why                                  |
-// | ----------------- | ----------------- | ------------------------------------ |
-// | reaction, repost  | a reply                 | only a post is reacted to, reposted  |
-// | reaction          | that reaction standing  | it is recorded already               |
-// | repost            | reposted already        | a post is reposted once              |
-// | comment           | that comment's URN seen | it is recorded already               |
-fn by_hand_refusal(proposal: &Proposal, made: &ByHand) -> &'static str {
+// | made        | already                 | why                                  |
+// | ----------- | ----------------------- | ------------------------------------ |
+// | reaction    | that reaction standing  | it is recorded already               |
+// | unreaction  | no reaction standing    | there is none to take back           |
+// | repost      | reposted already        | a post is reposted once              |
+// | comment     | that comment's URN seen | it is recorded already               |
+fn by_hand_refusal(made: &ByHand) -> &'static str {
     match made {
-        ByHand::Reaction { .. } | ByHand::Unreaction | ByHand::Repost { .. }
-            if proposal.kind == ProposalKind::Reply =>
-        {
-            "only a post can be reacted to or reposted, not a comment"
-        }
         ByHand::Reaction { .. } => "this reaction is recorded already",
         ByHand::Unreaction => "there is no reaction to take back",
         ByHand::Repost { .. } => "this post is reposted already",
@@ -1977,14 +1731,9 @@ pub mod tests {
         let (app, ids) = with_proposals();
         assert_eq!(app.status(5).unwrap().failed, 0);
 
-        // Approved: its comment waits in the queue.
+        // Scheduled: its reply waits in the queue.
         let approved = ids.first().unwrap();
-        let approval = crate::models::proposals::Approval {
-            comment: Some(("Well said.".to_string(), 0)),
-            reaction_at: None,
-            repost_at: None,
-        };
-        app.db.proposals().approve(approved, &approval).unwrap();
+        reply_due(&app, approved, "Well said.", 0);
         let status = app.status(5).unwrap();
         assert_eq!((status.queued, status.failed), (1, 0));
 
@@ -2176,9 +1925,9 @@ pub mod tests {
         assert!(app.set_launch_at_login(false).is_ok());
     }
 
-    // The extension saw the user like the lead's post 7515 on LinkedIn: its proposal, which
-    // suggested only a like, is done. Seeing it again changes nothing, and a like on a post no
-    // lead wrote is no error.
+    // The extension saw the user like the lead's post 7515 on LinkedIn: an engagement, and the
+    // like the app was to make on its own is cancelled. Seeing it again changes nothing, and a
+    // like on a post no lead wrote is no error.
     #[test]
     fn records_a_like_the_extension_saw_on_a_leads_post() {
         use crate::models::activities::{Found, Kind as ActivityKind};
@@ -2225,6 +1974,11 @@ pub mod tests {
         };
         app.db.proposals().suggest(&id, &suggestion).unwrap();
         app.db.proposals().propose(&id, &[]).unwrap();
+        // The app was to like it on its own later.
+        app.db
+            .proposals()
+            .plan(&id, Part::Reaction, i64::MAX)
+            .unwrap();
         let like = ByHand::Reaction {
             reaction: Reaction::Like,
         };
@@ -2237,8 +1991,13 @@ pub mod tests {
         let recorded = on_post("7515", like.clone());
 
         assert_eq!(recorded.len(), 1);
-        assert_eq!(recorded[0].status, ProposalStatus::Published);
-        assert_eq!(recorded[0].reaction, Some(Reaction::Like));
+        assert_eq!(recorded[0].engagements.len(), 1);
+        assert_eq!(
+            recorded[0].engagements[0].source,
+            EngagementSource::Extension
+        );
+        // Liked by hand: the like waiting is cancelled, never to go out twice.
+        assert_eq!(recorded[0].schedules[0].status, ScheduleStatus::Cancelled);
         // The same like seen again is recorded once: nothing new to report.
         assert!(on_post("7515", like.clone()).is_empty());
         assert_eq!(app.engagements(&activity[0]).unwrap().len(), 1);
@@ -2256,7 +2015,7 @@ pub mod tests {
     }
 
     // A lead's post with no proposal (found before proposals existed, or still unanswered) gets
-    // the engagement all the same, with no proposal to report.
+    // the engagement all the same, and is reported as changed.
     #[test]
     fn records_what_the_extension_saw_on_a_post_with_no_proposal() {
         use crate::models::activities::{Found, Kind as ActivityKind};
@@ -2294,13 +2053,22 @@ pub mod tests {
             .record_by_hand_on_activity(ActivityKind::Post, "7515", repost)
             .unwrap();
 
-        assert!(recorded.is_empty());
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].proposal, None);
         let engagements = app.engagements(&activity[0]).unwrap();
         assert_eq!(engagements.len(), 1);
         assert_eq!(engagements[0].source, EngagementSource::Extension);
     }
 
-    // An app with two of a lead's comments, each with a proposal waiting for the user.
+    // Schedules a reply for the proposal `id`, due at `at`, as the user would.
+    fn reply_due(app: &AppState, id: &str, text: &str, at: i64) {
+        let reply = Content::Comment {
+            text: text.to_string(),
+        };
+        app.db.schedules().add_all(id, &[(reply, at)]).unwrap();
+    }
+
+    // An app with two of a lead's comments, each with a proposal Claude wrote.
     fn with_proposals() -> (AppState, Vec<String>) {
         use crate::models::proposals::Written;
 
@@ -2360,30 +2128,29 @@ pub mod tests {
         assert_eq!((status.writing, status.failed_writing), (1, 1));
     }
 
+    // The activity a proposal answers.
+    fn activity_of(app: &AppState, id: &str) -> String {
+        app.db.proposals().get(id).unwrap().unwrap().activity_id
+    }
+
     #[tokio::test]
-    async fn queues_an_approved_proposal_a_random_gap_later() {
+    async fn schedules_an_engagement_a_random_gap_later() {
         let (app, ids) = with_proposals();
         let before = db::now();
+        let reply = engage(None, false, Some("Well said!"));
 
-        let queued = app
-            .approve_proposal(&ids[0], Some("Well said!"), false)
+        let card = app
+            .schedule_engagement(&activity_of(&app, &ids[0]), &reply, false)
             .await
             .unwrap();
 
         // At least the shortest gap later; how much later depends on the hour the test runs at
         // (after 21:00 it is the next morning), which pacing's own tests cover.
-        let queued_at = queued.scheduled_at.unwrap();
-        assert!(queued_at >= before + crate::pacing::MIN_GAP);
-        assert_eq!(queued.text.as_deref(), Some("Well said!"));
-        assert!(
-            app.approve_proposal(&ids[0], Some("Again"), false)
-                .await
-                .is_err()
-        );
+        assert!(card.schedules[0].due_at >= before + crate::pacing::MIN_GAP);
     }
 
     #[tokio::test]
-    async fn queues_a_leads_proposals_past_the_daily_limit_on_a_later_day() {
+    async fn schedules_a_leads_engagements_past_the_daily_limit_on_a_later_day() {
         use crate::pacing::day_of;
 
         let (app, ids) = with_proposals();
@@ -2392,16 +2159,17 @@ pub mod tests {
         assert_eq!(app.status(5).unwrap().daily_limit, Some(1));
 
         // Both are the same lead's: the second goes the day after the first, at the earliest.
+        let reply = engage(None, false, Some("Agreed."));
         let mut due = Vec::new();
         for id in &ids {
-            let queued = app
-                .approve_proposal(id, Some("Agreed."), false)
+            let card = app
+                .schedule_engagement(&activity_of(&app, id), &reply, false)
                 .await
                 .unwrap();
-            due.push(queued.scheduled_at.unwrap());
+            due.push(card.schedules[0].due_at);
         }
         let [first, second] = due[..] else {
-            panic!("two were approved");
+            panic!("two were scheduled");
         };
         assert!(day_of(second, &Local).start >= day_of(first, &Local).end);
 
@@ -2409,81 +2177,86 @@ pub mod tests {
         assert_eq!(app.status(5).unwrap().daily_limit, None);
     }
 
-    // With scheduling off nothing is approved, to the queue or to post now: the proposal stays
-    // in review for the user to engage with by hand. Turned back on, approving works again.
+    // With scheduling off nothing is scheduled, to the queue or to post now: the user engages
+    // by hand. Turned back on, scheduling works again.
     #[tokio::test]
-    async fn refuses_to_approve_while_scheduling_is_off() {
+    async fn refuses_to_schedule_while_scheduling_is_off() {
         let (app, ids) = with_proposals();
         app.set_scheduling(false).unwrap();
         assert!(!app.status(5).unwrap().scheduling);
+        let activity = activity_of(&app, &ids[0]);
+        let reply = engage(None, false, Some("Agreed."));
 
         for now in [false, true] {
             let error = app
-                .approve_proposal(&ids[0], Some("Agreed."), now)
+                .schedule_engagement(&activity, &reply, now)
                 .await
                 .unwrap_err();
             assert!(error.0.starts_with("scheduling is off"));
         }
-        let proposal = app.db.proposals().get(&ids[0]).unwrap().unwrap();
-        assert_eq!(proposal.status, ProposalStatus::Proposed);
 
         app.set_scheduling(true).unwrap();
-        let queued = app
-            .approve_proposal(&ids[0], Some("Agreed."), false)
+        let card = app
+            .schedule_engagement(&activity, &reply, false)
             .await
             .unwrap();
-        assert_eq!(queued.status, ProposalStatus::Queued);
+        assert_eq!(card.schedules.len(), 1);
     }
 
-    // Posting now needs Publora; without it the proposal is left waiting for the user, not
-    // approved into a queue it would not leave. (Publishing itself talks to Publora, so it is
-    // not run in tests.)
+    // Posting now needs Publora; without it nothing is scheduled at all. (Sending itself talks
+    // to Publora, so it is not run in tests.)
     #[tokio::test]
     async fn refuses_to_post_now_until_publishing_is_set_up() {
         let (app, ids) = with_proposals();
+        let activity = activity_of(&app, &ids[1]);
 
         let error = app
-            .approve_proposal(&ids[1], Some("Agreed."), true)
+            .schedule_engagement(&activity, &engage(None, false, Some("Agreed.")), true)
             .await
             .unwrap_err();
 
         assert!(error.0.starts_with("set up publishing first"));
-        let proposal = app.db.proposals().get(&ids[1]).unwrap().unwrap();
-        assert_eq!(proposal.status, ProposalStatus::Proposed);
+        assert!(app.activity_card(&activity).unwrap().schedules.is_empty());
     }
 
-    // With scheduling off, a reply the user wrote on LinkedIn themselves is recorded, trimmed,
-    // and publishes its proposal; a reaction to the lead's comment, or an empty reply, is not.
-    // These proposals answer the lead's comments.
+    // With scheduling off, a reply the user wrote on LinkedIn themselves is recorded, trimmed; a
+    // reaction to the lead's comment, or an empty reply, is not. These activities are the lead's
+    // comments.
     #[test]
     fn records_a_reply_made_by_hand() {
         let (app, ids) = with_proposals();
         app.set_scheduling(false).unwrap();
+        let activity = activity_of(&app, &ids[0]);
 
         let like = ByHand::Reaction {
             reaction: Reaction::Like,
         };
         let manual = EngagementSource::Manual;
-        let error = app.record_by_hand(&ids[0], like, manual).unwrap_err();
-        assert!(error.0.starts_with("only a post can be reacted to"));
+        let error = app.record_engagement(&activity, like, manual).unwrap_err();
+        assert!(error.0.starts_with("a lead's comment only gets a reply"));
         let empty = ByHand::Comment {
             text: "  ".to_string(),
             urn: None,
         };
-        assert!(app.record_by_hand(&ids[0], empty, manual).is_err());
+        assert!(app.record_engagement(&activity, empty, manual).is_err());
 
         let reply = ByHand::Comment {
             text: " Thank you! ".to_string(),
             urn: Some("urn:li:comment:1".to_string()),
         };
-        let recorded = app.record_by_hand(&ids[0], reply.clone(), manual).unwrap();
-        assert_eq!(recorded.status, ProposalStatus::Published);
-        assert_eq!(recorded.text.as_deref(), Some("Thank you!"));
-        let engagements = app.engagements(&recorded.activity_id).unwrap();
-        assert_eq!(engagements.len(), 1);
-        assert_eq!(engagements[0].source, manual);
+        let recorded = app
+            .record_engagement(&activity, reply.clone(), manual)
+            .unwrap();
+        assert_eq!(recorded.engagements.len(), 1);
+        assert_eq!(recorded.engagements[0].source, manual);
+        assert_eq!(
+            recorded.engagements[0].content,
+            Content::Comment {
+                text: "Thank you!".to_string()
+            }
+        );
 
-        let error = app.record_by_hand(&ids[0], reply, manual).unwrap_err();
+        let error = app.record_engagement(&activity, reply, manual).unwrap_err();
         assert_eq!(error.0, "this comment is recorded already");
     }
 
@@ -2503,7 +2276,7 @@ pub mod tests {
             text: "Thanks!".to_string(),
             urn: None,
         };
-        app.record_by_hand(&ids[0], reply, EngagementSource::Manual)
+        app.record_engagement(&activity_of(&app, &ids[0]), reply, EngagementSource::Manual)
             .unwrap();
 
         let review = app.review().unwrap();
@@ -2601,9 +2374,7 @@ pub mod tests {
     #[tokio::test]
     async fn lists_cancels_and_retries_schedules() {
         let (app, ids) = with_proposals();
-        app.approve_proposal(&ids[0], Some("Well said!"), false)
-            .await
-            .unwrap();
+        reply_due(&app, &ids[0], "Well said!", 0);
         let queue = [ScheduleStatus::Scheduled, ScheduleStatus::Sending];
 
         let waiting = app.schedules(&queue).unwrap();
@@ -2621,10 +2392,9 @@ pub mod tests {
         let error = app.cancel_schedule(&comment).unwrap_err();
         assert_eq!(error.0, "only a schedule still waiting can be cancelled");
 
-        // Publora refused the second's comment: retrying it schedules it again, due now.
-        app.approve_proposal(&ids[1], Some("Agreed."), false)
-            .await
-            .unwrap();
+        // Publora refused the second's reply: retrying it schedules it again, due now. Its
+        // proposal is untouched: only the schedule failed.
+        reply_due(&app, &ids[1], "Agreed.", 0);
         let claimed = app
             .db
             .schedules()
@@ -2635,13 +2405,12 @@ pub mod tests {
             .schedules()
             .fail(&claimed.id, "Publora is down")
             .unwrap();
-        app.db.proposals().fail(&ids[1], "Publora is down").unwrap();
         app.retry_schedule(&claimed.id).unwrap();
         let again = app.schedules(&queue).unwrap();
         assert_eq!(again.len(), 1);
         assert_eq!(
             app.db.proposals().get(&ids[1]).unwrap().unwrap().status,
-            ProposalStatus::Queued
+            ProposalStatus::Written
         );
         assert!(app.retry_schedule(&claimed.id).is_err());
     }
@@ -2654,64 +2423,16 @@ pub mod tests {
             text: "Thank you!".to_string(),
             urn: None,
         };
-        let recorded = app
-            .record_by_hand(&ids[0], reply, EngagementSource::Claude)
+        let activity = activity_of(&app, &ids[0]);
+        app.record_engagement(&activity, reply, EngagementSource::Claude)
             .unwrap();
-        let engagement = app.engagements(&recorded.activity_id).unwrap().remove(0);
+        let engagement = app.engagements(&activity).unwrap().remove(0);
 
         app.delete_engagement(&engagement.id).unwrap();
 
-        assert!(app.engagements(&recorded.activity_id).unwrap().is_empty());
+        assert!(app.engagements(&activity).unwrap().is_empty());
         let error = app.delete_engagement(&engagement.id).unwrap_err();
         assert_eq!(error.0, "no such engagement");
-    }
-
-    // Liking talks to Publora, so only the refusals before it are tested here; the model's
-    // tests cover what a like records. These proposals answer the lead's comments.
-    #[tokio::test]
-    async fn refuses_to_react_to_or_repost_a_comment() {
-        let (app, ids) = with_proposals();
-
-        let error = app
-            .react_proposal(&ids[0], Reaction::Celebrate)
-            .await
-            .unwrap_err();
-        assert!(error.0.starts_with("only a post"));
-        assert!(app.repost_proposal(&ids[0]).await.is_err());
-        // Nothing to take back either.
-        assert!(app.unreact_proposal(&ids[0]).await.is_err());
-
-        let proposal = app.db.proposals().get(&ids[0]).unwrap().unwrap();
-        assert_eq!(proposal.status, ProposalStatus::Proposed);
-        assert_eq!(proposal.reaction, None);
-    }
-
-    #[tokio::test]
-    async fn cancels_a_queued_comment_back_to_review() {
-        let (app, ids) = with_proposals();
-        app.approve_proposal(&ids[0], Some("Well said!"), false)
-            .await
-            .unwrap();
-
-        let back = app.cancel_proposal(&ids[0]).unwrap();
-
-        assert_eq!(back.status, ProposalStatus::Proposed);
-        assert!(app.cancel_proposal(&ids[0]).is_err());
-    }
-
-    // Like approving with "Post now": without Publora the queued comment stays queued.
-    #[tokio::test]
-    async fn refuses_to_publish_a_queued_comment_now_until_publishing_is_set_up() {
-        let (app, ids) = with_proposals();
-        app.approve_proposal(&ids[0], Some("Well said!"), false)
-            .await
-            .unwrap();
-
-        let error = app.publish_proposal_now(&ids[0]).await.unwrap_err();
-
-        assert!(error.0.starts_with("set up publishing first"));
-        let proposal = app.db.proposals().get(&ids[0]).unwrap().unwrap();
-        assert_eq!(proposal.status, ProposalStatus::Queued);
     }
 
     #[test]
@@ -2721,14 +2442,14 @@ pub mod tests {
         assert_eq!((status.unseen_activities, status.to_review), (2, 2));
 
         let activities: Vec<String> = app
-            .proposals(ProposalStatus::Proposed)
+            .proposals(ProposalStatus::Written)
             .unwrap()
             .into_iter()
             .map(|card| card.proposal.activity_id)
             .collect();
         assert_eq!(app.mark_seen(&activities).unwrap(), 2);
         assert_eq!(app.mark_seen(&activities).unwrap(), 0);
-        app.decline_proposal(&ids[0]).unwrap();
+        app.mark_activity_done(&activity_of(&app, &ids[0])).unwrap();
 
         let status = app.status(5).unwrap();
         assert_eq!((status.unseen_activities, status.to_review), (0, 1));
@@ -2747,7 +2468,7 @@ pub mod tests {
     fn shows_each_proposal_with_the_activity_it_answers() {
         let (app, _) = with_proposals();
 
-        let cards = app.proposals(ProposalStatus::Proposed).unwrap();
+        let cards = app.proposals(ProposalStatus::Written).unwrap();
 
         assert_eq!(cards.len(), 2);
         let activity = cards[0].activity.as_ref().unwrap();
@@ -2757,7 +2478,14 @@ pub mod tests {
     #[test]
     fn shows_in_the_feed_whether_an_activity_has_a_proposal_and_reads_it_on_demand() {
         let (app, ids) = with_proposals();
-        app.decline_proposal(&ids[1]).unwrap();
+        // The second is being written again, as after a failed writing was retried.
+        app.db
+            .connection()
+            .execute(
+                "UPDATE proposals SET status = 'writing' WHERE id = ?1",
+                [&ids[1]],
+            )
+            .unwrap();
 
         let feed = app.feed(&FeedQuery::default(), 10).unwrap();
 
@@ -2769,10 +2497,7 @@ pub mod tests {
         statuses.sort_by_key(|status| status.map(ProposalStatus::as_str));
         assert_eq!(
             statuses,
-            [
-                Some(ProposalStatus::Declined),
-                Some(ProposalStatus::Proposed)
-            ]
+            [Some(ProposalStatus::Writing), Some(ProposalStatus::Written)]
         );
         let activity = feed.activities.first().unwrap();
         let proposal = app.activity_proposal(&activity.id).unwrap().unwrap();
@@ -2782,7 +2507,7 @@ pub mod tests {
     }
 
     #[test]
-    fn revises_a_proposal_under_review_and_refuses_a_bad_revision() {
+    fn revises_a_written_proposal_and_refuses_a_bad_revision() {
         use crate::engagement::Revised;
 
         let (app, ids) = with_proposals();
@@ -2805,7 +2530,14 @@ pub mod tests {
         assert!(revised.choices[1].pick);
         let empty = app.revise_proposal(&ids[0], revision(["a", " ", "c"]));
         assert_eq!(empty.unwrap_err().0, "choice 2 has no text");
-        app.decline_proposal(&ids[1]).unwrap();
+        // One that failed to be written has nothing to revise.
+        app.db
+            .connection()
+            .execute(
+                "UPDATE proposals SET status = 'failed', error = 'down' WHERE id = ?1",
+                [&ids[1]],
+            )
+            .unwrap();
         assert!(
             app.revise_proposal(&ids[1], revision(["a", "b", "c"]))
                 .is_err()
@@ -2872,21 +2604,20 @@ pub mod tests {
         assert!(context.contains("\"leadNotes\": []"));
     }
 
-    // Approving or declining a proposal marks its activity seen, and only its own; a refused
-    // action (declining one already declined) marks nothing more.
+    // Scheduling an engagement for an activity, or marking it done, marks it seen, and only it.
     #[tokio::test]
-    async fn acting_on_a_proposal_marks_its_activity_seen() {
+    async fn acting_on_an_activity_marks_it_seen() {
         let (app, ids) = with_proposals();
         assert_eq!(app.db.activities().unseen().unwrap(), 2);
 
-        app.approve_proposal(&ids[0], Some("Well said!"), false)
+        let reply = engage(None, false, Some("Well said!"));
+        app.schedule_engagement(&activity_of(&app, &ids[0]), &reply, false)
             .await
             .unwrap();
         assert_eq!(app.db.activities().unseen().unwrap(), 1);
 
-        assert!(app.decline_proposal(&ids[1]).unwrap());
+        app.mark_activity_done(&activity_of(&app, &ids[1])).unwrap();
         assert_eq!(app.db.activities().unseen().unwrap(), 0);
-        assert!(!app.decline_proposal(&ids[1]).unwrap());
     }
 
     // Quiet until a comment is on its way to LinkedIn, and again once it is published.
@@ -2895,9 +2626,7 @@ pub mod tests {
         let (app, ids) = with_proposals();
         assert!(app.is_quiet());
 
-        app.approve_proposal(&ids[0], Some("Well said!"), false)
-            .await
-            .unwrap();
+        reply_due(&app, &ids[0], "Well said!", 0);
         let comment = app
             .db
             .schedules()

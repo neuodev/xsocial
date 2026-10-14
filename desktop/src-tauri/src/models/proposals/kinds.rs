@@ -17,29 +17,21 @@ text_enum!(Kind {
     Reply => "reply",
 });
 
-/// Where a proposal stands; see the life drawn in the module's overview (mod.rs).
+/// Where writing a proposal stands. Nothing the user does changes it: what they send is a
+/// schedule, what was done an engagement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     /// Waiting for Claude to write it, or being written.
     Writing,
-    /// Waiting for the user's review.
-    Proposed,
-    /// The user turned it down.
-    Declined,
-    /// Approved; its parts wait for their turn in the queue.
-    Queued,
-    /// Every part it will do is done.
-    Published,
-    /// Writing it, or making an approved part, failed; `error` says why.
+    /// Claude wrote it.
+    Written,
+    /// Writing it failed; `error` says why, and retrying writes it again.
     Failed,
 }
 
 text_enum!(Status {
     Writing => "writing",
-    Proposed => "proposed",
-    Declined => "declined",
-    Queued => "queued",
-    Published => "published",
+    Written => "written",
     Failed => "failed",
 });
 
@@ -78,20 +70,6 @@ text_enum!(Action {
     None => "none",
     Repost => "repost",
     Comment => "comment",
-});
-
-/// Who made a part on LinkedIn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Maker {
-    /// The app, through Publora: approved in the queue, posted now, or planned on its own.
-    Publora,
-    /// The user themselves on LinkedIn; the app only recorded it (hand.rs).
-    User,
-}
-
-text_enum!(Maker {
-    Publora => "publora",
-    User => "user",
 });
 
 /// One thing a proposal does on LinkedIn, scheduled and made on its own: reacting to the post,

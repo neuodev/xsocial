@@ -239,12 +239,14 @@ const EngagementDaySchema = z.strictObject({
 	date: z.string(),
 	collected: z.int(),
 	proposed: z.int(),
-	// Queued to be published, or published.
-	approved: z.int(),
-	// Settled with a reaction or a repost instead of a comment.
+	// Commented on (or replied to) on LinkedIn, by the app or by hand.
+	commented: z.int(),
+	// Reacted to or reposted, without a comment.
 	engaged: z.int(),
-	// Declined without a reaction or a repost.
-	declined: z.int(),
+	// Something waits to go out for it, nothing done yet.
+	scheduled: z.int(),
+	// Marked done with nothing done on it.
+	skipped: z.int(),
 	toReview: z.int(),
 	writing: z.int(),
 	failed: z.int(),
@@ -568,30 +570,10 @@ export const api = {
 	activityProposal: (activityId: string) =>
 		call(ProposalSchema.nullable(), "activity_proposal", { activityId }),
 	proposal: (id: string) => call(ProposalCardSchema.nullable(), "proposal", { id }),
-	// Queued a random 10 to 20 minutes after the comments already queued, from 9am to 9pm. With
-	// `now`, published on LinkedIn before it answers, skipping the queue and the hours; it fails
-	// (with a toast) until Publora is set up, or with Publora's reason.
-	// Everything the proposal will do, queued part by part; or sent at once with `now`. `text`
-	// is the comment, null for a post without one.
-	approveProposal: (approval: { id: string; text: string | null; now: boolean }) =>
-		call(ProposalSchema, "approve_proposal", approval),
-	// A queued proposal, back to review before it goes out; or sent at once instead.
-	cancelProposal: (id: string) => call(ProposalSchema, "cancel_proposal", { id }),
-	publishProposalNow: (id: string) => call(ProposalSchema, "publish_proposal_now", { id }),
-	// The lead's post's reaction and repost. In review, they change what approving it does; on
-	// a settled post, they act on LinkedIn at once.
-	reactProposal: (reaction: { id: string; reaction: Reaction }) =>
-		call(ProposalSchema, "react_proposal", reaction),
-	unreactProposal: (id: string) => call(ProposalSchema, "unreact_proposal", { id }),
-	repostProposal: (id: string) => call(ProposalSchema, "repost_proposal", { id }),
-	unrepostProposal: (id: string) => call(ProposalSchema, "unrepost_proposal", { id }),
-	// A post in review, without its comment: approving it sends only its reaction and repost.
-	removeComment: (id: string) => call(ProposalSchema, "remove_comment", { id }),
-	declineProposal: (id: string) => call(z.boolean(), "decline_proposal", { id }),
-	// What the user made by hand on LinkedIn: it becomes what the proposal does, leaves the queue,
-	// and publishes the proposal once nothing is left. Works with scheduling on or off.
-	recordByHand: (record: { id: string; made: ByHand }) =>
-		call(ProposalSchema, "record_by_hand", record),
+	// What the user made by hand on LinkedIn on an activity, as they marked it themselves: an
+	// engagement whose source is "manual". What was scheduled for the same part is cancelled.
+	recordEngagement: (request: { activityId: string; made: ByHand }) =>
+		call(ActivityCardSchema, "record_engagement", request),
 	// What was done on LinkedIn on an activity, the earliest first, whoever made it.
 	engagements: (activityId: string) =>
 		call(z.array(EngagementSchema), "list_engagements", { activityId }),

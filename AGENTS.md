@@ -23,14 +23,15 @@ commit scope.
 - `extension`: the Xsocial Chrome extension (Manifest V3). Its side panel (React and
   `@xsocial/ui`, built by Vite) shows whether the LinkedIn
   profile in the current tab, or the LinkedIn profile an Apollo person page links to, is a lead
-  and adds it, and lists the proposals waiting for the user to act on by hand on LinkedIn
-  (`src/panel/proposals/`), talking MCP to the desktop app through Chrome's native messaging
+  and adds it, and lists the activities waiting for the user's review, each with Claude's
+  proposal, its schedules and engagements, to act on by hand on LinkedIn and mark done
+  (`src/panel/review/`), talking MCP to the desktop app through Chrome's native messaging
   (`desktop/src-tauri/src/chrome.rs`). Its settings page (the gear) can turn on auto-add, which
   makes the service worker add each such person as you open their page (`src/visit.ts`). Its service worker records the
   API calls LinkedIn tabs make, response bodies included, through `chrome.debugger` (Network
   domain only, nothing injected into the page), recognises among them what the user does by
-  hand on their leads' posts and records it in the app as engagements on those posts, which their
-  proposals read (`src/engaged.ts`, `src/record.ts`), and reads a tab's rendered HTML on demand.
+  hand on their leads' posts and records it in the app as engagements on those posts
+  (`src/engaged.ts`, `src/record.ts`), and reads a tab's rendered HTML on demand.
   `pnpm extension build` writes two unpacked copies, which Chrome loads from
   chrome://extensions → "Load unpacked": `extension/dist` (prod) and `extension/dist-dev` (dev);
   `pnpm extension dev` rebuilds the dev copy on every change. Each copy's manifest `key` fixes
