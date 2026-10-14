@@ -306,7 +306,8 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
 
     // The app's version, "1.1.0": desktop/package.json's, which tauri.conf.json points to and
     // every GitHub release is tagged with (release.yml checks), so Settings and MCP show the
-    // release's. Not Cargo.toml's, which is unused.
+    // release's. Cargo.toml's is the same, kept in step by a test below, so cargo's own output
+    // ("Compiling xsocial v1.12.0") names it too.
     let version = app.package_info().version.to_string();
     // Checks for a newer release at launch and every hour, downloads it, and installs it at the
     // first quiet moment; off in the dev build.
@@ -413,5 +414,26 @@ fn show(app: &AppHandle) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // The app's version is desktop/package.json's (tauri.conf.json points to it); Cargo.toml
+    // repeats it only so cargo names the same one. Bumping one without the other fails here:
+    //
+    //   package.json "1.12.0", Cargo.toml "1.12.0" → passes
+    //   package.json "1.13.0", Cargo.toml "1.12.0" → fails, naming both
+    #[test]
+    fn cargo_version_matches_the_apps() {
+        let path = format!("{}/../package.json", env!("CARGO_MANIFEST_DIR"));
+        let package: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+
+        assert_eq!(
+            package["version"],
+            env!("CARGO_PKG_VERSION"),
+            "bump `version` in Cargo.toml along with desktop/package.json"
+        );
     }
 }

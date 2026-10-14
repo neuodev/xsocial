@@ -33,7 +33,8 @@ pnpm worker deploy
 The app's version is written once, as the `version` in `desktop/package.json`
 (`tauri.conf.json` reads it from there), and every build shows it in Settings. To release:
 
-1. Bump that `version`, e.g. to `1.2.0`, in a PR, and merge it.
+1. Bump that `version`, e.g. to `1.2.0`, and the same `version` in `desktop/src-tauri/Cargo.toml`
+   (`cargo test` fails while they differ), in a PR, and merge it.
 2. Publish a release on GitHub tagged with it, `v1.2.0`.
 
 `.github/workflows/release.yml` refuses a release whose tag is not that version, so the repo and
