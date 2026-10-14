@@ -63,6 +63,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0040_proposals.sql"),
     include_str!("../migrations/0041_settled.sql"),
     include_str!("../migrations/0042_engine.sql"),
+    include_str!("../migrations/0043_share.sql"),
+    include_str!("../migrations/0044_thread.sql"),
 ];
 
 /// The open database, shared by the commands the window calls and the background monitor.
@@ -497,6 +499,61 @@ mod tests {
                 "p3 written -",
                 "p4 written -",
                 "p5 written -",
+            ]
+        );
+    }
+
+    // A database at 0042 with a post shared as a ugcPost, a repost shared as a share, one whose
+    // item has neither, and a comment. 0043 keeps the two shares' ids, 0044 the posts their
+    // reactions go to (the repost's original), given as a string or a number; none for the
+    // others.
+    #[test]
+    fn keeps_each_posts_share_and_thread_ids() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        migrate_through(&mut connection, 42);
+        connection
+            .execute_batch(
+                r#"INSERT INTO leads (id, linkedin_url, created_at)
+                     VALUES ('ammar', 'https://www.linkedin.com/in/ammar', 1);
+                 INSERT INTO runs (id, trigger, started_at) VALUES ('run', 'manual', 1);
+                 INSERT INTO scrapes (id, run_id, lead_id, source, started_at)
+                     VALUES ('scrape', 'run', 'ammar', 'posts', 1);
+                 INSERT INTO activities (id, lead_id, scrape_id, kind, external_id, url, raw,
+                     created_at, target_url)
+                 VALUES
+                     ('ugc', 'ammar', 'scrape', 'post', '1', 'u',
+                      '{"shareUrn":"urn:li:ugcPost:7514314028903628801",
+                        "engagement":{"id":"1"}}', 1, NULL),
+                     ('share', 'ammar', 'scrape', 'post', '2', 'u',
+                      '{"shareUrn":"urn:li:share:7510397338985578496",
+                        "engagement":{"id":7511362482314268672}}', 1,
+                      'https://www.linkedin.com/posts/ammar'),
+                     ('none', 'ammar', 'scrape', 'post', '3', 'u', '{}', 1, NULL),
+                     ('comment', 'ammar', 'scrape', 'comment', '4', 'u',
+                      '{"shareUrn":"urn:li:share:9","engagement":{"id":"9"}}', 1,
+                      'https://www.linkedin.com/posts/x');"#,
+            )
+            .unwrap();
+
+        migrate(&mut connection).unwrap();
+
+        let ids: Vec<String> = connection
+            .prepare(
+                "SELECT id || ' ' || coalesce(share_id, '-') || ' ' || coalesce(thread_id, '-')
+                 FROM activities ORDER BY id",
+            )
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            ids,
+            [
+                "comment - -",
+                "none - -",
+                "share 7510397338985578496 7511362482314268672",
+                "ugc 7514314028903628801 1",
             ]
         );
     }
