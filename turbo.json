@@ -16,6 +16,12 @@
 			"cache": false,
 			"persistent": true
 		},
+		"@xsocial/desktop#dev": {
+			"dependsOn": ["^build"],
+			"cache": false,
+			"persistent": true,
+			"with": ["@xsocial/extension#dev"]
+		},
 		"vite": {
 			"dependsOn": ["^build"],
 			"cache": false,

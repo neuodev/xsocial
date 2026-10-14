@@ -298,11 +298,14 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         Arc::new(move |enabled| commands::apply_launch_at_login(&handle, enabled));
     let _ = login_item(db.settings().launch_at_login()?);
 
-    // The Chrome extension ships inside the app (`bundle.resources` in tauri.conf.json).
-    let extension = Extension::new(
-        app.path().resource_dir()?.join("extension"),
-        app.path().download_dir()?,
-    );
+    // The Chrome extension ships inside the app (`bundle.resources` in tauri.conf.json); the
+    // dev build works with the repo's extension/dist-dev instead, rebuilt as it changes
+    // (channel.rs, `extension_source`).
+    let bundled = match channel::CURRENT.extension_source() {
+        Some(source) => std::path::PathBuf::from(source),
+        None => app.path().resource_dir()?.join("extension"),
+    };
+    let extension = Extension::new(bundled, app.path().download_dir()?);
 
     // The app's version, "1.1.0": desktop/package.json's, which tauri.conf.json points to and
     // every GitHub release is tagged with (release.yml checks), so Settings and MCP show the

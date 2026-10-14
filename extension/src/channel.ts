@@ -21,6 +21,9 @@ export type Channel = {
 	icons: "prod" | "dev";
 	// Where the build writes it, relative to extension/.
 	outDir: "dist" | "dist-dev";
+	// The port on localhost where `pnpm extension dev`, rebuilding it, says each build is done,
+	// so it reloads itself in Chrome (reload.ts); null for the copy that never reloads itself.
+	reloadPort: number | null;
 };
 
 export const CHANNELS = {
@@ -30,6 +33,7 @@ export const CHANNELS = {
 		key: "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAr8+fKerCzUyB/YVM/jIAg7+frkNdlKikoIVHvWSBXMN/pqGlESHqUT/bvmklpkxIoxzATjvs3Ny8smODWssDT+9LEstQagvMcNGBKuxUtlIlr5pFPQtemDWTKl/RPce7UtXkCLMrf41UguPHdRbPbpl1QpQYa6JiPJREmwSPCxlSBgYLfqGpFEbgFFUxrW9ea1TuUFYcyZEti3H+H14nUg3BkqwG1neuBswOkeEDaVQMTtWMGZ/FUZn2TasTtbda4RhSQSH94DG1Pa/jnkg28MoycaSAXzM96uyRHXWwRUBvE123ZFRsh+H1u3ulhxfIYson8ixQ1mPvLuNT2EoDWQIDAQAB",
 		icons: "prod",
 		outDir: "dist",
+		reloadPort: null,
 	},
 	dev: {
 		name: "Xsocial Dev",
@@ -37,6 +41,8 @@ export const CHANNELS = {
 		key: "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1KLnuMmpj1gHOImBnGgrsKMJZLTVV/S4ZY3DBPQ21LYu3dZ21RLOy1AUFoAth26maneANIkQaS33YRCP+6kT1BxDPGhbgLc1f6bsdX5t10Oy/8n45jfl66wktCnOQkNf8LSGuCiYMmH7LT59COOwoP+KXjKYAHEQX9KfJbhZQ6f6DO1qDI5Ly4jrzdl3ZgRfo4kfX0qNM44Q9aiy8c6CHhkUPh6ZSo2r1BsCOCzLhYhz3eePrZdP87rV7yTw/DnX9kpD3WD83V3QhAUoudumNhqDS81AbG//uX3pTprBavFihE4I+8gODdm5B7XIRAb25n7iorhgb+bs0ESmbGtn3wIDAQAB",
 		icons: "dev",
 		outDir: "dist-dev",
+		// Beside the desktop window's Vite server (1420, tauri.conf.json).
+		reloadPort: 1422,
 	},
 } satisfies Record<string, Channel>;
 

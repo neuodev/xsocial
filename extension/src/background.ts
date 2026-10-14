@@ -1,8 +1,10 @@
+import { channelFor } from "@/channel";
 import { sduiIdOf } from "@/engaged";
 import { isLinkedIn } from "@/linkedin";
 import { type Context, log, serveFlush } from "@/log";
 import { type Captured, capture, type OnCaptured, readPage } from "@/network";
 import { recordEngaged } from "@/record";
+import { reloadOnRebuild } from "@/reload";
 import { snapshot } from "@/snapshot";
 import { closed, visited } from "@/visit";
 
@@ -30,6 +32,10 @@ const requests: Entry[] = [];
 log("info", "worker-started", { version: chrome.runtime.getManifest().version });
 // Answers the panel's request to write the log before it exports it (panel/logs.tsx).
 serveFlush();
+
+// The dev copy reloads itself each time `pnpm extension dev` rebuilds it (reload.ts).
+const reloadPort = channelFor(import.meta.env.MODE).reloadPort;
+if (reloadPort !== null) reloadOnRebuild(reloadPort);
 
 const onCaptured: OnCaptured = (entry) => {
 	if (entry.request.kind === "request") {
