@@ -111,7 +111,7 @@ impl Proposals<'_> {
                 ),
                 at,
                 "UPDATE proposals
-                 SET planned_reaction = ?3, reaction_due_at = NULL, updated_at = ?2
+                 SET planned_reaction = ?3, updated_at = ?2
                  WHERE id = ?1 AND kind = 'comment'",
                 params![id, at, reaction],
             ),
@@ -134,7 +134,7 @@ impl Proposals<'_> {
                 engaged(Content::Repost, urn),
                 at,
                 "UPDATE proposals
-                 SET planned_repost = 1, repost_due_at = NULL, updated_at = ?2
+                 SET planned_repost = 1, updated_at = ?2
                  WHERE id = ?1 AND kind = 'comment'",
                 params![id, at],
             ),

@@ -17,13 +17,6 @@ pub mod messages;
 pub mod notes;
 pub mod proposals;
 pub mod runs;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "approving and the publisher move to them in a later stage"
-    )
-)]
 pub mod schedules;
 pub mod scrapes;
 pub mod settings;
@@ -77,7 +70,6 @@ impl Database {
         runs::Runs::new(self)
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from a later stage"))]
     pub fn schedules(&self) -> schedules::Schedules<'_> {
         schedules::Schedules::new(self)
     }

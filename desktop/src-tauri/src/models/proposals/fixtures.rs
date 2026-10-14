@@ -55,7 +55,7 @@ pub(crate) fn being_written(db: &Database) -> String {
 
 /// A post in review, as the writer leaves it: Claude suggests `reaction` and `action`, with one
 /// choice of comment when it suggests commenting, none otherwise. Returns its id.
-pub(super) fn in_review(db: &Database, reaction: Reaction, action: Action) -> String {
+pub(crate) fn in_review(db: &Database, reaction: Reaction, action: Action) -> String {
     let id = being_written(db);
     db.proposals()
         .suggest(&id, &suggestion(reaction, action))
