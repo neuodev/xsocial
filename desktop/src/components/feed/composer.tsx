@@ -1,6 +1,6 @@
 import { IconButton, REACTION_LOOKS } from "@xsocial/ui";
 import { CalendarClock, Repeat2, Send } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import {
 	type Activity,
@@ -27,11 +27,20 @@ const ICON = "size-4";
 //   ( ) Agreed.             MY PICK …         ← Xsocial's choices: picking one loads it below
 //   ( ) Well put.            …
 //   Your comment  [Agreed.______________]     ← sent as written; left empty, no comment
-//   [▣ Schedule] [➤ Post now] [✦ Revise with Xsocial]
+//   [▣ Schedule] [➤ Post now] [✦ Revise with Xsocial]                 [more]
 //
 // Nothing is written on the proposal: it stays what Xsocial proposed, and what goes out is a
-// schedule of its own (Schedules). The composer starts from the suggestion (engage.ts).
-export function Composer({ proposal, activity }: { proposal: Proposal; activity: Activity }) {
+// schedule of its own (Schedules). The composer starts from the suggestion (engage.ts). `more`
+// ends the buttons' line, at its far side: the review puts Settle there.
+export function Composer({
+	proposal,
+	activity,
+	more,
+}: {
+	proposal: Proposal;
+	activity: Activity;
+	more?: ReactNode;
+}) {
 	const [draft, setDraft] = useState<Draft>(() => suggested(proposal));
 	const [selected, setSelected] = useState(() => proposal.choices.find((choice) => choice.pick));
 
@@ -50,7 +59,7 @@ export function Composer({ proposal, activity }: { proposal: Proposal; activity:
 				text={draft.comment}
 				onText={(comment) => setDraft({ ...draft, comment })}
 			/>
-			<Actions proposal={proposal} activity={activity} draft={draft} />
+			<Actions proposal={proposal} activity={activity} draft={draft} more={more} />
 		</div>
 	);
 }
@@ -171,10 +180,12 @@ function Actions({
 	proposal,
 	activity,
 	draft,
+	more,
 }: {
 	proposal: Proposal;
 	activity: Activity;
 	draft: Draft;
+	more: ReactNode;
 }) {
 	const ask = useAgent();
 	const [busy, setBusy] = useState(false);
@@ -210,6 +221,7 @@ function Actions({
 				tone="outline"
 				onClick={() => ask({ draft: revisionDraft(proposal, activity), proposalId: proposal.id })}
 			/>
+			<div className="ms-auto empty:hidden">{more}</div>
 		</div>
 	);
 }

@@ -51,14 +51,14 @@ was spent against it), so only call run_now when the user asks for fresh data. F
 or comment, the app has Claude Code write a proposal (list_proposals): only what you propose, for \
 a post the reaction it suggests and at most one thing more, a repost or one of three comments; \
 for a comment, three replies. The user reviews each activity (review): the post or comment, \
-your proposal, what is scheduled for it and what was done on LinkedIn, then marks it done \
-(mark_activity_done). What they choose to send is scheduled (schedule_engagement) and goes out \
+your proposal, what is scheduled for it and what was done on LinkedIn, then settles it \
+(settle_activity). What they choose to send is scheduled (schedule_engagement) and goes out \
 later through Publora, paced in one queue (list_schedules; retry_schedule, cancel_schedule); \
 unless they turned scheduling off (get_status, set_scheduling), in which case they react, \
 repost and comment on LinkedIn by hand and nothing can be scheduled. Everything done on \
 LinkedIn on a lead's post or comment is an engagement (list_engagements), whoever made it: the \
 app through Publora, or the user by hand, as the Chrome extension saw it, as you recorded it \
-when they told you (record_engagement), or as they marked it themselves; delete_engagement \
+when they told you (record_engagement), or as they recorded it in the app; delete_engagement \
 removes one recorded by mistake. Engagements are the truth of what the user sent; your \
 proposals are only what you suggested. Schedule only what the user approves, and save what \
 they want remembered about a lead with add_lead_note. What the app knows about the user \
@@ -143,22 +143,6 @@ pub struct ActivityArgs {
     pub cursor: Option<String>,
     /// How many activities to return, at most 100. 50 when left out.
     pub limit: Option<u32>,
-    /// Only what the user has not seen yet in the app (seenAt is null). Everything when left
-    /// out or false.
-    pub unseen_only: Option<bool>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct SeenArgs {
-    /// The activities' ids, from get_activity.
-    pub activity_ids: Vec<String>,
-}
-
-#[derive(Debug, Serialize, JsonSchema)]
-pub struct Marked {
-    /// How many of them were new to the user.
-    pub marked: usize,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -627,27 +611,13 @@ impl Server {
         &self,
         Parameters(args): Parameters<ActivityArgs>,
     ) -> Result<Json<FeedPage>, String> {
-        // New as of now: nothing can have been seen since, so only the unseen remain.
-        let new_as_of = args.unseen_only.unwrap_or(false).then(crate::db::now);
         let query = FeedQuery {
             kind: args.kind,
             lead_ids: args.lead_ids.unwrap_or_default(),
             from: args.cursor,
-            new_as_of,
         };
         let limit = args.limit.unwrap_or(50).clamp(1, MAX_PAGE);
         self.state.feed(&query, limit).map(Json).map_err(message)
-    }
-
-    #[tool(
-        description = "Marks activities as seen, so they no longer count as new on the app's Activity tab (seenAt is null while one is new). Only for activities you showed the user, or when they ask."
-    )]
-    async fn mark_activities_seen(
-        &self,
-        Parameters(args): Parameters<SeenArgs>,
-    ) -> Result<Json<Marked>, String> {
-        let marked = self.state.mark_seen(&args.activity_ids).map_err(message)?;
-        Ok(Json(Marked { marked }))
     }
 
     #[tool(
@@ -936,7 +906,7 @@ impl Server {
     }
 
     #[tool(
-        description = "How engagement went, per local day, oldest first, today last: `collected` activities, how many of them got a proposal (`proposed`), and what became of those so far, the furthest each got: `commented` (a comment or reply made on LinkedIn), `engaged` (a reaction or repost, no comment), `scheduled` (something waits to go out), `skipped` (marked done with nothing done), `toReview`, `writing`, `failed` (writing failed). Each day counts what came of the activities collected that day, as they stand now."
+        description = "How engagement went, per local day, oldest first, today last: `collected` activities, how many of them got a proposal (`proposed`), and what became of those so far, the furthest each got: `commented` (a comment or reply made on LinkedIn), `engaged` (a reaction or repost, no comment), `scheduled` (something waits to go out), `skipped` (settled with nothing done), `toReview`, `writing`, `failed` (writing failed). Each day counts what came of the activities collected that day, as they stand now."
     )]
     async fn get_analytics(
         &self,
@@ -1117,7 +1087,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Lists what was done on LinkedIn on a lead's post or comment (an activity, by its id from get_activity or a proposal's activityId), the earliest first: each reaction (one taken back has undoneAt), repost and comment, with its source: 'schedule' (the app sent it through Publora), 'extension' (the Chrome extension saw the user do it), 'claude' (you recorded it with record_engagement) or 'manual' (the user marked it done)."
+        description = "Lists what was done on LinkedIn on a lead's post or comment (an activity, by its id from get_activity or a proposal's activityId), the earliest first: each reaction (one taken back has undoneAt), repost and comment, with its source: 'schedule' (the app sent it through Publora), 'extension' (the Chrome extension saw the user do it), 'claude' (you recorded it with record_engagement) or 'manual' (the user recorded it in the app)."
     )]
     async fn list_engagements(
         &self,
@@ -1143,7 +1113,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Lists the lead activities waiting for the user's review, newest first: each post or comment with what you proposed for it, what is scheduled for it (each schedule with its status: scheduled, sending, done, failed or cancelled) and what was done on LinkedIn (its engagements). An activity leaves the list once marked done (mark_activity_done)."
+        description = "Lists the lead activities waiting for the user's review, newest first: each post or comment with what you proposed for it, what is scheduled for it (each schedule with its status: scheduled, sending, done, failed or cancelled) and what was done on LinkedIn (its engagements). An activity leaves the list once settled (settle_activity)."
     )]
     async fn review(&self) -> Result<Json<Review>, String> {
         let activities = self.state.review().map_err(message)?;
@@ -1151,14 +1121,14 @@ impl Server {
     }
 
     #[tool(
-        description = "Marks a lead activity done (by its id from review or get_activity): the user engaged with it, or chose not to, and it leaves their review. What is still scheduled for it goes out all the same. Only when the user asks."
+        description = "Settles a lead activity (by its id from review or get_activity): the user engaged with it, or chose not to, and it leaves their review. What is still scheduled for it goes out all the same. Only when the user asks."
     )]
-    async fn mark_activity_done(
+    async fn settle_activity(
         &self,
         Parameters(args): Parameters<ActivityItemArgs>,
     ) -> Result<Json<ActivityCard>, String> {
         self.state
-            .mark_activity_done(&args.activity_id)
+            .settle_activity(&args.activity_id)
             .map(Json)
             .map_err(message)
     }
@@ -1490,7 +1460,7 @@ mod tests {
             "list_engagements",
             "delete_engagement",
             "review",
-            "mark_activity_done",
+            "settle_activity",
             "schedule_engagement",
             "list_schedules",
             "retry_schedule",
@@ -1604,7 +1574,6 @@ mod tests {
                 lead_ids: None,
                 cursor: None,
                 limit: Some(10_000),
-                unseen_only: None,
             }))
             .await
             .unwrap();

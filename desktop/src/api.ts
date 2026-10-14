@@ -101,13 +101,11 @@ const FeedPageSchema = z.strictObject({
 export type FeedPage = z.infer<typeof FeedPageSchema>;
 
 // Which activities the feed shows; null widens it. `from` is the previous page's `next`.
-// `newAsOf`: only what was new to the user at that time (not seen, or seen since); null for all.
 export type FeedQuery = {
 	kind: Kind | null;
 	// Only these leads' activity; every lead's when empty.
 	leadIds: string[];
 	from: string | null;
-	newAsOf: number | null;
 };
 
 export const RunSchema = z.strictObject({
@@ -183,8 +181,6 @@ const StatusSchema = z.strictObject({
 	failed: z.int(),
 	// How many leads are monitored.
 	leads: z.int(),
-	// How many activities the user has not seen yet.
-	unseenActivities: z.int(),
 	// How many activities wait for the user's review: the Activity tab's count.
 	toReview: z.int(),
 	// The app's version, "1.1.0": desktop/package.json's, which its GitHub release is tagged with.
@@ -245,7 +241,7 @@ const EngagementDaySchema = z.strictObject({
 	engaged: z.int(),
 	// Something waits to go out for it, nothing done yet.
 	scheduled: z.int(),
-	// Marked done with nothing done on it.
+	// Settled with nothing done on it.
 	skipped: z.int(),
 	toReview: z.int(),
 	writing: z.int(),
@@ -507,7 +503,6 @@ export const api = {
 	// How many of the leads were removed.
 	removeLeads: (ids: string[]) => call(z.int(), "remove_leads", { ids }),
 	feed: (query: FeedQuery) => call(FeedPageSchema, "feed", { query }),
-	markSeen: (ids: string[]) => call(z.int(), "mark_seen", { ids }),
 	claudeCode: () => call(ClaudeCodeSetupSchema, "claude_code"),
 	openGuide: (guide: Guide) => call(z.null(), "open_guide", { guide }),
 	status: () => call(StatusSchema, "status"),
@@ -586,9 +581,9 @@ export const api = {
 	// with `now`.
 	scheduleEngagement: (request: { activityId: string; engage: Engage; now: boolean }) =>
 		call(ActivityCardSchema, "schedule_engagement", request),
-	// Marks an activity done: it leaves the review.
-	markActivityDone: (activityId: string) =>
-		call(ActivityCardSchema, "mark_activity_done", { activityId }),
+	// Settles an activity: it leaves the review.
+	settleActivity: (activityId: string) =>
+		call(ActivityCardSchema, "settle_activity", { activityId }),
 	// The schedules in any of `statuses`, each with its activity: the queue is
 	// ["scheduled", "sending"].
 	schedules: (statuses: ScheduleStatus[]) =>

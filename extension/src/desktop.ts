@@ -158,8 +158,8 @@ export type Desktop = {
 	// The leads' activities waiting for the user's review, newest first, each with its proposal,
 	// schedules and engagements.
 	review: () => Promise<ActivityCard[]>;
-	// Takes an activity off the review: the user engaged with it, or chose not to.
-	markActivityDone: (activityId: string) => Promise<ActivityCard>;
+	// Settles an activity, taking it off the review: the user engaged with it, or chose not to.
+	settleActivity: (activityId: string) => Promise<ActivityCard>;
 	// Records what the user made by hand on the post or comment LinkedIn calls `linkedinId`
 	// (engaged.ts), as an engagement; the activities it changed, none for one no lead wrote.
 	recordEngaged: (engaged: Engaged) => Promise<ActivityCard[]>;
@@ -245,8 +245,8 @@ export function connect(): Desktop {
 		unblock: async (profile) =>
 			RemovedSchema.parse(await call("unblock_profile", { profile })).removed,
 		review: async () => ReviewSchema.parse(await call("review", {})).activities,
-		markActivityDone: async (activityId) =>
-			ActivityCardSchema.parse(await call("mark_activity_done", { activityId })),
+		settleActivity: async (activityId) =>
+			ActivityCardSchema.parse(await call("settle_activity", { activityId })),
 		recordEngaged: async (engaged) =>
 			RecordedSchema.parse(await call("record_by_hand_on_activity", engaged)).activities,
 	};

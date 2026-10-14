@@ -78,11 +78,9 @@ export const ActivitySchema = z.strictObject({
 		})
 		.nullable(),
 	createdAt: z.int(),
-	// When the user first saw it in the feed; null while it is new to them.
-	seenAt: z.int().nullable(),
-	// When the user marked it done, having engaged with it or chosen not to; null while it waits
-	// in their review.
-	doneAt: z.int().nullable(),
+	// When the user settled it, having engaged with it or chosen not to; null while it waits in
+	// their review.
+	settledAt: z.int().nullable(),
 	// The proposal answering it, and where it stands; both null when it has none.
 	proposalId: z.string().nullable(),
 	proposalStatus: z.enum(PROPOSAL_STATUSES).nullable(),

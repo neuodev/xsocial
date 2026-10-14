@@ -7,7 +7,7 @@ import type {
 	Reaction,
 	Schedule,
 } from "@xsocial/common";
-import { Avatar, Button, Clamped, IconButton, Notice, REACTION_LOOKS } from "@xsocial/ui";
+import { Avatar, Clamped, IconButton, Notice, REACTION_LOOKS } from "@xsocial/ui";
 import { Check, Copy, ExternalLink, MessageSquare, Repeat2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
@@ -20,30 +20,30 @@ const COPIED_FOR = 2000;
 
 type CardProps = {
 	card: ActivityCard;
-	done: (activityId: string) => Promise<string | null>;
+	settle: (activityId: string) => Promise<string | null>;
 };
 
 // One activity to review, as a to-do for the user on LinkedIn, read top to bottom:
 //
-//   (avatar) Jane Doe · Posted 12 Oct 2026, 09:14                 [↗]
+//   (avatar) Jane Doe · Posted 12 Oct 2026, 09:14            [↗] [✓]
 //   the post (or the comment, under the post it is on)
 //   what it is about, in a line or two
 //   ─ why Xsocial suggests what it does, then the steps: react, repost, comment or reply, each
 //     comment to copy, each step checked once done
 //   ─ Scheduled: what the app will send for it
 //   ─ Done on LinkedIn: what was done, by whom
-//                                                              [✓ Done]
 //
-// The icon opens the post in the tab beside the panel; Done takes the activity off the list.
-export function Card({ card, done }: CardProps) {
+// The icons open the post in the tab beside the panel, and settle the activity, taking it off
+// the list.
+export function Card({ card, settle }: CardProps) {
 	const { activity } = card;
 	const [error, setError] = useState<string | null>(null);
-	const [marking, setMarking] = useState(false);
+	const [settling, setSettling] = useState(false);
 
-	async function markDone() {
-		setMarking(true);
-		setError(await done(activity.id));
-		setMarking(false);
+	async function settled() {
+		setSettling(true);
+		setError(await settle(activity.id));
+		setSettling(false);
 	}
 
 	return (
@@ -51,6 +51,14 @@ export function Card({ card, done }: CardProps) {
 			<div className="flex items-start gap-2">
 				<Lead activity={activity} />
 				<Open url={activity.url} />
+				<IconButton
+					label="Settled"
+					hint="Takes it off the list: you engaged with it, or chose not to."
+					icon={<Check className="size-4" aria-hidden="true" />}
+					tone="outline"
+					disabled={settling}
+					onClick={settled}
+				/>
 			</div>
 			<Answered activity={activity} />
 			<Summary summary={activity.summary} />
@@ -58,14 +66,6 @@ export function Card({ card, done }: CardProps) {
 			<Scheduled schedules={card.schedules} />
 			<Engaged engagements={card.engagements} />
 			<Failure error={error} />
-			<div className="flex justify-end">
-				<Button variant="primary" disabled={marking} onClick={markDone}>
-					<span className="flex items-center gap-1.5">
-						<Check className="size-4" aria-hidden="true" />
-						Done
-					</span>
-				</Button>
-			</div>
 		</li>
 	);
 }
@@ -363,7 +363,7 @@ const SOURCES: Record<EngagementSource, string> = {
 	schedule: "by Xsocial",
 	extension: "by you, seen by the extension",
 	claude: "by you, as you told Xsocial",
-	manual: "by you, marked done",
+	manual: "by you, recorded in Xsocial",
 };
 
 // What was done on LinkedIn on the activity, the earliest first, one line each:
@@ -429,7 +429,7 @@ function Part({ of, reacted, reposted }: { of: Made; reacted: string; reposted: 
 function Failure({ error }: { error: string | null }) {
 	if (!error) return null;
 	return (
-		<Notice tone="warning" title="Could not mark it done">
+		<Notice tone="warning" title="Could not settle it">
 			{error}
 		</Notice>
 	);

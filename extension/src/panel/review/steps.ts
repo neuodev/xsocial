@@ -1,8 +1,8 @@
 import type { ActivityCard, Choice, Engagement, Proposal, Reaction } from "@xsocial/common";
 
 // What Claude's proposal asks the user to do by hand on LinkedIn, in the order to do it, each
-// marked done once an engagement of its part is recorded (made through Publora, seen by the
-// extension, or marked by hand):
+// checked once an engagement of its part is recorded (made through Publora, seen by the
+// extension, or recorded by hand):
 //
 //   react    the reaction to give the lead's post
 //   repost   repost it to the user's own network

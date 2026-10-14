@@ -6,24 +6,26 @@ import { api, attempt, type Status } from "@/api";
 // What a lead gets a day when the limit is first turned on.
 const FIRST_LIMIT = 3;
 
-// The most proposals of one person that go out a day, so a lead with many queued is engaged
-// with over several days rather than all at once: a switch, off for no limit, and once on the
-// number, editable with Save. "Post now" is not held to it.
+// The most activities of one person engaged with a day through the queue, so a lead with many
+// scheduled is engaged with over several days rather than all at once: a switch, off for no
+// limit, and once on the number, editable with Save. "Post now" is not held to it. Only while
+// the app schedules through Publora: by hand, the user paces themselves.
 export function DailyLimit({ status, onChanged }: { status: Status; onChanged: () => void }) {
 	async function toggle(next: boolean) {
 		await attempt(() => api.setDailyLimit(next ? FIRST_LIMIT : null));
 		onChanged();
 	}
 
+	if (!status.scheduling) return null;
 	return (
 		<div className="flex flex-col gap-3 border-hairline-soft border-t pt-3">
 			<div className="flex items-start gap-3">
 				<div className="flex-1">
 					<p className="text-label-sm text-ink">Limit per person a day</p>
 					<p className="text-body-sm text-mute">
-						At most this many proposals of one lead go out a day, each counted once whatever it
-						does; the rest wait for the next day with room. With 3, ten queued for one person go out
-						over four days. Post now is not held to it.
+						At most this many of one lead's posts and comments are engaged with a day, each counted
+						once however many parts it has; the rest wait for the next day with room. With 3, ten
+						scheduled for one person go out over four days. Post now is not held to it.
 					</p>
 				</div>
 				<Switch
@@ -58,7 +60,7 @@ function LimitForm({ limit, onChanged }: { limit: number; onChanged: () => void 
 	return (
 		<form className="flex items-center gap-3" onSubmit={save}>
 			<label htmlFor="daily-limit" className="flex-1 text-label-sm text-ink">
-				Proposals per person a day
+				Posts and comments per person a day
 			</label>
 			<input
 				id="daily-limit"

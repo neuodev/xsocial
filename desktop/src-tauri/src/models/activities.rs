@@ -133,7 +133,7 @@ const SELECT_ACTIVITY: &str = "
 
 /// Which activities wait for the user's review, as a condition on `activities`, `leads` and
 /// `proposals` ([`Activities::to_review`]).
-const TO_REVIEW: &str = "activities.done_at IS NULL AND leads.removed_at IS NULL
+const TO_REVIEW: &str = "activities.settled_at IS NULL AND leads.removed_at IS NULL
      AND proposals.status = 'written'";
 
 /// An activity in the feed, with the lead who did it.
@@ -164,11 +164,9 @@ pub struct Activity {
     pub engagement: Option<Counted>,
     /// When we first saw it.
     pub created_at: i64,
-    /// When the user first saw it in the feed; `None` while it is new to them.
-    pub seen_at: Option<i64>,
-    /// When the user marked it done, having engaged with it or chosen not to; `None` while it
-    /// waits in their review.
-    pub done_at: Option<i64>,
+    /// When the user settled it, having engaged with it or chosen not to; `None` while it waits
+    /// in their review.
+    pub settled_at: Option<i64>,
     /// The proposal answering it, and where it stands; both `None` when it has none (a reaction,
     /// or an activity collected before proposals existed). The proposal itself is read on demand.
     pub proposal_id: Option<String>,
@@ -205,8 +203,7 @@ impl Activity {
             target,
             summary: row.get("summary")?,
             created_at: row.get("created_at")?,
-            seen_at: row.get("seen_at")?,
-            done_at: row.get("done_at")?,
+            settled_at: row.get("settled_at")?,
             proposal_id: row.get("proposal_id")?,
             proposal_status: row.get("proposal_status")?,
         })
@@ -246,7 +243,7 @@ fn count_column(reaction: Reaction) -> String {
 
 /// Which activities the feed shows; every field left `None` (or empty) widens it. Sent by the
 /// window, so its fields arrive camelCase:
-/// `{ "kind": "comment", "leadIds": [], "from": null, "newAsOf": null }`.
+/// `{ "kind": "comment", "leadIds": [], "from": null }`.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FeedQuery {
@@ -256,19 +253,12 @@ pub struct FeedQuery {
     pub lead_ids: Vec<String>,
     /// The activity the page starts at, from the previous page's `next`; `None` for the first.
     pub from: Option<String>,
-    /// Only what was new to the user at this time, in milliseconds: not seen yet, or seen since.
-    /// The window passes when its "New" view opened, so a card seen while reading it stays in
-    /// the list until the view opens again. `None` for every activity, seen or not.
-    ///
-    /// For example, with the view opened at 10:00: an activity never seen is in it, one seen at
-    /// 10:05 (while reading) is in it, one seen at 9:00 is not.
-    pub new_as_of: Option<i64>,
 }
 
 /// An activity as the analytics count it: when it was collected, where writing the proposal
 /// answering it stands (`None` when it has none), what was done on it on LinkedIn (a comment; a
-/// reaction or repost), whether something waits to go out for it, and whether the user marked it
-/// done.
+/// reaction or repost), whether something waits to go out for it, and whether the user settled
+/// it.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Collected {
     pub at: i64,
@@ -276,7 +266,7 @@ pub struct Collected {
     pub commented: bool,
     pub engaged: bool,
     pub scheduled: bool,
-    pub done: bool,
+    pub settled: bool,
 }
 
 /// A page of the feed, and the activity the next page starts at; `None` after the last page.
@@ -400,7 +390,7 @@ impl<'a> Activities<'a> {
                      WHERE schedules.proposal_id = proposals.id
                          AND schedules.status IN ('scheduled', 'sending')
                  ) AS scheduled,
-                 activities.done_at IS NOT NULL AS done
+                 activities.settled_at IS NOT NULL AS settled
              FROM activities
              LEFT JOIN proposals ON proposals.activity_id = activities.id
              WHERE activities.created_at >= ?1
@@ -413,7 +403,7 @@ impl<'a> Activities<'a> {
                 commented: row.get(2)?,
                 engaged: row.get(3)?,
                 scheduled: row.get(4)?,
-                done: row.get(5)?,
+                settled: row.get(5)?,
             })
         })?;
         rows.collect()
@@ -451,26 +441,6 @@ impl<'a> Activities<'a> {
         rows.collect()
     }
 
-    /// Marks activities as seen by the user, now; one seen before keeps its first time. Returns
-    /// how many were new to them. One transaction, so the count updates once.
-    ///
-    /// For example, marking [a, b] when b was already seen returns 1, and b keeps its time.
-    pub fn mark_seen(&self, ids: &[String]) -> rusqlite::Result<usize> {
-        let mut connection = self.db.connection();
-        let transaction = connection.transaction()?;
-        let time = now();
-        let mut marked = 0;
-        {
-            let mut update = transaction
-                .prepare("UPDATE activities SET seen_at = ?2 WHERE id = ?1 AND seen_at IS NULL")?;
-            for id in ids {
-                marked += update.execute(params![id, time])?;
-            }
-        }
-        transaction.commit()?;
-        Ok(marked)
-    }
-
     /// Sets what an activity is about, replacing any summary it had (a proposal written again
     /// summarizes its post again). False for an unknown id.
     pub fn summarize(&self, id: &str, summary: &str) -> rusqlite::Result<bool> {
@@ -481,18 +451,8 @@ impl<'a> Activities<'a> {
         Ok(changed == 1)
     }
 
-    /// How many activities of the leads still on the list the user has not seen yet.
-    pub fn unseen(&self) -> rusqlite::Result<i64> {
-        self.db.connection().query_row(
-            "SELECT count(*) FROM activities JOIN leads ON leads.id = activities.lead_id
-             WHERE activities.seen_at IS NULL AND leads.removed_at IS NULL",
-            [],
-            |row| row.get(0),
-        )
-    }
-
     /// The activities waiting for the user's review, newest first (by when the lead posted or
-    /// commented): those not marked done, of leads still on the list, whose proposal Claude has
+    /// commented): those not settled, of leads still on the list, whose proposal Claude has
     /// written. One still being written, or whose writing failed, waits in Writing instead.
     pub fn to_review(&self) -> rusqlite::Result<Vec<Activity>> {
         let connection = self.db.connection();
@@ -520,11 +480,11 @@ impl<'a> Activities<'a> {
         )
     }
 
-    /// Marks an activity done at `at`: the user engaged with it, or chose not to, and it leaves
-    /// their review. False for an unknown id, or one done already, which keeps its time.
-    pub fn mark_done(&self, id: &str, at: i64) -> rusqlite::Result<bool> {
+    /// Settles an activity at `at`: the user engaged with it, or chose not to, and it leaves
+    /// their review. False for an unknown id, or one settled already, which keeps its time.
+    pub fn settle(&self, id: &str, at: i64) -> rusqlite::Result<bool> {
         let changed = self.db.connection().execute(
-            "UPDATE activities SET done_at = ?2 WHERE id = ?1 AND done_at IS NULL",
+            "UPDATE activities SET settled_at = ?2 WHERE id = ?1 AND settled_at IS NULL",
             params![id, at],
         )?;
         Ok(changed == 1)
@@ -562,19 +522,12 @@ impl<'a> Activities<'a> {
                AND (?3 IS NULL OR (activities.created_at, activities.rowid) <= (
                      SELECT start.created_at, start.rowid FROM activities AS start
                      WHERE start.id = ?3))
-               AND (?5 IS NULL OR activities.seen_at IS NULL OR activities.seen_at >= ?5)
              ORDER BY activities.created_at DESC, activities.rowid DESC
              LIMIT ?4"
         ))?;
         // One more than the page holds: if it comes back, it is where the next page starts.
         let rows = statement.query_map(
-            params![
-                query.kind,
-                lead_ids,
-                query.from,
-                limit.saturating_add(1),
-                query.new_as_of,
-            ],
+            params![query.kind, lead_ids, query.from, limit.saturating_add(1)],
             Activity::from_row,
         )?;
         let mut activities = rows.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -722,38 +675,27 @@ mod tests {
         assert_eq!(engaged, [true, false, false]);
     }
 
+    // Settled once, at its first time: settling again changes nothing, and an unknown id is
+    // refused.
     #[test]
-    fn counts_what_the_user_has_not_seen_and_marks_it_seen_once() {
+    fn settles_an_activity_once() {
         let db = Database::open_in_memory().unwrap();
         let (lead_id, scrape_id) = setup(&db, "linkedin.com/in/jane");
         db.activities()
-            .record(&lead_id, &scrape_id, &[post("a"), post("b"), post("c")])
+            .record(&lead_id, &scrape_id, &[post("a")])
             .unwrap();
-        let page = db.activities().feed(&FeedQuery::default(), 10).unwrap();
-        let id = |external: &str| {
-            page.activities
-                .iter()
-                .find(|activity| activity.external_id_for_test() == external)
-                .map(|activity| activity.id.clone())
-                .unwrap()
-        };
-        assert!(
-            page.activities
-                .iter()
-                .all(|activity| activity.seen_at.is_none())
-        );
-        assert_eq!(db.activities().unseen().unwrap(), 3);
+        let id = db
+            .activities()
+            .with_linkedin_id(Kind::Post, "a")
+            .unwrap()
+            .remove(0);
 
-        assert_eq!(db.activities().mark_seen(&[id("a"), id("b")]).unwrap(), 2);
-        let first = db.activities().get(&id("a")).unwrap().unwrap().seen_at;
-        assert_eq!(db.activities().mark_seen(&[id("a"), id("c")]).unwrap(), 1);
+        assert!(db.activities().settle(&id, 5_000).unwrap());
+        assert!(!db.activities().settle(&id, 6_000).unwrap());
+        assert!(!db.activities().settle("nope", 6_000).unwrap());
 
-        assert_eq!(db.activities().unseen().unwrap(), 0);
-        assert_eq!(
-            db.activities().get(&id("a")).unwrap().unwrap().seen_at,
-            first
-        );
-        assert_eq!(db.activities().mark_seen(&["nope".to_string()]).unwrap(), 0);
+        let activity = db.activities().get(&id).unwrap().unwrap();
+        assert_eq!(activity.settled_at, Some(5_000));
     }
 
     #[test]
@@ -773,19 +715,6 @@ mod tests {
         let activity = db.activities().get(&id).unwrap().unwrap();
         assert_eq!(activity.summary.as_deref(), Some("عن جولة تمويل"));
         assert!(!db.activities().summarize("nope", "عن شيء").unwrap());
-    }
-
-    #[test]
-    fn does_not_count_the_unseen_activity_of_a_removed_lead() {
-        let db = Database::open_in_memory().unwrap();
-        let (lead_id, scrape_id) = setup(&db, "linkedin.com/in/jane");
-        db.activities()
-            .record(&lead_id, &scrape_id, &[post("a")])
-            .unwrap();
-
-        db.leads().remove(&lead_id).unwrap();
-
-        assert_eq!(db.activities().unseen().unwrap(), 0);
     }
 
     #[test]
@@ -959,45 +888,6 @@ mod tests {
     }
 
     #[test]
-    fn narrows_the_feed_to_what_was_new_when_the_view_opened() {
-        let db = Database::open_in_memory().unwrap();
-        let (lead_id, scrape_id) = setup(&db, "linkedin.com/in/jane");
-        let found = [post("before"), post("while"), post("never")];
-        db.activities()
-            .record(&lead_id, &scrape_id, &found)
-            .unwrap();
-        // Seen at 1,000, before the view opened at 2,000; seen at 3,000, while reading it; never.
-        let seen = |external: &str, at: i64| {
-            db.connection()
-                .execute(
-                    "UPDATE activities SET seen_at = ?2 WHERE url LIKE '%/' || ?1",
-                    params![external, at],
-                )
-                .unwrap();
-        };
-        seen("before", 1_000);
-        seen("while", 3_000);
-
-        let new = FeedQuery {
-            new_as_of: Some(2_000),
-            ..FeedQuery::default()
-        };
-
-        assert_eq!(
-            ids(&db.activities().feed(&new, 10).unwrap()),
-            vec!["never", "while"]
-        );
-        assert_eq!(
-            db.activities()
-                .feed(&FeedQuery::default(), 10)
-                .unwrap()
-                .activities
-                .len(),
-            3
-        );
-    }
-
-    #[test]
     fn narrows_the_feed_by_kind_and_lead() {
         let db = Database::open_in_memory().unwrap();
         let (jane, jane_scrape) = setup(&db, "linkedin.com/in/jane");
@@ -1079,13 +969,13 @@ mod tests {
 
     #[test]
     fn reads_the_window_query_strictly() {
-        let query: FeedQuery = serde_json::from_str(
-            r#"{"kind":"comment","leadIds":["a","b"],"from":null,"newAsOf":null}"#,
-        )
-        .unwrap();
+        let query: FeedQuery =
+            serde_json::from_str(r#"{"kind":"comment","leadIds":["a","b"],"from":null}"#).unwrap();
         assert_eq!(query.kind, Some(Kind::Comment));
         assert_eq!(query.lead_ids, ["a", "b"]);
 
+        // The "New" view's time, from before the feed stopped tracking what was seen.
+        assert!(serde_json::from_str::<FeedQuery>(r#"{"newAsOf":5}"#).is_err());
         assert!(serde_json::from_str::<FeedQuery>(r#"{"kind":"like"}"#).is_err());
         assert!(serde_json::from_str::<FeedQuery>(r#"{"limit":5}"#).is_err());
         // The single lead the window sent before is refused, not silently ignored.

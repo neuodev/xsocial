@@ -13,9 +13,9 @@ import { toast } from "@/toasts";
 
 // Publishing approved comments on LinkedIn through Publora: the API key, then which connected
 // LinkedIn account comments. Until both are set, approved comments wait in the queue. Then
-// whether it schedules at all (off, the user engages by hand), the reactions and reposts the app
-// may make on its own, each with its own switch, and last the most proposals of one person that
-// go out a day.
+// whether it schedules at all (off, the user engages by hand), and only while it does, the
+// reactions and reposts the app may make on its own, each with its own switch, and last the most
+// of one person's posts and comments engaged with a day.
 export function Publishing({ status, onChanged }: { status: Status; onChanged: () => void }) {
 	return (
 		<Card
@@ -48,7 +48,7 @@ export function Publishing({ status, onChanged }: { status: Status; onChanged: (
 			<Queue status={status} />
 			<Auto
 				title="Schedule through Publora"
-				help="Approved reactions, reposts and comments go out on LinkedIn through Publora, paced in the queue. Turn this off to react, repost and comment on LinkedIn yourself: the queue pauses until you turn it back on, nothing can be approved, and the reactions and reposts planned on their own are cancelled."
+				help="The reactions, reposts and comments you schedule go out on LinkedIn through Publora, paced in the queue. Turn this off to react, repost and comment on LinkedIn yourself: nothing can be scheduled, and the queue pauses until you turn it back on."
 				enabled={status.scheduling}
 				change={api.setScheduling}
 				onChanged={onChanged}
@@ -67,14 +67,14 @@ function OnItsOwn({ status, onChanged }: { status: Status; onChanged: () => void
 		<>
 			<Auto
 				title="React on its own"
-				help="Every post gets a reaction. With this on, it is given as soon as Xsocial suggests it, in the queue, without waiting for your approval; a suggested comment still waits for you. Turning this off cancels the ones not done yet."
+				help="Every post gets a reaction. With this on, the one Xsocial suggests is scheduled as soon as it suggests it, without waiting for you; a suggested comment still waits for you. Turning this off stops scheduling new ones; those scheduled already still go out, unless you cancel them in Schedules."
 				enabled={status.autoReact}
 				change={api.setAutoReact}
 				onChanged={onChanged}
 			/>
 			<Auto
 				title="Repost on its own"
-				help="When Xsocial suggests reposting a post, it reposts it in the queue, without waiting for your approval. Turning this off cancels the ones not done yet."
+				help="When Xsocial suggests reposting a post, the repost is scheduled at once, without waiting for you. Turning this off stops scheduling new ones; those scheduled already still go out, unless you cancel them in Schedules."
 				enabled={status.autoRepost}
 				change={api.setAutoRepost}
 				onChanged={onChanged}
