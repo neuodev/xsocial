@@ -26,6 +26,7 @@ mod media;
 mod models;
 mod monitor;
 mod pacing;
+mod page;
 mod prompt;
 mod publisher;
 mod publora;

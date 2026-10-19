@@ -58,6 +58,11 @@ const LABELS = new Map([
 	["add_lead_note", "Saved a note"],
 	["update_lead_note", "Rewrote a note"],
 	["remove_lead_note", "Removed a note"],
+	["read_page", "Looked at the page"],
+	["read_page_text", "Read the page"],
+	["list_page_links", "Read the page's links"],
+	["grep_page", "Searched the page"],
+	["read_page_html", "Read the page's HTML"],
 ]);
 
 // A tool's label; a tool added to the app without one shows by its name until it gets one.

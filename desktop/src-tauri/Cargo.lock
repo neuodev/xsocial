@@ -5859,6 +5859,7 @@ dependencies = [
  "htmd",
  "indoc",
  "percent-encoding",
+ "regex",
  "reqwest",
  "rmcp",
  "rusqlite",
