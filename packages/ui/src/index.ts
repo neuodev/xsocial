@@ -24,6 +24,7 @@ export { Json } from "@/json";
 export { type Importance, Labels } from "@/labels";
 export { Logo, Mark } from "@/logo";
 export { Markdown } from "@/markdown";
+export { RefNote } from "@/note";
 export { Notice } from "@/notice";
 export { Page } from "@/page";
 export { Pill } from "@/pill";

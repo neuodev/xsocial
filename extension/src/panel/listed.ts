@@ -1,4 +1,4 @@
-import { type Post, safeAsync } from "@xsocial/common";
+import { type Post, type Ref, safeAsync } from "@xsocial/common";
 import { useCallback, useEffect, useState } from "react";
 
 import { type Blocked, blocked, desktop } from "@/panel/connection";
@@ -24,7 +24,7 @@ const REREAD_MS = 2000;
 //   tally(7 posts, 2 of them saved) → "7 posts on this page · 2 saved as refs"
 //   tally(1 post, 1 saved)          → "1 post on this page · 1 saved as a ref"
 //   tally(1 post, none saved)       → "1 post on this page · none saved yet"
-export function tally(posts: Post[], saved: ReadonlySet<string>): string {
+export function tally(posts: Post[], saved: Pick<ReadonlySet<string>, "has">): string {
 	const count = posts.filter((post) => saved.has(post.urn)).length;
 	return `${postsShown(posts.length)} · ${savedAmong(count)}`;
 }
@@ -86,16 +86,22 @@ function fresher(kept: Post, read: Post): Post {
 // The page of posts in tab `tabId`: read now and every REREAD_MS after, its posts gathered as the
 // user scrolls (`gathered`), and the app asked which of them are refs each time new ones show.
 // Asks nothing of an app that does not work with this extension's version. `save` saves one as
-// a ref and marks it saved, answering why it could not; `retry` starts over from the skeleton.
+// a ref and `note` writes the user's note on one, each answering why it could not; `retry`
+// starts over from the skeleton.
 export function useListed(tabId: number) {
 	const [listed, setListed] = useState<Listed>({ state: "loading" });
-	// The URNs of the posts that are refs: those the app knew of, and those saved since.
-	const [saved, setSaved] = useState<ReadonlySet<string>>(new Set());
+	// The refs among the posts, by URN: those the app knew of, and those saved or noted since.
+	const [saved, setSaved] = useState<ReadonlyMap<string, Ref>>(new Map());
 	const [attempt, setAttempt] = useState(0);
+
+	// Keeps these refs, each replacing what was known of it.
+	const keep = useCallback((refs: Ref[]) => {
+		setSaved((before) => new Map([...before, ...refs.map((ref): [string, Ref] => [ref.urn, ref])]));
+	}, []);
 
 	const retry = useCallback(() => {
 		setListed({ state: "loading" });
-		setSaved(new Set());
+		setSaved(new Map());
 		setAttempt((count) => count + 1);
 	}, []);
 
@@ -119,8 +125,7 @@ export function useListed(tabId: number) {
 				const refs = await safeAsync(() => desktop().refsAmong(urns));
 				if (!current) return;
 				if (refs.errored()) return setListed({ state: "failed", error: refs.error().message });
-				const known = refs.unwrap().map((ref) => ref.urn);
-				setSaved((before) => new Set([...before, ...known]));
+				keep(refs.unwrap());
 			}
 			setListed({ state: "ready", posts: shown });
 		};
@@ -139,14 +144,27 @@ export function useListed(tabId: number) {
 			current = false;
 			clearInterval(timer);
 		};
-	}, [tabId, attempt]);
+	}, [tabId, attempt, keep]);
 
-	const save = useCallback(async (post: Post): Promise<string | null> => {
-		const answer = await safeAsync(() => desktop().saveRef(post));
-		if (answer.errored()) return answer.error().message;
-		setSaved((before) => new Set([...before, post.urn]));
-		return null;
-	}, []);
+	const save = useCallback(
+		async (post: Post): Promise<string | null> => {
+			const answer = await safeAsync(() => desktop().saveRef(post));
+			if (answer.errored()) return answer.error().message;
+			keep([answer.unwrap()]);
+			return null;
+		},
+		[keep],
+	);
 
-	return { listed, saved, save, retry };
+	const note = useCallback(
+		async (ref: Ref, text: string): Promise<string | null> => {
+			const answer = await safeAsync(() => desktop().setRefNote({ refId: ref.id, note: text }));
+			if (answer.errored()) return answer.error().message;
+			keep([answer.unwrap()]);
+			return null;
+		},
+		[keep],
+	);
+
+	return { listed, saved, save, note, retry };
 }

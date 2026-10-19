@@ -1,6 +1,5 @@
-import { Button, IconButton, Notice, Page, PostCard, Skeleton } from "@xsocial/ui";
-import { ExternalLink, Pencil, Trash2 } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { IconButton, Notice, Page, PostCard, RefNote, Skeleton } from "@xsocial/ui";
+import { ExternalLink, Trash2 } from "lucide-react";
 
 import { api, attempt, type Ref } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
@@ -37,7 +36,10 @@ function RefItem({ saved, now }: { saved: Ref; now: number }) {
 	return (
 		<li>
 			<PostCard post={saved} now={now} action={<Actions saved={saved} />}>
-				<RefNote saved={saved} />
+				<RefNote
+					note={saved.note}
+					save={(note) => attempt(() => api.setRefNote({ id: saved.id, note }))}
+				/>
 			</PostCard>
 		</li>
 	);
@@ -58,82 +60,6 @@ function Actions({ saved }: { saved: Ref }) {
 				onClick={() => attempt(() => api.removeRef(saved.id))}
 			/>
 		</div>
-	);
-}
-
-// The user's note on the ref, under a hairline: what they wrote, with a pencil to rewrite it, or
-// a button to write one; while writing, a field with Save and Cancel.
-function RefNote({ saved }: { saved: Ref }) {
-	const [editing, setEditing] = useState(false);
-	if (editing) return <EditNote saved={saved} onDone={() => setEditing(false)} />;
-	if (saved.note === null) return <AddNote onAdd={() => setEditing(true)} />;
-	return <Note note={saved.note} onEdit={() => setEditing(true)} />;
-}
-
-function Note({ note, onEdit }: { note: string; onEdit: () => void }) {
-	return (
-		<section className="flex items-start gap-2 border-hairline border-t pt-3">
-			<div className="min-w-0 flex-1">
-				<h3 className="font-mono text-eyebrow text-mute uppercase">Your note</h3>
-				<p dir="auto" className="mt-1 whitespace-pre-line text-body-md text-ink">
-					{note}
-				</p>
-			</div>
-			<IconButton
-				label="Edit your note"
-				icon={<Pencil aria-hidden="true" className="size-4" />}
-				onClick={onEdit}
-			/>
-		</section>
-	);
-}
-
-function AddNote({ onAdd }: { onAdd: () => void }) {
-	return (
-		<div className="border-hairline border-t pt-3">
-			<Button variant="ghost" onClick={onAdd} className="flex items-center gap-1.5">
-				<Pencil aria-hidden="true" className="size-4" />
-				Add a note
-			</Button>
-		</div>
-	);
-}
-
-// What the field starts with: the note to rewrite, or nothing for a new one.
-function draftOf(note: string | null): string {
-	if (note === null) return "";
-	return note;
-}
-
-// Writes the note; saving it blank takes it off.
-function EditNote({ saved, onDone }: { saved: Ref; onDone: () => void }) {
-	const [text, setText] = useState(draftOf(saved.note));
-
-	async function save(event: FormEvent) {
-		event.preventDefault();
-		if (await attempt(() => api.setRefNote({ id: saved.id, note: text }))) onDone();
-	}
-
-	return (
-		<form onSubmit={save} className="flex flex-col gap-2 border-hairline border-t pt-3">
-			<textarea
-				aria-label="Your note on this ref"
-				dir="auto"
-				rows={3}
-				value={text}
-				placeholder="Why you saved it, what to take from it for your posts…"
-				onChange={(event) => setText(event.currentTarget.value)}
-				className="min-h-20 rounded-sm border border-hairline bg-canvas-elevated px-3 py-2 text-body-md text-ink placeholder:text-faint"
-			/>
-			<div className="flex gap-2">
-				<Button variant="primary" type="submit">
-					Save
-				</Button>
-				<Button variant="ghost" onClick={onDone}>
-					Cancel
-				</Button>
-			</div>
-		</form>
 	);
 }
 

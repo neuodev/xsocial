@@ -229,6 +229,8 @@ export type Desktop = {
 	saveRef: (post: Post) => Promise<Ref>;
 	// The refs among these posts, by their URNs, in their order; none for posts never saved.
 	refsAmong: (urns: string[]) => Promise<Ref[]>;
+	// Writes the user's note on a ref, replacing any before it; blank takes it off.
+	setRefNote: (ref: { refId: string; note: string }) => Promise<Ref>;
 	// The leads' activities the user's comments are on, by the comments' URNs, in their order,
 	// each once, with their engagements and responses; none for comments the app does not have.
 	activitiesForComments: (commentUrns: string[]) => Promise<ActivityCard[]>;
@@ -345,6 +347,7 @@ export function connect(): Desktop {
 			RecordedSchema.parse(await call("complete_replies", { replies })).activities,
 		saveRef: async (post) => RefSchema.parse(await call("save_ref", post)),
 		refsAmong: async (urns) => RefsSchema.parse(await call("refs_among", { urns })).refs,
+		setRefNote: async (ref) => RefSchema.parse(await call("set_ref_note", ref)),
 		activitiesForComments: async (commentUrns) =>
 			ReviewSchema.parse(await call("activities_for_comments", { commentUrns })).activities,
 		proposal: async (proposalId) =>
