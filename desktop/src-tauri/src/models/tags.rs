@@ -62,6 +62,43 @@ pub fn check(name: &str, description: &str) -> Option<String> {
     None
 }
 
+/// The ids of the tags these names name, in the order given, each name matched whatever its
+/// case and the spaces around it, as a name is unique; or why not, naming every tag there is, so
+/// whoever gave the names can pick again. A name given twice is harmless: [`Tags::attach`]
+/// attaches a tag once.
+///
+/// | tags              | names                       | result                                          |
+/// | ----------------- | --------------------------- | ----------------------------------------------- |
+/// | Job post, Funding | `["funding", " Job post "]` | `Ok([funding's id, job post's id])`             |
+/// | Job post, Funding | `[]`                        | `Ok([])`: no tags                               |
+/// | Job post, Funding | `["Hiring", "Event"]`       | `Err("no tag named \"Hiring\", \"Event\"; the tags are \"Job post\", \"Funding\"")` |
+/// | none              | `["Hiring"]`                | `Err("no tag named \"Hiring\"; the user has defined no tags")` |
+pub fn resolve(tags: &[Tag], names: &[String]) -> Result<Vec<String>, String> {
+    let find = |name: &String| {
+        let wanted = name.trim().to_lowercase();
+        tags.iter().find(|tag| tag.name.to_lowercase() == wanted)
+    };
+    let unknown: Vec<String> = names
+        .iter()
+        .filter(|name| find(name).is_none())
+        .map(|name| format!("\"{}\"", name.trim()))
+        .collect();
+    if unknown.is_empty() {
+        return Ok(names
+            .iter()
+            .filter_map(find)
+            .map(|tag| tag.id.clone())
+            .collect());
+    }
+    let known = if tags.is_empty() {
+        "the user has defined no tags".to_string()
+    } else {
+        let names: Vec<String> = tags.iter().map(|tag| format!("\"{}\"", tag.name)).collect();
+        format!("the tags are {}", names.join(", "))
+    };
+    Err(format!("no tag named {}; {known}", unknown.join(", ")))
+}
+
 pub struct Tags<'a> {
     db: &'a Database,
 }
@@ -222,6 +259,36 @@ mod tests {
         assert!(check(&"x".repeat(MAX_NAME_CHARS + 1), "Fine.").is_some());
         // Characters, not bytes: 40 Arabic letters are 80 bytes, and fit.
         assert!(check(&"ع".repeat(MAX_NAME_CHARS), "Fine.").is_none());
+    }
+
+    #[test]
+    fn resolves_names_to_ids_whatever_their_case() {
+        let db = Database::open_in_memory().unwrap();
+        let job = db.tags().add("Job post", "A job.").unwrap().unwrap();
+        let funding = db.tags().add("Funding", "A round.").unwrap().unwrap();
+        let tags = db.tags().list().unwrap();
+        let given = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| name.to_string())
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            resolve(&tags, &given(&["funding", " Job post "])),
+            Ok(vec![funding.id, job.id])
+        );
+        assert_eq!(resolve(&tags, &[]), Ok(vec![]));
+        assert_eq!(
+            resolve(&tags, &given(&["Hiring", "Event", "funding"])),
+            Err(
+                r#"no tag named "Hiring", "Event"; the tags are "Job post", "Funding""#.to_string()
+            )
+        );
+        assert_eq!(
+            resolve(&[], &given(&["Hiring"])),
+            Err(r#"no tag named "Hiring"; the user has defined no tags"#.to_string())
+        );
     }
 
     #[test]

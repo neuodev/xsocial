@@ -27,6 +27,8 @@ const LABELS = new Map([
 	["suggest_proposal", "Changed the recommended action"],
 	["review", "Read what is to review"],
 	["settle_activity", "Settled an activity"],
+	["set_activity_importance", "Changed an activity's importance"],
+	["set_activity_tags", "Changed an activity's tags"],
 	["schedule_engagement", "Scheduled an engagement"],
 	["list_schedules", "Read the schedules"],
 	["retry_schedule", "Retried a schedule"],

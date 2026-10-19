@@ -21,7 +21,7 @@ use crate::extension::{Extension, Versions};
 use crate::images::{self, Picture};
 use crate::knowledge::{self, Knowledge};
 use crate::media::Media;
-use crate::models::activities::{Activity, FeedPage, FeedQuery, Kind as ActivityKind};
+use crate::models::activities::{Activity, FeedPage, FeedQuery, Importance, Kind as ActivityKind};
 use crate::models::blocklist::Blocked;
 use crate::models::chats::Chat;
 use crate::models::engagements::{
@@ -1110,6 +1110,39 @@ impl AppState {
         let removed = self.db.tags().remove(id)?;
         (self.notify)();
         Ok(removed)
+    }
+
+    /// Sets how much an activity matters, over what Claude judged with its proposal, as the
+    /// user asked; the review lists it by its new level. Returns it as the review shows it;
+    /// refused for an unknown id.
+    pub fn set_activity_importance(
+        &self,
+        activity_id: &str,
+        importance: Importance,
+    ) -> Result<ActivityCard, Error> {
+        if !self.db.activities().rank(activity_id, importance)? {
+            return Err(Error(format!("no activity with id {activity_id}")));
+        }
+        (self.notify)();
+        self.activity_card(activity_id)
+    }
+
+    /// Sets an activity's tags to exactly these, by name, whatever their case, replacing those
+    /// Claude attached with its proposal; none takes every tag off. Returns it as the review
+    /// shows it; refused for an unknown id, or a name no tag has (naming the tags there are).
+    ///
+    /// With the tags "Job post" and "Funding", an activity tagged "Job post" and the names
+    /// `["job post", "funding"]` is tagged with both; with `[]`, with neither.
+    pub fn set_activity_tags(
+        &self,
+        activity_id: &str,
+        names: &[String],
+    ) -> Result<ActivityCard, Error> {
+        let card = self.activity_card(activity_id)?;
+        let tag_ids = tags::resolve(&self.db.tags().list()?, names).map_err(Error)?;
+        self.db.tags().attach(&card.activity.id, &tag_ids)?;
+        (self.notify)();
+        self.activity_card(activity_id)
     }
 
     /// Lets the AI engine read a folder of the user's, where it is: never written to.
@@ -2306,6 +2339,48 @@ pub mod tests {
             .collect();
         assert_eq!(names, ["Hiring"]);
         assert_eq!(*refreshes.lock().unwrap(), 4);
+    }
+
+    // The user overrides what Claude judged: a new level, then new tags by name, then none; an
+    // unknown activity or tag is refused, and the window is told of each change.
+    #[test]
+    fn sets_an_activitys_importance_and_tags() {
+        let (app, refreshes) = app();
+        let post = crate::models::proposals::fixtures::with_post(&app.db);
+        app.add_tag("Job post", "A job they share.").unwrap();
+        app.add_tag("Funding", "A round raised.").unwrap();
+        let names = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| name.to_string())
+                .collect::<Vec<_>>()
+        };
+
+        let ranked = app
+            .set_activity_importance(&post, Importance::High)
+            .unwrap();
+        let tagged = app
+            .set_activity_tags(&post, &names(&["funding", "JOB POST"]))
+            .unwrap();
+        let untagged = app.set_activity_tags(&post, &[]).unwrap();
+
+        assert_eq!(ranked.activity.importance, Some(Importance::High));
+        assert_eq!(tagged.activity.tags, ["Job post", "Funding"]);
+        assert!(untagged.activity.tags.is_empty());
+        assert!(
+            app.set_activity_importance("nope", Importance::Low)
+                .is_err()
+        );
+        assert!(app.set_activity_tags("nope", &[]).is_err());
+        let unknown = app
+            .set_activity_tags(&post, &names(&["Hiring"]))
+            .unwrap_err();
+        assert_eq!(
+            unknown.0,
+            r#"no tag named "Hiring"; the tags are "Job post", "Funding""#
+        );
+        // Two tags defined, then three changes made.
+        assert_eq!(*refreshes.lock().unwrap(), 5);
     }
 
     #[test]
