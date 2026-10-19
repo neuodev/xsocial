@@ -223,6 +223,16 @@ pub async fn refs(state: State<'_, Arc<AppState>>) -> Result<Vec<Ref>> {
     state.refs()
 }
 
+/// Writes the user's note on a ref from the Refs screen; a blank one, or none, takes it off.
+#[tauri::command]
+pub async fn set_ref_note(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+    note: Option<String>,
+) -> Result<Ref> {
+    state.set_ref_note(&id, note)
+}
+
 #[tauri::command]
 pub async fn remove_ref(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
     state.remove_ref(&id)

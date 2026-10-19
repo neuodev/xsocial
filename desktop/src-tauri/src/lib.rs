@@ -152,6 +152,7 @@ pub fn run() {
             commands::remove_lead,
             commands::remove_leads,
             commands::refs,
+            commands::set_ref_note,
             commands::remove_ref,
             commands::feed,
             commands::status,

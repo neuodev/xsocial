@@ -53,10 +53,13 @@ export const PostSchema = z.strictObject({
 });
 export type Post = z.infer<typeof PostSchema>;
 
-// A post the user saved as a reference for their own, as the page last showed it; mirrors `Ref`
-// in src-tauri/src/models/refs.rs, which the window and the extension's panel both read.
+// A post the user saved as a reference for their own, as the page last showed it, with their
+// note on it; mirrors `Ref` in src-tauri/src/models/refs.rs, which the window and the
+// extension's panel both read.
 export const RefSchema = PostSchema.extend({
 	id: z.string(),
+	// Why they saved it, what to take from it; null until they write one.
+	note: z.string().nullable(),
 	// When the user first saved it, and when a page last showed it to them, saved again.
 	createdAt: z.int(),
 	updatedAt: z.int(),

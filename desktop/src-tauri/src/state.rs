@@ -1724,6 +1724,19 @@ impl AppState {
         Ok(found)
     }
 
+    /// Writes the user's note on a ref, by its id: why they saved it, what to take from it. The
+    /// note is trimmed; a blank one, or none, takes it off. Refused, with why, for an unknown id.
+    ///
+    /// `" Open with a question. "` → "Open with a question."; `"  "` → no note
+    pub fn set_ref_note(&self, id: &str, note: Option<String>) -> Result<Ref, Error> {
+        let note = filled(note);
+        let Some(noted) = self.db.refs().set_note(id, note.as_deref())? else {
+            return Err(Error("no such ref".to_string()));
+        };
+        (self.notify)();
+        Ok(noted)
+    }
+
     /// Forgets a ref, by its id; false when there was none.
     pub fn remove_ref(&self, id: &str) -> Result<bool, Error> {
         let removed = self.db.refs().remove(id)?;
@@ -3136,8 +3149,8 @@ pub mod tests {
     }
 
     // The user saves two posts of a company's page, the panel finds them among the page's posts
-    // in its order, and the window removes one: the window is told of each change, the words
-    // come trimmed, and a URN that is no post's (an ad's) is refused.
+    // in its order, the user notes one, clears the note, and removes it: the window is told of
+    // each change, the words come trimmed, and a URN that is no post's (an ad's) is refused.
     #[test]
     fn saves_finds_and_removes_refs() {
         use crate::models::refs::{Counts, Posted};
@@ -3172,9 +3185,16 @@ pub mod tests {
         let shown =
             ["urn:li:activity:1", "urn:li:activity:9", "urn:li:ugcPost:2"].map(str::to_string);
         assert_eq!(app.refs_among(&shown).unwrap(), [first.clone(), second]);
+        let noted = app
+            .set_ref_note(&first.id, Some(" Open with a question. ".to_string()))
+            .unwrap();
+        assert_eq!(noted.note.as_deref(), Some("Open with a question."));
+        let cleared = app.set_ref_note(&first.id, Some("  ".to_string())).unwrap();
+        assert_eq!(cleared.note, None);
+        assert!(app.set_ref_note("nope", Some("Hi".to_string())).is_err());
         assert!(app.remove_ref(&first.id).unwrap());
         assert!(!app.remove_ref(&first.id).unwrap());
-        assert_eq!(*refreshed.lock().unwrap(), before + 3);
+        assert_eq!(*refreshed.lock().unwrap(), before + 5);
         assert!(app.save_ref(post("urn:li:inAppPromotion:16342")).is_err());
         let mut unrounded = post("urn:li:activity:3");
         unrounded.posted = Some(Posted {
