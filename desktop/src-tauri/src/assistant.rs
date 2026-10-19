@@ -15,6 +15,7 @@ use serde_json::Value;
 
 use crate::agent::{self, Event, Reading, Session, Turn};
 use crate::db::Database;
+use crate::images::Picture;
 use crate::knowledge::Knowledge;
 use crate::models::messages::{Finished, Role, ToolStatus};
 use crate::prompt::{Section, compose, section};
@@ -184,16 +185,21 @@ impl Assistant {
         self.answering().contains(chat_id)
     }
 
-    /// Has Claude answer the chat's latest message, in the background. `Err(Busy)` when it is
-    /// still answering the one before.
-    pub fn answer(self: &Arc<Self>, chat_id: &str, message: &str) -> Result<(), Busy> {
+    /// Has Claude answer the chat's latest message, and the images sent with it, in the
+    /// background. `Err(Busy)` when it is still answering the one before.
+    pub fn answer(
+        self: &Arc<Self>,
+        chat_id: &str,
+        message: &str,
+        images: Vec<Picture>,
+    ) -> Result<(), Busy> {
         if !self.answering().insert(chat_id.to_string()) {
             return Err(Busy);
         }
         let assistant = self.clone();
         let (chat_id, message) = (chat_id.to_string(), message.to_string());
         tauri::async_runtime::spawn(async move {
-            let reply = assistant.reply(&chat_id, &message).await;
+            let reply = assistant.reply(&chat_id, &message, &images).await;
             let (role, text) = match &reply {
                 Ok(text) => (Role::Claude, text.clone()),
                 Err(error) => (Role::Error, error.clone()),
@@ -213,7 +219,12 @@ impl Assistant {
     // A session Claude Code no longer finds starts over in a new one, which does not remember
     // the messages before: chats begun before the app ran Claude in its knowledge folder kept
     // their sessions under the temporary folder, where Claude Code no longer looks.
-    async fn reply(&self, chat_id: &str, message: &str) -> Result<String, String> {
+    async fn reply(
+        &self,
+        chat_id: &str,
+        message: &str,
+        images: &[Picture],
+    ) -> Result<String, String> {
         let database = |error: rusqlite::Error| format!("the database failed: {error}");
         let saved = self.db.chats().session(chat_id).map_err(database)?;
         let instructions = self.db.settings().instructions().map_err(database)?;
@@ -233,6 +244,7 @@ impl Assistant {
             engine,
             system: &system,
             prompt: message,
+            images,
             mcp_config: &mcp_config,
             reading: Reading {
                 workspace: self.knowledge.root(),

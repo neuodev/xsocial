@@ -8,6 +8,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::db::{Database, new_id, now};
+use crate::models::images::Attached;
 use crate::models::text_enum;
 
 /// Who a message is from.
@@ -61,8 +62,19 @@ pub struct Message {
     /// The proposal it carries, shown as its card: the one the user asked to revise, or the one
     /// a tool read or rewrote.
     pub proposal_id: Option<String>,
+    /// The images the user sent with it, in order (`models::images`); none for any other.
+    pub images: Vec<Attached>,
     pub created_at: i64,
 }
+
+/// The columns of a message, with its images as a JSON array in order (`[{"id": "…",
+/// "mediaType": "image/png"}]`, `[]` for none), which [`Message::from_row`] reads.
+const SELECT_MESSAGE: &str = "
+    SELECT messages.*,
+        (SELECT json_group_array(
+                    json_object('id', id, 'mediaType', media_type) ORDER BY position)
+         FROM message_images WHERE message_images.message_id = messages.id) AS images
+    FROM messages";
 
 impl Message {
     fn from_row(row: &Row) -> rusqlite::Result<Self> {
@@ -71,13 +83,9 @@ impl Message {
         let tool_input = tool_input
             .map(|text| serde_json::from_str(&text))
             .transpose()
-            .map_err(|error| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    0,
-                    rusqlite::types::Type::Text,
-                    Box::new(error),
-                )
-            })?;
+            .map_err(unreadable)?;
+        let images: String = row.get("images")?;
+        let images = serde_json::from_str(&images).map_err(unreadable)?;
         Ok(Self {
             id: row.get("id")?,
             chat_id: row.get("chat_id")?,
@@ -87,9 +95,16 @@ impl Message {
             tool_status: row.get("tool_status")?,
             tool_output: row.get("tool_output")?,
             proposal_id: row.get("proposal_id")?,
+            images,
             created_at: row.get("created_at")?,
         })
     }
+}
+
+// A column holding JSON that does not read as it should: the read fails, rather than showing the
+// message without it.
+fn unreadable(error: serde_json::Error) -> rusqlite::Error {
+    rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))
 }
 
 /// How a tool call ended, as [`Messages::finish_tool`] records it.
@@ -134,8 +149,9 @@ impl<'a> Messages<'a> {
             return Ok(None);
         }
         let message = self.db.connection().query_row(
+            // A new message has no images yet (Images::add).
             "INSERT INTO messages (id, chat_id, role, text, proposal_id, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6) RETURNING *",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6) RETURNING *, '[]' AS images",
             params![new_id(), chat_id, role, text, proposal_id, now()],
             Message::from_row,
         )?;
@@ -153,7 +169,7 @@ impl<'a> Messages<'a> {
     ) -> rusqlite::Result<Message> {
         self.db.connection().query_row(
             "INSERT INTO messages (id, chat_id, role, text, tool_input, tool_status, created_at)
-             VALUES (?1, ?2, 'tool', ?3, ?4, 'running', ?5) RETURNING *",
+             VALUES (?1, ?2, 'tool', ?3, ?4, 'running', ?5) RETURNING *, '[]' AS images",
             params![new_id(), chat_id, name, input.to_string(), now()],
             Message::from_row,
         )
@@ -174,8 +190,9 @@ impl<'a> Messages<'a> {
     /// A chat's messages, oldest first.
     pub fn for_chat(&self, chat_id: &str) -> rusqlite::Result<Vec<Message>> {
         let connection = self.db.connection();
-        let mut statement = connection
-            .prepare("SELECT * FROM messages WHERE chat_id = ?1 ORDER BY created_at, rowid")?;
+        let mut statement = connection.prepare(&format!(
+            "{SELECT_MESSAGE} WHERE chat_id = ?1 ORDER BY created_at, messages.rowid"
+        ))?;
         let rows = statement.query_map([chat_id], Message::from_row)?;
         rows.collect()
     }

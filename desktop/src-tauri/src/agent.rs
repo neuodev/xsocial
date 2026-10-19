@@ -399,6 +399,8 @@ pub struct Turn<'a> {
     pub system: &'a str,
     /// What the user wrote.
     pub prompt: &'a str,
+    /// The images the user sent with it, which Claude sees after the text.
+    pub images: &'a [Picture],
     /// The MCP config that gives Claude the app's tools, as JSON: the `xsocial --mcp` bridge
     /// (src/bridge.rs) into this running app.
     pub mcp_config: &'a str,
@@ -410,9 +412,10 @@ pub struct Turn<'a> {
 pub const SERVER: &str = "xsocial";
 
 /// The command-line arguments for one chat message. Like a question's ([`arguments`]): only the
-/// built-in tools that read the material, none of the user's settings, the prompt on stdin.
-/// Unlike it: the app's MCP server, every one of its tools allowed without asking, and a session
-/// that persists, so the next message continues the conversation.
+/// built-in tools that read the material, none of the user's settings, the prompt on stdin as one
+/// JSON message ([`input`]), so it can carry images. Unlike it: the app's MCP server, every one of
+/// its tools allowed without asking, and a session that persists, so the next message continues
+/// the conversation.
 pub fn turn_arguments(turn: &Turn) -> Vec<String> {
     let session = match turn.session {
         Session::Start(id) => ["--session-id", id],
@@ -420,7 +423,14 @@ pub fn turn_arguments(turn: &Turn) -> Vec<String> {
     };
     // One JSON event per line as it happens (each tool call, then the answer), which print mode
     // only streams with --verbose.
-    let streaming = ["--print", "--output-format", "stream-json", "--verbose"];
+    let streaming = [
+        "--print",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+    ];
     let allowed = format!("mcp__{SERVER}");
     let rest = [
         "--strict-mcp-config",
@@ -569,7 +579,7 @@ pub async fn reply(turn: &Turn<'_>, mut on_event: impl FnMut(Event)) -> Result<S
     };
     let stderr = converse(
         &turn_arguments(turn),
-        turn.prompt,
+        &input(turn.prompt, turn.images),
         turn.reading.workspace,
         hear,
     )
@@ -832,6 +842,7 @@ mod tests {
             engine,
             system: "You are the Xsocial agent.",
             prompt: "unused here",
+            images: &[],
             mcp_config: r#"{"mcpServers":{}}"#,
             reading: nothing(),
         };
@@ -843,6 +854,8 @@ mod tests {
             first,
             [
                 "--print",
+                "--input-format",
+                "stream-json",
                 "--output-format",
                 "stream-json",
                 "--verbose",

@@ -220,6 +220,7 @@ pub fn run() {
             commands::start_chat,
             commands::chat,
             commands::send_message,
+            commands::message_image,
             commands::delete_chat,
         ])
         .build(tauri::generate_context!())

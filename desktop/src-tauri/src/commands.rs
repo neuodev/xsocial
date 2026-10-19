@@ -30,13 +30,14 @@ use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Status as ProposalStatus};
 use crate::models::scrapes::{Scrape, Source};
 // Publora's LinkedIn connection, renamed apart from MCP's `Connection` above.
+use crate::images::Sent;
 use crate::models::schedules::Status as ScheduleStatus;
 use crate::models::settings::{Effort, ImportanceLevels, Model};
 use crate::models::tags::Tag;
 use crate::publora::Connection as Linkedin;
 use crate::state::{
-    ActivityCard, Added, Analytics, AppState, ChatView, Engage, Error, ProposalCard, ScheduleCard,
-    Status, Usage,
+    ActivityCard, Added, Analytics, AppState, ChatView, Engage, Error, MessageImage, ProposalCard,
+    ScheduleCard, Status, Usage, Writing,
 };
 use crate::transcript::Transcript;
 use crate::updates::Update;
@@ -120,16 +121,30 @@ pub async fn chat(state: State<'_, Arc<AppState>>, id: String) -> Result<Option<
     state.chat(&id)
 }
 
-/// Writes in a chat; the agent's answer arrives later, with a `monitor-changed` event.
+/// Writes in a chat, with the images the user sent, if any; the agent's answer arrives later,
+/// with a `monitor-changed` event.
 #[tauri::command]
 pub async fn send_message(
     state: State<'_, Arc<AppState>>,
     chat_id: String,
     text: String,
     proposal_id: Option<String>,
+    images: Vec<Sent>,
 ) -> Result<Message> {
-    // The window has no page open; only the extension's panel sends one.
-    state.send(&chat_id, &text, proposal_id.as_deref(), None)
+    let writing = Writing {
+        text,
+        proposal_id,
+        // The window has no page open; only the extension's panel sends one.
+        page: None,
+        images,
+    };
+    state.send(&chat_id, writing)
+}
+
+/// An image the user sent with a chat message, for the chat to show.
+#[tauri::command]
+pub async fn message_image(state: State<'_, Arc<AppState>>, id: String) -> Result<MessageImage> {
+    state.message_image(&id)
 }
 
 #[tauri::command]
