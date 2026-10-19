@@ -18,7 +18,7 @@ use crate::budget::{self, Day};
 use crate::db::{self, Database};
 use crate::engagement::{self, Revision};
 use crate::extension::{Extension, Versions};
-use crate::images::{self, Picture};
+use crate::images::{self, Picture, Sent};
 use crate::knowledge::{self, Knowledge};
 use crate::media::Media;
 use crate::models::activities::{Activity, FeedPage, FeedQuery, Importance, Kind as ActivityKind};
@@ -27,6 +27,7 @@ use crate::models::chats::Chat;
 use crate::models::engagements::{
     ByHand, Content, Engagement as Engaged, Source as EngagementSource, comment_id_of, post_id_of,
 };
+use crate::models::images::Image;
 use crate::models::leads::{Lead, Seen, canonical_url};
 use crate::models::links::Link;
 use crate::models::messages::{Message, Role};
@@ -289,6 +290,28 @@ pub struct ChatView {
     pub chat: Chat,
     pub messages: Vec<Message>,
     pub answering: bool,
+}
+
+/// What the user writes in a chat, with what it carries besides its text.
+#[derive(Debug, Default)]
+pub struct Writing {
+    pub text: String,
+    /// The proposal they asked to revise, given to the agent in full.
+    pub proposal_id: Option<String>,
+    /// The page open in Chrome, sent by the extension's panel for "@page" (src/page.rs).
+    pub page: Option<Page>,
+    /// The images they sent, as they arrived (src/images.rs, `receive`).
+    pub images: Vec<Sent>,
+}
+
+/// An image sent with a chat message, with its bytes, for the chat to show.
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageImage {
+    /// "image/jpeg", "image/png", "image/gif" or "image/webp".
+    pub media_type: String,
+    /// Its bytes, in base64: `data:{mediaType};base64,{data}` shows it.
+    pub data: String,
 }
 
 /// A proposal with the activity it answers, for showing them together. `activity` is `None`
@@ -1895,41 +1918,62 @@ impl AppState {
     /// revise it), the message carries it, shown as its card, and the agent is given all of it:
     /// the proposal, the activity it answers and the lead's notes. With a page (the extension's
     /// panel sends the one open in Chrome), the page is kept and the agent told it can read it
-    /// ([`Self::page`]). Refused while the agent is still answering the message before.
-    pub fn send(
-        &self,
-        chat_id: &str,
-        text: &str,
-        proposal_id: Option<&str>,
-        page: Option<Page>,
-    ) -> Result<Message, Error> {
+    /// ([`Self::page`]). With images, they are kept with the message, for the chat to show, and
+    /// the agent sees them. Refused while the agent is still answering the message before, and
+    /// for images Claude cannot take (src/images.rs, `receive`), before anything is kept.
+    pub fn send(&self, chat_id: &str, writing: Writing) -> Result<Message, Error> {
         if self.db.chats().get(chat_id)?.is_none() {
             return Err(Error(format!("no chat with id {chat_id}")));
         }
         if self.assistant.is_answering(chat_id) {
             return Err(Busy.into());
         }
-        let context = proposal_id
+        let context = writing
+            .proposal_id
+            .as_deref()
             .map(|id| self.proposal_context(id))
             .transpose()?;
-        let Some(message) = self
-            .db
-            .messages()
-            .add_with(chat_id, Role::User, text, proposal_id)?
+        let (pictures, kept): (Vec<Picture>, Vec<Image>) = images::receive(writing.images)
+            .map_err(Error)?
+            .into_iter()
+            .unzip();
+        let Some(mut message) = self.db.messages().add_with(
+            chat_id,
+            Role::User,
+            &writing.text,
+            writing.proposal_id.as_deref(),
+        )?
         else {
             return Err(Error("write something to send".to_string()));
         };
-        let mention = page.map(|page| page::mention(&self.pages.keep(page)));
+        message.images = self.db.images().add(&message.id, &kept)?;
+        let mention = writing
+            .page
+            .map(|page| page::mention(&self.pages.keep(page)));
         let prompt = [Some(message.text.clone()), context, mention]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
             .join("\n\n");
         self.assistant
-            .answer(chat_id, &prompt)
+            .answer(chat_id, &prompt, pictures)
             .map_err(Error::from)?;
         (self.notify)();
         Ok(message)
+    }
+
+    /// An image the user sent with a chat message, for the chat to show: its type and its bytes
+    /// in base64. Refused for an unknown id.
+    pub fn message_image(&self, id: &str) -> Result<MessageImage, Error> {
+        let image = self
+            .db
+            .images()
+            .get(id)?
+            .ok_or_else(|| Error(format!("no image with id {id}")))?;
+        Ok(MessageImage {
+            data: images::encode(&image),
+            media_type: image.media_type,
+        })
     }
 
     // Everything about a proposal the agent needs to revise it without looking it up: the
@@ -3451,12 +3495,31 @@ pub mod tests {
         assert!(view.messages.is_empty());
         assert!(!view.answering);
         assert_eq!(app.chats().unwrap().len(), 1);
+        let writing = |text: &str| Writing {
+            text: text.to_string(),
+            ..Writing::default()
+        };
         assert_eq!(
-            app.send(&chat.id, "   ", None, None).unwrap_err().0,
+            app.send(&chat.id, writing("   ")).unwrap_err().0,
             "write something to send"
         );
-        assert!(app.send("nope", "Hi", None, None).is_err());
-        assert!(app.send(&chat.id, "Revise it", Some("nope"), None).is_err());
+        assert!(app.send("nope", writing("Hi")).is_err());
+        let revise = Writing {
+            proposal_id: Some("nope".to_string()),
+            ..writing("Revise it")
+        };
+        assert!(app.send(&chat.id, revise).is_err());
+        // An image Claude cannot read is refused before the message is kept.
+        let drawing = Writing {
+            images: vec![Sent {
+                media_type: "image/svg+xml".to_string(),
+                data: "PHN2Zy8+".to_string(),
+            }],
+            ..writing("What is this?")
+        };
+        assert!(app.send(&chat.id, drawing).unwrap_err().0.contains("svg"));
+        assert!(app.chat(&chat.id).unwrap().unwrap().messages.is_empty());
+        assert!(app.message_image("nope").is_err());
         assert!(
             app.page("nope")
                 .unwrap_err()

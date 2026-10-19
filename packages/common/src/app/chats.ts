@@ -31,10 +31,22 @@ export const MessageSchema = z.strictObject({
 	toolOutput: z.string().nullable(),
 	// The proposal it carries, shown as its card.
 	proposalId: z.string().nullable(),
+	// The images the user sent with it, in order, without their bytes (read each with
+	// `MessageImageSchema`'s command or tool); none for any other message.
+	images: z.array(z.strictObject({ id: z.string(), mediaType: z.string() })),
 	createdAt: z.int(),
 });
 
 export type Message = z.infer<typeof MessageSchema>;
+
+// One image sent with a message, with its bytes in base64; mirrors `MessageImage` in
+// src-tauri/src/state.rs. `data:${mediaType};base64,${data}` shows it.
+export const MessageImageSchema = z.strictObject({
+	mediaType: z.string(),
+	data: z.string(),
+});
+
+export type MessageImage = z.infer<typeof MessageImageSchema>;
 
 // A chat with its messages, oldest first; mirrors `ChatView` in src-tauri/src/state.rs.
 export const ChatViewSchema = z.strictObject({

@@ -11,6 +11,7 @@ pub mod blocklist;
 pub mod chats;
 pub mod engagements;
 pub mod folders;
+pub mod images;
 pub mod leads;
 pub mod links;
 pub mod messages;
@@ -47,6 +48,10 @@ impl Database {
 
     pub fn folders(&self) -> folders::Folders<'_> {
         folders::Folders::new(self)
+    }
+
+    pub fn images(&self) -> images::Images<'_> {
+        images::Images::new(self)
     }
 
     pub fn leads(&self) -> leads::Leads<'_> {

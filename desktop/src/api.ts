@@ -621,8 +621,9 @@ export const api = {
 	chat: (id: string) => call(ChatViewSchema.nullable(), "chat", { id }),
 	// The agent's answer arrives later, with the `monitor-changed` event.
 	// With `proposalId`, the message carries that proposal and the agent is given all of it.
+	// The composer sends no images yet: none.
 	sendMessage: (message: { chatId: string; text: string; proposalId: string | null }) =>
-		call(MessageSchema, "send_message", message),
+		call(MessageSchema, "send_message", { ...message, images: [] }),
 	deleteChat: (id: string) => call(z.boolean(), "delete_chat", { id }),
 };
 

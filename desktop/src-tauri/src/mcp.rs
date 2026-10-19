@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::engagement::Revision;
 use crate::extension::Versions;
+use crate::images::Sent;
 use crate::media::Media;
 use crate::models::activities::{FeedPage, FeedQuery, Importance, Kind};
 use crate::models::blocklist::Blocked;
@@ -43,7 +44,8 @@ use crate::page::{self, Page, Within};
 use crate::publora::Connection as Linkedin;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, BlockedAdded, ChatView, Engage, Error, LeadViews,
-    Notified, ProposalCard, RunDetails, ScheduleCard, ShownReply, Status, Usage, Viewer,
+    MessageImage, Notified, ProposalCard, RunDetails, ScheduleCard, ShownReply, Status, Usage,
+    Viewer, Writing,
 };
 use crate::updates::Update;
 use crate::{channel, ipc, knowledge};
@@ -657,6 +659,16 @@ pub struct SendArgs {
     pub proposal_id: Option<String>,
     /// The page open in Chrome as the user wrote, for the agent to read with the page tools.
     pub page: Option<Page>,
+    /// The images the user sent with it, at most 10, each at most 700 KB; none when left out.
+    #[serde(default)]
+    pub images: Vec<Sent>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MessageImageArgs {
+    /// The image's id, from its message's `images`.
+    pub image_id: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1833,7 +1845,20 @@ impl Server {
     }
 
     #[tool(
-        description = "Writes in a chat; the agent answers in the background, its tool calls and its answer arriving in get_chat as they come. Refused while it is still answering the message before."
+        description = "One image the user sent with a chat message, for the chat to show: its type and its bytes in base64."
+    )]
+    async fn get_message_image(
+        &self,
+        Parameters(args): Parameters<MessageImageArgs>,
+    ) -> Result<Json<MessageImage>, String> {
+        self.state
+            .message_image(&args.image_id)
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "Writes in a chat, with the images the user sent, if any; the agent answers in the background, its tool calls and its answer arriving in get_chat as they come. Refused while it is still answering the message before, and for an image the agent cannot take."
     )]
     async fn send_message(
         &self,
@@ -1842,9 +1867,12 @@ impl Server {
         self.state
             .send(
                 &args.chat_id,
-                &args.text,
-                args.proposal_id.as_deref(),
-                args.page,
+                Writing {
+                    text: args.text,
+                    proposal_id: args.proposal_id,
+                    page: args.page,
+                    images: args.images,
+                },
             )
             .map(Json)
             .map_err(message)
@@ -2060,11 +2088,12 @@ mod tests {
         (names, started)
     }
 
-    const CHAT_TOOLS: [&str; 5] = [
+    const CHAT_TOOLS: [&str; 6] = [
         "list_chats",
         "start_chat",
         "get_chat",
         "send_message",
+        "get_message_image",
         "delete_chat",
     ];
 
