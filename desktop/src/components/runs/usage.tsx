@@ -2,7 +2,7 @@ import { Chart, Notice, Pill, type Series, Skeleton } from "@xsocial/ui";
 import { useState } from "react";
 
 // The answer's type, renamed apart from this screen's Usage component.
-import { api, type Usage as Report, type Source, type SourceUsage } from "@/api";
+import { api, type Usage as Report, type ResearchDay, type Source, type SourceUsage } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { total } from "@/cost";
 import { calendarDay, count, dollars } from "@/format";
@@ -11,17 +11,22 @@ import { type Loaded, useCommand } from "@/hooks/command";
 // How far back the chart looks.
 const DAYS = 30;
 
-const SOURCES: { source: Source; label: string }[] = [
+// What the pills show: a source the runs collect, or the research the agent ran on profiles.
+type Shown = Source | "research";
+
+const SOURCES: { source: Shown; label: string }[] = [
 	{ source: "posts", label: "Posts" },
 	{ source: "comments", label: "Comments" },
+	{ source: "research", label: "Research" },
 ];
 
 // What runs spent on Apify over the last 30 days, one source at a time: the items used each day
 // against the day's budget, and what the runs would have collected without one. Demand above the
-// budget means activity was missed, and the budget in Settings is worth raising.
+// budget means activity was missed, and the budget in Settings is worth raising. Research, which
+// the agent runs on a profile when the user asks, has no budget: its pill charts how many a day.
 export function Usage() {
 	const [usage] = useCommand(() => api.usage(DAYS));
-	const [source, setSource] = useState<Source>("posts");
+	const [source, setSource] = useState<Shown>("posts");
 
 	return (
 		<section className="flex flex-col gap-4 rounded-md border border-hairline bg-canvas-elevated p-5">
@@ -48,9 +53,10 @@ export function Usage() {
 }
 
 // The chosen source's numbers, chart and warning, once loaded.
-function UsageBody({ usage, source }: { usage: Loaded<Report>; source: Source }) {
+function UsageBody({ usage, source }: { usage: Loaded<Report>; source: Shown }) {
 	if (usage.state === "loading") return <Skeleton className="h-60 w-full" label="Loading usage" />;
 	if (usage.state === "failed") return <Unavailable what="the usage" />;
+	if (source === "research") return <Research days={usage.data.research} />;
 	const shown = usage.data[source];
 	if (!shown.enabled && total(shown.days).used === 0) return <Off />;
 	return (
@@ -59,6 +65,52 @@ function UsageBody({ usage, source }: { usage: Loaded<Report>; source: Source })
 			<UsageChart usage={shown} />
 			<Missed usage={shown} source={source} />
 		</>
+	);
+}
+
+// The research the agent ran over the period: how many, the items they returned and what they
+// cost, then how many a day. For example: "4 researches · 61 items · $0.21 charged".
+function Research({ days }: { days: ResearchDay[] }) {
+	const researches = days.reduce((sum, day) => sum + day.researches, 0);
+	const returned = days.reduce((sum, day) => sum + day.returned, 0);
+	const costUsd = days.reduce((sum, day) => sum + day.costUsd, 0);
+	if (researches === 0) return <NoResearch />;
+	const series: Series[] = [
+		{
+			name: "Researches",
+			values: days.map((day) => day.researches),
+			style: "area",
+			tone: "link",
+		},
+	];
+	return (
+		<>
+			<p className="text-body-md text-body">
+				<span className="text-heading-md text-ink tabular-nums">{count(researches)}</span>{" "}
+				{plural(researches)} · {count(returned)} items · {dollars(costUsd)} charged
+			</p>
+			<Chart
+				label="Profiles the agent researched a day"
+				labels={days.map((day) => calendarDay(day.date))}
+				series={series}
+				format={count}
+			/>
+		</>
+	);
+}
+
+// "research" for one, "researches" for more.
+function plural(researches: number): string {
+	if (researches === 1) return "research";
+	return "researches";
+}
+
+// No research in the period: say how to run one.
+function NoResearch() {
+	return (
+		<p className="py-12 text-center text-body-md text-mute">
+			No research yet. Ask Xsocial to research a LinkedIn profile.
+		</p>
 	);
 }
 
