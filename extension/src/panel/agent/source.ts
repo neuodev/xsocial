@@ -1,10 +1,16 @@
-import { type AgentSource, toast } from "@xsocial/ui";
+import { type AgentSource, type Mention, mentions, toast } from "@xsocial/ui";
+import { useMemo } from "react";
 
 import type { Desktop } from "@/desktop";
+import { capture, type Page } from "@/page";
 import { isWebPage } from "@/panel/agent/links";
 import { ProposalInChat } from "@/panel/agent/proposal";
 import { blocked, desktop } from "@/panel/connection";
+import { activeTab, type Tab, useActiveTab } from "@/panel/tab";
 import { updateAdvice } from "@/versions";
+
+// The mention that sends the page beside the panel with a message: "Who is @page about?".
+const PAGE = "page";
 
 // How often an open agent reads its chat again. The desktop window hears of each change as it
 // happens; the panel has no such event, so it asks: often enough that the agent's tool calls and
@@ -33,13 +39,43 @@ async function openLink(url: string): Promise<void> {
 	await chrome.tabs.create({ url });
 }
 
+// The page beside the panel, read as the message is sent, for a message that mentions "@page";
+// null for one that does not. Fails, saying why, when there is no page or it cannot be read, so
+// the message is not sent without the page it is about.
+async function attached(text: string): Promise<Page | null> {
+	if (!mentions(text, PAGE)) return null;
+	const tab = await activeTab();
+	if (tab.id === undefined) throw new Error("There is no page beside the panel to send");
+	return capture(tab.id);
+}
+
+// "@page", named by the tab beside the panel, kept current as the user moves between tabs.
+function useMentions(): Mention[] {
+	const tab = useActiveTab();
+	return useMemo(() => [{ name: PAGE, detail: named(tab) }], [tab]);
+}
+
+// What the composer calls the page: its title, else its address; null until the tab is read.
+//   { title: "Jane Doe | LinkedIn", url: "https://…" } → "Jane Doe | LinkedIn"
+//   { title: "", url: "https://example.com/" }        → "https://example.com/"
+function named(tab: Tab | null): string | null {
+	if (tab === null) return null;
+	if (tab.title) return tab.title;
+	if (tab.url) return tab.url;
+	return null;
+}
+
 // The agent's chats as the panel reaches them: the desktop app's chat tools, read again every
-// REFRESH_EVERY while the agent is open, with what goes wrong in a toast, as in the window.
+// REFRESH_EVERY while the agent is open, with what goes wrong in a toast, as in the window. A
+// message that mentions "@page" carries the page beside the panel.
 export const SOURCE: AgentSource = {
 	chats: async () => (await app()).chats(),
 	startChat: async () => (await app()).startChat(),
 	chat: async (chatId) => (await app()).chat(chatId),
-	sendMessage: async (message) => (await app()).sendMessage(message),
+	sendMessage: async (message) => {
+		const page = await attached(message.text);
+		return (await app()).sendMessage({ ...message, page });
+	},
 	deleteChat: async (chatId) => (await app()).deleteChat(chatId),
 	openLink,
 	onChange: (listener) => {
@@ -48,4 +84,5 @@ export const SOURCE: AgentSource = {
 	},
 	report: toast,
 	Proposal: ProposalInChat,
+	useMentions,
 };

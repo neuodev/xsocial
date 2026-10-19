@@ -8,8 +8,8 @@ import { safeAsync } from "@xsocial/common";
 // shares the page's DOM but not its JavaScript, so LinkedIn's scripts cannot see it run, and
 // it only reads, so the DOM is left as it was.
 //
-// Null when the tab is not a LinkedIn page (the extension has no access to other sites), or
-// has closed.
+// Null when Chrome keeps extensions out of the tab (chrome:// pages), or it has closed; its
+// callers only read LinkedIn pages.
 //
 //   await snapshot(42)
 //   → { url: "https://www.linkedin.com/in/jane/", title: "Jane Doe | LinkedIn",

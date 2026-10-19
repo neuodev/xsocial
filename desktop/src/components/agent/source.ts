@@ -1,5 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
-import type { AgentSource } from "@xsocial/ui";
+import type { AgentSource, Mention } from "@xsocial/ui";
 
 import { api } from "@/api";
 import { ProposalInChat } from "@/components/agent/proposal";
@@ -26,4 +26,9 @@ export const SOURCE: AgentSource = {
 	},
 	report: toast,
 	Proposal: ProposalInChat,
+	// The window has no page beside it to mention.
+	useMentions: () => NONE,
 };
+
+// The same empty list on every render, so nothing reading it re-renders for a new one.
+const NONE: Mention[] = [];

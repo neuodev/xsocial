@@ -158,7 +158,7 @@ export function nameFromTitle(title: string): string | null {
 // extension's isolated world, which only reads the DOM. It cannot reach this module's helpers,
 // so it gathers the raw strings for `person`: each link to LinkedIn, the person route of the
 // closest block around it that has one, and that block's name, title and location. Null when the
-// tab is not on Apollo (the extension has no access to it) or has closed.
+// tab cannot be read or has closed; its callers only read Apollo person pages.
 export async function read(tabId: number): Promise<Page | null> {
 	const injected = await safeAsync(() =>
 		chrome.scripting.executeScript({

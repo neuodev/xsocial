@@ -25,7 +25,9 @@ commit scope.
   profile in the current tab, or the LinkedIn profile an Apollo person page links to, is a lead
   and adds it, and lists the activities waiting for the user's review, each with Claude's
   proposal, its schedules and engagements, to act on by hand on LinkedIn and mark done
-  (`src/panel/review/`), talking MCP to the desktop app through Chrome's native messaging
+  (`src/panel/review/`), and opens the Xsocial agent's chats, sending the page open beside it
+  (any site) with a message that mentions `@page` (`src/page.ts`), for the agent to read
+  through the page tools (`desktop/src-tauri/src/page.rs`); talking MCP to the desktop app through Chrome's native messaging
   (`desktop/src-tauri/src/chrome.rs`). Its settings page (the gear) can turn on auto-add, which
   makes the service worker add each such person as you open their page (`src/visit.ts`). Its service worker records the
   requests LinkedIn tabs make through `chrome.webRequest` (what was sent and the status; Chrome
