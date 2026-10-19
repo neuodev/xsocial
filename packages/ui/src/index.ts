@@ -3,8 +3,10 @@
 // varies as props (the agent, its `AgentSource`) and knows nothing of either app.
 //
 // The styles come separately, once, from the app's entry: `import "@xsocial/ui/styles.css"`.
+
+export { mentions } from "@/agent/mentions";
 export { AgentIcon, AgentPanel, type AgentState, CLOSED } from "@/agent/panel";
-export { type AgentSource, type Loaded, useLoad } from "@/agent/source";
+export { type AgentSource, type Loaded, type Mention, useLoad } from "@/agent/source";
 export { Avatar } from "@/avatar";
 export { Button, IconButton } from "@/button";
 export { Chart, type Series } from "@/chart";

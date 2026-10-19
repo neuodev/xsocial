@@ -36,7 +36,15 @@ export type AgentSource = {
 	report: (error: string) => void;
 	// A proposal a message carries, as its card in the app it is shown in.
 	Proposal: ComponentType<{ proposalId: string }>;
+	// A hook: what the user can point the agent to with "@" and a name in a message (mentions.ts),
+	// kept current as what they refer to changes. The extension's panel offers "@page", the page
+	// open beside it, which it sends with the message; the window offers none.
+	useMentions: () => Mention[];
 };
+
+// Something a message can mention: its name, what follows "@" ("page"), and what it refers to
+// now, as the composer names it ("Jane Doe | LinkedIn"); null while that is not known.
+export type Mention = { name: string; detail: string | null };
 
 const SourceContext = createContext<AgentSource | null>(null);
 

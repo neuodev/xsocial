@@ -15,6 +15,7 @@ import { z } from "zod";
 import { channelFor } from "@/channel";
 import type { Engaged } from "@/engaged";
 import type { Notified } from "@/notifications";
+import type { Page } from "@/page";
 import type { ShownReply } from "@/seen";
 import type { Viewer } from "@/viewers";
 
@@ -228,11 +229,13 @@ export type Desktop = {
 	startChat: () => Promise<Chat>;
 	// A chat with its messages, and whether the agent is answering in it; null for an unknown id.
 	chat: (chatId: string) => Promise<ChatView | null>;
-	// Writes in a chat; the agent answers in the background, its answer arriving in `chat`.
+	// Writes in a chat; the agent answers in the background, its answer arriving in `chat`. With
+	// `page`, the page open beside the panel (page.ts), which the agent can read.
 	sendMessage: (message: {
 		chatId: string;
 		text: string;
 		proposalId: string | null;
+		page: Page | null;
 	}) => Promise<Message>;
 	deleteChat: (chatId: string) => Promise<boolean>;
 };

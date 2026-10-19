@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 
-// The tab the panel sits beside: the active tab of the panel's window. Chrome only gives the
-// extension the URL and title of LinkedIn and Apollo tabs (its host permissions), so on any
-// other site both are undefined. `id` is Chrome's, for reading the page (snapshot.ts); undefined only when
-// the window has no tab.
+// The tab the panel sits beside: the active tab of the panel's window. The extension may read any
+// site (its host permissions, for "@page" in a message to the agent), so Chrome gives the URL and
+// title of every tab but its own pages' (chrome://…), where both are undefined. `id` is Chrome's,
+// for reading the page (snapshot.ts, page.ts); undefined only when the window has no tab.
 export type Tab = { id: number | undefined; url: string | undefined; title: string | undefined };
 
-async function activeTab(): Promise<Tab> {
+export async function activeTab(): Promise<Tab> {
 	const tab = (await chrome.tabs.query({ active: true, currentWindow: true })).at(0);
 	return { id: tab?.id, url: tab?.url, title: tab?.title };
 }
