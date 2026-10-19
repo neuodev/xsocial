@@ -1,4 +1,14 @@
-import { AgentPanel, type AgentState, CLOSED, IconButton, Logo, Pill, Toasts } from "@xsocial/ui";
+import {
+	AgentContext,
+	AgentPanel,
+	type AgentState,
+	CLOSED,
+	IconButton,
+	Logo,
+	Pill,
+	Toasts,
+	useAsk,
+} from "@xsocial/ui";
 import { Settings as Gear } from "lucide-react";
 import { useState } from "react";
 
@@ -29,41 +39,45 @@ const PILLS: { view: View; label: string }[] = [
 // The side panel: the Xsocial header, the nav, then the view picked. It opens on the page beside
 // it, as it always did; the gear opens the settings and closes them again. The Xsocial agent is
 // within reach over every view, as in the desktop window: the round button in the bottom corner
-// opens the same chats. The view keeps room under it (`pb-20`) for that button, so it never
+// opens the same chats, and any view can open it on a draft (`useAgent`), as a review card's
+// "Revise with Xsocial" does. The view keeps room under it (`pb-20`) for that button, so it never
 // hides the end of the view.
 export function App() {
 	const [view, setView] = useState<View>("page");
 	const [agent, setAgent] = useState<AgentState>(CLOSED);
+	const ask = useAsk(setAgent);
 	return (
-		<div className="flex min-h-screen flex-col">
-			<header className="flex flex-col gap-3 border-b border-hairline px-4 py-3">
-				<div className="flex items-center gap-2">
-					<Logo />
-					<DevLabel />
-					<IconButton
-						label="Settings"
-						icon={<Gear className="size-4" aria-hidden="true" />}
-						onClick={() => setView(view === "settings" ? "page" : "settings")}
-						className="ml-auto"
-					/>
-				</div>
-				<nav className="flex gap-2">
-					{PILLS.map((pill) => (
-						<Pill
-							key={pill.view}
-							label={pill.label}
-							active={pill.view === view}
-							onClick={() => setView(pill.view)}
+		<AgentContext.Provider value={ask}>
+			<div className="flex min-h-screen flex-col">
+				<header className="flex flex-col gap-3 border-b border-hairline px-4 py-3">
+					<div className="flex items-center gap-2">
+						<Logo />
+						<DevLabel />
+						<IconButton
+							label="Settings"
+							icon={<Gear className="size-4" aria-hidden="true" />}
+							onClick={() => setView(view === "settings" ? "page" : "settings")}
+							className="ml-auto"
 						/>
-					))}
-				</nav>
-			</header>
-			<main className="flex-1 p-4 pb-20">
-				<Body view={view} closeSettings={() => setView("page")} />
-			</main>
-			<AgentPanel source={SOURCE} state={agent} onChange={setAgent} />
-			<Toasts />
-		</div>
+					</div>
+					<nav className="flex gap-2">
+						{PILLS.map((pill) => (
+							<Pill
+								key={pill.view}
+								label={pill.label}
+								active={pill.view === view}
+								onClick={() => setView(pill.view)}
+							/>
+						))}
+					</nav>
+				</header>
+				<main className="flex-1 p-4 pb-20">
+					<Body view={view} closeSettings={() => setView("page")} />
+				</main>
+				<AgentPanel source={SOURCE} state={agent} onChange={setAgent} />
+				<Toasts />
+			</div>
+		</AgentContext.Provider>
 	);
 }
 

@@ -1,11 +1,10 @@
-import { Button, IconButton, Skeleton } from "@xsocial/ui";
+import { Button, IconButton, Skeleton, useAgent } from "@xsocial/ui";
 import { Pencil, Sparkles, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
 import { api, attempt, type Lead, type Note } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { leadLabel } from "@/format";
-import { useAgent } from "@/hooks/agent";
 import { type Loaded, useCommand } from "@/hooks/command";
 
 // What the user taught Claude about engaging with a lead, under their row: every proposal for

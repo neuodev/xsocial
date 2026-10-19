@@ -9,7 +9,17 @@ import {
 	type Response,
 	type Schedule,
 } from "@xsocial/common";
-import { Avatar, Clamped, IconButton, Labels, Notice, REACTION_LOOKS } from "@xsocial/ui";
+import {
+	AgentIcon,
+	Avatar,
+	Clamped,
+	IconButton,
+	Labels,
+	Notice,
+	REACTION_LOOKS,
+	revisionDraft,
+	useAgent,
+} from "@xsocial/ui";
 import { ArrowRight, Check, Copy, MessageSquare, Repeat2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
@@ -32,7 +42,7 @@ type CardProps = {
 
 // One activity to review, as a to-do for the user on LinkedIn, read top to bottom:
 //
-//   (avatar) Jane Doe · Posted 12 Oct 2026, 09:14            [→] [✓]
+//   (avatar) Jane Doe · Posted 12 Oct 2026, 09:14        [✦] [→] [✓]
 //   [High] [Funding]: how much it matters and its tags, when it has any
 //   the post (or the comment, under the post it is on)
 //   what it is about, in a line or two
@@ -41,8 +51,9 @@ type CardProps = {
 //   ─ Scheduled: what the app will send for it
 //   ─ Done on LinkedIn: what was done, by whom
 //
-// The icons open the post in the tab beside the panel, and settle the activity, taking it off
-// the list.
+// The icons open the agent on a new chat about the proposal, to revise it together (as the
+// desktop window's "Revise with Xsocial" does), open the post in the tab beside the panel, and
+// settle the activity, taking it off the list.
 export function Card({ card, settle }: CardProps) {
 	const { activity } = card;
 	const [error, setError] = useState<string | null>(null);
@@ -58,6 +69,7 @@ export function Card({ card, settle }: CardProps) {
 		<li className="flex flex-col gap-3 rounded-md border border-hairline bg-canvas-elevated p-4">
 			<div className="flex items-start gap-2">
 				<Lead activity={activity} />
+				<Revise card={card} />
 				<Open url={postUrl(activity)} label={TO_POST} hint={IN_THIS_TAB} />
 				<IconButton
 					label="Settled"
@@ -76,6 +88,27 @@ export function Card({ card, settle }: CardProps) {
 			<Engaged engagements={card.engagements} responses={card.responses} />
 			<Failure error={error} />
 		</li>
+	);
+}
+
+// Opens the agent on a new chat with the proposal attached and a line naming it in the box, for
+// the user to say what to change: "Let's revise the suggested comments on Jane Doe's post from
+// Oct 9. ". Nothing for an activity Claude has proposed nothing for.
+function Revise({ card }: { card: ActivityCard }) {
+	const ask = useAgent();
+	const { activity, proposal } = card;
+	if (proposal === null) return null;
+	const lead = activity.leadName ?? activity.leadUrl;
+	return (
+		<IconButton
+			label="Revise with Xsocial"
+			hint="Opens a chat with Xsocial about this suggestion, to rewrite its comments."
+			icon={<AgentIcon />}
+			tone="outline"
+			onClick={() =>
+				ask({ draft: revisionDraft({ proposal, activity, lead }), proposalId: proposal.id })
+			}
+		/>
 	);
 }
 
