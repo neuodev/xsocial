@@ -1,8 +1,8 @@
 import type { ChatView, Message } from "@xsocial/common";
-import { ArrowUp } from "lucide-react";
+import { ArrowUp, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { complete, mentioned, type Run, runs, type Typed, typing, written } from "@/agent/mentions";
+import { cut, type Typed, typing } from "@/agent/mentions";
 import { attempt, type Mention, useLoad, useSource } from "@/agent/source";
 import { ToolCall } from "@/agent/tool";
 import { Unavailable } from "@/agent/unavailable";
@@ -47,10 +47,10 @@ function NewChat({
 }) {
 	const source = useSource();
 
-	async function send(text: string) {
+	async function send(text: string, mentions: string[]) {
 		return attempt(source, async () => {
 			const chat = await source.startChat();
-			await source.sendMessage({ chatId: chat.id, text, proposalId });
+			await source.sendMessage({ chatId: chat.id, text, proposalId, mentions });
 			onStarted(chat.id);
 		});
 	}
@@ -58,7 +58,7 @@ function NewChat({
 	return (
 		<>
 			<div className="flex flex-1 flex-col justify-end gap-2 overflow-y-auto p-4">
-				<Opening proposalId={proposalId} onPick={send} />
+				<Opening proposalId={proposalId} onPick={(text) => send(text, [])} />
 			</div>
 			<Composer draft={draft} answering={false} onSend={send} />
 		</>
@@ -110,8 +110,8 @@ function Existing({ chatId, draft }: { chatId: string; draft: string }) {
 	const source = useSource();
 	const view = useLoad(() => source.chat(chatId), chatId);
 
-	async function send(text: string) {
-		return attempt(source, () => source.sendMessage({ chatId, text, proposalId: null }));
+	async function send(text: string, mentions: string[]) {
+		return attempt(source, () => source.sendMessage({ chatId, text, proposalId: null, mentions }));
 	}
 
 	if (view.state === "loading") return <ChatSkeleton />;
@@ -130,9 +130,6 @@ function Existing({ chatId, draft }: { chatId: string; draft: string }) {
 function Messages({ view }: { view: ChatView }) {
 	const end = useRef<HTMLDivElement>(null);
 	const count = view.messages.length;
-	const names = useSource()
-		.useMentions()
-		.map((mention) => mention.name);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: scrolls when a message or the typing line is added.
 	useEffect(() => {
 		end.current?.scrollIntoView({ block: "end" });
@@ -141,7 +138,7 @@ function Messages({ view }: { view: ChatView }) {
 	return (
 		<div className="flex flex-1 flex-col gap-3 overflow-y-auto p-4">
 			{view.messages.map((message) => (
-				<Bubble key={message.id} message={message} names={names} />
+				<Bubble key={message.id} message={message} />
 			))}
 			<Typing answering={view.answering} />
 			<div ref={end} />
@@ -150,20 +147,21 @@ function Messages({ view }: { view: ChatView }) {
 }
 
 // One message, by who it is from: the user's on a soft grey block at the end of the line, under
-// the card of the proposal it carries; a tool the agent called as a line with its status, which
-// opens to what it was given, and the card of the proposal it read or rewrote; the agent's answer
-// as formatted Markdown; why it could not answer in the error red. Text in any language lays
-// itself out.
-function Bubble({ message, names }: { message: Message; names: string[] }) {
+// the card of the proposal it carries and the chip of the page it carried; a tool the agent called
+// as a line with its status, which opens to what it was given, and the card of the proposal it
+// read or rewrote; the agent's answer as formatted Markdown; why it could not answer in the error
+// red. Text in any language lays itself out.
+function Bubble({ message }: { message: Message }) {
 	if (message.role === "user") {
 		return (
 			<div className="flex flex-col gap-2">
 				<Carried proposalId={message.proposalId} />
+				<SentPage page={message.page} />
 				<p
 					dir="auto"
 					className="max-w-[85%] self-end whitespace-pre-wrap rounded-md bg-hairline-soft px-3 py-2 text-body-md text-ink"
 				>
-					<Written text={message.text} names={names} />
+					{message.text}
 				</p>
 			</div>
 		);
@@ -182,19 +180,14 @@ function Bubble({ message, names }: { message: Message; names: string[] }) {
 	return <Answer text={message.text} />;
 }
 
-// What the user wrote, each mention of what the app offers (`names`) in the accent blue, as in
-// the box.
-function Written({ text, names }: { text: string; names: string[] }) {
-	return runs(text, names).map((run, index) => (
-		// The runs never move, so their place in the text is their key.
-		// biome-ignore lint/suspicious/noArrayIndexKey: runs are fixed for a given text.
-		<WrittenRun key={index} run={run} />
-	));
-}
-
-function WrittenRun({ run }: { run: Run }) {
-	if ("mention" in run) return <span className="font-medium text-link">@{run.mention}</span>;
-	return run.text;
+// The page a message carried, as the chip it had in the box: its title, at the end of the line.
+function SentPage({ page }: { page: Message["page"] }) {
+	if (page === null) return null;
+	return (
+		<div className="flex max-w-[85%] self-end">
+			<Chip label={page.title} />
+		</div>
+	);
 }
 
 // The agent's answer, its links opened by the app.
@@ -225,10 +218,10 @@ function Typing({ answering }: { answering: boolean }) {
 // chat takes one message at a time. Starts with the draft the panel was opened with, if any.
 //
 // Where the app offers mentions (the source's `useMentions`), "@" opens a menu of them above the
-// box, narrowed as the name is typed: Enter or Tab writes the one picked with what it refers to
-// ("@page: Jane Doe | LinkedIn"), the arrows move between them, Escape closes it. A mention the
-// text holds without naming what goes with the message (typed by hand, or the tab changed since)
-// shows as a chip above the text that does.
+// box, narrowed as the name is typed: Enter or Tab attaches the one highlighted, the arrows move
+// between them, Escape closes it. An attached mention leaves the text, which keeps only what the
+// user wrote, and shows as a chip above it, naming what it refers to ("Jane Doe | LinkedIn"), with
+// a cross to take it off; it goes with the message, and the chips clear once it is sent.
 function Composer({
 	draft,
 	answering,
@@ -236,39 +229,49 @@ function Composer({
 }: {
 	draft: string;
 	answering: boolean;
-	onSend: (text: string) => Promise<boolean>;
+	onSend: (text: string, mentions: string[]) => Promise<boolean>;
 }) {
 	const offered = useSource().useMentions();
 	const [text, setText] = useState(draft);
 	const [caret, setCaret] = useState(draft.length);
+	// The names of the mentions attached, in the order picked.
+	const [attached, setAttached] = useState<string[]>([]);
 	// The "@" whose menu Escape closed, by where it is, so it stays closed until another is typed.
 	const [dismissed, setDismissed] = useState<number | null>(null);
-	const [picked, setPicked] = useState(0);
+	const [highlighted, setHighlighted] = useState(0);
 	const input = useRef<HTMLTextAreaElement>(null);
 	const empty = text.trim() === "";
 	useGrow(input, text);
 	const moveCaret = useCaret(input, text);
 
 	const at = typing(text, caret);
-	const choices = choicesFor(offered, at, dismissed);
-	const choice = choices.at(Math.min(picked, choices.length - 1));
+	const choices = choicesFor({ offered, attached, at, dismissed });
+	const choice = choices.at(Math.min(highlighted, choices.length - 1));
 
 	async function send() {
 		if (empty || answering) return;
-		if (await onSend(text)) setText("");
+		if (!(await onSend(text, attached))) return;
+		setText("");
+		setAttached([]);
 	}
 
 	function write(next: string, nextCaret: number) {
 		setText(next);
 		setCaret(nextCaret);
-		setPicked(0);
+		setHighlighted(0);
 	}
 
 	function pick(mention: Mention) {
 		if (at === null) return;
-		const completed = complete({ text, at, caret, mention: written(mention) });
-		write(completed.text, completed.caret);
-		moveCaret(completed.caret);
+		const left = cut({ text, at, caret });
+		write(left.text, left.caret);
+		moveCaret(left.caret);
+		setAttached([...attached, mention.name]);
+	}
+
+	function detach(name: string) {
+		setAttached(attached.filter((other) => other !== name));
+		input.current?.focus();
 	}
 
 	// The menu's keys while it is open; false for a key it leaves to the text area.
@@ -276,7 +279,7 @@ function Composer({
 		if (choice === undefined || at === null) return false;
 		if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 			const step = event.key === "ArrowDown" ? 1 : choices.length - 1;
-			setPicked((picked + step) % choices.length);
+			setHighlighted((highlighted + step) % choices.length);
 			return true;
 		}
 		if (event.key === "Escape") {
@@ -312,8 +315,8 @@ function Composer({
 				send();
 			}}
 		>
-			<MentionMenu choices={choices} picked={choice} onPick={pick} />
-			<References offered={offered} text={text} />
+			<MentionMenu choices={choices} highlighted={choice} onPick={pick} />
+			<Attached offered={offered} attached={attached} onDetach={detach} />
 			<textarea
 				ref={input}
 				aria-label="Message the Xsocial agent"
@@ -348,16 +351,28 @@ function placeholder(offered: Mention[]): string {
 	return "Reply… type @ to mention";
 }
 
-// The mentions the menu offers for the one being typed: those whose name starts with what follows
-// the "@" so far; none when no mention is being typed, or Escape closed its menu.
-//   "@" → all; "@pa" → page; "@x" → none
-function choicesFor(offered: Mention[], at: Typed | null, dismissed: number | null): Mention[] {
+// The mentions the menu offers for the one being typed: those not attached yet whose name starts
+// with what follows the "@" so far; none when no mention is being typed, or Escape closed its menu.
+//   "@" → all; "@pa" → page; "@pa" with page attached → none; "@x" → none
+function choicesFor({
+	offered,
+	attached,
+	at,
+	dismissed,
+}: {
+	offered: Mention[];
+	attached: string[];
+	at: Typed | null;
+	dismissed: number | null;
+}): Mention[] {
 	if (at === null || at.start === dismissed) return [];
-	return offered.filter((mention) => mention.name.startsWith(at.query));
+	return offered.filter(
+		(mention) => !attached.includes(mention.name) && mention.name.startsWith(at.query),
+	);
 }
 
 // Puts the caret where it is asked once the text it goes in has rendered: a mention picked from
-// the menu leaves it after the mention, rather than at the end of the text.
+// the menu leaves it where the "@" was, rather than at the end of the text.
 function useCaret(input: React.RefObject<HTMLTextAreaElement | null>, text: string) {
 	const pending = useRef<number | null>(null);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: places the caret once the new text is in.
@@ -377,11 +392,11 @@ function useCaret(input: React.RefObject<HTMLTextAreaElement | null>, text: stri
 // to now, the one Enter picks marked. Pressing keeps the focus in the text area.
 function MentionMenu({
 	choices,
-	picked,
+	highlighted,
 	onPick,
 }: {
 	choices: Mention[];
-	picked: Mention | undefined;
+	highlighted: Mention | undefined;
 	onPick: (mention: Mention) => void;
 }) {
 	if (choices.length === 0) return null;
@@ -394,7 +409,7 @@ function MentionMenu({
 				<MentionChoice
 					key={mention.name}
 					mention={mention}
-					picked={mention === picked}
+					picked={mention === highlighted}
 					onPick={onPick}
 				/>
 			))}
@@ -434,30 +449,62 @@ function Detail({ detail }: { detail: string | null }) {
 	return <span className="min-w-0 truncate text-body-sm text-mute">{detail}</span>;
 }
 
-// A chip for each mention the text holds, of those offered, whose text does not already name what
-// goes with the message: "Ask @page" or "Ask @page: Acme | LinkedIn" once the tab beside is Jane
-// Doe's get a chip naming Jane Doe's page; "Ask @page: Jane Doe | LinkedIn" needs none.
-function References({ offered, text }: { offered: Mention[]; text: string }) {
-	const names = mentioned(text);
-	const referenced = offered.filter(
-		(mention) => names.includes(mention.name) && !text.includes(written(mention)),
-	);
-	if (referenced.length === 0) return null;
+// The chips of the mentions attached, in the order picked, each naming what it refers to now (the
+// tab's title, as the user moves between tabs), with a cross to take it off.
+function Attached({
+	offered,
+	attached,
+	onDetach,
+}: {
+	offered: Mention[];
+	attached: string[];
+	onDetach: (name: string) => void;
+}) {
+	const chips = offered.filter((mention) => attached.includes(mention.name));
+	if (chips.length === 0) return null;
 	return (
 		<ul aria-label="Sent with the message" className="flex flex-wrap gap-1.5">
-			{referenced.map((mention) => (
-				<Reference key={mention.name} mention={mention} />
+			{chips.map((mention) => (
+				<li key={mention.name} className="flex max-w-full">
+					<Chip label={chipLabel(mention)} onRemove={() => onDetach(mention.name)} />
+				</li>
 			))}
 		</ul>
 	);
 }
 
-function Reference({ mention }: { mention: Mention }) {
+// What a mention's chip says: what it refers to; its "@name" while that is not known.
+//   { name: "page", detail: "Jane Doe | LinkedIn" } → "Jane Doe | LinkedIn"
+//   { name: "page", detail: null }                  → "@page"
+function chipLabel(mention: Mention): string {
+	if (mention.detail === null) return `@${mention.name}`;
+	return mention.detail;
+}
+
+// What goes with a message, as a small accent-blue pill: its label on one line, cut short with an
+// ellipsis, and, in the box, a cross to take it off.
+function Chip({ label, onRemove }: { label: string; onRemove?: () => void }) {
 	return (
-		<li className="flex max-w-full items-baseline gap-1.5 rounded-full bg-link-soft px-2.5 py-0.5">
-			<span className="text-body-sm font-medium text-link-deep">@{mention.name}</span>
-			<Detail detail={mention.detail} />
-		</li>
+		<span className="flex min-w-0 items-center gap-1 rounded-full bg-link-soft py-0.5 ps-2.5 pe-1.5 text-body-sm text-link-deep">
+			<span className="min-w-0 truncate" title={label}>
+				{label}
+			</span>
+			<RemoveChip label={label} onRemove={onRemove} />
+		</span>
+	);
+}
+
+function RemoveChip({ label, onRemove }: { label: string; onRemove?: () => void }) {
+	if (onRemove === undefined) return null;
+	return (
+		<button
+			type="button"
+			aria-label={`Remove ${label}`}
+			className="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-link/15"
+			onClick={onRemove}
+		>
+			<X aria-hidden="true" className="size-3" />
+		</button>
 	);
 }
 

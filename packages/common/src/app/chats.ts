@@ -34,6 +34,9 @@ export const MessageSchema = z.strictObject({
 	// The images the user sent with it, in order, without their bytes (read each with
 	// `MessageImageSchema`'s command or tool); none for any other message.
 	images: z.array(z.strictObject({ id: z.string(), mediaType: z.string() })),
+	// The page open in Chrome the user sent with it (@page in the extension's panel), by its title
+	// and address; null for any other message.
+	page: z.strictObject({ title: z.string(), url: z.string() }).nullable(),
 	createdAt: z.int(),
 });
 

@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import { ChatViewSchema } from "@/app/chats";
 
 // A chat with the agent as the app answers it to the window and through MCP (src-tauri/src/state.rs,
-// `ChatView`): the user's question with a screenshot, a tool the agent called, and its answer.
+// `ChatView`): the user's question with a screenshot and the page open in Chrome, a tool the agent
+// called, and its answer.
 const view = {
 	chat: { id: "c", title: "Which leads posted today?", createdAt: 1, updatedAt: 3 },
 	messages: [
@@ -17,6 +18,7 @@ const view = {
 			toolOutput: null,
 			proposalId: null,
 			images: [{ id: "i1", mediaType: "image/png" }],
+			page: { title: "Jane Doe | LinkedIn", url: "https://www.linkedin.com/in/jane-doe/" },
 			createdAt: 1,
 		},
 		{
@@ -29,6 +31,7 @@ const view = {
 			toolOutput: '{"activities":[]}',
 			proposalId: null,
 			images: [],
+			page: null,
 			createdAt: 2,
 		},
 		{
@@ -41,6 +44,7 @@ const view = {
 			toolOutput: null,
 			proposalId: null,
 			images: [],
+			page: null,
 			createdAt: 3,
 		},
 	],

@@ -1,4 +1,4 @@
-import { type AgentSource, type Mention, mentions, toast } from "@xsocial/ui";
+import { type AgentSource, type Mention, toast } from "@xsocial/ui";
 import { useMemo } from "react";
 
 import type { Desktop } from "@/desktop";
@@ -9,7 +9,8 @@ import { blocked, desktop } from "@/panel/connection";
 import { activeTab, type Tab, useActiveTab } from "@/panel/tab";
 import { updateAdvice } from "@/versions";
 
-// The mention that sends the page beside the panel with a message: "Who is @page about?".
+// The mention that sends the page beside the panel with a message: "@" then "page" in the box
+// attaches it, as a chip with the page's title.
 const PAGE = "page";
 
 // How often an open agent reads its chat again. The desktop window hears of each change as it
@@ -39,11 +40,11 @@ async function openLink(url: string): Promise<void> {
 	await chrome.tabs.create({ url });
 }
 
-// The page beside the panel, read as the message is sent, for a message that mentions "@page";
-// null for one that does not. Fails, saying why, when there is no page or it cannot be read, so
+// The page beside the panel, read as the message is sent, for a message the user attached it to;
+// null for one they did not. Fails, saying why, when there is no page or it cannot be read, so
 // the message is not sent without the page it is about.
-async function attached(text: string): Promise<Page | null> {
-	if (!mentions(text, PAGE)) return null;
+async function attached(mentions: string[]): Promise<Page | null> {
+	if (!mentions.includes(PAGE)) return null;
 	const tab = await activeTab();
 	if (tab.id === undefined) throw new Error("There is no page beside the panel to send");
 	return capture(tab.id);
@@ -67,14 +68,14 @@ function named(tab: Tab | null): string | null {
 
 // The agent's chats as the panel reaches them: the desktop app's chat tools, read again every
 // REFRESH_EVERY while the agent is open, with what goes wrong in a toast, as in the window. A
-// message that mentions "@page" carries the page beside the panel.
+// message the user attached @page to carries the page beside the panel.
 export const SOURCE: AgentSource = {
 	chats: async () => (await app()).chats(),
 	startChat: async () => (await app()).startChat(),
 	chat: async (chatId) => (await app()).chat(chatId),
-	sendMessage: async (message) => {
-		const page = await attached(message.text);
-		return (await app()).sendMessage({ ...message, page });
+	sendMessage: async ({ chatId, text, proposalId, mentions }) => {
+		const page = await attached(mentions);
+		return (await app()).sendMessage({ chatId, text, proposalId, page });
 	},
 	deleteChat: async (chatId) => (await app()).deleteChat(chatId),
 	openLink,

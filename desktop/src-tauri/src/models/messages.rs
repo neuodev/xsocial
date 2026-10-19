@@ -64,7 +64,20 @@ pub struct Message {
     pub proposal_id: Option<String>,
     /// The images the user sent with it, in order (`models::images`); none for any other.
     pub images: Vec<Attached>,
+    /// The page open in Chrome the user sent with it (@page in the extension's panel); `None`
+    /// for any other.
+    pub page: Option<PageRef>,
     pub created_at: i64,
+}
+
+/// Which page a message carried, as the chat names it.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PageRef {
+    /// "Jane Doe | LinkedIn".
+    pub title: String,
+    /// "https://www.linkedin.com/in/jane-doe/".
+    pub url: String,
 }
 
 /// The columns of a message, with its images as a JSON array in order (`[{"id": "…",
@@ -86,6 +99,10 @@ impl Message {
             .map_err(unreadable)?;
         let images: String = row.get("images")?;
         let images = serde_json::from_str(&images).map_err(unreadable)?;
+        // The table's CHECK sets both or neither.
+        let title: Option<String> = row.get("page_title")?;
+        let url: Option<String> = row.get("page_url")?;
+        let page = title.zip(url).map(|(title, url)| PageRef { title, url });
         Ok(Self {
             id: row.get("id")?,
             chat_id: row.get("chat_id")?,
@@ -96,6 +113,7 @@ impl Message {
             tool_output: row.get("tool_output")?,
             proposal_id: row.get("proposal_id")?,
             images,
+            page,
             created_at: row.get("created_at")?,
         })
     }
@@ -157,6 +175,15 @@ impl<'a> Messages<'a> {
         )?;
         self.db.chats().touch(chat_id, text)?;
         Ok(Some(message))
+    }
+
+    /// Records which page a message carried, for the chat to name it.
+    pub fn refer(&self, id: &str, page: &PageRef) -> rusqlite::Result<()> {
+        self.db.connection().execute(
+            "UPDATE messages SET page_title = ?2, page_url = ?3 WHERE id = ?1",
+            params![id, page.title, page.url],
+        )?;
+        Ok(())
     }
 
     /// Records that the agent started calling a tool, e.g. "list_proposals" with its input.
@@ -362,6 +389,34 @@ mod tests {
                 (Role::Error, None)
             ]
         );
+    }
+
+    #[test]
+    fn names_the_page_a_message_carried() {
+        let db = Database::open_in_memory().unwrap();
+        let chat = db.chats().start().unwrap().id;
+        let plain = db.messages().add(&chat, Role::User, "Hi").unwrap().unwrap();
+        let about = db
+            .messages()
+            .add(&chat, Role::User, "Who is this?")
+            .unwrap()
+            .unwrap();
+        let page = PageRef {
+            title: "Jane Doe | LinkedIn".to_string(),
+            url: "https://www.linkedin.com/in/jane-doe/".to_string(),
+        };
+
+        db.messages().refer(&about.id, &page).unwrap();
+
+        let pages: Vec<Option<PageRef>> = db
+            .messages()
+            .for_chat(&chat)
+            .unwrap()
+            .into_iter()
+            .map(|message| message.page)
+            .collect();
+        assert_eq!(pages, [None, Some(page)]);
+        assert_eq!(plain.page, None);
     }
 
     #[test]
