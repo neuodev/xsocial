@@ -41,8 +41,8 @@ use crate::models::settings::{Effort, ImportanceLevels, Model};
 use crate::models::tags::Tag;
 use crate::publora::Connection as Linkedin;
 use crate::state::{
-    ActivityCard, Added, Analytics, AppState, BlockedAdded, ChatView, Engage, Error, Notified,
-    ProposalCard, RunDetails, ScheduleCard, ShownReply, Status, Usage,
+    ActivityCard, Added, Analytics, AppState, BlockedAdded, ChatView, Engage, Error, LeadViews,
+    Notified, ProposalCard, RunDetails, ScheduleCard, ShownReply, Status, Usage, Viewer,
 };
 use crate::updates::Update;
 use crate::{channel, ipc, knowledge};
@@ -71,7 +71,8 @@ app through Publora, or the user by hand, as the Chrome extension saw it, as you
 when they told you (record_engagement), or as they recorded it in the app; delete_engagement \
 removes one recorded by mistake. What people did in answer to the user's comments, a reaction \
 or a reply, the lead's own included, is in list_responses, as LinkedIn's notifications told \
-the extension. Engagements are the truth of what the user sent; your \
+the extension; the leads who viewed the user's profile are in list_profile_views. Engagements \
+are the truth of what the user sent; your \
 proposals are only what you suggested. Schedule only what the user approves, and save what \
 they want remembered about a lead with add_lead_note. What the app knows about the user \
 themselves, their instructions and their material (folders, files, links), is in \
@@ -392,6 +393,28 @@ pub struct ByHandOnActivityArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ViewersArgs {
+    /// The viewers LinkedIn's "Who's viewed your profile" page shows, each with their profile,
+    /// headline and about when, in the page's order.
+    pub viewers: Vec<Viewer>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProfilesArgs {
+    /// LinkedIn profiles, in any form: "https://www.linkedin.com/in/jane-doe/".
+    pub profiles: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProfileViewsArgs {
+    /// How many days back to look; 90 when left out, as far as LinkedIn shows views.
+    pub days: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ShownRepliesArgs {
     /// The replies others wrote that a post's page shows, each with its URN and its whole text.
     pub replies: Vec<ShownReply>,
@@ -549,6 +572,13 @@ pub struct Engagements {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Responses {
     pub responses: Vec<Response>,
+}
+
+/// Leads who viewed the user's profile, each with their views, as record_profile_views,
+/// profile_viewers and list_profile_views return them.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Viewers {
+    pub leads: Vec<LeadViews>,
 }
 
 /// Activities as the review shows them: those waiting for the user's review, as review returns
@@ -1325,6 +1355,47 @@ impl Server {
     }
 
     #[tool(
+        description = "Records the views of the user's LinkedIn profile that LinkedIn's \"Who's viewed your profile\" page shows, by the leads among the viewers; anyone else is passed over. Each viewer's time is reckoned back from when the page was read, with the unit LinkedIn rounded it to (a day for \"Viewed 3d ago\"); a view read again on a later visit is the same view. Returns the leads whose views changed, with their views. For the Chrome extension."
+    )]
+    async fn record_profile_views(
+        &self,
+        Parameters(args): Parameters<ViewersArgs>,
+    ) -> Result<Json<Viewers>, String> {
+        let leads = self
+            .state
+            .record_profile_views(&args.viewers)
+            .map_err(message)?;
+        Ok(Json(Viewers { leads }))
+    }
+
+    #[tool(
+        description = "The leads among these LinkedIn profiles, in their order, each once, with their views of the user's profile, the latest first. For the Chrome extension's panel beside the \"Who's viewed your profile\" page; Claude uses list_profile_views."
+    )]
+    async fn profile_viewers(
+        &self,
+        Parameters(args): Parameters<ProfilesArgs>,
+    ) -> Result<Json<Viewers>, String> {
+        let leads = self
+            .state
+            .profile_viewers(&args.profiles)
+            .map_err(message)?;
+        Ok(Json(Viewers { leads }))
+    }
+
+    #[tool(
+        description = "Lists the leads who viewed the user's LinkedIn profile in the last `days` (90 when left out), the latest viewer first, each with their views: viewedAt, about when, as precise as `precision` (the unit LinkedIn rounded it to, in milliseconds: a day for \"Viewed 3d ago\"), and their headline then. As the Chrome extension read LinkedIn's \"Who's viewed your profile\" page each time the user opened it; views before the extension read it, or from viewers who are not leads, are not known."
+    )]
+    async fn list_profile_views(
+        &self,
+        Parameters(args): Parameters<ProfileViewsArgs>,
+    ) -> Result<Json<Viewers>, String> {
+        const DAY: i64 = 24 * 60 * 60 * 1000;
+        let since = crate::db::now() - i64::from(args.days.unwrap_or(90)) * DAY;
+        let leads = self.state.profile_views(since).map_err(message)?;
+        Ok(Json(Viewers { leads }))
+    }
+
+    #[tool(
         description = "Lists what people did in answer to the user's comments on a lead's post or comment (an activity, by its id from get_activity or a proposal's activityId), the earliest first, as LinkedIn's notifications told the Chrome extension: each reaction to a comment (its kind, or null when LinkedIn did not name it) and each reply (its text, perhaps cut short), with the engagementId of the comment it answers, who made it (name, profile url) and byLead, whether the lead did."
     )]
     async fn list_responses(
@@ -1919,6 +1990,9 @@ mod tests {
             "list_responses",
             "activities_for_comments",
             "complete_replies",
+            "record_profile_views",
+            "profile_viewers",
+            "list_profile_views",
             "review",
             "settle_activity",
             "schedule_engagement",

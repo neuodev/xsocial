@@ -44,6 +44,7 @@ use crate::models::settings::{
     Effort, ImportanceLevels, Model, check_apify_token, check_budget, check_daily_limit,
 };
 use crate::models::tags::{self, Tag};
+use crate::models::viewings::{ProfileView, Viewed};
 use crate::monitor::{Monitor, NotStarted};
 use crate::publisher::{self, NotSent};
 use crate::publora::{Connection, Publora};
@@ -359,6 +360,36 @@ impl Engage {
         }
         Ok(contents)
     }
+}
+
+/// Someone who viewed the user's LinkedIn profile, as the "Who's viewed your profile" page shows
+/// them, as the Chrome extension reads it there. About when is reckoned back from when the page
+/// was read, to the unit LinkedIn rounds to ("Viewed 3d ago": a day). In JSON:
+///
+/// ```json
+/// { "profile": "https://www.linkedin.com/in/ziad-khattab",
+///   "headline": "EBU Solutions Architect & Business Analyst @ e&",
+///   "viewedAt": 1790740800000, "precision": 86400000 }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Viewer {
+    /// Their LinkedIn profile, in any form a lead's is found by.
+    pub profile: String,
+    /// What they do, as the page shows it; null when it shows none.
+    pub headline: Option<String>,
+    /// About when they viewed it, in milliseconds.
+    pub viewed_at: i64,
+    /// The unit LinkedIn rounded the time to, in milliseconds: 60000 for "48m", 86400000 for "3d".
+    pub precision: i64,
+}
+
+/// A lead who viewed the user's profile, with their views of it, the latest first.
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LeadViews {
+    pub lead: Lead,
+    pub views: Vec<ProfileView>,
 }
 
 /// A reply someone else wrote, as a post's page shows it, whole, its lines kept, as the Chrome
@@ -1454,6 +1485,95 @@ impl AppState {
     /// none, or an unknown id.
     pub fn responses(&self, activity_id: &str) -> Result<Vec<Response>, Error> {
         Ok(self.db.responses().for_activity(activity_id)?)
+    }
+
+    /// Records the views of the user's profile that LinkedIn's "Who's viewed your profile" page
+    /// shows ([`Viewer`]) by the leads among the viewers; anyone else is passed over. A view
+    /// read again on a later visit is the same view (models::viewings' `record`). Returns the
+    /// leads whose views changed, with all their views, in the page's order, once each: none
+    /// when the page shows nothing new. Refused, with why, for a time not rounded to a positive
+    /// unit.
+    pub fn record_profile_views(&self, viewers: &[Viewer]) -> Result<Vec<LeadViews>, Error> {
+        if let Some(viewer) = viewers.iter().find(|viewer| viewer.precision <= 0) {
+            return Err(Error(format!(
+                "the view by {} has no precision: give the unit its time is rounded to",
+                viewer.profile
+            )));
+        }
+        let mut changed: Vec<Lead> = Vec::new();
+        for viewer in viewers {
+            let Some(lead) = self.db.leads().find(&viewer.profile)? else {
+                continue;
+            };
+            let viewed = Viewed {
+                lead_id: lead.id.clone(),
+                viewed_at: viewer.viewed_at,
+                precision: viewer.precision,
+                headline: viewer
+                    .headline
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|headline| !headline.is_empty())
+                    .map(str::to_string),
+            };
+            if self.db.viewings().record(&viewed)? && !changed.contains(&lead) {
+                changed.push(lead);
+            }
+        }
+        if changed.is_empty() {
+            return Ok(Vec::new());
+        }
+        (self.notify)();
+        changed
+            .into_iter()
+            .map(|lead| self.lead_views(lead))
+            .collect()
+    }
+
+    /// The leads among `profiles` (in any form a lead's is found by), in their order, once each,
+    /// with their views of the user's profile, the latest first: what the Chrome extension's
+    /// panel shows beside the "Who's viewed your profile" page, for the viewers it lists. A
+    /// profile that is no lead's is passed over; a lead with no view recorded comes with none.
+    pub fn profile_viewers(&self, profiles: &[String]) -> Result<Vec<LeadViews>, Error> {
+        let mut leads: Vec<Lead> = Vec::new();
+        for profile in profiles {
+            if let Some(lead) = self.db.leads().find(profile)?
+                && !leads.contains(&lead)
+            {
+                leads.push(lead);
+            }
+        }
+        leads
+            .into_iter()
+            .map(|lead| self.lead_views(lead))
+            .collect()
+    }
+
+    /// The leads who viewed the user's profile since `since`, the latest viewer first, each with
+    /// all their views, the latest first.
+    pub fn profile_views(&self, since: i64) -> Result<Vec<LeadViews>, Error> {
+        let mut leads: Vec<String> = Vec::new();
+        for view in self.db.viewings().since(since)? {
+            if !leads.contains(&view.lead_id) {
+                leads.push(view.lead_id);
+            }
+        }
+        let mut found = Vec::new();
+        for id in leads {
+            // A lead removed since is left out, as from every list of leads.
+            if let Some(lead) = self.db.leads().get(&id)?
+                && lead.removed_at.is_none()
+            {
+                found.push(self.lead_views(lead)?);
+            }
+        }
+        Ok(found)
+    }
+
+    // A lead with their views of the user's profile.
+    fn lead_views(&self, lead: Lead) -> Result<LeadViews, Error> {
+        let views = self.db.viewings().for_lead(&lead.id)?;
+        Ok(LeadViews { lead, views })
     }
 
     /// Deletes an engagement recorded by mistake, e.g. one the user says they never made; its
@@ -2652,6 +2772,53 @@ pub mod tests {
             }
         );
         assert!(app.complete_replies(&page).unwrap().is_empty());
+    }
+
+    // The profile-views page shows two viewers, one of them the lead jane (her profile as the
+    // page links it), and an hour later the same view a little further back: her view is
+    // recorded once, the stranger's not at all, and the panel finds her among the page's viewers.
+    #[test]
+    fn records_the_views_of_the_users_profile_by_leads() {
+        const DAY: i64 = 24 * 60 * 60 * 1000;
+        let (app, refreshed) = app();
+        let jane = app.db.leads().add("linkedin.com/in/jane").unwrap().unwrap();
+        let viewer = |profile: &str, viewed_at: i64| Viewer {
+            profile: profile.to_string(),
+            headline: Some(" Recruiter ".to_string()),
+            viewed_at,
+            precision: DAY,
+        };
+        let read = 1_791_000_000_000;
+        let page = [
+            viewer("https://www.linkedin.com/in/stranger/", read - DAY),
+            viewer("https://www.linkedin.com/in/Jane/", read - 3 * DAY),
+        ];
+        let before = *refreshed.lock().unwrap();
+
+        let recorded = app.record_profile_views(&page).unwrap();
+        let again = app
+            .record_profile_views(&[viewer("linkedin.com/in/jane", read + 3_600_000 - 3 * DAY)])
+            .unwrap();
+
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].lead, jane);
+        assert_eq!(recorded[0].views.len(), 1);
+        assert_eq!(recorded[0].views[0].headline.as_deref(), Some("Recruiter"));
+        assert!(again.is_empty());
+        assert_eq!(*refreshed.lock().unwrap(), before + 1);
+        let shown = [
+            "https://www.linkedin.com/in/stranger/",
+            "https://www.linkedin.com/in/jane/",
+        ]
+        .map(str::to_string);
+        let viewers = app.profile_viewers(&shown).unwrap();
+        assert_eq!(viewers.len(), 1);
+        assert_eq!(viewers[0].views.len(), 1);
+        assert_eq!(app.profile_views(read - 4 * DAY).unwrap().len(), 1);
+        assert!(app.profile_views(read - DAY).unwrap().is_empty());
+        let mut unrounded = viewer("linkedin.com/in/jane", read);
+        unrounded.precision = 0;
+        assert!(app.record_profile_views(&[unrounded]).is_err());
     }
 
     #[test]

@@ -3,7 +3,7 @@ import { Notice, Skeleton } from "@xsocial/ui";
 
 import { emptyWhy, type Shown, tally, useNotified } from "@/panel/notified";
 import { Outdated, Unreachable } from "@/panel/profile";
-import { Answered, Engaged, Lead, Open } from "@/panel/review/card";
+import { Answered, Engaged, IN_THIS_TAB, Lead, Open, TO_POST } from "@/panel/review/card";
 
 // The panel beside LinkedIn's notifications page: the leads' posts and comments the user
 // commented on that the page's notifications answer, in the page's order, each with what was
@@ -44,7 +44,7 @@ function Activity({ card }: { card: ActivityCard }) {
 		<li className="flex flex-col gap-3 rounded-md border border-hairline bg-canvas-elevated p-4">
 			<div className="flex items-start gap-2">
 				<Lead activity={activity} />
-				<Open url={postUrl(activity)} />
+				<Open url={postUrl(activity)} label={TO_POST} hint={IN_THIS_TAB} />
 			</div>
 			<Answered activity={activity} />
 			<Engaged engagements={card.engagements} responses={card.responses} />

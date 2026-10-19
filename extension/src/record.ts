@@ -2,12 +2,13 @@ import { safeAsync } from "@xsocial/common";
 
 import { connect, type Desktop } from "@/desktop";
 import { type Engaged, engagedIn, isAction, sduiIdOf } from "@/engaged";
-import { isNotifications } from "@/linkedin";
+import { isNotifications, isProfileViews } from "@/linkedin";
 import { log } from "@/log";
 import { announceEngaged } from "@/messages";
 import type { Captured } from "@/network";
 import { type Notified, notificationsIn } from "@/notifications";
 import { commentsIn, othersCommentsIn, reactionsIn, repliesToMineIn, shownComments } from "@/seen";
+import { type Viewer, viewersIn } from "@/viewers";
 
 // Records as engagements what the user did on their leads' posts and comments, as the service
 // worker sees it in LinkedIn's requests, in two ways that back each other up:
@@ -24,7 +25,9 @@ import { commentsIn, othersCommentsIn, reactionsIn, repliesToMineIn, shownCommen
 //
 // It also records what people did in answer to the user's comments, as LinkedIn's
 // notifications page tells it (`recordResponses`), and completes the replies among them with
-// the whole text their post's page shows (`completeReplies`).
+// the whole text their post's page shows (`completeReplies`); and the views of the user's
+// profile by their leads, as LinkedIn's "Who's viewed your profile" page shows them
+// (`recordViews`).
 export async function recordEngaged(request: Captured): Promise<void> {
 	const live = engagedIn(request);
 	const reactions = reactionsIn(request);
@@ -145,6 +148,33 @@ export async function completeReplies(request: Captured): Promise<void> {
 		const activities = await app.completeReplies(shown);
 		log("info", "replies-completed", { url: request.url, changed: activities.length });
 		return activities.length;
+	});
+}
+
+// The viewers told to the app since the service worker started, by profile and how LinkedIn
+// rounded their time, so the profile-views page, read again as it changes, sends only what is
+// new: a view read as "3d" then "4d" is sent again, and the app knows it as the same view.
+const toldViewers = new Set<string>();
+
+// Records the views of the user's profile that LinkedIn's "Who's viewed your profile" page
+// shows (viewers.ts), by the leads among the viewers; any other page or request is passed over
+// at once. The app passes over viewers who are not leads, and a view it has (`record_profile_views`).
+export async function recordViews(request: Captured): Promise<void> {
+	if (request.kind !== "page" || request.responseBody === null) return;
+	if (!isProfileViews(request.url)) return;
+	const read = viewersIn(request.responseBody, request.finishedAt);
+	const toldAs = (viewer: Viewer) =>
+		`${viewer.profile} ${Math.round((request.finishedAt - viewer.viewedAt) / viewer.precision)}`;
+	const fresh = read.filter((viewer) => !toldViewers.has(toldAs(viewer)));
+	log("debug", "viewers-read", { url: request.url, read: read.length, fresh: fresh.length });
+	if (fresh.length === 0) return;
+	await inApp("record-views-failed", async (app) => {
+		const leads = await app.recordProfileViews(fresh);
+		for (const viewer of fresh) toldViewers.add(toldAs(viewer));
+		log("info", "views-recorded", {
+			leads: leads.map(({ lead }) => lead.name ?? lead.linkedinUrl),
+		});
+		return leads.length;
 	});
 }
 

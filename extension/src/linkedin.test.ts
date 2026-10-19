@@ -5,6 +5,7 @@ import {
 	isNotifications,
 	isPeopleSearch,
 	isPostPage,
+	isProfileViews,
 	leadUrl,
 	nameFromTitle,
 	profileUrl,
@@ -55,6 +56,19 @@ describe("isPeopleSearch", () => {
 		[undefined, false],
 	])("%s → %s", (url, expected) => {
 		expect(isPeopleSearch(url)).toBe(expected);
+	});
+});
+
+describe("isProfileViews", () => {
+	it.each([
+		["https://www.linkedin.com/analytics/profile-views/", true],
+		["https://www.linkedin.com/analytics/profile-views/?timeRange=x", true],
+		["https://www.linkedin.com/me/profile-views/", true],
+		["https://www.linkedin.com/analytics/recruiter-views/", false],
+		["https://example.com/analytics/profile-views/", false],
+		[undefined, false],
+	])("%s → %s", (url, expected) => {
+		expect(isProfileViews(url)).toBe(expected);
 	});
 });
 

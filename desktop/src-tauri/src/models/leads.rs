@@ -104,9 +104,7 @@ impl<'a> Leads<'a> {
         rows.collect()
     }
 
-    /// The lead with this id, removed or not; `None` for an unknown id. Only the tests read a
-    /// single lead so far.
-    #[cfg(test)]
+    /// The lead with this id, removed or not; `None` for an unknown id.
     pub fn get(&self, id: &str) -> rusqlite::Result<Option<Lead>> {
         use rusqlite::OptionalExtension;
 

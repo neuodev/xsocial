@@ -24,6 +24,7 @@ pub mod settings;
 pub mod tags;
 pub mod transcripts;
 pub mod usage;
+pub mod viewings;
 
 use crate::db::Database;
 
@@ -98,6 +99,10 @@ impl Database {
 
     pub fn usage(&self) -> usage::Usages<'_> {
         usage::Usages::new(self)
+    }
+
+    pub fn viewings(&self) -> viewings::Viewings<'_> {
+        viewings::Viewings::new(self)
     }
 }
 

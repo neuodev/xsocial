@@ -18,6 +18,10 @@ import { type Step, steps } from "@/panel/review/steps";
 
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
+// The words of the button that opens an activity's post (`Open`).
+export const TO_POST = "Go to the post";
+export const IN_THIS_TAB = "Opens it in this tab, beside the panel.";
+
 // How long "Copied" shows on a copy button after it was pressed.
 const COPIED_FOR = 2000;
 
@@ -54,7 +58,7 @@ export function Card({ card, settle }: CardProps) {
 		<li className="flex flex-col gap-3 rounded-md border border-hairline bg-canvas-elevated p-4">
 			<div className="flex items-start gap-2">
 				<Lead activity={activity} />
-				<Open url={postUrl(activity)} />
+				<Open url={postUrl(activity)} label={TO_POST} hint={IN_THIS_TAB} />
 				<IconButton
 					label="Settled"
 					hint="Takes it off the list: you engaged with it, or chose not to."
@@ -102,9 +106,10 @@ function Written({ activity }: { activity: Activity }) {
 	);
 }
 
-// Opens the post in the tab beside the panel, so the panel stays open on it: its own `/posts/…`
-// page, or for a comment or a repost the post it is on, never the feed (`postUrl`).
-export function Open({ url }: { url: string }) {
+// Opens `url` in the tab beside the panel, so the panel stays open on it: here the post, its own
+// `/posts/…` page, or for a comment or a repost the post it is on, never the feed (`postUrl`);
+// a lead's profile beside the profile-views page (viewers.tsx).
+export function Open({ url, label, hint }: { url: string; label: string; hint: string }) {
 	async function open() {
 		const tab = (await chrome.tabs.query({ active: true, currentWindow: true })).at(0);
 		if (tab?.id === undefined) {
@@ -115,8 +120,8 @@ export function Open({ url }: { url: string }) {
 	}
 	return (
 		<IconButton
-			label="Go to the post"
-			hint="Opens it in this tab, beside the panel."
+			label={label}
+			hint={hint}
 			icon={<ArrowRight className="size-4" aria-hidden="true" />}
 			tone="outline"
 			onClick={open}

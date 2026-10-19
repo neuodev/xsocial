@@ -54,6 +54,17 @@ export function isNotifications(url: string | undefined): boolean {
 	return /^\/notifications(\/|$)/.test(new URL(url).pathname);
 }
 
+// Whether the tab is on LinkedIn's "Who's viewed your profile" page, whose viewers who are leads
+// the extension records (viewers.ts).
+//
+//   isProfileViews("https://www.linkedin.com/analytics/profile-views/") → true
+//   isProfileViews("https://www.linkedin.com/me/profile-views/")        → true
+//   isProfileViews("https://www.linkedin.com/analytics/recruiter-views/") → false
+export function isProfileViews(url: string | undefined): boolean {
+	if (url === undefined || !isLinkedIn(url)) return false;
+	return /^\/(analytics|me)\/profile-views(\/|$)/.test(new URL(url).pathname);
+}
+
 // Whether the tab is on one post's page, with its comments: its own page, or the feed opened on
 // it, as a notification's link opens it. The feed itself is not.
 //

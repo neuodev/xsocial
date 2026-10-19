@@ -26,6 +26,17 @@ export function ago(said: string): number | null {
 	return Number(match.at(1)) * UNITS[unit];
 }
 
+// How precise `said` is: the unit LinkedIn rounded it to, in milliseconds, a minute for "now";
+// null for words that are no time.
+//
+//   "now" → 60000      "48m" → 60000      "3d" → 86400000      "2w" → 7 days      "11 reactions" → null
+export function precisionOf(said: string): number | null {
+	if (said === "now") return MINUTE;
+	const unit = said.match(/^\d+(s|m|h|d|w|mo|yr|y)$/)?.at(1);
+	if (unit === undefined || !isUnit(unit)) return null;
+	return UNITS[unit];
+}
+
 function isUnit(unit: string): unit is keyof typeof UNITS {
 	return unit in UNITS;
 }

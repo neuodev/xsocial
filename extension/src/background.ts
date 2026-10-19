@@ -1,9 +1,9 @@
 import { channelFor } from "@/channel";
 import { sduiIdOf } from "@/engaged";
-import { isLinkedIn, isNotifications, isPostPage } from "@/linkedin";
+import { isLinkedIn, isNotifications, isPostPage, isProfileViews } from "@/linkedin";
 import { type Context, log, serveFlush } from "@/log";
 import { type Captured, capture, type OnCaptured, readPage } from "@/network";
-import { completeReplies, recordEngaged, recordResponses } from "@/record";
+import { completeReplies, recordEngaged, recordResponses, recordViews } from "@/record";
 import { reloadOnRebuild } from "@/reload";
 import { snapshot } from "@/snapshot";
 import { closed, visited } from "@/visit";
@@ -56,18 +56,20 @@ async function record(request: Captured) {
 	await recordEngaged(request);
 	await recordResponses(request);
 	await completeReplies(request);
+	await recordViews(request);
 }
 
 // The tabs on a page that is read again as it changes: LinkedIn's notifications, which the bell
-// opens without loading a page and which loads more as the user scrolls, and a post's page,
-// which a notification opens the same way and whose replies load as the user opens them;
-// neither of which `complete` reports. A tab is known from when it moves to the page, so one
-// that was on it before the service worker started is known once it loads or moves again.
+// opens without loading a page and which loads more as the user scrolls; a post's page, which a
+// notification opens the same way and whose replies load as the user opens them; and "Who's
+// viewed your profile", which a notification opens too and which loads more viewers as the user
+// scrolls; none of which `complete` reports. A tab is known from when it moves to the page, so
+// one that was on it before the service worker started is known once it loads or moves again.
 const followed = new Set<number>();
 
 // Whether a page is one to follow as it changes.
 function isFollowed(url: string | undefined): boolean {
-	return isNotifications(url) || isPostPage(url);
+	return isNotifications(url) || isPostPage(url) || isProfileViews(url);
 }
 
 // How long a followed tab must be quiet before its page is read again: LinkedIn draws what it
@@ -131,8 +133,9 @@ void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
 // Follows each tab as it moves: once a LinkedIn page has loaded, its page is read for what the
 // user already did on the posts it shows. A page LinkedIn changes in place, as its feed and
 // its own links do, is not loaded again, so it is not read again; what the user does there is
-// still seen in its requests. The notifications page and a post's page are the exception: each
-// is read whenever the tab moves to it, and again as it changes (`readSoon`).
+// still seen in its requests. The notifications page, a post's page and the profile-views page
+// are the exception: each is read whenever the tab moves to it, and again as it changes
+// (`readSoon`).
 //
 // The same moments start auto-add (visit.ts), on LinkedIn and on Apollo alike.
 chrome.tabs.onUpdated.addListener((tabId, change, tab) => {

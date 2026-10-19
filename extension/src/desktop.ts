@@ -16,6 +16,7 @@ import { channelFor } from "@/channel";
 import type { Engaged } from "@/engaged";
 import type { Notified } from "@/notifications";
 import type { ShownReply } from "@/seen";
+import type { Viewer } from "@/viewers";
 
 // The Xsocial desktop app, reached through Chrome's native messaging: Chrome starts the app's
 // executable as a "host" (src-tauri/src/chrome.rs), which relays to the running app's MCP server
@@ -94,6 +95,26 @@ const BlockedAddedSchema = z.strictObject({
 });
 export type BlockedAdded = z.infer<typeof BlockedAddedSchema>;
 const RemovedSchema = z.strictObject({ removed: z.boolean() });
+
+// A lead's view of the user's profile; mirrors `ProfileView` in src-tauri/src/models/viewings.rs.
+// About when, as precise as LinkedIn said it: `precision` is the unit it rounded to.
+//   { id: "…", leadId: "…", viewedAt: 1790914000000, precision: 86400000,
+//     headline: "EBU Solutions Architect & Business Analyst @ e&", createdAt: 1791000000500 }
+export const ProfileViewSchema = z.strictObject({
+	id: z.string(),
+	leadId: z.string(),
+	viewedAt: z.int(),
+	precision: z.int(),
+	headline: z.string().nullable(),
+	createdAt: z.int(),
+});
+export type ProfileView = z.infer<typeof ProfileViewSchema>;
+
+// A lead who viewed the user's profile, with their views, the latest first; mirrors `LeadViews`
+// in src-tauri/src/state.rs, inside `Viewers` in mcp.rs.
+const LeadViewsSchema = z.strictObject({ lead: LeadSchema, views: z.array(ProfileViewSchema) });
+export type LeadViews = z.infer<typeof LeadViewsSchema>;
+const ViewersSchema = z.strictObject({ leads: z.array(LeadViewsSchema) });
 
 // The review tools' results, mirroring `Review` and `Recorded` in src-tauri/src/mcp.rs. An
 // activity card (the activity, its proposal, schedules, engagements and responses) is the very
@@ -191,6 +212,11 @@ export type Desktop = {
 	// text a post's page shows (seen.ts, `othersCommentsIn`); the activities it changed, none
 	// when the page shows no recorded reply.
 	completeReplies: (replies: ShownReply[]) => Promise<ActivityCard[]>;
+	// Records the views of the user's profile by the leads among the viewers LinkedIn's "Who's
+	// viewed your profile" page lists (viewers.ts); the leads whose views changed.
+	recordProfileViews: (viewers: Viewer[]) => Promise<LeadViews[]>;
+	// The leads among these profiles, in their order, each once, with their views.
+	profileViewers: (profiles: string[]) => Promise<LeadViews[]>;
 	// The leads' activities the user's comments are on, by the comments' URNs, in their order,
 	// each once, with their engagements and responses; none for comments the app does not have.
 	activitiesForComments: (commentUrns: string[]) => Promise<ActivityCard[]>;
@@ -297,6 +323,10 @@ export function connect(): Desktop {
 			RecordedSchema.parse(await call("record_by_hand_on_activity", engaged)).activities,
 		recordResponse: async (notified) =>
 			RecordedSchema.parse(await call("record_response", notified)).activities,
+		recordProfileViews: async (viewers) =>
+			ViewersSchema.parse(await call("record_profile_views", { viewers })).leads,
+		profileViewers: async (profiles) =>
+			ViewersSchema.parse(await call("profile_viewers", { profiles })).leads,
 		completeReplies: async (replies) =>
 			RecordedSchema.parse(await call("complete_replies", { replies })).activities,
 		activitiesForComments: async (commentUrns) =>
