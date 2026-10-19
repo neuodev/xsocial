@@ -5,13 +5,22 @@ import { useState } from "react";
 import { api, attempt, type Status } from "@/api";
 import type { Loaded } from "@/hooks/command";
 
-export const TABS = ["activity", "schedules", "leads", "runs", "analytics", "settings"] as const;
+export const TABS = [
+	"activity",
+	"schedules",
+	"leads",
+	"refs",
+	"runs",
+	"analytics",
+	"settings",
+] as const;
 export type Tab = (typeof TABS)[number];
 
 const TAB_LABELS: Record<Tab, string> = {
 	activity: "Activity",
 	schedules: "Schedules",
 	leads: "Leads",
+	refs: "Refs",
 	runs: "Runs",
 	analytics: "Analytics",
 	settings: "Settings",
@@ -90,7 +99,7 @@ type TabCount = { value: number; means: string; calls: boolean };
 
 // The number a tab shows: on Activity, the activities waiting for the user's review; on
 // Schedules, what failed, which asks for them, or else what waits in the queue, which does not;
-// on Leads, how many are monitored. None on Runs and Settings, or while the status loads.
+// on Leads, how many are monitored. None on Refs, Runs and Settings, or while the status loads.
 //
 // | tab       | app status                                  | count                  |
 // | --------- | ------------------------------------------- | ---------------------- |

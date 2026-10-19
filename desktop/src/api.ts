@@ -12,6 +12,7 @@ import {
 	ProposalSchema,
 	type ProposalStatus,
 	type Reaction,
+	RefSchema,
 	ScheduleCardSchema,
 	type ScheduleStatus,
 	safeAsync,
@@ -24,7 +25,7 @@ import { toast } from "@/toasts";
 // parsed with a strict schema mirroring the Rust struct it comes from, so a field renamed on one
 // side fails loudly here instead of rendering as undefined.
 //
-// The schemas the Chrome extension's panel reads too (activities, proposals, chats) live in
+// The schemas the Chrome extension's panel reads too (activities, proposals, chats, refs) live in
 // @xsocial/common, as MCP answers with the same JSON; they are re-exported here, so the window
 // reaches everything the app answers through this one module.
 export {
@@ -51,6 +52,7 @@ export {
 	type ProposalStatus,
 	REACTIONS,
 	type Reaction,
+	type Ref,
 	SCHEDULE_STATUSES,
 	type Schedule,
 	type ScheduleCard,
@@ -523,6 +525,11 @@ export const api = {
 	removeLead: (id: string) => call(z.boolean(), "remove_lead", { id }),
 	// How many of the leads were removed.
 	removeLeads: (ids: string[]) => call(z.int(), "remove_leads", { ids }),
+	// The posts saved as refs from the extension's panel, the latest saved first.
+	refs: () => call(z.array(RefSchema), "refs"),
+	// A blank note, or null, takes it off.
+	setRefNote: (ref: { id: string; note: string | null }) => call(RefSchema, "set_ref_note", ref),
+	removeRef: (id: string) => call(z.boolean(), "remove_ref", { id }),
 	feed: (query: FeedQuery) => call(FeedPageSchema, "feed", { query }),
 	claudeCode: () => call(ClaudeCodeSetupSchema, "claude_code"),
 	openGuide: (guide: Guide) => call(z.null(), "open_guide", { guide }),
