@@ -468,6 +468,15 @@ pub struct RefArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RefNoteArgs {
+    /// The ref's id, from list_refs.
+    pub ref_id: String,
+    /// The note, replacing any before it; null or blank takes it off.
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProfileViewsArgs {
     /// How many days back to look; 90 when left out, as far as LinkedIn shows views.
     pub days: Option<u32>,
@@ -1584,7 +1593,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Lists the refs, the LinkedIn posts the user saved as references for writing their own posts, the latest saved first, each as the page they were saved from showed it: author, text, media (images by link, a video's cover, a document's title), counts of reactions, comments and reposts (null where the page showed none), about when it was posted (`posted.at`, as precise as `posted.precision`), and when the user saved it (createdAt)."
+        description = "Lists the refs, the LinkedIn posts the user saved as references for writing their own posts, the latest saved first, each as the page they were saved from showed it: author, text, media (images by link, a video's cover, a document's title), counts of reactions, comments and reposts (null where the page showed none), about when it was posted (`posted.at`, as precise as `posted.precision`), the user's note on it (why they saved it, what to take from it; null when none), and when the user saved it (createdAt)."
     )]
     async fn list_refs(&self) -> Result<Json<Refs>, String> {
         let refs = self.state.refs().map_err(message)?;
@@ -1600,6 +1609,20 @@ impl Server {
     ) -> Result<Json<Refs>, String> {
         let refs = self.state.refs_among(&args.urns).map_err(message)?;
         Ok(Json(Refs { refs }))
+    }
+
+    #[tool(
+        description = "Writes the user's note on a ref (by its id from list_refs): why they saved it, what to take from it for their own posts. Replaces any note before it; null or blank takes it off. Returns the ref. Only what the user asks you to write."
+    )]
+    async fn set_ref_note(
+        &self,
+        Parameters(args): Parameters<RefNoteArgs>,
+    ) -> Result<Json<Ref>, String> {
+        let noted = self
+            .state
+            .set_ref_note(&args.ref_id, args.note)
+            .map_err(message)?;
+        Ok(Json(noted))
     }
 
     #[tool(
@@ -2324,6 +2347,7 @@ mod tests {
             "save_ref",
             "list_refs",
             "refs_among",
+            "set_ref_note",
             "remove_ref",
             "review",
             "settle_activity",

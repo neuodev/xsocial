@@ -2,7 +2,7 @@
 //! extension's panel showed them beside a LinkedIn page that lists posts. The schema is
 //! migrations/0051_refs.sql.
 
-use rusqlite::{Row, params};
+use rusqlite::{OptionalExtension, Row, params};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -101,12 +101,12 @@ pub struct Post {
     pub page_url: String,
 }
 
-/// A saved post, as stored: the post as the page last showed it, and when the user saved it.
-/// In JSON, the post's fields beside these:
+/// A saved post, as stored: the post as the page last showed it, the user's note on it, and when
+/// they saved it. In JSON, the post's fields beside these:
 ///
 /// ```json
-/// { "id": "…", "urn": "urn:li:activity:…", …, "createdAt": 1792200000000,
-///   "updatedAt": 1792200000000 }
+/// { "id": "…", "urn": "urn:li:activity:…", …, "note": "Open with a question, like this.",
+///   "createdAt": 1792200000000, "updatedAt": 1792200000000 }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -114,6 +114,9 @@ pub struct Ref {
     pub id: String,
     #[serde(flatten)]
     pub post: Post,
+    /// The user's own note on it: why they saved it, what to take from it. `None` until they
+    /// write one.
+    pub note: Option<String>,
     /// When the user first saved it.
     pub created_at: i64,
     /// When a page last showed it to them, saved again.
@@ -149,6 +152,7 @@ impl Ref {
                     .map(|(at, precision)| Posted { at, precision }),
                 page_url: row.get("page_url")?,
             },
+            note: row.get("note")?,
             created_at: row.get("created_at")?,
             updated_at: row.get("updated_at")?,
         })
@@ -261,6 +265,20 @@ impl<'a> Refs<'a> {
         rows.collect()
     }
 
+    /// Writes the user's note on a ref, replacing any before it; `None` takes it off. Returns the
+    /// ref, or `None` for an unknown id. When a page last showed the post (`updated_at`) is left
+    /// as it was: a note is not a new showing. Fails for an empty note (the table's CHECK).
+    pub fn set_note(&self, id: &str, note: Option<&str>) -> rusqlite::Result<Option<Ref>> {
+        self.db
+            .connection()
+            .query_row(
+                "UPDATE refs SET note = ?2 WHERE id = ?1 RETURNING *",
+                params![id, note],
+                Ref::from_row,
+            )
+            .optional()
+    }
+
     /// Forgets a ref; false when there was none by that id.
     pub fn remove(&self, id: &str) -> rusqlite::Result<bool> {
         let removed = self
@@ -353,6 +371,31 @@ mod tests {
         assert_eq!(again.post.media, first.post.media);
         assert_eq!(again.post.posted, first.post.posted);
         assert_eq!(db.refs().list().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn keeps_the_users_note_when_the_post_is_saved_again() {
+        let db = Database::open_in_memory().unwrap();
+        let saved = db.refs().save(&post("urn:li:activity:1")).unwrap();
+        assert_eq!(saved.note, None);
+
+        let noted = db
+            .refs()
+            .set_note(&saved.id, Some("Open with a question, like this."))
+            .unwrap()
+            .unwrap();
+        let again = db.refs().save(&post("urn:li:activity:1")).unwrap();
+
+        assert_eq!(
+            noted.note.as_deref(),
+            Some("Open with a question, like this.")
+        );
+        assert_eq!(noted.updated_at, saved.updated_at);
+        assert_eq!(again.note, noted.note);
+        let cleared = db.refs().set_note(&saved.id, None).unwrap().unwrap();
+        assert_eq!(cleared.note, None);
+        assert_eq!(db.refs().set_note("nope", Some("Hi")).unwrap(), None);
+        assert!(db.refs().set_note(&saved.id, Some("")).is_err());
     }
 
     #[test]
