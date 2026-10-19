@@ -580,12 +580,16 @@ pub fn post_id_of(urn: &str) -> Option<&str> {
     comment_urn_ids(urn).map(|(post, _)| post)
 }
 
-// The post's and the comment's ids a comment's URN holds, both all digits:
-// `urn:li:comment:(ugcPost:7516,7517)` → ("7516", "7517").
+// The post's and the comment's ids a comment's URN holds, both all digits. The post is named
+// by its kind, or by its own whole URN, as LinkedIn's requests name it when the user comments
+// (extension/src/engaged.ts):
+//
+//   `urn:li:comment:(ugcPost:7516,7517)`        → ("7516", "7517")
+//   `urn:li:comment:(urn:li:ugcPost:7516,7517)` → ("7516", "7517")
 fn comment_urn_ids(urn: &str) -> Option<(&str, &str)> {
     let inner = urn.strip_prefix("urn:li:comment:(")?.strip_suffix(')')?;
     let (post, comment) = inner.split_once(',')?;
-    let (_, post) = post.split_once(':')?;
+    let (_, post) = post.rsplit_once(':')?;
     let digits = |id: &str| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit());
     (digits(post) && digits(comment)).then_some((post, comment))
 }
@@ -902,6 +906,12 @@ mod tests {
                 "urn:li:comment:(ugcPost:7516386688269733891,7516610787713548288)",
                 Some("7516386688269733891"),
                 Some("7516610787713548288"),
+            ),
+            // As LinkedIn's requests name the post when the user comments.
+            (
+                "urn:li:comment:(urn:li:ugcPost:7514313023847759873,7516091022758760448)",
+                Some("7514313023847759873"),
+                Some("7516091022758760448"),
             ),
             ("urn:li:comment:7516610787713548288", None, None),
             ("urn:li:comment:(activity:7514,)", None, None),

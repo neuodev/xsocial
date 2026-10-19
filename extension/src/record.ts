@@ -6,9 +6,10 @@ import { isNotifications, isProfileViews } from "@/linkedin";
 import { log } from "@/log";
 import { announceEngaged } from "@/messages";
 import type { Captured } from "@/network";
-import { type Notified, notificationsIn } from "@/notifications";
+import type { Notified } from "@/notifications";
+import { notificationsRead, viewersRead } from "@/offscreen";
 import { commentsIn, othersCommentsIn, reactionsIn, repliesToMineIn, shownComments } from "@/seen";
-import { type Viewer, viewersIn } from "@/viewers";
+import type { Viewer } from "@/viewers";
 
 // Records as engagements what the user did on their leads' posts and comments, as the service
 // worker sees it in LinkedIn's requests, in two ways that back each other up:
@@ -108,7 +109,11 @@ const told = new Set<string>();
 // notification tells of as an engagement too; a reply it has cut short it completes, and one
 // missing it adds (src-tauri/src/state.rs, `record_response`).
 export async function recordResponses(request: Captured): Promise<void> {
-	const read = responsesIn(request);
+	const reading = await safeAsync(() => responsesIn(request));
+	if (reading.errored()) {
+		return log("error", "responses-unread", { url: request.url, message: reading.error().message });
+	}
+	const read = reading.unwrap();
 	const fresh = read.filter((notified) => !told.has(toldAs(notified)));
 	if (read.length === 0) return;
 	log("debug", "responses-read", { url: request.url, read: read.length, fresh: fresh.length });
@@ -126,11 +131,12 @@ export async function recordResponses(request: Captured): Promise<void> {
 }
 
 // The responses to the user's comments a page tells: all its notifications tell, on LinkedIn's
-// notifications page; the replies under the user's comments, on any other page.
-function responsesIn(request: Captured): Notified[] {
+// notifications page, read in the offscreen document, as the service worker has no DOM
+// (offscreen.ts); the replies under the user's comments, on any other page.
+async function responsesIn(request: Captured): Promise<Notified[]> {
 	if (request.kind !== "page" || request.responseBody === null) return [];
 	if (isNotifications(request.url)) {
-		return notificationsIn(request.responseBody, request.finishedAt);
+		return notificationsRead(request.responseBody, request.finishedAt);
 	}
 	return repliesToMineIn(request);
 }
@@ -157,12 +163,17 @@ export async function completeReplies(request: Captured): Promise<void> {
 const toldViewers = new Set<string>();
 
 // Records the views of the user's profile that LinkedIn's "Who's viewed your profile" page
-// shows (viewers.ts), by the leads among the viewers; any other page or request is passed over
-// at once. The app passes over viewers who are not leads, and a view it has (`record_profile_views`).
+// shows (viewers.ts, read in the offscreen document, as the service worker has no DOM), by the
+// leads among the viewers; any other page or request is passed over at once. The app passes
+// over viewers who are not leads, and a view it has (`record_profile_views`).
 export async function recordViews(request: Captured): Promise<void> {
-	if (request.kind !== "page" || request.responseBody === null) return;
-	if (!isProfileViews(request.url)) return;
-	const read = viewersIn(request.responseBody, request.finishedAt);
+	const body = request.responseBody;
+	if (request.kind !== "page" || body === null || !isProfileViews(request.url)) return;
+	const reading = await safeAsync(() => viewersRead(body, request.finishedAt));
+	if (reading.errored()) {
+		return log("error", "viewers-unread", { url: request.url, message: reading.error().message });
+	}
+	const read = reading.unwrap();
 	const toldAs = (viewer: Viewer) =>
 		`${viewer.profile} ${Math.round((request.finishedAt - viewer.viewedAt) / viewer.precision)}`;
 	const fresh = read.filter((viewer) => !toldViewers.has(toldAs(viewer)));

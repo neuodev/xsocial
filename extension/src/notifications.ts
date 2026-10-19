@@ -1,4 +1,5 @@
-import type { Reaction } from "@xsocial/common";
+import { REACTIONS, type Reaction } from "@xsocial/common";
+import { z } from "zod";
 
 import { ago } from "@/ago";
 import { leadUrl } from "@/linkedin";
@@ -31,26 +32,30 @@ import { leadUrl } from "@/linkedin";
 
 // What the user's comment got in answer to it: a reaction, `null` when LinkedIn does not say
 // which ("Mahesh Saini and 1 other reacted to your comment."), or a reply, as the comment `urn`.
-export type Response =
-	| { part: "reaction"; reaction: Reaction | null }
-	| { part: "reply"; text: string; urn: string };
+const ResponseSchema = z.discriminatedUnion("part", [
+	z.strictObject({ part: z.literal("reaction"), reaction: z.enum(REACTIONS).nullable() }),
+	z.strictObject({ part: z.literal("reply"), text: z.string(), urn: z.string() }),
+]);
+export type Response = z.infer<typeof ResponseSchema>;
 
 // One notification of a response to the user's comment, as `record_response` takes it
-// (src-tauri/src/state.rs, `Notified`):
+// (src-tauri/src/state.rs, `Notified`). A schema, as the service worker hears it from the page
+// that reads it (offscreen.ts):
 //
 //   { commentUrn: "urn:li:comment:(ugcPost:7516386688269733891,7516610787713548288)",
 //     commentText: "Nice one ya Ahmed. I worked on an EdTech product myself…",
 //     response: { part: "reaction", reaction: "like" },
 //     by: { name: "Ahmed Nagib", url: "https://www.linkedin.com/in/anagib" },
 //     madeAt: 1791000000000 }
-export type Notified = {
-	commentUrn: string;
+export const NotifiedSchema = z.strictObject({
+	commentUrn: z.string(),
 	// The user's comment as the card shows it; null when it does not (a reply's card).
-	commentText: string | null;
-	response: Response;
-	by: { name: string; url: string | null };
-	madeAt: number;
-};
+	commentText: z.string().nullable(),
+	response: ResponseSchema,
+	by: z.strictObject({ name: z.string(), url: z.string().nullable() }),
+	madeAt: z.number(),
+});
+export type Notified = z.infer<typeof NotifiedSchema>;
 
 // The kinds of notification about the user's comments, as LinkedIn names them in the link.
 const REACTED = "REACTED_TO_YOUR_COMMENT";
