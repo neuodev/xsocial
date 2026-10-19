@@ -4,9 +4,10 @@ import { useState } from "react";
 
 import { personId } from "@/apollo";
 import { CHANNELS, channelFor } from "@/channel";
-import { isPeopleSearch } from "@/linkedin";
+import { isNotifications, isPeopleSearch } from "@/linkedin";
 import { SOURCE } from "@/panel/agent/source";
 import { Apollo } from "@/panel/apollo";
+import { Notifications } from "@/panel/notifications";
 import { Profile } from "@/panel/profile";
 import { Review } from "@/panel/review/list";
 import { Search } from "@/panel/search";
@@ -81,8 +82,9 @@ function DevLabel() {
 }
 
 // What the panel shows for the page beside it, once the tab has been read: the people of a
-// LinkedIn people search to add in bulk, the person of an Apollo page, else where the tab's
-// LinkedIn profile stands.
+// LinkedIn people search to add in bulk, the leads' activities LinkedIn's notifications answer
+// the user's comments on, the person of an Apollo page, else where the tab's LinkedIn profile
+// stands.
 function Current() {
 	const tab = useActiveTab();
 	if (!tab) return null;
@@ -90,6 +92,8 @@ function Current() {
 	// Keyed by address, so a new search or the next page of results starts with nothing picked,
 	// and another Apollo person is read afresh.
 	if (isPeopleSearch(tab.url)) return <Search key={tab.url} tabId={tab.id} />;
+	// Keyed by tab only: the page follows its own notifications as they change.
+	if (isNotifications(tab.url)) return <Notifications key={tab.id} tabId={tab.id} />;
 	if (personId(tab.url)) return <Apollo key={tab.url} tabId={tab.id} />;
 	return <Profile tab={tab} />;
 }

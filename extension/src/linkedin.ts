@@ -43,6 +43,17 @@ export function isPeopleSearch(url: string | undefined): boolean {
 	return /^\/search\/results\/people\/?$/.test(new URL(url).pathname);
 }
 
+// Whether the tab is on LinkedIn's notifications, which the bell opens, whose responses to the
+// user's comments the extension records (notifications.ts).
+//
+//   isNotifications("https://www.linkedin.com/notifications/?filter=all") → true
+//   isNotifications("https://www.linkedin.com/notifications")             → true
+//   isNotifications("https://www.linkedin.com/feed/")                     → false
+export function isNotifications(url: string | undefined): boolean {
+	if (url === undefined || !isLinkedIn(url)) return false;
+	return /^\/notifications(\/|$)/.test(new URL(url).pathname);
+}
+
 // A profile's address in the one form the app stores a lead's in (canonical_url in
 // src-tauri/src/models/leads.rs), so the people on a page can be matched against the leads:
 // always www, the slug lower-cased, a non-Latin slug percent-encoded with upper-case escapes.

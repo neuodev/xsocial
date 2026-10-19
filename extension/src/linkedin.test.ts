@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { isLinkedIn, isPeopleSearch, leadUrl, nameFromTitle, profileUrl } from "@/linkedin";
+import {
+	isLinkedIn,
+	isNotifications,
+	isPeopleSearch,
+	leadUrl,
+	nameFromTitle,
+	profileUrl,
+} from "@/linkedin";
 
 describe("isLinkedIn", () => {
 	it.each([
@@ -47,6 +54,19 @@ describe("isPeopleSearch", () => {
 		[undefined, false],
 	])("%s → %s", (url, expected) => {
 		expect(isPeopleSearch(url)).toBe(expected);
+	});
+});
+
+describe("isNotifications", () => {
+	it.each([
+		["https://www.linkedin.com/notifications/?filter=all", true],
+		["https://www.linkedin.com/notifications", true],
+		["https://www.linkedin.com/notifications-settings/", false],
+		["https://www.linkedin.com/feed/", false],
+		["https://example.com/notifications/", false],
+		[undefined, false],
+	])("%s → %s", (url, expected) => {
+		expect(isNotifications(url)).toBe(expected);
 	});
 });
 

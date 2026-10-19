@@ -14,6 +14,7 @@ import { z } from "zod";
 
 import { channelFor } from "@/channel";
 import type { Engaged } from "@/engaged";
+import type { Notified } from "@/notifications";
 
 // The Xsocial desktop app, reached through Chrome's native messaging: Chrome starts the app's
 // executable as a "host" (src-tauri/src/chrome.rs), which relays to the running app's MCP server
@@ -94,8 +95,8 @@ export type BlockedAdded = z.infer<typeof BlockedAddedSchema>;
 const RemovedSchema = z.strictObject({ removed: z.boolean() });
 
 // The review tools' results, mirroring `Review` and `Recorded` in src-tauri/src/mcp.rs. An
-// activity card (the activity, its proposal, schedules and engagements) is the very JSON the
-// window reads, so its schema is shared (@xsocial/common).
+// activity card (the activity, its proposal, schedules, engagements and responses) is the very
+// JSON the window reads, so its schema is shared (@xsocial/common).
 const ReviewSchema = z.strictObject({ activities: z.array(ActivityCardSchema) });
 const RecordedSchema = z.strictObject({ activities: z.array(ActivityCardSchema) });
 
@@ -181,6 +182,13 @@ export type Desktop = {
 	// Records what the user made by hand on the post or comment LinkedIn calls `linkedinId`
 	// (engaged.ts), as an engagement; the activities it changed, none for one no lead wrote.
 	recordEngaged: (engaged: Engaged) => Promise<ActivityCard[]>;
+	// Records a response to the user's comment a notification tells (notifications.ts), on the
+	// comment it answers; the activities it changed, none for one recorded already or a comment
+	// on no lead's activity.
+	recordResponse: (notified: Notified) => Promise<ActivityCard[]>;
+	// The leads' activities the user's comments are on, by the comments' URNs, in their order,
+	// each once, with their engagements and responses; none for comments the app does not have.
+	activitiesForComments: (commentUrns: string[]) => Promise<ActivityCard[]>;
 	// One proposal with the activity it answers, for its card in a chat with the agent.
 	proposal: (proposalId: string) => Promise<ProposalCard>;
 	// The chats with the Xsocial agent, the same as the desktop window's, the latest written in
@@ -282,6 +290,10 @@ export function connect(): Desktop {
 			ActivityCardSchema.parse(await call("settle_activity", { activityId })),
 		recordEngaged: async (engaged) =>
 			RecordedSchema.parse(await call("record_by_hand_on_activity", engaged)).activities,
+		recordResponse: async (notified) =>
+			RecordedSchema.parse(await call("record_response", notified)).activities,
+		activitiesForComments: async (commentUrns) =>
+			ReviewSchema.parse(await call("activities_for_comments", { commentUrns })).activities,
 		proposal: async (proposalId) =>
 			ProposalCardSchema.parse(await call("get_proposal", { proposalId })),
 		chats: async () => ChatsSchema.parse(await call("list_chats", {})).chats,

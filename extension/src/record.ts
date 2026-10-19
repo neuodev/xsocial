@@ -1,10 +1,12 @@
 import { safeAsync } from "@xsocial/common";
 
-import { connect } from "@/desktop";
+import { connect, type Desktop } from "@/desktop";
 import { type Engaged, engagedIn, isAction, sduiIdOf } from "@/engaged";
+import { isNotifications } from "@/linkedin";
 import { log } from "@/log";
 import { announceEngaged } from "@/messages";
 import type { Captured } from "@/network";
+import { type Notified, notificationsIn } from "@/notifications";
 import { commentsIn, reactionsIn, shownComments } from "@/seen";
 
 // Records as engagements what the user did on their leads' posts and comments, as the service
@@ -19,6 +21,9 @@ import { commentsIn, reactionsIn, shownComments } from "@/seen";
 // Called with every request LinkedIn tabs make; most carry neither and are passed over at once.
 // The app ignores what it has already (the same reaction standing, no reaction to take back, a
 // comment it has by URN or by its words), so seeing a post again changes nothing.
+//
+// It also records what people did in answer to the user's comments, as LinkedIn's
+// notifications page tells it (`recordResponses`).
 export async function recordEngaged(request: Captured): Promise<void> {
 	const live = engagedIn(request);
 	const reactions = reactionsIn(request);
@@ -72,12 +77,71 @@ function clipped(text: string): string {
 	return `${text.slice(0, BRIEF)}…`;
 }
 
-// Tells the app through a connection opened for this alone, and an open panel when an activity
-// changed. Asks nothing of an app that does not work with this extension's version, as the
-// panel does (panel/connection.ts), and says so. Failures are only logged: there is no window
-// here to show them in, and the panel shows each activity's engagements as the app has them
-// when it is opened.
+// Tells the app what was found, each in turn.
 async function record(found: Engaged[]): Promise<void> {
+	await inApp("record-failed", async (app) => {
+		let changed = 0;
+		for (const engaged of found) {
+			const activities = await app.recordEngaged(engaged);
+			// `changed`: the activities it changed; 0 for one already recorded, or no lead's.
+			log("info", "recorded", { engaged: brief(engaged), changed: activities.length });
+			changed += activities.length;
+		}
+		return changed;
+	});
+}
+
+// The responses told to the app since the service worker started, by what each says (`toldAs`),
+// so the notifications page, read again every few seconds as more of it loads (background.ts),
+// sends the app only what is new. The app ignores what it has anyway: this only spares it the
+// calls.
+const told = new Set<string>();
+
+// Records the responses to the user's comments that a read of LinkedIn's notifications page
+// tells (notifications.ts), on the comments they answer; any other page or request is passed
+// over at once. The app finds each comment by its URN, else by its words, and records one only
+// the notification tells of as an engagement too (src-tauri/src/state.rs, `record_response`).
+export async function recordResponses(request: Captured): Promise<void> {
+	if (request.kind !== "page" || request.responseBody === null) return;
+	if (!isNotifications(request.url)) return;
+	const read = notificationsIn(request.responseBody, request.finishedAt);
+	const fresh = read.filter((notified) => !told.has(toldAs(notified)));
+	log("debug", "notifications-read", { url: request.url, read: read.length, fresh: fresh.length });
+	if (fresh.length === 0) return;
+	await inApp("record-response-failed", async (app) => {
+		let changed = 0;
+		for (const notified of fresh) {
+			const activities = await app.recordResponse(notified);
+			told.add(toldAs(notified));
+			log("info", "response-recorded", { notified: said(notified), changed: activities.length });
+			changed += activities.length;
+		}
+		return changed;
+	});
+}
+
+// What a notification says, without its time, which LinkedIn rounds ("1d") and so moves from
+// one read to the next.
+function toldAs({ commentUrn, response, by }: Notified): string {
+	return JSON.stringify({ commentUrn, response, by: by.name });
+}
+
+// One notification in a line of the log:
+//   "Ahmed Nagib reaction like on urn:li:comment:(ugcPost:7516…,7516…)"
+//   "Ahmed Nagib reply "Ahmed Ghait Thanks! It was planned from the start, based on…" on …"
+function said({ commentUrn, response, by }: Notified): string {
+	if (response.part === "reaction") {
+		return `${by.name} reaction ${response.reaction ?? "unnamed"} on ${commentUrn}`;
+	}
+	return `${by.name} reply "${clipped(response.text)}" on ${commentUrn}`;
+}
+
+// Runs `work` on a connection to the app opened for it alone, and tells an open panel when an
+// activity changed (`work` resolves with how many). Asks nothing of an app that does not work
+// with this extension's version, as the panel does (panel/connection.ts), and says so. Failures
+// are only logged, as `failure`: there is no window here to show them in, and the panel shows
+// each activity as the app has it when it is opened.
+async function inApp(failure: string, work: (app: Desktop) => Promise<number>): Promise<void> {
 	const app = connect();
 	const changed = await safeAsync(async () => {
 		const versions = await app.checkVersion();
@@ -88,17 +152,10 @@ async function record(found: Engaged[]): Promise<void> {
 			});
 			return 0;
 		}
-		let changed = 0;
-		for (const engaged of found) {
-			const activities = await app.recordEngaged(engaged);
-			// `changed`: the activities it changed; 0 for one already recorded, or no lead's.
-			log("info", "recorded", { engaged: brief(engaged), changed: activities.length });
-			changed += activities.length;
-		}
-		return changed;
+		return work(app);
 	});
 	app.close();
 	const error = changed.error();
-	if (error) return log("error", "record-failed", { message: error.message });
+	if (error) return log("error", failure, { message: error.message });
 	if (changed.unwrap() > 0) await announceEngaged();
 }

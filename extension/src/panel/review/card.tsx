@@ -6,12 +6,14 @@ import {
 	type EngagementSource,
 	postUrl,
 	type Reaction,
+	type Response,
 	type Schedule,
 } from "@xsocial/common";
 import { Avatar, Clamped, IconButton, Labels, Notice, REACTION_LOOKS } from "@xsocial/ui";
 import { ArrowRight, Check, Copy, MessageSquare, Repeat2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
+import { Responses } from "@/panel/review/responses";
 import { type Step, steps } from "@/panel/review/steps";
 
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -67,7 +69,7 @@ export function Card({ card, settle }: CardProps) {
 			<Summary summary={activity.summary} />
 			<Suggested card={card} />
 			<Scheduled schedules={card.schedules} />
-			<Engaged engagements={card.engagements} />
+			<Engaged engagements={card.engagements} responses={card.responses} />
 			<Failure error={error} />
 		</li>
 	);
@@ -102,7 +104,7 @@ function Written({ activity }: { activity: Activity }) {
 
 // Opens the post in the tab beside the panel, so the panel stays open on it: its own `/posts/…`
 // page, or for a comment or a repost the post it is on, never the feed (`postUrl`).
-function Open({ url }: { url: string }) {
+export function Open({ url }: { url: string }) {
 	async function open() {
 		const tab = (await chrome.tabs.query({ active: true, currentWindow: true })).at(0);
 		if (tab?.id === undefined) {
@@ -372,26 +374,47 @@ const SOURCES: Record<EngagementSource, string> = {
 	manual: "by you, recorded in Xsocial",
 };
 
-// What was done on LinkedIn on the activity, the earliest first, one line each:
+// What was done on LinkedIn on the activity, the earliest first, one line each, with what
+// people did in answer to each of the user's comments under it (responses.tsx):
 //
 //   👍 Reacted with Like
 //      by you, seen by the extension · 14 Oct 2026, 09:30
+//   💬 Well said, Jane!
+//      by you, seen by the extension · 14 Oct 2026, 09:32
+//      │ 👍 Jane Doe liked it
+//      │    Your lead · yesterday
 //
 // A reaction taken back since stays, struck through.
-function Engaged({ engagements }: { engagements: Engagement[] }) {
+export function Engaged({
+	engagements,
+	responses,
+}: {
+	engagements: Engagement[];
+	responses: Response[];
+}) {
 	if (engagements.length === 0) return null;
 	return (
 		<Section title="Done on LinkedIn">
 			<ul className="flex flex-col gap-2">
 				{engagements.map((engagement) => (
-					<EngagementItem key={engagement.id} engagement={engagement} />
+					<EngagementItem
+						key={engagement.id}
+						engagement={engagement}
+						responses={responses.filter((response) => response.engagementId === engagement.id)}
+					/>
 				))}
 			</ul>
 		</Section>
 	);
 }
 
-function EngagementItem({ engagement }: { engagement: Engagement }) {
+function EngagementItem({
+	engagement,
+	responses,
+}: {
+	engagement: Engagement;
+	responses: Response[];
+}) {
 	const taken = engagement.undoneAt === null ? "" : "line-through opacity-60";
 	return (
 		<li className={`flex items-start gap-2 ${taken}`}>
@@ -401,6 +424,7 @@ function EngagementItem({ engagement }: { engagement: Engagement }) {
 				<span className="text-body-sm text-mute">
 					{SOURCES[engagement.source]} · {when.format(engagement.madeAt)}
 				</span>
+				<Responses responses={responses} />
 			</div>
 		</li>
 	);
