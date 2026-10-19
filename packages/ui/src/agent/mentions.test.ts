@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { complete, mentioned, mentions, runs, typing } from "@/agent/mentions";
+import { complete, mentioned, mentions, runs, typing, written } from "@/agent/mentions";
 
 describe("mentioned", () => {
 	it.each([
@@ -43,15 +43,34 @@ describe("typing", () => {
 	});
 });
 
+describe("written", () => {
+	it("names what the mention refers to, when known", () => {
+		expect(written({ name: "page", detail: "Jane Doe | LinkedIn" })).toBe(
+			"@page: Jane Doe | LinkedIn",
+		);
+		expect(written({ name: "page", detail: null })).toBe("@page");
+	});
+
+	it("still reads as a mention of its name", () => {
+		expect(mentioned(`Who is ${written({ name: "page", detail: "Acme | LinkedIn" })}?`)).toEqual([
+			"page",
+		]);
+	});
+});
+
 describe("complete", () => {
-	it("writes the name and one space, and puts the caret after it", () => {
+	it("writes the mention and one space, and puts the caret after it", () => {
 		expect(
-			complete({ text: "Read @pa now", at: { start: 5, query: "pa" }, caret: 8, name: "page" }),
+			complete({ text: "Read @pa now", at: { start: 5, query: "pa" }, caret: 8, mention: "@page" }),
 		).toEqual({ text: "Read @page now", caret: 11 });
-		expect(complete({ text: "@", at: { start: 0, query: "" }, caret: 1, name: "page" })).toEqual({
-			text: "@page ",
-			caret: 6,
-		});
+		expect(
+			complete({
+				text: "@",
+				at: { start: 0, query: "" },
+				caret: 1,
+				mention: "@page: Jane Doe | LinkedIn",
+			}),
+		).toEqual({ text: "@page: Jane Doe | LinkedIn ", caret: 27 });
 	});
 });
 
