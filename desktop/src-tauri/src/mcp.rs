@@ -39,6 +39,7 @@ use crate::models::schedules::Status as ScheduleStatus;
 use crate::models::scrapes::Source;
 use crate::models::settings::{Effort, ImportanceLevels, Model};
 use crate::models::tags::Tag;
+use crate::page::{self, Page, Within};
 use crate::publora::Connection as Linkedin;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, BlockedAdded, ChatView, Engage, Error, LeadViews,
@@ -654,6 +655,61 @@ pub struct SendArgs {
     /// The proposal the message carries, when the user asked to revise it; the agent is given
     /// all of it.
     pub proposal_id: Option<String>,
+    /// The page open in Chrome as the user wrote, for the agent to read with the page tools.
+    pub page: Option<Page>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PageArgs {
+    /// The page's id, from the message it came with.
+    pub page_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PagePartArgs {
+    /// The page's id, from the message it came with.
+    pub page_id: String,
+    /// The first one to show, counted from 1; 1 when left out. Read on from the last answer's
+    /// `to + 1`.
+    pub from: Option<usize>,
+    /// How many to show: lines of text at most 500, 150 when left out; links at most 500, 100
+    /// when left out. Fewer come when they would make the answer too long.
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PageHtmlArgs {
+    /// The page's id, from the message it came with.
+    pub page_id: String,
+    /// Where to start, in bytes: a position grep_page gave ("@48120"), or the last answer's
+    /// `to`; 0 for the start.
+    pub from: usize,
+    /// How many bytes to show, at most 20,000; 4,000 when left out.
+    pub length: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GrepPageArgs {
+    /// The page's id, from the message it came with.
+    pub page_id: String,
+    /// A regular expression, Rust's syntax (like JavaScript's, without lookaround):
+    /// "founder|ceo", "linkedin\\.com/in/[^\"?/]+".
+    pub pattern: String,
+    /// What to search: "text" (what the page shows, line by line), "links" (each link's text
+    /// and address) or "html" (all of it, attributes and the data in its scripts included).
+    /// "text" when left out.
+    pub within: Option<Within>,
+    /// Whether "Acme" misses "ACME"; false when left out.
+    pub case_sensitive: Option<bool>,
+    /// Around each match: in text, lines before and after, at most 10, 2 when left out; in
+    /// HTML, bytes, at most 1,000, 150 when left out.
+    pub context: Option<usize>,
+    /// How many matches to show, at most 100; 20 when left out.
+    pub limit: Option<usize>,
 }
 
 /// The chats with the Xsocial agent, the latest written in first.
@@ -685,9 +741,9 @@ impl Server {
     pub fn new(state: Arc<AppState>) -> Self {
         Self {
             state,
-            tool_router: Self::tool_router(),
             // `+` merges two routers into one with the tools of both.
-            extension_router: Self::tool_router() + Self::chat_router(),
+            tool_router: Self::tool_router() + Self::page_router(),
+            extension_router: Self::tool_router() + Self::page_router() + Self::chat_router(),
         }
     }
 
@@ -1671,6 +1727,84 @@ impl Server {
     }
 }
 
+// The page the user has open in Chrome, which the extension's panel sends with a chat message
+// (src/page.rs), for the agent to read a little at a time: the message names the page's id.
+#[tool_router(router = page_router)]
+impl Server {
+    #[tool(
+        description = "Start here with a page the user sent from Chrome: its address, title, how many lines of text and links it has, how long its HTML is, and its first 40 lines."
+    )]
+    async fn read_page(
+        &self,
+        Parameters(args): Parameters<PageArgs>,
+    ) -> Result<Json<page::Outline>, String> {
+        let page = self.state.page(&args.page_id).map_err(message)?;
+        Ok(Json(page::outline(&page)))
+    }
+
+    #[tool(
+        description = "Reads a page's text, what it shows as Chrome lays it out, in numbered lines (blank and repeated lines left out), a part at a time. To find something specific, grep_page is cheaper."
+    )]
+    async fn read_page_text(
+        &self,
+        Parameters(args): Parameters<PagePartArgs>,
+    ) -> Result<Json<page::TextPart>, String> {
+        let page = self.state.page(&args.page_id).map_err(message)?;
+        page::text(
+            &page,
+            args.from.unwrap_or(1),
+            args.limit.unwrap_or(page::LINES),
+        )
+        .map(Json)
+    }
+
+    #[tool(
+        description = "Lists a page's links, numbered, each its text and its full address, each once, a part at a time. To find some, grep_page with within \"links\" is cheaper."
+    )]
+    async fn list_page_links(
+        &self,
+        Parameters(args): Parameters<PagePartArgs>,
+    ) -> Result<Json<page::LinksPart>, String> {
+        let page = self.state.page(&args.page_id).map_err(message)?;
+        page::links(
+            &page,
+            args.from.unwrap_or(1),
+            args.limit.unwrap_or(page::LINKS),
+        )
+        .map(Json)
+    }
+
+    #[tool(
+        description = "Searches a page with a regular expression, in its text, its links or its HTML, and shows the matches with what is around them, as grep does: how many there are, and the first ones. In HTML, each passage starts with its position, to read more around it with read_page_html. Use it to find a name, a profile link, a date, or data the text does not show (the HTML's attributes and scripts)."
+    )]
+    async fn grep_page(
+        &self,
+        Parameters(args): Parameters<GrepPageArgs>,
+    ) -> Result<Json<page::Found>, String> {
+        let page = self.state.page(&args.page_id).map_err(message)?;
+        let within = args.within.unwrap_or(Within::Text);
+        let search = page::Search {
+            pattern: &args.pattern,
+            within,
+            case_sensitive: args.case_sensitive.unwrap_or(false),
+            context: args.context.unwrap_or(within.context()),
+            limit: args.limit.unwrap_or(page::MATCHES),
+        };
+        page::grep(&page, &search).map(Json)
+    }
+
+    #[tool(
+        description = "Reads a page's HTML from a position, in bytes: one grep_page gave, to see the markup around a match, or 0 for the start. Prefer the text and grep_page; the HTML is long."
+    )]
+    async fn read_page_html(
+        &self,
+        Parameters(args): Parameters<PageHtmlArgs>,
+    ) -> Result<Json<page::HtmlPart>, String> {
+        let page = self.state.page(&args.page_id).map_err(message)?;
+        page::html(&page, args.from, args.length.unwrap_or(page::HTML)).map(Json)
+    }
+}
+
 // Chats with the Xsocial agent (src/assistant.rs), the window's own, served to the extension's
 // panel alone so it can be a second window onto them: the agent is Claude itself, so Claude has
 // no use for tools that chat with it, and must never start a chat that runs Claude again.
@@ -1706,7 +1840,12 @@ impl Server {
         Parameters(args): Parameters<SendArgs>,
     ) -> Result<Json<Message>, String> {
         self.state
-            .send(&args.chat_id, &args.text, args.proposal_id.as_deref())
+            .send(
+                &args.chat_id,
+                &args.text,
+                args.proposal_id.as_deref(),
+                args.page,
+            )
             .map(Json)
             .map_err(message)
     }
@@ -1940,6 +2079,16 @@ mod tests {
         }
         assert!(extension.iter().any(|name| name == "review"));
         assert!(claude.iter().any(|name| name == "review"));
+        // The agent, which is Claude Code, reads the pages the panel sends.
+        for tool in [
+            "read_page",
+            "read_page_text",
+            "list_page_links",
+            "grep_page",
+            "read_page_html",
+        ] {
+            assert!(claude.iter().any(|name| name == tool), "{tool}");
+        }
         assert!(started["result"]["structuredContent"]["id"].is_string());
         assert!(refused["error"].is_object());
     }

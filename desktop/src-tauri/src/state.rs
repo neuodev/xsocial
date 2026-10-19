@@ -46,6 +46,7 @@ use crate::models::settings::{
 use crate::models::tags::{self, Tag};
 use crate::models::viewings::{ProfileView, Viewed};
 use crate::monitor::{Monitor, NotStarted};
+use crate::page::{self, Kept, Page, Pages};
 use crate::publisher::{self, NotSent};
 use crate::publora::{Connection, Publora};
 use crate::transcript::{self, Transcript};
@@ -76,6 +77,9 @@ pub struct AppState {
     version: String,
     /// The app updating itself to each GitHub release (src/updates.rs); off in the dev build.
     updates: Arc<Updates>,
+    /// The pages the extension's panel sent with chat messages, for the agent to read
+    /// (src/page.rs).
+    pages: Pages,
 }
 
 /// Wakes the background workers when an action gives them something to do sooner than they
@@ -539,6 +543,7 @@ impl AppState {
             extension,
             version,
             updates,
+            pages: Pages::default(),
         }
     }
 
@@ -1888,13 +1893,15 @@ impl AppState {
     /// Writes in a chat, and has the Xsocial agent answer in the background; the window is told
     /// of each tool it calls and of its answer as they come. With a proposal (the user asked to
     /// revise it), the message carries it, shown as its card, and the agent is given all of it:
-    /// the proposal, the activity it answers and the lead's notes. Refused while the agent is
-    /// still answering the message before.
+    /// the proposal, the activity it answers and the lead's notes. With a page (the extension's
+    /// panel sends the one open in Chrome), the page is kept and the agent told it can read it
+    /// ([`Self::page`]). Refused while the agent is still answering the message before.
     pub fn send(
         &self,
         chat_id: &str,
         text: &str,
         proposal_id: Option<&str>,
+        page: Option<Page>,
     ) -> Result<Message, Error> {
         if self.db.chats().get(chat_id)?.is_none() {
             return Err(Error(format!("no chat with id {chat_id}")));
@@ -1912,10 +1919,12 @@ impl AppState {
         else {
             return Err(Error("write something to send".to_string()));
         };
-        let prompt = match context {
-            Some(context) => format!("{}\n\n{context}", message.text),
-            None => message.text.clone(),
-        };
+        let mention = page.map(|page| page::mention(&self.pages.keep(page)));
+        let prompt = [Some(message.text.clone()), context, mention]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\n\n");
         self.assistant
             .answer(chat_id, &prompt)
             .map_err(Error::from)?;
@@ -1944,6 +1953,17 @@ impl AppState {
             "The proposal I mean (id {proposal_id}), with the activity it answers and my notes \
              about the lead:\n```json\n{json}\n```"
         ))
+    }
+
+    /// A page sent with a chat message, by the id the agent was told; refused when there is none,
+    /// or it is no longer kept, saying what to do.
+    pub fn page(&self, id: &str) -> Result<Arc<Kept>, Error> {
+        self.pages.get(id).ok_or_else(|| {
+            Error(format!(
+                "no page with id {id}: only the pages of the latest messages are kept; ask the \
+                 user to send their message again with the page open"
+            ))
+        })
     }
 
     /// Deletes a chat and its messages. False for an unknown id.
@@ -3432,11 +3452,17 @@ pub mod tests {
         assert!(!view.answering);
         assert_eq!(app.chats().unwrap().len(), 1);
         assert_eq!(
-            app.send(&chat.id, "   ", None).unwrap_err().0,
+            app.send(&chat.id, "   ", None, None).unwrap_err().0,
             "write something to send"
         );
-        assert!(app.send("nope", "Hi", None).is_err());
-        assert!(app.send(&chat.id, "Revise it", Some("nope")).is_err());
+        assert!(app.send("nope", "Hi", None, None).is_err());
+        assert!(app.send(&chat.id, "Revise it", Some("nope"), None).is_err());
+        assert!(
+            app.page("nope")
+                .unwrap_err()
+                .0
+                .starts_with("no page with id nope")
+        );
         assert!(app.delete_chat(&chat.id).unwrap());
         assert_eq!(app.chat(&chat.id).unwrap().map(|view| view.chat), None);
     }

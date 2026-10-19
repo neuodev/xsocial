@@ -97,6 +97,22 @@ section! {
 }
 
 section! {
+    struct Browsing {
+        title: "The page open in the user's browser",
+        body: "
+            When the user writes from the Chrome extension, their message ends with the page
+            they have open, by its id. Read it only when the message is about it, a little at a
+            time, as it can be long: read_page first, then grep_page to find what you need (a
+            name, a link, a date), read_page_text for a part of the text, list_page_links for
+            its links, and read_page_html only for what the text does not show. When asked to
+            update the app from the page, take what you change from the page, not from memory:
+            e.g. add the profiles it lists as leads (add_leads, with what the page says of
+            each), or save what a lead's profile says as a note.
+        ",
+    }
+}
+
+section! {
     struct Output {
         title: "Output rules",
         body: "
@@ -112,12 +128,13 @@ section! {
 /// The agent's system prompt, then what it knows about the user (src/knowledge.rs: their
 /// instructions and their material).
 pub fn system(user: &[Box<dyn Section + '_>]) -> String {
-    let own: [&dyn Section; 6] = [
+    let own: [&dyn Section; 7] = [
         &Identity {},
         &Work {},
         &Notes {},
         &Revising {},
         &Knowing {},
+        &Browsing {},
         &Output {},
     ];
     let sections: Vec<&dyn Section> = own

@@ -63,6 +63,10 @@ tauri-plugin-window-state = "2.5.0"
 # A post's images, downloaded and handed to Claude inline (src/images.rs): the Anthropic API
 # and MCP both take an image's bytes as base64 text, which the standard library cannot write.
 base64 = "0.23.1"
+# The agent searches the page the user shared from Chrome with a regular expression (src/page.rs).
+# The standard library has none; this one runs in time linear in the page, whatever the pattern
+# Claude writes, and already came in with other crates.
+regex = "1.13.1"
 
 # Smallest, fastest release binary: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

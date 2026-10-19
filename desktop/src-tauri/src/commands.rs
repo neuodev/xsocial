@@ -128,7 +128,8 @@ pub async fn send_message(
     text: String,
     proposal_id: Option<String>,
 ) -> Result<Message> {
-    state.send(&chat_id, &text, proposal_id.as_deref())
+    // The window has no page open; only the extension's panel sends one.
+    state.send(&chat_id, &text, proposal_id.as_deref(), None)
 }
 
 #[tauri::command]
