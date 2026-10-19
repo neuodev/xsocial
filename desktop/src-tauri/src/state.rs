@@ -36,6 +36,7 @@ use crate::models::notes::Note;
 use crate::models::proposals::{
     Kind as ProposalKind, Part, Proposal, Reaction, Status as ProposalStatus, Suggestion,
 };
+use crate::models::refs::{Author, Post, Ref};
 use crate::models::researches::Research;
 use crate::models::responses::{
     Content as ResponseContent, Made as ResponseMade, Person, Response,
@@ -1687,6 +1688,51 @@ impl AppState {
         Ok(LeadViews { lead, views })
     }
 
+    /// Saves a post a LinkedIn page shows as a ref, a reference for the user's own posts, from
+    /// any author; one saved already is brought up to date with what the page shows now
+    /// (models::refs' `save`). Its words are trimmed, and a blank one is none. Refused, with
+    /// why, for a URN that is not a LinkedIn post's and a time not rounded to a positive unit.
+    ///
+    /// `urn:li:activity:7517177661505503232` → saved; `7517177661505503232` → refused
+    pub fn save_ref(&self, post: Post) -> Result<Ref, Error> {
+        if !is_post_urn(&post.urn) {
+            return Err(Error(format!(
+                "{} is not a LinkedIn post: give its URN, e.g. urn:li:activity:7517177661505503232",
+                post.urn
+            )));
+        }
+        if post.posted.is_some_and(|posted| posted.precision <= 0) {
+            return Err(Error(
+                "the post's time has no precision: give the unit it is rounded to".to_string(),
+            ));
+        }
+        let saved = self.db.refs().save(&tidy(post))?;
+        (self.notify)();
+        Ok(saved)
+    }
+
+    /// Every ref, the latest saved first.
+    pub fn refs(&self) -> Result<Vec<Ref>, Error> {
+        Ok(self.db.refs().list()?)
+    }
+
+    /// The refs among the posts a page shows, by their URNs, in the page's order; none for posts
+    /// never saved. What the extension's panel marks "Saved".
+    pub fn refs_among(&self, urns: &[String]) -> Result<Vec<Ref>, Error> {
+        let mut found = self.db.refs().among(urns)?;
+        found.sort_by_key(|saved| urns.iter().position(|urn| *urn == saved.post.urn));
+        Ok(found)
+    }
+
+    /// Forgets a ref, by its id; false when there was none.
+    pub fn remove_ref(&self, id: &str) -> Result<bool, Error> {
+        let removed = self.db.refs().remove(id)?;
+        if removed {
+            (self.notify)();
+        }
+        Ok(removed)
+    }
+
     /// Deletes an engagement recorded by mistake, e.g. one the user says they never made; its
     /// proposal reads what is left, and keeps its status. Refused, with why, for an unknown id,
     /// and for one the app made through Publora, which is on LinkedIn for sure.
@@ -2090,6 +2136,41 @@ impl AppState {
 //   Comment " Thanks! " → Comment "Thanks!"
 //   Comment "   "       → "the comment is empty"
 //   Reaction like       → Reaction like
+// Whether `urn` names a LinkedIn post, by its activity or its share, as a page names it.
+//
+//   "urn:li:activity:7517177661505503232" → true
+//   "urn:li:ugcPost:7515394705287716864"  → true
+//   "urn:li:inAppPromotion:16342"         → false (an ad)
+//   "urn:li:activity:"                    → false
+fn is_post_urn(urn: &str) -> bool {
+    let id = ["urn:li:activity:", "urn:li:ugcPost:", "urn:li:share:"]
+        .iter()
+        .find_map(|prefix| urn.strip_prefix(prefix));
+    id.is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+// A post with its words trimmed, and each blank one none, as a page may pad them with spaces and
+// lines: " Recruitera\n" → "Recruitera", "  " → none.
+fn tidy(post: Post) -> Post {
+    Post {
+        author: Author {
+            name: filled(post.author.name),
+            url: filled(post.author.url),
+            picture_url: filled(post.author.picture_url),
+            headline: filled(post.author.headline),
+        },
+        context: filled(post.context),
+        text: filled(post.text),
+        ..post
+    }
+}
+
+fn filled(words: Option<String>) -> Option<String> {
+    words
+        .map(|words| words.trim().to_string())
+        .filter(|words| !words.is_empty())
+}
+
 fn trimmed(made: ByHand) -> Result<ByHand, Error> {
     let ByHand::Comment { text, urn } = made else {
         return Ok(made);
@@ -3052,6 +3133,55 @@ pub mod tests {
         let mut unrounded = viewer("linkedin.com/in/jane", read);
         unrounded.precision = 0;
         assert!(app.record_profile_views(&[unrounded]).is_err());
+    }
+
+    // The user saves two posts of a company's page, the panel finds them among the page's posts
+    // in its order, and the window removes one: the window is told of each change, the words
+    // come trimmed, and a URN that is no post's (an ad's) is refused.
+    #[test]
+    fn saves_finds_and_removes_refs() {
+        use crate::models::refs::{Counts, Posted};
+        let (app, refreshed) = app();
+        let post = |urn: &str| Post {
+            urn: urn.to_string(),
+            url: format!("https://www.linkedin.com/feed/update/{urn}/"),
+            author: Author {
+                name: Some(" Recruitera\n".to_string()),
+                url: None,
+                picture_url: None,
+                headline: Some("  ".to_string()),
+            },
+            context: None,
+            text: Some("Explore Recruitera today!".to_string()),
+            media: Vec::new(),
+            counts: Counts::default(),
+            posted: Some(Posted {
+                at: 1_792_000_000_000,
+                precision: 86_400_000,
+            }),
+            page_url: "https://www.linkedin.com/company/recruitera-ai/posts/".to_string(),
+        };
+        let before = *refreshed.lock().unwrap();
+
+        let first = app.save_ref(post("urn:li:activity:1")).unwrap();
+        let second = app.save_ref(post("urn:li:ugcPost:2")).unwrap();
+
+        assert_eq!(first.post.author.name.as_deref(), Some("Recruitera"));
+        assert_eq!(first.post.author.headline, None);
+        assert_eq!(app.refs().unwrap(), [second.clone(), first.clone()]);
+        let shown =
+            ["urn:li:activity:1", "urn:li:activity:9", "urn:li:ugcPost:2"].map(str::to_string);
+        assert_eq!(app.refs_among(&shown).unwrap(), [first.clone(), second]);
+        assert!(app.remove_ref(&first.id).unwrap());
+        assert!(!app.remove_ref(&first.id).unwrap());
+        assert_eq!(*refreshed.lock().unwrap(), before + 3);
+        assert!(app.save_ref(post("urn:li:inAppPromotion:16342")).is_err());
+        let mut unrounded = post("urn:li:activity:3");
+        unrounded.posted = Some(Posted {
+            at: 1,
+            precision: 0,
+        });
+        assert!(app.save_ref(unrounded).is_err());
     }
 
     #[test]

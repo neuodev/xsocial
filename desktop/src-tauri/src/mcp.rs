@@ -35,6 +35,7 @@ use crate::models::links::Link;
 use crate::models::messages::Message;
 use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Status as ProposalStatus, Suggestion};
+use crate::models::refs::{Post, Ref};
 use crate::models::responses::Response;
 use crate::models::schedules::Status as ScheduleStatus;
 use crate::models::scrapes::Source;
@@ -84,7 +85,9 @@ get_knowledge. With each proposal, the app also ranks the post or comment high, 
 and tags it, by what the user said each level and each tag means (get_importance_levels, \
 list_tags); the user can change both for one activity (set_activity_importance, \
 set_activity_tags). research_profile looks a LinkedIn profile up live (its details, recent posts \
-and comments), billed to the user's Apify account, so only when they ask.";
+and comments), billed to the user's Apify account, so only when they ask. Refs are posts by \
+anyone that the user saved from LinkedIn through the Chrome extension, as references for \
+writing their own posts (list_refs); they are not activities.";
 
 /// The most activities one get_activity call returns.
 const MAX_PAGE: u32 = 100;
@@ -451,6 +454,20 @@ pub struct ProfilesArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UrnsArgs {
+    /// LinkedIn posts, by their URNs, in a page's order: "urn:li:activity:7517177661505503232".
+    pub urns: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RefArgs {
+    /// The ref's id, from list_refs.
+    pub ref_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProfileViewsArgs {
     /// How many days back to look; 90 when left out, as far as LinkedIn shows views.
     pub days: Option<u32>,
@@ -622,6 +639,13 @@ pub struct Responses {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Viewers {
     pub leads: Vec<LeadViews>,
+}
+
+/// Refs, posts the user saved as references for their own, as list_refs and refs_among return
+/// them.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Refs {
+    pub refs: Vec<Ref>,
 }
 
 /// Activities as the review shows them: those waiting for the user's review, as review returns
@@ -1552,6 +1576,44 @@ impl Server {
     }
 
     #[tool(
+        description = "Saves a LinkedIn post as a ref, a reference the user keeps for writing their own posts, from any author (a lead, a company, anyone), as a page shows it: its URN, link, author, the line above it (\"Recruitera reposted this\"), text, media, counts, about when it was posted, and the page it was saved from. A post saved already is brought up to date: what the page shows replaces what was kept, what it leaves out is kept. Returns the ref. For the Chrome extension's panel; only when the user asks."
+    )]
+    async fn save_ref(&self, Parameters(post): Parameters<Post>) -> Result<Json<Ref>, String> {
+        let saved = self.state.save_ref(post).map_err(message)?;
+        Ok(Json(saved))
+    }
+
+    #[tool(
+        description = "Lists the refs, the LinkedIn posts the user saved as references for writing their own posts, the latest saved first, each as the page they were saved from showed it: author, text, media (images by link, a video's cover, a document's title), counts of reactions, comments and reposts (null where the page showed none), about when it was posted (`posted.at`, as precise as `posted.precision`), and when the user saved it (createdAt)."
+    )]
+    async fn list_refs(&self) -> Result<Json<Refs>, String> {
+        let refs = self.state.refs().map_err(message)?;
+        Ok(Json(Refs { refs }))
+    }
+
+    #[tool(
+        description = "The refs among these LinkedIn posts, by their URNs, in their order; none for posts never saved. For the Chrome extension's panel beside a page of posts; Claude uses list_refs."
+    )]
+    async fn refs_among(
+        &self,
+        Parameters(args): Parameters<UrnsArgs>,
+    ) -> Result<Json<Refs>, String> {
+        let refs = self.state.refs_among(&args.urns).map_err(message)?;
+        Ok(Json(Refs { refs }))
+    }
+
+    #[tool(
+        description = "Removes a ref (by its id from list_refs); removed is false when there was none. Only when the user asks."
+    )]
+    async fn remove_ref(
+        &self,
+        Parameters(args): Parameters<RefArgs>,
+    ) -> Result<Json<Removed>, String> {
+        let removed = self.state.remove_ref(&args.ref_id).map_err(message)?;
+        Ok(Json(Removed { removed }))
+    }
+
+    #[tool(
         description = "Lists what people did in answer to the user's comments on a lead's post or comment (an activity, by its id from get_activity or a proposal's activityId), the earliest first, as LinkedIn's notifications told the Chrome extension: each reaction to a comment (its kind, or null when LinkedIn did not name it) and each reply (its text, perhaps cut short), with the engagementId of the comment it answers, who made it (name, profile url) and byLead, whether the lead did."
     )]
     async fn list_responses(
@@ -2259,6 +2321,10 @@ mod tests {
             "record_profile_views",
             "profile_viewers",
             "list_profile_views",
+            "save_ref",
+            "list_refs",
+            "refs_among",
+            "remove_ref",
             "review",
             "settle_activity",
             "set_activity_importance",
