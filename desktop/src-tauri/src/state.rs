@@ -13,8 +13,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::analytics;
+use crate::apify::Apify;
 use crate::assistant::{Assistant, Busy};
-use crate::budget::{self, Day};
+use crate::budget::{self, Day, ResearchDay};
 use crate::db::{self, Database};
 use crate::engagement::{self, Revision};
 use crate::extension::{Extension, Versions};
@@ -35,6 +36,7 @@ use crate::models::notes::Note;
 use crate::models::proposals::{
     Kind as ProposalKind, Part, Proposal, Reaction, Status as ProposalStatus, Suggestion,
 };
+use crate::models::researches::Research;
 use crate::models::responses::{
     Content as ResponseContent, Made as ResponseMade, Person, Response,
 };
@@ -50,6 +52,7 @@ use crate::monitor::{Monitor, NotStarted};
 use crate::page::{self, Kept, Page, Pages};
 use crate::publisher::{self, NotSent};
 use crate::publora::{Connection, Publora};
+use crate::research::{self, Plan, Researched};
 use crate::transcript::{self, Transcript};
 use crate::updates::{self, Update, Updates};
 use crate::{channel, schedule};
@@ -268,6 +271,8 @@ pub struct Analytics {
 pub struct Usage {
     pub posts: SourceUsage,
     pub comments: SourceUsage,
+    /// The research the agent ran on profiles (src/research.rs), the last days, oldest first.
+    pub research: Vec<ResearchDay>,
 }
 
 /// One source on the usage chart.
@@ -899,10 +904,55 @@ impl AppState {
                 days: budget::daily(&rows, &dates, budget_per_day, local_date),
             })
         };
+        let research = self.db.researches().since(since)?;
         Ok(Usage {
             posts: source(Source::Posts, true)?,
             comments: source(Source::Comments, comments)?,
+            research: budget::research_daily(&research, &dates, local_date),
         })
+    }
+
+    /// Researches a LinkedIn profile, a lead or anyone, through Apify on the user's account
+    /// (src/research.rs): its details, recent posts and recent comments, as asked, each at most
+    /// [`research::MAX_ITEMS`]. Records what it asked and cost, for the usage chart, and returns
+    /// what it found; a part that failed is named in it, beside the others. Refused without an
+    /// Apify token, for what is not a profile, and for nothing asked.
+    pub async fn research_profile(&self, plan: Plan) -> Result<Researched, Error> {
+        let Some(token) = self.db.settings().apify_token()? else {
+            return Err(Error(
+                "add your Apify API token in Settings first".to_string(),
+            ));
+        };
+        let Some(profile_url) = canonical_url(&plan.profile_url) else {
+            return Err(Error(format!(
+                "not a LinkedIn profile: {}",
+                plan.profile_url
+            )));
+        };
+        let plan = Plan {
+            profile_url,
+            posts: plan.posts.min(research::MAX_ITEMS),
+            comments: plan.comments.min(research::MAX_ITEMS),
+            ..plan
+        };
+        if !plan.details && plan.posts == 0 && plan.comments == 0 {
+            return Err(Error(
+                "ask for the profile's details, its posts or its comments".to_string(),
+            ));
+        }
+        let apify = Apify::with_timeout(token, research::RUN_TIMEOUT);
+        let found = research::research(&apify, &plan, db::now()).await;
+        self.db.researches().add(&Research {
+            profile_url: plan.profile_url,
+            details: plan.details,
+            posts: plan.posts,
+            comments: plan.comments,
+            returned: found.returned,
+            cost_usd: found.cost_usd,
+            created_at: 0,
+        })?;
+        (self.notify)();
+        Ok(found)
     }
 
     /// Turns collecting the leads' comments on or off, from the next run on.
@@ -2413,6 +2463,40 @@ pub mod tests {
             .collect();
         assert_eq!(names, ["Hiring"]);
         assert_eq!(*refreshes.lock().unwrap(), 4);
+    }
+
+    // Refused, before anything is billed: without a token, for what is not a profile, and for
+    // nothing asked; nothing is recorded.
+    #[tokio::test]
+    async fn refuses_research_it_cannot_or_need_not_run() {
+        let (app, _) = app();
+        let plan = |profile: &str, details: bool| Plan {
+            profile_url: profile.to_string(),
+            details,
+            posts: 0,
+            comments: 0,
+            within: research::Within::Month,
+        };
+
+        let no_token = app
+            .research_profile(plan("linkedin.com/in/jane-doe", true))
+            .await;
+        app.set_apify_token("apify_api_1234567890").unwrap();
+        let no_profile = app.research_profile(plan("jane doe", true)).await;
+        let nothing = app
+            .research_profile(plan("linkedin.com/in/jane-doe", false))
+            .await;
+
+        assert_eq!(
+            no_token.unwrap_err().0,
+            "add your Apify API token in Settings first"
+        );
+        assert_eq!(
+            no_profile.unwrap_err().0,
+            "not a LinkedIn profile: jane doe"
+        );
+        assert!(nothing.unwrap_err().0.starts_with("ask for"));
+        assert!(app.db.researches().since(0).unwrap().is_empty());
     }
 
     // The user overrides what Claude judged: a new level, then new tags by name, then none; an

@@ -240,9 +240,25 @@ const SourceUsageSchema = z.strictObject({
 
 export type SourceUsage = z.infer<typeof SourceUsageSchema>;
 
+// One day of the research the agent ran on profiles (src-tauri/src/budget.rs, `ResearchDay`).
+const ResearchDaySchema = z.strictObject({
+	// The local date, "2026-10-11".
+	date: z.string(),
+	// Profiles researched that day.
+	researches: z.int(),
+	// Items Apify returned for them, each billed.
+	returned: z.int(),
+	// What Apify charged for them, in US dollars.
+	costUsd: z.number(),
+});
+
+export type ResearchDay = z.infer<typeof ResearchDaySchema>;
+
 const UsageSchema = z.strictObject({
 	posts: SourceUsageSchema,
 	comments: SourceUsageSchema,
+	// Oldest first, today last.
+	research: z.array(ResearchDaySchema),
 });
 
 export type Usage = z.infer<typeof UsageSchema>;

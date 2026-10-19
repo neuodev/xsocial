@@ -42,6 +42,7 @@ use crate::models::settings::{Effort, ImportanceLevels, Model};
 use crate::models::tags::Tag;
 use crate::page::{self, Page, Within};
 use crate::publora::Connection as Linkedin;
+use crate::research::{Plan, Researched, Within as Period};
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, BlockedAdded, ChatView, Engage, Error, LeadViews,
     MessageImage, Notified, ProposalCard, RunDetails, ScheduleCard, ShownReply, Status, Usage,
@@ -82,7 +83,8 @@ themselves, their instructions and their material (folders, files, links), is in
 get_knowledge. With each proposal, the app also ranks the post or comment high, medium or low, \
 and tags it, by what the user said each level and each tag means (get_importance_levels, \
 list_tags); the user can change both for one activity (set_activity_importance, \
-set_activity_tags).";
+set_activity_tags). research_profile looks a LinkedIn profile up live (its details, recent posts \
+and comments), billed to the user's Apify account, so only when they ask.";
 
 /// The most activities one get_activity call returns.
 const MAX_PAGE: u32 = 100;
@@ -274,6 +276,25 @@ pub struct TagEditArgs {
 pub struct TagIdArgs {
     /// The tag's id, from list_tags.
     pub tag_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ResearchArgs {
+    /// The LinkedIn profile, in any form: "linkedin.com/in/jane-doe". A lead or anyone.
+    pub profile: String,
+    /// Whether to read the profile's details: headline, about, location, experience, education,
+    /// skills, languages, followers. True when left out.
+    pub details: Option<bool>,
+    /// At most how many of their recent posts (and reposts) to fetch, at most 50. None when left
+    /// out or 0: give a number only when the user wants their posts.
+    pub posts: Option<u32>,
+    /// At most how many of their recent comments on other people's posts to fetch, at most 50.
+    /// None when left out or 0: give a number only when the user wants their comments.
+    pub comments: Option<u32>,
+    /// How far back to look for posts and comments: "day", "week", "month" or "any". "month"
+    /// when left out.
+    pub within: Option<Period>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1078,6 +1099,28 @@ impl Server {
     ) -> Result<Json<Changed>, String> {
         let changed = self.state.remove_tag(&args.tag_id).map_err(message)?;
         Ok(Json(Changed { changed }))
+    }
+
+    #[tool(
+        description = "Researches a LinkedIn profile, a lead or anyone, live through Apify: its details (headline, about, experience, education, skills…), and, only when you give how many, its recent posts and its recent comments on other people's posts, each post with its counts and each comment with the post it is on. Left out, posts and comments are not fetched. Takes a minute or two. Billed to the user's Apify account (about $0.05 for the details, 10 posts and 10 comments), so only when the user asks to research or look someone up, and only for what they need. Nothing is saved: say what you found, and save what matters with the other tools (add_leads, add_lead_note). A part that failed is listed in `failed`, beside the others."
+    )]
+    async fn research_profile(
+        &self,
+        Parameters(args): Parameters<ResearchArgs>,
+    ) -> Result<Json<Researched>, String> {
+        let plan = Plan {
+            profile_url: args.profile,
+            details: args.details.unwrap_or(true),
+            // Fetched only when asked for: each is billed.
+            posts: args.posts.unwrap_or(0),
+            comments: args.comments.unwrap_or(0),
+            within: args.within.unwrap_or_default(),
+        };
+        self.state
+            .research_profile(plan)
+            .await
+            .map(Json)
+            .map_err(message)
     }
 
     #[tool(
@@ -2220,6 +2263,7 @@ mod tests {
             "settle_activity",
             "set_activity_importance",
             "set_activity_tags",
+            "research_profile",
             "schedule_engagement",
             "list_schedules",
             "retry_schedule",

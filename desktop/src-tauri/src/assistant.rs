@@ -48,6 +48,12 @@ section! {
             - Never schedule or publish an engagement, and never start a collection run (run_now,
               which is billed to the user's Apify account), unless the user asks for it in this
               chat.
+            - To research a person (\"research Jane before I write to her\", \"what has this lead
+              been posting?\"), use research_profile, which fetches their profile, recent posts
+              and comments live through Apify, billed to the user: only when they ask, once per
+              person, and only the parts they need. Look at what the app already has first
+              (get_activity for a lead). Summarise what you found, then offer to save what
+              matters (add_leads with their details, add_lead_note).
         ",
     }
 }

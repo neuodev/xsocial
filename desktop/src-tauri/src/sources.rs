@@ -167,8 +167,8 @@ pub fn profile(source: Source, item: &Value) -> Option<String> {
     canonical_url(asked)
 }
 
-// "2026-10-07T08:00:00.000Z"
-fn iso(ms: i64) -> String {
+/// A time as the actors take dates: "2026-10-07T08:00:00.000Z".
+pub fn iso(ms: i64) -> String {
     DateTime::from_timestamp_millis(ms)
         .unwrap_or_default()
         .to_rfc3339_opts(SecondsFormat::Millis, true)

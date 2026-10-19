@@ -26,6 +26,8 @@ const POLL_WAIT_SECS: u64 = 60;
 pub struct Apify {
     http: reqwest::Client,
     token: String,
+    /// How long each of its actor runs may take before Apify stops it.
+    run_timeout: Duration,
 }
 
 /// Why talking to Apify failed.
@@ -109,10 +111,18 @@ impl ActorRun {
 }
 
 impl Apify {
+    /// A client whose runs may take [`RUN_TIMEOUT`], as a monitor run's collect every lead.
     pub fn new(token: String) -> Self {
+        Self::with_timeout(token, RUN_TIMEOUT)
+    }
+
+    /// A client whose runs Apify stops after `run_timeout`: a research of one profile
+    /// (src/research.rs) is done in a minute or two, and the agent waits for it.
+    pub fn with_timeout(token: String, run_timeout: Duration) -> Self {
         Self {
             http: reqwest::Client::new(),
             token,
+            run_timeout,
         }
     }
 
@@ -147,7 +157,7 @@ impl Apify {
             .http
             .post(url)
             .query(&[
-                ("timeout", RUN_TIMEOUT.as_secs()),
+                ("timeout", self.run_timeout.as_secs()),
                 ("maxItems", u64::from(max_items)),
             ])
             .json(input);
@@ -158,7 +168,7 @@ impl Apify {
     // Polls the run until it ends. Each poll is held open by Apify until the run ends or the
     // wait runs out, so this makes one request a minute at most, not a busy loop.
     async fn wait(&self, mut run: ActorRun) -> Result<ActorRun, Error> {
-        let polls = RUN_TIMEOUT.as_secs() / POLL_WAIT_SECS + 1;
+        let polls = self.run_timeout.as_secs() / POLL_WAIT_SECS + 1;
         for _ in 0..polls {
             if run.ended() {
                 return Ok(run);

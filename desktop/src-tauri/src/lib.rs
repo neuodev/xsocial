@@ -31,6 +31,7 @@ mod prompt;
 mod publisher;
 mod publora;
 mod ranking;
+mod research;
 mod schedule;
 mod scheduler;
 mod sources;
