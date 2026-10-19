@@ -151,6 +151,8 @@ pub fn run() {
             commands::add_leads,
             commands::remove_lead,
             commands::remove_leads,
+            commands::refs,
+            commands::remove_ref,
             commands::feed,
             commands::status,
             commands::scrapes,

@@ -28,6 +28,7 @@ use crate::models::links::Link;
 use crate::models::messages::Message;
 use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Status as ProposalStatus};
+use crate::models::refs::Ref;
 use crate::models::scrapes::{Scrape, Source};
 // Publora's LinkedIn connection, renamed apart from MCP's `Connection` above.
 use crate::images::Sent;
@@ -213,6 +214,18 @@ pub async fn remove_lead(state: State<'_, Arc<AppState>>, id: String) -> Result<
 #[tauri::command]
 pub async fn remove_leads(state: State<'_, Arc<AppState>>, ids: Vec<String>) -> Result<usize> {
     state.remove_leads(&ids)
+}
+
+/// The refs, the latest saved first, for the Refs screen. The window saves none: the extension's
+/// panel does, beside the page that shows the post.
+#[tauri::command]
+pub async fn refs(state: State<'_, Arc<AppState>>) -> Result<Vec<Ref>> {
+    state.refs()
+}
+
+#[tauri::command]
+pub async fn remove_ref(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
+    state.remove_ref(&id)
 }
 
 #[tauri::command]
