@@ -16,6 +16,7 @@ pub mod links;
 pub mod messages;
 pub mod notes;
 pub mod proposals;
+pub mod responses;
 pub mod runs;
 pub mod schedules;
 pub mod scrapes;
@@ -65,6 +66,10 @@ impl Database {
 
     pub fn proposals(&self) -> proposals::Proposals<'_> {
         proposals::Proposals::new(self)
+    }
+
+    pub fn responses(&self) -> responses::Responses<'_> {
+        responses::Responses::new(self)
     }
 
     pub fn runs(&self) -> runs::Runs<'_> {

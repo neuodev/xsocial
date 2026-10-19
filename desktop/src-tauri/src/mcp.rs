@@ -34,14 +34,15 @@ use crate::models::links::Link;
 use crate::models::messages::Message;
 use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Status as ProposalStatus, Suggestion};
+use crate::models::responses::Response;
 use crate::models::schedules::Status as ScheduleStatus;
 use crate::models::scrapes::Source;
 use crate::models::settings::{Effort, ImportanceLevels, Model};
 use crate::models::tags::Tag;
 use crate::publora::Connection as Linkedin;
 use crate::state::{
-    ActivityCard, Added, Analytics, AppState, BlockedAdded, ChatView, Engage, Error, ProposalCard,
-    RunDetails, ScheduleCard, Status, Usage,
+    ActivityCard, Added, Analytics, AppState, BlockedAdded, ChatView, Engage, Error, Notified,
+    ProposalCard, RunDetails, ScheduleCard, Status, Usage,
 };
 use crate::updates::Update;
 use crate::{channel, ipc, knowledge};
@@ -68,7 +69,9 @@ repost and comment on LinkedIn by hand and nothing can be scheduled. Everything 
 LinkedIn on a lead's post or comment is an engagement (list_engagements), whoever made it: the \
 app through Publora, or the user by hand, as the Chrome extension saw it, as you recorded it \
 when they told you (record_engagement), or as they recorded it in the app; delete_engagement \
-removes one recorded by mistake. Engagements are the truth of what the user sent; your \
+removes one recorded by mistake. What people did in answer to the user's comments, a reaction \
+or a reply, the lead's own included, is in list_responses, as LinkedIn's notifications told \
+the extension. Engagements are the truth of what the user sent; your \
 proposals are only what you suggested. Schedule only what the user approves, and save what \
 they want remembered about a lead with add_lead_note. What the app knows about the user \
 themselves, their instructions and their material (folders, files, links), is in \
@@ -513,7 +516,8 @@ pub struct Proposals {
     pub proposals: Vec<ProposalCard>,
 }
 
-/// The activities record_by_hand_on_activity changed, as the review shows them.
+/// The activities record_by_hand_on_activity or record_response changed, as the review shows
+/// them.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Recorded {
     pub activities: Vec<ActivityCard>,
@@ -523,6 +527,13 @@ pub struct Recorded {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Engagements {
     pub engagements: Vec<Engagement>,
+}
+
+/// What people did in answer to the user's comments on an activity, as list_responses returns
+/// it.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Responses {
+    pub responses: Vec<Response>,
 }
 
 /// The activities waiting for the user's review, as review returns them.
@@ -1284,6 +1295,17 @@ impl Server {
     }
 
     #[tool(
+        description = "Lists what people did in answer to the user's comments on a lead's post or comment (an activity, by its id from get_activity or a proposal's activityId), the earliest first, as LinkedIn's notifications told the Chrome extension: each reaction to a comment (its kind, or null when LinkedIn did not name it) and each reply (its text, perhaps cut short), with the engagementId of the comment it answers, who made it (name, profile url) and byLead, whether the lead did."
+    )]
+    async fn list_responses(
+        &self,
+        Parameters(args): Parameters<ActivityItemArgs>,
+    ) -> Result<Json<Responses>, String> {
+        let responses = self.state.responses(&args.activity_id).map_err(message)?;
+        Ok(Json(Responses { responses }))
+    }
+
+    #[tool(
         description = "Deletes an engagement recorded by mistake (by its id from list_engagements), e.g. one the user says they never made. Refused for one the app sent through Publora, which is on LinkedIn for sure. Only when the user asks."
     )]
     async fn delete_engagement(
@@ -1388,6 +1410,17 @@ impl Server {
             .state
             .record_by_hand_on_activity(args.kind, &args.linkedin_id, args.made)
             .map_err(message)?;
+        Ok(Json(Recorded { activities }))
+    }
+
+    #[tool(
+        description = "Records a response to one of the user's comments on a lead's post or comment, as a LinkedIn notification tells it: a reaction to the comment (its kind, or null when LinkedIn does not name it) or a reply, by whom and about when. Recorded on the comment engagement it answers, found by the comment's URN, else by its text as the notification shows it; a comment on a lead's post known only from its notification is recorded as an engagement too, and its text cut short is completed by a fuller one. Returns the activities it changed: none for a response already recorded, or a comment on no lead's activity. For the Chrome extension; Claude reads them with list_responses."
+    )]
+    async fn record_response(
+        &self,
+        Parameters(notified): Parameters<Notified>,
+    ) -> Result<Json<Recorded>, String> {
+        let activities = self.state.record_response(notified).map_err(message)?;
         Ok(Json(Recorded { activities }))
     }
 
@@ -1838,6 +1871,8 @@ mod tests {
             "record_by_hand_on_activity",
             "list_engagements",
             "delete_engagement",
+            "record_response",
+            "list_responses",
             "review",
             "settle_activity",
             "schedule_engagement",
@@ -1940,6 +1975,55 @@ mod tests {
             Some("add your Apify API token in Settings first")
         );
         assert_eq!(missing.as_deref(), Some("no run with id nope"));
+    }
+
+    // A reply by jane, the lead, to the user's comment on her post, sent as the extension sends
+    // it, and read back as Claude lists it: the comment, known only from the notification, is
+    // recorded too, and the reply's fields sit beside the others.
+    #[tokio::test]
+    async fn records_and_lists_a_response_through_the_tools() {
+        let (state, _) = app();
+        let post = crate::state::tests::janes_post(&state);
+        let server = Server::new(Arc::new(state));
+        let notified: Notified = serde_json::from_value(serde_json::json!({
+            "commentUrn": "urn:li:comment:(activity:7515,9001)",
+            "commentText": "Well said, Jane!",
+            "response": {
+                "part": "reply",
+                "text": "Thanks!",
+                "urn": "urn:li:comment:(activity:7515,9002)"
+            },
+            "by": { "name": "Jane", "url": "https://www.linkedin.com/in/jane/" },
+            "madeAt": 5000
+        }))
+        .unwrap();
+
+        let Json(recorded) = server.record_response(Parameters(notified)).await.unwrap();
+        let Json(listed) = server
+            .list_responses(Parameters(ActivityItemArgs {
+                activity_id: post.clone(),
+            }))
+            .await
+            .unwrap();
+
+        assert_eq!(recorded.activities.len(), 1);
+        let comment = &recorded.activities[0].engagements[0];
+        let mut response = serde_json::to_value(&listed.responses).unwrap();
+        response[0]["createdAt"] = serde_json::json!(0);
+        assert_eq!(
+            response,
+            serde_json::json!([{
+                "id": listed.responses[0].id,
+                "engagementId": comment.id,
+                "part": "reply",
+                "text": "Thanks!",
+                "urn": "urn:li:comment:(activity:7515,9002)",
+                "by": { "name": "Jane", "url": "https://www.linkedin.com/in/jane" },
+                "byLead": true,
+                "madeAt": 5000,
+                "createdAt": 0
+            }])
+        );
     }
 
     #[tokio::test]

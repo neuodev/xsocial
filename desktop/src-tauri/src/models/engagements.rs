@@ -267,6 +267,89 @@ impl<'a> Engagements<'a> {
         rows.collect()
     }
 
+    /// The comments recorded as this comment on LinkedIn, by its id ([`comment_id_of`]), on
+    /// whichever lead activities it was made on: none when no recorded comment has its URN.
+    ///
+    ///   "7516610787713548288" → the comment recorded as
+    ///     urn:li:comment:(ugcPost:7516386688269733891,7516610787713548288)
+    pub fn comments_with_id(&self, comment_id: &str) -> rusqlite::Result<Vec<Engagement>> {
+        let connection = self.db.connection();
+        let mut statement = connection.prepare(
+            "SELECT * FROM engagements
+             WHERE part = 'comment' AND linkedin_urn LIKE '%,' || ?1 || ')'
+             ORDER BY made_at, rowid",
+        )?;
+        let rows = statement.query_map([comment_id], Engagement::from_row)?;
+        let comments = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        // LIKE narrows them down; the id itself decides.
+        Ok(comments
+            .into_iter()
+            .filter(|comment| {
+                comment.linkedin_urn.as_deref().and_then(comment_id_of) == Some(comment_id)
+            })
+            .collect())
+    }
+
+    /// The comments recorded with no URN whose words are `text`'s, or start it (`text` cut short,
+    /// as a notification shows it), the earliest first: those the extension saw made, which it
+    /// could not name.
+    ///
+    /// | recorded, no URN                 | text                   | found |
+    /// | -------------------------------- | ---------------------- | ----- |
+    /// | "Well said,\nJane!"              | "Well said, Jane!"     | yes   |
+    /// | "Well said, Jane! See you soon." | "Well said, Jane! Se…" | yes   |
+    /// | "Well said, Jane!" as URN u      | "Well said, Jane!"     | no: named already |
+    /// | "Well put"                       | "Well said, Jane!"     | no    |
+    pub fn unnamed_comments(&self, text: &str) -> rusqlite::Result<Vec<Engagement>> {
+        let connection = self.db.connection();
+        let mut statement = connection.prepare(
+            "SELECT * FROM engagements
+             WHERE part = 'comment' AND linkedin_urn IS NULL
+             ORDER BY made_at, rowid",
+        )?;
+        let rows = statement.query_map([], Engagement::from_row)?;
+        let comments = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(comments
+            .into_iter()
+            .filter(|comment| {
+                comment
+                    .content
+                    .text()
+                    .is_some_and(|recorded| same_words(recorded, text) || fuller(text, recorded))
+            })
+            .collect())
+    }
+
+    /// Names a comment recorded with no URN as the comment `urn` on LinkedIn, so it is found by
+    /// it from now on; false for an unknown id, or one named already.
+    pub fn name_comment(&self, id: &str, urn: &str) -> rusqlite::Result<bool> {
+        let changed = self.db.connection().execute(
+            "UPDATE engagements SET linkedin_urn = ?2
+             WHERE id = ?1 AND part = 'comment' AND linkedin_urn IS NULL",
+            params![id, urn],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Gives a comment the fuller `text` of what it was recorded with, cut short ([`fuller`]);
+    /// false when `text` is no fuller (the same, shorter, or other words), or for an unknown id.
+    pub fn complete_comment(&self, id: &str, text: &str) -> rusqlite::Result<bool> {
+        let Some(engagement) = self.get(id)? else {
+            return Ok(false);
+        };
+        let Some(recorded) = engagement.content.text() else {
+            return Ok(false);
+        };
+        if !fuller(recorded, text) {
+            return Ok(false);
+        }
+        let changed = self.db.connection().execute(
+            "UPDATE engagements SET text = ?2 WHERE id = ?1",
+            params![id, text],
+        )?;
+        Ok(changed == 1)
+    }
+
     /// Marks the reaction standing on an activity taken back at `at`, as [`undo_reaction`] does;
     /// false when none stands. The app takes one back through [`Self::record_by_hand`].
     #[cfg(test)]
@@ -307,21 +390,31 @@ impl<'a> Engagements<'a> {
 /// made through a schedule with no URN (Publora always returns one).
 pub(crate) fn record(connection: &Connection, made: &Made) -> rusqlite::Result<Option<Engagement>> {
     let activity = made.activity_id.as_str();
-    let recorded = match &made.content {
+    let known = match &made.content {
         Content::Reaction { reaction } => {
-            standing_reaction(connection, activity)? == Some(*reaction)
+            Known::when(standing_reaction(connection, activity)? == Some(*reaction))
         }
-        Content::Repost => exists(
+        Content::Repost => Known::when(exists(
             connection,
             "SELECT 1 FROM engagements WHERE activity_id = ?1 AND part = 'repost'",
             [activity],
-        )?,
+        )?),
         Content::Comment { text } => {
             comment_recorded(connection, activity, text, made.linkedin_urn.as_deref())?
         }
     };
-    if recorded {
-        return Ok(None);
+    match known {
+        Known::Same => return Ok(None),
+        Known::Completed(id) => {
+            return connection
+                .query_row(
+                    "SELECT * FROM engagements WHERE id = ?1",
+                    [id],
+                    Engagement::from_row,
+                )
+                .map(Some);
+        }
+        Known::New => {}
     }
     if made.content.part() == Part::Reaction {
         undo_reaction(connection, activity, made.made_at)?;
@@ -378,37 +471,45 @@ fn standing_reaction(
         .optional()
 }
 
-// Whether `sql`, run with `params`, finds a row.
-// Whether a comment is recorded on the activity already, so seeing it again adds nothing: one as
-// the same URN, or one with the same words (`same_words`) and no URN to tell them apart, as when
-// the extension recorded it as it was made, with no URN (its request's answer is not read), and
-// then saw it on the post's page, with one. That one is then given the URN, so the next time it
-// is found by it. Two comments of the same words, each with its own URN, are two.
+// What is recorded already of an engagement about to be recorded.
+enum Known {
+    // Nothing: it is recorded as new.
+    New,
+    // The same, as it was: nothing changes.
+    Same,
+    // The same comment, by this id, whose text was cut short: it now has the fuller one.
+    Completed(String),
+}
+
+impl Known {
+    // `Same` when it was found, `New` when not.
+    fn when(found: bool) -> Self {
+        if found { Self::Same } else { Self::New }
+    }
+}
+
+// What is recorded already of a comment on the activity, so seeing it again adds nothing: one as
+// the same comment on LinkedIn (`same_comment`), or one with the same words (`same_words`) and no
+// URN to tell them apart, as when the extension recorded it as it was made, with no URN (its
+// request's answer is not read), and then saw it on the post's page, with one. That one is then
+// given the URN, so the next time it is found by it. Two comments of the same words, each with
+// its own URN, are two. The same comment recorded with its text cut short, as a notification
+// shows it, gets the fuller text (`fuller`) when seen whole, as on its post's page.
 //
-// | made                      | recorded                | already |
+// | made                      | recorded                | known   |
 // | ------------------------- | ----------------------- | ------- |
-// | "Hi" as URN u             | "Hi" as URN u           | yes     |
-// | "Hi" as URN u             | "Hi", no URN            | yes, and it gets URN u |
-// | "Hi" as URN v             | "Hi" as URN u           | no: another comment |
-// | "Hi", no URN              | "Hi", any URN or none   | yes     |
-// | "Hi", no URN              | "Hello"                 | no      |
+// | "Hi" as URN u             | "Hi" as URN u           | same    |
+// | "Hi there" as URN u       | "Hi th…" as URN u       | completed: now "Hi there" |
+// | "Hi" as URN u             | "Hi", no URN            | same, and it gets URN u |
+// | "Hi" as URN v             | "Hi" as URN u           | new: another comment |
+// | "Hi", no URN              | "Hi", any URN or none   | same    |
+// | "Hi", no URN              | "Hello"                 | new     |
 fn comment_recorded(
     connection: &Connection,
     activity_id: &str,
     text: &str,
     urn: Option<&str>,
-) -> rusqlite::Result<bool> {
-    if let Some(urn) = urn {
-        let same_urn = exists(
-            connection,
-            "SELECT 1 FROM engagements
-             WHERE activity_id = ?1 AND part = 'comment' AND linkedin_urn = ?2",
-            [activity_id, urn],
-        )?;
-        if same_urn {
-            return Ok(true);
-        }
-    }
+) -> rusqlite::Result<Known> {
     let mut statement = connection.prepare(
         "SELECT id, text, linkedin_urn FROM engagements
          WHERE activity_id = ?1 AND part = 'comment'",
@@ -422,11 +523,28 @@ fn comment_recorded(
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    if let Some(urn) = urn {
+        let same = comments.iter().find(|(_, _, known)| {
+            known
+                .as_deref()
+                .is_some_and(|known| same_comment(known, urn))
+        });
+        if let Some((id, recorded, _)) = same {
+            if !fuller(recorded, text) {
+                return Ok(Known::Same);
+            }
+            connection.execute(
+                "UPDATE engagements SET text = ?2 WHERE id = ?1",
+                params![id, text],
+            )?;
+            return Ok(Known::Completed(id.clone()));
+        }
+    }
     // With a URN, only one recorded without any can be it; without one, any of the same words.
     let Some((id, _, _)) = comments.into_iter().find(|(_, recorded, known)| {
         same_words(recorded, text) && (urn.is_none() || known.is_none())
     }) else {
-        return Ok(false);
+        return Ok(Known::New);
     };
     if let Some(urn) = urn {
         connection.execute(
@@ -434,7 +552,90 @@ fn comment_recorded(
             params![id, urn],
         )?;
     }
-    Ok(true)
+    Ok(Known::Same)
+}
+
+/// The id of the comment a comment's URN names, after the post it is on; `None` for a URN of
+/// any other form.
+///
+/// | urn                                                   | id                    |
+/// | ----------------------------------------------------- | --------------------- |
+/// | `urn:li:comment:(activity:7514376744083030019,7514490210546499584)` | `7514490210546499584` |
+/// | `urn:li:comment:(ugcPost:7516386688269733891,7516610787713548288)`  | `7516610787713548288` |
+/// | `urn:li:comment:7516610787713548288`, `urn:li:share:7` | `None`               |
+pub fn comment_id_of(urn: &str) -> Option<&str> {
+    comment_urn_ids(urn).map(|(_, comment)| comment)
+}
+
+/// The id of the post a comment's URN names it on, by its activity or by its share, as
+/// [`Activities::with_linkedin_id`](crate::models::activities::Activities::with_linkedin_id)
+/// finds a post; `None` for a URN of any other form.
+///
+/// | urn                                                   | post id               |
+/// | ----------------------------------------------------- | --------------------- |
+/// | `urn:li:comment:(activity:7514376744083030019,7514490210546499584)` | `7514376744083030019` |
+/// | `urn:li:comment:(ugcPost:7516386688269733891,7516610787713548288)`  | `7516386688269733891` |
+/// | `urn:li:comment:7516610787713548288`, `urn:li:share:7` | `None`               |
+pub fn post_id_of(urn: &str) -> Option<&str> {
+    comment_urn_ids(urn).map(|(post, _)| post)
+}
+
+// The post's and the comment's ids a comment's URN holds, both all digits:
+// `urn:li:comment:(ugcPost:7516,7517)` → ("7516", "7517").
+fn comment_urn_ids(urn: &str) -> Option<(&str, &str)> {
+    let inner = urn.strip_prefix("urn:li:comment:(")?.strip_suffix(')')?;
+    let (post, comment) = inner.split_once(',')?;
+    let (_, post) = post.split_once(':')?;
+    let digits = |id: &str| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit());
+    (digits(post) && digits(comment)).then_some((post, comment))
+}
+
+// Whether two URNs name the same comment: by the comment's own id when both carry one, as
+// LinkedIn names the post a comment is on by its activity in one place and by its share in
+// another; else by the whole URN.
+//
+// | a                              | b                              | same |
+// | ------------------------------ | ------------------------------ | ---- |
+// | `…(activity:7517479559219392512,7517924698068791296)` | `…(ugcPost:7517479500000000000,7517924698068791296)` | yes |
+// | `…(activity:7517,7518)`        | `…(activity:7517,7519)`        | no   |
+// | `urn:li:comment:1`             | `urn:li:comment:1`             | yes  |
+pub(crate) fn same_comment(a: &str, b: &str) -> bool {
+    match (comment_id_of(a), comment_id_of(b)) {
+        (Some(a), Some(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+/// Whether `seen` is the fuller text of what was recorded as `recorded`, cut short where a
+/// notification shows it: the words of `recorded`, its trailing "…" or "..." dropped, start
+/// `seen`, the last of them perhaps cut in the middle, and `seen` says more. Spacing and line
+/// breaks do not count, as in `same_words`.
+///
+/// | recorded                    | seen                              | fuller |
+/// | --------------------------- | --------------------------------- | ------ |
+/// | "I worked on…"              | "I worked on an EdTech product"   | yes    |
+/// | "I worked on an Ed…"        | "I worked on an EdTech product"   | yes    |
+/// | "I worked on"               | "I worked on an EdTech product"   | yes    |
+/// | "I worked on an EdTech product" | "I worked on an EdTech product" | no: the same |
+/// | "I worked on an EdTech product" | "I worked on"                 | no: shorter  |
+/// | "I worked at…"              | "I worked on an EdTech product"   | no: other words |
+/// | "…"                         | anything                          | no: nothing to go by |
+pub(crate) fn fuller(recorded: &str, seen: &str) -> bool {
+    if same_words(recorded, seen) {
+        return false;
+    }
+    let cut = recorded.trim_end().trim_end_matches(['…', '.']);
+    let recorded_words: Vec<&str> = cut.split_whitespace().collect();
+    let seen_words: Vec<&str> = seen.split_whitespace().collect();
+    let Some((last, before)) = recorded_words.split_last() else {
+        return false;
+    };
+    if seen_words.len() < recorded_words.len() {
+        return false;
+    }
+    let says_more =
+        seen_words.len() > recorded_words.len() || seen_words[before.len()].len() > last.len();
+    seen_words[..before.len()] == *before && seen_words[before.len()].starts_with(last) && says_more
 }
 
 // Whether two texts say the same, whatever their spacing and line breaks: a comment's text as
@@ -449,6 +650,7 @@ fn same_words(a: &str, b: &str) -> bool {
     a.split_whitespace().eq(b.split_whitespace())
 }
 
+// Whether `sql`, run with `params`, finds a row.
 fn exists(connection: &Connection, sql: &str, params: impl Params) -> rusqlite::Result<bool> {
     connection
         .query_row(sql, params, |_| Ok(()))
@@ -587,6 +789,152 @@ mod tests {
                 Some("urn:li:comment:2".to_string())
             ]
         );
+    }
+
+    // A comment recorded from a notification, cut short and named on its post's share, then
+    // seen whole on the post's page, named on its activity: one comment, now with all its text,
+    // reported as changed. Seen whole once more, nothing changes.
+    #[test]
+    fn completes_a_comment_seen_cut_short_then_whole() {
+        let db = Database::open_in_memory().unwrap();
+        let post = with_post(&db);
+        let seen = |text: &str, urn: &str| Made {
+            linkedin_urn: Some(urn.to_string()),
+            ..made(&post, comment(text), Source::Extension)
+        };
+        recorded(
+            &db,
+            &seen(
+                "Nice one ya Ahmed. I worked on…",
+                "urn:li:comment:(ugcPost:7516386688269733891,7516610787713548288)",
+            ),
+        );
+        let whole = seen(
+            "Nice one ya Ahmed. I worked on an EdTech product myself.",
+            "urn:li:comment:(activity:7516386700000000000,7516610787713548288)",
+        );
+
+        let completed = db.engagements().record(&whole).unwrap().unwrap();
+        let again = db.engagements().record(&whole).unwrap();
+
+        assert_eq!(
+            completed.content,
+            comment("Nice one ya Ahmed. I worked on an EdTech product myself.")
+        );
+        assert_eq!(again, None);
+        assert_eq!(db.engagements().for_activity(&post).unwrap(), [completed]);
+    }
+
+    // A notification names the user's comment by its id, and shows its text, perhaps cut short:
+    // a comment recorded with no URN is found by its words, then named, then found by its id,
+    // and its cut text is completed only by a fuller one.
+    #[test]
+    fn finds_a_comment_by_its_id_or_by_its_words() {
+        let db = Database::open_in_memory().unwrap();
+        let post = with_post(&db);
+        let urn = "urn:li:comment:(ugcPost:7516386688269733891,7516610787713548288)";
+        let made_live = recorded(
+            &db,
+            &made(
+                &post,
+                comment("Well said, Jane! See you soon."),
+                Source::Extension,
+            ),
+        );
+        recorded(&db, &made(&post, comment("Well put"), Source::Extension));
+
+        let found = db
+            .engagements()
+            .unnamed_comments("Well said, Jane! Se…")
+            .unwrap();
+        assert_eq!(found, std::slice::from_ref(&made_live));
+        assert!(
+            db.engagements()
+                .comments_with_id("7516610787713548288")
+                .unwrap()
+                .is_empty()
+        );
+
+        assert!(db.engagements().name_comment(&made_live.id, urn).unwrap());
+        assert!(!db.engagements().name_comment(&made_live.id, urn).unwrap());
+        let named = db
+            .engagements()
+            .comments_with_id("7516610787713548288")
+            .unwrap();
+        assert_eq!(named.len(), 1);
+        assert_eq!(named[0].linkedin_urn.as_deref(), Some(urn));
+        assert!(
+            db.engagements()
+                .unnamed_comments("Well said, Jane!")
+                .unwrap()
+                .is_empty()
+        );
+        // Another comment's id, one digit longer, is not this one.
+        assert!(
+            db.engagements()
+                .comments_with_id("516610787713548288")
+                .unwrap()
+                .is_empty()
+        );
+
+        assert!(
+            !db.engagements()
+                .complete_comment(&made_live.id, "Well said")
+                .unwrap()
+        );
+        assert!(
+            db.engagements()
+                .complete_comment(&made_live.id, "Well said, Jane! See you soon. Cheers")
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn reads_a_comments_and_its_posts_ids_from_its_urn() {
+        // (urn, its post's id, its comment's id)
+        let cases = [
+            (
+                "urn:li:comment:(activity:7514376744083030019,7514490210546499584)",
+                Some("7514376744083030019"),
+                Some("7514490210546499584"),
+            ),
+            (
+                "urn:li:comment:(ugcPost:7516386688269733891,7516610787713548288)",
+                Some("7516386688269733891"),
+                Some("7516610787713548288"),
+            ),
+            ("urn:li:comment:7516610787713548288", None, None),
+            ("urn:li:comment:(activity:7514,)", None, None),
+            ("urn:li:comment:(7514,7515)", None, None),
+            ("urn:li:comment:(activity:,7515)", None, None),
+            ("urn:li:share:7", None, None),
+        ];
+        for (urn, post, comment) in cases {
+            assert_eq!(
+                (post_id_of(urn), comment_id_of(urn)),
+                (post, comment),
+                "{urn}"
+            );
+        }
+    }
+
+    #[test]
+    fn tells_a_fuller_text_of_one_cut_short() {
+        let full = "I worked on an EdTech product";
+        let cases = [
+            ("I worked on…", full, true),
+            ("I worked on an Ed…", full, true),
+            ("I worked on", full, true),
+            ("I worked on an\nEdTech...", full, true),
+            (full, full, false),
+            ("Hi.", "Hi.", false),
+            (full, "I worked on", false),
+            ("I worked at…", full, false),
+            ("…", full, false),
+        ];
+        for (recorded, seen, expected) in cases {
+            assert_eq!(fuller(recorded, seen), expected, "{recorded:?} / {seen:?}");
+        }
     }
 
     // Publora returns the URN of a repost or comment it made, never of a reaction.
