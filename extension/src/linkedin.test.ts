@@ -4,6 +4,7 @@ import {
 	isLinkedIn,
 	isNotifications,
 	isPeopleSearch,
+	isPostPage,
 	leadUrl,
 	nameFromTitle,
 	profileUrl,
@@ -54,6 +55,24 @@ describe("isPeopleSearch", () => {
 		[undefined, false],
 	])("%s → %s", (url, expected) => {
 		expect(isPeopleSearch(url)).toBe(expected);
+	});
+});
+
+describe("isPostPage", () => {
+	it.each([
+		["https://www.linkedin.com/feed/update/urn:li:activity:7517479559219392512/", true],
+		["https://www.linkedin.com/posts/mina-fahmi98_hr-share-7517479558535774208-H3BT/", true],
+		[
+			"https://www.linkedin.com/feed/?highlightedUpdateUrn=urn%3Ali%3Aactivity%3A7516610840712609792&highlightedUpdateType=REACTED_TO_YOUR_COMMENT",
+			true,
+		],
+		["https://www.linkedin.com/feed/", false],
+		["https://www.linkedin.com/posts/", false],
+		["https://www.linkedin.com/in/jane-doe/", false],
+		["https://example.com/feed/update/urn:li:activity:1/", false],
+		[undefined, false],
+	])("%s → %s", (url, expected) => {
+		expect(isPostPage(url)).toBe(expected);
 	});
 });
 

@@ -15,6 +15,7 @@ import { z } from "zod";
 import { channelFor } from "@/channel";
 import type { Engaged } from "@/engaged";
 import type { Notified } from "@/notifications";
+import type { ShownReply } from "@/seen";
 
 // The Xsocial desktop app, reached through Chrome's native messaging: Chrome starts the app's
 // executable as a "host" (src-tauri/src/chrome.rs), which relays to the running app's MCP server
@@ -186,6 +187,10 @@ export type Desktop = {
 	// comment it answers; the activities it changed, none for one recorded already or a comment
 	// on no lead's activity.
 	recordResponse: (notified: Notified) => Promise<ActivityCard[]>;
+	// Completes the replies to the user's comments recorded from notifications with the whole
+	// text a post's page shows (seen.ts, `othersCommentsIn`); the activities it changed, none
+	// when the page shows no recorded reply.
+	completeReplies: (replies: ShownReply[]) => Promise<ActivityCard[]>;
 	// The leads' activities the user's comments are on, by the comments' URNs, in their order,
 	// each once, with their engagements and responses; none for comments the app does not have.
 	activitiesForComments: (commentUrns: string[]) => Promise<ActivityCard[]>;
@@ -292,6 +297,8 @@ export function connect(): Desktop {
 			RecordedSchema.parse(await call("record_by_hand_on_activity", engaged)).activities,
 		recordResponse: async (notified) =>
 			RecordedSchema.parse(await call("record_response", notified)).activities,
+		completeReplies: async (replies) =>
+			RecordedSchema.parse(await call("complete_replies", { replies })).activities,
 		activitiesForComments: async (commentUrns) =>
 			ReviewSchema.parse(await call("activities_for_comments", { commentUrns })).activities,
 		proposal: async (proposalId) =>

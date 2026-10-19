@@ -361,6 +361,22 @@ impl Engage {
     }
 }
 
+/// A reply someone else wrote, as a post's page shows it, whole, its lines kept, as the Chrome
+/// extension reads it there. In JSON:
+///
+/// ```json
+/// { "urn": "urn:li:comment:(activity:7517479559219392512,7517935479871406081)",
+///   "text": "Ahmed Ghait\nI respect your perspective, and I can see your point." }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ShownReply {
+    /// The reply, as its URN on LinkedIn.
+    pub urn: String,
+    /// Its text as the page shows it.
+    pub text: String,
+}
+
 /// What a LinkedIn notification tells of a response to one of the user's comments, as the Chrome
 /// extension reads it on the notifications page ("Jane Doe liked your comment."). In JSON:
 ///
@@ -1406,6 +1422,31 @@ impl AppState {
             }
         }
         activities.iter().map(|id| self.activity_card(id)).collect()
+    }
+
+    /// Completes the replies a post's page shows ([`ShownReply`]), as the Chrome extension reads
+    /// it, that are recorded from LinkedIn's notifications: each takes the page's text when it
+    /// says more, or the same with its lines (models::responses' `complete_reply`). Returns the
+    /// activities it changed, once each: none when the page shows no reply recorded, or each as
+    /// recorded already. A reply with no text, or a URN that names no comment, is passed over.
+    pub fn complete_replies(&self, shown: &[ShownReply]) -> Result<Vec<ActivityCard>, Error> {
+        let mut changed: Vec<String> = Vec::new();
+        for reply in shown {
+            let text = reply.text.trim();
+            if text.is_empty() {
+                continue;
+            }
+            for activity_id in self.db.responses().complete_reply(&reply.urn, text)? {
+                if !changed.contains(&activity_id) {
+                    changed.push(activity_id);
+                }
+            }
+        }
+        if changed.is_empty() {
+            return Ok(Vec::new());
+        }
+        (self.notify)();
+        changed.iter().map(|id| self.activity_card(id)).collect()
     }
 
     /// What people did in answer to the user's comments on an activity, the earliest first:
@@ -2562,6 +2603,55 @@ pub mod tests {
         assert_eq!(activities[0].engagements.len(), 2);
         assert_eq!(activities[0].responses.len(), 1);
         assert!(app.activities_for_comments(&[]).unwrap().is_empty());
+    }
+
+    // Jane's reply, recorded from its notification on one line, then seen on the post's page with
+    // its lines: the page's text takes its place, and the activity is reported changed once;
+    // seeing the page again, or a reply no notification told of, changes nothing.
+    #[test]
+    fn completes_a_reply_its_posts_page_shows() {
+        let (app, _) = app();
+        let post = janes_post(&app);
+        let comment = ByHand::Comment {
+            text: "Well said, Jane!".to_string(),
+            urn: Some("urn:li:comment:(activity:7515,9001)".to_string()),
+        };
+        app.record_by_hand_on_activity(ActivityKind::Post, "7515", comment)
+            .unwrap();
+        let reply = ResponseContent::Reply {
+            text: "Thanks!  See you there.".to_string(),
+            urn: "urn:li:comment:(activity:7515,9002)".to_string(),
+        };
+        app.record_response(notified("urn:li:comment:(activity:7515,9001)", None, reply))
+            .unwrap();
+        let shown = |urn: &str, text: &str| ShownReply {
+            urn: urn.to_string(),
+            text: text.to_string(),
+        };
+        let page = [
+            shown(
+                "urn:li:comment:(activity:7515,9002)",
+                "Thanks!\n\nSee you there.",
+            ),
+            shown(
+                "urn:li:comment:(activity:7515,9003)",
+                "Someone else's reply",
+            ),
+            shown("urn:li:comment:(activity:7515,9004)", "  "),
+        ];
+
+        let completed = app.complete_replies(&page).unwrap();
+
+        assert_eq!(completed.len(), 1);
+        assert_eq!(completed[0].activity.id, post);
+        assert_eq!(
+            completed[0].responses[0].content,
+            ResponseContent::Reply {
+                text: "Thanks!\n\nSee you there.".to_string(),
+                urn: "urn:li:comment:(activity:7515,9002)".to_string(),
+            }
+        );
+        assert!(app.complete_replies(&page).unwrap().is_empty());
     }
 
     #[test]

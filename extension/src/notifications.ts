@@ -1,5 +1,6 @@
 import type { Reaction } from "@xsocial/common";
 
+import { ago } from "@/ago";
 import { leadUrl } from "@/linkedin";
 
 // What LinkedIn's notifications page (linkedin.com/notifications/) tells of people answering the
@@ -163,32 +164,15 @@ function snippets(card: Element, headline: Element, link: Element): string[] {
 		.filter((p) => headline.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING)
 		.filter((p) => !link.contains(p))
 		.map(text)
-		.filter((words) => words !== "" && !COUNTS.test(words) && !AGO.test(words));
+		.filter((words) => words !== "" && !COUNTS.test(words) && ago(words) === null);
 }
 
 // A card's counts of what its post got: "11 reactions • 3 comments", "1 reaction", "2 comments".
 const COUNTS =
 	/^[\d,.]+[KM]? (reactions?|comments?|reposts?)( • [\d,.]+[KM]? (comments?|reposts?))*$/;
 
-// How long ago LinkedIn says something happened: "now", "12m", "7h", "1d", "2w", "3mo", "1yr".
-const AGO = /^(now|\d+(s|m|h|d|w|mo|yr|y))$/;
-
-const MINUTE = 60 * 1000;
-const DAY = 24 * 60 * MINUTE;
-const UNITS = {
-	s: 1000,
-	m: MINUTE,
-	h: 60 * MINUTE,
-	d: DAY,
-	w: 7 * DAY,
-	mo: 30 * DAY,
-	yr: 365 * DAY,
-	y: 365 * DAY,
-};
-
-// About when the card's notification happened, reckoned back from `now`: as precise as LinkedIn
-// says it, so "1d" is any time between one and two days ago, read as one. Null when the card
-// shows no time.
+// About when the card's notification happened, reckoned back from `now` (ago.ts). Null when the
+// card shows no time.
 //
 //   "now" → now      "12m" → now - 12 minutes      "1d" → now - 1 day      "3mo" → now - 90 days
 function timeOf(card: Element, now: number): number | null {
@@ -198,21 +182,6 @@ function timeOf(card: Element, now: number): number | null {
 		.find((before): before is number => before !== null);
 	if (said === undefined) return null;
 	return now - said;
-}
-
-// How many milliseconds ago `said` is; null for words that are no time.
-//
-//   "now" → 0      "12m" → 720000      "1d" → 86400000      "11 reactions" → null
-function ago(said: string): number | null {
-	if (said === "now") return 0;
-	const match = said.match(/^(\d+)(s|m|h|d|w|mo|yr|y)$/);
-	const unit = match?.at(2);
-	if (!match || unit === undefined || !isUnit(unit)) return null;
-	return Number(match.at(1)) * UNITS[unit];
-}
-
-function isUnit(unit: string): unit is keyof typeof UNITS {
-	return unit in UNITS;
 }
 
 // The reaction a headline names, by LinkedIn's words for it; null when it names none.

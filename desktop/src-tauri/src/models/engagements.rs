@@ -646,7 +646,7 @@ pub(crate) fn fuller(recorded: &str, seen: &str) -> bool {
 // | "Well said, Jane!"    | "Well said,  Jane!\n" | yes  |
 // | "Line one\nLine two"  | "Line one Line two"  | yes  |
 // | "Well said"           | "Well put"           | no   |
-fn same_words(a: &str, b: &str) -> bool {
+pub(crate) fn same_words(a: &str, b: &str) -> bool {
     a.split_whitespace().eq(b.split_whitespace())
 }
 

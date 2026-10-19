@@ -7,7 +7,7 @@ import { log } from "@/log";
 import { announceEngaged } from "@/messages";
 import type { Captured } from "@/network";
 import { type Notified, notificationsIn } from "@/notifications";
-import { commentsIn, reactionsIn, shownComments } from "@/seen";
+import { commentsIn, othersCommentsIn, reactionsIn, repliesToMineIn, shownComments } from "@/seen";
 
 // Records as engagements what the user did on their leads' posts and comments, as the service
 // worker sees it in LinkedIn's requests, in two ways that back each other up:
@@ -23,7 +23,8 @@ import { commentsIn, reactionsIn, shownComments } from "@/seen";
 // comment it has by URN or by its words), so seeing a post again changes nothing.
 //
 // It also records what people did in answer to the user's comments, as LinkedIn's
-// notifications page tells it (`recordResponses`).
+// notifications page tells it (`recordResponses`), and completes the replies among them with
+// the whole text their post's page shows (`completeReplies`).
 export async function recordEngaged(request: Captured): Promise<void> {
 	const live = engagedIn(request);
 	const reactions = reactionsIn(request);
@@ -97,16 +98,17 @@ async function record(found: Engaged[]): Promise<void> {
 // calls.
 const told = new Set<string>();
 
-// Records the responses to the user's comments that a read of LinkedIn's notifications page
-// tells (notifications.ts), on the comments they answer; any other page or request is passed
-// over at once. The app finds each comment by its URN, else by its words, and records one only
-// the notification tells of as an engagement too (src-tauri/src/state.rs, `record_response`).
+// Records the responses to the user's comments that a page tells, on the comments they answer:
+// LinkedIn's notifications page (notifications.ts), or the replies a post's page shows under
+// the user's comments (seen.ts, `repliesToMineIn`); any other page or request is passed over at
+// once. The app finds each comment by its URN, else by its words, and records one only the
+// notification tells of as an engagement too; a reply it has cut short it completes, and one
+// missing it adds (src-tauri/src/state.rs, `record_response`).
 export async function recordResponses(request: Captured): Promise<void> {
-	if (request.kind !== "page" || request.responseBody === null) return;
-	if (!isNotifications(request.url)) return;
-	const read = notificationsIn(request.responseBody, request.finishedAt);
+	const read = responsesIn(request);
 	const fresh = read.filter((notified) => !told.has(toldAs(notified)));
-	log("debug", "notifications-read", { url: request.url, read: read.length, fresh: fresh.length });
+	if (read.length === 0) return;
+	log("debug", "responses-read", { url: request.url, read: read.length, fresh: fresh.length });
 	if (fresh.length === 0) return;
 	await inApp("record-response-failed", async (app) => {
 		let changed = 0;
@@ -117,6 +119,32 @@ export async function recordResponses(request: Captured): Promise<void> {
 			changed += activities.length;
 		}
 		return changed;
+	});
+}
+
+// The responses to the user's comments a page tells: all its notifications tell, on LinkedIn's
+// notifications page; the replies under the user's comments, on any other page.
+function responsesIn(request: Captured): Notified[] {
+	if (request.kind !== "page" || request.responseBody === null) return [];
+	if (isNotifications(request.url)) {
+		return notificationsIn(request.responseBody, request.finishedAt);
+	}
+	return repliesToMineIn(request);
+}
+
+// Completes the replies to the user's comments that the app has from LinkedIn's notifications,
+// perhaps cut short or on one line, with the whole text a post's page shows them with
+// (seen.ts, `othersCommentsIn`); any other request is passed over at once. The page does not
+// say which comment a reply answers, so it tells every comment of others it shows, and the app
+// completes only those it has.
+export async function completeReplies(request: Captured): Promise<void> {
+	const shown = othersCommentsIn(request);
+	if (shown.length === 0) return;
+	log("debug", "others-comments-read", { url: request.url, shown: shown.length });
+	await inApp("complete-replies-failed", async (app) => {
+		const activities = await app.completeReplies(shown);
+		log("info", "replies-completed", { url: request.url, changed: activities.length });
+		return activities.length;
 	});
 }
 

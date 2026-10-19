@@ -42,7 +42,7 @@ use crate::models::tags::Tag;
 use crate::publora::Connection as Linkedin;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, BlockedAdded, ChatView, Engage, Error, Notified,
-    ProposalCard, RunDetails, ScheduleCard, Status, Usage,
+    ProposalCard, RunDetails, ScheduleCard, ShownReply, Status, Usage,
 };
 use crate::updates::Update;
 use crate::{channel, ipc, knowledge};
@@ -388,6 +388,13 @@ pub struct ByHandOnActivityArgs {
     pub linkedin_id: String,
     /// What the user made, as in record_engagement.
     pub made: ByHand,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ShownRepliesArgs {
+    /// The replies others wrote that a post's page shows, each with its URN and its whole text.
+    pub replies: Vec<ShownReply>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1304,6 +1311,20 @@ impl Server {
     }
 
     #[tool(
+        description = "Completes the replies to the user's comments recorded from LinkedIn's notifications with the whole text a post's page shows them with, by their URNs: each takes the page's text when it says more, or the same with its lines. Returns the activities it changed: none when the page shows no recorded reply. For the Chrome extension."
+    )]
+    async fn complete_replies(
+        &self,
+        Parameters(args): Parameters<ShownRepliesArgs>,
+    ) -> Result<Json<Recorded>, String> {
+        let activities = self
+            .state
+            .complete_replies(&args.replies)
+            .map_err(message)?;
+        Ok(Json(Recorded { activities }))
+    }
+
+    #[tool(
         description = "Lists what people did in answer to the user's comments on a lead's post or comment (an activity, by its id from get_activity or a proposal's activityId), the earliest first, as LinkedIn's notifications told the Chrome extension: each reaction to a comment (its kind, or null when LinkedIn did not name it) and each reply (its text, perhaps cut short), with the engagementId of the comment it answers, who made it (name, profile url) and byLead, whether the lead did."
     )]
     async fn list_responses(
@@ -1897,6 +1918,7 @@ mod tests {
             "record_response",
             "list_responses",
             "activities_for_comments",
+            "complete_replies",
             "review",
             "settle_activity",
             "schedule_engagement",

@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::db::{Database, new_id, now};
-use crate::models::engagements::{fuller, same_comment};
+use crate::models::engagements::{comment_id_of, fuller, same_comment, same_words};
 use crate::models::leads::canonical_url;
 use crate::models::proposals::Reaction;
 use crate::models::text_enum;
@@ -189,6 +189,67 @@ impl<'a> Responses<'a> {
         let rows = statement.query_map([activity_id], Response::from_row)?;
         rows.collect()
     }
+
+    /// Gives the reply `urn`, wherever it is recorded, the text its post's page shows
+    /// ([`better_text`]), as the Chrome extension reads it there; the activities of the comments
+    /// it answers, once each, when that changed one: none for a reply not recorded (one no
+    /// notification told of), or one with that text already.
+    ///
+    /// | recorded, from a notification          | the post's page shows                  | after       |
+    /// | -------------------------------------- | -------------------------------------- | ----------- |
+    /// | "Thanks! It was plan…"                 | "Thanks! It was planned."              | the page's  |
+    /// | "Ahmed Ghait I respect…  You're right" | "Ahmed Ghait\nI respect…\n\nYou're right" | the page's: its lines |
+    /// | "Thanks! It was planned."              | "Thanks! It was planned."              | as it was   |
+    /// | "Thanks! It was planned."              | "Thanks!"                              | as it was: shorter |
+    pub fn complete_reply(&self, urn: &str, text: &str) -> rusqlite::Result<Vec<String>> {
+        let Some(comment_id) = comment_id_of(urn) else {
+            return Ok(Vec::new());
+        };
+        let mut connection = self.db.connection();
+        let transaction = connection.transaction()?;
+        let replies: Vec<(String, String, String, String)> = {
+            let mut statement = transaction.prepare(
+                "SELECT responses.id, responses.text, responses.linkedin_urn, engagements.activity_id
+                 FROM responses JOIN engagements ON engagements.id = responses.engagement_id
+                 WHERE responses.part = 'reply'
+                   AND responses.linkedin_urn LIKE '%,' || ?1 || ')'",
+            )?;
+            let rows = statement.query_map([comment_id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let mut activities = Vec::new();
+        // LIKE narrows them down; the comment's id and the text decide.
+        for (id, recorded, known, activity_id) in replies {
+            if !same_comment(&known, urn) || !better_text(&recorded, text) {
+                continue;
+            }
+            transaction.execute(
+                "UPDATE responses SET text = ?2 WHERE id = ?1",
+                params![id, text],
+            )?;
+            if !activities.contains(&activity_id) {
+                activities.push(activity_id);
+            }
+        }
+        transaction.commit()?;
+        Ok(activities)
+    }
+}
+
+// Whether a reply's text as its post's page shows it, `seen`, should take the place of the one
+// recorded from a notification: it says more (`fuller`), or the same words with the line breaks
+// the notification drops. The page shows the reply whole, so it is the better of the two.
+//
+// | recorded               | seen                     | better |
+// | ---------------------- | ------------------------ | ------ |
+// | "Thanks! It was plan…" | "Thanks! It was planned." | yes   |
+// | "Hi Jane  See you"     | "Hi Jane\n\nSee you"     | yes    |
+// | "Hi Jane\n\nSee you"   | "Hi Jane\n\nSee you"     | no: the same |
+// | "Thanks! It was planned." | "Thanks!"             | no: shorter |
+fn better_text(recorded: &str, seen: &str) -> bool {
+    fuller(recorded, seen) || (recorded != seen && same_words(recorded, seen))
 }
 
 // Records a reaction by the person `made.by`, who is `by_url` when known: in the place of theirs
@@ -498,6 +559,38 @@ mod tests {
             .map(|response| response.by_lead)
             .collect();
         assert_eq!(by_lead, vec![true, false, false]);
+    }
+
+    // Mina's reply, as her notification showed it on one line, then as the post's page shows it,
+    // its lines kept and its post named by its activity: the page's text takes its place, once.
+    #[test]
+    fn completes_a_reply_with_the_text_its_posts_page_shows() {
+        let db = Database::open_in_memory().unwrap();
+        let (activity, comment) = commented(&db);
+        let notified = "Ahmed Ghait I respect your perspective.  You're right.";
+        let shown = "Ahmed Ghait\nI respect your perspective.\n\nYou're right.";
+        db.responses()
+            .record(&reply(&comment, notified, REPLY))
+            .unwrap();
+
+        let completed = db
+            .responses()
+            .complete_reply(REPLY_ELSEWHERE, shown)
+            .unwrap();
+        let again = db.responses().complete_reply(REPLY, shown).unwrap();
+        let shorter = db.responses().complete_reply(REPLY, "Ahmed Ghait").unwrap();
+        let unknown = db
+            .responses()
+            .complete_reply("urn:li:comment:(activity:1,3)", "Hi")
+            .unwrap();
+
+        assert_eq!(completed, std::slice::from_ref(&activity));
+        assert!(again.is_empty() && shorter.is_empty() && unknown.is_empty());
+        let text = match &db.responses().for_activity(&activity).unwrap()[0].content {
+            Content::Reply { text, .. } => text.clone(),
+            Content::Reaction { .. } => panic!("recorded a reply"),
+        };
+        assert_eq!(text, shown);
     }
 
     #[test]

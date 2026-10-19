@@ -1,7 +1,10 @@
 import type { Reaction } from "@xsocial/common";
 
+import { ago } from "@/ago";
 import type { Engaged } from "@/engaged";
+import { leadUrl } from "@/linkedin";
 import type { Captured } from "@/network";
+import type { Notified } from "@/notifications";
 
 // What the user had already done on the posts LinkedIn shows, read from the page as it loads,
 // so an action the live reader (engaged.ts) missed is still recorded: the extension was not
@@ -19,8 +22,9 @@ import type { Captured } from "@/network";
 // state is given once; the page's other mentions of it are bindings, which this does not match.
 // Seen in captures of a post page and the feed (Downloads/www.linkedin.com-3.har).
 //
-// And the user's own comments among those the page shows (`commentsIn`). No reposts: the page
-// shows no state for one.
+// And the user's own comments among those the page shows (`commentsIn`), the replies to them
+// (`repliesToMineIn`), and everyone else's comments, to complete the replies the app has from
+// notifications (`othersCommentsIn`). No reposts: the page shows no state for one.
 
 // A post's confirmed reaction state and its value, plain or escaped (`\"` for `"`). The post is
 // named by its activity, or by its share (a ugcPost or a share), as LinkedIn names it in the
@@ -103,23 +107,151 @@ const TEXT = /data-testid="expandable-text-box">([\s\S]*?)<\/span><\/p>/;
 //                            share, by which the app finds it as well
 //   a page without a comment of the user's → []
 export function commentsIn(request: Captured): Engaged[] {
+	const found = blocksOf(request)
+		.filter((comment) => comment.mine)
+		.map(({ urn, postId, text }): Engaged => {
+			return { kind: "post", linkedinId: postId, made: { part: "comment", text, urn } };
+		});
+	// A comment the page renders twice (once as it loads, once as it settles) is one.
+	return [...new Map(found.map((engaged) => [urnOf(engaged), engaged])).values()];
+}
+
+// One comment as a page renders it, from its block (up to the next comment's): its URN, the
+// post it is on, whether it is the user's own, its text, and the HTML of that text.
+type Block = {
+	urn: string;
+	postId: string;
+	mine: boolean;
+	block: string;
+	html: string;
+	text: string;
+};
+
+// The comments a LinkedIn page shows, in its order, each with a text; none but from a page as
+// rendered.
+function blocksOf(request: Captured): Block[] {
 	const body = request.responseBody;
 	if (request.kind !== "page" || body === null || !isLinkedIn(request.url)) return [];
 	const starts = [...body.matchAll(COMMENT)];
-	const found = starts.flatMap((start, at): Engaged[] => {
+	return starts.flatMap((start, at): Block[] => {
 		const [, urn, postId] = start;
 		if (urn === undefined || postId === undefined) return [];
 		const end = starts.at(at + 1)?.index ?? body.length;
 		const block = body.slice(start.index, end);
-		if (!MINE.test(block)) return [];
 		const [, html] = TEXT.exec(block) ?? [];
 		if (html === undefined) return [];
 		const text = plain(html);
 		if (text === "") return [];
-		return [{ kind: "post", linkedinId: postId, made: { part: "comment", text, urn } }];
+		return [{ urn, postId, mine: MINE.test(block), block, html, text }];
 	});
+}
+
+// A comment someone else wrote, as a post's page shows it: its URN and its whole text, its lines
+// kept; mirrors `ShownReply` in src-tauri/src/state.rs. The app completes those it has as
+// replies to the user's comments, from LinkedIn's notifications (notifications.ts), which may
+// show them cut short or on one line.
+export type ShownReply = { urn: string; text: string };
+
+// The comments of others among those a LinkedIn page shows, in its order, each once: the
+// replies to the user's comments among them, for the app to complete (`complete_replies`).
+// Only from a page as rendered, as `commentsIn`.
+//
+//   a post page with Mina's reply under the user's comment
+//   → [{ urn: "urn:li:comment:(activity:7517479559219392512,7517935479871406081)",
+//        text: "Ahmed Ghait\nI respect your perspective, and I can see your point.\n\nYou're right…" }]
+//   a page with the user's comments alone → []
+export function othersCommentsIn(request: Captured): ShownReply[] {
+	const found = blocksOf(request)
+		.filter((comment) => !comment.mine)
+		.map(({ urn, text }) => ({ urn, text }));
 	// A comment the page renders twice (once as it loads, once as it settles) is one.
-	return [...new Map(found.map((engaged) => [urnOf(engaged), engaged])).values()];
+	return [...new Map(found.map((reply) => [reply.urn, reply])).values()];
+}
+
+// The replies to the user's comments a post's page shows, as responses for the app to record
+// (`record_response`): it adds one no notification told of, and completes one cut short.
+//
+// The page does not nest a reply in the comment it answers: its block comes after it, beside it.
+// But LinkedIn opens a reply with a mention of the one it answers, so a comment of someone else
+// that comes after one of the user's and opens with a link to the user's own profile (the one
+// their comment links) is a reply to the nearest of the user's comments above it:
+//
+//   [user's comment C, as /in/neuodev] [Mina's "<a href=/in/neuodev>Ahmed Ghait</a><br>I respect…"]
+//   → [{ commentUrn: C, commentText: C's text,
+//        response: { part: "reply", text: "Ahmed Ghait\nI respect…", urn: Mina's },
+//        by: { name: "Mina Fahmi", url: "https://www.linkedin.com/in/mina-fahmi98" },
+//        madeAt: when the page was read - 59 minutes }]
+//
+// A reply that does not open with the mention (its writer took it out) is not told; its
+// notification still is. One with no author's name or time shown is passed over.
+export function repliesToMineIn(request: Captured): Notified[] {
+	const found: Notified[] = [];
+	let mine: Block | null = null;
+	for (const comment of blocksOf(request)) {
+		if (comment.mine) mine = comment;
+		else if (mine !== null && opensWithMention(comment, mine)) {
+			const reply = replyOf(comment, mine, request.finishedAt);
+			if (reply !== null) found.push(reply);
+		}
+	}
+	// A comment the page renders twice (once as it loads, once as it settles) is one.
+	return [...new Map(found.map((reply) => [replyUrn(reply), reply])).values()];
+}
+
+// The profile a comment's block links first: its writer's, around their picture.
+const WRITER = /href="(https:\/\/www\.linkedin\.com\/in\/[^"]+)"/;
+
+// The link a comment's text opens with, the mention LinkedIn puts first in a reply.
+const OPENING_LINK = /^(?:\s|<span[^>]*>)*<a [^>]*href="([^"]+)"/;
+
+// A paragraph of a single text, as a comment's block shows its writer's headline and how long
+// ago they wrote it:
+//
+//   <p class="…"><span>Regional Technical Recruiter…</span></p> … <p class="…"><span>59m</span></p>
+const PARAGRAPH = /<p[^>]*><span[^>]*>([^<]+)<\/span><\/p>/g;
+
+// The writer's name, as the button of the comment's options gives it, the same whatever their
+// degree beside their name (which splits the name's own paragraph into parts), in English as
+// `MINE`:
+//
+//   <button aria-label="View more options for Mina Fahmi’s comment.">
+const WRITER_NAME = /aria-label="View more options for (.+?)[’']s comment\."/;
+
+// Whether `comment` opens with a mention of the writer of `mine`, the user.
+function opensWithMention(comment: Block, mine: Block): boolean {
+	const [, user] = WRITER.exec(mine.block) ?? [];
+	const [, mentioned] = OPENING_LINK.exec(comment.html) ?? [];
+	if (user === undefined || mentioned === undefined) return false;
+	return profileOf(user) !== null && profileOf(user) === profileOf(mentioned);
+}
+
+// `comment` as a reply to `mine`, its time reckoned back from `now`, when the page was read.
+function replyOf(comment: Block, mine: Block, now: number): Notified | null {
+	const [, url] = WRITER.exec(comment.block) ?? [];
+	const [, named] = WRITER_NAME.exec(comment.block) ?? [];
+	const before = [...comment.block.matchAll(PARAGRAPH)]
+		.flatMap(([, words]) => (words === undefined ? [] : [ago(plain(words))]))
+		.find((time): time is number => time !== null);
+	if (url === undefined || named === undefined || before === undefined) return null;
+	const name = plain(named);
+	if (name === "") return null;
+	return {
+		commentUrn: mine.urn,
+		commentText: mine.text,
+		response: { part: "reply", text: comment.text, urn: comment.urn },
+		by: { name, url: profileOf(url) },
+		madeAt: now - before,
+	};
+}
+
+// A profile in the app's form; null for a link that is not one.
+function profileOf(href: string): string | null {
+	return leadUrl(plain(href));
+}
+
+function replyUrn(notified: Notified): string | null {
+	if (notified.response.part !== "reply") return null;
+	return notified.response.urn;
 }
 
 // How many comments a page shows, the user's and others', for the log: a post's page showing

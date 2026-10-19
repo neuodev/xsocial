@@ -54,6 +54,20 @@ export function isNotifications(url: string | undefined): boolean {
 	return /^\/notifications(\/|$)/.test(new URL(url).pathname);
 }
 
+// Whether the tab is on one post's page, with its comments: its own page, or the feed opened on
+// it, as a notification's link opens it. The feed itself is not.
+//
+//   isPostPage("https://www.linkedin.com/feed/update/urn:li:activity:7517479559219392512/")    → true
+//   isPostPage("https://www.linkedin.com/posts/mina-fahmi98_hr-share-7517479558535774208-H3BT/") → true
+//   isPostPage("https://www.linkedin.com/feed/?highlightedUpdateUrn=urn%3Ali%3Aactivity%3A75") → true
+//   isPostPage("https://www.linkedin.com/feed/")                                              → false
+export function isPostPage(url: string | undefined): boolean {
+	if (url === undefined || !isLinkedIn(url)) return false;
+	const { pathname, searchParams } = new URL(url);
+	if (/^\/(feed\/update|posts)\/[^/]+/.test(pathname)) return true;
+	return /^\/feed\/?$/.test(pathname) && searchParams.has("highlightedUpdateUrn");
+}
+
 // A profile's address in the one form the app stores a lead's in (canonical_url in
 // src-tauri/src/models/leads.rs), so the people on a page can be matched against the leads:
 // always www, the slug lower-cased, a non-Latin slug percent-encoded with upper-case escapes.
