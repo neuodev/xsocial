@@ -65,6 +65,17 @@ export function isProfileViews(url: string | undefined): boolean {
 	return /^\/(analytics|me)\/profile-views(\/|$)/.test(new URL(url).pathname);
 }
 
+// Whether the tab is on a company's posts, whose posts the panel lists to save as refs
+// (posts.ts).
+//
+//   isCompanyPosts("https://www.linkedin.com/company/recruitera-ai/posts/")              → true
+//   isCompanyPosts("https://www.linkedin.com/company/recruitera-ai/posts/?feedView=all") → true
+//   isCompanyPosts("https://www.linkedin.com/company/recruitera-ai/")                    → false
+export function isCompanyPosts(url: string | undefined): boolean {
+	if (url === undefined || !isLinkedIn(url)) return false;
+	return /^\/company\/[^/]+\/posts\/?$/.test(new URL(url).pathname);
+}
+
 // Whether the tab is on one post's page, with its comments: its own page, or the feed opened on
 // it, as a notification's link opens it. The feed itself is not.
 //

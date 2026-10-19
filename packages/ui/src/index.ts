@@ -27,6 +27,7 @@ export { Markdown } from "@/markdown";
 export { Notice } from "@/notice";
 export { Page } from "@/page";
 export { Pill } from "@/pill";
+export { countsLine, PostCard } from "@/post";
 export { REACTION_LOOKS } from "@/reaction";
 export { type Option, Select } from "@/select";
 export { Skeleton } from "@/skeleton";

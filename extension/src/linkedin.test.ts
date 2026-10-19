@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+	isCompanyPosts,
 	isLinkedIn,
 	isNotifications,
 	isPeopleSearch,
@@ -69,6 +70,20 @@ describe("isProfileViews", () => {
 		[undefined, false],
 	])("%s → %s", (url, expected) => {
 		expect(isProfileViews(url)).toBe(expected);
+	});
+});
+
+describe("isCompanyPosts", () => {
+	it.each([
+		["https://www.linkedin.com/company/recruitera-ai/posts/", true],
+		["https://www.linkedin.com/company/recruitera-ai/posts/?feedView=all", true],
+		["https://www.linkedin.com/company/recruitera-ai/posts", true],
+		["https://www.linkedin.com/company/recruitera-ai/", false],
+		["https://www.linkedin.com/company/recruitera-ai/jobs/", false],
+		["https://example.com/company/recruitera-ai/posts/", false],
+		[undefined, false],
+	])("%s → %s", (url, expected) => {
+		expect(isCompanyPosts(url)).toBe(expected);
 	});
 });
 
