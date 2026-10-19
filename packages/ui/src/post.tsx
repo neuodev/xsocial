@@ -8,7 +8,8 @@ import { ago } from "@/time";
 
 // A LinkedIn post as a page showed it, read top to bottom, in the extension's panel beside the
 // page (to save it as a ref) and on the window's Refs screen (once saved). `action` sits beside
-// the author: the panel's Save, the window's Open and Remove.
+// the author: the panel's Save, the window's Open and Remove; `children`, if any, close the card:
+// the window's note on the ref.
 //
 //   RECRUITERA REPOSTED THIS
 //   (avatar) Huda Elshwadfy                                   [action]
@@ -18,7 +19,18 @@ import { ago } from "@/time";
 //   Show more
 //   [photo]
 //   26 reactions · 2 comments · 2 reposts
-export function PostCard({ post, now, action }: { post: Post; now: number; action: ReactNode }) {
+//   [children]
+export function PostCard({
+	post,
+	now,
+	action,
+	children,
+}: {
+	post: Post;
+	now: number;
+	action: ReactNode;
+	children?: ReactNode;
+}) {
 	return (
 		<article className="flex flex-col gap-3 rounded-md border border-hairline bg-canvas-elevated p-4">
 			<Context context={post.context} />
@@ -29,6 +41,7 @@ export function PostCard({ post, now, action }: { post: Post; now: number; actio
 			<Words text={post.text} />
 			<Shows media={post.media} />
 			<Counted counts={post.counts} />
+			{children}
 		</article>
 	);
 }
