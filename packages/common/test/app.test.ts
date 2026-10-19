@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { EngagementSchema } from "@/app/engagements";
 import { REACTIONS } from "@/app/enums";
 import { ProposalCardSchema } from "@/app/proposals";
+import { ResponseSchema } from "@/app/responses";
 import { ActivityCardSchema, ScheduleCardSchema, ScheduleSchema } from "@/app/schedules";
 
 // A proposal for a lead's post with the post it answers, as the app answers it to the window and
@@ -104,6 +105,40 @@ describe("EngagementSchema", () => {
 	});
 });
 
+// The lead's reply to the user's comment, as list_responses and review answer it
+// (src-tauri/src/models/responses.rs, `Response`).
+const reply = {
+	id: "r",
+	engagementId: "e",
+	part: "reply",
+	text: "Thanks!",
+	urn: "urn:li:comment:(ugcPost:7516,7517)",
+	by: { name: "Jane Doe", url: "https://www.linkedin.com/in/jane-doe" },
+	byLead: true,
+	madeAt: 7,
+	createdAt: 8,
+};
+
+describe("ResponseSchema", () => {
+	const { text: _, urn: __, ...bare } = reply;
+
+	it("reads a reply, a reaction, and a reaction LinkedIn did not name", () => {
+		const reaction = { ...bare, part: "reaction", reaction: "celebrate" };
+		const unnamed = { ...bare, part: "reaction", reaction: null, by: { name: "Sam", url: null } };
+
+		expect(ResponseSchema.parse(reply)).toEqual(reply);
+		expect(ResponseSchema.parse(reaction)).toEqual(reaction);
+		expect(ResponseSchema.parse(unnamed)).toEqual(unnamed);
+	});
+
+	it("refuses a reply without its text, or a reaction the app does not name", () => {
+		expect(ResponseSchema.safeParse(bare).success).toBe(false);
+		expect(ResponseSchema.safeParse({ ...bare, part: "reaction", reaction: "wow" }).success).toBe(
+			false,
+		);
+	});
+});
+
 // The comment approved for the card's proposal, Publora having refused it, as list_schedules and
 // review answer it (src-tauri/src/models/schedules.rs, `Schedule`).
 const failed = {
@@ -132,12 +167,13 @@ describe("ScheduleSchema", () => {
 });
 
 describe("ActivityCardSchema and ScheduleCardSchema", () => {
-	it("read an activity with its proposal, schedules and engagements, and a schedule with its activity", () => {
+	it("read an activity with its proposal, schedules, engagements and responses, and a schedule with its activity", () => {
 		const review = {
 			activity: card.activity,
 			proposal: card.proposal,
 			schedules: [failed],
 			engagements: [like],
+			responses: [reply],
 		};
 		const scheduled = { schedule: failed, activity: card.activity };
 

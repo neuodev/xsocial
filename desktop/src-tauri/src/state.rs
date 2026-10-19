@@ -296,8 +296,9 @@ pub struct ProposalCard {
 }
 
 /// A lead's activity as the user reviews it: the post or comment, what Claude proposed for it
-/// (`None` while it has none), what is scheduled for it, the earliest made first, and what was
-/// done on LinkedIn, the earliest first.
+/// (`None` while it has none), what is scheduled for it, the earliest made first, what was
+/// done on LinkedIn, the earliest first, and what people did in answer to the user's comments
+/// among it, the earliest first.
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ActivityCard {
@@ -305,6 +306,7 @@ pub struct ActivityCard {
     pub proposal: Option<Proposal>,
     pub schedules: Vec<Schedule>,
     pub engagements: Vec<Engaged>,
+    pub responses: Vec<Response>,
 }
 
 /// The engagement the user chose for a lead's activity, for the app to send through Publora: the
@@ -1385,6 +1387,27 @@ impl AppState {
         Ok(recorded)
     }
 
+    /// The lead activities the user's comments `comment_urns` are on, as the review shows them,
+    /// in the order of the comments, each once: what the Chrome extension's panel shows beside
+    /// LinkedIn's notifications page, for the comments its notifications answer. A comment not
+    /// recorded (none on a lead's activity), or a URN that names no comment, is passed over.
+    ///
+    ///   [comment on jane's post, a comment on a stranger's, another on jane's post] → [jane's post]
+    pub fn activities_for_comments(
+        &self,
+        comment_urns: &[String],
+    ) -> Result<Vec<ActivityCard>, Error> {
+        let mut activities: Vec<String> = Vec::new();
+        for comment_id in comment_urns.iter().filter_map(|urn| comment_id_of(urn)) {
+            for comment in self.db.engagements().comments_with_id(comment_id)? {
+                if !activities.contains(&comment.activity_id) {
+                    activities.push(comment.activity_id);
+                }
+            }
+        }
+        activities.iter().map(|id| self.activity_card(id)).collect()
+    }
+
     /// What people did in answer to the user's comments on an activity, the earliest first:
     /// their reactions and replies, each with who made it and whether the lead did. Empty for
     /// none, or an unknown id.
@@ -1428,7 +1451,8 @@ impl AppState {
         self.card(activity)
     }
 
-    // An activity with its proposal, the proposal's schedules and the activity's engagements.
+    // An activity with its proposal, the proposal's schedules, the activity's engagements and
+    // the responses to them.
     fn card(&self, activity: Activity) -> Result<ActivityCard, Error> {
         let proposal = self.db.proposals().for_activity(&activity.id)?;
         let schedules = match &proposal {
@@ -1436,11 +1460,13 @@ impl AppState {
             None => Vec::new(),
         };
         let engagements = self.db.engagements().for_activity(&activity.id)?;
+        let responses = self.db.responses().for_activity(&activity.id)?;
         Ok(ActivityCard {
             activity,
             proposal,
             schedules,
             engagements,
+            responses,
         })
     }
 
@@ -2407,6 +2433,7 @@ pub mod tests {
 
         assert_eq!(recorded.len(), 1);
         assert_eq!(recorded[0].activity.id, post);
+        assert_eq!(recorded[0].responses.len(), 1);
         assert_eq!(*refreshed.lock().unwrap(), before + 1);
         let responses = app.responses(&post).unwrap();
         assert_eq!(responses.len(), 1);
@@ -2494,6 +2521,47 @@ pub mod tests {
                 .is_empty()
         );
         assert_eq!(app.engagements(&post).unwrap().len(), 1);
+    }
+
+    // The notifications page shows responses to three comments: two of the user's on jane's
+    // post (named by its share, then by its activity) and one on a stranger's post, never
+    // recorded. Jane's post is listed once, with its response; the rest is passed over.
+    #[test]
+    fn lists_the_activities_the_users_comments_are_on() {
+        let (app, _) = app();
+        let post = janes_post(&app);
+        for (text, urn) in [
+            ("Well said!", "urn:li:comment:(ugcPost:7514,9001)"),
+            ("And more.", "urn:li:comment:(activity:7515,9002)"),
+        ] {
+            let comment = ByHand::Comment {
+                text: text.to_string(),
+                urn: Some(urn.to_string()),
+            };
+            app.record_by_hand_on_activity(ActivityKind::Post, "7515", comment)
+                .unwrap();
+        }
+        app.record_response(notified(
+            "urn:li:comment:(activity:7515,9001)",
+            None,
+            liked(),
+        ))
+        .unwrap();
+        let shown = [
+            "urn:li:comment:(activity:7515,9001)",
+            "urn:li:comment:(activity:9999,9003)",
+            "urn:li:share:7515",
+            "urn:li:comment:(ugcPost:7514,9002)",
+        ]
+        .map(str::to_string);
+
+        let activities = app.activities_for_comments(&shown).unwrap();
+
+        assert_eq!(activities.len(), 1);
+        assert_eq!(activities[0].activity.id, post);
+        assert_eq!(activities[0].engagements.len(), 2);
+        assert_eq!(activities[0].responses.len(), 1);
+        assert!(app.activities_for_comments(&[]).unwrap().is_empty());
     }
 
     #[test]

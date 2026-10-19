@@ -69,6 +69,7 @@ function card(proposal: Proposal | null, engagements: Engagement[] = []): Activi
 		proposal,
 		schedules: [],
 		engagements,
+		responses: [],
 	};
 }
 

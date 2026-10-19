@@ -392,6 +392,14 @@ pub struct ByHandOnActivityArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CommentUrnsArgs {
+    /// The user's comments, by their URNs on LinkedIn, e.g.
+    /// "urn:li:comment:(ugcPost:7516386688269733891,7516610787713548288)".
+    pub comment_urns: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProposalArgs {
     /// The proposal's id, from list_proposals.
     pub proposal_id: String,
@@ -536,7 +544,8 @@ pub struct Responses {
     pub responses: Vec<Response>,
 }
 
-/// The activities waiting for the user's review, as review returns them.
+/// Activities as the review shows them: those waiting for the user's review, as review returns
+/// them, or those the user's comments are on, as activities_for_comments does.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Review {
     pub activities: Vec<ActivityCard>,
@@ -1321,10 +1330,24 @@ impl Server {
     }
 
     #[tool(
-        description = "Lists the lead activities waiting for the user's review, newest first: each post or comment with what you proposed for it, what is scheduled for it (each schedule with its status: scheduled, sending, done, failed or cancelled) and what was done on LinkedIn (its engagements). An activity leaves the list once settled (settle_activity)."
+        description = "Lists the lead activities waiting for the user's review, newest first: each post or comment with what you proposed for it, what is scheduled for it (each schedule with its status: scheduled, sending, done, failed or cancelled), what was done on LinkedIn (its engagements) and what people did in answer to the user's comments (its responses, as list_responses). An activity leaves the list once settled (settle_activity)."
     )]
     async fn review(&self) -> Result<Json<Review>, String> {
         let activities = self.state.review().map_err(message)?;
+        Ok(Json(Review { activities }))
+    }
+
+    #[tool(
+        description = "Lists the lead activities the user's comments are on, by the comments' URNs on LinkedIn (urn:li:comment:(activity:…,…) or (ugcPost:…,…)), in their order, each once, as review shows them: with its engagements and responses. A comment not recorded, on no lead's activity, is passed over. For the Chrome extension's panel beside LinkedIn's notifications page; Claude uses review, list_engagements and list_responses."
+    )]
+    async fn activities_for_comments(
+        &self,
+        Parameters(args): Parameters<CommentUrnsArgs>,
+    ) -> Result<Json<Review>, String> {
+        let activities = self
+            .state
+            .activities_for_comments(&args.comment_urns)
+            .map_err(message)?;
         Ok(Json(Review { activities }))
     }
 
@@ -1873,6 +1896,7 @@ mod tests {
             "delete_engagement",
             "record_response",
             "list_responses",
+            "activities_for_comments",
             "review",
             "settle_activity",
             "schedule_engagement",
