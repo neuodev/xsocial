@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use crate::engagement::Revision;
 use crate::extension::Versions;
 use crate::media::Media;
-use crate::models::activities::{FeedPage, FeedQuery, Kind};
+use crate::models::activities::{FeedPage, FeedQuery, Importance, Kind};
 use crate::models::blocklist::Blocked;
 use crate::models::chats::Chat;
 use crate::models::engagements::{ByHand, Engagement, Source as EngagementSource};
@@ -78,7 +78,8 @@ they want remembered about a lead with add_lead_note. What the app knows about t
 themselves, their instructions and their material (folders, files, links), is in \
 get_knowledge. With each proposal, the app also ranks the post or comment high, medium or low, \
 and tags it, by what the user said each level and each tag means (get_importance_levels, \
-list_tags).";
+list_tags); the user can change both for one activity (set_activity_importance, \
+set_activity_tags).";
 
 /// The most activities one get_activity call returns.
 const MAX_PAGE: u32 = 100;
@@ -270,6 +271,24 @@ pub struct TagEditArgs {
 pub struct TagIdArgs {
     /// The tag's id, from list_tags.
     pub tag_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ActivityImportanceArgs {
+    /// The activity's id, from review or get_activity.
+    pub activity_id: String,
+    /// How much it matters: "high", "medium" or "low".
+    pub importance: Importance,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ActivityTagsArgs {
+    /// The activity's id, from review or get_activity.
+    pub activity_id: String,
+    /// The names of every tag it should have, from list_tags, whatever their case; [] for none.
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -991,6 +1010,32 @@ impl Server {
     ) -> Result<Json<Changed>, String> {
         let changed = self.state.remove_tag(&args.tag_id).map_err(message)?;
         Ok(Json(Changed { changed }))
+    }
+
+    #[tool(
+        description = "Sets how much one activity (a lead's post or comment) matters to the user, high, medium or low, over the level the app's AI engine gave it with its proposal; the review lists the most important first. Returns the activity as review shows it. Only when the user asks."
+    )]
+    async fn set_activity_importance(
+        &self,
+        Parameters(args): Parameters<ActivityImportanceArgs>,
+    ) -> Result<Json<ActivityCard>, String> {
+        self.state
+            .set_activity_importance(&args.activity_id, args.importance)
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "Sets one activity's tags to exactly the ones named (list_tags), replacing those it has (its `tags`); [] takes them all off. To add a tag, name it with the ones it has; to remove one, name the others. Returns the activity as review shows it. Only when the user asks."
+    )]
+    async fn set_activity_tags(
+        &self,
+        Parameters(args): Parameters<ActivityTagsArgs>,
+    ) -> Result<Json<ActivityCard>, String> {
+        self.state
+            .set_activity_tags(&args.activity_id, &args.tags)
+            .map(Json)
+            .map_err(message)
     }
 
     #[tool(
@@ -1995,6 +2040,8 @@ mod tests {
             "list_profile_views",
             "review",
             "settle_activity",
+            "set_activity_importance",
+            "set_activity_tags",
             "schedule_engagement",
             "list_schedules",
             "retry_schedule",

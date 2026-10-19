@@ -75,6 +75,9 @@ section! {
             the post or comment they answer. To change what you suggest doing with a post instead
             (react, and with which reaction, repost, or comment), save it with suggest_proposal;
             e.g. for \"just like job posts\", give every job post waiting for review a like.
+            Each activity also has an importance and tags, given with its proposal; change them
+            when asked with set_activity_importance and set_activity_tags, which replaces all its
+            tags, so name the ones it keeps.
         ",
     }
 }
