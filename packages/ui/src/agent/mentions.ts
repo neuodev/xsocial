@@ -40,26 +40,36 @@ export function typing(text: string, caret: number): Typed | null {
 	return { start: caret - query.length - 1, query };
 }
 
-// The text with the mention being typed completed to `name`, then one space (taking the place of
-// a space already after the caret), and where the caret goes: after that space.
-//   "Read @pa| now", name "page" → { text: "Read @page now", caret: 11 }
-//   "@|", name "page"            → { text: "@page ", caret: 6 }
+// How a mention is written into the text: "@" and its name, then what it refers to now, so the
+// message says which one it meant; just the name while that is not known.
+//   { name: "page", detail: "Jane Doe | LinkedIn" } → "@page: Jane Doe | LinkedIn"
+//   { name: "page", detail: null }                  → "@page"
+export function written(mention: { name: string; detail: string | null }): string {
+	if (mention.detail === null) return `@${mention.name}`;
+	return `@${mention.name}: ${mention.detail}`;
+}
+
+// The text with the mention being typed replaced by `mention` (as `written`), then one space
+// (taking the place of a space already after the caret), and where the caret goes: after that
+// space.
+//   "Read @pa| now", "@page"         → { text: "Read @page now", caret: 11 }
+//   "@|", "@page: Jane Doe | LinkedIn" → { text: "@page: Jane Doe | LinkedIn ", caret: 27 }
 export function complete({
 	text,
 	at,
 	caret,
-	name,
+	mention,
 }: {
 	text: string;
 	at: Typed;
 	caret: number;
-	name: string;
+	mention: string;
 }): { text: string; caret: number } {
-	const written = `@${name} `;
+	const inserted = `${mention} `;
 	const rest = text.slice(caret).replace(/^ /, "");
 	return {
-		text: text.slice(0, at.start) + written + rest,
-		caret: at.start + written.length,
+		text: text.slice(0, at.start) + inserted + rest,
+		caret: at.start + inserted.length,
 	};
 }
 

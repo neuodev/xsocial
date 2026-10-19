@@ -2,7 +2,7 @@ import type { ChatView, Message } from "@xsocial/common";
 import { ArrowUp } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { complete, mentioned, type Run, runs, type Typed, typing } from "@/agent/mentions";
+import { complete, mentioned, type Run, runs, type Typed, typing, written } from "@/agent/mentions";
 import { attempt, type Mention, useLoad, useSource } from "@/agent/source";
 import { ToolCall } from "@/agent/tool";
 import { Unavailable } from "@/agent/unavailable";
@@ -225,9 +225,10 @@ function Typing({ answering }: { answering: boolean }) {
 // chat takes one message at a time. Starts with the draft the panel was opened with, if any.
 //
 // Where the app offers mentions (the source's `useMentions`), "@" opens a menu of them above the
-// box, narrowed as the name is typed: Enter or Tab writes the one picked, the arrows move between
-// them, Escape closes it. Each mention the text holds shows as a chip above the text, naming what
-// it refers to, so the user sees what goes with the message.
+// box, narrowed as the name is typed: Enter or Tab writes the one picked with what it refers to
+// ("@page: Jane Doe | LinkedIn"), the arrows move between them, Escape closes it. A mention the
+// text holds without naming what goes with the message (typed by hand, or the tab changed since)
+// shows as a chip above the text that does.
 function Composer({
 	draft,
 	answering,
@@ -265,7 +266,7 @@ function Composer({
 
 	function pick(mention: Mention) {
 		if (at === null) return;
-		const completed = complete({ text, at, caret, name: mention.name });
+		const completed = complete({ text, at, caret, mention: written(mention) });
 		write(completed.text, completed.caret);
 		moveCaret(completed.caret);
 	}
@@ -433,10 +434,14 @@ function Detail({ detail }: { detail: string | null }) {
 	return <span className="min-w-0 truncate text-body-sm text-mute">{detail}</span>;
 }
 
-// A chip for each mention the text holds, of those offered: what goes with the message.
+// A chip for each mention the text holds, of those offered, whose text does not already name what
+// goes with the message: "Ask @page" or "Ask @page: Acme | LinkedIn" once the tab beside is Jane
+// Doe's get a chip naming Jane Doe's page; "Ask @page: Jane Doe | LinkedIn" needs none.
 function References({ offered, text }: { offered: Mention[]; text: string }) {
 	const names = mentioned(text);
-	const referenced = offered.filter((mention) => names.includes(mention.name));
+	const referenced = offered.filter(
+		(mention) => names.includes(mention.name) && !text.includes(written(mention)),
+	);
 	if (referenced.length === 0) return null;
 	return (
 		<ul aria-label="Sent with the message" className="flex flex-wrap gap-1.5">
