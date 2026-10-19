@@ -9,7 +9,8 @@ import { type Channel, channelFor } from "./src/channel";
 import { completed, SharedManifestSchema } from "./src/manifest";
 
 // Builds one copy of the unpacked extension, the folder Chrome loads ("Load unpacked"): the
-// side panel (panel.html and its assets), the service worker as background.js, the name the
+// side panel (panel.html and its assets), the offscreen document the service worker reads pages
+// in (offscreen.html, src/offscreen.ts), the service worker as background.js, the name the
 // manifest gives it, and the channel's manifest.json and icons.
 //
 //   vite build             → dist/      the prod copy, the one the installed app ships
@@ -33,6 +34,7 @@ export default defineConfig(({ mode }) => {
 			rolldownOptions: {
 				input: {
 					panel: path.join(import.meta.dirname, "panel.html"),
+					offscreen: path.join(import.meta.dirname, "offscreen.html"),
 					background: path.join(import.meta.dirname, "src/background.ts"),
 				},
 				output: {

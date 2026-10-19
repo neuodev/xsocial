@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 import { ago, precisionOf } from "@/ago";
 import { leadUrl } from "@/linkedin";
 
@@ -19,17 +21,19 @@ import { leadUrl } from "@/linkedin";
 // recruiters' summary and the ads link to no profile, and are passed over.
 
 // A viewer as `record_profile_views` takes them (src-tauri/src/state.rs, `Viewer`): about when,
-// reckoned back from when the page was read, and how precisely, the unit LinkedIn rounded to.
+// reckoned back from when the page was read, and how precisely, the unit LinkedIn rounded to. A
+// schema, as the service worker hears it from the page that reads it (offscreen.ts):
 //
 //   { profile: "https://www.linkedin.com/in/ziad-khattab",
 //     headline: "EBU Solutions Architect & Business Analyst @ e&",
 //     viewedAt: now - 86400000, precision: 86400000 }
-export type Viewer = {
-	profile: string;
-	headline: string | null;
-	viewedAt: number;
-	precision: number;
-};
+export const ViewerSchema = z.strictObject({
+	profile: z.string(),
+	headline: z.string().nullable(),
+	viewedAt: z.number(),
+	precision: z.number(),
+});
+export type Viewer = z.infer<typeof ViewerSchema>;
 
 // When a viewer viewed the profile, as the page says it: "Viewed 48m ago", "Viewed 1d ago".
 const VIEWED = /^Viewed (\S+) ago$/;
