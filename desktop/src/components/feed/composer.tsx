@@ -1,4 +1,4 @@
-import { AgentIcon, IconButton, REACTION_LOOKS } from "@xsocial/ui";
+import { AgentIcon, IconButton, REACTION_LOOKS, revisionDraft, useAgent } from "@xsocial/ui";
 import { CalendarClock, Repeat2, Send } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
@@ -14,8 +14,7 @@ import {
 import { type Draft, engageOf, isEmpty, suggested } from "@/components/feed/engage";
 import { Choices } from "@/components/proposals/choices";
 import { Suggestion } from "@/components/proposals/suggestion";
-import { leadLabel, shortDate } from "@/format";
-import { useAgent } from "@/hooks/agent";
+import { leadLabel } from "@/format";
 
 const ICON = "size-4";
 
@@ -218,28 +217,16 @@ function Actions({
 				hint="Opens a chat with Xsocial about this suggestion, to rewrite its comments."
 				icon={<AgentIcon />}
 				tone="outline"
-				onClick={() => ask({ draft: revisionDraft(proposal, activity), proposalId: proposal.id })}
+				onClick={() => ask(revision(proposal, activity))}
 			/>
 			<div className="ms-auto empty:hidden">{more}</div>
 		</div>
 	);
 }
 
-// What Revise with Xsocial starts the agent's chat with: one clean line naming the lead and the
-// day of what the suggestion answers, nothing quoted from it (a quote in another script scrambles
-// the line). The user adds what to change before sending.
-//
-//   Mohamed Hatem's comment of 9 Oct → "Let's revise the suggested replies to Mohamed Hatem's comment from Oct 9. "
-//   a post with no date              → "Let's revise the suggested comments on Jane Doe's post. "
-function revisionDraft(proposal: Proposal, activity: Activity): string {
-	const what = proposal.kind === "comment" ? "suggested comments on" : "suggested replies to";
-	const name = leadLabel({ name: activity.leadName, linkedinUrl: activity.leadUrl });
-	const kind = activity.kind === "post" ? "post" : "comment";
-	return `Let's revise the ${what} ${name}'s ${kind}${from(activity.occurredAt)}. `;
-}
-
-// " from Oct 9", or nothing when the activity has no date.
-function from(ms: number | null): string {
-	if (ms === null) return "";
-	return ` from ${shortDate(ms)}`;
+// What Revise with Xsocial opens the agent with: the line naming what to revise (`revisionDraft`),
+// and the proposal attached.
+function revision(proposal: Proposal, activity: Activity) {
+	const lead = leadLabel({ name: activity.leadName, linkedinUrl: activity.leadUrl });
+	return { draft: revisionDraft({ proposal, activity, lead }), proposalId: proposal.id };
 }

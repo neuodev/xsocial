@@ -1,5 +1,5 @@
-import { AgentPanel, type AgentState, CLOSED, Toasts } from "@xsocial/ui";
-import { useCallback, useState } from "react";
+import { AgentContext, AgentPanel, type AgentState, CLOSED, Toasts, useAsk } from "@xsocial/ui";
+import { useState } from "react";
 
 import { api, type Status } from "@/api";
 import { SOURCE } from "@/components/agent/source";
@@ -11,30 +11,16 @@ import { Runs } from "@/components/runs/runs";
 import { Schedules } from "@/components/schedules/schedules";
 import { Settings } from "@/components/settings/settings";
 import { AdvancedContext } from "@/hooks/advanced";
-import { AgentContext, type AskRequest } from "@/hooks/agent";
 import { type Loaded, useCommand } from "@/hooks/command";
 
 // The window: the header over the screen picked in it, and the Xsocial agent's panel, which any
-// screen can open (hooks/agent.ts). Where the monitor stands is loaded once here, since the header
-// and several screens show it.
+// screen can open (`useAgent`, @xsocial/ui). Where the monitor stands is loaded once here, since
+// the header and several screens show it.
 export function App() {
 	const [tab, setTab] = useState<Tab>("activity");
 	const [status, reloadStatus] = useCommand(api.status);
 	const [agent, setAgent] = useState<AgentState>(CLOSED);
-
-	// With a draft: a new chat, the draft in its box. Without: the chat the user was in.
-	const ask = useCallback((request?: AskRequest) => {
-		setAgent((current) => {
-			if (request === undefined) return { ...current, open: true };
-			return {
-				open: true,
-				chatId: null,
-				draft: request.draft,
-				proposalId: request.proposalId,
-				draftKey: current.draftKey + 1,
-			};
-		});
-	}, []);
+	const ask = useAsk(setAgent);
 
 	return (
 		<AgentContext.Provider value={ask}>

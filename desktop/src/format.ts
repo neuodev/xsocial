@@ -39,11 +39,6 @@ const dayFormat = new Intl.DateTimeFormat(undefined, {
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const shortDateFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 
-// A day in the year, short: "Oct 9".
-export function shortDate(ms: number): string {
-	return shortDateFormat.format(ms);
-}
-
 // A local calendar date as the native side writes it, "2026-10-11", read short: "Oct 11". Read
 // as local midnight, not UTC, so it never shows as the day before west of Greenwich. Anything
 // else stays as it is.
