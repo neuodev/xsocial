@@ -1,5 +1,5 @@
-import type { Post } from "@xsocial/common";
-import { Button, Notice, PostCard, Skeleton, toast } from "@xsocial/ui";
+import type { Post, Ref } from "@xsocial/common";
+import { Button, Notice, PostCard, RefNote, Skeleton, toast } from "@xsocial/ui";
 import { Check } from "lucide-react";
 import { useState } from "react";
 
@@ -7,57 +7,77 @@ import { type Listed, tally, useListed } from "@/panel/listed";
 import { Outdated, Unreachable } from "@/panel/profile";
 
 // The panel beside a page of LinkedIn posts (a company's posts): each post the page has shown,
-// in its order, to save as a ref, a reference for the user's own posts, which the window's Refs
-// screen lists and Claude reads (list_refs). It follows the page as the user scrolls and LinkedIn
-// loads more (listed.ts).
+// in its order, to save as a ref, a reference for the user's own posts, and once saved, to note
+// why; which the window's Refs screen lists and Claude reads (list_refs). It follows the page as
+// the user scrolls and LinkedIn loads more (listed.ts).
 export function Posts({ tabId }: { tabId: number }) {
-	const { listed, saved, save, retry } = useListed(tabId);
-	return <Body listed={listed} saved={saved} save={save} retry={retry} />;
+	const { listed, saved, save, note, retry } = useListed(tabId);
+	return <Body listed={listed} refs={{ saved, save, note }} retry={retry} />;
 }
 
-type Save = (post: Post) => Promise<string | null>;
+// The refs among the page's posts, by URN, and what the user can do to a post: save it, and
+// note a saved one; each answers why it could not, null when it worked.
+type Refs = {
+	saved: ReadonlyMap<string, Ref>;
+	save: (post: Post) => Promise<string | null>;
+	note: (ref: Ref, text: string) => Promise<string | null>;
+};
 
-function Body({
-	listed,
-	saved,
-	save,
-	retry,
-}: {
-	listed: Listed;
-	saved: ReadonlySet<string>;
-	save: Save;
-	retry: () => void;
-}) {
+function Body({ listed, refs, retry }: { listed: Listed; refs: Refs; retry: () => void }) {
 	if (listed.state === "loading") return <Loading />;
 	if (listed.state === "failed") return <Unreachable error={listed.error} retry={retry} />;
 	if (listed.state === "outdated") return <Outdated versions={listed.versions} retry={retry} />;
 	if (listed.posts.length === 0) return <Empty />;
-	return <List posts={listed.posts} saved={saved} save={save} />;
+	return <List posts={listed.posts} refs={refs} />;
 }
 
-function List({ posts, saved, save }: { posts: Post[]; saved: ReadonlySet<string>; save: Save }) {
-	const now = Date.now();
+function List({ posts, refs }: { posts: Post[]; refs: Refs }) {
 	return (
 		<div className="flex flex-col gap-3">
-			<p className="px-1 text-body-sm text-mute">{tally(posts, saved)}</p>
+			<p className="px-1 text-body-sm text-mute">{tally(posts, refs.saved)}</p>
 			<ul className="flex flex-col gap-4">
 				{posts.map((post) => (
-					<li key={post.urn}>
-						<PostCard
-							post={post}
-							now={now}
-							action={<SaveButton post={post} saved={saved.has(post.urn)} save={save} />}
-						/>
-					</li>
+					<ShownPost key={post.urn} post={post} saved={refs.saved.get(post.urn)} refs={refs} />
 				))}
 			</ul>
 		</div>
 	);
 }
 
+// A post the page shows, with Save, or once saved, "Saved" and the user's note on it.
+function ShownPost({ post, saved, refs }: { post: Post; saved: Ref | undefined; refs: Refs }) {
+	return (
+		<li>
+			<PostCard
+				post={post}
+				now={Date.now()}
+				action={<SaveButton post={post} saved={saved !== undefined} save={refs.save} />}
+			>
+				<Noted saved={saved} note={refs.note} />
+			</PostCard>
+		</li>
+	);
+}
+
+// The note on a post once it is saved; none to write before.
+function Noted({ saved, note }: { saved: Ref | undefined; note: Refs["note"] }) {
+	if (saved === undefined) return null;
+	return <SavedNote saved={saved} note={note} />;
+}
+
+// A failure to write the note shows as a toast, the field left open.
+function SavedNote({ saved, note }: { saved: Ref; note: Refs["note"] }) {
+	async function save(text: string): Promise<boolean> {
+		const error = await note(saved, text);
+		if (error !== null) toast(`Couldn't save your note: ${error}`);
+		return error === null;
+	}
+	return <RefNote note={saved.note} save={save} />;
+}
+
 // "Save" saves the post as the page shows it now; "Saved", with a check, once it is a ref. A
 // failure shows as a toast, the button ready to try again.
-function SaveButton({ post, saved, save }: { post: Post; saved: boolean; save: Save }) {
+function SaveButton({ post, saved, save }: { post: Post; saved: boolean; save: Refs["save"] }) {
 	const [saving, setSaving] = useState(false);
 	if (saved) return <SavedMark />;
 	async function onSave() {
