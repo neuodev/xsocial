@@ -4,7 +4,6 @@
 //
 // The styles come separately, once, from the app's entry: `import "@xsocial/ui/styles.css"`.
 
-export { mentions } from "@/agent/mentions";
 export { AgentIcon, AgentPanel, type AgentState, CLOSED } from "@/agent/panel";
 export { type AgentSource, type Loaded, type Mention, useLoad } from "@/agent/source";
 export { Avatar } from "@/avatar";

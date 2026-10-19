@@ -13,7 +13,8 @@ export const SOURCE: AgentSource = {
 	chats: api.chats,
 	startChat: api.startChat,
 	chat: api.chat,
-	sendMessage: api.sendMessage,
+	// The window offers no mentions, so there are none to send.
+	sendMessage: ({ chatId, text, proposalId }) => api.sendMessage({ chatId, text, proposalId }),
 	deleteChat: api.deleteChat,
 	openLink: async (url) => {
 		await api.openLink(url);

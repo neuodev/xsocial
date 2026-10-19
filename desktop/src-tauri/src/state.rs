@@ -30,7 +30,7 @@ use crate::models::engagements::{
 use crate::models::images::Image;
 use crate::models::leads::{Lead, Seen, canonical_url};
 use crate::models::links::Link;
-use crate::models::messages::{Message, Role};
+use crate::models::messages::{Message, PageRef, Role};
 use crate::models::notes::Note;
 use crate::models::proposals::{
     Kind as ProposalKind, Part, Proposal, Reaction, Status as ProposalStatus, Suggestion,
@@ -1947,9 +1947,19 @@ impl AppState {
             return Err(Error("write something to send".to_string()));
         };
         message.images = self.db.images().add(&message.id, &kept)?;
-        let mention = writing
-            .page
-            .map(|page| page::mention(&self.pages.keep(page)));
+        let mention = match writing.page {
+            Some(page) => {
+                let kept = self.pages.keep(page);
+                let named = PageRef {
+                    title: kept.title.clone(),
+                    url: kept.url.clone(),
+                };
+                self.db.messages().refer(&message.id, &named)?;
+                message.page = Some(named);
+                Some(page::mention(&kept))
+            }
+            None => None,
+        };
         let prompt = [Some(message.text.clone()), context, mention]
             .into_iter()
             .flatten()

@@ -19,11 +19,14 @@ export type AgentSource = {
 	startChat: () => Promise<Chat>;
 	// A chat with its messages; null for an unknown id (deleted, perhaps from the other app).
 	chat: (id: string) => Promise<ChatView | null>;
-	// Writes in a chat; the agent's answer arrives later, which `onChange` tells of.
+	// Writes in a chat, with the names of the mentions the user attached (`useMentions`), for the
+	// source to send what they refer to: ["page"] sends the page beside the extension's panel. The
+	// agent's answer arrives later, which `onChange` tells of.
 	sendMessage: (message: {
 		chatId: string;
 		text: string;
 		proposalId: string | null;
+		mentions: string[];
 	}) => Promise<Message>;
 	deleteChat: (id: string) => Promise<boolean>;
 	// Opens a link from an answer in the browser.
@@ -36,14 +39,14 @@ export type AgentSource = {
 	report: (error: string) => void;
 	// A proposal a message carries, as its card in the app it is shown in.
 	Proposal: ComponentType<{ proposalId: string }>;
-	// A hook: what the user can point the agent to with "@" and a name in a message (mentions.ts),
+	// A hook: what the user can attach to a message by typing "@" and picking it (mentions.ts),
 	// kept current as what they refer to changes. The extension's panel offers "@page", the page
 	// open beside it, which it sends with the message; the window offers none.
 	useMentions: () => Mention[];
 };
 
-// Something a message can mention: its name, what follows "@" ("page"), and what it refers to
-// now, as the composer names it ("Jane Doe | LinkedIn"); null while that is not known.
+// Something a message can mention: its name, what follows "@" in the menu ("page"), and what it
+// refers to now, which its chip shows ("Jane Doe | LinkedIn"); null while that is not known.
 export type Mention = { name: string; detail: string | null };
 
 const SourceContext = createContext<AgentSource | null>(null);
