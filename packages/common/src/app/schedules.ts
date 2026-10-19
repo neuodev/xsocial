@@ -4,6 +4,7 @@ import { ActivitySchema } from "@/app/activities";
 import { EngagementSchema } from "@/app/engagements";
 import { REACTIONS, SCHEDULE_STATUSES } from "@/app/enums";
 import { ProposalSchema } from "@/app/proposals";
+import { ResponseSchema } from "@/app/responses";
 
 // One part of an approved proposal that the app sends through Publora, as the desktop app
 // answers it, to the window and through MCP alike; mirrors `Schedule` in
@@ -45,8 +46,8 @@ export const ScheduleCardSchema = z.strictObject({
 export type ScheduleCard = z.infer<typeof ScheduleCardSchema>;
 
 // A lead's activity as the user reviews it: the post or comment, what Claude proposed for it,
-// what is scheduled for it and what was done on LinkedIn; mirrors `ActivityCard` in
-// src-tauri/src/state.rs.
+// what is scheduled for it, what was done on LinkedIn and what people did in answer to the
+// user's comments; mirrors `ActivityCard` in src-tauri/src/state.rs.
 export const ActivityCardSchema = z.strictObject({
 	activity: ActivitySchema,
 	// Null while Claude has proposed nothing for it.
@@ -55,6 +56,8 @@ export const ActivityCardSchema = z.strictObject({
 	schedules: z.array(ScheduleSchema),
 	// The earliest first, a reaction taken back included (with `undoneAt`).
 	engagements: z.array(EngagementSchema),
+	// What people did in answer to the user's comments among the engagements, the earliest first.
+	responses: z.array(ResponseSchema),
 });
 
 export type ActivityCard = z.infer<typeof ActivityCardSchema>;

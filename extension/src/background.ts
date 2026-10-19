@@ -1,9 +1,9 @@
 import { channelFor } from "@/channel";
 import { sduiIdOf } from "@/engaged";
-import { isLinkedIn } from "@/linkedin";
+import { isLinkedIn, isNotifications, isPostPage, isProfileViews } from "@/linkedin";
 import { type Context, log, serveFlush } from "@/log";
 import { type Captured, capture, type OnCaptured, readPage } from "@/network";
-import { recordEngaged } from "@/record";
+import { completeReplies, recordEngaged, recordResponses, recordViews } from "@/record";
 import { reloadOnRebuild } from "@/reload";
 import { snapshot } from "@/snapshot";
 import { closed, visited } from "@/visit";
@@ -11,7 +11,8 @@ import { closed, visited } from "@/visit";
 // The extension's service worker. It reads what LinkedIn tabs send and show (network.ts): each
 // request through chrome.webRequest, and each page once it has loaded; and among them what the
 // user does and already did on their leads' posts and comments, which it records in the app as
-// engagements (record.ts). It also adds the person of each LinkedIn profile or Apollo person
+// engagements, and what people did in answer to the user's comments, as LinkedIn's
+// notifications page tells it (record.ts). It also adds the person of each LinkedIn profile or Apollo person
 // page you open when auto-add is on (visit.ts), and opens the side panel (src/panel) when you
 // click the toolbar icon. Nothing runs in LinkedIn's or Apollo's own scripts.
 //
@@ -41,10 +42,59 @@ const onCaptured: OnCaptured = (entry) => {
 	if (entry.request.kind === "request") {
 		requests.push(entry);
 		if (requests.length > LIMIT) requests.splice(0, requests.length - LIMIT);
+		// More notifications or replies loading, as the user scrolls or opens them.
+		if (followed.has(entry.tabId)) readSoon(entry.tabId);
 	}
 	log("debug", `${entry.request.kind}-captured`, described(entry));
-	void recordEngaged(entry.request);
+	void record(entry.request);
 };
+
+// Records what a request or page shows, in turn: the user's own engagements first, so a reply a
+// post's page shows under the user's comment finds that comment recorded; then the responses to
+// them; then the whole text of the replies among those.
+async function record(request: Captured) {
+	await recordEngaged(request);
+	await recordResponses(request);
+	await completeReplies(request);
+	await recordViews(request);
+}
+
+// The tabs on a page that is read again as it changes: LinkedIn's notifications, which the bell
+// opens without loading a page and which loads more as the user scrolls; a post's page, which a
+// notification opens the same way and whose replies load as the user opens them; and "Who's
+// viewed your profile", which a notification opens too and which loads more viewers as the user
+// scrolls; none of which `complete` reports. A tab is known from when it moves to the page, so
+// one that was on it before the service worker started is known once it loads or moves again.
+const followed = new Set<number>();
+
+// Whether a page is one to follow as it changes.
+function isFollowed(url: string | undefined): boolean {
+	return isNotifications(url) || isPostPage(url) || isProfileViews(url);
+}
+
+// How long a followed tab must be quiet before its page is read again: LinkedIn draws what it
+// loads after the requests that bring it, and a scroll makes several in a row, read once.
+const QUIET_FOR = 1500;
+
+// Each followed tab's read waiting for it to be quiet, by tab.
+const waiting = new Map<number, ReturnType<typeof setTimeout>>();
+
+// Reads the tab's page once it has been quiet for QUIET_FOR, putting off a read already
+// waiting.
+function readSoon(tabId: number) {
+	clearTimeout(waiting.get(tabId));
+	const read = () => {
+		waiting.delete(tabId);
+		void readPage({ tabId, onCaptured });
+	};
+	waiting.set(tabId, setTimeout(read, QUIET_FOR));
+}
+
+// Notes whether the tab is on a page to follow now, after it moved to `url`.
+function follow(tabId: number, url: string | undefined) {
+	if (isFollowed(url)) followed.add(tabId);
+	else followed.delete(tabId);
+}
 
 capture(onCaptured);
 
@@ -83,14 +133,23 @@ void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
 // Follows each tab as it moves: once a LinkedIn page has loaded, its page is read for what the
 // user already did on the posts it shows. A page LinkedIn changes in place, as its feed and
 // its own links do, is not loaded again, so it is not read again; what the user does there is
-// still seen in its requests.
+// still seen in its requests. The notifications page, a post's page and the profile-views page
+// are the exception: each is read whenever the tab moves to it, and again as it changes
+// (`readSoon`).
 //
 // The same moments start auto-add (visit.ts), on LinkedIn and on Apollo alike.
 chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
 	if (change.url !== undefined || change.status === "loading") void visited(tabId, tab.url);
+	if (change.url !== undefined || change.status === "complete") follow(tabId, tab.url);
+	if (change.url !== undefined && isFollowed(change.url)) readSoon(tabId);
 	if (change.status === "complete" && isLinkedIn(tab.url)) void readPage({ tabId, onCaptured });
 });
 
-chrome.tabs.onRemoved.addListener(closed);
+chrome.tabs.onRemoved.addListener((tabId) => {
+	followed.delete(tabId);
+	clearTimeout(waiting.get(tabId));
+	waiting.delete(tabId);
+	closed(tabId);
+});
 
 Object.assign(globalThis, { xsocial: { requests, snapshot } });

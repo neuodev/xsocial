@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { isLinkedIn, isPeopleSearch, leadUrl, nameFromTitle, profileUrl } from "@/linkedin";
+import {
+	isLinkedIn,
+	isNotifications,
+	isPeopleSearch,
+	isPostPage,
+	isProfileViews,
+	leadUrl,
+	nameFromTitle,
+	profileUrl,
+} from "@/linkedin";
 
 describe("isLinkedIn", () => {
 	it.each([
@@ -47,6 +56,50 @@ describe("isPeopleSearch", () => {
 		[undefined, false],
 	])("%s → %s", (url, expected) => {
 		expect(isPeopleSearch(url)).toBe(expected);
+	});
+});
+
+describe("isProfileViews", () => {
+	it.each([
+		["https://www.linkedin.com/analytics/profile-views/", true],
+		["https://www.linkedin.com/analytics/profile-views/?timeRange=x", true],
+		["https://www.linkedin.com/me/profile-views/", true],
+		["https://www.linkedin.com/analytics/recruiter-views/", false],
+		["https://example.com/analytics/profile-views/", false],
+		[undefined, false],
+	])("%s → %s", (url, expected) => {
+		expect(isProfileViews(url)).toBe(expected);
+	});
+});
+
+describe("isPostPage", () => {
+	it.each([
+		["https://www.linkedin.com/feed/update/urn:li:activity:7517479559219392512/", true],
+		["https://www.linkedin.com/posts/mina-fahmi98_hr-share-7517479558535774208-H3BT/", true],
+		[
+			"https://www.linkedin.com/feed/?highlightedUpdateUrn=urn%3Ali%3Aactivity%3A7516610840712609792&highlightedUpdateType=REACTED_TO_YOUR_COMMENT",
+			true,
+		],
+		["https://www.linkedin.com/feed/", false],
+		["https://www.linkedin.com/posts/", false],
+		["https://www.linkedin.com/in/jane-doe/", false],
+		["https://example.com/feed/update/urn:li:activity:1/", false],
+		[undefined, false],
+	])("%s → %s", (url, expected) => {
+		expect(isPostPage(url)).toBe(expected);
+	});
+});
+
+describe("isNotifications", () => {
+	it.each([
+		["https://www.linkedin.com/notifications/?filter=all", true],
+		["https://www.linkedin.com/notifications", true],
+		["https://www.linkedin.com/notifications-settings/", false],
+		["https://www.linkedin.com/feed/", false],
+		["https://example.com/notifications/", false],
+		[undefined, false],
+	])("%s → %s", (url, expected) => {
+		expect(isNotifications(url)).toBe(expected);
 	});
 });
 

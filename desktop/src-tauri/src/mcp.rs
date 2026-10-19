@@ -34,14 +34,15 @@ use crate::models::links::Link;
 use crate::models::messages::Message;
 use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Status as ProposalStatus, Suggestion};
+use crate::models::responses::Response;
 use crate::models::schedules::Status as ScheduleStatus;
 use crate::models::scrapes::Source;
 use crate::models::settings::{Effort, ImportanceLevels, Model};
 use crate::models::tags::Tag;
 use crate::publora::Connection as Linkedin;
 use crate::state::{
-    ActivityCard, Added, Analytics, AppState, BlockedAdded, ChatView, Engage, Error, ProposalCard,
-    RunDetails, ScheduleCard, Status, Usage,
+    ActivityCard, Added, Analytics, AppState, BlockedAdded, ChatView, Engage, Error, LeadViews,
+    Notified, ProposalCard, RunDetails, ScheduleCard, ShownReply, Status, Usage, Viewer,
 };
 use crate::updates::Update;
 use crate::{channel, ipc, knowledge};
@@ -68,7 +69,10 @@ repost and comment on LinkedIn by hand and nothing can be scheduled. Everything 
 LinkedIn on a lead's post or comment is an engagement (list_engagements), whoever made it: the \
 app through Publora, or the user by hand, as the Chrome extension saw it, as you recorded it \
 when they told you (record_engagement), or as they recorded it in the app; delete_engagement \
-removes one recorded by mistake. Engagements are the truth of what the user sent; your \
+removes one recorded by mistake. What people did in answer to the user's comments, a reaction \
+or a reply, the lead's own included, is in list_responses, as LinkedIn's notifications told \
+the extension; the leads who viewed the user's profile are in list_profile_views. Engagements \
+are the truth of what the user sent; your \
 proposals are only what you suggested. Schedule only what the user approves, and save what \
 they want remembered about a lead with add_lead_note. What the app knows about the user \
 themselves, their instructions and their material (folders, files, links), is in \
@@ -389,6 +393,43 @@ pub struct ByHandOnActivityArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ViewersArgs {
+    /// The viewers LinkedIn's "Who's viewed your profile" page shows, each with their profile,
+    /// headline and about when, in the page's order.
+    pub viewers: Vec<Viewer>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProfilesArgs {
+    /// LinkedIn profiles, in any form: "https://www.linkedin.com/in/jane-doe/".
+    pub profiles: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProfileViewsArgs {
+    /// How many days back to look; 90 when left out, as far as LinkedIn shows views.
+    pub days: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ShownRepliesArgs {
+    /// The replies others wrote that a post's page shows, each with its URN and its whole text.
+    pub replies: Vec<ShownReply>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CommentUrnsArgs {
+    /// The user's comments, by their URNs on LinkedIn, e.g.
+    /// "urn:li:comment:(ugcPost:7516386688269733891,7516610787713548288)".
+    pub comment_urns: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProposalArgs {
     /// The proposal's id, from list_proposals.
     pub proposal_id: String,
@@ -513,7 +554,8 @@ pub struct Proposals {
     pub proposals: Vec<ProposalCard>,
 }
 
-/// The activities record_by_hand_on_activity changed, as the review shows them.
+/// The activities record_by_hand_on_activity or record_response changed, as the review shows
+/// them.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Recorded {
     pub activities: Vec<ActivityCard>,
@@ -525,7 +567,22 @@ pub struct Engagements {
     pub engagements: Vec<Engagement>,
 }
 
-/// The activities waiting for the user's review, as review returns them.
+/// What people did in answer to the user's comments on an activity, as list_responses returns
+/// it.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Responses {
+    pub responses: Vec<Response>,
+}
+
+/// Leads who viewed the user's profile, each with their views, as record_profile_views,
+/// profile_viewers and list_profile_views return them.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Viewers {
+    pub leads: Vec<LeadViews>,
+}
+
+/// Activities as the review shows them: those waiting for the user's review, as review returns
+/// them, or those the user's comments are on, as activities_for_comments does.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Review {
     pub activities: Vec<ActivityCard>,
@@ -1284,6 +1341,72 @@ impl Server {
     }
 
     #[tool(
+        description = "Completes the replies to the user's comments recorded from LinkedIn's notifications with the whole text a post's page shows them with, by their URNs: each takes the page's text when it says more, or the same with its lines. Returns the activities it changed: none when the page shows no recorded reply. For the Chrome extension."
+    )]
+    async fn complete_replies(
+        &self,
+        Parameters(args): Parameters<ShownRepliesArgs>,
+    ) -> Result<Json<Recorded>, String> {
+        let activities = self
+            .state
+            .complete_replies(&args.replies)
+            .map_err(message)?;
+        Ok(Json(Recorded { activities }))
+    }
+
+    #[tool(
+        description = "Records the views of the user's LinkedIn profile that LinkedIn's \"Who's viewed your profile\" page shows, by the leads among the viewers; anyone else is passed over. Each viewer's time is reckoned back from when the page was read, with the unit LinkedIn rounded it to (a day for \"Viewed 3d ago\"); a view read again on a later visit is the same view. Returns the leads whose views changed, with their views. For the Chrome extension."
+    )]
+    async fn record_profile_views(
+        &self,
+        Parameters(args): Parameters<ViewersArgs>,
+    ) -> Result<Json<Viewers>, String> {
+        let leads = self
+            .state
+            .record_profile_views(&args.viewers)
+            .map_err(message)?;
+        Ok(Json(Viewers { leads }))
+    }
+
+    #[tool(
+        description = "The leads among these LinkedIn profiles, in their order, each once, with their views of the user's profile, the latest first. For the Chrome extension's panel beside the \"Who's viewed your profile\" page; Claude uses list_profile_views."
+    )]
+    async fn profile_viewers(
+        &self,
+        Parameters(args): Parameters<ProfilesArgs>,
+    ) -> Result<Json<Viewers>, String> {
+        let leads = self
+            .state
+            .profile_viewers(&args.profiles)
+            .map_err(message)?;
+        Ok(Json(Viewers { leads }))
+    }
+
+    #[tool(
+        description = "Lists the leads who viewed the user's LinkedIn profile in the last `days` (90 when left out), the latest viewer first, each with their views: viewedAt, about when, as precise as `precision` (the unit LinkedIn rounded it to, in milliseconds: a day for \"Viewed 3d ago\"), and their headline then. As the Chrome extension read LinkedIn's \"Who's viewed your profile\" page each time the user opened it; views before the extension read it, or from viewers who are not leads, are not known."
+    )]
+    async fn list_profile_views(
+        &self,
+        Parameters(args): Parameters<ProfileViewsArgs>,
+    ) -> Result<Json<Viewers>, String> {
+        const DAY: i64 = 24 * 60 * 60 * 1000;
+        let since = crate::db::now() - i64::from(args.days.unwrap_or(90)) * DAY;
+        let leads = self.state.profile_views(since).map_err(message)?;
+        Ok(Json(Viewers { leads }))
+    }
+
+    #[tool(
+        description = "Lists what people did in answer to the user's comments on a lead's post or comment (an activity, by its id from get_activity or a proposal's activityId), the earliest first, as LinkedIn's notifications told the Chrome extension: each reaction to a comment (its kind, or null when LinkedIn did not name it) and each reply (its text, perhaps cut short), with the engagementId of the comment it answers, who made it (name, profile url) and byLead, whether the lead did."
+    )]
+    async fn list_responses(
+        &self,
+        Parameters(args): Parameters<ActivityItemArgs>,
+    ) -> Result<Json<Responses>, String> {
+        let responses = self.state.responses(&args.activity_id).map_err(message)?;
+        Ok(Json(Responses { responses }))
+    }
+
+    #[tool(
         description = "Deletes an engagement recorded by mistake (by its id from list_engagements), e.g. one the user says they never made. Refused for one the app sent through Publora, which is on LinkedIn for sure. Only when the user asks."
     )]
     async fn delete_engagement(
@@ -1299,10 +1422,24 @@ impl Server {
     }
 
     #[tool(
-        description = "Lists the lead activities waiting for the user's review, newest first: each post or comment with what you proposed for it, what is scheduled for it (each schedule with its status: scheduled, sending, done, failed or cancelled) and what was done on LinkedIn (its engagements). An activity leaves the list once settled (settle_activity)."
+        description = "Lists the lead activities waiting for the user's review, newest first: each post or comment with what you proposed for it, what is scheduled for it (each schedule with its status: scheduled, sending, done, failed or cancelled), what was done on LinkedIn (its engagements) and what people did in answer to the user's comments (its responses, as list_responses). An activity leaves the list once settled (settle_activity)."
     )]
     async fn review(&self) -> Result<Json<Review>, String> {
         let activities = self.state.review().map_err(message)?;
+        Ok(Json(Review { activities }))
+    }
+
+    #[tool(
+        description = "Lists the lead activities the user's comments are on, by the comments' URNs on LinkedIn (urn:li:comment:(activity:…,…) or (ugcPost:…,…)), in their order, each once, as review shows them: with its engagements and responses. A comment not recorded, on no lead's activity, is passed over. For the Chrome extension's panel beside LinkedIn's notifications page; Claude uses review, list_engagements and list_responses."
+    )]
+    async fn activities_for_comments(
+        &self,
+        Parameters(args): Parameters<CommentUrnsArgs>,
+    ) -> Result<Json<Review>, String> {
+        let activities = self
+            .state
+            .activities_for_comments(&args.comment_urns)
+            .map_err(message)?;
         Ok(Json(Review { activities }))
     }
 
@@ -1388,6 +1525,17 @@ impl Server {
             .state
             .record_by_hand_on_activity(args.kind, &args.linkedin_id, args.made)
             .map_err(message)?;
+        Ok(Json(Recorded { activities }))
+    }
+
+    #[tool(
+        description = "Records a response to one of the user's comments on a lead's post or comment, as a LinkedIn notification tells it: a reaction to the comment (its kind, or null when LinkedIn does not name it) or a reply, by whom and about when. Recorded on the comment engagement it answers, found by the comment's URN, else by its text as the notification shows it; a comment on a lead's post known only from its notification is recorded as an engagement too, and its text cut short is completed by a fuller one. Returns the activities it changed: none for a response already recorded, or a comment on no lead's activity. For the Chrome extension; Claude reads them with list_responses."
+    )]
+    async fn record_response(
+        &self,
+        Parameters(notified): Parameters<Notified>,
+    ) -> Result<Json<Recorded>, String> {
+        let activities = self.state.record_response(notified).map_err(message)?;
         Ok(Json(Recorded { activities }))
     }
 
@@ -1838,6 +1986,13 @@ mod tests {
             "record_by_hand_on_activity",
             "list_engagements",
             "delete_engagement",
+            "record_response",
+            "list_responses",
+            "activities_for_comments",
+            "complete_replies",
+            "record_profile_views",
+            "profile_viewers",
+            "list_profile_views",
             "review",
             "settle_activity",
             "schedule_engagement",
@@ -1940,6 +2095,55 @@ mod tests {
             Some("add your Apify API token in Settings first")
         );
         assert_eq!(missing.as_deref(), Some("no run with id nope"));
+    }
+
+    // A reply by jane, the lead, to the user's comment on her post, sent as the extension sends
+    // it, and read back as Claude lists it: the comment, known only from the notification, is
+    // recorded too, and the reply's fields sit beside the others.
+    #[tokio::test]
+    async fn records_and_lists_a_response_through_the_tools() {
+        let (state, _) = app();
+        let post = crate::state::tests::janes_post(&state);
+        let server = Server::new(Arc::new(state));
+        let notified: Notified = serde_json::from_value(serde_json::json!({
+            "commentUrn": "urn:li:comment:(activity:7515,9001)",
+            "commentText": "Well said, Jane!",
+            "response": {
+                "part": "reply",
+                "text": "Thanks!",
+                "urn": "urn:li:comment:(activity:7515,9002)"
+            },
+            "by": { "name": "Jane", "url": "https://www.linkedin.com/in/jane/" },
+            "madeAt": 5000
+        }))
+        .unwrap();
+
+        let Json(recorded) = server.record_response(Parameters(notified)).await.unwrap();
+        let Json(listed) = server
+            .list_responses(Parameters(ActivityItemArgs {
+                activity_id: post.clone(),
+            }))
+            .await
+            .unwrap();
+
+        assert_eq!(recorded.activities.len(), 1);
+        let comment = &recorded.activities[0].engagements[0];
+        let mut response = serde_json::to_value(&listed.responses).unwrap();
+        response[0]["createdAt"] = serde_json::json!(0);
+        assert_eq!(
+            response,
+            serde_json::json!([{
+                "id": listed.responses[0].id,
+                "engagementId": comment.id,
+                "part": "reply",
+                "text": "Thanks!",
+                "urn": "urn:li:comment:(activity:7515,9002)",
+                "by": { "name": "Jane", "url": "https://www.linkedin.com/in/jane" },
+                "byLead": true,
+                "madeAt": 5000,
+                "createdAt": 0
+            }])
+        );
     }
 
     #[tokio::test]

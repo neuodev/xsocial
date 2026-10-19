@@ -3,6 +3,7 @@
 //! added from Claude and one added in the window go through the same code, and either way the
 //! window is told to refresh.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -24,7 +25,7 @@ use crate::models::activities::{Activity, FeedPage, FeedQuery, Kind as ActivityK
 use crate::models::blocklist::Blocked;
 use crate::models::chats::Chat;
 use crate::models::engagements::{
-    ByHand, Content, Engagement as Engaged, Source as EngagementSource,
+    ByHand, Content, Engagement as Engaged, Source as EngagementSource, comment_id_of, post_id_of,
 };
 use crate::models::leads::{Lead, Seen, canonical_url};
 use crate::models::links::Link;
@@ -33,6 +34,9 @@ use crate::models::notes::Note;
 use crate::models::proposals::{
     Kind as ProposalKind, Part, Proposal, Reaction, Status as ProposalStatus, Suggestion,
 };
+use crate::models::responses::{
+    Content as ResponseContent, Made as ResponseMade, Person, Response,
+};
 use crate::models::runs::Run;
 use crate::models::schedules::{Schedule, Status as ScheduleStatus};
 use crate::models::scrapes::{Scrape, Source};
@@ -40,6 +44,7 @@ use crate::models::settings::{
     Effort, ImportanceLevels, Model, check_apify_token, check_budget, check_daily_limit,
 };
 use crate::models::tags::{self, Tag};
+use crate::models::viewings::{ProfileView, Viewed};
 use crate::monitor::{Monitor, NotStarted};
 use crate::publisher::{self, NotSent};
 use crate::publora::{Connection, Publora};
@@ -292,8 +297,9 @@ pub struct ProposalCard {
 }
 
 /// A lead's activity as the user reviews it: the post or comment, what Claude proposed for it
-/// (`None` while it has none), what is scheduled for it, the earliest made first, and what was
-/// done on LinkedIn, the earliest first.
+/// (`None` while it has none), what is scheduled for it, the earliest made first, what was
+/// done on LinkedIn, the earliest first, and what people did in answer to the user's comments
+/// among it, the earliest first.
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ActivityCard {
@@ -301,6 +307,7 @@ pub struct ActivityCard {
     pub proposal: Option<Proposal>,
     pub schedules: Vec<Schedule>,
     pub engagements: Vec<Engaged>,
+    pub responses: Vec<Response>,
 }
 
 /// The engagement the user chose for a lead's activity, for the app to send through Publora: the
@@ -352,6 +359,131 @@ impl Engage {
             return Err("there is nothing to send: pick a reaction, a repost or a comment");
         }
         Ok(contents)
+    }
+}
+
+/// Someone who viewed the user's LinkedIn profile, as the "Who's viewed your profile" page shows
+/// them, as the Chrome extension reads it there. About when is reckoned back from when the page
+/// was read, to the unit LinkedIn rounds to ("Viewed 3d ago": a day). In JSON:
+///
+/// ```json
+/// { "profile": "https://www.linkedin.com/in/ziad-khattab",
+///   "headline": "EBU Solutions Architect & Business Analyst @ e&",
+///   "viewedAt": 1790740800000, "precision": 86400000 }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Viewer {
+    /// Their LinkedIn profile, in any form a lead's is found by.
+    pub profile: String,
+    /// What they do, as the page shows it; null when it shows none.
+    pub headline: Option<String>,
+    /// About when they viewed it, in milliseconds.
+    pub viewed_at: i64,
+    /// The unit LinkedIn rounded the time to, in milliseconds: 60000 for "48m", 86400000 for "3d".
+    pub precision: i64,
+}
+
+/// A lead who viewed the user's profile, with their views of it, the latest first.
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LeadViews {
+    pub lead: Lead,
+    pub views: Vec<ProfileView>,
+}
+
+/// A reply someone else wrote, as a post's page shows it, whole, its lines kept, as the Chrome
+/// extension reads it there. In JSON:
+///
+/// ```json
+/// { "urn": "urn:li:comment:(activity:7517479559219392512,7517935479871406081)",
+///   "text": "Ahmed Ghait\nI respect your perspective, and I can see your point." }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ShownReply {
+    /// The reply, as its URN on LinkedIn.
+    pub urn: String,
+    /// Its text as the page shows it.
+    pub text: String,
+}
+
+/// What a LinkedIn notification tells of a response to one of the user's comments, as the Chrome
+/// extension reads it on the notifications page ("Jane Doe liked your comment."). In JSON:
+///
+/// ```json
+/// { "commentUrn": "urn:li:comment:(ugcPost:7516386688269733891,7516610787713548288)",
+///   "commentText": "Well said, Jane! See you…",
+///   "response": { "part": "reaction", "reaction": "like" },
+///   "by": { "name": "Jane Doe", "url": "https://www.linkedin.com/in/jane-doe" },
+///   "madeAt": 1791000000000 }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Notified {
+    /// The user's comment answered, as LinkedIn names it, with the post it is on.
+    pub comment_urn: String,
+    /// The comment's text as the notification shows it, perhaps cut short ("…"); null when it
+    /// shows none.
+    pub comment_text: Option<String>,
+    /// What was made in answer to it.
+    pub response: ResponseContent,
+    /// Who made it.
+    pub by: Person,
+    /// About when, in milliseconds, as the notification tells it ("12m" ago).
+    pub made_at: i64,
+}
+
+impl Notified {
+    // Its texts trimmed, a comment text left empty read as none; refused, with why, for a URN
+    // that names no comment, nobody's name, or an empty reply.
+    //
+    //   comment_text "  "        → None
+    //   by.name " Jane Doe "     → "Jane Doe"
+    //   reply text "   "         → refused: the reply is empty
+    fn trimmed(self) -> Result<Self, Error> {
+        let Self {
+            comment_urn,
+            comment_text,
+            response,
+            by,
+            made_at,
+        } = self;
+        if comment_id_of(&comment_urn).is_none() {
+            return Err(Error(format!("{comment_urn} names no comment")));
+        }
+        let name = by.name.trim();
+        if name.is_empty() {
+            return Err(Error("who answered has no name".to_string()));
+        }
+        let response = match response {
+            ResponseContent::Reply { text, urn } => {
+                if comment_id_of(&urn).is_none() {
+                    return Err(Error(format!("the reply's {urn} names no comment")));
+                }
+                let text = text.trim();
+                if text.is_empty() {
+                    return Err(Error("the reply is empty".to_string()));
+                }
+                ResponseContent::Reply {
+                    text: text.to_string(),
+                    urn,
+                }
+            }
+            reaction @ ResponseContent::Reaction { .. } => reaction,
+        };
+        Ok(Self {
+            comment_urn,
+            comment_text: comment_text
+                .map(|text| text.trim().to_string())
+                .filter(|text| !text.is_empty()),
+            response,
+            by: Person {
+                name: name.to_string(),
+                url: by.url,
+            },
+            made_at,
+        })
     }
 }
 
@@ -1210,6 +1342,240 @@ impl AppState {
         Ok(self.db.engagements().for_activity(activity_id)?)
     }
 
+    /// Records a response to one of the user's comments (a reaction to it or a reply), as a
+    /// LinkedIn notification tells it ([`Notified`]), on each comment engagement it answers. The
+    /// comment is found
+    ///
+    /// 1. by its id on LinkedIn, among the comments recorded with their URN, whichever post
+    ///    namespace they are named in (`activity:…` or `ugcPost:…`);
+    /// 2. else, when the notification shows its text, by its words among the comments the
+    ///    extension saw made on that post but could not name, and named by the URN from then on;
+    /// 3. else, again by its text, recorded as a comment the extension saw on the lead's post the
+    ///    URN names: made by hand before the extension watched, at the latest when answered.
+    ///
+    /// A comment on no lead's post (or a reply to a lead's comment never seen made) stays unknown.
+    /// A comment's text cut short is completed by a fuller one the notification shows. Returns
+    /// the activities it changed: none for a response recorded already, as the notifications
+    /// page shows the same ones each time it opens, and none for an unknown comment. Refused,
+    /// with why, for a URN that names no comment, nobody's name or an empty reply.
+    pub fn record_response(&self, notified: Notified) -> Result<Vec<ActivityCard>, Error> {
+        let notified = notified.trimmed()?;
+        let urn = notified.comment_urn.as_str();
+        let (Some(post_id), Some(comment_id)) = (post_id_of(urn), comment_id_of(urn)) else {
+            return Err(Error(format!("{urn} names no comment")));
+        };
+        let engagements = self.db.engagements();
+        let mut changed = BTreeSet::new();
+        let mut comments = engagements.comments_with_id(comment_id)?;
+        if comments.is_empty()
+            && let Some(text) = &notified.comment_text
+        {
+            changed.extend(self.name_or_record_comment(urn, post_id, text, notified.made_at)?);
+            comments = engagements.comments_with_id(comment_id)?;
+        }
+        for comment in comments {
+            let completed = match &notified.comment_text {
+                Some(text) => engagements.complete_comment(&comment.id, text)?,
+                None => false,
+            };
+            let made = ResponseMade {
+                engagement_id: comment.id,
+                content: notified.response.clone(),
+                by: notified.by.clone(),
+                made_at: notified.made_at,
+            };
+            if self.db.responses().record(&made)? || completed {
+                changed.insert(comment.activity_id);
+            }
+        }
+        if changed.is_empty() {
+            return Ok(Vec::new());
+        }
+        (self.notify)();
+        (self.wake.publisher)();
+        changed.iter().map(|id| self.activity_card(id)).collect()
+    }
+
+    // The user's comment `urn`, with `text`, on the post `post_id`, when no recorded comment
+    // carries its id: named by `urn` if the extension recorded it on that post unnamed, else
+    // recorded on the leads' posts with that id, made by hand at `at`. Returns the activities
+    // it is on now; none for a comment on no lead's post.
+    fn name_or_record_comment(
+        &self,
+        urn: &str,
+        post_id: &str,
+        text: &str,
+        at: i64,
+    ) -> Result<Vec<String>, Error> {
+        let engagements = self.db.engagements();
+        let on_post = self.db.activities().on_post(post_id)?;
+        let unnamed = engagements.unnamed_comments(text)?;
+        if let Some(comment) = unnamed
+            .iter()
+            .find(|comment| on_post.contains(&comment.activity_id))
+        {
+            engagements.name_comment(&comment.id, urn)?;
+            return Ok(vec![comment.activity_id.clone()]);
+        }
+        let made = ByHand::Comment {
+            text: text.to_string(),
+            urn: Some(urn.to_string()),
+        };
+        let mut recorded = Vec::new();
+        for activity_id in self
+            .db
+            .activities()
+            .with_linkedin_id(ActivityKind::Post, post_id)?
+        {
+            if engagements.record_by_hand(&activity_id, &made, EngagementSource::Extension, at)? {
+                recorded.push(activity_id);
+            }
+        }
+        Ok(recorded)
+    }
+
+    /// The lead activities the user's comments `comment_urns` are on, as the review shows them,
+    /// in the order of the comments, each once: what the Chrome extension's panel shows beside
+    /// LinkedIn's notifications page, for the comments its notifications answer. A comment not
+    /// recorded (none on a lead's activity), or a URN that names no comment, is passed over.
+    ///
+    ///   [comment on jane's post, a comment on a stranger's, another on jane's post] → [jane's post]
+    pub fn activities_for_comments(
+        &self,
+        comment_urns: &[String],
+    ) -> Result<Vec<ActivityCard>, Error> {
+        let mut activities: Vec<String> = Vec::new();
+        for comment_id in comment_urns.iter().filter_map(|urn| comment_id_of(urn)) {
+            for comment in self.db.engagements().comments_with_id(comment_id)? {
+                if !activities.contains(&comment.activity_id) {
+                    activities.push(comment.activity_id);
+                }
+            }
+        }
+        activities.iter().map(|id| self.activity_card(id)).collect()
+    }
+
+    /// Completes the replies a post's page shows ([`ShownReply`]), as the Chrome extension reads
+    /// it, that are recorded from LinkedIn's notifications: each takes the page's text when it
+    /// says more, or the same with its lines (models::responses' `complete_reply`). Returns the
+    /// activities it changed, once each: none when the page shows no reply recorded, or each as
+    /// recorded already. A reply with no text, or a URN that names no comment, is passed over.
+    pub fn complete_replies(&self, shown: &[ShownReply]) -> Result<Vec<ActivityCard>, Error> {
+        let mut changed: Vec<String> = Vec::new();
+        for reply in shown {
+            let text = reply.text.trim();
+            if text.is_empty() {
+                continue;
+            }
+            for activity_id in self.db.responses().complete_reply(&reply.urn, text)? {
+                if !changed.contains(&activity_id) {
+                    changed.push(activity_id);
+                }
+            }
+        }
+        if changed.is_empty() {
+            return Ok(Vec::new());
+        }
+        (self.notify)();
+        changed.iter().map(|id| self.activity_card(id)).collect()
+    }
+
+    /// What people did in answer to the user's comments on an activity, the earliest first:
+    /// their reactions and replies, each with who made it and whether the lead did. Empty for
+    /// none, or an unknown id.
+    pub fn responses(&self, activity_id: &str) -> Result<Vec<Response>, Error> {
+        Ok(self.db.responses().for_activity(activity_id)?)
+    }
+
+    /// Records the views of the user's profile that LinkedIn's "Who's viewed your profile" page
+    /// shows ([`Viewer`]) by the leads among the viewers; anyone else is passed over. A view
+    /// read again on a later visit is the same view (models::viewings' `record`). Returns the
+    /// leads whose views changed, with all their views, in the page's order, once each: none
+    /// when the page shows nothing new. Refused, with why, for a time not rounded to a positive
+    /// unit.
+    pub fn record_profile_views(&self, viewers: &[Viewer]) -> Result<Vec<LeadViews>, Error> {
+        if let Some(viewer) = viewers.iter().find(|viewer| viewer.precision <= 0) {
+            return Err(Error(format!(
+                "the view by {} has no precision: give the unit its time is rounded to",
+                viewer.profile
+            )));
+        }
+        let mut changed: Vec<Lead> = Vec::new();
+        for viewer in viewers {
+            let Some(lead) = self.db.leads().find(&viewer.profile)? else {
+                continue;
+            };
+            let viewed = Viewed {
+                lead_id: lead.id.clone(),
+                viewed_at: viewer.viewed_at,
+                precision: viewer.precision,
+                headline: viewer
+                    .headline
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|headline| !headline.is_empty())
+                    .map(str::to_string),
+            };
+            if self.db.viewings().record(&viewed)? && !changed.contains(&lead) {
+                changed.push(lead);
+            }
+        }
+        if changed.is_empty() {
+            return Ok(Vec::new());
+        }
+        (self.notify)();
+        changed
+            .into_iter()
+            .map(|lead| self.lead_views(lead))
+            .collect()
+    }
+
+    /// The leads among `profiles` (in any form a lead's is found by), in their order, once each,
+    /// with their views of the user's profile, the latest first: what the Chrome extension's
+    /// panel shows beside the "Who's viewed your profile" page, for the viewers it lists. A
+    /// profile that is no lead's is passed over; a lead with no view recorded comes with none.
+    pub fn profile_viewers(&self, profiles: &[String]) -> Result<Vec<LeadViews>, Error> {
+        let mut leads: Vec<Lead> = Vec::new();
+        for profile in profiles {
+            if let Some(lead) = self.db.leads().find(profile)?
+                && !leads.contains(&lead)
+            {
+                leads.push(lead);
+            }
+        }
+        leads
+            .into_iter()
+            .map(|lead| self.lead_views(lead))
+            .collect()
+    }
+
+    /// The leads who viewed the user's profile since `since`, the latest viewer first, each with
+    /// all their views, the latest first.
+    pub fn profile_views(&self, since: i64) -> Result<Vec<LeadViews>, Error> {
+        let mut leads: Vec<String> = Vec::new();
+        for view in self.db.viewings().since(since)? {
+            if !leads.contains(&view.lead_id) {
+                leads.push(view.lead_id);
+            }
+        }
+        let mut found = Vec::new();
+        for id in leads {
+            // A lead removed since is left out, as from every list of leads.
+            if let Some(lead) = self.db.leads().get(&id)?
+                && lead.removed_at.is_none()
+            {
+                found.push(self.lead_views(lead)?);
+            }
+        }
+        Ok(found)
+    }
+
+    // A lead with their views of the user's profile.
+    fn lead_views(&self, lead: Lead) -> Result<LeadViews, Error> {
+        let views = self.db.viewings().for_lead(&lead.id)?;
+        Ok(LeadViews { lead, views })
+    }
+
     /// Deletes an engagement recorded by mistake, e.g. one the user says they never made; its
     /// proposal reads what is left, and keeps its status. Refused, with why, for an unknown id,
     /// and for one the app made through Publora, which is on LinkedIn for sure.
@@ -1246,7 +1612,8 @@ impl AppState {
         self.card(activity)
     }
 
-    // An activity with its proposal, the proposal's schedules and the activity's engagements.
+    // An activity with its proposal, the proposal's schedules, the activity's engagements and
+    // the responses to them.
     fn card(&self, activity: Activity) -> Result<ActivityCard, Error> {
         let proposal = self.db.proposals().for_activity(&activity.id)?;
         let schedules = match &proposal {
@@ -1254,11 +1621,13 @@ impl AppState {
             None => Vec::new(),
         };
         let engagements = self.db.engagements().for_activity(&activity.id)?;
+        let responses = self.db.responses().for_activity(&activity.id)?;
         Ok(ActivityCard {
             activity,
             proposal,
             schedules,
             engagements,
+            responses,
         })
     }
 
@@ -2151,6 +2520,339 @@ pub mod tests {
         let engagements = app.engagements(&activity[0]).unwrap();
         assert_eq!(engagements.len(), 1);
         assert_eq!(engagements[0].source, EngagementSource::Extension);
+    }
+
+    /// The lead jane's post 7515 (its activity on LinkedIn): its activity id here.
+    pub fn janes_post(app: &AppState) -> String {
+        use crate::models::activities::Found;
+
+        let lead = app.db.leads().add("linkedin.com/in/jane").unwrap().unwrap();
+        let run = app.db.runs().start(None).unwrap();
+        let scrape = app
+            .db
+            .scrapes()
+            .start(&run.id, &lead.id, Source::Posts)
+            .unwrap();
+        let post = Found {
+            kind: ActivityKind::Post,
+            external_id: "7515".to_string(),
+            url: "https://www.linkedin.com/feed/update/urn:li:activity:7515".to_string(),
+            text: Some("We're hiring!".to_string()),
+            occurred_at: Some(1),
+            target: None,
+            engagement: None,
+            raw: "{}".to_string(),
+        };
+        app.db
+            .activities()
+            .record(&lead.id, &scrape.id, &[post])
+            .unwrap();
+        app.db
+            .activities()
+            .with_linkedin_id(ActivityKind::Post, "7515")
+            .unwrap()
+            .remove(0)
+    }
+
+    // What a notification tells of a response by jane, the lead, to the user's comment `urn`.
+    fn notified(urn: &str, comment_text: Option<&str>, response: ResponseContent) -> Notified {
+        Notified {
+            comment_urn: urn.to_string(),
+            comment_text: comment_text.map(str::to_string),
+            response,
+            by: Person {
+                name: "Jane".to_string(),
+                url: Some("https://www.linkedin.com/in/jane/".to_string()),
+            },
+            made_at: 5_000,
+        }
+    }
+
+    fn liked() -> ResponseContent {
+        ResponseContent::Reaction {
+            reaction: Some(Reaction::Like),
+        }
+    }
+
+    // The extension saw the user comment on jane's post, named by its share (ugcPost:7514);
+    // jane's like of it, which the notification names by the post's activity (activity:7515),
+    // is recorded on it once, as the lead's.
+    #[test]
+    fn records_a_response_on_the_comment_it_answers() {
+        let (app, refreshed) = app();
+        let post = janes_post(&app);
+        let comment = ByHand::Comment {
+            text: "Well said, Jane!".to_string(),
+            urn: Some("urn:li:comment:(ugcPost:7514,9001)".to_string()),
+        };
+        app.record_by_hand_on_activity(ActivityKind::Post, "7515", comment)
+            .unwrap();
+        let before = *refreshed.lock().unwrap();
+        let like = || notified("urn:li:comment:(activity:7515,9001)", None, liked());
+
+        let recorded = app.record_response(like()).unwrap();
+
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].activity.id, post);
+        assert_eq!(recorded[0].responses.len(), 1);
+        assert_eq!(*refreshed.lock().unwrap(), before + 1);
+        let responses = app.responses(&post).unwrap();
+        assert_eq!(responses.len(), 1);
+        assert_eq!(responses[0].content, liked());
+        assert!(responses[0].by_lead);
+        // The notifications page shows it again: nothing new.
+        assert!(app.record_response(like()).unwrap().is_empty());
+        assert_eq!(app.responses(&post).unwrap().len(), 1);
+    }
+
+    // The extension saw the user comment on jane's post but could not name it: the notification
+    // finds it by its words, cut short there, and names it, so the next is found by its id.
+    #[test]
+    fn names_a_comment_seen_unnamed_by_its_words() {
+        let (app, _) = app();
+        let post = janes_post(&app);
+        let comment = ByHand::Comment {
+            text: "Well said, Jane! See you soon.".to_string(),
+            urn: None,
+        };
+        app.record_by_hand_on_activity(ActivityKind::Post, "7515", comment)
+            .unwrap();
+        let urn = "urn:li:comment:(activity:7515,9001)";
+
+        let recorded = app
+            .record_response(notified(urn, Some("Well said, Jane! See…"), liked()))
+            .unwrap();
+        let reply = ResponseContent::Reply {
+            text: "Thanks!".to_string(),
+            urn: "urn:li:comment:(activity:7515,9002)".to_string(),
+        };
+        app.record_response(notified(urn, None, reply)).unwrap();
+
+        assert_eq!(recorded.len(), 1);
+        let engagements = app.engagements(&post).unwrap();
+        assert_eq!(engagements.len(), 1);
+        assert_eq!(engagements[0].linkedin_urn.as_deref(), Some(urn));
+        assert_eq!(
+            engagements[0].content,
+            Content::Comment {
+                text: "Well said, Jane! See you soon.".to_string()
+            }
+        );
+        assert_eq!(app.responses(&post).unwrap().len(), 2);
+    }
+
+    // A comment the user made before the extension watched is known only from its
+    // notification: recorded on jane's post with the text it shows, cut short, which a fuller
+    // one completes. A comment on no lead's post, or one shown with no text, stays unknown.
+    #[test]
+    fn records_a_comment_known_only_from_its_notification() {
+        let (app, _) = app();
+        let post = janes_post(&app);
+        let urn = "urn:li:comment:(activity:7515,9001)";
+
+        let recorded = app
+            .record_response(notified(urn, Some("Thanks for sharing, Ja…"), liked()))
+            .unwrap();
+        let completed = app
+            .record_response(notified(urn, Some("Thanks for sharing, Jane!"), liked()))
+            .unwrap();
+
+        assert_eq!((recorded.len(), completed.len()), (1, 1));
+        let engagements = app.engagements(&post).unwrap();
+        assert_eq!(engagements.len(), 1);
+        assert_eq!(engagements[0].source, EngagementSource::Extension);
+        assert_eq!(engagements[0].made_at, 5_000);
+        assert_eq!(
+            engagements[0].content,
+            Content::Comment {
+                text: "Thanks for sharing, Jane!".to_string()
+            }
+        );
+        assert_eq!(app.responses(&post).unwrap().len(), 1);
+        let elsewhere = "urn:li:comment:(activity:9999,9003)";
+        assert!(
+            app.record_response(notified(elsewhere, Some("Hello"), liked()))
+                .unwrap()
+                .is_empty()
+        );
+        let untold = "urn:li:comment:(activity:7515,9004)";
+        assert!(
+            app.record_response(notified(untold, None, liked()))
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(app.engagements(&post).unwrap().len(), 1);
+    }
+
+    // The notifications page shows responses to three comments: two of the user's on jane's
+    // post (named by its share, then by its activity) and one on a stranger's post, never
+    // recorded. Jane's post is listed once, with its response; the rest is passed over.
+    #[test]
+    fn lists_the_activities_the_users_comments_are_on() {
+        let (app, _) = app();
+        let post = janes_post(&app);
+        for (text, urn) in [
+            ("Well said!", "urn:li:comment:(ugcPost:7514,9001)"),
+            ("And more.", "urn:li:comment:(activity:7515,9002)"),
+        ] {
+            let comment = ByHand::Comment {
+                text: text.to_string(),
+                urn: Some(urn.to_string()),
+            };
+            app.record_by_hand_on_activity(ActivityKind::Post, "7515", comment)
+                .unwrap();
+        }
+        app.record_response(notified(
+            "urn:li:comment:(activity:7515,9001)",
+            None,
+            liked(),
+        ))
+        .unwrap();
+        let shown = [
+            "urn:li:comment:(activity:7515,9001)",
+            "urn:li:comment:(activity:9999,9003)",
+            "urn:li:share:7515",
+            "urn:li:comment:(ugcPost:7514,9002)",
+        ]
+        .map(str::to_string);
+
+        let activities = app.activities_for_comments(&shown).unwrap();
+
+        assert_eq!(activities.len(), 1);
+        assert_eq!(activities[0].activity.id, post);
+        assert_eq!(activities[0].engagements.len(), 2);
+        assert_eq!(activities[0].responses.len(), 1);
+        assert!(app.activities_for_comments(&[]).unwrap().is_empty());
+    }
+
+    // Jane's reply, recorded from its notification on one line, then seen on the post's page with
+    // its lines: the page's text takes its place, and the activity is reported changed once;
+    // seeing the page again, or a reply no notification told of, changes nothing.
+    #[test]
+    fn completes_a_reply_its_posts_page_shows() {
+        let (app, _) = app();
+        let post = janes_post(&app);
+        let comment = ByHand::Comment {
+            text: "Well said, Jane!".to_string(),
+            urn: Some("urn:li:comment:(activity:7515,9001)".to_string()),
+        };
+        app.record_by_hand_on_activity(ActivityKind::Post, "7515", comment)
+            .unwrap();
+        let reply = ResponseContent::Reply {
+            text: "Thanks!  See you there.".to_string(),
+            urn: "urn:li:comment:(activity:7515,9002)".to_string(),
+        };
+        app.record_response(notified("urn:li:comment:(activity:7515,9001)", None, reply))
+            .unwrap();
+        let shown = |urn: &str, text: &str| ShownReply {
+            urn: urn.to_string(),
+            text: text.to_string(),
+        };
+        let page = [
+            shown(
+                "urn:li:comment:(activity:7515,9002)",
+                "Thanks!\n\nSee you there.",
+            ),
+            shown(
+                "urn:li:comment:(activity:7515,9003)",
+                "Someone else's reply",
+            ),
+            shown("urn:li:comment:(activity:7515,9004)", "  "),
+        ];
+
+        let completed = app.complete_replies(&page).unwrap();
+
+        assert_eq!(completed.len(), 1);
+        assert_eq!(completed[0].activity.id, post);
+        assert_eq!(
+            completed[0].responses[0].content,
+            ResponseContent::Reply {
+                text: "Thanks!\n\nSee you there.".to_string(),
+                urn: "urn:li:comment:(activity:7515,9002)".to_string(),
+            }
+        );
+        assert!(app.complete_replies(&page).unwrap().is_empty());
+    }
+
+    // The profile-views page shows two viewers, one of them the lead jane (her profile as the
+    // page links it), and an hour later the same view a little further back: her view is
+    // recorded once, the stranger's not at all, and the panel finds her among the page's viewers.
+    #[test]
+    fn records_the_views_of_the_users_profile_by_leads() {
+        const DAY: i64 = 24 * 60 * 60 * 1000;
+        let (app, refreshed) = app();
+        let jane = app.db.leads().add("linkedin.com/in/jane").unwrap().unwrap();
+        let viewer = |profile: &str, viewed_at: i64| Viewer {
+            profile: profile.to_string(),
+            headline: Some(" Recruiter ".to_string()),
+            viewed_at,
+            precision: DAY,
+        };
+        let read = 1_791_000_000_000;
+        let page = [
+            viewer("https://www.linkedin.com/in/stranger/", read - DAY),
+            viewer("https://www.linkedin.com/in/Jane/", read - 3 * DAY),
+        ];
+        let before = *refreshed.lock().unwrap();
+
+        let recorded = app.record_profile_views(&page).unwrap();
+        let again = app
+            .record_profile_views(&[viewer("linkedin.com/in/jane", read + 3_600_000 - 3 * DAY)])
+            .unwrap();
+
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].lead, jane);
+        assert_eq!(recorded[0].views.len(), 1);
+        assert_eq!(recorded[0].views[0].headline.as_deref(), Some("Recruiter"));
+        assert!(again.is_empty());
+        assert_eq!(*refreshed.lock().unwrap(), before + 1);
+        let shown = [
+            "https://www.linkedin.com/in/stranger/",
+            "https://www.linkedin.com/in/jane/",
+        ]
+        .map(str::to_string);
+        let viewers = app.profile_viewers(&shown).unwrap();
+        assert_eq!(viewers.len(), 1);
+        assert_eq!(viewers[0].views.len(), 1);
+        assert_eq!(app.profile_views(read - 4 * DAY).unwrap().len(), 1);
+        assert!(app.profile_views(read - DAY).unwrap().is_empty());
+        let mut unrounded = viewer("linkedin.com/in/jane", read);
+        unrounded.precision = 0;
+        assert!(app.record_profile_views(&[unrounded]).is_err());
+    }
+
+    #[test]
+    fn refuses_a_response_it_cannot_record() {
+        let (app, _) = app();
+        let urn = "urn:li:comment:(activity:7515,9001)";
+        let reply = |text: &str, urn: &str| ResponseContent::Reply {
+            text: text.to_string(),
+            urn: urn.to_string(),
+        };
+        let mut nameless = notified(urn, None, liked());
+        nameless.by.name = "  ".to_string();
+
+        let refusals = [
+            notified("urn:li:share:7515", None, liked()),
+            nameless,
+            notified(
+                urn,
+                None,
+                reply("  ", "urn:li:comment:(activity:7515,9002)"),
+            ),
+            notified(urn, None, reply("Thanks!", "urn:li:share:9002")),
+        ]
+        .map(|made| app.record_response(made).unwrap_err().0);
+
+        assert_eq!(
+            refusals,
+            [
+                "urn:li:share:7515 names no comment",
+                "who answered has no name",
+                "the reply is empty",
+                "the reply's urn:li:share:9002 names no comment",
+            ]
+        );
     }
 
     // Schedules a reply for the proposal `id`, due at `at`, as the user would.

@@ -1,11 +1,14 @@
 import { safeAsync } from "@xsocial/common";
 
-import { connect } from "@/desktop";
+import { connect, type Desktop } from "@/desktop";
 import { type Engaged, engagedIn, isAction, sduiIdOf } from "@/engaged";
+import { isNotifications, isProfileViews } from "@/linkedin";
 import { log } from "@/log";
 import { announceEngaged } from "@/messages";
 import type { Captured } from "@/network";
-import { commentsIn, reactionsIn, shownComments } from "@/seen";
+import { type Notified, notificationsIn } from "@/notifications";
+import { commentsIn, othersCommentsIn, reactionsIn, repliesToMineIn, shownComments } from "@/seen";
+import { type Viewer, viewersIn } from "@/viewers";
 
 // Records as engagements what the user did on their leads' posts and comments, as the service
 // worker sees it in LinkedIn's requests, in two ways that back each other up:
@@ -19,6 +22,12 @@ import { commentsIn, reactionsIn, shownComments } from "@/seen";
 // Called with every request LinkedIn tabs make; most carry neither and are passed over at once.
 // The app ignores what it has already (the same reaction standing, no reaction to take back, a
 // comment it has by URN or by its words), so seeing a post again changes nothing.
+//
+// It also records what people did in answer to the user's comments, as LinkedIn's
+// notifications page tells it (`recordResponses`), and completes the replies among them with
+// the whole text their post's page shows (`completeReplies`); and the views of the user's
+// profile by their leads, as LinkedIn's "Who's viewed your profile" page shows them
+// (`recordViews`).
 export async function recordEngaged(request: Captured): Promise<void> {
 	const live = engagedIn(request);
 	const reactions = reactionsIn(request);
@@ -72,12 +81,125 @@ function clipped(text: string): string {
 	return `${text.slice(0, BRIEF)}…`;
 }
 
-// Tells the app through a connection opened for this alone, and an open panel when an activity
-// changed. Asks nothing of an app that does not work with this extension's version, as the
-// panel does (panel/connection.ts), and says so. Failures are only logged: there is no window
-// here to show them in, and the panel shows each activity's engagements as the app has them
-// when it is opened.
+// Tells the app what was found, each in turn.
 async function record(found: Engaged[]): Promise<void> {
+	await inApp("record-failed", async (app) => {
+		let changed = 0;
+		for (const engaged of found) {
+			const activities = await app.recordEngaged(engaged);
+			// `changed`: the activities it changed; 0 for one already recorded, or no lead's.
+			log("info", "recorded", { engaged: brief(engaged), changed: activities.length });
+			changed += activities.length;
+		}
+		return changed;
+	});
+}
+
+// The responses told to the app since the service worker started, by what each says (`toldAs`),
+// so the notifications page, read again every few seconds as more of it loads (background.ts),
+// sends the app only what is new. The app ignores what it has anyway: this only spares it the
+// calls.
+const told = new Set<string>();
+
+// Records the responses to the user's comments that a page tells, on the comments they answer:
+// LinkedIn's notifications page (notifications.ts), or the replies a post's page shows under
+// the user's comments (seen.ts, `repliesToMineIn`); any other page or request is passed over at
+// once. The app finds each comment by its URN, else by its words, and records one only the
+// notification tells of as an engagement too; a reply it has cut short it completes, and one
+// missing it adds (src-tauri/src/state.rs, `record_response`).
+export async function recordResponses(request: Captured): Promise<void> {
+	const read = responsesIn(request);
+	const fresh = read.filter((notified) => !told.has(toldAs(notified)));
+	if (read.length === 0) return;
+	log("debug", "responses-read", { url: request.url, read: read.length, fresh: fresh.length });
+	if (fresh.length === 0) return;
+	await inApp("record-response-failed", async (app) => {
+		let changed = 0;
+		for (const notified of fresh) {
+			const activities = await app.recordResponse(notified);
+			told.add(toldAs(notified));
+			log("info", "response-recorded", { notified: said(notified), changed: activities.length });
+			changed += activities.length;
+		}
+		return changed;
+	});
+}
+
+// The responses to the user's comments a page tells: all its notifications tell, on LinkedIn's
+// notifications page; the replies under the user's comments, on any other page.
+function responsesIn(request: Captured): Notified[] {
+	if (request.kind !== "page" || request.responseBody === null) return [];
+	if (isNotifications(request.url)) {
+		return notificationsIn(request.responseBody, request.finishedAt);
+	}
+	return repliesToMineIn(request);
+}
+
+// Completes the replies to the user's comments that the app has from LinkedIn's notifications,
+// perhaps cut short or on one line, with the whole text a post's page shows them with
+// (seen.ts, `othersCommentsIn`); any other request is passed over at once. The page does not
+// say which comment a reply answers, so it tells every comment of others it shows, and the app
+// completes only those it has.
+export async function completeReplies(request: Captured): Promise<void> {
+	const shown = othersCommentsIn(request);
+	if (shown.length === 0) return;
+	log("debug", "others-comments-read", { url: request.url, shown: shown.length });
+	await inApp("complete-replies-failed", async (app) => {
+		const activities = await app.completeReplies(shown);
+		log("info", "replies-completed", { url: request.url, changed: activities.length });
+		return activities.length;
+	});
+}
+
+// The viewers told to the app since the service worker started, by profile and how LinkedIn
+// rounded their time, so the profile-views page, read again as it changes, sends only what is
+// new: a view read as "3d" then "4d" is sent again, and the app knows it as the same view.
+const toldViewers = new Set<string>();
+
+// Records the views of the user's profile that LinkedIn's "Who's viewed your profile" page
+// shows (viewers.ts), by the leads among the viewers; any other page or request is passed over
+// at once. The app passes over viewers who are not leads, and a view it has (`record_profile_views`).
+export async function recordViews(request: Captured): Promise<void> {
+	if (request.kind !== "page" || request.responseBody === null) return;
+	if (!isProfileViews(request.url)) return;
+	const read = viewersIn(request.responseBody, request.finishedAt);
+	const toldAs = (viewer: Viewer) =>
+		`${viewer.profile} ${Math.round((request.finishedAt - viewer.viewedAt) / viewer.precision)}`;
+	const fresh = read.filter((viewer) => !toldViewers.has(toldAs(viewer)));
+	log("debug", "viewers-read", { url: request.url, read: read.length, fresh: fresh.length });
+	if (fresh.length === 0) return;
+	await inApp("record-views-failed", async (app) => {
+		const leads = await app.recordProfileViews(fresh);
+		for (const viewer of fresh) toldViewers.add(toldAs(viewer));
+		log("info", "views-recorded", {
+			leads: leads.map(({ lead }) => lead.name ?? lead.linkedinUrl),
+		});
+		return leads.length;
+	});
+}
+
+// What a notification says, without its time, which LinkedIn rounds ("1d") and so moves from
+// one read to the next.
+function toldAs({ commentUrn, response, by }: Notified): string {
+	return JSON.stringify({ commentUrn, response, by: by.name });
+}
+
+// One notification in a line of the log:
+//   "Ahmed Nagib reaction like on urn:li:comment:(ugcPost:7516…,7516…)"
+//   "Ahmed Nagib reply "Ahmed Ghait Thanks! It was planned from the start, based on…" on …"
+function said({ commentUrn, response, by }: Notified): string {
+	if (response.part === "reaction") {
+		return `${by.name} reaction ${response.reaction ?? "unnamed"} on ${commentUrn}`;
+	}
+	return `${by.name} reply "${clipped(response.text)}" on ${commentUrn}`;
+}
+
+// Runs `work` on a connection to the app opened for it alone, and tells an open panel when an
+// activity changed (`work` resolves with how many). Asks nothing of an app that does not work
+// with this extension's version, as the panel does (panel/connection.ts), and says so. Failures
+// are only logged, as `failure`: there is no window here to show them in, and the panel shows
+// each activity as the app has it when it is opened.
+async function inApp(failure: string, work: (app: Desktop) => Promise<number>): Promise<void> {
 	const app = connect();
 	const changed = await safeAsync(async () => {
 		const versions = await app.checkVersion();
@@ -88,17 +210,10 @@ async function record(found: Engaged[]): Promise<void> {
 			});
 			return 0;
 		}
-		let changed = 0;
-		for (const engaged of found) {
-			const activities = await app.recordEngaged(engaged);
-			// `changed`: the activities it changed; 0 for one already recorded, or no lead's.
-			log("info", "recorded", { engaged: brief(engaged), changed: activities.length });
-			changed += activities.length;
-		}
-		return changed;
+		return work(app);
 	});
 	app.close();
 	const error = changed.error();
-	if (error) return log("error", "record-failed", { message: error.message });
+	if (error) return log("error", failure, { message: error.message });
 	if (changed.unwrap() > 0) await announceEngaged();
 }

@@ -16,6 +16,7 @@ pub mod links;
 pub mod messages;
 pub mod notes;
 pub mod proposals;
+pub mod responses;
 pub mod runs;
 pub mod schedules;
 pub mod scrapes;
@@ -23,6 +24,7 @@ pub mod settings;
 pub mod tags;
 pub mod transcripts;
 pub mod usage;
+pub mod viewings;
 
 use crate::db::Database;
 
@@ -67,6 +69,10 @@ impl Database {
         proposals::Proposals::new(self)
     }
 
+    pub fn responses(&self) -> responses::Responses<'_> {
+        responses::Responses::new(self)
+    }
+
     pub fn runs(&self) -> runs::Runs<'_> {
         runs::Runs::new(self)
     }
@@ -93,6 +99,10 @@ impl Database {
 
     pub fn usage(&self) -> usage::Usages<'_> {
         usage::Usages::new(self)
+    }
+
+    pub fn viewings(&self) -> viewings::Viewings<'_> {
+        viewings::Viewings::new(self)
     }
 }
 

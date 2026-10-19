@@ -523,6 +523,28 @@ impl<'a> Activities<'a> {
         rows.collect()
     }
 
+    /// The lead activities on one post, by LinkedIn's id for it (an activity id or a share's, as
+    /// [`Self::with_linkedin_id`] finds a post): the post itself, a lead's repost of it, and the
+    /// leads' comments on it, by their links, which name the post. Oldest first.
+    ///
+    /// | activity                                                            | on post 7348743038074089472 |
+    /// | ------------------------------------------------------------------- | --------------------------- |
+    /// | post 7348743038074089472                                            | yes                         |
+    /// | comment, target_url `…/posts/jane_hiring-activity-7348743038074089472` | yes                      |
+    /// | comment, url `…/feed/update/urn:li:activity:7348743038074089472?commentUrn=…` | yes            |
+    /// | post 7348831781036400646                                            | no                          |
+    pub fn on_post(&self, post_id: &str) -> rusqlite::Result<Vec<String>> {
+        let connection = self.db.connection();
+        let mut statement = connection.prepare(
+            "SELECT id FROM activities
+             WHERE (kind = 'post' AND (external_id = ?1 OR share_id = ?1 OR thread_id = ?1))
+                OR (kind = 'comment' AND (instr(target_url, ?1) > 0 OR instr(url, ?1) > 0))
+             ORDER BY created_at, id",
+        )?;
+        let rows = statement.query_map([post_id], |row| row.get(0))?;
+        rows.collect()
+    }
+
     /// Sets what an activity is about, replacing any summary it had (a proposal written again
     /// summarizes its post again). False for an unknown id.
     pub fn summarize(&self, id: &str, summary: &str) -> rusqlite::Result<bool> {
@@ -816,6 +838,71 @@ mod tests {
         assert_eq!(found(Kind::Post, "7515").len(), 2);
         assert_eq!(found(Kind::Comment, "7515").len(), 1);
         assert!(found(Kind::Post, "elsewhere").is_empty());
+    }
+
+    // A notification names the post the user commented on: Jane's post 7348743038074089472 and
+    // Omar's comment on it, by its post's link or its own, are on it; Jane's other post and a
+    // comment elsewhere are not.
+    #[test]
+    fn finds_the_activities_on_a_post() {
+        let db = Database::open_in_memory().unwrap();
+        let (jane, jane_scrape) = setup(&db, "linkedin.com/in/jane");
+        let (omar, omar_scrape) = setup(&db, "linkedin.com/in/omar");
+        let on = |external_id: &str, url: &str, target_url: &str| {
+            let base = reaction(external_id);
+            Found {
+                kind: Kind::Comment,
+                url: url.to_string(),
+                target: base.target.map(|target| Target {
+                    url: target_url.to_string(),
+                    ..target
+                }),
+                ..base
+            }
+        };
+        db.activities()
+            .record(
+                &jane,
+                &jane_scrape,
+                &[post("7348743038074089472"), post("7348831781036400646")],
+            )
+            .unwrap();
+        let by_target = on(
+            "1",
+            "https://www.linkedin.com/feed/update/1",
+            "https://www.linkedin.com/posts/jane_hiring-activity-7348743038074089472-d-V7",
+        );
+        let by_url = on(
+            "2",
+            "https://www.linkedin.com/feed/update/urn:li:activity:7348743038074089472?commentUrn=x",
+            "https://www.linkedin.com/posts/jane_hiring",
+        );
+        let elsewhere = on(
+            "3",
+            "https://www.linkedin.com/feed/update/9",
+            "https://www.linkedin.com/posts/9",
+        );
+        db.activities()
+            .record(&omar, &omar_scrape, &[by_target, by_url, elsewhere])
+            .unwrap();
+
+        let on_post = db.activities().on_post("7348743038074089472").unwrap();
+
+        let post = db
+            .activities()
+            .with_linkedin_id(Kind::Post, "7348743038074089472")
+            .unwrap();
+        let comments = [
+            db.activities()
+                .with_linkedin_id(Kind::Comment, "1")
+                .unwrap(),
+            db.activities()
+                .with_linkedin_id(Kind::Comment, "2")
+                .unwrap(),
+        ];
+        assert_eq!(on_post.len(), 3);
+        assert!(on_post.contains(&post[0]));
+        assert!(comments.iter().all(|found| on_post.contains(&found[0])));
     }
 
     // Ammar's post, which LinkedIn named by its share when the user reacted to it: found by its
