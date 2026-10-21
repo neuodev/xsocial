@@ -61,3 +61,11 @@ export const ActivityCardSchema = z.strictObject({
 });
 
 export type ActivityCard = z.infer<typeof ActivityCardSchema>;
+
+// A page of the activities to review, the most important first, and the activity the next page
+// starts at, to pass back; null after the last. Mirrors `ReviewPage` in src-tauri/src/state.rs,
+// which the window's command and MCP's review answer alike.
+export const ReviewPageSchema = z.strictObject({
+	activities: z.array(ActivityCardSchema),
+	next: z.string().nullable(),
+});
