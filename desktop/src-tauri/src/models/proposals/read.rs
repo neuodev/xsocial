@@ -4,6 +4,12 @@ use rusqlite::OptionalExtension;
 
 use super::{Choice, Proposal, Proposals, Status};
 
+/// A failed proposal whose activity the user settled: they chose to engage with the post on
+/// their own, or not at all, rather than have it written again, so it no longer waits on
+/// Writing. Over `proposals` LEFT JOIN `activities`; never NULL, so a proposal whose activity is
+/// gone is not one.
+const SETTLED_FAILURE: &str = "(proposals.status = 'failed' AND activities.settled_at IS NOT NULL)";
+
 impl Proposals<'_> {
     /// The proposal with this id, with its choices; `None` for an unknown id.
     pub fn get(&self, id: &str) -> rusqlite::Result<Option<Proposal>> {
@@ -39,12 +45,17 @@ impl Proposals<'_> {
     }
 
     /// The proposals in one status, with their choices: oldest first, so the writer takes them
-    /// in the order they came, and the user reads them in that order too.
+    /// in the order they came, and the user reads them in that order too. Failed ones whose
+    /// activity the user settled are left out ([`SETTLED_FAILURE`]).
     pub fn in_status(&self, status: Status) -> rusqlite::Result<Vec<Proposal>> {
         let proposals = {
             let connection = self.db.connection();
-            let mut statement = connection
-                .prepare("SELECT * FROM proposals WHERE status = ?1 ORDER BY created_at, rowid")?;
+            let mut statement = connection.prepare(&format!(
+                "SELECT proposals.* FROM proposals
+                 LEFT JOIN activities ON activities.id = proposals.activity_id
+                 WHERE proposals.status = ?1 AND NOT {SETTLED_FAILURE}
+                 ORDER BY proposals.created_at, proposals.rowid"
+            ))?;
             let rows = statement.query_map([status], Proposal::from_row)?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?
         };
@@ -54,10 +65,15 @@ impl Proposals<'_> {
             .collect()
     }
 
-    /// How many proposals are in one status, e.g. 2 being written.
+    /// How many proposals are in one status, e.g. 2 being written; failed ones whose activity the
+    /// user settled are left out, as from [`Proposals::in_status`].
     pub fn count(&self, status: Status) -> rusqlite::Result<i64> {
         self.db.connection().query_row(
-            "SELECT count(*) FROM proposals WHERE status = ?1",
+            &format!(
+                "SELECT count(*) FROM proposals
+                 LEFT JOIN activities ON activities.id = proposals.activity_id
+                 WHERE proposals.status = ?1 AND NOT {SETTLED_FAILURE}"
+            ),
             [status],
             |row| row.get(0),
         )

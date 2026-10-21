@@ -1,18 +1,12 @@
-import { IconButton, Skeleton } from "@xsocial/ui";
-import { Check } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { Skeleton } from "@xsocial/ui";
+import type { ReactNode } from "react";
 
-import {
-	type ActivityCard as ActivityCardData,
-	api,
-	attempt,
-	type Proposal,
-	type Schedule,
-} from "@/api";
+import { type ActivityCard as ActivityCardData, api, type Proposal, type Schedule } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { ActivityCard } from "@/components/feed/activity";
 import { Composer } from "@/components/feed/composer";
 import { Engaged } from "@/components/feed/engaged";
+import { Settle } from "@/components/feed/settle";
 import { Transcript } from "@/components/proposals/transcript";
 import { ScheduleLine } from "@/components/schedules/line";
 import { useCommand } from "@/hooks/command";
@@ -82,7 +76,12 @@ function Suggested({ proposal, card }: { proposal: Proposal | null; card: Activi
 				key={proposal.updatedAt}
 				proposal={proposal}
 				activity={card.activity}
-				more={<Settle activityId={card.activity.id} />}
+				more={
+					<Settle
+						activityId={card.activity.id}
+						hint="Takes it off To review: you engaged with it, or chose not to. What is scheduled for it still goes out."
+					/>
+				}
 			/>
 		</Part>
 	);
@@ -102,27 +101,6 @@ function Scheduled({ schedules }: { schedules: Schedule[] }) {
 				))}
 			</ul>
 		</section>
-	);
-}
-
-// Takes the activity off To review: the user engaged with it, or chose not to. What is still
-// scheduled for it goes out all the same. Holds still while it goes.
-function Settle({ activityId }: { activityId: string }) {
-	const [busy, setBusy] = useState(false);
-	async function settle() {
-		setBusy(true);
-		await attempt(() => api.settleActivity(activityId));
-		setBusy(false);
-	}
-	return (
-		<IconButton
-			label="Settled"
-			hint="Takes it off To review: you engaged with it, or chose not to. What is scheduled for it still goes out."
-			icon={<Check aria-hidden="true" className="size-4" />}
-			tone="outline"
-			disabled={busy}
-			onClick={settle}
-		/>
 	);
 }
 

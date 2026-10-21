@@ -435,6 +435,36 @@ mod tests {
     }
 
     #[test]
+    fn a_failure_settled_no_longer_waits_on_writing() {
+        let db = Database::open_in_memory().unwrap();
+        let settled = being_written(&db);
+        let waiting = being_written(&db);
+        for id in [&settled, &waiting] {
+            db.proposals().fail(id, "timed out").unwrap();
+        }
+        // A proposal still being written stays, its activity settled or not.
+        let writing = being_written(&db);
+        for id in [&settled, &writing] {
+            let activity_id = get(&db, id).activity_id;
+            db.activities().settle(&activity_id, 5_000).unwrap();
+        }
+
+        let failed: Vec<String> = db
+            .proposals()
+            .in_status(Status::Failed)
+            .unwrap()
+            .into_iter()
+            .map(|proposal| proposal.id)
+            .collect();
+
+        assert_eq!(failed, [waiting]);
+        assert_eq!(db.proposals().count(Status::Failed).unwrap(), 1);
+        assert_eq!(db.proposals().count(Status::Writing).unwrap(), 1);
+        // Its status is kept: retrying it writes it again.
+        assert_eq!(get(&db, &settled).status, Status::Failed);
+    }
+
+    #[test]
     fn retries_writing_what_failed() {
         let db = Database::open_in_memory().unwrap();
         let id = being_written(&db);

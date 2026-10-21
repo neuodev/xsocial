@@ -10,6 +10,7 @@ import {
 } from "@/api";
 import { ActivityBody } from "@/components/feed/activity";
 import { Composer } from "@/components/feed/composer";
+import { Settle } from "@/components/feed/settle";
 import { ChoiceList } from "@/components/proposals/choices";
 import { Transcript } from "@/components/proposals/transcript";
 
@@ -49,7 +50,7 @@ export function Outcome({
 	activity: Activity | null;
 }) {
 	if (proposal.status === "writing") return <Writing />;
-	if (proposal.status === "failed") return <Failed proposal={proposal} />;
+	if (proposal.status === "failed") return <Failed proposal={proposal} activity={activity} />;
 	if (activity === null) return <ChoiceList choices={proposal.choices} />;
 	return <Composer key={proposal.updatedAt} proposal={proposal} activity={activity} />;
 }
@@ -66,8 +67,13 @@ function Writing() {
 	);
 }
 
-// Why writing it failed, in the app's words, with a retry, which writes it again.
-function Failed({ proposal }: { proposal: ProposalData }) {
+// Why writing it failed, in the app's words, with a retry, which writes it again, and Settled,
+// which gives up on it: the user engages with the post on their own, or not at all, and it
+// leaves Writing.
+//
+//   The suggestions were refused: choice 1 breaks userInstructions: …
+//   (↻) (✓)
+function Failed({ proposal, activity }: { proposal: ProposalData; activity: Activity | null }) {
 	return (
 		<div className="flex flex-col gap-3">
 			<p className="text-body-md text-error">{proposal.error}</p>
@@ -79,7 +85,20 @@ function Failed({ proposal }: { proposal: ProposalData }) {
 					tone="primary"
 					onClick={() => attempt(() => api.retryProposal(proposal.id))}
 				/>
+				<GiveUp activity={activity} />
 			</div>
 		</div>
+	);
+}
+
+// Settled, for a failure whose post is still there and not settled yet: in the feed, where
+// settled activities show too, an activity settled already has nothing left to settle.
+function GiveUp({ activity }: { activity: Activity | null }) {
+	if (activity === null || activity.settledAt !== null) return null;
+	return (
+		<Settle
+			activityId={activity.id}
+			hint="Takes it off Writing without a suggestion: you engage with it on your own, or not at all. What is scheduled for it still goes out."
+		/>
 	);
 }
