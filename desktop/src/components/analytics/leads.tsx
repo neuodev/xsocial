@@ -48,8 +48,8 @@ function Active({ funnel, days }: { funnel: Funnel; days: number }) {
 			help={`Of the ${leadsCount(funnel.listed)} on your list today, ${count(funnel.active)} posted or commented on LinkedIn in the last ${days} days.`}
 			notes={[
 				`Active means Xsocial collected at least one post or comment of theirs from the last ${days} days. Quiet means it collected none.`,
-				"Xsocial checks every lead at 8am and 1pm, each time looking back to the check before, and never more than 3 days. If your computer was off for longer than that, what leads did in between is never seen.",
-				"Each check stops at the Posts per run budget in Settings. On a busy day some leads' posts aren't collected, so a lead can show as quiet when it wasn't.",
+				"Each run, at 8am and 1pm, checks your leads one by one, each looking back to its last check however long ago, so nothing a lead posts between two checks is missed.",
+				"A run stops when its budget per run (Settings) is spent; the leads it did not reach go first in the next run. Until then, a lead not checked lately can show as quiet when it wasn't: Runs shows how much of each tier the budget reaches.",
 				"Comments count only while Collect comments is on in Settings. While it's off, only posts make a lead active.",
 				"Likes they give to other people's posts aren't collected, so they don't make a lead active.",
 				"Only the leads on your list today are counted. Leads you removed are left out.",
