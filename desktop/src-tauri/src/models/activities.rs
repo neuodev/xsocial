@@ -656,6 +656,21 @@ impl<'a> Activities<'a> {
         Ok(changed == 1)
     }
 
+    /// Every activity of one lead, as the feed shows them, the latest done first (by when it was
+    /// done, or found for one with no time): what their profile is drawn from (src/profile.rs).
+    /// Whether or not the lead is still on the list.
+    pub fn for_lead(&self, lead_id: &str) -> rusqlite::Result<Vec<Activity>> {
+        let connection = self.db.connection();
+        let mut statement = connection.prepare(&format!(
+            "{SELECT_ACTIVITY}
+             WHERE activities.lead_id = ?1
+             ORDER BY coalesce(activities.occurred_at, activities.created_at) DESC,
+                 activities.rowid DESC"
+        ))?;
+        let rows = statement.query_map([lead_id], Activity::from_row)?;
+        rows.collect()
+    }
+
     /// The activity with this id, as the feed shows it, whether or not its lead is still on the
     /// list; `None` for an unknown id.
     pub fn get(&self, id: &str) -> rusqlite::Result<Option<Activity>> {
@@ -768,6 +783,34 @@ mod tests {
         fn external_id_for_test(&self) -> &str {
             self.url.rsplit('/').next().unwrap()
         }
+    }
+
+    #[test]
+    fn lists_one_leads_activities_the_latest_done_first() {
+        let db = Database::open_in_memory().unwrap();
+        // Jane: a post at 1,000 ms and one at 3,000 ms; Omar: one of his own.
+        let (jane, jane_scrape) = setup(&db, "linkedin.com/in/jane");
+        let later = Found {
+            occurred_at: Some(3_000),
+            ..post("later")
+        };
+        db.activities()
+            .record(&jane, &jane_scrape, &[post("earlier"), later])
+            .unwrap();
+        let (omar, omar_scrape) = setup(&db, "linkedin.com/in/omar");
+        db.activities()
+            .record(&omar, &omar_scrape, &[post("his")])
+            .unwrap();
+
+        let janes = db.activities().for_lead(&jane).unwrap();
+
+        assert_eq!(
+            janes
+                .iter()
+                .map(|activity| activity.external_id_for_test())
+                .collect::<Vec<_>>(),
+            ["later", "earlier"]
+        );
     }
 
     #[test]

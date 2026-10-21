@@ -36,6 +36,7 @@ use crate::images::Sent;
 use crate::models::schedules::Status as ScheduleStatus;
 use crate::models::settings::{Effort, ImportanceLevels, Model};
 use crate::models::tags::Tag;
+use crate::profile::Profile;
 use crate::publora::Connection as Linkedin;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, ChatView, Engage, Error, MessageImage, ProposalCard,
@@ -209,6 +210,13 @@ pub async fn list_leads(
     query: search::Query,
 ) -> Result<search::Page> {
     state.list_leads(&query)
+}
+
+/// A lead's profile page: where it stands, what it did and how it answered, its activity over a
+/// year and by importance, what it cost, and its latest activities.
+#[tauri::command]
+pub async fn lead_profile(state: State<'_, Arc<AppState>>, id: String) -> Result<Profile> {
+    state.lead_profile(&id)
 }
 
 /// How many leads match a search in each tier and band of importance: the Leads screen's tabs.

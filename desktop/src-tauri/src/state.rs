@@ -45,7 +45,7 @@ use crate::models::responses::{
 };
 use crate::models::runs::Run;
 use crate::models::schedules::{Schedule, Status as ScheduleStatus};
-use crate::models::scrapes::Scrape;
+use crate::models::scrapes::{Charge, Scrape};
 use crate::models::settings::{
     Effort, ImportanceLevels, Model, check_apify_token, check_daily_limit, check_run_budget,
 };
@@ -53,7 +53,6 @@ use crate::models::tags::{self, Tag};
 use crate::models::viewings::{ProfileView, Viewed};
 use crate::monitor::{Monitor, NotStarted};
 use crate::page::{self, Kept, Page, Pages};
-use crate::priority;
 use crate::publisher::{self, NotSent};
 use crate::publora::{Connection, Publora};
 use crate::report::{self, Report};
@@ -62,6 +61,7 @@ use crate::search;
 use crate::transcript::{self, Transcript};
 use crate::updates::{self, Update, Updates};
 use crate::{channel, schedule};
+use crate::{priority, profile};
 
 /// Tells the window to fetch again, after anything it shows has changed.
 pub type Notify = Arc<dyn Fn() + Send + Sync>;
@@ -658,6 +658,47 @@ impl AppState {
         let candidates = self.db.leads().candidates(now)?;
         let ranked_tags = self.db.tags().ranked()?;
         Ok(priority::ranked(candidates, &ranked_tags, now, &Local))
+    }
+
+    /// A lead's profile (src/profile.rs): where it stands in the order a run checks leads, what
+    /// it did and what the user did with it, how it answered, its activity over a year and by
+    /// importance, what checking it cost, and its latest activities, each as the review shows
+    /// it. Refused for an unknown id; a lead off the list has a profile, with no standing.
+    pub fn lead_profile(&self, id: &str) -> Result<profile::Profile, Error> {
+        let Some(lead) = self.db.leads().get(id)? else {
+            return Err(Error("no such lead".to_string()));
+        };
+        let cards = self
+            .db
+            .activities()
+            .for_lead(id)?
+            .into_iter()
+            .map(|activity| self.card(activity))
+            .collect::<Result<Vec<_>, _>>()?;
+        let now = db::now();
+        let candidates = self.db.leads().candidates(now)?;
+        let candidate = candidates
+            .iter()
+            .find(|candidate| candidate.lead_id == id)
+            .cloned();
+        let ranked_tags = self.db.tags().ranked()?;
+        let ranked = priority::ranked(candidates, &ranked_tags, now, &Local);
+        // Every check's charge, this lead's kept: the even shares of the runs that asked about
+        // every lead at once are worked out over all their leads.
+        let charges: Vec<Charge> = self
+            .db
+            .scrapes()
+            .lead_charges_since(0)?
+            .into_iter()
+            .filter(|charge| charge.lead_id == id)
+            .collect();
+        let facts = profile::Facts {
+            ranked: &ranked,
+            candidate: candidate.as_ref(),
+            charges: &charges,
+        };
+        let today = Local::now().date_naive();
+        Ok(profile::profile(lead, cards, &facts, today, &Local))
     }
 
     /// Adds every profile in `text`: one per line, or separated by spaces or commas, as pasted

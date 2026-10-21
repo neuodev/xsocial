@@ -29,6 +29,7 @@ mod monitor;
 mod pacing;
 mod page;
 mod priority;
+mod profile;
 mod prompt;
 mod publisher;
 mod publora;
@@ -154,6 +155,7 @@ pub fn run() {
             commands::leads,
             commands::list_leads,
             commands::count_leads,
+            commands::lead_profile,
             commands::add_leads,
             commands::remove_lead,
             commands::remove_leads,
