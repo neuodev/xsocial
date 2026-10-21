@@ -27,6 +27,10 @@ mod models;
 mod monitor;
 mod pacing;
 mod page;
+// Not called yet: the monitor will order its leads with it once it checks them one by one. Take
+// this allowance away then.
+#[allow(dead_code)]
+mod priority;
 mod prompt;
 mod publisher;
 mod publora;
