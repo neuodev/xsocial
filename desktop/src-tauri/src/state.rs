@@ -54,6 +54,7 @@ use crate::page::{self, Kept, Page, Pages};
 use crate::publisher::{self, NotSent};
 use crate::publora::{Connection, Publora};
 use crate::research::{self, Plan, Researched};
+use crate::search;
 use crate::transcript::{self, Transcript};
 use crate::updates::{self, Update, Updates};
 use crate::{channel, schedule};
@@ -636,6 +637,13 @@ impl AppState {
     /// profile is not on the list. The Chrome extension asks this for the profile you are on.
     pub fn find_lead(&self, url: &str) -> Result<Option<Lead>, Error> {
         Ok(self.db.leads().find(url)?)
+    }
+
+    /// A page of the leads on the list that match `query`, oldest first (src/search.rs): only
+    /// some profiles, words, a regular expression, a page at a time. Refused, saying why, for a
+    /// regular expression that does not parse.
+    pub fn list_leads(&self, query: &search::Query) -> Result<search::Page, Error> {
+        search::select(self.db.leads().list()?, query).map_err(Error)
     }
 
     /// Adds every profile in `text`: one per line, or separated by spaces or commas, as pasted
@@ -2325,6 +2333,30 @@ pub mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn lists_a_page_of_the_leads_a_query_matches() {
+        let (app, _) = app();
+        app.add_leads("linkedin.com/in/jane-doe linkedin.com/in/john-roe")
+            .unwrap();
+        let only_jane = search::Query {
+            profiles: Some(vec!["https://www.linkedin.com/in/Jane-Doe/".to_string()]),
+            ..search::Query::default()
+        };
+
+        let page = app.list_leads(&only_jane).unwrap();
+        assert_eq!(
+            page.leads.first().map(|lead| lead.linkedin_url.as_str()),
+            Some("https://www.linkedin.com/in/jane-doe")
+        );
+        assert_eq!((page.total, page.next), (1, None));
+
+        let broken = search::Query {
+            regex: Some("(".to_string()),
+            ..search::Query::default()
+        };
+        assert!(app.list_leads(&broken).is_err());
     }
 
     #[test]

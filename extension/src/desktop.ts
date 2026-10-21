@@ -67,11 +67,47 @@ export const VersionsSchema = z.strictObject({
 });
 export type Versions = z.infer<typeof VersionsSchema>;
 
-// The tools' results, mirroring `Leads`, `Found` and `Added` in src-tauri/src/mcp.rs and
-// state.rs. `rejected` holds what was given that is not a profile, `blocked` the profiles on the
-// blocklist, which are never added, each as it was given.
-const LeadsSchema = z.strictObject({ leads: z.array(LeadSchema) });
+// Which leads list_leads answers with (src-tauri/src/search.rs, `Query`). Every part is optional,
+// and those given must all hold:
+//
+// | part       | keeps a lead whose…                                                     | e.g.                   |
+// | ---------- | ----------------------------------------------------------------------- | ---------------------- |
+// | `profiles` | profile is one of these, in any form                                    | the people a page shows |
+// | `search`   | name, headline, location or profile holds every word, whatever the case | "recruiter cairo"      |
+// | `regex`    | name, headline, location or profile matches; case-sensitive unless (?i) | "(?i)^ahmed"           |
+//
+// `limit` is how many a page holds, 1 to 100, 50 when left out; `offset` skips that many, 0 when
+// left out. `{}` is the first 50 leads.
+export type LeadsQuery = {
+	profiles?: string[];
+	search?: string;
+	regex?: string;
+	offset?: number;
+	limit?: number;
+};
+
+// A page of list_leads' answer (src-tauri/src/search.rs, `Page`), oldest first: at most 100
+// leads, how many match in all, and the `offset` of the next page, null after the last. For 120
+// matching leads and the default limit:
+//
+// | asked with   | leads   | total | next |
+// | ------------ | ------- | ----- | ---- |
+// | offset 0     | 1–50    | 120   | 50   |
+// | offset 50    | 51–100  | 120   | 100  |
+// | offset 100   | 101–120 | 120   | null |
+const PageSchema = z.strictObject({
+	leads: z.array(LeadSchema),
+	total: z.int().min(0),
+	next: z.int().min(0).nullable(),
+});
+export type LeadsPage = z.infer<typeof PageSchema>;
+
+// find_lead's answer: the lead, or null when the profile is not on the list.
 const FoundSchema = z.strictObject({ lead: LeadSchema.nullable() });
+
+// add_leads' answer (src-tauri/src/state.rs, `Added`): the leads added or already on the list,
+// `rejected` what was given that is not a profile, and `blocked` the profiles on the blocklist,
+// which are never added; each of the last two as it was given.
 const AddedSchema = z.strictObject({
 	leads: z.array(LeadSchema),
 	rejected: z.array(z.string()),
@@ -190,8 +226,10 @@ export type Desktop = {
 	close: () => void;
 	// Reports this extension's version (its manifest's) and hears whether the app works with it.
 	checkVersion: () => Promise<Versions>;
-	// Every lead on the list, removed ones left out.
-	listLeads: () => Promise<Lead[]>;
+	// A page of the leads on the list matching `query`, oldest first: only some `profiles` (in any
+	// form), words to `search`, a `regex`; `offset` the `next` of the page before, `limit` 1 to
+	// 100. Every part optional: `{}` is the first 50 leads.
+	listLeads: (query: LeadsQuery) => Promise<LeadsPage>;
 	findLead: (profile: string) => Promise<Lead | null>;
 	addLead: (person: Seen) => Promise<Lead>;
 	// Adds several profiles in one call, with what their pages show; one already on the list
@@ -319,7 +357,7 @@ export function connect(): Desktop {
 			const version = chrome.runtime.getManifest().version;
 			return VersionsSchema.parse(await call("check_extension", { version }));
 		},
-		listLeads: async () => LeadsSchema.parse(await call("list_leads", {})).leads,
+		listLeads: async (query) => PageSchema.parse(await call("list_leads", query)),
 		findLead: async (profile) => FoundSchema.parse(await call("find_lead", { profile })).lead,
 		addLead: async (person) => {
 			const added = await addLeads([person]);

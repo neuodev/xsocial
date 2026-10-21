@@ -44,6 +44,7 @@ use crate::models::tags::Tag;
 use crate::page::{self, Page, Within};
 use crate::publora::Connection as Linkedin;
 use crate::research::{Plan, Researched, Within as Period};
+use crate::search;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, BlockedAdded, ChatView, Engage, Error, LeadViews,
     MessageImage, Notified, ProposalCard, RunDetails, ScheduleCard, ShownReply, Status, Usage,
@@ -111,12 +112,26 @@ struct Viewed {
 pub const EXTENSION: &str = "xsocial-extension";
 
 /// The MCP server: one per connection, all sharing the app's state.
+///
+/// A "router" (rmcp's `ToolRouter`) is a table from each tool's name to the function that answers
+/// it: a client calls `list_leads`, and the router finds `Server::list_leads`. The tools come in
+/// three groups, each an `impl Server` block below marked `#[tool_router]`, which generates a
+/// function returning that block's table:
+///
+/// | table           | tools                                                       |
+/// | --------------- | ----------------------------------------------------------- |
+/// | `tool_router()` | the app's: leads, runs, proposals, settings, …              |
+/// | `page_router()` | reading the page the user shared from Chrome (src/page.rs)  |
+/// | `chat_router()` | chatting with the Xsocial agent (src/assistant.rs)          |
+///
+/// Each connection is answered from one of two tables made of them ([`Server::new`]), chosen by
+/// who connected ([`Server::router_for`]).
 #[derive(Clone)]
 pub struct Server {
     state: Arc<AppState>,
-    /// The app's tools, for every client.
+    /// For Claude (Desktop, Code): the app's tools and the page's, without the chats.
     tool_router: ToolRouter<Self>,
-    /// The app's tools and the chats, for the extension's panel alone.
+    /// For the Chrome extension's panel: everything, the chats too.
     extension_router: ToolRouter<Self>,
 }
 
@@ -567,11 +582,6 @@ pub struct TranscriptResult {
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
-pub struct Leads {
-    pub leads: Vec<Lead>,
-}
-
-#[derive(Debug, Serialize, JsonSchema)]
 pub struct Found {
     /// Null when the profile is not on the list.
     pub lead: Option<Lead>,
@@ -807,7 +817,9 @@ impl Server {
     pub fn new(state: Arc<AppState>) -> Self {
         Self {
             state,
-            // `+` merges two routers into one with the tools of both.
+            // `+` joins two tables of tools into one holding the tools of both. Claude gets no
+            // chat tools: the agent is Claude itself, which must never start a chat that runs
+            // Claude again.
             tool_router: Self::tool_router() + Self::page_router(),
             extension_router: Self::tool_router() + Self::page_router() + Self::chat_router(),
         }
@@ -820,10 +832,14 @@ impl Server {
         self.state.status(20).map(Json).map_err(message)
     }
 
-    #[tool(description = "The leads being monitored, oldest first.")]
-    async fn list_leads(&self) -> Result<Json<Leads>, String> {
-        let leads = self.state.leads().map_err(message)?;
-        Ok(Json(Leads { leads }))
+    #[tool(
+        description = "A page of the leads being monitored, oldest first, at most 100 (50 unless `limit` says), with `total` matching and the `offset` of the `next` page (null after the last). Every filter is optional and those given must all hold: `profiles` keeps only those LinkedIn profiles (in any form); `search` keeps leads whose name, headline, location or profile URL holds every word, whatever the case (\"recruiter cairo\"); `regex` keeps leads with any of those fields matching a regular expression, case-sensitive unless it starts with (?i) (\"(?i)^ahmed\"). To go through every lead, ask again with `offset` set to `next` until it is null."
+    )]
+    async fn list_leads(
+        &self,
+        Parameters(query): Parameters<search::Query>,
+    ) -> Result<Json<search::Page>, String> {
+        self.state.list_leads(&query).map(Json).map_err(message)
     }
 
     #[tool(
@@ -2375,7 +2391,10 @@ mod tests {
             }))
             .await
             .unwrap();
-        let Json(listed) = server.list_leads().await.unwrap();
+        let Json(listed) = server
+            .list_leads(Parameters(search::Query::default()))
+            .await
+            .unwrap();
 
         let Json(found) = server
             .find_lead(Parameters(FindLeadArgs {
@@ -2412,7 +2431,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!((blocked.removed_leads, blocked.rejected.len()), (1, 1));
-        assert!(server.list_leads().await.unwrap().0.leads.is_empty());
+        let Json(listed) = server
+            .list_leads(Parameters(search::Query::default()))
+            .await
+            .unwrap();
+        assert!(listed.leads.is_empty());
 
         // Adding her alone fails, saying why; with John, John is added and she is listed.
         let refused = add(vec!["eg.linkedin.com/in/jane"]).await.err().unwrap();

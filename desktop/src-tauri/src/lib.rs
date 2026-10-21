@@ -34,6 +34,7 @@ mod ranking;
 mod research;
 mod schedule;
 mod scheduler;
+mod search;
 mod sources;
 mod state;
 mod transcript;
