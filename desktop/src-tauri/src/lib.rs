@@ -170,6 +170,7 @@ pub fn run() {
             commands::usage,
             commands::coverage,
             commands::analytics,
+            commands::costs,
             commands::set_collect_comments,
             commands::set_auto_react,
             commands::set_auto_repost,

@@ -93,6 +93,16 @@ impl Scrape {
     }
 }
 
+/// What checking one lead cost on Apify, once: one scrape's charge, for the costs of the leads
+/// (src/analytics/costs.rs).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Charge {
+    pub lead_id: String,
+    /// When the scrape started, in milliseconds.
+    pub at: i64,
+    pub usd: f64,
+}
+
 pub struct Scrapes<'a> {
     db: &'a Database,
 }
@@ -175,6 +185,43 @@ impl<'a> Scrapes<'a> {
              ORDER BY started_at, rowid",
         )?;
         let rows = statement.query_map([since], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect()
+    }
+
+    /// What each scrape started at or after `since` (milliseconds) cost, for its lead, oldest
+    /// first: its own charge, or for the scrapes of a run that asked about every lead at once,
+    /// an even share of what that run's source cost (models::usage), the only cost Apify gave
+    /// for it. Scrapes with neither, as before Apify reported costs, are left out.
+    ///
+    /// For example, a run that asked about 4 leads' posts at once for $0.40 gives each of its 4
+    /// posts scrapes $0.10; a lead checked on its own for $0.002 gives $0.002.
+    pub fn lead_charges_since(&self, since: i64) -> rusqlite::Result<Vec<Charge>> {
+        let connection = self.db.connection();
+        let mut statement = connection.prepare(
+            "SELECT lead_id, started_at, usd FROM (
+                 SELECT scrapes.lead_id, scrapes.started_at, scrapes.rowid,
+                     coalesce(
+                         scrapes.cost_usd,
+                         usage.cost_usd / (
+                             SELECT count(*) FROM scrapes AS same
+                             WHERE same.run_id = scrapes.run_id AND same.source = scrapes.source
+                         )
+                     ) AS usd
+                 FROM scrapes
+                 LEFT JOIN usage
+                     ON usage.run_id = scrapes.run_id AND usage.source = scrapes.source
+                 WHERE scrapes.started_at >= ?1
+             )
+             WHERE usd IS NOT NULL
+             ORDER BY started_at, rowid",
+        )?;
+        let rows = statement.query_map([since], |row| {
+            Ok(Charge {
+                lead_id: row.get("lead_id")?,
+                at: row.get("started_at")?,
+                usd: row.get("usd")?,
+            })
+        })?;
         rows.collect()
     }
 
@@ -267,6 +314,48 @@ mod tests {
 
         assert_eq!(charged(0), [0.002, 0.001]);
         assert!(charged(comments.started_at + 1).is_empty());
+    }
+
+    #[test]
+    fn charges_each_lead_its_check_or_its_share_of_a_run_asked_about_every_lead() {
+        use crate::models::usage::Spent;
+
+        let db = Database::open_in_memory().unwrap();
+        // A run that asked about Jane's and Omar's posts at once, for $0.40; its comments
+        // source, which Apify gave no cost for, is left out.
+        let (shared, jane) = setup(&db);
+        let omar = db.leads().add("linkedin.com/in/omar").unwrap().unwrap().id;
+        for lead in [&jane, &omar] {
+            for source in [Source::Posts, Source::Comments] {
+                db.scrapes().start(&shared, lead, source).unwrap();
+            }
+        }
+        let spent = Spent {
+            leads: 2,
+            active: 1,
+            budget: 100,
+            returned: 4,
+            cost_usd: Some(0.40),
+        };
+        db.usage().record(&shared, Source::Posts, spent).unwrap();
+        // A run that checked Jane alone, for $0.002.
+        let own = db.runs().start(None).unwrap().id;
+        let check = db.scrapes().start(&own, &jane, Source::Posts).unwrap();
+        db.scrapes().charge(&check.id, 0.002).unwrap();
+
+        let charges: Vec<(String, f64)> = db
+            .scrapes()
+            .lead_charges_since(0)
+            .unwrap()
+            .into_iter()
+            .map(|charge| (charge.lead_id, charge.usd))
+            .collect();
+
+        assert_eq!(
+            charges,
+            [(jane.clone(), 0.20), (omar, 0.20), (jane, 0.002)],
+            "the shared run split evenly, then the check of its own"
+        );
     }
 
     #[test]

@@ -30,6 +30,7 @@ use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Status as ProposalStatus};
 use crate::models::refs::Ref;
 // Publora's LinkedIn connection, renamed apart from MCP's `Connection` above.
+use crate::analytics::costs::Costs;
 use crate::coverage::BudgetCoverage;
 use crate::images::Sent;
 use crate::models::schedules::Status as ScheduleStatus;
@@ -330,6 +331,13 @@ pub async fn coverage(state: State<'_, Arc<AppState>>, days: u32) -> Result<Budg
 #[tauri::command]
 pub async fn analytics(state: State<'_, Arc<AppState>>, days: u32) -> Result<Analytics> {
     state.analytics(days)
+}
+
+/// What checking the leads cost against what it brought, by day, week and month, for the
+/// Analytics screen.
+#[tauri::command]
+pub async fn costs(state: State<'_, Arc<AppState>>) -> Result<Costs> {
+    state.costs()
 }
 
 #[tauri::command]

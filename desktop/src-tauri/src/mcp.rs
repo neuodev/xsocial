@@ -22,6 +22,7 @@ use rmcp::{ErrorData, Json, RoleServer, ServerHandler, ServiceExt, tool, tool_ro
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::analytics::costs::Costs;
 use crate::coverage::BudgetCoverage;
 use crate::engagement::Revision;
 use crate::extension::Versions;
@@ -1377,6 +1378,13 @@ impl Server {
     }
 
     #[tool(
+        description = "What checking the leads costs on Apify against what it brings: `days` (the last 30), `weeks` (the last 12, Sunday to Saturday) and `months` (the last 12), each period oldest first, the current one so far last, from the first Apify priced a check. Each by its first local day (`start`): `spentUsd` on the checks started in it (a check's own charge, or its even share of a run that asked about every lead at once), `checked` leads, `active` leads (posted or commented in it), `responded` leads (liked or replied to the user's comment in it), `perActiveUsd` and `perRespondedUsd` (spent over each; null with none), and `silentUsd`, what checking the leads that were not active cost. Removed leads count too. When silent leads take most of the spend, suggest a lower run budget (set_run_budget) or removing leads that never post."
+    )]
+    async fn get_costs(&self) -> Result<Json<Costs>, String> {
+        self.state.costs().map(Json).map_err(message)
+    }
+
+    #[tool(
         description = "Turns collecting the leads' comments on or off, from the next run on. Off by default: comments cost as much per item as posts, and most leads rarely comment. Only when the user asks."
     )]
     async fn set_collect_comments(
@@ -2357,6 +2365,7 @@ mod tests {
             "get_usage",
             "get_coverage",
             "get_analytics",
+            "get_costs",
             "set_collect_comments",
             "set_auto_react",
             "set_auto_repost",
