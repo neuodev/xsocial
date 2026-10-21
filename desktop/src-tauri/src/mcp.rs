@@ -49,7 +49,7 @@ use crate::research::{Plan, Researched, Within as Period};
 use crate::search;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, BlockedAdded, ChatView, Engage, Error, LeadViews,
-    MessageImage, Notified, ProposalCard, ProposalPage, ReviewPage, RunDetails, ScheduleCard,
+    MessageImage, Notified, ProposalCard, ProposalPage, ReviewPage, RunDetails, SchedulePage,
     ShownReply, Status, Usage, Viewer, Writing,
 };
 use crate::updates::Update;
@@ -233,6 +233,10 @@ pub struct ScheduleArgs {
 pub struct SchedulesArgs {
     /// Only schedules in these statuses, e.g. ["scheduled", "sending"] for the queue.
     pub statuses: Vec<ScheduleStatus>,
+    /// Where the page starts: the `next` of the previous page. The first page when left out.
+    pub cursor: Option<String>,
+    /// How many to return, at most 100. 50 when left out.
+    pub limit: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -682,12 +686,6 @@ pub struct Refs {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Review {
     pub activities: Vec<ActivityCard>,
-}
-
-/// Schedules with their activities, as list_schedules returns them.
-#[derive(Debug, Serialize, JsonSchema)]
-pub struct Schedules {
-    pub schedules: Vec<ScheduleCard>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -1816,14 +1814,17 @@ impl Server {
     }
 
     #[tool(
-        description = "Lists what the app will send or sent through Publora, each schedule with the activity it engages with, filtered by status: 'scheduled' and 'sending' (the queue, soonest first), 'done' (published, latest first, with the engagement it made), 'failed' (with its error), 'cancelled'."
+        description = "Lists what the app will send or sent through Publora, each schedule with the activity it engages with, filtered by status: 'scheduled' and 'sending' (the queue, soonest first), 'done' (published, latest first, with the engagement it made), 'failed' (with its error), 'cancelled'. A page at a time: pass a page's `next` as `cursor` for the next one; `next` is null after the last."
     )]
     async fn list_schedules(
         &self,
         Parameters(args): Parameters<SchedulesArgs>,
-    ) -> Result<Json<Schedules>, String> {
-        let schedules = self.state.schedules(&args.statuses).map_err(message)?;
-        Ok(Json(Schedules { schedules }))
+    ) -> Result<Json<SchedulePage>, String> {
+        let limit = args.limit.unwrap_or(50).clamp(1, MAX_PAGE);
+        self.state
+            .schedules(&args.statuses, args.cursor.as_deref(), limit)
+            .map(Json)
+            .map_err(message)
     }
 
     #[tool(

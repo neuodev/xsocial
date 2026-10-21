@@ -15,7 +15,7 @@ import {
 	type Reaction,
 	RefSchema,
 	ReviewPageSchema,
-	ScheduleCardSchema,
+	SchedulePageSchema,
 	type ScheduleStatus,
 	safeAsync,
 } from "@xsocial/common";
@@ -874,10 +874,11 @@ export const api = {
 	// Settles an activity: it leaves the review.
 	settleActivity: (activityId: string) =>
 		call(ActivityCardSchema, "settle_activity", { activityId }),
-	// The schedules in any of `statuses`, each with its activity: the queue is
-	// ["scheduled", "sending"].
-	schedules: (statuses: ScheduleStatus[]) =>
-		call(z.array(ScheduleCardSchema), "schedules", { statuses }),
+	// A page of the schedules in any of `statuses`, each with its activity (the queue is
+	// ["scheduled", "sending"]), from the schedule `from` on: the previous page's `next`, or null
+	// for the first page (hooks/pages.ts).
+	schedules: (statuses: ScheduleStatus[], from: string | null) =>
+		call(SchedulePageSchema, "schedules", { statuses, from }),
 	// Sends a failed schedule again, due now.
 	retrySchedule: (id: string) => call(z.null(), "retry_schedule", { id }),
 	// Cancels a schedule still waiting.

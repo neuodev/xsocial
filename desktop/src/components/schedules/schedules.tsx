@@ -2,10 +2,12 @@ import { Avatar, Clamped, Page, Pill, Skeleton } from "@xsocial/ui";
 import { useState } from "react";
 
 import { type Activity, api, type ScheduleCard, type ScheduleStatus, type Status } from "@/api";
+import { More } from "@/components/common/more";
 import { Unavailable } from "@/components/common/unavailable";
 import { ScheduleLine } from "@/components/schedules/line";
 import { leadLabel } from "@/format";
-import { type Loaded, useCommand } from "@/hooks/command";
+import type { Loaded } from "@/hooks/command";
+import { type Pages, usePages } from "@/hooks/pages";
 
 // The views of the screen, and which schedules each lists. A cancelled schedule is in none: it
 // never went out, and never will.
@@ -30,10 +32,17 @@ const ORDER: View[] = ["queue", "published", "failed"];
 // The Schedules screen: what Xsocial sends on LinkedIn through Publora for the user, one
 // reaction, repost or comment at a time, each with the activity it engages with. The Queue, soonest
 // due first, what was Published and what Failed, latest first, picked with pills; Queue and
-// Failed say how many they hold.
+// Failed say how many they hold. Each loads a page at a time as it scrolls (hooks/pages.ts).
 export function Schedules({ status }: { status: Loaded<Status> }) {
 	const [view, setView] = useState<View>("queue");
-	const [cards] = useCommand(() => api.schedules(VIEWS[view].statuses), view);
+	const [cards, more] = usePages(
+		async (from) => {
+			const page = await api.schedules(VIEWS[view].statuses, from);
+			return { items: page.schedules, next: page.next };
+		},
+		view,
+		(card) => card.schedule.id,
+	);
 	return (
 		<Page eyebrow="Sent through Publora, paced" title="Schedules">
 			<div className="flex flex-wrap gap-2">
@@ -47,7 +56,7 @@ export function Schedules({ status }: { status: Loaded<Status> }) {
 					/>
 				))}
 			</div>
-			<List cards={cards} empty={VIEWS[view].empty} />
+			<List cards={cards} empty={VIEWS[view].empty} onMore={more} />
 		</Page>
 	);
 }
@@ -66,18 +75,31 @@ function countOf(view: View, status: Loaded<Status>): number | undefined {
 	return undefined;
 }
 
-function List({ cards, empty }: { cards: Loaded<ScheduleCard[]>; empty: string }) {
+function List({
+	cards,
+	empty,
+	onMore,
+}: {
+	cards: Loaded<Pages<ScheduleCard>>;
+	empty: string;
+	onMore: (from: string) => void;
+}) {
 	if (cards.state === "loading") return <ListSkeleton />;
 	if (cards.state === "failed") return <Unavailable what="the schedules" />;
-	if (cards.data.length === 0) {
+	if (cards.data.items.length === 0) {
 		return <p className="py-8 text-center text-body-md text-mute">{empty}</p>;
 	}
 	return (
-		<ul className="flex flex-col gap-3">
-			{cards.data.map((card) => (
-				<Scheduled key={card.schedule.id} card={card} />
-			))}
-		</ul>
+		<div className="flex flex-col gap-3">
+			<ul className="flex flex-col gap-3">
+				{cards.data.items.map((card) => (
+					<Scheduled key={card.schedule.id} card={card} />
+				))}
+			</ul>
+			<More next={cards.data.next} onMore={onMore}>
+				<ListSkeleton />
+			</More>
+		</div>
 	);
 }
 

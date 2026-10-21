@@ -548,6 +548,15 @@ pub struct ScheduleCard {
     pub activity: Option<Activity>,
 }
 
+/// A page of the schedules in some statuses, and the schedule the next page starts at (its id,
+/// to pass back as where to start); `None` after the last page.
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SchedulePage {
+    pub schedules: Vec<ScheduleCard>,
+    pub next: Option<String>,
+}
+
 /// A run with its report (src/report.rs: how far its budget went, by tier, and what it found)
 /// and its scrapes: per lead and source, what was found and how much was new, or why it failed.
 #[derive(Debug, Serialize, JsonSchema)]
@@ -1986,11 +1995,17 @@ impl AppState {
     }
 
     /// The schedules in any of `statuses`, each with the activity it engages with, those still
-    /// to go out soonest first, the others latest first.
-    pub fn schedules(&self, statuses: &[ScheduleStatus]) -> Result<Vec<ScheduleCard>, Error> {
-        self.db
-            .schedules()
-            .with_status(statuses)?
+    /// to go out soonest first, the others latest first. A page at a time: up to `limit`, from
+    /// the schedule `from` on (the first when `None`), with the one the next page starts at
+    /// (models::schedules::Schedules::page).
+    pub fn schedules(
+        &self,
+        statuses: &[ScheduleStatus],
+        from: Option<&str>,
+        limit: u32,
+    ) -> Result<SchedulePage, Error> {
+        let (schedules, next) = self.db.schedules().page(statuses, from, limit)?;
+        let schedules = schedules
             .into_iter()
             .map(|schedule| {
                 let activity = match self.db.proposals().get(&schedule.proposal_id)? {
@@ -1999,7 +2014,8 @@ impl AppState {
                 };
                 Ok(ScheduleCard { schedule, activity })
             })
-            .collect()
+            .collect::<Result<_, Error>>()?;
+        Ok(SchedulePage { schedules, next })
     }
 
     /// Sends a failed schedule again: what it held is scheduled anew, due now, so it goes out
@@ -3788,18 +3804,17 @@ pub mod tests {
         reply_due(&app, &ids[0], "Well said!", 0);
         let queue = [ScheduleStatus::Scheduled, ScheduleStatus::Sending];
 
-        let waiting = app.schedules(&queue).unwrap();
+        let all =
+            |statuses: &[ScheduleStatus]| app.schedules(statuses, None, 50).unwrap().schedules;
+        let waiting = all(&queue);
         assert_eq!(waiting.len(), 1);
         assert!(waiting[0].activity.is_some());
         let comment = waiting[0].schedule.id.clone();
         assert!(app.retry_schedule(&comment).is_err());
 
         app.cancel_schedule(&comment).unwrap();
-        assert!(app.schedules(&queue).unwrap().is_empty());
-        assert_eq!(
-            app.schedules(&[ScheduleStatus::Cancelled]).unwrap().len(),
-            1
-        );
+        assert!(all(&queue).is_empty());
+        assert_eq!(all(&[ScheduleStatus::Cancelled]).len(), 1);
         let error = app.cancel_schedule(&comment).unwrap_err();
         assert_eq!(error.0, "only a schedule still waiting can be cancelled");
 
@@ -3817,7 +3832,7 @@ pub mod tests {
             .fail(&claimed.id, "Publora is down")
             .unwrap();
         app.retry_schedule(&claimed.id).unwrap();
-        let again = app.schedules(&queue).unwrap();
+        let again = all(&queue);
         assert_eq!(again.len(), 1);
         assert_eq!(
             app.db.proposals().get(&ids[1]).unwrap().unwrap().status,
