@@ -136,6 +136,36 @@ const LeadPageSchema = z.strictObject({
 
 export type LeadPage = z.infer<typeof LeadPageSchema>;
 
+// A lead's importance within its tier (src-tauri/src/priority.rs, `Band`), by its posts of the
+// last 60 days: one of high importance, one of medium and none of high, or neither.
+export const BANDS = ["high", "medium", "other"] as const;
+
+export type Band = (typeof BANDS)[number];
+
+// Which leads the Leads screen lists: those holding every word of `search`, of a tier and a band
+// of it (null for every one).
+export type LeadsQuery = { search: string; tier: Tier | null; importance: Band | null };
+
+// One tier's leads, all of them and by band.
+const BandCountsSchema = z.strictObject({
+	all: z.int(),
+	high: z.int(),
+	medium: z.int(),
+	other: z.int(),
+});
+
+// How many leads match a search in each tier, and in each band of the tiers that have posts to
+// judge (src-tauri/src/search.rs, `Counts`): the Leads screen's tabs.
+const LeadCountsSchema = z.strictObject({
+	all: z.int(),
+	fresh: z.int(),
+	active: BandCountsSchema,
+	quiet: BandCountsSchema,
+	dormant: z.int(),
+});
+
+export type LeadCounts = z.infer<typeof LeadCountsSchema>;
+
 // What adding did; mirrors `Added` in src-tauri/src/state.rs. `rejected` holds what was not a
 // profile, `blocked` the profiles on the blocklist, which are never added; each as given.
 const AddedSchema = z.strictObject({
@@ -637,9 +667,12 @@ async function call<T>(schema: z.ZodType<T>, command: string, args?: Record<stri
 export const api = {
 	leads: () => call(z.array(LeadSchema), "leads"),
 	// A page of the leads matching `search` (every word, in the name, headline, location or
-	// profile), oldest first, from the `offset`-th: what the Leads screen scrolls through.
-	listLeads: (query: { search: string; offset: number; limit: number }) =>
-		call(LeadPageSchema, "list_leads", { query }),
+	// profile) of a tier and band, in the order a run checks them, from the `offset`-th: what
+	// the Leads screen scrolls through.
+	listLeads: (query: LeadsQuery & { offset: number; limit: number }) =>
+		call(LeadPageSchema, "list_leads", { query: { ...query, order: "run" } }),
+	// How many leads match `search` in each tier and band: the Leads screen's tabs.
+	countLeads: (search: string) => call(LeadCountsSchema, "count_leads", { query: { search } }),
 	addLeads: (text: string) => call(AddedSchema, "add_leads", { text }),
 	removeLead: (id: string) => call(z.boolean(), "remove_lead", { id }),
 	// How many of the leads were removed.
