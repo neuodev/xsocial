@@ -1,29 +1,8 @@
 import type { Lead } from "@/api";
-import { leadLabel } from "@/format";
 
-// The rules behind the Leads screen's search and selection, kept apart from React so they are
-// tested on their own (filter.test.ts).
-
-// Whether a lead matches what was typed in the search: every word of it, in any order and any
-// case, somewhere in their name (or slug, until a scrape names them), their profile's address,
-// their headline or their location. Nothing typed matches everyone.
-//
-//   Jane Doe, https://www.linkedin.com/in/jane-doe-42, "Recruiter at Acme", "Cairo, Egypt"
-//     ""               → true
-//     "jane"           → true
-//     "DOE jane"       → true   (any order, any case)
-//     "doe-42"         → true   (the address)
-//     "recruiter cairo"→ true   (the headline and the location)
-//     "jane smith"     → false  (every word must match)
-export function matches(lead: Lead, query: string): boolean {
-	const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-	const known = [leadLabel(lead), lead.linkedinUrl, lead.headline, lead.location];
-	const text = known
-		.filter((part) => part !== null)
-		.join(" ")
-		.toLowerCase();
-	return words.every((word) => text.includes(word));
-}
+// The rules behind the Leads screen's selection, kept apart from React so they are tested on
+// their own (filter.test.ts). The leads "shown" are those loaded so far: the search runs on the
+// native side (src-tauri/src/search.rs), and further pages load as the list scrolls (pages.ts).
 
 // The selection with one lead flipped: added when it was not in it, taken out when it was.
 //

@@ -1,23 +1,38 @@
-import { Avatar, Button, IconButton, Page, Skeleton } from "@xsocial/ui";
+import { Avatar, Button, IconButton, Page, Sentinel, Skeleton } from "@xsocial/ui";
 import { NotebookPen, Search, Trash2 } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 
-import { type Added, api, attempt, type Lead } from "@/api";
+import { type Added, api, attempt, type Lead, type LeadPage } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
-import { allToggled, matches, pickedAmong, toggled } from "@/components/leads/filter";
+import { allToggled, pickedAmong, toggled } from "@/components/leads/filter";
 import { LeadNotes } from "@/components/leads/notes";
-import { date, leadLabel, plural } from "@/format";
+import { loadedLeads, nextOffset, PAGE, without } from "@/components/leads/pages";
+import { count, date, leadLabel, plural } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
+import { useSettled } from "@/hooks/settled";
+
+// How long typing must pause before the search is asked of the native side.
+const SETTLE_MS = 300;
 
 // The Leads screen: paste LinkedIn profiles to monitor, find someone among the monitored, pick
-// one or several to remove at once.
+// one or several to remove at once. The list loads a page at a time: the first page of the
+// leads matching the search here, reloaded whenever something changes, and the rest as it
+// scrolls (Monitored).
 export function Leads() {
-	const [leads, reload] = useCommand(api.leads);
+	const [query, setQuery] = useState("");
+	const search = useSettled(query.trim(), SETTLE_MS);
+	const [first, reload] = useCommand(
+		() => api.listLeads({ search, offset: 0, limit: PAGE }),
+		search,
+	);
 
 	return (
-		<Page eyebrow="Monitored at 8am and 1pm" title="Leads">
+		<Page title="Leads">
 			<AddForm onAdded={reload} />
-			<LeadList leads={leads} onRemoved={reload} />
+			<div className="flex flex-col gap-3">
+				<SearchBox query={query} onChange={setQuery} />
+				<LeadList first={first} search={search} onRemoved={reload} />
+			</div>
 		</Page>
 	);
 }
@@ -89,53 +104,101 @@ function Rejected({ rejected }: { rejected: string[] }) {
 	return <span className="text-error"> Not a LinkedIn profile: {rejected.join(", ")}</span>;
 }
 
-function LeadList({ leads, onRemoved }: { leads: Loaded<Lead[]>; onRemoved: () => void }) {
-	if (leads.state === "loading") return <ListSkeleton />;
-	if (leads.state === "failed") return <Unavailable what="the leads" />;
-	if (leads.data.length === 0) {
+type LeadListProps = {
+	first: Loaded<LeadPage>;
+	search: string;
+	onRemoved: () => void;
+};
+
+// The first page's state, then the list. Keyed by the search, so a new search starts the list
+// afresh: its first page only, nothing picked.
+function LeadList({ first, search, onRemoved }: LeadListProps) {
+	if (first.state === "loading") return <ListSkeleton />;
+	if (first.state === "failed") return <Unavailable what="the leads" />;
+	if (first.data.total === 0 && search === "") {
 		return <p className="py-8 text-center text-body-md text-mute">No leads yet.</p>;
 	}
-	return <Monitored leads={leads.data} onRemoved={onRemoved} />;
+	return <Monitored key={search} first={first.data} search={search} onRemoved={onRemoved} />;
 }
 
-// The leads, with a search over them and a selection to remove several at once. The selection
-// holds ids; the toolbar counts and removes only the picked leads the search shows (filter.ts),
-// so a lead picked and then hidden by a search is never removed out of sight.
-function Monitored({ leads, onRemoved }: { leads: Lead[]; onRemoved: () => void }) {
-	const [query, setQuery] = useState("");
+type MonitoredProps = {
+	first: LeadPage;
+	search: string;
+	onRemoved: () => void;
+};
+
+// The leads matching the search, a page at a time, with a selection to remove several at once.
+//
+// The first page comes from above, reloaded whenever something changes; the pages after it load
+// here as the end of the list scrolls near (More), each from where the leads loaded so far end
+// (pages.ts). A page already asked for is not asked again while it is on its way; one that failed
+// (its toast says why) is asked again when the end comes back into view.
+//
+// The selection holds ids; the toolbar counts and removes only the picked leads loaded
+// (filter.ts), so a lead is never removed out of sight.
+function Monitored({ first, search, onRemoved }: MonitoredProps) {
+	const [more, setMore] = useState<LeadPage[]>([]);
 	const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
-	const shown = leads.filter((lead) => matches(lead, query));
+	const asked = useRef<number | null>(null);
+	const pages = [first, ...more];
+	const shown = loadedLeads(pages);
 	const picked = pickedAmong(shown, selected);
+
+	async function loadMore(offset: number) {
+		if (asked.current === offset) return;
+		asked.current = offset;
+		const loaded = await attempt(async () => {
+			const page = await api.listLeads({ search, offset, limit: PAGE });
+			setMore((pages) => [...pages, page]);
+		});
+		if (!loaded) asked.current = null;
+	}
 
 	async function remove(ids: string[]) {
 		await attempt(() => api.removeLeads(ids));
+		setMore((loaded) => without(loaded, ids));
 		setSelected((now) => new Set([...now].filter((id) => !ids.includes(id))));
 		onRemoved();
 	}
 
 	return (
-		<div className="flex flex-col gap-3">
-			<SearchBox query={query} onChange={setQuery} />
-			<div className="rounded-md border border-hairline bg-canvas-elevated">
-				<Toolbar
-					shown={shown}
-					picked={picked}
-					onToggleAll={() => setSelected(allToggled(shown, selected))}
-					onRemove={() => remove(picked.map((lead) => lead.id))}
-				/>
-				<Rows
-					shown={shown}
-					query={query}
-					selected={selected}
-					onToggle={(id) => setSelected(toggled(selected, id))}
-					onRemove={(id) => remove([id])}
-				/>
-			</div>
+		<div className="rounded-md border border-hairline bg-canvas-elevated">
+			<Toolbar
+				shown={shown}
+				total={first.total}
+				picked={picked}
+				onToggleAll={() => setSelected(allToggled(shown, selected))}
+				onRemove={() => remove(picked.map((lead) => lead.id))}
+			/>
+			<Rows
+				shown={shown}
+				search={search}
+				selected={selected}
+				onToggle={(id) => setSelected(toggled(selected, id))}
+				onRemove={(id) => remove([id])}
+			/>
+			<More next={nextOffset(pages)} onMore={loadMore} />
 		</div>
 	);
 }
 
-// Finds leads by name or profile address as you type.
+// The end of the list while leads are left to load: the next rows' skeleton, which asks for them
+// as it scrolls near. Keyed by where the next page starts, so it asks afresh after each page.
+// Nothing once every lead is loaded.
+function More({ next, onMore }: { next: number | null; onMore: (offset: number) => void }) {
+	if (next === null) return null;
+	return (
+		<Sentinel key={next} onVisible={() => onMore(next)}>
+			<div className="flex flex-col gap-2 border-t border-hairline px-5 py-3">
+				<Skeleton className="h-14 w-full" label="Loading more leads" />
+				<Skeleton className="h-14 w-full" />
+			</div>
+		</Sentinel>
+	);
+}
+
+// Finds leads as you type, by every word in their name, headline, location or profile address;
+// asked of the native side once the typing pauses.
 function SearchBox({ query, onChange }: { query: string; onChange: (query: string) => void }) {
 	return (
 		<div className="relative">
@@ -149,7 +212,7 @@ function SearchBox({ query, onChange }: { query: string; onChange: (query: strin
 				autoComplete="off"
 				value={query}
 				onChange={(event) => onChange(event.currentTarget.value)}
-				placeholder="Search by name or profile"
+				placeholder="Search by name, headline, location or profile"
 				className="h-8 w-full rounded-sm border border-hairline bg-canvas-elevated ps-9 pe-3 text-body-md text-ink placeholder:text-faint"
 			/>
 		</div>
@@ -158,59 +221,68 @@ function SearchBox({ query, onChange }: { query: string; onChange: (query: strin
 
 type ToolbarProps = {
 	shown: Lead[];
+	total: number;
 	picked: Lead[];
 	onToggleAll: () => void;
 	onRemove: () => void;
 };
 
-// Above the rows: a box picking every lead shown (or none), how many are shown or picked, and,
-// once some are picked, the button that removes them together.
-function Toolbar({ shown, picked, onToggleAll, onRemove }: ToolbarProps) {
+// Above the rows: a box picking every lead loaded so far (or none), how many leads match the
+// search, or how many are picked, and, once some are picked, the button that removes them
+// together.
+function Toolbar({ shown, total, picked, onToggleAll, onRemove }: ToolbarProps) {
 	const all = shown.length > 0 && picked.length === shown.length;
 	return (
 		<div className="flex h-12 items-center gap-3 border-b border-hairline px-5">
 			<input
 				type="checkbox"
-				aria-label="Select all leads shown"
+				aria-label="Select all leads loaded"
 				checked={all}
 				disabled={shown.length === 0}
 				onChange={onToggleAll}
 				className="size-4 accent-primary"
 			/>
-			<Count shown={shown.length} picked={picked.length} />
-			<RemovePicked count={picked.length} onRemove={onRemove} />
+			<Count total={total} picked={picked.length} />
+			<RemovePicked picked={picked.length} onRemove={onRemove} />
 		</div>
 	);
 }
 
-// "13 leads", or "3 selected" once some are picked.
-function Count({ shown, picked }: { shown: number; picked: number }) {
+// "1,332 leads", every lead matching the search however many are loaded, or "50 selected" once
+// some are picked.
+function Count({ total, picked }: { total: number; picked: number }) {
 	if (picked === 0) {
-		return <span className="text-body-sm text-mute">{plural(shown, "lead", "leads")}</span>;
+		return <span className="text-body-sm text-mute">{leadsText(total)}</span>;
 	}
-	return <span className="text-label-sm text-ink">{picked} selected</span>;
+	return <span className="text-label-sm text-ink">{count(picked)} selected</span>;
 }
 
-function RemovePicked({ count, onRemove }: { count: number; onRemove: () => void }) {
-	if (count === 0) return null;
+// "1 lead", "1,332 leads".
+function leadsText(leads: number): string {
+	if (leads === 1) return "1 lead";
+	return `${count(leads)} leads`;
+}
+
+function RemovePicked({ picked, onRemove }: { picked: number; onRemove: () => void }) {
+	if (picked === 0) return null;
 	return (
 		<Button variant="ghost" onClick={onRemove} className="ms-auto flex items-center gap-1.5">
 			<Trash2 aria-hidden="true" className="size-4" />
-			Remove {count}
+			Remove {count(picked)}
 		</Button>
 	);
 }
 
 type RowsProps = {
 	shown: Lead[];
-	query: string;
+	search: string;
 	selected: ReadonlySet<string>;
 	onToggle: (id: string) => void;
 	onRemove: (id: string) => void;
 };
 
-function Rows({ shown, query, selected, onToggle, onRemove }: RowsProps) {
-	if (shown.length === 0) return <NoMatch query={query} />;
+function Rows({ shown, search, selected, onToggle, onRemove }: RowsProps) {
+	if (shown.length === 0) return <NoMatch search={search} />;
 	return (
 		<ul className="divide-y divide-hairline">
 			{shown.map((lead) => (
@@ -226,10 +298,10 @@ function Rows({ shown, query, selected, onToggle, onRemove }: RowsProps) {
 	);
 }
 
-function NoMatch({ query }: { query: string }) {
+function NoMatch({ search }: { search: string }) {
 	return (
 		<p className="px-5 py-8 text-center text-body-md text-mute">
-			No leads match “<bdi>{query.trim()}</bdi>”.
+			No leads match “<bdi>{search}</bdi>”.
 		</p>
 	);
 }

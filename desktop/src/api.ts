@@ -126,6 +126,16 @@ export const LeadSchema = z.strictObject({
 
 export type Lead = z.infer<typeof LeadSchema>;
 
+// One page of the leads matching a search (src-tauri/src/search.rs): `total` matching across
+// every page, and the offset of the `next` page, null after the last.
+const LeadPageSchema = z.strictObject({
+	leads: z.array(LeadSchema),
+	total: z.int(),
+	next: z.int().nullable(),
+});
+
+export type LeadPage = z.infer<typeof LeadPageSchema>;
+
 // What adding did; mirrors `Added` in src-tauri/src/state.rs. `rejected` holds what was not a
 // profile, `blocked` the profiles on the blocklist, which are never added; each as given.
 const AddedSchema = z.strictObject({
@@ -626,6 +636,10 @@ async function call<T>(schema: z.ZodType<T>, command: string, args?: Record<stri
 
 export const api = {
 	leads: () => call(z.array(LeadSchema), "leads"),
+	// A page of the leads matching `search` (every word, in the name, headline, location or
+	// profile), oldest first, from the `offset`-th: what the Leads screen scrolls through.
+	listLeads: (query: { search: string; offset: number; limit: number }) =>
+		call(LeadPageSchema, "list_leads", { query }),
 	addLeads: (text: string) => call(AddedSchema, "add_leads", { text }),
 	removeLead: (id: string) => call(z.boolean(), "remove_lead", { id }),
 	// How many of the leads were removed.

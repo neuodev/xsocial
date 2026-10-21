@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Lead } from "@/api";
-import { allToggled, matches, pickedAmong, toggled } from "@/components/leads/filter";
+import { allToggled, pickedAmong, toggled } from "@/components/leads/filter";
 
 const lead = (id: string, name: string | null, slug: string): Lead => ({
 	id,
@@ -14,32 +14,9 @@ const lead = (id: string, name: string | null, slug: string): Lead => ({
 	removedAt: null,
 });
 
-const jane = {
-	...lead("a", "Jane Doe", "jane-doe-42"),
-	headline: "Recruiter at Acme",
-	location: "Cairo, Egypt",
-};
+const jane = lead("a", "Jane Doe", "jane-doe-42");
 const sam = lead("b", null, "sam-smith");
 const kim = lead("c", "Kim Lee", "kim-lee");
-
-describe("matches", () => {
-	it.each([
-		["", true],
-		["   ", true],
-		["jane", true],
-		["DOE jane", true],
-		["doe-42", true],
-		["recruiter cairo", true],
-		["jane smith", false],
-		["kim", false],
-	])("Jane Doe with %j → %s", (query, expected) => {
-		expect(matches(jane, query)).toBe(expected);
-	});
-
-	it("finds a lead not named yet by their slug", () => {
-		expect(matches(sam, "smith")).toBe(true);
-	});
-});
 
 describe("toggled", () => {
 	it("picks a lead that was not picked, and drops one that was", () => {
