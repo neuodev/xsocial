@@ -569,6 +569,15 @@ pub struct RunDetails {
     pub checks: u32,
 }
 
+/// A page of the runs, the latest first, and the run the next page starts at (its id, to pass
+/// back as where to start); `None` after the last page.
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunPage {
+    pub runs: Vec<Run>,
+    pub next: Option<String>,
+}
+
 /// A page of a run's scrapes, and the scrape the next page starts at (its id, to pass back as
 /// where to start); `None` after the last page.
 #[derive(Debug, Serialize, JsonSchema)]
@@ -935,6 +944,13 @@ impl AppState {
             version: self.version.clone(),
             update: self.updates.state(),
         })
+    }
+
+    /// A page of the runs, the latest first: up to `limit`, from the run `from` on (the latest
+    /// when `None`), with the one the next page starts at (models::runs::Runs::page).
+    pub fn runs(&self, from: Option<&str>, limit: u32) -> Result<RunPage, Error> {
+        let (runs, next) = self.db.runs().page(from, limit)?;
+        Ok(RunPage { runs, next })
     }
 
     /// A run, its report and how many scrapes it made; `None` for an unknown id. The scrapes

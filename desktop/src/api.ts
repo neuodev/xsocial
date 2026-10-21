@@ -645,6 +645,13 @@ const ReportSchema = z.strictObject({
 
 export type Report = z.infer<typeof ReportSchema>;
 
+// A page of the runs, the latest first, and the run the next page starts at, to pass back; null
+// after the last. Mirrors `RunPage` in src-tauri/src/state.rs.
+const RunPageSchema = z.strictObject({
+	runs: z.array(RunSchema),
+	next: z.string().nullable(),
+});
+
 // `checks`: how many scrapes the run made, listed a page at a time (CheckPageSchema).
 const RunDetailsSchema = z.strictObject({
 	run: RunSchema,
@@ -779,6 +786,9 @@ export const api = {
 	claudeCode: () => call(ClaudeCodeSetupSchema, "claude_code"),
 	openGuide: (guide: Guide) => call(z.null(), "open_guide", { guide }),
 	status: () => call(StatusSchema, "status"),
+	// A page of the runs, the latest first, from the run `from` on: the previous page's `next`, or
+	// null for the first page (hooks/pages.ts).
+	runs: (from: string | null) => call(RunPageSchema, "runs", { from }),
 	// Null for an unknown run.
 	runDetails: (runId: string) => call(RunDetailsSchema.nullable(), "run_details", { runId }),
 	// A page of a run's checks, from the check `from` on: the previous page's `next`, or null for
