@@ -1,3 +1,18 @@
+import { cva } from "class-variance-authority";
+
+// A pill, black when selected, white with a hairline otherwise.
+const pill = cva(
+	"flex h-8 items-center gap-1.5 rounded-full border px-4 text-button-md transition-colors",
+	{
+		variants: {
+			active: {
+				true: "border-primary bg-primary text-on-primary hover:bg-primary/85",
+				false: "border-hairline bg-canvas-elevated text-ink hover:bg-hairline-soft",
+			},
+		},
+	},
+);
+
 // DESIGN.md's category tab: a full pill, black when selected, white with a hairline otherwise.
 // For picking one of a few views of a list (a kind of activity, a status of proposals). `count`,
 // when given, follows the label in a quieter tone: "Queued 3".
@@ -12,16 +27,8 @@ export function Pill({
 	count?: number;
 	onClick: () => void;
 }) {
-	const colors = active
-		? "border-primary bg-primary text-on-primary hover:bg-primary/85"
-		: "border-hairline bg-canvas-elevated text-ink hover:bg-hairline-soft";
 	return (
-		<button
-			type="button"
-			aria-pressed={active}
-			className={`flex h-8 items-center gap-1.5 rounded-full border px-4 text-button-md transition-colors ${colors}`}
-			onClick={onClick}
-		>
+		<button type="button" aria-pressed={active} className={pill({ active })} onClick={onClick}>
 			{label}
 			<PillCount count={count} />
 		</button>

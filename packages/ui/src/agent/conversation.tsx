@@ -1,4 +1,5 @@
 import type { ChatView, Message } from "@xsocial/common";
+import { cva, cx } from "class-variance-authority";
 import { ArrowUp, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -426,13 +427,15 @@ function MentionChoice({
 	picked: boolean;
 	onPick: (mention: Mention) => void;
 }) {
-	const shade = picked ? "bg-hairline-soft" : "";
 	return (
 		<li>
 			<button
 				type="button"
 				aria-current={picked}
-				className={`flex w-full cursor-pointer items-baseline gap-2 rounded-sm px-2 py-1.5 text-start hover:bg-hairline-soft ${shade}`}
+				className={cx(
+					"flex w-full cursor-pointer items-baseline gap-2 rounded-sm px-2 py-1.5 text-start hover:bg-hairline-soft",
+					{ "bg-hairline-soft": picked },
+				)}
 				onMouseDown={(event) => event.preventDefault()}
 				onClick={() => onPick(mention)}
 			>
@@ -524,17 +527,23 @@ function useGrow(input: React.RefObject<HTMLTextAreaElement | null>, text: strin
 }
 
 // The round arrow that sends: ink when there is something to send, a faint circle otherwise.
+const send = cva("flex size-8 items-center justify-center rounded-full transition-colors", {
+	variants: {
+		disabled: {
+			true: "border border-hairline bg-canvas-elevated text-faint",
+			false: "cursor-pointer bg-primary text-on-primary hover:bg-primary/85",
+		},
+	},
+});
+
 function SendButton({ disabled }: { disabled: boolean }) {
-	const colors = disabled
-		? "bg-canvas-elevated text-faint border border-hairline"
-		: "cursor-pointer bg-primary text-on-primary hover:bg-primary/85";
 	return (
 		<button
 			type="submit"
 			aria-label="Send"
 			title="Send (Enter)"
 			disabled={disabled}
-			className={`flex size-8 items-center justify-center rounded-full transition-colors ${colors}`}
+			className={send({ disabled })}
 		>
 			<ArrowUp aria-hidden="true" className="size-4" />
 		</button>

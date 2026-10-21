@@ -1,5 +1,12 @@
 import { Tooltip as Base } from "@base-ui/react/tooltip";
+import { cva } from "class-variance-authority";
 import type { ReactElement } from "react";
+
+// The card, at its widest a line or two for a label and hint, about twice that with a list.
+const card = cva(
+	"rounded-sm border border-hairline bg-canvas-elevated px-2.5 py-1.5 text-ink shadow-whisper",
+	{ variants: { list: { false: "max-w-64", true: "max-w-96" } } },
+);
 
 // A small card above an element, shown on hover or keyboard focus, naming what it does and,
 // with `hint`, what happens when it is used. It takes the theme's raised surface and hairline
@@ -41,9 +48,7 @@ export function Tooltip({
 			<Base.Trigger render={children} delay={300} />
 			<Base.Portal>
 				<Base.Positioner sideOffset={8} className="z-50">
-					<Base.Popup
-						className={`${width(points)} rounded-sm border border-hairline bg-canvas-elevated px-2.5 py-1.5 text-ink shadow-whisper`}
-					>
+					<Base.Popup className={card({ list: points !== undefined })}>
 						<p className="text-label-sm">{label}</p>
 						<Hint hint={hint} />
 						<Points points={points} />
@@ -57,12 +62,6 @@ export function Tooltip({
 function Hint({ hint }: { hint: string | undefined }) {
 	if (hint === undefined) return null;
 	return <p className="mt-0.5 text-body-sm text-mute">{hint}</p>;
-}
-
-// The card's widest: a line or two for a label and hint, about twice that for a list.
-function width(points: readonly string[] | undefined): string {
-	if (points === undefined) return "max-w-64";
-	return "max-w-96";
 }
 
 function Points({ points }: { points: readonly string[] | undefined }) {
