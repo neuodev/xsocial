@@ -1,6 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { safeAsync } from "@xsocial/common";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useLatest } from "@xsocial/ui";
+import { useCallback, useEffect, useState } from "react";
 
 import { toast } from "@/toasts";
 
@@ -25,10 +26,7 @@ export function useCommand<T>(load: () => Promise<T>, key = ""): [Loaded<T>, () 
 	const [answer, setAnswer] = useState<{ key: string; loaded: Loaded<T> } | null>(null);
 
 	// The latest `load`, so `reload` can stay the same function across renders.
-	const latest = useRef(load);
-	useEffect(() => {
-		latest.current = load;
-	});
+	const latest = useLatest(load);
 
 	// A failure is raised as a toast, where its message can be read in full; the screen itself only
 	// shows that its content is missing.
@@ -40,7 +38,7 @@ export function useCommand<T>(load: () => Promise<T>, key = ""): [Loaded<T>, () 
 			return setAnswer({ key, loaded: { state: "failed", error: error.message } });
 		}
 		setAnswer({ key, loaded: { state: "ready", data: result.unwrap() } });
-	}, [key]);
+	}, [key, latest]);
 
 	useEffect(() => {
 		reload();

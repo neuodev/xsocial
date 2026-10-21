@@ -1,5 +1,7 @@
 import { type ReactNode, useEffect, useRef } from "react";
 
+import { useLatest } from "@/latest";
+
 // How far ahead of the reader a list asks for its next page: within a screen of the end, so the
 // rows are there before they scroll into view. It holds for a list in a page the window itself
 // scrolls, as every screen is; inside a box that scrolls on its own, the browser clips to the
@@ -17,12 +19,8 @@ const AHEAD = "800px";
 //   </Sentinel>
 export function Sentinel({ onVisible, children }: { onVisible: () => void; children: ReactNode }) {
 	const element = useRef<HTMLDivElement>(null);
-
-	// The latest `onVisible`, so the observer, made once, never calls a stale one.
-	const latest = useRef(onVisible);
-	useEffect(() => {
-		latest.current = onVisible;
-	});
+	// The observer is made once; this keeps it calling the latest `onVisible`.
+	const latest = useLatest(onVisible);
 
 	useEffect(() => {
 		const target = element.current;
@@ -35,7 +33,7 @@ export function Sentinel({ onVisible, children }: { onVisible: () => void; child
 		);
 		observer.observe(target);
 		return () => observer.disconnect();
-	}, []);
+	}, [latest]);
 
 	return <div ref={element}>{children}</div>;
 }

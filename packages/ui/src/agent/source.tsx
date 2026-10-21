@@ -9,6 +9,8 @@ import {
 	useState,
 } from "react";
 
+import { useLatest } from "@/latest";
+
 // Where the agent's UI gets its chats, and what it does with what goes wrong: the one thing that
 // differs between the desktop window (its commands, its `monitor-changed` event, its toasts) and
 // the extension's panel (the app's MCP chat tools, read again on a timer, a notice). Everything
@@ -80,23 +82,21 @@ export function useLoad<T>(load: () => Promise<T>, key = ""): Loaded<T> {
 	const [answer, setAnswer] = useState<{ key: string; loaded: Loaded<T> } | null>(null);
 
 	// The latest `load` and source, so `reload` stays the same function across renders.
-	const latest = useRef({ load, source });
-	useEffect(() => {
-		latest.current = { load, source };
-	});
+	const latestLoad = useLatest(load);
+	const latestSource = useLatest(source);
 	const failed = useRef(false);
 
 	const reload = useCallback(async () => {
-		const result = await safeAsync(() => latest.current.load());
+		const result = await safeAsync(() => latestLoad.current());
 		const error = result.error();
 		if (error) {
-			if (!failed.current) latest.current.source.report(error.message);
+			if (!failed.current) latestSource.current.report(error.message);
 			failed.current = true;
 			return setAnswer({ key, loaded: { state: "failed", error: error.message } });
 		}
 		failed.current = false;
 		setAnswer({ key, loaded: { state: "ready", data: result.unwrap() } });
-	}, [key]);
+	}, [key, latestLoad, latestSource]);
 
 	useEffect(() => {
 		reload();

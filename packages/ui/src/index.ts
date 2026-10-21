@@ -24,6 +24,7 @@ export { Donut, type Slice } from "@/donut";
 export { initials } from "@/initials";
 export { Json } from "@/json";
 export { type Importance, Labels } from "@/labels";
+export { useLatest } from "@/latest";
 export { Logo, Mark } from "@/logo";
 export { Markdown } from "@/markdown";
 export { RefNote } from "@/note";
