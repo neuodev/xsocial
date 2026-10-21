@@ -21,7 +21,7 @@ export function Review() {
 	const [cards, more] = usePages(
 		async (from) => {
 			const page = await api.review(from);
-			return { items: page.activities, next: page.next };
+			return { items: page.activities, next: page.next, total: null };
 		},
 		"review",
 		(card) => card.activity.id,

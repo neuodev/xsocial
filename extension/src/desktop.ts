@@ -77,29 +77,29 @@ export type Versions = z.infer<typeof VersionsSchema>;
 // | `search`   | name, headline, location or profile holds every word, whatever the case | "recruiter cairo"      |
 // | `regex`    | name, headline, location or profile matches; case-sensitive unless (?i) | "(?i)^ahmed"           |
 //
-// `limit` is how many a page holds, 1 to 100, 50 when left out; `offset` skips that many, 0 when
-// left out. `{}` is the first 50 leads.
+// `limit` is how many a page holds, 1 to 100, 50 when left out; `cursor` is where the page
+// starts, the `next` of the page before, the first page when left out. `{}` is the first 50 leads.
 export type LeadsQuery = {
 	profiles?: string[];
 	search?: string;
 	regex?: string;
-	offset?: number;
+	cursor?: string;
 	limit?: number;
 };
 
 // A page of list_leads' answer (src-tauri/src/search.rs, `Page`), oldest first: at most 100
-// leads, how many match in all, and the `offset` of the next page, null after the last. For 120
-// matching leads and the default limit:
+// leads, how many match in all, and the lead the next page starts at, to pass back as `cursor`,
+// null after the last. For leads 1 to 120 matching and the default limit:
 //
-// | asked with   | leads   | total | next |
-// | ------------ | ------- | ----- | ---- |
-// | offset 0     | 1–50    | 120   | 50   |
-// | offset 50    | 51–100  | 120   | 100  |
-// | offset 100   | 101–120 | 120   | null |
+// | asked with   | leads   | total | next  |
+// | ------------ | ------- | ----- | ----- |
+// | no cursor    | 1–50    | 120   | 51's  |
+// | 51's         | 51–100  | 120   | 101's |
+// | 101's        | 101–120 | 120   | null  |
 const PageSchema = z.strictObject({
 	leads: z.array(LeadSchema),
 	total: z.int().min(0),
-	next: z.int().min(0).nullable(),
+	next: z.string().nullable(),
 });
 export type LeadsPage = z.infer<typeof PageSchema>;
 
@@ -229,7 +229,7 @@ export type Desktop = {
 	// Reports this extension's version (its manifest's) and hears whether the app works with it.
 	checkVersion: () => Promise<Versions>;
 	// A page of the leads on the list matching `query`, oldest first: only some `profiles` (in any
-	// form), words to `search`, a `regex`; `offset` the `next` of the page before, `limit` 1 to
+	// form), words to `search`, a `regex`; `cursor` the `next` of the page before, `limit` 1 to
 	// 100. Every part optional: `{}` is the first 50 leads.
 	listLeads: (query: LeadsQuery) => Promise<LeadsPage>;
 	findLead: (profile: string) => Promise<Lead | null>;
