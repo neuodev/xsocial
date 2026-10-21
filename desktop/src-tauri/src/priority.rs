@@ -40,7 +40,9 @@ use std::cmp::Reverse;
 
 use chrono::{DateTime, NaiveDate, TimeZone};
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+use crate::models::text_enum;
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
@@ -70,9 +72,9 @@ pub struct Candidate {
     pub tags: Vec<String>,
 }
 
-/// How active a lead is, from its latest post. Declared in the order a run checks them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
+/// How active a lead is, from its latest post. Declared in the order a run checks them. Stored
+/// on each scrape (`scrapes.tier`) and sent as kebab-case text: "fresh", "active", …
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Tier {
     /// Nothing known yet: no post collected and its latest never looked up. First, as one check
     /// (its latest post, $0.002 at most) tells which tier it belongs to.
@@ -83,6 +85,64 @@ pub enum Tier {
     Quiet,
     /// No post within [`DORMANT_MS`], or none ever.
     Dormant,
+}
+
+text_enum!(Tier {
+    Fresh => "fresh",
+    Active => "active",
+    Quiet => "quiet",
+    Dormant => "dormant",
+});
+
+impl Tier {
+    /// Every tier, in the order a run checks them.
+    pub const ALL: [Tier; 4] = [Tier::Fresh, Tier::Active, Tier::Quiet, Tier::Dormant];
+}
+
+/// A count of leads in each tier, as a run plans them (`runs.planned_tiers`):
+/// `{"fresh": 12, "active": 160, "quiet": 200, "dormant": 900}`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Tiers {
+    pub fresh: u32,
+    pub active: u32,
+    pub quiet: u32,
+    pub dormant: u32,
+}
+
+impl Tiers {
+    /// The leads of each tier among `tiers`: [fresh, active, active, dormant] gives
+    /// `{ fresh: 1, active: 2, quiet: 0, dormant: 1 }`.
+    pub fn count(tiers: impl IntoIterator<Item = Tier>) -> Self {
+        tiers.into_iter().fold(Self::default(), |mut counts, tier| {
+            *counts.of_mut(tier) += 1;
+            counts
+        })
+    }
+
+    /// How many in all: `{ fresh: 1, active: 2, quiet: 0, dormant: 1 }` → 4.
+    pub fn total(self) -> u32 {
+        self.fresh + self.active + self.quiet + self.dormant
+    }
+
+    /// How many are of `tier`.
+    pub fn of(self, tier: Tier) -> u32 {
+        match tier {
+            Tier::Fresh => self.fresh,
+            Tier::Active => self.active,
+            Tier::Quiet => self.quiet,
+            Tier::Dormant => self.dormant,
+        }
+    }
+
+    fn of_mut(&mut self, tier: Tier) -> &mut u32 {
+        match tier {
+            Tier::Fresh => &mut self.fresh,
+            Tier::Active => &mut self.active,
+            Tier::Quiet => &mut self.quiet,
+            Tier::Dormant => &mut self.dormant,
+        }
+    }
 }
 
 /// A lead's tier at `now`, in milliseconds.

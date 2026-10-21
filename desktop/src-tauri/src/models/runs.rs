@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use crate::db::{Database, new_id, now};
 use crate::models::text_enum;
+use crate::priority::Tiers;
 
 /// What started a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,18 +51,32 @@ pub struct Run {
     /// them in order until the day's budget is spent, so those it did not reach are this less its
     /// scrapes of posts. `None` for the runs before runs checked leads one by one.
     pub planned: Option<i64>,
+    /// Those leads by the tier each was in (src/priority.rs), adding up to `planned`; `None` for
+    /// the runs before runs recorded it.
+    pub planned_tiers: Option<Tiers>,
     pub started_at: i64,
     pub finished_at: Option<i64>,
 }
 
 impl Run {
     fn from_row(row: &Row) -> rusqlite::Result<Self> {
+        let planned_tiers: Option<String> = row.get("planned_tiers")?;
         Ok(Self {
             id: row.get("id")?,
             trigger: row.get("trigger")?,
             slot: row.get("slot")?,
             status: row.get("status")?,
             planned: row.get("planned")?,
+            planned_tiers: planned_tiers
+                .map(|json| serde_json::from_str(&json))
+                .transpose()
+                .map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        0,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
+                    )
+                })?,
             started_at: row.get("started_at")?,
             finished_at: row.get("finished_at")?,
         })
@@ -90,11 +105,14 @@ impl<'a> Runs<'a> {
         )
     }
 
-    /// Records how many leads the run sets out to check, once it has listed them.
-    pub fn set_planned(&self, id: &str, planned: i64) -> rusqlite::Result<()> {
+    /// Records how many leads of each tier the run sets out to check, once it has ordered them,
+    /// and their total.
+    pub fn set_planned(&self, id: &str, tiers: Tiers) -> rusqlite::Result<()> {
+        let json = serde_json::to_string(&tiers)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
         self.db.connection().execute(
-            "UPDATE runs SET planned = ?2 WHERE id = ?1",
-            params![id, planned],
+            "UPDATE runs SET planned = ?2, planned_tiers = ?3 WHERE id = ?1",
+            params![id, tiers.total(), json],
         )?;
         Ok(())
     }
@@ -292,6 +310,30 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&Status::Succeeded).unwrap(),
             r#""succeeded""#
+        );
+    }
+
+    #[test]
+    fn keeps_how_many_leads_of_each_tier_a_run_planned() {
+        use crate::priority::{Tier, Tiers};
+
+        let db = Database::open_in_memory().unwrap();
+        let run = db.runs().start(None).unwrap();
+        assert_eq!((run.planned, run.planned_tiers), (None, None));
+
+        let tiers = Tiers::count([Tier::Fresh, Tier::Active, Tier::Active, Tier::Dormant]);
+        db.runs().set_planned(&run.id, tiers).unwrap();
+
+        let stored = db.runs().get(&run.id).unwrap().unwrap();
+        assert_eq!(stored.planned, Some(4));
+        assert_eq!(
+            stored.planned_tiers,
+            Some(Tiers {
+                fresh: 1,
+                active: 2,
+                quiet: 0,
+                dormant: 1
+            })
         );
     }
 }

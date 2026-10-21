@@ -53,6 +53,7 @@ use crate::monitor::{Monitor, NotStarted};
 use crate::page::{self, Kept, Page, Pages};
 use crate::publisher::{self, NotSent};
 use crate::publora::{Connection, Publora};
+use crate::report::{self, Report};
 use crate::research::{self, Plan, Researched};
 use crate::search;
 use crate::transcript::{self, Transcript};
@@ -522,12 +523,13 @@ pub struct ScheduleCard {
     pub activity: Option<Activity>,
 }
 
-/// A run with its scrapes: per lead and source, what was found and how much was new, or why it
-/// failed.
+/// A run with its report (src/report.rs: how far its budget went, by tier, and what it found)
+/// and its scrapes: per lead and source, what was found and how much was new, or why it failed.
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RunDetails {
     pub run: Run,
+    pub report: Report,
     pub scrapes: Vec<Scrape>,
 }
 
@@ -833,17 +835,17 @@ impl AppState {
         })
     }
 
-    pub fn scrapes(&self, run_id: &str) -> Result<Vec<Scrape>, Error> {
-        Ok(self.db.scrapes().for_run(run_id)?)
-    }
-
-    /// A run and its scrapes; `None` for an unknown id.
+    /// A run, its report and its scrapes; `None` for an unknown id.
     pub fn run_details(&self, run_id: &str) -> Result<Option<RunDetails>, Error> {
         let Some(run) = self.db.runs().get(run_id)? else {
             return Ok(None);
         };
         let scrapes = self.db.scrapes().for_run(run_id)?;
-        Ok(Some(RunDetails { run, scrapes }))
+        Ok(Some(RunDetails {
+            report: report::report(&run, &scrapes),
+            run,
+            scrapes,
+        }))
     }
 
     /// Starts a manual run in the background and returns at once. Fails straight away when it

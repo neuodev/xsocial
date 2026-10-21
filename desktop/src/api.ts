@@ -74,6 +74,19 @@ export const RUN_STATUSES = ["running", "succeeded", "partial", "failed"] as con
 // Past runs scraped reactions too, so a run's scrapes can still name that source.
 export const SOURCES = ["posts", "comments", "reactions"] as const;
 export const SCRAPE_STATUSES = ["running", "succeeded", "failed"] as const;
+// How active a lead is, in the order a run checks them (src-tauri/src/priority.rs): fresh (nothing
+// known yet), active (posted in the last 14 days), quiet (in the last 60) and dormant (not since).
+export const TIERS = ["fresh", "active", "quiet", "dormant"] as const;
+
+export type Tier = (typeof TIERS)[number];
+
+// A count of leads in each tier.
+const TiersSchema = z.strictObject({
+	fresh: z.int().min(0),
+	active: z.int().min(0),
+	quiet: z.int().min(0),
+	dormant: z.int().min(0),
+});
 
 // The Claude models the AI engine may answer with, and how hard it may think; mirror `Model` and
 // `Effort` in src-tauri/src/models/settings.rs, Sonnet 5.5 and "high" by default.
@@ -137,6 +150,8 @@ export const RunSchema = z.strictObject({
 	// spent are this less its scrapes of posts. Null for the runs before runs checked leads one by
 	// one.
 	planned: z.int().nullable(),
+	// Those leads by tier, adding up to `planned`; null for the runs before runs recorded it.
+	plannedTiers: TiersSchema.nullable(),
 	startedAt: z.int(),
 	finishedAt: z.int().nullable(),
 });
@@ -437,9 +452,40 @@ export const ScrapeSchema = z.strictObject({
 	// What Apify charged for it, in US dollars; null for the scrapes of a run shared by every
 	// lead, and until Apify says.
 	costUsd: z.number().min(0).nullable(),
+	// The tier the lead was in when the run checked it; null for the scrapes before.
+	tier: z.enum(TIERS).nullable(),
 	startedAt: z.int(),
 	finishedAt: z.int().nullable(),
 });
+
+// A run summed up (src-tauri/src/report.rs).
+const ReportSchema = z.strictObject({
+	// The leads it set out to check, null for the runs before; those it reached (asked for their
+	// posts); and those planned but not reached, as the day's budget ran out first.
+	planned: z.int().nullable(),
+	checked: z.int(),
+	notReached: z.int().nullable(),
+	// The leads with at least one check that failed.
+	failed: z.int(),
+	found: z.int(),
+	added: z.int(),
+	costUsd: z.number(),
+	// Each tier in the order the run checks them, planned against reached; empty for the runs
+	// before runs recorded tiers.
+	tiers: z.array(z.strictObject({ tier: z.enum(TIERS), planned: z.int(), checked: z.int() })),
+	// The leads with something new, the most first.
+	news: z.array(z.strictObject({ leadId: z.string(), added: z.int() })),
+});
+
+export type Report = z.infer<typeof ReportSchema>;
+
+const RunDetailsSchema = z.strictObject({
+	run: RunSchema,
+	report: ReportSchema,
+	scrapes: z.array(ScrapeSchema),
+});
+
+export type RunDetails = z.infer<typeof RunDetailsSchema>;
 
 export type Scrape = z.infer<typeof ScrapeSchema>;
 
@@ -549,7 +595,8 @@ export const api = {
 	claudeCode: () => call(ClaudeCodeSetupSchema, "claude_code"),
 	openGuide: (guide: Guide) => call(z.null(), "open_guide", { guide }),
 	status: () => call(StatusSchema, "status"),
-	scrapes: (runId: string) => call(z.array(ScrapeSchema), "scrapes", { runId }),
+	// Null for an unknown run.
+	runDetails: (runId: string) => call(RunDetailsSchema.nullable(), "run_details", { runId }),
 	runNow: () => call(z.null(), "run_now"),
 	checkForUpdate: () => call(UpdateSchema, "check_for_update"),
 	// Never resolves when it succeeds: the app restarts into the new version.

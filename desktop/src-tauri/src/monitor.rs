@@ -31,7 +31,7 @@ use crate::db::{Database, now};
 use crate::models::leads::Lead;
 use crate::models::runs::{Run, Status};
 use crate::models::scrapes::{Scrape, Source};
-use crate::priority::{self, Candidate, Tier};
+use crate::priority::{self, Candidate, Tier, Tiers};
 use crate::schedule;
 use crate::sources::{self, Ask, Read};
 
@@ -174,7 +174,12 @@ impl Monitor {
         started: i64,
     ) -> Vec<bool> {
         // Only the run's report loses it if it cannot be written.
-        let _ = self.db.runs().set_planned(&run.id, count(ordered.len()));
+        let tiers = Tiers::count(
+            ordered
+                .iter()
+                .map(|candidate| priority::tier(candidate, started)),
+        );
+        let _ = self.db.runs().set_planned(&run.id, tiers);
 
         let apify = Arc::new(Apify::with_timeout(inputs.token, CHECK_TIMEOUT));
         // If what the day spent cannot be read, the budget counts as spent: the safe side.
@@ -221,6 +226,7 @@ impl Monitor {
                 apify: apify.clone(),
                 run_id: run.id.clone(),
                 lead: lead.clone(),
+                tier: priority::tier(&candidate, started),
                 plans,
                 now: started,
             };
@@ -355,6 +361,8 @@ struct Check {
     apify: Arc<Apify>,
     run_id: String,
     lead: Lead,
+    /// The lead's tier as the run ordered it, recorded on each scrape for the run's report.
+    tier: Tier,
     plans: Vec<Plan>,
     now: i64,
 }
@@ -381,7 +389,8 @@ impl Check {
     // its most when Apify did not say or the run failed, the safe side for the budget.
     async fn scrape(&self, plan: &Plan) -> (bool, f64) {
         let scrapes = self.db.scrapes();
-        let Ok(scrape) = scrapes.start(&self.run_id, &self.lead.id, plan.source) else {
+        let started = scrapes.start_check(&self.run_id, &self.lead.id, plan.source, self.tier);
+        let Ok(scrape) = started else {
             return (false, 0.0);
         };
         let input = sources::input(plan.source, &self.lead.linkedin_url, plan.ask, self.now);
