@@ -5,12 +5,12 @@
 //!
 //! Each lead gets an Apify actor run of its own for each source (its posts; its comments too
 //! when turned on in Settings), so a check either reaches its lead or fails on its own, and is
-//! capped at what it can cost (sources::most_charged). A few run at once ([`AT_ONCE`]):
+//! capped at what it can cost (sources::Price::most). A few run at once ([`AT_ONCE`]):
 //!
 //! ```text
 //! run ─┬─ order the leads: fresh, active, quiet, dormant; then turn, importance, tags
 //!      ├─ for each in turn, while the run's budget affords its most: check it (8 at a time)
-//!      │    └─ fresh: its latest post, however old; else what it did since its last check
+//!      │    └─ fresh: its latest post of the last 60 days; else what it did since its last check
 //!      └─ the leads the budget did not reach wait, untouched, for the next run
 //! ```
 //!
@@ -298,7 +298,8 @@ struct Plan {
     most: f64,
 }
 
-/// What to ask about a lead at `now`: a fresh one, its latest post alone (its comments wait
+/// What to ask about a lead at `now`: a fresh one, its latest post of the last 60 days alone
+/// (sources::Ask::Latest; its comments wait
 /// until it is known); any other, each source since its last check (sources::window). The
 /// comments look back as far as the posts: a lead's check is one moment for both.
 ///
@@ -314,7 +315,7 @@ fn plan(candidate: &Candidate, sources: &[Source], now: i64) -> Vec<Plan> {
             source,
             ask,
             max_items,
-            most: sources::most_charged(max_items),
+            most: sources::price(source).most(max_items),
         }
     };
     if priority::tier(candidate, now) == Tier::Fresh {
@@ -366,7 +367,7 @@ impl Check {
 
     // One source of the lead: an actor run capped at the plan's items and cost, its items
     // stored. Returns whether it succeeded and what it cost, in US dollars: priced from the items
-    // it returned (sources::charged), as Apify's own figure lags behind as the run ends; its most
+    // it returned (sources::Price::charged), as Apify's own figure lags behind as the run ends; its most
     // when the run failed, the safe side for the budget.
     async fn scrape(&self, plan: &Plan) -> (bool, f64) {
         let scrapes = self.db.scrapes();
@@ -395,13 +396,10 @@ impl Check {
                 return (false, plan.most);
             }
         };
-        let cost = sources::charged(finished.items.len(), finished.cost_usd);
+        let cost = sources::price(plan.source).charged(finished.items.len(), finished.cost_usd);
         let _ = scrapes.charge(&scrape.id, cost);
 
-        let since = match plan.ask {
-            Ask::Latest => i64::MIN,
-            Ask::Since(window) => window.since,
-        };
+        let since = plan.ask.since(self.now);
         let items = own_items(plan.source, &self.lead, finished.items);
         let stored = store(&self.db, &scrape, &self.lead, &items, since);
         let done = match &stored {
@@ -617,13 +615,26 @@ mod tests {
     }
 
     #[test]
-    fn stores_the_latest_post_however_old() {
+    fn keeps_a_fresh_leads_latest_post_only_from_the_last_60_days() {
         let db = Database::open_in_memory().unwrap();
         let (lead, scrape) = setup(&db, Source::Comments);
+        let now = 100 * 24 * 60 * 60 * 1000;
+        let since = Ask::Latest.since(now);
 
-        // As a fresh lead's latest-post check stores it: nothing is too old.
+        // 59 days old is kept; 61 days old, should an actor return it, is not.
+        let day = 24 * 60 * 60 * 1000;
         assert_eq!(
-            store(&db, &scrape, &lead, &[comment("old", 500)], i64::MIN).unwrap(),
+            store(
+                &db,
+                &scrape,
+                &lead,
+                &[
+                    comment("recent", now - 59 * day),
+                    comment("stale", now - 61 * day)
+                ],
+                since
+            )
+            .unwrap(),
             (1, 1)
         );
     }
@@ -692,7 +703,7 @@ mod tests {
                 source: Source::Posts,
                 ask: Ask::Latest,
                 max_items: 1,
-                most: sources::most_charged(1),
+                most: sources::POSTS_PRICE.most(1),
             }]
         );
     }

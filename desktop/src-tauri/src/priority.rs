@@ -61,8 +61,9 @@ pub struct Candidate {
     pub checked_at: Option<i64>,
     /// When its latest post Xsocial collected was posted; `None` if none.
     pub posted_at: Option<i64>,
-    /// Whether its latest post was looked up, however old (a fresh lead's first check), so a
-    /// lead with no post is known never to have posted rather than not yet looked at.
+    /// Whether its latest post of the last [`DORMANT_MS`] was looked up (a fresh lead's first
+    /// check), so a lead with no post is known not to have posted lately rather than not yet
+    /// looked at.
     pub looked_up: bool,
     /// Its posts in the last [`DORMANT_MS`] that Claude judged of high importance.
     pub high: u32,
@@ -77,7 +78,8 @@ pub struct Candidate {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Tier {
     /// Nothing known yet: no post collected and its latest never looked up. First, as one check
-    /// (its latest post, $0.002 at most) tells which tier it belongs to.
+    /// (its latest post of the last [`DORMANT_MS`], $0.00205 at most) tells which tier it belongs
+    /// to.
     Fresh,
     /// Posted within [`ACTIVE_MS`].
     Active,

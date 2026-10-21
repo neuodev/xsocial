@@ -238,8 +238,8 @@ impl<'a> Leads<'a> {
         rows.collect()
     }
 
-    /// Records that the lead's latest post was looked up at `at`, however old it was, so a lead
-    /// with no post since is known never to have posted (src/priority.rs, `Tier::Dormant`).
+    /// Records that the lead's latest post of the last 60 days was looked up at `at`, so a lead
+    /// with none is known not to have posted lately (src/priority.rs, `Tier::Dormant`).
     pub fn looked_up(&self, id: &str, at: i64) -> rusqlite::Result<()> {
         self.db.connection().execute(
             "UPDATE leads SET looked_up_at = ?2 WHERE id = ?1",

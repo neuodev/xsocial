@@ -69,7 +69,7 @@ function ByTier({ tiers }: { tiers: Tiers }) {
 			help={tiersHelp(tiers)}
 			notes={[
 				"A lead's tier comes from their latest post Xsocial collected. These are the tiers Runs and the Leads screen's tabs show, and the order a run checks your leads in: fresh first, dormant last.",
-				"Fresh means never checked: its first check asks for their latest post, which tells which tier it belongs to.",
+				"Fresh means never checked: its first check asks for their latest post of the last 60 days, which tells which tier it belongs to. With none, it's dormant.",
 				"Only posts count. Their comments, and likes they give to other people's posts, don't move a lead between tiers.",
 				"A run stops when its budget per run (Settings) is spent; the leads it did not reach go first in the next run. Until then, a lead not checked lately can show in a quieter tier than it is: Runs shows how much of each tier the budget reaches.",
 				"Only the leads on your list today are counted. Leads you removed are left out.",
