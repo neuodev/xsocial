@@ -165,6 +165,7 @@ pub fn run() {
             commands::feed,
             commands::status,
             commands::run_details,
+            commands::run_checks,
             commands::run_now,
             commands::check_for_update,
             commands::install_update,

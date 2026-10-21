@@ -558,13 +558,24 @@ pub struct SchedulePage {
 }
 
 /// A run with its report (src/report.rs: how far its budget went, by tier, and what it found)
-/// and its scrapes: per lead and source, what was found and how much was new, or why it failed.
+/// and how many scrapes it made, listed by run_checks: per lead and source, what was found and
+/// how much was new, or why it failed.
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RunDetails {
     pub run: Run,
     pub report: Report,
+    /// How many scrapes it made, each listed by run_checks a page at a time.
+    pub checks: u32,
+}
+
+/// A page of a run's scrapes, and the scrape the next page starts at (its id, to pass back as
+/// where to start); `None` after the last page.
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckPage {
     pub scrapes: Vec<Scrape>,
+    pub next: Option<String>,
 }
 
 /// The entries of a pasted list: one per line, or separated by spaces or commas, as from a
@@ -926,7 +937,8 @@ impl AppState {
         })
     }
 
-    /// A run, its report and its scrapes; `None` for an unknown id.
+    /// A run, its report and how many scrapes it made; `None` for an unknown id. The scrapes
+    /// themselves come a page at a time ([`Self::run_checks`]).
     pub fn run_details(&self, run_id: &str) -> Result<Option<RunDetails>, Error> {
         let Some(run) = self.db.runs().get(run_id)? else {
             return Ok(None);
@@ -935,8 +947,21 @@ impl AppState {
         Ok(Some(RunDetails {
             report: report::report(&run, &scrapes),
             run,
-            scrapes,
+            checks: u32::try_from(scrapes.len()).unwrap_or(u32::MAX),
         }))
+    }
+
+    /// A page of a run's scrapes, in the order they started: up to `limit`, from the scrape
+    /// `from` on (the first when `None`), with the one the next page starts at
+    /// (models::scrapes::Scrapes::page_for_run).
+    pub fn run_checks(
+        &self,
+        run_id: &str,
+        from: Option<&str>,
+        limit: u32,
+    ) -> Result<CheckPage, Error> {
+        let (scrapes, next) = self.db.scrapes().page_for_run(run_id, from, limit)?;
+        Ok(CheckPage { scrapes, next })
     }
 
     /// Starts a manual run in the background and returns at once. Fails straight away when it
@@ -2648,7 +2673,10 @@ pub mod tests {
         let details = app.run_details(&run.id).unwrap().unwrap();
 
         assert_eq!(details.run.id, run.id);
-        assert!(details.scrapes.is_empty());
+        assert_eq!(details.checks, 0);
+        let checks = app.run_checks(&run.id, None, 50).unwrap();
+        assert!(checks.scrapes.is_empty());
+        assert_eq!(checks.next, None);
         assert!(app.run_details("nope").unwrap().is_none());
     }
 
