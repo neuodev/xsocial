@@ -288,8 +288,32 @@ const EngagementDaySchema = z.strictObject({
 
 export type EngagementDay = z.infer<typeof EngagementDaySchema>;
 
-// Oldest first, today last.
-const AnalyticsSchema = z.strictObject({ days: z.array(EngagementDaySchema) });
+// The list of leads over the analytics' days (src-tauri/src/analytics/leads.rs), counting only the
+// leads on the list now.
+const LeadsAnalyticsSchema = z.strictObject({
+	// Each step keeps only the leads of the one before: on the list, then of those the active ones
+	// (posted or commented), then of those the ones the user engaged with (reacted, reposted or
+	// commented), then of those the ones that liked or replied to the user's comment.
+	funnel: z.strictObject({
+		listed: z.int(),
+		active: z.int(),
+		engaged: z.int(),
+		responded: z.int(),
+	}),
+	// Of the leads the user commented on, how many liked or replied to the comment.
+	comments: z.strictObject({ commented: z.int(), responded: z.int() }),
+	// Leads added and removed each week, Sunday to Saturday, by its Sunday ("2026-10-11"), oldest
+	// first, this week so far last.
+	weeks: z.array(z.strictObject({ start: z.string(), added: z.int(), removed: z.int() })),
+});
+
+export type LeadsAnalytics = z.infer<typeof LeadsAnalyticsSchema>;
+
+// `days` oldest first, today last.
+const AnalyticsSchema = z.strictObject({
+	days: z.array(EngagementDaySchema),
+	leads: LeadsAnalyticsSchema,
+});
 
 export type Analytics = z.infer<typeof AnalyticsSchema>;
 
