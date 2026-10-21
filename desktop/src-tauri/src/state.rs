@@ -270,6 +270,9 @@ pub struct Status {
 pub struct Analytics {
     pub days: Vec<analytics::Day>,
     pub leads: analytics::leads::Leads,
+    /// The leads on the list now in each tier, as a run would order them now (src/priority.rs):
+    /// the same tiers as the Runs screen and the Leads screen's tabs.
+    pub tiers: priority::Tiers,
 }
 
 /// What each run spent on Apify, against the run budget, and the research the agent ran, day by
@@ -923,7 +926,8 @@ impl AppState {
     /// How engagement went over the last `days` days (today included, the last): for each local
     /// day, the activities collected and what became of their proposals so far
     /// (src/analytics.rs); and the list of leads over the same days: how much of it was active,
-    /// was engaged with and responded, and its growth week by week (src/analytics/leads.rs).
+    /// was engaged with and responded, and its growth week by week (src/analytics/leads.rs); and
+    /// how many of the leads are in each tier now (src/priority.rs).
     pub fn analytics(&self, days: u32) -> Result<Analytics, Error> {
         let today = Local::now().date_naive();
         let first = today
@@ -935,6 +939,7 @@ impl AppState {
         Ok(Analytics {
             days: analytics::days(&collected, first, today, &Local),
             leads: analytics::leads::leads(&standings, today, &Local),
+            tiers: priority::Tiers::count(self.ranked()?.iter().map(|lead| lead.tier)),
         })
     }
 

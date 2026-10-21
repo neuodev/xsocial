@@ -8,23 +8,34 @@ import {
 	type Slice,
 } from "@xsocial/ui";
 
-import type { LeadsAnalytics } from "@/api";
+import { type Analytics, type LeadsAnalytics, TIERS, type Tier } from "@/api";
 import { rate, Section, type TileData, Tiles } from "@/components/analytics/section";
+import { TIER_LABELS } from "@/components/runs/tiers";
 import { calendarDay, count } from "@/format";
 
 type Funnel = LeadsAnalytics["funnel"];
 type Comments = LeadsAnalytics["comments"];
 type Week = LeadsAnalytics["weeks"][number];
+type Tiers = Analytics["tiers"];
 
-// How the list of leads is doing over the last `days` days (src-tauri/src/analytics/leads.rs):
-// how much of it is active and how much answers the user's comments, side by side; the funnel
-// from the list to the leads that responded; and how the list grows week by week. Each section
-// says in a sentence what it shows, with the numbers, and lists how it is counted.
-export function Leads({ leads, days }: { leads: LeadsAnalytics; days: number }) {
+// How the list of leads is doing (src-tauri/src/analytics/leads.rs): its leads by tier, as runs
+// order them now, and how much of it answers the user's comments over the last `days` days,
+// side by side; the funnel from the list to the leads that responded; and how the list grows
+// week by week. Each section says in a sentence what it shows, with the numbers, and lists how
+// it is counted.
+export function Leads({
+	leads,
+	tiers,
+	days,
+}: {
+	leads: LeadsAnalytics;
+	tiers: Tiers;
+	days: number;
+}) {
 	return (
 		<>
 			<div className="grid gap-4 lg:grid-cols-2">
-				<Active funnel={leads.funnel} days={days} />
+				<ByTier tiers={tiers} />
 				<Responded comments={leads.comments} days={days} />
 			</div>
 			<Steps funnel={leads.funnel} days={days} />
@@ -33,44 +44,69 @@ export function Leads({ leads, days }: { leads: LeadsAnalytics; days: number }) 
 	);
 }
 
-// How much of the list is active: the leads on it that posted or commented, against the quiet
-// ones.
-function Active({ funnel, days }: { funnel: Funnel; days: number }) {
-	const slices: Slice[] = [
-		{
-			name: "Active",
-			value: funnel.active,
-			tone: "link",
-			detail: `Posted or commented at least once in the last ${days} days`,
-		},
-		{
-			name: "Quiet",
-			value: funnel.listed - funnel.active,
-			tone: "mute",
-			detail: `Nothing of theirs collected in the last ${days} days`,
-		},
-	];
+// Each tier's colour: active, what the list is for, in the accent blue; fresh, not checked yet,
+// to notice; quiet and dormant fading out.
+const TIER_TONES: Record<Tier, Slice["tone"]> = {
+	fresh: "warning",
+	active: "link",
+	quiet: "mute",
+	dormant: "faint",
+};
+
+// The list by tier, as runs order it now and as Runs and the Leads screen's tabs name each tier:
+// fresh, active, quiet and dormant, with active's share in the ring's hole.
+function ByTier({ tiers }: { tiers: Tiers }) {
+	const slices: Slice[] = TIERS.map((tier) => ({
+		name: TIER_LABELS[tier].name,
+		value: tiers[tier],
+		tone: TIER_TONES[tier],
+		detail: TIER_LABELS[tier].detail,
+	}));
+	const listed = tiersTotal(tiers);
 	return (
 		<Section
-			title="Active leads"
-			help={`Of the ${leadsCount(funnel.listed)} on your list today, ${count(funnel.active)} posted or commented on LinkedIn in the last ${days} days.`}
+			title="Leads by tier"
+			help={tiersHelp(tiers)}
 			notes={[
-				`Active means Xsocial collected at least one post or comment of theirs from the last ${days} days. Quiet means it collected none.`,
-				"Each run, at 8am and 1pm, checks your leads one by one, each looking back to its last check however long ago, so nothing a lead posts between two checks is missed.",
-				"A run stops when its budget per run (Settings) is spent; the leads it did not reach go first in the next run. Until then, a lead not checked lately can show as quiet when it wasn't: Runs shows how much of each tier the budget reaches.",
-				"Comments count only while Collect comments is on in Settings. While it's off, only posts make a lead active.",
-				"Likes they give to other people's posts aren't collected, so they don't make a lead active.",
+				"A lead's tier comes from their latest post Xsocial collected. These are the tiers Runs and the Leads screen's tabs show, and the order a run checks your leads in: fresh first, dormant last.",
+				"Fresh means never checked: its first check asks for their latest post, which tells which tier it belongs to.",
+				"Only posts count. Their comments, and likes they give to other people's posts, don't move a lead between tiers.",
+				"A run stops when its budget per run (Settings) is spent; the leads it did not reach go first in the next run. Until then, a lead not checked lately can show in a quieter tier than it is: Runs shows how much of each tier the budget reaches.",
 				"Only the leads on your list today are counted. Leads you removed are left out.",
 			]}
 		>
 			<Donut
-				label={`Active leads: ${count(funnel.active)} of ${count(funnel.listed)}`}
+				label={`Leads by tier: ${count(tiers.active)} of ${count(listed)} active`}
 				slices={slices}
-				center={center(funnel.active, funnel.listed, "active")}
+				center={center(tiers.active, listed, "active")}
 				format={leadsCount}
 			/>
 		</Section>
 	);
+}
+
+// How many leads in all tiers: { fresh: 2, active: 167, quiet: 30, dormant: 1395 } → 1,594.
+function tiersTotal(tiers: Tiers): number {
+	return TIERS.reduce((total, tier) => total + tiers[tier], 0);
+}
+
+// The sentence under "Leads by tier", with the numbers; the leads never checked only when there
+// are some.
+//
+// | fresh, active, quiet, dormant | sentence                                                    |
+// | ----------------------------- | ----------------------------------------------------------- |
+// | 0, 167, 30, 1,397             | "Of the 1,594 leads on your list, 167 posted in the last 14 |
+// |                               | days."                                                      |
+// | 12, 167, 30, 1,385            | "Of the 1,594 leads on your list, 167 posted in the last 14 |
+// |                               | days. 12 haven't been checked yet."                         |
+// | 0, 0, 0, 0                    | "You have no leads on your list yet."                       |
+export function tiersHelp(tiers: Tiers): string {
+	const listed = tiersTotal(tiers);
+	if (listed === 0) return "You have no leads on your list yet.";
+	const posted = `Of the ${leadsCount(listed)} on your list, ${count(tiers.active)} posted in the last 14 days.`;
+	if (tiers.fresh === 0) return posted;
+	if (tiers.fresh === 1) return `${posted} 1 hasn't been checked yet.`;
+	return `${posted} ${count(tiers.fresh)} haven't been checked yet.`;
 }
 
 // How much of what the user commented on got an answer: of the leads whose posts or comments the
@@ -137,10 +173,10 @@ function Steps({ funnel, days }: { funnel: Funnel; days: number }) {
 			help="Follows your leads one step at a time: at each step, the band that goes on is the leads that made it, the one that stops is the leads that fell away."
 			notes={[
 				`Every step counts only the last ${days} days, and only the leads on your list today.`,
-				`Active means they had an activity in the last ${days} days.`,
+				`Had an activity means Xsocial collected a post or comment of theirs from the last ${days} days. It isn't the active tier of Leads by tier, which counts only posts of the last 14 days.`,
 				"Engaged means you had an engagement with one of their activities: a like, a repost or a comment. A like you took back doesn't count.",
 				"Responded means the lead responded to one of your comments with a like or a reply. Likes and reposts can't get a response, so only leads you commented on can reach this step.",
-				`A lead you commented on, whose activity is older than ${days} days, isn't active in this window, so the flow stops it at the second step. That's why the last step can be lower than in Leads who responded.`,
+				`A lead you commented on, whose activity is older than ${days} days, had no activity in this window, so the flow stops it at the second step. That's why the last step can be lower than in Leads who responded.`,
 			]}
 		>
 			<Funnel stages={stages} nodes={nodes} links={links} />
@@ -176,8 +212,8 @@ function Funnel({
 // that go on are in the accent blue, those that stop there in the faint grey.
 const STEPS = [
 	{ key: "listed", stage: 0, name: "On your list", tone: "link" },
-	{ key: "active", stage: 1, name: "Active", tone: "link" },
-	{ key: "quiet", stage: 1, name: "Not active", tone: "faint" },
+	{ key: "active", stage: 1, name: "Had an activity", tone: "link" },
+	{ key: "quiet", stage: 1, name: "No activity", tone: "faint" },
 	{ key: "engaged", stage: 2, name: "Engaged", tone: "link" },
 	{ key: "unengaged", stage: 2, name: "Not engaged", tone: "faint" },
 	{ key: "responded", stage: 3, name: "Responded", tone: "link" },
@@ -189,9 +225,9 @@ type StepKey = (typeof STEPS)[number]["key"];
 // The funnel as a flow: its stages, and the blocks and bands that hold leads; a block or band
 // with none is left out, as there is nothing to draw.
 //
-// For a list of 1,332, 167 active, 115 engaged and 14 responded:
-//   On your list → Active 167, On your list → Not active 1,165,
-//   Active → Engaged 115, Active → Not engaged 52,
+// For a list of 1,332, 167 with an activity, 115 engaged and 14 responded:
+//   On your list → Had an activity 167, On your list → No activity 1,165,
+//   Had an activity → Engaged 115, Had an activity → Not engaged 52,
 //   Engaged → Responded 14, Engaged → No response 101.
 // An empty list has no bands.
 export function funnelFlow(funnel: Funnel): {
