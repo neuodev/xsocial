@@ -5,10 +5,10 @@
 //! - comments:  https://apify.com/harvestapi/linkedin-profile-comments
 //! - reactions: https://apify.com/harvestapi/linkedin-profile-reactions
 //!
-//! Each bills per item it returns (about $2 per 1,000). A run asks each actor once for every lead
-//! at a time (the `query` of each item it returns says which lead it is for, [`profile`]), with
-//! two caps: the source's budget across the run (src/budget.rs), which Apify enforces, and
-//! [`max_items`] per lead, so one very active lead cannot use up the budget alone.
+//! A run asks an actor about one lead at a time ([`input`]), each actor run capped in items
+//! ([`max_items`]) and in dollars ([`most_charged`]), so what checking a lead can cost is known
+//! before it starts. Each actor bills per event ([`ITEM_USD`], [`NO_RESULT_USD`],
+//! [`START_USD`]): a lead who posted nothing new still costs $0.001.
 
 use chrono::{DateTime, SecondsFormat};
 use serde::Deserialize;
@@ -25,48 +25,81 @@ const HOUR_MS: i64 = 60 * 60 * 1000;
 /// the two daily runs (1pm to 8am, 19 hours), and is the comments actor's narrowest date filter.
 pub const RECENT_MS: i64 = 24 * HOUR_MS;
 
-/// How far back a scrape looks for a new lead, and the furthest any scrape looks.
+/// How far back a check looks for a lead known neither by a check nor by a post.
 pub const CATCH_UP_MS: i64 = 72 * HOUR_MS;
 
 /// How far before the last successful scrape a window starts, so an activity posted while that
 /// scrape was running is not missed.
 const OVERLAP_MS: i64 = HOUR_MS;
 
+/// What HarvestAPI's actors charge, in US dollars, per event: each item returned (a post or a
+/// comment), each profile that returned none, and each actor run started, as Apify's pricing for
+/// them says (an Apify run's `chargedEventCounts`: `post`, `no-result`, `apify-actor-start`).
+pub const ITEM_USD: f64 = 0.002;
+pub const NO_RESULT_USD: f64 = 0.001;
+pub const START_USD: f64 = 0.000_05;
+
 /// The period one scrape collects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Window {
     /// Its start, in milliseconds; it ends now.
     pub since: i64,
-    /// Longer than a day (a new lead, or one not collected for a while), so the scrape may
-    /// return more and gets the larger item caps.
+    /// Longer than a day (a lead not checked for a while), so the scrape may return more and
+    /// gets the larger item caps.
     pub wide: bool,
 }
 
-/// The period to collect for a source of a lead, from when that source last succeeded for them.
+/// What a scrape asks an actor for about one lead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    /// The lead's latest post, however old: a fresh lead's first check, which tells whether and
+    /// when it posts (src/priority.rs).
+    Latest,
+    /// What the lead did in the window.
+    Since(Window),
+}
+
+/// The period to collect for a lead, from what is known of it: when it was last checked
+/// successfully, else when its latest post Xsocial has was posted, else the last three days.
+/// However long ago, so nothing a lead did between two checks is skipped.
 ///
-/// It starts an hour before the last success, so each activity is billed about once however
-/// often the monitor runs (the 1pm run looks back 6 hours, not a whole day again):
+/// It starts an hour before the last check, so each activity is billed about once however often
+/// runs come (the 1pm run looks back 6 hours, not a whole day again):
 ///
-/// | last success          | window                                   |
-/// | --------------------- | ---------------------------------------- |
-/// | never (a new lead)    | the last 72 hours, wide                  |
-/// | 5 hours ago           | the last 6 hours (from 1h before)        |
-/// | 19 hours ago          | the last 20 hours                        |
-/// | 30 hours ago          | the last 31 hours, wide                  |
-/// | 5 days ago            | the last 72 hours, wide                  |
+/// | last check   | latest post | window                              |
+/// | ------------ | ----------- | ----------------------------------- |
+/// | 5 hours ago  | any         | the last 6 hours (from 1h before)   |
+/// | 19 hours ago | any         | the last 20 hours                   |
+/// | 30 hours ago | any         | the last 31 hours, wide             |
+/// | 6 days ago   | any         | the last 6 days and an hour, wide   |
+/// | never        | 4 days ago  | from that post on, wide             |
+/// | never        | none        | the last 72 hours, wide             |
 ///
-/// The last rows cover a computer that was off: a strict day would miss what happened while it
-/// was. Only the posts actor takes an exact date; the comments actor gets the last 24 hours, or
-/// the last week for a wide window ([`input`]), and [`read`] drops what is older than `since`.
-pub fn window(last_success: Option<i64>, now: i64) -> Window {
-    let since = match last_success {
-        None => now - CATCH_UP_MS,
-        Some(last) => (last - OVERLAP_MS).max(now - CATCH_UP_MS),
+/// Only the posts actor takes an exact date; the comments actor gets the narrowest of "24h",
+/// "week" and "month" that covers it ([`input`]), and [`read`] drops what is older than `since`.
+pub fn window(checked_at: Option<i64>, posted_at: Option<i64>, now: i64) -> Window {
+    let since = match (checked_at, posted_at) {
+        (Some(checked), _) => checked - OVERLAP_MS,
+        (None, Some(posted)) => posted,
+        (None, None) => now - CATCH_UP_MS,
     };
     Window {
         since,
         wide: since < now - RECENT_MS,
     }
+}
+
+/// The most one scrape asking for at most `max_items` can be charged, in US dollars: its start,
+/// and either that many items or, with none, the charge for a profile without results. The cap
+/// a scrape's actor run is given, and what a run sets aside from the day's budget for it.
+///
+/// | max items | most charged                      |
+/// | --------- | --------------------------------- |
+/// | 1         | $0.00005 + 1 × $0.002 = $0.00205  |
+/// | 15        | $0.00005 + 15 × $0.002 = $0.03005 |
+/// | 0         | $0.00005 + $0.001 = $0.00105      |
+pub fn most_charged(max_items: u32) -> f64 {
+    START_USD + (f64::from(max_items) * ITEM_USD).max(NO_RESULT_USD)
 }
 
 /// One item an actor returned, read as an activity, and the lead's name and profile picture if
@@ -105,16 +138,19 @@ pub fn actor(source: Source) -> &'static str {
     }
 }
 
-/// The most items one lead may return in one run, so one very active lead cannot use up the
-/// run's budget alone. The actors filter by date, so most leads return far fewer, and an
-/// inactive one none at all; someone more active than the cap has their oldest activity in the
-/// window cut.
+/// The most items one scrape may return, so one very active lead cannot use up the day's budget
+/// alone. The actors filter by date, so most leads return far fewer, and an inactive one none at
+/// all; someone more active than the cap has their oldest activity in the window cut.
 ///
-/// | window        | posts | comments, reactions |
-/// | ------------- | ----- | ------------------- |
-/// | up to a day   | 15    | 10                  |
-/// | wide (to 72h) | 30    | 25                  |
-pub fn max_items(source: Source, window: Window) -> u32 {
+/// | ask             | posts | comments, reactions |
+/// | --------------- | ----- | ------------------- |
+/// | latest          | 1     | 1                   |
+/// | up to a day     | 15    | 10                  |
+/// | wide            | 30    | 25                  |
+pub fn max_items(source: Source, ask: Ask) -> u32 {
+    let Ask::Since(window) = ask else {
+        return 1;
+    };
     match (source, window.wide) {
         (Source::Posts, false) => 15,
         (Source::Posts, true) => 30,
@@ -123,29 +159,49 @@ pub fn max_items(source: Source, window: Window) -> u32 {
     }
 }
 
-/// The actor's input for the activity of `profiles` in `window`, each capped at [`max_items`].
-/// The posts actor takes the window's exact start; the comments actor only knows "24h", "week"
-/// and "month", so it gets the narrowest that covers the window, and [`read`] drops the rest.
+/// The actor's input for one lead's `profile`, capped at [`max_items`], `now` in milliseconds.
+/// The posts actor takes the window's exact start, or none for the latest post; the comments
+/// actor only knows "24h", "week" and "month", so it gets the narrowest that covers the window,
+/// and [`read`] drops the rest.
 ///
-/// | source    | window       | date filter                                     |
-/// | --------- | ------------ | ----------------------------------------------- |
-/// | posts     | any          | `postedLimitDate`: "2026-10-11T07:00:00.000Z"   |
-/// | comments  | up to a day  | `postedLimit`: "24h"                            |
-/// | comments  | wide         | `postedLimit`: "week" (a window is at most 72h) |
-pub fn input(source: Source, profiles: &[&str], window: Window) -> Value {
-    let posted_limit = if window.wide { "week" } else { "24h" };
-    match source {
-        Source::Posts => json!({
-            "targetUrls": profiles,
-            "maxPosts": max_items(source, window),
+/// | source    | ask                 | date filter                                     |
+/// | --------- | ------------------- | ----------------------------------------------- |
+/// | posts     | latest              | none, `maxPosts`: 1                             |
+/// | posts     | since               | `postedLimitDate`: "2026-10-11T07:00:00.000Z"   |
+/// | comments  | since, up to a day  | `postedLimit`: "24h"                            |
+/// | comments  | since, up to a week | `postedLimit`: "week"                           |
+/// | comments  | since, longer       | `postedLimit`: "month"                          |
+/// | comments  | latest              | `postedLimit`: "month", `maxItems`: 1           |
+pub fn input(source: Source, profile: &str, ask: Ask, now: i64) -> Value {
+    let max = max_items(source, ask);
+    match (source, ask) {
+        (Source::Posts, Ask::Latest) => json!({ "targetUrls": [profile], "maxPosts": max }),
+        (Source::Posts, Ask::Since(window)) => json!({
+            "targetUrls": [profile],
+            "maxPosts": max,
             "postedLimitDate": iso(window.since),
         }),
-        Source::Comments | Source::Reactions => json!({
-            "profiles": profiles,
-            "maxItems": max_items(source, window),
-            "postedLimit": posted_limit,
+        (Source::Comments | Source::Reactions, _) => json!({
+            "profiles": [profile],
+            "maxItems": max,
+            "postedLimit": posted_limit(ask, now),
         }),
     }
+}
+
+// The comments actor's narrowest date filter that covers what is asked.
+fn posted_limit(ask: Ask, now: i64) -> &'static str {
+    let Ask::Since(window) = ask else {
+        return "month";
+    };
+    let span = now - window.since;
+    if span <= RECENT_MS {
+        return "24h";
+    }
+    if span <= 7 * RECENT_MS {
+        return "week";
+    }
+    "month"
 }
 
 /// The lead an item is for, as the canonical profile link (models::leads::canonical_url): the
@@ -678,40 +734,50 @@ mod tests {
     }
 
     #[test]
-    fn looks_back_three_days_for_a_new_lead_and_one_for_a_known_one() {
+    fn looks_back_to_the_last_check_however_long_ago() {
         let now = 1_000 * HOUR_MS;
         let ago = |hours: i64| now - hours * HOUR_MS;
+        let window_since = |checked, posted| window(checked, posted, now);
 
         assert_eq!(
-            window(None, now),
-            Window {
-                since: ago(72),
-                wide: true
-            }
-        );
-        assert_eq!(
-            window(Some(ago(5)), now),
+            window_since(Some(ago(5)), None),
             Window {
                 since: ago(6),
                 wide: false
             }
         );
         assert_eq!(
-            window(Some(ago(19)), now),
+            window_since(Some(ago(19)), Some(ago(100))),
             Window {
                 since: ago(20),
                 wide: false
             }
         );
         assert_eq!(
-            window(Some(ago(30)), now),
+            window_since(Some(ago(30)), None),
             Window {
                 since: ago(31),
                 wide: true
             }
         );
+        // Six days off: all six days, not the last three.
         assert_eq!(
-            window(Some(ago(5 * 24)), now),
+            window_since(Some(ago(6 * 24)), None),
+            Window {
+                since: ago(6 * 24 + 1),
+                wide: true
+            }
+        );
+        // Never checked, but a post of theirs is known: from that post on.
+        assert_eq!(
+            window_since(None, Some(ago(4 * 24))),
+            Window {
+                since: ago(4 * 24),
+                wide: true
+            }
+        );
+        assert_eq!(
+            window_since(None, None),
             Window {
                 since: ago(72),
                 wide: true
@@ -720,32 +786,59 @@ mod tests {
     }
 
     #[test]
-    fn asks_each_actor_for_every_lead_at_once() {
-        let wide = Window {
-            since: POSTED,
-            wide: true,
+    fn caps_what_a_scrape_can_be_charged() {
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+
+        assert!(close(most_charged(1), 0.002_05));
+        assert!(close(most_charged(15), 0.030_05));
+        assert!(close(most_charged(0), 0.001_05));
+    }
+
+    #[test]
+    fn asks_each_actor_about_one_lead() {
+        let now = POSTED + 40 * 24 * HOUR_MS;
+        let since = |days: i64, wide| {
+            Ask::Since(Window {
+                since: now - days * 24 * HOUR_MS,
+                wide,
+            })
         };
-        let day = Window {
-            since: POSTED,
-            wide: false,
-        };
-        let other = "https://www.linkedin.com/in/john-roe";
         assert_eq!(
-            input(Source::Posts, &[LEAD, other], wide),
+            input(
+                Source::Posts,
+                LEAD,
+                Ask::Since(Window {
+                    since: POSTED,
+                    wide: true
+                }),
+                now
+            ),
             json!({
-                "targetUrls": [LEAD, other],
+                "targetUrls": [LEAD],
                 "maxPosts": 30,
                 "postedLimitDate": "2025-07-09T21:53:51.291Z",
             })
         );
-        assert_eq!(input(Source::Posts, &[LEAD], day)["maxPosts"], json!(15));
         assert_eq!(
-            input(Source::Reactions, &[LEAD], wide),
+            input(Source::Posts, LEAD, since(0, false), now)["maxPosts"],
+            json!(15)
+        );
+        // A fresh lead: its latest post, however old.
+        assert_eq!(
+            input(Source::Posts, LEAD, Ask::Latest, now),
+            json!({ "targetUrls": [LEAD], "maxPosts": 1 })
+        );
+        assert_eq!(
+            input(Source::Comments, LEAD, since(0, false), now),
+            json!({ "profiles": [LEAD], "maxItems": 10, "postedLimit": "24h" })
+        );
+        assert_eq!(
+            input(Source::Reactions, LEAD, since(5, true), now),
             json!({ "profiles": [LEAD], "maxItems": 25, "postedLimit": "week" })
         );
         assert_eq!(
-            input(Source::Comments, &[LEAD, other], day),
-            json!({ "profiles": [LEAD, other], "maxItems": 10, "postedLimit": "24h" })
+            input(Source::Comments, LEAD, since(10, true), now)["postedLimit"],
+            json!("month")
         );
         assert_eq!(
             actor(Source::Comments),

@@ -46,6 +46,10 @@ pub struct Run {
     /// manual run.
     pub slot: Option<String>,
     pub status: Status,
+    /// How many leads it set out to check: every lead on the list when it started. It checks
+    /// them in order until the day's budget is spent, so those it did not reach are this less its
+    /// scrapes of posts. `None` for the runs before runs checked leads one by one.
+    pub planned: Option<i64>,
     pub started_at: i64,
     pub finished_at: Option<i64>,
 }
@@ -57,6 +61,7 @@ impl Run {
             trigger: row.get("trigger")?,
             slot: row.get("slot")?,
             status: row.get("status")?,
+            planned: row.get("planned")?,
             started_at: row.get("started_at")?,
             finished_at: row.get("finished_at")?,
         })
@@ -83,6 +88,15 @@ impl<'a> Runs<'a> {
             params![new_id(), trigger, slot, now()],
             Run::from_row,
         )
+    }
+
+    /// Records how many leads the run sets out to check, once it has listed them.
+    pub fn set_planned(&self, id: &str, planned: i64) -> rusqlite::Result<()> {
+        self.db.connection().execute(
+            "UPDATE runs SET planned = ?2 WHERE id = ?1",
+            params![id, planned],
+        )?;
+        Ok(())
     }
 
     /// Ends a running run with its outcome. False when no running run has this id (it already

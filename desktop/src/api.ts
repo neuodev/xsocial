@@ -133,6 +133,10 @@ export const RunSchema = z.strictObject({
 	trigger: z.enum(["scheduled", "manual"]),
 	slot: z.string().nullable(),
 	status: z.enum(RUN_STATUSES),
+	// How many leads it set out to check; those it did not reach before the day's budget was
+	// spent are this less its scrapes of posts. Null for the runs before runs checked leads one by
+	// one.
+	planned: z.int().nullable(),
 	startedAt: z.int(),
 	finishedAt: z.int().nullable(),
 });
@@ -451,6 +455,9 @@ export const ScrapeSchema = z.strictObject({
 	found: z.int().nullable(),
 	added: z.int().nullable(),
 	error: z.string().nullable(),
+	// What Apify charged for it, in US dollars; null for the scrapes of a run shared by every
+	// lead, and until Apify says.
+	costUsd: z.number().min(0).nullable(),
 	startedAt: z.int(),
 	finishedAt: z.int().nullable(),
 });

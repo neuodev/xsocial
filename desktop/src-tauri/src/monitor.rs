@@ -1,21 +1,27 @@
-//! A monitor run: every lead's posts, and their comments when turned on in Settings, since the
-//! last run (or the last three days for a new lead: sources::window), collected through Apify,
-//! deduplicated into the database. The scheduler (src/scheduler.rs) starts one at 8am and 1pm;
-//! the window's "Run now" button starts one on demand.
+//! A monitor run: checks the leads one by one, in the order src/priority.rs gives them, until the
+//! day's budget in US dollars is spent, and stores what each check collects, deduplicated. The
+//! scheduler (src/scheduler.rs) starts one at 8am and 1pm; the window's "Run now" button starts
+//! one on demand.
 //!
-//! Each source is one Apify actor run for every lead at once, capped at the source's budget
-//! (src/budget.rs), so what a run costs is known before it starts, however many leads there are:
+//! Each lead gets an Apify actor run of its own for each source (its posts; its comments too
+//! when turned on in Settings), so a check either reaches its lead or fails on its own, and is
+//! capped at what it can cost (sources::most_charged). A few run at once ([`AT_ONCE`]):
 //!
 //! ```text
-//! run ─┬─ posts:    leads not collected for a day (oldest first) ─▶ the rest, with what is left
-//! │    └─ comments: the same, if turned on, at the same time
-//! └─ one scrape row per lead and source, and one usage row per source
+//! run ─┬─ order the leads: fresh, active, quiet, dormant; then turn, importance, tags
+//!      ├─ for each in turn, while the day's budget affords its most: check it (8 at a time)
+//!      │    └─ fresh: its latest post, however old; else what it did since its last check
+//!      └─ the leads the budget did not reach wait, untouched, for the next run
 //! ```
+//!
+//! The budget is shared, first come first served, by every run of the day: a run spends what is
+//! left of it after the day's earlier runs.
 
-use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
+use chrono::{Local, NaiveTime};
 use serde_json::Value;
 use tokio::sync::Mutex;
 use tokio::task::JoinSet;
@@ -25,16 +31,30 @@ use crate::db::{Database, now};
 use crate::models::leads::Lead;
 use crate::models::runs::{Run, Status};
 use crate::models::scrapes::{Scrape, Source};
-use crate::models::usage::Spent;
-use crate::sources::{self, Read, Window};
+use crate::priority::{self, Candidate, Tier};
+use crate::schedule;
+use crate::sources::{self, Ask, Read};
+
+/// How many leads are checked at once: enough that a run over a thousand leads takes minutes,
+/// not hours, and few enough to stay well inside Apify's limit on runs at once (each takes 256
+/// MB of an account's memory).
+pub const AT_ONCE: usize = 8;
+
+/// How long one lead's actor run may take before Apify stops it: one profile is done in
+/// seconds, so a minute's worth is a stuck run, not a slow one.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+/// How often, at most, a run tells the window it changed while it checks leads, so a thousand
+/// checks do not make it reload a thousand times.
+const TELL_EVERY: Duration = Duration::from_secs(5);
 
 /// Runs the monitor, one run at a time.
 pub struct Monitor {
     db: Arc<Database>,
     /// Held for the length of a run, so a manual run cannot overlap a scheduled one.
     lock: Mutex<()>,
-    /// Told whenever a run changes what the window shows: a run starting or ending, a scrape
-    /// finishing.
+    /// Told whenever a run changes what the window shows: a run starting or ending, leads being
+    /// checked.
     changed: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -76,21 +96,30 @@ impl Monitor {
         }
     }
 
-    /// Runs the monitor over every lead, at `slot` for a scheduled run or `None` for a manual
-    /// one, and returns the finished run. Fails to start, recording nothing, when there is no
-    /// token, no lead, or a run already in progress; once started, a failing scrape is recorded
-    /// on the run (`partial` or `failed`) instead of ending it.
+    /// Runs the monitor, at `slot` for a scheduled run or `None` for a manual one, and returns
+    /// the finished run. Fails to start, recording nothing, when there is no token, no lead, or
+    /// a run already in progress; once started, a failing check is recorded on the run
+    /// (`partial` or `failed`) instead of ending it. Leads the budget did not reach are not
+    /// failures: the run's `planned` says how many it set out to check.
     pub async fn run(&self, slot: Option<&str>) -> Result<Run, NotStarted> {
         let Ok(_guard) = self.lock.try_lock() else {
             return Err(NotStarted::AlreadyRunning);
         };
         let inputs = self.inputs()?;
+        // Ordered before the run starts: once started, a run must reach its end, or it would
+        // stay "running" until the next launch.
+        let started = now();
+        let ordered = priority::order(
+            self.db.leads().candidates(started)?,
+            &self.ranked_tags()?,
+            started,
+            &Local,
+        );
 
         let run = self.db.runs().start(slot)?;
         (self.changed)();
-        let succeeded = self.scrape_all(&run, inputs).await;
-        let status = outcome(succeeded);
-        self.db.runs().finish(&run.id, status)?;
+        let checked = self.check_all(&run, inputs, ordered, started).await;
+        self.db.runs().finish(&run.id, outcome(checked))?;
         (self.changed)();
 
         let finished = self.db.runs().get(&run.id)?;
@@ -112,8 +141,8 @@ impl Monitor {
         self.inputs().map(|_| ())
     }
 
-    // What a run needs: the Apify token, at least one lead, and each source to collect with its
-    // budget: posts always, comments when turned on in Settings.
+    // What a run needs: the Apify token, at least one lead, the sources to collect (posts
+    // always, comments when turned on in Settings) and the day's budget.
     fn inputs(&self) -> Result<Inputs, NotStarted> {
         let Some(token) = self.db.settings().apify_token()? else {
             return Err(NotStarted::NoToken);
@@ -122,290 +151,300 @@ impl Monitor {
         if leads.is_empty() {
             return Err(NotStarted::NoLeads);
         }
-        let comments = self.db.settings().collect_comments()?;
-        let sources = Source::ALL
-            .into_iter()
-            .filter(|source| *source != Source::Comments || comments)
-            .map(|source| Ok((source, self.db.settings().budget(source)?)))
-            .collect::<rusqlite::Result<_>>()?;
+        let mut sources = vec![Source::Posts];
+        if self.db.settings().collect_comments()? {
+            sources.push(Source::Comments);
+        }
+        let budget_usd = f64::from(self.db.settings().daily_budget_cents()?) / 100.0;
         Ok(Inputs {
             token,
             leads,
             sources,
+            budget_usd,
         })
     }
 
-    // Collects every source at once, each in its own task, and returns whether each lead's
-    // scrape succeeded.
-    async fn scrape_all(&self, run: &Run, inputs: Inputs) -> Vec<bool> {
-        let apify = Arc::new(Apify::new(inputs.token));
-        let leads = Arc::new(inputs.leads);
-        let mut tasks = JoinSet::new();
+    // Checks the `ordered` leads while the day's budget affords each one's most, AT_ONCE at a
+    // time, and returns whether each check succeeded.
+    async fn check_all(
+        &self,
+        run: &Run,
+        inputs: Inputs,
+        ordered: Vec<Candidate>,
+        started: i64,
+    ) -> Vec<bool> {
+        // Only the run's report loses it if it cannot be written.
+        let _ = self.db.runs().set_planned(&run.id, count(ordered.len()));
 
-        for (source, budget) in inputs.sources {
-            let (db, apify, leads, run_id) = (
-                self.db.clone(),
-                apify.clone(),
-                leads.clone(),
-                run.id.clone(),
-            );
-            tasks.spawn(async move {
-                let source = Collect {
-                    db: &db,
-                    apify: &apify,
-                    run_id: &run_id,
-                    source,
-                    budget,
-                };
-                source.all(&leads).await
-            });
-        }
-
+        let apify = Arc::new(Apify::with_timeout(inputs.token, CHECK_TIMEOUT));
+        // If what the day spent cannot be read, the budget counts as spent: the safe side.
+        let spent = self
+            .db
+            .scrapes()
+            .spent_since(day_start())
+            .unwrap_or(inputs.budget_usd);
+        let mut purse = Purse {
+            budget: inputs.budget_usd,
+            spent,
+            held: 0.0,
+        };
+        let mut tasks: JoinSet<Checked> = JoinSet::new();
         let mut succeeded = Vec::new();
-        while let Some(result) = tasks.join_next().await {
-            // A task that panicked counts as one failed scrape; its rows stay "running" until the
-            // next launch fails them.
-            succeeded.extend(result.unwrap_or_else(|_| vec![false]));
-            (self.changed)();
+        let mut told = Instant::now();
+
+        for candidate in ordered {
+            let Some(lead) = inputs
+                .leads
+                .iter()
+                .find(|lead| lead.id == candidate.lead_id)
+            else {
+                continue;
+            };
+            let plans = plan(&candidate, &inputs.sources, started);
+            let most: f64 = plans.iter().map(|plan| plan.most).sum();
+            // Waits for a free place, then for checks under way to settle while the budget
+            // cannot afford this one: what they hold is their most, and they usually cost far
+            // less.
+            while tasks.len() >= AT_ONCE || (!purse.affords(most) && !tasks.is_empty()) {
+                let Some(done) = tasks.join_next().await else {
+                    break;
+                };
+                succeeded.extend(purse.settle(done));
+                self.tell(&mut told);
+            }
+            if !purse.affords(most) {
+                break;
+            }
+            purse.held += most;
+            let check = Check {
+                db: self.db.clone(),
+                apify: apify.clone(),
+                run_id: run.id.clone(),
+                lead: lead.clone(),
+                plans,
+                now: started,
+            };
+            tasks.spawn(check.run());
+        }
+        while let Some(done) = tasks.join_next().await {
+            succeeded.extend(purse.settle(done));
+            self.tell(&mut told);
         }
         succeeded
+    }
+
+    // The ids of the tags the user ranked, the highest first.
+    fn ranked_tags(&self) -> rusqlite::Result<Vec<String>> {
+        let mut ranked: Vec<(u32, String)> = self
+            .db
+            .tags()
+            .list()?
+            .into_iter()
+            .filter_map(|tag| Some((tag.priority?, tag.id)))
+            .collect();
+        ranked.sort();
+        Ok(ranked.into_iter().map(|(_, id)| id).collect())
+    }
+
+    // Tells the window the run changed, at most every TELL_EVERY.
+    fn tell(&self, told: &mut Instant) {
+        if told.elapsed() < TELL_EVERY {
+            return;
+        }
+        (self.changed)();
+        *told = Instant::now();
     }
 }
 
 // What `Monitor::inputs` gathers for a run.
 struct Inputs {
     token: String,
+    /// The leads on the list, to find each one the order names.
     leads: Vec<Lead>,
-    /// Each source to collect, with its budget in items.
-    sources: Vec<(Source, u32)>,
+    sources: Vec<Source>,
+    /// What all runs may spend a day, in US dollars.
+    budget_usd: f64,
 }
 
-// One lead in one source of a run: its scrape row and the period to collect.
-struct Planned {
-    lead: Lead,
-    scrape: Scrape,
-    window: Window,
-    /// When this source last succeeded for the lead; `None` for a new lead.
-    last: Option<i64>,
+/// What a run may still spend of the day's budget, in US dollars: what the day's checks cost so
+/// far, and what the checks under way hold, each its most until Apify says what it charged.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Purse {
+    budget: f64,
+    spent: f64,
+    held: f64,
 }
 
-// What one actor run over a group of leads returned.
-struct Batch {
-    returned: i64,
-    active: i64,
-    cost_usd: Option<f64>,
-}
-
-// Collecting one source of one run, for every lead, within its budget.
-struct Collect<'a> {
-    db: &'a Database,
-    apify: &'a Apify,
-    run_id: &'a str,
-    source: Source,
-    budget: u32,
-}
-
-impl Collect<'_> {
-    // Plans each lead's window, asks Apify for the leads not collected for a day first (oldest
-    // first, so leads a budget did not reach go first next time), then for the rest with what
-    // is left of the budget, and records the usage. Returns whether each lead's scrape succeeded.
-    //
-    // For example, a budget of 100 over 990 leads collected this morning and 10 new ones: the
-    // 10 new ones go first, with the last 72 hours; if they return 30 items, the 990 others share
-    // the 70 left, with the hours since the morning run.
-    async fn all(&self, leads: &[Lead]) -> Vec<bool> {
-        let (wide, recent): (Vec<Planned>, Vec<Planned>) = self
-            .plan(leads)
-            .into_iter()
-            .partition(|planned| planned.window.wide);
-
-        let mut succeeded = Vec::new();
-        let mut batches = Vec::new();
-        for group in [wide, recent] {
-            if group.is_empty() {
-                continue;
-            }
-            let returned: i64 = batches.iter().map(|batch: &Batch| batch.returned).sum();
-            let left = u32::try_from(i64::from(self.budget) - returned).unwrap_or(0);
-            if left == 0 {
-                succeeded.extend(group.iter().map(|planned| self.not_reached(planned)));
-                continue;
-            }
-            let (outcomes, batch) = self.batch(&group, left).await;
-            succeeded.extend(outcomes);
-            batches.extend(batch);
-        }
-
-        self.record(leads.len(), &batches);
-        succeeded
+impl Purse {
+    /// Whether a check costing at most `most` fits in what is left.
+    ///
+    /// | budget | spent | held  | most  | affords |
+    /// | ------ | ----- | ----- | ----- | ------- |
+    /// | 2.00   | 1.50  | 0.24  | 0.03  | yes     |
+    /// | 2.00   | 1.98  | 0.00  | 0.03  | no      |
+    /// | 2.00   | 1.97  | 0.00  | 0.03  | yes     |
+    fn affords(&self, most: f64) -> bool {
+        // A hair of tolerance, so $1.97 + $0.03 is not refused for floating-point dust.
+        self.spent + self.held + most <= self.budget + 1e-9
     }
 
-    // Each lead's scrape row and window, the leads collected longest ago first. A lead whose
-    // row cannot be written is left out of the run; if its last success cannot be read, the
-    // wide window is the safe side.
-    fn plan(&self, leads: &[Lead]) -> Vec<Planned> {
-        let started = now();
-        let mut planned: Vec<Planned> = leads
-            .iter()
-            .filter_map(|lead| {
-                let last = self
-                    .db
-                    .scrapes()
-                    .last_success(&lead.id, self.source)
-                    .ok()
-                    .flatten();
-                let scrape = self
-                    .db
-                    .scrapes()
-                    .start(self.run_id, &lead.id, self.source)
-                    .ok()?;
-                Some(Planned {
-                    lead: lead.clone(),
-                    scrape,
-                    window: sources::window(last, started),
-                    last,
-                })
-            })
-            .collect();
-        // `None` sorts before any `Some`: new leads first, then the longest since collected.
-        planned.sort_by_key(|planned| planned.last);
-        planned
-    }
-
-    // One actor run over `group`, at most `max` items, its items stored lead by lead. Returns
-    // whether each lead's scrape succeeded, and what the run returned (`None` when it failed).
-    async fn batch(&self, group: &[Planned], max: u32) -> (Vec<bool>, Option<Batch>) {
-        // The group shares one window, from its earliest lead's start; each lead's items are
-        // still kept from its own start only (`store`).
-        let window = Window {
-            since: group
-                .iter()
-                .map(|planned| planned.window.since)
-                .min()
-                .unwrap_or_else(now),
-            wide: group.iter().any(|planned| planned.window.wide),
+    /// Frees what a finished check held and counts what it was charged; returns whether each of
+    /// its scrapes succeeded.
+    fn settle(&mut self, done: Result<Checked, tokio::task::JoinError>) -> Vec<bool> {
+        let Ok(checked) = done else {
+            // A check that panicked: its hold stays counted as spent, the safe side, and it is
+            // one failed scrape. Its rows stay "running" until the next launch fails them.
+            return vec![false];
         };
-        let profiles: Vec<&str> = group
-            .iter()
-            .map(|planned| planned.lead.linkedin_url.as_str())
-            .collect();
-        let input = sources::input(self.source, &profiles, window);
+        self.held -= checked.held;
+        self.spent += checked.charged;
+        checked.succeeded
+    }
+}
+
+/// One scrape of a check: a source, what to ask of it, at most how many items, and at most what
+/// it can cost.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Plan {
+    source: Source,
+    ask: Ask,
+    max_items: u32,
+    most: f64,
+}
+
+/// What to ask about a lead at `now`: a fresh one, its latest post alone (its comments wait
+/// until it is known); any other, each source since its last check (sources::window). The
+/// comments look back as far as the posts: a lead's check is one moment for both.
+///
+/// | tier  | sources          | plans                                            |
+/// | ----- | ---------------- | ------------------------------------------------ |
+/// | fresh | posts, comments  | posts: latest (1 item)                            |
+/// | other | posts            | posts: since the last check (15 or 30 items)     |
+/// | other | posts, comments  | posts and comments: since the last check         |
+fn plan(candidate: &Candidate, sources: &[Source], now: i64) -> Vec<Plan> {
+    let with = |source: Source, ask: Ask| {
+        let max_items = sources::max_items(source, ask);
+        Plan {
+            source,
+            ask,
+            max_items,
+            most: sources::most_charged(max_items),
+        }
+    };
+    if priority::tier(candidate, now) == Tier::Fresh {
+        return vec![with(Source::Posts, Ask::Latest)];
+    }
+    let window = sources::window(candidate.checked_at, candidate.posted_at, now);
+    sources
+        .iter()
+        .map(|source| with(*source, Ask::Since(window)))
+        .collect()
+}
+
+/// What a finished check returns to the run: whether each of its scrapes succeeded, what it
+/// held of the budget, and what Apify charged for it.
+struct Checked {
+    succeeded: Vec<bool>,
+    held: f64,
+    charged: f64,
+}
+
+/// One lead's check, run as a task of its own.
+struct Check {
+    db: Arc<Database>,
+    apify: Arc<Apify>,
+    run_id: String,
+    lead: Lead,
+    plans: Vec<Plan>,
+    now: i64,
+}
+
+impl Check {
+    async fn run(self) -> Checked {
+        let held = self.plans.iter().map(|plan| plan.most).sum();
+        let mut succeeded = Vec::new();
+        let mut charged = 0.0;
+        for plan in &self.plans {
+            let (ok, cost) = self.scrape(plan).await;
+            succeeded.push(ok);
+            charged += cost;
+        }
+        Checked {
+            succeeded,
+            held,
+            charged,
+        }
+    }
+
+    // One source of the lead: an actor run capped at the plan's items and cost, its items
+    // stored. Returns whether it succeeded and what it cost, in US dollars: what Apify said, or
+    // its most when Apify did not say or the run failed, the safe side for the budget.
+    async fn scrape(&self, plan: &Plan) -> (bool, f64) {
+        let scrapes = self.db.scrapes();
+        let Ok(scrape) = scrapes.start(&self.run_id, &self.lead.id, plan.source) else {
+            return (false, 0.0);
+        };
+        let input = sources::input(plan.source, &self.lead.linkedin_url, plan.ask, self.now);
         let finished = self
             .apify
-            .run(sources::actor(self.source), &input, max, |apify_run_id| {
-                for planned in group {
+            .run(
+                sources::actor(plan.source),
+                &input,
+                plan.max_items,
+                Some(plan.most),
+                |apify_run_id| {
                     // Only for looking the run up later; losing it loses nothing else.
-                    let _ = self
-                        .db
-                        .scrapes()
-                        .started_on_apify(&planned.scrape.id, apify_run_id);
-                }
-            })
+                    let _ = scrapes.started_on_apify(&scrape.id, apify_run_id);
+                },
+            )
             .await;
-
         let finished = match finished {
             Ok(finished) => finished,
             Err(error) => {
-                let error = error.to_string();
-                let outcomes = group
-                    .iter()
-                    .map(|planned| self.db.scrapes().fail(&planned.scrape.id, &error))
-                    .map(|_| false)
-                    .collect();
-                return (outcomes, None);
+                let _ = scrapes.fail(&scrape.id, &error.to_string());
+                return (false, plan.most);
             }
         };
+        let cost = finished.cost_usd.unwrap_or(plan.most);
+        let _ = scrapes.charge(&scrape.id, cost);
 
-        let returned = count(finished.items.len());
-        let capped = returned >= i64::from(max);
-        let by_lead = by_lead(self.source, finished.items);
-        let outcomes = group
-            .iter()
-            .map(|planned| {
-                let items = by_lead.get(&planned.lead.linkedin_url);
-                self.finish(planned, items.map(Vec::as_slice), capped)
-            })
-            .collect();
-        let batch = Batch {
-            returned,
-            active: count(by_lead.len()),
-            cost_usd: finished.cost_usd,
+        let since = match plan.ask {
+            Ask::Latest => i64::MIN,
+            Ask::Since(window) => window.since,
         };
-        (outcomes, Some(batch))
-    }
-
-    // Records one lead's scrape from the items the actor returned for them. A lead with none in
-    // a run the budget cut short may not have been reached at all, so it fails instead of
-    // succeeding with nothing, and its next window reaches back to its last success.
-    fn finish(&self, planned: &Planned, items: Option<&[Value]>, capped: bool) -> bool {
-        let scrapes = self.db.scrapes();
-        let recorded = match items {
-            None if capped => return self.not_reached(planned),
-            None => store(
-                self.db,
-                &planned.scrape,
-                &planned.lead,
-                &[],
-                planned.window.since,
-            ),
-            Some(items) => store(
-                self.db,
-                &planned.scrape,
-                &planned.lead,
-                items,
-                planned.window.since,
-            ),
+        let items = own_items(plan.source, &self.lead, finished.items);
+        let stored = store(&self.db, &scrape, &self.lead, &items, since);
+        let done = match &stored {
+            Ok((found, added)) => scrapes.succeed(&scrape.id, *found, *added),
+            Err(error) => scrapes.fail(&scrape.id, &error.to_string()),
         };
-        let done = match &recorded {
-            Ok((found, added)) => scrapes.succeed(&planned.scrape.id, *found, *added),
-            Err(error) => scrapes.fail(&planned.scrape.id, &error.to_string()),
-        };
-        recorded.is_ok() && done.is_ok()
-    }
-
-    // Fails a lead's scrape the budget did not reach. Always false, for the run's outcome.
-    fn not_reached(&self, planned: &Planned) -> bool {
-        let error = format!(
-            "not reached: the run's budget of {} {} was used up first",
-            self.budget,
-            self.source.as_str()
-        );
-        let _ = self.db.scrapes().fail(&planned.scrape.id, &error);
-        false
-    }
-
-    // Records what the source spent, if any actor run of it finished; a run that failed outright
-    // says nothing about the leads, so it would only skew the usage chart's estimates.
-    fn record(&self, leads: usize, batches: &[Batch]) {
-        if batches.is_empty() {
-            return;
+        let ok = stored.is_ok() && done.is_ok();
+        if ok && plan.ask == Ask::Latest {
+            let _ = self.db.leads().looked_up(&self.lead.id, self.now);
         }
-        let costs: Vec<f64> = batches.iter().filter_map(|batch| batch.cost_usd).collect();
-        let spent = Spent {
-            leads: count(leads),
-            active: batches.iter().map(|batch| batch.active).sum(),
-            budget: i64::from(self.budget),
-            returned: batches.iter().map(|batch| batch.returned).sum(),
-            cost_usd: (!costs.is_empty()).then(|| costs.iter().sum()),
-        };
-        // The chart loses this run if it cannot be written; the activities are already stored.
-        let _ = self.db.usage().record(self.run_id, self.source, spent);
+        (ok, cost)
     }
 }
 
-/// The items of one actor run, by the lead each is for (sources::profile). Items that do not
-/// say which lead they are for are dropped: they were still billed, and count in `returned`.
+/// The items of a lead's actor run that are its own: the run asked about it alone, so all of
+/// them, but an item saying it is for another profile (sources::profile) is dropped rather than
+/// stored as this lead's. An item that does not say is kept.
 ///
-/// For example, items for jane, john, jane and one with no `query` give
-/// `{ jane: [1st, 3rd], john: [2nd] }`.
-fn by_lead(source: Source, items: Vec<Value>) -> HashMap<String, Vec<Value>> {
+/// For a run about jane: items for jane, for john and with no `query` keep jane's and the
+/// unsaid one.
+fn own_items(source: Source, lead: &Lead, items: Vec<Value>) -> Vec<Value> {
     items
         .into_iter()
-        .filter_map(|item| Some((sources::profile(source, &item)?, item)))
-        .fold(HashMap::new(), |mut by_lead, (profile, item)| {
-            by_lead.entry(profile).or_default().push(item);
-            by_lead
+        .filter(|item| {
+            sources::profile(source, item).is_none_or(|profile| profile == lead.linkedin_url)
         })
+        .collect()
+}
+
+/// The start of today, local, in milliseconds: what the day's budget counts from.
+fn day_start() -> i64 {
+    let midnight = Local::now().date_naive().and_time(NaiveTime::MIN);
+    schedule::to_epoch_ms(midnight).unwrap_or_else(now)
 }
 
 /// The lead's headline as their most recent item gives it: the one of their latest post or
@@ -473,8 +512,8 @@ fn count(n: usize) -> i64 {
 }
 
 /// A run's status from whether each of its scrapes succeeded: all of them `succeeded`, none of
-/// them `failed`, some `partial`. A run with no scrapes (every lead removed as it started)
-/// succeeded at nothing.
+/// them `failed`, some `partial`. A run with no scrapes (the day's budget already spent, or
+/// every lead removed as it started) succeeded at nothing.
 pub fn outcome(succeeded: Vec<bool>) -> Status {
     let ok = succeeded.iter().filter(|&&ok| ok).count();
     match (ok, succeeded.len()) {
@@ -488,7 +527,11 @@ pub fn outcome(succeeded: Vec<bool>) -> Status {
 mod tests {
     use super::*;
     use crate::models::proposals::{Kind, Status as ProposalStatus};
+    use crate::sources::Window;
     use serde_json::json;
+
+    const HOUR_MS: i64 = 60 * 60 * 1000;
+    const NOW: i64 = 1_000_000 * HOUR_MS;
 
     fn setup(db: &Database, source: Source) -> (Lead, Scrape) {
         let run = db.runs().start(None).unwrap();
@@ -590,6 +633,18 @@ mod tests {
     }
 
     #[test]
+    fn stores_the_latest_post_however_old() {
+        let db = Database::open_in_memory().unwrap();
+        let (lead, scrape) = setup(&db, Source::Comments);
+
+        // As a fresh lead's latest-post check stores it: nothing is too old.
+        assert_eq!(
+            store(&db, &scrape, &lead, &[comment("old", 500)], i64::MIN).unwrap(),
+            (1, 1)
+        );
+    }
+
+    #[test]
     fn opens_a_proposal_for_each_new_comment_once() {
         let db = Database::open_in_memory().unwrap();
         let (lead, scrape) = setup(&db, Source::Comments);
@@ -623,20 +678,102 @@ mod tests {
     }
 
     #[test]
-    fn sorts_items_by_the_lead_they_are_for() {
-        let jane = "https://www.linkedin.com/in/jane-doe";
+    fn keeps_only_the_items_of_the_lead_asked_about() {
+        let db = Database::open_in_memory().unwrap();
+        let (jane, _) = setup(&db, Source::Comments);
         let items = vec![
-            json!({ "id": "1", "query": { "profile": jane } }),
-            json!({ "id": "2", "query": { "profile": "linkedin.com/in/john-roe/" } }),
-            json!({ "id": "3", "query": { "profile": jane } }),
-            json!({ "id": "4" }),
+            json!({ "id": "1", "query": { "profile": "linkedin.com/in/Jane-Doe/" } }),
+            json!({ "id": "2", "query": { "profile": "linkedin.com/in/john-roe" } }),
+            json!({ "id": "3" }),
         ];
 
-        let sorted = by_lead(Source::Comments, items);
+        let kept: Vec<Value> = own_items(Source::Comments, &jane, items);
 
-        assert_eq!(sorted.len(), 2);
-        assert_eq!(sorted[jane].len(), 2);
-        assert_eq!(sorted["https://www.linkedin.com/in/john-roe"].len(), 1);
+        let ids: Vec<&str> = kept.iter().filter_map(|item| item["id"].as_str()).collect();
+        assert_eq!(ids, ["1", "3"]);
+    }
+
+    #[test]
+    fn asks_a_fresh_lead_for_its_latest_post_alone() {
+        let fresh = Candidate {
+            lead_id: "fresh".to_string(),
+            ..Candidate::default()
+        };
+
+        let plans = plan(&fresh, &[Source::Posts, Source::Comments], NOW);
+
+        assert_eq!(
+            plans,
+            [Plan {
+                source: Source::Posts,
+                ask: Ask::Latest,
+                max_items: 1,
+                most: sources::most_charged(1),
+            }]
+        );
+    }
+
+    #[test]
+    fn asks_a_known_lead_for_each_source_since_its_last_check() {
+        let known = Candidate {
+            lead_id: "known".to_string(),
+            checked_at: Some(NOW - 5 * HOUR_MS),
+            posted_at: Some(NOW - 48 * HOUR_MS),
+            ..Candidate::default()
+        };
+        let window = Window {
+            since: NOW - 6 * HOUR_MS,
+            wide: false,
+        };
+
+        let plans = plan(&known, &[Source::Posts, Source::Comments], NOW);
+
+        let asked: Vec<(Source, Ask, u32)> = plans
+            .iter()
+            .map(|plan| (plan.source, plan.ask, plan.max_items))
+            .collect();
+        assert_eq!(
+            asked,
+            [
+                (Source::Posts, Ask::Since(window), 15),
+                (Source::Comments, Ask::Since(window), 10),
+            ]
+        );
+    }
+
+    #[test]
+    fn affords_a_check_only_within_what_is_left_of_the_day() {
+        let purse = |spent, held| Purse {
+            budget: 2.0,
+            spent,
+            held,
+        };
+
+        assert!(purse(1.50, 0.24).affords(0.03));
+        assert!(!purse(1.98, 0.0).affords(0.03));
+        assert!(purse(1.97, 0.0).affords(0.03));
+        // What checks under way hold counts until they settle.
+        assert!(!purse(1.90, 0.08).affords(0.03));
+    }
+
+    #[test]
+    fn settles_a_check_at_what_it_was_charged() {
+        let mut purse = Purse {
+            budget: 2.0,
+            spent: 1.0,
+            held: 0.06,
+        };
+        let checked = Checked {
+            succeeded: vec![true, true],
+            held: 0.06,
+            charged: 0.002,
+        };
+
+        let succeeded = purse.settle(Ok(checked));
+
+        assert_eq!(succeeded, [true, true]);
+        assert!((purse.held - 0.0).abs() < 1e-9);
+        assert!((purse.spent - 1.002).abs() < 1e-9);
     }
 
     #[test]
@@ -644,16 +781,17 @@ mod tests {
         let db = Arc::new(Database::open_in_memory().unwrap());
         db.settings().set_apify_token("apify_api_123").unwrap();
         db.leads().add("linkedin.com/in/jane-doe").unwrap();
-        db.settings().set_budget(Source::Posts, 50).unwrap();
+        db.settings().set_daily_budget_cents(350).unwrap();
         let monitor = Monitor::new(db.clone(), || {});
 
-        let sources = |monitor: &Monitor| monitor.inputs().unwrap().sources;
-        assert_eq!(sources(&monitor), [(Source::Posts, 50)]);
+        let inputs = monitor.inputs().unwrap();
+        assert_eq!(inputs.sources, [Source::Posts]);
+        assert!((inputs.budget_usd - 3.5).abs() < 1e-9);
 
         db.settings().set_collect_comments(true).unwrap();
         assert_eq!(
-            sources(&monitor),
-            [(Source::Posts, 50), (Source::Comments, 100)]
+            monitor.inputs().unwrap().sources,
+            [Source::Posts, Source::Comments]
         );
     }
 

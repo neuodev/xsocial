@@ -128,6 +128,7 @@ mod tests {
             trigger: Trigger::Scheduled,
             slot: Some("2026-10-10T08:00".to_string()),
             status,
+            planned: None,
             started_at,
             finished_at: None,
         }

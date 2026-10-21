@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::db::{Database, new_id, now};
+use crate::priority::{self, Candidate};
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -176,6 +177,75 @@ impl<'a> Leads<'a> {
             })
         })?;
         rows.collect()
+    }
+
+    /// The leads on the list as a run orders them (src/priority.rs), at `now` in milliseconds:
+    /// when its posts were last checked successfully, when its latest post was posted, whether
+    /// its latest post was looked up, and of its posts in the last [`priority::DORMANT_MS`] how
+    /// many Claude judged of high and of medium importance, and which tags it put on them.
+    pub fn candidates(&self, now: i64) -> rusqlite::Result<Vec<Candidate>> {
+        let connection = self.db.connection();
+        let mut statement = connection.prepare(
+            "SELECT leads.id,
+                 (
+                     SELECT max(started_at) FROM scrapes
+                     WHERE scrapes.lead_id = leads.id AND source = 'posts' AND status = 'succeeded'
+                 ) AS checked_at,
+                 (
+                     SELECT max(coalesce(occurred_at, created_at)) FROM activities
+                     WHERE activities.lead_id = leads.id AND kind = 'post'
+                 ) AS posted_at,
+                 leads.looked_up_at IS NOT NULL AS looked_up,
+                 (
+                     SELECT count(*) FROM activities
+                     WHERE activities.lead_id = leads.id AND kind = 'post' AND importance = 'high'
+                         AND coalesce(occurred_at, created_at) >= ?1
+                 ) AS high,
+                 (
+                     SELECT count(*) FROM activities
+                     WHERE activities.lead_id = leads.id AND kind = 'post'
+                         AND importance = 'medium'
+                         AND coalesce(occurred_at, created_at) >= ?1
+                 ) AS medium,
+                 (
+                     SELECT json_group_array(DISTINCT activity_tags.tag_id) FROM activity_tags
+                     JOIN activities ON activities.id = activity_tags.activity_id
+                     WHERE activities.lead_id = leads.id AND kind = 'post'
+                         AND coalesce(occurred_at, created_at) >= ?1
+                 ) AS tags
+             FROM leads
+             WHERE removed_at IS NULL
+             ORDER BY leads.created_at, leads.rowid",
+        )?;
+        let rows = statement.query_map([now - priority::DORMANT_MS], |row| {
+            let tags: String = row.get("tags")?;
+            Ok(Candidate {
+                lead_id: row.get("id")?,
+                checked_at: row.get("checked_at")?,
+                posted_at: row.get("posted_at")?,
+                looked_up: row.get("looked_up")?,
+                high: row.get("high")?,
+                medium: row.get("medium")?,
+                tags: serde_json::from_str(&tags).map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        6,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
+                    )
+                })?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    /// Records that the lead's latest post was looked up at `at`, however old it was, so a lead
+    /// with no post since is known never to have posted (src/priority.rs, `Tier::Dormant`).
+    pub fn looked_up(&self, id: &str, at: i64) -> rusqlite::Result<()> {
+        self.db.connection().execute(
+            "UPDATE leads SET looked_up_at = ?2 WHERE id = ?1",
+            params![id, at],
+        )?;
+        Ok(())
     }
 
     /// The lead with this id, removed or not; `None` for an unknown id.
@@ -752,5 +822,58 @@ mod tests {
                 (false, false, false, false, false),
             ]
         );
+    }
+
+    #[test]
+    fn reads_what_the_order_of_a_run_needs_of_each_lead() {
+        use crate::models::proposals::fixtures::with_post;
+        use crate::models::scrapes::Source;
+
+        let db = Database::open_in_memory().unwrap();
+        // Jane: one post (at 1 ms, the fixture's), of high importance and tagged Funding, her
+        // posts checked once, her latest post looked up.
+        let post = with_post(&db);
+        let (jane, _) = lead_of(&db, &post);
+        db.connection()
+            .execute(
+                "UPDATE activities SET importance = 'high' WHERE id = ?1",
+                [&post],
+            )
+            .unwrap();
+        let funding = db.tags().add("Funding", "A round.").unwrap().unwrap();
+        db.tags()
+            .attach(&post, std::slice::from_ref(&funding.id))
+            .unwrap();
+        let run = db.runs().start(None).unwrap();
+        let check = db.scrapes().start(&run.id, &jane, Source::Posts).unwrap();
+        db.scrapes().succeed(&check.id, 1, 1).unwrap();
+        db.leads().looked_up(&jane, 5).unwrap();
+        // Omar: added, never looked at.
+        let omar = db.leads().add("linkedin.com/in/omar").unwrap().unwrap();
+
+        let candidates = db.leads().candidates(1_000).unwrap();
+
+        assert_eq!(
+            candidates,
+            [
+                Candidate {
+                    lead_id: jane,
+                    checked_at: Some(check.started_at),
+                    posted_at: Some(1),
+                    looked_up: true,
+                    high: 1,
+                    medium: 0,
+                    tags: vec![funding.id],
+                },
+                Candidate {
+                    lead_id: omar.id,
+                    ..Candidate::default()
+                },
+            ]
+        );
+        // Sixty days and a moment later, her post no longer counts for importance or tags.
+        let later = db.leads().candidates(priority::DORMANT_MS + 2).unwrap();
+        let first = later.first().unwrap();
+        assert_eq!((first.high, first.tags.len()), (0, 0));
     }
 }

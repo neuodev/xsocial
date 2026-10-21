@@ -360,7 +360,7 @@ pub async fn research(apify: &Apify, plan: &Plan, now: i64) -> Researched {
     let run = |job: Option<Job>| async move {
         let job = job?;
         let ran = apify
-            .run(job.actor, &job.input, job.max_items, |_| {})
+            .run(job.actor, &job.input, job.max_items, None, |_| {})
             .await
             .map_err(|error| error.to_string());
         Some(ran)

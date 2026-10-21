@@ -27,8 +27,10 @@ text_enum!(Source {
 });
 
 impl Source {
-    /// Every source a run scrapes, in order. Reactions are left out: the user does not follow
-    /// them, and leaving them out saves a third of each run's Apify cost.
+    /// Every source a run can scrape, in order. Reactions are left out: the user does not follow
+    /// them, and leaving them out saves a third of each run's Apify cost. The monitor picks its
+    /// own from the settings; the tests go through every one.
+    #[cfg(test)]
     pub const ALL: [Source; 2] = [Source::Posts, Source::Comments];
 }
 
@@ -60,6 +62,9 @@ pub struct Scrape {
     pub added: Option<i64>,
     /// Why it failed; set on failure.
     pub error: Option<String>,
+    /// What Apify charged for it, in US dollars, once it said; `None` for the scrapes of a run
+    /// shared by every lead, whose cost is on the run's usage.
+    pub cost_usd: Option<f64>,
     pub started_at: i64,
     pub finished_at: Option<i64>,
 }
@@ -76,6 +81,7 @@ impl Scrape {
             found: row.get("found")?,
             added: row.get("added")?,
             error: row.get("error")?,
+            cost_usd: row.get("cost_usd")?,
             started_at: row.get("started_at")?,
             finished_at: row.get("finished_at")?,
         })
@@ -120,6 +126,26 @@ impl<'a> Scrapes<'a> {
         Ok(())
     }
 
+    /// Records what Apify charged for a scrape, in US dollars, whether it succeeded or not: a
+    /// failed actor run may still have charged its start.
+    pub fn charge(&self, id: &str, cost_usd: f64) -> rusqlite::Result<()> {
+        self.db.connection().execute(
+            "UPDATE scrapes SET cost_usd = ?2 WHERE id = ?1",
+            params![id, cost_usd],
+        )?;
+        Ok(())
+    }
+
+    /// What Apify charged for the scrapes started since `since`, in US dollars: what runs have
+    /// spent of the day's budget, given the day's start. 0 when none was charged.
+    pub fn spent_since(&self, since: i64) -> rusqlite::Result<f64> {
+        self.db.connection().query_row(
+            "SELECT coalesce(sum(cost_usd), 0.0) FROM scrapes WHERE started_at >= ?1",
+            [since],
+            |row| row.get(0),
+        )
+    }
+
     /// Ends a running scrape that could not collect anything, and why.
     pub fn fail(&self, id: &str, error: &str) -> rusqlite::Result<()> {
         self.db.connection().execute(
@@ -137,17 +163,6 @@ impl<'a> Scrapes<'a> {
             "UPDATE scrapes SET status = 'failed', error = 'interrupted: the app quit',
              finished_at = ?1 WHERE status = 'running'",
             [now()],
-        )
-    }
-
-    /// When the latest successful scrape of this source for this lead started, in milliseconds;
-    /// `None` if none has succeeded yet (a new lead, or one whose scrapes always failed).
-    pub fn last_success(&self, lead_id: &str, source: Source) -> rusqlite::Result<Option<i64>> {
-        self.db.connection().query_row(
-            "SELECT max(started_at) FROM scrapes
-             WHERE lead_id = ?1 AND source = ?2 AND status = 'succeeded'",
-            params![lead_id, source],
-            |row| row.get(0),
         )
     }
 
@@ -174,38 +189,27 @@ mod tests {
     }
 
     #[test]
-    fn knows_when_a_source_last_succeeded_for_a_lead() {
+    fn sums_what_the_scrapes_since_a_moment_were_charged() {
         let db = Database::open_in_memory().unwrap();
         let (run_id, lead_id) = setup(&db);
-        assert_eq!(
-            db.scrapes().last_success(&lead_id, Source::Posts).unwrap(),
-            None
-        );
+        assert_eq!(db.scrapes().spent_since(0).unwrap(), 0.0);
 
-        let failed = db
+        let posts = db
             .scrapes()
             .start(&run_id, &lead_id, Source::Posts)
             .unwrap();
-        db.scrapes().fail(&failed.id, "402").unwrap();
-        assert_eq!(
-            db.scrapes().last_success(&lead_id, Source::Posts).unwrap(),
-            None
-        );
-
-        let run = db.runs().start(None).unwrap();
-        let ok = db
+        db.scrapes().charge(&posts.id, 0.002).unwrap();
+        // A failed scrape counts too: Apify may have charged its start.
+        let comments = db
             .scrapes()
-            .start(&run.id, &lead_id, Source::Posts)
+            .start(&run_id, &lead_id, Source::Comments)
             .unwrap();
-        db.scrapes().succeed(&ok.id, 0, 0).unwrap();
-        let last = db.scrapes().last_success(&lead_id, Source::Posts).unwrap();
-        assert_eq!(last, Some(ok.started_at));
-        assert_eq!(
-            db.scrapes()
-                .last_success(&lead_id, Source::Comments)
-                .unwrap(),
-            None
-        );
+        db.scrapes().fail(&comments.id, "402").unwrap();
+        db.scrapes().charge(&comments.id, 0.001).unwrap();
+
+        assert!((db.scrapes().spent_since(0).unwrap() - 0.003).abs() < 1e-9);
+        let later = comments.started_at + 1;
+        assert_eq!(db.scrapes().spent_since(later).unwrap(), 0.0);
     }
 
     #[test]
