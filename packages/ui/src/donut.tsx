@@ -12,16 +12,18 @@ export type Slice = {
 };
 
 // A ring split into parts of one whole, as Recharts draws it, with the headline in its hole and,
-// beside it, each part named with its count and its share of the whole:
+// beside it, each part: its name, then its share of the whole with how many in brackets, so the
+// count reads as the share's, then on the line below what puts something in it:
 //
-//    ╭──────╮      ● Active     172   13%
+//    ╭──────╮      ● Active                     13% (167 leads)
 //   │  13%   │       Posted or commented in the last 30 days
-//   │ active │     ● Quiet    1,160   87%
+//   │ active │     ● Quiet                    87% (1,165 leads)
 //    ╰──────╯        Nothing collected in the last 30 days
 //
 // For parts of one whole only: the slices must add up to it, and two to four of them read best.
 // A whole of 0 draws an empty grey ring and no shares. Not animated, so it shows its numbers at
-// once. `label` names the chart for screen readers; `format` writes a count ("1,160").
+// once. `label` names the chart for screen readers; `format` writes a count with what it counts
+// ("1,165 leads").
 export function Donut({
 	slices,
 	center,
@@ -75,7 +77,7 @@ function ring(slices: readonly Slice[]): { value: number; fill: string }[] {
 	return slices.map((slice) => ({ value: slice.value, fill: COLORS[slice.tone] }));
 }
 
-// "● Active   172   13%", then its detail on the line below.
+// "● Active   13% (167 leads)", then its detail on the line below.
 function Part({
 	slice,
 	share,
@@ -87,11 +89,13 @@ function Part({
 }) {
 	return (
 		<div className="flex flex-col gap-0.5">
-			<div className="flex items-center gap-2 text-body-md">
+			<div className="flex items-center gap-2">
 				<span className={`size-2 shrink-0 rounded-full ${DOTS[slice.tone]}`} aria-hidden />
-				<dt className="text-ink">{slice.name}</dt>
-				<dd className="ms-auto ps-3 text-ink tabular-nums">{format(slice.value)}</dd>
-				<dd className="w-12 text-end text-mute tabular-nums">{percent(share)}</dd>
+				<dt className="text-body-md text-ink">{slice.name}</dt>
+				<dd className="ms-auto ps-3 text-body-md tabular-nums">
+					<span className="text-label-sm text-ink">{percent(share)}</span>
+					<span className="text-mute"> ({format(slice.value)})</span>
+				</dd>
 			</div>
 			<Detail detail={slice.detail} />
 		</div>
