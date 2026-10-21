@@ -21,6 +21,10 @@ pub struct Tag {
     pub name: String,
     /// What it means, which Claude follows to decide whether an activity gets it.
     pub description: String,
+    /// Its place among the tags the user ranked by interest, 0 the highest; `None` when not
+    /// ranked. Runs check first the leads whose posts carry the highest-ranked tag
+    /// (src/priority.rs).
+    pub priority: Option<u32>,
     pub created_at: i64,
 }
 
@@ -30,6 +34,7 @@ impl Tag {
             id: row.get("id")?,
             name: row.get("name")?,
             description: row.get("description")?,
+            priority: row.get("priority")?,
             created_at: row.get("created_at")?,
         })
     }
@@ -148,6 +153,33 @@ impl<'a> Tags<'a> {
                 Tag::from_row,
             )
             .optional()
+    }
+
+    /// Ranks the tags by the user's interest: the first of `ids` highest (priority 0), the next
+    /// 1, and so on; every tag not in it is unranked. All or nothing: false, changing nothing,
+    /// when an id is unknown or given twice. An empty list unranks every tag.
+    ///
+    /// For tags Funding, Hiring and Event, `["hiring", "funding"]` gives Hiring 0, Funding 1 and
+    /// Event none.
+    pub fn prioritize(&self, ids: &[String]) -> rusqlite::Result<bool> {
+        let mut connection = self.db.connection();
+        let transaction = connection.transaction()?;
+        // Every place freed first, so moving a tag into a place another held breaks no
+        // uniqueness on the way.
+        transaction.execute("UPDATE tags SET priority = NULL", [])?;
+        {
+            let mut rank = transaction
+                .prepare("UPDATE tags SET priority = ?2 WHERE id = ?1 AND priority IS NULL")?;
+            // Places counted as u32, which SQLite stores, rather than `enumerate`'s usize.
+            for (place, id) in (0_u32..).zip(ids) {
+                // A second mention finds its tag already ranked, and changes no row.
+                if rank.execute(params![id, place])? == 0 {
+                    return Ok(false);
+                }
+            }
+        }
+        transaction.commit()?;
+        Ok(true)
     }
 
     /// Removes a tag, and takes it off every activity that has it. False for an unknown id.
@@ -330,5 +362,61 @@ mod tests {
         assert!(db.tags().remove(&job.id).unwrap());
         assert!(!db.tags().remove(&job.id).unwrap());
         assert!(db.tags().list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn ranks_the_tags_all_at_once() {
+        let db = Database::open_in_memory().unwrap();
+        let funding = db.tags().add("Funding", "A round.").unwrap().unwrap();
+        let hiring = db.tags().add("Hiring", "A job.").unwrap().unwrap();
+        db.tags().add("Event", "A meetup.").unwrap().unwrap();
+        // Each tag with its place, in the order they were added.
+        let ranked = || -> Vec<(String, Option<u32>)> {
+            db.tags()
+                .list()
+                .unwrap()
+                .into_iter()
+                .map(|tag| (tag.name, tag.priority))
+                .collect()
+        };
+        let places = |funding, hiring, event| {
+            vec![
+                ("Funding".to_string(), funding),
+                ("Hiring".to_string(), hiring),
+                ("Event".to_string(), event),
+            ]
+        };
+        assert_eq!(ranked(), places(None, None, None));
+
+        assert!(
+            db.tags()
+                .prioritize(&[hiring.id.clone(), funding.id.clone()])
+                .unwrap()
+        );
+        assert_eq!(ranked(), places(Some(1), Some(0), None));
+
+        // Swapping two places frees them first, so the unique index holds on the way.
+        assert!(
+            db.tags()
+                .prioritize(&[funding.id.clone(), hiring.id.clone()])
+                .unwrap()
+        );
+        assert_eq!(ranked(), places(Some(0), Some(1), None));
+
+        // An unknown id, or one given twice, changes nothing.
+        assert!(
+            !db.tags()
+                .prioritize(&[hiring.id.clone(), "nope".to_string()])
+                .unwrap()
+        );
+        assert!(
+            !db.tags()
+                .prioritize(&[hiring.id.clone(), hiring.id.clone()])
+                .unwrap()
+        );
+        assert_eq!(ranked(), places(Some(0), Some(1), None));
+
+        assert!(db.tags().prioritize(&[]).unwrap());
+        assert_eq!(ranked(), places(None, None, None));
     }
 }

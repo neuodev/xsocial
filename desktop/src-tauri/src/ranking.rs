@@ -362,6 +362,7 @@ mod tests {
             id: id.to_string(),
             name: name.to_string(),
             description: format!("About {name}."),
+            priority: None,
             created_at: 1,
         }
     }
