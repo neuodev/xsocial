@@ -113,6 +113,50 @@ function same(a: Person[] | null, b: Person[] | null): boolean {
 	return JSON.stringify(a) === JSON.stringify(b);
 }
 
+// The profiles the page shows, as one string: React compares an effect's dependencies by value
+// only for strings and numbers, so this changes only when the profiles do. A picture loading in
+// changes `people` but not this, and does not ask the app again. Read back with `profilesOf`.
+//
+// | people               | key                                                           |
+// | -------------------- | ------------------------------------------------------------- |
+// | [jane, john]         | "https://www.linkedin.com/in/jane\nhttps://www.linkedin.com/in/john" |
+// | [jane, with picture] | the same as [jane]                                            |
+// | []                   | "" (the page is read and shows no one)                        |
+// | null                 | null (the page is not read yet)                               |
+export function profilesKey(people: Person[] | null): string | null {
+	if (people === null) return null;
+	return people.map((person) => person.profile).join("\n");
+}
+
+// The profiles in a key `profilesKey` made, in the page's order.
+//
+// | key                                   | profiles                            |
+// | ------------------------------------- | ----------------------------------- |
+// | "…/in/jane\n…/in/john"                | ["…/in/jane", "…/in/john"]          |
+// | "…/in/jane"                           | ["…/in/jane"]                       |
+// | ""                                    | [] (not `"".split("\n")`, which is [""], one empty profile) |
+export function profilesOf(key: string): string[] {
+	if (key === "") return [];
+	return key.split("\n");
+}
+
+// Which of these profiles are leads, as the panel's next state: `ready` with the leads among them,
+// or `failed` with why the app could not answer. Asks about these profiles only, never for every
+// lead: that answer outgrew, at about 1,250 leads, the 1 MB Chrome takes in one message from the
+// app, and Chrome closed the connection. A search page shows 10 people, well under the 100 one
+// answer holds (src-tauri/src/search.rs, MAX_LIMIT).
+//
+// | profiles                  | jane a lead, john not | app unreachable                  |
+// | ------------------------- | --------------------- | -------------------------------- |
+// | [jane, john]              | ready, leads {jane}   | failed, "The Xsocial app closed…" |
+// | []                        | ready, leads {}       | failed, …                        |
+async function whichAreLeads(profiles: string[]): Promise<App> {
+	const found = await safeAsync(() => desktop().listLeads({ profiles, limit: 100 }));
+	if (found.errored()) return { state: "failed", error: found.error().message };
+	const leads = found.unwrap().leads.map((lead) => lead.linkedinUrl);
+	return { state: "ready", leads: new Set(leads) };
+}
+
 // The search page in tab `tabId`: its people, read now and every few seconds after, which of them
 // are leads, and the user's picks. The caller keys its component by the page's address, so a
 // new search or the next page starts with nothing picked.
@@ -122,19 +166,38 @@ export function usePeople(tabId: number) {
 	const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
 	const [adding, setAdding] = useState(false);
 	const [problem, setProblem] = useState<string | null>(null);
+	// How many times the app was reached: 0 until it is, then 1, and one more after each "Try
+	// again" that reaches it. A new count asks about the page again.
+	const [reached, setReached] = useState(0);
 
+	// Reaches the app: stops at a reason not to go on (unreachable, or this extension outdated),
+	// else counts one more time reached.
 	const connect = useCallback(async () => {
 		setApp({ state: "loading" });
 		const stop = await blocked();
 		if (stop) return setApp(stop);
-		const leads = await safeAsync(() => desktop().listLeads());
-		if (leads.errored()) return setApp({ state: "failed", error: leads.error().message });
-		setApp({ state: "ready", leads: new Set(leads.unwrap().map((lead) => lead.linkedinUrl)) });
+		setReached((times) => times + 1);
 	}, []);
 
 	useEffect(() => {
 		void connect();
 	}, [connect]);
+
+	// Which of the page's people are leads: asked once the app is reached and the page is read,
+	// then again whenever the page shows other people (the next page of results). `current`
+	// drops an answer that comes back after the page moved on, so it cannot overwrite the newer
+	// one.
+	const key = profilesKey(people);
+	useEffect(() => {
+		if (reached === 0 || key === null) return;
+		let current = true;
+		void whichAreLeads(profilesOf(key)).then((next) => {
+			if (current) setApp(next);
+		});
+		return () => {
+			current = false;
+		};
+	}, [reached, key]);
 
 	useEffect(() => {
 		let current = true;

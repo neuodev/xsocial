@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 
 import type { Lead } from "@/desktop";
-import { addable, seen, shortfall, tally, toggled, without } from "@/panel/people";
+import {
+	addable,
+	profilesKey,
+	profilesOf,
+	seen,
+	shortfall,
+	tally,
+	toggled,
+	without,
+} from "@/panel/people";
 import type { Person } from "@/search";
 
 const person = (slug: string): Person => ({
@@ -21,6 +30,34 @@ const lead = (slug: string): Lead => ({
 	location: null,
 	createdAt: 1791000000000,
 	removedAt: null,
+});
+
+describe("profilesKey", () => {
+	it("changes with the profiles the page shows, not with what else it shows of them", () => {
+		const pictured = { ...person("jane"), picture: "https://media.licdn.com/jane.jpg" };
+
+		expect(profilesKey([person("jane"), person("john")])).toBe(
+			"https://www.linkedin.com/in/jane\nhttps://www.linkedin.com/in/john",
+		);
+		expect(profilesKey([pictured])).toBe(profilesKey([person("jane")]));
+		expect(profilesKey([])).toBe("");
+		expect(profilesKey(null)).toBeNull();
+	});
+});
+
+describe("profilesOf", () => {
+	it("reads back the profiles a key holds, in the page's order", () => {
+		expect(profilesOf("https://www.linkedin.com/in/jane")).toEqual([
+			"https://www.linkedin.com/in/jane",
+		]);
+		expect(
+			profilesOf("https://www.linkedin.com/in/jane\nhttps://www.linkedin.com/in/john"),
+		).toEqual(["https://www.linkedin.com/in/jane", "https://www.linkedin.com/in/john"]);
+	});
+
+	it("reads no profiles from a page showing no one, not one empty profile", () => {
+		expect(profilesOf("")).toEqual([]);
+	});
 });
 
 describe("seen", () => {
