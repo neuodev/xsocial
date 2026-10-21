@@ -1,7 +1,8 @@
-import { Button, Notice, Page, Skeleton } from "@xsocial/ui";
+import { Notice, Page, Skeleton } from "@xsocial/ui";
 import { useState } from "react";
 
-import { api, attempt, type FeedPage, type FeedQuery, type Lead, type Status } from "@/api";
+import { api, type FeedQuery, type Lead, type Status } from "@/api";
+import { More } from "@/components/common/more";
 import { Unavailable } from "@/components/common/unavailable";
 import { ActivityCard } from "@/components/feed/activity";
 import { Filters, type View } from "@/components/feed/filters";
@@ -10,6 +11,7 @@ import { Writing } from "@/components/feed/writing";
 import type { Tab } from "@/components/header";
 import { Answer } from "@/components/proposals/answer";
 import { type Loaded, useCommand } from "@/hooks/command";
+import { usePages } from "@/hooks/pages";
 
 // The Activity screen: what the leads did on LinkedIn, with what Xsocial suggests for each. It
 // opens on To review, one card per activity to engage with (review.tsx); Writing holds the ones
@@ -87,49 +89,33 @@ function LinkButton({ onClick, children }: { onClick: () => void; children: stri
 	);
 }
 
-// The first page of the feed for this query, then further pages on demand. Refreshed when a
-// run finds something; the query's key in Activity starts it afresh, with no extra pages, when
-// it changes.
+// The feed for this query, newest first, a page at a time as it scrolls (hooks/pages.ts), and
+// loaded again when a run finds something; the query's key in Activity starts it afresh when it
+// changes.
 function Feed({ query }: { query: FeedQuery }) {
-	const key = JSON.stringify(query);
-	const [first] = useCommand(() => api.feed(query), key);
-	// The pages loaded after the first, in order.
-	const [more, setMore] = useState<FeedPage[]>([]);
-
-	if (first.state === "loading") return <FeedSkeleton />;
-	if (first.state === "failed") return <Unavailable what="the feed" />;
-
-	const pages = [first.data, ...more];
-	const activities = pages.flatMap((page) => page.activities);
-	// The last page loaded says where the next one starts; pages always has the first.
-	const next = pages.at(-1)?.next ?? null;
-
-	async function loadMore(from: string) {
-		await attempt(async () => {
+	const [feed, more] = usePages(
+		async (from) => {
 			const page = await api.feed({ ...query, from });
-			setMore((loaded) => [...loaded, page]);
-		});
-	}
+			return { items: page.activities, next: page.next };
+		},
+		JSON.stringify(query),
+		(activity) => activity.id,
+	);
 
-	if (activities.length === 0) return <Empty />;
+	if (feed.state === "loading") return <FeedSkeleton />;
+	if (feed.state === "failed") return <Unavailable what="the feed" />;
+	if (feed.data.items.length === 0) return <Empty />;
 	return (
 		<div className="flex flex-col gap-3">
-			{activities.map((activity) => (
+			{feed.data.items.map((activity) => (
 				<ActivityCard key={activity.id} activity={activity}>
 					<Answer activity={activity} />
 				</ActivityCard>
 			))}
-			<LoadMore next={next} onLoad={loadMore} />
+			<More next={feed.data.next} onMore={more}>
+				<FeedSkeleton />
+			</More>
 		</div>
-	);
-}
-
-function LoadMore({ next, onLoad }: { next: string | null; onLoad: (from: string) => void }) {
-	if (next === null) return null;
-	return (
-		<Button variant="ghost" className="self-center" onClick={() => onLoad(next)}>
-			Load more
-		</Button>
 	);
 }
 

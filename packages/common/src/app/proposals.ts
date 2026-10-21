@@ -74,3 +74,10 @@ export const ProposalCardSchema = z.strictObject({
 });
 
 export type ProposalCard = z.infer<typeof ProposalCardSchema>;
+
+// A page of the proposals in one status, oldest first, and the proposal the next page starts at,
+// to pass back; null after the last. Mirrors `ProposalPage` in src-tauri/src/state.rs.
+export const ProposalPageSchema = z.strictObject({
+	proposals: z.array(ProposalCardSchema),
+	next: z.string().nullable(),
+});

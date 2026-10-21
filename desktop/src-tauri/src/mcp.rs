@@ -49,8 +49,8 @@ use crate::research::{Plan, Researched, Within as Period};
 use crate::search;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, BlockedAdded, ChatView, Engage, Error, LeadViews,
-    MessageImage, Notified, ProposalCard, RunDetails, ScheduleCard, ShownReply, Status, Usage,
-    Viewer, Writing,
+    MessageImage, Notified, ProposalCard, ProposalPage, RunDetails, ScheduleCard, ShownReply,
+    Status, Usage, Viewer, Writing,
 };
 use crate::updates::Update;
 use crate::{channel, ipc, knowledge};
@@ -437,6 +437,10 @@ pub struct UsageArgs {
 pub struct ProposalsArgs {
     /// "writing" (Claude is on it), "written", or "failed" (writing it failed).
     pub status: ProposalStatus,
+    /// Where the page starts: the `next` of the previous page. The oldest first when left out.
+    pub cursor: Option<String>,
+    /// How many proposals to return, at most 100. 50 when left out.
+    pub limit: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -637,11 +641,6 @@ pub struct LinkedinConnections {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Done {
     pub message: String,
-}
-
-#[derive(Debug, Serialize, JsonSchema)]
-pub struct Proposals {
-    pub proposals: Vec<ProposalCard>,
 }
 
 /// The activities record_by_hand_on_activity or record_response changed, as the review shows
@@ -1541,14 +1540,17 @@ impl Server {
     }
 
     #[tool(
-        description = "Engagement proposals in one status ('writing', 'written' or 'failed', when writing it failed; a failed one whose activity the user settled is left out), oldest first, each with the activity it answers. For a lead's post: `suggestion` (what you suggested: a reaction, then none more, a repost or a comment) and three comment choices, one marked as its pick, when you suggest commenting. For a lead's comment: three replies. A proposal holds only what you proposed; what the user does is in review, list_schedules and list_engagements."
+        description = "Engagement proposals in one status ('writing', 'written' or 'failed', when writing it failed; a failed one whose activity the user settled is left out), oldest first, each with the activity it answers, a page at a time: pass a page's `next` as `cursor` for the next one; `next` is null after the last. For a lead's post: `suggestion` (what you suggested: a reaction, then none more, a repost or a comment) and three comment choices, one marked as its pick, when you suggest commenting. For a lead's comment: three replies. A proposal holds only what you proposed; what the user does is in review, list_schedules and list_engagements."
     )]
     async fn list_proposals(
         &self,
         Parameters(args): Parameters<ProposalsArgs>,
-    ) -> Result<Json<Proposals>, String> {
-        let proposals = self.state.proposals(args.status).map_err(message)?;
-        Ok(Json(Proposals { proposals }))
+    ) -> Result<Json<ProposalPage>, String> {
+        let limit = args.limit.unwrap_or(50).clamp(1, MAX_PAGE);
+        self.state
+            .proposals(args.status, args.cursor.as_deref(), limit)
+            .map(Json)
+            .map_err(message)
     }
 
     #[tool(

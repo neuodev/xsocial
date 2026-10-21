@@ -330,6 +330,15 @@ pub struct ProposalCard {
     pub activity: Option<Activity>,
 }
 
+/// A page of the proposals in one status, and the proposal the next page starts at (its id,
+/// to pass back as where to start); `None` after the last page.
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProposalPage {
+    pub proposals: Vec<ProposalCard>,
+    pub next: Option<String>,
+}
+
 /// A lead's activity as the user reviews it: the post or comment, what Claude proposed for it
 /// (`None` while it has none), what is scheduled for it, the earliest made first, what was
 /// done on LinkedIn, the earliest first, and what people did in answer to the user's comments
@@ -1388,17 +1397,24 @@ impl AppState {
         Ok(removed)
     }
 
-    /// The proposals in one status, oldest first, each with the activity it answers.
-    pub fn proposals(&self, status: ProposalStatus) -> Result<Vec<ProposalCard>, Error> {
-        self.db
-            .proposals()
-            .in_status(status)?
+    /// A page of the proposals in one status, oldest first, each with the activity it answers:
+    /// up to `limit`, from the proposal `from` on (the oldest when `None`), with the one the next
+    /// page starts at (models::proposals::Proposals::page).
+    pub fn proposals(
+        &self,
+        status: ProposalStatus,
+        from: Option<&str>,
+        limit: u32,
+    ) -> Result<ProposalPage, Error> {
+        let (proposals, next) = self.db.proposals().page(status, from, limit)?;
+        let proposals = proposals
             .into_iter()
             .map(|proposal| {
                 let activity = self.db.activities().get(&proposal.activity_id)?;
                 Ok(ProposalCard { proposal, activity })
             })
-            .collect()
+            .collect::<Result<_, Error>>()?;
+        Ok(ProposalPage { proposals, next })
     }
 
     /// What Claude was given and did while writing a proposal, read for people
@@ -3492,8 +3508,9 @@ pub mod tests {
         };
         crate::monitor::store(&app.db, &scrape, &lead, &[comment("a"), comment("b")], 0).unwrap();
         let ids: Vec<String> = app
-            .proposals(ProposalStatus::Writing)
+            .proposals(ProposalStatus::Writing, None, 50)
             .unwrap()
+            .proposals
             .into_iter()
             .map(|card| card.proposal.id)
             .collect();
@@ -3832,11 +3849,17 @@ pub mod tests {
     fn shows_each_proposal_with_the_activity_it_answers() {
         let (app, _) = with_proposals();
 
-        let cards = app.proposals(ProposalStatus::Written).unwrap();
+        let page = app.proposals(ProposalStatus::Written, None, 1).unwrap();
 
-        assert_eq!(cards.len(), 2);
-        let activity = cards[0].activity.as_ref().unwrap();
+        assert_eq!(page.proposals.len(), 1);
+        let activity = page.proposals[0].activity.as_ref().unwrap();
         assert_eq!(activity.text.as_deref(), Some("Congrats!"));
+        // The second on the next page, and none after it.
+        let next = app
+            .proposals(ProposalStatus::Written, page.next.as_deref(), 1)
+            .unwrap();
+        assert_eq!(next.proposals.len(), 1);
+        assert_eq!(next.next, None);
     }
 
     #[test]

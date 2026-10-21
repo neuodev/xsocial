@@ -48,15 +48,54 @@ impl Proposals<'_> {
     /// in the order they came, and the user reads them in that order too. Failed ones whose
     /// activity the user settled are left out ([`SETTLED_FAILURE`]).
     pub fn in_status(&self, status: Status) -> rusqlite::Result<Vec<Proposal>> {
+        self.select(status, None, None)
+    }
+
+    /// A page of [`Proposals::in_status`]: up to `limit` of them, from the proposal `from` on
+    /// (the first when `None`), and the proposal the next page starts at; `None` after the last.
+    ///
+    /// Paged by a proposal rather than an offset: `from` is compared by when it was created, so
+    /// pages stay steady while proposals are written and leave the status, and a `from` that has
+    /// itself left it still marks where the next page starts. An unknown `from` gives an empty
+    /// page. Of proposals a b c d e, limit 2: from none → [a b], next c; from c → [c d], next e;
+    /// from e → [e], no next.
+    pub fn page(
+        &self,
+        status: Status,
+        from: Option<&str>,
+        limit: u32,
+    ) -> rusqlite::Result<(Vec<Proposal>, Option<String>)> {
+        // One more than the page holds: if it comes back, it is where the next page starts.
+        let mut proposals = self.select(status, from, Some(limit.saturating_add(1)))?;
+        let size = usize::try_from(limit).unwrap_or(usize::MAX);
+        let next = proposals.get(size).map(|proposal| proposal.id.clone());
+        proposals.truncate(size);
+        Ok((proposals, next))
+    }
+
+    // The proposals in `status`, oldest first, from the proposal `from` on, at most `limit`.
+    fn select(
+        &self,
+        status: Status,
+        from: Option<&str>,
+        limit: Option<u32>,
+    ) -> rusqlite::Result<Vec<Proposal>> {
         let proposals = {
             let connection = self.db.connection();
             let mut statement = connection.prepare(&format!(
                 "SELECT proposals.* FROM proposals
                  LEFT JOIN activities ON activities.id = proposals.activity_id
                  WHERE proposals.status = ?1 AND NOT {SETTLED_FAILURE}
-                 ORDER BY proposals.created_at, proposals.rowid"
+                   AND (?2 IS NULL OR (proposals.created_at, proposals.rowid) >= (
+                         SELECT start.created_at, start.rowid FROM proposals AS start
+                         WHERE start.id = ?2))
+                 ORDER BY proposals.created_at, proposals.rowid
+                 LIMIT ?3"
             ))?;
-            let rows = statement.query_map([status], Proposal::from_row)?;
+            // SQLite reads a negative limit as none.
+            let limit = limit.map_or(-1, i64::from);
+            let rows =
+                statement.query_map(rusqlite::params![status, from, limit], Proposal::from_row)?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?
         };
         proposals
@@ -117,6 +156,36 @@ mod tests {
         assert_eq!(ids(Status::Written), [second]);
         assert_eq!(db.proposals().count(Status::Written).unwrap(), 1);
         assert_eq!(db.proposals().count(Status::Failed).unwrap(), 0);
+    }
+
+    #[test]
+    fn pages_one_status_by_where_the_next_page_starts() {
+        let db = Database::open_in_memory().unwrap();
+        let ids: Vec<String> = (0..5).map(|_| being_written(&db)).collect();
+        let page = |from: Option<&str>| -> (Vec<String>, Option<String>) {
+            let (proposals, next) = db.proposals().page(Status::Writing, from, 2).unwrap();
+            (
+                proposals.into_iter().map(|proposal| proposal.id).collect(),
+                next,
+            )
+        };
+
+        let (first, next) = page(None);
+        assert_eq!(
+            (first.as_slice(), next.as_deref()),
+            (&ids[..2], Some(ids[2].as_str()))
+        );
+        let (last, next) = page(Some(&ids[4]));
+        assert_eq!((last.as_slice(), next), (&ids[4..], None));
+
+        // The next page's first proposal written meanwhile: the page still starts where it was.
+        db.proposals()
+            .propose(&ids[2], &[written("a", true)])
+            .unwrap();
+        let (second, _) = page(Some(&ids[2]));
+        assert_eq!(second, &ids[3..5]);
+
+        assert_eq!(page(Some("nope")), (Vec::new(), None));
     }
 
     #[test]
