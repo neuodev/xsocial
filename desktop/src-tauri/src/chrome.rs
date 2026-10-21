@@ -37,6 +37,11 @@ const HOST: &str = CURRENT.identifier();
 /// before allocating for it.
 const MAX_MESSAGE: u32 = 64 * 1024 * 1024;
 
+/// The largest message Chrome takes from a host: 1 MB. Chrome closes the connection on a
+/// longer one ("Error when communicating with the native messaging host"), failing every call
+/// the panel makes until it reconnects, and the same answer then closes it again.
+const MAX_ANSWER: usize = 1024 * 1024;
+
 /// Whether Chrome started this process: it passes the calling extension's origin,
 /// `chrome-extension://<id>/`, as an argument (on Windows, beside `--parent-window=…`).
 pub fn is_launched_by_chrome() -> bool {
@@ -110,12 +115,46 @@ async fn lines_to_frames(
         if line.trim().is_empty() {
             continue;
         }
-        let length = u32::try_from(line.len()).map_err(|_| io::Error::other("message too long"))?;
+        let message = fitted(line);
+        let length =
+            u32::try_from(message.len()).map_err(|_| io::Error::other("message too long"))?;
         output.write_u32_le(length).await?;
-        output.write_all(line.as_bytes()).await?;
+        output.write_all(message.as_bytes()).await?;
         output.flush().await?;
     }
     Ok(())
+}
+
+/// What to send Chrome for one of the app's messages: the message itself when Chrome takes it,
+/// else an error answering the same request, so only that call fails, saying why, and the
+/// connection stays up.
+///
+/// | message from the app                        | sent to Chrome                                  |
+/// | ------------------------------------------- | ----------------------------------------------- |
+/// | `{"id":7,"result":{…}}`, 2 KB               | the same                                        |
+/// | `{"id":7,"result":{…}}`, 1.2 MB             | `{"jsonrpc":"2.0","id":7,"error":{"code":-32603, |
+/// |                                             | "message":"… too large for Chrome: 1,229 KB …"}}` |
+/// | an unreadable line of 1.2 MB                | the same error, its `id` null                   |
+fn fitted(message: String) -> String {
+    if message.len() <= MAX_ANSWER {
+        return message;
+    }
+    let id = serde_json::from_str::<serde_json::Value>(&message)
+        .ok()
+        .and_then(|parsed| parsed.get("id").cloned())
+        .unwrap_or(serde_json::Value::Null);
+    let kilobytes = message.len() / 1024;
+    serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {
+            "code": -32603,
+            "message": format!(
+                "the Xsocial app's answer is too large for Chrome: {kilobytes} KB, of at most 1024 KB"
+            ),
+        },
+    })
+    .to_string()
 }
 
 /// Tells Chrome where the host is, pointing it at this executable, so a moved or updated app
@@ -220,6 +259,26 @@ mod tests {
         assert_eq!(line, "{\"id\":1, \"method\":\"ping\"}");
         assert_eq!(answer, b"{\"id\":1,\"result\":{}}");
         relaying.await.unwrap().unwrap();
+    }
+
+    #[test]
+    fn answers_too_large_for_chrome_with_an_error_to_the_same_request() {
+        let small = r#"{"jsonrpc":"2.0","id":7,"result":{}}"#.to_string();
+        assert_eq!(fitted(small.clone()), small);
+
+        let leads = "x".repeat(MAX_ANSWER);
+        let large = format!(r#"{{"jsonrpc":"2.0","id":7,"result":{{"leads":"{leads}"}}}}"#);
+        let sent: serde_json::Value = serde_json::from_str(&fitted(large)).unwrap();
+
+        assert_eq!(sent["id"], 7);
+        assert_eq!(sent["error"]["code"], -32603);
+        let message = sent["error"]["message"].as_str().unwrap();
+        assert!(message.contains("too large for Chrome"), "{message}");
+
+        // Unreadable, it still fails rather than closing the connection.
+        let garbage = fitted("y".repeat(MAX_ANSWER + 1));
+        let sent: serde_json::Value = serde_json::from_str(&garbage).unwrap();
+        assert!(sent["id"].is_null());
     }
 
     #[tokio::test]
