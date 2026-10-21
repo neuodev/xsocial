@@ -1,27 +1,37 @@
-//! Searching the list of leads, a page at a time: what `list_leads` answers, for Claude and for
-//! the Chrome extension's panel. A list of 1,500 leads sent whole is over a megabyte, more than
-//! Chrome takes in one message (src/chrome.rs), so the answer is a page of at most [`MAX_LIMIT`].
+//! Searching the list of leads, a page at a time: what `list_leads` answers, for the Leads
+//! screen, for Claude and for the Chrome extension's panel. A list of 1,500 leads sent whole is
+//! over a megabyte, more than Chrome takes in one message (src/chrome.rs), so the answer is a
+//! page of at most [`MAX_LIMIT`].
 //!
 //! Every filter is optional, and those given must all hold:
 //!
-//! | filter     | keeps a lead whose…                                                       |
-//! | ---------- | ------------------------------------------------------------------------- |
-//! | `profiles` | profile is one of these, in any form ("eg.linkedin.com/in/Jane-Doe/")     |
-//! | `search`   | name, headline, location or profile holds every word, whatever the case   |
-//! | `regex`    | name, headline, location or profile matches the regular expression        |
+//! | filter       | keeps a lead whose…                                                     |
+//! | ------------ | ----------------------------------------------------------------------- |
+//! | `profiles`   | profile is one of these, in any form ("eg.linkedin.com/in/Jane-Doe/")   |
+//! | `search`     | name, headline, location or profile holds every word, whatever the case |
+//! | `regex`      | name, headline, location or profile matches the regular expression      |
+//! | `tier`       | tier is this one: fresh, active, quiet or dormant (src/priority.rs)     |
+//! | `importance` | band within its tier is this one: high, medium or other                 |
 //!
-//! For example, `search: "recruiter cairo"` keeps "Senior Recruiter" in "Cairo, Egypt", and
-//! `regex: "(?i)^ahmed"` keeps the leads whose name (or another field) starts with Ahmed.
+//! For example, `search: "recruiter cairo"` keeps "Senior Recruiter" in "Cairo, Egypt",
+//! `regex: "(?i)^ahmed"` keeps the leads whose name (or another field) starts with Ahmed, and
+//! `tier: "active", importance: "high"` keeps the active leads with a post of high importance.
 //!
-//! Pure: the leads and the query come in as values, so each filter is a test.
+//! The leads come oldest first, or with `order: "run"` in the order a run checks them. [`counts`]
+//! tells how many match in each tier and band, the Leads screen's tabs.
+//!
+//! Pure: the leads, their places in the run's order and the query come in as values, so each
+//! filter is a test.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use regex::Regex;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::models::leads::{Lead, canonical_url};
+use crate::models::text_enum;
+use crate::priority::{Band, Ranked, Tier};
 
 /// How many leads a page holds when the query does not say.
 pub const DEFAULT_LIMIT: u32 = 50;
@@ -43,13 +53,61 @@ pub struct Query {
     /// and profile URL; a lead is kept when any of them matches. Case-sensitive unless it starts
     /// with (?i): "(?i)^ahmed", "fintech|payments".
     pub regex: Option<String>,
+    /// Only the leads of this tier, by their latest post: "fresh" (never checked), "active"
+    /// (posted in the last 14 days), "quiet" (15 to 60) or "dormant" (longer ago, or never).
+    pub tier: Option<Tier>,
+    /// Only the leads of this importance within their tier, by their posts of the last 60 days
+    /// as Claude judged them: "high" (one of high importance), "medium" (one of medium, none of
+    /// high) or "other". Fresh and dormant leads are all "other".
+    pub importance: Option<Band>,
+    /// "added" (the oldest lead first) or "run" (the order a run checks them: by tier, then the
+    /// day last checked, importance and ranked tags); "added" when left out.
+    pub order: Option<Order>,
     /// How many matching leads to skip: the `next` of the page before. 0 when left out.
     pub offset: Option<u32>,
     /// How many leads a page holds, 1 to 100; 50 when left out.
     pub limit: Option<u32>,
 }
 
-/// One page of the leads matching a query, oldest first.
+/// The order a page lists the matching leads in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Order {
+    /// The oldest lead on the list first.
+    Added,
+    /// The lead a run checks first, first (src/priority.rs).
+    Run,
+}
+
+text_enum!(Order {
+    Added => "added",
+    Run => "run",
+});
+
+/// How many leads match a query's other filters (all but `tier` and `importance`) in each tier,
+/// and in each band of the active and quiet tiers, whose leads have posts to judge: the Leads
+/// screen's tabs, each with its count.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Counts {
+    /// Every tier together.
+    pub all: u32,
+    pub fresh: u32,
+    pub active: Bands,
+    pub quiet: Bands,
+    pub dormant: u32,
+}
+
+/// One tier's leads, all of them and by band.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Bands {
+    pub all: u32,
+    pub high: u32,
+    pub medium: u32,
+    pub other: u32,
+}
+
+/// One page of the leads matching a query, oldest first or in run order.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Page {
@@ -61,17 +119,27 @@ pub struct Page {
 }
 
 /// The page of `leads` (the list, oldest first) that `query` asks for; or why the query cannot
-/// be run, as for a regular expression that does not parse. A limit outside 1 to 100 is taken
-/// as the nearest of them.
+/// be run, as for a regular expression that does not parse. `ranked` is the leads in the order
+/// a run checks them, with their tiers and bands (`priority::ranked`). A limit outside 1 to 100
+/// is taken as the nearest of them.
 ///
 /// For 120 matching leads, a limit of 50: offset 0 → leads 1–50, next 50; offset 50 → 51–100,
 /// next 100; offset 100 → 101–120, no next; offset 200 → none, no next.
-pub fn select(leads: Vec<Lead>, query: &Query) -> Result<Page, String> {
+pub fn select(leads: Vec<Lead>, ranked: &[Ranked], query: &Query) -> Result<Page, String> {
     let matcher = Matcher::new(query)?;
-    let matching: Vec<Lead> = leads
+    let places = places(ranked);
+    let mut matching: Vec<Lead> = leads
         .into_iter()
-        .filter(|lead| matcher.keeps(lead))
+        .filter(|lead| matcher.keeps(lead, places.get(lead.id.as_str())))
         .collect();
+    if query.order == Some(Order::Run) {
+        // A lead the order does not know of, added since it was read, comes last.
+        matching.sort_by_key(|lead| {
+            places
+                .get(lead.id.as_str())
+                .map_or(usize::MAX, |(place, _)| *place)
+        });
+    }
     let total = count(matching.len());
     let offset = query.offset.unwrap_or(0);
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
@@ -87,12 +155,69 @@ pub fn select(leads: Vec<Lead>, query: &Query) -> Result<Page, String> {
     })
 }
 
+/// How many leads match `query` in each tier and band, its own `tier` and `importance` left
+/// aside (every tab counts under the same search); or why the query cannot be run.
+///
+/// For leads Jane (active, high), Omar (active, other), Sara (dormant) and a lead the order does
+/// not know of yet: `{ all: 4, fresh: 0, active: { all: 2, high: 1, medium: 0, other: 1 },
+/// quiet: { all: 0, … }, dormant: 1 }`. The lead not known counts in `all` only.
+pub fn counts(leads: &[Lead], ranked: &[Ranked], query: &Query) -> Result<Counts, String> {
+    let across = Query {
+        tier: None,
+        importance: None,
+        ..query.clone()
+    };
+    let matcher = Matcher::new(&across)?;
+    let places = places(ranked);
+    let matching: Vec<&Lead> = leads
+        .iter()
+        .filter(|lead| matcher.keeps(lead, None))
+        .collect();
+    let standings: Vec<&Ranked> = matching
+        .iter()
+        .filter_map(|lead| places.get(lead.id.as_str()))
+        .map(|(_, standing)| *standing)
+        .collect();
+    let of = |tier: Tier, band: Option<Band>| {
+        let within = standings
+            .iter()
+            .filter(|standing| standing.tier == tier)
+            .filter(|standing| band.is_none_or(|band| standing.band == band))
+            .count();
+        count(within)
+    };
+    let bands = |tier: Tier| Bands {
+        all: of(tier, None),
+        high: of(tier, Some(Band::High)),
+        medium: of(tier, Some(Band::Medium)),
+        other: of(tier, Some(Band::Other)),
+    };
+    Ok(Counts {
+        all: count(matching.len()),
+        fresh: of(Tier::Fresh, None),
+        active: bands(Tier::Active),
+        quiet: bands(Tier::Quiet),
+        dormant: of(Tier::Dormant, None),
+    })
+}
+
+// Each lead the order knows of, by its id: its place in the order and its standing.
+fn places(ranked: &[Ranked]) -> HashMap<&str, (usize, &Ranked)> {
+    ranked
+        .iter()
+        .enumerate()
+        .map(|(place, standing)| (standing.lead_id.as_str(), (place, standing)))
+        .collect()
+}
+
 /// A query's filters, made ready once rather than for each lead: the profiles canonical, the
 /// words lowercased, the regular expression compiled.
 struct Matcher {
     profiles: Option<HashSet<String>>,
     words: Vec<String>,
     regex: Option<Regex>,
+    tier: Option<Tier>,
+    band: Option<Band>,
 }
 
 impl Matcher {
@@ -119,11 +244,24 @@ impl Matcher {
                 .map(str::to_lowercase)
                 .collect(),
             regex,
+            tier: query.tier,
+            band: query.importance,
         })
     }
 
-    // Whether the lead passes every filter given.
-    fn keeps(&self, lead: &Lead) -> bool {
+    // Whether the lead passes every filter given; `place` is its place and standing in the run's
+    // order, `None` for a lead the order does not know of, which no tier or band filter keeps.
+    fn keeps(&self, lead: &Lead, place: Option<&(usize, &Ranked)>) -> bool {
+        let standing = place.map(|(_, standing)| *standing);
+        let tier = self
+            .tier
+            .is_none_or(|tier| standing.is_some_and(|standing| standing.tier == tier));
+        let band = self
+            .band
+            .is_none_or(|band| standing.is_some_and(|standing| standing.band == band));
+        if !(tier && band) {
+            return false;
+        }
         let fields = fields(lead);
         let profile = self
             .profiles
@@ -196,9 +334,112 @@ mod tests {
         query
     }
 
+    fn standing(lead_id: &str, tier: Tier, band: Band) -> Ranked {
+        Ranked {
+            lead_id: lead_id.to_string(),
+            tier,
+            band,
+        }
+    }
+
+    // The run's order over list(): Omar (active, high) first, then Jane (active, other), then
+    // Ahmed (dormant).
+    fn run_order() -> Vec<Ranked> {
+        vec![
+            standing("omar", Tier::Active, Band::High),
+            standing("jane-doe", Tier::Active, Band::Other),
+            standing("ahmed-ali", Tier::Dormant, Band::Other),
+        ]
+    }
+
+    #[test]
+    fn keeps_the_leads_of_a_tier_and_band() {
+        let only = |tier: Option<Tier>, importance: Option<Band>| {
+            let query = query(|query| {
+                query.tier = tier;
+                query.importance = importance;
+            });
+            ids(&select(list(), &run_order(), &query).unwrap())
+                .into_iter()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(only(Some(Tier::Active), None), ["jane-doe", "omar"]);
+        assert_eq!(only(Some(Tier::Active), Some(Band::High)), ["omar"]);
+        assert_eq!(only(None, Some(Band::Other)), ["jane-doe", "ahmed-ali"]);
+        assert!(only(Some(Tier::Fresh), None).is_empty());
+    }
+
+    #[test]
+    fn a_lead_the_order_does_not_know_of_passes_no_tier() {
+        let order = vec![standing("omar", Tier::Active, Band::High)];
+        let active = query(|query| query.tier = Some(Tier::Active));
+
+        assert_eq!(ids(&select(list(), &order, &active).unwrap()), ["omar"]);
+    }
+
+    #[test]
+    fn lists_the_leads_in_run_order_when_asked() {
+        let run = query(|query| query.order = Some(Order::Run));
+        // Only Jane is known to the order: the others, added since, come after her, oldest
+        // first among themselves.
+        let only_jane = [standing("jane-doe", Tier::Active, Band::Other)];
+
+        assert_eq!(
+            ids(&select(list(), &run_order(), &run).unwrap()),
+            ["omar", "jane-doe", "ahmed-ali"]
+        );
+        assert_eq!(
+            ids(&select(list(), &only_jane, &run).unwrap()),
+            ["jane-doe", "ahmed-ali", "omar"]
+        );
+        // Oldest first otherwise.
+        assert_eq!(
+            ids(&select(list(), &run_order(), &Query::default()).unwrap()),
+            ["jane-doe", "ahmed-ali", "omar"]
+        );
+    }
+
+    #[test]
+    fn counts_each_tab_under_the_search_whatever_its_tier_filter() {
+        // In Egypt: Jane (active, other) and Ahmed (dormant); the tier asked for is left aside.
+        let egypt = query(|query| {
+            query.search = Some("egypt".to_string());
+            query.tier = Some(Tier::Fresh);
+        });
+
+        let counted = counts(&list(), &run_order(), &egypt).unwrap();
+
+        assert_eq!(
+            counted,
+            Counts {
+                all: 2,
+                fresh: 0,
+                active: Bands {
+                    all: 1,
+                    high: 0,
+                    medium: 0,
+                    other: 1,
+                },
+                quiet: Bands::default(),
+                dormant: 1,
+            }
+        );
+    }
+
+    #[test]
+    fn counts_a_lead_the_order_does_not_know_of_in_all_only() {
+        let order = vec![standing("omar", Tier::Active, Band::High)];
+
+        let counted = counts(&list(), &order, &Query::default()).unwrap();
+
+        assert_eq!((counted.all, counted.active.all), (3, 1));
+    }
+
     #[test]
     fn lists_every_lead_without_a_filter() {
-        let page = select(list(), &Query::default()).unwrap();
+        let page = select(list(), &[], &Query::default()).unwrap();
 
         assert_eq!(ids(&page), ["jane-doe", "ahmed-ali", "omar"]);
         assert_eq!((page.total, page.next), (3, None));
@@ -215,14 +456,17 @@ mod tests {
             ]);
         });
 
-        assert_eq!(ids(&select(list(), &only).unwrap()), ["jane-doe", "omar"]);
+        assert_eq!(
+            ids(&select(list(), &[], &only).unwrap()),
+            ["jane-doe", "omar"]
+        );
     }
 
     #[test]
     fn keeps_the_leads_holding_every_word_whatever_the_case() {
         let search = |words: &str| {
             let query = query(|query| query.search = Some(words.to_string()));
-            select(list(), &query).unwrap()
+            select(list(), &[], &query).unwrap()
         };
 
         assert_eq!(ids(&search("recruiter CAIRO")), ["jane-doe"]);
@@ -238,7 +482,7 @@ mod tests {
     fn keeps_the_leads_a_regular_expression_matches_in_any_field() {
         let matching = |pattern: &str| {
             let query = query(|query| query.regex = Some(pattern.to_string()));
-            select(list(), &query)
+            select(list(), &[], &query)
         };
 
         assert_eq!(ids(&matching("(?i)^ahmed").unwrap()), ["ahmed-ali"]);
@@ -259,7 +503,7 @@ mod tests {
             query.regex = Some("(?i)recruiter".to_string());
         });
 
-        assert_eq!(ids(&select(list(), &both).unwrap()), ["jane-doe"]);
+        assert_eq!(ids(&select(list(), &[], &both).unwrap()), ["jane-doe"]);
     }
 
     #[test]
@@ -272,7 +516,7 @@ mod tests {
                 query.offset = offset;
                 query.limit = limit;
             });
-            select(many.clone(), &query).unwrap()
+            select(many.clone(), &[], &query).unwrap()
         };
 
         let first = page(None, None);

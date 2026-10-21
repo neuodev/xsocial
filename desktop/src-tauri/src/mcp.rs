@@ -843,13 +843,23 @@ impl Server {
     }
 
     #[tool(
-        description = "A page of the leads being monitored, oldest first, at most 100 (50 unless `limit` says), with `total` matching and the `offset` of the `next` page (null after the last). Every filter is optional and those given must all hold: `profiles` keeps only those LinkedIn profiles (in any form); `search` keeps leads whose name, headline, location or profile URL holds every word, whatever the case (\"recruiter cairo\"); `regex` keeps leads with any of those fields matching a regular expression, case-sensitive unless it starts with (?i) (\"(?i)^ahmed\"). To go through every lead, ask again with `offset` set to `next` until it is null."
+        description = "A page of the leads being monitored, oldest first (or with `order: \"run\"` in the order a run checks them), at most 100 (50 unless `limit` says), with `total` matching and the `offset` of the `next` page (null after the last). Every filter is optional and those given must all hold: `profiles` keeps only those LinkedIn profiles (in any form); `search` keeps leads whose name, headline, location or profile URL holds every word, whatever the case (\"recruiter cairo\"); `regex` keeps leads with any of those fields matching a regular expression, case-sensitive unless it starts with (?i) (\"(?i)^ahmed\"); `tier` keeps one tier (fresh: never checked; active: posted in the last 14 days; quiet: 15 to 60; dormant: longer or never); `importance` keeps one band of it by the last 60 days' posts (high, medium, other). To go through every lead, ask again with `offset` set to `next` until it is null. count_leads tells how many are in each tier and band."
     )]
     async fn list_leads(
         &self,
         Parameters(query): Parameters<search::Query>,
     ) -> Result<Json<search::Page>, String> {
         self.state.list_leads(&query).map(Json).map_err(message)
+    }
+
+    #[tool(
+        description = "How many leads match the filters of list_leads (`profiles`, `search`, `regex`; its `tier`, `importance`, `order`, `offset` and `limit` are ignored) in each tier, in the order runs check them: `fresh` (never checked), `active` (posted in the last 14 days) and `quiet` (15 to 60), each split by the importance of its last 60 days' posts (`high`: one of high importance; `medium`: one of medium, none high; `other`), and `dormant` (longer ago, or never); `all` is every tier together."
+    )]
+    async fn count_leads(
+        &self,
+        Parameters(query): Parameters<search::Query>,
+    ) -> Result<Json<search::Counts>, String> {
+        self.state.count_leads(&query).map(Json).map_err(message)
     }
 
     #[tool(
@@ -2346,6 +2356,7 @@ mod tests {
         for expected in [
             "get_status",
             "list_leads",
+            "count_leads",
             "find_lead",
             "add_leads",
             "remove_lead",

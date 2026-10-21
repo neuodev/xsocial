@@ -99,6 +99,63 @@ impl Tier {
     pub const ALL: [Tier; 4] = [Tier::Fresh, Tier::Active, Tier::Quiet, Tier::Dormant];
 }
 
+/// Where a lead stands within its tier by the importance of its posts in the last
+/// [`DORMANT_MS`], as Claude judged them: the importance step of the order, which the Leads
+/// screen splits active and quiet leads by. Fresh and dormant leads have no posts in that time,
+/// so they are all [`Band::Other`]. Sent as kebab-case text: "high", "medium", "other".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Band {
+    /// At least one post of high importance.
+    High,
+    /// At least one of medium importance, none of high.
+    Medium,
+    /// Neither.
+    Other,
+}
+
+text_enum!(Band {
+    High => "high",
+    Medium => "medium",
+    Other => "other",
+});
+
+/// A lead's band: 2 high and 1 medium → high; 0 high and 3 medium → medium; neither → other.
+pub fn band(lead: &Candidate) -> Band {
+    if lead.high > 0 {
+        return Band::High;
+    }
+    if lead.medium > 0 {
+        return Band::Medium;
+    }
+    Band::Other
+}
+
+/// A lead as the Leads screen sorts and splits them: its place is its index in a list from
+/// [`ranked`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ranked {
+    pub lead_id: String,
+    pub tier: Tier,
+    pub band: Band,
+}
+
+/// The leads in the order a run checks them ([`order`]), each with its tier and band.
+pub fn ranked<Tz: TimeZone>(
+    leads: Vec<Candidate>,
+    priority: &[String],
+    now: i64,
+    zone: &Tz,
+) -> Vec<Ranked> {
+    order(leads, priority, now, zone)
+        .into_iter()
+        .map(|lead| Ranked {
+            tier: tier(&lead, now),
+            band: band(&lead),
+            lead_id: lead.lead_id,
+        })
+        .collect()
+}
+
 /// A count of leads in each tier, as a run plans them (`runs.planned_tiers`):
 /// `{"fresh": 12, "active": 160, "quiet": 200, "dormant": 900}`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -424,6 +481,48 @@ mod tests {
         assert_eq!(
             ids(&ordered),
             ["Nour", "Jane", "Omar", "Sara", "Ali", "Mona", "Karim"]
+        );
+    }
+
+    #[test]
+    fn bands_a_lead_by_its_most_important_posts() {
+        let bands = [(2, 1), (0, 3), (0, 0)].map(|(high, medium)| {
+            band(&Candidate {
+                high,
+                medium,
+                ..lead("any")
+            })
+        });
+
+        assert_eq!(bands, [Band::High, Band::Medium, Band::Other]);
+    }
+
+    #[test]
+    fn ranks_the_leads_in_run_order_with_their_tier_and_band() {
+        let leads = vec![
+            posted("dormant", 90),
+            Candidate {
+                medium: 1,
+                ..posted("quiet", 30)
+            },
+            Candidate {
+                high: 1,
+                ..posted("active", 2)
+            },
+        ];
+
+        let ranked = ranked(leads, &[], NOW, &zone());
+
+        assert_eq!(
+            ranked
+                .iter()
+                .map(|lead| (lead.lead_id.as_str(), lead.tier, lead.band))
+                .collect::<Vec<_>>(),
+            [
+                ("active", Tier::Active, Band::High),
+                ("quiet", Tier::Quiet, Band::Medium),
+                ("dormant", Tier::Dormant, Band::Other),
+            ]
         );
     }
 
