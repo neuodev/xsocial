@@ -1,4 +1,5 @@
 import type { Chat } from "@xsocial/common";
+import { cva } from "class-variance-authority";
 import { Trash2 } from "lucide-react";
 
 import { attempt, useLoad, useSource } from "@/agent/source";
@@ -33,6 +34,11 @@ export function Chats({
 	);
 }
 
+// A chat's row: the open one on the soft grey, the others washed with it on hover.
+const row = cva("flex items-center gap-2 rounded-sm", {
+	variants: { current: { true: "bg-hairline-soft", false: "hover:bg-hairline-soft" } },
+});
+
 // "Which leads posted today? · 5 min. ago", the open one on the soft grey.
 function ChatItem({
 	chat,
@@ -44,7 +50,6 @@ function ChatItem({
 	onOpen: (chatId: string | null) => void;
 }) {
 	const source = useSource();
-	const background = current ? "bg-hairline-soft" : "hover:bg-hairline-soft";
 
 	async function remove() {
 		await attempt(source, () => source.deleteChat(chat.id));
@@ -52,7 +57,7 @@ function ChatItem({
 	}
 
 	return (
-		<li className={`flex items-center gap-2 rounded-sm ${background}`}>
+		<li className={row({ current })}>
 			<button
 				type="button"
 				className="min-w-0 flex-1 cursor-pointer px-3 py-2 text-start"

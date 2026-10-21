@@ -1,3 +1,4 @@
+import { cx } from "class-variance-authority";
 import { Bar, BarChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import { HoverCard } from "@/chart";
@@ -114,7 +115,7 @@ function Legend({ columns }: { columns: readonly Column[] }) {
 		<div className="flex flex-wrap justify-end gap-4">
 			{columns.map((column) => (
 				<span key={column.name} className="flex items-center gap-1.5 text-body-sm text-mute">
-					<span className={`size-2 ${DOTS[column.tone]}`} aria-hidden />
+					<span className={cx("size-2", DOTS[column.tone])} aria-hidden />
 					{column.name}
 				</span>
 			))}

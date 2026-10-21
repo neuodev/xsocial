@@ -1,4 +1,5 @@
 import { type Message, safe } from "@xsocial/common";
+import { cva, cx } from "class-variance-authority";
 import { Check, ChevronRight, X } from "lucide-react";
 import { useState } from "react";
 
@@ -95,7 +96,7 @@ export function ToolCall({ message }: { message: Message }) {
 				<span>{label(message.text)}</span>
 				<ChevronRight
 					aria-hidden="true"
-					className={`size-3.5 transition-transform ${open ? "rotate-90" : ""}`}
+					className={cx("size-3.5 transition-transform", { "rotate-90": open })}
 				/>
 			</button>
 			<Details open={open} message={message} />
@@ -149,17 +150,18 @@ function readable(output: string): string {
 	return JSON.stringify(parsed.unwrap(), null, 2);
 }
 
+// The block's text, in the error red when the tool failed.
+const block = cva(
+	"max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-hairline-soft p-2 font-mono text-body-sm",
+	{ variants: { failed: { true: "text-error", false: "text-body" } } },
+);
+
 // A titled block of monospace text, scrolling past a dozen lines rather than flooding the chat.
 function Block({ title, text, failed }: { title: string; text: string; failed?: boolean }) {
-	const color = failed ? "text-error" : "text-body";
 	return (
 		<section className="flex flex-col gap-1">
 			<h4 className="text-eyebrow text-mute">{title}</h4>
-			<pre
-				className={`max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-hairline-soft p-2 font-mono text-body-sm ${color}`}
-			>
-				{text}
-			</pre>
+			<pre className={block({ failed: failed === true })}>{text}</pre>
 		</section>
 	);
 }

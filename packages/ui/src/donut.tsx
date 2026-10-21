@@ -1,3 +1,4 @@
+import { cx } from "class-variance-authority";
 import { Pie, PieChart } from "recharts";
 
 import { COLORS, DOTS, type Tone } from "@/tones";
@@ -90,7 +91,7 @@ function Part({
 	return (
 		<div className="flex flex-col gap-0.5">
 			<div className="flex items-center gap-2">
-				<span className={`size-2 shrink-0 rounded-full ${DOTS[slice.tone]}`} aria-hidden />
+				<span className={cx("size-2 shrink-0 rounded-full", DOTS[slice.tone])} aria-hidden />
 				<dt className="text-body-md text-ink">{slice.name}</dt>
 				<dd className="ms-auto ps-3 text-body-md tabular-nums">
 					<span className="text-label-sm text-ink">{percent(share)}</span>

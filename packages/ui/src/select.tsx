@@ -1,4 +1,5 @@
 import { Combobox } from "@base-ui/react/combobox";
+import { cx } from "class-variance-authority";
 import { Check, ChevronDown, Search, X } from "lucide-react";
 
 // A choice in a Select.
@@ -40,7 +41,7 @@ export function Select({
 			itemToStringLabel={(option: Option) => option.label}
 			isItemEqualToValue={(item: Option, selected: Option) => item.value === selected.value}
 		>
-			<div className={["relative", className].filter(Boolean).join(" ")}>
+			<div className={cx("relative", className)}>
 				<Combobox.Trigger aria-label={label} className={trigger}>
 					<span
 						data-clearable={clearable === true && chosen.length > 0}

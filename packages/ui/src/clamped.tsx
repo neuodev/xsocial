@@ -1,3 +1,4 @@
+import { cx } from "class-variance-authority";
 import { useLayoutEffect, useRef, useState } from "react";
 
 // Tailwind only generates classes it finds written out, so each clamp is spelled in full.
@@ -27,12 +28,15 @@ export function Clamped({
 		setCut(element.scrollHeight > element.clientHeight + 1);
 	}, [open]);
 
-	const clamp = open ? "" : CLAMPS[lines];
 	// The wrapper takes the text's direction too, so the toggle sits under the text's start: the
-	// right for Arabic, the left for English.
+	// right for Arabic, the left for English. Clamped until opened.
 	return (
 		<div dir="auto">
-			<p ref={ref} dir="auto" className={`whitespace-pre-line ${clamp} ${className}`}>
+			<p
+				ref={ref}
+				dir="auto"
+				className={cx("whitespace-pre-line", { [CLAMPS[lines]]: !open }, className)}
+			>
 				{text}
 			</p>
 			<Toggle cut={cut} open={open} onToggle={() => setOpen(!open)} />
