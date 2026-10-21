@@ -43,6 +43,7 @@ use crate::models::schedules::Status as ScheduleStatus;
 use crate::models::settings::{Effort, ImportanceLevels, Model};
 use crate::models::tags::Tag;
 use crate::page::{self, Page, Within};
+use crate::profile::Profile;
 use crate::publora::Connection as Linkedin;
 use crate::research::{Plan, Researched, Within as Period};
 use crate::search;
@@ -850,6 +851,19 @@ impl Server {
         Parameters(query): Parameters<search::Query>,
     ) -> Result<Json<search::Page>, String> {
         self.state.list_leads(&query).map(Json).map_err(message)
+    }
+
+    #[tool(
+        description = "One lead's profile (by its id from list_leads). `standing`: its `tier` and importance `band`, its `place` of `of` in the order the next run checks leads, `checkedAt` and `postedAt` (null off the list). `summary`: its `posts` and `comments` collected; the activities the user `engaged` with and how (`yourComments`, `yourReactions` still standing, `yourReposts`); the lead's own `likes` and `replies` to the user's comments, and how many of those comments it `answered`. `calendar`: its posts and comments by local `days` from `first` (a Sunday, a year back) to `today`, days with none left out. `importance`: its posts and comments by importance (`high`, `medium`, `low`, `unjudged`). `cost`: what Apify charged for checking it (`usd` over `checks`). `timeline`: its activities, the latest first, at most 50, each with its proposal, schedules, the user's engagements and the responses to them; `older` counts the rest."
+    )]
+    async fn get_lead_profile(
+        &self,
+        Parameters(args): Parameters<LeadArgs>,
+    ) -> Result<Json<Profile>, String> {
+        self.state
+            .lead_profile(&args.lead_id)
+            .map(Json)
+            .map_err(message)
     }
 
     #[tool(
@@ -2356,6 +2370,7 @@ mod tests {
         for expected in [
             "get_status",
             "list_leads",
+            "get_lead_profile",
             "count_leads",
             "find_lead",
             "add_leads",

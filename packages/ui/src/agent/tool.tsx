@@ -7,6 +7,7 @@ const LABELS = new Map([
 	["get_status", "Checked where things stand"],
 	["list_leads", "Read your leads"],
 	["count_leads", "Counted your leads by tier"],
+	["get_lead_profile", "Read a lead's profile"],
 	["add_leads", "Added leads"],
 	["remove_lead", "Removed a lead"],
 	["get_activity", "Read the activity"],
