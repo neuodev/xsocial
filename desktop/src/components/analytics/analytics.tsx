@@ -30,7 +30,7 @@ function Body({ analytics }: { analytics: Loaded<AnalyticsData> }) {
 	const days = analytics.data.days;
 	return (
 		<>
-			<Leads leads={analytics.data.leads} days={DAYS} />
+			<Leads leads={analytics.data.leads} tiers={analytics.data.tiers} days={DAYS} />
 			<Today today={days.at(-1)} />
 			<Month days={days} />
 		</>

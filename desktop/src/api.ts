@@ -473,10 +473,12 @@ const LeadsAnalyticsSchema = z.strictObject({
 
 export type LeadsAnalytics = z.infer<typeof LeadsAnalyticsSchema>;
 
-// `days` oldest first, today last.
+// `days` oldest first, today last. `tiers`: the leads on the list now in each tier, as a run
+// would order them now, the Runs screen's tiers.
 const AnalyticsSchema = z.strictObject({
 	days: z.array(EngagementDaySchema),
 	leads: LeadsAnalyticsSchema,
+	tiers: TiersSchema,
 });
 
 export type Analytics = z.infer<typeof AnalyticsSchema>;
