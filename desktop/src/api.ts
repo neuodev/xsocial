@@ -349,6 +349,22 @@ const LeadsAnalyticsSchema = z.strictObject({
 	// Leads added and removed each week, Sunday to Saturday, by its Sunday ("2026-10-11"), oldest
 	// first, this week so far last.
 	weeks: z.array(z.strictObject({ start: z.string(), added: z.int(), removed: z.int() })),
+	// Up to 10 of the active leads the user engaged with none of (all of them number `active -
+	// engaged`), ranked by their activities of high importance, then medium, then the latest.
+	unengaged: z.array(
+		z.strictObject({
+			id: z.string(),
+			linkedinUrl: z.string(),
+			name: z.string().nullable(),
+			headline: z.string().nullable(),
+			pictureUrl: z.string().nullable(),
+			// Their posts and comments over the days, and how many of those of each importance.
+			activities: z.int(),
+			high: z.int(),
+			medium: z.int(),
+			latestAt: z.int(),
+		}),
+	),
 });
 
 export type LeadsAnalytics = z.infer<typeof LeadsAnalyticsSchema>;

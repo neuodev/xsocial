@@ -89,6 +89,12 @@ function Share({ share }: { share: string | null }) {
 	return <dd className="text-body-sm text-faint">{share}</dd>;
 }
 
+// A number of leads in words: 1 → "1 lead", 1332 → "1,332 leads".
+export function leadsCount(leads: number): string {
+	if (leads === 1) return "1 lead";
+	return `${count(leads)} leads`;
+}
+
 // A part's share of a whole, as a whole percent; null without a whole to share.
 //
 // | part, whole | share   |

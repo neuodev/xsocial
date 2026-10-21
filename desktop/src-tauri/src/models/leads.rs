@@ -107,6 +107,26 @@ pub struct Standing {
     pub responded: bool,
 }
 
+/// A lead on the list that posted or commented since a moment, `since`, none of whose activities
+/// the user engaged with since: the leads the analytics' funnel counts as active and not engaged
+/// ([`Standing`]), each with who it is and what it did since. src/analytics/leads.rs ranks them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Unengaged {
+    pub id: String,
+    pub linkedin_url: String,
+    pub name: Option<String>,
+    pub headline: Option<String>,
+    pub picture_url: Option<String>,
+    /// Its posts and comments since.
+    pub activities: u32,
+    /// Of those, how many Claude judged of high importance, and of medium.
+    pub high: u32,
+    pub medium: u32,
+    /// When the latest of them was posted, or collected for one with no time, in milliseconds.
+    pub latest_at: i64,
+}
+
 pub struct Leads<'a> {
     db: &'a Database,
 }
@@ -174,6 +194,52 @@ impl<'a> Leads<'a> {
                 engaged: row.get(3)?,
                 commented: row.get(4)?,
                 responded: row.get(5)?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    /// The leads on the list that posted or commented since `since`, in milliseconds, with no
+    /// engagement of the user's since on any of their activities (a reaction taken back does not
+    /// count), oldest lead first: see [`Unengaged`]. The same leads [`Leads::standings`] finds
+    /// active and not engaged.
+    pub fn unengaged(&self, since: i64) -> rusqlite::Result<Vec<Unengaged>> {
+        let connection = self.db.connection();
+        let mut statement = connection.prepare(
+            "WITH recent AS (
+                 SELECT lead_id, importance, coalesce(occurred_at, created_at) AS at
+                 FROM activities
+                 WHERE kind IN ('post', 'comment') AND coalesce(occurred_at, created_at) >= ?1
+             )
+             SELECT leads.id, leads.linkedin_url, leads.name, leads.headline, leads.picture_url,
+                 count(*) AS activities,
+                 count(*) FILTER (WHERE recent.importance = 'high') AS high,
+                 count(*) FILTER (WHERE recent.importance = 'medium') AS medium,
+                 max(recent.at) AS latest_at
+             FROM leads
+             JOIN recent ON recent.lead_id = leads.id
+             WHERE leads.removed_at IS NULL
+                 AND NOT EXISTS (
+                     SELECT 1 FROM engagements
+                     JOIN activities ON activities.id = engagements.activity_id
+                     WHERE activities.lead_id = leads.id
+                         AND engagements.made_at >= ?1
+                         AND engagements.undone_at IS NULL
+                 )
+             GROUP BY leads.id
+             ORDER BY leads.created_at, leads.rowid",
+        )?;
+        let rows = statement.query_map([since], |row| {
+            Ok(Unengaged {
+                id: row.get("id")?,
+                linkedin_url: row.get("linkedin_url")?,
+                name: row.get("name")?,
+                headline: row.get("headline")?,
+                picture_url: row.get("picture_url")?,
+                activities: row.get("activities")?,
+                high: row.get("high")?,
+                medium: row.get("medium")?,
+                latest_at: row.get("latest_at")?,
             })
         })?;
         rows.collect()
@@ -822,6 +888,58 @@ mod tests {
                 (false, false, false, false, false),
             ]
         );
+    }
+
+    #[test]
+    fn finds_the_active_leads_the_user_did_not_engage_with() {
+        use crate::models::engagements::{ByHand, Source};
+        use crate::models::proposals::Reaction;
+        use crate::models::proposals::fixtures::with_post;
+
+        let db = Database::open_in_memory().unwrap();
+        // Each lead posted at 1 ms (the fixture's post).
+        // Jane: the user commented on her post: engaged, left out.
+        let jane = with_post(&db);
+        comment_on(&db, &jane);
+        // Omar: the user liked his post, then took the like back: not engaged. His post is of
+        // high importance.
+        let omar = with_post(&db);
+        db.connection()
+            .execute(
+                "UPDATE activities SET importance = 'high' WHERE id = ?1",
+                [&omar],
+            )
+            .unwrap();
+        let like_it = ByHand::Reaction {
+            reaction: Reaction::Like,
+        };
+        db.engagements()
+            .record_by_hand(&omar, &like_it, Source::Extension, 1_000)
+            .unwrap();
+        db.engagements().undo_reaction(&omar, 1_500).unwrap();
+        // Sara: nothing done with her post, but she was removed: left out.
+        let sara = with_post(&db);
+        let (sara_id, _) = lead_of(&db, &sara);
+        db.leads().remove(&sara_id).unwrap();
+        // Nada: nothing done with her post, which Claude has not judged yet (no importance):
+        // listed, with none of high or medium importance.
+        let nada = with_post(&db);
+
+        let unengaged = db.leads().unengaged(0).unwrap();
+
+        let (omar_id, _) = lead_of(&db, &omar);
+        let (nada_id, nada_url) = lead_of(&db, &nada);
+        assert_eq!(
+            unengaged
+                .iter()
+                .map(|lead| (lead.id.as_str(), lead.high, lead.medium, lead.activities))
+                .collect::<Vec<_>>(),
+            [(omar_id.as_str(), 1, 0, 1), (nada_id.as_str(), 0, 0, 1)]
+        );
+        assert_eq!(unengaged[1].linkedin_url, nada_url);
+        assert_eq!(unengaged[1].latest_at, 1);
+        // After 2,000 ms none of them posted: no one is left.
+        assert_eq!(db.leads().unengaged(2_000).unwrap(), []);
     }
 
     #[test]
