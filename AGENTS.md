@@ -201,6 +201,12 @@ programmers. When writing or changing Rust:
   than to one app. Components that know an app (its API, its toasts) stay in that app.
 - The X mark lives in [brand/](brand/README.md). In a window or panel, use `Logo` and `Mark`
   from `@xsocial/ui`, never a hand-drawn copy.
+- Anything that narrows or splits step by step (a funnel, leads or activities going from one
+  stage to the next) is a flow chart, `Flow` from `@xsocial/ui` (Recharts' Sankey): blocks for
+  each stage's outcomes, bands as wide as how many went each way. Never stacked bars, a list of
+  bars or a row of tiles.
+- Charts are Recharts' own wherever it has the chart: configure and style it, and draw by hand
+  only what it cannot (a block's colour and label), rather than rebuilding what it does.
 
 ## Dependencies
 

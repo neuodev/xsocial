@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { LeadsAnalytics } from "@/api";
-import { average, respondedHelp, steps } from "@/components/analytics/leads";
+import { average, funnelFlow, respondedHelp } from "@/components/analytics/leads";
 
 type Week = LeadsAnalytics["weeks"][number];
 
@@ -9,35 +9,54 @@ function week(start: string, added: number): Week {
 	return { start, added, removed: 0 };
 }
 
-describe("steps", () => {
-	it("gives each step its share of the step above and its bar against the whole list", () => {
-		const funnel = { listed: 1332, active: 167, engaged: 115, responded: 13 };
+// The flow's bands as "from → to value".
+function bands(funnel: LeadsAnalytics["funnel"]): string[] {
+	const { nodes, links } = funnelFlow(funnel);
+	return links.map(
+		(link) => `${nodes.at(link.source)?.name} → ${nodes.at(link.target)?.name} ${link.value}`,
+	);
+}
 
-		const shown = steps(funnel, 30).map((step) => [step.label, step.share, step.width.toFixed(1)]);
-
-		expect(shown).toEqual([
-			["On your list", null, "100.0"],
-			["Active", "13% of the step above", "12.5"],
-			["You engaged", "69% of the step above", "8.6"],
-			["Responded", "11% of the step above", "1.0"],
+describe("funnelFlow", () => {
+	it("splits each step into the leads that go on and those that stop there", () => {
+		expect(bands({ listed: 1332, active: 167, engaged: 115, responded: 14 })).toEqual([
+			"On your list → Active 167",
+			"On your list → Not active 1165",
+			"Active → Engaged 115",
+			"Active → Not engaged 52",
+			"Engaged → Responded 14",
+			"Engaged → No response 101",
 		]);
 	});
 
-	it("has no shares and no bars for an empty list", () => {
-		const shown = steps({ listed: 0, active: 0, engaged: 0, responded: 0 }, 30);
+	it("puts each block in its stage, and titles every stage", () => {
+		const { stages, nodes } = funnelFlow({ listed: 10, active: 4, engaged: 2, responded: 1 });
 
-		expect(shown.map((step) => [step.share, step.width])).toEqual([
-			[null, 0],
-			[null, 0],
-			[null, 0],
-			[null, 0],
+		expect(stages).toEqual(["Your list", "Their activity", "Your engagement", "Their response"]);
+		expect(nodes.map((node) => [node.name, node.stage])).toEqual([
+			["On your list", 0],
+			["Active", 1],
+			["Not active", 1],
+			["Engaged", 2],
+			["Not engaged", 2],
+			["Responded", 3],
+			["No response", 3],
 		]);
 	});
 
-	it("says which days a step counts", () => {
-		expect(steps({ listed: 1, active: 1, engaged: 0, responded: 0 }, 7).at(1)?.detail).toBe(
-			"Of those, the ones that posted or commented in the last 7 days.",
-		);
+	it("leaves out what no lead reached, and the stages after", () => {
+		const { stages, nodes } = funnelFlow({ listed: 5, active: 0, engaged: 0, responded: 0 });
+
+		expect(nodes.map((node) => node.name)).toEqual(["On your list", "Not active"]);
+		expect(stages).toEqual(["Your list", "Their activity"]);
+	});
+
+	it("draws nothing for an empty list", () => {
+		expect(funnelFlow({ listed: 0, active: 0, engaged: 0, responded: 0 })).toEqual({
+			stages: [],
+			nodes: [],
+			links: [],
+		});
 	});
 });
 
