@@ -1,4 +1,12 @@
-import { Bars, type Column, Donut, type Slice } from "@xsocial/ui";
+import {
+	Bars,
+	type Column,
+	Donut,
+	Flow,
+	type FlowLink,
+	type FlowNode,
+	type Slice,
+} from "@xsocial/ui";
 
 import type { LeadsAnalytics } from "@/api";
 import { rate, Section, type TileData, Tiles } from "@/components/analytics/section";
@@ -118,121 +126,100 @@ export function respondedHelp(comments: Comments, days: number): string {
 	return `You commented on ${leadsCount(comments.commented)} in the last ${days} days. ${count(comments.responded)} of them liked or replied to your comment.`;
 }
 
-// The funnel: the list, narrowed one step at a time to the leads that responded.
+// The funnel, as a flow: the list, split at each step into the leads that go on and those that
+// stop there, from the list to the leads that responded. Hovering a block or a band says how
+// many leads it holds.
 function Steps({ funnel, days }: { funnel: Funnel; days: number }) {
+	const { stages, nodes, links } = funnelFlow(funnel);
 	return (
 		<Section
 			title="From your list to a response"
-			help="Follows your leads one step at a time. Each step keeps only the leads of the step above it, so the drop between two steps shows where leads fall away."
+			help="Follows your leads one step at a time: at each step, the band that goes on is the leads that made it, the one that stops is the leads that fell away."
 			notes={[
 				`Every step counts only the last ${days} days, and only the leads on your list today.`,
-				"Engaged means you liked, reposted or commented on one of their posts or comments. A like you took back doesn't count.",
-				"Responded means the lead liked or replied to one of your comments. Likes and reposts can't be answered that way, so only leads you commented on can reach this step.",
-				`A lead you commented on, but whose post is older than ${days} days, isn't active in this window, so the funnel drops it at the second step. That's why the last step can be lower than in Leads who responded.`,
+				`Active means they had an activity in the last ${days} days.`,
+				"Engaged means you had an engagement with one of their activities: a like, a repost or a comment. A like you took back doesn't count.",
+				"Responded means the lead responded to one of your comments with a like or a reply. Likes and reposts can't get a response, so only leads you commented on can reach this step.",
+				`A lead you commented on, whose activity is older than ${days} days, isn't active in this window, so the flow stops it at the second step. That's why the last step can be lower than in Leads who responded.`,
 			]}
 		>
-			<ol className="flex flex-col gap-4">
-				{steps(funnel, days).map((step) => (
-					<Step key={step.label} step={step} />
-				))}
-			</ol>
+			<Funnel stages={stages} nodes={nodes} links={links} />
 		</Section>
 	);
 }
 
-// One step of the funnel, as its row shows it: `share` is its part of the step above, `width`
-// its bar's length as a part of the whole list, from 0 to 100.
-export type StepData = {
-	label: string;
-	detail: string;
-	value: number;
-	share: string | null;
-	width: number;
-};
-
-// The funnel's four steps, each with its share of the step above (none for the first) and its
-// bar's length against the whole list.
-//
-// For a list of 1,332, 167 active, 115 engaged and 13 responded:
-// | step        | value | share                    | width |
-// | ----------- | ----- | ------------------------ | ----- |
-// | On your list| 1,332 | null                     | 100   |
-// | Active      | 167   | "13% of the step above"  | 12.5  |
-// | You engaged | 115   | "69% of the step above"  | 8.6   |
-// | Responded   | 13    | "11% of the step above"  | 1.0   |
-// An empty list gives every step a width of 0 and no shares.
-export function steps(funnel: Funnel, days: number): StepData[] {
-	const rows = [
-		{ label: "On your list", detail: "Every lead on your list today.", value: funnel.listed },
-		{
-			label: "Active",
-			detail: `Of those, the ones that posted or commented in the last ${days} days.`,
-			value: funnel.active,
-		},
-		{
-			label: "You engaged",
-			detail: `Of those, the ones you liked, reposted or commented on in the last ${days} days.`,
-			value: funnel.engaged,
-		},
-		{
-			label: "Responded",
-			detail: "Of those, the ones that liked or replied to your comment.",
-			value: funnel.responded,
-		},
-	];
-	return rows.map((row, index) => ({
-		...row,
-		share: ofAbove(row.value, above(rows, index)),
-		width: widthOf(row.value, funnel.listed),
-	}));
-}
-
-// The step above the one at `index`; none for the first. Not `rows.at(index - 1)` alone: at 0
-// that is `rows.at(-1)`, the last step.
-function above<T>(rows: readonly T[], index: number): T | undefined {
-	if (index === 0) return undefined;
-	return rows.at(index - 1);
-}
-
-// A step's share of the step above: "13% of the step above"; null for the first step, which has
-// none above, and for a step above with no leads.
-function ofAbove(value: number, above: { value: number } | undefined): string | null {
-	if (above === undefined) return null;
-	const share = rate(value, above.value);
-	if (share === null) return null;
-	return `${share} of the step above`;
-}
-
-// A bar's length as a percent of the whole list, unrounded: 167 of 1,332 → 12.537…; 0 for an
-// empty list.
-function widthOf(value: number, listed: number): number {
-	if (listed === 0) return 0;
-	return (value / listed) * 100;
-}
-
-//   Active                                   167   13% of the step above
-//   ██████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
-//   Of those, the ones that posted or commented in the last 30 days.
-function Step({ step }: { step: StepData }) {
+// The flow; a line saying so for an empty list.
+function Funnel({
+	stages,
+	nodes,
+	links,
+}: {
+	stages: string[];
+	nodes: FlowNode[];
+	links: FlowLink[];
+}) {
+	if (links.length === 0) {
+		return <p className="py-6 text-center text-body-md text-mute">No leads on your list yet.</p>;
+	}
 	return (
-		<li className="flex flex-col gap-1.5">
-			<div className="flex items-baseline gap-3">
-				<span className="text-label-sm text-ink">{step.label}</span>
-				<span className="ms-auto text-label-sm text-ink tabular-nums">{count(step.value)}</span>
-				<StepShare share={step.share} />
-			</div>
-			<div className="h-2 w-full rounded-full bg-hairline-soft" aria-hidden>
-				<div className="h-2 rounded-full bg-link" style={{ width: `${step.width}%` }} />
-			</div>
-			<p className="text-body-sm text-mute">{step.detail}</p>
-		</li>
+		<Flow
+			label="Your leads from your list to a response"
+			stages={stages}
+			nodes={nodes}
+			links={links}
+			format={leadsCount}
+		/>
 	);
 }
 
-// Under a fixed width, so the counts line up whether a step has a share or not.
-function StepShare({ share }: { share: string | null }) {
-	if (share === null) return <span className="w-40" />;
-	return <span className="w-40 text-end text-body-sm text-mute tabular-nums">{share}</span>;
+// Each block of the funnel: its stage, its name and colour, and how many leads are in it. Those
+// that go on are in the accent blue, those that stop there in the faint grey.
+const STEPS = [
+	{ key: "listed", stage: 0, name: "On your list", tone: "link" },
+	{ key: "active", stage: 1, name: "Active", tone: "link" },
+	{ key: "quiet", stage: 1, name: "Not active", tone: "faint" },
+	{ key: "engaged", stage: 2, name: "Engaged", tone: "link" },
+	{ key: "unengaged", stage: 2, name: "Not engaged", tone: "faint" },
+	{ key: "responded", stage: 3, name: "Responded", tone: "link" },
+	{ key: "silent", stage: 3, name: "No response", tone: "faint" },
+] as const satisfies readonly (FlowNode & { key: string })[];
+
+type StepKey = (typeof STEPS)[number]["key"];
+
+// The funnel as a flow: its stages, and the blocks and bands that hold leads; a block or band
+// with none is left out, as there is nothing to draw.
+//
+// For a list of 1,332, 167 active, 115 engaged and 14 responded:
+//   On your list → Active 167, On your list → Not active 1,165,
+//   Active → Engaged 115, Active → Not engaged 52,
+//   Engaged → Responded 14, Engaged → No response 101.
+// An empty list has no bands.
+export function funnelFlow(funnel: Funnel): {
+	stages: string[];
+	nodes: FlowNode[];
+	links: FlowLink[];
+} {
+	const every: { from: StepKey; to: StepKey; value: number }[] = [
+		{ from: "listed", to: "active", value: funnel.active },
+		{ from: "listed", to: "quiet", value: funnel.listed - funnel.active },
+		{ from: "active", to: "engaged", value: funnel.engaged },
+		{ from: "active", to: "unengaged", value: funnel.active - funnel.engaged },
+		{ from: "engaged", to: "responded", value: funnel.responded },
+		{ from: "engaged", to: "silent", value: funnel.engaged - funnel.responded },
+	];
+	const ways = every.filter((way) => way.value > 0);
+	// Only the blocks some band reaches, in STEPS' order.
+	const used = STEPS.filter((step) =>
+		ways.some((way) => way.from === step.key || way.to === step.key),
+	);
+	const at = (key: StepKey) => used.findIndex((step) => step.key === key);
+	// As many stages as columns drawn: none past the last step anyone reached.
+	const columns = Math.max(-1, ...used.map((step) => step.stage)) + 1;
+	return {
+		stages: ["Your list", "Their activity", "Your engagement", "Their response"].slice(0, columns),
+		nodes: used.map(({ stage, name, tone }) => ({ stage, name, tone })),
+		links: ways.map((way) => ({ source: at(way.from), target: at(way.to), value: way.value })),
+	};
 }
 
 // How the list grows: leads added each week, those removed under the line, with this week's
