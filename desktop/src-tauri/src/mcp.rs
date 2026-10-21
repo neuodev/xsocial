@@ -60,7 +60,7 @@ pub const INSTRUCTIONS: &str = "Xsocial monitors LinkedIn leads. The user keeps 
 (LinkedIn profiles); twice a day, at the times in get_status's schedule, unless the user turned \
 the automatic runs off (set_auto_run), the app collects each \
 lead's posts, and their comments if turned on (set_collect_comments), through Apify, checking \
-each lead on its own since its last check (a new lead: its latest post, however old), the most \
+each lead on its own since its last check (a new lead: its latest post of the last 60 days, none making it dormant), the most \
 active and important leads first, until the run's budget in US dollars is spent (set_run_budget; \
 get_usage charts what each run spent against it, get_coverage how much of each tier it reached), \
 and stores each activity once, however many runs \

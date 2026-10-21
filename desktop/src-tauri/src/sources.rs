@@ -6,9 +6,9 @@
 //! - reactions: https://apify.com/harvestapi/linkedin-profile-reactions
 //!
 //! A run asks an actor about one lead at a time ([`input`]), each actor run capped in items
-//! ([`max_items`]) and in dollars ([`most_charged`]), so what checking a lead can cost is known
-//! before it starts. Each actor bills per event ([`ITEM_USD`], [`NO_RESULT_USD`],
-//! [`START_USD`]): a lead who posted nothing new still costs $0.001.
+//! ([`max_items`]) and in dollars ([`Price::most`]), so what checking a lead can cost is known
+//! before it starts. Each actor bills per event, each its own way ([`price`]): a lead who posted
+//! nothing new still costs $0.00105 to the posts actor, nothing to the comments actor.
 
 use chrono::{DateTime, SecondsFormat};
 use serde::Deserialize;
@@ -18,6 +18,7 @@ use crate::models::activities::{Engagement, Found, Kind, ReactionCount, Target};
 use crate::models::leads::canonical_url;
 use crate::models::proposals::Reaction;
 use crate::models::scrapes::Source;
+use crate::priority;
 
 const HOUR_MS: i64 = 60 * 60 * 1000;
 
@@ -32,12 +33,75 @@ pub const CATCH_UP_MS: i64 = 72 * HOUR_MS;
 /// scrape was running is not missed.
 const OVERLAP_MS: i64 = HOUR_MS;
 
-/// What HarvestAPI's actors charge, in US dollars, per event: each item returned (a post or a
-/// comment), each profile that returned none, and each actor run started, as Apify's pricing for
-/// them says (an Apify run's `chargedEventCounts`: `post`, `no-result`, `apify-actor-start`).
-pub const ITEM_USD: f64 = 0.002;
-pub const NO_RESULT_USD: f64 = 0.001;
-pub const START_USD: f64 = 0.000_05;
+/// What one of HarvestAPI's actors charges, in US dollars, per event, as Apify's pricing for it
+/// says (an Apify run's `pricingInfo` and `chargedEventCounts`): each actor run started, each
+/// item returned, and a run that returned none.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Price {
+    pub start_usd: f64,
+    pub item_usd: f64,
+    pub empty_usd: f64,
+}
+
+/// The posts actor: `apify-actor-start` $0.00005, `post` $0.002, `no-result` $0.001.
+pub const POSTS_PRICE: Price = Price {
+    start_usd: 0.000_05,
+    item_usd: 0.002,
+    empty_usd: 0.001,
+};
+
+/// The comments and reactions actors: `apify-default-dataset-item` $0.002, nothing else, so a
+/// run that returned nothing is free.
+pub const DATASET_ITEM_PRICE: Price = Price {
+    start_usd: 0.0,
+    item_usd: 0.002,
+    empty_usd: 0.0,
+};
+
+/// What `source`'s actor ([`actor`]) charges.
+pub fn price(source: Source) -> Price {
+    match source {
+        Source::Posts => POSTS_PRICE,
+        Source::Comments | Source::Reactions => DATASET_ITEM_PRICE,
+    }
+}
+
+impl Price {
+    /// The most a run asking for at most `max_items` can be charged: its start, and either that
+    /// many items or, with none, what a run with none costs. The cap a scrape's actor run is
+    /// given, and what a run sets aside from its budget for it.
+    ///
+    /// | price    | max items | most charged                      |
+    /// | -------- | --------- | --------------------------------- |
+    /// | posts    | 1         | $0.00005 + 1 × $0.002 = $0.00205  |
+    /// | posts    | 15        | $0.00005 + 15 × $0.002 = $0.03005 |
+    /// | posts    | 0         | $0.00005 + $0.001 = $0.00105      |
+    /// | comments | 15        | 15 × $0.002 = $0.03               |
+    pub fn most(self, max_items: u32) -> f64 {
+        self.start_usd + (f64::from(max_items) * self.item_usd).max(self.empty_usd)
+    }
+
+    /// What a finished run was charged, from the `items` it returned: priced as the most a run
+    /// asking for exactly that many can be. Apify's own figure (`said`, the run's
+    /// `usageTotalUsd`) is taken only when higher: read as the run ends, it has counted the start
+    /// but not yet the items, which Apify adds a few seconds later, so it reads $0.00005 for a
+    /// posts run billed $0.00205.
+    ///
+    /// A posts run that returned nothing is sometimes billed its start alone; it counts here at
+    /// $0.00105, $0.001 over, the safe side for the run's budget.
+    ///
+    /// | price    | items | said     | charged                          |
+    /// | -------- | ----- | -------- | -------------------------------- |
+    /// | posts    | 1     | $0.00005 | $0.00005 + 1 × $0.002 = $0.00205 |
+    /// | posts    | 3     | none     | $0.00005 + 3 × $0.002 = $0.00605 |
+    /// | posts    | 0     | $0       | $0.00005 + $0.001 = $0.00105     |
+    /// | posts    | 1     | $0.004   | $0.004, Apify's, as it is higher |
+    /// | comments | 0     | none     | $0                               |
+    pub fn charged(self, items: usize, said: Option<f64>) -> f64 {
+        let priced = self.most(u32::try_from(items).unwrap_or(u32::MAX));
+        said.map_or(priced, |said| said.max(priced))
+    }
+}
 
 /// The period one scrape collects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,11 +116,29 @@ pub struct Window {
 /// What a scrape asks an actor for about one lead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ask {
-    /// The lead's latest post, however old: a fresh lead's first check, which tells whether and
-    /// when it posts (src/priority.rs).
+    /// The lead's latest post of the last [`priority::DORMANT_MS`] (60 days): a fresh lead's
+    /// first check, which tells whether and when it posts (src/priority.rs). An older post would
+    /// only make it dormant, which finding none does too, for $0.001 less, and would be proposed
+    /// for engagement however stale.
     Latest,
     /// What the lead did in the window.
     Since(Window),
+}
+
+impl Ask {
+    /// The earliest an item asked for was posted, in milliseconds, `now` being now: what the
+    /// posts actor is told, and what is kept of what any actor returns.
+    ///
+    /// | ask                    | since                          |
+    /// | ---------------------- | ------------------------------ |
+    /// | latest, on Oct 21      | Aug 22, 60 days before         |
+    /// | since Oct 20 at 7:00   | Oct 20 at 7:00                 |
+    pub fn since(self, now: i64) -> i64 {
+        match self {
+            Ask::Latest => now - priority::DORMANT_MS,
+            Ask::Since(window) => window.since,
+        }
+    }
 }
 
 /// The period to collect for a lead, from what is known of it: when it was last checked
@@ -87,40 +169,6 @@ pub fn window(checked_at: Option<i64>, posted_at: Option<i64>, now: i64) -> Wind
         since,
         wide: since < now - RECENT_MS,
     }
-}
-
-/// The most one scrape asking for at most `max_items` can be charged, in US dollars: its start,
-/// and either that many items or, with none, the charge for a profile without results. The cap
-/// a scrape's actor run is given, and what a run sets aside from its budget for it.
-///
-/// | max items | most charged                      |
-/// | --------- | --------------------------------- |
-/// | 1         | $0.00005 + 1 × $0.002 = $0.00205  |
-/// | 15        | $0.00005 + 15 × $0.002 = $0.03005 |
-/// | 0         | $0.00005 + $0.001 = $0.00105      |
-pub fn most_charged(max_items: u32) -> f64 {
-    START_USD + (f64::from(max_items) * ITEM_USD).max(NO_RESULT_USD)
-}
-
-/// What a finished scrape was charged, in US dollars, from the `items` its actor returned: its
-/// start, and either each item or, with none, the charge for a profile without results. Apify's
-/// own figure (`said`, the run's `usageTotalUsd`) is taken only when higher: read as the run
-/// ends, it has counted the start but not yet the items, which Apify adds a few seconds later, so
-/// it reads $0.00005 for a run billed $0.00205.
-///
-/// A run that returned nothing is sometimes billed its start alone; it counts here at $0.00105,
-/// $0.001 over, the safe side for the run's budget.
-///
-/// | items | said     | charged                          |
-/// | ----- | -------- | -------------------------------- |
-/// | 1     | $0.00005 | $0.00005 + 1 × $0.002 = $0.00205 |
-/// | 3     | none     | $0.00005 + 3 × $0.002 = $0.00605 |
-/// | 0     | $0       | $0.00005 + $0.001 = $0.00105     |
-/// | 1     | $0.004   | $0.004, Apify's, as it is higher |
-pub fn charged(items: usize, said: Option<f64>) -> f64 {
-    // Priced as the most a scrape asking for exactly that many items can be charged.
-    let priced = most_charged(u32::try_from(items).unwrap_or(u32::MAX));
-    said.map_or(priced, |said| said.max(priced))
 }
 
 /// One item an actor returned, read as an activity, and the lead's name and profile picture if
@@ -181,13 +229,13 @@ pub fn max_items(source: Source, ask: Ask) -> u32 {
 }
 
 /// The actor's input for one lead's `profile`, capped at [`max_items`], `now` in milliseconds.
-/// The posts actor takes the window's exact start, or none for the latest post; the comments
-/// actor only knows "24h", "week" and "month", so it gets the narrowest that covers the window,
-/// and [`read`] drops the rest.
+/// The posts actor takes the exact start ([`Ask::since`]); the comments actor only knows "24h",
+/// "week" and "month", so it gets the narrowest that covers the window, and [`read`] drops the
+/// rest.
 ///
 /// | source    | ask                 | date filter                                     |
 /// | --------- | ------------------- | ----------------------------------------------- |
-/// | posts     | latest              | none, `maxPosts`: 1                             |
+/// | posts     | latest, on Oct 21   | `postedLimitDate`: 60 days back, `maxPosts`: 1  |
 /// | posts     | since               | `postedLimitDate`: "2026-10-11T07:00:00.000Z"   |
 /// | comments  | since, up to a day  | `postedLimit`: "24h"                            |
 /// | comments  | since, up to a week | `postedLimit`: "week"                           |
@@ -196,11 +244,10 @@ pub fn max_items(source: Source, ask: Ask) -> u32 {
 pub fn input(source: Source, profile: &str, ask: Ask, now: i64) -> Value {
     let max = max_items(source, ask);
     match (source, ask) {
-        (Source::Posts, Ask::Latest) => json!({ "targetUrls": [profile], "maxPosts": max }),
-        (Source::Posts, Ask::Since(window)) => json!({
+        (Source::Posts, _) => json!({
             "targetUrls": [profile],
             "maxPosts": max,
-            "postedLimitDate": iso(window.since),
+            "postedLimitDate": iso(ask.since(now)),
         }),
         (Source::Comments | Source::Reactions, _) => json!({
             "profiles": [profile],
@@ -810,9 +857,11 @@ mod tests {
     fn caps_what_a_scrape_can_be_charged() {
         let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
 
-        assert!(close(most_charged(1), 0.002_05));
-        assert!(close(most_charged(15), 0.030_05));
-        assert!(close(most_charged(0), 0.001_05));
+        assert!(close(POSTS_PRICE.most(1), 0.002_05));
+        assert!(close(POSTS_PRICE.most(15), 0.030_05));
+        assert!(close(POSTS_PRICE.most(0), 0.001_05));
+        assert!(close(price(Source::Comments).most(15), 0.03));
+        assert!(close(price(Source::Reactions).most(0), 0.0));
     }
 
     #[test]
@@ -820,12 +869,15 @@ mod tests {
         let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
 
         // As the run of Oct 21: one post, and Apify said only the start, or nothing yet.
-        assert!(close(charged(1, Some(0.000_05)), 0.002_05));
-        assert!(close(charged(1, Some(0.0)), 0.002_05));
-        assert!(close(charged(3, None), 0.006_05));
-        assert!(close(charged(0, Some(0.0)), 0.001_05));
+        assert!(close(POSTS_PRICE.charged(1, Some(0.000_05)), 0.002_05));
+        assert!(close(POSTS_PRICE.charged(1, Some(0.0)), 0.002_05));
+        assert!(close(POSTS_PRICE.charged(3, None), 0.006_05));
+        assert!(close(POSTS_PRICE.charged(0, Some(0.0)), 0.001_05));
         // Apify's own figure when it has counted more.
-        assert!(close(charged(1, Some(0.004)), 0.004));
+        assert!(close(POSTS_PRICE.charged(1, Some(0.004)), 0.004));
+        // Comments: each one, nothing for none.
+        assert!(close(DATASET_ITEM_PRICE.charged(20, Some(0.0)), 0.04));
+        assert!(close(DATASET_ITEM_PRICE.charged(0, None), 0.0));
     }
 
     #[test]
@@ -857,10 +909,14 @@ mod tests {
             input(Source::Posts, LEAD, since(0, false), now)["maxPosts"],
             json!(15)
         );
-        // A fresh lead: its latest post, however old.
+        // A fresh lead: its latest post of the last 60 days, 20 days before POSTED here.
         assert_eq!(
             input(Source::Posts, LEAD, Ask::Latest, now),
-            json!({ "targetUrls": [LEAD], "maxPosts": 1 })
+            json!({
+                "targetUrls": [LEAD],
+                "maxPosts": 1,
+                "postedLimitDate": "2025-06-19T21:53:51.291Z",
+            })
         );
         assert_eq!(
             input(Source::Comments, LEAD, since(0, false), now),

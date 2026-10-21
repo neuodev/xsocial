@@ -8,7 +8,7 @@
 //! - **What a tier costs a run**: its leads, from the latest run's plan, times what a check in
 //!   that tier cost lately (all its scrapes, posts and comments, over its checks of posts). A
 //!   tier no check has a cost for yet costs what the tiers that have one cost on average, else
-//!   what a check with nothing new costs ([`sources::NO_RESULT_USD`] and its start). Each tier
+//!   what a check with nothing new costs (`sources::POSTS_PRICE.most(0)`). Each tier
 //!   adds to those before it, as a run checks them in this order: covering active leads means
 //!   covering the fresh ones first.
 //! - **How much of a tier the run budget covers**: what the budget has left once the tiers before
@@ -123,8 +123,7 @@ fn costs(plan: Tiers, scrapes: &[Scrape], budget_usd: f64) -> Vec<TierCost> {
         .into_iter()
         .filter_map(|tier| Some((tier, check_usd(scrapes, tier)?)))
         .collect();
-    let fallback =
-        average(measured.values().copied()).unwrap_or(sources::NO_RESULT_USD + sources::START_USD);
+    let fallback = average(measured.values().copied()).unwrap_or(sources::POSTS_PRICE.most(0));
     let mut cumulative_usd = 0.0;
     Tier::ALL
         .into_iter()

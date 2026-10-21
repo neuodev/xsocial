@@ -28,12 +28,19 @@ use serde_json::{Map, Value, json};
 use crate::apify::{Apify, Finished};
 use crate::models::activities::{Engagement, Found, Target};
 use crate::models::scrapes::Source;
-use crate::sources::{self, Read};
+use crate::sources::{self, Price, Read};
 
 /// The actor that reads a profile's details, and the mode that skips the email search (which
 /// costs more than twice as much).
 const DETAILS_ACTOR: &str = "harvestapi/linkedin-profile-scraper";
 const DETAILS_MODE: &str = "Profile details no email ($4 per 1k)";
+
+/// What the details actor charges in that mode: `profile` $0.004 each, nothing else.
+const DETAILS_PRICE: Price = Price {
+    start_usd: 0.0,
+    item_usd: 0.004,
+    empty_usd: 0.0,
+};
 
 /// How long each actor run may take before Apify stops it: one profile takes well under a
 /// minute, and the agent waits for the answer.
@@ -181,8 +188,8 @@ pub struct Researched {
     pub comments: Vec<Written>,
     /// What could not be fetched, and why: "posts: the Apify account is out of credit (402)".
     pub failed: Vec<String>,
-    /// The items Apify returned (and billed), and what it charged, in US dollars; `None` when it
-    /// said nothing.
+    /// The items Apify returned (and billed), and what it charged, in US dollars, each run priced
+    /// from what it returned (sources::Price::charged); `None` when no run finished.
     pub returned: u32,
     pub cost_usd: Option<f64>,
 }
@@ -221,6 +228,9 @@ pub type Ran = Result<Finished, String>;
 /// `since` or later. A run not made is `None`; one that failed is named in `failed`, and the
 /// others are kept. A post or comment the monitor would skip (unreadable, or a reply under their
 /// own post) is skipped here too.
+///
+/// Each finished run is priced by its actor from what it returned, not by what Apify said as it
+/// ended, which lags behind: details found $0.004, 2 posts $0.00405, 20 comments $0.04.
 pub fn assemble(
     profile_url: &str,
     since: i64,
@@ -229,27 +239,31 @@ pub fn assemble(
     comments: Option<Ran>,
 ) -> Researched {
     let runs = [
-        ("details", &details),
-        ("posts", &posts),
-        ("comments", &comments),
+        ("details", &details, DETAILS_PRICE),
+        ("posts", &posts, sources::price(Source::Posts)),
+        ("comments", &comments, sources::price(Source::Comments)),
     ];
     let failed = runs
         .iter()
-        .filter_map(|(part, ran)| match ran {
+        .filter_map(|(part, ran, _)| match ran {
             Some(Err(error)) => Some(format!("{part}: {error}")),
             _ => None,
         })
         .collect();
-    let finished: Vec<&Finished> = runs
+    let finished: Vec<(&Finished, Price)> = runs
         .iter()
-        .filter_map(|(_, ran)| ran.as_ref()?.as_ref().ok())
+        .filter_map(|(_, ran, price)| Some((ran.as_ref()?.as_ref().ok()?, *price)))
         .collect();
     let returned = finished
         .iter()
-        .map(|run| u32::try_from(run.items.len()).unwrap_or(u32::MAX))
+        .map(|(run, _)| u32::try_from(run.items.len()).unwrap_or(u32::MAX))
         .sum();
-    let costs: Vec<f64> = finished.iter().filter_map(|run| run.cost_usd).collect();
-    let cost_usd = (!costs.is_empty()).then(|| costs.iter().sum());
+    let cost_usd = (!finished.is_empty()).then(|| {
+        finished
+            .iter()
+            .map(|(run, price)| price.charged(run.items.len(), run.cost_usd))
+            .sum()
+    });
     let read = |ran: &Option<Ran>, source: Source| -> Vec<Written> {
         let Some(Ok(run)) = ran else {
             return Vec::new();
@@ -517,7 +531,8 @@ mod tests {
                 // Older than the week asked: left out, though billed.
                 post_item("2", NOW - 20 * DAY_MS, "Old news."),
             ],
-            cost_usd: Some(0.004),
+            // Apify's figure as the run ends: its start alone, the two posts not counted yet.
+            cost_usd: Some(0.000_05),
         };
 
         let found = assemble(
@@ -542,7 +557,9 @@ mod tests {
             ["comments: the Apify account is out of credit (402)"]
         );
         assert_eq!(found.returned, 3);
-        assert_eq!(found.cost_usd, Some(0.008));
+        // The details $0.004, the posts $0.00005 + 2 × $0.002.
+        let cost = found.cost_usd.expect("a cost");
+        assert!((cost - 0.008_05).abs() < 1e-9, "{cost}");
     }
 
     // Runs the real actors on a public profile, billed (a few cents) to the Apify account whose
@@ -570,7 +587,7 @@ mod tests {
     }
 
     #[test]
-    fn says_nothing_of_cost_when_apify_did_not() {
+    fn prices_a_run_apify_said_nothing_of() {
         let found = assemble(
             JANE,
             0,
@@ -579,11 +596,23 @@ mod tests {
                 items: Vec::new(),
                 cost_usd: None,
             })),
-            None,
+            Some(Ok(Finished {
+                items: Vec::new(),
+                cost_usd: None,
+            })),
         );
 
-        assert_eq!(found.cost_usd, None);
+        // No posts: the start and the charge for none, $0.00105; no comments: free.
+        let cost = found.cost_usd.expect("a cost");
+        assert!((cost - 0.001_05).abs() < 1e-9, "{cost}");
         assert_eq!(found.returned, 0);
         assert!(found.failed.is_empty());
+    }
+
+    #[test]
+    fn says_nothing_of_cost_when_no_run_finished() {
+        let found = assemble(JANE, 0, None, Some(Err("timed out".to_string())), None);
+
+        assert_eq!(found.cost_usd, None);
     }
 }
