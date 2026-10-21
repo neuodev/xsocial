@@ -1,10 +1,10 @@
-//! Usage: what one source of one run cost on Apify. A run that collects posts and comments
-//! writes two rows, each once that source is done; the usage chart (src/budget.rs) reads them
-//! day by day.
+//! Usage: what one source of one run cost on Apify, when a run asked about every lead at once;
+//! the usage chart (src/budget.rs) reads them day by day. Runs now check each lead on its own
+//! and record the cost on its scrape (models::scrapes), so no new rows are written.
 
-use rusqlite::{Row, params};
+use rusqlite::Row;
 
-use crate::db::{Database, new_id, now};
+use crate::db::Database;
 use crate::models::scrapes::Source;
 
 /// What collecting one source in one run spent.
@@ -44,7 +44,9 @@ impl Usage {
     }
 }
 
-/// What a finished source reports, before it is a row.
+/// What a finished source reports, before it is a row. Runs no longer write usage, as each
+/// scrape carries its own cost; kept for the tests, which seed the usage of the runs before.
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Spent {
     pub leads: i64,
@@ -63,8 +65,13 @@ impl<'a> Usages<'a> {
         Self { db }
     }
 
-    /// Records what collecting `source` in a run spent, once it is done.
+    /// Records what collecting `source` in a run spent, once it is done. Only the tests do now:
+    /// see [`Spent`].
+    #[cfg(test)]
     pub fn record(&self, run_id: &str, source: Source, spent: Spent) -> rusqlite::Result<Usage> {
+        use crate::db::{new_id, now};
+        use rusqlite::params;
+
         self.db.connection().query_row(
             "INSERT INTO usage (id, run_id, source, leads, active, budget, returned, cost_usd,
                 created_at)
@@ -97,6 +104,7 @@ impl<'a> Usages<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::now;
 
     fn spent(budget: i64, returned: i64) -> Spent {
         Spent {

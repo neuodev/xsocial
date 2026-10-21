@@ -13,11 +13,6 @@ use serde_json::Value;
 
 const API: &str = "https://api.apify.com/v2";
 
-/// How long one actor run may take before Apify stops it, so a stuck actor cannot keep billing.
-/// One run collects a source for every lead at once: a few leads take under a minute, a
-/// thousand can take most of an hour.
-const RUN_TIMEOUT: Duration = Duration::from_secs(60 * 60);
-
 /// How long each poll asks Apify to hold the request open while the run is still going: the
 /// most it allows.
 const POLL_WAIT_SECS: u64 = 60;
@@ -39,7 +34,7 @@ pub enum Error {
     Status { code: u16, body: String },
     /// The actor run ended without succeeding: `FAILED`, `ABORTED` or `TIMED-OUT`.
     RunEnded(String),
-    /// The run was still going past [`RUN_TIMEOUT`] plus one poll.
+    /// The run was still going past the client's run timeout plus one poll.
     StillRunning,
 }
 
@@ -111,13 +106,9 @@ impl ActorRun {
 }
 
 impl Apify {
-    /// A client whose runs may take [`RUN_TIMEOUT`], as a monitor run's collect every lead.
-    pub fn new(token: String) -> Self {
-        Self::with_timeout(token, RUN_TIMEOUT)
-    }
-
-    /// A client whose runs Apify stops after `run_timeout`: a research of one profile
-    /// (src/research.rs) is done in a minute or two, and the agent waits for it.
+    /// A client whose runs Apify stops after `run_timeout`, so a stuck actor cannot keep
+    /// billing: one lead's check (src/monitor.rs) or a research of one profile
+    /// (src/research.rs) is done in a minute or two.
     pub fn with_timeout(token: String, run_timeout: Duration) -> Self {
         Self {
             http: reqwest::Client::new(),
@@ -127,17 +118,21 @@ impl Apify {
     }
 
     /// Runs an actor to the end and returns the items it collected with what it cost.
-    /// `max_items` caps how many it may produce across the whole run, and so what a
-    /// pay-per-result actor can charge: Apify itself stops charging past it. `started` is told
-    /// the run's id as soon as Apify has accepted it, before the wait.
+    /// `max_items` caps how many it may produce across the whole run. `max_charge_usd` caps what
+    /// a pay-per-event actor may charge, in US dollars: without it, Apify derives a cap from
+    /// `max_items` at the price of an item alone, which the actor's other charges (HarvestAPI's
+    /// $0.001 for each profile with no result) use up before the items do, stopping the run early
+    /// while it still reports SUCCEEDED. `started` is told the run's id as soon as Apify has
+    /// accepted it, before the wait.
     pub async fn run(
         &self,
         actor: &str,
         input: &Value,
         max_items: u32,
+        max_charge_usd: Option<f64>,
         started: impl FnOnce(&str),
     ) -> Result<Finished, Error> {
-        let run = self.start(actor, input, max_items).await?;
+        let run = self.start(actor, input, max_items, max_charge_usd).await?;
         started(&run.id);
         let run = self.wait(run).await?;
         if run.status != "SUCCEEDED" {
@@ -150,17 +145,23 @@ impl Apify {
         })
     }
 
-    async fn start(&self, actor: &str, input: &Value, max_items: u32) -> Result<ActorRun, Error> {
+    async fn start(
+        &self,
+        actor: &str,
+        input: &Value,
+        max_items: u32,
+        max_charge_usd: Option<f64>,
+    ) -> Result<ActorRun, Error> {
         // Actor IDs are written "user/name" but addressed "user~name" in URLs.
         let url = format!("{API}/acts/{}/runs", actor.replace('/', "~"));
-        let request = self
-            .http
-            .post(url)
-            .query(&[
-                ("timeout", self.run_timeout.as_secs()),
-                ("maxItems", u64::from(max_items)),
-            ])
-            .json(input);
+        let mut request = self.http.post(url).query(&[
+            ("timeout", self.run_timeout.as_secs()),
+            ("maxItems", u64::from(max_items)),
+        ]);
+        if let Some(usd) = max_charge_usd {
+            request = request.query(&[("maxTotalChargeUsd", usd)]);
+        }
+        let request = request.json(input);
         let envelope: Envelope<ActorRun> = self.send(request).await?;
         Ok(envelope.data)
     }
