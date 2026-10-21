@@ -40,7 +40,7 @@ use crate::profile::Profile;
 use crate::publora::Connection as Linkedin;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, ChatView, Engage, Error, MessageImage, ProposalCard,
-    RunDetails, ScheduleCard, Status, Usage, Writing,
+    ProposalPage, RunDetails, ScheduleCard, Status, Usage, Writing,
 };
 use crate::transcript::Transcript;
 use crate::updates::Update;
@@ -48,13 +48,18 @@ use crate::{agent, channel, claude, search};
 
 type Result<T> = std::result::Result<T, Error>;
 
-/// The proposals in one status, oldest first, each with the activity it answers.
+/// How many proposals a page of the Writing list holds: each card is tall, so a few screens.
+const PROPOSALS_PAGE: u32 = 20;
+
+/// A page of the proposals in one status, oldest first, each with the activity it answers, from
+/// the proposal `from` on (the previous page's `next`; the oldest when null).
 #[tauri::command]
 pub async fn proposals(
     state: State<'_, Arc<AppState>>,
     status: ProposalStatus,
-) -> Result<Vec<ProposalCard>> {
-    state.proposals(status)
+    from: Option<String>,
+) -> Result<ProposalPage> {
+    state.proposals(status, from.as_deref(), PROPOSALS_PAGE)
 }
 
 /// The proposal answering an activity, for its card in the feed; null when it has none.

@@ -9,6 +9,7 @@ import {
 	type Kind,
 	MessageSchema,
 	ProposalCardSchema,
+	ProposalPageSchema,
 	ProposalSchema,
 	type ProposalStatus,
 	type Reaction,
@@ -845,7 +846,10 @@ export const api = {
 	openLinkedin: (url: string) => call(z.null(), "open_linkedin", { url }),
 	// Any web page (http or https), for links in the agent's answers.
 	openLink: (url: string) => call(z.null(), "open_link", { url }),
-	proposals: (status: ProposalStatus) => call(z.array(ProposalCardSchema), "proposals", { status }),
+	// A page of the proposals in `status`, oldest first, from the proposal `from` on: the previous
+	// page's `next`, or null for the first page (hooks/pages.ts).
+	proposals: (status: ProposalStatus, from: string | null) =>
+		call(ProposalPageSchema, "proposals", { status, from }),
 	activityProposal: (activityId: string) =>
 		call(ProposalSchema.nullable(), "activity_proposal", { activityId }),
 	proposal: (id: string) => call(ProposalCardSchema.nullable(), "proposal", { id }),
