@@ -53,6 +53,7 @@ export {
 	REACTIONS,
 	type Reaction,
 	type Ref,
+	type Response,
 	SCHEDULE_STATUSES,
 	type Schedule,
 	type ScheduleCard,
@@ -165,6 +166,85 @@ const LeadCountsSchema = z.strictObject({
 });
 
 export type LeadCounts = z.infer<typeof LeadCountsSchema>;
+
+// The way a lead's post or comment went (src-tauri/src/profile.rs, `Path`): how important it was,
+// what the user did with it, and how the lead answered the user's comment; each from the most to
+// the least.
+export const LEVELS = ["high", "medium", "low", "unjudged"] as const;
+export const MOVES = ["commented", "reacted", "nothing"] as const;
+export const OUTCOMES = ["answered", "unanswered"] as const;
+
+export type Level = (typeof LEVELS)[number];
+export type Move = (typeof MOVES)[number];
+export type Outcome = (typeof OUTCOMES)[number];
+
+// A lead's profile (src-tauri/src/profile.rs).
+const ProfileSchema = z.strictObject({
+	lead: LeadSchema,
+	// Where the lead stands in the order a run checks leads: its tier and band, its place (from 1)
+	// of `of` in the next run, when its posts were last checked and when it last posted. Null off
+	// the list, which no run checks.
+	standing: z
+		.strictObject({
+			tier: z.enum(TIERS),
+			band: z.enum(BANDS),
+			place: z.int(),
+			of: z.int(),
+			checkedAt: z.int().nullable(),
+			postedAt: z.int().nullable(),
+		})
+		.nullable(),
+	// Its posts and comments collected; its activities the user engaged with, and how (reactions
+	// taken back left out); the lead's own likes and replies to the user's comments, and how many
+	// of those comments it answered.
+	summary: z.strictObject({
+		posts: z.int(),
+		comments: z.int(),
+		engaged: z.int(),
+		yourComments: z.int(),
+		yourReactions: z.int(),
+		yourReposts: z.int(),
+		likes: z.int(),
+		replies: z.int(),
+		answered: z.int(),
+	}),
+	// Its posts and comments by local day, from `first` (a Sunday a year back) to `today`; the days
+	// with none are left out.
+	calendar: z.strictObject({
+		first: z.string(),
+		today: z.string(),
+		days: z.array(z.strictObject({ date: z.string(), posts: z.int(), comments: z.int() })),
+	}),
+	// Its posts and comments by the importance Claude judged them of.
+	importance: z.strictObject({
+		high: z.int(),
+		medium: z.int(),
+		low: z.int(),
+		unjudged: z.int(),
+	}),
+	// Its posts and comments by the way each went, each with how many went it: how important
+	// Claude judged it, what the user did with it (commented; else reacted, a like still standing
+	// or a repost; else nothing), and, once the user commented, whether the lead liked or replied
+	// to it (null otherwise).
+	paths: z.array(
+		z.strictObject({
+			level: z.enum(LEVELS),
+			you: z.enum(MOVES),
+			they: z.enum(OUTCOMES).nullable(),
+			activities: z.int(),
+		}),
+	),
+	// What Apify charged for checking it, in US dollars, over how many checks.
+	cost: z.strictObject({ usd: z.number(), checks: z.int() }),
+	// Its activities, the latest done first, at most 50; `older` counts the rest.
+	timeline: z.array(ActivityCardSchema),
+	older: z.int(),
+});
+
+export type Profile = z.infer<typeof ProfileSchema>;
+export type Standing = NonNullable<Profile["standing"]>;
+export type ProfileSummary = Profile["summary"];
+export type Path = Profile["paths"][number];
 
 // What adding did; mirrors `Added` in src-tauri/src/state.rs. `rejected` holds what was not a
 // profile, `blocked` the profiles on the blocklist, which are never added; each as given.
@@ -671,6 +751,8 @@ export const api = {
 	// the Leads screen scrolls through.
 	listLeads: (query: LeadsQuery & { offset: number; limit: number }) =>
 		call(LeadPageSchema, "list_leads", { query: { ...query, order: "run" } }),
+	// A lead's profile page, removed or not; refused for an unknown id.
+	leadProfile: (id: string) => call(ProfileSchema, "lead_profile", { id }),
 	// How many leads match `search` in each tier and band: the Leads screen's tabs.
 	countLeads: (search: string) => call(LeadCountsSchema, "count_leads", { query: { search } }),
 	addLeads: (text: string) => call(AddedSchema, "add_leads", { text }),

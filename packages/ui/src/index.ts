@@ -17,14 +17,18 @@ export { type AgentSource, type Loaded, type Mention, useLoad } from "@/agent/so
 export { Avatar } from "@/avatar";
 export { Bars, type Column } from "@/bars";
 export { Button, IconButton } from "@/button";
+export { Calendar, type CalendarDay } from "@/calendar";
 export { Chart, type Series } from "@/chart";
 export { Clamped } from "@/clamped";
+export { type Arm, Cross } from "@/cross";
 export { Dialog } from "@/dialog";
 export { Donut, type Slice } from "@/donut";
+export { Flow, type FlowLink, type FlowNode } from "@/flow";
 export { initials } from "@/initials";
 export { Json } from "@/json";
 export { type Importance, Labels } from "@/labels";
 export { useLatest } from "@/latest";
+export { LinkedinIcon } from "@/linkedin";
 export { Logo, Mark } from "@/logo";
 export { Markdown } from "@/markdown";
 export { RefNote } from "@/note";

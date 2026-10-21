@@ -1,6 +1,6 @@
 import { Avatar, Button, IconButton, Page, Pill, Sentinel, Skeleton } from "@xsocial/ui";
-import { NotebookPen, Search, Trash2 } from "lucide-react";
-import { type FormEvent, useRef, useState } from "react";
+import { ExternalLink, NotebookPen, Search, Trash2 } from "lucide-react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import {
 	type Added,
@@ -25,6 +25,7 @@ import {
 	tabDetail,
 	tierTabs,
 } from "@/components/leads/tabs";
+import { LeadProfile } from "@/components/profile/profile";
 import { count, date, leadLabel, plural } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useSettled } from "@/hooks/settled";
@@ -37,9 +38,15 @@ const SETTLE_MS = 300;
 // The list shows the leads in the order a run checks them, a page at a time: the first page of
 // those matching the search and tab, reloaded whenever something changes, and the rest as it
 // scrolls (Monitored). The tabs' counts follow the search.
+//
+// A lead's name opens their profile (profile/profile.tsx) in the screen's place. The list stays
+// mounted beneath it, only hidden, so Back finds it as it was left: the same search, tab, pages
+// loaded and selection, scrolled back to where it was.
 export function Leads() {
 	const [text, setText] = useState("");
 	const [tab, setTab] = useState<Tab>(ALL);
+	const [opened, setOpened] = useState<string | null>(null);
+	const returnTo = useRef(0);
 	const search = useSettled(text.trim(), SETTLE_MS);
 	const query: LeadsQuery = { search, ...tab };
 	const key = JSON.stringify(query);
@@ -49,21 +56,42 @@ export function Leads() {
 	);
 	const [counts, recount] = useCommand(() => api.countLeads(search), search);
 
+	// A profile opens at its top; the list comes back where it was left.
+	useEffect(() => {
+		window.scrollTo(0, opened === null ? returnTo.current : 0);
+	}, [opened]);
+
 	function changed() {
 		reload();
 		recount();
 	}
 
+	function open(leadId: string) {
+		returnTo.current = window.scrollY;
+		setOpened(leadId);
+	}
+
 	return (
-		<Page title="Leads">
-			<AddForm onAdded={changed} />
-			<div className="flex flex-col gap-3">
-				<SearchBox text={text} onChange={setText} />
-				<Tabs counts={counts} open={tab} onOpen={setTab} />
-				<LeadList key={key} first={first} query={query} onRemoved={changed} />
+		<>
+			<div hidden={opened !== null}>
+				<Page title="Leads">
+					<AddForm onAdded={changed} />
+					<div className="flex flex-col gap-3">
+						<SearchBox text={text} onChange={setText} />
+						<Tabs counts={counts} open={tab} onOpen={setTab} />
+						<LeadList key={key} first={first} query={query} onOpen={open} onRemoved={changed} />
+					</div>
+				</Page>
 			</div>
-		</Page>
+			<Opened leadId={opened} onBack={() => setOpened(null)} />
+		</>
 	);
+}
+
+// The profile of the lead opened; nothing while none is.
+function Opened({ leadId, onBack }: { leadId: string | null; onBack: () => void }) {
+	if (leadId === null) return null;
+	return <LeadProfile leadId={leadId} onBack={onBack} />;
 }
 
 // The tier tabs, the band tabs of the tier open (Active and Quiet only), and what the tab open
@@ -205,21 +233,23 @@ function Rejected({ rejected }: { rejected: string[] }) {
 type LeadListProps = {
 	first: Loaded<LeadPage>;
 	query: LeadsQuery;
+	onOpen: (leadId: string) => void;
 	onRemoved: () => void;
 };
 
 // The first page's state, then the list; an empty tab says what it would hold. Keyed by the
 // search and tab, so a new one starts the list afresh: its first page only, nothing picked.
-function LeadList({ first, query, onRemoved }: LeadListProps) {
+function LeadList({ first, query, onOpen, onRemoved }: LeadListProps) {
 	if (first.state === "loading") return <ListSkeleton />;
 	if (first.state === "failed") return <Unavailable what="the leads" />;
 	if (first.data.total === 0) return <None text={noneText(query.search, query)} />;
-	return <Monitored first={first.data} query={query} onRemoved={onRemoved} />;
+	return <Monitored first={first.data} query={query} onOpen={onOpen} onRemoved={onRemoved} />;
 }
 
 type MonitoredProps = {
 	first: LeadPage;
 	query: LeadsQuery;
+	onOpen: (leadId: string) => void;
 	onRemoved: () => void;
 };
 
@@ -233,7 +263,7 @@ type MonitoredProps = {
 //
 // The selection holds ids; the toolbar counts and removes only the picked leads loaded
 // (filter.ts), so a lead is never removed out of sight.
-function Monitored({ first, query, onRemoved }: MonitoredProps) {
+function Monitored({ first, query, onOpen, onRemoved }: MonitoredProps) {
 	const [more, setMore] = useState<LeadPage[]>([]);
 	const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
 	const asked = useRef<number | null>(null);
@@ -271,6 +301,7 @@ function Monitored({ first, query, onRemoved }: MonitoredProps) {
 				shown={shown}
 				none={noneText(query.search, query)}
 				selected={selected}
+				onOpen={onOpen}
 				onToggle={(id) => setSelected(toggled(selected, id))}
 				onRemove={(id) => remove([id])}
 			/>
@@ -374,12 +405,13 @@ type RowsProps = {
 	shown: Lead[];
 	none: string;
 	selected: ReadonlySet<string>;
+	onOpen: (id: string) => void;
 	onToggle: (id: string) => void;
 	onRemove: (id: string) => void;
 };
 
 // The leads loaded; `none` once the last of them was removed.
-function Rows({ shown, none, selected, onToggle, onRemove }: RowsProps) {
+function Rows({ shown, none, selected, onOpen, onToggle, onRemove }: RowsProps) {
 	if (shown.length === 0) return <None text={none} />;
 	return (
 		<ul className="divide-y divide-hairline">
@@ -388,6 +420,7 @@ function Rows({ shown, none, selected, onToggle, onRemove }: RowsProps) {
 					key={lead.id}
 					lead={lead}
 					picked={selected.has(lead.id)}
+					onOpen={() => onOpen(lead.id)}
 					onToggle={() => onToggle(lead.id)}
 					onRemove={() => onRemove(lead.id)}
 				/>
@@ -403,14 +436,16 @@ function None({ text }: { text: string }) {
 type LeadRowProps = {
 	lead: Lead;
 	picked: boolean;
+	onOpen: () => void;
 	onToggle: () => void;
 	onRemove: () => void;
 };
 
-// A lead with a box to pick them, a link to their profile, and two icon buttons: their notes
-// (what the user taught Claude about engaging with them, notes.tsx) and removing them alone.
-// Removing keeps their history, so adding them back later does not show old activity as new.
-function LeadRow({ lead, picked, onToggle, onRemove }: LeadRowProps) {
+// A lead with a box to pick them, their name, which opens their profile page, and three icon
+// buttons: their LinkedIn profile, their notes (what the user taught Claude about engaging with
+// them, notes.tsx) and removing them alone. Removing keeps their history, so adding them back
+// later does not show old activity as new.
+function LeadRow({ lead, picked, onOpen, onToggle, onRemove }: LeadRowProps) {
 	const [notes, setNotes] = useState(false);
 	const name = leadLabel(lead);
 
@@ -429,7 +464,7 @@ function LeadRow({ lead, picked, onToggle, onRemove }: LeadRowProps) {
 					<button
 						type="button"
 						className="cursor-pointer text-label-sm text-ink hover:text-link hover:underline"
-						onClick={() => attempt(() => api.openLinkedin(lead.linkedinUrl))}
+						onClick={onOpen}
 					>
 						<bdi>{name}</bdi>
 					</button>
@@ -438,6 +473,11 @@ function LeadRow({ lead, picked, onToggle, onRemove }: LeadRowProps) {
 				<span className="ms-auto shrink-0 text-body-sm text-mute">
 					Added {date(lead.createdAt)}
 				</span>
+				<IconButton
+					label={`${name} on LinkedIn`}
+					icon={<ExternalLink aria-hidden="true" className="size-4" />}
+					onClick={() => attempt(() => api.openLinkedin(lead.linkedinUrl))}
+				/>
 				<IconButton
 					label={`Notes about ${name}`}
 					icon={<NotebookPen aria-hidden="true" className="size-4" />}

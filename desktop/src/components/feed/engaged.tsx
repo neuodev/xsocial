@@ -19,12 +19,19 @@ const SOURCES: Record<EngagementSource, string> = {
 //   👍 Liked, by you, seen by the extension · 3 hr. ago
 //   💬 "Well said, Jane!", by Xsocial · 2 hr. ago
 //
-// A reaction taken back since stays, struck through. Nothing when nothing was done yet.
-export function Engaged({ engagements }: { engagements: Engagement[] }) {
+// A reaction taken back since stays, struck through. Nothing when nothing was done yet. `title`
+// heads the list: "Done on LinkedIn" in the feed, "Your engagements" on a lead's profile.
+export function Engaged({
+	engagements,
+	title = "Done on LinkedIn",
+}: {
+	engagements: Engagement[];
+	title?: string;
+}) {
 	if (engagements.length === 0) return null;
 	return (
 		<section className="flex flex-col gap-2">
-			<h3 className="font-mono text-eyebrow text-mute uppercase">Done on LinkedIn</h3>
+			<h3 className="font-mono text-eyebrow text-mute uppercase">{title}</h3>
 			<ul className="flex flex-col gap-2">
 				{engagements.map((engagement) => (
 					<Line key={engagement.id} engagement={engagement} />
