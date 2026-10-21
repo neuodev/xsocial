@@ -1527,7 +1527,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Engagement proposals in one status ('writing', 'written' or 'failed', when writing it failed), oldest first, each with the activity it answers. For a lead's post: `suggestion` (what you suggested: a reaction, then none more, a repost or a comment) and three comment choices, one marked as its pick, when you suggest commenting. For a lead's comment: three replies. A proposal holds only what you proposed; what the user does is in review, list_schedules and list_engagements."
+        description = "Engagement proposals in one status ('writing', 'written' or 'failed', when writing it failed; a failed one whose activity the user settled is left out), oldest first, each with the activity it answers. For a lead's post: `suggestion` (what you suggested: a reaction, then none more, a repost or a comment) and three comment choices, one marked as its pick, when you suggest commenting. For a lead's comment: three replies. A proposal holds only what you proposed; what the user does is in review, list_schedules and list_engagements."
     )]
     async fn list_proposals(
         &self,
@@ -1751,7 +1751,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Settles a lead activity (by its id from review or get_activity): the user engaged with it, or chose not to, and it leaves their review. What is still scheduled for it goes out all the same. Only when the user asks."
+        description = "Settles a lead activity (by its id from review or get_activity): the user engaged with it, or chose not to, and it leaves their review, or Writing when writing its proposal failed. What is still scheduled for it goes out all the same. Only when the user asks."
     )]
     async fn settle_activity(
         &self,
