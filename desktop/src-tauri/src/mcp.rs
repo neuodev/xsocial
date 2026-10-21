@@ -995,7 +995,7 @@ impl Server {
     }
 
     #[tool(
-        description = "One run in detail: its status and, per lead and source (posts, comments), what the Apify actor found, how much of it was new, or why it failed."
+        description = "One run in detail: its status; its `report`: the leads it `planned` to check and `checked` before the day's budget ran out (`notReached`), by tier in the order it checks them (`tiers`: fresh, active, quiet, dormant, each planned and checked), what it `found`, `added` new and cost (`costUsd`), and the leads with something new (`news`); and per lead and source (posts, comments), what the Apify actor found, how much of it was new, or why it failed. A tier planned but not fully checked means the daily budget is too low for it; suggest set_daily_budget."
     )]
     async fn get_run(
         &self,

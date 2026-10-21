@@ -7,6 +7,7 @@ use serde::Serialize;
 
 use crate::db::{Database, new_id, now};
 use crate::models::text_enum;
+use crate::priority::Tier;
 
 /// Which of a lead's activities a scrape collects; each is a different Apify actor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +66,9 @@ pub struct Scrape {
     /// What Apify charged for it, in US dollars, once it said; `None` for the scrapes of a run
     /// shared by every lead, whose cost is on the run's usage.
     pub cost_usd: Option<f64>,
+    /// The tier the lead was in when a run checked it (src/priority.rs); `None` for the scrapes
+    /// before runs recorded it.
+    pub tier: Option<Tier>,
     pub started_at: i64,
     pub finished_at: Option<i64>,
 }
@@ -82,6 +86,7 @@ impl Scrape {
             added: row.get("added")?,
             error: row.get("error")?,
             cost_usd: row.get("cost_usd")?,
+            tier: row.get("tier")?,
             started_at: row.get("started_at")?,
             finished_at: row.get("finished_at")?,
         })
@@ -97,12 +102,36 @@ impl<'a> Scrapes<'a> {
         Self { db }
     }
 
-    /// Starts collecting one source of one lead's activity, within a run.
+    /// Starts collecting one source of one lead's activity, within a run, its tier not recorded.
+    /// Only the tests and their fixtures start one so; a run uses [`Self::start_check`].
+    #[cfg(test)]
     pub fn start(&self, run_id: &str, lead_id: &str, source: Source) -> rusqlite::Result<Scrape> {
+        self.insert(run_id, lead_id, source, None)
+    }
+
+    /// Starts a run's check of one source of a lead, in the tier the lead was in then, for the
+    /// run's report to say how much of each tier it reached.
+    pub fn start_check(
+        &self,
+        run_id: &str,
+        lead_id: &str,
+        source: Source,
+        tier: Tier,
+    ) -> rusqlite::Result<Scrape> {
+        self.insert(run_id, lead_id, source, Some(tier))
+    }
+
+    fn insert(
+        &self,
+        run_id: &str,
+        lead_id: &str,
+        source: Source,
+        tier: Option<Tier>,
+    ) -> rusqlite::Result<Scrape> {
         self.db.connection().query_row(
-            "INSERT INTO scrapes (id, run_id, lead_id, source, started_at)
-             VALUES (?1, ?2, ?3, ?4, ?5) RETURNING *",
-            params![new_id(), run_id, lead_id, source, now()],
+            "INSERT INTO scrapes (id, run_id, lead_id, source, tier, started_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6) RETURNING *",
+            params![new_id(), run_id, lead_id, source, tier, now()],
             Scrape::from_row,
         )
     }

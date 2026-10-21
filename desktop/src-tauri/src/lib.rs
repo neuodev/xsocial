@@ -32,6 +32,7 @@ mod prompt;
 mod publisher;
 mod publora;
 mod ranking;
+mod report;
 mod research;
 mod schedule;
 mod scheduler;
@@ -158,7 +159,7 @@ pub fn run() {
             commands::remove_ref,
             commands::feed,
             commands::status,
-            commands::scrapes,
+            commands::run_details,
             commands::run_now,
             commands::check_for_update,
             commands::install_update,

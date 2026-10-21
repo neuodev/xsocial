@@ -29,7 +29,6 @@ use crate::models::messages::Message;
 use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Status as ProposalStatus};
 use crate::models::refs::Ref;
-use crate::models::scrapes::Scrape;
 // Publora's LinkedIn connection, renamed apart from MCP's `Connection` above.
 use crate::images::Sent;
 use crate::models::schedules::Status as ScheduleStatus;
@@ -38,7 +37,7 @@ use crate::models::tags::Tag;
 use crate::publora::Connection as Linkedin;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, ChatView, Engage, Error, MessageImage, ProposalCard,
-    ScheduleCard, Status, Usage, Writing,
+    RunDetails, ScheduleCard, Status, Usage, Writing,
 };
 use crate::transcript::Transcript;
 use crate::updates::Update;
@@ -248,9 +247,13 @@ pub async fn status(state: State<'_, Arc<AppState>>) -> Result<Status> {
     state.status(RECENT_RUNS)
 }
 
+/// A run, its report and its scrapes; null for an unknown id.
 #[tauri::command]
-pub async fn scrapes(state: State<'_, Arc<AppState>>, run_id: String) -> Result<Vec<Scrape>> {
-    state.scrapes(&run_id)
+pub async fn run_details(
+    state: State<'_, Arc<AppState>>,
+    run_id: String,
+) -> Result<Option<RunDetails>> {
+    state.run_details(&run_id)
 }
 
 #[tauri::command]

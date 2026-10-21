@@ -129,6 +129,7 @@ mod tests {
             slot: Some("2026-10-10T08:00".to_string()),
             status,
             planned: None,
+            planned_tiers: None,
             started_at,
             finished_at: None,
         }
