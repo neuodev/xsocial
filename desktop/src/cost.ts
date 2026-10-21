@@ -1,45 +1,40 @@
-import type { Day } from "@/api";
+import type { SpendDay } from "@/api";
 
-// What collecting from LinkedIn costs, in the window's own terms. The native side records what
-// Apify actually charged (Day.costUsd); these are the estimates the Settings screen shows before
-// anything has run, and the sums the usage chart's summary reads.
+// What checking leads costs, in the window's own terms. The native side records what Apify
+// actually charged (SpendDay.spentUsd); these are the estimates the Settings screen shows beside
+// the daily budget, and the sums the usage chart's summary reads.
 
-// HarvestAPI's price per item, posts and comments alike: $2 per 1,000. Apify's own discounts on
-// bigger plans make the real price a little lower, so estimates from it err on the safe side.
-export const PRICE_PER_ITEM = 0.002;
+// What one lead's check costs when it posted nothing new: HarvestAPI's $0.001 for a profile
+// without results, and Apify's $0.00005 for starting the run (src-tauri/src/sources.rs).
+export const QUIET_CHECK_USD = 0.001_05;
 
 // The days in a month, for monthly estimates.
 const MONTH = 30;
 
-// The most a budget can cost in a month: every run using all of it.
+// How many leads a daily budget can check in a day when none of them posted anything new: the
+// most it can check. Each new post costs $0.002 more, so a day with posts checks fewer.
 //
-// | items per run | runs a day | at most a month              |
-// | ------------- | ---------- | ---------------------------- |
-// | 100           | 2          | 100 × 2 × 30 = 6,000 → $12   |
-// | 500           | 2          | 30,000 items → $60           |
-// | 100           | 0          | $0: nothing is scheduled     |
-export function monthlyCeiling({ items, runsADay }: { items: number; runsADay: number }): number {
-	return items * runsADay * MONTH * PRICE_PER_ITEM;
+// | cents | dollars | quiet checks a day           |
+// | ----- | ------- | ---------------------------- |
+// | 200   | $2.00   | 2.00 / 0.00105 → 1,904       |
+// | 10    | $0.10   | 0.10 / 0.00105 → 95          |
+// | 5000  | $50.00  | 50.00 / 0.00105 → 47,619     |
+export function quietChecks(cents: number): number {
+	return Math.floor(cents / 100 / QUIET_CHECK_USD);
 }
 
-// A period of usage added up: items used and the budget allowed, what the runs would have
-// collected without a budget, what that missed, and what Apify charged.
+// The most a daily budget can cost in a month: every day spending all of it.
 //
-// For example, two days, each with a budget of 200:
-//
-// | day | used | demand | cost  |
-// | --- | ---- | ------ | ----- |
-// | 1   | 120  | 120    | $0.24 |
-// | 2   | 200  | 350    | $0.40 |
-//
-// add up to used 320, budget 400, demand 470, missed 150 (all on day 2, which ran out), $0.64.
-export function total(days: readonly Day[]) {
-	const sum = (pick: (day: Day) => number) => days.reduce((acc, day) => acc + pick(day), 0);
-	return {
-		used: sum((day) => day.used),
-		budget: sum((day) => day.budget),
-		demand: sum((day) => day.demand),
-		missed: sum((day) => Math.max(0, day.demand - day.used)),
-		costUsd: sum((day) => day.costUsd),
-	};
+// | cents | at most a month    |
+// | ----- | ------------------ |
+// | 200   | 2.00 × 30 = $60    |
+// | 10    | $3                 |
+export function monthlyCeiling(cents: number): number {
+	return (cents / 100) * MONTH;
+}
+
+// A period of the runs' spending added up, in US dollars: $0.30 and $1.20 add up to $1.50; no
+// days, $0.
+export function totalSpent(days: readonly SpendDay[]): number {
+	return days.reduce((sum, day) => sum + day.spentUsd, 0);
 }

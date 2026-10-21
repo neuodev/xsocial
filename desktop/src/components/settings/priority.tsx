@@ -1,0 +1,151 @@
+import { IconButton, Pill, Skeleton } from "@xsocial/ui";
+import { ArrowDown, ArrowUp, X } from "lucide-react";
+
+import { api, attempt, type Tag } from "@/api";
+import { Unavailable } from "@/components/common/unavailable";
+import { Card } from "@/components/settings/card";
+import { type Loaded, useCommand } from "@/hooks/command";
+
+// The tags ranked by how much the user cares about the posts that carry them. Runs check first
+// the leads whose recent posts carry the highest-ranked tag, after how active a lead is, whose
+// turn it is and its posts' importance (src-tauri/src/priority.rs). The ranked tags are listed in
+// order, each movable up and down or taken out; the others below, each added at the bottom with
+// a click.
+//
+//   Priority tags
+//   1  Funding                 ↑ ↓ ✕
+//   2  Hiring                  ↑ ↓ ✕
+//   Not ranked: (Event) (Job post)
+export function Priority() {
+	const [tags] = useCommand(api.tags);
+	return (
+		<Card
+			title="Priority tags"
+			help="Runs check first the leads whose recent posts carry the tag at the top, then the next. It sorts leads equally active, equally due and with equally important posts, so it decides who is checked when the budget runs short."
+			keywords={["priority", "rank", "order", "interest", "tags"]}
+		>
+			<Body tags={tags} />
+		</Card>
+	);
+}
+
+function Body({ tags }: { tags: Loaded<Tag[]> }) {
+	if (tags.state === "loading")
+		return <Skeleton className="h-16 w-full" label="Loading the tags" />;
+	if (tags.state === "failed") return <Unavailable what="the tags" />;
+	if (tags.data.length === 0) {
+		return <p className="text-body-sm text-mute">Add a tag above to rank it here.</p>;
+	}
+	const order = ranked(tags.data).map((tag) => tag.id);
+	return (
+		<>
+			<Ranked tags={ranked(tags.data)} order={order} />
+			<Unranked tags={unranked(tags.data)} order={order} />
+		</>
+	);
+}
+
+// The ranked tags, the highest first; nothing to say when none is ranked.
+function Ranked({ tags, order }: { tags: Tag[]; order: string[] }) {
+	if (tags.length === 0) {
+		return (
+			<p className="text-body-sm text-mute">
+				No tag ranked yet: runs order leads without them. Rank one below.
+			</p>
+		);
+	}
+	return (
+		<ol className="flex flex-col gap-2">
+			{tags.map((tag, place) => (
+				<RankedTag key={tag.id} tag={tag} place={place} order={order} />
+			))}
+		</ol>
+	);
+}
+
+//   1  Funding                 ↑ ↓ ✕
+function RankedTag({ tag, place, order }: { tag: Tag; place: number; order: string[] }) {
+	return (
+		<li className="flex items-center gap-3">
+			<span className="w-5 text-end text-label-sm text-mute tabular-nums">{place + 1}</span>
+			<span dir="auto" className="min-w-0 flex-1 truncate text-label-sm text-ink">
+				{tag.name}
+			</span>
+			<IconButton
+				label={`Move ${tag.name} up`}
+				icon={<ArrowUp aria-hidden="true" className="size-4" />}
+				disabled={place === 0}
+				onClick={() => rank(moved(order, place, -1))}
+			/>
+			<IconButton
+				label={`Move ${tag.name} down`}
+				icon={<ArrowDown aria-hidden="true" className="size-4" />}
+				disabled={place === order.length - 1}
+				onClick={() => rank(moved(order, place, 1))}
+			/>
+			<IconButton
+				label={`Stop ranking ${tag.name}`}
+				icon={<X aria-hidden="true" className="size-4" />}
+				onClick={() => rank(order.filter((id) => id !== tag.id))}
+			/>
+		</li>
+	);
+}
+
+// The tags not ranked, each a pill that ranks it at the bottom; nothing when all are ranked.
+function Unranked({ tags, order }: { tags: Tag[]; order: string[] }) {
+	if (tags.length === 0) return null;
+	return (
+		<div className="flex flex-wrap items-center gap-2 border-hairline-soft border-t pt-3">
+			<span className="text-body-sm text-mute">Not ranked:</span>
+			{tags.map((tag) => (
+				<Pill
+					key={tag.id}
+					label={tag.name}
+					active={false}
+					onClick={() => rank([...order, tag.id])}
+				/>
+			))}
+		</div>
+	);
+}
+
+// Saves a new ranking; the tags are read again when the app says something changed.
+function rank(ids: string[]) {
+	attempt(() => api.setPriorityTags(ids));
+}
+
+// The ranked tags, the highest first: priority 0 first. `sort` sorts in place, but only the
+// array `flatMap` just made, never the tags passed in.
+export function ranked(tags: readonly Tag[]): Tag[] {
+	return tags
+		.flatMap((tag) => (tag.priority === null ? [] : [{ tag, priority: tag.priority }]))
+		.sort((a, b) => a.priority - b.priority)
+		.map(({ tag }) => tag);
+}
+
+// The tags not ranked, in the order they were added.
+export function unranked(tags: readonly Tag[]): Tag[] {
+	return tags.filter((tag) => tag.priority === null);
+}
+
+// The ranking with the tag at `place` moved `by` places, up (-1) or down (1), swapping with the
+// one it passes; unchanged when that would go past either end.
+//
+// | ids        | place | by | moved      |
+// | ---------- | ----- | -- | ---------- |
+// | [a, b, c]  | 1     | -1 | [b, a, c]  |
+// | [a, b, c]  | 1     | 1  | [a, c, b]  |
+// | [a, b, c]  | 0     | -1 | [a, b, c]  |
+// | [a, b, c]  | 2     | 1  | [a, b, c]  |
+export function moved(ids: readonly string[], place: number, by: -1 | 1): string[] {
+	const target = place + by;
+	const here = ids.at(place);
+	const there = ids.at(target);
+	if (target < 0 || here === undefined || there === undefined) return [...ids];
+	return ids.map((id, index) => {
+		if (index === place) return there;
+		if (index === target) return here;
+		return id;
+	});
+}

@@ -188,9 +188,6 @@ const StatusSchema = z.strictObject({
 	advanced: z.boolean(),
 	model: z.enum(MODELS),
 	effort: z.enum(EFFORTS),
-	// The most posts, and comments, one run may collect across every lead: Apify stops it there.
-	postsBudget: z.int(),
-	commentsBudget: z.int(),
 	// What all runs together may spend on Apify a day, in US cents: 200 for $2.00.
 	dailyBudgetCents: z.int(),
 	// The saved Publora API key with its middle hidden; null when none is saved. The key itself
@@ -219,34 +216,15 @@ const StatusSchema = z.strictObject({
 
 export type Status = z.infer<typeof StatusSchema>;
 
-// The sources a run collects, each with its own budget (src-tauri/src/budget.rs).
-export type Source = "posts" | "comments";
-
-// One day of one source on the usage chart, in items as HarvestAPI bills them.
-const DaySchema = z.strictObject({
+// One day of the runs on the usage chart (src-tauri/src/budget.rs, `SpendDay`).
+const SpendDaySchema = z.strictObject({
 	// The local date, "2026-10-11".
 	date: z.string(),
-	// Items Apify returned, each billed.
-	used: z.int(),
-	// Items the budget allows a day: the budget per run times the runs a day; 0 while off.
-	budget: z.int(),
-	// Items the runs would have returned without a budget; estimated when one was cut short.
-	demand: z.int(),
-	// What Apify charged that day, in US dollars.
-	costUsd: z.number(),
+	// What Apify charged that day for checking leads, in US dollars.
+	spentUsd: z.number().min(0),
 });
 
-export type Day = z.infer<typeof DaySchema>;
-
-const SourceUsageSchema = z.strictObject({
-	enabled: z.boolean(),
-	// The most items one run may collect, across every lead.
-	budget: z.int(),
-	// Oldest first, today last.
-	days: z.array(DaySchema),
-});
-
-export type SourceUsage = z.infer<typeof SourceUsageSchema>;
+export type SpendDay = z.infer<typeof SpendDaySchema>;
 
 // One day of the research the agent ran on profiles (src-tauri/src/budget.rs, `ResearchDay`).
 const ResearchDaySchema = z.strictObject({
@@ -263,9 +241,10 @@ const ResearchDaySchema = z.strictObject({
 export type ResearchDay = z.infer<typeof ResearchDaySchema>;
 
 const UsageSchema = z.strictObject({
-	posts: SourceUsageSchema,
-	comments: SourceUsageSchema,
-	// Oldest first, today last.
+	// What all runs together may spend a day, in US dollars, as set now.
+	budgetUsd: z.number(),
+	// Both oldest first, today last. The daily budget covers the runs, not the research.
+	runs: z.array(SpendDaySchema),
 	research: z.array(ResearchDaySchema),
 });
 
@@ -596,8 +575,6 @@ export const api = {
 	// null when there is none (still being written, or written before transcripts were kept).
 	proposalTranscript: (id: string) =>
 		call(TranscriptSchema.nullable(), "proposal_transcript", { id }),
-	// Between 1 and 10,000 items; a toast says why otherwise.
-	setBudget: (budget: { source: Source; items: number }) => call(z.null(), "set_budget", budget),
 	// Between 1 and 50, or null for no limit; a toast says why otherwise.
 	setDailyLimit: (limit: number | null) => call(z.null(), "set_daily_limit", { limit }),
 	// In US cents, 200 for $2.00, between 10 and 5000; a toast says why otherwise.

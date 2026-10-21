@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use crate::analytics;
 use crate::apify::Apify;
 use crate::assistant::{Assistant, Busy};
-use crate::budget::{self, Day, ResearchDay};
+use crate::budget::{self, ResearchDay, SpendDay};
 use crate::db::{self, Database};
 use crate::engagement::{self, Revision};
 use crate::extension::{Extension, Versions};
@@ -43,10 +43,9 @@ use crate::models::responses::{
 };
 use crate::models::runs::Run;
 use crate::models::schedules::{Schedule, Status as ScheduleStatus};
-use crate::models::scrapes::{Scrape, Source};
+use crate::models::scrapes::Scrape;
 use crate::models::settings::{
-    Effort, ImportanceLevels, Model, check_apify_token, check_budget, check_daily_budget,
-    check_daily_limit,
+    Effort, ImportanceLevels, Model, check_apify_token, check_daily_budget, check_daily_limit,
 };
 use crate::models::tags::{self, Tag};
 use crate::models::viewings::{ProfileView, Viewed};
@@ -220,9 +219,6 @@ pub struct Status {
     pub launch_at_login: bool,
     /// Whether runs collect the leads' comments as well as their posts.
     pub collect_comments: bool,
-    /// The most posts, and comments, one run may collect across every lead (src/budget.rs).
-    pub posts_budget: u32,
-    pub comments_budget: u32,
     /// What all runs together may spend on Apify a day, in US cents: 200 for $2.00.
     pub daily_budget_cents: u32,
     /// The saved Publora API key with its middle hidden; null when none is saved, in which case
@@ -272,26 +268,17 @@ pub struct Analytics {
     pub leads: analytics::leads::Leads,
 }
 
-/// What the monitor spent on Apify, day by day, per source: the usage chart.
+/// What the runs spent on Apify, day by day, against the daily budget, and the research the
+/// agent ran, which the budget does not cover: the usage chart (src/budget.rs).
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Usage {
-    pub posts: SourceUsage,
-    pub comments: SourceUsage,
-    /// The research the agent ran on profiles (src/research.rs), the last days, oldest first.
+    /// What all runs together may spend a day, in US dollars, as set now.
+    pub budget_usd: f64,
+    /// What the runs' checks were charged each day, the last days, oldest first, today last.
+    pub runs: Vec<SpendDay>,
+    /// The research the agent ran on profiles (src/research.rs), the same days.
     pub research: Vec<ResearchDay>,
-}
-
-/// One source on the usage chart.
-#[derive(Debug, Serialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct SourceUsage {
-    /// Whether runs collect it now; comments are off until turned on.
-    pub enabled: bool,
-    /// The most items one run may collect, across every lead.
-    pub budget: u32,
-    /// The last days, oldest first, today last.
-    pub days: Vec<Day>,
 }
 
 /// A chat with the Xsocial agent, its messages oldest first, and whether Claude is answering in
@@ -829,8 +816,6 @@ impl AppState {
             advanced: self.db.settings().advanced()?,
             model: engine.model,
             effort: engine.effort,
-            posts_budget: self.db.settings().budget(Source::Posts)?,
-            comments_budget: self.db.settings().budget(Source::Comments)?,
             daily_budget_cents: self.db.settings().daily_budget_cents()?,
             publora_key_hint: self.db.settings().publora_key_hint()?,
             publora_platform: self.db.settings().publora_platform()?,
@@ -890,9 +875,10 @@ impl AppState {
         })
     }
 
-    /// What runs spent on Apify over the last `days` days (today included), per source and day,
-    /// with each day's budget and estimated demand (src/budget.rs). A day's budget is the
-    /// source's budget per run times the scheduled runs a day, or none while it is off.
+    /// What runs spent on Apify over the last `days` days (today included), day by day, against
+    /// the daily budget, and the research the agent ran (src/budget.rs). A day's spending is what
+    /// Apify charged for each lead's check that day, and for the runs before runs checked leads
+    /// one by one, what it charged for each of their sources.
     pub fn usage(&self, days: u32) -> Result<Usage, Error> {
         let today = Local::now().date_naive();
         let first = today
@@ -900,32 +886,12 @@ impl AppState {
             .unwrap_or(today);
         let dates: Vec<NaiveDate> = first.iter_days().take_while(|day| *day <= today).collect();
         let since = schedule::to_epoch_ms(first.and_time(NaiveTime::MIN)).unwrap_or(0);
-        let rows = self.db.usage().since(since)?;
-        let runs_a_day = i64::try_from(schedule::TIMES.len()).unwrap_or(i64::MAX);
-        let comments = self.db.settings().collect_comments()?;
-
-        let source = |source: Source, enabled: bool| -> Result<SourceUsage, Error> {
-            let budget = self.db.settings().budget(source)?;
-            let rows: Vec<_> = rows
-                .iter()
-                .filter(|row| row.source == source)
-                .cloned()
-                .collect();
-            let budget_per_day = if enabled {
-                i64::from(budget) * runs_a_day
-            } else {
-                0
-            };
-            Ok(SourceUsage {
-                enabled,
-                budget,
-                days: budget::daily(&rows, &dates, budget_per_day, local_date),
-            })
-        };
+        let mut charges = self.db.scrapes().charges_since(since)?;
+        charges.extend(self.db.usage().charges_since(since)?);
         let research = self.db.researches().since(since)?;
         Ok(Usage {
-            posts: source(Source::Posts, true)?,
-            comments: source(Source::Comments, comments)?,
+            budget_usd: f64::from(self.db.settings().daily_budget_cents()?) / 100.0,
+            runs: budget::daily_spend(&charges, &dates, local_date),
             research: budget::research_daily(&research, &dates, local_date),
         })
     }
@@ -1052,18 +1018,6 @@ impl AppState {
         self.db.settings().set_daily_limit(limit)?;
         (self.notify)();
         (self.wake.publisher)();
-        Ok(())
-    }
-
-    pub fn set_budget(&self, source: Source, items: u32) -> Result<(), Error> {
-        if source == Source::Reactions {
-            return Err(Error("reactions are not collected".to_string()));
-        }
-        if let Some(problem) = check_budget(items) {
-            return Err(Error(problem));
-        }
-        self.db.settings().set_budget(source, items)?;
-        (self.notify)();
         Ok(())
     }
 
@@ -2270,6 +2224,7 @@ pub mod tests {
     use std::sync::Mutex;
 
     use super::*;
+    use crate::models::scrapes::Source;
 
     /// An app over a fresh in-memory database, counting how often the window was told to
     /// refresh, with a login item that only records what it was set to.
@@ -2736,26 +2691,11 @@ pub mod tests {
     }
 
     #[test]
-    fn checks_a_budget_before_saving_it() {
-        let (app, refreshes) = app();
-
-        assert!(app.set_budget(Source::Posts, 0).is_err());
-        assert!(app.set_budget(Source::Reactions, 10).is_err());
-        assert_eq!(*refreshes.lock().unwrap(), 0);
-
-        app.set_budget(Source::Comments, 40).unwrap();
-        app.set_collect_comments(true).unwrap();
-
-        let status = app.status(1).unwrap();
-        assert_eq!((status.posts_budget, status.comments_budget), (100, 40));
-        assert!(status.collect_comments);
-        assert_eq!(*refreshes.lock().unwrap(), 2);
-    }
-
-    #[test]
-    fn charts_usage_day_by_day_against_the_budget() {
+    fn charts_what_runs_spent_each_day_against_the_daily_budget() {
         let (app, _) = app();
+        app.set_daily_budget(350).unwrap();
         let run = app.db.runs().start(None).unwrap();
+        // A run of before, which recorded its cost on its usage...
         let spent = crate::models::usage::Spent {
             leads: 20,
             active: 4,
@@ -2767,14 +2707,30 @@ pub mod tests {
             .usage()
             .record(&run.id, Source::Posts, spent)
             .unwrap();
+        // ...and a lead's check, which records it on its scrape.
+        let lead = app.db.leads().add("linkedin.com/in/jane-doe").unwrap();
+        let lead = lead.unwrap();
+        let check = app
+            .db
+            .scrapes()
+            .start(&run.id, &lead.id, Source::Posts)
+            .unwrap();
+        app.db.scrapes().charge(&check.id, 0.002).unwrap();
 
         let usage = app.usage(7).unwrap();
 
-        assert_eq!(usage.posts.days.len(), 7);
-        let today = usage.posts.days.last().unwrap();
-        assert_eq!((today.used, today.demand, today.budget), (7, 7, 200));
-        assert!(!usage.comments.enabled);
-        assert!(usage.comments.days.iter().all(|day| day.budget == 0));
+        assert!((usage.budget_usd - 3.5).abs() < 1e-9);
+        assert_eq!(usage.runs.len(), 7);
+        let today = usage.runs.last().unwrap();
+        assert!((today.spent_usd - 0.016).abs() < 1e-9);
+        assert!(
+            usage
+                .runs
+                .iter()
+                .rev()
+                .skip(1)
+                .all(|day| day.spent_usd == 0.0)
+        );
     }
 
     #[test]
