@@ -1,7 +1,8 @@
 import { Chart, Page, type Series, Skeleton } from "@xsocial/ui";
-import type { ReactNode } from "react";
 
 import { type Analytics as AnalyticsData, api, type EngagementDay } from "@/api";
+import { Leads } from "@/components/analytics/leads";
+import { rate, Section, type TileData, Tiles } from "@/components/analytics/section";
 import { Unavailable } from "@/components/common/unavailable";
 import { calendarDay, count } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
@@ -9,14 +10,15 @@ import { type Loaded, useCommand } from "@/hooks/command";
 // How far back the screen looks.
 const DAYS = 30;
 
-// The Analytics screen: what comes of what the runs collect. Today's numbers first, then the
-// last 30 days, day by day. Each day counts the activities collected that day and what became of
-// their proposals so far (src-tauri/src/analytics.rs), so a day keeps moving while its proposals
-// wait for review. Read again whenever the app says something changed.
+// The Analytics screen: how the list of leads is doing (`Leads`), then what comes of what the
+// runs collect: today's numbers, then the last 30 days, day by day. Each day counts the
+// activities collected that day and what became of their proposals so far
+// (src-tauri/src/analytics.rs), so a day keeps moving while its proposals wait for review. Read
+// again whenever the app says something changed.
 export function Analytics() {
 	const [analytics] = useCommand(() => api.analytics(DAYS));
 	return (
-		<Page eyebrow="What comes of what is collected" title="Analytics">
+		<Page eyebrow="How your leads and engagement are doing" title="Analytics">
 			<Body analytics={analytics} />
 		</Page>
 	);
@@ -28,22 +30,10 @@ function Body({ analytics }: { analytics: Loaded<AnalyticsData> }) {
 	const days = analytics.data.days;
 	return (
 		<>
+			<Leads leads={analytics.data.leads} days={DAYS} />
 			<Today today={days.at(-1)} />
 			<Month days={days} />
 		</>
-	);
-}
-
-// A titled card, as the other screens' sections.
-function Section({ title, help, children }: { title: string; help: string; children: ReactNode }) {
-	return (
-		<section className="flex flex-col gap-4 rounded-md border border-hairline bg-canvas-elevated p-5">
-			<div>
-				<h2 className="text-label-sm text-ink">{title}</h2>
-				<p className="text-body-sm text-mute">{help}</p>
-			</div>
-			{children}
-		</section>
 	);
 }
 
@@ -53,7 +43,7 @@ function Today({ today }: { today: EngagementDay | undefined }) {
 	if (today === undefined) return null;
 	return (
 		<Section title="Today" help="What was collected today, and what became of it so far.">
-			<Tiles day={today} />
+			<DayTiles day={today} />
 		</Section>
 	);
 }
@@ -67,7 +57,7 @@ function Month({ days }: { days: EngagementDay[] }) {
 			title={`Last ${DAYS} days`}
 			help="Each day: what was collected, and what became of its proposals so far."
 		>
-			<Tiles day={sum} />
+			<DayTiles day={sum} />
 			<Chart
 				label={`Activities collected a day over the last ${DAYS} days, against those commented on and skipped`}
 				labels={days.map((day) => calendarDay(day.date))}
@@ -96,52 +86,24 @@ function series(days: EngagementDay[]): Series[] {
 //   Collected   Commented     Reacted or reposted   Scheduled     Skipped       To review
 //   10          3             2                     1             3             1
 //               30% of them   20% of them           10% of them   30% of them   10% of them
-function Tiles({ day }: { day: Counts }) {
+function DayTiles({ day }: { day: Counts }) {
 	const tiles: TileData[] = [
 		{ label: "Collected", value: day.collected, share: null },
-		{ label: "Commented", value: day.commented, share: rate(day.commented, day.proposed) },
-		{ label: "Reacted or reposted", value: day.engaged, share: rate(day.engaged, day.proposed) },
-		{ label: "Scheduled", value: day.scheduled, share: rate(day.scheduled, day.proposed) },
-		{ label: "Skipped", value: day.skipped, share: rate(day.skipped, day.proposed) },
-		{ label: "To review", value: day.toReview, share: rate(day.toReview, day.proposed) },
+		{ label: "Commented", value: day.commented, share: ofThem(day.commented, day.proposed) },
+		{ label: "Reacted or reposted", value: day.engaged, share: ofThem(day.engaged, day.proposed) },
+		{ label: "Scheduled", value: day.scheduled, share: ofThem(day.scheduled, day.proposed) },
+		{ label: "Skipped", value: day.skipped, share: ofThem(day.skipped, day.proposed) },
+		{ label: "To review", value: day.toReview, share: ofThem(day.toReview, day.proposed) },
 	];
-	return (
-		<dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-			{tiles.map((tile) => (
-				<Tile key={tile.label} tile={tile} />
-			))}
-		</dl>
-	);
+	return <Tiles tiles={tiles} />;
 }
 
-type TileData = { label: string; value: number; share: string | null };
-
-function Tile({ tile }: { tile: TileData }) {
-	return (
-		<div className="flex flex-col gap-1 rounded-sm bg-hairline-soft p-3">
-			<dt className="text-body-sm text-mute">{tile.label}</dt>
-			<dd className="text-heading-md text-ink tabular-nums">{count(tile.value)}</dd>
-			<Share share={tile.share} />
-		</div>
-	);
-}
-
-function Share({ share }: { share: string | null }) {
+// An outcome's share of the proposals, as its tile says it: 3 of 10 → "30% of them"; null
+// without proposals.
+function ofThem(part: number, whole: number): string | null {
+	const share = rate(part, whole);
 	if (share === null) return null;
-	return <dd className="text-body-sm text-faint">{share} of them</dd>;
-}
-
-// A part's share of a whole, as a whole percent; null without a whole to share.
-//
-// | part, whole | share   |
-// | ----------- | ------- |
-// | 3, 10       | `"30%"` |
-// | 1, 3        | `"33%"` |
-// | 0, 10       | `"0%"`  |
-// | 0, 0        | null    |
-export function rate(part: number, whole: number): string | null {
-	if (whole === 0) return null;
-	return `${Math.round((part / whole) * 100)}%`;
+	return `${share} of them`;
 }
 
 // A day's counts, without its date: what the tiles show, for one day or several added up.
@@ -179,10 +141,18 @@ export function total(days: EngagementDay[]): Counts {
 	);
 }
 
+// In the shape of what comes: the two donuts side by side, the funnel, the growth chart, then
+// today's tiles and the month's chart.
 function BodySkeleton() {
 	return (
 		<>
-			<Skeleton className="h-36 w-full rounded-md" label="Loading the analytics" />
+			<div className="grid gap-4 lg:grid-cols-2">
+				<Skeleton className="h-72 w-full rounded-md" label="Loading the analytics" />
+				<Skeleton className="h-72 w-full rounded-md" />
+			</div>
+			<Skeleton className="h-64 w-full rounded-md" />
+			<Skeleton className="h-80 w-full rounded-md" />
+			<Skeleton className="h-36 w-full rounded-md" />
 			<Skeleton className="h-80 w-full rounded-md" />
 		</>
 	);

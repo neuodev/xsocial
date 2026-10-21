@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { EngagementDay } from "@/api";
-import { rate, total } from "@/components/analytics/analytics";
+import { total } from "@/components/analytics/analytics";
+import { rate } from "@/components/analytics/section";
 
 function day(date: string, counts: Partial<EngagementDay>): EngagementDay {
 	return {
