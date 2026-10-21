@@ -446,6 +446,21 @@ impl<'a> Activities<'a> {
         Ok(added)
     }
 
+    /// When each lead posted or commented at or after `since` (milliseconds), as (the lead's id,
+    /// when, or when it was collected for an activity with no time), oldest first, once per post
+    /// or comment: what makes a lead active, as the analytics count it. Leads removed since count
+    /// too: they were checked, and cost, while on the list.
+    pub fn posted_since(&self, since: i64) -> rusqlite::Result<Vec<(String, i64)>> {
+        let connection = self.db.connection();
+        let mut statement = connection.prepare(
+            "SELECT lead_id, coalesce(occurred_at, created_at) AS at FROM activities
+             WHERE kind IN ('post', 'comment') AND coalesce(occurred_at, created_at) >= ?1
+             ORDER BY at, rowid",
+        )?;
+        let rows = statement.query_map([since], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect()
+    }
+
     /// Every activity collected at or after `since` (milliseconds), oldest first, with what became
     /// of it ([`Collected`]), for the analytics (src/analytics.rs). Leads removed since count too:
     /// what was collected for them was collected.
@@ -753,6 +768,34 @@ mod tests {
         fn external_id_for_test(&self) -> &str {
             self.url.rsplit('/').next().unwrap()
         }
+    }
+
+    #[test]
+    fn tells_when_each_lead_posted_or_commented_but_not_what_it_reacted_to() {
+        let db = Database::open_in_memory().unwrap();
+        // Jane: a post at 1,000 ms and a reaction, which does not make a lead active.
+        let (jane, jane_scrape) = setup(&db, "linkedin.com/in/jane");
+        db.activities()
+            .record(&jane, &jane_scrape, &[post("7515"), reaction("7516")])
+            .unwrap();
+        // Omar: a post at 3,000 ms.
+        let (omar, omar_scrape) = setup(&db, "linkedin.com/in/omar");
+        let later = Found {
+            occurred_at: Some(3_000),
+            ..post("7517")
+        };
+        db.activities()
+            .record(&omar, &omar_scrape, &[later])
+            .unwrap();
+
+        assert_eq!(
+            db.activities().posted_since(0).unwrap(),
+            [(jane, 1_000), (omar.clone(), 3_000)]
+        );
+        assert_eq!(
+            db.activities().posted_since(2_000).unwrap(),
+            [(omar, 3_000)]
+        );
     }
 
     // A low post from today, a high one from two days ago and an unranked one from yesterday:

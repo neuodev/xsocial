@@ -173,6 +173,30 @@ impl<'a> Responses<'a> {
         Ok(changed)
     }
 
+    /// When each lead liked or replied to a comment of the user's on one of its activities, at
+    /// or after `since` (milliseconds), as (the lead's id, when), the earliest first. Only the
+    /// lead's own responses: told by the profile the notification links, or by the name when it
+    /// links none, as the analytics' `Leads::standings` tells them.
+    pub fn by_leads_since(&self, since: i64) -> rusqlite::Result<Vec<(String, i64)>> {
+        let connection = self.db.connection();
+        let mut statement = connection.prepare(
+            "SELECT leads.id, responses.made_at
+             FROM responses
+             JOIN engagements ON engagements.id = responses.engagement_id
+             JOIN activities ON activities.id = engagements.activity_id
+             JOIN leads ON leads.id = activities.lead_id
+             WHERE engagements.part = 'comment'
+                 AND responses.made_at >= ?1
+                 AND (
+                     responses.by_url = leads.linkedin_url
+                     OR (responses.by_url IS NULL AND responses.by_name = leads.name)
+                 )
+             ORDER BY responses.made_at, responses.rowid",
+        )?;
+        let rows = statement.query_map([since], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect()
+    }
+
     /// The responses to what the user did on an activity, the earliest first.
     pub fn for_activity(&self, activity_id: &str) -> rusqlite::Result<Vec<Response>> {
         let connection = self.db.connection();
@@ -393,6 +417,40 @@ mod tests {
             by: person("Jane Doe", None),
             made_at: 2_000,
         }
+    }
+
+    #[test]
+    fn tells_when_each_lead_itself_responded_to_a_comment() {
+        let db = Database::open_in_memory().unwrap();
+        let (activity, comment) = commented(&db);
+        let (lead_id, profile): (String, String) = db
+            .connection()
+            .query_row(
+                "SELECT leads.id, leads.linkedin_url FROM activities
+                 JOIN leads ON leads.id = activities.lead_id WHERE activities.id = ?1",
+                [&activity],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        // The lead liked the comment at 1,500 ms; someone else did at 1,600 ms.
+        db.responses()
+            .record(&reaction(
+                &comment,
+                None,
+                person("Jane", Some(&profile)),
+                1_500,
+            ))
+            .unwrap();
+        let someone = person("Sam", Some("https://www.linkedin.com/in/sam"));
+        db.responses()
+            .record(&reaction(&comment, None, someone, 1_600))
+            .unwrap();
+
+        assert_eq!(
+            db.responses().by_leads_since(0).unwrap(),
+            [(lead_id, 1_500)]
+        );
+        assert!(db.responses().by_leads_since(1_501).unwrap().is_empty());
     }
 
     // The reactions on an activity: (who, how).

@@ -13,6 +13,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::analytics;
+use crate::analytics::costs::{self, Costs};
 use crate::apify::Apify;
 use crate::assistant::{Assistant, Busy};
 use crate::budget::{self, ResearchDay, RunSpend};
@@ -877,6 +878,24 @@ impl AppState {
             days: analytics::days(&collected, first, today, &Local),
             leads: analytics::leads::leads(&standings, today, &Local),
         })
+    }
+
+    /// What checking the leads cost on Apify against what it brought, by day, week and month
+    /// (src/analytics/costs.rs): read from the oldest period the costs can show, the first of the
+    /// month eleven months back.
+    pub fn costs(&self) -> Result<Costs, Error> {
+        let today = Local::now().date_naive();
+        let first = costs::first_day(today).and_time(NaiveTime::MIN);
+        let since = schedule::to_epoch_ms(first).unwrap_or(0);
+        let charges = self.db.scrapes().lead_charges_since(since)?;
+        let posted = self.db.activities().posted_since(since)?;
+        let responded = self.db.responses().by_leads_since(since)?;
+        let facts = costs::Facts {
+            charges: &charges,
+            posted: &posted,
+            responded: &responded,
+        };
+        Ok(costs::costs(&facts, today, &Local))
     }
 
     /// How far the run budget went in the runs of the last `days` days (today included): each

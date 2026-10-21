@@ -9,8 +9,10 @@
 //!
 //! Pure: the activities and the time zone come in as values, so each day is a test.
 //!
-//! How the list of leads itself is doing is counted in [`leads`].
+//! How the list of leads itself is doing is counted in [`leads`], and what checking it costs on
+//! Apify against what it brings, in [`costs`].
 
+pub mod costs;
 pub mod leads;
 
 use chrono::{DateTime, NaiveDate, TimeZone};

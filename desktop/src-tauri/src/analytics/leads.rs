@@ -158,13 +158,13 @@ fn count_in<Tz: TimeZone>(
 }
 
 // The first day of a day's week, a [`FIRST_DAY`]: Wednesday Oct 21 → Sunday Oct 18; Saturday
-// Oct 17 → Sunday Oct 11; a Sunday is its own.
-fn week_start(date: NaiveDate) -> NaiveDate {
+// Oct 17 → Sunday Oct 11; a Sunday is its own. The costs' weeks (costs.rs) are the same.
+pub(super) fn week_start(date: NaiveDate) -> NaiveDate {
     date.week(FIRST_DAY).first_day()
 }
 
 // The local day of a time in milliseconds; `None` for one out of range.
-fn local_date<Tz: TimeZone>(at: i64, zone: &Tz) -> Option<NaiveDate> {
+pub(super) fn local_date<Tz: TimeZone>(at: i64, zone: &Tz) -> Option<NaiveDate> {
     DateTime::from_timestamp_millis(at).map(|utc| utc.with_timezone(zone).date_naive())
 }
 
