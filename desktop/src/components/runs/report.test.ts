@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Report } from "@/api";
-import { findings, share, summary } from "@/components/runs/report";
+import { findings, summary } from "@/components/runs/report";
 
 function report(counts: Partial<Report>): Report {
 	return {
@@ -21,7 +21,7 @@ function report(counts: Partial<Report>): Report {
 describe("summary", () => {
 	it("says how far the budget went", () => {
 		expect(summary(report({ planned: 1272, checked: 252, notReached: 1020 }))).toBe(
-			"Checked 252 of 1,272 leads; the day's budget ran out before the other 1,020.",
+			"Checked 252 of 1,272 leads; its budget ran out before the other 1,020.",
 		);
 	});
 
@@ -31,9 +31,9 @@ describe("summary", () => {
 		);
 	});
 
-	it("says when the budget was spent before the run", () => {
+	it("says when the budget was too small for even the first lead", () => {
 		expect(summary(report({ planned: 40, checked: 0, notReached: 40 }))).toBe(
-			"Checked none of the 40 leads: the day's budget was spent.",
+			"Checked none of the 40 leads: the budget per run is less than the first one can cost.",
 		);
 	});
 
@@ -53,19 +53,5 @@ describe("findings", () => {
 			"4 new from 2 leads · 6 found · $0.31",
 		);
 		expect(findings(report({ costUsd: 0.25 }))).toBe("Nothing new · 0 found · $0.25");
-	});
-});
-
-describe("share", () => {
-	it.each([
-		[80, 200, 40],
-		[12, 12, 100],
-		[1, 3, 33],
-	])("checked %d of %d is %d%%", (checked, planned, percent) => {
-		expect(share(checked, planned)).toBe(percent);
-	});
-
-	it("has no share of a tier with no leads", () => {
-		expect(share(0, 0)).toBeNull();
 	});
 });

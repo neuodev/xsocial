@@ -3,6 +3,7 @@ import { useState } from "react";
 
 import { api, attempt, type Lead, type Run, type Status } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
+import { BudgetCoverage } from "@/components/runs/coverage";
 import { RunReport } from "@/components/runs/report";
 import { Usage } from "@/components/runs/usage";
 import { clock, date, upcoming } from "@/format";
@@ -39,6 +40,7 @@ export function Runs({ status }: { status: Loaded<Status> }) {
 				<RunNow status={status} />
 			</div>
 			<Usage />
+			<BudgetCoverage />
 			<RunList status={status} leads={leads} />
 		</Page>
 	);

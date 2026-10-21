@@ -1,23 +1,16 @@
 import { Button, Skeleton } from "@xsocial/ui";
 import { useState } from "react";
 
-import { api, type Lead, type Report, type Scrape, type Tier } from "@/api";
+import { api, type Lead, type Report, type Scrape } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
+import { TierBars } from "@/components/runs/tiers";
 import { count, dollars, leadLabel } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 
-// What each tier is, under its name.
-const TIER_LABELS: Record<Tier, { name: string; detail: string }> = {
-	fresh: { name: "Fresh", detail: "Never checked: asked for their latest post" },
-	active: { name: "Active", detail: "Posted in the last 14 days" },
-	quiet: { name: "Quiet", detail: "Last posted 15 to 60 days ago" },
-	dormant: { name: "Dormant", detail: "Nothing for over 60 days, or never" },
-};
-
-// An opened run: what it did in a sentence, how far the day's budget took it in each tier, the
-// leads it found something new for, and, a click away, every check it made.
+// An opened run: what it did in a sentence, how far its budget took it in each tier, the leads it
+// found something new for, and, a click away, every check it made.
 //
-//   Checked 252 of 1,272 leads; the day's budget ran out before the other 1,020.
+//   Checked 252 of 1,272 leads; its budget ran out before the other 1,020.
 //   4 new from 3 leads · 6 found · $0.31
 //   HOW FAR THE BUDGET WENT
 //   Fresh     12 of 12    ██████████ 100%
@@ -46,20 +39,24 @@ export function RunReport({ runId, leads }: { runId: string; leads: Loaded<Lead[
 
 // The run in a sentence: how many leads it checked, of how many, and whether the budget ran out.
 //
-// | planned | checked | not reached | sentence                                                   |
-// | ------- | ------- | ----------- | ---------------------------------------------------------- |
-// | 1272    | 252     | 1020        | "Checked 252 of 1,272 leads; the day's budget ran out      |
-// |         |         |             | before the other 1,020."                                   |
-// | 40      | 40      | 0           | "Checked all 40 leads."                                    |
-// | 40      | 0       | 40          | "Checked none of the 40 leads: the day's budget was spent." |
-// | null    | 1017    | null        | "Checked 1,017 leads."                                     |
+// | planned | checked | not reached | sentence                                                    |
+// | ------- | ------- | ----------- | ----------------------------------------------------------- |
+// | 1272    | 252     | 1020        | "Checked 252 of 1,272 leads; its budget ran out before the  |
+// |         |         |             | other 1,020."                                               |
+// | 40      | 40      | 0           | "Checked all 40 leads."                                     |
+// | 40      | 0       | 40          | "Checked none of the 40 leads: the budget per run is less   |
+// |         |         |             | than the first one can cost."                               |
+// | null    | 1017    | null        | "Checked 1,017 leads."                                      |
+//
+// None checked happens when the budget is smaller than the most the first lead's check can cost:
+// $0.10 against a lead whose posts and comments together can cost $0.11.
 export function summary(report: Report): string {
 	const { planned, checked, notReached } = report;
 	if (planned === null || notReached === null) return `Checked ${count(checked)} leads.`;
 	if (notReached === 0) return `Checked all ${count(planned)} leads.`;
 	if (checked === 0)
-		return `Checked none of the ${count(planned)} leads: the day's budget was spent.`;
-	return `Checked ${count(checked)} of ${count(planned)} leads; the day's budget ran out before the other ${count(notReached)}.`;
+		return `Checked none of the ${count(planned)} leads: the budget per run is less than the first one can cost.`;
+	return `Checked ${count(checked)} of ${count(planned)} leads; its budget ran out before the other ${count(notReached)}.`;
 }
 
 // What the checks found and cost: "4 new from 3 leads · 6 found · $0.31", "Nothing new · 0
@@ -82,59 +79,9 @@ function Coverage({ report }: { report: Report }) {
 	return (
 		<section className="flex flex-col gap-2">
 			<h3 className="font-mono text-eyebrow text-mute uppercase">How far the budget went</h3>
-			<ul className="flex flex-col gap-2">
-				{report.tiers.map((tier) => (
-					<TierRow key={tier.tier} tier={tier} />
-				))}
-			</ul>
+			<TierBars tiers={report.tiers} />
 		</section>
 	);
-}
-
-//   Quiet  Last posted 15 to 60 days ago       80 of 200   40%
-//   ████████░░░░░░░░░░░░
-function TierRow({ tier }: { tier: Report["tiers"][number] }) {
-	const label = TIER_LABELS[tier.tier];
-	const percent = share(tier.checked, tier.planned);
-	return (
-		<li className="flex flex-col gap-1">
-			<div className="flex items-baseline gap-2 text-body-sm">
-				<span className="w-16 text-label-sm text-ink">{label.name}</span>
-				<span className="flex-1 text-mute">{label.detail}</span>
-				<span className="text-ink tabular-nums">
-					{count(tier.checked)} of {count(tier.planned)}
-				</span>
-				<span className="w-10 text-end text-mute tabular-nums">{shown(percent)}</span>
-			</div>
-			<div className="h-1.5 w-full rounded-full bg-hairline-soft" aria-hidden>
-				<div className="h-1.5 rounded-full bg-link" style={{ width: width(percent) }} />
-			</div>
-		</li>
-	);
-}
-
-// What part of a tier was checked, as a whole percent; null for a tier with no leads planned.
-//
-// | checked, planned | share |
-// | ---------------- | ----- |
-// | 80, 200          | 40    |
-// | 12, 12           | 100   |
-// | 1, 3             | 33    |
-// | 0, 0             | null  |
-export function share(checked: number, planned: number): number | null {
-	if (planned === 0) return null;
-	return Math.round((checked / planned) * 100);
-}
-
-function shown(percent: number | null): string {
-	if (percent === null) return "–";
-	return `${percent}%`;
-}
-
-// The bar's length: none for a tier with no leads planned, as there was nothing to check.
-function width(percent: number | null): string {
-	if (percent === null) return "0%";
-	return `${percent}%`;
 }
 
 // The leads the run found something new for, the most first: "Jane Doe +2".

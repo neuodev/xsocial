@@ -6,26 +6,38 @@ import { Card } from "@/components/settings/card";
 import { monthlyCeiling, quietChecks } from "@/cost";
 import { count, dollars } from "@/format";
 
-// What runs may spend on Apify: one budget a day, in US dollars, shared by every run of the
-// day, first come first served; and whether comments are collected at all (off until turned on:
+// What runs may spend on Apify: one budget per run, in US dollars, which every run, scheduled or
+// started by hand, gets in full; and whether comments are collected at all (off until turned on:
 // most leads rarely comment).
 export function Budgets({ status, onChanged }: { status: Status; onChanged: () => void }) {
 	return (
 		<Card
 			title="Apify budget"
-			help="Runs check your leads one by one, the most active and important first, until the day's budget is spent; the rest wait for the next day. A lead with nothing new costs $0.001, each new post $0.002. Runs charts what was spent."
-			keywords={["Daily budget", "Collect comments", "cost", "spend", "dollars"]}
+			help="Each run checks your leads one by one, the most active and important first, until its budget is spent; the rest go first in the next run. A lead with nothing new costs $0.001, each new post $0.002. Runs shows how far each run got."
+			keywords={["Budget per run", "Collect comments", "cost", "spend", "dollars"]}
 		>
-			<DailyBudget cents={status.dailyBudgetCents} onChanged={onChanged} />
+			<RunBudget
+				cents={status.runBudgetCents}
+				runsADay={status.schedule.length}
+				onChanged={onChanged}
+			/>
 			<CollectComments enabled={status.collectComments} onChanged={onChanged} />
 		</Card>
 	);
 }
 
-// The daily budget in dollars, editable, with Save, what it can check and the most it can cost a
-// month. The draft is kept as typed text, so clearing the field to retype does not snap back to
-// a number.
-function DailyBudget({ cents, onChanged }: { cents: number; onChanged: () => void }) {
+// The run budget in dollars, editable, with Save, what one run can check and the most the
+// scheduled runs can cost a month. The draft is kept as typed text, so clearing the field to
+// retype does not snap back to a number.
+function RunBudget({
+	cents,
+	runsADay,
+	onChanged,
+}: {
+	cents: number;
+	runsADay: number;
+	onChanged: () => void;
+}) {
 	const [draft, setDraft] = useState((cents / 100).toFixed(2));
 	const typed = toCents(draft);
 	const changed = typed !== null && typed !== cents;
@@ -33,16 +45,16 @@ function DailyBudget({ cents, onChanged }: { cents: number; onChanged: () => voi
 	async function save(event: FormEvent) {
 		event.preventDefault();
 		if (typed === null) return;
-		if (await attempt(() => api.setDailyBudget(typed))) onChanged();
+		if (await attempt(() => api.setRunBudget(typed))) onChanged();
 	}
 
 	return (
 		<form className="flex items-center gap-3" onSubmit={save}>
-			<label htmlFor="daily-budget" className="flex-1 text-label-sm text-ink">
-				Daily budget
+			<label htmlFor="run-budget" className="flex-1 text-label-sm text-ink">
+				Budget per run
 				<span className="block text-body-sm font-normal text-mute">
-					Up to {count(quietChecks(cents))} leads with nothing new a day · at most{" "}
-					{dollars(monthlyCeiling(cents))} a month
+					Up to {count(quietChecks(cents))} leads with nothing new a run · at most{" "}
+					{dollars(monthlyCeiling({ cents, runsADay }))} a month ({runsADay} runs a day)
 				</span>
 			</label>
 			<div className="flex items-center gap-1.5">
@@ -50,7 +62,7 @@ function DailyBudget({ cents, onChanged }: { cents: number; onChanged: () => voi
 					$
 				</span>
 				<input
-					id="daily-budget"
+					id="run-budget"
 					type="number"
 					inputMode="decimal"
 					min={0.1}

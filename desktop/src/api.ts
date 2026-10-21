@@ -88,6 +88,16 @@ const TiersSchema = z.strictObject({
 	dormant: z.int().min(0),
 });
 
+// One tier of a run: the leads of it the run planned to check and those it reached before its
+// budget ran out (src-tauri/src/report.rs, `Coverage`).
+const TierShareSchema = z.strictObject({
+	tier: z.enum(TIERS),
+	planned: z.int().min(0),
+	checked: z.int().min(0),
+});
+
+export type TierShare = z.infer<typeof TierShareSchema>;
+
 // The Claude models the AI engine may answer with, and how hard it may think; mirror `Model` and
 // `Effort` in src-tauri/src/models/settings.rs, Sonnet 5.5 and "high" by default.
 export const MODELS = [
@@ -203,8 +213,8 @@ const StatusSchema = z.strictObject({
 	advanced: z.boolean(),
 	model: z.enum(MODELS),
 	effort: z.enum(EFFORTS),
-	// What all runs together may spend on Apify a day, in US cents: 200 for $2.00.
-	dailyBudgetCents: z.int(),
+	// What one run may spend on Apify, in US cents: 100 for $1.00.
+	runBudgetCents: z.int(),
 	// The saved Publora API key with its middle hidden; null when none is saved. The key itself
 	// never reaches the window.
 	publoraKeyHint: z.string().nullable(),
@@ -231,15 +241,16 @@ const StatusSchema = z.strictObject({
 
 export type Status = z.infer<typeof StatusSchema>;
 
-// One day of the runs on the usage chart (src-tauri/src/budget.rs, `SpendDay`).
-const SpendDaySchema = z.strictObject({
-	// The local date, "2026-10-11".
-	date: z.string(),
-	// What Apify charged that day for checking leads, in US dollars.
+// One run on the usage chart (src-tauri/src/budget.rs, `RunSpend`).
+const RunSpendSchema = z.strictObject({
+	runId: z.string(),
+	// When it started, in milliseconds.
+	startedAt: z.int(),
+	// What Apify charged for checking its leads, in US dollars.
 	spentUsd: z.number().min(0),
 });
 
-export type SpendDay = z.infer<typeof SpendDaySchema>;
+export type RunSpend = z.infer<typeof RunSpendSchema>;
 
 // One day of the research the agent ran on profiles (src-tauri/src/budget.rs, `ResearchDay`).
 const ResearchDaySchema = z.strictObject({
@@ -256,14 +267,47 @@ const ResearchDaySchema = z.strictObject({
 export type ResearchDay = z.infer<typeof ResearchDaySchema>;
 
 const UsageSchema = z.strictObject({
-	// What all runs together may spend a day, in US dollars, as set now.
+	// What one run may spend, in US dollars, as set now; it covers the runs, not the research.
 	budgetUsd: z.number(),
-	// Both oldest first, today last. The daily budget covers the runs, not the research.
-	runs: z.array(SpendDaySchema),
+	// Each run, oldest first.
+	runs: z.array(RunSpendSchema),
+	// Each day, oldest first, today last.
 	research: z.array(ResearchDaySchema),
 });
 
 export type Usage = z.infer<typeof UsageSchema>;
+
+// What checking a tier in full costs a run, and how much of it the run budget covers
+// (src-tauri/src/coverage.rs, `TierCost`).
+const TierCostSchema = z.strictObject({
+	tier: z.enum(TIERS),
+	// Its leads, as the latest run planned them.
+	leads: z.int().min(0),
+	// What one check of a lead of it costs, in US dollars, as checks cost lately.
+	checkUsd: z.number().min(0),
+	// What checking every lead of it and of the tiers before it costs a run.
+	cumulativeUsd: z.number().min(0),
+	// How many of its leads the run budget affords, once the tiers before it are paid for, and
+	// their share of the tier, a whole percent rounded down; null for a tier with no leads.
+	covered: z.int().min(0),
+	coveredPercent: z.int().min(0).max(100).nullable(),
+});
+
+export type TierCost = z.infer<typeof TierCostSchema>;
+
+// How far the run budget goes (src-tauri/src/coverage.rs, `BudgetCoverage`).
+const CoverageSchema = z.strictObject({
+	// What one run may spend, as set now.
+	budgetUsd: z.number(),
+	// Each run that recorded tiers, oldest first, with each tier planned against checked.
+	runs: z.array(
+		z.strictObject({ runId: z.string(), startedAt: z.int(), tiers: z.array(TierShareSchema) }),
+	),
+	// Each tier in the order runs check them; empty before any run recorded tiers.
+	costs: z.array(TierCostSchema),
+});
+
+export type Coverage = z.infer<typeof CoverageSchema>;
 
 // One day of the analytics (src-tauri/src/analytics.rs): the activities collected that local day,
 // how many got a proposal, and what became of those so far. `proposed` is the sum of the
@@ -472,7 +516,7 @@ const ReportSchema = z.strictObject({
 	costUsd: z.number(),
 	// Each tier in the order the run checks them, planned against reached; empty for the runs
 	// before runs recorded tiers.
-	tiers: z.array(z.strictObject({ tier: z.enum(TIERS), planned: z.int(), checked: z.int() })),
+	tiers: z.array(TierShareSchema),
 	// The leads with something new, the most first.
 	news: z.array(z.strictObject({ leadId: z.string(), added: z.int() })),
 });
@@ -605,6 +649,8 @@ export const api = {
 	setLaunchAtLogin: (enabled: boolean) => call(z.null(), "set_launch_at_login", { enabled }),
 	// What runs spent on Apify over the last `days` days, today included.
 	usage: (days: number) => call(UsageSchema, "usage", { days }),
+	// How far the run budget went in the runs of the last `days` days, tier by tier.
+	coverage: (days: number) => call(CoverageSchema, "coverage", { days }),
 	analytics: (days: number) => call(AnalyticsSchema, "analytics", { days }),
 	setCollectComments: (enabled: boolean) => call(z.null(), "set_collect_comments", { enabled }),
 	// Turning one off also drops what it planned and has not done yet.
@@ -624,8 +670,9 @@ export const api = {
 		call(TranscriptSchema.nullable(), "proposal_transcript", { id }),
 	// Between 1 and 50, or null for no limit; a toast says why otherwise.
 	setDailyLimit: (limit: number | null) => call(z.null(), "set_daily_limit", { limit }),
-	// In US cents, 200 for $2.00, between 10 and 5000; a toast says why otherwise.
-	setDailyBudget: (cents: number) => call(z.null(), "set_daily_budget", { cents }),
+	// What one run may spend, in US cents, 100 for $1.00, between 10 and 5000; a toast says why
+	// otherwise.
+	setRunBudget: (cents: number) => call(z.null(), "set_run_budget", { cents }),
 	setPubloraKey: (key: string) => call(z.null(), "set_publora_key", { key }),
 	// Asks Publora, so it fails (with a toast) while the key is missing or wrong.
 	publoraConnections: () => call(z.array(LinkedinSchema), "publora_connections"),

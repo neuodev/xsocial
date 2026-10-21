@@ -30,6 +30,7 @@ use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Status as ProposalStatus};
 use crate::models::refs::Ref;
 // Publora's LinkedIn connection, renamed apart from MCP's `Connection` above.
+use crate::coverage::BudgetCoverage;
 use crate::images::Sent;
 use crate::models::schedules::Status as ScheduleStatus;
 use crate::models::settings::{Effort, ImportanceLevels, Model};
@@ -308,6 +309,13 @@ pub async fn usage(state: State<'_, Arc<AppState>>, days: u32) -> Result<Usage> 
     state.usage(days)
 }
 
+/// How far the run budget went in the runs of the last `days` days, tier by tier, and what run
+/// budget would check each tier in full, for the Runs screen.
+#[tauri::command]
+pub async fn coverage(state: State<'_, Arc<AppState>>, days: u32) -> Result<BudgetCoverage> {
+    state.coverage(days)
+}
+
 /// How engagement went over the last `days` days, for the Analytics screen.
 #[tauri::command]
 pub async fn analytics(state: State<'_, Arc<AppState>>, days: u32) -> Result<Analytics> {
@@ -452,10 +460,10 @@ pub async fn set_daily_limit(state: State<'_, Arc<AppState>>, limit: Option<u32>
     state.set_daily_limit(limit)
 }
 
-/// Sets what all runs together may spend on Apify a day, in US cents: 200 for $2.00.
+/// Sets what one run may spend on Apify, in US cents: 100 for $1.00.
 #[tauri::command]
-pub async fn set_daily_budget(state: State<'_, Arc<AppState>>, cents: u32) -> Result<()> {
-    state.set_daily_budget(cents)
+pub async fn set_run_budget(state: State<'_, Arc<AppState>>, cents: u32) -> Result<()> {
+    state.set_run_budget(cents)
 }
 
 /// Everything the AI engine knows about the user, for Settings.

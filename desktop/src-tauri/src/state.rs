@@ -15,7 +15,8 @@ use serde::{Deserialize, Serialize, Serializer};
 use crate::analytics;
 use crate::apify::Apify;
 use crate::assistant::{Assistant, Busy};
-use crate::budget::{self, ResearchDay, SpendDay};
+use crate::budget::{self, ResearchDay, RunSpend};
+use crate::coverage::{self, BudgetCoverage};
 use crate::db::{self, Database};
 use crate::engagement::{self, Revision};
 use crate::extension::{Extension, Versions};
@@ -45,7 +46,7 @@ use crate::models::runs::Run;
 use crate::models::schedules::{Schedule, Status as ScheduleStatus};
 use crate::models::scrapes::Scrape;
 use crate::models::settings::{
-    Effort, ImportanceLevels, Model, check_apify_token, check_daily_budget, check_daily_limit,
+    Effort, ImportanceLevels, Model, check_apify_token, check_daily_limit, check_run_budget,
 };
 use crate::models::tags::{self, Tag};
 use crate::models::viewings::{ProfileView, Viewed};
@@ -220,8 +221,8 @@ pub struct Status {
     pub launch_at_login: bool,
     /// Whether runs collect the leads' comments as well as their posts.
     pub collect_comments: bool,
-    /// What all runs together may spend on Apify a day, in US cents: 200 for $2.00.
-    pub daily_budget_cents: u32,
+    /// What one run may spend on Apify, in US cents: 100 for $1.00.
+    pub run_budget_cents: u32,
     /// The saved Publora API key with its middle hidden; null when none is saved, in which case
     /// what is scheduled waits in the queue. The key itself is never sent.
     pub publora_key_hint: Option<String>,
@@ -269,16 +270,17 @@ pub struct Analytics {
     pub leads: analytics::leads::Leads,
 }
 
-/// What the runs spent on Apify, day by day, against the daily budget, and the research the
-/// agent ran, which the budget does not cover: the usage chart (src/budget.rs).
+/// What each run spent on Apify, against the run budget, and the research the agent ran, day by
+/// day, which the budget does not cover: the usage chart (src/budget.rs).
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Usage {
-    /// What all runs together may spend a day, in US dollars, as set now.
+    /// What one run may spend, in US dollars, as set now.
     pub budget_usd: f64,
-    /// What the runs' checks were charged each day, the last days, oldest first, today last.
-    pub runs: Vec<SpendDay>,
-    /// The research the agent ran on profiles (src/research.rs), the same days.
+    /// What each run's checks were charged, the runs of the last days, oldest first.
+    pub runs: Vec<RunSpend>,
+    /// The research the agent ran on profiles (src/research.rs), day by day over the same days,
+    /// today last.
     pub research: Vec<ResearchDay>,
 }
 
@@ -818,7 +820,7 @@ impl AppState {
             advanced: self.db.settings().advanced()?,
             model: engine.model,
             effort: engine.effort,
-            daily_budget_cents: self.db.settings().daily_budget_cents()?,
+            run_budget_cents: self.db.settings().run_budget_cents()?,
             publora_key_hint: self.db.settings().publora_key_hint()?,
             publora_platform: self.db.settings().publora_platform()?,
             writing: self.db.proposals().count(ProposalStatus::Writing)?,
@@ -877,23 +879,35 @@ impl AppState {
         })
     }
 
-    /// What runs spent on Apify over the last `days` days (today included), day by day, against
-    /// the daily budget, and the research the agent ran (src/budget.rs). A day's spending is what
-    /// Apify charged for each lead's check that day, and for the runs before runs checked leads
-    /// one by one, what it charged for each of their sources.
+    /// How far the run budget went in the runs of the last `days` days (today included): each
+    /// tier's leads a run checked against those it planned, run by run, and what run budget would
+    /// check each tier in full, from what checks cost over those days, with how much of each the
+    /// budget as set now covers (src/coverage.rs).
+    pub fn coverage(&self, days: u32) -> Result<BudgetCoverage, Error> {
+        let since = days_ago_ms(days);
+        let runs = self.db.runs().planned_since(since)?;
+        let scrapes = self.db.scrapes().tiered_since(since)?;
+        let budget_usd = f64::from(self.db.settings().run_budget_cents()?) / 100.0;
+        Ok(coverage::coverage(&runs, &scrapes, budget_usd))
+    }
+
+    /// What each run of the last `days` days (today included) spent on Apify, against the run
+    /// budget, and the research the agent ran, day by day (src/budget.rs). A run's spending is
+    /// what Apify charged for each of its leads' checks, and for the runs before runs checked
+    /// leads one by one, for each of their sources.
     pub fn usage(&self, days: u32) -> Result<Usage, Error> {
         let today = Local::now().date_naive();
         let first = today
             .checked_sub_days(Days::new(u64::from(days.saturating_sub(1))))
             .unwrap_or(today);
         let dates: Vec<NaiveDate> = first.iter_days().take_while(|day| *day <= today).collect();
-        let since = schedule::to_epoch_ms(first.and_time(NaiveTime::MIN)).unwrap_or(0);
+        let since = days_ago_ms(days);
         let mut charges = self.db.scrapes().charges_since(since)?;
         charges.extend(self.db.usage().charges_since(since)?);
         let research = self.db.researches().since(since)?;
         Ok(Usage {
-            budget_usd: f64::from(self.db.settings().daily_budget_cents()?) / 100.0,
-            runs: budget::daily_spend(&charges, &dates, local_date),
+            budget_usd: f64::from(self.db.settings().run_budget_cents()?) / 100.0,
+            runs: budget::run_spend(&self.db.runs().since(since)?, &charges),
             research: budget::research_daily(&research, &dates, local_date),
         })
     }
@@ -1023,13 +1037,13 @@ impl AppState {
         Ok(())
     }
 
-    /// Sets what all runs together may spend on Apify a day, in US cents (200 for $2.00), from
-    /// the next lead a run checks on. Refused, with why, below $0.10 or above $50.00.
-    pub fn set_daily_budget(&self, cents: u32) -> Result<(), Error> {
-        if let Some(problem) = check_daily_budget(cents) {
+    /// Sets what one run may spend on Apify, in US cents (100 for $1.00), from the next run on.
+    /// Refused, with why, below $0.10 or above $50.00.
+    pub fn set_run_budget(&self, cents: u32) -> Result<(), Error> {
+        if let Some(problem) = check_run_budget(cents) {
             return Err(Error(problem));
         }
-        self.db.settings().set_daily_budget_cents(cents)?;
+        self.db.settings().set_run_budget_cents(cents)?;
         (self.notify)();
         Ok(())
     }
@@ -2221,6 +2235,16 @@ fn local_date(ms: i64) -> NaiveDate {
         .unwrap_or_default()
 }
 
+// The start of the last `days` local days, today included, in milliseconds: on Oct 21, 7 days
+// start at Oct 15's midnight; 1 day at today's. 0 (the epoch) if no such moment exists.
+fn days_ago_ms(days: u32) -> i64 {
+    let today = Local::now().date_naive();
+    let first = today
+        .checked_sub_days(Days::new(u64::from(days.saturating_sub(1))))
+        .unwrap_or(today);
+    schedule::to_epoch_ms(first.and_time(NaiveTime::MIN)).unwrap_or(0)
+}
+
 #[cfg(test)]
 pub mod tests {
     use std::sync::Mutex;
@@ -2681,21 +2705,68 @@ pub mod tests {
     }
 
     #[test]
-    fn checks_the_daily_budget_before_saving_it() {
+    fn checks_the_run_budget_before_saving_it() {
         let (app, refreshes) = app();
 
-        assert!(app.set_daily_budget(5).is_err());
-        assert_eq!(app.status(1).unwrap().daily_budget_cents, 200);
+        assert!(app.set_run_budget(5).is_err());
+        assert_eq!(app.status(1).unwrap().run_budget_cents, 100);
 
-        app.set_daily_budget(350).unwrap();
-        assert_eq!(app.status(1).unwrap().daily_budget_cents, 350);
+        app.set_run_budget(350).unwrap();
+        assert_eq!(app.status(1).unwrap().run_budget_cents, 350);
         assert_eq!(*refreshes.lock().unwrap(), 1);
     }
 
     #[test]
-    fn charts_what_runs_spent_each_day_against_the_daily_budget() {
+    fn says_how_far_the_run_budget_went_tier_by_tier() {
+        use crate::priority::{Tier, Tiers};
+
         let (app, _) = app();
-        app.set_daily_budget(350).unwrap();
+        app.set_run_budget(100).unwrap();
+        let jane = app
+            .db
+            .leads()
+            .add("linkedin.com/in/jane-doe")
+            .unwrap()
+            .unwrap();
+        let run = app.db.runs().start(None).unwrap();
+        let plan = Tiers {
+            fresh: 0,
+            active: 2,
+            quiet: 0,
+            dormant: 0,
+        };
+        app.db.runs().set_planned(&run.id, plan).unwrap();
+        let check = app
+            .db
+            .scrapes()
+            .start_check(&run.id, &jane.id, Source::Posts, Tier::Active)
+            .unwrap();
+        app.db.scrapes().charge(&check.id, 0.002).unwrap();
+
+        let covered = app.coverage(7).unwrap();
+
+        let latest = covered.runs.last().unwrap();
+        assert_eq!(latest.run_id, run.id);
+        let active = latest
+            .tiers
+            .iter()
+            .find(|share| share.tier == Tier::Active)
+            .unwrap();
+        assert_eq!((active.planned, active.checked), (2, 1));
+        assert_eq!(covered.costs.len(), 4);
+        // Two active leads at $0.002 a check: $0.004, well inside $1.00: both covered.
+        let active_cost = covered.costs.get(1).unwrap();
+        assert!((active_cost.cumulative_usd - 0.004).abs() < 1e-9);
+        assert_eq!(
+            (active_cost.covered, active_cost.covered_percent),
+            (2, Some(100))
+        );
+    }
+
+    #[test]
+    fn charts_what_each_run_spent_against_the_run_budget() {
+        let (app, _) = app();
+        app.set_run_budget(350).unwrap();
         let run = app.db.runs().start(None).unwrap();
         // A run of before, which recorded its cost on its usage...
         let spent = crate::models::usage::Spent {
@@ -2722,17 +2793,12 @@ pub mod tests {
         let usage = app.usage(7).unwrap();
 
         assert!((usage.budget_usd - 3.5).abs() < 1e-9);
-        assert_eq!(usage.runs.len(), 7);
-        let today = usage.runs.last().unwrap();
-        assert!((today.spent_usd - 0.016).abs() < 1e-9);
-        assert!(
-            usage
-                .runs
-                .iter()
-                .rev()
-                .skip(1)
-                .all(|day| day.spent_usd == 0.0)
-        );
+        // One run, its usage and its check added up; research still day by day.
+        assert_eq!(usage.runs.len(), 1);
+        let only = usage.runs.first().unwrap();
+        assert_eq!(only.run_id, run.id);
+        assert!((only.spent_usd - 0.016).abs() < 1e-9);
+        assert_eq!(usage.research.len(), 7);
     }
 
     #[test]

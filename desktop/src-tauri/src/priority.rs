@@ -1,4 +1,4 @@
-//! Which leads a run checks first. A run checks leads one by one until the day's budget is spent
+//! Which leads a run checks first. A run checks leads one by one until the run's budget is spent
 //! (src/monitor.rs), so the order decides who is checked on a tight budget and who waits for the
 //! next run. Sorted by, in turn:
 //!

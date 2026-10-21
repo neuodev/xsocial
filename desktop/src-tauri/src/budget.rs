@@ -1,45 +1,47 @@
-//! What runs spent on Apify, day by day, against the daily budget in US dollars, and the
-//! research the agent ran, which no budget caps. Pure rules, no clock and no database, so each
+//! What each run spent on Apify, against the run budget in US dollars, and the research the
+//! agent ran, day by day, which no budget caps. Pure rules, no clock and no database, so each
 //! case below is a test; `AppState::usage` (src/state.rs) feeds them what Apify charged: each
 //! lead's check (models::scrapes) and, for the runs before runs checked leads one by one, each
 //! run's usage (models::usage).
+
+use std::collections::HashMap;
 
 use chrono::NaiveDate;
 use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::models::researches::Research;
+use crate::models::runs::Run;
 
-/// One day of the runs on the usage chart.
+/// One run on the usage chart.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct SpendDay {
-    /// The local date, "2026-10-11".
-    pub date: String,
-    /// What Apify charged that day for the runs' checks, in US dollars, as far as it said.
+pub struct RunSpend {
+    pub run_id: String,
+    /// When it started, in milliseconds.
+    pub started_at: i64,
+    /// What Apify charged for its checks, in US dollars, as far as it said.
     pub spent_usd: f64,
 }
 
-/// The chart's days of runs: for each of `days`, what the `charges` that day add up to. Each
-/// charge is (when, US dollars); `date_of` gives a time's local date, so the clock and the time
-/// zone stay outside.
+/// The chart's runs, in the order given (oldest first), each with what its `charges` add up to.
+/// Each charge is (its run's id, US dollars); a run with none spent nothing, and is 0, so the
+/// chart has a point for every run.
 ///
-/// For example, $0.002 and $0.001 on Oct 11, nothing on Oct 12 and $0.03 on Oct 13:
-/// `[{ "2026-10-11", 0.003 }, { "2026-10-12", 0.0 }, { "2026-10-13", 0.03 }]`. A day with
-/// nothing charged is 0, so the chart has a point for every day.
-pub fn daily_spend(
-    charges: &[(i64, f64)],
-    days: &[NaiveDate],
-    date_of: impl Fn(i64) -> NaiveDate,
-) -> Vec<SpendDay> {
-    days.iter()
-        .map(|day| SpendDay {
-            date: day.format("%Y-%m-%d").to_string(),
-            spent_usd: charges
-                .iter()
-                .filter(|(at, _)| date_of(*at) == *day)
-                .map(|(_, usd)| usd)
-                .sum(),
+/// For runs a, b and c, and charges a $0.002, a $0.001 and c $0.03:
+/// `[{ a, 0.003 }, { b, 0.0 }, { c, 0.03 }]`. A charge of a run not given is left out.
+pub fn run_spend(runs: &[Run], charges: &[(String, f64)]) -> Vec<RunSpend> {
+    let by_run = charges
+        .iter()
+        .fold(HashMap::<&str, f64>::new(), |mut by_run, (run_id, usd)| {
+            *by_run.entry(run_id.as_str()).or_default() += usd;
+            by_run
+        });
+    runs.iter()
+        .map(|run| RunSpend {
+            run_id: run.id.clone(),
+            started_at: run.started_at,
+            spent_usd: by_run.get(run.id.as_str()).copied().unwrap_or(0.0),
         })
         .collect()
 }
@@ -101,15 +103,33 @@ mod tests {
     }
 
     #[test]
-    fn adds_up_what_each_day_was_charged() {
-        let charges = [(0, 0.002), (DAY_MS / 2, 0.001), (2 * DAY_MS, 0.03)];
-        let days = [date(11), date(12), date(13)];
+    fn adds_up_what_each_run_was_charged() {
+        use crate::models::runs::{Status, Trigger};
 
-        let chart = daily_spend(&charges, &days, date_of);
+        let run = |id: &str, at: i64| Run {
+            id: id.to_string(),
+            trigger: Trigger::Manual,
+            slot: None,
+            status: Status::Succeeded,
+            planned: None,
+            planned_tiers: None,
+            started_at: at,
+            finished_at: Some(at + 1),
+        };
+        let charge = |run_id: &str, usd: f64| (run_id.to_string(), usd);
+        let charges = [
+            charge("a", 0.002),
+            charge("a", 0.001),
+            charge("c", 0.03),
+            // A run not on the chart: left out.
+            charge("z", 9.0),
+        ];
 
-        let dates: Vec<&str> = chart.iter().map(|day| day.date.as_str()).collect();
-        assert_eq!(dates, ["2026-10-11", "2026-10-12", "2026-10-13"]);
-        let spent: Vec<f64> = chart.iter().map(|day| day.spent_usd).collect();
+        let chart = run_spend(&[run("a", 1), run("b", 2), run("c", 3)], &charges);
+
+        let ids: Vec<&str> = chart.iter().map(|run| run.run_id.as_str()).collect();
+        assert_eq!(ids, ["a", "b", "c"]);
+        let spent: Vec<f64> = chart.iter().map(|run| run.spent_usd).collect();
         assert!((spent[0] - 0.003).abs() < 1e-9);
         assert_eq!(spent[1], 0.0);
         assert!((spent[2] - 0.03).abs() < 1e-9);

@@ -91,7 +91,7 @@ pub fn window(checked_at: Option<i64>, posted_at: Option<i64>, now: i64) -> Wind
 
 /// The most one scrape asking for at most `max_items` can be charged, in US dollars: its start,
 /// and either that many items or, with none, the charge for a profile without results. The cap
-/// a scrape's actor run is given, and what a run sets aside from the day's budget for it.
+/// a scrape's actor run is given, and what a run sets aside from its budget for it.
 ///
 /// | max items | most charged                      |
 /// | --------- | --------------------------------- |
@@ -138,7 +138,7 @@ pub fn actor(source: Source) -> &'static str {
     }
 }
 
-/// The most items one scrape may return, so one very active lead cannot use up the day's budget
+/// The most items one scrape may return, so one very active lead cannot use up the run's budget
 /// alone. The actors filter by date, so most leads return far fewer, and an inactive one none at
 /// all; someone more active than the cap has their oldest activity in the window cut.
 ///

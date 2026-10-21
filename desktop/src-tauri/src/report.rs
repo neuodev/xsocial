@@ -1,5 +1,5 @@
 //! A run's report, in a few numbers rather than one row per check: how many leads it set out to
-//! check and how many it reached before the day's budget ran out, both by tier
+//! check and how many it reached before its budget ran out, both by tier
 //! (src/priority.rs); what it found, what was new and what it cost; which leads had something
 //! new; and how many checks failed.
 //!
@@ -31,7 +31,7 @@ pub struct Report {
     pub planned: Option<u32>,
     /// The leads it reached: those whose posts it asked for.
     pub checked: u32,
-    /// The leads planned but not reached, as the day's budget ran out first; `None` when
+    /// The leads planned but not reached, as the run's budget ran out first; `None` when
     /// `planned` is.
     pub not_reached: Option<u32>,
     /// The leads with at least one check that failed.
@@ -92,11 +92,13 @@ pub fn report(run: &Run, scrapes: &[Scrape]) -> Report {
     }
 }
 
-/// Each tier's planned leads against those reached; none when the run did not record tiers.
+/// Each tier's planned leads against those reached, from the run's checks of posts (`posts`);
+/// none when the run did not record tiers. Also what the budget's coverage across runs counts
+/// (src/coverage.rs).
 ///
 /// For a plan of `{ fresh: 2, active: 3, quiet: 0, dormant: 5 }` and posts checks of both fresh
 /// leads and one active one: `[fresh 2/2, active 1/3, quiet 0/0, dormant 0/5]`.
-fn coverage(run: &Run, posts: &[&Scrape]) -> Vec<Coverage> {
+pub fn coverage(run: &Run, posts: &[&Scrape]) -> Vec<Coverage> {
     let Some(planned) = run.planned_tiers else {
         return Vec::new();
     };
