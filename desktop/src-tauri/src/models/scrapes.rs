@@ -254,6 +254,36 @@ impl<'a> Scrapes<'a> {
         rows.collect()
     }
 
+    /// A page of [`Self::for_run`]: up to `limit`, from the scrape `from` on (the first when
+    /// `None`), and the scrape the next page starts at; `None` after the last. Paged by a scrape
+    /// rather than an offset, as `Proposals::page`; an unknown `from` gives an empty page.
+    pub fn page_for_run(
+        &self,
+        run_id: &str,
+        from: Option<&str>,
+        limit: u32,
+    ) -> rusqlite::Result<(Vec<Scrape>, Option<String>)> {
+        let connection = self.db.connection();
+        let mut statement = connection.prepare(
+            "SELECT * FROM scrapes WHERE run_id = ?1
+               AND (?2 IS NULL OR (started_at, rowid) >= (
+                     SELECT start.started_at, start.rowid FROM scrapes AS start
+                     WHERE start.id = ?2))
+             ORDER BY started_at, rowid
+             LIMIT ?3",
+        )?;
+        // One more than the page holds: if it comes back, it is where the next page starts.
+        let rows = statement.query_map(
+            params![run_id, from, limit.saturating_add(1)],
+            Scrape::from_row,
+        )?;
+        let mut scrapes = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        let size = usize::try_from(limit).unwrap_or(usize::MAX);
+        let next = scrapes.get(size).map(|scrape| scrape.id.clone());
+        scrapes.truncate(size);
+        Ok((scrapes, next))
+    }
+
     /// The scrapes started at or after `since` (milliseconds) that recorded their lead's tier:
     /// the checks of runs since runs checked leads by tier, oldest first. What the budget's
     /// coverage counts (src/coverage.rs).
@@ -424,6 +454,24 @@ mod tests {
             .map(|s| s.source)
             .collect();
         assert_eq!(sources, Source::ALL);
+    }
+
+    #[test]
+    fn pages_a_runs_scrapes_in_the_order_they_started() {
+        let db = Database::open_in_memory().unwrap();
+        let (run_id, lead_id) = setup(&db);
+        let ids: Vec<String> = Source::ALL
+            .into_iter()
+            .map(|source| db.scrapes().start(&run_id, &lead_id, source).unwrap().id)
+            .collect();
+        let page = |from: Option<&str>| {
+            let (scrapes, next) = db.scrapes().page_for_run(&run_id, from, 1).unwrap();
+            let got: Vec<String> = scrapes.into_iter().map(|scrape| scrape.id).collect();
+            (got, next)
+        };
+
+        assert_eq!(page(None), (ids[..1].to_vec(), Some(ids[1].clone())));
+        assert_eq!(page(Some(&ids[1])), (ids[1..].to_vec(), None));
     }
 
     #[test]

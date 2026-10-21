@@ -48,9 +48,9 @@ use crate::publora::Connection as Linkedin;
 use crate::research::{Plan, Researched, Within as Period};
 use crate::search;
 use crate::state::{
-    ActivityCard, Added, Analytics, AppState, BlockedAdded, ChatView, Engage, Error, LeadViews,
-    MessageImage, Notified, ProposalCard, ProposalPage, ReviewPage, RunDetails, SchedulePage,
-    ShownReply, Status, Usage, Viewer, Writing,
+    ActivityCard, Added, Analytics, AppState, BlockedAdded, ChatView, CheckPage, Engage, Error,
+    LeadViews, MessageImage, Notified, ProposalCard, ProposalPage, ReviewPage, RunDetails,
+    SchedulePage, ShownReply, Status, Usage, Viewer, Writing,
 };
 use crate::updates::Update;
 use crate::{channel, ipc, knowledge};
@@ -244,6 +244,17 @@ pub struct SchedulesArgs {
 pub struct RunArgs {
     /// The run's id, from get_status.
     pub run_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RunChecksArgs {
+    /// The run's id, from get_status.
+    pub run_id: String,
+    /// Where the page starts: the `next` of the previous page. The first page when left out.
+    pub cursor: Option<String>,
+    /// How many to return, at most 100. 50 when left out.
+    pub limit: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1036,7 +1047,7 @@ impl Server {
     }
 
     #[tool(
-        description = "One run in detail: its status; its `report`: the leads it `planned` to check and `checked` before its budget ran out (`notReached`), by tier in the order it checks them (`tiers`: fresh, active, quiet, dormant, each planned and checked), what it `found`, `added` new and cost (`costUsd`), and the leads with something new (`news`); and per lead and source (posts, comments), what the Apify actor found, how much of it was new, or why it failed. A tier planned but not fully checked means the run budget is too low for it; see get_coverage and suggest set_run_budget."
+        description = "One run in detail: its status; its `report`: the leads it `planned` to check and `checked` before its budget ran out (`notReached`), by tier in the order it checks them (`tiers`: fresh, active, quiet, dormant, each planned and checked), what it `found`, `added` new and cost (`costUsd`), and the leads with something new (`news`); and how many `checks` it made, each listed by list_run_checks. A tier planned but not fully checked means the run budget is too low for it; see get_coverage and suggest set_run_budget."
     )]
     async fn get_run(
         &self,
@@ -1046,6 +1057,20 @@ impl Server {
             Some(details) => Ok(Json(details)),
             None => Err(format!("no run with id {}", args.run_id)),
         }
+    }
+
+    #[tool(
+        description = "A run's checks (by its id from get_status), in the order they started: per lead and source (posts, comments), its tier, what the Apify actor found, how much of it was new and what it cost, or why it failed. A page at a time: pass a page's `next` as `cursor` for the next one; `next` is null after the last."
+    )]
+    async fn list_run_checks(
+        &self,
+        Parameters(args): Parameters<RunChecksArgs>,
+    ) -> Result<Json<CheckPage>, String> {
+        let limit = args.limit.unwrap_or(50).clamp(1, MAX_PAGE);
+        self.state
+            .run_checks(&args.run_id, args.cursor.as_deref(), limit)
+            .map(Json)
+            .map_err(message)
     }
 
     #[tool(
@@ -2408,6 +2433,7 @@ mod tests {
             "get_activity_item",
             "view_activity_media",
             "get_run",
+            "list_run_checks",
             "run_now",
             "check_for_update",
             "install_update",

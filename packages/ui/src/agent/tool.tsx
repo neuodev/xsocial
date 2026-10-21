@@ -14,6 +14,7 @@ const LABELS = new Map([
 	["get_activity", "Read the activity"],
 	["get_activity_item", "Read an activity in full"],
 	["get_run", "Read a run"],
+	["list_run_checks", "Read a run's checks"],
 	["run_now", "Started a run"],
 	["set_apify_token", "Saved the Apify token"],
 	["set_launch_at_login", "Changed starting at login"],

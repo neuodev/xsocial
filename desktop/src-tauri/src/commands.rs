@@ -39,8 +39,8 @@ use crate::models::tags::Tag;
 use crate::profile::Profile;
 use crate::publora::Connection as Linkedin;
 use crate::state::{
-    ActivityCard, Added, Analytics, AppState, ChatView, Engage, Error, MessageImage, ProposalCard,
-    ProposalPage, ReviewPage, RunDetails, SchedulePage, Status, Usage, Writing,
+    ActivityCard, Added, Analytics, AppState, ChatView, CheckPage, Engage, Error, MessageImage,
+    ProposalCard, ProposalPage, ReviewPage, RunDetails, SchedulePage, Status, Usage, Writing,
 };
 use crate::transcript::Transcript;
 use crate::updates::Update;
@@ -281,13 +281,27 @@ pub async fn status(state: State<'_, Arc<AppState>>) -> Result<Status> {
     state.status(RECENT_RUNS)
 }
 
-/// A run, its report and its scrapes; null for an unknown id.
+/// A run, its report and how many scrapes it made; null for an unknown id.
 #[tauri::command]
 pub async fn run_details(
     state: State<'_, Arc<AppState>>,
     run_id: String,
 ) -> Result<Option<RunDetails>> {
     state.run_details(&run_id)
+}
+
+/// How many checks a page of a run's checks holds: one short row each.
+const CHECKS_PAGE: u32 = 100;
+
+/// A page of a run's scrapes, in the order they started, from the scrape `from` on (the previous
+/// page's `next`; the first when null).
+#[tauri::command]
+pub async fn run_checks(
+    state: State<'_, Arc<AppState>>,
+    run_id: String,
+    from: Option<String>,
+) -> Result<CheckPage> {
+    state.run_checks(&run_id, from.as_deref(), CHECKS_PAGE)
 }
 
 #[tauri::command]

@@ -647,10 +647,18 @@ const ReportSchema = z.strictObject({
 
 export type Report = z.infer<typeof ReportSchema>;
 
+// `checks`: how many scrapes the run made, listed a page at a time (CheckPageSchema).
 const RunDetailsSchema = z.strictObject({
 	run: RunSchema,
 	report: ReportSchema,
+	checks: z.int().min(0),
+});
+
+// A page of a run's scrapes, in the order they started, and the scrape the next page starts at,
+// to pass back; null after the last. Mirrors `CheckPage` in src-tauri/src/state.rs.
+const CheckPageSchema = z.strictObject({
 	scrapes: z.array(ScrapeSchema),
+	next: z.string().nullable(),
 });
 
 export type RunDetails = z.infer<typeof RunDetailsSchema>;
@@ -774,6 +782,10 @@ export const api = {
 	status: () => call(StatusSchema, "status"),
 	// Null for an unknown run.
 	runDetails: (runId: string) => call(RunDetailsSchema.nullable(), "run_details", { runId }),
+	// A page of a run's checks, from the check `from` on: the previous page's `next`, or null for
+	// the first page (hooks/pages.ts).
+	runChecks: (runId: string, from: string | null) =>
+		call(CheckPageSchema, "run_checks", { runId, from }),
 	runNow: () => call(z.null(), "run_now"),
 	checkForUpdate: () => call(UpdateSchema, "check_for_update"),
 	// Never resolves when it succeeds: the app restarts into the new version.

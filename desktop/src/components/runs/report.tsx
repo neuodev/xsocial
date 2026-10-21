@@ -2,10 +2,12 @@ import { Button, Skeleton } from "@xsocial/ui";
 import { useState } from "react";
 
 import { api, type Lead, type Report, type Scrape } from "@/api";
+import { More } from "@/components/common/more";
 import { Unavailable } from "@/components/common/unavailable";
 import { TierBars } from "@/components/runs/tiers";
 import { count, dollars, leadLabel } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
+import { usePages } from "@/hooks/pages";
 
 // An opened run: what it did in a sentence, how far its budget took it in each tier, the leads it
 // found something new for, and, a click away, every check it made.
@@ -22,7 +24,7 @@ export function RunReport({ runId, leads }: { runId: string; leads: Loaded<Lead[
 	if (details.state === "loading") return <Skeleton className="mx-5 mb-3 h-24" />;
 	if (details.state === "failed") return <Unavailable what="this run" />;
 	if (details.data === null) return <Unavailable what="this run" />;
-	const { report, scrapes } = details.data;
+	const { report, checks } = details.data;
 	return (
 		<div className="flex flex-col gap-4 px-5 pb-4">
 			<div>
@@ -32,7 +34,7 @@ export function RunReport({ runId, leads }: { runId: string; leads: Loaded<Lead[
 			<Coverage report={report} />
 			<News report={report} leads={leads} />
 			<Failed report={report} />
-			<AllChecks scrapes={scrapes} leads={leads} />
+			<AllChecks runId={runId} checks={checks} leads={leads} />
 		</div>
 	);
 }
@@ -120,26 +122,66 @@ function Failed({ report }: { report: Report }) {
 }
 
 // Every check of the run, behind a button: a run over a thousand leads makes a long list.
-function AllChecks({ scrapes, leads }: { scrapes: Scrape[]; leads: Loaded<Lead[]> }) {
+function AllChecks({
+	runId,
+	checks,
+	leads,
+}: {
+	runId: string;
+	checks: number;
+	leads: Loaded<Lead[]>;
+}) {
 	const [open, setOpen] = useState(false);
-	if (scrapes.length === 0) return null;
+	if (checks === 0) return null;
 	if (!open) {
 		return (
 			<div>
 				<Button variant="ghost" onClick={() => setOpen(true)}>
-					Show all {count(scrapes.length)} checks
+					Show all {count(checks)} checks
 				</Button>
 			</div>
 		);
 	}
+	return <Checks runId={runId} leads={leads} />;
+}
+
+// The run's checks, in the order they started, a page at a time as the list scrolls
+// (hooks/pages.ts).
+function Checks({ runId, leads }: { runId: string; leads: Loaded<Lead[]> }) {
+	const [checks, more] = usePages(
+		async (from) => {
+			const page = await api.runChecks(runId, from);
+			return { items: page.scrapes, next: page.next };
+		},
+		runId,
+		(scrape) => scrape.id,
+	);
+	if (checks.state === "loading") return <ChecksSkeleton />;
+	if (checks.state === "failed") return <Unavailable what="this run's checks" />;
 	return (
-		<table className="w-full text-body-sm">
-			<tbody>
-				{scrapes.map((scrape) => (
-					<CheckRow key={scrape.id} scrape={scrape} leads={leads} />
-				))}
-			</tbody>
-		</table>
+		<div className="flex flex-col gap-2">
+			<table className="w-full text-body-sm">
+				<tbody>
+					{checks.data.items.map((scrape) => (
+						<CheckRow key={scrape.id} scrape={scrape} leads={leads} />
+					))}
+				</tbody>
+			</table>
+			<More next={checks.data.next} onMore={more}>
+				<ChecksSkeleton />
+			</More>
+		</div>
+	);
+}
+
+// Rows in the shape of checks.
+function ChecksSkeleton() {
+	return (
+		<div className="flex flex-col gap-2">
+			<Skeleton className="h-6 w-full" label="Loading the run's checks" />
+			<Skeleton className="h-6 w-full" />
+			<Skeleton className="h-6 w-full" />
+		</div>
 	);
 }
 
