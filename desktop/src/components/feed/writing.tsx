@@ -44,7 +44,7 @@ function useProposals(
 	return usePages(
 		async (from) => {
 			const page = await api.proposals(status, from);
-			return { items: page.proposals, next: page.next };
+			return { items: page.proposals, next: page.next, total: null };
 		},
 		status,
 		(card) => card.proposal.id,

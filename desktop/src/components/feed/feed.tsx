@@ -96,7 +96,7 @@ function Feed({ query }: { query: FeedQuery }) {
 	const [feed, more] = usePages(
 		async (from) => {
 			const page = await api.feed({ ...query, from });
-			return { items: page.activities, next: page.next };
+			return { items: page.activities, next: page.next, total: null };
 		},
 		JSON.stringify(query),
 		(activity) => activity.id,

@@ -151,7 +151,7 @@ function Checks({ runId, leads }: { runId: string; leads: Loaded<Lead[]> }) {
 	const [checks, more] = usePages(
 		async (from) => {
 			const page = await api.runChecks(runId, from);
-			return { items: page.scrapes, next: page.next };
+			return { items: page.scrapes, next: page.next, total: null };
 		},
 		runId,
 		(scrape) => scrape.id,

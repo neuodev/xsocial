@@ -130,14 +130,12 @@ export const LeadSchema = z.strictObject({
 export type Lead = z.infer<typeof LeadSchema>;
 
 // One page of the leads matching a search (src-tauri/src/search.rs): `total` matching across
-// every page, and the offset of the `next` page, null after the last.
+// every page, and the lead the `next` page starts at, to pass back, null after the last.
 const LeadPageSchema = z.strictObject({
 	leads: z.array(LeadSchema),
 	total: z.int(),
-	next: z.int().nullable(),
+	next: z.string().nullable(),
 });
-
-export type LeadPage = z.infer<typeof LeadPageSchema>;
 
 // A lead's importance within its tier (src-tauri/src/priority.rs, `Band`), by its posts of the
 // last 60 days: one of high importance, one of medium and none of high, or neither.
@@ -759,9 +757,10 @@ async function call<T>(schema: z.ZodType<T>, command: string, args?: Record<stri
 export const api = {
 	leads: () => call(z.array(LeadSchema), "leads"),
 	// A page of the leads matching `search` (every word, in the name, headline, location or
-	// profile) of a tier and band, in the order a run checks them, from the `offset`-th: what
-	// the Leads screen scrolls through.
-	listLeads: (query: LeadsQuery & { offset: number; limit: number }) =>
+	// profile) of a tier and band, in the order a run checks them, from the lead `cursor` on (the
+	// previous page's `next`, or null for the first): what the Leads screen scrolls through
+	// (hooks/pages.ts).
+	listLeads: (query: LeadsQuery & { cursor: string | null; limit: number }) =>
 		call(LeadPageSchema, "list_leads", { query: { ...query, order: "run" } }),
 	// A lead's profile page, removed or not; refused for an unknown id.
 	leadProfile: (id: string) => call(ProfileSchema, "lead_profile", { id }),

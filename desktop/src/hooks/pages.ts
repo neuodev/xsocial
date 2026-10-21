@@ -6,16 +6,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CHANGED, type Loaded } from "@/hooks/command";
 import { toast } from "@/toasts";
 
-// A page of a list paged by cursor, as the native side answers it: its items, and where the next
-// page starts (the id of its first item, to pass back), null after the last.
-export type CursorPage<T> = { items: T[]; next: string | null };
+// A page of a list paged by cursor, as the native side answers it: its items, where the next page
+// starts (the id of its first item, to pass back), null after the last, and how many the list
+// holds in all, for a list that counts them (the leads); null for one that does not.
+export type CursorPage<T> = { items: T[]; next: string | null; total: number | null };
 
 // The pages of a list loaded so far, in order, and where the next one starts.
 type Walked<T> = { pages: CursorPage<T>[]; next: string | null };
 
-// A list as shown: the items of every page loaded, each once, and where the next page starts,
-// null once every page is loaded.
-export type Pages<T> = { items: T[]; next: string | null };
+// A list as shown: the items of every page loaded, each once, where the next page starts, null
+// once every page is loaded, and how many it holds in all, as its first page last said.
+export type Pages<T> = { items: T[]; next: string | null; total: number | null };
 
 // Every list of the window that can grow long is paged by cursor, never by offset: the native side
 // answers a page from a given item on, so pages stay put while items are added or leave
@@ -133,9 +134,9 @@ function keepOrFail<T>(
 }
 
 // The items of the pages loaded, in order, each once: where it first appears, as an item can be
-// on two pages loaded at different times.
+// on two pages loaded at different times; and the total the first page gives, reloaded with it.
 //
-//   pages [a b c] [c d], next e → items [a b c d], next e
+//   pages [a b c] of 9, [c d], next e → items [a b c d], next e, total 9
 export function shown<T>(walked: Walked<T>, id: (item: T) => string): Pages<T> {
 	const seen = new Set<string>();
 	const items = walked.pages
@@ -146,5 +147,11 @@ export function shown<T>(walked: Walked<T>, id: (item: T) => string): Pages<T> {
 			seen.add(key);
 			return true;
 		});
-	return { items, next: walked.next };
+	return { items, next: walked.next, total: totalOf(walked.pages.at(0)) };
+}
+
+// How many the list holds as `first` says; null with no page, which a walk never gives.
+function totalOf<T>(first: CursorPage<T> | undefined): number | null {
+	if (first === undefined) return null;
+	return first.total;
 }

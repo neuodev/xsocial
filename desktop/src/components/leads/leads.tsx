@@ -1,20 +1,12 @@
-import { Avatar, Button, IconButton, Page, Pill, Sentinel, Skeleton } from "@xsocial/ui";
+import { Avatar, Button, IconButton, Page, Pill, Skeleton } from "@xsocial/ui";
 import { ExternalLink, NotebookPen, Search, Trash2 } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
-import {
-	type Added,
-	api,
-	attempt,
-	type Lead,
-	type LeadCounts,
-	type LeadPage,
-	type LeadsQuery,
-} from "@/api";
+import { type Added, api, attempt, type Lead, type LeadCounts, type LeadsQuery } from "@/api";
+import { More } from "@/components/common/more";
 import { Unavailable } from "@/components/common/unavailable";
 import { allToggled, pickedAmong, toggled } from "@/components/leads/filter";
 import { LeadNotes } from "@/components/leads/notes";
-import { loadedLeads, nextOffset, PAGE, without } from "@/components/leads/pages";
 import {
 	ALL,
 	bandTabs,
@@ -28,16 +20,21 @@ import {
 import { LeadProfile } from "@/components/profile/profile";
 import { count, date, leadLabel, plural } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
+import { type Pages, usePages } from "@/hooks/pages";
 import { useSettled } from "@/hooks/settled";
+
+// How many leads a page holds: about a screen and a half of rows.
+const PAGE = 50;
 
 // How long typing must pause before the search is asked of the native side.
 const SETTLE_MS = 300;
 
 // The Leads screen: paste LinkedIn profiles to monitor, find someone among the monitored, open
 // a tier (and a band of importance within it) as a tab, pick one or several to remove at once.
-// The list shows the leads in the order a run checks them, a page at a time: the first page of
-// those matching the search and tab, reloaded whenever something changes, and the rest as it
-// scrolls (Monitored). The tabs' counts follow the search.
+// The list shows the leads in the order a run checks them, a page at a time as it scrolls, paged
+// by cursor (hooks/pages.ts), and loaded again, with the tabs' counts, whenever the app says
+// something changed, as it does once leads are added or removed. The tabs' counts follow the
+// search.
 //
 // A lead's name opens their profile (profile/profile.tsx) in the screen's place. The list stays
 // mounted beneath it, only hidden, so Back finds it as it was left: the same search, tab, pages
@@ -50,21 +47,20 @@ export function Leads() {
 	const search = useSettled(text.trim(), SETTLE_MS);
 	const query: LeadsQuery = { search, ...tab };
 	const key = JSON.stringify(query);
-	const [first, reload] = useCommand(
-		() => api.listLeads({ ...query, offset: 0, limit: PAGE }),
+	const [leads, more] = usePages(
+		async (cursor) => {
+			const page = await api.listLeads({ ...query, cursor, limit: PAGE });
+			return { items: page.leads, next: page.next, total: page.total };
+		},
 		key,
+		(lead) => lead.id,
 	);
-	const [counts, recount] = useCommand(() => api.countLeads(search), search);
+	const [counts] = useCommand(() => api.countLeads(search), search);
 
 	// A profile opens at its top; the list comes back where it was left.
 	useEffect(() => {
 		window.scrollTo(0, opened === null ? returnTo.current : 0);
 	}, [opened]);
-
-	function changed() {
-		reload();
-		recount();
-	}
 
 	function open(leadId: string) {
 		returnTo.current = window.scrollY;
@@ -75,11 +71,11 @@ export function Leads() {
 		<>
 			<div hidden={opened !== null}>
 				<Page title="Leads">
-					<AddForm onAdded={changed} />
+					<AddForm />
 					<div className="flex flex-col gap-3">
 						<SearchBox text={text} onChange={setText} />
 						<Tabs counts={counts} open={tab} onOpen={setTab} />
-						<LeadList key={key} first={first} query={query} onOpen={open} onRemoved={changed} />
+						<LeadList key={key} leads={leads} query={query} onOpen={open} onMore={more} />
 					</div>
 				</Page>
 			</div>
@@ -165,7 +161,7 @@ function pillCount(value: number | null): number | undefined {
 
 // Takes a profile link, added with Enter or the button. Several pasted at once, separated by
 // spaces or commas, are all added: the native side splits them.
-function AddForm({ onAdded }: { onAdded: () => void }) {
+function AddForm() {
 	const [text, setText] = useState("");
 	const [result, setResult] = useState<Added | null>(null);
 
@@ -174,7 +170,6 @@ function AddForm({ onAdded }: { onAdded: () => void }) {
 		await attempt(async () => {
 			setResult(await api.addLeads(text));
 			setText("");
-			onAdded();
 		});
 	}
 
@@ -231,68 +226,49 @@ function Rejected({ rejected }: { rejected: string[] }) {
 }
 
 type LeadListProps = {
-	first: Loaded<LeadPage>;
+	leads: Loaded<Pages<Lead>>;
 	query: LeadsQuery;
 	onOpen: (leadId: string) => void;
-	onRemoved: () => void;
+	onMore: (cursor: string) => void;
 };
 
-// The first page's state, then the list; an empty tab says what it would hold. Keyed by the
-// search and tab, so a new one starts the list afresh: its first page only, nothing picked.
-function LeadList({ first, query, onOpen, onRemoved }: LeadListProps) {
-	if (first.state === "loading") return <ListSkeleton />;
-	if (first.state === "failed") return <Unavailable what="the leads" />;
-	if (first.data.total === 0) return <None text={noneText(query.search, query)} />;
-	return <Monitored first={first.data} query={query} onOpen={onOpen} onRemoved={onRemoved} />;
+// The list's state, then the list; an empty tab says what it would hold. Keyed by the search and
+// tab, so a new one starts the list afresh, nothing picked.
+function LeadList({ leads, query, onOpen, onMore }: LeadListProps) {
+	if (leads.state === "loading") return <ListSkeleton />;
+	if (leads.state === "failed") return <Unavailable what="the leads" />;
+	if (leads.data.total === 0) return <None text={noneText(query.search, query)} />;
+	return <Monitored leads={leads.data} query={query} onOpen={onOpen} onMore={onMore} />;
 }
 
 type MonitoredProps = {
-	first: LeadPage;
+	leads: Pages<Lead>;
 	query: LeadsQuery;
 	onOpen: (leadId: string) => void;
-	onRemoved: () => void;
+	onMore: (cursor: string) => void;
 };
 
-// The leads matching the search and tab, a page at a time, with a selection to remove several
-// at once.
-//
-// The first page comes from above, reloaded whenever something changes; the pages after it load
-// here as the end of the list scrolls near (More), each from where the leads loaded so far end
-// (pages.ts). A page already asked for is not asked again while it is on its way; one that failed
-// (its toast says why) is asked again when the end comes back into view.
+// The leads matching the search and tab, loaded so far, with a selection to remove several at
+// once, and the next page's skeleton at the end, which asks for it as it scrolls near (More).
 //
 // The selection holds ids; the toolbar counts and removes only the picked leads loaded
-// (filter.ts), so a lead is never removed out of sight.
-function Monitored({ first, query, onOpen, onRemoved }: MonitoredProps) {
-	const [more, setMore] = useState<LeadPage[]>([]);
+// (filter.ts), so a lead is never removed out of sight. Once removed, the app says so and the
+// list loads again without them.
+function Monitored({ leads, query, onOpen, onMore }: MonitoredProps) {
 	const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
-	const asked = useRef<number | null>(null);
-	const pages = [first, ...more];
-	const shown = loadedLeads(pages);
+	const shown = leads.items;
 	const picked = pickedAmong(shown, selected);
-
-	async function loadMore(offset: number) {
-		if (asked.current === offset) return;
-		asked.current = offset;
-		const loaded = await attempt(async () => {
-			const page = await api.listLeads({ ...query, offset, limit: PAGE });
-			setMore((pages) => [...pages, page]);
-		});
-		if (!loaded) asked.current = null;
-	}
 
 	async function remove(ids: string[]) {
 		await attempt(() => api.removeLeads(ids));
-		setMore((loaded) => without(loaded, ids));
 		setSelected((now) => new Set([...now].filter((id) => !ids.includes(id))));
-		onRemoved();
 	}
 
 	return (
 		<div className="rounded-md border border-hairline bg-canvas-elevated">
 			<Toolbar
 				shown={shown}
-				total={first.total}
+				total={leads.total}
 				picked={picked}
 				onToggleAll={() => setSelected(allToggled(shown, selected))}
 				onRemove={() => remove(picked.map((lead) => lead.id))}
@@ -305,23 +281,13 @@ function Monitored({ first, query, onOpen, onRemoved }: MonitoredProps) {
 				onToggle={(id) => setSelected(toggled(selected, id))}
 				onRemove={(id) => remove([id])}
 			/>
-			<More next={nextOffset(pages)} onMore={loadMore} />
+			<More next={leads.next} onMore={onMore}>
+				<div className="flex flex-col gap-2 border-t border-hairline px-5 py-3">
+					<Skeleton className="h-14 w-full" label="Loading more leads" />
+					<Skeleton className="h-14 w-full" />
+				</div>
+			</More>
 		</div>
-	);
-}
-
-// The end of the list while leads are left to load: the next rows' skeleton, which asks for them
-// as it scrolls near. Keyed by where the next page starts, so it asks afresh after each page.
-// Nothing once every lead is loaded.
-function More({ next, onMore }: { next: number | null; onMore: (offset: number) => void }) {
-	if (next === null) return null;
-	return (
-		<Sentinel key={next} onVisible={() => onMore(next)}>
-			<div className="flex flex-col gap-2 border-t border-hairline px-5 py-3">
-				<Skeleton className="h-14 w-full" label="Loading more leads" />
-				<Skeleton className="h-14 w-full" />
-			</div>
-		</Sentinel>
 	);
 }
 
@@ -349,7 +315,7 @@ function SearchBox({ text, onChange }: { text: string; onChange: (text: string) 
 
 type ToolbarProps = {
 	shown: Lead[];
-	total: number;
+	total: number | null;
 	picked: Lead[];
 	onToggleAll: () => void;
 	onRemove: () => void;
@@ -377,9 +343,10 @@ function Toolbar({ shown, total, picked, onToggleAll, onRemove }: ToolbarProps) 
 }
 
 // "1,332 leads", every lead matching the search however many are loaded, or "50 selected" once
-// some are picked.
-function Count({ total, picked }: { total: number; picked: number }) {
+// some are picked. The list always counts its leads; without a count, nothing.
+function Count({ total, picked }: { total: number | null; picked: number }) {
 	if (picked === 0) {
+		if (total === null) return null;
 		return <span className="text-body-sm text-mute">{leadsText(total)}</span>;
 	}
 	return <span className="text-label-sm text-ink">{count(picked)} selected</span>;

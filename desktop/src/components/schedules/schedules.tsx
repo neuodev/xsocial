@@ -38,7 +38,7 @@ export function Schedules({ status }: { status: Loaded<Status> }) {
 	const [cards, more] = usePages(
 		async (from) => {
 			const page = await api.schedules(VIEWS[view].statuses, from);
-			return { items: page.schedules, next: page.next };
+			return { items: page.schedules, next: page.next, total: null };
 		},
 		view,
 		(card) => card.schedule.id,

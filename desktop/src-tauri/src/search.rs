@@ -63,8 +63,9 @@ pub struct Query {
     /// "added" (the oldest lead first) or "run" (the order a run checks them: by tier, then the
     /// day last checked, importance and ranked tags); "added" when left out.
     pub order: Option<Order>,
-    /// How many matching leads to skip: the `next` of the page before. 0 when left out.
-    pub offset: Option<u32>,
+    /// Where the page starts: the `next` of the page before, the id of the lead it starts at. The
+    /// first page when left out.
+    pub cursor: Option<String>,
     /// How many leads a page holds, 1 to 100; 50 when left out.
     pub limit: Option<u32>,
 }
@@ -114,8 +115,8 @@ pub struct Page {
     pub leads: Vec<Lead>,
     /// How many leads match, across every page.
     pub total: u32,
-    /// The `offset` of the next page; `None` after the last.
-    pub next: Option<u32>,
+    /// The lead the next page starts at, its id, to pass back as `cursor`; `None` after the last.
+    pub next: Option<String>,
 }
 
 /// The page of `leads` (the list, oldest first) that `query` asks for; or why the query cannot
@@ -123,8 +124,12 @@ pub struct Page {
 /// a run checks them, with their tiers and bands (`priority::ranked`). A limit outside 1 to 100
 /// is taken as the nearest of them.
 ///
-/// For 120 matching leads, a limit of 50: offset 0 → leads 1–50, next 50; offset 50 → 51–100,
-/// next 100; offset 100 → 101–120, no next; offset 200 → none, no next.
+/// Paged by a lead rather than an offset: a page starts at the lead `cursor` names, wherever it
+/// stands in the order now, so removing leads before it does not shift the next page. A cursor
+/// no longer among the matching leads (removed since) gives an empty page.
+///
+/// For leads a to e matching, a limit of 2: no cursor → a b, next c; cursor c → c d, next e;
+/// cursor e → e, no next; cursor z → none, no next.
 pub fn select(leads: Vec<Lead>, ranked: &[Ranked], query: &Query) -> Result<Page, String> {
     let matcher = Matcher::new(query)?;
     let places = places(ranked);
@@ -141,17 +146,20 @@ pub fn select(leads: Vec<Lead>, ranked: &[Ranked], query: &Query) -> Result<Page
         });
     }
     let total = count(matching.len());
-    let offset = query.offset.unwrap_or(0);
+    let start = match &query.cursor {
+        None => 0,
+        Some(cursor) => matching
+            .iter()
+            .position(|lead| &lead.id == cursor)
+            .unwrap_or(matching.len()),
+    };
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
-    let end = offset.saturating_add(limit);
+    let end = start.saturating_add(usize::try_from(limit).unwrap_or(usize::MAX));
+    let next = matching.get(end).map(|lead| lead.id.clone());
     Ok(Page {
-        leads: matching
-            .into_iter()
-            .skip(usize::try_from(offset).unwrap_or(usize::MAX))
-            .take(usize::try_from(limit).unwrap_or(usize::MAX))
-            .collect(),
+        leads: matching.into_iter().skip(start).take(end - start).collect(),
         total,
-        next: (end < total).then_some(end),
+        next,
     })
 }
 
@@ -511,9 +519,9 @@ mod tests {
         let many: Vec<Lead> = (0..120)
             .map(|n| lead(&format!("lead-{n}"), "Someone", "Recruiter", "Cairo"))
             .collect();
-        let page = |offset: Option<u32>, limit: Option<u32>| {
+        let page = |cursor: Option<&str>, limit: Option<u32>| {
             let query = query(|query| {
-                query.offset = offset;
+                query.cursor = cursor.map(str::to_string);
                 query.limit = limit;
             });
             select(many.clone(), &[], &query).unwrap()
@@ -521,17 +529,26 @@ mod tests {
 
         let first = page(None, None);
         assert_eq!(
-            (first.leads.len(), first.total, first.next),
-            (50, 120, Some(50))
+            (first.leads.len(), first.total, first.next.as_deref()),
+            (50, 120, Some("lead-50"))
         );
-        let last = page(Some(100), None);
+        let last = page(Some("lead-100"), None);
         assert_eq!((last.leads.len(), last.next), (20, None));
         assert_eq!(
             last.leads.first().map(|lead| lead.id.as_str()),
             Some("lead-100")
         );
-        let past = page(Some(200), None);
-        assert_eq!((past.leads.len(), past.total, past.next), (0, 120, None));
+        // The leads before the cursor removed meanwhile: the page still starts at it.
+        let fewer: Vec<Lead> = many.iter().skip(30).cloned().collect();
+        let query_from_50 = query(|query| query.cursor = Some("lead-50".to_string()));
+        let next = select(fewer, &[], &query_from_50).unwrap();
+        assert_eq!(
+            next.leads.first().map(|lead| lead.id.as_str()),
+            Some("lead-50")
+        );
+        // A cursor no longer matching: nothing.
+        let gone = page(Some("lead-500"), None);
+        assert_eq!((gone.leads.len(), gone.total, gone.next), (0, 120, None));
         // A limit outside 1 to 100 is taken as the nearest.
         assert_eq!(page(None, Some(500)).leads.len(), 100);
         assert_eq!(page(None, Some(0)).leads.len(), 1);
