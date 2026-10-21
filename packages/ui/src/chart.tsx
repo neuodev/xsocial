@@ -1,3 +1,4 @@
+import { cx } from "class-variance-authority";
 import { useId } from "react";
 import {
 	Area,
@@ -26,6 +27,7 @@ export type Series = {
 const SWATCHES: Record<Tone, string> = {
 	link: "border-link",
 	mute: "border-mute",
+	faint: "border-faint",
 	warning: "border-warning",
 	error: "border-error",
 };
@@ -142,7 +144,7 @@ function Legend({ series }: { series: readonly Series[] }) {
 		<div className="flex flex-wrap justify-end gap-4">
 			{series.map((line) => (
 				<span key={line.name} className="flex items-center gap-1.5 text-body-sm text-mute">
-					<span className={`w-3 border-t-2 ${SWATCHES[line.tone]}`} aria-hidden />
+					<span className={cx("w-3 border-t-2", SWATCHES[line.tone])} aria-hidden />
 					{line.name}
 				</span>
 			))}
@@ -193,7 +195,7 @@ function Value({
 }) {
 	return (
 		<div className="flex items-center gap-2 text-body-sm">
-			<span className={`size-2 rounded-full ${DOTS[line.tone]}`} aria-hidden />
+			<span className={cx("size-2 rounded-full", DOTS[line.tone])} aria-hidden />
 			<dt className="whitespace-nowrap text-mute">{line.name}</dt>
 			<dd className="ms-auto ps-3 text-ink tabular-nums">{shown(value, format)}</dd>
 		</div>

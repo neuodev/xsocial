@@ -14,6 +14,9 @@
 //!   Sunday to Saturday, as GitHub draws contributions;
 //! - **importance**: their posts and comments by the importance Claude judged them of, those it
 //!   has not judged yet apart;
+//! - **paths**: the way each post and comment went, from how important it was, to what the user
+//!   did with it (commented; else reacted or reposted; else nothing), to whether the lead liked or
+//!   replied to the user's comment: the profile's flow chart;
 //! - **cost**: what Apify charged for checking them, every check (`Scrapes::lead_charges_since`);
 //! - **timeline**: their activities, each with its proposal, schedules, the user's engagements
 //!   and the responses to them, the latest done first, at most [`TIMELINE`].
@@ -21,7 +24,7 @@
 //! Pure: the lead's cards, its place in the order, its charges, today and the time zone come in
 //! as values, so each count is a test.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use chrono::{Days, NaiveDate, TimeZone};
 use schemars::JsonSchema;
@@ -33,6 +36,7 @@ use crate::models::engagements::Content as Done;
 use crate::models::leads::Lead;
 use crate::models::responses::Content as Answer;
 use crate::models::scrapes::Charge;
+use crate::models::text_enum;
 use crate::priority::{Band, Candidate, Ranked, Tier};
 use crate::state::ActivityCard;
 
@@ -52,11 +56,72 @@ pub struct Profile {
     pub summary: Summary,
     pub calendar: Calendar,
     pub importance: Shares,
+    /// Their posts and comments by the way each went, ordered by level, then what the user did,
+    /// then how the lead answered (see [`paths`]).
+    pub paths: Vec<Path>,
     pub cost: Cost,
     pub timeline: Vec<ActivityCard>,
     /// Activities older than the timeline's, not in it.
     pub older: u32,
 }
+
+/// One way a post or comment of the lead's went, and how many went that way: how important
+/// Claude judged it, what the user did with it, and, once the user commented, whether the lead
+/// answered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Path {
+    pub level: Level,
+    pub you: Move,
+    /// `None` when the user did not comment: only a comment can be liked or replied to.
+    pub they: Option<Outcome>,
+    pub activities: u32,
+}
+
+/// How important Claude judged a post or comment: "high", "medium", "low" or "unjudged" (no
+/// proposal written for it yet, or one written before importance existed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Level {
+    High,
+    Medium,
+    Low,
+    Unjudged,
+}
+
+text_enum!(Level {
+    High => "high",
+    Medium => "medium",
+    Low => "low",
+    Unjudged => "unjudged",
+});
+
+/// What the user did with a post or comment, the most they did: "commented"; "reacted" (a
+/// reaction still standing, or a repost, and no comment); or "nothing".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Move {
+    Commented,
+    Reacted,
+    Nothing,
+}
+
+text_enum!(Move {
+    Commented => "commented",
+    Reacted => "reacted",
+    Nothing => "nothing",
+});
+
+/// How the lead answered the user's comment: "answered" (liked or replied to it themselves) or
+/// "unanswered" (not yet, as far as LinkedIn's notifications told).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Outcome {
+    Answered,
+    Unanswered,
+}
+
+text_enum!(Outcome {
+    Answered => "answered",
+    Unanswered => "unanswered",
+});
 
 /// Where the lead stands in the order a run checks leads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
@@ -156,6 +221,7 @@ pub fn profile<Tz: TimeZone>(
     let summary = summary(&cards);
     let calendar = calendar(&cards, today, zone);
     let importance = importance(&cards);
+    let paths = paths(&cards);
     let standing = standing(&lead.id, facts.ranked, facts.candidate);
     let older = count(cards.len().saturating_sub(TIMELINE));
     cards.truncate(TIMELINE);
@@ -165,6 +231,7 @@ pub fn profile<Tz: TimeZone>(
         summary,
         calendar,
         importance,
+        paths,
         cost: Cost {
             usd: facts.charges.iter().map(|charge| charge.usd).sum(),
             checks: count(facts.charges.len()),
@@ -326,6 +393,73 @@ pub fn importance(cards: &[ActivityCard]) -> Shares {
     }
 }
 
+/// The ways the lead's posts and comments went, each with how many went it, ordered by level,
+/// then what the user did, then how the lead answered; ways none went are left out.
+///
+/// For a high post the user commented on and the lead liked the comment, a high post the user
+/// liked, and two low posts left alone: `[{ high, commented, answered, 1 }, { high, reacted,
+/// None, 1 }, { low, nothing, None, 2 }]`.
+pub fn paths(cards: &[ActivityCard]) -> Vec<Path> {
+    let counted = cards
+        .iter()
+        .filter(|card| matches!(card.activity.kind, Kind::Post | Kind::Comment))
+        .map(way)
+        .fold(BTreeMap::<Way, u32>::new(), |mut counted, way| {
+            *counted.entry(way).or_default() += 1;
+            counted
+        });
+    counted
+        .into_iter()
+        .map(|((level, you, they), activities)| Path {
+            level,
+            you,
+            they,
+            activities,
+        })
+        .collect()
+}
+
+// The way one post or comment went: its level, what the user did, how the lead answered.
+type Way = (Level, Move, Option<Outcome>);
+
+fn way(card: &ActivityCard) -> Way {
+    let level = match card.activity.importance {
+        Some(Importance::High) => Level::High,
+        Some(Importance::Medium) => Level::Medium,
+        Some(Importance::Low) => Level::Low,
+        None => Level::Unjudged,
+    };
+    // A reaction taken back is as if never given.
+    let standing: Vec<&Done> = card
+        .engagements
+        .iter()
+        .filter(|engagement| engagement.undone_at.is_none())
+        .map(|engagement| &engagement.content)
+        .collect();
+    let comments: HashSet<&str> = card
+        .engagements
+        .iter()
+        .filter(|engagement| matches!(engagement.content, Done::Comment { .. }))
+        .map(|engagement| engagement.id.as_str())
+        .collect();
+    if !comments.is_empty() {
+        let answered = card
+            .responses
+            .iter()
+            .any(|response| response.by_lead && comments.contains(response.engagement_id.as_str()));
+        let they = if answered {
+            Outcome::Answered
+        } else {
+            Outcome::Unanswered
+        };
+        return (level, Move::Commented, Some(they));
+    }
+    if standing.is_empty() {
+        return (level, Move::Nothing, None);
+    }
+    (level, Move::Reacted, None)
+}
+
 // A number of things as the profile carries it; it stops at the largest a `u32` holds rather
 // than wrapping around.
 fn count(things: usize) -> u32 {
@@ -468,6 +602,80 @@ mod tests {
                 replies: 1,
                 answered: 1,
             }
+        );
+    }
+
+    #[test]
+    fn follows_each_post_from_its_level_to_what_the_user_did_to_the_leads_answer() {
+        let judged = |id: &str, importance: Option<Importance>| {
+            let mut judged = card(id, Kind::Post, 1);
+            judged.activity.importance = importance;
+            judged
+        };
+        let comment = |id: &str| {
+            done(
+                id,
+                "any",
+                Done::Comment {
+                    text: "Well said!".to_string(),
+                },
+            )
+        };
+        let like = Done::Reaction {
+            reaction: Reaction::Like,
+        };
+        // High, commented on, the lead liked the comment.
+        let answered = ActivityCard {
+            engagements: vec![comment("c1")],
+            responses: vec![answer("c1", Answer::Reaction { reaction: None }, true)],
+            ..judged("a", Some(Importance::High))
+        };
+        // High, commented on, only someone else liked the comment.
+        let unanswered = ActivityCard {
+            engagements: vec![comment("c2")],
+            responses: vec![answer("c2", Answer::Reaction { reaction: None }, false)],
+            ..judged("b", Some(Importance::High))
+        };
+        // High, liked and commented on: the comment is the most the user did.
+        let both = ActivityCard {
+            engagements: vec![done("r3", "c", like.clone()), comment("c3")],
+            ..judged("c", Some(Importance::High))
+        };
+        // Medium, liked.
+        let liked = ActivityCard {
+            engagements: vec![done("r4", "d", like.clone())],
+            ..judged("d", Some(Importance::Medium))
+        };
+        // Not judged, liked then the like taken back: nothing.
+        let taken_back = ActivityCard {
+            engagements: vec![Engagement {
+                undone_at: Some(1_500),
+                ..done("r5", "e", like)
+            }],
+            ..judged("e", None)
+        };
+        let cards = [
+            answered,
+            unanswered,
+            both,
+            liked,
+            taken_back,
+            judged("f", None),
+        ];
+
+        let ways: Vec<(Level, Move, Option<Outcome>, u32)> = paths(&cards)
+            .into_iter()
+            .map(|path| (path.level, path.you, path.they, path.activities))
+            .collect();
+
+        assert_eq!(
+            ways,
+            [
+                (Level::High, Move::Commented, Some(Outcome::Answered), 1),
+                (Level::High, Move::Commented, Some(Outcome::Unanswered), 2),
+                (Level::Medium, Move::Reacted, None, 1),
+                (Level::Unjudged, Move::Nothing, None, 2),
+            ]
         );
     }
 
