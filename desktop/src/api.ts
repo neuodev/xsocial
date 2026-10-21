@@ -187,6 +187,8 @@ const StatusSchema = z.strictObject({
 	// The most posts, and comments, one run may collect across every lead: Apify stops it there.
 	postsBudget: z.int(),
 	commentsBudget: z.int(),
+	// What all runs together may spend on Apify a day, in US cents: 200 for $2.00.
+	dailyBudgetCents: z.int(),
 	// The saved Publora API key with its middle hidden; null when none is saved. The key itself
 	// never reaches the window.
 	publoraKeyHint: z.string().nullable(),
@@ -387,6 +389,9 @@ const TagSchema = z.strictObject({
 	// "Job post"; unique whatever its case, at most 40 characters.
 	name: z.string(),
 	description: z.string(),
+	// Its place among the tags ranked by interest, 0 the highest; null when not ranked. Runs check
+	// first the leads whose posts carry the highest-ranked tag.
+	priority: z.int().min(0).nullable(),
 	createdAt: z.int(),
 });
 
@@ -588,6 +593,8 @@ export const api = {
 	setBudget: (budget: { source: Source; items: number }) => call(z.null(), "set_budget", budget),
 	// Between 1 and 50, or null for no limit; a toast says why otherwise.
 	setDailyLimit: (limit: number | null) => call(z.null(), "set_daily_limit", { limit }),
+	// In US cents, 200 for $2.00, between 10 and 5000; a toast says why otherwise.
+	setDailyBudget: (cents: number) => call(z.null(), "set_daily_budget", { cents }),
 	setPubloraKey: (key: string) => call(z.null(), "set_publora_key", { key }),
 	// Asks Publora, so it fails (with a toast) while the key is missing or wrong.
 	publoraConnections: () => call(z.array(LinkedinSchema), "publora_connections"),
@@ -606,6 +613,8 @@ export const api = {
 		call(TagSchema, "update_tag", tag),
 	// Also takes it off every activity that has it.
 	removeTag: (id: string) => call(z.boolean(), "remove_tag", { id }),
+	// The first id highest; every tag left out is unranked. Answers every tag as it stands.
+	setPriorityTags: (ids: string[]) => call(z.array(TagSchema), "set_priority_tags", { ids }),
 	// Opens the system's folder picker; null when the user cancelled.
 	chooseFolder: () => call(FolderSchema.nullable(), "choose_knowledge_folder"),
 	removeFolder: (id: string) => call(z.boolean(), "remove_knowledge_folder", { id }),

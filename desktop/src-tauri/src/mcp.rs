@@ -298,6 +298,22 @@ pub struct TagIdArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PriorityTagsArgs {
+    /// The ids of the tags to rank, from list_tags, the one the user cares about most first.
+    /// Every tag left out is unranked; an empty list unranks them all.
+    pub tag_ids: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DailyBudgetArgs {
+    /// What all runs together may spend on Apify a day, in US cents: 200 for $2.00. From 10
+    /// ($0.10) to 5000 ($50.00).
+    pub cents: u32,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResearchArgs {
     /// The LinkedIn profile, in any form: "linkedin.com/in/jane-doe". A lead or anyone.
     pub profile: String,
@@ -1141,6 +1157,20 @@ impl Server {
             .map_err(message)
     }
 
+    #[tool(
+        description = "Ranks the tags by how much the user cares about the posts that carry them, the first id highest; every tag left out is unranked. Runs check first the leads whose recent posts carry the highest-ranked tag, after their tier (fresh, active, quiet, dormant), their turn and their posts' importance. Returns every tag with its `priority` (0 highest, null unranked). Only when the user asks."
+    )]
+    async fn set_priority_tags(
+        &self,
+        Parameters(args): Parameters<PriorityTagsArgs>,
+    ) -> Result<Json<Tags>, String> {
+        let tags = self
+            .state
+            .set_priority_tags(&args.tag_ids)
+            .map_err(message)?;
+        Ok(Json(Tags { tags }))
+    }
+
     #[tool(description = "Removes a tag, and takes it off every post and comment that has it.")]
     async fn remove_tag(
         &self,
@@ -1462,6 +1492,17 @@ impl Server {
         self.state
             .set_budget(args.source, args.items)
             .map_err(message)?;
+        Ok(done("Saved."))
+    }
+
+    #[tool(
+        description = "Sets what all runs together may spend on Apify a day, in US cents (200 for $2.00, from 10 to 5000). Checking a lead costs about $0.001 when it posted nothing new and $0.002 a post; once the day's budget is spent, the leads not reached wait for the next day. get_status's `dailyBudgetCents` is the current one. Only when the user asks."
+    )]
+    async fn set_daily_budget(
+        &self,
+        Parameters(args): Parameters<DailyBudgetArgs>,
+    ) -> Result<Json<Done>, String> {
+        self.state.set_daily_budget(args.cents).map_err(message)?;
         Ok(done("Saved."))
     }
 
@@ -2334,6 +2375,8 @@ mod tests {
             "set_auto_run",
             "get_proposal_transcript",
             "set_budget",
+            "set_daily_budget",
+            "set_priority_tags",
             "set_daily_limit",
             "download_chrome_extension",
             "check_extension",

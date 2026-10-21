@@ -45,7 +45,8 @@ use crate::models::runs::Run;
 use crate::models::schedules::{Schedule, Status as ScheduleStatus};
 use crate::models::scrapes::{Scrape, Source};
 use crate::models::settings::{
-    Effort, ImportanceLevels, Model, check_apify_token, check_budget, check_daily_limit,
+    Effort, ImportanceLevels, Model, check_apify_token, check_budget, check_daily_budget,
+    check_daily_limit,
 };
 use crate::models::tags::{self, Tag};
 use crate::models::viewings::{ProfileView, Viewed};
@@ -222,6 +223,8 @@ pub struct Status {
     /// The most posts, and comments, one run may collect across every lead (src/budget.rs).
     pub posts_budget: u32,
     pub comments_budget: u32,
+    /// What all runs together may spend on Apify a day, in US cents: 200 for $2.00.
+    pub daily_budget_cents: u32,
     /// The saved Publora API key with its middle hidden; null when none is saved, in which case
     /// what is scheduled waits in the queue. The key itself is never sent.
     pub publora_key_hint: Option<String>,
@@ -828,6 +831,7 @@ impl AppState {
             effort: engine.effort,
             posts_budget: self.db.settings().budget(Source::Posts)?,
             comments_budget: self.db.settings().budget(Source::Comments)?,
+            daily_budget_cents: self.db.settings().daily_budget_cents()?,
             publora_key_hint: self.db.settings().publora_key_hint()?,
             publora_platform: self.db.settings().publora_platform()?,
             writing: self.db.proposals().count(ProposalStatus::Writing)?,
@@ -1063,6 +1067,17 @@ impl AppState {
         Ok(())
     }
 
+    /// Sets what all runs together may spend on Apify a day, in US cents (200 for $2.00), from
+    /// the next lead a run checks on. Refused, with why, below $0.10 or above $50.00.
+    pub fn set_daily_budget(&self, cents: u32) -> Result<(), Error> {
+        if let Some(problem) = check_daily_budget(cents) {
+            return Err(Error(problem));
+        }
+        self.db.settings().set_daily_budget_cents(cents)?;
+        (self.notify)();
+        Ok(())
+    }
+
     /// Saves the Apify token; an empty one clears it.
     pub fn set_apify_token(&self, token: &str) -> Result<(), Error> {
         if let Some(problem) = check_apify_token(token) {
@@ -1202,6 +1217,20 @@ impl AppState {
         let removed = self.db.tags().remove(id)?;
         (self.notify)();
         Ok(removed)
+    }
+
+    /// Ranks the tags by the user's interest, the first of `ids` highest, so runs check first
+    /// the leads whose posts carry it (src/priority.rs); every tag left out is unranked, and an
+    /// empty list unranks them all. Returns the tags as they stand. Refused, changing nothing,
+    /// for an unknown id or one given twice.
+    pub fn set_priority_tags(&self, ids: &[String]) -> Result<Vec<Tag>, Error> {
+        if !self.db.tags().prioritize(ids)? {
+            return Err(Error(
+                "a tag to rank is unknown or given twice: list each tag's id once".to_string(),
+            ));
+        }
+        (self.notify)();
+        self.tags()
     }
 
     /// Sets how much an activity matters, over what Claude judged with its proposal, as the
@@ -2670,6 +2699,40 @@ pub mod tests {
         );
         // Two tags defined, then three changes made.
         assert_eq!(*refreshes.lock().unwrap(), 5);
+    }
+
+    #[test]
+    fn ranks_the_tags_or_changes_nothing() {
+        let (app, refreshes) = app();
+        let funding = app.add_tag("Funding", "A round.").unwrap();
+        let hiring = app.add_tag("Hiring", "A job.").unwrap();
+
+        let tags = app
+            .set_priority_tags(&[hiring.id.clone(), funding.id.clone()])
+            .unwrap();
+        let places: Vec<(&str, Option<u32>)> = tags
+            .iter()
+            .map(|tag| (tag.name.as_str(), tag.priority))
+            .collect();
+        assert_eq!(places, [("Funding", Some(1)), ("Hiring", Some(0))]);
+
+        assert!(app.set_priority_tags(&["nope".to_string()]).is_err());
+        let unchanged = app.tags().unwrap();
+        assert_eq!(unchanged.first().and_then(|tag| tag.priority), Some(1));
+        // Two tags added, then one ranking saved; the refused one tells nobody.
+        assert_eq!(*refreshes.lock().unwrap(), 3);
+    }
+
+    #[test]
+    fn checks_the_daily_budget_before_saving_it() {
+        let (app, refreshes) = app();
+
+        assert!(app.set_daily_budget(5).is_err());
+        assert_eq!(app.status(1).unwrap().daily_budget_cents, 200);
+
+        app.set_daily_budget(350).unwrap();
+        assert_eq!(app.status(1).unwrap().daily_budget_cents, 350);
+        assert_eq!(*refreshes.lock().unwrap(), 1);
     }
 
     #[test]

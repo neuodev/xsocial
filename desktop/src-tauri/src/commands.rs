@@ -455,6 +455,12 @@ pub async fn set_budget(state: State<'_, Arc<AppState>>, source: Source, items: 
     state.set_budget(source, items)
 }
 
+/// Sets what all runs together may spend on Apify a day, in US cents: 200 for $2.00.
+#[tauri::command]
+pub async fn set_daily_budget(state: State<'_, Arc<AppState>>, cents: u32) -> Result<()> {
+    state.set_daily_budget(cents)
+}
+
 /// Everything the AI engine knows about the user, for Settings.
 #[tauri::command]
 pub async fn knowledge(state: State<'_, Arc<AppState>>) -> Result<knowledge::View> {
@@ -508,6 +514,15 @@ pub async fn update_tag(
 #[tauri::command]
 pub async fn remove_tag(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
     state.remove_tag(&id)
+}
+
+/// Ranks the tags by interest, the first id highest; every tag left out is unranked.
+#[tauri::command]
+pub async fn set_priority_tags(
+    state: State<'_, Arc<AppState>>,
+    ids: Vec<String>,
+) -> Result<Vec<Tag>> {
+    state.set_priority_tags(&ids)
 }
 
 /// Opens the system's folder picker, and lets the AI engine read the folder chosen; null when
