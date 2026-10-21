@@ -49,7 +49,7 @@ use crate::research::{Plan, Researched, Within as Period};
 use crate::search;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, BlockedAdded, ChatView, CheckPage, Engage, Error,
-    LeadViews, MessageImage, Notified, ProposalCard, ProposalPage, ReviewPage, RunDetails,
+    LeadViews, MessageImage, Notified, ProposalCard, ProposalPage, ReviewPage, RunDetails, RunPage,
     SchedulePage, ShownReply, Status, Usage, Viewer, Writing,
 };
 use crate::updates::Update;
@@ -866,6 +866,19 @@ impl Server {
     )]
     async fn get_status(&self) -> Result<Json<Status>, String> {
         self.state.status(20).map(Json).map_err(message)
+    }
+
+    #[tool(
+        description = "Every run, the latest first: each with how it started (scheduled or manual), its status, when it started and finished, and how many leads it set out to check; get_run tells one in detail. A page at a time: pass a page's `next` as `cursor` for the next one; `next` is null after the last."
+    )]
+    async fn list_runs(
+        &self,
+        Parameters(args): Parameters<CursorArgs>,
+    ) -> Result<Json<RunPage>, String> {
+        self.state
+            .runs(args.cursor.as_deref(), args.limit())
+            .map(Json)
+            .map_err(message)
     }
 
     #[tool(
@@ -2432,6 +2445,7 @@ mod tests {
             "get_activity",
             "get_activity_item",
             "view_activity_media",
+            "list_runs",
             "get_run",
             "list_run_checks",
             "run_now",

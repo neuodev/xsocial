@@ -2,12 +2,14 @@ import { Button, Page, Skeleton } from "@xsocial/ui";
 import { useState } from "react";
 
 import { api, attempt, type Lead, type Run, type Status } from "@/api";
+import { More } from "@/components/common/more";
 import { Unavailable } from "@/components/common/unavailable";
 import { BudgetCoverage } from "@/components/runs/coverage";
 import { RunReport } from "@/components/runs/report";
 import { Usage } from "@/components/runs/usage";
 import { clock, date, upcoming } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
+import { usePages } from "@/hooks/pages";
 
 const STATUS_STYLES: Record<Run["status"], string> = {
 	running: "text-link",
@@ -41,7 +43,7 @@ export function Runs({ status }: { status: Loaded<Status> }) {
 			</div>
 			<Usage />
 			<BudgetCoverage />
-			<RunList status={status} leads={leads} />
+			<RunList leads={leads} />
 		</Page>
 	);
 }
@@ -84,20 +86,37 @@ function RunNow({ status }: { status: Loaded<Status> }) {
 	);
 }
 
-function RunList({ status, leads }: { status: Loaded<Status>; leads: Loaded<Lead[]> }) {
-	if (status.state === "loading")
-		return <Skeleton className="h-40 w-full rounded-md" label="Loading runs" />;
-	if (status.state === "failed") return <Unavailable what="the runs" />;
-	if (status.data.recent.length === 0) {
+// Every run, the latest first, a page at a time as the list scrolls (hooks/pages.ts).
+function RunList({ leads }: { leads: Loaded<Lead[]> }) {
+	const [runs, more] = usePages(
+		async (from) => {
+			const page = await api.runs(from);
+			return { items: page.runs, next: page.next, total: null };
+		},
+		"runs",
+		(run) => run.id,
+	);
+	if (runs.state === "loading") return <RunsSkeleton />;
+	if (runs.state === "failed") return <Unavailable what="the runs" />;
+	if (runs.data.items.length === 0) {
 		return <p className="py-8 text-center text-body-md text-mute">No runs yet.</p>;
 	}
 	return (
-		<ul className="divide-y divide-hairline rounded-md border border-hairline bg-canvas-elevated">
-			{status.data.recent.map((run) => (
-				<RunRow key={run.id} run={run} leads={leads} />
-			))}
-		</ul>
+		<div className="flex flex-col gap-3">
+			<ul className="divide-y divide-hairline rounded-md border border-hairline bg-canvas-elevated">
+				{runs.data.items.map((run) => (
+					<RunRow key={run.id} run={run} leads={leads} />
+				))}
+			</ul>
+			<More next={runs.data.next} onMore={more}>
+				<RunsSkeleton />
+			</More>
+		</div>
 	);
+}
+
+function RunsSkeleton() {
+	return <Skeleton className="h-40 w-full rounded-md" label="Loading runs" />;
 }
 
 function RunRow({ run, leads }: { run: Run; leads: Loaded<Lead[]> }) {

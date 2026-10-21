@@ -40,7 +40,8 @@ use crate::profile::Profile;
 use crate::publora::Connection as Linkedin;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, ChatView, CheckPage, Engage, Error, MessageImage,
-    ProposalCard, ProposalPage, ReviewPage, RunDetails, SchedulePage, Status, Usage, Writing,
+    ProposalCard, ProposalPage, ReviewPage, RunDetails, RunPage, SchedulePage, Status, Usage,
+    Writing,
 };
 use crate::transcript::Transcript;
 use crate::updates::Update;
@@ -279,6 +280,16 @@ pub async fn feed(state: State<'_, Arc<AppState>>, query: FeedQuery) -> Result<F
 #[tauri::command]
 pub async fn status(state: State<'_, Arc<AppState>>) -> Result<Status> {
     state.status(RECENT_RUNS)
+}
+
+/// How many runs a page of the Runs screen's list holds.
+const RUNS_PAGE: u32 = 20;
+
+/// A page of the runs, the latest first, from the run `from` on (the previous page's `next`; the
+/// latest when null).
+#[tauri::command]
+pub async fn runs(state: State<'_, Arc<AppState>>, from: Option<String>) -> Result<RunPage> {
+    state.runs(from.as_deref(), RUNS_PAGE)
 }
 
 /// A run, its report and how many scrapes it made; null for an unknown id.

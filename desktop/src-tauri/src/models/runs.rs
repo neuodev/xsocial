@@ -169,11 +169,33 @@ impl<'a> Runs<'a> {
 
     /// The latest `limit` runs, newest first.
     pub fn recent(&self, limit: u32) -> rusqlite::Result<Vec<Run>> {
+        Ok(self.page(None, limit)?.0)
+    }
+
+    /// A page of the runs, the latest first: up to `limit`, from the run `from` on (the latest
+    /// when `None`), and the run the next page starts at; `None` after the last. Paged by a run
+    /// rather than an offset, as `Proposals::page`, so a run starting meanwhile does not shift the
+    /// next page; an unknown `from` gives an empty page.
+    pub fn page(
+        &self,
+        from: Option<&str>,
+        limit: u32,
+    ) -> rusqlite::Result<(Vec<Run>, Option<String>)> {
         let connection = self.db.connection();
-        let mut statement = connection
-            .prepare("SELECT * FROM runs ORDER BY started_at DESC, rowid DESC LIMIT ?1")?;
-        let rows = statement.query_map([limit], Run::from_row)?;
-        rows.collect()
+        let mut statement = connection.prepare(
+            "SELECT * FROM runs
+             WHERE ?1 IS NULL OR (started_at, rowid) <= (
+                 SELECT start.started_at, start.rowid FROM runs AS start WHERE start.id = ?1)
+             ORDER BY started_at DESC, rowid DESC
+             LIMIT ?2",
+        )?;
+        // One more than the page holds: if it comes back, it is where the next page starts.
+        let rows = statement.query_map(params![from, limit.saturating_add(1)], Run::from_row)?;
+        let mut runs = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        let size = usize::try_from(limit).unwrap_or(usize::MAX);
+        let next = runs.get(size).map(|run| run.id.clone());
+        runs.truncate(size);
+        Ok((runs, next))
     }
 
     /// The runs started at or after `since` (milliseconds), oldest first: what the usage chart
@@ -292,7 +314,15 @@ mod tests {
             .map(|r| r.id)
             .collect();
 
-        assert_eq!(ids, vec![newer.id, older.id]);
+        assert_eq!(ids, vec![newer.id.clone(), older.id.clone()]);
+
+        // A page at a time: a run started meanwhile does not shift the next page.
+        let (first, next) = db.runs().page(None, 1).unwrap();
+        assert_eq!(first[0].id, newer.id);
+        assert_eq!(next.as_deref(), Some(older.id.as_str()));
+        db.runs().start(None).unwrap();
+        let (second, next) = db.runs().page(Some(&older.id), 1).unwrap();
+        assert_eq!((second[0].id.as_str(), next), (older.id.as_str(), None));
     }
 
     #[test]
