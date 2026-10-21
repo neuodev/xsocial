@@ -588,16 +588,42 @@ impl<'a> Activities<'a> {
     ///
     /// For a low post from today, a high one from yesterday and an unranked one from an hour
     /// ago: the high one, the unranked one, then the low one.
-    pub fn to_review(&self) -> rusqlite::Result<Vec<Activity>> {
+    ///
+    /// A page at a time: up to `limit`, from the activity `from` on (the first when `None`), and
+    /// the activity the next page starts at; `None` after the last. Paged by an activity rather
+    /// than an offset, as `Proposals::page`: `from` keeps its place in the order once settled, so
+    /// the next page starts where it should; an unknown `from` gives an empty page.
+    pub fn to_review_page(
+        &self,
+        from: Option<&str>,
+        limit: u32,
+    ) -> rusqlite::Result<(Vec<Activity>, Option<String>)> {
+        // The order is one key, ascending: the importance's rank, then the time and the row,
+        // negated so that newer comes first; comparing it as one row value says what comes from
+        // `from` on.
+        let key = |table: &str| {
+            format!(
+                "CASE {table}.importance WHEN 'high' THEN 0 WHEN 'low' THEN 2 ELSE 1 END,
+                 -coalesce({table}.occurred_at, {table}.created_at), -{table}.rowid"
+            )
+        };
+        let (order, start) = (key("activities"), key("start"));
         let connection = self.db.connection();
         let mut statement = connection.prepare(&format!(
             "{SELECT_ACTIVITY} WHERE {TO_REVIEW}
-             ORDER BY CASE activities.importance WHEN 'high' THEN 0 WHEN 'low' THEN 2 ELSE 1 END,
-                 coalesce(activities.occurred_at, activities.created_at) DESC,
-                 activities.rowid DESC"
+               AND (?1 IS NULL OR ({order}) >= (
+                     SELECT {start} FROM activities AS start WHERE start.id = ?1))
+             ORDER BY {order}
+             LIMIT ?2"
         ))?;
-        let rows = statement.query_map([], Activity::from_row)?;
-        rows.collect()
+        // One more than the page holds: if it comes back, it is where the next page starts.
+        let rows =
+            statement.query_map(params![from, limit.saturating_add(1)], Activity::from_row)?;
+        let mut activities = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        let size = usize::try_from(limit).unwrap_or(usize::MAX);
+        let next = activities.get(size).map(|activity| activity.id.clone());
+        activities.truncate(size);
+        Ok((activities, next))
     }
 
     /// How many activities wait for the user's review ([`Self::to_review`]): the Activity tab's
@@ -870,8 +896,9 @@ mod tests {
 
         let order: Vec<String> = db
             .activities()
-            .to_review()
+            .to_review_page(None, 10)
             .unwrap()
+            .0
             .into_iter()
             .map(|activity| activity.id)
             .collect();
@@ -879,12 +906,25 @@ mod tests {
         assert_eq!(
             order,
             [
-                high_two_days_ago,
-                unranked_yesterday,
-                medium_two_days_ago,
-                low_today
+                high_two_days_ago.clone(),
+                unranked_yesterday.clone(),
+                medium_two_days_ago.clone(),
+                low_today.clone()
             ]
         );
+
+        // The same order a page at a time, each from where the one before said.
+        let page = |from: Option<&str>| {
+            let (activities, next) = db.activities().to_review_page(from, 2).unwrap();
+            let ids: Vec<String> = activities.into_iter().map(|activity| activity.id).collect();
+            (ids, next)
+        };
+        let (first, next) = page(None);
+        assert_eq!(first, [high_two_days_ago, unranked_yesterday]);
+        assert_eq!(next.as_deref(), Some(medium_two_days_ago.as_str()));
+        // The next page's first one settled meanwhile: the page still starts where it was.
+        db.activities().settle(&medium_two_days_ago, 10).unwrap();
+        assert_eq!(page(next.as_deref()), (vec![low_today], None));
     }
 
     #[test]

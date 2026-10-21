@@ -2,6 +2,7 @@ import { Skeleton } from "@xsocial/ui";
 import type { ReactNode } from "react";
 
 import { type ActivityCard as ActivityCardData, api, type Proposal, type Schedule } from "@/api";
+import { More } from "@/components/common/more";
 import { Unavailable } from "@/components/common/unavailable";
 import { ActivityCard } from "@/components/feed/activity";
 import { Composer } from "@/components/feed/composer";
@@ -9,17 +10,25 @@ import { Engaged } from "@/components/feed/engaged";
 import { Settle } from "@/components/feed/settle";
 import { Transcript } from "@/components/proposals/transcript";
 import { ScheduleLine } from "@/components/schedules/line";
-import { useCommand } from "@/hooks/command";
+import { usePages } from "@/hooks/pages";
 
 // To review: the leads' activities Xsocial has written its suggestion for and the user has not
-// settled, newest first. Each is one card holding all of it: the post or comment, what Xsocial
-// suggests, what is scheduled for it and what was done on LinkedIn, and Settled, which takes it
-// off the list for the next one. Refreshed whenever the app says something changed.
+// settled, the most important first, then newest. Each is one card holding all of it: the post or
+// comment, what Xsocial suggests, what is scheduled for it and what was done on LinkedIn, and
+// Settled, which takes it off the list for the next one. Loaded a page at a time as it scrolls,
+// and again whenever the app says something changed (hooks/pages.ts).
 export function Review() {
-	const [cards] = useCommand(api.review);
+	const [cards, more] = usePages(
+		async (from) => {
+			const page = await api.review(from);
+			return { items: page.activities, next: page.next };
+		},
+		"review",
+		(card) => card.activity.id,
+	);
 	if (cards.state === "loading") return <ReviewSkeleton />;
 	if (cards.state === "failed") return <Unavailable what="what is to review" />;
-	if (cards.data.length === 0) {
+	if (cards.data.items.length === 0) {
 		return (
 			<p className="py-12 text-center text-body-md text-mute">
 				Nothing to review. New activity shows up here once Xsocial has written its suggestion for
@@ -29,9 +38,12 @@ export function Review() {
 	}
 	return (
 		<div className="flex flex-col gap-4">
-			{cards.data.map((card) => (
+			{cards.data.items.map((card) => (
 				<ReviewCard key={card.activity.id} card={card} />
 			))}
+			<More next={cards.data.next} onMore={more}>
+				<ReviewSkeleton />
+			</More>
 		</div>
 	);
 }

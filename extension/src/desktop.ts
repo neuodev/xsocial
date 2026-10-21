@@ -12,6 +12,7 @@ import {
 	ProposalCardSchema,
 	type Ref,
 	RefSchema,
+	ReviewPageSchema,
 } from "@xsocial/common";
 import { z } from "zod";
 
@@ -160,7 +161,8 @@ const ViewersSchema = z.strictObject({ leads: z.array(LeadViewsSchema) });
 // window reads, so its schema is shared (@xsocial/common).
 const RefsSchema = z.strictObject({ refs: z.array(RefSchema) });
 
-// The review tools' results, mirroring `Review` and `Recorded` in src-tauri/src/mcp.rs. An
+// The review tools' results, mirroring `Review` (activities_for_comments) and `Recorded` in
+// src-tauri/src/mcp.rs; review itself answers a page (ReviewPageSchema). An
 // activity card (the activity, its proposal, schedules, engagements and responses) is the very
 // JSON the window reads, so its schema is shared (@xsocial/common).
 const ReviewSchema = z.strictObject({ activities: z.array(ActivityCardSchema) });
@@ -346,6 +348,14 @@ export function connect(): Desktop {
 		return answer.structuredContent;
 	}
 
+	// Every activity to review from `cursor` on, following the review's pages (`ReviewPage` in
+	// src-tauri/src/state.rs) to the last, 100 at a time: the panel shows them all.
+	async function reviewFrom(cursor: string | null): Promise<ActivityCard[]> {
+		const page = ReviewPageSchema.parse(await call("review", { cursor, limit: 100 }));
+		if (page.next === null) return page.activities;
+		return [...page.activities, ...(await reviewFrom(page.next))];
+	}
+
 	return {
 		closed: () => closed !== null,
 		// Chrome reports no `onDisconnect` to the side that disconnects, so it is marked here.
@@ -370,7 +380,7 @@ export function connect(): Desktop {
 		block: async (profiles) => BlockedAddedSchema.parse(await call("block_profiles", { profiles })),
 		unblock: async (profile) =>
 			RemovedSchema.parse(await call("unblock_profile", { profile })).removed,
-		review: async () => ReviewSchema.parse(await call("review", {})).activities,
+		review: async () => reviewFrom(null),
 		settleActivity: async (activityId) =>
 			ActivityCardSchema.parse(await call("settle_activity", { activityId })),
 		recordEngaged: async (engaged) =>

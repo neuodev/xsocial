@@ -14,6 +14,7 @@ import {
 	type ProposalStatus,
 	type Reaction,
 	RefSchema,
+	ReviewPageSchema,
 	ScheduleCardSchema,
 	type ScheduleStatus,
 	safeAsync,
@@ -862,9 +863,10 @@ export const api = {
 		call(z.array(EngagementSchema), "list_engagements", { activityId }),
 	// Deletes an engagement recorded by mistake; refused for one made through Publora.
 	deleteEngagement: (id: string) => call(z.null(), "delete_engagement", { id }),
-	// The lead activities waiting for review, newest first, each with its proposal, schedules
-	// and engagements.
-	review: () => call(z.array(ActivityCardSchema), "review"),
+	// A page of the lead activities waiting for review, the most important first, each with its
+	// proposal, schedules and engagements, from the activity `from` on: the previous page's
+	// `next`, or null for the first page (hooks/pages.ts).
+	review: (from: string | null) => call(ReviewPageSchema, "review", { from }),
 	// Schedules the engagement the user chose for an activity, paced in the queue, or sent at once
 	// with `now`.
 	scheduleEngagement: (request: { activityId: string; engage: Engage; now: boolean }) =>

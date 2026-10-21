@@ -49,8 +49,8 @@ use crate::research::{Plan, Researched, Within as Period};
 use crate::search;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, BlockedAdded, ChatView, Engage, Error, LeadViews,
-    MessageImage, Notified, ProposalCard, ProposalPage, RunDetails, ScheduleCard, ShownReply,
-    Status, Usage, Viewer, Writing,
+    MessageImage, Notified, ProposalCard, ProposalPage, ReviewPage, RunDetails, ScheduleCard,
+    ShownReply, Status, Usage, Viewer, Writing,
 };
 use crate::updates::Update;
 use crate::{channel, ipc, knowledge};
@@ -743,6 +743,23 @@ pub struct SendArgs {
 pub struct MessageImageArgs {
     /// The image's id, from its message's `images`.
     pub image_id: String,
+}
+
+/// Which page of a list paged by cursor to return.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CursorArgs {
+    /// Where the page starts: the `next` of the previous page. The first page when left out.
+    pub cursor: Option<String>,
+    /// How many to return, at most 100. 50 when left out.
+    pub limit: Option<u32>,
+}
+
+impl CursorArgs {
+    // The page size asked for, within 1 to 100.
+    fn limit(&self) -> u32 {
+        self.limit.unwrap_or(50).clamp(1, MAX_PAGE)
+    }
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1745,11 +1762,16 @@ impl Server {
     }
 
     #[tool(
-        description = "Lists the lead activities waiting for the user's review, newest first: each post or comment with what you proposed for it, what is scheduled for it (each schedule with its status: scheduled, sending, done, failed or cancelled), what was done on LinkedIn (its engagements) and what people did in answer to the user's comments (its responses, as list_responses). An activity leaves the list once settled (settle_activity)."
+        description = "Lists the lead activities waiting for the user's review, the most important first, then newest: each post or comment with what you proposed for it, what is scheduled for it (each schedule with its status: scheduled, sending, done, failed or cancelled), what was done on LinkedIn (its engagements) and what people did in answer to the user's comments (its responses, as list_responses). An activity leaves the list once settled (settle_activity). A page at a time: pass a page's `next` as `cursor` for the next one; `next` is null after the last."
     )]
-    async fn review(&self) -> Result<Json<Review>, String> {
-        let activities = self.state.review().map_err(message)?;
-        Ok(Json(Review { activities }))
+    async fn review(
+        &self,
+        Parameters(args): Parameters<CursorArgs>,
+    ) -> Result<Json<ReviewPage>, String> {
+        self.state
+            .review(args.cursor.as_deref(), args.limit())
+            .map(Json)
+            .map_err(message)
     }
 
     #[tool(

@@ -330,6 +330,15 @@ pub struct ProposalCard {
     pub activity: Option<Activity>,
 }
 
+/// A page of the activities to review, and the activity the next page starts at (its id, to pass
+/// back as where to start); `None` after the last page.
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewPage {
+    pub activities: Vec<ActivityCard>,
+    pub next: Option<String>,
+}
+
 /// A page of the proposals in one status, and the proposal the next page starts at (its id,
 /// to pass back as where to start); `None` after the last page.
 #[derive(Debug, Serialize, JsonSchema)]
@@ -1874,14 +1883,16 @@ impl AppState {
 
     /// The lead activities waiting for the user's review, newest first, each with what Claude
     /// proposed for it, what is scheduled and what was done on LinkedIn ([`ActivityCard`]). An
-    /// activity leaves the list once settled ([`Self::settle_activity`]).
-    pub fn review(&self) -> Result<Vec<ActivityCard>, Error> {
-        self.db
-            .activities()
-            .to_review()?
+    /// activity leaves the list once settled ([`Self::settle_activity`]). A page at a time: up
+    /// to `limit`, from the activity `from` on (the first when `None`), with the one the next
+    /// page starts at (models::activities::Activities::to_review_page).
+    pub fn review(&self, from: Option<&str>, limit: u32) -> Result<ReviewPage, Error> {
+        let (activities, next) = self.db.activities().to_review_page(from, limit)?;
+        let activities = activities
             .into_iter()
             .map(|activity| self.card(activity))
-            .collect()
+            .collect::<Result<_, Error>>()?;
+        Ok(ReviewPage { activities, next })
     }
 
     /// One activity as the review shows it ([`ActivityCard`]); refused for an unknown id.
@@ -3666,7 +3677,7 @@ pub mod tests {
     #[test]
     fn reviews_each_written_activity_until_it_is_settled() {
         let (app, ids) = being_written();
-        assert!(app.review().unwrap().is_empty());
+        assert!(app.review(None, 50).unwrap().activities.is_empty());
         let choice = crate::models::proposals::Written {
             text: "Well said.".to_string(),
             reason: "Agrees.".to_string(),
@@ -3680,7 +3691,7 @@ pub mod tests {
         app.record_engagement(&activity_of(&app, &ids[0]), reply, EngagementSource::Manual)
             .unwrap();
 
-        let review = app.review().unwrap();
+        let review = app.review(None, 50).unwrap().activities;
         assert_eq!(review.len(), 1);
         let card = &review[0];
         assert_eq!(
@@ -3692,7 +3703,7 @@ pub mod tests {
 
         let settled = app.settle_activity(&card.activity.id).unwrap();
         assert!(settled.activity.settled_at.is_some());
-        assert!(app.review().unwrap().is_empty());
+        assert!(app.review(None, 50).unwrap().activities.is_empty());
     }
 
     fn engage(reaction: Option<Reaction>, repost: bool, comment: Option<&str>) -> Engage {

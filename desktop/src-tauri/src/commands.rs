@@ -40,7 +40,7 @@ use crate::profile::Profile;
 use crate::publora::Connection as Linkedin;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, ChatView, Engage, Error, MessageImage, ProposalCard,
-    ProposalPage, RunDetails, ScheduleCard, Status, Usage, Writing,
+    ProposalPage, ReviewPage, RunDetails, ScheduleCard, Status, Usage, Writing,
 };
 use crate::transcript::Transcript;
 use crate::updates::Update;
@@ -417,11 +417,15 @@ pub async fn delete_engagement(state: State<'_, Arc<AppState>>, id: String) -> R
     state.delete_engagement(&id)
 }
 
-/// The lead activities waiting for the user's review, newest first, each with its proposal,
-/// schedules and engagements.
+/// How many activities a page of To review holds: each card is tall, so a few screens.
+const REVIEW_PAGE: u32 = 20;
+
+/// A page of the lead activities waiting for the user's review, the most important first, each
+/// with its proposal, schedules and engagements, from the activity `from` on (the previous page's
+/// `next`; the first when null).
 #[tauri::command]
-pub async fn review(state: State<'_, Arc<AppState>>) -> Result<Vec<ActivityCard>> {
-    state.review()
+pub async fn review(state: State<'_, Arc<AppState>>, from: Option<String>) -> Result<ReviewPage> {
+    state.review(from.as_deref(), REVIEW_PAGE)
 }
 
 /// Settles an activity: it leaves the review.
