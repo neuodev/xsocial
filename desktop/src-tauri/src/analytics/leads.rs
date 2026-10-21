@@ -16,17 +16,25 @@
 //! - **weeks**: leads added and removed each week, Sunday to Saturday in local time (see
 //!   [`FIRST_DAY`]), from the week the first lead was added (at most the last [`WEEKS`]) to this
 //!   week, so far.
+//! - **unengaged**: the active leads the user engaged with none of, most important first, at most
+//!   [`UNENGAGED`] of them (see [`rank`]). All of them number the funnel's `active - engaged`.
 //!
 //! Pure: the leads, today and the time zone come in as values, so each count is a test.
+
+use std::cmp::Reverse;
 
 use chrono::{DateTime, NaiveDate, TimeZone, Weekday};
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use crate::models::leads::Standing;
+use crate::models::leads::{Standing, Unengaged};
 
 /// How many weeks of growth the analytics show at most, the latest ones: half a year.
 pub const WEEKS: usize = 26;
+
+/// How many of the active leads not engaged with the analytics list at most, the first ones as
+/// [`rank`] orders them: a short list to act on, not the whole of it.
+pub const UNENGAGED: usize = 10;
 
 /// The day a week starts on: Sunday, as the user's work week runs Sunday to Thursday, so a week's
 /// bar holds one working week, its weekend (Friday and Saturday) at the end, and leads added on
@@ -41,6 +49,8 @@ pub struct Leads {
     pub comments: Comments,
     /// Oldest first; this week, so far, last.
     pub weeks: Vec<Week>,
+    /// The first [`UNENGAGED`] as [`rank`] orders them.
+    pub unengaged: Vec<Unengaged>,
 }
 
 /// Each step keeps only the leads of the one before.
@@ -78,13 +88,19 @@ pub struct Week {
     pub removed: u32,
 }
 
-/// The list counted, as of `today` in `zone`.
+/// The list counted, as of `today` in `zone`, with the active leads not engaged with
+/// (`unengaged`, from `Leads::unengaged`) ranked.
 ///
 /// For example, three leads on the list, Jane and Sara active, the user commenting on both and
 /// only Jane responding, plus Omar, added and removed the same week:
 /// `funnel { listed: 2, active: 2, engaged: 2, responded: 1 }`,
 /// `comments { commented: 2, responded: 1 }`, and that week `{ added: 3, removed: 1 }`.
-pub fn leads<Tz: TimeZone>(standings: &[Standing], today: NaiveDate, zone: &Tz) -> Leads {
+pub fn leads<Tz: TimeZone>(
+    standings: &[Standing],
+    unengaged: Vec<Unengaged>,
+    today: NaiveDate,
+    zone: &Tz,
+) -> Leads {
     let listed: Vec<&Standing> = standings
         .iter()
         .filter(|lead| lead.removed_at.is_none())
@@ -108,7 +124,27 @@ pub fn leads<Tz: TimeZone>(standings: &[Standing], today: NaiveDate, zone: &Tz) 
             responded: count(commented.iter().filter(|lead| lead.responded).count()),
         },
         weeks: weeks(standings, today, zone),
+        unengaged: rank(unengaged),
     }
+}
+
+/// The active leads not engaged with, in the order to engage with them, at most
+/// [`UNENGAGED`]: the most activities of high importance, then of medium, then the latest
+/// activity, so among equals the lead still warm comes first. A full tie keeps the order they came
+/// in, the oldest lead first.
+///
+/// | lead | high | medium | latest | place |
+/// | ---- | ---- | ------ | ------ | ----- |
+/// | Jane | 0    | 3      | Oct 20 | 3rd   |
+/// | Omar | 1    | 0      | Oct 2  | 2nd   |
+/// | Sara | 2    | 0      | Oct 1  | 1st   |
+/// | Nada | 0    | 3      | Oct 9  | 4th   |
+///
+/// Sara before Omar on high, Omar before Jane on high, Jane before Nada on the latest.
+pub fn rank(mut unengaged: Vec<Unengaged>) -> Vec<Unengaged> {
+    unengaged.sort_by_key(|lead| Reverse((lead.high, lead.medium, lead.latest_at)));
+    unengaged.truncate(UNENGAGED);
+    unengaged
 }
 
 /// Every week from the one the first lead was added in to `today`'s, at most the last [`WEEKS`],
@@ -247,7 +283,7 @@ mod tests {
             },
         ];
 
-        let counted = leads(&standings, date(14), &zone());
+        let counted = leads(&standings, Vec::new(), date(14), &zone());
 
         assert_eq!(
             counted.funnel,
@@ -285,7 +321,7 @@ mod tests {
             added(20),
         ];
 
-        let counted = leads(&standings, date(21), &zone());
+        let counted = leads(&standings, Vec::new(), date(21), &zone());
 
         assert_eq!(
             counted.weeks,
@@ -320,7 +356,7 @@ mod tests {
             ..Standing::default()
         };
 
-        let weeks = leads(&[a_year_ago], date(21), &zone()).weeks;
+        let weeks = leads(&[a_year_ago], Vec::new(), date(21), &zone()).weeks;
 
         assert_eq!(weeks.len(), WEEKS);
         assert_eq!(
@@ -332,7 +368,7 @@ mod tests {
 
     #[test]
     fn has_this_week_alone_without_leads() {
-        let counted = leads(&[], date(21), &zone());
+        let counted = leads(&[], Vec::new(), date(21), &zone());
 
         assert_eq!(counted.funnel, Funnel::default());
         assert_eq!(
@@ -342,5 +378,59 @@ mod tests {
                 ..Week::default()
             }]
         );
+    }
+
+    // A lead not engaged with, named `name`, with `high` and `medium` activities of that
+    // importance and its latest on Oct `day`.
+    fn unengaged(name: &str, high: u32, medium: u32, day: u32) -> Unengaged {
+        Unengaged {
+            id: name.to_string(),
+            linkedin_url: format!("https://www.linkedin.com/in/{name}"),
+            name: Some(name.to_string()),
+            headline: None,
+            picture_url: None,
+            activities: high + medium,
+            high,
+            medium,
+            latest_at: at(day, 12),
+        }
+    }
+
+    // The ids in order.
+    fn names(leads: &[Unengaged]) -> Vec<&str> {
+        leads.iter().map(|lead| lead.id.as_str()).collect()
+    }
+
+    #[test]
+    fn ranks_by_high_then_medium_then_the_latest() {
+        let leads = vec![
+            unengaged("jane", 0, 3, 20),
+            unengaged("omar", 1, 0, 2),
+            unengaged("sara", 2, 0, 1),
+            unengaged("nada", 0, 3, 9),
+        ];
+
+        assert_eq!(names(&rank(leads)), ["sara", "omar", "jane", "nada"]);
+    }
+
+    #[test]
+    fn keeps_the_order_they_came_in_on_a_full_tie() {
+        let leads = vec![unengaged("jane", 1, 0, 5), unengaged("omar", 1, 0, 5)];
+
+        assert_eq!(names(&rank(leads)), ["jane", "omar"]);
+    }
+
+    #[test]
+    fn lists_at_most_the_first_few() {
+        // Lead `n` has `n` activities of high importance: the last ones rank first.
+        let leads: Vec<Unengaged> = (0..15_u32)
+            .map(|n| unengaged(&format!("lead-{n}"), n, 0, 1))
+            .collect();
+
+        let ranked = rank(leads);
+
+        assert_eq!(ranked.len(), UNENGAGED);
+        assert_eq!(ranked.first().map(|lead| lead.high), Some(14));
+        assert_eq!(ranked.last().map(|lead| lead.high), Some(5));
     }
 }
