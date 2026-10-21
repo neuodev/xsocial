@@ -38,7 +38,6 @@ use crate::models::proposals::{Proposal, Status as ProposalStatus, Suggestion};
 use crate::models::refs::{Post, Ref};
 use crate::models::responses::Response;
 use crate::models::schedules::Status as ScheduleStatus;
-use crate::models::scrapes::Source;
 use crate::models::settings::{Effort, ImportanceLevels, Model};
 use crate::models::tags::Tag;
 use crate::page::{self, Page, Within};
@@ -57,13 +56,15 @@ use crate::{channel, ipc, knowledge};
 pub const INSTRUCTIONS: &str = "Xsocial monitors LinkedIn leads. The user keeps a list of leads \
 (LinkedIn profiles); twice a day, at the times in get_status's schedule, unless the user turned \
 the automatic runs off (set_auto_run), the app collects each \
-lead's posts, and their comments if turned on (set_collect_comments), through Apify (since the \
-last run, or the last 72 hours for a lead added since) and stores each activity once, however \
-many runs find it again. Use get_status first to see where things stand \
+lead's posts, and their comments if turned on (set_collect_comments), through Apify, checking \
+each lead on its own since its last check (a new lead: its latest post, however old), the most \
+active and important leads first, until a daily budget in US dollars is spent (set_daily_budget; \
+get_usage charts what was spent against it), and stores each activity once, however many runs \
+find it again. Use get_status first to see where things stand \
 (the run in progress, recent runs, the next run, whether an Apify token is saved). Times are \
-milliseconds since the Unix epoch. A run is billed to the user's Apify account (about $2 per \
-1,000 items), capped per run and source by a budget in items (set_budget; get_usage charts what \
-was spent against it), so only call run_now when the user asks for fresh data. For each new post \
+milliseconds since the Unix epoch. A check is billed to the user's Apify account (about $0.001 a \
+lead with nothing new, $0.002 a post), so only call run_now when the user asks for fresh data. \
+For each new post \
 or comment, the app has Claude Code write a proposal (list_proposals): only what you propose, for \
 a post the reaction it suggests and at most one thing more, a repost or one of three comments; \
 for a comment, three replies. The user reviews each activity (review): the post or comment, \
@@ -418,16 +419,6 @@ pub struct EffortArgs {
 pub struct DailyLimitArgs {
     /// The most proposals of one lead that go out a day, 1 to 50; null for no limit.
     pub limit: Option<u32>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct BudgetArgs {
-    /// "posts" or "comments".
-    pub source: Source,
-    /// The most items one run may collect from that source across every lead, 1 to 10,000.
-    /// About $2 per 1,000.
-    pub items: u32,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1351,7 +1342,7 @@ impl Server {
     }
 
     #[tool(
-        description = "What runs spent on Apify, per source (posts, comments) and day, oldest first: `used` items returned and billed, `budget` items allowed that day (the budget per run times the scheduled runs a day; 0 while a source is off), `demand` items the runs would have returned without a budget (estimated when a run was cut short), and `costUsd` as Apify charged. Demand above budget means leads' activity is being missed; suggest raising the budget with set_budget."
+        description = "What runs spent on Apify, day by day, oldest first, today last: `runs` is what Apify charged each day for checking leads (`spentUsd`), against `budgetUsd`, what all runs together may spend a day as set now (set_daily_budget); `research` is the profiles you researched each day, which the daily budget does not cover. A day spent up to its budget left some leads unchecked until the next day."
     )]
     async fn get_usage(
         &self,
@@ -1480,19 +1471,6 @@ impl Server {
                 args.proposal_id
             )),
         }
-    }
-
-    #[tool(
-        description = "Sets the budget of a source (posts or comments): the most items one run may collect from it across every lead, enforced by Apify, from the next run on. Each item is billed (about $2 per 1,000), so only when the user asks."
-    )]
-    async fn set_budget(
-        &self,
-        Parameters(args): Parameters<BudgetArgs>,
-    ) -> Result<Json<Done>, String> {
-        self.state
-            .set_budget(args.source, args.items)
-            .map_err(message)?;
-        Ok(done("Saved."))
     }
 
     #[tool(
@@ -2374,7 +2352,6 @@ mod tests {
             "set_advanced",
             "set_auto_run",
             "get_proposal_transcript",
-            "set_budget",
             "set_daily_budget",
             "set_priority_tags",
             "set_daily_limit",

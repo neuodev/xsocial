@@ -136,6 +136,19 @@ impl<'a> Scrapes<'a> {
         Ok(())
     }
 
+    /// What each scrape started at or after `since` (milliseconds) was charged, as (when it
+    /// started, US dollars), oldest first; scrapes without a cost are left out.
+    pub fn charges_since(&self, since: i64) -> rusqlite::Result<Vec<(i64, f64)>> {
+        let connection = self.db.connection();
+        let mut statement = connection.prepare(
+            "SELECT started_at, cost_usd FROM scrapes
+             WHERE started_at >= ?1 AND cost_usd IS NOT NULL
+             ORDER BY started_at, rowid",
+        )?;
+        let rows = statement.query_map([since], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect()
+    }
+
     /// What Apify charged for the scrapes started since `since`, in US dollars: what runs have
     /// spent of the day's budget, given the day's start. 0 when none was charged.
     pub fn spent_since(&self, since: i64) -> rusqlite::Result<f64> {

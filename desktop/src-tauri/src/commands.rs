@@ -29,7 +29,7 @@ use crate::models::messages::Message;
 use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Status as ProposalStatus};
 use crate::models::refs::Ref;
-use crate::models::scrapes::{Scrape, Source};
+use crate::models::scrapes::Scrape;
 // Publora's LinkedIn connection, renamed apart from MCP's `Connection` above.
 use crate::images::Sent;
 use crate::models::schedules::Status as ScheduleStatus;
@@ -447,12 +447,6 @@ pub async fn proposal_transcript(
 #[tauri::command]
 pub async fn set_daily_limit(state: State<'_, Arc<AppState>>, limit: Option<u32>) -> Result<()> {
     state.set_daily_limit(limit)
-}
-
-/// Sets a source's budget: the most items one run may collect across every lead.
-#[tauri::command]
-pub async fn set_budget(state: State<'_, Arc<AppState>>, source: Source, items: u32) -> Result<()> {
-    state.set_budget(source, items)
 }
 
 /// Sets what all runs together may spend on Apify a day, in US cents: 200 for $2.00.

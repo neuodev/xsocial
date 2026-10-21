@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::Database;
 use crate::models::activities::Importance;
-use crate::models::scrapes::Source;
 use crate::models::text_enum;
 
 /// A setting's key in the table.
@@ -19,8 +18,6 @@ enum Setting {
     PubloraPlatform,
     Instructions,
     CollectComments,
-    PostsBudget,
-    CommentsBudget,
     AutoReact,
     AutoRepost,
     Advanced,
@@ -42,8 +39,6 @@ text_enum!(Setting {
     PubloraPlatform => "publora-platform",
     Instructions => "instructions",
     CollectComments => "collect-comments",
-    PostsBudget => "posts-budget",
-    CommentsBudget => "comments-budget",
     AutoReact => "auto-react",
     AutoRepost => "auto-repost",
     Advanced => "advanced",
@@ -147,14 +142,6 @@ pub struct Engine {
 
 /// The most proposals of one lead the user may let go out a day.
 pub const MAX_DAILY_LIMIT: u32 = 50;
-
-/// The items one run may collect from one source until the user sets another budget: 100 posts
-/// is about $0.20, so two runs a day for a month come to about $12, inside Apify's Starter plan.
-pub const DEFAULT_BUDGET: u32 = 100;
-
-/// The largest budget the user may set: 10,000 items, about $20 for a single run, so a typo
-/// cannot spend a month's credit at once.
-pub const MAX_BUDGET: u32 = 10_000;
 
 /// What all runs may spend on Apify a day until the user sets another daily budget, in US
 /// cents: $2.00. Checking a lead costs $0.001 when it posted nothing new and $0.002 a post, so
@@ -365,20 +352,6 @@ impl<'a> Settings<'a> {
         }
     }
 
-    /// The most items one run may collect from `source`, across every lead: [`DEFAULT_BUDGET`]
-    /// until the user sets one. A saved value that is not a number reads as the default.
-    pub fn budget(&self, source: Source) -> rusqlite::Result<u32> {
-        let saved = self.get(budget_key(source))?;
-        Ok(saved
-            .and_then(|value| value.parse().ok())
-            .unwrap_or(DEFAULT_BUDGET))
-    }
-
-    /// Saves the budget of `source`; the caller checks it is within 1 and [`MAX_BUDGET`].
-    pub fn set_budget(&self, source: Source, items: u32) -> rusqlite::Result<()> {
-        self.set(budget_key(source), &items.to_string())
-    }
-
     /// What all runs together may spend on Apify a day, in US cents: [`DEFAULT_DAILY_BUDGET_CENTS`]
     /// until the user sets one. The table's CHECK keeps a saved value digits only; one too large
     /// for a number reads as the default.
@@ -474,32 +447,6 @@ impl<'a> Settings<'a> {
     }
 }
 
-// The setting holding a source's budget. Reactions are no longer collected, so they share the
-// comments' budget rather than having a key of their own.
-fn budget_key(source: Source) -> Setting {
-    match source {
-        Source::Posts => Setting::PostsBudget,
-        Source::Comments | Source::Reactions => Setting::CommentsBudget,
-    }
-}
-
-/// Why `items` cannot be a run's budget, or `None` when it can.
-///
-/// | items  | result                      |
-/// | ------ | --------------------------- |
-/// | 100    | `None`                      |
-/// | 0      | at least 1                  |
-/// | 10,001 | at most 10,000              |
-pub fn check_budget(items: u32) -> Option<String> {
-    if items == 0 {
-        return Some("a budget is at least 1 item".to_string());
-    }
-    if items > MAX_BUDGET {
-        return Some(format!("a budget is at most {MAX_BUDGET} items per run"));
-    }
-    None
-}
-
 /// Why `cents` cannot be the daily budget, or `None` when it can.
 ///
 /// | cents | result                 |
@@ -592,12 +539,8 @@ pub fn hint(secret: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        DEFAULT_BUDGET, check_apify_token, check_budget, check_daily_budget, check_daily_limit,
-        hint,
-    };
+    use super::{check_apify_token, check_daily_budget, check_daily_limit, hint};
     use crate::db::Database;
-    use crate::models::scrapes::Source;
 
     // Nothing described at first; saved trimmed, all three at once; a blank one clears its own.
     #[test]
@@ -715,30 +658,6 @@ mod tests {
 
         db.settings().set_scheduling(true).unwrap();
         assert!(db.settings().scheduling().unwrap());
-    }
-
-    #[test]
-    fn keeps_a_budget_per_source() {
-        let db = Database::open_in_memory().unwrap();
-        assert_eq!(db.settings().budget(Source::Posts).unwrap(), DEFAULT_BUDGET);
-        assert_eq!(
-            db.settings().budget(Source::Comments).unwrap(),
-            DEFAULT_BUDGET
-        );
-
-        db.settings().set_budget(Source::Posts, 250).unwrap();
-        db.settings().set_budget(Source::Comments, 40).unwrap();
-
-        assert_eq!(db.settings().budget(Source::Posts).unwrap(), 250);
-        assert_eq!(db.settings().budget(Source::Comments).unwrap(), 40);
-    }
-
-    #[test]
-    fn refuses_a_budget_out_of_bounds() {
-        assert_eq!(check_budget(1), None);
-        assert_eq!(check_budget(10_000), None);
-        assert!(check_budget(0).is_some());
-        assert!(check_budget(10_001).is_some());
     }
 
     #[test]

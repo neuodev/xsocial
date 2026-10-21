@@ -13,6 +13,7 @@ import { ChromeExtension } from "@/components/settings/extension";
 import { Importance } from "@/components/settings/importance";
 import { Instructions } from "@/components/settings/instructions";
 import { Knowledge } from "@/components/settings/knowledge";
+import { Priority } from "@/components/settings/priority";
 import { Publishing } from "@/components/settings/publishing";
 import { NoMatch, SearchBox, SearchContext } from "@/components/settings/search";
 import { Secret } from "@/components/settings/secret";
@@ -39,6 +40,7 @@ export function Settings({ status, onChanged }: { status: Loaded<Status>; onChan
 					<Instructions knowledge={knowledge} />
 					<Importance />
 					<Tags />
+					<Priority />
 					<Knowledge knowledge={knowledge} />
 					<Appearance />
 					<ClaudeCode status={status} onChanged={onChanged} />
