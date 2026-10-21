@@ -10,6 +10,8 @@ import {
 	YAxis,
 } from "recharts";
 
+import { COLORS, DOTS, type Tone } from "@/tones";
+
 // One line on a Chart: a value per label, how it is drawn, and its colour token.
 // - `area`: the chart's subject, a line with a soft wash of its colour under it;
 // - `line`: a thin line, such as a limit or something to compare with. Every line is solid:
@@ -18,25 +20,10 @@ export type Series = {
 	name: string;
 	values: readonly number[];
 	style: "area" | "line";
-	tone: "link" | "mute" | "warning" | "error";
+	tone: Tone;
 };
 
-// Each tone's colour, as the theme's CSS variable, so a chart follows light and dark mode.
-const COLORS: Record<Series["tone"], string> = {
-	link: "var(--color-link)",
-	mute: "var(--color-mute)",
-	warning: "var(--color-warning)",
-	error: "var(--color-error)",
-};
-
-const DOTS: Record<Series["tone"], string> = {
-	link: "bg-link",
-	mute: "bg-mute",
-	warning: "bg-warning",
-	error: "bg-error",
-};
-
-const SWATCHES: Record<Series["tone"], string> = {
+const SWATCHES: Record<Tone, string> = {
 	link: "border-link",
 	mute: "border-mute",
 	warning: "border-warning",
@@ -163,17 +150,20 @@ function Legend({ series }: { series: readonly Series[] }) {
 	);
 }
 
+// What the hover card reads of a series, so `Bars` shows the same card.
+export type Hovered = Pick<Series, "name" | "values" | "tone">;
+
 // The card on hover: the day, then each series' value that day. Read from the series themselves
 // by the hovered day's position, rather than from what Recharts hands over, so its values keep
 // their types. Nothing while nothing is hovered.
-function HoverCard({
+export function HoverCard({
 	active,
 	label,
 	series,
 	labels,
 	format,
 }: Pick<TooltipContentProps<number, string>, "active" | "label"> & {
-	series: readonly Series[];
+	series: readonly Hovered[];
 	labels: readonly string[];
 	format: (value: number) => string;
 }) {
@@ -197,7 +187,7 @@ function Value({
 	value,
 	format,
 }: {
-	line: Series;
+	line: Hovered;
 	value: number | undefined;
 	format: (value: number) => string;
 }) {
