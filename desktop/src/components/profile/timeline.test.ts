@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Response } from "@/api";
-import { olderText, responseVerb } from "@/components/profile/timeline";
+import { responseVerb } from "@/components/profile/timeline";
 
 const fields = {
 	id: "r1",
@@ -24,12 +24,5 @@ describe("responseVerb", () => {
 	];
 	it.each(cases)("says %j as %j", (response, verb) => {
 		expect(responseVerb(response)).toBe(verb);
-	});
-});
-
-describe("olderText", () => {
-	it("says how many older activities are left out", () => {
-		expect(olderText(1)).toBe("Showing the latest 50; 1 older activity is not shown.");
-		expect(olderText(1200)).toBe("Showing the latest 50; 1,200 older activities are not shown.");
 	});
 });

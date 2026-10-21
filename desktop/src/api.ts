@@ -3,6 +3,7 @@ import {
 	ActivityCardSchema,
 	ActivitySchema,
 	type ByHand,
+	CardPageSchema,
 	ChatSchema,
 	ChatViewSchema,
 	EngagementSchema,
@@ -14,7 +15,6 @@ import {
 	type ProposalStatus,
 	type Reaction,
 	RefSchema,
-	ReviewPageSchema,
 	SchedulePageSchema,
 	type ScheduleStatus,
 	safeAsync,
@@ -236,9 +236,6 @@ const ProfileSchema = z.strictObject({
 	),
 	// What Apify charged for checking it, in US dollars, over how many checks.
 	cost: z.strictObject({ usd: z.number(), checks: z.int() }),
-	// Its activities, the latest done first, at most 50; `older` counts the rest.
-	timeline: z.array(ActivityCardSchema),
-	older: z.int(),
 });
 
 export type Profile = z.infer<typeof ProfileSchema>;
@@ -771,6 +768,10 @@ export const api = {
 		call(LeadPageSchema, "list_leads", { query: { ...query, order: "run" } }),
 	// A lead's profile page, removed or not; refused for an unknown id.
 	leadProfile: (id: string) => call(ProfileSchema, "lead_profile", { id }),
+	// A page of a lead's activities, the latest done first, each as the review shows it, from the
+	// activity `from` on: the previous page's `next`, or null for the first (hooks/pages.ts).
+	leadActivities: (id: string, from: string | null) =>
+		call(CardPageSchema, "lead_activities", { id, from }),
 	// How many leads match `search` in each tier and band: the Leads screen's tabs.
 	countLeads: (search: string) => call(LeadCountsSchema, "count_leads", { query: { search } }),
 	addLeads: (text: string) => call(AddedSchema, "add_leads", { text }),
@@ -887,7 +888,7 @@ export const api = {
 	// A page of the lead activities waiting for review, the most important first, each with its
 	// proposal, schedules and engagements, from the activity `from` on: the previous page's
 	// `next`, or null for the first page (hooks/pages.ts).
-	review: (from: string | null) => call(ReviewPageSchema, "review", { from }),
+	review: (from: string | null) => call(CardPageSchema, "review", { from }),
 	// Schedules the engagement the user chose for an activity, paced in the queue, or sent at once
 	// with `now`.
 	scheduleEngagement: (request: { activityId: string; engage: Engage; now: boolean }) =>

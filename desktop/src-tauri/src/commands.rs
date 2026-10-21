@@ -39,8 +39,8 @@ use crate::models::tags::Tag;
 use crate::profile::Profile;
 use crate::publora::Connection as Linkedin;
 use crate::state::{
-    ActivityCard, Added, Analytics, AppState, ChatView, CheckPage, Engage, Error, MessageImage,
-    ProposalCard, ProposalPage, ReviewPage, RunDetails, RunPage, SchedulePage, Status, Usage,
+    ActivityCard, Added, Analytics, AppState, CardPage, ChatView, CheckPage, Engage, Error,
+    MessageImage, ProposalCard, ProposalPage, RunDetails, RunPage, SchedulePage, Status, Usage,
     Writing,
 };
 use crate::transcript::Transcript;
@@ -219,10 +219,24 @@ pub async fn list_leads(
 }
 
 /// A lead's profile page: where it stands, what it did and how it answered, its activity over a
-/// year and by importance, what it cost, and its latest activities.
+/// year and by importance, and what it cost.
 #[tauri::command]
 pub async fn lead_profile(state: State<'_, Arc<AppState>>, id: String) -> Result<Profile> {
     state.lead_profile(&id)
+}
+
+/// How many activities a page of a lead's profile holds: each card is tall, so a few screens.
+const LEAD_ACTIVITIES_PAGE: u32 = 20;
+
+/// A page of a lead's activities, the latest done first, each as the review shows it, from the
+/// activity `from` on (the previous page's `next`; the latest when null).
+#[tauri::command]
+pub async fn lead_activities(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+    from: Option<String>,
+) -> Result<CardPage> {
+    state.lead_activities(&id, from.as_deref(), LEAD_ACTIVITIES_PAGE)
 }
 
 /// How many leads match a search in each tier and band of importance: the Leads screen's tabs.
@@ -449,7 +463,7 @@ const REVIEW_PAGE: u32 = 20;
 /// with its proposal, schedules and engagements, from the activity `from` on (the previous page's
 /// `next`; the first when null).
 #[tauri::command]
-pub async fn review(state: State<'_, Arc<AppState>>, from: Option<String>) -> Result<ReviewPage> {
+pub async fn review(state: State<'_, Arc<AppState>>, from: Option<String>) -> Result<CardPage> {
     state.review(from.as_deref(), REVIEW_PAGE)
 }
 

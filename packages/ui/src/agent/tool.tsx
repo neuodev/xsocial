@@ -13,6 +13,7 @@ const LABELS = new Map([
 	["remove_lead", "Removed a lead"],
 	["get_activity", "Read the activity"],
 	["get_activity_item", "Read an activity in full"],
+	["list_lead_activities", "Read a lead's activities"],
 	["list_runs", "Read the runs"],
 	["get_run", "Read a run"],
 	["list_run_checks", "Read a run's checks"],

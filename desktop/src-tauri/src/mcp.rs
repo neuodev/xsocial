@@ -48,8 +48,8 @@ use crate::publora::Connection as Linkedin;
 use crate::research::{Plan, Researched, Within as Period};
 use crate::search;
 use crate::state::{
-    ActivityCard, Added, Analytics, AppState, BlockedAdded, ChatView, CheckPage, Engage, Error,
-    LeadViews, MessageImage, Notified, ProposalCard, ProposalPage, ReviewPage, RunDetails, RunPage,
+    ActivityCard, Added, Analytics, AppState, BlockedAdded, CardPage, ChatView, CheckPage, Engage,
+    Error, LeadViews, MessageImage, Notified, ProposalCard, ProposalPage, RunDetails, RunPage,
     SchedulePage, ShownReply, Status, Usage, Viewer, Writing,
 };
 use crate::updates::Update;
@@ -558,6 +558,17 @@ pub struct LeadArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LeadActivitiesArgs {
+    /// The lead's id, from list_leads.
+    pub lead_id: String,
+    /// Where the page starts: the `next` of the previous page. The first page when left out.
+    pub cursor: Option<String>,
+    /// How many to return, at most 100. 50 when left out.
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LeadNoteArgs {
     /// The lead's id, from list_leads.
     pub lead_id: String,
@@ -892,7 +903,7 @@ impl Server {
     }
 
     #[tool(
-        description = "One lead's profile (by its id from list_leads). `standing`: its `tier` and importance `band`, its `place` of `of` in the order the next run checks leads, `checkedAt` and `postedAt` (null off the list). `summary`: its `posts` and `comments` collected; the activities the user `engaged` with and how (`yourComments`, `yourReactions` still standing, `yourReposts`); the lead's own `likes` and `replies` to the user's comments, and how many of those comments it `answered`. `calendar`: its posts and comments by local `days` from `first` (a Sunday, a year back) to `today`, days with none left out. `importance`: its posts and comments by importance (`high`, `medium`, `low`, `unjudged`). `paths`: the way its posts and comments went, each with how many `activities` went it: their `level` of importance, what the user did (`you`: `commented`; else `reacted`, a like still standing or a repost; else `nothing`) and, once the user commented, whether the lead liked or replied to it (`they`: `answered` or `unanswered`; null otherwise).`cost`: what Apify charged for checking it (`usd` over `checks`). `timeline`: its activities, the latest first, at most 50, each with its proposal, schedules, the user's engagements and the responses to them; `older` counts the rest."
+        description = "One lead's profile (by its id from list_leads). `standing`: its `tier` and importance `band`, its `place` of `of` in the order the next run checks leads, `checkedAt` and `postedAt` (null off the list). `summary`: its `posts` and `comments` collected; the activities the user `engaged` with and how (`yourComments`, `yourReactions` still standing, `yourReposts`); the lead's own `likes` and `replies` to the user's comments, and how many of those comments it `answered`. `calendar`: its posts and comments by local `days` from `first` (a Sunday, a year back) to `today`, days with none left out. `importance`: its posts and comments by importance (`high`, `medium`, `low`, `unjudged`). `paths`: the way its posts and comments went, each with how many `activities` went it: their `level` of importance, what the user did (`you`: `commented`; else `reacted`, a like still standing or a repost; else `nothing`) and, once the user commented, whether the lead liked or replied to it (`they`: `answered` or `unanswered`; null otherwise).`cost`: what Apify charged for checking it (`usd` over `checks`). Its activities themselves: list_lead_activities."
     )]
     async fn get_lead_profile(
         &self,
@@ -900,6 +911,20 @@ impl Server {
     ) -> Result<Json<Profile>, String> {
         self.state
             .lead_profile(&args.lead_id)
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "One lead's activities (by its id from list_leads), the latest done first, each with its proposal, schedules, the user's engagements and the responses to them, as review shows them. A page at a time: pass a page's `next` as `cursor` for the next one; `next` is null after the last."
+    )]
+    async fn list_lead_activities(
+        &self,
+        Parameters(args): Parameters<LeadActivitiesArgs>,
+    ) -> Result<Json<CardPage>, String> {
+        let limit = args.limit.unwrap_or(50).clamp(1, MAX_PAGE);
+        self.state
+            .lead_activities(&args.lead_id, args.cursor.as_deref(), limit)
             .map(Json)
             .map_err(message)
     }
@@ -1803,7 +1828,7 @@ impl Server {
     async fn review(
         &self,
         Parameters(args): Parameters<CursorArgs>,
-    ) -> Result<Json<ReviewPage>, String> {
+    ) -> Result<Json<CardPage>, String> {
         self.state
             .review(args.cursor.as_deref(), args.limit())
             .map(Json)
@@ -2434,6 +2459,7 @@ mod tests {
             "get_status",
             "list_leads",
             "get_lead_profile",
+            "list_lead_activities",
             "count_leads",
             "find_lead",
             "add_leads",

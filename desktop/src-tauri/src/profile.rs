@@ -17,9 +17,10 @@
 //! - **paths**: the way each post and comment went, from how important it was, to what the user
 //!   did with it (commented; else reacted or reposted; else nothing), to whether the lead liked or
 //!   replied to the user's comment: the profile's flow chart;
-//! - **cost**: what Apify charged for checking them, every check (`Scrapes::lead_charges_since`);
-//! - **timeline**: their activities, each with its proposal, schedules, the user's engagements
-//!   and the responses to them, the latest done first, at most [`TIMELINE`].
+//! - **cost**: what Apify charged for checking them, every check (`Scrapes::lead_charges_since`).
+//!
+//! Their activities themselves, each with its proposal, schedules, the user's engagements and
+//! the responses to them, come a page at a time (`AppState::lead_activities`).
 //!
 //! Pure: the lead's cards, its place in the order, its charges, today and the time zone come in
 //! as values, so each count is a test.
@@ -44,9 +45,6 @@ use crate::state::ActivityCard;
 /// draws it.
 pub const WEEKS: u64 = 53;
 
-/// How many activities the timeline holds at most, the latest; `older` says how many more.
-pub const TIMELINE: usize = 50;
-
 /// A lead's profile. See the module's doc for what each part counts.
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -60,9 +58,6 @@ pub struct Profile {
     /// then how the lead answered (see [`paths`]).
     pub paths: Vec<Path>,
     pub cost: Cost,
-    pub timeline: Vec<ActivityCard>,
-    /// Activities older than the timeline's, not in it.
-    pub older: u32,
 }
 
 /// One way a post or comment of the lead's went, and how many went that way: how important
@@ -213,18 +208,16 @@ pub struct Facts<'a> {
 /// of `today` in `zone`.
 pub fn profile<Tz: TimeZone>(
     lead: Lead,
-    mut cards: Vec<ActivityCard>,
+    cards: &[ActivityCard],
     facts: &Facts,
     today: NaiveDate,
     zone: &Tz,
 ) -> Profile {
-    let summary = summary(&cards);
-    let calendar = calendar(&cards, today, zone);
-    let importance = importance(&cards);
-    let paths = paths(&cards);
+    let summary = summary(cards);
+    let calendar = calendar(cards, today, zone);
+    let importance = importance(cards);
+    let paths = paths(cards);
     let standing = standing(&lead.id, facts.ranked, facts.candidate);
-    let older = count(cards.len().saturating_sub(TIMELINE));
-    cards.truncate(TIMELINE);
     Profile {
         lead,
         standing,
@@ -236,8 +229,6 @@ pub fn profile<Tz: TimeZone>(
             usd: facts.charges.iter().map(|charge| charge.usd).sum(),
             checks: count(facts.charges.len()),
         },
-        timeline: cards,
-        older,
     }
 }
 
@@ -774,8 +765,8 @@ mod tests {
     }
 
     #[test]
-    fn keeps_the_latest_activities_and_counts_the_older_ones() {
-        let cards: Vec<ActivityCard> = (0..TIMELINE + 3)
+    fn counts_every_activity_and_adds_up_the_cost() {
+        let cards: Vec<ActivityCard> = (0..53)
             .map(|n| card(&format!("p{n}"), Kind::Post, 1))
             .collect();
         let lead = Lead {
@@ -806,13 +797,8 @@ mod tests {
             charges: &charges,
         };
 
-        let drawn = profile(lead, cards, &facts, date(2026, 10, 21), &zone());
+        let drawn = profile(lead, &cards, &facts, date(2026, 10, 21), &zone());
 
-        assert_eq!((drawn.timeline.len(), drawn.older), (TIMELINE, 3));
-        assert_eq!(
-            drawn.timeline.first().map(|card| card.activity.id.as_str()),
-            Some("p0")
-        );
         assert_eq!(drawn.summary.posts, 53, "counted over every activity");
         assert_eq!(
             drawn.cost,

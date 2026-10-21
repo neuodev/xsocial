@@ -330,11 +330,12 @@ pub struct ProposalCard {
     pub activity: Option<Activity>,
 }
 
-/// A page of the activities to review, and the activity the next page starts at (its id, to pass
-/// back as where to start); `None` after the last page.
+/// A page of activities as the review shows them ([`ActivityCard`]), those to review or one
+/// lead's, and the activity the next page starts at (its id, to pass back as where to start);
+/// `None` after the last page.
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct ReviewPage {
+pub struct CardPage {
     pub activities: Vec<ActivityCard>,
     pub next: Option<String>,
 }
@@ -748,7 +749,25 @@ impl AppState {
             charges: &charges,
         };
         let today = Local::now().date_naive();
-        Ok(profile::profile(lead, cards, &facts, today, &Local))
+        Ok(profile::profile(lead, &cards, &facts, today, &Local))
+    }
+
+    /// A page of a lead's activities, the latest done first, each as the review shows it: up to
+    /// `limit`, from the activity `from` on (the latest when `None`), with the one the next page
+    /// starts at (models::activities::Activities::for_lead_page). Whether or not the lead is
+    /// still on the list.
+    pub fn lead_activities(
+        &self,
+        lead_id: &str,
+        from: Option<&str>,
+        limit: u32,
+    ) -> Result<CardPage, Error> {
+        let (activities, next) = self.db.activities().for_lead_page(lead_id, from, limit)?;
+        let activities = activities
+            .into_iter()
+            .map(|activity| self.card(activity))
+            .collect::<Result<_, Error>>()?;
+        Ok(CardPage { activities, next })
     }
 
     /// Adds every profile in `text`: one per line, or separated by spaces or commas, as pasted
@@ -1936,13 +1955,13 @@ impl AppState {
     /// activity leaves the list once settled ([`Self::settle_activity`]). A page at a time: up
     /// to `limit`, from the activity `from` on (the first when `None`), with the one the next
     /// page starts at (models::activities::Activities::to_review_page).
-    pub fn review(&self, from: Option<&str>, limit: u32) -> Result<ReviewPage, Error> {
+    pub fn review(&self, from: Option<&str>, limit: u32) -> Result<CardPage, Error> {
         let (activities, next) = self.db.activities().to_review_page(from, limit)?;
         let activities = activities
             .into_iter()
             .map(|activity| self.card(activity))
             .collect::<Result<_, Error>>()?;
-        Ok(ReviewPage { activities, next })
+        Ok(CardPage { activities, next })
     }
 
     /// One activity as the review shows it ([`ActivityCard`]); refused for an unknown id.
