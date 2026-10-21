@@ -1,21 +1,27 @@
 import type { ReactNode } from "react";
 
-// A screen's frame: a Geist Mono eyebrow and a tight heading over its content, centred at a
-// readable width.
+// A screen's frame: a tight heading, under a Geist Mono eyebrow when given, over its content,
+// centred at a readable width.
 export function Page({
 	eyebrow,
 	title,
 	children,
 }: {
-	eyebrow: string;
+	eyebrow?: string;
 	title: string;
 	children: ReactNode;
 }) {
 	return (
 		<main className="mx-auto w-full max-w-3xl px-6 py-10">
-			<p className="font-mono text-eyebrow text-mute uppercase">{eyebrow}</p>
-			<h1 className="mt-2 text-heading-lg text-ink">{title}</h1>
+			<Eyebrow eyebrow={eyebrow} />
+			<h1 className="text-heading-lg text-ink">{title}</h1>
 			<div className="mt-8 flex flex-col gap-4">{children}</div>
 		</main>
 	);
+}
+
+// The line over the heading; nothing for a screen without one.
+function Eyebrow({ eyebrow }: { eyebrow: string | undefined }) {
+	if (eyebrow === undefined) return null;
+	return <p className="mb-2 font-mono text-eyebrow text-mute uppercase">{eyebrow}</p>;
 }

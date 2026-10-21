@@ -152,6 +152,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::leads,
+            commands::list_leads,
             commands::add_leads,
             commands::remove_lead,
             commands::remove_leads,

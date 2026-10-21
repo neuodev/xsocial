@@ -42,7 +42,7 @@ use crate::state::{
 };
 use crate::transcript::Transcript;
 use crate::updates::Update;
-use crate::{agent, channel, claude};
+use crate::{agent, channel, claude, search};
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -198,6 +198,16 @@ const RECENT_RUNS: u32 = 20;
 #[tauri::command]
 pub async fn leads(state: State<'_, Arc<AppState>>) -> Result<Vec<Lead>> {
     state.leads()
+}
+
+/// One page of the leads matching a search (src/search.rs): the Leads screen loads it a page at
+/// a time as the list scrolls, as `list_leads` serves Claude and the Chrome extension.
+#[tauri::command]
+pub async fn list_leads(
+    state: State<'_, Arc<AppState>>,
+    query: search::Query,
+) -> Result<search::Page> {
+    state.list_leads(&query)
 }
 
 #[tauri::command]

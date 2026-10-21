@@ -33,6 +33,7 @@ export { Pill } from "@/pill";
 export { countsLine, PostCard } from "@/post";
 export { REACTION_LOOKS } from "@/reaction";
 export { type Option, Select } from "@/select";
+export { Sentinel } from "@/sentinel";
 export { Skeleton } from "@/skeleton";
 export { Switch } from "@/switch";
 export { ago } from "@/time";
