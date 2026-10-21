@@ -1,30 +1,43 @@
-import { Clamped, REACTION_LOOKS } from "@xsocial/ui";
+import { Clamped, REACTION_LOOKS, Skeleton } from "@xsocial/ui";
 import { MessageCircleReply, ThumbsUp } from "lucide-react";
 import type { ReactNode } from "react";
 
-import type { ActivityCard as Card, Response } from "@/api";
+import { api, type ActivityCard as Card, type Response } from "@/api";
 import { Section } from "@/components/analytics/section";
+import { More } from "@/components/common/more";
+import { Unavailable } from "@/components/common/unavailable";
 import { ActivityCard } from "@/components/feed/activity";
 import { Engaged } from "@/components/feed/engaged";
-import { ago, count, date } from "@/format";
+import { ago, date } from "@/format";
+import type { Loaded } from "@/hooks/command";
+import { type Pages, usePages } from "@/hooks/pages";
 
 // A lead's activities, the latest done first, each as the feed shows it, then your engagements
-// with it on LinkedIn and the responses to them. At most the latest 50; a line under them says
-// how many older ones there are.
-export function Timeline({ cards, older }: { cards: Card[]; older: number }) {
+// with it on LinkedIn and the responses to them; a page at a time as the list scrolls
+// (hooks/pages.ts).
+export function Timeline({ leadId }: { leadId: string }) {
+	const [cards, more] = usePages(
+		async (from) => {
+			const page = await api.leadActivities(leadId, from);
+			return { items: page.activities, next: page.next, total: null };
+		},
+		leadId,
+		(card) => card.activity.id,
+	);
 	return (
 		<Section
 			title="Activities"
 			help="The latest first, each with your engagements and the responses to them."
 		>
-			<Cards cards={cards} />
-			<Older older={older} />
+			<Cards cards={cards} onMore={more} />
 		</Section>
 	);
 }
 
-function Cards({ cards }: { cards: Card[] }) {
-	if (cards.length === 0) {
+function Cards({ cards, onMore }: { cards: Loaded<Pages<Card>>; onMore: (from: string) => void }) {
+	if (cards.state === "loading") return <CardsSkeleton />;
+	if (cards.state === "failed") return <Unavailable what="their activities" />;
+	if (cards.data.items.length === 0) {
 		return (
 			<p className="py-6 text-center text-body-md text-mute">
 				Nothing of theirs collected yet. Their activities show here after a run checks them.
@@ -33,9 +46,22 @@ function Cards({ cards }: { cards: Card[] }) {
 	}
 	return (
 		<div className="flex flex-col gap-4">
-			{cards.map((card) => (
+			{cards.data.items.map((card) => (
 				<TimelineCard key={card.activity.id} card={card} />
 			))}
+			<More next={cards.data.next} onMore={onMore}>
+				<CardsSkeleton />
+			</More>
+		</div>
+	);
+}
+
+// Two cards in the shape of activities.
+function CardsSkeleton() {
+	return (
+		<div className="flex flex-col gap-4">
+			<Skeleton className="h-40 w-full rounded-md" label="Loading their activities" />
+			<Skeleton className="h-40 w-full rounded-md" />
 		</div>
 	);
 }
@@ -128,17 +154,4 @@ function ResponseIcon({ response }: { response: Response }) {
 function ReplyText({ response }: { response: Response }) {
 	if (response.part !== "reply") return null;
 	return <Clamped text={response.text} lines={3} className="text-body-md text-body" />;
-}
-
-// The line under the timeline when it leaves older activities out; nothing when it does not.
-function Older({ older }: { older: number }) {
-	if (older === 0) return null;
-	return <p className="text-center text-body-sm text-mute">{olderText(older)}</p>;
-}
-
-// 1 → "Showing the latest 50; 1 older activity is not shown."; 12 → "…; 12 older activities are
-// not shown."
-export function olderText(older: number): string {
-	if (older === 1) return "Showing the latest 50; 1 older activity is not shown.";
-	return `Showing the latest 50; ${count(older)} older activities are not shown.`;
 }

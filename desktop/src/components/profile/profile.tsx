@@ -71,7 +71,7 @@ function Back({ onBack }: { onBack: () => void }) {
 function Body({ profile }: { profile: Loaded<Profile> }) {
 	if (profile.state === "loading") return <ProfileSkeleton />;
 	if (profile.state === "failed") return <Unavailable what="this lead" />;
-	const { lead, standing, calendar, importance, timeline, older } = profile.data;
+	const { lead, standing, calendar, importance } = profile.data;
 	return (
 		<>
 			<Who lead={lead} />
@@ -79,7 +79,7 @@ function Body({ profile }: { profile: Loaded<Profile> }) {
 			<Year calendar={calendar} />
 			<Weight importance={importance} />
 			<Together profile={profile.data} />
-			<Timeline cards={timeline} older={older} />
+			<Timeline leadId={lead.id} />
 		</>
 	);
 }

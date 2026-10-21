@@ -1,6 +1,7 @@
 import {
 	type ActivityCard,
 	ActivityCardSchema,
+	CardPageSchema,
 	type Chat,
 	ChatSchema,
 	type ChatView,
@@ -12,7 +13,6 @@ import {
 	ProposalCardSchema,
 	type Ref,
 	RefSchema,
-	ReviewPageSchema,
 } from "@xsocial/common";
 import { z } from "zod";
 
@@ -162,7 +162,7 @@ const ViewersSchema = z.strictObject({ leads: z.array(LeadViewsSchema) });
 const RefsSchema = z.strictObject({ refs: z.array(RefSchema) });
 
 // The review tools' results, mirroring `Review` (activities_for_comments) and `Recorded` in
-// src-tauri/src/mcp.rs; review itself answers a page (ReviewPageSchema). An
+// src-tauri/src/mcp.rs; review itself answers a page (CardPageSchema). An
 // activity card (the activity, its proposal, schedules, engagements and responses) is the very
 // JSON the window reads, so its schema is shared (@xsocial/common).
 const ReviewSchema = z.strictObject({ activities: z.array(ActivityCardSchema) });
@@ -348,10 +348,10 @@ export function connect(): Desktop {
 		return answer.structuredContent;
 	}
 
-	// Every activity to review from `cursor` on, following the review's pages (`ReviewPage` in
+	// Every activity to review from `cursor` on, following the review's pages (`CardPage` in
 	// src-tauri/src/state.rs) to the last, 100 at a time: the panel shows them all.
 	async function reviewFrom(cursor: string | null): Promise<ActivityCard[]> {
-		const page = ReviewPageSchema.parse(await call("review", { cursor, limit: 100 }));
+		const page = CardPageSchema.parse(await call("review", { cursor, limit: 100 }));
 		if (page.next === null) return page.activities;
 		return [...page.activities, ...(await reviewFrom(page.next))];
 	}

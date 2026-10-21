@@ -69,10 +69,10 @@ export const ActivityCardSchema = z.strictObject({
 
 export type ActivityCard = z.infer<typeof ActivityCardSchema>;
 
-// A page of the activities to review, the most important first, and the activity the next page
-// starts at, to pass back; null after the last. Mirrors `ReviewPage` in src-tauri/src/state.rs,
-// which the window's command and MCP's review answer alike.
-export const ReviewPageSchema = z.strictObject({
+// A page of activity cards, those to review or one lead's, and the activity the next page starts
+// at, to pass back; null after the last. Mirrors `CardPage` in src-tauri/src/state.rs, which the
+// window's commands and MCP's tools answer alike.
+export const CardPageSchema = z.strictObject({
 	activities: z.array(ActivityCardSchema),
 	next: z.string().nullable(),
 });

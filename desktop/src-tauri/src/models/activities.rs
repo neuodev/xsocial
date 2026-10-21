@@ -697,6 +697,42 @@ impl<'a> Activities<'a> {
         rows.collect()
     }
 
+    /// A page of [`Self::for_lead`]: up to `limit`, from the activity `from` on (the latest when
+    /// `None`), and the activity the next page starts at; `None` after the last. Paged by an
+    /// activity rather than an offset, as `Proposals::page`; an unknown `from` gives an empty
+    /// page. The order is one key, ascending, compared as one row value: the time and the row,
+    /// negated so that the latest comes first.
+    pub fn for_lead_page(
+        &self,
+        lead_id: &str,
+        from: Option<&str>,
+        limit: u32,
+    ) -> rusqlite::Result<(Vec<Activity>, Option<String>)> {
+        let key = |table: &str| {
+            format!("-coalesce({table}.occurred_at, {table}.created_at), -{table}.rowid")
+        };
+        let (order, start) = (key("activities"), key("start"));
+        let connection = self.db.connection();
+        let mut statement = connection.prepare(&format!(
+            "{SELECT_ACTIVITY}
+             WHERE activities.lead_id = ?1
+               AND (?2 IS NULL OR ({order}) >= (
+                     SELECT {start} FROM activities AS start WHERE start.id = ?2))
+             ORDER BY {order}
+             LIMIT ?3"
+        ))?;
+        // One more than the page holds: if it comes back, it is where the next page starts.
+        let rows = statement.query_map(
+            params![lead_id, from, limit.saturating_add(1)],
+            Activity::from_row,
+        )?;
+        let mut activities = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        let size = usize::try_from(limit).unwrap_or(usize::MAX);
+        let next = activities.get(size).map(|activity| activity.id.clone());
+        activities.truncate(size);
+        Ok((activities, next))
+    }
+
     /// The activity with this id, as the feed shows it, whether or not its lead is still on the
     /// list; `None` for an unknown id.
     pub fn get(&self, id: &str) -> rusqlite::Result<Option<Activity>> {
@@ -837,6 +873,16 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["later", "earlier"]
         );
+
+        // A page at a time, in the same order.
+        let (first, next) = db.activities().for_lead_page(&jane, None, 1).unwrap();
+        assert_eq!(first[0].id, janes[0].id);
+        assert_eq!(next.as_deref(), Some(janes[1].id.as_str()));
+        let (second, next) = db
+            .activities()
+            .for_lead_page(&jane, Some(&janes[1].id), 1)
+            .unwrap();
+        assert_eq!((second[0].id.as_str(), next), (janes[1].id.as_str(), None));
     }
 
     #[test]

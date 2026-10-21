@@ -156,6 +156,7 @@ pub fn run() {
             commands::list_leads,
             commands::count_leads,
             commands::lead_profile,
+            commands::lead_activities,
             commands::add_leads,
             commands::remove_lead,
             commands::remove_leads,
