@@ -102,6 +102,27 @@ pub fn most_charged(max_items: u32) -> f64 {
     START_USD + (f64::from(max_items) * ITEM_USD).max(NO_RESULT_USD)
 }
 
+/// What a finished scrape was charged, in US dollars, from the `items` its actor returned: its
+/// start, and either each item or, with none, the charge for a profile without results. Apify's
+/// own figure (`said`, the run's `usageTotalUsd`) is taken only when higher: read as the run
+/// ends, it has counted the start but not yet the items, which Apify adds a few seconds later, so
+/// it reads $0.00005 for a run billed $0.00205.
+///
+/// A run that returned nothing is sometimes billed its start alone; it counts here at $0.00105,
+/// $0.001 over, the safe side for the run's budget.
+///
+/// | items | said     | charged                          |
+/// | ----- | -------- | -------------------------------- |
+/// | 1     | $0.00005 | $0.00005 + 1 × $0.002 = $0.00205 |
+/// | 3     | none     | $0.00005 + 3 × $0.002 = $0.00605 |
+/// | 0     | $0       | $0.00005 + $0.001 = $0.00105     |
+/// | 1     | $0.004   | $0.004, Apify's, as it is higher |
+pub fn charged(items: usize, said: Option<f64>) -> f64 {
+    // Priced as the most a scrape asking for exactly that many items can be charged.
+    let priced = most_charged(u32::try_from(items).unwrap_or(u32::MAX));
+    said.map_or(priced, |said| said.max(priced))
+}
+
 /// One item an actor returned, read as an activity, and the lead's name and profile picture if
 /// the item gives them.
 #[derive(Debug, Clone, PartialEq)]
@@ -792,6 +813,19 @@ mod tests {
         assert!(close(most_charged(1), 0.002_05));
         assert!(close(most_charged(15), 0.030_05));
         assert!(close(most_charged(0), 0.001_05));
+    }
+
+    #[test]
+    fn prices_a_scrape_from_what_it_returned_not_apifys_early_figure() {
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+
+        // As the run of Oct 21: one post, and Apify said only the start, or nothing yet.
+        assert!(close(charged(1, Some(0.000_05)), 0.002_05));
+        assert!(close(charged(1, Some(0.0)), 0.002_05));
+        assert!(close(charged(3, None), 0.006_05));
+        assert!(close(charged(0, Some(0.0)), 0.001_05));
+        // Apify's own figure when it has counted more.
+        assert!(close(charged(1, Some(0.004)), 0.004));
     }
 
     #[test]
