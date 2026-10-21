@@ -40,7 +40,7 @@ use crate::profile::Profile;
 use crate::publora::Connection as Linkedin;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, ChatView, Engage, Error, MessageImage, ProposalCard,
-    ProposalPage, ReviewPage, RunDetails, ScheduleCard, Status, Usage, Writing,
+    ProposalPage, ReviewPage, RunDetails, SchedulePage, Status, Usage, Writing,
 };
 use crate::transcript::Transcript;
 use crate::updates::Update;
@@ -449,13 +449,18 @@ pub async fn schedule_engagement(
     state.schedule_engagement(&activity_id, &engage, now).await
 }
 
-/// The schedules in any of `statuses`, each with its activity.
+/// How many schedules a page of the Schedules screen holds.
+const SCHEDULES_PAGE: u32 = 30;
+
+/// A page of the schedules in any of `statuses`, each with its activity, from the schedule `from`
+/// on (the previous page's `next`; the first when null).
 #[tauri::command]
 pub async fn schedules(
     state: State<'_, Arc<AppState>>,
     statuses: Vec<ScheduleStatus>,
-) -> Result<Vec<ScheduleCard>> {
-    state.schedules(&statuses)
+    from: Option<String>,
+) -> Result<SchedulePage> {
+    state.schedules(&statuses, from.as_deref(), SCHEDULES_PAGE)
 }
 
 /// Sends a failed schedule again.

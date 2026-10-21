@@ -45,6 +45,13 @@ export const ScheduleCardSchema = z.strictObject({
 
 export type ScheduleCard = z.infer<typeof ScheduleCardSchema>;
 
+// A page of the schedules in some statuses, and the schedule the next page starts at, to pass
+// back; null after the last. Mirrors `SchedulePage` in src-tauri/src/state.rs.
+export const SchedulePageSchema = z.strictObject({
+	schedules: z.array(ScheduleCardSchema),
+	next: z.string().nullable(),
+});
+
 // A lead's activity as the user reviews it: the post or comment, what Claude proposed for it,
 // what is scheduled for it, what was done on LinkedIn and what people did in answer to the
 // user's comments; mirrors `ActivityCard` in src-tauri/src/state.rs.

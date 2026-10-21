@@ -182,16 +182,43 @@ impl<'a> Schedules<'a> {
     /// | scheduled, sending   | due 10:14, then 10:31                  |
     /// | done                 | sent at 11:00, then 10:40              |
     /// | failed               | failed at 9:15, then yesterday's       |
-    pub fn with_status(&self, statuses: &[Status]) -> rusqlite::Result<Vec<Schedule>> {
+    ///
+    /// A page at a time: up to `limit`, from the schedule `from` on (the first when `None`), and
+    /// the schedule the next page starts at; `None` after the last. Paged by a schedule rather
+    /// than an offset, as `Proposals::page`, compared by its place in the order as it stands; an
+    /// unknown `from` gives an empty page.
+    pub fn page(
+        &self,
+        statuses: &[Status],
+        from: Option<&str>,
+        limit: u32,
+    ) -> rusqlite::Result<(Vec<Schedule>, Option<String>)> {
+        let key = |table: &str| {
+            format!(
+                "CASE WHEN {table}.status IN ('scheduled', 'sending') THEN {table}.due_at
+                     ELSE -{table}.updated_at END,
+                 {table}.rowid"
+            )
+        };
+        let (order, start) = (key("schedules"), key("start"));
         let connection = self.db.connection();
-        let mut statement = connection.prepare(
+        let mut statement = connection.prepare(&format!(
             "SELECT * FROM schedules WHERE status IN (SELECT value FROM json_each(?1))
-             ORDER BY CASE WHEN status IN ('scheduled', 'sending') THEN due_at
-                     ELSE -updated_at END,
-                 rowid",
+               AND (?2 IS NULL OR ({order}) >= (
+                     SELECT {start} FROM schedules AS start WHERE start.id = ?2))
+             ORDER BY {order}
+             LIMIT ?3"
+        ))?;
+        // One more than the page holds: if it comes back, it is where the next page starts.
+        let rows = statement.query_map(
+            params![statuses_json(statuses), from, limit.saturating_add(1)],
+            Schedule::from_row,
         )?;
-        let rows = statement.query_map([statuses_json(statuses)], Schedule::from_row)?;
-        rows.collect()
+        let mut schedules = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        let size = usize::try_from(limit).unwrap_or(usize::MAX);
+        let next = schedules.get(size).map(|schedule| schedule.id.clone());
+        schedules.truncate(size);
+        Ok((schedules, next))
     }
 
     /// How many schedules are in any of `statuses`, e.g. 3 scheduled or sending.
@@ -562,8 +589,9 @@ mod tests {
         db.schedules().cancel(&repost.id).unwrap();
         let ids = |statuses: &[Status]| -> Vec<String> {
             db.schedules()
-                .with_status(statuses)
+                .page(statuses, None, 10)
                 .unwrap()
+                .0
                 .into_iter()
                 .map(|schedule| schedule.id)
                 .collect()
@@ -571,10 +599,18 @@ mod tests {
 
         assert_eq!(
             ids(&[Status::Scheduled, Status::Sending]),
-            [sooner.id, later.id]
+            [sooner.id.clone(), later.id.clone()]
         );
         assert_eq!(ids(&[Status::Cancelled]), [repost.id]);
         assert!(ids(&[]).is_empty());
+
+        // A page at a time, each from where the one before said.
+        let queue = [Status::Scheduled, Status::Sending];
+        let (first, next) = db.schedules().page(&queue, None, 1).unwrap();
+        assert_eq!(first[0].id, sooner.id);
+        assert_eq!(next.as_deref(), Some(later.id.as_str()));
+        let (second, next) = db.schedules().page(&queue, Some(&later.id), 1).unwrap();
+        assert_eq!((second[0].id.as_str(), next), (later.id.as_str(), None));
     }
 
     #[test]
