@@ -15,10 +15,12 @@ export {
 export { AgentIcon, AgentPanel, type AgentState, CLOSED } from "@/agent/panel";
 export { type AgentSource, type Loaded, type Mention, useLoad } from "@/agent/source";
 export { Avatar } from "@/avatar";
+export { Bars, type Column } from "@/bars";
 export { Button, IconButton } from "@/button";
 export { Chart, type Series } from "@/chart";
 export { Clamped } from "@/clamped";
 export { Dialog } from "@/dialog";
+export { Donut, type Slice } from "@/donut";
 export { initials } from "@/initials";
 export { Json } from "@/json";
 export { type Importance, Labels } from "@/labels";
