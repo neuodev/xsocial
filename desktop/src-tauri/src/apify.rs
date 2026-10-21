@@ -83,7 +83,9 @@ pub struct ActorRun {
     pub status: String,
     pub default_dataset_id: String,
     /// What the run cost the account, in US dollars: for a pay-per-event actor like HarvestAPI's,
-    /// the items it was charged for. Apify leaves it out until it has counted.
+    /// the items it was charged for. Apify leaves it out until it has counted, and counts behind:
+    /// as the run ends it holds the start but not yet the items, added a few seconds later
+    /// (sources::charged prices a scrape without relying on it).
     pub usage_total_usd: Option<f64>,
 }
 

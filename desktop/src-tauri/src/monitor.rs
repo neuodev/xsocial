@@ -365,8 +365,9 @@ impl Check {
     }
 
     // One source of the lead: an actor run capped at the plan's items and cost, its items
-    // stored. Returns whether it succeeded and what it cost, in US dollars: what Apify said, or
-    // its most when Apify did not say or the run failed, the safe side for the budget.
+    // stored. Returns whether it succeeded and what it cost, in US dollars: priced from the items
+    // it returned (sources::charged), as Apify's own figure lags behind as the run ends; its most
+    // when the run failed, the safe side for the budget.
     async fn scrape(&self, plan: &Plan) -> (bool, f64) {
         let scrapes = self.db.scrapes();
         let started = scrapes.start_check(&self.run_id, &self.lead.id, plan.source, self.tier);
@@ -394,7 +395,7 @@ impl Check {
                 return (false, plan.most);
             }
         };
-        let cost = finished.cost_usd.unwrap_or(plan.most);
+        let cost = sources::charged(finished.items.len(), finished.cost_usd);
         let _ = scrapes.charge(&scrape.id, cost);
 
         let since = match plan.ask {
