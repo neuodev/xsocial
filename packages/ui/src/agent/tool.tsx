@@ -6,6 +6,7 @@ import { useState } from "react";
 const LABELS = new Map([
 	["get_status", "Checked where things stand"],
 	["list_leads", "Read your leads"],
+	["count_leads", "Counted your leads by tier"],
 	["add_leads", "Added leads"],
 	["remove_lead", "Removed a lead"],
 	["get_activity", "Read the activity"],
@@ -16,6 +17,7 @@ const LABELS = new Map([
 	["set_launch_at_login", "Changed starting at login"],
 	["get_usage", "Read the Apify usage"],
 	["get_coverage", "Read how far the budget goes"],
+	["get_costs", "Read what your leads cost"],
 	["set_collect_comments", "Changed collecting comments"],
 	["set_run_budget", "Changed the budget per run"],
 	["set_priority_tags", "Ranked the tags"],

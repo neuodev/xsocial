@@ -182,6 +182,19 @@ impl<'a> Tags<'a> {
         Ok(true)
     }
 
+    /// The ids of the tags the user ranked ([`Tags::prioritize`]), the highest first: what
+    /// orders the leads with ranked tags on their posts (src/priority.rs). Unranked tags are left
+    /// out.
+    ///
+    /// For Funding ranked 1, Hiring 0 and Event unranked: `["hiring", "funding"]`.
+    pub fn ranked(&self) -> rusqlite::Result<Vec<String>> {
+        let connection = self.db.connection();
+        let mut statement = connection
+            .prepare("SELECT id FROM tags WHERE priority IS NOT NULL ORDER BY priority")?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        rows.collect()
+    }
+
     /// Removes a tag, and takes it off every activity that has it. False for an unknown id.
     pub fn remove(&self, id: &str) -> rusqlite::Result<bool> {
         let changed = self
@@ -394,6 +407,11 @@ mod tests {
                 .unwrap()
         );
         assert_eq!(ranked(), places(Some(1), Some(0), None));
+        // Their ids, the highest first, Event left out.
+        assert_eq!(
+            db.tags().ranked().unwrap(),
+            [hiring.id.clone(), funding.id.clone()]
+        );
 
         // Swapping two places frees them first, so the unique index holds on the way.
         assert!(

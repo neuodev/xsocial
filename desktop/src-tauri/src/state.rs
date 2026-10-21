@@ -53,6 +53,7 @@ use crate::models::tags::{self, Tag};
 use crate::models::viewings::{ProfileView, Viewed};
 use crate::monitor::{Monitor, NotStarted};
 use crate::page::{self, Kept, Page, Pages};
+use crate::priority;
 use crate::publisher::{self, NotSent};
 use crate::publora::{Connection, Publora};
 use crate::report::{self, Report};
@@ -636,11 +637,27 @@ impl AppState {
         Ok(self.db.leads().find(url)?)
     }
 
-    /// A page of the leads on the list that match `query`, oldest first (src/search.rs): only
-    /// some profiles, words, a regular expression, a page at a time. Refused, saying why, for a
-    /// regular expression that does not parse.
+    /// A page of the leads on the list that match `query`, oldest first or in the order a run
+    /// checks them (src/search.rs): only some profiles, words, a regular expression, a tier or a
+    /// band of importance, a page at a time. Refused, saying why, for a regular expression that
+    /// does not parse.
     pub fn list_leads(&self, query: &search::Query) -> Result<search::Page, Error> {
-        search::select(self.db.leads().list()?, query).map_err(Error)
+        search::select(self.db.leads().list()?, &self.ranked()?, query).map_err(Error)
+    }
+
+    /// How many leads match `query` in each tier and band of importance, its own tier and
+    /// importance left aside (src/search.rs): the Leads screen's tabs.
+    pub fn count_leads(&self, query: &search::Query) -> Result<search::Counts, Error> {
+        search::counts(&self.db.leads().list()?, &self.ranked()?, query).map_err(Error)
+    }
+
+    // The leads on the list in the order a run would check them now, with their tiers and bands
+    // (src/priority.rs). About 5 ms for 1,300 leads, so read afresh for each page.
+    fn ranked(&self) -> Result<Vec<priority::Ranked>, Error> {
+        let now = db::now();
+        let candidates = self.db.leads().candidates(now)?;
+        let ranked_tags = self.db.tags().ranked()?;
+        Ok(priority::ranked(candidates, &ranked_tags, now, &Local))
     }
 
     /// Adds every profile in `text`: one per line, or separated by spaces or commas, as pasted

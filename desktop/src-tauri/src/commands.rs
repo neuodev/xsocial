@@ -211,6 +211,15 @@ pub async fn list_leads(
     state.list_leads(&query)
 }
 
+/// How many leads match a search in each tier and band of importance: the Leads screen's tabs.
+#[tauri::command]
+pub async fn count_leads(
+    state: State<'_, Arc<AppState>>,
+    query: search::Query,
+) -> Result<search::Counts> {
+    state.count_leads(&query)
+}
+
 #[tauri::command]
 pub async fn add_leads(state: State<'_, Arc<AppState>>, text: String) -> Result<Added> {
     state.add_leads(&text)

@@ -110,7 +110,7 @@ impl Monitor {
         let started = now();
         let ordered = priority::order(
             self.db.leads().candidates(started)?,
-            &self.ranked_tags()?,
+            &self.db.tags().ranked()?,
             started,
             &Local,
         );
@@ -230,19 +230,6 @@ impl Monitor {
             self.tell(&mut told);
         }
         succeeded
-    }
-
-    // The ids of the tags the user ranked, the highest first.
-    fn ranked_tags(&self) -> rusqlite::Result<Vec<String>> {
-        let mut ranked: Vec<(u32, String)> = self
-            .db
-            .tags()
-            .list()?
-            .into_iter()
-            .filter_map(|tag| Some((tag.priority?, tag.id)))
-            .collect();
-        ranked.sort();
-        Ok(ranked.into_iter().map(|(_, id)| id).collect())
     }
 
     // Tells the window the run changed, at most every TELL_EVERY.
