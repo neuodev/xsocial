@@ -1,8 +1,7 @@
 import { Bars, type Column, Donut, type Slice } from "@xsocial/ui";
 
 import type { LeadsAnalytics } from "@/api";
-import { leadsCount, rate, Section, type TileData, Tiles } from "@/components/analytics/section";
-import { Unengaged } from "@/components/analytics/unengaged";
+import { rate, Section, type TileData, Tiles } from "@/components/analytics/section";
 import { calendarDay, count } from "@/format";
 
 type Funnel = LeadsAnalytics["funnel"];
@@ -11,9 +10,8 @@ type Week = LeadsAnalytics["weeks"][number];
 
 // How the list of leads is doing over the last `days` days (src-tauri/src/analytics/leads.rs):
 // how much of it is active and how much answers the user's comments, side by side; the funnel
-// from the list to the leads that responded; the active leads the user hasn't engaged with, the
-// funnel's biggest drop, by name; and how the list grows week by week. Each section says in a
-// sentence what it shows, with the numbers, and lists how it is counted.
+// from the list to the leads that responded; and how the list grows week by week. Each section
+// says in a sentence what it shows, with the numbers, and lists how it is counted.
 export function Leads({ leads, days }: { leads: LeadsAnalytics; days: number }) {
 	return (
 		<>
@@ -22,7 +20,6 @@ export function Leads({ leads, days }: { leads: LeadsAnalytics; days: number }) 
 				<Responded comments={leads.comments} days={days} />
 			</div>
 			<Steps funnel={leads.funnel} days={days} />
-			<Unengaged leads={leads.unengaged} funnel={leads.funnel} days={days} />
 			<Growth weeks={leads.weeks} listed={leads.funnel.listed} />
 		</>
 	);
@@ -302,6 +299,11 @@ function center(part: number, whole: number, caption: string) {
 	const share = rate(part, whole);
 	if (share === null) return { value: "–", caption };
 	return { value: share, caption };
+}
+
+// A number of leads in words: 1 → "1 lead", 1332 → "1,332 leads".
+function leadsCount(leads: number): string {
+	return plural(leads, "lead", "leads");
 }
 
 function plural(value: number, one: string, many: string): string {
