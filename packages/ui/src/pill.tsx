@@ -28,9 +28,10 @@ export function Pill({
 	);
 }
 
-// The pill's number, in its own colour at 60%, so it reads on the black selected pill and the
-// white one alike; nothing when the pill counts nothing.
+// The pill's number, its thousands grouped as the computer's locale does ("1,332"), in its own
+// colour at 60%, so it reads on the black selected pill and the white one alike; nothing when
+// the pill counts nothing.
 function PillCount({ count }: { count: number | undefined }) {
 	if (count === undefined) return null;
-	return <span className="tabular-nums opacity-60">{count}</span>;
+	return <span className="tabular-nums opacity-60">{count.toLocaleString()}</span>;
 }

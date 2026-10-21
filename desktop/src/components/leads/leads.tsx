@@ -1,12 +1,30 @@
-import { Avatar, Button, IconButton, Page, Sentinel, Skeleton } from "@xsocial/ui";
+import { Avatar, Button, IconButton, Page, Pill, Sentinel, Skeleton } from "@xsocial/ui";
 import { NotebookPen, Search, Trash2 } from "lucide-react";
 import { type FormEvent, useRef, useState } from "react";
 
-import { type Added, api, attempt, type Lead, type LeadPage } from "@/api";
+import {
+	type Added,
+	api,
+	attempt,
+	type Lead,
+	type LeadCounts,
+	type LeadPage,
+	type LeadsQuery,
+} from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { allToggled, pickedAmong, toggled } from "@/components/leads/filter";
 import { LeadNotes } from "@/components/leads/notes";
 import { loadedLeads, nextOffset, PAGE, without } from "@/components/leads/pages";
+import {
+	ALL,
+	bandTabs,
+	noneText,
+	sameTab,
+	type Tab,
+	type TabData,
+	tabDetail,
+	tierTabs,
+} from "@/components/leads/tabs";
 import { count, date, leadLabel, plural } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useSettled } from "@/hooks/settled";
@@ -14,27 +32,107 @@ import { useSettled } from "@/hooks/settled";
 // How long typing must pause before the search is asked of the native side.
 const SETTLE_MS = 300;
 
-// The Leads screen: paste LinkedIn profiles to monitor, find someone among the monitored, pick
-// one or several to remove at once. The list loads a page at a time: the first page of the
-// leads matching the search here, reloaded whenever something changes, and the rest as it
-// scrolls (Monitored).
+// The Leads screen: paste LinkedIn profiles to monitor, find someone among the monitored, open
+// a tier (and a band of importance within it) as a tab, pick one or several to remove at once.
+// The list shows the leads in the order a run checks them, a page at a time: the first page of
+// those matching the search and tab, reloaded whenever something changes, and the rest as it
+// scrolls (Monitored). The tabs' counts follow the search.
 export function Leads() {
-	const [query, setQuery] = useState("");
-	const search = useSettled(query.trim(), SETTLE_MS);
+	const [text, setText] = useState("");
+	const [tab, setTab] = useState<Tab>(ALL);
+	const search = useSettled(text.trim(), SETTLE_MS);
+	const query: LeadsQuery = { search, ...tab };
+	const key = JSON.stringify(query);
 	const [first, reload] = useCommand(
-		() => api.listLeads({ search, offset: 0, limit: PAGE }),
-		search,
+		() => api.listLeads({ ...query, offset: 0, limit: PAGE }),
+		key,
 	);
+	const [counts, recount] = useCommand(() => api.countLeads(search), search);
+
+	function changed() {
+		reload();
+		recount();
+	}
 
 	return (
 		<Page title="Leads">
-			<AddForm onAdded={reload} />
+			<AddForm onAdded={changed} />
 			<div className="flex flex-col gap-3">
-				<SearchBox query={query} onChange={setQuery} />
-				<LeadList first={first} search={search} onRemoved={reload} />
+				<SearchBox text={text} onChange={setText} />
+				<Tabs counts={counts} open={tab} onOpen={setTab} />
+				<LeadList key={key} first={first} query={query} onRemoved={changed} />
 			</div>
 		</Page>
 	);
+}
+
+// The tier tabs, the band tabs of the tier open (Active and Quiet only), and what the tab open
+// holds (tabs.ts). The tabs show while their counts load, without them.
+//
+//   (All 1,332) (Fresh 1,165) (Active 167) (Quiet 0) (Dormant 0)
+//   (All 167) (High 10) (Medium 49) (Other 108)
+//   Posted in the last 14 days, with a post of high importance in the last 60 days. In the order
+//   a run checks them.
+function Tabs({
+	counts,
+	open,
+	onOpen,
+}: {
+	counts: Loaded<LeadCounts>;
+	open: Tab;
+	onOpen: (tab: Tab) => void;
+}) {
+	const counted = countsOf(counts);
+	return (
+		<div className="flex flex-col gap-2">
+			<TabRow tabs={tierTabs(counted)} open={{ ...open, importance: null }} onOpen={onOpen} />
+			<TabRow tabs={bandTabs(counted, open.tier)} open={open} onOpen={onOpen} />
+			<p className="text-body-sm text-mute">{tabDetail(open)} In the order a run checks them.</p>
+		</div>
+	);
+}
+
+// The counts once loaded; null meanwhile, and when they failed (their toast says why).
+function countsOf(counts: Loaded<LeadCounts>): LeadCounts | null {
+	if (counts.state !== "ready") return null;
+	return counts.data;
+}
+
+// One row of tabs; nothing for none.
+function TabRow({
+	tabs,
+	open,
+	onOpen,
+}: {
+	tabs: TabData[];
+	open: Tab;
+	onOpen: (tab: Tab) => void;
+}) {
+	if (tabs.length === 0) return null;
+	return (
+		<div className="flex flex-wrap gap-2">
+			{tabs.map((tab) => (
+				<TabPill key={tab.label} tab={tab} open={open} onOpen={onOpen} />
+			))}
+		</div>
+	);
+}
+
+function TabPill({ tab, open, onOpen }: { tab: TabData; open: Tab; onOpen: (tab: Tab) => void }) {
+	return (
+		<Pill
+			label={tab.label}
+			count={pillCount(tab.count)}
+			active={sameTab(tab.tab, open)}
+			onClick={() => onOpen(tab.tab)}
+		/>
+	);
+}
+
+// A pill's count, none while not counted: Pill takes undefined for none.
+function pillCount(value: number | null): number | undefined {
+	if (value === null) return undefined;
+	return value;
 }
 
 // Takes a profile link, added with Enter or the button. Several pasted at once, separated by
@@ -106,28 +204,27 @@ function Rejected({ rejected }: { rejected: string[] }) {
 
 type LeadListProps = {
 	first: Loaded<LeadPage>;
-	search: string;
+	query: LeadsQuery;
 	onRemoved: () => void;
 };
 
-// The first page's state, then the list. Keyed by the search, so a new search starts the list
-// afresh: its first page only, nothing picked.
-function LeadList({ first, search, onRemoved }: LeadListProps) {
+// The first page's state, then the list; an empty tab says what it would hold. Keyed by the
+// search and tab, so a new one starts the list afresh: its first page only, nothing picked.
+function LeadList({ first, query, onRemoved }: LeadListProps) {
 	if (first.state === "loading") return <ListSkeleton />;
 	if (first.state === "failed") return <Unavailable what="the leads" />;
-	if (first.data.total === 0 && search === "") {
-		return <p className="py-8 text-center text-body-md text-mute">No leads yet.</p>;
-	}
-	return <Monitored key={search} first={first.data} search={search} onRemoved={onRemoved} />;
+	if (first.data.total === 0) return <None text={noneText(query.search, query)} />;
+	return <Monitored first={first.data} query={query} onRemoved={onRemoved} />;
 }
 
 type MonitoredProps = {
 	first: LeadPage;
-	search: string;
+	query: LeadsQuery;
 	onRemoved: () => void;
 };
 
-// The leads matching the search, a page at a time, with a selection to remove several at once.
+// The leads matching the search and tab, a page at a time, with a selection to remove several
+// at once.
 //
 // The first page comes from above, reloaded whenever something changes; the pages after it load
 // here as the end of the list scrolls near (More), each from where the leads loaded so far end
@@ -136,7 +233,7 @@ type MonitoredProps = {
 //
 // The selection holds ids; the toolbar counts and removes only the picked leads loaded
 // (filter.ts), so a lead is never removed out of sight.
-function Monitored({ first, search, onRemoved }: MonitoredProps) {
+function Monitored({ first, query, onRemoved }: MonitoredProps) {
 	const [more, setMore] = useState<LeadPage[]>([]);
 	const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
 	const asked = useRef<number | null>(null);
@@ -148,7 +245,7 @@ function Monitored({ first, search, onRemoved }: MonitoredProps) {
 		if (asked.current === offset) return;
 		asked.current = offset;
 		const loaded = await attempt(async () => {
-			const page = await api.listLeads({ search, offset, limit: PAGE });
+			const page = await api.listLeads({ ...query, offset, limit: PAGE });
 			setMore((pages) => [...pages, page]);
 		});
 		if (!loaded) asked.current = null;
@@ -172,7 +269,7 @@ function Monitored({ first, search, onRemoved }: MonitoredProps) {
 			/>
 			<Rows
 				shown={shown}
-				search={search}
+				none={noneText(query.search, query)}
 				selected={selected}
 				onToggle={(id) => setSelected(toggled(selected, id))}
 				onRemove={(id) => remove([id])}
@@ -199,7 +296,7 @@ function More({ next, onMore }: { next: number | null; onMore: (offset: number) 
 
 // Finds leads as you type, by every word in their name, headline, location or profile address;
 // asked of the native side once the typing pauses.
-function SearchBox({ query, onChange }: { query: string; onChange: (query: string) => void }) {
+function SearchBox({ text, onChange }: { text: string; onChange: (text: string) => void }) {
 	return (
 		<div className="relative">
 			<Search
@@ -210,7 +307,7 @@ function SearchBox({ query, onChange }: { query: string; onChange: (query: strin
 				type="search"
 				aria-label="Search leads"
 				autoComplete="off"
-				value={query}
+				value={text}
 				onChange={(event) => onChange(event.currentTarget.value)}
 				placeholder="Search by name, headline, location or profile"
 				className="h-8 w-full rounded-sm border border-hairline bg-canvas-elevated ps-9 pe-3 text-body-md text-ink placeholder:text-faint"
@@ -275,14 +372,15 @@ function RemovePicked({ picked, onRemove }: { picked: number; onRemove: () => vo
 
 type RowsProps = {
 	shown: Lead[];
-	search: string;
+	none: string;
 	selected: ReadonlySet<string>;
 	onToggle: (id: string) => void;
 	onRemove: (id: string) => void;
 };
 
-function Rows({ shown, search, selected, onToggle, onRemove }: RowsProps) {
-	if (shown.length === 0) return <NoMatch search={search} />;
+// The leads loaded; `none` once the last of them was removed.
+function Rows({ shown, none, selected, onToggle, onRemove }: RowsProps) {
+	if (shown.length === 0) return <None text={none} />;
 	return (
 		<ul className="divide-y divide-hairline">
 			{shown.map((lead) => (
@@ -298,12 +396,8 @@ function Rows({ shown, search, selected, onToggle, onRemove }: RowsProps) {
 	);
 }
 
-function NoMatch({ search }: { search: string }) {
-	return (
-		<p className="px-5 py-8 text-center text-body-md text-mute">
-			No leads match “<bdi>{search}</bdi>”.
-		</p>
-	);
+function None({ text }: { text: string }) {
+	return <p className="px-5 py-8 text-center text-body-md text-mute">{text}</p>;
 }
 
 type LeadRowProps = {
