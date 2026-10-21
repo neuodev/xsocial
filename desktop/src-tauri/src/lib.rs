@@ -15,6 +15,7 @@ mod channel;
 mod chrome;
 mod claude;
 mod commands;
+mod coverage;
 mod db;
 mod engagement;
 mod extension;
@@ -166,6 +167,7 @@ pub fn run() {
             commands::set_apify_token,
             commands::set_launch_at_login,
             commands::usage,
+            commands::coverage,
             commands::analytics,
             commands::set_collect_comments,
             commands::set_auto_react,
@@ -176,7 +178,7 @@ pub fn run() {
             commands::set_advanced,
             commands::set_auto_run,
             commands::proposal_transcript,
-            commands::set_daily_budget,
+            commands::set_run_budget,
             commands::set_daily_limit,
             commands::knowledge,
             commands::set_instructions,

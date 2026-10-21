@@ -54,12 +54,12 @@ impl<'a> Usages<'a> {
         Ok(())
     }
 
-    /// What each row recorded at or after `since` (milliseconds) was charged, as (when, US
-    /// dollars), oldest first; rows Apify did not say a cost for are left out.
-    pub fn charges_since(&self, since: i64) -> rusqlite::Result<Vec<(i64, f64)>> {
+    /// What each row recorded at or after `since` (milliseconds) was charged, as (its run's id,
+    /// US dollars), oldest first; rows Apify did not say a cost for are left out.
+    pub fn charges_since(&self, since: i64) -> rusqlite::Result<Vec<(String, f64)>> {
         let connection = self.db.connection();
         let mut statement = connection.prepare(
-            "SELECT created_at, cost_usd FROM usage
+            "SELECT run_id, cost_usd FROM usage
              WHERE created_at >= ?1 AND cost_usd IS NOT NULL
              ORDER BY created_at, rowid",
         )?;

@@ -48,7 +48,7 @@ pub struct Run {
     pub slot: Option<String>,
     pub status: Status,
     /// How many leads it set out to check: every lead on the list when it started. It checks
-    /// them in order until the day's budget is spent, so those it did not reach are this less its
+    /// them in order until its budget is spent, so those it did not reach are this less its
     /// scrapes of posts. `None` for the runs before runs checked leads one by one.
     pub planned: Option<i64>,
     /// Those leads by the tier each was in (src/priority.rs), adding up to `planned`; `None` for
@@ -173,6 +173,28 @@ impl<'a> Runs<'a> {
         let mut statement = connection
             .prepare("SELECT * FROM runs ORDER BY started_at DESC, rowid DESC LIMIT ?1")?;
         let rows = statement.query_map([limit], Run::from_row)?;
+        rows.collect()
+    }
+
+    /// The runs started at or after `since` (milliseconds), oldest first: what the usage chart
+    /// shows each run's spending for (src/budget.rs).
+    pub fn since(&self, since: i64) -> rusqlite::Result<Vec<Run>> {
+        let connection = self.db.connection();
+        let mut statement = connection
+            .prepare("SELECT * FROM runs WHERE started_at >= ?1 ORDER BY started_at, rowid")?;
+        let rows = statement.query_map([since], Run::from_row)?;
+        rows.collect()
+    }
+
+    /// The runs started at or after `since` (milliseconds) that recorded how many leads of each
+    /// tier they planned, oldest first. What the budget's coverage counts (src/coverage.rs).
+    pub fn planned_since(&self, since: i64) -> rusqlite::Result<Vec<Run>> {
+        let connection = self.db.connection();
+        let mut statement = connection.prepare(
+            "SELECT * FROM runs WHERE started_at >= ?1 AND planned_tiers IS NOT NULL
+             ORDER BY started_at, rowid",
+        )?;
+        let rows = statement.query_map([since], Run::from_row)?;
         rows.collect()
     }
 }

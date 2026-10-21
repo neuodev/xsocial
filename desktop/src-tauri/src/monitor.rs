@@ -1,5 +1,5 @@
 //! A monitor run: checks the leads one by one, in the order src/priority.rs gives them, until the
-//! day's budget in US dollars is spent, and stores what each check collects, deduplicated. The
+//! run's budget in US dollars is spent, and stores what each check collects, deduplicated. The
 //! scheduler (src/scheduler.rs) starts one at 8am and 1pm; the window's "Run now" button starts
 //! one on demand.
 //!
@@ -9,19 +9,19 @@
 //!
 //! ```text
 //! run ─┬─ order the leads: fresh, active, quiet, dormant; then turn, importance, tags
-//!      ├─ for each in turn, while the day's budget affords its most: check it (8 at a time)
+//!      ├─ for each in turn, while the run's budget affords its most: check it (8 at a time)
 //!      │    └─ fresh: its latest post, however old; else what it did since its last check
 //!      └─ the leads the budget did not reach wait, untouched, for the next run
 //! ```
 //!
-//! The budget is shared, first come first served, by every run of the day: a run spends what is
-//! left of it after the day's earlier runs.
+//! Every run, scheduled or manual, starts with the whole run budget set in Settings, whatever the
+//! runs before it spent.
 
 use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use chrono::{Local, NaiveTime};
+use chrono::Local;
 use serde_json::Value;
 use tokio::sync::Mutex;
 use tokio::task::JoinSet;
@@ -32,7 +32,6 @@ use crate::models::leads::Lead;
 use crate::models::runs::{Run, Status};
 use crate::models::scrapes::{Scrape, Source};
 use crate::priority::{self, Candidate, Tier, Tiers};
-use crate::schedule;
 use crate::sources::{self, Ask, Read};
 
 /// How many leads are checked at once: enough that a run over a thousand leads takes minutes,
@@ -142,7 +141,7 @@ impl Monitor {
     }
 
     // What a run needs: the Apify token, at least one lead, the sources to collect (posts
-    // always, comments when turned on in Settings) and the day's budget.
+    // always, comments when turned on in Settings) and the run's budget.
     fn inputs(&self) -> Result<Inputs, NotStarted> {
         let Some(token) = self.db.settings().apify_token()? else {
             return Err(NotStarted::NoToken);
@@ -155,7 +154,7 @@ impl Monitor {
         if self.db.settings().collect_comments()? {
             sources.push(Source::Comments);
         }
-        let budget_usd = f64::from(self.db.settings().daily_budget_cents()?) / 100.0;
+        let budget_usd = f64::from(self.db.settings().run_budget_cents()?) / 100.0;
         Ok(Inputs {
             token,
             leads,
@@ -164,7 +163,7 @@ impl Monitor {
         })
     }
 
-    // Checks the `ordered` leads while the day's budget affords each one's most, AT_ONCE at a
+    // Checks the `ordered` leads while the run's budget affords each one's most, AT_ONCE at a
     // time, and returns whether each check succeeded.
     async fn check_all(
         &self,
@@ -182,15 +181,9 @@ impl Monitor {
         let _ = self.db.runs().set_planned(&run.id, tiers);
 
         let apify = Arc::new(Apify::with_timeout(inputs.token, CHECK_TIMEOUT));
-        // If what the day spent cannot be read, the budget counts as spent: the safe side.
-        let spent = self
-            .db
-            .scrapes()
-            .spent_since(day_start())
-            .unwrap_or(inputs.budget_usd);
         let mut purse = Purse {
             budget: inputs.budget_usd,
-            spent,
+            spent: 0.0,
             held: 0.0,
         };
         let mut tasks: JoinSet<Checked> = JoinSet::new();
@@ -268,12 +261,12 @@ struct Inputs {
     /// The leads on the list, to find each one the order names.
     leads: Vec<Lead>,
     sources: Vec<Source>,
-    /// What all runs may spend a day, in US dollars.
+    /// What this run may spend, in US dollars.
     budget_usd: f64,
 }
 
-/// What a run may still spend of the day's budget, in US dollars: what the day's checks cost so
-/// far, and what the checks under way hold, each its most until Apify says what it charged.
+/// What a run may still spend of its budget, in US dollars: what its checks cost so far, and
+/// what the checks under way hold, each its most until Apify says what it charged.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Purse {
     budget: f64,
@@ -450,12 +443,6 @@ fn own_items(source: Source, lead: &Lead, items: Vec<Value>) -> Vec<Value> {
         .collect()
 }
 
-/// The start of today, local, in milliseconds: what the day's budget counts from.
-fn day_start() -> i64 {
-    let midnight = Local::now().date_naive().and_time(NaiveTime::MIN);
-    schedule::to_epoch_ms(midnight).unwrap_or_else(now)
-}
-
 /// The lead's headline as their most recent item gives it: the one of their latest post or
 /// comment, so a headline they changed this week wins over last week's. Items without a date
 /// count as the oldest. `None` when no item gives one.
@@ -521,8 +508,8 @@ fn count(n: usize) -> i64 {
 }
 
 /// A run's status from whether each of its scrapes succeeded: all of them `succeeded`, none of
-/// them `failed`, some `partial`. A run with no scrapes (the day's budget already spent, or
-/// every lead removed as it started) succeeded at nothing.
+/// them `failed`, some `partial`. A run with no scrapes (a budget too small for even the first
+/// lead, or every lead removed as it started) succeeded at nothing.
 pub fn outcome(succeeded: Vec<bool>) -> Status {
     let ok = succeeded.iter().filter(|&&ok| ok).count();
     match (ok, succeeded.len()) {
@@ -790,7 +777,7 @@ mod tests {
         let db = Arc::new(Database::open_in_memory().unwrap());
         db.settings().set_apify_token("apify_api_123").unwrap();
         db.leads().add("linkedin.com/in/jane-doe").unwrap();
-        db.settings().set_daily_budget_cents(350).unwrap();
+        db.settings().set_run_budget_cents(350).unwrap();
         let monitor = Monitor::new(db.clone(), || {});
 
         let inputs = monitor.inputs().unwrap();

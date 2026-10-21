@@ -29,7 +29,7 @@ enum Setting {
     ImportanceHigh,
     ImportanceMedium,
     ImportanceLow,
-    DailyBudget,
+    RunBudget,
 }
 
 text_enum!(Setting {
@@ -50,7 +50,7 @@ text_enum!(Setting {
     ImportanceHigh => "importance-high",
     ImportanceMedium => "importance-medium",
     ImportanceLow => "importance-low",
-    DailyBudget => "daily-budget",
+    RunBudget => "run-budget",
 });
 
 /// What the user said each level of importance means, which Claude follows to rank each activity
@@ -143,17 +143,17 @@ pub struct Engine {
 /// The most proposals of one lead the user may let go out a day.
 pub const MAX_DAILY_LIMIT: u32 = 50;
 
-/// What all runs may spend on Apify a day until the user sets another daily budget, in US
-/// cents: $2.00. Checking a lead costs $0.001 when it posted nothing new and $0.002 a post, so
-/// $2.00 checks about 1,500 quiet leads, or fewer with posts.
-pub const DEFAULT_DAILY_BUDGET_CENTS: u32 = 200;
+/// What one run may spend on Apify until the user sets another run budget, in US cents: $1.00.
+/// Checking a lead costs $0.001 when it posted nothing new and $0.002 a post, so $1.00 checks
+/// about 950 quiet leads, or fewer with posts.
+pub const DEFAULT_RUN_BUDGET_CENTS: u32 = 100;
 
-/// The smallest daily budget the user may set, in cents: $0.10, about 100 checks.
-pub const MIN_DAILY_BUDGET_CENTS: u32 = 10;
+/// The smallest run budget the user may set, in cents: $0.10, about 95 checks.
+pub const MIN_RUN_BUDGET_CENTS: u32 = 10;
 
-/// The largest daily budget the user may set, in cents: $50.00, so a typo (5000 for 50.00)
-/// cannot spend a month's credit in a day.
-pub const MAX_DAILY_BUDGET_CENTS: u32 = 5_000;
+/// The largest run budget the user may set, in cents: $50.00, so a typo (5000 for 50.00) cannot
+/// spend a month's credit in one run.
+pub const MAX_RUN_BUDGET_CENTS: u32 = 5_000;
 
 pub struct Settings<'a> {
     db: &'a Database,
@@ -352,25 +352,25 @@ impl<'a> Settings<'a> {
         }
     }
 
-    /// What all runs together may spend on Apify a day, in US cents: [`DEFAULT_DAILY_BUDGET_CENTS`]
-    /// until the user sets one. The table's CHECK keeps a saved value digits only; one too large
-    /// for a number reads as the default.
+    /// What one run may spend on Apify, in US cents: [`DEFAULT_RUN_BUDGET_CENTS`] until the user
+    /// sets one. Each run, scheduled or manual, starts with all of it. The table's CHECK keeps a
+    /// saved value digits only; one too large for a number reads as the default.
     ///
     /// | stored  | read  |
     /// | ------- | ----- |
-    /// | nothing | 200   |
+    /// | nothing | 100   |
     /// | `"350"` | 350   |
-    pub fn daily_budget_cents(&self) -> rusqlite::Result<u32> {
-        let saved = self.get(Setting::DailyBudget)?;
+    pub fn run_budget_cents(&self) -> rusqlite::Result<u32> {
+        let saved = self.get(Setting::RunBudget)?;
         Ok(saved
             .and_then(|value| value.parse().ok())
-            .unwrap_or(DEFAULT_DAILY_BUDGET_CENTS))
+            .unwrap_or(DEFAULT_RUN_BUDGET_CENTS))
     }
 
-    /// Saves the daily budget, in cents; the caller checks it is within
-    /// [`MIN_DAILY_BUDGET_CENTS`] and [`MAX_DAILY_BUDGET_CENTS`] ([`check_daily_budget`]).
-    pub fn set_daily_budget_cents(&self, cents: u32) -> rusqlite::Result<()> {
-        self.set(Setting::DailyBudget, &cents.to_string())
+    /// Saves the run budget, in cents; the caller checks it is within [`MIN_RUN_BUDGET_CENTS`]
+    /// and [`MAX_RUN_BUDGET_CENTS`] ([`check_run_budget`]).
+    pub fn set_run_budget_cents(&self, cents: u32) -> rusqlite::Result<()> {
+        self.set(Setting::RunBudget, &cents.to_string())
     }
 
     /// The model and thinking level the AI engine runs with: Sonnet 5.5 and high until the user
@@ -447,24 +447,24 @@ impl<'a> Settings<'a> {
     }
 }
 
-/// Why `cents` cannot be the daily budget, or `None` when it can.
+/// Why `cents` cannot be the run budget, or `None` when it can.
 ///
-/// | cents | result                 |
-/// | ----- | ---------------------- |
-/// | 200   | `None`                 |
-/// | 9     | at least $0.10 a day   |
-/// | 5001  | at most $50.00 a day   |
-pub fn check_daily_budget(cents: u32) -> Option<String> {
-    if cents < MIN_DAILY_BUDGET_CENTS {
+/// | cents | result                  |
+/// | ----- | ----------------------- |
+/// | 100   | `None`                  |
+/// | 9     | at least $0.10 a run    |
+/// | 5001  | at most $50.00 a run    |
+pub fn check_run_budget(cents: u32) -> Option<String> {
+    if cents < MIN_RUN_BUDGET_CENTS {
         return Some(format!(
-            "the daily budget is at least {} a day",
-            dollars(MIN_DAILY_BUDGET_CENTS)
+            "the run budget is at least {} a run",
+            dollars(MIN_RUN_BUDGET_CENTS)
         ));
     }
-    if cents > MAX_DAILY_BUDGET_CENTS {
+    if cents > MAX_RUN_BUDGET_CENTS {
         return Some(format!(
-            "the daily budget is at most {} a day",
-            dollars(MAX_DAILY_BUDGET_CENTS)
+            "the run budget is at most {} a run",
+            dollars(MAX_RUN_BUDGET_CENTS)
         ));
     }
     None
@@ -539,7 +539,7 @@ pub fn hint(secret: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_apify_token, check_daily_budget, check_daily_limit, hint};
+    use super::{check_apify_token, check_daily_limit, check_run_budget, hint};
     use crate::db::Database;
 
     // Nothing described at first; saved trimmed, all three at once; a blank one clears its own.
@@ -785,26 +785,26 @@ mod tests {
     }
 
     #[test]
-    fn keeps_the_daily_budget_in_cents_two_dollars_until_set() {
+    fn keeps_the_run_budget_in_cents_one_dollar_until_set() {
         let db = Database::open_in_memory().unwrap();
-        assert_eq!(db.settings().daily_budget_cents().unwrap(), 200);
+        assert_eq!(db.settings().run_budget_cents().unwrap(), 100);
 
-        db.settings().set_daily_budget_cents(350).unwrap();
-        assert_eq!(db.settings().daily_budget_cents().unwrap(), 350);
+        db.settings().set_run_budget_cents(350).unwrap();
+        assert_eq!(db.settings().run_budget_cents().unwrap(), 350);
     }
 
     #[test]
-    fn refuses_a_daily_budget_out_of_bounds() {
-        assert_eq!(check_daily_budget(200), None);
-        assert_eq!(check_daily_budget(10), None);
-        assert_eq!(check_daily_budget(5_000), None);
+    fn refuses_a_run_budget_out_of_bounds() {
+        assert_eq!(check_run_budget(100), None);
+        assert_eq!(check_run_budget(10), None);
+        assert_eq!(check_run_budget(5_000), None);
         assert_eq!(
-            check_daily_budget(9).as_deref(),
-            Some("the daily budget is at least $0.10 a day")
+            check_run_budget(9).as_deref(),
+            Some("the run budget is at least $0.10 a run")
         );
         assert_eq!(
-            check_daily_budget(5_001).as_deref(),
-            Some("the daily budget is at most $50.00 a day")
+            check_run_budget(5_001).as_deref(),
+            Some("the run budget is at most $50.00 a run")
         );
     }
 }

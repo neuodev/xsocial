@@ -22,6 +22,7 @@ use rmcp::{ErrorData, Json, RoleServer, ServerHandler, ServiceExt, tool, tool_ro
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::coverage::BudgetCoverage;
 use crate::engagement::Revision;
 use crate::extension::Versions;
 use crate::images::Sent;
@@ -58,8 +59,9 @@ pub const INSTRUCTIONS: &str = "Xsocial monitors LinkedIn leads. The user keeps 
 the automatic runs off (set_auto_run), the app collects each \
 lead's posts, and their comments if turned on (set_collect_comments), through Apify, checking \
 each lead on its own since its last check (a new lead: its latest post, however old), the most \
-active and important leads first, until a daily budget in US dollars is spent (set_daily_budget; \
-get_usage charts what was spent against it), and stores each activity once, however many runs \
+active and important leads first, until the run's budget in US dollars is spent (set_run_budget; \
+get_usage charts what each run spent against it, get_coverage how much of each tier it reached), \
+and stores each activity once, however many runs \
 find it again. Use get_status first to see where things stand \
 (the run in progress, recent runs, the next run, whether an Apify token is saved). Times are \
 milliseconds since the Unix epoch. A check is billed to the user's Apify account (about $0.001 a \
@@ -307,9 +309,9 @@ pub struct PriorityTagsArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DailyBudgetArgs {
-    /// What all runs together may spend on Apify a day, in US cents: 200 for $2.00. From 10
-    /// ($0.10) to 5000 ($50.00).
+pub struct RunBudgetArgs {
+    /// What one run may spend on Apify, in US cents: 100 for $1.00. From 10 ($0.10) to 5000
+    /// ($50.00).
     pub cents: u32,
 }
 
@@ -995,7 +997,7 @@ impl Server {
     }
 
     #[tool(
-        description = "One run in detail: its status; its `report`: the leads it `planned` to check and `checked` before the day's budget ran out (`notReached`), by tier in the order it checks them (`tiers`: fresh, active, quiet, dormant, each planned and checked), what it `found`, `added` new and cost (`costUsd`), and the leads with something new (`news`); and per lead and source (posts, comments), what the Apify actor found, how much of it was new, or why it failed. A tier planned but not fully checked means the daily budget is too low for it; suggest set_daily_budget."
+        description = "One run in detail: its status; its `report`: the leads it `planned` to check and `checked` before its budget ran out (`notReached`), by tier in the order it checks them (`tiers`: fresh, active, quiet, dormant, each planned and checked), what it `found`, `added` new and cost (`costUsd`), and the leads with something new (`news`); and per lead and source (posts, comments), what the Apify actor found, how much of it was new, or why it failed. A tier planned but not fully checked means the run budget is too low for it; see get_coverage and suggest set_run_budget."
     )]
     async fn get_run(
         &self,
@@ -1342,7 +1344,7 @@ impl Server {
     }
 
     #[tool(
-        description = "What runs spent on Apify, day by day, oldest first, today last: `runs` is what Apify charged each day for checking leads (`spentUsd`), against `budgetUsd`, what all runs together may spend a day as set now (set_daily_budget); `research` is the profiles you researched each day, which the daily budget does not cover. A day spent up to its budget left some leads unchecked until the next day."
+        description = "What was spent on Apify over the last `days` days: `runs` is each run, oldest first, with what Apify charged for checking its leads (`spentUsd`), against `budgetUsd`, what one run may spend as set now (set_run_budget); a run spent up to its budget left some leads for the next run. `research` is the profiles you researched each day, today last, which the run budget does not cover."
     )]
     async fn get_usage(
         &self,
@@ -1350,6 +1352,17 @@ impl Server {
     ) -> Result<Json<Usage>, String> {
         let days = args.days.clamp(1, 365);
         self.state.usage(days).map(Json).map_err(message)
+    }
+
+    #[tool(
+        description = "How far the run budget goes. `runs`: each run of the last `days` days, oldest first, and for each tier in the order runs check them (fresh: never checked; active: posted in the last 14 days; quiet: 15 to 60; dormant: older or never) the leads `planned` and those `checked` before its budget ran out. `costs`: what checking each tier in full costs a run (`checkUsd` a lead, from what checks cost lately), `cumulativeUsd` adding the tiers before it, and how many of its leads `budgetUsd`, the run budget as set now, `covered` (`coveredPercent` of the tier, rounded down; null for a tier with no leads). When an important tier is under 100%, suggest a budget from its `cumulativeUsd` (set_run_budget); when every tier is at 100% with room to spare, a lower one."
+    )]
+    async fn get_coverage(
+        &self,
+        Parameters(args): Parameters<UsageArgs>,
+    ) -> Result<Json<BudgetCoverage>, String> {
+        let days = args.days.clamp(1, 365);
+        self.state.coverage(days).map(Json).map_err(message)
     }
 
     #[tool(
@@ -1474,13 +1487,13 @@ impl Server {
     }
 
     #[tool(
-        description = "Sets what all runs together may spend on Apify a day, in US cents (200 for $2.00, from 10 to 5000). Checking a lead costs about $0.001 when it posted nothing new and $0.002 a post; once the day's budget is spent, the leads not reached wait for the next day. get_status's `dailyBudgetCents` is the current one. Only when the user asks."
+        description = "Sets what one run may spend on Apify, in US cents (100 for $1.00, from 10 to 5000); every run, scheduled or manual, starts with all of it. Checking a lead costs about $0.001 when it posted nothing new and $0.002 a post; once a run's budget is spent, the leads it did not reach go first in the next run. get_status's `runBudgetCents` is the current one; get_coverage's `costs` say what each tier needs. Only when the user asks."
     )]
-    async fn set_daily_budget(
+    async fn set_run_budget(
         &self,
-        Parameters(args): Parameters<DailyBudgetArgs>,
+        Parameters(args): Parameters<RunBudgetArgs>,
     ) -> Result<Json<Done>, String> {
-        self.state.set_daily_budget(args.cents).map_err(message)?;
+        self.state.set_run_budget(args.cents).map_err(message)?;
         Ok(done("Saved."))
     }
 
@@ -2342,6 +2355,7 @@ mod tests {
             "set_apify_token",
             "set_launch_at_login",
             "get_usage",
+            "get_coverage",
             "get_analytics",
             "set_collect_comments",
             "set_auto_react",
@@ -2352,7 +2366,7 @@ mod tests {
             "set_advanced",
             "set_auto_run",
             "get_proposal_transcript",
-            "set_daily_budget",
+            "set_run_budget",
             "set_priority_tags",
             "set_daily_limit",
             "download_chrome_extension",

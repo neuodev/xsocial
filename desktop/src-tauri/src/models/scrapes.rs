@@ -165,27 +165,17 @@ impl<'a> Scrapes<'a> {
         Ok(())
     }
 
-    /// What each scrape started at or after `since` (milliseconds) was charged, as (when it
-    /// started, US dollars), oldest first; scrapes without a cost are left out.
-    pub fn charges_since(&self, since: i64) -> rusqlite::Result<Vec<(i64, f64)>> {
+    /// What each scrape started at or after `since` (milliseconds) was charged, as (its run's
+    /// id, US dollars), oldest first; scrapes without a cost are left out.
+    pub fn charges_since(&self, since: i64) -> rusqlite::Result<Vec<(String, f64)>> {
         let connection = self.db.connection();
         let mut statement = connection.prepare(
-            "SELECT started_at, cost_usd FROM scrapes
+            "SELECT run_id, cost_usd FROM scrapes
              WHERE started_at >= ?1 AND cost_usd IS NOT NULL
              ORDER BY started_at, rowid",
         )?;
         let rows = statement.query_map([since], |row| Ok((row.get(0)?, row.get(1)?)))?;
         rows.collect()
-    }
-
-    /// What Apify charged for the scrapes started since `since`, in US dollars: what runs have
-    /// spent of the day's budget, given the day's start. 0 when none was charged.
-    pub fn spent_since(&self, since: i64) -> rusqlite::Result<f64> {
-        self.db.connection().query_row(
-            "SELECT coalesce(sum(cost_usd), 0.0) FROM scrapes WHERE started_at >= ?1",
-            [since],
-            |row| row.get(0),
-        )
     }
 
     /// Ends a running scrape that could not collect anything, and why.
@@ -216,6 +206,19 @@ impl<'a> Scrapes<'a> {
         let rows = statement.query_map([run_id], Scrape::from_row)?;
         rows.collect()
     }
+
+    /// The scrapes started at or after `since` (milliseconds) that recorded their lead's tier:
+    /// the checks of runs since runs checked leads by tier, oldest first. What the budget's
+    /// coverage counts (src/coverage.rs).
+    pub fn tiered_since(&self, since: i64) -> rusqlite::Result<Vec<Scrape>> {
+        let connection = self.db.connection();
+        let mut statement = connection.prepare(
+            "SELECT * FROM scrapes WHERE started_at >= ?1 AND tier IS NOT NULL
+             ORDER BY started_at, rowid",
+        )?;
+        let rows = statement.query_map([since], Scrape::from_row)?;
+        rows.collect()
+    }
 }
 
 #[cfg(test)]
@@ -231,10 +234,18 @@ mod tests {
     }
 
     #[test]
-    fn sums_what_the_scrapes_since_a_moment_were_charged() {
+    fn reads_what_the_scrapes_since_a_moment_were_charged() {
         let db = Database::open_in_memory().unwrap();
         let (run_id, lead_id) = setup(&db);
-        assert_eq!(db.scrapes().spent_since(0).unwrap(), 0.0);
+        let charged = |since| -> Vec<f64> {
+            db.scrapes()
+                .charges_since(since)
+                .unwrap()
+                .into_iter()
+                .map(|(_, usd)| usd)
+                .collect()
+        };
+        assert!(charged(0).is_empty());
 
         let posts = db
             .scrapes()
@@ -249,9 +260,13 @@ mod tests {
         db.scrapes().fail(&comments.id, "402").unwrap();
         db.scrapes().charge(&comments.id, 0.001).unwrap();
 
-        assert!((db.scrapes().spent_since(0).unwrap() - 0.003).abs() < 1e-9);
-        let later = comments.started_at + 1;
-        assert_eq!(db.scrapes().spent_since(later).unwrap(), 0.0);
+        // A scrape not charged yet is left out.
+        db.scrapes()
+            .start(&run_id, &lead_id, Source::Reactions)
+            .unwrap();
+
+        assert_eq!(charged(0), [0.002, 0.001]);
+        assert!(charged(comments.started_at + 1).is_empty());
     }
 
     #[test]
