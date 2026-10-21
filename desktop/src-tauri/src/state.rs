@@ -864,8 +864,7 @@ impl AppState {
     /// How engagement went over the last `days` days (today included, the last): for each local
     /// day, the activities collected and what became of their proposals so far
     /// (src/analytics.rs); and the list of leads over the same days: how much of it was active,
-    /// was engaged with and responded, its growth week by week, and the active leads the user has
-    /// not engaged with, most important first (src/analytics/leads.rs).
+    /// was engaged with and responded, and its growth week by week (src/analytics/leads.rs).
     pub fn analytics(&self, days: u32) -> Result<Analytics, Error> {
         let today = Local::now().date_naive();
         let first = today
@@ -874,10 +873,9 @@ impl AppState {
         let since = schedule::to_epoch_ms(first.and_time(NaiveTime::MIN)).unwrap_or(0);
         let collected = self.db.activities().collected_since(since)?;
         let standings = self.db.leads().standings(since)?;
-        let unengaged = self.db.leads().unengaged(since)?;
         Ok(Analytics {
             days: analytics::days(&collected, first, today, &Local),
-            leads: analytics::leads::leads(&standings, unengaged, today, &Local),
+            leads: analytics::leads::leads(&standings, today, &Local),
         })
     }
 

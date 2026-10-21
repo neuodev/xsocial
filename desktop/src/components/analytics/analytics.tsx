@@ -141,8 +141,8 @@ export function total(days: EngagementDay[]): Counts {
 	);
 }
 
-// In the shape of what comes: the two donuts side by side, the funnel, the leads not engaged
-// with, the growth chart, then today's tiles and the month's chart.
+// In the shape of what comes: the two donuts side by side, the funnel, the growth chart, then
+// today's tiles and the month's chart.
 function BodySkeleton() {
 	return (
 		<>
@@ -151,7 +151,6 @@ function BodySkeleton() {
 				<Skeleton className="h-72 w-full rounded-md" />
 			</div>
 			<Skeleton className="h-64 w-full rounded-md" />
-			<Skeleton className="h-96 w-full rounded-md" />
 			<Skeleton className="h-80 w-full rounded-md" />
 			<Skeleton className="h-36 w-full rounded-md" />
 			<Skeleton className="h-80 w-full rounded-md" />
