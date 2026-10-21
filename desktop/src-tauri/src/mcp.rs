@@ -1332,7 +1332,7 @@ impl Server {
     }
 
     #[tool(
-        description = "How engagement went, per local day, oldest first, today last: `collected` activities, how many of them got a proposal (`proposed`), and what became of those so far, the furthest each got: `commented` (a comment or reply made on LinkedIn), `engaged` (a reaction or repost, no comment), `scheduled` (something waits to go out), `skipped` (settled with nothing done), `toReview`, `writing`, `failed` (writing failed). Each day counts what came of the activities collected that day, as they stand now."
+        description = "How engagement went, per local day, oldest first, today last: `collected` activities, how many of them got a proposal (`proposed`), and what became of those so far, the furthest each got: `commented` (a comment or reply made on LinkedIn), `engaged` (a reaction or repost, no comment), `scheduled` (something waits to go out), `skipped` (settled with nothing done), `toReview`, `writing`, `failed` (writing failed). Each day counts what came of the activities collected that day, as they stand now. `leads` is the list of leads over the same days, counting only the leads on the list now: `funnel` narrows step by step, each step keeping only the leads of the one before: `listed`, `active` (posted or commented), `engaged` (the user reacted, reposted or commented), `responded` (the lead liked or replied to the user's comment); `comments` is of the leads the user commented on (`commented`), how many `responded`; `weeks` is the leads `added` and `removed` each local week, Sunday to Saturday, by its Sunday (`start`), oldest first, this week so far last."
     )]
     async fn get_analytics(
         &self,

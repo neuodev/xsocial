@@ -86,6 +86,26 @@ impl Seen {
     }
 }
 
+/// A lead as the analytics count it (src/analytics/leads.rs): when it was added and removed, and
+/// what happened with it since a moment, `since`:
+///
+/// - `active`: it posted or commented on LinkedIn, as far as the runs collected (when it did so,
+///   or when it was collected for an activity with no time);
+/// - `engaged`: the user reacted to, reposted or commented on one of its activities (a reaction
+///   taken back does not count);
+/// - `commented`: the user commented on one of its activities;
+/// - `responded`: the lead itself liked or replied to one of those comments, told by the profile
+///   the notification links, or by the name when it links none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Standing {
+    pub added_at: i64,
+    pub removed_at: Option<i64>,
+    pub active: bool,
+    pub engaged: bool,
+    pub commented: bool,
+    pub responded: bool,
+}
+
 pub struct Leads<'a> {
     db: &'a Database,
 }
@@ -101,6 +121,60 @@ impl<'a> Leads<'a> {
         let mut statement = connection
             .prepare("SELECT * FROM leads WHERE removed_at IS NULL ORDER BY created_at, rowid")?;
         let rows = statement.query_map([], Lead::from_row)?;
+        rows.collect()
+    }
+
+    /// Every lead, removed ones too (the analytics count when they were removed), each with what
+    /// happened with it since `since`, in milliseconds: see [`Standing`].
+    pub fn standings(&self, since: i64) -> rusqlite::Result<Vec<Standing>> {
+        let connection = self.db.connection();
+        let mut statement = connection.prepare(
+            "SELECT leads.created_at, leads.removed_at,
+                 EXISTS (
+                     SELECT 1 FROM activities
+                     WHERE activities.lead_id = leads.id
+                         AND activities.kind IN ('post', 'comment')
+                         AND coalesce(activities.occurred_at, activities.created_at) >= ?1
+                 ) AS active,
+                 EXISTS (
+                     SELECT 1 FROM engagements
+                     JOIN activities ON activities.id = engagements.activity_id
+                     WHERE activities.lead_id = leads.id
+                         AND engagements.made_at >= ?1
+                         AND engagements.undone_at IS NULL
+                 ) AS engaged,
+                 EXISTS (
+                     SELECT 1 FROM engagements
+                     JOIN activities ON activities.id = engagements.activity_id
+                     WHERE activities.lead_id = leads.id
+                         AND engagements.part = 'comment'
+                         AND engagements.made_at >= ?1
+                 ) AS commented,
+                 EXISTS (
+                     SELECT 1 FROM responses
+                     JOIN engagements ON engagements.id = responses.engagement_id
+                     JOIN activities ON activities.id = engagements.activity_id
+                     WHERE activities.lead_id = leads.id
+                         AND engagements.part = 'comment'
+                         AND engagements.made_at >= ?1
+                         AND (
+                             responses.by_url = leads.linkedin_url
+                             OR (responses.by_url IS NULL AND responses.by_name = leads.name)
+                         )
+                 ) AS responded
+             FROM leads
+             ORDER BY leads.created_at, leads.rowid",
+        )?;
+        let rows = statement.query_map([since], |row| {
+            Ok(Standing {
+                added_at: row.get(0)?,
+                removed_at: row.get(1)?,
+                active: row.get(2)?,
+                engaged: row.get(3)?,
+                commented: row.get(4)?,
+                responded: row.get(5)?,
+            })
+        })?;
         rows.collect()
     }
 
@@ -564,5 +638,119 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
 
         assert_eq!(db.leads().get("nope").unwrap(), None);
+    }
+
+    // The lead whose activity this is: (its id, its profile).
+    fn lead_of(db: &Database, activity: &str) -> (String, String) {
+        db.connection()
+            .query_row(
+                "SELECT leads.id, leads.linkedin_url FROM activities
+                 JOIN leads ON leads.id = activities.lead_id WHERE activities.id = ?1",
+                [activity],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap()
+    }
+
+    // The user's comment on an activity, at 1,000 ms; returns its engagement's id.
+    fn comment_on(db: &Database, activity: &str) -> String {
+        use crate::models::engagements::{ByHand, Source};
+
+        let comment = ByHand::Comment {
+            text: "Well said!".to_string(),
+            urn: None,
+        };
+        db.engagements()
+            .record_by_hand(activity, &comment, Source::Extension, 1_000)
+            .unwrap();
+        db.engagements()
+            .for_activity(activity)
+            .unwrap()
+            .remove(0)
+            .id
+    }
+
+    // A like on the comment `engagement_id`, by the person at `url`, at 1,200 ms.
+    fn like(db: &Database, engagement_id: &str, url: &str) {
+        use crate::models::responses::{Content, Made, Person};
+
+        db.responses()
+            .record(&Made {
+                engagement_id: engagement_id.to_string(),
+                content: Content::Reaction { reaction: None },
+                by: Person {
+                    name: "Someone".to_string(),
+                    url: Some(url.to_string()),
+                },
+                made_at: 1_200,
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn tells_what_happened_with_each_lead_since_a_moment() {
+        use crate::models::engagements::{ByHand, Source};
+        use crate::models::proposals::Reaction;
+        use crate::models::proposals::fixtures::with_post;
+
+        let db = Database::open_in_memory().unwrap();
+        // Each lead posted at 1 ms (the fixture's post).
+        // Jane: the user commented, and she liked the comment.
+        let jane = with_post(&db);
+        let (_, jane_url) = lead_of(&db, &jane);
+        let comment = comment_on(&db, &jane);
+        like(&db, &comment, &jane_url);
+        // Omar: the user liked his post, then took the like back; then he was removed.
+        let omar = with_post(&db);
+        let like_it = ByHand::Reaction {
+            reaction: Reaction::Like,
+        };
+        db.engagements()
+            .record_by_hand(&omar, &like_it, Source::Extension, 1_000)
+            .unwrap();
+        db.engagements().undo_reaction(&omar, 1_500).unwrap();
+        let (omar_id, _) = lead_of(&db, &omar);
+        db.leads().remove(&omar_id).unwrap();
+        // Sara: the user commented, and someone who is not Sara liked the comment.
+        let sara = with_post(&db);
+        let comment = comment_on(&db, &sara);
+        like(&db, &comment, "https://www.linkedin.com/in/someone-else");
+
+        let flags = |since| -> Vec<(bool, bool, bool, bool, bool)> {
+            db.leads()
+                .standings(since)
+                .unwrap()
+                .into_iter()
+                .map(|lead| {
+                    let removed = lead.removed_at.is_some();
+                    (
+                        removed,
+                        lead.active,
+                        lead.engaged,
+                        lead.commented,
+                        lead.responded,
+                    )
+                })
+                .collect()
+        };
+
+        // (removed, active, engaged, commented, responded), in the order they were added.
+        assert_eq!(
+            flags(0),
+            [
+                (false, true, true, true, true),
+                (true, true, false, false, false),
+                (false, true, true, true, false),
+            ]
+        );
+        // After 2,000 ms nothing happened: every post, comment and like came before.
+        assert_eq!(
+            flags(2_000),
+            [
+                (false, false, false, false, false),
+                (true, false, false, false, false),
+                (false, false, false, false, false),
+            ]
+        );
     }
 }
