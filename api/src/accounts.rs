@@ -13,41 +13,14 @@
 use serde::{Deserialize, Serialize};
 use worker::{Request, Response};
 
+use crate::Call;
 use crate::auth;
 use crate::http::{self, Refusal};
-use crate::models::Db;
 use crate::models::invitations::{Invitation, Standing};
 use crate::models::sessions::Listed;
 use crate::models::throttles::{email_key, ip_key};
 use crate::models::users::NewUser;
-use crate::routes::Route;
 use crate::{email, password, random, secrets, throttle};
-
-/// What every action has to hand: the database, the time the request came in, and the IP it
-/// came from, which Cloudflare gives every request (`CF-Connecting-IP`) and a local `wrangler
-/// dev` may not.
-pub struct Call<'a> {
-    pub db: &'a Db,
-    pub now: i64,
-    pub ip: Option<String>,
-}
-
-/// The answer to `route`.
-pub async fn answer(
-    route: Route<'_>,
-    request: &mut Request,
-    call: &Call<'_>,
-) -> Result<Response, Refusal> {
-    match route {
-        Route::CreateAccount => create(request, call).await,
-        Route::SignIn => sign_in(request, call).await,
-        Route::Sessions => sessions(request, call).await,
-        Route::SignOut => sign_out(request, call).await,
-        Route::EndSession(id) => end_session(id, request, call).await,
-        Route::Me => me(request, call).await,
-        Route::ChangePassword => change_password(request, call).await,
-    }
-}
 
 /// `POST /v1/accounts`.
 #[derive(Deserialize)]
@@ -108,7 +81,7 @@ struct SessionItem {
 
 /// `POST /v1/accounts`: creates an account with an invitation's code, makes it a member of the
 /// invitation's org if it has one, and signs it in. The invitation is used up.
-async fn create(request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
+pub async fn create(request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     let body: NewAccount = http::body(request).await?;
     let email = clean_email(&body.email)?;
     password::check(&body.password).map_err(|problem| Refusal::bad_request(problem.message()))?;
@@ -163,7 +136,7 @@ async fn create(request: &mut Request, call: &Call<'_>) -> Result<Response, Refu
 
 /// `POST /v1/sessions`: signs in. A wrong password and an unknown email are the same 401, in the
 /// same time; failures in a row hold further attempts back (throttle.rs).
-async fn sign_in(request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
+pub async fn sign_in(request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     let body: Credentials = http::body(request).await?;
     let device = device_name(&body.device)?;
     // What can't be an address can't be an account: it signs in as an unknown email does.
@@ -221,7 +194,7 @@ async fn sign_in(request: &mut Request, call: &Call<'_>) -> Result<Response, Ref
 }
 
 /// `GET /v1/me`: who is signed in.
-async fn me(request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
+pub async fn me(request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     let signed = auth::signed_in(request, call.db, call.now).await?;
     Ok(http::json(
         200,
@@ -233,7 +206,7 @@ async fn me(request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal>
 }
 
 /// `GET /v1/sessions`: the user's open sessions, the most recently used first.
-async fn sessions(request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
+pub async fn sessions(request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     let signed = auth::signed_in(request, call.db, call.now).await?;
     let sessions = call
         .db
@@ -250,7 +223,7 @@ async fn sessions(request: &mut Request, call: &Call<'_>) -> Result<Response, Re
 }
 
 /// `DELETE /v1/sessions/current`: signs out.
-async fn sign_out(request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
+pub async fn sign_out(request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     let signed = auth::signed_in(request, call.db, call.now).await?;
     call.db
         .sessions()
@@ -261,7 +234,7 @@ async fn sign_out(request: &mut Request, call: &Call<'_>) -> Result<Response, Re
 
 /// `DELETE /v1/sessions/<id>`: ends one of the user's sessions; another's is a 404, as if there
 /// were none.
-async fn end_session(
+pub async fn end_session(
     id: &str,
     request: &mut Request,
     call: &Call<'_>,
@@ -275,7 +248,7 @@ async fn end_session(
 
 /// `PUT /v1/me/password`: changes the password, given the current one, and ends every other
 /// session, so a device someone else signed in on is signed out.
-async fn change_password(request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
+pub async fn change_password(request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     let signed = auth::signed_in(request, call.db, call.now).await?;
     let body: NewPassword = http::body(request).await?;
     let keys = throttle_keys(Some(&signed.email), call.ip.as_deref());
@@ -325,7 +298,7 @@ fn device_name(text: &str) -> Result<String, Refusal> {
 }
 
 /// The invitation whose code hashes to `code_hash`, if it can still be used, or why not.
-async fn open_invitation(call: &Call<'_>, code_hash: &str) -> Result<Invitation, Refusal> {
+pub async fn open_invitation(call: &Call<'_>, code_hash: &str) -> Result<Invitation, Refusal> {
     let invitation = call
         .db
         .invitations()

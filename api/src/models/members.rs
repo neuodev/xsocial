@@ -1,17 +1,60 @@
-//! Memberships: a user in an org, as an admin or a member. Only joining by invitation for now;
-//! the org routes (stage 5, docs/cloud.md) add the rest.
+//! Memberships: a user in an org, as an admin or a member (docs/cloud.md, §2). An org always
+//! keeps at least one admin: the statements that demote or remove one hold that rule themselves,
+//! in the same statement as the change, so two admins demoting each other at the same moment
+//! can't leave an org with none.
 
+use serde::{Deserialize, Serialize};
 use worker::{D1PreparedStatement, D1Type};
+use xsocial_core::text_enum;
 
-use super::{Db, ms};
+use super::{Db, changes, ms};
+
+/// What a member may do in their org. An admin sets the org's secrets and budget, invites and
+/// removes members, and reassigns leads; a member works their own leads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Admin,
+    Member,
+}
+
+text_enum!(Role {
+    Admin => "admin",
+    Member => "member",
+});
 
 pub struct Members<'a> {
     pub(super) db: &'a Db,
 }
 
+/// A member, as their org's list shows them.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Member {
+    pub user_id: String,
+    pub email: String,
+    pub role: Role,
+    /// When they joined.
+    pub created_at: i64,
+}
+
+/// Why a change to a membership didn't happen.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Unchanged {
+    /// There's no such member in the org.
+    NotAMember,
+    /// They're the org's last admin, whom it can't lose.
+    LastAdmin,
+}
+
+/// `AND` this, in a statement on the membership `?1`/`?2` (org, user): true unless that member
+/// is the org's last admin.
+const NOT_LAST_ADMIN: &str = "(role <> 'admin'
+     OR (SELECT count(*) FROM members AS others WHERE others.org_id = ?1 AND others.role = 'admin') > 1)";
+
 impl Members<'_> {
-    /// Makes `user` a member of the org of the invitation `invitation`, with its role, at `now`.
-    /// For an account invitation (no org) it adds nothing.
+    /// Makes `user` a member of the org of the invitation `invitation`, with its role, at `now`:
+    /// only if `user` is who accepted it, so in a batch after `invitations().accept`, only the
+    /// one who claimed the invitation joins. For an account invitation (no org) it adds nothing.
     pub fn add_by_invitation(
         &self,
         invitation: &str,
@@ -21,8 +64,112 @@ impl Members<'_> {
         self.db.statement(
             "INSERT INTO members (org_id, user_id, role, created_at, updated_at)
              SELECT org_id, ?2, role, ?3, ?3 FROM invitations
-             WHERE id = ?1 AND org_id IS NOT NULL",
+             WHERE id = ?1 AND org_id IS NOT NULL AND accepted_by = ?2",
             &[D1Type::Text(invitation), D1Type::Text(user), ms(now)],
         )
+    }
+
+    /// Makes `user` the admin of `org`, which they just created.
+    pub fn add_admin(
+        &self,
+        org: &str,
+        user: &str,
+        now: i64,
+    ) -> worker::Result<D1PreparedStatement> {
+        self.db.statement(
+            "INSERT INTO members (org_id, user_id, role, created_at, updated_at)
+             VALUES (?1, ?2, 'admin', ?3, ?3)",
+            &[D1Type::Text(org), D1Type::Text(user), ms(now)],
+        )
+    }
+
+    /// `user`'s role in `org`; `None` if they aren't a member.
+    pub async fn role(&self, org: &str, user: &str) -> worker::Result<Option<Role>> {
+        self.db
+            .statement(
+                "SELECT role FROM members WHERE org_id = ?1 AND user_id = ?2",
+                &[D1Type::Text(org), D1Type::Text(user)],
+            )?
+            .first(Some("role"))
+            .await
+    }
+
+    /// `org`'s members, in the order they joined.
+    pub async fn of_org(&self, org: &str) -> worker::Result<Vec<Member>> {
+        self.db
+            .statement(
+                "SELECT members.user_id AS userId, users.email, members.role,
+                        members.created_at AS createdAt
+                 FROM members JOIN users ON users.id = members.user_id
+                 WHERE members.org_id = ?1
+                 ORDER BY members.created_at, members.user_id",
+                &[D1Type::Text(org)],
+            )?
+            .all()
+            .await?
+            .results()
+    }
+
+    /// Gives `user` the role `role` in `org` at `now`, unless it would leave the org with no admin.
+    pub async fn set_role(
+        &self,
+        org: &str,
+        user: &str,
+        role: Role,
+        now: i64,
+    ) -> worker::Result<Result<(), Unchanged>> {
+        // Making someone an admin never loses one; making an admin a member must not lose the
+        // last.
+        let keep = if role == Role::Admin {
+            "1"
+        } else {
+            NOT_LAST_ADMIN
+        };
+        let sql = format!(
+            "UPDATE members SET role = ?3, updated_at = ?4
+             WHERE org_id = ?1 AND user_id = ?2 AND {keep}"
+        );
+        let changed = self
+            .db
+            .statement(
+                &sql,
+                &[
+                    D1Type::Text(org),
+                    D1Type::Text(user),
+                    D1Type::Text(role.as_str()),
+                    ms(now),
+                ],
+            )?
+            .run()
+            .await?;
+        self.explain(org, user, changes(&changed)?).await
+    }
+
+    /// Removes `user` from `org`, unless they're its last admin.
+    pub async fn remove(&self, org: &str, user: &str) -> worker::Result<Result<(), Unchanged>> {
+        let sql =
+            format!("DELETE FROM members WHERE org_id = ?1 AND user_id = ?2 AND {NOT_LAST_ADMIN}");
+        let changed = self
+            .db
+            .statement(&sql, &[D1Type::Text(org), D1Type::Text(user)])?
+            .run()
+            .await?;
+        self.explain(org, user, changes(&changed)?).await
+    }
+
+    /// Done if a row changed; otherwise why not: no such member, or the last admin.
+    async fn explain(
+        &self,
+        org: &str,
+        user: &str,
+        changes: usize,
+    ) -> worker::Result<Result<(), Unchanged>> {
+        if changes > 0 {
+            return Ok(Ok(()));
+        }
+        Ok(match self.role(org, user).await? {
+            None => Err(Unchanged::NotAMember),
+            Some(_) => Err(Unchanged::LastAdmin),
+        })
     }
 }

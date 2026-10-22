@@ -10,11 +10,12 @@
 
 pub mod invitations;
 pub mod members;
+pub mod orgs;
 pub mod sessions;
 pub mod throttles;
 pub mod users;
 
-use worker::{D1Database, D1PreparedStatement, D1Type};
+use worker::{D1Database, D1PreparedStatement, D1Result, D1Type};
 
 /// The database.
 pub struct Db {
@@ -32,6 +33,10 @@ impl Db {
 
     pub fn members(&self) -> members::Members<'_> {
         members::Members { db: self }
+    }
+
+    pub fn orgs(&self) -> orgs::Orgs<'_> {
+        orgs::Orgs { db: self }
     }
 
     pub fn sessions(&self) -> sessions::Sessions<'_> {
@@ -56,6 +61,15 @@ impl Db {
         self.d1.batch(statements).await?;
         Ok(())
     }
+}
+
+/// How many rows a statement changed. D1 always counts them; a result without a count is a
+/// failure, not none.
+fn changes(result: &D1Result) -> worker::Result<usize> {
+    result
+        .meta()?
+        .and_then(|meta| meta.changes)
+        .ok_or_else(|| worker::Error::RustError("D1 gave no count of the rows changed".into()))
 }
 
 /// A timestamp, in milliseconds, as D1 takes a number.

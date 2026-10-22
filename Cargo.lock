@@ -6270,6 +6270,7 @@ dependencies = [
  "sha2",
  "uuid",
  "worker",
+ "xsocial-core",
 ]
 
 [[package]]

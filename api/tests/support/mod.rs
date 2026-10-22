@@ -10,6 +10,10 @@
 //!
 //! Needs Node and the API's packages (`pnpm install`), as `pnpm api dev` does.
 
+// Each test file is a crate of its own that includes this module, and uses only part of it
+// (tests/orgs.rs seeds no password, so never calls `argon2id`).
+#![allow(dead_code)]
+
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};

@@ -26,12 +26,14 @@ impl Secret {
 }
 
 /// A session token: 256 random bits, 43 characters, "q3Z…".
-///
-/// An invitation code is 128 random bits written the same way, 22 characters to copy and send
-/// ("kW8…"); scripts/invite.sh makes account invitations' codes, and the org routes will make
-/// orgs' (docs/cloud.md, stage 5).
 pub fn token() -> Result<Secret, random::Error> {
     Secret::of::<32>()
+}
+
+/// An org's invitation code: 128 random bits, 22 characters to copy and send, "kW8…".
+/// scripts/invite.sh makes account invitations' codes the same way.
+pub fn code() -> Result<Secret, random::Error> {
+    Secret::of::<16>()
 }
 
 /// A secret's SHA-256, as the tables store it: 64 lower-case hex digits. `hash("abc")` →
@@ -62,11 +64,12 @@ mod tests {
     }
 
     #[test]
-    fn makes_tokens_of_256_bits_in_url_safe_text() {
-        let token = token().unwrap();
+    fn makes_tokens_of_256_bits_and_codes_of_128_in_url_safe_text() {
+        let (token, code) = (token().unwrap(), code().unwrap());
 
         assert_eq!(token.text.len(), 43);
-        assert!(is_url_safe(&token.text));
+        assert_eq!(code.text.len(), 22);
+        assert!(is_url_safe(&token.text) && is_url_safe(&code.text));
     }
 
     #[test]

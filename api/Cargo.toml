@@ -22,6 +22,9 @@ crate-type = ["cdylib"]
 worker-build = "0.8.7"
 
 [dependencies]
+# What the API shares with the desktop app (packages/core): `text_enum!` and the kebab-case enums,
+# without the `sqlite` feature, which only the desktop turns on.
+xsocial-core = { path = "../packages/core" }
 # Cloudflare's Rust SDK for Workers: the fetch event, Request and Response, and the D1 binding
 # (`d1`). Its version must match worker-build's, pinned above.
 worker = { version = "0.8.7", features = ["d1"] }
@@ -64,6 +67,10 @@ libtest-mimic = "0.8.2"
 
 [[test]]
 name = "accounts"
+harness = false
+
+[[test]]
+name = "orgs"
 harness = false
 
 # It is built with the `api` profile (size over speed, not stripped), in the workspace's

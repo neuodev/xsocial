@@ -2,10 +2,11 @@
 //! org's invitation makes its holder a member with its role; an account invitation (no org) only
 //! makes the account. See migrations/0001_accounts.sql.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use worker::{D1PreparedStatement, D1Type};
 
-use super::{Db, ms};
+use super::members::Role;
+use super::{Db, changes, ms};
 
 pub struct Invitations<'a> {
     pub(super) db: &'a Db,
@@ -63,15 +64,97 @@ impl Invitations<'_> {
             .await
     }
 
-    /// Marks the invitation `id` accepted by `user` at `now`, only if it isn't already accepted
-    /// or revoked.
+    /// Marks the invitation `id` accepted by `user` at `now`, only while it is open (not accepted,
+    /// revoked or expired); otherwise it changes nothing, and what follows it in its batch
+    /// (`members().add_by_invitation`) adds nothing either.
     pub fn accept(&self, id: &str, user: &str, now: i64) -> worker::Result<D1PreparedStatement> {
         self.db.statement(
             "UPDATE invitations SET accepted_by = ?2, accepted_at = ?3
-             WHERE id = ?1 AND accepted_at IS NULL AND revoked_at IS NULL",
+             WHERE id = ?1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?3",
             &[D1Type::Text(id), D1Type::Text(user), ms(now)],
         )
     }
+
+    /// Adds `org`'s invitation `new`, made by its admin `by` at `now`, open for [`LIFETIME_MS`].
+    pub async fn add(&self, new: &NewInvitation<'_>, now: i64) -> worker::Result<()> {
+        self.db
+            .statement(
+                "INSERT INTO invitations (id, code_hash, org_id, role, created_by, created_at,
+                                          expires_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                &[
+                    D1Type::Text(new.id),
+                    D1Type::Text(new.code_hash),
+                    D1Type::Text(new.org),
+                    D1Type::Text(new.role.as_str()),
+                    D1Type::Text(new.by),
+                    ms(now),
+                    ms(now + LIFETIME_MS),
+                ],
+            )?
+            .run()
+            .await?;
+        Ok(())
+    }
+
+    /// `org`'s invitations still open at `now`, the newest first.
+    pub async fn open_of_org(&self, org: &str, now: i64) -> worker::Result<Vec<Listed>> {
+        self.db
+            .statement(
+                "SELECT invitations.id, invitations.role, users.email AS createdBy,
+                        invitations.created_at AS createdAt, invitations.expires_at AS expiresAt
+                 FROM invitations JOIN users ON users.id = invitations.created_by
+                 WHERE invitations.org_id = ?1 AND invitations.accepted_at IS NULL
+                   AND invitations.revoked_at IS NULL AND invitations.expires_at > ?2
+                 ORDER BY invitations.created_at DESC, invitations.id",
+                &[D1Type::Text(org), ms(now)],
+            )?
+            .all()
+            .await?
+            .results()
+    }
+
+    /// Takes back `org`'s invitation `id` at `now`, if it is still open; whether it was.
+    pub async fn revoke(&self, id: &str, org: &str, now: i64) -> worker::Result<bool> {
+        let result = self
+            .db
+            .statement(
+                "UPDATE invitations SET revoked_at = ?3
+                 WHERE id = ?1 AND org_id = ?2 AND accepted_at IS NULL AND revoked_at IS NULL
+                   AND expires_at > ?3",
+                &[D1Type::Text(id), D1Type::Text(org), ms(now)],
+            )?
+            .run()
+            .await?;
+        Ok(changes(&result)? > 0)
+    }
+}
+
+/// How long an invitation stays open: 7 days.
+pub const LIFETIME_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+/// An org's invitation about to be made.
+pub struct NewInvitation<'a> {
+    pub id: &'a str,
+    /// The SHA-256 of its code, which is given out once.
+    pub code_hash: &'a str,
+    pub org: &'a str,
+    pub role: Role,
+    /// The admin making it.
+    pub by: &'a str,
+}
+
+/// One of an org's open invitations, as its admins' list shows it. Never its code, which only
+/// its maker saw, once.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Listed {
+    pub id: String,
+    pub role: Role,
+    /// The email of the admin who made it.
+    pub created_by: String,
+    pub created_at: i64,
+    pub expires_at: i64,
 }
 
 #[cfg(test)]

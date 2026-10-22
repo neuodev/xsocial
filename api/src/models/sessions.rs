@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use worker::{D1PreparedStatement, D1Type};
 
-use super::{Db, ms};
+use super::{Db, changes, ms};
 
 /// How long a session lasts unused: 90 days.
 pub const LIFETIME_MS: i64 = 90 * 24 * 60 * 60 * 1000;
@@ -116,13 +116,7 @@ impl Sessions<'_> {
             )?
             .run()
             .await?;
-        // D1 always counts a statement's changes; one that didn't would be a failure, not none.
-        let Some(changes) = result.meta()?.and_then(|meta| meta.changes) else {
-            return Err(worker::Error::RustError(
-                "D1 gave no count of the sessions deleted".into(),
-            ));
-        };
-        Ok(changes > 0)
+        Ok(changes(&result)? > 0)
     }
 
     /// Ends every session of `user` but `keep`.

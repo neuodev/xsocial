@@ -6,9 +6,10 @@
   that builds and passes its checks on its own.
 - Before each stage, brief the user: what you are about to do, and what you deliberately will
   not do in it. Then start at once; do not wait for feedback on the brief.
-- Once a stage is done, do not commit it. Stop, brief the user on what you did (what changed,
-  what was checked, anything left open), and wait for their feedback before committing or
-  starting the next stage.
+- Once a stage is done, do not commit it, and do not stage it either (`git add`): leave every
+  change unstaged until the user says to commit, and `git add` only then, right before the
+  commit. Stop, brief the user on what you did (what changed, what was checked, anything left
+  open), and wait for their feedback before committing or starting the next stage.
 
 ## Workspaces
 
@@ -52,14 +53,18 @@ commit scope.
   backend: the data (D1), the files (R2), the rules and orgs move to it, and the desktop keeps
   only what a desktop app is for (docs/cloud.md). It is its own identity provider: invite-only
   accounts, Argon2id passwords, opaque sessions, and throttled sign-ins (`src/accounts.rs`);
-  `scripts/invite.sh` makes an account invitation. The routing is decided in pure code
+  `scripts/invite.sh` makes an account invitation. Orgs, their members' roles and their
+  invitations are `src/orgs.rs`; every route on an org (`/v1/orgs/<org>/…`) checks the user's
+  membership first, answers 404 to anyone outside it and 403 to a member asking for an admin's
+  action, and an org always keeps an admin. The routing is decided in pure code
   (`src/routes.rs`), and so are the rules (`password.rs`, `throttle.rs`, `email.rs`), tested
-  natively; `src/lib.rs` only turns an answer or a refusal (`src/http.rs`) into a `Response`.
+  natively; `src/lib.rs` sends each route to its action and turns an answer or a refusal
+  (`src/http.rs`) into a `Response`.
   Every query lives in `src/models/`, one module per table, as on the desktop. Its database is
   the D1 `xsocial` (`env.d1("DB")`), whose schema is `migrations/`, in the desktop's model style;
   `tests/migrations.rs` applies them to an in-memory SQLite and checks what each table refuses,
-  and `tests/accounts.rs` calls the routes over HTTP on the real build in `wrangler dev`
-  (`tests/support`). Its tests are Rust, never TypeScript. Its tools (worker-build) are pinned in
+  and `tests/accounts.rs` and `tests/orgs.rs` call the routes over HTTP on the real build in
+  `wrangler dev` (`tests/support`). Its tests are Rust, never TypeScript. Its tools (worker-build) are pinned in
   its Cargo.toml's `[package.metadata.tools]` and installed into `api/.tools` by `pnpm install`
   (`api/tools.sh`), never globally; `pnpm api tools` installs them again after a change or a
   clean. `pnpm api migrate:local` migrates the local D1 and `pnpm api dev` serves it through
