@@ -22,7 +22,9 @@ use rmcp::{ErrorData, Json, RoleServer, ServerHandler, ServiceExt, tool, tool_ro
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::account::Signed;
 use crate::analytics::costs::Costs;
+use crate::cloud::Member;
 use crate::coverage::BudgetCoverage;
 use crate::engagement::Revision;
 use crate::extension::Versions;
@@ -654,6 +656,24 @@ pub struct Found {
     pub lead: Option<Lead>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OrgArgs {
+    /// The org's id, from get_account's `orgs`.
+    pub org_id: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AccountView {
+    /// Null when no one is signed in on this device.
+    pub account: Option<Signed>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MemberList {
+    pub members: Vec<Member>,
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Removed {
     /// False when nothing matched: no lead on the list, or no profile on the blocklist.
@@ -907,6 +927,29 @@ impl Server {
     )]
     async fn get_status(&self) -> Result<Json<Status>, String> {
         self.state.status(20).map(Json).map_err(message)
+    }
+
+    #[tool(
+        description = "Who is signed in to Xsocial's server on this device: the `user` (`id`, `email`), their `orgs` (each `id`, `name` and their `role` in it: admin or member) and `org`, the id of the one this device works in (null until they create or join one). `account` is null when no one is signed in; signing in, creating an account, inviting and joining are done in the window, never here. For now the app's data stays on this machine; the org only says who it will belong to."
+    )]
+    async fn get_account(&self) -> Result<Json<AccountView>, String> {
+        let account = self.state.account().await.map_err(message)?;
+        Ok(Json(AccountView { account }))
+    }
+
+    #[tool(
+        description = "The members of one of the user's orgs (by its id from get_account's `orgs`), in the order they joined: each `userId`, `email`, `role` (admin or member) and when they joined (`createdAt`)."
+    )]
+    async fn list_org_members(
+        &self,
+        Parameters(args): Parameters<OrgArgs>,
+    ) -> Result<Json<MemberList>, String> {
+        let members = self
+            .state
+            .org_members(&args.org_id)
+            .await
+            .map_err(message)?;
+        Ok(Json(MemberList { members }))
     }
 
     #[tool(

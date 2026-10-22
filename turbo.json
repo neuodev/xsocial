@@ -4,7 +4,7 @@
 	"tasks": {
 		"build": {
 			"dependsOn": ["^build"],
-			"outputs": ["dist/**", "dist-dev/**"]
+			"outputs": ["dist/**", "dist-dev/**", "build/**"]
 		},
 		"typecheck": {
 			"dependsOn": ["^build", "^typecheck"]
@@ -21,7 +21,7 @@
 			"dependsOn": ["^build"],
 			"cache": false,
 			"persistent": true,
-			"with": ["@xsocial/extension#dev"]
+			"with": ["@xsocial/extension#dev", "@xsocial/api#dev"]
 		},
 		"vite": {
 			"dependsOn": ["^build"],

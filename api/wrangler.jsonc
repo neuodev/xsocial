@@ -14,6 +14,9 @@
 	// profile (the root Cargo.toml: size over speed), which writes the module and the
 	// JavaScript shim that loads it into build/.
 	"main": "build/index.js",
+	// Where `pnpm api dev` serves it, which the dev desktop app talks to (its channel.rs,
+	// `api_url`). The tests pick a free port of their own.
+	"dev": { "ip": "127.0.0.1", "port": 8787 },
 	"build": {
 		// package.json's `build`, which runs worker-build from .tools/, where `pnpm install`
 		// installed it at the version pinned in Cargo.toml (tools.sh).

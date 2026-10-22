@@ -5,6 +5,7 @@
 //! and 1pm runs happen with the window closed. Closing the window hides it; "Quit" in the
 //! tray's menu ends the app. While it runs, Claude can drive it through MCP (`mcp.rs`).
 
+mod account;
 mod agent;
 mod analytics;
 mod apify;
@@ -14,6 +15,7 @@ mod budget;
 mod channel;
 mod chrome;
 mod claude;
+mod cloud;
 mod commands;
 mod coverage;
 mod db;
@@ -43,6 +45,7 @@ mod sources;
 mod state;
 mod transcript;
 mod updates;
+mod vault;
 mod writer;
 
 use std::sync::Arc;
@@ -54,6 +57,8 @@ use tauri::{App, AppHandle, Emitter, Manager, RunEvent, Theme, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_window_state::StateFlags;
 
+use crate::account::Account;
+use crate::cloud::Cloud;
 use crate::db::Database;
 use crate::extension::Extension;
 use crate::knowledge::Knowledge;
@@ -61,6 +66,7 @@ use crate::monitor::Monitor;
 use crate::publisher::Publisher;
 use crate::state::{AppState, LoginItem, Notify, Wake};
 use crate::updates::Updates;
+use crate::vault::Keychain;
 use crate::writer::Writer;
 
 /// The argument that starts the MCP bridge for Claude Desktop instead of the app (main.rs).
@@ -216,6 +222,22 @@ pub fn run() {
             commands::download_extension,
             commands::open_linkedin,
             commands::open_link,
+            commands::account,
+            commands::sign_in,
+            commands::create_account,
+            commands::sign_out,
+            commands::switch_org,
+            commands::create_org,
+            commands::join_org,
+            commands::org_members,
+            commands::set_member_role,
+            commands::remove_member,
+            commands::invite,
+            commands::org_invitations,
+            commands::revoke_invitation,
+            commands::sessions,
+            commands::end_session,
+            commands::change_password,
             commands::proposals,
             commands::record_engagement,
             commands::list_engagements,
@@ -348,6 +370,9 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let updates = Updates::start(app.handle().clone(), notify.clone());
 
     scheduler::start(db.clone(), monitor.clone());
+    // The account with our API (src/account.rs): this channel's API, and the session the
+    // operating system's credential store keeps for this channel.
+    let account = Account::new(Cloud::new(), Box::new(Keychain));
     let state = Arc::new(AppState::new(
         db,
         monitor,
@@ -358,6 +383,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         extension,
         version,
         updates.clone(),
+        account,
     ));
     // The updater asks the state whether the app is quiet before installing on its own. A weak
     // reference, since the state holds the updater: the two would otherwise keep each other.

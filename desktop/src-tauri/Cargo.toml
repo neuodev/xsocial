@@ -70,6 +70,14 @@ base64 = "0.23.1"
 # The standard library has none; this one runs in time linear in the page, whatever the pattern
 # Claude writes, and already came in with other crates.
 regex = "1.13.1"
+# The session with our API kept in the operating system's credential store (src/vault.rs):
+# macOS Keychain, Windows Credential Manager. Neither the standard library nor Tauri reaches
+# them; this crate, the usual one, picks the platform's own (its default `v1` mode).
+keyring = "4.2.0"
+# The machine's name, to name the device each session is on ("Xsocial on Jane's MacBook Pro",
+# src/account.rs). The standard library has no hostname; this is what Tauri's own os plugin
+# uses for it, without the rest of that plugin.
+gethostname = "1.1.0"
 
 # Its release profile (the smallest, fastest binary) is in the workspace's Cargo.toml at the
 # root, where cargo reads profiles from.

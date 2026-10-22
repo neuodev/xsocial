@@ -1,0 +1,498 @@
+//! The app's client of our API (api/, docs/cloud.md): one method per route it uses, each sending
+//! JSON and reading the answer into its type. The API is at this channel's `api_url`
+//! (channel.rs): the deployed one for the installed app, `pnpm api dev`'s on this machine for the
+//! dev build.
+//!
+//! A refusal (a 4xx, `{"error": "…"}`) becomes an [`Error`] with the API's own message, which
+//! is written for the user ("The email or password is incorrect."); a 401 is
+//! [`Refused::SignedOut`], so the account (account.rs) knows to forget its session. Nothing
+//! here keeps state: the token is handed in by the account, which keeps it in the vault.
+
+use std::time::Duration;
+
+use reqwest::{Method, StatusCode};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::channel;
+
+/// How long a call may take before it fails: well over a sign-in's hashing, short enough that a
+/// window waiting on it doesn't hang.
+const TIMEOUT: Duration = Duration::from_secs(20);
+
+/// The API.
+pub struct Cloud {
+    http: reqwest::Client,
+    base: String,
+}
+
+/// Why a call failed.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// The session is no longer valid (401): signed out, its token forgotten.
+    SignedOut(String),
+    /// Refused for what the API says (another 4xx), in words for the user.
+    Said(String),
+    /// The API couldn't be reached, or failed (a 5xx, or an answer it shouldn't give).
+    Unavailable(String),
+}
+
+impl Refused {
+    /// What to tell the user.
+    pub fn message(&self) -> &str {
+        match self {
+            Refused::SignedOut(message)
+            | Refused::Said(message)
+            | Refused::Unavailable(message) => message,
+        }
+    }
+}
+
+/// A new session: the token, given once, and who it signs in.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Started {
+    pub token: String,
+    pub user: User,
+    /// The org an org's invitation made them a member of, when they created their account
+    /// with one.
+    pub org_id: Option<String>,
+}
+
+/// An account, as the API shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct User {
+    pub id: String,
+    pub email: String,
+}
+
+/// One of the user's sessions: a device signed in.
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Session {
+    pub id: String,
+    /// What the device called itself: "Xsocial on Jane's MacBook Pro".
+    pub device: String,
+    pub created_at: i64,
+    pub used_at: i64,
+    /// Whether it's this device's.
+    pub current: bool,
+}
+
+/// What a member may do in an org: run it (`admin`) or work their own leads (`member`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Role {
+    Admin,
+    Member,
+}
+
+/// An org the user belongs to, with their role in it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct Org {
+    pub id: String,
+    pub name: String,
+    pub role: Role,
+}
+
+/// A member of an org.
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Member {
+    pub user_id: String,
+    pub email: String,
+    pub role: Role,
+    /// When they joined.
+    pub created_at: i64,
+}
+
+/// An invitation just made, with its code: the only time the code is ever seen.
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Made {
+    pub id: String,
+    pub code: String,
+    pub role: Role,
+    pub expires_at: i64,
+}
+
+/// One of an org's open invitations, without its code.
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Invitation {
+    pub id: String,
+    pub role: Role,
+    /// The email of the admin who made it.
+    pub created_by: String,
+    pub created_at: i64,
+    pub expires_at: i64,
+}
+
+#[derive(Deserialize)]
+struct Sessions {
+    sessions: Vec<Session>,
+}
+
+#[derive(Deserialize)]
+struct Orgs {
+    orgs: Vec<Org>,
+}
+
+#[derive(Deserialize)]
+struct Members {
+    members: Vec<Member>,
+}
+
+#[derive(Deserialize)]
+struct Invitations {
+    invitations: Vec<Invitation>,
+}
+
+/// A refusal's body.
+#[derive(Deserialize)]
+struct Refusal {
+    error: String,
+}
+
+/// What a sign-in or account creation needs.
+pub struct Credentials<'a> {
+    pub email: &'a str,
+    pub password: &'a str,
+    /// What this device calls itself.
+    pub device: &'a str,
+}
+
+impl Cloud {
+    /// The API of this channel.
+    pub fn new() -> Self {
+        Self::at(channel::CURRENT.api_url())
+    }
+
+    /// The API at `base` ("http://127.0.0.1:8787"), for a test's own.
+    pub fn at(base: &str) -> Self {
+        Self {
+            http: reqwest::Client::new(),
+            base: base.trim_end_matches('/').to_string(),
+        }
+    }
+
+    // --- Accounts -------------------------------------------------------------------------------
+
+    /// `POST /v1/accounts`: creates an account with an invitation `code`, signed in.
+    pub async fn create_account(
+        &self,
+        code: &str,
+        credentials: &Credentials<'_>,
+    ) -> Result<Started, Refused> {
+        let body = json!({
+            "code": code,
+            "email": credentials.email,
+            "password": credentials.password,
+            "device": credentials.device,
+        });
+        self.send(Method::POST, "/v1/accounts", None, Some(body))
+            .await
+    }
+
+    /// `POST /v1/sessions`: signs in.
+    pub async fn sign_in(&self, credentials: &Credentials<'_>) -> Result<Started, Refused> {
+        let body = json!({
+            "email": credentials.email,
+            "password": credentials.password,
+            "device": credentials.device,
+        });
+        self.send(Method::POST, "/v1/sessions", None, Some(body))
+            .await
+    }
+
+    /// `DELETE /v1/sessions/current`: signs out.
+    pub async fn sign_out(&self, token: &str) -> Result<(), Refused> {
+        self.done(Method::DELETE, "/v1/sessions/current", token, None)
+            .await
+    }
+
+    /// `GET /v1/me`: who is signed in.
+    pub async fn me(&self, token: &str) -> Result<User, Refused> {
+        self.send(Method::GET, "/v1/me", Some(token), None).await
+    }
+
+    /// `GET /v1/sessions`: the user's sessions.
+    pub async fn sessions(&self, token: &str) -> Result<Vec<Session>, Refused> {
+        let list: Sessions = self
+            .send(Method::GET, "/v1/sessions", Some(token), None)
+            .await?;
+        Ok(list.sessions)
+    }
+
+    /// `DELETE /v1/sessions/<id>`: ends one of the user's sessions.
+    pub async fn end_session(&self, token: &str, id: &str) -> Result<(), Refused> {
+        let path = format!("/v1/sessions/{}", segment(id));
+        self.done(Method::DELETE, &path, token, None).await
+    }
+
+    /// `PUT /v1/me/password`: changes the password, given the current one.
+    pub async fn change_password(
+        &self,
+        token: &str,
+        current: &str,
+        password: &str,
+    ) -> Result<(), Refused> {
+        let body = json!({ "current": current, "password": password });
+        self.done(Method::PUT, "/v1/me/password", token, Some(body))
+            .await
+    }
+
+    // --- Orgs -----------------------------------------------------------------------------------
+
+    /// `POST /v1/orgs`: creates an org, whose admin the user becomes.
+    pub async fn create_org(&self, token: &str, name: &str) -> Result<Org, Refused> {
+        let body = json!({ "name": name });
+        self.send(Method::POST, "/v1/orgs", Some(token), Some(body))
+            .await
+    }
+
+    /// `GET /v1/orgs`: the user's orgs.
+    pub async fn orgs(&self, token: &str) -> Result<Vec<Org>, Refused> {
+        let list: Orgs = self
+            .send(Method::GET, "/v1/orgs", Some(token), None)
+            .await?;
+        Ok(list.orgs)
+    }
+
+    /// `POST /v1/invitations/accept`: joins an org with its `code`.
+    pub async fn join_org(&self, token: &str, code: &str) -> Result<Org, Refused> {
+        let body = json!({ "code": code });
+        self.send(
+            Method::POST,
+            "/v1/invitations/accept",
+            Some(token),
+            Some(body),
+        )
+        .await
+    }
+
+    /// `GET /v1/orgs/<org>/members`.
+    pub async fn members(&self, token: &str, org: &str) -> Result<Vec<Member>, Refused> {
+        let path = format!("/v1/orgs/{}/members", segment(org));
+        let list: Members = self.send(Method::GET, &path, Some(token), None).await?;
+        Ok(list.members)
+    }
+
+    /// `PUT /v1/orgs/<org>/members/<user>`: gives a member a role.
+    pub async fn set_role(
+        &self,
+        token: &str,
+        org: &str,
+        user: &str,
+        role: Role,
+    ) -> Result<(), Refused> {
+        let path = format!("/v1/orgs/{}/members/{}", segment(org), segment(user));
+        self.done(Method::PUT, &path, token, Some(json!({ "role": role })))
+            .await
+    }
+
+    /// `DELETE /v1/orgs/<org>/members/<user>`: removes a member, or leaves.
+    pub async fn remove_member(&self, token: &str, org: &str, user: &str) -> Result<(), Refused> {
+        let path = format!("/v1/orgs/{}/members/{}", segment(org), segment(user));
+        self.done(Method::DELETE, &path, token, None).await
+    }
+
+    /// `POST /v1/orgs/<org>/invitations`: makes an invitation, and its code.
+    pub async fn invite(&self, token: &str, org: &str, role: Role) -> Result<Made, Refused> {
+        let path = format!("/v1/orgs/{}/invitations", segment(org));
+        self.send(
+            Method::POST,
+            &path,
+            Some(token),
+            Some(json!({ "role": role })),
+        )
+        .await
+    }
+
+    /// `GET /v1/orgs/<org>/invitations`: its open invitations.
+    pub async fn invitations(&self, token: &str, org: &str) -> Result<Vec<Invitation>, Refused> {
+        let path = format!("/v1/orgs/{}/invitations", segment(org));
+        let list: Invitations = self.send(Method::GET, &path, Some(token), None).await?;
+        Ok(list.invitations)
+    }
+
+    /// `DELETE /v1/orgs/<org>/invitations/<id>`: takes one back.
+    pub async fn revoke(&self, token: &str, org: &str, id: &str) -> Result<(), Refused> {
+        let path = format!("/v1/orgs/{}/invitations/{}", segment(org), segment(id));
+        self.done(Method::DELETE, &path, token, None).await
+    }
+
+    // --- Sending --------------------------------------------------------------------------------
+
+    /// Calls `method path`, signed in with `token` if given, with `body` as JSON if given, and
+    /// reads the answer's JSON as `T`.
+    async fn send<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        token: Option<&str>,
+        body: Option<Value>,
+    ) -> Result<T, Refused> {
+        let (status, text) = self.call(method, path, token, body).await?;
+        read(status, &text)
+    }
+
+    /// Calls a route that answers nothing (204) when done.
+    async fn done(
+        &self,
+        method: Method,
+        path: &str,
+        token: &str,
+        body: Option<Value>,
+    ) -> Result<(), Refused> {
+        let (status, text) = self.call(method, path, Some(token), body).await?;
+        if status.is_success() {
+            return Ok(());
+        }
+        Err(refused(status, &text))
+    }
+
+    /// The status and body of `method path`; a refusal for a 4xx or 5xx.
+    async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        token: Option<&str>,
+        body: Option<Value>,
+    ) -> Result<(StatusCode, String), Refused> {
+        let mut request = self
+            .http
+            .request(method, format!("{}{path}", self.base))
+            .timeout(TIMEOUT);
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        let response = request.send().await.map_err(|error| {
+            unavailable(format!(
+                "Xsocial couldn't reach its server ({error}). Check your connection."
+            ))
+        })?;
+        let status = response.status();
+        let text = response
+            .text()
+            .await
+            .map_err(|error| unavailable(format!("the server's answer was cut short ({error})")))?;
+        if status.is_client_error() || status.is_server_error() {
+            return Err(refused(status, &text));
+        }
+        Ok((status, text))
+    }
+}
+
+/// A successful answer's body read as `T`; one that doesn't fit means the app and the API are
+/// out of step.
+fn read<T: DeserializeOwned>(status: StatusCode, text: &str) -> Result<T, Refused> {
+    serde_json::from_str(text).map_err(|_| {
+        unavailable(format!(
+            "the server answered {status} in an unexpected shape"
+        ))
+    })
+}
+
+/// A refusal's error, from its status and body: a 401 signs out; another 4xx says why, in the
+/// API's words; a 5xx, or a body without its words, means the API is unavailable.
+///
+/// ```text
+/// 401 {"error":"You're signed out. Sign in again."}  → SignedOut("You're signed out. …")
+/// 409 {"error":"You're already a member of this org."} → Said("You're already a member …")
+/// 500 {"error":"Something went wrong on our side."}    → Unavailable("Something went wrong …")
+/// 502 <html>…                                        → Unavailable("Xsocial's server failed …")
+/// ```
+fn refused(status: StatusCode, text: &str) -> Refused {
+    let message = serde_json::from_str::<Refusal>(text).map(|refusal| refusal.error);
+    match (status, message) {
+        (StatusCode::UNAUTHORIZED, Ok(message)) => Refused::SignedOut(message),
+        (StatusCode::UNAUTHORIZED, Err(_)) => {
+            Refused::SignedOut("You're signed out. Sign in again.".into())
+        }
+        (status, Ok(message)) if status.is_client_error() => Refused::Said(message),
+        (_, Ok(message)) => Refused::Unavailable(message),
+        (status, Err(_)) => unavailable(format!("Xsocial's server failed ({status}). Try again.")),
+    }
+}
+
+fn unavailable(message: String) -> Refused {
+    Refused::Unavailable(message)
+}
+
+/// An id as one segment of a path: anything but letters, digits, "-" and "_" escaped, so an id
+/// can never reach another route ("a/b" → "a%2Fb").
+fn segment(id: &str) -> String {
+    id.bytes()
+        .map(|byte| match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' => (byte as char).to_string(),
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signs_out_on_a_401() {
+        assert_eq!(
+            refused(
+                StatusCode::UNAUTHORIZED,
+                r#"{"error":"You're signed out. Sign in again."}"#
+            ),
+            Refused::SignedOut("You're signed out. Sign in again.".into())
+        );
+        assert!(matches!(
+            refused(StatusCode::UNAUTHORIZED, ""),
+            Refused::SignedOut(_)
+        ));
+    }
+
+    #[test]
+    fn says_why_in_the_apis_words_for_a_4xx() {
+        assert_eq!(
+            refused(
+                StatusCode::CONFLICT,
+                r#"{"error":"You're already a member of this org."}"#
+            ),
+            Refused::Said("You're already a member of this org.".into())
+        );
+    }
+
+    #[test]
+    fn is_unavailable_on_a_5xx_or_a_body_that_isnt_a_refusal() {
+        assert!(matches!(
+            refused(StatusCode::INTERNAL_SERVER_ERROR, r#"{"error":"Something went wrong."}"#),
+            Refused::Unavailable(message) if message == "Something went wrong."
+        ));
+        assert!(matches!(
+            refused(StatusCode::BAD_GATEWAY, "<html>"),
+            Refused::Unavailable(message) if message.contains("502")
+        ));
+        assert!(matches!(
+            refused(StatusCode::NOT_FOUND, "<html>"),
+            Refused::Unavailable(_)
+        ));
+    }
+
+    #[test]
+    fn escapes_an_id_into_one_path_segment() {
+        assert_eq!(segment("0d6b0e8e-6b5a"), "0d6b0e8e-6b5a");
+        assert_eq!(segment("a/b?c"), "a%2Fb%3Fc");
+        assert_eq!(segment(".."), "%2E%2E");
+    }
+
+    #[test]
+    fn reads_the_apis_answers() {
+        let org: Org = read(StatusCode::OK, r#"{"id":"o","name":"Acme","role":"admin"}"#).unwrap();
+
+        assert_eq!(org.role, Role::Admin);
+        assert!(read::<Org>(StatusCode::OK, r#"{"id":"o"}"#).is_err());
+    }
+}

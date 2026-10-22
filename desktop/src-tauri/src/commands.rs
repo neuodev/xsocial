@@ -17,6 +17,9 @@ use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
+use crate::account::Signed;
+// A member's role in an org, renamed apart from a chat message's.
+use crate::cloud::{Invitation, Made, Member, Role as OrgRole, Session};
 use crate::extension::Versions;
 use crate::knowledge;
 use crate::mcp::{self, Connection};
@@ -838,6 +841,129 @@ fn is_web_link(url: &str) -> bool {
         matches!(url.scheme(), "http" | "https")
             && url.host_str().is_some_and(|host| !host.is_empty())
     })
+}
+
+// --- The account (src/account.rs) ---------------------------------------------------------------
+//
+// Passwords come in from the window and go straight to the API; the session's token never goes
+// back out. Window-only, these, apart from the read-only ones MCP also has (mcp.rs): Claude never
+// handles a password or an invitation code.
+
+/// Who is signed in; null when signed out.
+#[tauri::command]
+pub async fn account(state: State<'_, Arc<AppState>>) -> Result<Option<Signed>> {
+    state.account().await
+}
+
+#[tauri::command]
+pub async fn sign_in(
+    state: State<'_, Arc<AppState>>,
+    email: String,
+    password: String,
+) -> Result<Signed> {
+    state.sign_in(&email, &password).await
+}
+
+/// Creates an account with an invitation code, signed in.
+#[tauri::command]
+pub async fn create_account(
+    state: State<'_, Arc<AppState>>,
+    code: String,
+    email: String,
+    password: String,
+) -> Result<Signed> {
+    state.create_account(&code, &email, &password).await
+}
+
+#[tauri::command]
+pub async fn sign_out(state: State<'_, Arc<AppState>>) -> Result<()> {
+    state.sign_out().await
+}
+
+/// Works in another of the user's orgs, on this device.
+#[tauri::command]
+pub async fn switch_org(state: State<'_, Arc<AppState>>, org: String) -> Result<Signed> {
+    state.switch_org(&org).await
+}
+
+#[tauri::command]
+pub async fn create_org(state: State<'_, Arc<AppState>>, name: String) -> Result<Signed> {
+    state.create_org(&name).await
+}
+
+/// Joins an org with its invitation code.
+#[tauri::command]
+pub async fn join_org(state: State<'_, Arc<AppState>>, code: String) -> Result<Signed> {
+    state.join_org(&code).await
+}
+
+#[tauri::command]
+pub async fn org_members(state: State<'_, Arc<AppState>>, org: String) -> Result<Vec<Member>> {
+    state.org_members(&org).await
+}
+
+#[tauri::command]
+pub async fn set_member_role(
+    state: State<'_, Arc<AppState>>,
+    org: String,
+    user: String,
+    role: OrgRole,
+) -> Result<()> {
+    state.set_member_role(&org, &user, role).await
+}
+
+/// Removes a member, or leaves the org when `user` is the user.
+#[tauri::command]
+pub async fn remove_member(
+    state: State<'_, Arc<AppState>>,
+    org: String,
+    user: String,
+) -> Result<()> {
+    state.remove_member(&org, &user).await
+}
+
+/// Makes an invitation to the org, and its code, shown this once for the admin to pass on.
+#[tauri::command]
+pub async fn invite(state: State<'_, Arc<AppState>>, org: String, role: OrgRole) -> Result<Made> {
+    state.invite(&org, role).await
+}
+
+#[tauri::command]
+pub async fn org_invitations(
+    state: State<'_, Arc<AppState>>,
+    org: String,
+) -> Result<Vec<Invitation>> {
+    state.org_invitations(&org).await
+}
+
+#[tauri::command]
+pub async fn revoke_invitation(
+    state: State<'_, Arc<AppState>>,
+    org: String,
+    id: String,
+) -> Result<()> {
+    state.revoke_invitation(&org, &id).await
+}
+
+/// The user's sessions: the devices they're signed in on.
+#[tauri::command]
+pub async fn sessions(state: State<'_, Arc<AppState>>) -> Result<Vec<Session>> {
+    state.sessions().await
+}
+
+#[tauri::command]
+pub async fn end_session(state: State<'_, Arc<AppState>>, id: String) -> Result<()> {
+    state.end_session(&id).await
+}
+
+/// Changes the password, given the current one; every other device is signed out.
+#[tauri::command]
+pub async fn change_password(
+    state: State<'_, Arc<AppState>>,
+    current: String,
+    password: String,
+) -> Result<()> {
+    state.change_password(&current, &password).await
 }
 
 #[cfg(test)]

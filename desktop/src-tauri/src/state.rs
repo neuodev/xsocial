@@ -12,11 +12,14 @@ use chrono::{DateTime, Days, Local, NaiveDate, NaiveTime};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, Serializer};
 
+use crate::account::{Account, Signed};
+// A member's role in an org, renamed apart from a chat message's `Role` below.
 use crate::analytics;
 use crate::analytics::costs::{self, Costs};
 use crate::apify::Apify;
 use crate::assistant::{Assistant, Busy};
 use crate::budget::{self, ResearchDay, RunSpend};
+use crate::cloud::{Invitation, Made, Member, Role as OrgRole, Session};
 use crate::coverage::{self, BudgetCoverage};
 use crate::db::{self, Database};
 use crate::engagement::{self, Revision};
@@ -92,6 +95,9 @@ pub struct AppState {
     /// The pages the extension's panel sent with chat messages, for the agent to read
     /// (src/page.rs).
     pages: Pages,
+    /// The user's account with our API: who is signed in on this device and the org they work
+    /// in (src/account.rs).
+    account: Account,
 }
 
 /// Wakes the background workers when an action gives them something to do sooner than they
@@ -624,6 +630,7 @@ impl AppState {
         extension: Extension,
         version: String,
         updates: Arc<Updates>,
+        account: Account,
     ) -> Self {
         let assistant = Assistant::new(db.clone(), knowledge.clone(), notify.clone());
         Self {
@@ -638,12 +645,128 @@ impl AppState {
             version,
             updates,
             pages: Pages::default(),
+            account,
         }
     }
 
     /// This copy's version, "1.1.0": the GitHub release's for an installed copy.
     pub fn version(&self) -> &str {
         &self.version
+    }
+
+    // --- The account (src/account.rs) -----------------------------------------------------------
+    //
+    // Who is signed in on this device, their orgs, and the org they work in. Every change tells
+    // the window to fetch again. The session's token never leaves the native side; an org's
+    // invitation code is answered once, to the admin who made it, to pass on.
+
+    /// Who is signed in; `None` when signed out.
+    pub async fn account(&self) -> Result<Option<Signed>, Error> {
+        self.account.signed().await
+    }
+
+    /// Signs in with `email` and `password`.
+    pub async fn sign_in(&self, email: &str, password: &str) -> Result<Signed, Error> {
+        let signed = self.account.sign_in(email, password).await?;
+        (self.notify)();
+        Ok(signed)
+    }
+
+    /// Creates an account with an invitation `code`, signed in.
+    pub async fn create_account(
+        &self,
+        code: &str,
+        email: &str,
+        password: &str,
+    ) -> Result<Signed, Error> {
+        let signed = self.account.create_account(code, email, password).await?;
+        (self.notify)();
+        Ok(signed)
+    }
+
+    /// Signs this device out.
+    pub async fn sign_out(&self) -> Result<(), Error> {
+        self.account.sign_out().await?;
+        (self.notify)();
+        Ok(())
+    }
+
+    /// Works in `org` from now on, on this device.
+    pub async fn switch_org(&self, org: &str) -> Result<Signed, Error> {
+        let signed = self.account.switch_org(org).await?;
+        (self.notify)();
+        Ok(signed)
+    }
+
+    /// Creates the org `name`, which the user runs, and works in it.
+    pub async fn create_org(&self, name: &str) -> Result<Signed, Error> {
+        let signed = self.account.create_org(name).await?;
+        (self.notify)();
+        Ok(signed)
+    }
+
+    /// Joins an org with its invitation `code`, and works in it.
+    pub async fn join_org(&self, code: &str) -> Result<Signed, Error> {
+        let signed = self.account.join_org(code).await?;
+        (self.notify)();
+        Ok(signed)
+    }
+
+    /// The members of `org`, which the user is a member of.
+    pub async fn org_members(&self, org: &str) -> Result<Vec<Member>, Error> {
+        self.account.members(org).await
+    }
+
+    /// Gives `user` the role `role` in `org`; admins only.
+    pub async fn set_member_role(&self, org: &str, user: &str, role: OrgRole) -> Result<(), Error> {
+        self.account.set_role(org, user, role).await?;
+        (self.notify)();
+        Ok(())
+    }
+
+    /// Removes `user` from `org`, or leaves it when `user` is the user.
+    pub async fn remove_member(&self, org: &str, user: &str) -> Result<(), Error> {
+        self.account.remove_member(org, user).await?;
+        (self.notify)();
+        Ok(())
+    }
+
+    /// Makes an invitation to `org` with `role`, and its code, for the admin to pass on.
+    pub async fn invite(&self, org: &str, role: OrgRole) -> Result<Made, Error> {
+        let made = self.account.invite(org, role).await?;
+        (self.notify)();
+        Ok(made)
+    }
+
+    /// `org`'s open invitations, without their codes; admins only.
+    pub async fn org_invitations(&self, org: &str) -> Result<Vec<Invitation>, Error> {
+        self.account.invitations(org).await
+    }
+
+    /// Takes back `org`'s invitation `id`; admins only.
+    pub async fn revoke_invitation(&self, org: &str, id: &str) -> Result<(), Error> {
+        self.account.revoke(org, id).await?;
+        (self.notify)();
+        Ok(())
+    }
+
+    /// The user's sessions, this device's marked current.
+    pub async fn sessions(&self) -> Result<Vec<Session>, Error> {
+        self.account.sessions().await
+    }
+
+    /// Ends one of the user's sessions.
+    pub async fn end_session(&self, id: &str) -> Result<(), Error> {
+        self.account.end_session(id).await?;
+        (self.notify)();
+        Ok(())
+    }
+
+    /// Changes the password, given the current one; every other device is signed out.
+    pub async fn change_password(&self, current: &str, password: &str) -> Result<(), Error> {
+        self.account.change_password(current, password).await?;
+        (self.notify)();
+        Ok(())
     }
 
     /// Asks whether a newer release is out, now, rather than at the next check (src/updates.rs).
@@ -2539,8 +2662,16 @@ pub mod tests {
             extension(),
             "1.1.0".to_string(),
             Arc::new(Updates::off()),
+            signed_out(),
         );
         (app, refreshes)
+    }
+
+    // Signed out, its vault in memory, its API at an address nothing listens on (port 9,
+    // "discard"), so no test reaches a real one; src/account.rs tests its own rules.
+    fn signed_out() -> Account {
+        let cloud = crate::cloud::Cloud::at("http://127.0.0.1:9");
+        Account::new(cloud, Box::new(crate::vault::Memory::default()))
     }
 
     // No extension bundled, and a Downloads folder of its own under the system's temporary
@@ -3087,6 +3218,7 @@ pub mod tests {
             extension(),
             "1.1.0".to_string(),
             Arc::new(Updates::off()),
+            signed_out(),
         );
 
         assert_eq!(app.set_launch_at_login(false).unwrap_err().0, "not allowed");

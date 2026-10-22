@@ -14,6 +14,8 @@
 //! | started by Claude or the extension     | yes, hidden in the menu bar        | never: start it with `pnpm desktop dev` |
 //! | extension it works with                | the copy it bundles                | the repo's extension/dist-dev, live     |
 //! | updates itself to each GitHub release  | yes                                | never                                   |
+//! | the API it talks to                    | https://api.xsocial.ahmedghait.com | http://127.0.0.1:8787 (`pnpm api dev`)  |
+//! | where its session token is kept        | Keychain / Credential Manager, under its identifier            |
 //!
 //! The build decides: a debug build (`pnpm desktop dev`, which runs `tauri dev`) is dev, a
 //! release build (`pnpm desktop bundle`) is prod. Tauri's own copy of the name and identifier
@@ -107,6 +109,22 @@ impl Channel {
         }
     }
 
+    /// Where this copy's API is (api/, cloud.rs): the dev build talks to the one `pnpm api dev`
+    /// serves on this machine (`pnpm desktop dev` starts it too), with its own local D1, so
+    /// developing never touches real accounts; the installed app to the deployed one.
+    pub const fn api_url(self) -> &'static str {
+        match self {
+            Channel::Prod => "https://api.xsocial.ahmedghait.com",
+            Channel::Dev => "http://127.0.0.1:8787",
+        }
+    }
+
+    /// The service the session token is kept under in the operating system's credential store
+    /// (vault.rs): the identifier, so each copy signs in on its own.
+    pub const fn vault_service(self) -> &'static str {
+        self.identifier()
+    }
+
     /// The folder in Downloads the bundled extension is copied to (extension.rs).
     pub const fn extension_folder(self) -> &'static str {
         match self {
@@ -162,6 +180,16 @@ mod tests {
         assert_ne!(prod.extension_id(), dev.extension_id());
         assert_ne!(prod.claude_server(), dev.claude_server());
         assert_ne!(prod.extension_folder(), dev.extension_folder());
+        assert_ne!(prod.api_url(), dev.api_url());
+        assert_ne!(prod.vault_service(), dev.vault_service());
+    }
+
+    // The dev build only ever talks to an API on this machine, so developing can't touch real
+    // accounts; the installed app only over TLS.
+    #[test]
+    fn talks_to_a_local_api_in_dev_and_over_https_in_prod() {
+        assert!(Channel::Dev.api_url().starts_with("http://127.0.0.1:"));
+        assert!(Channel::Prod.api_url().starts_with("https://"));
     }
 
     // Only the installed app is started by Claude or the extension; the dev build needs the
