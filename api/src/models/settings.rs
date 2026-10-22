@@ -3,6 +3,7 @@
 //! actions (src/settings.rs) read a row, change it in Rust, and write it whole: the rules are
 //! packages/core's (`settings`), and nothing here decides a value.
 
+use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 use worker::{D1PreparedStatement, D1Type};
 use xsocial_core::settings::{DEFAULT_RUN_BUDGET_CENTS, Effort, ImportanceLevels, Model};
@@ -55,10 +56,21 @@ pub struct MemberSettings {
     pub scheduling: bool,
     pub advanced: bool,
     pub publora_platform: Option<String>,
+    /// The time zone their working hours and days are counted in, by its IANA name
+    /// ("Africa/Cairo"); "UTC" until their desktop sets it.
+    pub time_zone: String,
+}
+
+impl MemberSettings {
+    /// Their time zone, to pace in (`xsocial_core::pacing`): UTC for a name the API no longer
+    /// knows, which only a newer IANA database than the Worker's could have let in.
+    pub fn zone(&self) -> Tz {
+        self.time_zone.parse().unwrap_or(Tz::UTC)
+    }
 }
 
 impl Default for MemberSettings {
-    /// A new member's: Sonnet at high effort, no limit, scheduling on, nothing on its own.
+    /// A new member's: Sonnet at high effort, no limit, scheduling on, nothing on its own, in UTC.
     fn default() -> Self {
         Self {
             instructions: None,
@@ -70,9 +82,13 @@ impl Default for MemberSettings {
             scheduling: true,
             advanced: false,
             publora_platform: None,
+            time_zone: UTC.to_string(),
         }
     }
 }
+
+/// The time zone a member is in until their desktop says: UTC.
+const UTC: &str = "UTC";
 
 /// One of the org's secrets, by its name in the table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -121,6 +137,7 @@ struct MemberRow {
     scheduling: i64,
     advanced: i64,
     publora_platform: Option<String>,
+    time_zone: Option<String>,
 }
 
 /// A flag as D1 takes it: 1 or 0.
@@ -195,7 +212,7 @@ impl Settings<'_> {
             .statement(
                 "SELECT instructions, model, effort, daily_limit AS dailyLimit,
                         auto_react AS autoReact, auto_repost AS autoRepost, scheduling, advanced,
-                        publora_platform AS publoraPlatform
+                        publora_platform AS publoraPlatform, time_zone AS timeZone
                  FROM member_settings WHERE org_id = ?1 AND member_id = ?2",
                 &[D1Type::Text(org), D1Type::Text(member)],
             )?
@@ -212,6 +229,7 @@ impl Settings<'_> {
                 scheduling: row.scheduling == 1,
                 advanced: row.advanced == 1,
                 publora_platform: row.publora_platform,
+                time_zone: row.time_zone.unwrap_or_else(|| UTC.to_string()),
             }),
         )
     }
@@ -228,8 +246,8 @@ impl Settings<'_> {
             .statement(
                 "INSERT INTO member_settings (org_id, member_id, instructions, model, effort,
                                               daily_limit, auto_react, auto_repost, scheduling,
-                                              advanced, publora_platform, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                                              advanced, publora_platform, time_zone, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
                  ON CONFLICT (org_id, member_id) DO UPDATE SET
                      instructions = excluded.instructions,
                      model = excluded.model,
@@ -240,6 +258,7 @@ impl Settings<'_> {
                      scheduling = excluded.scheduling,
                      advanced = excluded.advanced,
                      publora_platform = excluded.publora_platform,
+                     time_zone = excluded.time_zone,
                      updated_at = excluded.updated_at",
                 &[
                     D1Type::Text(org),
@@ -255,6 +274,7 @@ impl Settings<'_> {
                     flag(settings.scheduling),
                     flag(settings.advanced),
                     optional(settings.publora_platform.as_deref()),
+                    D1Type::Text(&settings.time_zone),
                     ms(now),
                 ],
             )?

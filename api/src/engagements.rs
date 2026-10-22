@@ -457,8 +457,9 @@ struct Member<'a> {
 }
 
 impl Member<'_> {
-    /// Records what the user made by hand on `activity` at `at`, told by `source`; an
-    /// unreaction takes the standing reaction back instead. True when it changed something:
+    /// Records what the user made by hand on `activity` at `at`, told by `source`, and cancels
+    /// what of that part waits to go out for them; an unreaction takes the standing reaction
+    /// back instead. True when it changed something:
     /// false for what was recorded already (the reaction standing, the repost, a comment seen,
     /// or one named by the URN it now carries), or an unreaction with none standing.
     async fn by_hand(
@@ -486,12 +487,22 @@ impl Member<'_> {
             made_at: at,
             now: self.call.now,
         };
-        let statements = match &content {
+        // The part made by hand never goes out twice: what of it waits to go out for the user is
+        // cancelled, whether or not this was known already. One being sent goes on.
+        let cancel = db.schedules().cancel_waiting(
+            self.org,
+            self.user,
+            activity,
+            content.part(),
+            self.call.now,
+        )?;
+        let recording = match &content {
             Content::Reaction { reaction } => {
                 let standing = engagements
                     .standing_reaction(self.org, self.user, activity)
                     .await?;
                 if standing == Some(*reaction) {
+                    db.batch(vec![cancel]).await?;
                     return Ok(false);
                 }
                 vec![
@@ -507,11 +518,17 @@ impl Member<'_> {
                 let recorded = recorded(&comments);
                 match known_comment(&recorded, text, urn.as_deref()) {
                     Known::New => vec![engagements.record(self.org, &new)?],
-                    Known::Same => return Ok(false),
+                    Known::Same => {
+                        db.batch(vec![cancel]).await?;
+                        return Ok(false);
+                    }
                     Known::Named(comment) => {
                         let urn = urn.as_deref().unwrap_or_default();
-                        db.batch(vec![engagements.name(self.org, self.user, &comment, urn)?])
-                            .await?;
+                        db.batch(vec![
+                            cancel,
+                            engagements.name(self.org, self.user, &comment, urn)?,
+                        ])
+                        .await?;
                         return Ok(false);
                     }
                     Known::Completed(comment) => {
@@ -520,6 +537,7 @@ impl Member<'_> {
                 }
             }
         };
+        let statements: Vec<_> = std::iter::once(cancel).chain(recording).collect();
         let results = db.batch_results(statements).await?;
         let last = results
             .last()

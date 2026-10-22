@@ -27,6 +27,7 @@ mod random;
 mod refs;
 mod review;
 mod routes;
+mod schedules;
 mod secrets;
 mod settings;
 mod tags;
@@ -180,6 +181,21 @@ async fn answer(
         Route::Respond(org) => engagements::respond(org, request, call).await,
         Route::ShownReplies(org) => engagements::shown(org, request, call).await,
         Route::Past { org, lead } => engagements::past(org, lead, request, call).await,
+
+        Route::ScheduleEngagement { org, activity } => {
+            schedules::schedule(org, activity, request, call).await
+        }
+        Route::ActivitySchedules { org, activity } => {
+            schedules::of_activity(org, activity, request, call).await
+        }
+        Route::Schedules(org) => schedules::list(org, request, call).await,
+        Route::ScheduleCount(org) => schedules::count(org, request, call).await,
+        Route::RetrySchedule { org, schedule } => {
+            schedules::retry(org, schedule, request, call).await
+        }
+        Route::CancelSchedule { org, schedule } => {
+            schedules::cancel(org, schedule, request, call).await
+        }
 
         Route::RecordViews(org) => views::record(org, request, call).await,
         Route::Viewers(org) => views::viewers(org, request, call).await,

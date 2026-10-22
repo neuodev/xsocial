@@ -24,6 +24,8 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use xsocial_core::proposals::{self, MAX_SUMMARY_CHARS, Proposed};
+// What the app makes on its own of a post just written for; shared with the API.
+pub use xsocial_core::schedules::{Auto, auto_parts};
 
 use crate::agent::{self, Reading, Request};
 use crate::db::{Database, now};
@@ -1096,65 +1098,18 @@ pub async fn write(db: &Database, knowledge: &Knowledge, proposal_id: &str) -> R
     if !db.proposals().propose(&proposal.id, &proposed.choices)? {
         return Ok(false);
     }
-    let auto = Auto::from_settings(db)?;
+    let settings = db.settings();
+    let auto = Auto::new(
+        settings.scheduling()?,
+        settings.auto_react()?,
+        settings.auto_repost()?,
+    );
     plan_on_its_own(
         db,
         &proposal.id,
         &auto_parts(proposed.suggestion.as_ref(), auto),
     )?;
     Ok(true)
-}
-
-/// Which of the actions the user lets the app take on its own (Settings).
-#[derive(Debug, Clone, Copy)]
-pub struct Auto {
-    pub react: bool,
-    pub repost: bool,
-}
-
-impl Auto {
-    /// As the user left them in Settings; both off while scheduling is off, as nothing goes out
-    /// through Publora then.
-    ///
-    /// | scheduling | auto react | auto repost | react | repost |
-    /// | ---------- | ---------- | ----------- | ----- | ------ |
-    /// | on         | on         | off         | true  | false  |
-    /// | off        | on         | on          | false | false  |
-    pub fn from_settings(db: &Database) -> rusqlite::Result<Self> {
-        let scheduling = db.settings().scheduling()?;
-        Ok(Self {
-            react: scheduling && db.settings().auto_react()?,
-            repost: scheduling && db.settings().auto_repost()?,
-        })
-    }
-}
-
-/// What the app does on its own with a post it has just written for, before the user reviews
-/// it: what Claude suggests, of the kinds the user turned on. A comment always waits for the
-/// user's approval.
-///
-/// | suggestion            | auto react | auto repost | made on its own     |
-/// | --------------------- | ---------- | ----------- | ------------------- |
-/// | like, `none`          | on         | any         | the reaction        |
-/// | like, `repost`        | on         | on          | the reaction, repost |
-/// | like, `repost`        | off        | on          | the repost          |
-/// | like, `comment`       | on         | on          | the reaction        |
-/// | like, any             | off        | off         | nothing             |
-/// | none (a reply)        | on         | on          | nothing             |
-pub fn auto_parts(suggestion: Option<&Suggestion>, auto: Auto) -> Vec<Part> {
-    let Some(suggestion) = suggestion else {
-        return Vec::new();
-    };
-    [
-        (Part::Reaction, auto.react),
-        (
-            Part::Repost,
-            auto.repost && suggestion.action == Action::Repost,
-        ),
-    ]
-    .into_iter()
-    .filter_map(|(part, on)| on.then_some(part))
-    .collect()
 }
 
 /// Plans `parts` of a written post for the app to make on its own (auto-react, auto-repost) as
@@ -2069,48 +2024,6 @@ mod tests {
                 { "outcome": "accepted", "reason": null, "messages": [{ "type": "result" }] },
             ])
         );
-    }
-
-    #[test]
-    fn plans_only_the_actions_the_user_turned_on() {
-        use crate::models::proposals::Reaction;
-
-        let suggest = |action| Suggestion {
-            reaction: Reaction::Like,
-            action,
-            reason: "Because.".to_string(),
-        };
-        let like = suggest(Action::None);
-        let repost = suggest(Action::Repost);
-        let comment = suggest(Action::Comment);
-        let off = Auto {
-            react: false,
-            repost: false,
-        };
-        let both = Auto {
-            react: true,
-            repost: true,
-        };
-        let react_only = Auto {
-            react: true,
-            repost: false,
-        };
-        let repost_only = Auto {
-            react: false,
-            repost: true,
-        };
-
-        let nothing: Vec<Part> = Vec::new();
-        assert_eq!(auto_parts(Some(&like), react_only), [Part::Reaction]);
-        assert_eq!(auto_parts(Some(&like), repost_only), nothing);
-        assert_eq!(
-            auto_parts(Some(&repost), both),
-            [Part::Reaction, Part::Repost]
-        );
-        assert_eq!(auto_parts(Some(&repost), repost_only), [Part::Repost]);
-        assert_eq!(auto_parts(Some(&comment), both), [Part::Reaction]);
-        assert_eq!(auto_parts(Some(&repost), off), nothing);
-        assert_eq!(auto_parts(None, both), nothing);
     }
 
     #[test]

@@ -9,7 +9,7 @@
 //! PUT /v1/orgs/<org>/secrets/apify-token       { "value": "apify_api_…" }               (admins)
 //! GET /v1/orgs/<org>/secrets/apify-token       the whole token, for a desktop to run a collection
 //! GET /v1/orgs/<org>/me/settings
-//! PUT /v1/orgs/<org>/me/settings               { "dailyLimit": 3, "model": "claude-opus-5-5" }
+//! PUT /v1/orgs/<org>/me/settings               { "dailyLimit": 3, "timeZone": "Africa/Cairo" }
 //! ```
 //!
 //! A change names only what it changes; a nullable setting given as `null` is cleared
@@ -19,6 +19,7 @@
 //! whole only to a member's desktop, whose native side runs the collection with it and never
 //! shows it; the Publora key never leaves it, as the publisher runs here.
 
+use chrono_tz::Tz;
 use serde::{Deserialize, Deserializer, Serialize};
 use worker::{Request, Response};
 use xsocial_core::settings::{
@@ -27,7 +28,7 @@ use xsocial_core::settings::{
 
 use crate::Call;
 use crate::cipher::Cipher;
-use crate::http::{self, Refusal};
+use crate::http::{self, Refusal, sentence};
 use crate::models::members::Role;
 use crate::models::settings::{OrgSettings, Secret};
 use crate::orgs::{self, Entered};
@@ -95,6 +96,9 @@ struct MemberChange {
     /// Which of the org's Publora connections is theirs; `null` forgets it.
     #[serde(default, deserialize_with = "change")]
     publora_platform: Change<String>,
+    /// The time zone they are in, by its IANA name: "Africa/Cairo".
+    #[serde(default)]
+    time_zone: Option<String>,
 }
 
 /// `PUT /v1/orgs/<org>/secrets/<name>`.
@@ -284,7 +288,8 @@ pub async fn member(
 }
 
 /// `PUT /v1/orgs/<org>/me/settings`: changes the user's settings in the org. A 400 for a daily
-/// limit out of 1 to 50, or instructions over 10,000 characters.
+/// limit out of 1 to 50, instructions over 10,000 characters, or a time zone the IANA database
+/// does not name.
 pub async fn set_member(
     org: &str,
     request: &mut Request,
@@ -331,6 +336,15 @@ pub async fn set_member(
     }
     if let Some(platform) = change.publora_platform {
         settings.publora_platform = filled(platform);
+    }
+    if let Some(name) = change.time_zone {
+        // Stored as the database names it: " africa/cairo " is not a name, "Africa/Cairo" is.
+        let Ok(zone) = name.parse::<Tz>() else {
+            return Err(Refusal::bad_request(format!(
+                "No time zone is named {name:?}: give its IANA name, such as \"Africa/Cairo\"."
+            )));
+        };
+        settings.time_zone = zone.name().to_string();
     }
     call.db
         .settings()
@@ -391,16 +405,6 @@ fn filled(words: Option<String>) -> Option<String> {
         .filter(|words| !words.is_empty())
 }
 
-/// A rule's problem as a refusal's sentence: "the limit is at least 1 a day" → "The limit is at
-/// least 1 a day."
-fn sentence(problem: &str) -> String {
-    let mut chars = problem.chars();
-    let first = chars
-        .next()
-        .map(|first| first.to_uppercase().collect::<String>());
-    format!("{}{}.", first.unwrap_or_default(), chars.as_str())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -423,13 +427,5 @@ mod tests {
         assert_eq!(secret("apify-token").unwrap(), Secret::ApifyToken);
         assert_eq!(secret("publora-key").unwrap(), Secret::PubloraKey);
         assert_eq!(secret("apify_token").unwrap_err().status, 404);
-    }
-
-    #[test]
-    fn writes_a_problem_as_a_sentence() {
-        assert_eq!(
-            sentence("the limit is at least 1 a day"),
-            "The limit is at least 1 a day."
-        );
     }
 }

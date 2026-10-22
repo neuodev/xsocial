@@ -170,7 +170,7 @@ fn changes_a_members_own_settings(test: &Test) {
         json!({
             "instructions": null, "model": "claude-sonnet-5-5", "effort": "high",
             "dailyLimit": null, "autoReact": false, "autoRepost": false, "scheduling": true,
-            "advanced": false, "publoraPlatform": null,
+            "advanced": false, "publoraPlatform": null, "timeZone": "UTC",
         })
     );
     let changed = test.by(&omar).put(
@@ -182,11 +182,13 @@ fn changes_a_members_own_settings(test: &Test) {
             "dailyLimit": 3,
             "autoReact": true,
             "scheduling": false,
+            "timeZone": "Africa/Cairo",
         }),
     );
     assert_eq!(changed.status, StatusCode::OK, "{changed:?}");
     assert_eq!(changed.body["instructions"], "Write as me.");
     assert_eq!(changed.body["dailyLimit"], 3);
+    assert_eq!(changed.body["timeZone"], "Africa/Cairo");
     let lifted = test
         .by(&omar)
         .put(&path, json!({ "dailyLimit": null, "instructions": " " }));
@@ -209,6 +211,8 @@ fn changes_a_members_own_settings(test: &Test) {
         json!({ "dailyLimit": 51 }),
         json!({ "model": "sonnet" }),
         json!({ "instructions": "a".repeat(10_001) }),
+        json!({ "timeZone": "africa/cairo" }),
+        json!({ "timeZone": "Mars/Olympus" }),
     ] {
         let answer = test.by(&omar).put(&path, refused.clone());
         assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{refused}");

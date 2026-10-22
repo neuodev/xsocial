@@ -21,6 +21,7 @@ pub mod refs;
 pub mod researches;
 pub mod responses;
 pub mod runs;
+pub mod schedules;
 pub mod scrapes;
 pub mod sessions;
 pub mod settings;
@@ -75,6 +76,10 @@ impl Db {
 
     pub fn runs(&self) -> runs::Runs<'_> {
         runs::Runs { db: self }
+    }
+
+    pub fn schedules(&self) -> schedules::Schedules<'_> {
+        schedules::Schedules { db: self }
     }
 
     pub fn scrapes(&self) -> scrapes::Scrapes<'_> {

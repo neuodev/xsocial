@@ -51,6 +51,12 @@ uuid = "1.27.0"
 # The randomness every salt, token, code and id is drawn from (src/random.rs). In the Worker it
 # reads the runtime's `crypto.getRandomValues` (`wasm_js`); in native tests, the system's.
 getrandom = "0.4.3"
+# Days and working hours in each member's own time zone (pacing, packages/core): a Worker's
+# `Local` is UTC, and its runtime has no time zone data of its own. chrono-tz compiles the IANA
+# database into the Worker (about 200 KB gzipped, of the free plan's 3 MB). chrono is the desktop's version, without its
+# clock: the time comes from the request (`Call::now`).
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+chrono-tz = "0.10.4"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.4.3", features = ["wasm_js"] }
@@ -112,6 +118,10 @@ harness = false
 
 [[test]]
 name = "analytics"
+harness = false
+
+[[test]]
+name = "schedules"
 harness = false
 
 # It is built with the `api` profile (size over speed, not stripped), in the workspace's

@@ -15,7 +15,7 @@ use worker::{Request, Response};
 use xsocial_core::tags::check;
 
 use crate::Call;
-use crate::http::{self, Refusal};
+use crate::http::{self, Refusal, sentence};
 use crate::models::tags::{Tag, ranking_problem};
 use crate::{orgs, random};
 
@@ -133,23 +133,4 @@ fn taken(name: &str) -> Refusal {
         409,
         format!("A tag named \"{}\" exists already.", name.trim()),
     )
-}
-
-/// The core's lower-case reason as a sentence for the user: "a tag needs a name" → "A tag needs
-/// a name."
-fn sentence(problem: &str) -> String {
-    let mut characters = problem.chars();
-    let first = characters.next().map(|c| c.to_uppercase().to_string());
-    format!("{}{}.", first.unwrap_or_default(), characters.as_str())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn says_why_as_a_sentence() {
-        assert_eq!(sentence("a tag needs a name"), "A tag needs a name.");
-        assert_eq!(sentence(""), ".");
-    }
 }

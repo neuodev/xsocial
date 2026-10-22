@@ -115,6 +115,7 @@ fn applies_every_migration_to_an_empty_database() {
         "member_settings",
         "usage",
         "researches",
+        "schedules",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -1179,4 +1180,102 @@ fn records_a_research_of_a_profile() {
 
     assert!(add("a", "https://www.linkedin.com/in/jane-doe").is_ok());
     assert!(add("b", "https://example.com/jane").is_err());
+}
+
+// --- schedules -----------------------------------------------------------------------------
+
+/// Schedules `part` of proposal `p` for jane, as `id`, in `status`: a like, a repost, or the
+/// comment "Well said!".
+fn add_schedule(db: &Connection, id: &str, part: &str, status: &str) -> rusqlite::Result<usize> {
+    let (reaction, text) = match part {
+        "reaction" => (Some("like"), None),
+        "comment" => (None, Some("Well said!")),
+        _ => (None, None),
+    };
+    let error = (status == "failed").then_some("Publora is down");
+    db.execute(
+        "INSERT INTO schedules (id, org_id, member_id, proposal_id, part, reaction, text, due_at,
+                                status, error, created_at, updated_at)
+         VALUES (?1, 'acme', 'jane', 'p', ?2, ?3, ?4, 5, ?5, ?6, 1, 1)",
+        params![id, part, reaction, text, status, error],
+    )
+}
+
+#[test]
+fn keeps_one_part_of_a_kind_waiting_per_proposal() {
+    let db = with_a_proposal();
+
+    assert!(add_schedule(&db, "a", "reaction", "scheduled").is_ok());
+    assert!(add_schedule(&db, "b", "reaction", "sending").is_err());
+    assert!(add_schedule(&db, "c", "comment", "scheduled").is_ok());
+    // Once it is no longer waiting, the part may be scheduled again.
+    db.execute(
+        "UPDATE schedules SET status = 'cancelled' WHERE id = 'a'",
+        [],
+    )
+    .unwrap();
+    assert!(add_schedule(&db, "d", "reaction", "scheduled").is_ok());
+    assert!(add_schedule(&db, "e", "reaction", "failed").is_ok());
+}
+
+#[test]
+fn keeps_a_schedules_content_and_outcome_in_step() {
+    let db = with_a_proposal();
+    add_schedule(&db, "a", "reaction", "scheduled").unwrap();
+    let set = |assignments: &str| {
+        db.execute(
+            &format!("UPDATE schedules SET {assignments} WHERE id = 'a'"),
+            [],
+        )
+    };
+
+    assert!(set("reaction = NULL").is_err(), "a reaction with none");
+    assert!(set("text = 'Nice'").is_err(), "a reaction's text");
+    assert!(set("status = 'failed'").is_err(), "failed, saying no why");
+    assert!(set("status = 'done'").is_err(), "done, as no engagement");
+    assert!(
+        set("status = 'done', engagement_id = 'nowhere'").is_err(),
+        "an engagement that does not exist"
+    );
+    add_engagement(&db, "liked", "jane", "reaction", Some("like")).unwrap();
+    assert!(set("status = 'done', engagement_id = 'liked'").is_ok());
+    assert!(add_schedule(&db, "b", "reaction", "scheduled").is_ok());
+    assert!(set("status = 'scheduled'").is_err(), "waiting while done");
+}
+
+#[test]
+fn removes_an_activitys_schedules_with_it() {
+    let db = with_a_proposal();
+    add_engagement(&db, "liked", "jane", "reaction", Some("like")).unwrap();
+    add_schedule(&db, "a", "reaction", "scheduled").unwrap();
+    db.execute(
+        "UPDATE schedules SET status = 'done', engagement_id = 'liked' WHERE id = 'a'",
+        [],
+    )
+    .unwrap();
+    add_schedule(&db, "b", "comment", "scheduled").unwrap();
+
+    db.execute("DELETE FROM activities WHERE id = 'a'", [])
+        .unwrap();
+
+    for table in ["proposals", "schedules", "engagements"] {
+        assert_eq!(count(&db, table), 0, "{table}");
+    }
+}
+
+#[test]
+fn keeps_a_members_time_zone_as_a_name() {
+    let db = with_jane_at_acme();
+    let set = |zone: Option<&str>| {
+        db.execute(
+            "INSERT OR REPLACE INTO member_settings (org_id, member_id, auto_react, auto_repost,
+                                                     scheduling, advanced, time_zone, updated_at)
+             VALUES ('acme', 'jane', 0, 0, 1, 0, ?1, 1)",
+            [zone],
+        )
+    };
+
+    assert!(set(Some("")).is_err());
+    assert!(set(Some("Africa/Cairo")).is_ok());
+    assert!(set(None).is_ok(), "none set yet");
 }

@@ -41,9 +41,7 @@ use crate::models::leads::{Lead, Seen, canonical_url};
 use crate::models::links::Link;
 use crate::models::messages::{Message, PageRef, Role};
 use crate::models::notes::Note;
-use crate::models::proposals::{
-    Kind as ProposalKind, Part, Proposal, Reaction, Status as ProposalStatus, Suggestion,
-};
+use crate::models::proposals::{Part, Proposal, Status as ProposalStatus, Suggestion};
 use crate::models::refs::{Post, Ref};
 use crate::models::researches::Research;
 use crate::models::responses::{
@@ -386,57 +384,9 @@ pub struct ActivityCard {
     pub responses: Vec<Response>,
 }
 
-/// The engagement the user chose for a lead's activity, for the app to send through Publora: the
-/// reaction to give the post and whether to repost it (a post only), and the comment, or the
-/// reply to a comment, as they left it. In JSON:
-///
-/// ```json
-/// { "reaction": "celebrate", "repost": false, "comment": "Congrats, Jane!" }
-/// { "reaction": null, "repost": false, "comment": "Thank you!" }
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Engage {
-    /// The reaction to give the lead's post; null for none, and always for a reply.
-    pub reaction: Option<Reaction>,
-    /// Whether to repost the lead's post, with no text of its own; always false for a reply.
-    pub repost: bool,
-    /// The comment on the post, or the reply to the comment, to write; null for none.
-    pub comment: Option<String>,
-}
-
-impl Engage {
-    /// What it sends, in the order it goes out (the reaction, the repost, then the comment),
-    /// the comment trimmed; or why it cannot be sent, in words for the user.
-    ///
-    /// | answers  | engage                                        | sends                     |
-    /// | -------- | --------------------------------------------- | ------------------------- |
-    /// | a post   | like, repost, " Nice! "                       | like, repost, "Nice!"     |
-    /// | a post   | celebrate, no repost, no comment              | celebrate                 |
-    /// | a reply  | no reaction, no repost, "Thanks!"             | "Thanks!"                 |
-    /// | a reply  | like                                          | refused: a comment        |
-    /// | any      | "   "                                         | refused: empty            |
-    /// | any      | nothing                                       | refused: nothing          |
-    pub fn contents(&self, kind: ProposalKind) -> Result<Vec<Content>, &'static str> {
-        if kind == ProposalKind::Reply && (self.reaction.is_some() || self.repost) {
-            return Err("a lead's comment only gets a reply: it cannot be reacted to or reposted");
-        }
-        let comment = match self.comment.as_deref().map(str::trim) {
-            Some("") => return Err("the comment is empty: write one, or send none"),
-            Some(text) => Some(Content::Comment {
-                text: text.to_string(),
-            }),
-            None => None,
-        };
-        let reaction = self.reaction.map(|reaction| Content::Reaction { reaction });
-        let repost = self.repost.then_some(Content::Repost);
-        let contents: Vec<Content> = [reaction, repost, comment].into_iter().flatten().collect();
-        if contents.is_empty() {
-            return Err("there is nothing to send: pick a reaction, a repost or a comment");
-        }
-        Ok(contents)
-    }
-}
+// The engagement the user chose for a lead's activity, and what it sends; shared with the API
+// (packages/core).
+pub use xsocial_core::schedules::Engage;
 
 /// Someone who viewed the user's LinkedIn profile, as the "Who's viewed your profile" page shows
 /// them, as the Chrome extension reads it there. About when is reckoned back from when the page
@@ -2608,6 +2558,7 @@ pub mod tests {
     use std::sync::Mutex;
 
     use super::*;
+    use crate::models::proposals::{Kind as ProposalKind, Reaction};
     use crate::models::scrapes::Source;
     use crate::vault::Saved;
 
@@ -3837,7 +3788,7 @@ pub mod tests {
 
         // At least the shortest gap later; how much later depends on the hour the test runs at
         // (after 21:00 it is the next morning), which pacing's own tests cover.
-        assert!(card.schedules[0].due_at >= before + crate::pacing::MIN_GAP);
+        assert!(card.schedules[0].due_at >= before + xsocial_core::pacing::MIN_GAP);
     }
 
     #[tokio::test]
@@ -3996,35 +3947,6 @@ pub mod tests {
             repost,
             comment: comment.map(str::to_string),
         }
-    }
-
-    #[test]
-    fn sends_what_the_user_chose_in_the_order_it_goes_out() {
-        let like = Content::Reaction {
-            reaction: Reaction::Like,
-        };
-        let nice = Content::Comment {
-            text: "Nice!".to_string(),
-        };
-        let all = engage(Some(Reaction::Like), true, Some(" Nice! "));
-
-        assert_eq!(
-            all.contents(ProposalKind::Comment).unwrap(),
-            [like, Content::Repost, nice]
-        );
-        let reply = engage(None, false, Some("Thanks!"));
-        assert_eq!(reply.contents(ProposalKind::Reply).unwrap().len(), 1);
-        assert!(all.contents(ProposalKind::Reply).is_err());
-        assert!(
-            engage(None, false, Some("  "))
-                .contents(ProposalKind::Comment)
-                .is_err()
-        );
-        assert!(
-            engage(None, false, None)
-                .contents(ProposalKind::Comment)
-                .is_err()
-        );
     }
 
     // What the user chose for an activity is scheduled, paced, with nothing written on its

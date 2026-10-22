@@ -14,6 +14,7 @@ pub mod engagements;
 pub mod leads;
 pub mod media;
 pub mod messages;
+pub mod pacing;
 pub mod priority;
 pub mod proposals;
 pub mod refs;

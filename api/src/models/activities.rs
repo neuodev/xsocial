@@ -457,6 +457,25 @@ impl Activities<'_> {
         row.map(|row| row.activity(now)).transpose()
     }
 
+    /// `org`'s activities among `ids` (a JSON array of ids), as read at `now`, in no particular
+    /// order: those a page of schedules is about. An id not of `org`'s matches nothing.
+    pub async fn among(&self, org: &str, ids: &str, now: i64) -> worker::Result<Vec<Activity>> {
+        let rows: Vec<Row> = self
+            .db
+            .statement(
+                &format!(
+                    "{SELECT_ACTIVITY}
+                     WHERE activities.org_id = ?1
+                       AND activities.id IN (SELECT value FROM json_each(?2))"
+                ),
+                &[D1Type::Text(org), D1Type::Text(ids)],
+            )?
+            .all()
+            .await?
+            .results()?;
+        rows.into_iter().map(|row| row.activity(now)).collect()
+    }
+
     /// Sets what Claude made of `org`'s activity `activity` with proposal `proposal`'s answer:
     /// its summary and its importance, each only when given (a reply's activity has no summary;
     /// importance only when the user described its levels). Only while `holding` holds
@@ -737,8 +756,8 @@ impl Activities<'_> {
 
     /// What became of each activity collected of `owner`'s leads in `org` since `since`, oldest
     /// first, as the desktop's analytics count it (its `Collected`): its proposal's status, and
-    /// whether `owner` commented on it, reacted to or reposted it, or settled it. Nothing waits
-    /// to go out for it until schedules come to the API (`scheduled` is false).
+    /// whether `owner` commented on it, reacted to or reposted it, has something of it waiting
+    /// to go out, or settled it.
     pub async fn collected(
         &self,
         org: &str,
@@ -752,6 +771,7 @@ impl Activities<'_> {
             proposal: Option<ProposalStatus>,
             commented: i64,
             engaged: i64,
+            scheduled: i64,
             settled: i64,
         }
         let rows: Vec<Row> = self
@@ -766,6 +786,10 @@ impl Activities<'_> {
                                 WHERE engagements.activity_id = activities.id
                                   AND engagements.member_id = ?2
                                   AND engagements.part IN ('reaction', 'repost')) AS engaged,
+                        EXISTS (SELECT 1 FROM schedules
+                                WHERE schedules.proposal_id = proposals.id
+                                  AND schedules.member_id = ?2
+                                  AND schedules.status IN ('scheduled', 'sending')) AS scheduled,
                         activities.settled_at IS NOT NULL AS settled
                  FROM activities
                  JOIN leads ON leads.id = activities.lead_id
@@ -785,7 +809,7 @@ impl Activities<'_> {
                 proposal: row.proposal,
                 commented: row.commented == 1,
                 engaged: row.engaged == 1,
-                scheduled: false,
+                scheduled: row.scheduled == 1,
                 settled: row.settled == 1,
             })
             .collect())

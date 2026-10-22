@@ -19,6 +19,9 @@
 //! A lease lasts 15 minutes (models/proposals.rs, `LEASE_MS`). A writer that quit mid-write
 //! holds nothing up: past it, the next lease takes the proposal over, and the late answer is
 //! refused with a 409.
+//!
+//! An answer also schedules what the owner lets the app make on its own of the post (their
+//! auto-react and auto-repost; src/schedules.rs, `auto`), in the same batch, under the lease.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -33,6 +36,7 @@ use crate::models::changes;
 use crate::models::proposals::{Holding, LEASE_MS, NewChoice, Proposal};
 use crate::orgs::{self, Entered};
 use crate::random;
+use crate::schedules;
 
 /// The longest error a failed proposal keeps, in characters.
 const MAX_ERROR: usize = 2000;
@@ -191,6 +195,16 @@ pub async fn answer(
             written,
         });
     }
+    // What the owner lets the app make on its own of the post: planned now, scheduled with the
+    // rest, under the lease.
+    let planned = schedules::auto(
+        call,
+        org,
+        &entered.user,
+        &proposal,
+        proposed.suggestion.as_ref(),
+    )
+    .await?;
 
     let db = call.db;
     let holding = Holding::Lease(&body.lease);
@@ -207,6 +221,14 @@ pub async fn answer(
             .attach(org, id, holding, &proposal.activity_id, &body.tag_ids)?,
     );
     statements.extend(db.proposals().replace_choices(org, id, holding, &choices)?);
+    statements.extend(schedules::auto_statements(
+        call,
+        org,
+        &entered.user,
+        &proposal,
+        &planned,
+        &holding,
+    )?);
     statements.push(db.proposals().written(
         org,
         id,

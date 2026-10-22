@@ -22,6 +22,12 @@ pub fn id() -> Result<String, Error> {
     Ok(Builder::from_random_bytes(bytes()?).into_uuid().to_string())
 }
 
+/// A random number from 0 to 1, both included: how long a gap the pacing draws
+/// (`xsocial_core::pacing::due`), 0 the shortest and 1 the longest.
+pub fn fraction() -> Result<f64, Error> {
+    Ok(u64::from_le_bytes(bytes()?) as f64 / u64::MAX as f64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -39,5 +45,13 @@ mod tests {
         assert_eq!(id.len(), 36);
         assert_eq!(id, id.to_lowercase());
         assert_eq!(Uuid::parse_str(&id).unwrap().get_version_num(), 4);
+    }
+
+    #[test]
+    fn draws_fractions_from_zero_to_one() {
+        let draws: Vec<f64> = (0..100).map(|_| fraction().unwrap()).collect();
+
+        assert!(draws.iter().all(|draw| (0.0..=1.0).contains(draw)));
+        assert!(draws.windows(2).any(|pair| pair[0] != pair[1]));
     }
 }

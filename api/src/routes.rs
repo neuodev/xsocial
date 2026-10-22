@@ -82,6 +82,13 @@
 //! POST   /v1/orgs/<org>/responses/shown       complete replies a post's page shows
 //! GET    /v1/orgs/<org>/leads/<id>/past       what came of earlier proposals for a lead
 //!
+//! POST   /v1/orgs/<org>/activities/<id>/schedules  schedule an engagement     (its lead's owner)
+//! GET    /v1/orgs/<org>/activities/<id>/schedules  one's schedules of its proposal
+//! GET    /v1/orgs/<org>/schedules             a page of one's own, by status (?status=)
+//! GET    /v1/orgs/<org>/schedules/count       how many of one's own, by status (?status=)
+//! POST   /v1/orgs/<org>/schedules/<id>/retry  send a failed one again           (its member)
+//! POST   /v1/orgs/<org>/schedules/<id>/cancel cancel one still waiting          (its member)
+//!
 //! POST   /v1/orgs/<org>/profile-views         record the views of one's profile a page shows
 //! POST   /v1/orgs/<org>/profile-views/viewers the leads among a page's viewers, with views
 //! GET    /v1/orgs/<org>/profile-views         the leads who viewed one's profile (?since=)
@@ -189,6 +196,13 @@ pub enum Route<'a> {
     Respond(&'a str),
     ShownReplies(&'a str),
     Past { org: &'a str, lead: &'a str },
+
+    ScheduleEngagement { org: &'a str, activity: &'a str },
+    ActivitySchedules { org: &'a str, activity: &'a str },
+    Schedules(&'a str),
+    ScheduleCount(&'a str),
+    RetrySchedule { org: &'a str, schedule: &'a str },
+    CancelSchedule { org: &'a str, schedule: &'a str },
 
     RecordViews(&'a str),
     Viewers(&'a str),
@@ -394,6 +408,21 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         }
         ["v1", "orgs", org, "leads", lead, "past"] => {
             to(&[(Method::Get, Route::Past { org, lead })])
+        }
+
+        ["v1", "orgs", org, "activities", activity, "schedules"] => to(&[
+            (Method::Post, Route::ScheduleEngagement { org, activity }),
+            (Method::Get, Route::ActivitySchedules { org, activity }),
+        ]),
+        ["v1", "orgs", org, "schedules"] => to(&[(Method::Get, Route::Schedules(org))]),
+        ["v1", "orgs", org, "schedules", "count"] => {
+            to(&[(Method::Get, Route::ScheduleCount(org))])
+        }
+        ["v1", "orgs", org, "schedules", schedule, "retry"] => {
+            to(&[(Method::Post, Route::RetrySchedule { org, schedule })])
+        }
+        ["v1", "orgs", org, "schedules", schedule, "cancel"] => {
+            to(&[(Method::Post, Route::CancelSchedule { org, schedule })])
         }
 
         ["v1", "orgs", org, "profile-views"] => to(&[
@@ -905,6 +934,44 @@ mod tests {
                 },
             ),
             (Method::Post, "/v1/orgs/o/researches", Route::Research("o")),
+            (
+                Method::Post,
+                "/v1/orgs/o/activities/a/schedules",
+                Route::ScheduleEngagement {
+                    org: "o",
+                    activity: "a",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/activities/a/schedules",
+                Route::ActivitySchedules {
+                    org: "o",
+                    activity: "a",
+                },
+            ),
+            (Method::Get, "/v1/orgs/o/schedules", Route::Schedules("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/schedules/count",
+                Route::ScheduleCount("o"),
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/schedules/s/retry",
+                Route::RetrySchedule {
+                    org: "o",
+                    schedule: "s",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/schedules/s/cancel",
+                Route::CancelSchedule {
+                    org: "o",
+                    schedule: "s",
+                },
+            ),
         ];
 
         for (method, path, expected) in cases {
@@ -933,6 +1000,8 @@ mod tests {
             (Method::Get, "/v1/orgs/o/notes/n"),
             (Method::Get, "/v1/orgs/o/proposals/lease"),
             (Method::Delete, "/v1/orgs/o/proposals/p"),
+            (Method::Post, "/v1/orgs/o/schedules"),
+            (Method::Get, "/v1/orgs/o/schedules/s/cancel"),
         ] {
             assert_eq!(
                 route(&method, path),
@@ -955,6 +1024,7 @@ mod tests {
             "/v1/orgs/o/leads/l/notes/n",
             "/v1/invitations",
             "/v1/orgs/o/analytics/profit",
+            "/v1/orgs/o/schedules/s",
             "/v2/me",
             "/health",
         ] {

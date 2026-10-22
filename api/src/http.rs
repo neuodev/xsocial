@@ -117,6 +117,16 @@ impl From<argon2::password_hash::Error> for Refusal {
     }
 }
 
+/// A rule's lower-case reason (packages/core's) as a refusal's sentence: "a tag needs a name" →
+/// "A tag needs a name."
+pub fn sentence(problem: &str) -> String {
+    let mut chars = problem.chars();
+    let first = chars
+        .next()
+        .map(|first| first.to_uppercase().collect::<String>());
+    format!("{}{}.", first.unwrap_or_default(), chars.as_str())
+}
+
 /// `value` as a JSON response with `status`.
 pub fn json<T: Serialize>(status: u16, value: &T) -> worker::Result<Response> {
     Ok(Response::from_json(value)?.with_status(status))
@@ -191,6 +201,12 @@ pub async fn body<T: DeserializeOwned>(request: &mut Request) -> Result<T, Refus
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn says_why_as_a_sentence() {
+        assert_eq!(sentence("a tag needs a name"), "A tag needs a name.");
+        assert_eq!(sentence(""), ".");
+    }
 
     #[test]
     fn takes_a_page_of_1_to_100() {

@@ -1,0 +1,458 @@
+//! What the app is to send through Publora for a member, and when: one [`Schedule`] per part of
+//! an approved proposal (its reaction, repost or comment), each with what it sends and when it
+//! is due. Each member's own: sent on their LinkedIn account. See migrations/0010_schedules.sql,
+//! and the desktop's models/schedules.rs and models/proposals/queue.rs, which these follow.
+//!
+//! A part is scheduled once at a time: a statement adds it only while the same part of its
+//! proposal is not waiting or being sent already (the table's `schedules_open` index keeps it
+//! so, whatever comes at once). When it is due is decided before, in Rust (src/schedules.rs,
+//! `xsocial_core::pacing`), from the member's queue as [`Schedules::queue`] and
+//! [`Schedules::made_since`] read it.
+
+use serde::{Deserialize, Serialize};
+use worker::{D1PreparedStatement, D1Type};
+use xsocial_core::engagements::Content;
+use xsocial_core::proposals::{Part, Reaction};
+use xsocial_core::schedules::Status;
+
+use super::proposals::{Holding, guarded, held};
+use super::{Db, changes, json, ms, optional};
+
+pub struct Schedules<'a> {
+    pub(super) db: &'a Db,
+}
+
+/// One part of an approved proposal, to send through Publora, as the desktop's `Schedule`, with
+/// the activity it engages with. In JSON, its content's fields sit beside the others:
+///
+/// ```json
+/// { "id": "…", "proposalId": "…", "activityId": "…", "part": "comment", "text": "Well said!",
+///   "dueAt": 1791000000000, "status": "scheduled", "engagementId": null, "error": null,
+///   "createdAt": 1790999000000, "updatedAt": 1790999000000 }
+/// ```
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Schedule {
+    pub id: String,
+    pub proposal_id: String,
+    pub activity_id: String,
+    #[serde(flatten)]
+    pub content: Content,
+    /// When it is to be sent, in milliseconds.
+    pub due_at: i64,
+    pub status: Status,
+    /// What sending it did on LinkedIn, once done.
+    pub engagement_id: Option<String>,
+    /// Why sending it failed, e.g. "Publora refused the key".
+    pub error: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// A schedule as D1 answers it: its content in three columns.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Row {
+    id: String,
+    proposal_id: String,
+    activity_id: String,
+    part: Part,
+    reaction: Option<Reaction>,
+    text: Option<String>,
+    due_at: i64,
+    status: Status,
+    engagement_id: Option<String>,
+    error: Option<String>,
+    created_at: i64,
+    updated_at: i64,
+}
+
+impl Row {
+    fn schedule(self) -> worker::Result<Schedule> {
+        let content =
+            Content::from_columns(self.part, self.reaction, self.text).ok_or_else(|| {
+                worker::Error::RustError(format!("schedule {} has half its content", self.id))
+            })?;
+        Ok(Schedule {
+            id: self.id,
+            proposal_id: self.proposal_id,
+            activity_id: self.activity_id,
+            content,
+            due_at: self.due_at,
+            status: self.status,
+            engagement_id: self.engagement_id,
+            error: self.error,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+        })
+    }
+}
+
+const SCHEDULE: &str = "schedules.id, schedules.proposal_id AS proposalId,
+    proposals.activity_id AS activityId, schedules.part, schedules.reaction, schedules.text,
+    schedules.due_at AS dueAt, schedules.status, schedules.engagement_id AS engagementId,
+    schedules.error, schedules.created_at AS createdAt, schedules.updated_at AS updatedAt";
+
+/// What [`SCHEDULE`] reads from: each schedule with its proposal.
+const SCHEDULE_FROM: &str = "FROM schedules JOIN proposals ON proposals.id = schedules.proposal_id";
+
+/// The order of a member's lists, as one key, ascending: those still to go out (scheduled or
+/// sending) soonest due first, the others latest changed first, then by id. `table` is the
+/// schedules' name in the query.
+fn list_key(table: &str) -> String {
+    format!(
+        "CASE WHEN {table}.status IN ('scheduled', 'sending') THEN {table}.due_at
+             ELSE -{table}.updated_at END,
+         {table}.id"
+    )
+}
+
+/// A part to schedule, with its id, made by the caller.
+pub struct NewSchedule<'a> {
+    pub id: &'a str,
+    pub member: &'a str,
+    pub proposal: &'a str,
+    pub content: &'a Content,
+    pub due_at: i64,
+    /// When the API scheduled it.
+    pub now: i64,
+}
+
+/// A page of schedules, and the schedule the next page starts at; `None` after the last.
+#[derive(Debug)]
+pub struct Page {
+    pub schedules: Vec<Schedule>,
+    pub next: Option<String>,
+}
+
+/// One part in a member's queue, or made by them, as the pacing counts it: of which proposal,
+/// of which lead, and when it is due (or was made).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Queued {
+    pub proposal_id: String,
+    pub lead_id: String,
+    pub at: i64,
+}
+
+impl Schedules<'_> {
+    /// Schedules `new` in `org`, unless the same part of its proposal is waiting or being sent
+    /// already: it keeps its own time, e.g. a like planned on its own at 10:05 stays at 10:05
+    /// when the post is approved with a like at 10:14. With `holding`, only while it holds (the
+    /// writer planning parts as it answers, `held`); for the caller's batch, whose result for it
+    /// changed 1 row when it was scheduled and 0 when not.
+    pub fn add<'a>(
+        &self,
+        org: &'a str,
+        new: &'a NewSchedule<'a>,
+        holding: Option<&'a Holding<'a>>,
+    ) -> worker::Result<D1PreparedStatement> {
+        let (guard, guard_values) = match holding {
+            Some(holding) => (
+                format!("AND {}", held(*holding)),
+                guarded(org, new.proposal, holding),
+            ),
+            None => (
+                String::new(),
+                [D1Type::Text(org), D1Type::Text(new.proposal), D1Type::Null],
+            ),
+        };
+        let part = new.content.part();
+        let [org_value, proposal_value, holding_value] = guard_values;
+        self.db.statement(
+            &format!(
+                "INSERT INTO schedules (id, org_id, member_id, proposal_id, part, reaction, text,
+                                        due_at, status, created_at, updated_at)
+                 SELECT ?4, ?1, ?5, ?2, ?6, ?7, ?8, ?9, 'scheduled', ?10, ?10
+                 WHERE NOT EXISTS (
+                     SELECT 1 FROM schedules
+                     WHERE proposal_id = ?2 AND part = ?6 AND status IN ('scheduled', 'sending'))
+                   {guard}
+                 ON CONFLICT DO NOTHING"
+            ),
+            &[
+                org_value,
+                proposal_value,
+                holding_value,
+                D1Type::Text(new.id),
+                D1Type::Text(new.member),
+                D1Type::Text(part.as_str()),
+                optional(new.content.reaction().map(Reaction::as_str)),
+                optional(new.content.text()),
+                ms(new.due_at),
+                ms(new.now),
+            ],
+        )
+    }
+
+    /// `member`'s schedule `id` in `org`.
+    pub async fn get(&self, org: &str, member: &str, id: &str) -> worker::Result<Option<Schedule>> {
+        let row: Option<Row> = self
+            .db
+            .statement(
+                &format!(
+                    "SELECT {SCHEDULE} {SCHEDULE_FROM}
+                     WHERE schedules.org_id = ?1 AND schedules.member_id = ?2
+                       AND schedules.id = ?3"
+                ),
+                &[D1Type::Text(org), D1Type::Text(member), D1Type::Text(id)],
+            )?
+            .first(None)
+            .await?;
+        row.map(Row::schedule).transpose()
+    }
+
+    /// `member`'s schedules of `org`'s proposal `proposal`, the earliest made first, finished
+    /// ones included; those made together (one choice's parts) in the order they go out.
+    pub async fn for_proposal(
+        &self,
+        org: &str,
+        member: &str,
+        proposal: &str,
+    ) -> worker::Result<Vec<Schedule>> {
+        let rows: Vec<Row> = self
+            .db
+            .statement(
+                &format!(
+                    "SELECT {SCHEDULE} {SCHEDULE_FROM}
+                     WHERE schedules.org_id = ?1 AND schedules.member_id = ?2
+                       AND schedules.proposal_id = ?3
+                     ORDER BY schedules.created_at, schedules.due_at, schedules.id"
+                ),
+                &[
+                    D1Type::Text(org),
+                    D1Type::Text(member),
+                    D1Type::Text(proposal),
+                ],
+            )?
+            .all()
+            .await?
+            .results()?;
+        rows.into_iter().map(Row::schedule).collect()
+    }
+
+    /// A page of `member`'s schedules in `org` in any of `statuses`, in [`list_key`]'s order:
+    /// up to `limit`, from the schedule `from` on (the first when `None`). Compared by its place
+    /// in the order as it stands; an unknown `from` gives an empty page.
+    ///
+    /// | statuses             | order                                  |
+    /// | -------------------- | -------------------------------------- |
+    /// | scheduled, sending   | due 10:14, then 10:31                  |
+    /// | done                 | sent at 11:00, then 10:40              |
+    pub async fn page(
+        &self,
+        org: &str,
+        member: &str,
+        statuses: &[Status],
+        from: Option<&str>,
+        limit: usize,
+    ) -> worker::Result<Page> {
+        let (order, start) = (list_key("schedules"), list_key("start"));
+        let rows: Vec<Row> = self
+            .db
+            .statement(
+                &format!(
+                    "SELECT {SCHEDULE} {SCHEDULE_FROM}
+                     WHERE schedules.org_id = ?1 AND schedules.member_id = ?2
+                       AND schedules.status IN (SELECT value FROM json_each(?3))
+                       AND (?4 IS NULL OR ({order}) >= (
+                             SELECT {start} FROM schedules AS start
+                             WHERE start.org_id = ?1 AND start.member_id = ?2
+                               AND start.id = ?4))
+                     ORDER BY {order}
+                     LIMIT ?5"
+                ),
+                &[
+                    D1Type::Text(org),
+                    D1Type::Text(member),
+                    D1Type::Text(&statuses_json(statuses)?),
+                    optional(from),
+                    // One more than the page holds: if it comes back, the next page starts there.
+                    D1Type::Integer(limit as i32 + 1),
+                ],
+            )?
+            .all()
+            .await?
+            .results()?;
+        let mut schedules = rows
+            .into_iter()
+            .map(Row::schedule)
+            .collect::<worker::Result<Vec<_>>>()?;
+        let next = schedules.get(limit).map(|schedule| schedule.id.clone());
+        schedules.truncate(limit);
+        Ok(Page { schedules, next })
+    }
+
+    /// How many of `member`'s schedules in `org` are in any of `statuses`, e.g. 3 scheduled or
+    /// sending.
+    pub async fn count(&self, org: &str, member: &str, statuses: &[Status]) -> worker::Result<i64> {
+        #[derive(Deserialize)]
+        struct Count {
+            count: i64,
+        }
+        let counted: Option<Count> = self
+            .db
+            .statement(
+                "SELECT count(*) AS count FROM schedules
+                 WHERE org_id = ?1 AND member_id = ?2
+                   AND status IN (SELECT value FROM json_each(?3))",
+                &[
+                    D1Type::Text(org),
+                    D1Type::Text(member),
+                    D1Type::Text(&statuses_json(statuses)?),
+                ],
+            )?
+            .first(None)
+            .await?;
+        Ok(counted.map_or(0, |counted| counted.count))
+    }
+
+    /// Cancels `member`'s schedule `id` in `org` at `now`, while it is still waiting; false once
+    /// it is being sent or finished.
+    pub async fn cancel(
+        &self,
+        org: &str,
+        member: &str,
+        id: &str,
+        now: i64,
+    ) -> worker::Result<bool> {
+        let result = self
+            .db
+            .statement(
+                "UPDATE schedules SET status = 'cancelled', updated_at = ?4
+                 WHERE org_id = ?1 AND member_id = ?2 AND id = ?3 AND status = 'scheduled'",
+                &[
+                    D1Type::Text(org),
+                    D1Type::Text(member),
+                    D1Type::Text(id),
+                    ms(now),
+                ],
+            )?
+            .run()
+            .await?;
+        Ok(changes(&result)? == 1)
+    }
+
+    /// Schedules again, as `again`, due `at`, what `member`'s failed schedule `failed` in `org`
+    /// held; the failed one stays, as what happened. False, scheduling nothing, when it did not
+    /// fail, its part is waiting again already, or was made on LinkedIn since by `member` (a
+    /// reaction taken back since does not count).
+    pub async fn retry(
+        &self,
+        org: &str,
+        member: &str,
+        failed: &str,
+        again: &str,
+        at: i64,
+        now: i64,
+    ) -> worker::Result<bool> {
+        let result = self
+            .db
+            .statement(
+                "INSERT INTO schedules (id, org_id, member_id, proposal_id, part, reaction, text,
+                                        due_at, status, created_at, updated_at)
+                 SELECT ?4, failed.org_id, failed.member_id, failed.proposal_id, failed.part,
+                        failed.reaction, failed.text, ?5, 'scheduled', ?6, ?6
+                 FROM schedules AS failed
+                 WHERE failed.org_id = ?1 AND failed.member_id = ?2 AND failed.id = ?3
+                   AND failed.status = 'failed'
+                   AND NOT EXISTS (
+                       SELECT 1 FROM schedules AS open
+                       WHERE open.proposal_id = failed.proposal_id AND open.part = failed.part
+                         AND open.status IN ('scheduled', 'sending'))
+                   AND NOT EXISTS (
+                       SELECT 1 FROM engagements
+                       JOIN proposals ON proposals.activity_id = engagements.activity_id
+                       WHERE proposals.id = failed.proposal_id
+                         AND engagements.member_id = failed.member_id
+                         AND engagements.part = failed.part
+                         AND engagements.undone_at IS NULL)",
+                &[
+                    D1Type::Text(org),
+                    D1Type::Text(member),
+                    D1Type::Text(failed),
+                    D1Type::Text(again),
+                    ms(at),
+                    ms(now),
+                ],
+            )?
+            .run()
+            .await?;
+        Ok(changes(&result)? == 1)
+    }
+
+    /// Cancels at `now` `member`'s schedules of `part` still waiting for `org`'s activity
+    /// `activity`, as they made that part by hand: it never goes out twice. One being sent goes
+    /// on. For the caller's batch.
+    pub fn cancel_waiting(
+        &self,
+        org: &str,
+        member: &str,
+        activity: &str,
+        part: Part,
+        now: i64,
+    ) -> worker::Result<D1PreparedStatement> {
+        self.db.statement(
+            "UPDATE schedules SET status = 'cancelled', updated_at = ?5
+             WHERE org_id = ?1 AND member_id = ?2 AND part = ?4 AND status = 'scheduled'
+               AND proposal_id IN (SELECT id FROM proposals WHERE activity_id = ?3)",
+            &[
+                D1Type::Text(org),
+                D1Type::Text(member),
+                D1Type::Text(activity),
+                D1Type::Text(part.as_str()),
+                ms(now),
+            ],
+        )
+    }
+
+    /// Every part in `member`'s queue in `org`, waiting or being sent, with its lead and when
+    /// it is due: what the next part is paced after.
+    pub async fn queue(&self, org: &str, member: &str) -> worker::Result<Vec<Queued>> {
+        self.db
+            .statement(
+                "SELECT schedules.proposal_id AS proposalId, activities.lead_id AS leadId,
+                        schedules.due_at AS at
+                 FROM schedules
+                 JOIN proposals ON proposals.id = schedules.proposal_id
+                 JOIN activities ON activities.id = proposals.activity_id
+                 WHERE schedules.org_id = ?1 AND schedules.member_id = ?2
+                   AND schedules.status IN ('scheduled', 'sending')",
+                &[D1Type::Text(org), D1Type::Text(member)],
+            )?
+            .all()
+            .await?
+            .results()
+    }
+
+    /// Every part `member` made on LinkedIn in `org` since `since`, on an activity with a
+    /// proposal, with its lead and when it was made, a reaction taken back since included (it
+    /// was made): what counts against the most a lead gets a day.
+    pub async fn made_since(
+        &self,
+        org: &str,
+        member: &str,
+        since: i64,
+    ) -> worker::Result<Vec<Queued>> {
+        self.db
+            .statement(
+                "SELECT proposals.id AS proposalId, activities.lead_id AS leadId,
+                        engagements.made_at AS at
+                 FROM engagements
+                 JOIN proposals ON proposals.activity_id = engagements.activity_id
+                 JOIN activities ON activities.id = engagements.activity_id
+                 WHERE engagements.org_id = ?1 AND engagements.member_id = ?2
+                   AND engagements.made_at >= ?3",
+                &[D1Type::Text(org), D1Type::Text(member), ms(since)],
+            )?
+            .all()
+            .await?
+            .results()
+    }
+}
+
+/// Statuses as one JSON array, which json_each reads as rows: one value, however many statuses.
+/// `[Scheduled, Sending]` → `["scheduled","sending"]`; none → `[]`.
+fn statuses_json(statuses: &[Status]) -> worker::Result<String> {
+    json(statuses)
+}
