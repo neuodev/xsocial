@@ -24,7 +24,7 @@ export { type Arm, Cross } from "@/cross";
 export { Dialog } from "@/dialog";
 export { Donut, type Slice } from "@/donut";
 export { Flow, type FlowLink, type FlowNode } from "@/flow";
-export { type ImportanceCounts, ImportanceTabs } from "@/importance";
+export { type ImportanceCounts, ImportanceTabs, type SnoozedTab } from "@/importance";
 export { initials } from "@/initials";
 export { Json } from "@/json";
 export { type Importance, Labels } from "@/labels";

@@ -913,6 +913,15 @@ export const api = {
 	// Settles an activity: it leaves the review.
 	settleActivity: (activityId: string) =>
 		call(ActivityCardSchema, "settle_activity", { activityId }),
+	// A page of the activities snoozed out of the review until later (To review's Snoozed
+	// sub-tab), from the activity `from` on: the previous page's `next`, or null for the first.
+	snoozed: (from: string | null) => call(CardPageSchema, "snoozed", { from }),
+	// Snoozes an activity out of the review until tomorrow, when it is back on its own; refused
+	// for one settled.
+	snoozeActivity: (activityId: string) =>
+		call(ActivityCardSchema, "snooze_activity", { activityId }),
+	// Wakes a snoozed activity: back in the review now; refused for one not snoozed.
+	wakeActivity: (activityId: string) => call(ActivityCardSchema, "wake_activity", { activityId }),
 	// A page of the schedules in any of `statuses`, each with its activity (the queue is
 	// ["scheduled", "sending"]), from the schedule `from` on: the previous page's `next`, or null
 	// for the first page (hooks/pages.ts).

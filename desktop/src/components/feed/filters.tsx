@@ -22,8 +22,14 @@ const KIND_LABELS: Record<Kind, string> = {
 export type View = "review" | "writing" | "all" | Kind;
 
 // What the Activity screen is narrowed to: its view, the leads picked (every lead when none; the
-// feed only) and the importance sub-tab open (every level when null; not under Writing).
-export type Narrowed = { view: View; leadIds: string[]; importance: Importance | null };
+// feed only), the importance sub-tab open (every level when null; not under Writing), and whether
+// To review's Snoozed sub-tab is open instead (To review only).
+export type Narrowed = {
+	view: View;
+	leadIds: string[];
+	importance: Importance | null;
+	snoozed: boolean;
+};
 
 // Whether a view is the feed, which a lead can narrow; To review and Writing list everything.
 function isFeed(view: View): boolean {
@@ -56,7 +62,8 @@ export function Filters({
 }) {
 	const counts = countsOf(status);
 	const { view, leadIds } = narrowed;
-	const onView = (next: View) => onNarrow({ view: next, leadIds, importance: null });
+	const onView = (next: View) =>
+		onNarrow({ view: next, leadIds, importance: null, snoozed: false });
 	return (
 		<div className="flex flex-col gap-2">
 			<div className="flex flex-wrap items-center gap-2">
@@ -85,13 +92,14 @@ export function Filters({
 			<div className="flex flex-wrap items-center gap-2 empty:hidden">
 				<Levels
 					narrowed={narrowed}
-					onImportance={(importance) => onNarrow({ ...narrowed, importance })}
+					onImportance={(importance) => onNarrow({ ...narrowed, importance, snoozed: false })}
+					onSnoozed={() => onNarrow({ ...narrowed, importance: null, snoozed: true })}
 					status={status}
 				/>
 				<LeadSelect
 					view={view}
 					leadIds={leadIds}
-					onLeads={(next) => onNarrow({ view, leadIds: next, importance: null })}
+					onLeads={(next) => onNarrow({ view, leadIds: next, importance: null, snoozed: false })}
 					leads={leads}
 				/>
 			</div>
@@ -110,18 +118,21 @@ function countsOf(status: Loaded<Status>): { review: number; writing: number } |
 }
 
 // The importance sub-tabs of the view open, with their counts: To review's from the app's
-// status, the feed's counted for its kind and leads. None under Writing, whose suggestions are
-// not written yet, so nothing in it is ranked.
+// status, with Snoozed after them, what the user put off until tomorrow; the feed's counted for
+// its kind and leads. None under Writing, whose suggestions are not written yet, so nothing in
+// it is ranked.
 function Levels({
 	narrowed,
 	onImportance,
+	onSnoozed,
 	status,
 }: {
 	narrowed: Narrowed;
 	onImportance: (importance: Importance | null) => void;
+	onSnoozed: () => void;
 	status: Loaded<Status>;
 }) {
-	const { view, leadIds, importance } = narrowed;
+	const { view, leadIds, importance, snoozed } = narrowed;
 	if (view === "writing") return null;
 	if (view === "review") {
 		return (
@@ -129,6 +140,7 @@ function Levels({
 				importance={importance}
 				counts={reviewCounts(status)}
 				onChange={onImportance}
+				snoozed={{ count: snoozedCount(status), open: snoozed, onOpen: onSnoozed }}
 			/>
 		);
 	}
@@ -146,6 +158,12 @@ function Levels({
 function reviewCounts(status: Loaded<Status>): ImportanceCounts | null {
 	if (status.state !== "ready") return null;
 	return status.data.toReview.byImportance;
+}
+
+// How many activities are snoozed until later; none while the app's status loads.
+function snoozedCount(status: Loaded<Status>): number | null {
+	if (status.state !== "ready") return null;
+	return status.data.toReview.snoozed;
 }
 
 // The feed's sub-tabs, counted for its kind and leads, and counted again whenever the app says
