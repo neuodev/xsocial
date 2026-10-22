@@ -1,0 +1,24 @@
+[package]
+name = "xsocial-core"
+version = "0.1.0"
+description = "What the desktop app and the API share: the kebab-case enums, and in time the pure rules"
+edition = "2024"
+publish = false
+
+[features]
+# Stores and reads each enum in SQLite as its text (`rusqlite`'s ToSql and FromSql). Only the
+# desktop app turns it on: the API, built for WebAssembly, stores in D1, and SQLite (C code)
+# does not build for it.
+sqlite = ["dep:rusqlite"]
+
+[dependencies]
+# Each enum goes to and from JSON as its text.
+serde = "1"
+# And describes itself to MCP clients as a JSON Schema string limited to its texts.
+schemars = "1"
+# The desktop's version (desktop/src-tauri/Cargo.toml), which turns on `bundled` there.
+rusqlite = { version = "0.40.2", optional = true }
+
+[dev-dependencies]
+# The tests read and write the enums as JSON.
+serde_json = "1"

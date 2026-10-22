@@ -122,77 +122,10 @@ impl Database {
 }
 
 /// Stores an enum as the kebab-case text its column's `CHECK` allows, and sends it to and reads
-/// it from the window as that same text. Each variant's text is written once, for all four:
-///
-/// ```ignore
-/// pub enum Trigger { Scheduled, Manual }
-/// text_enum!(Trigger { Scheduled => "scheduled", Manual => "manual" });
-///
-/// Trigger::Manual.as_str()  // "manual"
-/// // binds as the TEXT 'manual', reads 'manual' back as Trigger::Manual, and goes to and from
-/// // JSON as "manual"; any other text (a value the CHECK would have refused) is an error.
-/// ```
-macro_rules! text_enum {
-    ($name:ident { $($variant:ident => $text:literal),+ $(,)? }) => {
-        impl $name {
-            pub fn as_str(self) -> &'static str {
-                match self {
-                    $(Self::$variant => $text,)+
-                }
-            }
-        }
-
-        impl rusqlite::types::ToSql for $name {
-            fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
-                Ok(self.as_str().into())
-            }
-        }
-
-        impl rusqlite::types::FromSql for $name {
-            fn column_result(
-                value: rusqlite::types::ValueRef<'_>,
-            ) -> rusqlite::types::FromSqlResult<Self> {
-                match value.as_str()? {
-                    $($text => Ok(Self::$variant),)+
-                    _ => Err(rusqlite::types::FromSqlError::InvalidType),
-                }
-            }
-        }
-
-        impl serde::Serialize for $name {
-            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                serializer.serialize_str(self.as_str())
-            }
-        }
-
-        // For MCP clients: a string limited to these values, e.g.
-        // {"type": "string", "enum": ["scheduled", "manual"]}. Named after its module too
-        // ("xsocial_lib::models::proposals::Kind"): a schema that holds two enums of one name,
-        // such as a proposal's Kind and its activity's, would otherwise define them as one, and
-        // check one's values against the other's.
-        impl schemars::JsonSchema for $name {
-            fn schema_name() -> std::borrow::Cow<'static, str> {
-                concat!(module_path!(), "::", stringify!($name)).into()
-            }
-
-            fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-                schemars::json_schema!({ "type": "string", "enum": [$($text),+] })
-            }
-        }
-
-        impl<'de> serde::Deserialize<'de> for $name {
-            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-                let text = String::deserialize(deserializer)?;
-                match text.as_str() {
-                    $($text => Ok(Self::$variant),)+
-                    _ => Err(serde::de::Error::unknown_variant(&text, &[$($text),+])),
-                }
-            }
-        }
-    };
-}
-
-pub(crate) use text_enum;
+/// it from the window as that same text (packages/core, `xsocial_core::text_enum!`, which the
+/// `sqlite` feature this app turns on gives its SQLite half). For the app's own enums; those it
+/// shares with the API are declared in packages/core and re-exported by their models.
+pub(crate) use xsocial_core::text_enum;
 
 #[cfg(test)]
 mod tests {
@@ -209,11 +142,11 @@ mod tests {
         let values = |name: &str| defs[name]["enum"].clone();
 
         assert_eq!(
-            values("xsocial_lib::models::proposals::kinds::Kind"),
+            values("xsocial_core::proposals::Kind"),
             serde_json::json!(["comment", "reply"])
         );
         assert_eq!(
-            values("xsocial_lib::models::activities::Kind"),
+            values("xsocial_core::activities::Kind"),
             serde_json::json!(["post", "comment", "reaction"])
         );
     }

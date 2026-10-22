@@ -6,47 +6,10 @@ use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::db::{Database, new_id, now};
-use crate::models::text_enum;
 use crate::priority::Tier;
 
-/// Which of a lead's activities a scrape collects; each is a different Apify actor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Source {
-    /// What they published or reposted.
-    Posts,
-    /// What they commented on others' posts.
-    Comments,
-    /// The posts they reacted to. No longer collected (it is not in [`Source::ALL`]): kept so the
-    /// scrapes of earlier runs still read, and so collecting reactions again is one line.
-    Reactions,
-}
-
-text_enum!(Source {
-    Posts => "posts",
-    Comments => "comments",
-    Reactions => "reactions",
-});
-
-impl Source {
-    /// Every source a run can scrape, in order. Reactions are left out: the user does not follow
-    /// them, and leaving them out saves a third of each run's Apify cost. The monitor picks its
-    /// own from the settings; the tests go through every one.
-    #[cfg(test)]
-    pub const ALL: [Source; 2] = [Source::Posts, Source::Comments];
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Status {
-    Running,
-    Succeeded,
-    Failed,
-}
-
-text_enum!(Status {
-    Running => "running",
-    Succeeded => "succeeded",
-    Failed => "failed",
-});
+// A scrape's source and status, shared with the API (packages/core).
+pub use xsocial_core::scrapes::{Source, Status};
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]

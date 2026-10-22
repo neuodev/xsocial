@@ -6009,6 +6009,7 @@ dependencies = [
  "tokio",
  "url",
  "uuid",
+ "xsocial-core",
 ]
 
 [[package]]
@@ -6016,6 +6017,16 @@ name = "xsocial-api"
 version = "0.1.0"
 dependencies = [
  "worker",
+]
+
+[[package]]
+name = "xsocial-core"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

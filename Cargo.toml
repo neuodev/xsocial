@@ -12,6 +12,8 @@ members = [
     "desktop/src-tauri",
     # The API, our backend: a Cloudflare Worker compiled to WebAssembly.
     "api",
+    # What the two share: the enums, and in time the pure rules. Builds for both.
+    "packages/core",
 ]
 
 # Profiles apply to the whole workspace, so they live here, not in the crates.

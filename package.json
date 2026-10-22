@@ -17,6 +17,7 @@
 		"extension": "turbo run --filter=@xsocial/extension",
 		"api": "turbo run --filter=@xsocial/api",
 		"common": "turbo run --filter=@xsocial/common",
+		"core": "turbo run --filter=@xsocial/core",
 		"ui": "turbo run --filter=@xsocial/ui"
 	},
 	"devDependencies": {

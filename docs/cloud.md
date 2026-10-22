@@ -135,9 +135,9 @@ the email. Every user must belong to an org, so the first sign-in offers to crea
   both sides use is the same version on both, and one `target/`. They also share the release
   profiles: `release` for the desktop, and `api` for the API (size over speed, not stripped).
   All of them build with the root `rust-toolchain.toml`.
-- **`packages/core`** holds what both sides need: the types and kebab-case enums, and the pure
-  rules (`schedule`, `pacing`, `priority`, `sources`, `ranking`, `coverage`, `report`, `budget`,
-  `analytics`, `profile`, `search`, the URL canonicalisers). It compiles to
+- **`packages/core`** holds what both sides need: the kebab-case enums (from stage 3), and the
+  pure rules as each domain moves (`schedule`, `pacing`, `priority`, `sources`, `ranking`,
+  `coverage`, `report`, `budget`, `analytics`, `profile`, `search`, the URL canonicalisers). It compiles to
   `wasm32-unknown-unknown`, so it has no `rusqlite`, `tauri`, `tokio` or `reqwest`. The clock and
   the time zone are passed in, never read from `chrono::Local`: in a Worker, `Local` is UTC.
 - **D1** holds the data. It has a fresh schema, `api/migrations/0001_init.sql`, applied by
@@ -270,9 +270,12 @@ keeps its local database through stage 9. Stage 10 switches it over and ships wi
    - The bindings (D1, R2, Durable Objects) come with the first code that uses them. So do the
      two environments: dev runs `wrangler dev` locally, with its own local D1, and prod is
      deployed. Each one's URL is named per channel in `channel.rs`, from stage 5.
-3. **`packages/core`.** The types, enums and pure rules move out of the desktop into a crate
-   that compiles to wasm, with the clock and time zone passed in. The desktop uses it, with no
-   change in behaviour, and every existing test still passes.
+3. **`packages/core`.** A crate that compiles to wasm, with the kebab-case enums the data is
+   made of (`text_enum!`, its SQLite half behind a `sqlite` feature only the desktop turns on).
+   The desktop uses it, with no change in behaviour, and every existing test still passes. The
+   pure rules stay on the desktop for now: they read the models' row types, which stage 4
+   reshapes for D1, so each moves to `core` with the domain (stages 7–8) that first needs it on
+   the API, with the clock and time zone passed in.
 4. **Schema and auth in the API.**
    - The D1 schema, org-scoped.
    - Clerk token verification (JWKS), the request's org, member and role, and the

@@ -6,6 +6,7 @@ A desktop app built with Tauri, backed by our API, a Cloudflare Worker.
 | --- | --- |
 | `desktop` | Tauri 2 app: React + Vite frontend (`src/`), Rust shell (`src-tauri/`). |
 | `api` | Our backend, in Rust (`workers-rs`), run as a Cloudflare Worker. |
+| `packages/core` | Rust shared by the desktop app and the API: the enums, in time the pure rules. |
 | `packages/common` | TypeScript utilities shared by the workspaces. |
 
 ## Development

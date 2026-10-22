@@ -7,7 +7,7 @@
 			"outputs": ["dist/**", "dist-dev/**"]
 		},
 		"typecheck": {
-			"dependsOn": ["^build"]
+			"dependsOn": ["^build", "^typecheck"]
 		},
 		"test": {
 			"dependsOn": ["^build"]

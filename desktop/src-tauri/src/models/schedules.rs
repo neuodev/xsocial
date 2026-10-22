@@ -25,30 +25,10 @@ use serde::Serialize;
 use crate::db::{Database, new_id, now};
 use crate::models::engagements::Content;
 use crate::models::proposals::Part;
-use crate::models::text_enum;
 
-/// Where a schedule stands; see the life drawn above.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Status {
-    /// Waiting for its due time.
-    Scheduled,
-    /// Claimed by a sender, which only one holds, so it cannot go out twice.
-    Sending,
-    /// Sent, as its engagement.
-    Done,
-    /// Sending it failed; `error` says why.
-    Failed,
-    /// No longer to be sent: the user took it back, or made it by hand first.
-    Cancelled,
-}
+// Where a schedule stands, in the life drawn above; shared with the API (packages/core).
+pub use xsocial_core::schedules::Status;
 
-text_enum!(Status {
-    Scheduled => "scheduled",
-    Sending => "sending",
-    Done => "done",
-    Failed => "failed",
-    Cancelled => "cancelled",
-});
 /// One part of an approved proposal, to send through Publora. In JSON, its content's fields sit
 /// beside the others:
 ///

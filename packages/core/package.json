@@ -1,0 +1,8 @@
+{
+	"name": "@xsocial/core",
+	"private": true,
+	"scripts": {
+		"typecheck": "cargo check --target wasm32-unknown-unknown",
+		"test": "cargo test --all-features"
+	}
+}

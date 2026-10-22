@@ -1,7 +1,8 @@
 //! The enums a proposal is made of, each stored as its lower kebab-case text
-//! ([`text_enum!`]): `Kind::Reply` is `"reply"` in the database, in JSON and for MCP.
+//! ([`text_enum!`](crate::text_enum)): `Kind::Reply` is `"reply"` in the database, in JSON and
+//! for MCP.
 
-use crate::models::text_enum;
+use crate::text_enum;
 
 /// What the proposal answers, and so how it engages with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

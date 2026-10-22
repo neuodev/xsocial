@@ -63,6 +63,9 @@ importers:
       '@vitejs/plugin-react':
         specifier: 6.1.2
         version: 6.1.2(vite@8.3.4(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0))
+      '@xsocial/core':
+        specifier: workspace:*
+        version: link:../packages/core
       '@xsocial/extension':
         specifier: workspace:*
         version: link:../extension
@@ -164,6 +167,8 @@ importers:
       vitest:
         specifier: 4.1.11
         version: 4.1.11(@types/node@24.19.2)(@vitest/coverage-v8@4.1.11)(happy-dom@20.14.6)(vite@8.3.4(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0))
+
+  packages/core: {}
 
   packages/ui:
     dependencies:

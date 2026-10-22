@@ -9,40 +9,9 @@ use serde_json::Value;
 
 use crate::db::{Database, new_id, now};
 use crate::models::images::Attached;
-use crate::models::text_enum;
 
-/// Who a message is from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Role {
-    User,
-    /// The agent's answer.
-    Claude,
-    /// Why the agent could not answer the message before it, in the app's words.
-    Error,
-    /// A tool the agent called while answering; its text is the tool's name.
-    Tool,
-}
-
-text_enum!(Role {
-    User => "user",
-    Claude => "claude",
-    Error => "error",
-    Tool => "tool",
-});
-
-/// Where a tool call stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToolStatus {
-    Running,
-    Done,
-    Failed,
-}
-
-text_enum!(ToolStatus {
-    Running => "running",
-    Done => "done",
-    Failed => "failed",
-});
+// Who a message is from, and where a tool call stands, shared with the API (packages/core).
+pub use xsocial_core::messages::{Role, ToolStatus};
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]

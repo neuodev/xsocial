@@ -5,38 +5,10 @@ use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::db::{Database, new_id, now};
-use crate::models::text_enum;
 use crate::priority::Tiers;
 
-/// What started a run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Trigger {
-    /// The 8am or 1pm schedule.
-    Scheduled,
-    /// The "Run now" button.
-    Manual,
-}
-
-text_enum!(Trigger {
-    Scheduled => "scheduled",
-    Manual => "manual",
-});
-
-/// Where a run is. `Partial`: some of its scrapes failed and the rest succeeded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Status {
-    Running,
-    Succeeded,
-    Partial,
-    Failed,
-}
-
-text_enum!(Status {
-    Running => "running",
-    Succeeded => "succeeded",
-    Partial => "partial",
-    Failed => "failed",
-});
+// What started a run, and where it is, shared with the API (packages/core).
+pub use xsocial_core::runs::{Status, Trigger};
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]

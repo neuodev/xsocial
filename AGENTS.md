@@ -53,6 +53,13 @@ commit scope.
   only what a desktop app is for (docs/cloud.md). The routing is decided in pure code
   (`src/routes.rs`), tested natively with `cargo test`; `src/lib.rs` only turns its answer into a
   `Response`. `pnpm api dev` serves it locally through wrangler; `pnpm api deploy` ships it.
+- `core` (`packages/core`): the Rust crate `xsocial-core`, what the desktop app and the API
+  share so they never disagree on it: the kebab-case enums their data is made of (each declared
+  with `text_enum!`, its text written once for JSON, MCP's JSON Schema and, with the `sqlite`
+  feature only the desktop turns on, SQLite), and in time the pure rules, each moved here with
+  the first domain the API takes on that needs it. It builds for WebAssembly, so it reads no
+  clock, file or network: they are passed in. The desktop re-exports each enum from the model it
+  belongs to (`pub use xsocial_core::runs::{Status, Trigger};` in `models/runs.rs`).
 - `common` (`packages/common`): utilities shared by the TypeScript workspaces, and the zod
   schemas of what the desktop app answers (`src/app/`), which the window and the extension's
   panel both read, as the window's commands and MCP answer the same JSON.
@@ -83,7 +90,8 @@ workspace needs its own entry in the root `package.json` scripts.
 
 ## Rust: one edit at a time, explained
 
-Rust lives in `desktop/src-tauri`, the desktop app, and in `api`, the backend: one Cargo workspace
+Rust lives in `desktop/src-tauri`, the desktop app, in `api`, the backend, and in `packages/core`,
+what the two share: one Cargo workspace
 (the root `Cargo.toml`, with its one `Cargo.lock`, its `target/` and the release profiles), built
 with the toolchain pinned in the root `rust-toolchain.toml`. The people on this project are not
 experienced Rust programmers. When writing or changing Rust:

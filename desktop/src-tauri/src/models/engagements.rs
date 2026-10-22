@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 use crate::db::{Database, new_id, now};
 use crate::models::proposals::{Part, Reaction};
 use crate::models::schedules;
-use crate::models::text_enum;
+
+// Where the app learned of an engagement, shared with the API (packages/core).
+pub use xsocial_core::engagements::Source;
 
 /// One thing the user made by hand on LinkedIn on a lead's post or comment, as the Chrome
 /// extension saw it, or as they or Claude said. In JSON (the window, MCP), tagged by its `part`:
@@ -60,26 +62,6 @@ impl ByHand {
         }
     }
 }
-
-/// Where the app learned of an engagement: it made it, or the user did and something told it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Source {
-    /// Made by the app, through Publora, as one of its schedules (models::schedules).
-    Schedule,
-    /// Made by the user on LinkedIn, as the Chrome extension saw it in LinkedIn's own requests.
-    Extension,
-    /// Made by the user on LinkedIn, as Claude recorded it through MCP (`record_by_hand`).
-    Claude,
-    /// Made by the user on LinkedIn, as they marked it done themselves in the window or panel.
-    Manual,
-}
-
-text_enum!(Source {
-    Schedule => "schedule",
-    Extension => "extension",
-    Claude => "claude",
-    Manual => "manual",
-});
 
 /// What an engagement is, with what it carries; what a schedule sends, too. In JSON, tagged by its
 /// part:

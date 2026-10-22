@@ -28,7 +28,8 @@
 //!
 //! # Where things are
 //!
-//! - kinds.rs: the enums ([`Kind`], [`Status`], [`Reaction`], [`Action`], [`Part`]).
+//! - the enums ([`Kind`], [`Status`], [`Reaction`], [`Action`], [`Part`]) are shared with the API,
+//!   from packages/core (`xsocial_core::proposals`).
 //! - suggestion.rs: what Claude suggests ([`Suggestion`]).
 //! - proposal.rs: a proposal as read ([`Proposal`], [`Choice`]) and the choices Claude wrote
 //!   ([`Written`]).
@@ -38,7 +39,6 @@
 //! - queue.rs: pacing the schedules by lead and by day for the publisher (src/publisher.rs), and
 //!   recording what it sent.
 
-mod kinds;
 mod proposal;
 mod queue;
 mod read;
@@ -48,9 +48,9 @@ mod write;
 #[cfg(test)]
 pub(crate) mod fixtures;
 
-pub use kinds::{Action, Kind, Part, Reaction, Status};
 pub use proposal::{Choice, Proposal, Written};
 pub use suggestion::Suggestion;
+pub use xsocial_core::proposals::{Action, Kind, Part, Reaction, Status};
 
 use crate::db::Database;
 

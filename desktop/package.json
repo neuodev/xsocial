@@ -28,6 +28,7 @@
 		"@types/react": "19.3.0",
 		"@types/react-dom": "19.3.0",
 		"@vitejs/plugin-react": "6.1.2",
+		"@xsocial/core": "workspace:*",
 		"@xsocial/extension": "workspace:*",
 		"tailwindcss": "4.3.3",
 		"typescript": "7.0.2",
