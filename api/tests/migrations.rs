@@ -113,6 +113,8 @@ fn applies_every_migration_to_an_empty_database() {
         "org_settings",
         "org_secrets",
         "member_settings",
+        "usage",
+        "researches",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -1135,4 +1137,46 @@ fn keeps_a_members_settings_with_their_membership() {
     db.execute("DELETE FROM members WHERE user_id = 'jane'", [])
         .unwrap();
     assert_eq!(count(&db, "member_settings"), 0);
+}
+
+// --- usage and researches ------------------------------------------------------------------
+
+#[test]
+fn keeps_a_runs_spending_once_per_source() {
+    let db = with_a_scrape();
+    let add = |id: &str, source: &str, leads: i64, active: i64| {
+        db.execute(
+            "INSERT INTO usage (id, org_id, run_id, source, leads, active, budget, returned,
+                                created_at)
+             VALUES (?1, 'acme', 'run', ?2, ?3, ?4, 100, 6, 1)",
+            params![id, source, leads, active],
+        )
+    };
+
+    assert!(add("a", "posts", 10, 3).is_ok());
+    assert!(add("b", "posts", 10, 3).is_err(), "once per source");
+    assert!(
+        add("c", "comments", 3, 4).is_err(),
+        "more active than checked"
+    );
+    assert!(add("d", "comments", 10, 2).is_ok());
+
+    db.execute("DELETE FROM runs WHERE id = 'run'", []).unwrap();
+    assert_eq!(count(&db, "usage"), 0);
+}
+
+#[test]
+fn records_a_research_of_a_profile() {
+    let db = with_jane_at_acme();
+    let add = |id: &str, profile: &str| {
+        db.execute(
+            "INSERT INTO researches (id, org_id, member_id, profile_url, details, posts, comments,
+                                     returned, created_at)
+             VALUES (?1, 'acme', 'jane', ?2, 1, 10, 0, 7, 1)",
+            params![id, profile],
+        )
+    };
+
+    assert!(add("a", "https://www.linkedin.com/in/jane-doe").is_ok());
+    assert!(add("b", "https://example.com/jane").is_err());
 }

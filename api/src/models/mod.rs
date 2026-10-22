@@ -18,6 +18,7 @@ pub mod notes;
 pub mod orgs;
 pub mod proposals;
 pub mod refs;
+pub mod researches;
 pub mod responses;
 pub mod runs;
 pub mod scrapes;
@@ -50,6 +51,10 @@ impl Db {
 
     pub fn settings(&self) -> settings::Settings<'_> {
         settings::Settings { db: self }
+    }
+
+    pub fn researches(&self) -> researches::Researches<'_> {
+        researches::Researches { db: self }
     }
 
     pub fn refs(&self) -> refs::Refs<'_> {

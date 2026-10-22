@@ -7,9 +7,10 @@ use worker::{Bucket, Context, Date, Env, Request, Response, Result, event};
 
 use crate::http::Refusal;
 use crate::models::Db;
-use crate::routes::{Route, Routed};
+use crate::routes::{Route, Routed, View};
 
 mod accounts;
+mod analytics;
 mod auth;
 mod cipher;
 mod collection;
@@ -198,6 +199,14 @@ async fn answer(
         Route::RevealSecret { org, secret } => settings::reveal(org, secret, request, call).await,
         Route::MemberSettings(org) => settings::member(org, request, call).await,
         Route::SetMemberSettings(org) => settings::set_member(org, request, call).await,
+
+        Route::Analytics { org, view } => match view {
+            View::Engagement => analytics::engagement(org, request, call).await,
+            View::Costs => analytics::costs(org, request, call).await,
+            View::Coverage => analytics::coverage(org, request, call).await,
+            View::Usage => analytics::usage(org, request, call).await,
+        },
+        Route::Research(org) => analytics::research(org, request, call).await,
     }
 }
 

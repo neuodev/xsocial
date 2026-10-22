@@ -44,6 +44,31 @@ pub struct Page {
     pub next: Option<String>,
 }
 
+/// A run's checks of one tier and source, counted (see [`Scrapes::checks_since`]).
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Checks {
+    pub run_id: String,
+    pub tier: Tier,
+    pub source: Source,
+    pub scrapes: i64,
+    pub leads: i64,
+    /// How many of them Apify charged for.
+    pub charged: i64,
+    pub cost_usd: f64,
+}
+
+/// What Apify charged for checking one lead on one day, "2026-10-21" in the caller's time zone,
+/// over how many checks.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Charge {
+    pub lead_id: String,
+    pub day: String,
+    pub usd: f64,
+    pub checks: i64,
+}
+
 /// A scrape about to start.
 pub struct NewScrape<'a> {
     pub id: &'a str,
@@ -160,6 +185,63 @@ impl Scrapes<'_> {
                 ms(now),
             ],
         )
+    }
+
+    /// `org`'s checks since `since` that recorded their lead's tier, counted by run, tier and
+    /// source: how many there were, of how many leads, how many Apify charged for, and for how
+    /// much. What the budget's coverage reads: a run's posts checks per tier against its plan,
+    /// and what a check costs in each tier.
+    pub async fn checks_since(&self, org: &str, since: i64) -> worker::Result<Vec<Checks>> {
+        self.db
+            .statement(
+                "SELECT run_id AS runId, tier, source, count(*) AS scrapes,
+                        count(DISTINCT lead_id) AS leads, count(cost_usd) AS charged,
+                        coalesce(sum(cost_usd), 0) AS costUsd
+                 FROM scrapes
+                 WHERE org_id = ?1 AND started_at >= ?2 AND tier IS NOT NULL
+                 GROUP BY run_id, tier, source
+                 ORDER BY min(started_at), run_id, tier, source",
+                &[D1Type::Text(org), ms(since)],
+            )?
+            .all()
+            .await?
+            .results()
+    }
+
+    /// What Apify charged for checking each of `org`'s leads each day since `since`, the day
+    /// taken `offset` milliseconds from UTC, and how many checks that was. A check from before
+    /// each scrape was charged on its own takes its share of its source's charge for the run
+    /// (`usage`, split evenly among the leads checked for it). Checks with no charge known are
+    /// left out.
+    pub async fn charges_by_day(
+        &self,
+        org: &str,
+        since: i64,
+        offset: i64,
+    ) -> worker::Result<Vec<Charge>> {
+        self.db
+            .statement(
+                "SELECT lead_id AS leadId, date((started_at + ?3) / 1000, 'unixepoch') AS day,
+                        sum(usd) AS usd, count(*) AS checks
+                 FROM (
+                     SELECT scrapes.lead_id, scrapes.started_at,
+                            coalesce(scrapes.cost_usd,
+                                     usage.cost_usd / (SELECT count(*) FROM scrapes AS same
+                                                       WHERE same.run_id = scrapes.run_id
+                                                         AND same.source = scrapes.source))
+                                AS usd
+                     FROM scrapes
+                     LEFT JOIN usage ON usage.run_id = scrapes.run_id
+                                    AND usage.source = scrapes.source
+                     WHERE scrapes.org_id = ?1 AND scrapes.started_at >= ?2
+                 )
+                 WHERE usd IS NOT NULL
+                 GROUP BY lead_id, day ORDER BY day, lead_id",
+                &[D1Type::Text(org), ms(since), ms(offset)],
+            )?
+            .all()
+            .await?
+            .results()
     }
 
     /// Marks `org`'s scrape `id`, still running, succeeded at `now`: it found `found` of the

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use worker::{D1PreparedStatement, D1Type};
 use xsocial_core::proposals::Reaction;
 
+use super::activities::LeadDay;
 use super::{Db, ms, optional};
 
 pub struct Responses<'a> {
@@ -243,6 +244,37 @@ impl Responses<'_> {
             "UPDATE responses SET text = ?3 WHERE org_id = ?1 AND id = ?2 AND part = 'reply'",
             &[D1Type::Text(org), D1Type::Text(id), D1Type::Text(text)],
         )
+    }
+
+    /// How many times each of `org`'s leads answered a member's comment on one of its activities,
+    /// each day since `since`, the day taken `offset` milliseconds from UTC: what checking a lead
+    /// brought, for the costs. Only the lead's own responses: by its profile, or by its name when
+    /// the notification links none.
+    pub async fn by_leads_by_day(
+        &self,
+        org: &str,
+        since: i64,
+        offset: i64,
+    ) -> worker::Result<Vec<LeadDay>> {
+        self.db
+            .statement(
+                "SELECT leads.id AS leadId,
+                        date((responses.made_at + ?3) / 1000, 'unixepoch') AS day,
+                        count(*) AS count
+                 FROM responses
+                 JOIN engagements ON engagements.id = responses.engagement_id
+                 JOIN activities ON activities.id = engagements.activity_id
+                 JOIN leads ON leads.id = activities.lead_id
+                 WHERE responses.org_id = ?1 AND engagements.part = 'comment'
+                   AND responses.made_at >= ?2
+                   AND (responses.by_url = leads.linkedin_url
+                        OR (responses.by_url IS NULL AND responses.by_name = leads.name))
+                 GROUP BY leads.id, day ORDER BY day, leads.id",
+                &[D1Type::Text(org), ms(since), ms(offset)],
+            )?
+            .all()
+            .await?
+            .results()
     }
 
     /// The responses to what `member` did on `org`'s activity `activity`, the earliest first.

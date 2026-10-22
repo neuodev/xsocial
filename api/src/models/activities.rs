@@ -344,6 +344,30 @@ const IN_FEED: &str = "activities.org_id = ?1 AND leads.removed_at IS NULL
      AND (?3 IS NULL OR activities.lead_id IN (SELECT value FROM json_each(?3)))
      AND (?4 IS NULL OR coalesce(activities.importance, 'medium') = ?4)";
 
+/// What became of one collected activity, as the desktop's analytics count it (its
+/// `models::activities::Collected`).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Collected {
+    /// When it was collected.
+    pub at: i64,
+    /// Where writing the proposal answering it stands; `None` when it has none.
+    pub proposal: Option<ProposalStatus>,
+    pub commented: bool,
+    pub engaged: bool,
+    pub scheduled: bool,
+    pub settled: bool,
+}
+
+/// How many of something one lead had on one day: "2026-10-21", in the caller's time zone.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeadDay {
+    pub lead_id: String,
+    pub day: String,
+    pub count: i64,
+}
+
 /// A page of activities, and the activity the next page starts at; `None` after the last.
 #[derive(Debug, Serialize)]
 pub struct Page {
@@ -709,6 +733,87 @@ impl Activities<'_> {
             .await?
             .results()?;
         rows.into_iter().map(|row| row.activity(now)).collect()
+    }
+
+    /// What became of each activity collected of `owner`'s leads in `org` since `since`, oldest
+    /// first, as the desktop's analytics count it (its `Collected`): its proposal's status, and
+    /// whether `owner` commented on it, reacted to or reposted it, or settled it. Nothing waits
+    /// to go out for it until schedules come to the API (`scheduled` is false).
+    pub async fn collected(
+        &self,
+        org: &str,
+        owner: &str,
+        since: i64,
+    ) -> worker::Result<Vec<Collected>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Row {
+            at: i64,
+            proposal: Option<ProposalStatus>,
+            commented: i64,
+            engaged: i64,
+            settled: i64,
+        }
+        let rows: Vec<Row> = self
+            .db
+            .statement(
+                "SELECT activities.created_at AS at, proposals.status AS proposal,
+                        EXISTS (SELECT 1 FROM engagements
+                                WHERE engagements.activity_id = activities.id
+                                  AND engagements.member_id = ?2
+                                  AND engagements.part = 'comment') AS commented,
+                        EXISTS (SELECT 1 FROM engagements
+                                WHERE engagements.activity_id = activities.id
+                                  AND engagements.member_id = ?2
+                                  AND engagements.part IN ('reaction', 'repost')) AS engaged,
+                        activities.settled_at IS NOT NULL AS settled
+                 FROM activities
+                 JOIN leads ON leads.id = activities.lead_id
+                 LEFT JOIN proposals ON proposals.activity_id = activities.id
+                 WHERE activities.org_id = ?1 AND leads.owner_id = ?2
+                   AND activities.created_at >= ?3
+                 ORDER BY activities.created_at, activities.id",
+                &[D1Type::Text(org), D1Type::Text(owner), ms(since)],
+            )?
+            .all()
+            .await?
+            .results()?;
+        Ok(rows
+            .into_iter()
+            .map(|row| Collected {
+                at: row.at,
+                proposal: row.proposal,
+                commented: row.commented == 1,
+                engaged: row.engaged == 1,
+                scheduled: false,
+                settled: row.settled == 1,
+            })
+            .collect())
+    }
+
+    /// How many posts and comments each of `org`'s leads made each day since `since`, by when
+    /// they made it (or were found, for one with no time), its day taken `offset` milliseconds
+    /// from UTC (the caller's time zone): what checking a lead brought, for the costs.
+    pub async fn posted_by_day(
+        &self,
+        org: &str,
+        since: i64,
+        offset: i64,
+    ) -> worker::Result<Vec<LeadDay>> {
+        self.db
+            .statement(
+                "SELECT lead_id AS leadId,
+                        date((coalesce(occurred_at, created_at) + ?3) / 1000, 'unixepoch') AS day,
+                        count(*) AS count
+                 FROM activities
+                 WHERE org_id = ?1 AND kind IN ('post', 'comment')
+                   AND coalesce(occurred_at, created_at) >= ?2
+                 GROUP BY lead_id, day ORDER BY day, lead_id",
+                &[D1Type::Text(org), ms(since), ms(offset)],
+            )?
+            .all()
+            .await?
+            .results()
     }
 
     /// The ids `sql` reads, with `values`.

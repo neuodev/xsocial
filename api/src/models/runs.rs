@@ -36,6 +36,16 @@ pub struct Run {
     pub finished_at: Option<i64>,
 }
 
+/// What a run spent on Apify, in US dollars.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Spent {
+    pub run_id: String,
+    pub started_by: String,
+    pub started_at: i64,
+    pub spent_usd: f64,
+}
+
 /// How many leads a run planned to check in each tier.
 #[derive(Debug, Clone, Copy, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -213,6 +223,64 @@ impl Runs<'_> {
             .await?
             .map(Row::run)
             .transpose()
+    }
+
+    /// `org`'s runs started since `since`, the oldest first, each with what Apify charged for it:
+    /// its scrapes' costs, and for a run from before each scrape was charged, its sources'
+    /// (`usage`). What the usage chart shows against the run budget.
+    pub async fn spent_since(&self, org: &str, since: i64) -> worker::Result<Vec<Spent>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Row {
+            id: String,
+            started_by: String,
+            started_at: i64,
+            scrapes_usd: Option<f64>,
+            usage_usd: Option<f64>,
+        }
+        let rows: Vec<Row> = self
+            .db
+            .statement(
+                "SELECT id, started_by AS startedBy, started_at AS startedAt,
+                        (SELECT sum(cost_usd) FROM scrapes WHERE scrapes.run_id = runs.id)
+                            AS scrapesUsd,
+                        (SELECT sum(cost_usd) FROM usage WHERE usage.run_id = runs.id)
+                            AS usageUsd
+                 FROM runs WHERE org_id = ?1 AND started_at >= ?2
+                 ORDER BY started_at, id",
+                &[D1Type::Text(org), ms(since)],
+            )?
+            .all()
+            .await?
+            .results()?;
+        Ok(rows
+            .into_iter()
+            .map(|row| Spent {
+                run_id: row.id,
+                started_by: row.started_by,
+                started_at: row.started_at,
+                spent_usd: row.scrapes_usd.unwrap_or(0.0) + row.usage_usd.unwrap_or(0.0),
+            })
+            .collect())
+    }
+
+    /// `org`'s runs started since `since` that planned their leads by tier, the oldest first:
+    /// what the budget's coverage reads.
+    pub async fn planned_since(&self, org: &str, since: i64) -> worker::Result<Vec<Run>> {
+        let rows: Vec<Row> = self
+            .db
+            .statement(
+                &format!(
+                    "SELECT {RUN} FROM runs
+                     WHERE org_id = ?1 AND started_at >= ?2 AND planned_tiers IS NOT NULL
+                     ORDER BY started_at, id"
+                ),
+                &[D1Type::Text(org), ms(since)],
+            )?
+            .all()
+            .await?
+            .results()?;
+        rows.into_iter().map(Row::run).collect()
     }
 
     /// Up to `limit` of `org`'s runs, the latest first, from the run `from` on (the previous

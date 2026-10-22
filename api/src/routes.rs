@@ -98,6 +98,12 @@
 //! GET    /v1/orgs/<org>/secrets/apify-token   the Apify token, for a collection
 //! GET    /v1/orgs/<org>/me/settings           one's own settings in it
 //! PUT    /v1/orgs/<org>/me/settings           change them
+//!
+//! GET    /v1/orgs/<org>/analytics/engagement  one's own leads' (?since=)
+//! GET    /v1/orgs/<org>/analytics/costs       its charges and returns by day (?since=&offset=)
+//! GET    /v1/orgs/<org>/analytics/coverage    its runs and checks by tier (?since=)
+//! GET    /v1/orgs/<org>/analytics/usage       its runs' spending and research (?since=)
+//! POST   /v1/orgs/<org>/researches            record a research one ran
 //! ```
 
 use worker::Method;
@@ -200,6 +206,18 @@ pub enum Route<'a> {
     RevealSecret { org: &'a str, secret: &'a str },
     MemberSettings(&'a str),
     SetMemberSettings(&'a str),
+
+    Analytics { org: &'a str, view: View },
+    Research(&'a str),
+}
+
+/// Which facts an analytics route serves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    Engagement,
+    Costs,
+    Coverage,
+    Usage,
 }
 
 /// Where a request goes: an action, or why none.
@@ -411,6 +429,18 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             (Method::Get, Route::MemberSettings(org)),
             (Method::Put, Route::SetMemberSettings(org)),
         ]),
+
+        ["v1", "orgs", org, "analytics", view] => {
+            let view = match *view {
+                "engagement" => View::Engagement,
+                "costs" => View::Costs,
+                "coverage" => View::Coverage,
+                "usage" => View::Usage,
+                _ => return Routed::NotFound,
+            };
+            to(&[(Method::Get, Route::Analytics { org, view })])
+        }
+        ["v1", "orgs", org, "researches"] => to(&[(Method::Post, Route::Research(org))]),
         _ => Routed::NotFound,
     }
 }
@@ -842,6 +872,39 @@ mod tests {
                 "/v1/orgs/o/me/settings",
                 Route::SetMemberSettings("o"),
             ),
+            (
+                Method::Get,
+                "/v1/orgs/o/analytics/engagement",
+                Route::Analytics {
+                    org: "o",
+                    view: View::Engagement,
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/analytics/costs",
+                Route::Analytics {
+                    org: "o",
+                    view: View::Costs,
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/analytics/coverage",
+                Route::Analytics {
+                    org: "o",
+                    view: View::Coverage,
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/analytics/usage",
+                Route::Analytics {
+                    org: "o",
+                    view: View::Usage,
+                },
+            ),
+            (Method::Post, "/v1/orgs/o/researches", Route::Research("o")),
         ];
 
         for (method, path, expected) in cases {
@@ -891,6 +954,7 @@ mod tests {
             "/v1/orgs/o/notes",
             "/v1/orgs/o/leads/l/notes/n",
             "/v1/invitations",
+            "/v1/orgs/o/analytics/profit",
             "/v2/me",
             "/health",
         ] {

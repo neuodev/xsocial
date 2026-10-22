@@ -11,6 +11,97 @@ pub struct Leads<'a> {
     pub(super) db: &'a Db,
 }
 
+/// How one of a member's leads stands, for the analytics of the list since a moment: when it
+/// was added and removed, and whether since then it posted or commented, the member engaged with
+/// it, commented on its activity, and it answered one of those comments. As the desktop's
+/// `models::leads::Standing`.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Standing {
+    pub added_at: i64,
+    pub removed_at: Option<i64>,
+    pub active: bool,
+    pub engaged: bool,
+    pub commented: bool,
+    pub responded: bool,
+}
+
+impl Leads<'_> {
+    /// How each of `owner`'s leads in `org` stands since `since`, removed ones too, oldest first
+    /// (see [`Standing`]). The lead answered a comment when the response's profile is the lead's,
+    /// or, with none linked, its name is.
+    pub async fn standings(
+        &self,
+        org: &str,
+        owner: &str,
+        since: i64,
+    ) -> worker::Result<Vec<Standing>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Row {
+            added_at: i64,
+            removed_at: Option<i64>,
+            active: i64,
+            engaged: i64,
+            commented: i64,
+            responded: i64,
+        }
+        let rows: Vec<Row> = self
+            .db
+            .statement(
+                "SELECT leads.created_at AS addedAt, leads.removed_at AS removedAt,
+                     EXISTS (SELECT 1 FROM activities
+                             WHERE activities.lead_id = leads.id
+                               AND activities.kind IN ('post', 'comment')
+                               AND coalesce(activities.occurred_at, activities.created_at) >= ?3
+                     ) AS active,
+                     EXISTS (SELECT 1 FROM engagements
+                             JOIN activities ON activities.id = engagements.activity_id
+                             WHERE activities.lead_id = leads.id
+                               AND engagements.member_id = ?2
+                               AND engagements.made_at >= ?3
+                               AND engagements.undone_at IS NULL
+                     ) AS engaged,
+                     EXISTS (SELECT 1 FROM engagements
+                             JOIN activities ON activities.id = engagements.activity_id
+                             WHERE activities.lead_id = leads.id
+                               AND engagements.member_id = ?2
+                               AND engagements.part = 'comment'
+                               AND engagements.made_at >= ?3
+                     ) AS commented,
+                     EXISTS (SELECT 1 FROM responses
+                             JOIN engagements ON engagements.id = responses.engagement_id
+                             JOIN activities ON activities.id = engagements.activity_id
+                             WHERE activities.lead_id = leads.id
+                               AND engagements.member_id = ?2
+                               AND engagements.part = 'comment'
+                               AND engagements.made_at >= ?3
+                               AND (responses.by_url = leads.linkedin_url
+                                    OR (responses.by_url IS NULL
+                                        AND responses.by_name = leads.name))
+                     ) AS responded
+                 FROM leads
+                 WHERE leads.org_id = ?1 AND leads.owner_id = ?2
+                 ORDER BY leads.created_at, leads.id",
+                &[D1Type::Text(org), D1Type::Text(owner), ms(since)],
+            )?
+            .all()
+            .await?
+            .results()?;
+        Ok(rows
+            .into_iter()
+            .map(|row| Standing {
+                added_at: row.added_at,
+                removed_at: row.removed_at,
+                active: row.active == 1,
+                engaged: row.engaged == 1,
+                commented: row.commented == 1,
+                responded: row.responded == 1,
+            })
+            .collect())
+    }
+}
+
 /// A lead, as the desktop's `Lead` (desktop/src-tauri/src/models/leads.rs), with its owner.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
