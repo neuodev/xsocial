@@ -1,39 +1,69 @@
-import type { ActivityCard } from "@xsocial/common";
-import { Notice, Skeleton } from "@xsocial/ui";
+import type { ActivityCard, Importance } from "@xsocial/common";
+import { ImportanceTabs, Notice, Skeleton } from "@xsocial/ui";
+import { useState } from "react";
 
 import { Outdated, Unreachable } from "@/panel/profile";
 import { Card } from "@/panel/review/card";
+import { atLevel, countLevels } from "@/panel/review/levels";
 import { type Loaded, useReview } from "@/panel/review/load";
 
 // The To review view: the leads' new posts and comments Xsocial has written its suggestion for,
-// newest first, one card each, for the user to engage with by hand on LinkedIn and settle.
-// Kept current while it is open (load.ts).
+// the most important first, then newest, one card each, for the user to engage with by hand on
+// LinkedIn and settle. Sub-tabs over them narrow the list to one importance, as in the desktop
+// window, each with how many it holds (levels.ts):
+//
+//   (All 12) (High 3) (Medium 7) (Low 2)
+//
+// The level picked stays while the list is read again. Kept current while it is open (load.ts).
 export function Review() {
 	const { loaded, retry, settle } = useReview();
-	return <Body loaded={loaded} retry={retry} settle={settle} />;
+	const [importance, setImportance] = useState<Importance | null>(null);
+	return (
+		<Body
+			loaded={loaded}
+			retry={retry}
+			settle={settle}
+			importance={importance}
+			onImportance={setImportance}
+		/>
+	);
 }
+
+type Settle = (activityId: string) => Promise<string | null>;
 
 type BodyProps = {
 	loaded: Loaded;
 	retry: () => void;
-	settle: (activityId: string) => Promise<string | null>;
+	settle: Settle;
+	importance: Importance | null;
+	onImportance: (importance: Importance | null) => void;
 };
 
-function Body({ loaded, retry, settle }: BodyProps) {
+function Body({ loaded, retry, settle, importance, onImportance }: BodyProps) {
 	if (loaded.state === "loading") return <Loading />;
 	if (loaded.state === "failed") return <Unreachable error={loaded.error} retry={retry} />;
 	if (loaded.state === "outdated") return <Outdated versions={loaded.versions} retry={retry} />;
 	if (loaded.cards.length === 0) return <Empty />;
-	return <Cards cards={loaded.cards} settle={settle} />;
+	return (
+		<div className="flex flex-col gap-4">
+			<ImportanceTabs
+				importance={importance}
+				counts={countLevels(loaded.cards)}
+				onChange={onImportance}
+			/>
+			<Cards cards={atLevel(loaded.cards, importance)} settle={settle} />
+		</div>
+	);
 }
 
-function Cards({
-	cards,
-	settle,
-}: {
-	cards: ActivityCard[];
-	settle: (activityId: string) => Promise<string | null>;
-}) {
+// The cards of the level open; a line when none is at it (All always has some: an empty list
+// shows Empty instead).
+function Cards({ cards, settle }: { cards: ActivityCard[]; settle: Settle }) {
+	if (cards.length === 0) {
+		return (
+			<p className="py-8 text-center text-body-md text-mute">Nothing at this level to review.</p>
+		);
+	}
 	return (
 		<ul className="flex flex-col gap-4">
 			{cards.map((card) => (
@@ -52,11 +82,13 @@ function Empty() {
 	);
 }
 
-// Two cards' shape while the app answers: the lead with the card's icons, the post, the steps.
+// The sub-tabs' and two cards' shape while the app answers: the lead with the card's icons, the
+// post, the steps.
 function Loading() {
 	return (
 		<div className="flex flex-col gap-4">
 			<span className="sr-only">Loading what is to review</span>
+			<Skeleton className="h-8 w-64 rounded-full" />
 			<CardSkeleton />
 			<CardSkeleton />
 		</div>
