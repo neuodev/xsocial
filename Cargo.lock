@@ -6016,6 +6016,7 @@ dependencies = [
 name = "xsocial-api"
 version = "0.1.0"
 dependencies = [
+ "rusqlite",
  "worker",
 ]
 

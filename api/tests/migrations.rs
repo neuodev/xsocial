@@ -1,0 +1,362 @@
+//! The schema (migrations/), applied in order to an empty in-memory SQLite, the engine D1 runs,
+//! with foreign keys enforced as D1 always does: what each table stores, and what its CHECKs,
+//! keys and references refuse. The routes that write these rows are tested on their own.
+//!
+//! Native only: SQLite's C code doesn't build for wasm32 (Cargo.toml, `dev-dependencies`).
+#![cfg(not(target_arch = "wasm32"))]
+
+use std::fs;
+use std::path::Path;
+
+use rusqlite::{Connection, params};
+
+/// A fresh database with every migration applied, in the order of their file names
+/// (0001_accounts.sql, 0002_…), as `wrangler d1 migrations apply` does.
+fn database() -> Connection {
+    let db = Connection::open_in_memory().expect("an in-memory database opens");
+    db.pragma_update(None, "foreign_keys", true)
+        .expect("foreign keys turn on");
+
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let mut files: Vec<_> = fs::read_dir(&folder)
+        .expect("migrations/ is readable")
+        .map(|entry| entry.expect("a migration is readable").path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "sql"))
+        .collect();
+    files.sort();
+
+    for file in files {
+        let sql = fs::read_to_string(&file).expect("a migration is text");
+        db.execute_batch(&sql)
+            .unwrap_or_else(|error| panic!("{} fails: {error}", file.display()));
+    }
+    db
+}
+
+/// A well-formed Argon2id hash, as the API stores one (the salt and hash are made up).
+const PASSWORD: &str = "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo";
+
+/// A SHA-256 as stored: 64 lower-case hex digits. `digest('a')` is "aaaa…a".
+fn digest(digit: char) -> String {
+    digit.to_string().repeat(64)
+}
+
+fn add_user(db: &Connection, id: &str, email: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO users (id, email, password, created_at, updated_at) VALUES (?1, ?2, ?3, 1, 1)",
+        params![id, email, PASSWORD],
+    )
+}
+
+fn add_org(db: &Connection, id: &str, name: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO orgs (id, name, created_at, updated_at) VALUES (?1, ?2, 1, 1)",
+        params![id, name],
+    )
+}
+
+fn add_member(db: &Connection, org: &str, user: &str, role: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO members (org_id, user_id, role, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 1, 1)",
+        params![org, user, role],
+    )
+}
+
+fn add_session(db: &Connection, id: &str, user: &str, token_hash: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO sessions (id, user_id, token_hash, device, created_at, used_at, expires_at)
+         VALUES (?1, ?2, ?3, 'Jane''s MacBook Pro', 1, 1, 2)",
+        params![id, user, token_hash],
+    )
+}
+
+fn count(db: &Connection, table: &str) -> i64 {
+    db.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+        row.get(0)
+    })
+    .expect("the table counts")
+}
+
+/// A database with one user, `jane`, admin of one org, `acme`.
+fn with_jane_at_acme() -> Connection {
+    let db = database();
+    add_user(&db, "jane", "jane@example.com").unwrap();
+    add_org(&db, "acme", "Acme").unwrap();
+    add_member(&db, "acme", "jane", "admin").unwrap();
+    db
+}
+
+#[test]
+fn applies_every_migration_to_an_empty_database() {
+    let db = database();
+
+    for table in [
+        "users",
+        "sessions",
+        "orgs",
+        "members",
+        "invitations",
+        "throttles",
+    ] {
+        assert_eq!(count(&db, table), 0, "{table}");
+    }
+}
+
+// --- users ---------------------------------------------------------------------------------
+
+#[test]
+fn stores_an_email_only_trimmed_and_lower_cased() {
+    let db = database();
+
+    assert!(add_user(&db, "a", "jane@example.com").is_ok());
+    assert!(add_user(&db, "b", "Jane@example.com").is_err());
+    assert!(add_user(&db, "c", " jane2@example.com").is_err());
+}
+
+#[test]
+fn refuses_what_is_not_an_email() {
+    let db = database();
+
+    for email in [
+        "",
+        "jane",
+        "@example.com",
+        "jane@",
+        &format!("{}@x.co", "a".repeat(250)),
+    ] {
+        assert!(add_user(&db, email, email).is_err(), "{email:?}");
+    }
+}
+
+#[test]
+fn gives_an_email_one_account() {
+    let db = database();
+    add_user(&db, "a", "jane@example.com").unwrap();
+
+    assert!(add_user(&db, "b", "jane@example.com").is_err());
+}
+
+#[test]
+fn stores_only_an_argon2id_hash_as_the_password() {
+    let db = database();
+    let add = |password: &str| {
+        db.execute(
+            "INSERT INTO users (id, email, password, created_at, updated_at)
+             VALUES ('a', 'jane@example.com', ?1, 1, 1)",
+            [password],
+        )
+    };
+
+    assert!(add("hunter2hunter2").is_err());
+    assert!(add("$argon2i$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA").is_err());
+    assert!(add(PASSWORD).is_ok());
+}
+
+// --- sessions ------------------------------------------------------------------------------
+
+#[test]
+fn stores_a_sessions_token_only_as_its_sha256() {
+    let db = with_jane_at_acme();
+
+    assert!(add_session(&db, "a", "jane", "not-a-digest").is_err());
+    assert!(add_session(&db, "b", "jane", &digest('A')).is_err());
+    assert!(add_session(&db, "c", "jane", &"a".repeat(63)).is_err());
+    assert!(add_session(&db, "d", "jane", &digest('a')).is_ok());
+    assert!(
+        add_session(&db, "e", "jane", &digest('a')).is_err(),
+        "one session per token"
+    );
+}
+
+#[test]
+fn keeps_a_sessions_times_in_order() {
+    let db = with_jane_at_acme();
+    let add = |created: i64, used: i64, expires: i64| {
+        db.execute(
+            "INSERT INTO sessions (id, user_id, token_hash, device, created_at, used_at, expires_at)
+             VALUES ('a', 'jane', ?1, 'Mac', ?2, ?3, ?4)",
+            params![digest('a'), created, used, expires],
+        )
+    };
+
+    assert!(add(2, 1, 3).is_err(), "used before it was created");
+    assert!(add(1, 3, 3).is_err(), "used once it had expired");
+    assert!(add(1, 2, 3).is_ok());
+}
+
+#[test]
+fn ends_a_users_sessions_and_memberships_with_their_account() {
+    let db = with_jane_at_acme();
+    add_session(&db, "a", "jane", &digest('a')).unwrap();
+
+    db.execute("DELETE FROM users WHERE id = 'jane'", [])
+        .unwrap();
+
+    assert_eq!(count(&db, "sessions"), 0);
+    assert_eq!(count(&db, "members"), 0);
+    assert_eq!(count(&db, "orgs"), 1, "the org stays");
+}
+
+// --- orgs and members ----------------------------------------------------------------------
+
+#[test]
+fn names_an_org_with_no_padding() {
+    let db = database();
+
+    assert!(add_org(&db, "a", "").is_err());
+    assert!(add_org(&db, "b", " Acme").is_err());
+    assert!(add_org(&db, "c", &"a".repeat(101)).is_err());
+    assert!(add_org(&db, "d", "Acme").is_ok());
+}
+
+#[test]
+fn makes_a_member_an_admin_or_a_member() {
+    let db = with_jane_at_acme();
+    add_user(&db, "omar", "omar@example.com").unwrap();
+
+    assert!(add_member(&db, "acme", "omar", "owner").is_err());
+    assert!(add_member(&db, "acme", "omar", "member").is_ok());
+}
+
+#[test]
+fn makes_a_user_a_member_of_an_org_once() {
+    let db = with_jane_at_acme();
+
+    assert!(add_member(&db, "acme", "jane", "member").is_err());
+}
+
+#[test]
+fn makes_only_existing_users_members_of_existing_orgs() {
+    let db = with_jane_at_acme();
+
+    assert!(add_member(&db, "acme", "nobody", "member").is_err());
+    assert!(add_member(&db, "nowhere", "jane", "member").is_err());
+}
+
+#[test]
+fn removes_an_orgs_members_with_it() {
+    let db = with_jane_at_acme();
+
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+
+    assert_eq!(count(&db, "members"), 0);
+    assert_eq!(count(&db, "users"), 1, "jane keeps her account");
+}
+
+// --- invitations ---------------------------------------------------------------------------
+
+/// Adds an invitation, its code's hash made of `digit`, open for a week from 1.
+fn invite(
+    db: &Connection,
+    digit: char,
+    org: Option<&str>,
+    role: Option<&str>,
+    created_by: Option<&str>,
+) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO invitations (id, code_hash, org_id, role, created_by, created_at, expires_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, 1, 604800001)",
+        params![digit.to_string(), digest(digit), org, role, created_by],
+    )
+}
+
+#[test]
+fn makes_an_orgs_invitation_with_a_role_by_an_admin() {
+    let db = with_jane_at_acme();
+
+    assert!(invite(&db, 'a', Some("acme"), Some("member"), Some("jane")).is_ok());
+    assert!(
+        invite(&db, 'b', Some("acme"), None, Some("jane")).is_err(),
+        "no role"
+    );
+    assert!(
+        invite(&db, 'c', Some("acme"), Some("member"), None).is_err(),
+        "nobody made it"
+    );
+    assert!(invite(&db, 'd', Some("acme"), Some("guest"), Some("jane")).is_err());
+}
+
+#[test]
+fn makes_an_account_invitation_with_no_org_role_or_maker() {
+    let db = with_jane_at_acme();
+
+    assert!(invite(&db, 'a', None, None, None).is_ok());
+    assert!(invite(&db, 'b', None, Some("member"), None).is_err());
+    assert!(invite(&db, 'c', None, None, Some("jane")).is_err());
+}
+
+#[test]
+fn gives_each_code_one_invitation() {
+    let db = with_jane_at_acme();
+    invite(&db, 'a', None, None, None).unwrap();
+
+    let again = db.execute(
+        "INSERT INTO invitations (id, code_hash, created_at, expires_at) VALUES ('z', ?1, 1, 2)",
+        [digest('a')],
+    );
+
+    assert!(again.is_err());
+}
+
+#[test]
+fn records_who_accepted_an_invitation_and_when_together() {
+    let db = with_jane_at_acme();
+    invite(&db, 'a', None, None, None).unwrap();
+    let accept = |by: Option<&str>, at: Option<i64>| {
+        db.execute(
+            "UPDATE invitations SET accepted_by = ?1, accepted_at = ?2 WHERE id = 'a'",
+            params![by, at],
+        )
+    };
+
+    assert!(accept(Some("jane"), None).is_err());
+    assert!(accept(None, Some(5)).is_err());
+    assert!(accept(Some("jane"), Some(5)).is_ok());
+}
+
+#[test]
+fn never_both_accepts_and_revokes_an_invitation() {
+    let db = with_jane_at_acme();
+    invite(&db, 'a', None, None, None).unwrap();
+    db.execute(
+        "UPDATE invitations SET accepted_by = 'jane', accepted_at = 5 WHERE id = 'a'",
+        [],
+    )
+    .unwrap();
+
+    let revoke = db.execute("UPDATE invitations SET revoked_at = 6 WHERE id = 'a'", []);
+
+    assert!(revoke.is_err());
+}
+
+#[test]
+fn removes_an_orgs_invitations_with_it() {
+    let db = with_jane_at_acme();
+    invite(&db, 'a', Some("acme"), Some("member"), Some("jane")).unwrap();
+    invite(&db, 'b', None, None, None).unwrap();
+
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+
+    assert_eq!(count(&db, "invitations"), 1, "the account invitation stays");
+}
+
+// --- throttles -----------------------------------------------------------------------------
+
+#[test]
+fn throttles_an_email_address_or_an_ip() {
+    let db = database();
+    let add = |key: &str| {
+        db.execute(
+            "INSERT INTO throttles (key, failures, failed_at) VALUES (?1, 1, 1)",
+            [key],
+        )
+    };
+
+    assert!(add("email:jane@example.com").is_ok());
+    assert!(add("ip:203.0.113.7").is_ok());
+    assert!(add("email:").is_err());
+    assert!(add("jane@example.com").is_err());
+}

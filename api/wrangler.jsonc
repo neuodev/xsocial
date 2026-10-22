@@ -10,16 +10,32 @@
 	"observability": { "enabled": true },
 
 	// The API is Rust (src/lib.rs), compiled to WebAssembly before every `wrangler dev` and
-	// `wrangler deploy` by worker-build, with the workspace's `api` profile (the root
-	// Cargo.toml: size over speed), which writes the module and the JavaScript shim that loads
-	// it into build/. Pinned to the `worker` crate's version in Cargo.toml, which it must match;
-	// the first build installs it into cargo's bin folder (~/.cargo/bin).
+	// `wrangler deploy` by worker-build (package.json's `build`), with the workspace's `api`
+	// profile (the root Cargo.toml: size over speed), which writes the module and the
+	// JavaScript shim that loads it into build/.
 	"main": "build/index.js",
 	"build": {
-		"command": "cargo install --quiet --locked worker-build@0.8.7 && worker-build --profile api"
-	}
+		// package.json's `build`, which runs worker-build. worker-build is a Rust tool on
+		// crates.io only (npm has none), so `build` installs it into .tools/ (gitignored) at the
+		// version pinned there, as npm installs a dev dependency into node_modules: once, then
+		// in a tenth of a second, and never outside the project.
+		"command": "pnpm run build"
+	},
+
+	// The database, read in Rust as `env.d1("DB")`. Its schema is migrations/, applied with
+	// `wrangler d1 migrations apply xsocial --local` for `wrangler dev` (and by the tests, to a
+	// fresh copy each run), `--remote` for the deployed one. `wrangler dev` keeps its local copy
+	// in .wrangler/.
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "xsocial",
+			"database_id": "3183950f-c4d1-4461-ab6d-a9f18a91a707",
+			"migrations_dir": "migrations"
+		}
+	]
 
 	// Plain config goes in "vars"; secrets go through `wrangler secret put` (and `.dev.vars`
-	// locally). Bindings (D1, R2, Durable Objects) are added here with the first code that
-	// uses them, and read in Rust through `Env`.
+	// locally). Bindings (R2, Durable Objects) are added here with the first code that uses
+	// them, and read in Rust through `Env`.
 }

@@ -16,5 +16,13 @@ crate-type = ["cdylib"]
 # and Durable Object bindings. Its version must match worker-build's, pinned in wrangler.jsonc.
 worker = "0.8.7"
 
+# Only for `cargo test` on this machine, never in the Worker: tests/migrations.rs applies
+# migrations/ to an in-memory SQLite, the engine D1 runs, to check what the schema refuses.
+# `bundled`, as on the desktop (its version too), so it doesn't depend on the system's SQLite. Not
+# for wasm32, which can't build SQLite's C code, so `cargo clippy --all-targets --target
+# wasm32-unknown-unknown` skips it.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+rusqlite = { version = "0.40.2", features = ["bundled"] }
+
 # It is built with the `api` profile (size over speed, not stripped), in the workspace's
 # Cargo.toml at the root, where cargo reads profiles from.

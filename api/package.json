@@ -2,6 +2,7 @@
 	"name": "@xsocial/api",
 	"private": true,
 	"scripts": {
+		"build": "cargo install --quiet --locked --root .tools worker-build@0.8.7 && .tools/bin/worker-build --profile api",
 		"dev": "wrangler dev",
 		"deploy": "wrangler deploy",
 		"typecheck": "cargo check --target wasm32-unknown-unknown",

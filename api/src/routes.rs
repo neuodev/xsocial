@@ -3,7 +3,8 @@
 //! tested natively with `cargo test`: a `Response` is a JavaScript object, which only exists
 //! inside the Workers runtime.
 //!
-//! `GET /health` → 200 "ok", `POST /health` → 405, `GET /x` → 404.
+//! There are no routes yet: every request is answered 404. The account routes come next
+//! (docs/cloud.md, stage 4).
 
 use worker::Method;
 
@@ -20,20 +21,9 @@ impl Answer {
     }
 }
 
-/// The answer to `method` on `path`.
-pub fn answer(method: &Method, path: &str) -> Answer {
-    match path {
-        "/health" => health(method),
-        _ => Answer::new(404, "not found"),
-    }
-}
-
-/// Liveness probe for deploy checks and the desktop app's connectivity indicator.
-fn health(method: &Method) -> Answer {
-    if *method != Method::Get {
-        return Answer::new(405, "method not allowed");
-    }
-    Answer::new(200, "ok")
+/// The answer to `method` on `path`: `GET /anything` → 404 "not found".
+pub fn answer(_method: &Method, _path: &str) -> Answer {
+    Answer::new(404, "not found")
 }
 
 #[cfg(test)]
@@ -41,18 +31,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn answers_the_health_check() {
-        assert_eq!(answer(&Method::Get, "/health"), Answer::new(200, "ok"));
-    }
-
-    #[test]
-    fn refuses_other_methods_on_the_health_check() {
-        assert_eq!(answer(&Method::Post, "/health").status, 405);
-    }
-
-    #[test]
-    fn answers_404_for_unknown_paths() {
-        assert_eq!(answer(&Method::Get, "/nope").status, 404);
-        assert_eq!(answer(&Method::Get, "/health/").status, 404);
+    fn answers_404_for_any_path() {
+        assert_eq!(answer(&Method::Get, "/"), Answer::new(404, "not found"));
+        assert_eq!(answer(&Method::Post, "/health").status, 404);
     }
 }

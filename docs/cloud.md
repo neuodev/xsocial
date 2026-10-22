@@ -300,13 +300,14 @@ keeps its local database through stage 9. Stage 10 switches it over and ships wi
    pure rules stay on the desktop for now: they read the models' row types, which stage 4
    reshapes for D1, so each moves to `core` with the domain (stages 7–8) that first needs it on
    the API, with the clock and time zone passed in.
-4. **Accounts in the API.**
-   - The D1 binding (`xsocial`) and the first migration: users, sessions, orgs, members and
-     invitations.
-   - Argon2id passwords, sessions, throttling, and the routes to accept an invitation, sign in,
-     sign out, list and end sessions, and change one's password.
-   - `scripts/invite.sh` for account invitations.
-   - Tests for every refusal, against a local D1.
+4. **Accounts in the API**, in two parts. Its tests are Rust, never TypeScript.
+   - 4a: the D1 binding (`xsocial`) and the first migration: users, sessions, orgs, members,
+     invitations and throttles, with `tests/migrations.rs` checking what each table refuses on
+     an in-memory SQLite.
+   - 4b: Argon2id passwords, sessions, throttling, and the routes to accept an invitation, sign
+     in, sign out, list and end sessions, and change one's password; `scripts/invite.sh` for
+     account invitations. Tested in Rust over HTTP against the real build in `wrangler dev`,
+     with its own local D1, for every refusal.
 5. **Orgs in the API.** Create an org, list one's orgs, the members and their roles, invite
    (make, list, revoke codes), join with a code, change a role, remove a member; and the
    membership check every `/v1/orgs/<org>/…` route goes through.

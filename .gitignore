@@ -13,6 +13,10 @@ target/
 desktop/src-tauri/gen/schemas/
 api/build/
 
+# Rust command-line tools a workspace installs for itself, pinned in its package.json (as npm
+# installs a dev dependency into node_modules): the API's worker-build, in api/.tools/bin
+api/.tools/
+
 # Wrangler local state and secrets
 .wrangler/
 .dev.vars

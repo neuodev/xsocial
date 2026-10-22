@@ -52,7 +52,11 @@ commit scope.
   backend: the data (D1), the files (R2), the rules and orgs move to it, and the desktop keeps
   only what a desktop app is for (docs/cloud.md). The routing is decided in pure code
   (`src/routes.rs`), tested natively with `cargo test`; `src/lib.rs` only turns its answer into a
-  `Response`. `pnpm api dev` serves it locally through wrangler; `pnpm api deploy` ships it.
+  `Response`. Its database is the D1 `xsocial` (`env.d1("DB")`), whose schema is `migrations/`,
+  in the desktop's model style; `tests/migrations.rs` applies them to an in-memory SQLite and
+  checks what each table refuses. Its tests are Rust, never TypeScript. `pnpm api dev` serves it
+  locally through wrangler (apply the migrations to its local D1 first, with
+  `pnpm --dir api exec wrangler d1 migrations apply xsocial --local`); `pnpm api deploy` ships it.
 - `core` (`packages/core`): the Rust crate `xsocial-core`, what the desktop app and the API
   share so they never disagree on it: the kebab-case enums their data is made of (each declared
   with `text_enum!`, its text written once for JSON, MCP's JSON Schema and, with the `sqlite`
