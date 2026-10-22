@@ -37,11 +37,12 @@ export function feedKind(view: Exclude<View, "review" | "writing">): Kind | null
 }
 
 // Two rows: the view's pills (To review, Writing, All, Posts, Comments), To review and Writing
-// with how many they hold, and a select narrowing the feed to some leads; then the importance
-// sub-tabs of the view open (Levels). Picking another view or other leads opens All again.
+// with how many they hold; then the importance sub-tabs of the view open (Levels), and on their
+// right, for the feed, a select narrowing it to some leads. Picking another view or other leads
+// opens All again. Under Writing the second row has neither, so it is hidden, gap and all.
 //
 //   (To review 1,473) (Writing 103) (All) (Posts) (Comments)
-//   (All 1,473) (High 120) (Medium 900) (Low 453)
+//   (All 2,167) (High 64) (Medium 917) (Low 1,186)                       [Every lead ▾]
 export function Filters({
 	narrowed,
 	onNarrow,
@@ -80,6 +81,13 @@ export function Filters({
 						onClick={() => onView(item)}
 					/>
 				))}
+			</div>
+			<div className="flex flex-wrap items-center gap-2 empty:hidden">
+				<Levels
+					narrowed={narrowed}
+					onImportance={(importance) => onNarrow({ ...narrowed, importance })}
+					status={status}
+				/>
 				<LeadSelect
 					view={view}
 					leadIds={leadIds}
@@ -87,11 +95,6 @@ export function Filters({
 					leads={leads}
 				/>
 			</div>
-			<Levels
-				narrowed={narrowed}
-				onImportance={(importance) => onNarrow({ ...narrowed, importance })}
-				status={status}
-			/>
 		</div>
 	);
 }
