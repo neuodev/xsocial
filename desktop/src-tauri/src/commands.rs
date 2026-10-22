@@ -20,7 +20,9 @@ use tauri_plugin_opener::OpenerExt;
 use crate::extension::Versions;
 use crate::knowledge;
 use crate::mcp::{self, Connection};
-use crate::models::activities::{FeedPage, FeedQuery};
+use crate::models::activities::{
+    FeedPage, FeedQuery, Importance, ImportanceCounts, Kind as ActivityKind,
+};
 use crate::models::chats::Chat;
 use crate::models::engagements::{ByHand, Engagement, Source as EngagementSource};
 use crate::models::leads::Lead;
@@ -291,6 +293,17 @@ pub async fn feed(state: State<'_, Arc<AppState>>, query: FeedQuery) -> Result<F
     state.feed(&query, FEED_PAGE)
 }
 
+/// How many activities the feed holds at each level of importance, for a kind (every kind when
+/// null) and some leads (every lead when empty): the counts of the feed's sub-tabs.
+#[tauri::command]
+pub async fn count_feed(
+    state: State<'_, Arc<AppState>>,
+    kind: Option<ActivityKind>,
+    lead_ids: Vec<String>,
+) -> Result<ImportanceCounts> {
+    state.count_feed(kind, &lead_ids)
+}
+
 #[tauri::command]
 pub async fn status(state: State<'_, Arc<AppState>>) -> Result<Status> {
     state.status(RECENT_RUNS)
@@ -461,10 +474,15 @@ const REVIEW_PAGE: u32 = 20;
 
 /// A page of the lead activities waiting for the user's review, the most important first, each
 /// with its proposal, schedules and engagements, from the activity `from` on (the previous page's
-/// `next`; the first when null).
+/// `next`; the first when null). `importance` keeps one level only (To review's sub-tabs), the
+/// unranked ones with medium; null keeps them all.
 #[tauri::command]
-pub async fn review(state: State<'_, Arc<AppState>>, from: Option<String>) -> Result<CardPage> {
-    state.review(from.as_deref(), REVIEW_PAGE)
+pub async fn review(
+    state: State<'_, Arc<AppState>>,
+    importance: Option<Importance>,
+    from: Option<String>,
+) -> Result<CardPage> {
+    state.review(importance, from.as_deref(), REVIEW_PAGE)
 }
 
 /// Settles an activity: it leaves the review.

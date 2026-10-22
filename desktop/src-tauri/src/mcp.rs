@@ -28,7 +28,7 @@ use crate::engagement::Revision;
 use crate::extension::Versions;
 use crate::images::Sent;
 use crate::media::Media;
-use crate::models::activities::{FeedPage, FeedQuery, Importance, Kind};
+use crate::models::activities::{FeedPage, FeedQuery, Importance, ImportanceCounts, Kind};
 use crate::models::blocklist::Blocked;
 use crate::models::chats::Chat;
 use crate::models::engagements::{ByHand, Engagement, Source as EngagementSource};
@@ -190,10 +190,23 @@ pub struct ActivityArgs {
     pub kind: Option<Kind>,
     /// Only these leads' activity, by lead id. Every lead's when left out or empty.
     pub lead_ids: Option<Vec<String>>,
+    /// Only this level of importance: "high", "medium" (with those not ranked) or "low". Every
+    /// level when left out.
+    pub importance: Option<Importance>,
     /// Where the page starts: the `next` of the previous page. The newest first when left out.
     pub cursor: Option<String>,
     /// How many activities to return, at most 100. 50 when left out.
     pub limit: Option<u32>,
+}
+
+/// Which part of the activity feed to count.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CountActivityArgs {
+    /// Only this kind: "post" or "comment". Every kind when left out.
+    pub kind: Option<Kind>,
+    /// Only these leads' activity, by lead id. Every lead's when left out or empty.
+    pub lead_ids: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -349,6 +362,19 @@ pub struct ResearchArgs {
     /// How far back to look for posts and comments: "day", "week", "month" or "any". "month"
     /// when left out.
     pub within: Option<Period>,
+}
+
+/// Which page of the review to return, and of which level of importance.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReviewArgs {
+    /// Keeps the activities of one level only: "high", "medium" (with those not ranked) or
+    /// "low". All of them when left out.
+    pub importance: Option<Importance>,
+    /// Where the page starts: the `next` of the previous page. The first page when left out.
+    pub cursor: Option<String>,
+    /// How many to return, at most 100. 50 when left out.
+    pub limit: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -776,10 +802,14 @@ pub struct CursorArgs {
 }
 
 impl CursorArgs {
-    // The page size asked for, within 1 to 100.
     fn limit(&self) -> u32 {
-        self.limit.unwrap_or(50).clamp(1, MAX_PAGE)
+        page_size(self.limit)
     }
+}
+
+// The page size asked for, within 1 to 100; 50 when left out. 0 → 1, 500 → 100.
+fn page_size(limit: Option<u32>) -> u32 {
+    limit.unwrap_or(50).clamp(1, MAX_PAGE)
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -873,7 +903,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Where the monitor stands: the run in progress, the latest runs, when the next scheduled run starts, the schedule, how many leads are monitored, whether an Apify token is saved (shown with its middle hidden) and whether the app starts at login. Also the app's version, and `update`: whether a newer version is out to install (see check_for_update)."
+        description = "Where the monitor stands: the run in progress, the latest runs, when the next scheduled run starts, the schedule, how many leads are monitored, whether an Apify token is saved (shown with its middle hidden) and whether the app starts at login; how many activities wait for review (`toReview`: its `total`, and `byImportance`: `high`, `medium` with those not ranked, `low`). Also the app's version, and `update`: whether a newer version is out to install (see check_for_update)."
     )]
     async fn get_status(&self) -> Result<Json<Status>, String> {
         self.state.status(20).map(Json).map_err(message)
@@ -1022,7 +1052,7 @@ impl Server {
     }
 
     #[tool(
-        description = "The activity feed: what the leads posted and commented, newest finds first, each shown once. Filter by kind or lead; page with `cursor` set to the previous page's `next` (null after the last page). createdAt is when the app found it."
+        description = "The activity feed: what the leads posted and commented, newest finds first, each shown once. Filter by kind, lead or importance (high, medium or low; one not ranked counts as medium); page with `cursor` set to the previous page's `next` (null after the last page), with the same filters. createdAt is when the app found it. count_activity tells how many there are at each importance."
     )]
     async fn get_activity(
         &self,
@@ -1031,10 +1061,27 @@ impl Server {
         let query = FeedQuery {
             kind: args.kind,
             lead_ids: args.lead_ids.unwrap_or_default(),
+            importance: args.importance,
             from: args.cursor,
         };
-        let limit = args.limit.unwrap_or(50).clamp(1, MAX_PAGE);
-        self.state.feed(&query, limit).map(Json).map_err(message)
+        self.state
+            .feed(&query, page_size(args.limit))
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "How many activities the feed (get_activity) holds at each importance, for a kind and some leads (every kind and lead when left out): `high`, `medium` (with those not ranked) and `low`, as the Activity screen's sub-tabs count them. For those waiting for review, get_status's `toReview.byImportance`."
+    )]
+    async fn count_activity(
+        &self,
+        Parameters(args): Parameters<CountActivityArgs>,
+    ) -> Result<Json<ImportanceCounts>, String> {
+        let lead_ids = args.lead_ids.unwrap_or_default();
+        self.state
+            .count_feed(args.kind, &lead_ids)
+            .map(Json)
+            .map_err(message)
     }
 
     #[tool(
@@ -1823,14 +1870,18 @@ impl Server {
     }
 
     #[tool(
-        description = "Lists the lead activities waiting for the user's review, the most important first, then newest: each post or comment with what you proposed for it, what is scheduled for it (each schedule with its status: scheduled, sending, done, failed or cancelled), what was done on LinkedIn (its engagements) and what people did in answer to the user's comments (its responses, as list_responses). An activity leaves the list once settled (settle_activity). A page at a time: pass a page's `next` as `cursor` for the next one; `next` is null after the last."
+        description = "Lists the lead activities waiting for the user's review, the most important first, then newest: each post or comment with what you proposed for it, what is scheduled for it (each schedule with its status: scheduled, sending, done, failed or cancelled), what was done on LinkedIn (its engagements) and what people did in answer to the user's comments (its responses, as list_responses). An activity leaves the list once settled (settle_activity). `importance` keeps one level only (high, medium or low; one not ranked counts as medium), as the To review sub-tabs show them; get_status counts each level (`toReview.byImportance`). A page at a time: pass a page's `next` as `cursor` for the next one, with the same `importance`; `next` is null after the last."
     )]
     async fn review(
         &self,
-        Parameters(args): Parameters<CursorArgs>,
+        Parameters(args): Parameters<ReviewArgs>,
     ) -> Result<Json<CardPage>, String> {
         self.state
-            .review(args.cursor.as_deref(), args.limit())
+            .review(
+                args.importance,
+                args.cursor.as_deref(),
+                page_size(args.limit),
+            )
             .map(Json)
             .map_err(message)
     }
@@ -2469,6 +2520,7 @@ mod tests {
             "block_profiles",
             "unblock_profile",
             "get_activity",
+            "count_activity",
             "get_activity_item",
             "view_activity_media",
             "list_runs",
@@ -2697,6 +2749,7 @@ mod tests {
             .get_activity(Parameters(ActivityArgs {
                 kind: Some(Kind::Comment),
                 lead_ids: None,
+                importance: None,
                 cursor: None,
                 limit: Some(10_000),
             }))

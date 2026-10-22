@@ -103,13 +103,13 @@ type TabCount = { value: number; means: string; calls: boolean };
 //
 // | tab       | app status                                  | count                  |
 // | --------- | ------------------------------------------- | ---------------------- |
-// | Activity  | `{ toReview: 4 }`                           | 4, to review (blue)    |
+// | Activity  | `{ toReview: { total: 4, … } }`             | 4, to review (blue)    |
 // | Schedules | `{ queued: 3, failed: 1 }`                  | 1, failed (blue)       |
 // | Schedules | `{ queued: 3, failed: 0 }`                  | 3, queued (grey)       |
 function tabCount(tab: Tab, status: Loaded<Status>): TabCount | null {
 	if (status.state !== "ready") return null;
 	const { toReview, queued, failed, leads } = status.data;
-	if (tab === "activity") return { value: toReview, means: "to review", calls: true };
+	if (tab === "activity") return { value: toReview.total, means: "to review", calls: true };
 	if (tab === "schedules" && failed > 0) return { value: failed, means: "failed", calls: true };
 	if (tab === "schedules") return { value: queued, means: "queued", calls: false };
 	if (tab === "leads") return { value: leads, means: "monitored", calls: false };

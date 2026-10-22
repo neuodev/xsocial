@@ -24,7 +24,9 @@ use crate::extension::{Extension, Versions};
 use crate::images::{self, Picture, Sent};
 use crate::knowledge::{self, Knowledge};
 use crate::media::Media;
-use crate::models::activities::{Activity, FeedPage, FeedQuery, Importance, Kind as ActivityKind};
+use crate::models::activities::{
+    Activity, FeedPage, FeedQuery, Importance, ImportanceCounts, Kind as ActivityKind,
+};
 use crate::models::blocklist::Blocked;
 use crate::models::chats::Chat;
 use crate::models::engagements::{
@@ -256,12 +258,32 @@ pub struct Status {
     pub failed: i64,
     /// How many leads are being monitored.
     pub leads: usize,
-    /// How many activities wait for the user's review: the Activity tab's count.
-    pub to_review: i64,
+    /// How many activities wait for the user's review, in all and at each level of importance.
+    pub to_review: ToReview,
     /// This copy's version: the GitHub release's, "1.1.0", for an installed copy.
     pub version: String,
     /// Whether a newer release is out to install, as last checked (src/updates.rs).
     pub update: Update,
+}
+
+/// How many activities wait for the user's review: `total`, the Activity tab's count and To
+/// review's pill's, and `by_importance`, the counts of its sub-tabs, the unranked ones with
+/// medium, which add up to it:
+/// `{ "total": 8, "byImportance": { "high": 2, "medium": 5, "low": 1 } }`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ToReview {
+    pub total: i64,
+    pub by_importance: ImportanceCounts,
+}
+
+impl From<ImportanceCounts> for ToReview {
+    fn from(by_importance: ImportanceCounts) -> Self {
+        Self {
+            total: by_importance.total(),
+            by_importance,
+        }
+    }
 }
 
 /// The Analytics screen: how engagement went, day by day, oldest first, and how the list of
@@ -895,6 +917,20 @@ impl AppState {
         Ok(self.db.activities().feed(query, limit)?)
     }
 
+    /// How many activities the feed holds at each level of importance, the unranked ones with
+    /// medium, for a kind (every kind when `None`) and some leads (every lead when empty)
+    /// (models::activities::Activities::count_feed_by_importance).
+    pub fn count_feed(
+        &self,
+        kind: Option<ActivityKind>,
+        lead_ids: &[String],
+    ) -> Result<ImportanceCounts, Error> {
+        Ok(self
+            .db
+            .activities()
+            .count_feed_by_importance(kind, lead_ids)?)
+    }
+
     /// The Apify item an activity came from, parsed; `None` for an unknown id.
     pub fn activity_raw(&self, id: &str) -> Result<Option<serde_json::Value>, Error> {
         let Some(raw) = self.db.activities().raw(id)? else {
@@ -959,7 +995,7 @@ impl AppState {
                 .count(&[ScheduleStatus::Scheduled, ScheduleStatus::Sending])?,
             failed: self.db.schedules().count(&[ScheduleStatus::Failed])?,
             leads: self.db.leads().list()?.len(),
-            to_review: self.db.activities().count_to_review()?,
+            to_review: self.db.activities().count_to_review_by_importance()?.into(),
             version: self.version.clone(),
             update: self.updates.state(),
         })
@@ -1952,11 +1988,20 @@ impl AppState {
 
     /// The lead activities waiting for the user's review, newest first, each with what Claude
     /// proposed for it, what is scheduled and what was done on LinkedIn ([`ActivityCard`]). An
-    /// activity leaves the list once settled ([`Self::settle_activity`]). A page at a time: up
-    /// to `limit`, from the activity `from` on (the first when `None`), with the one the next
+    /// activity leaves the list once settled ([`Self::settle_activity`]). `importance` keeps those
+    /// of one level only, the unranked ones with medium; `None` keeps them all. A page at a time:
+    /// up to `limit`, from the activity `from` on (the first when `None`), with the one the next
     /// page starts at (models::activities::Activities::to_review_page).
-    pub fn review(&self, from: Option<&str>, limit: u32) -> Result<CardPage, Error> {
-        let (activities, next) = self.db.activities().to_review_page(from, limit)?;
+    pub fn review(
+        &self,
+        importance: Option<Importance>,
+        from: Option<&str>,
+        limit: u32,
+    ) -> Result<CardPage, Error> {
+        let (activities, next) = self
+            .db
+            .activities()
+            .to_review_page(importance, from, limit)?;
         let activities = activities
             .into_iter()
             .map(|activity| self.card(activity))
@@ -3756,7 +3801,7 @@ pub mod tests {
     #[test]
     fn reviews_each_written_activity_until_it_is_settled() {
         let (app, ids) = being_written();
-        assert!(app.review(None, 50).unwrap().activities.is_empty());
+        assert!(app.review(None, None, 50).unwrap().activities.is_empty());
         let choice = crate::models::proposals::Written {
             text: "Well said.".to_string(),
             reason: "Agrees.".to_string(),
@@ -3770,7 +3815,7 @@ pub mod tests {
         app.record_engagement(&activity_of(&app, &ids[0]), reply, EngagementSource::Manual)
             .unwrap();
 
-        let review = app.review(None, 50).unwrap().activities;
+        let review = app.review(None, None, 50).unwrap().activities;
         assert_eq!(review.len(), 1);
         let card = &review[0];
         assert_eq!(
@@ -3782,7 +3827,7 @@ pub mod tests {
 
         let settled = app.settle_activity(&card.activity.id).unwrap();
         assert!(settled.activity.settled_at.is_some());
-        assert!(app.review(None, 50).unwrap().activities.is_empty());
+        assert!(app.review(None, None, 50).unwrap().activities.is_empty());
     }
 
     fn engage(reaction: Option<Reaction>, repost: bool, comment: Option<&str>) -> Engage {
@@ -3924,14 +3969,26 @@ pub mod tests {
         assert_eq!(error.0, "no such engagement");
     }
 
+    // Two unranked activities to review, both counted with medium; then one ranked high, then
+    // settled.
     #[test]
     fn counts_the_activities_to_review_for_the_tab() {
         let (app, ids) = with_proposals();
-        assert_eq!(app.status(5).unwrap().to_review, 2);
+        let counts = || {
+            let ToReview {
+                total,
+                by_importance: by,
+            } = app.status(5).unwrap().to_review;
+            (total, (by.high, by.medium, by.low))
+        };
+        assert_eq!(counts(), (2, (0, 2, 0)));
 
-        app.settle_activity(&activity_of(&app, &ids[0])).unwrap();
+        let first = activity_of(&app, &ids[0]);
+        app.db.activities().rank(&first, Importance::High).unwrap();
+        assert_eq!(counts(), (2, (1, 1, 0)));
 
-        assert_eq!(app.status(5).unwrap().to_review, 1);
+        app.settle_activity(&first).unwrap();
+        assert_eq!(counts(), (1, (0, 1, 0)));
     }
 
     #[test]
