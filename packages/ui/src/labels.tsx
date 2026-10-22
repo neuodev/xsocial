@@ -4,7 +4,11 @@ import { cva, cx } from "class-variance-authority";
 // src-tauri/src/models/activities.rs), from the most to the least.
 export type Importance = "high" | "medium" | "low";
 
-const NAMES: Record<Importance, string> = { high: "High", medium: "Medium", low: "Low" };
+export const IMPORTANCE_NAMES: Record<Importance, string> = {
+	high: "High",
+	medium: "Medium",
+	low: "Low",
+};
 
 // A small full pill. An importance steps down DESIGN.md's ink-to-grey ladder so the eye finds
 // high first: ink filled for high, a hairline with body text for medium, a hairline with faint
@@ -51,7 +55,7 @@ function ImportancePill({ importance }: { importance: Importance | null }) {
 	if (importance === null) return null;
 	return (
 		<li className={label({ look: importance })}>
-			{NAMES[importance]}
+			{IMPORTANCE_NAMES[importance]}
 			<span className="sr-only"> importance</span>
 		</li>
 	);

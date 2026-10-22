@@ -7,6 +7,7 @@ import {
 	ChatSchema,
 	ChatViewSchema,
 	EngagementSchema,
+	type Importance,
 	type Kind,
 	MessageSchema,
 	ProposalCardSchema,
@@ -42,6 +43,7 @@ export {
 	type EngagementCounts,
 	EngagementSchema,
 	type EngagementSource,
+	type Importance,
 	KINDS,
 	type Kind,
 	type Media,
@@ -265,6 +267,8 @@ export type FeedQuery = {
 	kind: Kind | null;
 	// Only these leads' activity; every lead's when empty.
 	leadIds: string[];
+	// Only this level of importance, the unranked ones with medium (the feed's sub-tabs).
+	importance: Importance | null;
 	from: string | null;
 };
 
@@ -793,6 +797,10 @@ export const api = {
 	setRefNote: (ref: { id: string; note: string | null }) => call(RefSchema, "set_ref_note", ref),
 	removeRef: (id: string) => call(z.boolean(), "remove_ref", { id }),
 	feed: (query: FeedQuery) => call(FeedPageSchema, "feed", { query }),
+	// How many activities the feed holds at each importance, for a kind (every kind when null) and
+	// some leads (every lead when empty): the counts of the feed's sub-tabs.
+	countFeed: (kind: Kind | null, leadIds: string[]) =>
+		call(ImportanceCountsSchema, "count_feed", { kind, leadIds }),
 	claudeCode: () => call(ClaudeCodeSetupSchema, "claude_code"),
 	openGuide: (guide: Guide) => call(z.null(), "open_guide", { guide }),
 	status: () => call(StatusSchema, "status"),
@@ -897,7 +905,10 @@ export const api = {
 	// A page of the lead activities waiting for review, the most important first, each with its
 	// proposal, schedules and engagements, from the activity `from` on: the previous page's
 	// `next`, or null for the first page (hooks/pages.ts).
-	review: (from: string | null) => call(CardPageSchema, "review", { from }),
+	// `importance` keeps one level only (To review's sub-tabs), the unranked ones with medium;
+	// null keeps them all.
+	review: (importance: Importance | null, from: string | null) =>
+		call(CardPageSchema, "review", { importance, from }),
 	// Schedules the engagement the user chose for an activity, paced in the queue, or sent at once
 	// with `now`.
 	scheduleEngagement: (request: { activityId: string; engage: Engage; now: boolean }) =>

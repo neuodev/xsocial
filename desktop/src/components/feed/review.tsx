@@ -1,7 +1,13 @@
 import { Skeleton } from "@xsocial/ui";
 import type { ReactNode } from "react";
 
-import { type ActivityCard as ActivityCardData, api, type Proposal, type Schedule } from "@/api";
+import {
+	type ActivityCard as ActivityCardData,
+	api,
+	type Importance,
+	type Proposal,
+	type Schedule,
+} from "@/api";
 import { More } from "@/components/common/more";
 import { Unavailable } from "@/components/common/unavailable";
 import { ActivityCard } from "@/components/feed/activity";
@@ -16,26 +22,20 @@ import { usePages } from "@/hooks/pages";
 // settled, the most important first, then newest. Each is one card holding all of it: the post or
 // comment, what Xsocial suggests, what is scheduled for it and what was done on LinkedIn, and
 // Settled, which takes it off the list for the next one. Loaded a page at a time as it scrolls,
-// and again whenever the app says something changed (hooks/pages.ts).
-export function Review() {
+// and again whenever the app says something changed (hooks/pages.ts). `importance` keeps one
+// level only, a sub-tab's (filters.tsx); another level loads afresh from its first page.
+export function Review({ importance }: { importance: Importance | null }) {
 	const [cards, more] = usePages(
 		async (from) => {
-			const page = await api.review(from);
+			const page = await api.review(importance, from);
 			return { items: page.activities, next: page.next, total: null };
 		},
-		"review",
+		`review:${importance}`,
 		(card) => card.activity.id,
 	);
 	if (cards.state === "loading") return <ReviewSkeleton />;
 	if (cards.state === "failed") return <Unavailable what="what is to review" />;
-	if (cards.data.items.length === 0) {
-		return (
-			<p className="py-12 text-center text-body-md text-mute">
-				Nothing to review. New activity shows up here once Xsocial has written its suggestion for
-				it, after each run.
-			</p>
-		);
-	}
+	if (cards.data.items.length === 0) return <Empty importance={importance} />;
 	return (
 		<div className="flex flex-col gap-4">
 			{cards.data.items.map((card) => (
@@ -45,6 +45,23 @@ export function Review() {
 				<ReviewSkeleton />
 			</More>
 		</div>
+	);
+}
+
+// Nothing waits for review, at any level or at the one open.
+function Empty({ importance }: { importance: Importance | null }) {
+	if (importance !== null) {
+		return (
+			<p className="py-12 text-center text-body-md text-mute">
+				Nothing of {importance} importance to review.
+			</p>
+		);
+	}
+	return (
+		<p className="py-12 text-center text-body-md text-mute">
+			Nothing to review. New activity shows up here once Xsocial has written its suggestion for it,
+			after each run.
+		</p>
 	);
 }
 
