@@ -1,6 +1,6 @@
 //! Applies the schedule (src/schedule.rs): once a minute, starts the latest slot's run if it is
-//! due, unless the user turned the automatic runs off. Runs in the background for as long as the
-//! app does, window open or not.
+//! due, unless the user turned the automatic runs off or no one is signed in. Runs in the
+//! background for as long as the app does, window open or not.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,6 +8,7 @@ use std::time::Duration;
 use chrono::Local;
 use tokio::time::{MissedTickBehavior, interval};
 
+use crate::account::Presence;
 use crate::db::{Database, now};
 use crate::monitor::Monitor;
 use crate::schedule;
@@ -16,15 +17,19 @@ use crate::schedule;
 /// or of the computer waking up after one.
 const CHECK_EVERY: Duration = Duration::from_secs(60);
 
-/// Starts the scheduler on Tauri's async runtime.
-pub fn start(db: Arc<Database>, monitor: Arc<Monitor>) {
+/// Starts the scheduler on Tauri's async runtime. While no one is signed in (`presence`), it
+/// starts nothing; the slot it skipped runs at the next check after someone signs in, if it is
+/// still the latest.
+pub fn start(db: Arc<Database>, monitor: Arc<Monitor>, presence: Presence) {
     tauri::async_runtime::spawn(async move {
         let mut ticks = interval(CHECK_EVERY);
         // After a sleep, check once on waking rather than once per minute slept.
         ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
             ticks.tick().await;
-            check(&db, &monitor).await;
+            if presence.signed_in() {
+                check(&db, &monitor).await;
+            }
         }
     });
 }

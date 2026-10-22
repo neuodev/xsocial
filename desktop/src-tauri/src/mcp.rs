@@ -22,7 +22,7 @@ use rmcp::{ErrorData, Json, RoleServer, ServerHandler, ServiceExt, tool, tool_ro
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::account::Signed;
+use crate::account::Standing;
 use crate::analytics::costs::Costs;
 use crate::cloud::Member;
 use crate::coverage::BudgetCoverage;
@@ -117,6 +117,14 @@ struct Viewed {
 /// The name the Chrome extension's panel gives itself when it connects (extension/src/desktop.ts),
 /// which gets it the chat tools ([`Server::router_for`]).
 pub const EXTENSION: &str = "xsocial-extension";
+
+/// The tools that answer while no one is signed in: where the account stands, so Claude can say
+/// why the rest are refused, and the extension's version check, so its panel still says whether
+/// it is current. Every other tool answers [`SIGN_IN_FIRST`] until someone signs in, in the window.
+const OPEN_SIGNED_OUT: [&str; 2] = ["get_account", "check_extension"];
+
+const SIGN_IN_FIRST: &str =
+    "No one is signed in to Xsocial on this computer. Open the Xsocial window and sign in first.";
 
 /// The MCP server: one per connection, all sharing the app's state.
 ///
@@ -665,8 +673,7 @@ pub struct OrgArgs {
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct AccountView {
-    /// Null when no one is signed in on this device.
-    pub account: Option<Signed>,
+    pub account: Standing,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -930,7 +937,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Who is signed in to Xsocial's server on this device: the `user` (`id`, `email`), their `orgs` (each `id`, `name` and their `role` in it: admin or member) and `org`, the id of the one this device works in (null until they create or join one). `account` is null when no one is signed in; signing in, creating an account, inviting and joining are done in the window, never here. For now the app's data stays on this machine; the org only says who it will belong to."
+        description = "Who is signed in to Xsocial's server on this device, as `account.state`: `signed-out` (every other tool is refused until the user signs in, in the window); `signed-in`, with the `user` (`id`, `email`), their `orgs` (each `id`, `name` and their `role` in it: admin or member) and `org`, the id of the one this device works in (null until they create or join one); or `unreachable`, with the `reason`: signed in, but the server could not be asked who as (offline), and the app works on. Signing in, creating an account, inviting and joining are done in the window, never here. For now the app's data stays on this machine; the org only says who it will belong to."
     )]
     async fn get_account(&self) -> Result<Json<AccountView>, String> {
         let account = self.state.account().await.map_err(message)?;
@@ -2349,6 +2356,9 @@ impl ServerHandler for Server {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        if !self.state.is_signed_in() && !OPEN_SIGNED_OUT.contains(&request.name.as_ref()) {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(SIGN_IN_FIRST)]).into());
+        }
         // Picked before `context` moves into the call, which consumes it.
         let router = self.router_for(&context);
         router
@@ -2485,6 +2495,38 @@ mod tests {
         assert_eq!(hello["result"]["serverInfo"]["name"], "xsocial");
         let leads = &answer["result"]["structuredContent"]["leads"];
         assert_eq!(leads[0]["linkedinUrl"], "https://www.linkedin.com/in/jane");
+    }
+
+    // With no one signed in, a tool is refused, saying to sign in, as a tool error Claude reads;
+    // get_account still answers, so Claude can tell why.
+    #[tokio::test]
+    async fn refuses_every_tool_but_the_accounts_while_signed_out() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let state = crate::state::tests::signed_out_app();
+        let (app_end, claude_end) = tokio::io::duplex(64 * 1024);
+        tokio::spawn(serve(Server::new(Arc::new(state)), Box::new(app_end)));
+        let (from_app, mut to_app) = tokio::io::split(claude_end);
+        let mut lines = BufReader::new(from_app).lines();
+
+        let session = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_leads","arguments":{}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_account","arguments":{}}}
+"#;
+        to_app.write_all(session.as_bytes()).await.unwrap();
+        let mut answers = Vec::new();
+        for _ in 0..3 {
+            let line = lines.next_line().await.unwrap().unwrap();
+            answers.push(serde_json::from_str::<serde_json::Value>(&line).unwrap());
+        }
+        let by_id = |id: u64| answers.iter().find(|answer| answer["id"] == id).unwrap();
+
+        let refused = &by_id(2)["result"];
+        assert_eq!(refused["isError"], true);
+        assert_eq!(refused["content"][0]["text"], SIGN_IN_FIRST);
+        let account = &by_id(3)["result"]["structuredContent"]["account"];
+        assert_eq!(account["state"], "signed-out");
     }
 
     // The tools a client sees, after a handshake naming it `client`, then what calling

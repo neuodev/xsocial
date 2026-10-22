@@ -2,7 +2,7 @@ import { Button, Logo, Tooltip } from "@xsocial/ui";
 import { RefreshCw } from "lucide-react";
 import { useState } from "react";
 
-import { api, attempt, type Signed, type Status } from "@/api";
+import { type AccountStanding, api, attempt, type Status } from "@/api";
 import { OrgSwitcher } from "@/components/org/switcher";
 import type { Loaded } from "@/hooks/command";
 
@@ -39,7 +39,7 @@ export function Header({
 	tab: Tab;
 	onTab: (tab: Tab) => void;
 	status: Loaded<Status>;
-	account: Loaded<Signed | null>;
+	account: AccountStanding;
 }) {
 	return (
 		<header className="sticky top-0 z-10 flex items-center gap-6 border-hairline border-b bg-canvas px-6 py-3">

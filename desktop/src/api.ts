@@ -782,6 +782,17 @@ const SignedSchema = z.strictObject({
 
 export type Signed = z.infer<typeof SignedSchema>;
 
+// Where this device stands with its account (account.rs, `Standing`): signed out; signed in, as
+// whom; or `unreachable`, holding a session the server could not be asked about (offline), which
+// still counts as signed in, with the `reason`.
+const AccountStandingSchema = z.discriminatedUnion("state", [
+	z.strictObject({ state: z.literal("signed-out") }),
+	SignedSchema.extend({ state: z.literal("signed-in") }),
+	z.strictObject({ state: z.literal("unreachable"), reason: z.string() }),
+]);
+
+export type AccountStanding = z.infer<typeof AccountStandingSchema>;
+
 // A device the user is signed in on (cloud.rs, `Session`), "Xsocial on Janes-MacBook-Pro";
 // `current` for this one.
 const SessionSchema = z.strictObject({
@@ -1014,11 +1025,11 @@ export const api = {
 	sendMessage: (message: { chatId: string; text: string; proposalId: string | null }) =>
 		call(MessageSchema, "send_message", { ...message, images: [] }),
 	deleteChat: (id: string) => call(z.boolean(), "delete_chat", { id }),
-	// The account with Xsocial's server (src-tauri/src/account.rs). Each asks the server, so each
-	// fails while it can't be reached. Passwords and codes go from here to the server and are never
-	// kept; the session stays on the native side.
-	// Who is signed in on this device; null when signed out.
-	account: () => call(SignedSchema.nullable(), "account"),
+	// The account with Xsocial's server (src-tauri/src/account.rs). Each but `account` asks the
+	// server, so fails while it can't be reached. Passwords and codes go from here to the server and
+	// are never kept; the session stays on the native side.
+	// Where this device stands; never fails for the server being out of reach (`unreachable`).
+	account: () => call(AccountStandingSchema, "account"),
 	signIn: (credentials: { email: string; password: string }) =>
 		call(SignedSchema, "sign_in", credentials),
 	// With an invitation code; an org's code also makes the user a member of it, worked in.

@@ -72,10 +72,17 @@ fn store_failed(error: keyring::Error) -> Error {
     Error(format!("the system's credential store failed: {error}"))
 }
 
-/// A vault in memory, for tests.
+/// A vault in memory, for tests: empty (signed out) by default, or [`Memory::holding`] a session.
 #[cfg(test)]
 #[derive(Default)]
 pub struct Memory(std::sync::Mutex<Option<Saved>>);
+
+#[cfg(test)]
+impl Memory {
+    pub fn holding(saved: Saved) -> Self {
+        Self(std::sync::Mutex::new(Some(saved)))
+    }
+}
 
 #[cfg(test)]
 impl Vault for Memory {

@@ -325,10 +325,18 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // <app data>/knowledge, which the AI engine runs in.
     let knowledge = Arc::new(Knowledge::open(db.clone(), dir.join("knowledge"))?);
 
+    // The account with our API (src/account.rs): this channel's API, and the session the
+    // operating system's credential store keeps for this channel. The background work below waits
+    // while no one is signed in (`presence`).
+    let account = Account::new(Cloud::new(), Box::new(Keychain));
+    let presence = account.presence();
+
     // The proposal writer (src/writer.rs) is woken whenever the monitor stores something, as a
     // scrape may have opened proposals for new posts and comments.
     let changed = notify.clone();
-    let writer = Writer::start(db.clone(), knowledge.clone(), move || changed());
+    let writer = Writer::start(db.clone(), knowledge.clone(), presence.clone(), move || {
+        changed()
+    });
     let changed = notify.clone();
     let woken = writer.clone();
     let monitor = Arc::new(Monitor::new(db.clone(), move || {
@@ -338,7 +346,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // The publisher (src/publisher.rs) checks for a due comment every minute by itself; actions
     // wake it sooner.
     let changed = notify.clone();
-    let publisher = Publisher::start(db.clone(), move || changed());
+    let publisher = Publisher::start(db.clone(), presence.clone(), move || changed());
     let wake = Wake {
         writer: Arc::new(move || writer.wake()),
         publisher: Arc::new(move || publisher.wake()),
@@ -369,10 +377,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // first quiet moment; off in the dev build.
     let updates = Updates::start(app.handle().clone(), notify.clone());
 
-    scheduler::start(db.clone(), monitor.clone());
-    // The account with our API (src/account.rs): this channel's API, and the session the
-    // operating system's credential store keeps for this channel.
-    let account = Account::new(Cloud::new(), Box::new(Keychain));
+    scheduler::start(db.clone(), monitor.clone(), presence);
     let state = Arc::new(AppState::new(
         db,
         monitor,

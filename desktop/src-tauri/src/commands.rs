@@ -17,7 +17,7 @@ use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
-use crate::account::Signed;
+use crate::account::{Signed, Standing};
 // A member's role in an org, renamed apart from a chat message's.
 use crate::cloud::{Invitation, Made, Member, Role as OrgRole, Session};
 use crate::extension::Versions;
@@ -849,9 +849,9 @@ fn is_web_link(url: &str) -> bool {
 // back out. Window-only, these, apart from the read-only ones MCP also has (mcp.rs): Claude never
 // handles a password or an invitation code.
 
-/// Who is signed in; null when signed out.
+/// Where this device stands: signed out, signed in (as whom), or unreachable.
 #[tauri::command]
-pub async fn account(state: State<'_, Arc<AppState>>) -> Result<Option<Signed>> {
+pub async fn account(state: State<'_, Arc<AppState>>) -> Result<Standing> {
     state.account().await
 }
 

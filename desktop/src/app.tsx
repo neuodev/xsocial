@@ -1,12 +1,14 @@
 import { AgentContext, AgentPanel, type AgentState, CLOSED, Toasts, useAsk } from "@xsocial/ui";
 import { useState } from "react";
 
-import { api, type Signed, type Status } from "@/api";
+import { type AccountStanding, api, type Status } from "@/api";
+import { CouldNotOpen, Opening, OrgFirst, SignInFirst } from "@/components/account/door";
 import { SOURCE } from "@/components/agent/source";
 import { Analytics } from "@/components/analytics/analytics";
 import { Activity } from "@/components/feed/feed";
 import { Header, type Tab } from "@/components/header";
 import { Leads } from "@/components/leads/leads";
+import { current } from "@/components/org/org";
 import { Refs } from "@/components/refs/refs";
 import { Runs } from "@/components/runs/runs";
 import { Schedules } from "@/components/schedules/schedules";
@@ -14,14 +16,52 @@ import { Settings } from "@/components/settings/settings";
 import { AdvancedContext } from "@/hooks/advanced";
 import { type Loaded, useCommand } from "@/hooks/command";
 
-// The window: the header over the screen picked in it, and the Xsocial agent's panel, which any
-// screen can open (`useAgent`, @xsocial/ui). Where the monitor stands, and the account with
-// Xsocial's server, are loaded once here, since the header and screens show them. The account
-// loads quietly: the server may be out of reach, and nothing else waits on it.
+// The window: the app itself once the user may use it, or what they must do first (`Door`), with
+// the toasts over either. The account loads quietly, and again with every change: signing in or
+// out, or a session ending elsewhere, switches the window at once.
 export function App() {
+	const [account, reloadAccount] = useCommand(api.account, "", { quiet: true });
+	return (
+		<>
+			<Door account={account} onRetry={reloadAccount} />
+			<Toasts />
+		</>
+	);
+}
+
+// What opens, by where the device stands:
+//
+// | account                               | shows                          |
+// | ------------------------------------- | ------------------------------ |
+// | loading                               | the card's skeleton            |
+// | could not be read                     | why, and Try again             |
+// | signed out                            | sign in, or create an account  |
+// | signed in, in no org                  | join or create an org          |
+// | signed in, in an org                  | the app                        |
+// | unreachable (offline, with a session) | the app                        |
+function Door({ account, onRetry }: { account: Loaded<AccountStanding>; onRetry: () => void }) {
+	if (account.state === "loading") return <Opening />;
+	if (account.state === "failed") return <CouldNotOpen error={account.error} onRetry={onRetry} />;
+	const standing = account.data;
+	if (standing.state === "signed-out") return <SignInFirst />;
+	if (standing.state === "signed-in" && current(standing) === null) {
+		return <OrgFirst email={standing.user.email} />;
+	}
+	return <Workspace account={standing} onAccountRetry={onRetry} />;
+}
+
+// The app: the header over the screen picked in it, and the Xsocial agent's panel, which any
+// screen can open (`useAgent`, @xsocial/ui). Where the monitor stands is loaded once here, since
+// the header and several screens show it.
+function Workspace({
+	account,
+	onAccountRetry,
+}: {
+	account: AccountStanding;
+	onAccountRetry: () => void;
+}) {
 	const [tab, setTab] = useState<Tab>("activity");
 	const [status, reloadStatus] = useCommand(api.status);
-	const [account, reloadAccount] = useCommand(api.account, "", { quiet: true });
 	const [agent, setAgent] = useState<AgentState>(CLOSED);
 	const ask = useAsk(setAgent);
 
@@ -36,10 +76,9 @@ export function App() {
 						account={account}
 						onTab={setTab}
 						onSettingsChanged={reloadStatus}
-						onAccountRetry={reloadAccount}
+						onAccountRetry={onAccountRetry}
 					/>
 					<AgentPanel source={SOURCE} state={agent} onChange={setAgent} />
-					<Toasts />
 				</div>
 			</AdvancedContext.Provider>
 		</AgentContext.Provider>
@@ -62,7 +101,7 @@ function Screen({
 }: {
 	tab: Tab;
 	status: Loaded<Status>;
-	account: Loaded<Signed | null>;
+	account: AccountStanding;
 	onTab: (tab: Tab) => void;
 	onSettingsChanged: () => void;
 	onAccountRetry: () => void;

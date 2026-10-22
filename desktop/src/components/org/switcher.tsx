@@ -1,8 +1,7 @@
 import { Menu } from "@xsocial/ui";
 
-import { api, attempt, type Signed } from "@/api";
+import { type AccountStanding, api, attempt } from "@/api";
 import { current } from "@/components/org/org";
-import type { Loaded } from "@/hooks/command";
 
 // The org this device works in, at the end of the top bar, opening the user's orgs to switch to
 // another, and Settings to join or create one:
@@ -13,19 +12,18 @@ import type { Loaded } from "@/hooks/command";
 //   ──────────
 //     Join or create an org
 //
-// Nothing while signed out, before the user has an org, or while the account loads or is out of
-// reach; Settings' Account card has those.
+// Nothing while the server is out of reach (`unreachable`), as the orgs are then unknown.
 export function OrgSwitcher({
 	account,
 	onSettings,
 }: {
-	account: Loaded<Signed | null>;
+	account: AccountStanding;
 	onSettings: () => void;
 }) {
-	if (account.state !== "ready" || account.data === null) return null;
-	const org = current(account.data);
+	if (account.state !== "signed-in") return null;
+	const org = current(account);
 	if (org === null) return null;
-	const options = account.data.orgs.map((each) => ({ value: each.id, label: each.name }));
+	const options = account.orgs.map((each) => ({ value: each.id, label: each.name }));
 	return (
 		<Menu
 			aria-label="Org"

@@ -11,8 +11,8 @@
 //! One schedule per check, at most: the gap keeps the next one at least 10 minutes away anyway.
 //! A schedule that cannot be sent is marked failed with the reason, for the user to retry or
 //! cancel, rather than tried again every minute. Until a Publora key and a LinkedIn connection
-//! are saved, or while the user has turned scheduling off (Settings), everything simply waits in
-//! the queue.
+//! are saved, while the user has turned scheduling off (Settings), or while no one is signed in,
+//! everything simply waits in the queue.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,6 +21,7 @@ use chrono::Local;
 use tokio::sync::Notify;
 use tokio::time::{MissedTickBehavior, interval};
 
+use crate::account::Presence;
 use crate::db::{Database, now};
 use crate::models::engagements::Content;
 use crate::models::proposals::{Part, Proposal};
@@ -35,16 +36,23 @@ pub struct Publisher {
     db: Arc<Database>,
     /// Woken when a comment may be due sooner than the next check.
     wake: Notify,
+    /// Whether someone is signed in; nothing is sent otherwise.
+    presence: Presence,
     /// Told after each comment is published or fails, so the window shows it.
     changed: Box<dyn Fn() + Send + Sync>,
 }
 
 impl Publisher {
     /// Starts the publisher on Tauri's async runtime.
-    pub fn start(db: Arc<Database>, changed: impl Fn() + Send + Sync + 'static) -> Arc<Self> {
+    pub fn start(
+        db: Arc<Database>,
+        presence: Presence,
+        changed: impl Fn() + Send + Sync + 'static,
+    ) -> Arc<Self> {
         let publisher = Arc::new(Self {
             db,
             wake: Notify::new(),
+            presence,
             changed: Box::new(changed),
         });
         let running = publisher.clone();
@@ -70,10 +78,10 @@ impl Publisher {
 
     // Sends the schedule due earliest, if one is due and pacing allows it now: a comment,
     // reaction or repost the user scheduled, or a reaction or repost planned on their settings. Every kind keeps the same gap after the last action of any kind. Does nothing
-    // until Publora is set up, while scheduling is off (Settings), or when the database fails
-    // (the next check tries again).
+    // until Publora is set up, while scheduling is off (Settings) or no one is signed in, or when
+    // the database fails (the next check tries again).
     async fn publish_due(&self) {
-        if !matches!(self.db.settings().scheduling(), Ok(true)) {
+        if !self.presence.signed_in() || !matches!(self.db.settings().scheduling(), Ok(true)) {
             return;
         }
         let Ok(last_acted) = self.db.proposals().last_acted() else {

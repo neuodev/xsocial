@@ -6,11 +6,15 @@
 //! One at a time, because each runs Claude Code on the user's own plan: a run that found twenty
 //! posts should not start twenty Claude sessions at once. Proposals left being written when the
 //! app quit are simply written at the next launch.
+//!
+//! Nothing is written while no one is signed in: what waits is written once someone signs in,
+//! which wakes the writer (state.rs).
 
 use std::sync::Arc;
 
 use tokio::sync::Notify;
 
+use crate::account::Presence;
 use crate::db::Database;
 use crate::engagement;
 use crate::knowledge::Knowledge;
@@ -22,6 +26,8 @@ pub struct Writer {
     knowledge: Arc<Knowledge>,
     /// Woken when there may be something new to write.
     wake: Notify,
+    /// Whether someone is signed in; nothing is written otherwise.
+    presence: Presence,
     /// Told after each proposal is written or fails, so the window shows it.
     changed: Box<dyn Fn() + Send + Sync>,
 }
@@ -32,12 +38,14 @@ impl Writer {
     pub fn start(
         db: Arc<Database>,
         knowledge: Arc<Knowledge>,
+        presence: Presence,
         changed: impl Fn() + Send + Sync + 'static,
     ) -> Arc<Self> {
         let writer = Arc::new(Self {
             db,
             knowledge,
             wake: Notify::new(),
+            presence,
             changed: Box::new(changed),
         });
         let running = writer.clone();
@@ -61,6 +69,9 @@ impl Writer {
     // tried again and again. Stops early if the database fails, until the next wake.
     async fn write_waiting(&self) {
         loop {
+            if !self.presence.signed_in() {
+                return;
+            }
             let Ok(waiting) = self.db.proposals().in_status(Status::Writing) else {
                 return;
             };

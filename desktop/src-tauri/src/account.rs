@@ -11,7 +11,8 @@
 //! the API (the session ended: signed out elsewhere, the password changed, 90 days unused)
 //! forgets it, so the next look at the account shows the user signed out.
 
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -31,6 +32,28 @@ pub struct Account {
     device: String,
     /// The vault's contents, read once at the start and kept in step with it.
     saved: Mutex<Option<Saved>>,
+    /// Whether `saved` holds a session, for whoever must not act while signed out.
+    presence: Presence,
+}
+
+/// Whether someone is signed in on this device, as a session kept in the vault: what the
+/// background work (scheduler.rs, writer.rs, publisher.rs) and MCP (mcp.rs) check before acting,
+/// so nothing happens on a signed-out device. Asks no server, so a session the server can't
+/// confirm right now (offline) counts as signed in; a 401 later forgets it, and this with it.
+///
+/// A cheap handle to share: each clone reads the same flag, which the account sets as sessions
+/// start and end.
+#[derive(Clone, Default)]
+pub struct Presence(Arc<AtomicBool>);
+
+impl Presence {
+    pub fn signed_in(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    fn set(&self, signed_in: bool) {
+        self.0.store(signed_in, Ordering::Relaxed);
+    }
 }
 
 /// Who is signed in, as the window and MCP see it: the user, their orgs with their role in
@@ -43,6 +66,23 @@ pub struct Signed {
     pub org: Option<String>,
 }
 
+/// Where this device stands with its account, as the window and MCP see it, tagged by `state`:
+///
+/// ```text
+/// {"state":"signed-out"}                                   the window shows only signing in
+/// {"state":"signed-in","user":{…},"orgs":[…],"org":"…"}    who, their orgs, the one worked in
+/// {"state":"unreachable","reason":"Xsocial couldn't …"}    a session the API couldn't confirm
+/// ```
+///
+/// `unreachable` still counts as signed in, so the app keeps working offline.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum Standing {
+    SignedOut,
+    SignedIn(Signed),
+    Unreachable { reason: String },
+}
+
 impl Account {
     /// The account of the session `vault` keeps, if any. A vault that can't be read (the
     /// credential store locked or refusing) starts signed out, rather than stopping the app.
@@ -51,26 +91,42 @@ impl Account {
             eprintln!("{error}");
             None
         });
+        let presence = Presence::default();
+        presence.set(saved.is_some());
         Self {
             cloud,
             vault,
             device: device_name(&gethostname::gethostname().to_string_lossy()),
             saved: Mutex::new(saved),
+            presence,
         }
     }
 
-    /// Who is signed in, asked of the API; `None` when signed out.
-    pub async fn signed(&self) -> Result<Option<Signed>, Error> {
+    /// The handle telling whether someone is signed in, for the work that waits on it.
+    pub fn presence(&self) -> Presence {
+        self.presence.clone()
+    }
+
+    /// Where this device stands, asked of the API: signed out; signed in, as whom; or holding a
+    /// session the API couldn't be asked about (offline, or the API down), which still counts as
+    /// signed in. A 401 forgets the session: signed out.
+    pub async fn standing(&self) -> Result<Standing, Error> {
         let Some(token) = self.token() else {
-            return Ok(None);
+            return Ok(Standing::SignedOut);
         };
-        match self.cloud.me(&token).await {
-            Ok(user) => Ok(Some(self.with_orgs(user, &token).await?)),
+        let user = match self.cloud.me(&token).await {
+            Ok(user) => user,
             Err(Refused::SignedOut(_)) => {
                 self.forget()?;
-                Ok(None)
+                return Ok(Standing::SignedOut);
             }
-            Err(refused) => Err(Error(refused.message().to_string())),
+            Err(refused) => return Ok(unreachable(refused.message())),
+        };
+        match self.with_orgs(user, &token).await {
+            Ok(signed) => Ok(Standing::SignedIn(signed)),
+            // A 401 there forgot the session too.
+            Err(_) if self.token().is_none() => Ok(Standing::SignedOut),
+            Err(error) => Ok(unreachable(&error.0)),
         }
     }
 
@@ -211,6 +267,7 @@ impl Account {
         self.vault.save(&saved)?;
         let token = saved.token.clone();
         *self.lock() = Some(saved);
+        self.presence.set(true);
         self.with_orgs(started.user, &token).await
     }
 
@@ -258,6 +315,7 @@ impl Account {
     /// Forgets the session: signed out on this device.
     fn forget(&self) -> Result<(), Error> {
         *self.lock() = None;
+        self.presence.set(false);
         self.vault.clear()
     }
 
@@ -267,6 +325,12 @@ impl Account {
         self.saved
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+fn unreachable(reason: &str) -> Standing {
+    Standing::Unreachable {
+        reason: reason.to_string(),
     }
 }
 
@@ -307,6 +371,55 @@ mod tests {
             name: id.to_uppercase(),
             role: Role::Member,
         }
+    }
+
+    // A session in the vault counts as signed in from the start, without asking the API (it may
+    // be offline); none, signed out. Every clone of the handle reads the same.
+    #[test]
+    fn counts_a_kept_session_as_signed_in() {
+        use crate::vault::Memory;
+
+        let cloud = || Cloud::at("http://127.0.0.1:9");
+        let kept = Saved {
+            token: "q3Z".into(),
+            org: None,
+        };
+        let signed_in = Account::new(cloud(), Box::new(Memory::holding(kept)));
+        let signed_out = Account::new(cloud(), Box::new(Memory::default()));
+
+        assert!(signed_in.presence().signed_in());
+        assert!(!signed_out.presence().signed_in());
+
+        let handle = signed_in.presence();
+        signed_in.forget().unwrap();
+        assert!(!handle.signed_in());
+    }
+
+    // A session the API can't be asked about (nothing listens on port 9) is unreachable, still
+    // signed in; no session is signed out, without asking.
+    #[tokio::test]
+    async fn stands_unreachable_offline_and_signed_out_without_a_session() {
+        use crate::vault::Memory;
+
+        let kept = Saved {
+            token: "q3Z".into(),
+            org: None,
+        };
+        let offline = Account::new(
+            Cloud::at("http://127.0.0.1:9"),
+            Box::new(Memory::holding(kept)),
+        );
+        let none = Account::new(Cloud::at("http://127.0.0.1:9"), Box::new(Memory::default()));
+
+        assert!(matches!(
+            offline.standing().await.unwrap(),
+            Standing::Unreachable { .. }
+        ));
+        assert!(offline.presence().signed_in());
+        assert!(matches!(
+            none.standing().await.unwrap(),
+            Standing::SignedOut
+        ));
     }
 
     #[test]
@@ -403,14 +516,14 @@ mod tests {
         assert!(account.sign_in(&jane, password).await.is_err());
 
         account.sign_out().await.unwrap();
-        assert!(account.signed().await.unwrap().is_none());
-        assert_eq!(
-            other
-                .signed()
-                .await
-                .unwrap()
-                .map(|signed| signed.user.email),
-            Some(omar)
-        );
+        assert!(!account.presence().signed_in());
+        assert!(matches!(
+            account.standing().await.unwrap(),
+            Standing::SignedOut
+        ));
+        assert!(matches!(
+            other.standing().await.unwrap(),
+            Standing::SignedIn(signed) if signed.user.email == omar
+        ));
     }
 }

@@ -1,7 +1,7 @@
 import { Button, Page, Skeleton, Switch } from "@xsocial/ui";
 import { useState } from "react";
 
-import { api, attempt, type Connection, type Signed, type Status } from "@/api";
+import { type AccountStanding, api, attempt, type Connection, type Status } from "@/api";
 import { Account } from "@/components/account/account";
 import { Snippet } from "@/components/common/snippet";
 import { Unavailable } from "@/components/common/unavailable";
@@ -38,7 +38,7 @@ export function Settings({
 }: {
 	status: Loaded<Status>;
 	onChanged: () => void;
-	account: Loaded<Signed | null>;
+	account: AccountStanding;
 	onAccountRetry: () => void;
 }) {
 	const [knowledge] = useCommand(api.knowledge);

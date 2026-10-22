@@ -197,6 +197,9 @@ experienced Rust programmers. When writing or changing Rust:
   to MCP: only `hint()`s of them.
 - The session token never leaves the native side, and Claude never handles a password or an
   invitation code: account actions that take one are window-only, never MCP tools.
+- No one uses the app signed out: the window opens on signing in (`Door` in `app.tsx`), MCP
+  refuses its tools, and background work waits on `Presence` (`account.rs`). New background
+  work waits on it too.
 - Any list that can grow long is paged by cursor, never by offset and limit, and scrolls
   infinitely: the model answers up to a page from a given item on, ordered by a stable key
   (`(created_at, rowid)`), with the id of the next page's first item as `next` (null after the

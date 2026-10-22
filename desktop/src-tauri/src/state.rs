@@ -12,7 +12,7 @@ use chrono::{DateTime, Days, Local, NaiveDate, NaiveTime};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, Serializer};
 
-use crate::account::{Account, Signed};
+use crate::account::{Account, Signed, Standing};
 // A member's role in an org, renamed apart from a chat message's `Role` below.
 use crate::analytics;
 use crate::analytics::costs::{self, Costs};
@@ -660,15 +660,21 @@ impl AppState {
     // the window to fetch again. The session's token never leaves the native side; an org's
     // invitation code is answered once, to the admin who made it, to pass on.
 
-    /// Who is signed in; `None` when signed out.
-    pub async fn account(&self) -> Result<Option<Signed>, Error> {
-        self.account.signed().await
+    /// Where this device stands: signed out, signed in (as whom), or unreachable.
+    pub async fn account(&self) -> Result<Standing, Error> {
+        self.account.standing().await
+    }
+
+    /// Whether someone is signed in on this device, asking no server: MCP refuses its tools
+    /// otherwise (mcp.rs).
+    pub fn is_signed_in(&self) -> bool {
+        self.account.presence().signed_in()
     }
 
     /// Signs in with `email` and `password`.
     pub async fn sign_in(&self, email: &str, password: &str) -> Result<Signed, Error> {
         let signed = self.account.sign_in(email, password).await?;
-        (self.notify)();
+        self.after_sign_in();
         Ok(signed)
     }
 
@@ -680,8 +686,16 @@ impl AppState {
         password: &str,
     ) -> Result<Signed, Error> {
         let signed = self.account.create_account(code, email, password).await?;
-        (self.notify)();
+        self.after_sign_in();
         Ok(signed)
+    }
+
+    // Someone just signed in: the window fetches again, and the writer and the publisher, which
+    // waited while no one was, take up what waits (the scheduler looks again within a minute).
+    fn after_sign_in(&self) {
+        (self.notify)();
+        (self.wake.writer)();
+        (self.wake.publisher)();
     }
 
     /// Signs this device out.
@@ -2642,10 +2656,23 @@ pub mod tests {
 
     use super::*;
     use crate::models::scrapes::Source;
+    use crate::vault::Saved;
 
     /// An app over a fresh in-memory database, counting how often the window was told to
-    /// refresh, with a login item that only records what it was set to.
+    /// refresh, with a login item that only records what it was set to; someone is signed in.
     pub fn app() -> (AppState, Arc<Mutex<usize>>) {
+        app_of(account(Some(Saved {
+            token: "q3Z".into(),
+            org: None,
+        })))
+    }
+
+    /// The same app with no one signed in.
+    pub fn signed_out_app() -> AppState {
+        app_of(account(None)).0
+    }
+
+    fn app_of(account: Account) -> (AppState, Arc<Mutex<usize>>) {
         let db = Arc::new(Database::open_in_memory().unwrap());
         let monitor = Arc::new(Monitor::new(db.clone(), || {}));
         let refreshes = Arc::new(Mutex::new(0));
@@ -2662,16 +2689,21 @@ pub mod tests {
             extension(),
             "1.1.0".to_string(),
             Arc::new(Updates::off()),
-            signed_out(),
+            account,
         );
         (app, refreshes)
     }
 
-    // Signed out, its vault in memory, its API at an address nothing listens on (port 9,
-    // "discard"), so no test reaches a real one; src/account.rs tests its own rules.
-    fn signed_out() -> Account {
+    // An account holding `saved`, or signed out without it, its vault in memory, its API at an
+    // address nothing listens on (port 9, "discard"), so no test reaches a real one;
+    // src/account.rs tests its own rules.
+    fn account(saved: Option<Saved>) -> Account {
         let cloud = crate::cloud::Cloud::at("http://127.0.0.1:9");
-        Account::new(cloud, Box::new(crate::vault::Memory::default()))
+        let vault = match saved {
+            Some(saved) => crate::vault::Memory::holding(saved),
+            None => crate::vault::Memory::default(),
+        };
+        Account::new(cloud, Box::new(vault))
     }
 
     // No extension bundled, and a Downloads folder of its own under the system's temporary
@@ -3218,7 +3250,7 @@ pub mod tests {
             extension(),
             "1.1.0".to_string(),
             Arc::new(Updates::off()),
-            signed_out(),
+            account(None),
         );
 
         assert_eq!(app.set_launch_at_login(false).unwrap_err().0, "not allowed");
