@@ -20,9 +20,10 @@ import {
 	revisionDraft,
 	useAgent,
 } from "@xsocial/ui";
-import { ArrowRight, Check, Copy, MessageSquare, Repeat2 } from "lucide-react";
+import { AlarmClock, ArrowRight, Check, Copy, MessageSquare, Repeat2, Undo2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
+import type { Act, Acts } from "@/panel/review/load";
 import { Responses } from "@/panel/review/responses";
 import { type Step, steps } from "@/panel/review/steps";
 
@@ -37,12 +38,14 @@ const COPIED_FOR = 2000;
 
 type CardProps = {
 	card: ActivityCard;
-	settle: (activityId: string) => Promise<string | null>;
+	// Whether it is listed under Snoozed, which puts Back to To review in Snooze's place.
+	snoozed: boolean;
+	acts: Acts;
 };
 
 // One activity to review, as a to-do for the user on LinkedIn, read top to bottom:
 //
-//   (avatar) Jane Doe · Posted 12 Oct 2026, 09:14        [✦] [→] [✓]
+//   (avatar) Jane Doe · Posted 12 Oct 2026, 09:14    [✦] [→] [⏰] [✓]
 //   [High] [Funding]: how much it matters and its tags, when it has any
 //   the post (or the comment, under the post it is on)
 //   what it is about, in a line or two
@@ -52,17 +55,19 @@ type CardProps = {
 //   ─ Done on LinkedIn: what was done, by whom
 //
 // The icons open the agent on a new chat about the proposal, to revise it together (as the
-// desktop window's "Revise with Xsocial" does), open the post in the tab beside the panel, and
-// settle the activity, taking it off the list.
-export function Card({ card, settle }: CardProps) {
+// desktop window's "Revise with Xsocial" does), open the post in the tab beside the panel, snooze
+// it until tomorrow, when it is back on its own (under Snoozed, put it back in To review now
+// instead), and settle the activity, taking it off the list.
+export function Card({ card, snoozed, acts }: CardProps) {
 	const { activity } = card;
 	const [error, setError] = useState<string | null>(null);
-	const [settling, setSettling] = useState(false);
+	const [busy, setBusy] = useState(false);
 
-	async function settled() {
-		setSettling(true);
-		setError(await settle(activity.id));
-		setSettling(false);
+	// Does a button's act, holding the buttons still meanwhile and showing why it could not.
+	async function run(act: Act) {
+		setBusy(true);
+		setError(await act(activity.id));
+		setBusy(false);
 	}
 
 	return (
@@ -71,13 +76,20 @@ export function Card({ card, settle }: CardProps) {
 				<Lead activity={activity} />
 				<Revise card={card} />
 				<Open url={postUrl(activity)} label={TO_POST} hint={IN_THIS_TAB} />
+				<SnoozeOrWake
+					snoozed={snoozed}
+					until={activity.snoozedUntil}
+					busy={busy}
+					onSnooze={() => run(acts.snooze)}
+					onWake={() => run(acts.wake)}
+				/>
 				<IconButton
 					label="Settled"
 					hint="Takes it off the list: you engaged with it, or chose not to."
 					icon={<Check className="size-4" aria-hidden="true" />}
 					tone="outline"
-					disabled={settling}
-					onClick={settled}
+					disabled={busy}
+					onClick={() => run(acts.settle)}
 				/>
 			</div>
 			<Labels importance={activity.importance} tags={activity.tags} />
@@ -89,6 +101,59 @@ export function Card({ card, settle }: CardProps) {
 			<Failure error={error} />
 		</li>
 	);
+}
+
+// Snooze until tomorrow on a card waiting in To review; Back to To review on one under Snoozed,
+// its hint saying when the snooze would end.
+//
+//   until Thu 12:00 AM → "Snoozed until Thu 12:00 AM; puts it back in To review now."
+function SnoozeOrWake({
+	snoozed,
+	until,
+	busy,
+	onSnooze,
+	onWake,
+}: {
+	snoozed: boolean;
+	until: number | null;
+	busy: boolean;
+	onSnooze: () => void;
+	onWake: () => void;
+}) {
+	if (snoozed) {
+		return (
+			<IconButton
+				label="Back to To review"
+				hint={wakeHint(until)}
+				icon={<Undo2 className="size-4" aria-hidden="true" />}
+				tone="outline"
+				disabled={busy}
+				onClick={onWake}
+			/>
+		);
+	}
+	return (
+		<IconButton
+			label="Snooze until tomorrow"
+			hint="Takes it off To review until tomorrow, when it is back on its own. Find it meanwhile under Snoozed."
+			icon={<AlarmClock className="size-4" aria-hidden="true" />}
+			tone="outline"
+			disabled={busy}
+			onClick={onSnooze}
+		/>
+	);
+}
+
+const snoozeEnd = new Intl.DateTimeFormat(undefined, {
+	weekday: "short",
+	hour: "numeric",
+	minute: "2-digit",
+});
+
+// What waking does, with when the snooze would end; just what it does for one not snoozed.
+function wakeHint(until: number | null): string {
+	if (until === null) return "Puts it back in To review now.";
+	return `Snoozed until ${snoozeEnd.format(until)}; puts it back in To review now.`;
 }
 
 // Opens the agent on a new chat with the proposal attached and a line naming it in the box, for

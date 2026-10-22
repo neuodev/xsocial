@@ -1,17 +1,18 @@
-import type { ActivityCard, Importance, ToReview } from "@xsocial/common";
+import type { ActivityCard, ToReview } from "@xsocial/common";
 import { ImportanceTabs, type Loaded, More, Notice, type Pages, Skeleton } from "@xsocial/ui";
 import { useState } from "react";
 
 import { Outdated, Unreachable } from "@/panel/profile";
 import { Card } from "@/panel/review/card";
-import { useGate, useReview } from "@/panel/review/load";
+import { type Acts, type Tab, useGate, useReview } from "@/panel/review/load";
 
 // The To review view: the leads' new posts and comments Xsocial has written its suggestion for,
 // the most important first, then newest, one card each, for the user to engage with by hand on
-// LinkedIn and settle. Sub-tabs over them narrow the list to one importance, as in the desktop
-// window, each with how many it holds, as the app counts them:
+// LinkedIn and settle, or snooze until tomorrow. Sub-tabs over them narrow the list to one
+// importance, as in the desktop window, each with how many it holds, as the app counts them, and
+// the last lists what is snoozed:
 //
-//   (All 1,543) (High 46) (Medium 530) (Low 967)
+//   (All 1,518) (High 21) (Medium 530) (Low 967) (Snoozed 3)
 //
 // The cards load a page at a time as the list scrolls, paged by cursor in the app, and are kept
 // current while it is open (load.ts). It first checks the app can be asked at all.
@@ -23,15 +24,29 @@ export function Review() {
 	return <Open />;
 }
 
-// The tabs and the cards of the level picked, which stays while the list is read again.
+// What the panel opens on: All, every level.
+const ALL: Tab = { importance: null, snoozed: false };
+
+// The tabs and the cards of the tab picked, which stays while the list is read again. Empty when
+// nothing waits and nothing is snoozed either; with only snoozed ones, the tabs stay, to reach
+// them.
 function Open() {
-	const [importance, setImportance] = useState<Importance | null>(null);
-	const { cards, more, counts, settle } = useReview(importance);
-	if (counts !== null && counts.total === 0) return <Empty />;
+	const [tab, setTab] = useState<Tab>(ALL);
+	const { cards, more, counts, acts } = useReview(tab);
+	if (counts !== null && counts.total === 0 && counts.snoozed === 0) return <Empty />;
 	return (
 		<div className="flex flex-col gap-4">
-			<ImportanceTabs importance={importance} counts={countsOf(counts)} onChange={setImportance} />
-			<Cards cards={cards} settle={settle} onMore={more} />
+			<ImportanceTabs
+				importance={tab.importance}
+				counts={countsOf(counts)}
+				onChange={(importance) => setTab({ importance, snoozed: false })}
+				snoozed={{
+					count: snoozedOf(counts),
+					open: tab.snoozed,
+					onOpen: () => setTab({ importance: null, snoozed: true }),
+				}}
+			/>
+			<Cards cards={cards} tab={tab} acts={acts} onMore={more} />
 		</div>
 	);
 }
@@ -42,53 +57,63 @@ function countsOf(counts: ToReview | null): ToReview["byImportance"] | null {
 	return counts.byImportance;
 }
 
-type Settle = (activityId: string) => Promise<string | null>;
+// How many are snoozed once the app has said; null meanwhile.
+function snoozedOf(counts: ToReview | null): number | null {
+	if (counts === null) return null;
+	return counts.snoozed;
+}
 
-// The cards of the level open, then the next page's skeleton while there is one; a line when
-// none is at it (All always has some: an empty list shows Empty instead).
-function Cards({
-	cards,
-	settle,
-	onMore,
-}: {
+type CardsProps = {
 	cards: Loaded<Pages<ActivityCard>>;
-	settle: Settle;
+	tab: Tab;
+	acts: Acts;
 	onMore: (from: string) => void;
-}) {
+};
+
+// The cards of the tab open, then the next page's skeleton while there is one; a line when none
+// is in it.
+function Cards({ cards, tab, acts, onMore }: CardsProps) {
 	if (cards.state === "loading") return <CardsSkeleton />;
 	if (cards.state === "failed") {
 		return (
 			<p className="py-8 text-center text-body-md text-mute">Couldn't load what is to review.</p>
 		);
 	}
-	return <Shown pages={cards.data} settle={settle} onMore={onMore} />;
+	return <Shown pages={cards.data} tab={tab} acts={acts} onMore={onMore} />;
 }
 
 function Shown({
 	pages,
-	settle,
+	tab,
+	acts,
 	onMore,
-}: {
-	pages: Pages<ActivityCard>;
-	settle: Settle;
-	onMore: (from: string) => void;
-}) {
-	if (pages.items.length === 0) {
-		return (
-			<p className="py-8 text-center text-body-md text-mute">Nothing at this level to review.</p>
-		);
-	}
+}: Omit<CardsProps, "cards"> & { pages: Pages<ActivityCard> }) {
+	if (pages.items.length === 0) return <Nothing tab={tab} />;
 	return (
 		<div className="flex flex-col gap-4">
 			<ul className="flex flex-col gap-4">
 				{pages.items.map((card) => (
-					<Card key={card.activity.id} card={card} settle={settle} />
+					<Card key={card.activity.id} card={card} snoozed={tab.snoozed} acts={acts} />
 				))}
 			</ul>
 			<More next={pages.next} onMore={onMore}>
 				<CardsSkeleton />
 			</More>
 		</div>
+	);
+}
+
+// The line for a tab with nothing in it.
+function Nothing({ tab }: { tab: Tab }) {
+	if (tab.snoozed) {
+		return (
+			<p className="py-8 text-center text-body-md text-mute">
+				Nothing snoozed. Snooze a post to put it off until tomorrow.
+			</p>
+		);
+	}
+	return (
+		<p className="py-8 text-center text-body-md text-mute">Nothing at this level to review.</p>
 	);
 }
 
