@@ -47,12 +47,12 @@ commit scope.
   WebSocket on localhost (`src/reload.ts`, `reloader` in `vite.config.ts`). Each copy's manifest
   `key` fixes its ID, which the desktop app of the same channel allows by name (see Channels
   below).
-- `worker`: our backend, a Cloudflare Worker written in Rust (`workers-rs`), compiled to
-  WebAssembly by worker-build, which the desktop app talks to. It is becoming the app's backend:
-  the data (D1), the files (R2), the rules and orgs move to it, and the desktop keeps only what a
-  desktop app is for (docs/cloud.md). The routing is decided in pure code (`src/routes.rs`),
-  tested natively with `cargo test`; `src/lib.rs` only turns its answer into a `Response`.
-  `pnpm worker dev` serves it locally through wrangler; `pnpm worker deploy` ships it.
+- `api`: our backend, the API the desktop app talks to, written in Rust (`workers-rs`) and run
+  as a Cloudflare Worker, compiled to WebAssembly by worker-build. It is becoming the app's
+  backend: the data (D1), the files (R2), the rules and orgs move to it, and the desktop keeps
+  only what a desktop app is for (docs/cloud.md). The routing is decided in pure code
+  (`src/routes.rs`), tested natively with `cargo test`; `src/lib.rs` only turns its answer into a
+  `Response`. `pnpm api dev` serves it locally through wrangler; `pnpm api deploy` ships it.
 - `common` (`packages/common`): utilities shared by the TypeScript workspaces, and the zod
   schemas of what the desktop app answers (`src/app/`), which the window and the extension's
   panel both read, as the window's commands and MCP answer the same JSON.
@@ -61,7 +61,7 @@ commit scope.
   entry) and its primitive components. See Design below.
 
 Run any workspace script from the root as `pnpm <workspace> <script>`, e.g. `pnpm desktop dev`
-or `pnpm worker test`. It goes through turbo, so the workspaces it depends on are rebuilt
+or `pnpm api test`. It goes through turbo, so the workspaces it depends on are rebuilt
 first. Arguments for the script go after `--`: `pnpm desktop tauri -- info`.
 Every workspace script must therefore be declared as a task in `turbo.json`, and a new
 workspace needs its own entry in the root `package.json` scripts.
@@ -83,9 +83,10 @@ workspace needs its own entry in the root `package.json` scripts.
 
 ## Rust: one edit at a time, explained
 
-Rust lives in `desktop/src-tauri`, the desktop app, and in `worker`, the backend, both built with
-the toolchain pinned in the root `rust-toolchain.toml`. The people on this project are not experienced Rust
-programmers. When writing or changing Rust:
+Rust lives in `desktop/src-tauri`, the desktop app, and in `api`, the backend: one Cargo workspace
+(the root `Cargo.toml`, with its one `Cargo.lock`, its `target/` and the release profiles), built
+with the toolchain pinned in the root `rust-toolchain.toml`. The people on this project are not
+experienced Rust programmers. When writing or changing Rust:
 
 - Make one focused edit at a time. Do not batch unrelated Rust changes into a single step.
 - After each edit, explain it in the conversation:
@@ -99,10 +100,11 @@ programmers. When writing or changing Rust:
   - **Idiomatic Rust**: how an experienced Rust developer would write it, and the convention
     behind it (errors as values with `Result`, no `unwrap` outside tests, small traits,
     borrowing over cloning, modules over giant files, `#[cfg(test)]` unit tests).
-- Prefer the standard library and Tauri's (or, in the Worker, `workers-rs`'s) own APIs. Add a
+- Prefer the standard library and Tauri's (or, in the API, `workers-rs`'s) own APIs. Add a
   crate only when they clearly fall short, and say why.
-- Code must pass `cargo fmt`, `cargo clippy` and `cargo test` (`pnpm typecheck` runs
-  `cargo check` through turbo). In `worker`, also run clippy for the target it ships as:
+- Code must pass, from the root, `cargo fmt --all`, `cargo clippy --workspace --all-targets --
+  -D warnings` and `cargo test --workspace` (`pnpm typecheck` runs `cargo check` through turbo).
+  For `api`, also run clippy for the target it ships as, in `api/`:
   `cargo clippy --all-targets --target wasm32-unknown-unknown -- -D warnings`.
 
 ## Editing files
@@ -180,7 +182,7 @@ programmers. When writing or changing Rust:
   `cargo` command: turbo builds them first for every `pnpm desktop …` task; run
   `pnpm extension build` once before calling `cargo` directly.
 - The app's own version is the `version` in `desktop/package.json`, the only place it is written
-  (`tauri.conf.json` points to it; `Cargo.toml` repeats it so cargo names the same version, and a
+  (`tauri.conf.json` points to it; `src-tauri/Cargo.toml` repeats it so cargo names the same version, and a
   test fails when the two differ, so bump both). A GitHub release must be tagged
   with it (`scripts/release.sh` tags it), so bump it in a PR before releasing (see the README). The
   installed app updates itself to each release (`updates.rs`); the dev build never does.
@@ -227,8 +229,8 @@ programmers. When writing or changing Rust:
 - Pin exact versions (`"zod": "4.6.5"`, never `^` or `~`), so every upgrade is a deliberate
   manifest change. `savePrefix: ""` makes `pnpm add` do this; hand edits must too.
 - Depend on other workspace packages with `"workspace:*"`.
-- Rust crates are pinned by the committed `Cargo.lock`; upgrade them deliberately with
-  `cargo update -p <crate>`.
+- Rust crates are pinned by the committed `Cargo.lock` at the root, one for the whole workspace;
+  upgrade them deliberately with `cargo update -p <crate>`.
 
 ## Commits
 

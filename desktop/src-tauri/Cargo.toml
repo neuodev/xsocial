@@ -69,10 +69,5 @@ base64 = "0.23.1"
 # Claude writes, and already came in with other crates.
 regex = "1.13.1"
 
-# Smallest, fastest release binary: https://tauri.app/concept/size/#cargo-configuration
-[profile.release]
-codegen-units = 1
-lto = true
-opt-level = 3
-panic = "abort"
-strip = true
+# Its release profile (the smallest, fastest binary) is in the workspace's Cargo.toml at the
+# root, where cargo reads profiles from.

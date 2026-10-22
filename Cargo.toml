@@ -1,0 +1,51 @@
+# The repo's Rust crates, built as one Cargo workspace: one Cargo.lock, so every crate they share
+# is the same version on both sides and one `cargo update -p <crate>` upgrades it everywhere;
+# one target/ at the root; and one command for all of them from here (`cargo fmt --all`,
+# `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`).
+#
+# Run inside a crate's folder, cargo works on that crate alone, as `pnpm desktop …` and
+# `pnpm api …` do.
+[workspace]
+resolver = "3"
+members = [
+    # The desktop app (Tauri).
+    "desktop/src-tauri",
+    # The API, our backend: a Cloudflare Worker compiled to WebAssembly.
+    "api",
+]
+
+# Profiles apply to the whole workspace, so they live here, not in the crates.
+
+# Debug builds (`cargo check`, `clippy`, `test`, `tauri dev`; tests inherit it). Backtraces keep
+# their files and line numbers, but no variable-level debug info: we read panics, not step
+# through a debugger, and it makes target/ about a seventh smaller (4.4 GB instead of 5.1 GB
+# after `clippy` and `test`).
+#
+# What fills target/ is the number of builds, not their size. Cargo keeps one build of a crate per
+# version, features and tool (`check`, `clippy`, `test`, `tauri dev`, the editor's rust-analyzer),
+# never deletes an old one, and on macOS leaves each one's object files in target/debug/deps.
+# Every version bump starts a new set, which once came to about 100 GB in twelve days, so
+# scripts/release.sh runs `cargo clean` after each release.
+[profile.dev]
+debug = "line-tables-only"
+
+# The desktop app's release build: the smallest, fastest binary.
+# https://tauri.app/concept/size/#cargo-configuration
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true
+
+# The API's release build (`worker-build --profile api`, api/wrangler.jsonc). A Worker's script is
+# capped in size (3 MB compressed on the free plan, 10 MB on the paid one), and loads on every
+# cold start, so it favours size over speed:
+# https://developers.cloudflare.com/workers/languages/rust/#binary-size-wasm-opt
+# It isn't stripped: stripping removes the custom sections wasm-bindgen reads to wire the module
+# to JavaScript, and worker-build then fails with "externref table required for catch wrappers".
+# wasm-bindgen drops what it no longer needs from its own output.
+[profile.api]
+inherits = "release"
+opt-level = "s"
+strip = false

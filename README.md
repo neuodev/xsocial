@@ -1,31 +1,37 @@
 # xsocial
 
-A desktop app built with Tauri, backed by a Cloudflare Worker.
+A desktop app built with Tauri, backed by our API, a Cloudflare Worker.
 
 | Workspace | What it is |
 | --- | --- |
 | `desktop` | Tauri 2 app: React + Vite frontend (`src/`), Rust shell (`src-tauri/`). |
-| `worker` | Cloudflare Worker, our backend, in Rust (`workers-rs`). |
+| `api` | Our backend, in Rust (`workers-rs`), run as a Cloudflare Worker. |
 | `packages/common` | TypeScript utilities shared by the workspaces. |
 
 ## Development
 
 Requirements: Node 24 (`.nvmrc`), pnpm 11, and rustup
 ([Tauri prerequisites](https://tauri.app/start/prerequisites/)), which installs the Rust version
-pinned in `rust-toolchain.toml` on the first `cargo` run.
+pinned in `rust-toolchain.toml` on the first `cargo` run. The Rust crates are one Cargo
+workspace (the root `Cargo.toml`), built into the root `target/`.
 
 ```sh
 pnpm install
 pnpm dev          # every workspace's dev task, through turbo
-pnpm typecheck    # tsc, plus cargo check for the desktop shell and the Worker
+pnpm typecheck    # tsc, plus cargo check for the desktop shell and the API
 pnpm test
 pnpm lint         # Biome; `pnpm format` to fix
 
 # One workspace: pnpm <workspace> <script> [-- args]. Dependencies are rebuilt first.
 pnpm desktop dev      # open the app with hot reload
 pnpm desktop bundle   # build the installers
-pnpm worker dev       # serve the backend locally
-pnpm worker deploy
+pnpm api dev          # serve the backend locally
+pnpm api deploy
+
+# Every Rust crate at once, from the root.
+cargo fmt --all
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 ```
 
 ## Releasing the desktop app
@@ -55,7 +61,7 @@ what the script needs and sign in to GitHub and Cloudflare (the upload uses your
 brew install nsis llvm lld
 cargo install --locked cargo-xwin
 gh auth login
-pnpm --dir worker exec wrangler login
+pnpm --dir api exec wrangler login
 ```
 
 ### Updates

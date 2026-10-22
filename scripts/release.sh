@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Releases the desktop app from this Mac: builds the installers for macOS and Windows, publishes
 # them as a GitHub release, and uploads them to Cloudflare R2, where users and the installed
-# apps download them. It runs here rather than on GitHub's runners, whose macOS and Windows
+# apps download them, then empties the build folder (target/). It runs here rather than on GitHub's runners, whose macOS and Windows
 # minutes cost far more than the build is worth.
 #
 #   ./scripts/release.sh
@@ -25,7 +25,7 @@
 #   brew install nsis llvm lld
 #   cargo install --locked cargo-xwin
 #   gh auth login
-#   pnpm --dir worker exec wrangler login
+#   pnpm --dir api exec wrangler login
 #
 # The update files are signed with the private key at ~/.tauri/xsocial-updater.key (see
 # "Updates" in the README), or the one in TAURI_SIGNING_PRIVATE_KEY if set. The key has no
@@ -37,7 +37,8 @@ cd "$root"
 
 version=$(node -p "require('./desktop/package.json').version")
 tag="v$version"
-target="$root/desktop/src-tauri/target"
+# The Cargo workspace's build output (the root Cargo.toml), where Tauri writes the bundles.
+target="$root/target"
 out="$target/installers/$version"
 
 # fail <message>: stops the release with the message.
@@ -63,8 +64,8 @@ git fetch --quiet origin main
 if gh release view "$tag" > /dev/null 2>&1; then
 	fail "$tag is already released; bump the version in desktop/package.json and Cargo.toml"
 fi
-pnpm --dir worker exec wrangler whoami > /dev/null 2>&1 ||
-	fail "wrangler is not signed in; run \`pnpm --dir worker exec wrangler login\`"
+pnpm --dir api exec wrangler whoami > /dev/null 2>&1 ||
+	fail "wrangler is not signed in; run \`pnpm --dir api exec wrangler login\`"
 
 if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
 	key="$HOME/.tauri/xsocial-updater.key"
@@ -131,7 +132,7 @@ gh release create "$tag" "$out"/* --target "$(git rev-parse HEAD)" --title "$tag
 
 # put <file> <key> <content-type> <cache-control>: the file downloads under its key's own name.
 put() {
-	pnpm --dir worker exec wrangler r2 object put "xsocial/desktop/$2" --remote \
+	pnpm --dir api exec wrangler r2 object put "xsocial/desktop/$2" --remote \
 		--file "$1" \
 		--content-type "$3" \
 		--content-disposition "attachment; filename=\"$(basename "$2")\"" \
@@ -173,9 +174,24 @@ const manifest = {
 console.log(JSON.stringify(manifest, null, 2));
 SCRIPT
 cat "$manifest"
-pnpm --dir worker exec wrangler r2 object put xsocial/desktop/latest/update.json --remote \
+pnpm --dir api exec wrangler r2 object put xsocial/desktop/latest/update.json --remote \
 	--file "$manifest" \
 	--content-type application/json \
 	--cache-control no-cache
+
+# --- Cleanup ----------------------------------------------------------------------------
+
+# Reached only once everything above succeeded (`set -e`), with the release on GitHub and R2:
+#
+# - empties the workspace's target/: the release builds of both platforms (a few GB), the
+#   release's files gathered in $out, and the debug builds that pile up between releases (see
+#   `[profile.dev]` in the root Cargo.toml);
+# - empties turbo's local cache, which keeps a copy of every `bundle` task's output, the
+#   installers again, a few hundred MB a release.
+#
+# The next `cargo` or `pnpm desktop dev` builds from scratch, which takes a few minutes, once.
+echo "==> Cleaning up the build"
+cargo clean
+rm -rf "$root/.turbo/cache"
 
 echo "==> Released $tag"

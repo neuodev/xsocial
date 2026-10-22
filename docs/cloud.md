@@ -2,13 +2,13 @@
 
 Xsocial keeps everything in one SQLite file on the user's machine. Orgs, teams and real-time
 collaboration need one shared source of truth, so the data and the business rules move to our
-Worker (Rust, on Cloudflare, with D1 and R2), and the desktop app keeps only what a desktop app
-is for. This document is the plan: where everything goes, how people sign in and switch orgs,
+API (Rust, run as a Cloudflare Worker, with D1 and R2), and the desktop app keeps only what a
+desktop app is for. This document is the plan: where everything goes, how people sign in and switch orgs,
 how today's users move their data across without losing any, and the stages we build it in.
 
 ## 1. Who does what
 
-**The Worker is the backend.** It owns the database (D1), the files (R2), the rules (what a lead
+**The API is the backend.** It owns the database (D1), the files (R2), the rules (what a lead
 is, how activities are deduplicated, ranked, paced and scheduled), the publisher that sends
 scheduled engagements through Publora, org membership and real-time change signals. Every read
 and write goes through it.
@@ -24,11 +24,11 @@ and write goes through it.
 
 The window and the extension do not change shape. The window still calls `commands.rs`, the
 extension still calls MCP over native messaging, and both still go through `AppState`. What
-changes is that `AppState` calls the Worker instead of `db.*`. The Worker's answers keep the
+changes is that `AppState` calls the API instead of `db.*`. The API's answers keep the
 JSON shapes `@xsocial/common`'s zod schemas parse today, so the screens keep working while the
 storage underneath them moves.
 
-The window never talks to the Worker or sees the session token: native code does the work,
+The window never talks to the API or sees the session token: native code does the work,
 the webview only renders (AGENTS.md, Desktop).
 
 ## 2. Orgs and members
@@ -81,9 +81,9 @@ Settings split four ways:
 | --- | --- | --- | --- |
 | `run-budget`, `collect-comments`, `auto-run`, `importance-*`, time zone of the 8am/1pm runs | `apify-token`, `publora-key` | `instructions`, `model`, `effort`, `daily-limit`, `auto-react`, `auto-repost`, `scheduling`, `advanced`, `publora-platform`, time zone | `launch-at-login` |
 
-Secrets are encrypted at rest in D1 (AES-GCM, the key a Worker secret) and only ever leave the
-Worker as `hint()`s, with one exception: the desktop's native side receives the Apify token to
-run a collection, as it holds it today. The Publora key never leaves the Worker, as the
+Secrets are encrypted at rest in D1 (AES-GCM, the key a secret of the API's, set with
+`wrangler secret put`) and only ever leave the API as `hint()`s, with one exception: the desktop's native side receives the Apify token to
+run a collection, as it holds it today. The Publora key never leaves the API, as the
 publisher now runs there.
 
 ## 3. Signing in
@@ -103,16 +103,16 @@ error. Passwords and tokens never stay in the webview.
   in the operating system's credential store (macOS Keychain, Windows Credential Manager), one
   entry per channel, never in a file or in the database.
 - **The session token** (a JWT that lives about a minute) is minted from it on demand and sent to
-  the Worker on every request as `Authorization: Bearer …`. Its claims carry the user's id and the
+  the API on every request as `Authorization: Bearer …`. Its claims carry the user's id and the
   active org's id and role.
-- **The Worker verifies it without calling Clerk:** the signature against Clerk's published keys
+- **The API verifies it without calling Clerk:** the signature against Clerk's published keys
   (JWKS, cached), the expiry, the issuer, and the authorised party. The org in the token is the
   org the request acts in; nothing in the request body can name another.
 
 **Switching orgs** sets the session's active org at Clerk and mints a new token. **Creating an
-org**, inviting by email and removing members go through the Worker, which calls Clerk's Backend
+org**, inviting by email and removing members go through the API, which calls Clerk's Backend
 API with our secret key and keeps a copy of orgs and members in D1. Leads need that copy, so
-their `owner_id` can reference a member. Clerk's webhooks (signed, verified by the Worker) keep
+their `owner_id` can reference a member. Clerk's webhooks (signed, verified by the API) keep
 the copy in step when something changes in Clerk itself, such as an invitation accepted from
 the email. Every user must belong to an org, so the first sign-in offers to create one.
 
@@ -125,26 +125,26 @@ the email. Every user must belong to an org, so the first sign-in offers to crea
 - Bot protection on sign-up off, as it needs a browser CAPTCHA; we rate-limit sign-ups instead.
 - Session token: the default claims, which include the active org (`o.id`, `o.rol`).
 
-## 4. The Worker
+## 4. The API
 
-- **Rust, `workers-rs`** (`worker` crate, built by `worker-build`), replacing today's TypeScript
-  `/health` stub in `worker/`. It stays a pnpm workspace so `pnpm worker dev|test|deploy` go
-  through turbo as now.
-- **Three crates, one toolchain:** `desktop/src-tauri`, `worker`, and a new `packages/core` that
-  both depend on by path, all built with the root `rust-toolchain.toml`. Each app keeps its own
-  `Cargo.lock` and `target/`. A Cargo workspace at the root would share them, but would move
-  `desktop/src-tauri/target`, which `scripts/release.sh` and turbo's bundle outputs point at;
-  it is a separate change if we want it later.
+- **Rust, `workers-rs`** (the `worker` crate, built by `worker-build`), in `api/`, which replaced
+  the TypeScript `/health` stub that was `worker/`. It is a pnpm workspace, so
+  `pnpm api dev|test|deploy` go through turbo.
+- **One Cargo workspace** at the root, with the crates `desktop/src-tauri`, `api` and, from
+  stage 3, `packages/core`, which both apps depend on. They share one `Cargo.lock`, so a crate
+  both sides use is the same version on both, and one `target/`. They also share the release
+  profiles: `release` for the desktop, and `api` for the API (size over speed, not stripped).
+  All of them build with the root `rust-toolchain.toml`.
 - **`packages/core`** holds what both sides need: the types and kebab-case enums, and the pure
   rules (`schedule`, `pacing`, `priority`, `sources`, `ranking`, `coverage`, `report`, `budget`,
   `analytics`, `profile`, `search`, the URL canonicalisers). It compiles to
   `wasm32-unknown-unknown`, so it has no `rusqlite`, `tauri`, `tokio` or `reqwest`. The clock and
   the time zone are passed in, never read from `chrono::Local`: in a Worker, `Local` is UTC.
-- **D1** holds the data. It has a fresh schema, `worker/migrations/0001_init.sql`, applied by
+- **D1** holds the data. It has a fresh schema, `api/migrations/0001_init.sql`, applied by
   `wrangler d1 migrations`. It is not a replay of the desktop's 58 migrations, several of which
   rebuild tables with foreign keys off, which D1 does not allow. It keeps the model's conventions:
   STRICT tables, millisecond timestamps, UUIDs, kebab-case enums with `CHECK`s, `_view` views,
-  cursor paging on `(created_at, id)`. Every query lives in `worker/src/models/`, one module per
+  cursor paging on `(created_at, id)`. Every query lives in `api/src/models/`, one module per
   table, as `models/` does on the desktop today. Writes that must happen together go in one D1
   `batch()`, which is atomic.
 - **R2** holds the large values: activities' raw Apify items, transcripts, chat images, knowledge
@@ -167,24 +167,24 @@ the email. Every user must belong to an org, so the first sign-in offers to crea
   from the verified token and refuses (403) anything not theirs: another org's row, or another
   member's chat or engagements.
 
-### The desktop's long work, against the Worker
+### The desktop's long work, against the API
 
-- **Collection (8am/1pm):** the desktop's scheduler asks the Worker for the slot's lease. If it
+- **Collection (8am/1pm):** the desktop's scheduler asks the API for the slot's lease. If it
   gets it, the desktop runs the Apify checks as today with the org's token, and posts each
-  lead's results as they arrive. The Worker deduplicates, stores and opens proposals. Several
+  lead's results as they arrive. The API deduplicates, stores and opens proposals. Several
   members' desktops can all have auto-run on; one runs the slot.
 - **Writing:** the desktop's writer asks for the next proposal to write among the leads its
-  member owns, with a lease. It downloads the images, runs Claude Code on the request the Worker
+  member owns, with a lease. It downloads the images, runs Claude Code on the request the API
   hands it (the prompt, the schema, the image URLs), and posts back the answer and the
-  transcript. The Worker validates the answer (`accept`, `ranking::read`), stores it, and plans
+  transcript. The API validates the answer (`accept`, `ranking::read`), stores it, and plans
   any automatic reaction or repost. A proposal waits while its owner's desktop is off.
-- **Chats:** the messages are stored in the Worker. Claude Code's session stays on the desktop
+- **Chats:** the messages are stored in the API. Claude Code's session stays on the desktop
   that started it; on another machine the chat continues in a fresh session, as already
   happens when a session is lost.
 - **Knowledge:** files and pages live in R2. The desktop mirrors the member's copy to
   `<app data>/knowledge`, which is where Claude Code reads them from.
 
-The desktop needs the network: Apify, Publora and Claude already do. When the Worker can't be
+The desktop needs the network: Apify, Publora and Claude already do. When the API can't be
 reached, the window says so, and a scheduled collection retries as it does when Apify fails
 (three tries, 15 minutes apart).
 
@@ -215,7 +215,7 @@ the app quits mid-import, it opens straight back into the import and continues.
 - **Rows go in dependency order** (leads, runs, scrapes, activities, proposals, choices, tags,
   … chats, messages), in chunks that fit D1's limits (100 bound values a statement). Each chunk
   is one atomic `batch()`, so it either fully lands or doesn't land at all.
-- **Progress is kept on the Worker:** one `imports` row per user, org and device, with the last
+- **Progress is kept on the API:** one `imports` row per user, org and device, with the last
   id sent for each table. A restart resumes after it. Restarting from zero is also safe; it
   only takes longer.
 - **Files go to R2 under keys made from their row's id** (`…/messages/<id>/images/<position>`),
@@ -225,7 +225,7 @@ the app quits mid-import, it opens straight back into the import and continues.
 some of the same leads, tags or refs, their rows meet the per-org unique keys. A
 `linkedin_url`, a tag's name or a ref's urn can already be there, under another id.
 
-- The Worker doesn't fail the chunk or duplicate the row. It maps the local id to the existing
+- The API doesn't fail the chunk or duplicate the row. It maps the local id to the existing
   one and records the mapping in `import_ids (import, table, local_id, remote_id)`.
 - Every row sent after that is rewritten through the mapping, so an activity of a merged lead
   points at the org's lead. The mapping is stored before the chunk that relies on it, so a
@@ -239,10 +239,10 @@ secrets only if the org has none yet.
 
 **It is verified before the switch.**
 
-- When every table is sent, the app asks the Worker for, per table, how many of this import's
+- When every table is sent, the app asks the API for, per table, how many of this import's
   rows it holds, and a hash of their ids. It compares those with the local copy, counting merged
   rows as present.
-- Only when they all match does the import end and the app switch to the Worker for good.
+- Only when they all match does the import end and the app switch to the API for good.
 - Any mismatch shows which table differs and offers to try again, which resends only what's
   missing. Until the switch, the local database is still the app's source of truth.
 
@@ -255,15 +255,17 @@ secrets only if the org has none yet.
 
 ## 6. Stages
 
-Each stage builds, passes its checks and is reviewed on its own. The Worker stages (2–4, 6–8)
-can merge to `main` as they go: no released app talks to the Worker until stage 10. The desktop
+Each stage builds, passes its checks and is reviewed on its own. The API stages (2–4, 6–8)
+can merge to `main` as they go: no released app talks to the API until stage 10. The desktop
 keeps its local database through stage 9. Stage 10 switches it over and ships with the import
 (stage 9) in one release, so every user who updates is offered the move at once.
 
 1. **This plan.**
-2. **The Rust Worker.**
-   - `workers-rs` replaces the TS stub, with `/health` and its test.
-   - The root `rust-toolchain.toml`, which adds the wasm target.
+2. **The Rust API.**
+   - `workers-rs` replaces the TS stub, with `/health` and its test. The workspace is `api`, its
+     crate `xsocial-api`.
+   - The root `rust-toolchain.toml`, which adds the wasm target, and one Cargo workspace at the
+     root.
    - Turbo tasks, and AGENTS.md updated: Rust no longer lives only in `desktop/src-tauri`.
    - The bindings (D1, R2, Durable Objects) come with the first code that uses them. So do the
      two environments: dev runs `wrangler dev` locally, with its own local D1, and prod is
@@ -271,7 +273,7 @@ keeps its local database through stage 9. Stage 10 switches it over and ships wi
 3. **`packages/core`.** The types, enums and pure rules move out of the desktop into a crate
    that compiles to wasm, with the clock and time zone passed in. The desktop uses it, with no
    change in behaviour, and every existing test still passes.
-4. **Schema and auth in the Worker.**
+4. **Schema and auth in the API.**
    - The D1 schema, org-scoped.
    - Clerk token verification (JWKS), the request's org, member and role, and the
      orgs/members copy kept by Clerk's webhooks.
@@ -280,7 +282,7 @@ keeps its local database through stage 9. Stage 10 switches it over and ships wi
    - The Clerk Frontend API client in Rust, and the client token in the OS credential store.
    - Sign up, verify, sign in, reset and sign out screens.
    - The app still runs on its local database; signing in only proves who you are.
-6. **Orgs.** Create, switch, invite and remove, in the Worker (Clerk's Backend API) and in the
+6. **Orgs.** Create, switch, invite and remove, in the API (Clerk's Backend API) and in the
    window: the org switcher, and a Members page in Settings.
 7. **The data routes, domain by domain**, each with its tests against a local D1:
    leads, blocklist, tags and notes; runs, scrapes and activities (collection ingest);
@@ -291,7 +293,7 @@ keeps its local database through stage 9. Stage 10 switches it over and ships wi
 9. **The import**, on both sides: the backup copy, chunked idempotent upload, id mapping,
    verification, resume. Tested on copies of real databases, interrupted at random points.
 10. **The switch.**
-    - `AppState` calls the Worker instead of `models/`, and the scheduler, writer and chats run
+    - `AppState` calls the API instead of `models/`, and the scheduler, writer and chats run
       against it.
     - Knowledge is mirrored from R2, and the desktop keeps a WebSocket to its org.
     - `rusqlite` stays only for the import.

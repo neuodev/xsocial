@@ -1,6 +1,6 @@
-//! xsocial's backend, the Cloudflare Worker the desktop app talks to (see docs/cloud.md),
-//! compiled to WebAssembly by worker-build. The Workers runtime calls `fetch` for every request;
-//! what each one is answered is decided in `routes`.
+//! xsocial's API, the backend the desktop app talks to (see docs/cloud.md), run as a Cloudflare
+//! Worker and compiled to WebAssembly by worker-build. The Workers runtime calls `fetch` for
+//! every request; what each one is answered is decided in `routes`.
 
 use worker::{Context, Env, Request, Response, Result, event};
 

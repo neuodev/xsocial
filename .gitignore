@@ -6,11 +6,12 @@ dist-dev/
 coverage/
 *.tsbuildinfo
 
-# Rust build output, Tauri's generated capability schemas, and the Worker's WebAssembly build
-desktop/src-tauri/target/
+# Rust build output (the workspace's is the root target/, but a crate built on its own before
+# the workspace, or by a tool, has one in its folder), Tauri's generated capability schemas, and
+# the API's WebAssembly build
+target/
 desktop/src-tauri/gen/schemas/
-worker/target/
-worker/build/
+api/build/
 
 # Wrangler local state and secrets
 .wrangler/

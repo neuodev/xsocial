@@ -1,0 +1,20 @@
+[package]
+name = "xsocial-api"
+version = "0.1.0"
+description = "xsocial's API, its backend, run as a Cloudflare Worker"
+edition = "2024"
+publish = false
+
+[lib]
+# A Cloudflare Worker is a WebAssembly module, which Rust builds as a C-style dynamic library
+# (`cdylib`). worker-build (wrangler.jsonc, `build`) compiles it for wasm32-unknown-unknown and
+# writes the JavaScript shim that loads it into build/.
+crate-type = ["cdylib"]
+
+[dependencies]
+# Cloudflare's Rust SDK for Workers: the fetch event, Request and Response, and later the D1, R2
+# and Durable Object bindings. Its version must match worker-build's, pinned in wrangler.jsonc.
+worker = "0.8.7"
+
+# It is built with the `api` profile (size over speed, not stripped), in the workspace's
+# Cargo.toml at the root, where cargo reads profiles from.

@@ -1,5 +1,5 @@
 {
-	"name": "@xsocial/worker",
+	"name": "@xsocial/api",
 	"private": true,
 	"scripts": {
 		"dev": "wrangler dev",
