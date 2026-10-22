@@ -1,11 +1,11 @@
 import { Notice, Page, Skeleton } from "@xsocial/ui";
 import { useState } from "react";
 
-import { api, type FeedQuery, type Lead, type Status } from "@/api";
+import { api, type FeedQuery, type Importance, type Lead, type Status } from "@/api";
 import { More } from "@/components/common/more";
 import { Unavailable } from "@/components/common/unavailable";
 import { ActivityCard } from "@/components/feed/activity";
-import { Filters, type View } from "@/components/feed/filters";
+import { Filters, feedKind, type Narrowed } from "@/components/feed/filters";
 import { Review } from "@/components/feed/review";
 import { Writing } from "@/components/feed/writing";
 import type { Tab } from "@/components/header";
@@ -17,39 +17,29 @@ import { usePages } from "@/hooks/pages";
 // opens on To review, one card per activity to engage with (review.tsx); Writing holds the ones
 // whose suggestion is on its way (writing.tsx); the feed's views show every activity, newest
 // finds first, each once however many runs found it.
+// The pills pick the view, and the sub-tabs under them one level of importance (filters.tsx).
 export function Activity({ status, onTab }: { status: Loaded<Status>; onTab: (tab: Tab) => void }) {
-	const [view, setView] = useState<View>("review");
-	const [leadIds, setLeadIds] = useState<string[]>([]);
+	const [narrowed, setNarrowed] = useState<Narrowed>(OPENED);
 	const [leads] = useCommand(api.leads);
 
 	return (
 		<Page eyebrow="Collected twice a day, deduplicated" title="Activity">
 			<Setup status={status} leads={leads} onTab={onTab} />
-			<Filters
-				view={view}
-				onView={setView}
-				leadIds={leadIds}
-				onLeads={setLeadIds}
-				leads={leads}
-				status={status}
-			/>
-			<Body view={view} leadIds={leadIds} />
+			<Filters narrowed={narrowed} onNarrow={setNarrowed} leads={leads} status={status} />
+			<Body narrowed={narrowed} />
 		</Page>
 	);
 }
 
-function Body({ view, leadIds }: { view: View; leadIds: string[] }) {
-	if (view === "review") return <Review />;
-	if (view === "writing") return <Writing />;
-	const query = feedQuery(view, leadIds);
-	return <Feed key={JSON.stringify(query)} query={query} />;
-}
+// What the screen opens on: To review, every level.
+const OPENED: Narrowed = { view: "review", leadIds: [], importance: null };
 
-// The feed's first page for one of its views: everything, of one kind or all. No lead chosen
-// means every lead.
-function feedQuery(view: Exclude<View, "review" | "writing">, leadIds: string[]): FeedQuery {
-	if (view === "all") return { kind: null, leadIds, from: null };
-	return { kind: view, leadIds, from: null };
+function Body({ narrowed }: { narrowed: Narrowed }) {
+	const { view, leadIds, importance } = narrowed;
+	if (view === "review") return <Review importance={importance} />;
+	if (view === "writing") return <Writing />;
+	const query: FeedQuery = { kind: feedKind(view), leadIds, importance, from: null };
+	return <Feed key={JSON.stringify(query)} query={query} />;
 }
 
 // What still stops the monitor from running, and where to fix it.
@@ -104,7 +94,7 @@ function Feed({ query }: { query: FeedQuery }) {
 
 	if (feed.state === "loading") return <FeedSkeleton />;
 	if (feed.state === "failed") return <Unavailable what="the feed" />;
-	if (feed.data.items.length === 0) return <Empty />;
+	if (feed.data.items.length === 0) return <Empty importance={query.importance} />;
 	return (
 		<div className="flex flex-col gap-3">
 			{feed.data.items.map((activity) => (
@@ -119,7 +109,15 @@ function Feed({ query }: { query: FeedQuery }) {
 	);
 }
 
-function Empty() {
+// Nothing in the feed, at any level or at the one open.
+function Empty({ importance }: { importance: Importance | null }) {
+	if (importance !== null) {
+		return (
+			<p className="py-12 text-center text-body-md text-mute">
+				Nothing of {importance} importance here.
+			</p>
+		);
+	}
 	return (
 		<p className="py-12 text-center text-body-md text-mute">
 			Nothing yet. Activity shows up here after the next run.

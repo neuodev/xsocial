@@ -1,8 +1,16 @@
-import { Pill, Select } from "@xsocial/ui";
+import { ImportanceTabs, Pill, Select } from "@xsocial/ui";
 
-import { KINDS, type Kind, type Lead, type Status } from "@/api";
+import {
+	api,
+	type Importance,
+	type ImportanceCounts,
+	KINDS,
+	type Kind,
+	type Lead,
+	type Status,
+} from "@/api";
 import { leadLabel } from "@/format";
-import type { Loaded } from "@/hooks/command";
+import { type Loaded, useCommand } from "@/hooks/command";
 
 const KIND_LABELS: Record<Kind, string> = {
 	post: "Posts",
@@ -13,53 +21,77 @@ const KIND_LABELS: Record<Kind, string> = {
 // Xsocial is writing its suggestion for, or the feed: everything, or one kind.
 export type View = "review" | "writing" | "all" | Kind;
 
+// What the Activity screen is narrowed to: its view, the leads picked (every lead when none; the
+// feed only) and the importance sub-tab open (every level when null; not under Writing).
+export type Narrowed = { view: View; leadIds: string[]; importance: Importance | null };
+
 // Whether a view is the feed, which a lead can narrow; To review and Writing list everything.
 function isFeed(view: View): boolean {
 	return view !== "review" && view !== "writing";
 }
 
-// Picks the view with pills (To review, Writing, All, Posts, Comments), To review and
-// Writing with how many they hold, and narrows the feed to some leads (a select).
+// The kind of activity a view of the feed shows; null for All, every kind.
+export function feedKind(view: Exclude<View, "review" | "writing">): Kind | null {
+	if (view === "all") return null;
+	return view;
+}
+
+// Two rows: the view's pills (To review, Writing, All, Posts, Comments), To review and Writing
+// with how many they hold, and a select narrowing the feed to some leads; then the importance
+// sub-tabs of the view open (Levels). Picking another view or other leads opens All again.
+//
+//   (To review 1,473) (Writing 103) (All) (Posts) (Comments)
+//   (All 1,473) (High 120) (Medium 900) (Low 453)
 export function Filters({
-	view,
-	onView,
-	leadIds,
-	onLeads,
+	narrowed,
+	onNarrow,
 	leads,
 	status,
 }: {
-	view: View;
-	onView: (view: View) => void;
-	leadIds: string[];
-	onLeads: (leadIds: string[]) => void;
+	narrowed: Narrowed;
+	onNarrow: (narrowed: Narrowed) => void;
 	leads: Loaded<Lead[]>;
 	status: Loaded<Status>;
 }) {
 	const counts = countsOf(status);
+	const { view, leadIds } = narrowed;
+	const onView = (next: View) => onNarrow({ view: next, leadIds, importance: null });
 	return (
-		<div className="flex flex-wrap items-center gap-2">
-			<Pill
-				label="To review"
-				active={view === "review"}
-				count={counts?.review}
-				onClick={() => onView("review")}
-			/>
-			<Pill
-				label="Writing"
-				active={view === "writing"}
-				count={counts?.writing}
-				onClick={() => onView("writing")}
-			/>
-			<Pill label="All" active={view === "all"} onClick={() => onView("all")} />
-			{KINDS.map((item) => (
+		<div className="flex flex-col gap-2">
+			<div className="flex flex-wrap items-center gap-2">
 				<Pill
-					key={item}
-					label={KIND_LABELS[item]}
-					active={view === item}
-					onClick={() => onView(item)}
+					label="To review"
+					active={view === "review"}
+					count={counts?.review}
+					onClick={() => onView("review")}
 				/>
-			))}
-			<LeadSelect view={view} leadIds={leadIds} onLeads={onLeads} leads={leads} />
+				<Pill
+					label="Writing"
+					active={view === "writing"}
+					count={counts?.writing}
+					onClick={() => onView("writing")}
+				/>
+				<Pill label="All" active={view === "all"} onClick={() => onView("all")} />
+				{KINDS.map((item) => (
+					<Pill
+						key={item}
+						label={KIND_LABELS[item]}
+						active={view === item}
+						onClick={() => onView(item)}
+					/>
+				))}
+				<LeadSelect
+					view={view}
+					leadIds={leadIds}
+					onLeads={(next) => onNarrow({ view, leadIds: next, importance: null })}
+					leads={leads}
+				/>
+			</div>
+			<Levels
+				narrowed={narrowed}
+				onImportance={(importance) => onNarrow({ ...narrowed, importance })}
+				status={status}
+			/>
 		</div>
 	);
 }
@@ -72,6 +104,73 @@ function countsOf(status: Loaded<Status>): { review: number; writing: number } |
 	if (status.state !== "ready") return null;
 	const { toReview, writing, failedWriting } = status.data;
 	return { review: toReview.total, writing: writing + failedWriting };
+}
+
+// The importance sub-tabs of the view open, with their counts: To review's from the app's
+// status, the feed's counted for its kind and leads. None under Writing, whose suggestions are
+// not written yet, so nothing in it is ranked.
+function Levels({
+	narrowed,
+	onImportance,
+	status,
+}: {
+	narrowed: Narrowed;
+	onImportance: (importance: Importance | null) => void;
+	status: Loaded<Status>;
+}) {
+	const { view, leadIds, importance } = narrowed;
+	if (view === "writing") return null;
+	if (view === "review") {
+		return (
+			<ImportanceTabs
+				importance={importance}
+				counts={reviewCounts(status)}
+				onChange={onImportance}
+			/>
+		);
+	}
+	return (
+		<FeedLevels
+			kind={feedKind(view)}
+			leadIds={leadIds}
+			importance={importance}
+			onImportance={onImportance}
+		/>
+	);
+}
+
+// To review's count at each level; none while the app's status loads.
+function reviewCounts(status: Loaded<Status>): ImportanceCounts | null {
+	if (status.state !== "ready") return null;
+	return status.data.toReview.byImportance;
+}
+
+// The feed's sub-tabs, counted for its kind and leads, and counted again whenever the app says
+// something changed (hooks/command.ts).
+function FeedLevels({
+	kind,
+	leadIds,
+	importance,
+	onImportance,
+}: {
+	kind: Kind | null;
+	leadIds: string[];
+	importance: Importance | null;
+	onImportance: (importance: Importance | null) => void;
+}) {
+	const [counts] = useCommand(
+		() => api.countFeed(kind, leadIds),
+		JSON.stringify({ kind, leadIds }),
+	);
+	return (
+		<ImportanceTabs importance={importance} counts={readyCounts(counts)} onChange={onImportance} />
+	);
+}
+
+// The counts once loaded; null meanwhile, and when they failed (their toast says why).
+function readyCounts(counts: Loaded<ImportanceCounts>): ImportanceCounts | null {
+	if (counts.state !== "ready") return null;
+	return counts.data;
 }
 
 // Every lead, or some, picked from a list with a search box: nothing chosen means every lead.
