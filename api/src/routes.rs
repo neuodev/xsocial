@@ -39,6 +39,18 @@
 //! PUT    /v1/orgs/<org>/tags/priority         rank the tags
 //! PUT    /v1/orgs/<org>/tags/<id>             change a tag
 //! DELETE /v1/orgs/<org>/tags/<id>             remove a tag
+//!
+//! GET    /v1/orgs/<org>/runs                  a page of its runs (?from=&limit=)
+//! POST   /v1/orgs/<org>/runs                  start a run, on one's desktop
+//! GET    /v1/orgs/<org>/runs/candidates       the leads, as a run plans them
+//! GET    /v1/orgs/<org>/runs/<id>             one run
+//! POST   /v1/orgs/<org>/runs/<id>/finish      end it                             (its member)
+//! GET    /v1/orgs/<org>/runs/<id>/scrapes     a page of its scrapes
+//! POST   /v1/orgs/<org>/runs/<id>/scrapes     start one                          (its member)
+//! POST   /v1/orgs/<org>/scrapes/<id>/apify    the Apify run it became            (its member)
+//! POST   /v1/orgs/<org>/scrapes/<id>/fail     it failed                          (its member)
+//! POST   /v1/orgs/<org>/scrapes/<id>/results  what it found                      (its member)
+//! GET    /v1/orgs/<org>/leads/<id>/activities a page of what was found of a lead
 //! ```
 
 use worker::Method;
@@ -82,6 +94,18 @@ pub enum Route<'a> {
     RankTags(&'a str),
     UpdateTag { org: &'a str, tag: &'a str },
     RemoveTag { org: &'a str, tag: &'a str },
+
+    Runs(&'a str),
+    StartRun(&'a str),
+    Candidates(&'a str),
+    Run { org: &'a str, run: &'a str },
+    FinishRun { org: &'a str, run: &'a str },
+    Scrapes { org: &'a str, run: &'a str },
+    StartScrape { org: &'a str, run: &'a str },
+    OnApify { org: &'a str, scrape: &'a str },
+    FailScrape { org: &'a str, scrape: &'a str },
+    ScrapeResults { org: &'a str, scrape: &'a str },
+    LeadActivities { org: &'a str, lead: &'a str },
 }
 
 /// Where a request goes: an action, or why none.
@@ -163,6 +187,33 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             (Method::Put, Route::UpdateTag { org, tag }),
             (Method::Delete, Route::RemoveTag { org, tag }),
         ]),
+        ["v1", "orgs", org, "leads", lead, "activities"] => {
+            to(&[(Method::Get, Route::LeadActivities { org, lead })])
+        }
+
+        ["v1", "orgs", org, "runs"] => to(&[
+            (Method::Get, Route::Runs(org)),
+            (Method::Post, Route::StartRun(org)),
+        ]),
+        // Before `runs/<id>`: no run's id is "candidates".
+        ["v1", "orgs", org, "runs", "candidates"] => to(&[(Method::Get, Route::Candidates(org))]),
+        ["v1", "orgs", org, "runs", run] => to(&[(Method::Get, Route::Run { org, run })]),
+        ["v1", "orgs", org, "runs", run, "finish"] => {
+            to(&[(Method::Post, Route::FinishRun { org, run })])
+        }
+        ["v1", "orgs", org, "runs", run, "scrapes"] => to(&[
+            (Method::Get, Route::Scrapes { org, run }),
+            (Method::Post, Route::StartScrape { org, run }),
+        ]),
+        ["v1", "orgs", org, "scrapes", scrape, "apify"] => {
+            to(&[(Method::Post, Route::OnApify { org, scrape })])
+        }
+        ["v1", "orgs", org, "scrapes", scrape, "fail"] => {
+            to(&[(Method::Post, Route::FailScrape { org, scrape })])
+        }
+        ["v1", "orgs", org, "scrapes", scrape, "results"] => {
+            to(&[(Method::Post, Route::ScrapeResults { org, scrape })])
+        }
         _ => Routed::NotFound,
     }
 }
@@ -301,6 +352,65 @@ mod tests {
                 Method::Delete,
                 "/v1/orgs/o/tags/t",
                 Route::RemoveTag { org: "o", tag: "t" },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/leads/l/activities",
+                Route::LeadActivities {
+                    org: "o",
+                    lead: "l",
+                },
+            ),
+            (Method::Get, "/v1/orgs/o/runs", Route::Runs("o")),
+            (Method::Post, "/v1/orgs/o/runs", Route::StartRun("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/runs/candidates",
+                Route::Candidates("o"),
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/runs/r",
+                Route::Run { org: "o", run: "r" },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/runs/r/finish",
+                Route::FinishRun { org: "o", run: "r" },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/runs/r/scrapes",
+                Route::Scrapes { org: "o", run: "r" },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/runs/r/scrapes",
+                Route::StartScrape { org: "o", run: "r" },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/scrapes/s/apify",
+                Route::OnApify {
+                    org: "o",
+                    scrape: "s",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/scrapes/s/fail",
+                Route::FailScrape {
+                    org: "o",
+                    scrape: "s",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/scrapes/s/results",
+                Route::ScrapeResults {
+                    org: "o",
+                    scrape: "s",
+                },
             ),
         ];
 

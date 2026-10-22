@@ -2,6 +2,13 @@
 
 use crate::text_enum;
 
+/// How many times a slot is attempted at most: once, then up to twice more after a failure
+/// (Apify down, the network out).
+pub const MAX_ATTEMPTS: usize = 3;
+
+/// How long after a failed attempt a slot is tried again.
+pub const RETRY_AFTER_MS: i64 = 15 * 60 * 1000;
+
 /// What started a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Trigger {

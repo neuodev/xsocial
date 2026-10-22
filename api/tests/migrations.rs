@@ -100,6 +100,10 @@ fn applies_every_migration_to_an_empty_database() {
         "blacklist",
         "tags",
         "notes",
+        "runs",
+        "scrapes",
+        "activities",
+        "activity_tags",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -537,5 +541,233 @@ fn refuses_a_blank_or_untrimmed_note() {
 
     for text in ["", " ", " Met at a meetup."] {
         assert!(add_note(&db, text, "acme", "a", text).is_err(), "{text:?}");
+    }
+}
+
+// --- runs ----------------------------------------------------------------------------------
+
+fn add_run(db: &Connection, id: &str, org: &str, slot: Option<&str>) -> rusqlite::Result<usize> {
+    let trigger = if slot.is_some() {
+        "scheduled"
+    } else {
+        "manual"
+    };
+    db.execute(
+        "INSERT INTO runs (id, org_id, started_by, trigger, slot, status, started_at, lease_until)
+         VALUES (?1, ?2, 'jane', ?3, ?4, 'running', 1, 2)",
+        params![id, org, trigger, slot],
+    )
+}
+
+fn finish_run(db: &Connection, id: &str) {
+    db.execute(
+        "UPDATE runs SET status = 'succeeded', finished_at = 3 WHERE id = ?1",
+        [id],
+    )
+    .unwrap();
+}
+
+#[test]
+fn runs_one_run_of_an_org_at_a_time() {
+    let db = with_jane_at_acme();
+    add_org(&db, "globex", "Globex").unwrap();
+
+    assert!(add_run(&db, "a", "acme", None).is_ok());
+    assert!(add_run(&db, "b", "acme", None).is_err());
+    assert!(add_run(&db, "c", "globex", None).is_ok(), "another org's");
+    finish_run(&db, "a");
+    assert!(add_run(&db, "d", "acme", Some("2026-10-22T08:00")).is_ok());
+}
+
+#[test]
+fn names_a_slot_for_a_scheduled_run_only() {
+    let db = with_jane_at_acme();
+    let add = |id: &str, trigger: &str, slot: Option<&str>| {
+        db.execute(
+            "INSERT INTO runs (id, org_id, started_by, trigger, slot, status, started_at,
+                               lease_until, finished_at)
+             VALUES (?1, 'acme', 'jane', ?2, ?3, 'failed', 1, 2, 3)",
+            params![id, trigger, slot],
+        )
+    };
+
+    assert!(add("a", "scheduled", Some("2026-10-22T08:00")).is_ok());
+    assert!(add("b", "scheduled", None).is_err());
+    assert!(add("c", "manual", Some("2026-10-22T08:00")).is_err());
+    assert!(add("d", "scheduled", Some("8am")).is_err());
+}
+
+// --- scrapes -------------------------------------------------------------------------------
+
+fn add_scrape(
+    db: &Connection,
+    id: &str,
+    org: &str,
+    run: &str,
+    lead: &str,
+) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO scrapes (id, org_id, run_id, lead_id, source, status, tier, started_at)
+         VALUES (?1, ?2, ?3, ?4, 'posts', 'running', 'fresh', 1)",
+        params![id, org, run, lead],
+    )
+}
+
+/// Acme with Jane Doe as a lead (`lead`), a run (`run`), and its scrape of her posts (`scrape`).
+fn with_a_scrape() -> Connection {
+    let db = with_jane_at_acme();
+    add_lead(&db, "lead", "acme", JANE_DOE).unwrap();
+    add_run(&db, "run", "acme", None).unwrap();
+    add_scrape(&db, "scrape", "acme", "run", "lead").unwrap();
+    db
+}
+
+#[test]
+fn scrapes_a_lead_once_per_run_and_source() {
+    let db = with_a_scrape();
+
+    assert!(add_scrape(&db, "again", "acme", "run", "lead").is_err());
+}
+
+#[test]
+fn scrapes_only_a_lead_and_a_run_of_its_own_org() {
+    let db = with_a_scrape();
+    add_org(&db, "globex", "Globex").unwrap();
+    add_run(&db, "theirs", "globex", None).unwrap();
+
+    assert!(add_scrape(&db, "x", "globex", "theirs", "lead").is_err());
+    assert!(add_scrape(&db, "y", "acme", "theirs", "lead").is_err());
+}
+
+#[test]
+fn keeps_what_a_scrape_reports_in_step_with_its_status() {
+    let db = with_a_scrape();
+    let set = |assignments: &str| {
+        db.execute(
+            &format!("UPDATE scrapes SET {assignments} WHERE id = 'scrape'"),
+            [],
+        )
+    };
+
+    assert!(
+        set("status = 'succeeded', finished_at = 2").is_err(),
+        "no counts"
+    );
+    assert!(
+        set("status = 'succeeded', finished_at = 2, found = 1, added = 2").is_err(),
+        "more added than found"
+    );
+    assert!(
+        set("status = 'failed', finished_at = 2").is_err(),
+        "no error"
+    );
+    assert!(set("status = 'failed', finished_at = 2, error = 'Apify failed'").is_ok());
+}
+
+// --- activities ----------------------------------------------------------------------------
+
+fn add_activity(
+    db: &Connection,
+    id: &str,
+    kind: &str,
+    external_id: &str,
+    target: Option<&str>,
+) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO activities (id, org_id, lead_id, scrape_id, kind, external_id, url,
+                                 target_url, created_at)
+         VALUES (?1, 'acme', 'lead', 'scrape', ?2, ?3, 'https://www.linkedin.com/feed/x', ?4, 1)",
+        params![id, kind, external_id, target],
+    )
+}
+
+#[test]
+fn keeps_an_activity_once_per_lead_kind_and_linkedin_id() {
+    let db = with_a_scrape();
+
+    assert!(add_activity(&db, "a", "post", "123", None).is_ok());
+    assert!(add_activity(&db, "b", "post", "123", None).is_err());
+    assert!(
+        add_activity(
+            &db,
+            "c",
+            "comment",
+            "123",
+            Some("https://www.linkedin.com/feed/y")
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn needs_the_post_a_comment_or_reaction_was_made_on() {
+    let db = with_a_scrape();
+
+    assert!(add_activity(&db, "a", "comment", "1", None).is_err());
+    assert!(add_activity(&db, "b", "reaction", "2", None).is_err());
+}
+
+#[test]
+fn counts_a_posts_engagement_all_at_once_or_not_at_all() {
+    let db = with_a_scrape();
+    add_activity(&db, "a", "post", "1", None).unwrap();
+    let set = |assignments: &str| {
+        db.execute(
+            &format!("UPDATE activities SET {assignments} WHERE id = 'a'"),
+            [],
+        )
+    };
+
+    assert!(set("counted_at = 2, reaction_count = 3").is_err());
+    assert!(
+        set(
+            "counted_at = 2, reaction_count = 3, comment_count = 1, share_count = 0,
+             like_count = 3, celebrate_count = 0, support_count = 0, love_count = 0,
+             insightful_count = 0, funny_count = 0"
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn tags_an_activity_only_with_its_orgs_tags() {
+    let db = with_a_scrape();
+    add_activity(&db, "a", "post", "1", None).unwrap();
+    add_tag(&db, "job", "Job post", None).unwrap();
+    add_org(&db, "globex", "Globex").unwrap();
+    db.execute(
+        "INSERT INTO tags (id, org_id, name, description, created_at, updated_at)
+         VALUES ('theirs', 'globex', 'Funding', 'A round.', 1, 1)",
+        [],
+    )
+    .unwrap();
+    let tag = |org: &str, tag: &str| {
+        db.execute(
+            "INSERT INTO activity_tags (org_id, activity_id, tag_id) VALUES (?1, 'a', ?2)",
+            params![org, tag],
+        )
+    };
+
+    assert!(tag("acme", "job").is_ok());
+    assert!(tag("acme", "theirs").is_err());
+    assert!(tag("globex", "theirs").is_err());
+}
+
+#[test]
+fn removes_an_orgs_collection_with_it() {
+    let db = with_a_scrape();
+    add_activity(&db, "a", "post", "1", None).unwrap();
+    add_tag(&db, "job", "Job post", None).unwrap();
+    db.execute(
+        "INSERT INTO activity_tags (org_id, activity_id, tag_id) VALUES ('acme', 'a', 'job')",
+        [],
+    )
+    .unwrap();
+
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+
+    for table in ["runs", "scrapes", "activities", "activity_tags"] {
+        assert_eq!(count(&db, table), 0, "{table}");
     }
 }

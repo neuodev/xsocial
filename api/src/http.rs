@@ -137,6 +137,37 @@ pub fn query(request: &Request, name: &str) -> Result<Option<String>, Refusal> {
         .map(|(_, value)| value.into_owned()))
 }
 
+/// A page's size when none is asked for, and the largest one asked for that is taken.
+const DEFAULT_PAGE: usize = 50;
+const MAX_PAGE: usize = 100;
+
+/// Which page a list route is asked for: from the item `from` on (the previous page's `next`;
+/// the first page when `None`), `limit` items at most.
+pub struct PageAsked {
+    pub from: Option<String>,
+    pub limit: usize,
+}
+
+/// The page asked for with `?from=` and `?limit=` (1 to 100, 50 when not given), or a 400.
+pub fn page(request: &Request) -> Result<PageAsked, Refusal> {
+    Ok(PageAsked {
+        from: query(request, "from")?,
+        limit: page_size(query(request, "limit")?.as_deref())?,
+    })
+}
+
+/// A page's size from `limit`: 50 when not given, else 1 to 100, or a 400.
+fn page_size(limit: Option<&str>) -> Result<usize, Refusal> {
+    let Some(limit) = limit else {
+        return Ok(DEFAULT_PAGE);
+    };
+    limit
+        .parse::<usize>()
+        .ok()
+        .filter(|size| (1..=MAX_PAGE).contains(size))
+        .ok_or_else(|| Refusal::bad_request(format!("A page holds 1 to {MAX_PAGE} items.")))
+}
+
 /// The request's JSON body as `T`, or a 400 if it isn't one: not JSON, a field missing, of the
 /// wrong type, or one `T` doesn't take.
 pub async fn body<T: DeserializeOwned>(request: &mut Request) -> Result<T, Refusal> {
@@ -148,6 +179,15 @@ pub async fn body<T: DeserializeOwned>(request: &mut Request) -> Result<T, Refus
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn takes_a_page_of_1_to_100() {
+        assert_eq!(page_size(None).unwrap(), 50);
+        assert_eq!(page_size(Some("100")).unwrap(), 100);
+        for limit in ["0", "101", "-1", "ten"] {
+            assert_eq!(page_size(Some(limit)).unwrap_err().status, 400, "{limit}");
+        }
+    }
 
     #[test]
     fn rounds_a_wait_up_to_the_second_and_the_minute() {

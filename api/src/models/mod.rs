@@ -8,12 +8,15 @@
 //! Values cross into D1 as JavaScript values: text, null, and numbers, which are 64-bit floats,
 //! so a timestamp in milliseconds is bound as [`ms`], exact up to 2^53 (the year 287,396).
 
+pub mod activities;
 pub mod blacklist;
 pub mod invitations;
 pub mod leads;
 pub mod members;
 pub mod notes;
 pub mod orgs;
+pub mod runs;
+pub mod scrapes;
 pub mod sessions;
 pub mod tags;
 pub mod throttles;
@@ -29,6 +32,18 @@ pub struct Db {
 impl Db {
     pub fn new(d1: D1Database) -> Self {
         Self { d1 }
+    }
+
+    pub fn activities(&self) -> activities::Activities<'_> {
+        activities::Activities { db: self }
+    }
+
+    pub fn runs(&self) -> runs::Runs<'_> {
+        runs::Runs { db: self }
+    }
+
+    pub fn scrapes(&self) -> scrapes::Scrapes<'_> {
+        scrapes::Scrapes { db: self }
     }
 
     pub fn blacklist(&self) -> blacklist::Blacklist<'_> {
@@ -81,11 +96,24 @@ impl Db {
         self.d1.batch(statements).await?;
         Ok(())
     }
+
+    /// Runs `statements` together, as [`Db::batch`], and answers each one's result, in order.
+    pub async fn batch_results(
+        &self,
+        statements: Vec<D1PreparedStatement>,
+    ) -> worker::Result<Vec<D1Result>> {
+        self.d1.batch(statements).await
+    }
+}
+
+/// `value` as the JSON text a statement reads with `json_each`.
+fn json<T: serde::Serialize + ?Sized>(value: &T) -> worker::Result<String> {
+    serde_json::to_string(value).map_err(|error| worker::Error::RustError(error.to_string()))
 }
 
 /// How many rows a statement changed. D1 always counts them; a result without a count is a
 /// failure, not none.
-fn changes(result: &D1Result) -> worker::Result<usize> {
+pub fn changes(result: &D1Result) -> worker::Result<usize> {
     result
         .meta()?
         .and_then(|meta| meta.changes)

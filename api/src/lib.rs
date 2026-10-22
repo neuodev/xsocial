@@ -3,7 +3,7 @@
 //! every request: `routes` decides which action it asks for, `accounts` or `orgs` does it, and
 //! a refusal (`http::Refusal`) becomes its JSON error.
 
-use worker::{Context, Date, Env, Request, Response, Result, event};
+use worker::{Bucket, Context, Date, Env, Request, Response, Result, event};
 
 use crate::http::Refusal;
 use crate::models::Db;
@@ -11,6 +11,7 @@ use crate::routes::{Route, Routed};
 
 mod accounts;
 mod auth;
+mod collection;
 mod email;
 mod http;
 mod leads;
@@ -24,11 +25,12 @@ mod secrets;
 mod tags;
 mod throttle;
 
-/// What every action has to hand: the database, the time the request came in, and the IP it
-/// came from, which Cloudflare gives every request (`CF-Connecting-IP`) and a local `wrangler
-/// dev` may not.
+/// What every action has to hand: the database, the bucket of large values (R2), the time the
+/// request came in, and the IP it came from, which Cloudflare gives every request
+/// (`CF-Connecting-IP`) and a local `wrangler dev` may not.
 pub struct Call<'a> {
     pub db: &'a Db,
+    pub files: &'a Bucket,
     pub now: i64,
     pub ip: Option<String>,
 }
@@ -44,8 +46,10 @@ async fn fetch(mut request: Request, env: Env, _context: Context) -> Result<Resp
     };
 
     let db = Db::new(env.d1("DB")?);
+    let files = env.bucket("DATA")?;
     let call = Call {
         db: &db,
+        files: &files,
         now: now(),
         ip: request.headers().get("CF-Connecting-IP")?,
     };
@@ -98,6 +102,22 @@ async fn answer(
         Route::RankTags(org) => tags::rank(org, request, call).await,
         Route::UpdateTag { org, tag } => tags::update(org, tag, request, call).await,
         Route::RemoveTag { org, tag } => tags::remove(org, tag, request, call).await,
+
+        Route::Runs(org) => collection::list(org, request, call).await,
+        Route::StartRun(org) => collection::start(org, request, call).await,
+        Route::Candidates(org) => collection::candidates(org, request, call).await,
+        Route::Run { org, run } => collection::show(org, run, request, call).await,
+        Route::FinishRun { org, run } => collection::finish(org, run, request, call).await,
+        Route::Scrapes { org, run } => collection::scrapes(org, run, request, call).await,
+        Route::StartScrape { org, run } => collection::start_scrape(org, run, request, call).await,
+        Route::OnApify { org, scrape } => collection::on_apify(org, scrape, request, call).await,
+        Route::FailScrape { org, scrape } => collection::fail(org, scrape, request, call).await,
+        Route::ScrapeResults { org, scrape } => {
+            collection::results(org, scrape, request, call).await
+        }
+        Route::LeadActivities { org, lead } => {
+            collection::lead_activities(org, lead, request, call).await
+        }
     }
 }
 

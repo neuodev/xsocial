@@ -28,10 +28,6 @@ use crate::random;
 /// The most profiles one request adds, blacklists or removes: a long pasted list goes in parts.
 const MAX_ENTRIES: usize = 500;
 
-/// A page's size when none is asked for, and the largest one asked for that is taken.
-const DEFAULT_PAGE: usize = 50;
-const MAX_PAGE: usize = 100;
-
 /// `POST /v1/orgs/<org>/leads`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -117,13 +113,12 @@ pub async fn list(org: &str, request: &mut Request, call: &Call<'_>) -> Result<R
         .take(MAX_WORDS)
         .map(str::to_string)
         .collect();
-    let from = http::query(request, "from")?;
-    let limit = page_size(http::query(request, "limit")?.as_deref())?;
+    let asked = http::page(request)?;
 
     let page = call
         .db
         .leads()
-        .page(org, &words, from.as_deref(), limit)
+        .page(org, &words, asked.from.as_deref(), asked.limit)
         .await?;
     Ok(http::json(200, &page)?)
 }
@@ -368,18 +363,6 @@ fn owner_unless_admin(entered: &Entered) -> Option<&str> {
     }
 }
 
-/// A page's size from `limit`: 50 when not given, else 1 to 100, or a 400.
-fn page_size(limit: Option<&str>) -> Result<usize, Refusal> {
-    let Some(limit) = limit else {
-        return Ok(DEFAULT_PAGE);
-    };
-    limit
-        .parse::<usize>()
-        .ok()
-        .filter(|size| (1..=MAX_PAGE).contains(size))
-        .ok_or_else(|| Refusal::bad_request(format!("A page holds 1 to {MAX_PAGE} leads.")))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,14 +395,5 @@ mod tests {
             parse(&"x ".repeat(MAX_ENTRIES + 1)).unwrap_err().status,
             400
         );
-    }
-
-    #[test]
-    fn takes_a_page_of_1_to_100() {
-        assert_eq!(page_size(None).unwrap(), 50);
-        assert_eq!(page_size(Some("100")).unwrap(), 100);
-        for limit in ["0", "101", "-1", "ten"] {
-            assert_eq!(page_size(Some(limit)).unwrap_err().status, 400, "{limit}");
-        }
     }
 }

@@ -3,9 +3,9 @@
 //! history. See migrations/0002_leads.sql.
 
 use serde::{Deserialize, Serialize};
-use worker::D1Type;
+use worker::{D1PreparedStatement, D1Type};
 
-use super::{Db, changes, ms, optional};
+use super::{Db, changes, json, ms, optional};
 
 pub struct Leads<'a> {
     pub(super) db: &'a Db,
@@ -224,6 +224,34 @@ impl Leads<'_> {
         Ok(())
     }
 
+    /// Remembers what a scrape at `now` showed of `org`'s lead `id`: the name, only if it has
+    /// none yet (the first seen sticks); the picture, the latest; the headline, the latest; and,
+    /// for its first check (`looked_up`), that its latest post was looked up.
+    pub fn remember_scrape(
+        &self,
+        org: &str,
+        id: &str,
+        seen: &Seen,
+        now: i64,
+    ) -> worker::Result<D1PreparedStatement> {
+        self.db.statement(
+            "UPDATE leads SET name = coalesce(name, ?3), picture_url = coalesce(?4, picture_url),
+                              headline = coalesce(?5, headline),
+                              looked_up_at = CASE WHEN ?6 THEN ?7 ELSE looked_up_at END,
+                              updated_at = ?7
+             WHERE org_id = ?1 AND id = ?2",
+            &[
+                D1Type::Text(org),
+                D1Type::Text(id),
+                optional(seen.name.as_deref()),
+                optional(seen.picture_url.as_deref()),
+                optional(seen.headline.as_deref()),
+                D1Type::Boolean(seen.looked_up),
+                ms(now),
+            ],
+        )
+    }
+
     /// `org`'s leads `ids`, on the list or removed, in the order given.
     pub async fn all_of(&self, org: &str, ids: &[String]) -> worker::Result<Vec<Lead>> {
         let list = json(ids)?;
@@ -280,14 +308,19 @@ impl Leads<'_> {
     }
 }
 
+/// What a scrape showed of its lead, each trimmed and not blank (the caller cleans them).
+#[derive(Debug, Default)]
+pub struct Seen {
+    pub name: Option<String>,
+    pub picture_url: Option<String>,
+    pub headline: Option<String>,
+    /// Whether this was its first check, which looks its latest post up.
+    pub looked_up: bool,
+}
+
 /// A lead about to be added: its new id, and its canonical profile.
 #[derive(Debug, Serialize)]
 pub struct NewLead {
     pub id: String,
     pub url: String,
-}
-
-/// `value` as the JSON text a statement reads with `json_each`.
-fn json<T: Serialize + ?Sized>(value: &T) -> worker::Result<String> {
-    serde_json::to_string(value).map_err(|error| worker::Error::RustError(error.to_string()))
 }

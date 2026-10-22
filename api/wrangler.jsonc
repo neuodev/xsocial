@@ -34,9 +34,15 @@
 			"database_id": "3183950f-c4d1-4461-ab6d-a9f18a91a707",
 			"migrations_dir": "migrations"
 		}
-	]
+	],
+
+	// The large values, read in Rust as `env.bucket("DATA")`: for now each scrape's Apify items,
+	// as collected (src/collection.rs). Private, apart from the public `xsocial` bucket the
+	// releases are served from; `wrangler dev` keeps a local one in .wrangler/. Made once, with
+	// `wrangler r2 bucket create xsocial-data`.
+	"r2_buckets": [{ "binding": "DATA", "bucket_name": "xsocial-data" }]
 
 	// Plain config goes in "vars"; secrets go through `wrangler secret put` (and `.dev.vars`
-	// locally). Bindings (R2, Durable Objects) are added here with the first code that uses
-	// them, and read in Rust through `Env`.
+	// locally). Bindings (Durable Objects) are added here with the first code that uses them,
+	// and read in Rust through `Env`.
 }
