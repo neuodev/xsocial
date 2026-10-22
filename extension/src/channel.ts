@@ -1,5 +1,5 @@
 // The two copies of the extension, which Chrome runs side by side: `prod`, the one the installed
-// Xsocial app ships, and `dev`, the one `pnpm desktop dev` works with. Each has its own name, its
+// Xsocial app ships, and `dev`, the one `pnpm dev` works with. Each has its own name, its
 // own ID (fixed by its manifest `key`), its own icons and its own native messaging host, so a
 // dev panel only ever talks to the dev app and a prod panel to the installed one.
 //

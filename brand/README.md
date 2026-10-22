@@ -15,7 +15,7 @@ each has its own icon, telling them apart in the Dock, the taskbar and Chrome's 
 
 - **prod** (`icon.svg`, `extension.svg`), the app installed from xsocial.ahmedghait.com and its
   extension: the white mark on a plain ink tile.
-- **dev** (`dev/icon.svg`, `dev/extension.svg`), the app `pnpm desktop dev` runs and its
+- **dev** (`dev/icon.svg`, `dev/extension.svg`), the app `pnpm dev` runs and its
   extension: a blueprint, in the manner of Zed's icon. A royal blue tile ruled with a fine white
   grid, with a faint grain, and the mark as a pane of frosted glass: translucent white with a
   bright rim, so the grid shows through, and a soft shadow.

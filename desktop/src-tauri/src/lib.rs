@@ -295,7 +295,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let identifier = &app.config().identifier;
     if identifier != channel::CURRENT.identifier() {
         return Err(format!(
-            "this {} build runs with the config of {identifier}; start it with `pnpm desktop dev`",
+            "this {} build runs with the config of {identifier}; start it with `pnpm dev`",
             channel::CURRENT.name()
         )
         .into());

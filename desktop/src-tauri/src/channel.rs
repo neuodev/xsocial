@@ -11,15 +11,15 @@
 //! | entry in Claude Desktop's config       | xsocial                            | xsocial-dev                             |
 //! | extension download folder              | ~/Downloads/Xsocial Extension      | ~/Downloads/Xsocial Dev Extension       |
 //! | starts at login                        | when the setting is on             | never                                   |
-//! | started by Claude or the extension     | yes, hidden in the menu bar        | never: start it with `pnpm desktop dev` |
+//! | started by Claude or the extension     | yes, hidden in the menu bar        | never: start it with `pnpm dev`         |
 //! | extension it works with                | the copy it bundles                | the repo's extension/dist-dev, live     |
 //! | updates itself to each GitHub release  | yes                                | never                                   |
 //! | the API it talks to                    | https://api.xsocial.ahmedghait.com | http://127.0.0.1:8787 (`pnpm api dev`)  |
 //! | where its session token is kept        | Keychain / Credential Manager, under its identifier            |
 //!
-//! The build decides: a debug build (`pnpm desktop dev`, which runs `tauri dev`) is dev, a
+//! The build decides: a debug build (`pnpm dev`, which runs `tauri dev`) is dev, a
 //! release build (`pnpm desktop bundle`) is prod. Tauri's own copy of the name and identifier
-//! comes from tauri.conf.json, which `pnpm desktop dev` patches with tauri.dev.conf.json; the
+//! comes from tauri.conf.json, which `pnpm dev` patches with tauri.dev.conf.json; the
 //! tests below keep the two files and this table in step, and the app refuses to start when
 //! they disagree (lib.rs), as with a debug build started without the dev config.
 //!
@@ -90,8 +90,8 @@ impl Channel {
 
     /// Whether Claude's bridge or the Chrome extension's host starts this copy when it is not
     /// running (bridge.rs). Never the dev build: its window loads from the Vite server that
-    /// `pnpm desktop dev` runs, so a copy started without it shows a blank window, and, holding
-    /// the single-instance lock, makes the next `pnpm desktop dev` hand over to it and stop.
+    /// `pnpm dev` runs, so a copy started without it shows a blank window, and, holding the
+    /// single-instance lock, makes the next `pnpm dev` hand over to it and stop.
     pub const fn starts_on_demand(self) -> bool {
         match self {
             Channel::Prod => true,
@@ -110,7 +110,7 @@ impl Channel {
     }
 
     /// Where this copy's API is (api/, cloud.rs): the dev build talks to the one `pnpm api dev`
-    /// serves on this machine (`pnpm desktop dev` starts it too), with its own local D1, so
+    /// serves on this machine (`pnpm dev` starts it too), with its own local D1, so
     /// developing never touches real accounts; the installed app to the deployed one.
     pub const fn api_url(self) -> &'static str {
         match self {
@@ -135,7 +135,7 @@ impl Channel {
 
     /// Where this copy reads the extension it works with from (extension.rs), when not the copy
     /// bundled inside it. The dev build reads the repo's `extension/dist-dev`, which
-    /// `pnpm desktop dev` keeps rebuilding (`pnpm extension dev`, through turbo's `with`) and
+    /// `pnpm dev` keeps rebuilding (it runs `pnpm extension dev` too) and
     /// Chrome loads unpacked, so a rebuilt extension and the app agree on its version at once,
     /// with no copy to download. The installed app reads the copy it bundles.
     pub const fn extension_source(self) -> Option<&'static str> {
@@ -193,7 +193,7 @@ mod tests {
     }
 
     // Only the installed app is started by Claude or the extension; the dev build needs the
-    // Vite server `pnpm desktop dev` runs.
+    // Vite server `pnpm dev` runs.
     #[test]
     fn starts_only_the_installed_copy_on_demand() {
         assert!(Channel::Prod.starts_on_demand());

@@ -10,6 +10,8 @@
   change unstaged until the user says to commit, and `git add` only then, right before the
   commit. Stop, brief the user on what you did (what changed, what was checked, anything left
   open), and wait for their feedback before committing or starting the next stage.
+- Never start the desktop app's or the extension's servers yourself (`pnpm dev`, `tauri dev`,
+  Vite): the user runs them, and checks the screens.
 
 ## Workspaces
 
@@ -18,9 +20,9 @@ commit scope.
 
 - `desktop`: the Xsocial desktop app, built with Tauri 2 for macOS and Windows. It keeps a
   list of leads (LinkedIn profiles), collects their posts, comments and reactions of the last
-  72 hours through Apify at 8am and 1pm, and shows them deduplicated. `pnpm desktop dev`
-  opens the app with hot reload; `pnpm desktop bundle` builds the installers. See Desktop
-  below.
+  72 hours through Apify at 8am and 1pm, and shows them deduplicated. `pnpm dev` opens the
+  app with hot reload, beside the extension's and the API's dev tasks; `pnpm desktop bundle`
+  builds the installers. See Desktop below.
 - `extension`: the Xsocial Chrome extension (Manifest V3). Its side panel (React and
   `@xsocial/ui`, built by Vite) shows whether the LinkedIn
   profile in the current tab, or the LinkedIn profile an Apollo person page links to, is a lead
@@ -42,8 +44,8 @@ commit scope.
   exported from the settings page.
   `pnpm extension build` writes two unpacked copies, which Chrome loads from
   chrome://extensions → "Load unpacked": `extension/dist` (prod) and `extension/dist-dev` (dev);
-  `pnpm extension dev` rebuilds the dev copy on every change, and `pnpm desktop dev` runs it
-  too (turbo's `with`). Load `extension/dist-dev` in Chrome once: the dev app reads its version
+  `pnpm extension dev` rebuilds the dev copy on every change, and `pnpm dev` runs it too.
+  Load `extension/dist-dev` in Chrome once: the dev app reads its version
   from there (no download), and the dev copy reloads itself after each rebuild, told over a
   WebSocket on localhost (`src/reload.ts`, `reloader` in `vite.config.ts`). Each copy's manifest
   `key` fixes its ID, which the desktop app of the same channel allows by name (see Channels
@@ -85,8 +87,7 @@ commit scope.
   DESIGN.md's tokens and Tailwind setup (`@xsocial/ui/styles.css`, imported once by each app's
   entry) and its primitive components. See Design below.
 
-Run any workspace script from the root as `pnpm <workspace> <script>`, e.g. `pnpm desktop dev`
-or `pnpm api test`. It goes through turbo, so the workspaces it depends on are rebuilt
+Run any workspace script from the root as `pnpm <workspace> <script>`, e.g. `pnpm api test`. It goes through turbo, so the workspaces it depends on are rebuilt
 first. Arguments for the script go after `--`: `pnpm desktop tauri -- info`.
 Every workspace script must therefore be declared as a task in `turbo.json`, and a new
 workspace needs its own entry in the root `package.json` scripts.
@@ -166,7 +167,8 @@ experienced Rust programmers. When writing or changing Rust:
   never inline markup.
 - Shared UI takes what varies as props and embeds anywhere.
 - Loading is a skeleton in the shape of the content on its way, never a spinner or
-  "Loading…" text; keep that text for screen readers only (`sr-only`).
+  "Loading…" text; keep that text for screen readers only (`sr-only`). The one spinner is a
+  button waiting on what it submitted: `Button`'s `busy`.
 - No `{/* … */}` comments in JSX. Explain markup in a comment above the component, or move
   the commented part into a small component whose name says it.
 
@@ -226,14 +228,14 @@ experienced Rust programmers. When writing or changing Rust:
 - Two copies of the app and the extension live side by side on one machine without touching
   each other: `prod`, the installed app (a release build, `pnpm desktop bundle`) and its
   extension (`extension/dist`), and `dev`, the app under development (a debug build,
-  `pnpm desktop dev`) and its extension (`extension/dist-dev`).
+  `pnpm dev`) and its extension (`extension/dist-dev`).
 - Each has its own name ("Xsocial", "Xsocial Dev"), identifier (`net.neuodev.xsocial`,
   `…xsocial.dev`, which names the data folder, the MCP socket or pipe and the Chrome native
   host), extension ID, Claude Desktop entry (`xsocial`, `xsocial-dev`), extension download
   folder and icon (the ink tile for prod, the blue blueprint for dev; see brand/).
 - Every such name lives in one table per side: `desktop/src-tauri/src/channel.rs` and
   `extension/src/channel.ts`. Add a new one there, never as a literal, and keep the two tables
-  in step. `pnpm desktop dev` applies `tauri.dev.conf.json` over `tauri.conf.json`; the app
+  in step. `pnpm dev` applies `tauri.dev.conf.json` over `tauri.conf.json`; the app
   refuses to start when its build and its config name different channels.
 
 ## Design

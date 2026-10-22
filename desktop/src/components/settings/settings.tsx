@@ -1,9 +1,11 @@
 import { Button, Page, Skeleton, Switch } from "@xsocial/ui";
 import { useState } from "react";
 
-import { api, attempt, type Connection, type Status } from "@/api";
+import { api, attempt, type Connection, type Signed, type Status } from "@/api";
+import { Account } from "@/components/account/account";
 import { Snippet } from "@/components/common/snippet";
 import { Unavailable } from "@/components/common/unavailable";
+import { Org } from "@/components/org/org";
 import { Advanced } from "@/components/settings/advanced";
 import { ClaudeCode } from "@/components/settings/agent";
 import { Appearance } from "@/components/settings/appearance";
@@ -21,14 +23,24 @@ import { Tags } from "@/components/settings/tags";
 import { Updates } from "@/components/settings/updates";
 import { type Loaded, useCommand } from "@/hooks/command";
 
-// The Settings screen: the Apify token, whether runs happen at the scheduled times and what they
+// The Settings screen: the user's account and their org, the Apify token, whether runs happen at the scheduled times and what they
 // may spend, publishing through Publora, starting at login, what the
 // AI engine knows about the user (their instructions, what makes an activity important, their
 // tags, and their material), the window's theme, the AI
 // engine itself (which writes the proposals), the advanced views, connecting Claude Desktop, the
 // Chrome extension, and last, the app's version and its updates. A search box above them keeps
 // only the cards that match what is typed (search.tsx), and says so when none does.
-export function Settings({ status, onChanged }: { status: Loaded<Status>; onChanged: () => void }) {
+export function Settings({
+	status,
+	onChanged,
+	account,
+	onAccountRetry,
+}: {
+	status: Loaded<Status>;
+	onChanged: () => void;
+	account: Loaded<Signed | null>;
+	onAccountRetry: () => void;
+}) {
 	const [knowledge] = useCommand(api.knowledge);
 	const [query, setQuery] = useState("");
 	return (
@@ -36,6 +48,8 @@ export function Settings({ status, onChanged }: { status: Loaded<Status>; onChan
 			<SearchBox query={query} onQuery={setQuery} />
 			<SearchContext.Provider value={query}>
 				<div className="flex flex-col gap-4">
+					<Account account={account} onRetry={onAccountRetry} />
+					<Org account={account} />
 					<Preferences status={status} onChanged={onChanged} />
 					<Instructions knowledge={knowledge} />
 					<Importance />

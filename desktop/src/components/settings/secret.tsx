@@ -2,6 +2,7 @@ import { Button } from "@xsocial/ui";
 import { type FormEvent, useState } from "react";
 
 import { attempt } from "@/api";
+import { PasswordInput } from "@/components/common/password";
 
 type Props = {
 	// What it is, for screen readers: "Apify API token".
@@ -56,14 +57,13 @@ function SecretForm({
 
 	return (
 		<form onSubmit={submit} className="flex gap-3">
-			<input
+			<PasswordInput
 				aria-label={label}
-				type="password"
 				autoComplete="off"
 				value={value}
-				onChange={(event) => setValue(event.currentTarget.value)}
+				onChange={setValue}
 				placeholder={placeholder}
-				className="h-8 flex-1 rounded-sm border border-hairline bg-canvas-elevated px-3 font-mono text-body-md text-ink placeholder:text-faint"
+				className="h-8 rounded-sm border border-hairline bg-canvas-elevated px-3 font-mono text-body-md text-ink placeholder:text-faint"
 			/>
 			<Button variant="primary" type="submit" disabled={value.trim() === ""}>
 				Save

@@ -345,36 +345,72 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_millis();
-        let (jane, omar) = (format!("jane-{stamp}@example.com"), format!("omar-{stamp}@example.com"));
+        let (jane, omar) = (
+            format!("jane-{stamp}@example.com"),
+            format!("omar-{stamp}@example.com"),
+        );
         let password = "correct horse battery";
         let account = Account::new(Cloud::new(), Box::new(Memory::default()));
 
-        let signed = account.create_account(&code, &jane, password).await.unwrap();
-        assert_eq!((signed.user.email.as_str(), signed.org.as_deref()), (jane.as_str(), None));
+        let signed = account
+            .create_account(&code, &jane, password)
+            .await
+            .unwrap();
+        assert_eq!(
+            (signed.user.email.as_str(), signed.org.as_deref()),
+            (jane.as_str(), None)
+        );
 
         let signed = account.create_org("Acme").await.unwrap();
         let org = signed.org.clone().unwrap();
-        assert_eq!(signed.orgs, [Org { id: org.clone(), name: "Acme".into(), role: Role::Admin }]);
+        assert_eq!(
+            signed.orgs,
+            [Org {
+                id: org.clone(),
+                name: "Acme".into(),
+                role: Role::Admin
+            }]
+        );
 
         let made = account.invite(&org, Role::Member).await.unwrap();
         assert_eq!(account.invitations(&org).await.unwrap().len(), 1);
         let other = Account::new(Cloud::new(), Box::new(Memory::default()));
-        let joined = other.create_account(&made.code, &omar, password).await.unwrap();
+        let joined = other
+            .create_account(&made.code, &omar, password)
+            .await
+            .unwrap();
         assert_eq!(joined.org.as_deref(), Some(org.as_str()));
 
         let members = account.members(&org).await.unwrap();
         assert_eq!(members.len(), 2);
-        account.set_role(&org, &joined.user.id, Role::Admin).await.unwrap();
+        account
+            .set_role(&org, &joined.user.id, Role::Admin)
+            .await
+            .unwrap();
         let refused = other.invitations("not-their-org").await.unwrap_err();
         assert_eq!(refused.0, "Not found.");
 
         let sessions = account.sessions().await.unwrap();
-        assert!(sessions.iter().any(|session| session.current && session.device.starts_with("Xsocial Dev")));
-        account.change_password(password, "a brand new password").await.unwrap();
+        assert!(
+            sessions
+                .iter()
+                .any(|session| session.current && session.device.starts_with("Xsocial Dev"))
+        );
+        account
+            .change_password(password, "a brand new password")
+            .await
+            .unwrap();
         assert!(account.sign_in(&jane, password).await.is_err());
 
         account.sign_out().await.unwrap();
         assert!(account.signed().await.unwrap().is_none());
-        assert_eq!(other.signed().await.unwrap().map(|signed| signed.user.email), Some(omar));
+        assert_eq!(
+            other
+                .signed()
+                .await
+                .unwrap()
+                .map(|signed| signed.user.email),
+            Some(omar)
+        );
     }
 }

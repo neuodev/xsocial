@@ -189,7 +189,7 @@ pnpm --dir api exec wrangler r2 object put xsocial/desktop/latest/update.json --
 # - empties turbo's local cache, which keeps a copy of every `bundle` task's output, the
 #   installers again, a few hundred MB a release.
 #
-# The next `cargo` or `pnpm desktop dev` builds from scratch, which takes a few minutes, once.
+# The next `cargo` or `pnpm dev` builds from scratch, which takes a few minutes, once.
 echo "==> Cleaning up the build"
 cargo clean
 rm -rf "$root/.turbo/cache"

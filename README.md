@@ -18,13 +18,12 @@ workspace (the root `Cargo.toml`), built into the root `target/`.
 
 ```sh
 pnpm install
-pnpm dev          # every workspace's dev task, through turbo
+pnpm dev          # the app with hot reload, the extension's dev copy and the API, at once
 pnpm typecheck    # tsc, plus cargo check for the desktop shell and the API
 pnpm test
 pnpm lint         # Biome; `pnpm format` to fix
 
 # One workspace: pnpm <workspace> <script> [-- args]. Dependencies are rebuilt first.
-pnpm desktop dev      # open the app with hot reload
 pnpm desktop bundle   # build the installers
 pnpm api dev          # serve the backend locally
 pnpm api deploy
