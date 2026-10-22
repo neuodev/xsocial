@@ -50,11 +50,16 @@ commit scope.
 - `api`: our backend, the API the desktop app talks to, written in Rust (`workers-rs`) and run
   as a Cloudflare Worker, compiled to WebAssembly by worker-build. It is becoming the app's
   backend: the data (D1), the files (R2), the rules and orgs move to it, and the desktop keeps
-  only what a desktop app is for (docs/cloud.md). The routing is decided in pure code
-  (`src/routes.rs`), tested natively with `cargo test`; `src/lib.rs` only turns its answer into a
-  `Response`. Its database is the D1 `xsocial` (`env.d1("DB")`), whose schema is `migrations/`,
-  in the desktop's model style; `tests/migrations.rs` applies them to an in-memory SQLite and
-  checks what each table refuses. Its tests are Rust, never TypeScript. `pnpm api dev` serves it
+  only what a desktop app is for (docs/cloud.md). It is its own identity provider: invite-only
+  accounts, Argon2id passwords, opaque sessions, and throttled sign-ins (`src/accounts.rs`);
+  `scripts/invite.sh` makes an account invitation. The routing is decided in pure code
+  (`src/routes.rs`), and so are the rules (`password.rs`, `throttle.rs`, `email.rs`), tested
+  natively; `src/lib.rs` only turns an answer or a refusal (`src/http.rs`) into a `Response`.
+  Every query lives in `src/models/`, one module per table, as on the desktop. Its database is
+  the D1 `xsocial` (`env.d1("DB")`), whose schema is `migrations/`, in the desktop's model style;
+  `tests/migrations.rs` applies them to an in-memory SQLite and checks what each table refuses,
+  and `tests/accounts.rs` calls the routes over HTTP on the real build in `wrangler dev`
+  (`tests/support`). Its tests are Rust, never TypeScript. `pnpm api dev` serves it
   locally through wrangler (apply the migrations to its local D1 first, with
   `pnpm --dir api exec wrangler d1 migrations apply xsocial --local`); `pnpm api deploy` ships it.
 - `core` (`packages/core`): the Rust crate `xsocial-core`, what the desktop app and the API
@@ -116,8 +121,10 @@ experienced Rust programmers. When writing or changing Rust:
   crate only when they clearly fall short, and say why.
 - Code must pass, from the root, `cargo fmt --all`, `cargo clippy --workspace --all-targets --
   -D warnings` and `cargo test --workspace` (`pnpm typecheck` runs `cargo check` through turbo).
-  For `api`, also run clippy for the target it ships as, in `api/`:
-  `cargo clippy --all-targets --target wasm32-unknown-unknown -- -D warnings`.
+  For `api` and `core`, also run clippy for the target they ship as, in their folder:
+  `cargo clippy --lib --target wasm32-unknown-unknown -- -D warnings` (only the library is
+  built for wasm; the tests run natively). `cargo test` in `api/` also runs its HTTP tests,
+  which start `wrangler dev` (tests/support), so it needs `pnpm install` first.
 
 ## Editing files
 

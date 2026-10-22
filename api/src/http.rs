@@ -1,0 +1,158 @@
+//! What every route answers with: JSON bodies in and out, and refusals, each a status and a
+//! message for the user, as `{"error": "…"}`:
+//!
+//! ```json
+//! { "error": "The email or password is incorrect." }
+//! ```
+//!
+//! A failure of our own (D1 unreachable, no randomness) is a 500 whose message says only that
+//! something went wrong on our side; what went wrong goes to the Worker's logs, never to the
+//! client.
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use worker::{Request, Response, console_error};
+
+use crate::random;
+
+/// Why a request was refused.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Refusal {
+    pub status: u16,
+    pub message: String,
+    /// For 429: how many seconds until another attempt may go ahead (`Retry-After`).
+    pub retry_after: Option<i64>,
+}
+
+impl Refusal {
+    pub fn new(status: u16, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            message: message.into(),
+            retry_after: None,
+        }
+    }
+
+    /// 400: the request itself is wrong, as `message` says.
+    pub fn bad_request(message: impl Into<String>) -> Self {
+        Self::new(400, message)
+    }
+
+    /// 401: no session, or one that has ended.
+    pub fn signed_out() -> Self {
+        Self::new(401, "You're signed out. Sign in again.")
+    }
+
+    /// 404: nothing here, or nothing of the user's.
+    pub fn not_found() -> Self {
+        Self::new(404, "Not found.")
+    }
+
+    /// 405: the path doesn't take this method.
+    pub fn method_not_allowed() -> Self {
+        Self::new(405, "Method not allowed.")
+    }
+
+    /// 429: too many failed attempts; another may go ahead after `wait_ms`, rounded up to the
+    /// second (and the minute, in the message): 61,000 ms → `Retry-After: 61`, "in 2 minutes".
+    pub fn too_many_attempts(wait_ms: i64) -> Self {
+        let seconds = (wait_ms + 999) / 1000;
+        let minutes = (seconds + 59) / 60;
+        let when = if minutes == 1 {
+            "a minute".to_string()
+        } else {
+            format!("{minutes} minutes")
+        };
+        Self {
+            status: 429,
+            message: format!("Too many failed attempts. Try again in {when}."),
+            retry_after: Some(seconds),
+        }
+    }
+
+    /// 500: a failure of our own; `detail` goes to the logs only.
+    pub fn internal(detail: impl std::fmt::Display) -> Self {
+        console_error!("{detail}");
+        Self::new(500, "Something went wrong on our side. Try again.")
+    }
+
+    /// The response the client gets.
+    pub fn response(&self) -> worker::Result<Response> {
+        let mut response = json(
+            self.status,
+            &Message {
+                error: &self.message,
+            },
+        )?;
+        if let Some(seconds) = self.retry_after {
+            response
+                .headers_mut()
+                .set("Retry-After", &seconds.to_string())?;
+        }
+        Ok(response)
+    }
+}
+
+/// The body of a refusal.
+#[derive(Serialize)]
+struct Message<'a> {
+    error: &'a str,
+}
+
+impl From<worker::Error> for Refusal {
+    fn from(error: worker::Error) -> Self {
+        Self::internal(format!("worker: {error}"))
+    }
+}
+
+impl From<random::Error> for Refusal {
+    fn from(error: random::Error) -> Self {
+        Self::internal(format!("randomness: {error}"))
+    }
+}
+
+impl From<argon2::password_hash::Error> for Refusal {
+    fn from(error: argon2::password_hash::Error) -> Self {
+        Self::internal(format!("argon2: {error}"))
+    }
+}
+
+/// `value` as a JSON response with `status`.
+pub fn json<T: Serialize>(status: u16, value: &T) -> worker::Result<Response> {
+    Ok(Response::from_json(value)?.with_status(status))
+}
+
+/// 204: done, with nothing to say.
+pub fn done() -> worker::Result<Response> {
+    Ok(Response::empty()?.with_status(204))
+}
+
+/// The request's JSON body as `T`, or a 400 if it isn't one: not JSON, a field missing, of the
+/// wrong type, or one `T` doesn't take.
+pub async fn body<T: DeserializeOwned>(request: &mut Request) -> Result<T, Refusal> {
+    let text = request.text().await?;
+    serde_json::from_str(&text)
+        .map_err(|_| Refusal::bad_request("The request's body isn't what this route takes."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rounds_a_wait_up_to_the_second_and_the_minute() {
+        let refusal = Refusal::too_many_attempts(61_000);
+
+        assert_eq!(refusal.status, 429);
+        assert_eq!(refusal.retry_after, Some(61));
+        assert_eq!(
+            refusal.message,
+            "Too many failed attempts. Try again in 2 minutes."
+        );
+        assert_eq!(
+            Refusal::too_many_attempts(50_001).message,
+            "Too many failed attempts. Try again in a minute."
+        );
+        assert_eq!(Refusal::too_many_attempts(1).retry_after, Some(1));
+    }
+}

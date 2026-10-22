@@ -40,6 +40,16 @@
 		},
 		"tauri": {
 			"cache": false
+		},
+		"clean": {
+			"cache": false
+		},
+		"migrate:local": {
+			"cache": false
+		},
+		"migrate:remote": {
+			"cache": false,
+			"passThroughEnv": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"]
 		}
 	}
 }

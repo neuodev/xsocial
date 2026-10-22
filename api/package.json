@@ -3,8 +3,11 @@
 	"private": true,
 	"scripts": {
 		"build": "cargo install --quiet --locked --root .tools worker-build@0.8.7 && .tools/bin/worker-build --profile api",
+		"clean": "rm -rf build .tools .wrangler && cargo clean --package xsocial-api && cargo clean --package xsocial-api --target wasm32-unknown-unknown",
 		"dev": "wrangler dev",
 		"deploy": "wrangler deploy",
+		"migrate:local": "wrangler d1 migrations apply xsocial --local",
+		"migrate:remote": "wrangler d1 migrations apply xsocial --remote",
 		"typecheck": "cargo check --target wasm32-unknown-unknown",
 		"test": "cargo test"
 	},

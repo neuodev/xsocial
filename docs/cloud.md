@@ -108,12 +108,17 @@ A code is 128 random bits, shown as a short string to copy, and sent however the
 (chat, in person). It works once, expires after 7 days, and is stored only as its SHA-256 hash, so
 a leaked database holds no usable code. An admin can list and revoke the open ones.
 
-**Passwords** are hashed with **Argon2id** (the `argon2` crate, pure Rust, built for wasm) at
-OWASP's parameters (19 MiB of memory, 2 passes), each with its own random salt, stored in the
-PHC string format, which records the parameters, so they can be raised later and older hashes
-upgraded at the next sign-in. A password is 12 to 128 characters. Hashing costs tens of
-milliseconds of CPU, more than the Workers free plan allows a request (10 ms), so the API runs on
-**Workers Paid**.
+**Passwords** are hashed with **Argon2id** (the `argon2` crate, pure Rust, built for wasm), each
+with its own random salt, stored in the PHC string format, which records the parameters, so they
+can be changed later and older hashes redone at the next sign-in. A password is 12 to 128
+characters.
+
+The parameters are 4 MiB of memory and 1 pass, cheaper than OWASP's 19 MiB and 2 passes on
+purpose. This is an internal tool for our own team, not run at scale. The API runs on the
+**Workers free plan**, which gives a request 10 ms of CPU, and OWASP's took about 18 ms a sign-in
+in this Worker, measured on local workerd. These take about a tenth of that. They are still
+memory-hard, which is what makes each guess at a leaked hash costly on a GPU, so they beat
+PBKDF2 at the same cost.
 
 - **Signing in** answers the same "email or password is incorrect" whether the address is
   unknown or the password wrong, and spends the same time on both (an unknown address is hashed
@@ -338,8 +343,9 @@ keeps its local database through stage 9. Stage 10 switches it over and ships wi
   by hand, with a script like `scripts/invite.sh` that makes a one-time reset code for that
   account, after checking with them who they are; using it sets a new password and ends their
   sessions. Until then, a forgotten password locks the account.
-- **The Workers Paid plan** ($5 a month) is needed for Argon2id (§3), and should be on before
-  stage 4 is deployed; `wrangler dev` runs without it.
+- **Argon2id's cost on Cloudflare.** It was measured on local workerd (§3), not on Cloudflare's
+  machines. The first deploy should check a sign-in stays within the free plan's 10 ms. If not,
+  lower the memory, or move to Workers Paid.
 - **A member leaves the org.** Their leads need a new owner. Proposal: until an admin reassigns
   them, they go to the admin who removed the member, and their open schedules are cancelled.
 - **An extension visit adds a lead the org already has under another owner.** Proposal: the

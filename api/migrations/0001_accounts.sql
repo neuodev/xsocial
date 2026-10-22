@@ -16,8 +16,9 @@ CREATE TABLE users (
     email TEXT NOT NULL UNIQUE CHECK (
         email = lower(trim(email)) AND email LIKE '_%@_%' AND length(email) <= 254
     ),
-    -- The Argon2id hash in the PHC string format, which records its own salt and parameters:
-    -- "$argon2id$v=19$m=19456,t=2,p=1$<salt>$<hash>". Never the password.
+    -- The Argon2id hash in the PHC string format, which records its own salt and parameters
+    -- (src/password.rs): "$argon2id$v=19$m=<memory>,t=<passes>,p=<lanes>$<salt>$<hash>". Never
+    -- the password.
     password TEXT NOT NULL CHECK (password LIKE '$argon2id$%'),
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL

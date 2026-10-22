@@ -1,9 +1,7 @@
 //! The schema (migrations/), applied in order to an empty in-memory SQLite, the engine D1 runs,
 //! with foreign keys enforced as D1 always does: what each table stores, and what its CHECKs,
-//! keys and references refuse. The routes that write these rows are tested on their own.
-//!
-//! Native only: SQLite's C code doesn't build for wasm32 (Cargo.toml, `dev-dependencies`).
-#![cfg(not(target_arch = "wasm32"))]
+//! keys and references refuse. The routes that write these rows are tested on their own
+//! (tests/accounts.rs).
 
 use std::fs;
 use std::path::Path;
@@ -34,7 +32,7 @@ fn database() -> Connection {
 }
 
 /// A well-formed Argon2id hash, as the API stores one (the salt and hash are made up).
-const PASSWORD: &str = "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo";
+const PASSWORD: &str = "$argon2id$v=19$m=4096,t=1,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo";
 
 /// A SHA-256 as stored: 64 lower-case hex digits. `digest('a')` is "aaaa…a".
 fn digest(digit: char) -> String {

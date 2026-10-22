@@ -12,17 +12,49 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-# Cloudflare's Rust SDK for Workers: the fetch event, Request and Response, and later the D1, R2
-# and Durable Object bindings. Its version must match worker-build's, pinned in wrangler.jsonc.
-worker = "0.8.7"
+# Cloudflare's Rust SDK for Workers: the fetch event, Request and Response, and the D1 binding
+# (`d1`). Its version must match worker-build's, pinned in package.json.
+worker = { version = "0.8.7", features = ["d1"] }
+# Bodies in and out as JSON, read into and written from Rust types.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Passwords, hashed with Argon2id (src/password.rs): OWASP's first choice, in pure Rust, so it
+# builds for wasm; Workers' own WebCrypto has no Argon2, and caps PBKDF2 far below OWASP's
+# guidance. Without its default `getrandom`: the salt comes from src/random.rs, the one source of
+# randomness here.
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash"] }
+# SHA-256, of the session tokens and invitation codes kept (src/secrets.rs). WebCrypto has it,
+# but only as a promise; this is synchronous, small, and the desktop's lockfile already has it.
+sha2 = "0.10.9"
+# Tokens and codes written as URL-safe text (src/secrets.rs); the desktop's version.
+base64 = "0.23.1"
+# Ids: random UUIDs (src/random.rs), from bytes we draw ourselves; no randomness of its own.
+uuid = "1.27.0"
+# The randomness every salt, token, code and id is drawn from (src/random.rs). In the Worker it
+# reads the runtime's `crypto.getRandomValues` (`wasm_js`); in native tests, the system's.
+getrandom = "0.4.3"
 
-# Only for `cargo test` on this machine, never in the Worker: tests/migrations.rs applies
-# migrations/ to an in-memory SQLite, the engine D1 runs, to check what the schema refuses.
-# `bundled`, as on the desktop (its version too), so it doesn't depend on the system's SQLite. Not
-# for wasm32, which can't build SQLite's C code, so `cargo clippy --all-targets --target
-# wasm32-unknown-unknown` skips it.
-[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4.3", features = ["wasm_js"] }
+
+# Only for `cargo test`, which runs natively, never in the Worker (only the library is built for
+# wasm32: `cargo clippy --lib --target wasm32-unknown-unknown`).
+[dev-dependencies]
+# tests/migrations.rs applies migrations/ to an in-memory SQLite, the engine D1 runs, to check
+# what the schema refuses. `bundled`, as on the desktop (its version too), so it doesn't depend
+# on the system's SQLite.
 rusqlite = { version = "0.40.2", features = ["bundled"] }
+# tests/accounts.rs calls the real build, served by `wrangler dev`, over HTTP: a plain blocking
+# client is all a test needs (the desktop's version, with `blocking`).
+reqwest = { version = "0.13.5", features = ["blocking", "json"] }
+# Runs those tests with a `main` of our own (`harness = false` below), which starts `wrangler dev`
+# once for all of them and stops it after, however they end; the standard harness has no
+# set-up or tear-down around a whole file. It reports each test as `cargo test` does.
+libtest-mimic = "0.8.2"
+
+[[test]]
+name = "accounts"
+harness = false
 
 # It is built with the `api` profile (size over speed, not stripped), in the workspace's
 # Cargo.toml at the root, where cargo reads profiles from.

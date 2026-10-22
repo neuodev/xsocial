@@ -1,0 +1,79 @@
+//! Session tokens and invitation codes: random secrets handed out once and kept only as their
+//! SHA-256 (docs/cloud.md, §3), so a leaked database holds none that works. A secret is looked
+//! up by its hash, which is safe without a slow hash: a 128- or 256-bit random value can't be
+//! guessed from its SHA-256, unlike a password.
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use sha2::{Digest, Sha256};
+
+use crate::random;
+
+/// A new secret: its text, given out once, and the hash kept in its place.
+#[derive(Debug)]
+pub struct Secret {
+    pub text: String,
+    pub hash: String,
+}
+
+impl Secret {
+    /// `N` random bytes, as URL-safe base64 with no padding: 16 bytes → 22 characters.
+    fn of<const N: usize>() -> Result<Self, random::Error> {
+        let text = URL_SAFE_NO_PAD.encode(random::bytes::<N>()?);
+        let hash = hash(&text);
+        Ok(Self { text, hash })
+    }
+}
+
+/// A session token: 256 random bits, 43 characters, "q3Z…".
+///
+/// An invitation code is 128 random bits written the same way, 22 characters to copy and send
+/// ("kW8…"); scripts/invite.sh makes account invitations' codes, and the org routes will make
+/// orgs' (docs/cloud.md, stage 5).
+pub fn token() -> Result<Secret, random::Error> {
+    Secret::of::<32>()
+}
+
+/// A secret's SHA-256, as the tables store it: 64 lower-case hex digits. `hash("abc")` →
+/// "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".
+pub fn hash(text: &str) -> String {
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn is_url_safe(text: &str) -> bool {
+        text.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '-' || character == '_'
+        })
+    }
+
+    #[test]
+    fn hashes_with_sha256_in_hex() {
+        assert_eq!(
+            hash("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn makes_tokens_of_256_bits_in_url_safe_text() {
+        let token = token().unwrap();
+
+        assert_eq!(token.text.len(), 43);
+        assert!(is_url_safe(&token.text));
+    }
+
+    #[test]
+    fn keeps_the_hash_of_the_text_given_out() {
+        let token = token().unwrap();
+
+        assert_eq!(token.hash, hash(&token.text));
+        assert_ne!(token.text, super::token().unwrap().text);
+    }
+}
