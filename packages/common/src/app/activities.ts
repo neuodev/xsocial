@@ -87,6 +87,9 @@ export const ActivitySchema = z.strictObject({
 	// When the user settled it, having engaged with it or chosen not to; null while it waits in
 	// their review.
 	settledAt: z.int().nullable(),
+	// Until when the user snoozed it out of their review, in milliseconds: back in it on its own
+	// then. Null for one never snoozed, or woken since.
+	snoozedUntil: z.int().nullable(),
 	// The proposal answering it, and where it stands; both null when it has none.
 	proposalId: z.string().nullable(),
 	proposalStatus: z.enum(PROPOSAL_STATUSES).nullable(),

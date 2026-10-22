@@ -505,6 +505,7 @@ mod tests {
                 engagement: None,
                 created_at: occurred_at,
                 settled_at: None,
+                snoozed_until: None,
                 proposal_id: None,
                 proposal_status: None,
             },

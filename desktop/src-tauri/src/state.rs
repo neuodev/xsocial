@@ -25,7 +25,7 @@ use crate::images::{self, Picture, Sent};
 use crate::knowledge::{self, Knowledge};
 use crate::media::Media;
 use crate::models::activities::{
-    Activity, FeedPage, FeedQuery, Importance, ImportanceCounts, Kind as ActivityKind,
+    Activity, FeedPage, FeedQuery, Importance, ImportanceCounts, Kind as ActivityKind, Shelf,
 };
 use crate::models::blocklist::Blocked;
 use crate::models::chats::Chat;
@@ -268,22 +268,15 @@ pub struct Status {
 
 /// How many activities wait for the user's review: `total`, the Activity tab's count and To
 /// review's pill's, and `by_importance`, the counts of its sub-tabs, the unranked ones with
-/// medium, which add up to it:
-/// `{ "total": 8, "byImportance": { "high": 2, "medium": 5, "low": 1 } }`.
+/// medium, which add up to it; and `snoozed`, those the user snoozed out of it until later, the
+/// Snoozed sub-tab's count, in none of the others:
+/// `{ "total": 8, "byImportance": { "high": 2, "medium": 5, "low": 1 }, "snoozed": 3 }`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ToReview {
     pub total: i64,
     pub by_importance: ImportanceCounts,
-}
-
-impl From<ImportanceCounts> for ToReview {
-    fn from(by_importance: ImportanceCounts) -> Self {
-        Self {
-            total: by_importance.total(),
-            by_importance,
-        }
-    }
+    pub snoozed: i64,
 }
 
 /// The Analytics screen: how engagement went, day by day, oldest first, and how the list of
@@ -1988,9 +1981,17 @@ impl AppState {
 
     /// How many activities wait for the user's review, in all and at each level of importance,
     /// the unranked ones with medium ([`ToReview`]): To review's tabs' counts, in the window
-    /// (through the status) and in the extension's panel.
+    /// (through the status) and in the extension's panel; and how many are snoozed.
     pub fn to_review(&self) -> Result<ToReview, Error> {
-        Ok(self.db.activities().count_to_review_by_importance()?.into())
+        let now = db::now();
+        let activities = self.db.activities();
+        let by_importance = activities.count_to_review_by_importance(Shelf::Waiting, now)?;
+        let snoozed = activities.count_to_review_by_importance(Shelf::Snoozed, now)?;
+        Ok(ToReview {
+            total: by_importance.total(),
+            by_importance,
+            snoozed: snoozed.total(),
+        })
     }
 
     /// The lead activities waiting for the user's review, newest first, each with what Claude
@@ -1998,22 +1999,52 @@ impl AppState {
     /// activity leaves the list once settled ([`Self::settle_activity`]). `importance` keeps those
     /// of one level only, the unranked ones with medium; `None` keeps them all. A page at a time:
     /// up to `limit`, from the activity `from` on (the first when `None`), with the one the next
-    /// page starts at (models::activities::Activities::to_review_page).
+    /// page starts at (models::activities::Activities::to_review_page). `shelf` lists those
+    /// waiting, or those the user snoozed until later ([`Self::snooze_activity`]).
     pub fn review(
         &self,
+        shelf: Shelf,
         importance: Option<Importance>,
         from: Option<&str>,
         limit: u32,
     ) -> Result<CardPage, Error> {
-        let (activities, next) = self
-            .db
-            .activities()
-            .to_review_page(importance, from, limit)?;
+        let (activities, next) =
+            self.db
+                .activities()
+                .to_review_page(shelf, importance, from, limit, db::now())?;
         let activities = activities
             .into_iter()
             .map(|activity| self.card(activity))
             .collect::<Result<_, Error>>()?;
         Ok(CardPage { activities, next })
+    }
+
+    /// Snoozes an activity out of the review until tomorrow, the start of the next local day,
+    /// when it is back in the review on its own; snoozing it again then moves it to the day after.
+    /// Returns it as the review shows it; refused for an unknown id or one settled.
+    pub fn snooze_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
+        let until = Local::now()
+            .date_naive()
+            .succ_opt()
+            .and_then(|tomorrow| schedule::to_epoch_ms(tomorrow.and_time(NaiveTime::MIN)))
+            .ok_or_else(|| Error("no tomorrow to snooze until".to_string()))?;
+        if !self.db.activities().snooze(activity_id, until)? {
+            return Err(Error(
+                "only an activity still in the review can be snoozed".to_string(),
+            ));
+        }
+        (self.notify)();
+        self.activity_card(activity_id)
+    }
+
+    /// Wakes a snoozed activity: back in the review now rather than tomorrow. Returns it as the
+    /// review shows it; refused for an unknown id or one not snoozed.
+    pub fn wake_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
+        if !self.db.activities().wake(activity_id)? {
+            return Err(Error("only a snoozed activity can be woken".to_string()));
+        }
+        (self.notify)();
+        self.activity_card(activity_id)
     }
 
     /// One activity as the review shows it ([`ActivityCard`]); refused for an unknown id.
@@ -3808,7 +3839,12 @@ pub mod tests {
     #[test]
     fn reviews_each_written_activity_until_it_is_settled() {
         let (app, ids) = being_written();
-        assert!(app.review(None, None, 50).unwrap().activities.is_empty());
+        let review = || {
+            app.review(Shelf::Waiting, None, None, 50)
+                .unwrap()
+                .activities
+        };
+        assert!(review().is_empty());
         let choice = crate::models::proposals::Written {
             text: "Well said.".to_string(),
             reason: "Agrees.".to_string(),
@@ -3822,9 +3858,9 @@ pub mod tests {
         app.record_engagement(&activity_of(&app, &ids[0]), reply, EngagementSource::Manual)
             .unwrap();
 
-        let review = app.review(None, None, 50).unwrap().activities;
-        assert_eq!(review.len(), 1);
-        let card = &review[0];
+        let listed = review();
+        assert_eq!(listed.len(), 1);
+        let card = &listed[0];
         assert_eq!(
             card.proposal.as_ref().map(|p| p.id.as_str()),
             Some(ids[0].as_str())
@@ -3834,7 +3870,7 @@ pub mod tests {
 
         let settled = app.settle_activity(&card.activity.id).unwrap();
         assert!(settled.activity.settled_at.is_some());
-        assert!(app.review(None, None, 50).unwrap().activities.is_empty());
+        assert!(review().is_empty());
     }
 
     fn engage(reaction: Option<Reaction>, repost: bool, comment: Option<&str>) -> Engage {
@@ -3985,17 +4021,60 @@ pub mod tests {
             let ToReview {
                 total,
                 by_importance: by,
+                snoozed,
             } = app.status(5).unwrap().to_review;
-            (total, (by.high, by.medium, by.low))
+            (total, (by.high, by.medium, by.low), snoozed)
         };
-        assert_eq!(counts(), (2, (0, 2, 0)));
+        assert_eq!(counts(), (2, (0, 2, 0), 0));
 
         let first = activity_of(&app, &ids[0]);
         app.db.activities().rank(&first, Importance::High).unwrap();
-        assert_eq!(counts(), (2, (1, 1, 0)));
+        assert_eq!(counts(), (2, (1, 1, 0), 0));
 
         app.settle_activity(&first).unwrap();
-        assert_eq!(counts(), (1, (0, 1, 0)));
+        assert_eq!(counts(), (1, (0, 1, 0), 0));
+    }
+
+    // Snoozed, an activity leaves the review for the Snoozed list until tomorrow, and the counts
+    // follow; woken, it is back at once. A settled one cannot be snoozed, nor one not snoozed woken.
+    #[test]
+    fn snoozes_an_activity_until_tomorrow_and_wakes_it() {
+        let (app, ids) = with_proposals();
+        let first = activity_of(&app, &ids[0]);
+        let waiting = || {
+            app.review(Shelf::Waiting, None, None, 50)
+                .unwrap()
+                .activities
+        };
+        let snoozed = || {
+            app.review(Shelf::Snoozed, None, None, 50)
+                .unwrap()
+                .activities
+        };
+        let counts = || {
+            let to_review = app.to_review().unwrap();
+            (to_review.total, to_review.snoozed)
+        };
+
+        let card = app.snooze_activity(&first).unwrap();
+        let until = card.activity.snoozed_until.unwrap();
+        assert!(until > db::now(), "until tomorrow, after now");
+        assert!(
+            until - db::now() <= 25 * 60 * 60 * 1000,
+            "no later than tomorrow"
+        );
+        assert_eq!(waiting().len(), 1);
+        assert_eq!(snoozed()[0].activity.id, first);
+        assert_eq!(counts(), (1, 1));
+
+        app.wake_activity(&first).unwrap();
+        assert_eq!(waiting().len(), 2);
+        assert!(snoozed().is_empty());
+        assert_eq!(counts(), (2, 0));
+        assert!(app.wake_activity(&first).is_err());
+
+        app.settle_activity(&first).unwrap();
+        assert!(app.snooze_activity(&first).is_err());
     }
 
     #[test]

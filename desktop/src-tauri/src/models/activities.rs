@@ -216,10 +216,38 @@ const SHARE_ID: &str = "CASE WHEN ?4 = 'post' AND json_valid(?14) THEN CASE
 const THREAD_ID: &str = "CASE WHEN ?4 = 'post' AND json_valid(?14)
          THEN CAST(json_extract(?14, '$.engagement.id') AS TEXT) END";
 
-/// Which activities wait for the user's review, as a condition on `activities`, `leads` and
-/// `proposals` ([`Activities::to_review_page`]).
-const TO_REVIEW: &str = "activities.settled_at IS NULL AND leads.removed_at IS NULL
+/// Which activities are for the user to review, snoozed or not, as a condition on `activities`,
+/// `leads` and `proposals`: not settled, of leads still on the list, their proposal written.
+const UNSETTLED: &str = "activities.settled_at IS NULL AND leads.removed_at IS NULL
      AND proposals.status = 'written'";
+
+/// The two lists the unsettled activities fall in, by their snooze at a moment: waiting in the
+/// review, or snoozed until later.
+///
+/// | snoozed_until        | at 10:00 on Oct 22 |
+/// | -------------------- | ------------------ |
+/// | null                 | waiting            |
+/// | Oct 22, 00:00        | waiting (woken)    |
+/// | Oct 23, 00:00        | snoozed            |
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shelf {
+    Waiting,
+    Snoozed,
+}
+
+impl Shelf {
+    /// The condition on `activities`, `leads` and `proposals` for this list, `now` being the SQL
+    /// placeholder of the moment it is read at ("?4").
+    fn condition(self, now: &str) -> String {
+        let snooze = match self {
+            Shelf::Waiting => {
+                format!("(activities.snoozed_until IS NULL OR activities.snoozed_until <= {now})")
+            }
+            Shelf::Snoozed => format!("activities.snoozed_until > {now}"),
+        };
+        format!("{UNSETTLED} AND {snooze}")
+    }
+}
 
 /// An activity's importance as the review files it: the one Claude judged, or medium for one not
 /// ranked (no level described, or written before ranking), as what fits neither high nor low.
@@ -269,6 +297,9 @@ pub struct Activity {
     /// When the user settled it, having engaged with it or chosen not to; `None` while it waits
     /// in their review.
     pub settled_at: Option<i64>,
+    /// Until when the user snoozed it, in milliseconds: it is out of their review until then,
+    /// and back after on its own. `None` for one never snoozed, or woken since.
+    pub snoozed_until: Option<i64>,
     /// The proposal answering it, and where it stands; both `None` when it has none (a reaction,
     /// or an activity collected before proposals existed). The proposal itself is read on demand.
     pub proposal_id: Option<String>,
@@ -308,6 +339,7 @@ impl Activity {
             tags: tag_names(row)?,
             created_at: row.get("created_at")?,
             settled_at: row.get("settled_at")?,
+            snoozed_until: row.get("snoozed_until")?,
             proposal_id: row.get("proposal_id")?,
             proposal_status: row.get("proposal_status")?,
         })
@@ -638,11 +670,16 @@ impl<'a> Activities<'a> {
     /// the activity the next page starts at; `None` after the last. Paged by an activity rather
     /// than an offset, as `Proposals::page`: `from` keeps its place in the order once settled, so
     /// the next page starts where it should; an unknown `from` gives an empty page.
+    ///
+    /// `shelf` picks those waiting, or those the user snoozed, as they stand at `now`
+    /// (milliseconds): one snoozed until a moment past is waiting again.
     pub fn to_review_page(
         &self,
+        shelf: Shelf,
         importance: Option<Importance>,
         from: Option<&str>,
         limit: u32,
+        now: i64,
     ) -> rusqlite::Result<(Vec<Activity>, Option<String>)> {
         // The order is one key, ascending: the importance's rank, then the time and the row,
         // negated so that newer comes first; comparing it as one row value says what comes from
@@ -654,9 +691,10 @@ impl<'a> Activities<'a> {
             )
         };
         let (order, start) = (key("activities"), key("start"));
+        let shelved = shelf.condition("?4");
         let connection = self.db.connection();
         let mut statement = connection.prepare(&format!(
-            "{SELECT_ACTIVITY} WHERE {TO_REVIEW}
+            "{SELECT_ACTIVITY} WHERE {shelved}
                AND (?3 IS NULL OR {IMPORTANCE} = ?3)
                AND (?1 IS NULL OR ({order}) >= (
                      SELECT {start} FROM activities AS start WHERE start.id = ?1))
@@ -665,7 +703,7 @@ impl<'a> Activities<'a> {
         ))?;
         // One more than the page holds: if it comes back, it is where the next page starts.
         let rows = statement.query_map(
-            params![from, limit.saturating_add(1), importance],
+            params![from, limit.saturating_add(1), importance, now],
             Activity::from_row,
         )?;
         let mut activities = rows.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -678,8 +716,14 @@ impl<'a> Activities<'a> {
     /// How many activities wait for the user's review ([`Self::to_review_page`]) at each level of
     /// importance, the unranked ones with medium, as the review files them: the counts of To
     /// review's sub-tabs, which add up to the Activity tab's. A high, an unranked and a low one
-    /// → `{ high: 1, medium: 1, low: 1 }`.
-    pub fn count_to_review_by_importance(&self) -> rusqlite::Result<ImportanceCounts> {
+    /// → `{ high: 1, medium: 1, low: 1 }`. `shelf` counts those waiting, or those snoozed, at
+    /// `now`, as [`Self::to_review_page`] lists them.
+    pub fn count_to_review_by_importance(
+        &self,
+        shelf: Shelf,
+        now: i64,
+    ) -> rusqlite::Result<ImportanceCounts> {
+        let shelved = shelf.condition("?1");
         self.db.connection().query_row(
             &format!(
                 "SELECT count(*) FILTER (WHERE {IMPORTANCE} = 'high'),
@@ -688,11 +732,32 @@ impl<'a> Activities<'a> {
                  FROM activities
                  JOIN leads ON leads.id = activities.lead_id
                  LEFT JOIN proposals ON proposals.activity_id = activities.id
-                 WHERE {TO_REVIEW}"
+                 WHERE {shelved}"
             ),
-            [],
+            [now],
             ImportanceCounts::from_row,
         )
+    }
+
+    /// Snoozes an activity until `until` (milliseconds), out of the review until then; again on
+    /// one snoozed already moves it. False for an unknown id, or one settled, which is no longer
+    /// in the review to snooze.
+    pub fn snooze(&self, id: &str, until: i64) -> rusqlite::Result<bool> {
+        let changed = self.db.connection().execute(
+            "UPDATE activities SET snoozed_until = ?2 WHERE id = ?1 AND settled_at IS NULL",
+            params![id, until],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Wakes a snoozed activity: back in the review now. False for an unknown id, or one not
+    /// snoozed.
+    pub fn wake(&self, id: &str) -> rusqlite::Result<bool> {
+        let changed = self.db.connection().execute(
+            "UPDATE activities SET snoozed_until = NULL WHERE id = ?1 AND snoozed_until IS NOT NULL",
+            [id],
+        )?;
+        Ok(changed == 1)
     }
 
     /// A lead's activities that have an outcome, besides `except`, newest first (by when the lead
@@ -877,6 +942,9 @@ mod tests {
     use crate::db::Database;
     use crate::models::scrapes::Source;
 
+    // The moment the review is read at in these tests, in milliseconds.
+    const NOW: i64 = 1_792_000_000_000;
+
     // A lead and a scrape of it, ready to record into.
     fn setup(db: &Database, profile: &str) -> (String, String) {
         let run = db.runs().start(None).unwrap();
@@ -1031,7 +1099,7 @@ mod tests {
 
         let order: Vec<String> = db
             .activities()
-            .to_review_page(None, None, 10)
+            .to_review_page(Shelf::Waiting, None, None, 10, NOW)
             .unwrap()
             .0
             .into_iter()
@@ -1052,7 +1120,7 @@ mod tests {
         let of = |importance: Importance| -> Vec<String> {
             let (activities, _) = db
                 .activities()
-                .to_review_page(Some(importance), None, 10)
+                .to_review_page(Shelf::Waiting, Some(importance), None, 10, NOW)
                 .unwrap();
             activities.into_iter().map(|activity| activity.id).collect()
         };
@@ -1065,7 +1133,10 @@ mod tests {
 
         // The same order a page at a time, each from where the one before said.
         let page = |from: Option<&str>| {
-            let (activities, next) = db.activities().to_review_page(None, from, 2).unwrap();
+            let (activities, next) = db
+                .activities()
+                .to_review_page(Shelf::Waiting, None, from, 2, NOW)
+                .unwrap();
             let ids: Vec<String> = activities.into_iter().map(|activity| activity.id).collect();
             (ids, next)
         };
@@ -1097,7 +1168,11 @@ mod tests {
         post(Some(Importance::High));
         post(None);
         post(Some(Importance::Low));
-        let counts = || db.activities().count_to_review_by_importance().unwrap();
+        let counts = || {
+            db.activities()
+                .count_to_review_by_importance(Shelf::Waiting, NOW)
+                .unwrap()
+        };
 
         let expected = ImportanceCounts {
             high: 2,
@@ -1114,6 +1189,62 @@ mod tests {
                 ..expected
             }
         );
+    }
+
+    // Two written posts, one snoozed until an hour from now: it leaves the waiting list and its
+    // counts for the snoozed one; an hour on it waits again on its own; woken, at once.
+    #[test]
+    fn snoozes_an_activity_out_of_the_review_until_its_time() {
+        use crate::models::proposals::fixtures::{get, written_post};
+        use crate::models::proposals::{Action, Reaction};
+
+        let db = Database::open_in_memory().unwrap();
+        let post = || {
+            let proposal = written_post(&db, Reaction::Like, Action::None);
+            get(&db, &proposal).activity_id
+        };
+        let kept = post();
+        let later = post();
+        let hour = 60 * 60 * 1000;
+        let ids = |shelf: Shelf, now: i64| -> Vec<String> {
+            let (activities, _) = db
+                .activities()
+                .to_review_page(shelf, None, None, 10, now)
+                .unwrap();
+            activities.into_iter().map(|activity| activity.id).collect()
+        };
+        let count = |shelf: Shelf, now: i64| {
+            db.activities()
+                .count_to_review_by_importance(shelf, now)
+                .unwrap()
+                .total()
+        };
+
+        assert!(db.activities().snooze(&later, NOW + hour).unwrap());
+        assert_eq!(ids(Shelf::Waiting, NOW), [kept.as_str()]);
+        assert_eq!(ids(Shelf::Snoozed, NOW), [later.as_str()]);
+        assert_eq!(
+            (count(Shelf::Waiting, NOW), count(Shelf::Snoozed, NOW)),
+            (1, 1)
+        );
+        assert_eq!(
+            db.activities().get(&later).unwrap().unwrap().snoozed_until,
+            Some(NOW + hour)
+        );
+
+        // Its time come, it waits again, with nothing done.
+        assert_eq!(ids(Shelf::Waiting, NOW + hour).len(), 2);
+        assert!(ids(Shelf::Snoozed, NOW + hour).is_empty());
+
+        // Woken early: back at once; waking it again changes nothing.
+        assert!(db.activities().wake(&later).unwrap());
+        assert_eq!(ids(Shelf::Waiting, NOW).len(), 2);
+        assert!(!db.activities().wake(&later).unwrap());
+
+        // A settled one is out of the review: nothing to snooze. Nor an unknown one.
+        db.activities().settle(&kept, NOW).unwrap();
+        assert!(!db.activities().snooze(&kept, NOW + hour).unwrap());
+        assert!(!db.activities().snooze("nope", NOW + hour).unwrap());
     }
 
     #[test]
