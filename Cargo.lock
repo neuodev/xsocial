@@ -6463,7 +6463,6 @@ dependencies = [
  "htmd",
  "indoc",
  "keyring",
- "percent-encoding",
  "regex",
  "reqwest",
  "rmcp",
@@ -6507,10 +6506,12 @@ dependencies = [
 name = "xsocial-core"
 version = "0.1.0"
 dependencies = [
+ "percent-encoding",
  "rusqlite",
  "schemars 1.2.2",
  "serde",
  "serde_json",
+ "url",
 ]
 
 [[package]]

@@ -281,6 +281,23 @@ pub async fn revoke(
 
 // --- What the actions share -----------------------------------------------------------------
 
+/// Who is in an org's route: the signed-in user, and their role in the org.
+pub struct Entered {
+    pub user: String,
+    pub role: Role,
+}
+
+/// The signed-in user of `request` and their role in `org`, for a route on the org's data
+/// (leads.rs, tags.rs, notes.rs): a 401 when signed out, a 404 when not a member.
+pub async fn enter(request: &Request, call: &Call<'_>, org: &str) -> Result<Entered, Refusal> {
+    let signed = auth::signed_in(request, call.db, call.now).await?;
+    let role = membership(call, &signed, org).await?;
+    Ok(Entered {
+        user: signed.user,
+        role,
+    })
+}
+
 /// The signed-in user's role in `org`, or a 404 if they aren't a member: as if it didn't exist.
 async fn membership(call: &Call<'_>, signed: &Signed, org: &str) -> Result<Role, Refusal> {
     call.db

@@ -37,6 +37,7 @@ use crate::models::engagements::{
 };
 use crate::models::images::Image;
 use crate::models::leads::{Lead, Seen, canonical_url};
+// The entries of a pasted list of profiles, split as the API splits them (packages/core).
 use crate::models::links::Link;
 use crate::models::messages::{Message, PageRef, Role};
 use crate::models::notes::Note;
@@ -67,6 +68,7 @@ use crate::transcript::{self, Transcript};
 use crate::updates::{self, Update, Updates};
 use crate::{channel, schedule};
 use crate::{priority, profile};
+use xsocial_core::leads::entries;
 
 /// Tells the window to fetch again, after anything it shows has changed.
 pub type Notify = Arc<dyn Fn() + Send + Sync>;
@@ -607,13 +609,6 @@ pub struct RunPage {
 pub struct CheckPage {
     pub scrapes: Vec<Scrape>,
     pub next: Option<String>,
-}
-
-/// The entries of a pasted list: one per line, or separated by spaces or commas, as from a
-/// spreadsheet; blanks left out. `"a, b\n\nc"` → `["a", "b", "c"]`.
-fn entries(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|c: char| c.is_whitespace() || c == ',')
-        .filter(|entry| !entry.is_empty())
 }
 
 impl AppState {

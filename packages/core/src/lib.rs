@@ -11,6 +11,7 @@
 
 pub mod activities;
 pub mod engagements;
+pub mod leads;
 pub mod messages;
 pub mod priority;
 pub mod proposals;
@@ -18,6 +19,7 @@ pub mod runs;
 pub mod schedules;
 pub mod scrapes;
 pub mod settings;
+pub mod tags;
 
 /// The crates `text_enum!` writes its impls with, reached through this crate
 /// (`$crate::__private::serde`), so a crate using the macro needs no imports of its own for it.

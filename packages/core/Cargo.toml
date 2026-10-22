@@ -18,6 +18,10 @@ serde = "1"
 schemars = "1"
 # The desktop's version (desktop/src-tauri/Cargo.toml), which turns on `bundled` there.
 rusqlite = { version = "0.40.2", optional = true }
+# Parse a LinkedIn profile's link, and decode and encode its slug (leads.rs, `canonical_url`);
+# both pure Rust, so they build for WebAssembly. The desktop's versions.
+url = "2.5.8"
+percent-encoding = "2.3.2"
 
 [dev-dependencies]
 # The tests read and write the enums as JSON.

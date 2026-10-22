@@ -127,6 +127,16 @@ pub fn done() -> worker::Result<Response> {
     Ok(Response::empty()?.with_status(204))
 }
 
+/// The query parameter `name` of the request's URL, decoded: `?search=jane%20doe` →
+/// `Some("jane doe")`; `None` when it isn't there.
+pub fn query(request: &Request, name: &str) -> Result<Option<String>, Refusal> {
+    let url = request.url()?;
+    Ok(url
+        .query_pairs()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.into_owned()))
+}
+
 /// The request's JSON body as `T`, or a 400 if it isn't one: not JSON, a field missing, of the
 /// wrong type, or one `T` doesn't take.
 pub async fn body<T: DeserializeOwned>(request: &mut Request) -> Result<T, Refusal> {

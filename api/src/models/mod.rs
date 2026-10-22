@@ -8,10 +8,14 @@
 //! Values cross into D1 as JavaScript values: text, null, and numbers, which are 64-bit floats,
 //! so a timestamp in milliseconds is bound as [`ms`], exact up to 2^53 (the year 287,396).
 
+pub mod blacklist;
 pub mod invitations;
+pub mod leads;
 pub mod members;
+pub mod notes;
 pub mod orgs;
 pub mod sessions;
+pub mod tags;
 pub mod throttles;
 pub mod users;
 
@@ -27,12 +31,24 @@ impl Db {
         Self { d1 }
     }
 
+    pub fn blacklist(&self) -> blacklist::Blacklist<'_> {
+        blacklist::Blacklist { db: self }
+    }
+
     pub fn invitations(&self) -> invitations::Invitations<'_> {
         invitations::Invitations { db: self }
     }
 
+    pub fn leads(&self) -> leads::Leads<'_> {
+        leads::Leads { db: self }
+    }
+
     pub fn members(&self) -> members::Members<'_> {
         members::Members { db: self }
+    }
+
+    pub fn notes(&self) -> notes::Notes<'_> {
+        notes::Notes { db: self }
     }
 
     pub fn orgs(&self) -> orgs::Orgs<'_> {
@@ -41,6 +57,10 @@ impl Db {
 
     pub fn sessions(&self) -> sessions::Sessions<'_> {
         sessions::Sessions { db: self }
+    }
+
+    pub fn tags(&self) -> tags::Tags<'_> {
+        tags::Tags { db: self }
     }
 
     pub fn throttles(&self) -> throttles::Throttles<'_> {
@@ -75,4 +95,9 @@ fn changes(result: &D1Result) -> worker::Result<usize> {
 /// A timestamp, in milliseconds, as D1 takes a number.
 fn ms(value: i64) -> D1Type<'static> {
     D1Type::Real(value as f64)
+}
+
+/// Text that may be missing, as D1 takes it: the text, or null.
+fn optional(value: Option<&str>) -> D1Type<'_> {
+    value.map_or(D1Type::Null, D1Type::Text)
 }

@@ -96,6 +96,10 @@ fn applies_every_migration_to_an_empty_database() {
         "members",
         "invitations",
         "throttles",
+        "leads",
+        "blacklist",
+        "tags",
+        "notes",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -357,4 +361,181 @@ fn throttles_an_email_address_or_an_ip() {
     assert!(add("ip:203.0.113.7").is_ok());
     assert!(add("email:").is_err());
     assert!(add("jane@example.com").is_err());
+}
+
+// --- leads ---------------------------------------------------------------------------------
+
+const JANE_DOE: &str = "https://www.linkedin.com/in/jane-doe";
+
+fn add_lead(db: &Connection, id: &str, org: &str, url: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO leads (id, org_id, owner_id, linkedin_url, created_at, updated_at)
+         VALUES (?1, ?2, 'jane', ?3, 1, 1)",
+        params![id, org, url],
+    )
+}
+
+#[test]
+fn keeps_a_profile_once_per_org() {
+    let db = with_jane_at_acme();
+    add_org(&db, "globex", "Globex").unwrap();
+
+    assert!(add_lead(&db, "a", "acme", JANE_DOE).is_ok());
+    assert!(add_lead(&db, "b", "acme", JANE_DOE).is_err());
+    assert!(
+        add_lead(&db, "c", "globex", JANE_DOE).is_ok(),
+        "another org's"
+    );
+}
+
+#[test]
+fn stores_only_a_canonical_profile_link() {
+    let db = with_jane_at_acme();
+
+    for url in [
+        "https://www.linkedin.com/in/",
+        "linkedin.com/in/jane-doe",
+        "https://www.linkedin.com/company/acme",
+    ] {
+        assert!(add_lead(&db, url, "acme", url).is_err(), "{url}");
+    }
+}
+
+#[test]
+fn refuses_blank_details_and_an_unknown_owner() {
+    let db = with_jane_at_acme();
+    add_lead(&db, "a", "acme", JANE_DOE).unwrap();
+    let set = |column: &str| {
+        db.execute(
+            &format!("UPDATE leads SET {column} = '' WHERE id = 'a'"),
+            [],
+        )
+    };
+
+    for column in ["name", "picture_url", "headline", "location"] {
+        assert!(set(column).is_err(), "{column}");
+    }
+    assert!(
+        db.execute("UPDATE leads SET owner_id = 'nobody' WHERE id = 'a'", [])
+            .is_err()
+    );
+}
+
+#[test]
+fn removes_an_orgs_leads_and_their_notes_with_it() {
+    let db = with_jane_at_acme();
+    add_lead(&db, "a", "acme", JANE_DOE).unwrap();
+    add_note(&db, "n", "acme", "a", "Met at a meetup.").unwrap();
+
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+
+    assert_eq!(count(&db, "leads"), 0);
+    assert_eq!(count(&db, "notes"), 0);
+}
+
+// --- blacklist -----------------------------------------------------------------------------
+
+#[test]
+fn blacklists_a_profile_once_per_org() {
+    let db = with_jane_at_acme();
+    let blacklist = |id: &str, url: &str| {
+        db.execute(
+            "INSERT INTO blacklist (id, org_id, linkedin_url, created_by, created_at)
+             VALUES (?1, 'acme', ?2, 'jane', 1)",
+            params![id, url],
+        )
+    };
+
+    assert!(blacklist("a", JANE_DOE).is_ok());
+    assert!(blacklist("b", JANE_DOE).is_err());
+    assert!(blacklist("c", "jane-doe").is_err());
+}
+
+// --- tags ----------------------------------------------------------------------------------
+
+fn add_tag(
+    db: &Connection,
+    id: &str,
+    name: &str,
+    priority: Option<i64>,
+) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO tags (id, org_id, name, description, priority, created_at, updated_at)
+         VALUES (?1, 'acme', ?2, 'A job they share.', ?3, 1, 1)",
+        params![id, name, priority],
+    )
+}
+
+#[test]
+fn names_a_tag_once_per_org_whatever_its_case() {
+    let db = with_jane_at_acme();
+
+    assert!(add_tag(&db, "a", "Job post", None).is_ok());
+    assert!(add_tag(&db, "b", "JOB POST", None).is_err());
+}
+
+#[test]
+fn takes_a_trimmed_name_of_1_to_40_characters() {
+    let db = with_jane_at_acme();
+
+    assert!(
+        add_tag(&db, "a", &"ع".repeat(40), None).is_ok(),
+        "characters, not bytes"
+    );
+    for name in ["", " Job post", &"x".repeat(41)] {
+        assert!(add_tag(&db, name, name, None).is_err(), "{name:?}");
+    }
+}
+
+#[test]
+fn ranks_no_two_tags_at_one_place() {
+    let db = with_jane_at_acme();
+
+    assert!(add_tag(&db, "a", "Job post", Some(0)).is_ok());
+    assert!(add_tag(&db, "b", "Funding", Some(0)).is_err());
+    assert!(add_tag(&db, "c", "Launch", Some(1)).is_ok());
+    assert!(add_tag(&db, "d", "Event", None).is_ok());
+    assert!(
+        add_tag(&db, "e", "Hiring", None).is_ok(),
+        "any number unranked"
+    );
+    assert!(add_tag(&db, "f", "Award", Some(-1)).is_err());
+}
+
+// --- notes ---------------------------------------------------------------------------------
+
+fn add_note(
+    db: &Connection,
+    id: &str,
+    org: &str,
+    lead: &str,
+    text: &str,
+) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO notes (id, org_id, lead_id, member_id, text, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 'jane', ?4, 1, 1)",
+        params![id, org, lead, text],
+    )
+}
+
+#[test]
+fn writes_a_note_only_on_a_lead_of_its_own_org() {
+    let db = with_jane_at_acme();
+    add_org(&db, "globex", "Globex").unwrap();
+    add_lead(&db, "a", "acme", JANE_DOE).unwrap();
+
+    assert!(add_note(&db, "n", "acme", "a", "Met at a meetup.").is_ok());
+    assert!(add_note(&db, "m", "globex", "a", "Met at a meetup.").is_err());
+    assert!(add_note(&db, "o", "acme", "nobody", "Met at a meetup.").is_err());
+}
+
+#[test]
+fn refuses_a_blank_or_untrimmed_note() {
+    let db = with_jane_at_acme();
+    add_lead(&db, "a", "acme", JANE_DOE).unwrap();
+
+    for text in ["", " ", " Met at a meetup."] {
+        assert!(add_note(&db, text, "acme", "a", text).is_err(), "{text:?}");
+    }
 }

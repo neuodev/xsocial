@@ -21,6 +21,24 @@
 //! POST   /v1/orgs/<org>/invitations           invite: make a code                (admins)
 //! GET    /v1/orgs/<org>/invitations           its open invitations               (admins)
 //! DELETE /v1/orgs/<org>/invitations/<id>      revoke one                         (admins)
+//!
+//! GET    /v1/orgs/<org>/leads                 a page of its leads (?search=&from=&limit=)
+//! POST   /v1/orgs/<org>/leads                 add leads
+//! GET    /v1/orgs/<org>/leads/find            the lead of a profile (?profile=)
+//! POST   /v1/orgs/<org>/leads/remove          remove leads             (one's own, or admins)
+//! GET    /v1/orgs/<org>/leads/<id>            one lead
+//! GET    /v1/orgs/<org>/leads/<id>/notes      a lead's notes
+//! POST   /v1/orgs/<org>/leads/<id>/notes      write a note on it
+//! PUT    /v1/orgs/<org>/notes/<id>            rewrite a note                     (its author)
+//! DELETE /v1/orgs/<org>/notes/<id>            remove a note                      (its author)
+//! GET    /v1/orgs/<org>/blacklist             its blacklisted profiles
+//! POST   /v1/orgs/<org>/blacklist             blacklist profiles
+//! DELETE /v1/orgs/<org>/blacklist             take one off it (?profile=)
+//! GET    /v1/orgs/<org>/tags                  its tags
+//! POST   /v1/orgs/<org>/tags                  add a tag
+//! PUT    /v1/orgs/<org>/tags/priority         rank the tags
+//! PUT    /v1/orgs/<org>/tags/<id>             change a tag
+//! DELETE /v1/orgs/<org>/tags/<id>             remove a tag
 //! ```
 
 use worker::Method;
@@ -46,6 +64,24 @@ pub enum Route<'a> {
     Invite(&'a str),
     Invitations(&'a str),
     Revoke { org: &'a str, invitation: &'a str },
+
+    Leads(&'a str),
+    AddLeads(&'a str),
+    FindLead(&'a str),
+    RemoveLeads(&'a str),
+    Lead { org: &'a str, lead: &'a str },
+    Notes { org: &'a str, lead: &'a str },
+    AddNote { org: &'a str, lead: &'a str },
+    UpdateNote { org: &'a str, note: &'a str },
+    RemoveNote { org: &'a str, note: &'a str },
+    Blacklist(&'a str),
+    AddToBlacklist(&'a str),
+    RemoveFromBlacklist(&'a str),
+    Tags(&'a str),
+    AddTag(&'a str),
+    RankTags(&'a str),
+    UpdateTag { org: &'a str, tag: &'a str },
+    RemoveTag { org: &'a str, tag: &'a str },
 }
 
 /// Where a request goes: an action, or why none.
@@ -95,6 +131,38 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "invitations", invitation] => {
             to(&[(Method::Delete, Route::Revoke { org, invitation })])
         }
+
+        ["v1", "orgs", org, "leads"] => to(&[
+            (Method::Get, Route::Leads(org)),
+            (Method::Post, Route::AddLeads(org)),
+        ]),
+        // Before `leads/<id>`: no lead's id is "find" or "remove".
+        ["v1", "orgs", org, "leads", "find"] => to(&[(Method::Get, Route::FindLead(org))]),
+        ["v1", "orgs", org, "leads", "remove"] => to(&[(Method::Post, Route::RemoveLeads(org))]),
+        ["v1", "orgs", org, "leads", lead] => to(&[(Method::Get, Route::Lead { org, lead })]),
+        ["v1", "orgs", org, "leads", lead, "notes"] => to(&[
+            (Method::Get, Route::Notes { org, lead }),
+            (Method::Post, Route::AddNote { org, lead }),
+        ]),
+        ["v1", "orgs", org, "notes", note] => to(&[
+            (Method::Put, Route::UpdateNote { org, note }),
+            (Method::Delete, Route::RemoveNote { org, note }),
+        ]),
+        ["v1", "orgs", org, "blacklist"] => to(&[
+            (Method::Get, Route::Blacklist(org)),
+            (Method::Post, Route::AddToBlacklist(org)),
+            (Method::Delete, Route::RemoveFromBlacklist(org)),
+        ]),
+        ["v1", "orgs", org, "tags"] => to(&[
+            (Method::Get, Route::Tags(org)),
+            (Method::Post, Route::AddTag(org)),
+        ]),
+        // Before `tags/<id>`: no tag's id is "priority".
+        ["v1", "orgs", org, "tags", "priority"] => to(&[(Method::Put, Route::RankTags(org))]),
+        ["v1", "orgs", org, "tags", tag] => to(&[
+            (Method::Put, Route::UpdateTag { org, tag }),
+            (Method::Delete, Route::RemoveTag { org, tag }),
+        ]),
         _ => Routed::NotFound,
     }
 }
@@ -158,6 +226,82 @@ mod tests {
                     invitation: "i",
                 },
             ),
+            (Method::Get, "/v1/orgs/o/leads", Route::Leads("o")),
+            (Method::Post, "/v1/orgs/o/leads", Route::AddLeads("o")),
+            (Method::Get, "/v1/orgs/o/leads/find", Route::FindLead("o")),
+            (
+                Method::Post,
+                "/v1/orgs/o/leads/remove",
+                Route::RemoveLeads("o"),
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/leads/l",
+                Route::Lead {
+                    org: "o",
+                    lead: "l",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/leads/l/notes",
+                Route::Notes {
+                    org: "o",
+                    lead: "l",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/leads/l/notes",
+                Route::AddNote {
+                    org: "o",
+                    lead: "l",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/notes/n",
+                Route::UpdateNote {
+                    org: "o",
+                    note: "n",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/notes/n",
+                Route::RemoveNote {
+                    org: "o",
+                    note: "n",
+                },
+            ),
+            (Method::Get, "/v1/orgs/o/blacklist", Route::Blacklist("o")),
+            (
+                Method::Post,
+                "/v1/orgs/o/blacklist",
+                Route::AddToBlacklist("o"),
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/blacklist",
+                Route::RemoveFromBlacklist("o"),
+            ),
+            (Method::Get, "/v1/orgs/o/tags", Route::Tags("o")),
+            (Method::Post, "/v1/orgs/o/tags", Route::AddTag("o")),
+            (
+                Method::Put,
+                "/v1/orgs/o/tags/priority",
+                Route::RankTags("o"),
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/tags/t",
+                Route::UpdateTag { org: "o", tag: "t" },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/tags/t",
+                Route::RemoveTag { org: "o", tag: "t" },
+            ),
         ];
 
         for (method, path, expected) in cases {
@@ -180,6 +324,10 @@ mod tests {
             (Method::Delete, "/v1/orgs/o"),
             (Method::Get, "/v1/orgs/o/members/u"),
             (Method::Get, "/v1/orgs/o/invitations/i"),
+            (Method::Delete, "/v1/orgs/o/leads/l"),
+            (Method::Get, "/v1/orgs/o/leads/remove"),
+            (Method::Get, "/v1/orgs/o/tags/priority"),
+            (Method::Get, "/v1/orgs/o/notes/n"),
         ] {
             assert_eq!(
                 route(&method, path),
@@ -198,7 +346,8 @@ mod tests {
             "/v1//me",
             "/v1/sessions/",
             "/v1/orgs//members",
-            "/v1/orgs/o/leads",
+            "/v1/orgs/o/notes",
+            "/v1/orgs/o/leads/l/notes/n",
             "/v1/invitations",
             "/v2/me",
             "/health",

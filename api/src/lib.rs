@@ -13,12 +13,15 @@ mod accounts;
 mod auth;
 mod email;
 mod http;
+mod leads;
 mod models;
+mod notes;
 mod orgs;
 mod password;
 mod random;
 mod routes;
 mod secrets;
+mod tags;
 mod throttle;
 
 /// What every action has to hand: the database, the time the request came in, and the IP it
@@ -77,6 +80,24 @@ async fn answer(
         Route::Invite(org) => orgs::invite(org, request, call).await,
         Route::Invitations(org) => orgs::invitations(org, request, call).await,
         Route::Revoke { org, invitation } => orgs::revoke(org, invitation, request, call).await,
+
+        Route::Leads(org) => leads::list(org, request, call).await,
+        Route::AddLeads(org) => leads::add(org, request, call).await,
+        Route::FindLead(org) => leads::find(org, request, call).await,
+        Route::RemoveLeads(org) => leads::remove(org, request, call).await,
+        Route::Lead { org, lead } => leads::show(org, lead, request, call).await,
+        Route::Notes { org, lead } => notes::list(org, lead, request, call).await,
+        Route::AddNote { org, lead } => notes::add(org, lead, request, call).await,
+        Route::UpdateNote { org, note } => notes::update(org, note, request, call).await,
+        Route::RemoveNote { org, note } => notes::remove(org, note, request, call).await,
+        Route::Blacklist(org) => leads::blacklist(org, request, call).await,
+        Route::AddToBlacklist(org) => leads::add_to_blacklist(org, request, call).await,
+        Route::RemoveFromBlacklist(org) => leads::remove_from_blacklist(org, request, call).await,
+        Route::Tags(org) => tags::list(org, request, call).await,
+        Route::AddTag(org) => tags::add(org, request, call).await,
+        Route::RankTags(org) => tags::rank(org, request, call).await,
+        Route::UpdateTag { org, tag } => tags::update(org, tag, request, call).await,
+        Route::RemoveTag { org, tag } => tags::remove(org, tag, request, call).await,
     }
 }
 

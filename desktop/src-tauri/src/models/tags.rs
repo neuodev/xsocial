@@ -9,9 +9,8 @@ use serde::Serialize;
 
 use crate::db::{Database, new_id, now};
 
-/// The longest tag name, in characters: it shows as a small label on each activity, so a
-/// sentence belongs in its description instead.
-pub const MAX_NAME_CHARS: usize = 40;
+// What a tag's name and description may be, shared with the API (packages/core).
+pub use xsocial_core::tags::check;
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -38,33 +37,6 @@ impl Tag {
             created_at: row.get("created_at")?,
         })
     }
-}
-
-/// Why a tag cannot have this name and description, or `None` when it can. Both are trimmed
-/// first, as they are stored.
-///
-/// | name                 | description               | result                                 |
-/// | -------------------- | ------------------------- | -------------------------------------- |
-/// | `"Job post"`         | `"A job they share."`     | `None`                                 |
-/// | `"  "`               | any                       | `"a tag needs a name"`                 |
-/// | `"Job post"`         | `""`                      | `"a tag needs a description …"`        |
-/// | 41 characters        | any                       | `"a tag's name is at most 40 characters"` |
-pub fn check(name: &str, description: &str) -> Option<String> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Some("a tag needs a name".to_string());
-    }
-    if name.chars().count() > MAX_NAME_CHARS {
-        return Some(format!(
-            "a tag's name is at most {MAX_NAME_CHARS} characters; say more in its description"
-        ));
-    }
-    if description.trim().is_empty() {
-        return Some(
-            "a tag needs a description: what an activity must be about to get it".to_string(),
-        );
-    }
-    None
 }
 
 /// The ids of the tags these names name, in the order given, each name matched whatever its
@@ -290,20 +262,6 @@ mod tests {
 
         db.tags().remove(&job.id).unwrap();
         assert!(tags_of(&db, &post).is_empty());
-    }
-
-    #[test]
-    fn checks_a_name_and_a_description() {
-        assert_eq!(check("Job post", "A job they share."), None);
-        assert_eq!(
-            check("  ", "A job they share."),
-            Some("a tag needs a name".to_string())
-        );
-        assert!(check("Job post", "  ").is_some());
-        assert!(check(&"x".repeat(MAX_NAME_CHARS), "Fine.").is_none());
-        assert!(check(&"x".repeat(MAX_NAME_CHARS + 1), "Fine.").is_some());
-        // Characters, not bytes: 40 Arabic letters are 80 bytes, and fit.
-        assert!(check(&"ع".repeat(MAX_NAME_CHARS), "Fine.").is_none());
     }
 
     #[test]

@@ -1,156 +1,17 @@
 //! The org routes (src/orgs.rs), called over HTTP on the real build (tests/support): creating
 //! an org, joining one with its code, members and their roles, invitations, and every refusal.
 //!
-//! Each test uses its own number `n`: its accounts are made with the invitations seeded for it
-//! ("account-n-a", "account-n-b", …), each a person ("jane-n@example.com", …), who make their own
-//! orgs, so the tests run at once without meeting.
+//! Each test makes its own people and orgs (tests/support/people.rs), so the tests run at once
+//! without meeting.
 
 mod support;
 
 use std::sync::Arc;
 
-use libtest_mimic::{Arguments, Trial};
 use reqwest::{Method, StatusCode};
-use serde_json::{Value, json};
+use serde_json::json;
 
-use support::{Answer, Api, sha256};
-
-const PASSWORD: &str = "correct horse battery";
-
-/// The people a test can make an account for, each with their own seeded invitation.
-const PEOPLE: [&str; 5] = ["jane", "omar", "lina", "sami", "noor"];
-
-/// Far in the future (2100-01-01), for invitations that stay open.
-const OPEN_UNTIL: i64 = 4_102_444_800_000;
-
-/// An account invitation per person per test, "account-n-jane".
-fn seed() -> String {
-    (1..=30)
-        .flat_map(|n| PEOPLE.map(|person| format!("account-{n}-{person}")))
-        .map(|code| {
-            format!(
-                "INSERT INTO invitations (id, code_hash, created_at, expires_at)
-                 VALUES ('{code}', '{}', 0, {OPEN_UNTIL});\n",
-                sha256(&code)
-            )
-        })
-        .collect()
-}
-
-struct Test {
-    api: Arc<Api>,
-    n: u32,
-}
-
-/// Someone signed in.
-struct Person {
-    token: String,
-    id: String,
-}
-
-impl Test {
-    fn ip(&self) -> String {
-        format!("10.1.{}.{}", self.n / 256, self.n % 256)
-    }
-
-    fn call(&self, method: Method, path: &str, token: Option<&str>, body: Option<Value>) -> Answer {
-        self.api.call(method, path, &self.ip(), token, body)
-    }
-
-    /// `person` as `who` calls: `test.by(&jane).post(…)`.
-    fn by<'a>(&'a self, person: &'a Person) -> As<'a> {
-        As { test: self, person }
-    }
-
-    /// Makes `name`'s account with their own invitation, signed in.
-    fn person(&self, name: &str) -> Person {
-        let answer = self.call(
-            Method::POST,
-            "/v1/accounts",
-            None,
-            Some(json!({
-                "code": format!("account-{}-{name}", self.n),
-                "email": format!("{name}-{}@example.com", self.n),
-                "password": PASSWORD,
-                "device": "Mac",
-            })),
-        );
-        assert_eq!(answer.status, StatusCode::CREATED, "{answer:?}");
-        Person {
-            token: text(&answer.body["token"]),
-            id: text(&answer.body["user"]["id"]),
-        }
-    }
-}
-
-/// Calls by one person.
-struct As<'a> {
-    test: &'a Test,
-    person: &'a Person,
-}
-
-impl As<'_> {
-    fn get(&self, path: &str) -> Answer {
-        self.test
-            .call(Method::GET, path, Some(&self.person.token), None)
-    }
-
-    fn post(&self, path: &str, body: Value) -> Answer {
-        self.test
-            .call(Method::POST, path, Some(&self.person.token), Some(body))
-    }
-
-    fn put(&self, path: &str, body: Value) -> Answer {
-        self.test
-            .call(Method::PUT, path, Some(&self.person.token), Some(body))
-    }
-
-    fn delete(&self, path: &str) -> Answer {
-        self.test
-            .call(Method::DELETE, path, Some(&self.person.token), None)
-    }
-
-    /// Creates the org `name`, and its id.
-    fn org(&self, name: &str) -> String {
-        let answer = self.post("/v1/orgs", json!({ "name": name }));
-        assert_eq!(answer.status, StatusCode::CREATED, "{answer:?}");
-        text(&answer.body["id"])
-    }
-
-    /// Makes an invitation to `org` with `role`, and its code.
-    fn invite(&self, org: &str, role: &str) -> String {
-        let answer = self.post(
-            &format!("/v1/orgs/{org}/invitations"),
-            json!({ "role": role }),
-        );
-        assert_eq!(answer.status, StatusCode::CREATED, "{answer:?}");
-        text(&answer.body["code"])
-    }
-
-    /// Joins with `code`.
-    fn join(&self, code: &str) -> Answer {
-        self.post("/v1/invitations/accept", json!({ "code": code }))
-    }
-
-    /// The roles of `org`'s members, by user id.
-    fn roles(&self, org: &str) -> Vec<(String, String)> {
-        let answer = self.get(&format!("/v1/orgs/{org}/members"));
-        assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
-        answer.body["members"]
-            .as_array()
-            .expect("a list of members")
-            .iter()
-            .map(|member| (text(&member["userId"]), text(&member["role"])))
-            .collect()
-    }
-}
-
-fn text(value: &Value) -> String {
-    value
-        .as_str()
-        .unwrap_or_else(|| panic!("not text: {value}"))
-        .to_string()
-}
+use support::people::{PASSWORD, Person, Test, text};
 
 // --- Creating an org ------------------------------------------------------------------------
 
@@ -565,57 +426,27 @@ fn removes_members_and_lets_them_leave(test: &Test) {
     );
 }
 
-/// One test, run with its own [`Test`].
-type Run = fn(&Test);
-
-/// Each test function with its name, written once: `tests![signs_out]` →
-/// `[("signs_out", signs_out)]`.
-macro_rules! tests {
-    ($($test:ident),+ $(,)?) => {
-        [$((stringify!($test), $test as Run)),+]
-    };
-}
-
 fn main() {
-    let arguments = Arguments::from_args();
-    let api = Arc::new(Api::start(&seed()));
-
-    let tests = tests![
-        creates_an_org_its_creator_administers,
-        refuses_a_blank_or_long_org_name,
-        needs_a_session_for_every_org_action,
-        joins_an_org_with_its_code_shown_once,
-        creates_an_account_in_the_org_with_its_code,
-        uses_an_orgs_code_once,
-        lets_one_person_join_however_close_together_a_code_is_used,
-        refuses_joining_twice_and_keeps_the_code,
-        refuses_an_account_code_to_join_with,
-        refuses_an_unknown_code,
-        lists_and_revokes_open_invitations,
-        refuses_a_role_that_does_not_exist,
-        hides_an_org_from_those_outside_it,
-        keeps_admins_actions_to_admins,
-        changes_roles_but_always_keeps_an_admin,
-        never_loses_its_last_admin_however_close_together,
-        removes_members_and_lets_them_leave,
-    ];
-    let trials = tests
-        .into_iter()
-        .zip(1..)
-        .map(|((name, run), n)| {
-            let test = Test {
-                api: Arc::clone(&api),
-                n,
-            };
-            Trial::test(name, move || {
-                run(&test);
-                Ok(())
-            })
-        })
-        .collect();
-
-    let conclusion = libtest_mimic::run(&arguments, trials);
-    // Stop wrangler before exiting: `exit` skips destructors.
-    drop(api);
-    conclusion.exit();
+    support::people::run(
+        1,
+        &tests![
+            creates_an_org_its_creator_administers,
+            refuses_a_blank_or_long_org_name,
+            needs_a_session_for_every_org_action,
+            joins_an_org_with_its_code_shown_once,
+            creates_an_account_in_the_org_with_its_code,
+            uses_an_orgs_code_once,
+            lets_one_person_join_however_close_together_a_code_is_used,
+            refuses_joining_twice_and_keeps_the_code,
+            refuses_an_account_code_to_join_with,
+            refuses_an_unknown_code,
+            lists_and_revokes_open_invitations,
+            refuses_a_role_that_does_not_exist,
+            hides_an_org_from_those_outside_it,
+            keeps_admins_actions_to_admins,
+            changes_roles_but_always_keeps_an_admin,
+            never_loses_its_last_admin_however_close_together,
+            removes_members_and_lets_them_leave,
+        ],
+    );
 }
