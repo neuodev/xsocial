@@ -52,9 +52,10 @@ org:
 - **Each device keeps** what only means something on it: the knowledge folders (absolute paths),
   launch at login, the window's place on the screen.
 
-Clerk's two org roles map to what a member may do. **Admins** set the org's secrets and budget,
+Each member has one of two roles in the org. **Admins** set the org's secrets and budget,
 invite and remove members, and reassign leads. **Members** add leads (which they then own),
-review and engage on their own, and change their own settings.
+review and engage on their own, and change their own settings. Whoever creates an org is its
+first admin; an org always keeps at least one.
 
 ### Where each table goes
 
@@ -88,42 +89,62 @@ publisher now runs there.
 
 ## 3. Signing in
 
-Clerk handles identity. Only email sign-up and sign-in are allowed, no Google or other social
-connections.
+The API is its own identity provider: accounts, passwords, sessions, orgs and invitations are
+tables in D1, with no third party. An account is an email address and a password. No email is
+ever sent: addresses are not verified, and there is no "forgot password" (see §7).
 
-The sign-in screens are our own, in the window, built from `@xsocial/ui` per DESIGN.md: sign
-up (email, password, then the 6-digit code Clerk emails to verify the address), sign in, reset a
-forgotten password (code by email, then a new password), sign out. Behind them, Rust talks to
-Clerk's **Frontend API in its native mode** (`_is_native=true`, the client token in an
-`Authorization` header instead of a cookie), the same API Clerk's iOS and Android SDKs use. The
-window sends what the user typed to a command and gets back only "done", "needs a code" or an
-error. Passwords and tokens never stay in the webview.
+**Accounts are by invitation only.** Since an unverified address proves nothing, nobody can sign
+up on their own; an account is created only by accepting an **invitation code**:
 
-- **The client token** (long-lived, identifies this app's Clerk client and its sessions) is kept
-  in the operating system's credential store (macOS Keychain, Windows Credential Manager), one
-  entry per channel, never in a file or in the database.
-- **The session token** (a JWT that lives about a minute) is minted from it on demand and sent to
-  the API on every request as `Authorization: Bearer …`. Its claims carry the user's id and the
-  active org's id and role.
-- **The API verifies it without calling Clerk:** the signature against Clerk's published keys
-  (JWKS, cached), the expiry, the issuer, and the authorised party. The org in the token is the
-  org the request acts in; nothing in the request body can name another.
+- **An org's invitation**, made by one of its admins with the role to join as: whoever accepts it
+  joins that org. Someone who already has an account accepts it while signed in; someone new
+  accepts it by creating their account with it (email, password, code).
+- **An account invitation**, with no org, made by us: whoever accepts it creates an account, then
+  their first org, whose admin they are. It is how today's users, and anyone starting a new org,
+  come in. A small script makes one (`scripts/invite.sh`, stage 4): it generates the code,
+  stores its hash in D1 with `wrangler d1 execute`, and prints the code.
 
-**Switching orgs** sets the session's active org at Clerk and mints a new token. **Creating an
-org**, inviting by email and removing members go through the API, which calls Clerk's Backend
-API with our secret key and keeps a copy of orgs and members in D1. Leads need that copy, so
-their `owner_id` can reference a member. Clerk's webhooks (signed, verified by the API) keep
-the copy in step when something changes in Clerk itself, such as an invitation accepted from
-the email. Every user must belong to an org, so the first sign-in offers to create one.
+A code is 128 random bits, shown as a short string to copy, and sent however the admin likes
+(chat, in person). It works once, expires after 7 days, and is stored only as its SHA-256 hash, so
+a leaked database holds no usable code. An admin can list and revoke the open ones.
 
-**Clerk dashboard settings** (by hand, once per Clerk instance, dev and prod):
+**Passwords** are hashed with **Argon2id** (the `argon2` crate, pure Rust, built for wasm) at
+OWASP's parameters (19 MiB of memory, 2 passes), each with its own random salt, stored in the
+PHC string format, which records the parameters, so they can be raised later and older hashes
+upgraded at the next sign-in. A password is 12 to 128 characters. Hashing costs tens of
+milliseconds of CPU, more than the Workers free plan allows a request (10 ms), so the API runs on
+**Workers Paid**.
 
-- Email address required, sign-in with email + password, email verification code on.
-- All social connections off. Phone and username off.
-- Native API on (Configure → Native applications), or every native request is refused.
-- Organizations on, members may create orgs, membership required.
-- Bot protection on sign-up off, as it needs a browser CAPTCHA; we rate-limit sign-ups instead.
-- Session token: the default claims, which include the active org (`o.id`, `o.rol`).
+- **Signing in** answers the same "email or password is incorrect" whether the address is
+  unknown or the password wrong, and spends the same time on both (an unknown address is hashed
+  against a dummy hash), so the API never tells which addresses have accounts.
+- **Failed attempts are throttled** per address and per IP, so a password can't be guessed
+  online: after a few failures in a row, further attempts wait.
+
+**Sessions** are opaque tokens: 256 random bits, given to the desktop once, at sign-in, and stored
+in D1 only as their SHA-256 hash, with the device's name and when they were last used.
+
+- The desktop keeps its token in the operating system's credential store (macOS Keychain, Windows
+  Credential Manager), one entry per channel, never in a file, in the database or in the webview.
+- It sends it on every request as `Authorization: Bearer …`. The API looks up its hash, refuses an
+  expired or revoked one (401), and slides its expiry: a session ends after 90 days unused.
+- Signing out deletes the session. Changing one's password ends every other session. A user can
+  see their sessions (which devices, last used) and end any.
+- A token is not a JWT on purpose: every request is checked against D1 anyway (membership,
+  roles), so a signature would save nothing, and a row can be revoked at once, which a signed
+  token can't.
+
+**The org a request acts in is in its path**, `/v1/orgs/<org>/…`. The API checks that the
+session's user is a member of that org on every request, and reads the role from the
+membership, never from the request. **Switching orgs** is the desktop asking in another org's
+path; it remembers the last one per device. **Creating an org** is open to any signed-in user,
+who becomes its admin.
+
+The screens are our own, in the window, built from `@xsocial/ui` per DESIGN.md: sign in, create
+an account with a code, join an org with a code, create an org, the org switcher, and, for
+admins, Members (the members, their roles, invitations to make and revoke) in Settings. The window
+sends what the user typed to a command and gets back only "done" or an error. Passwords and
+tokens never stay in the webview.
 
 ## 4. The API
 
@@ -163,9 +184,12 @@ the email. Every user must belong to an org, so the first sign-in offers to crea
   expiry. A desktop that crashes leaves an expired lease, which the next claim (or the `Org`
   alarm) takes over or fails, so two desktops in one org never run the same 8am slot or write
   the same proposal.
-- **Routes** are JSON under `/v1/…`, one per `AppState` action. A route reads the org and member
-  from the verified token and refuses (403) anything not theirs: another org's row, or another
-  member's chat or engagements.
+- **Routes** are JSON under `/v1/…`, one per `AppState` action; an org's data under
+  `/v1/orgs/<org>/…`. A route reads the user from the session and their role from their
+  membership of the org in the path (§3), and refuses anything not theirs: no session or an
+  expired one (401), an org they are not a member of, another org's row, another member's chat
+  or engagements, or an admin's action by a member (403). An org's data that isn't theirs
+  answers 404, as if it didn't exist, so ids can't be probed.
 
 ### The desktop's long work, against the API
 
@@ -255,7 +279,7 @@ secrets only if the org has none yet.
 
 ## 6. Stages
 
-Each stage builds, passes its checks and is reviewed on its own. The API stages (2–4, 6–8)
+Each stage builds, passes its checks and is reviewed on its own. The API stages (2–5, 7–8)
 can merge to `main` as they go: no released app talks to the API until stage 10. The desktop
 keeps its local database through stage 9. Stage 10 switches it over and ships with the import
 (stage 9) in one release, so every user who updates is offered the move at once.
@@ -276,17 +300,21 @@ keeps its local database through stage 9. Stage 10 switches it over and ships wi
    pure rules stay on the desktop for now: they read the models' row types, which stage 4
    reshapes for D1, so each moves to `core` with the domain (stages 7–8) that first needs it on
    the API, with the clock and time zone passed in.
-4. **Schema and auth in the API.**
-   - The D1 schema, org-scoped.
-   - Clerk token verification (JWKS), the request's org, member and role, and the
-     orgs/members copy kept by Clerk's webhooks.
-   - Tests for every refusal.
-5. **Signing in on the desktop.**
-   - The Clerk Frontend API client in Rust, and the client token in the OS credential store.
-   - Sign up, verify, sign in, reset and sign out screens.
+4. **Accounts in the API.**
+   - The D1 binding (`xsocial`) and the first migration: users, sessions, orgs, members and
+     invitations.
+   - Argon2id passwords, sessions, throttling, and the routes to accept an invitation, sign in,
+     sign out, list and end sessions, and change one's password.
+   - `scripts/invite.sh` for account invitations.
+   - Tests for every refusal, against a local D1.
+5. **Orgs in the API.** Create an org, list one's orgs, the members and their roles, invite
+   (make, list, revoke codes), join with a code, change a role, remove a member; and the
+   membership check every `/v1/orgs/<org>/…` route goes through.
+6. **Signing in and orgs on the desktop.**
+   - The API client in Rust, with the session token in the OS credential store.
+   - The screens: sign in, create an account with a code, join or create an org, the org
+     switcher, Members in Settings, sign out.
    - The app still runs on its local database; signing in only proves who you are.
-6. **Orgs.** Create, switch, invite and remove, in the API (Clerk's Backend API) and in the
-   window: the org switcher, and a Members page in Settings.
 7. **The data routes, domain by domain**, each with its tests against a local D1:
    leads, blocklist, tags and notes; runs, scrapes and activities (collection ingest);
    proposals and the writer's protocol; review; engagements, responses, profile views and refs;
@@ -305,6 +333,12 @@ keeps its local database through stage 9. Stage 10 switches it over and ships wi
 
 ## 7. Open questions
 
+- **A forgotten password.** With no emails, a user can't reset their own. Proposal: we reset it
+  by hand, with a script like `scripts/invite.sh` that makes a one-time reset code for that
+  account, after checking with them who they are; using it sets a new password and ends their
+  sessions. Until then, a forgotten password locks the account.
+- **The Workers Paid plan** ($5 a month) is needed for Argon2id (§3), and should be on before
+  stage 4 is deployed; `wrangler dev` runs without it.
 - **A member leaves the org.** Their leads need a new owner. Proposal: until an admin reassigns
   them, they go to the admin who removed the member, and their open schedules are cancelled.
 - **An extension visit adds a lead the org already has under another owner.** Proposal: the
