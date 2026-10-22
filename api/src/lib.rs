@@ -11,6 +11,7 @@ use crate::routes::{Route, Routed};
 
 mod accounts;
 mod auth;
+mod cipher;
 mod collection;
 mod email;
 mod engagements;
@@ -26,6 +27,7 @@ mod refs;
 mod review;
 mod routes;
 mod secrets;
+mod settings;
 mod tags;
 mod throttle;
 mod views;
@@ -38,6 +40,9 @@ pub struct Call<'a> {
     pub files: &'a Bucket,
     pub now: i64,
     pub ip: Option<String>,
+    /// The key the org's secrets are sealed under (src/cipher.rs): the Worker secret
+    /// `SECRETS_KEY`; `None` where it isn't set, which only the routes on secrets refuse.
+    pub secrets_key: Option<String>,
 }
 
 /// Answers one request.
@@ -57,6 +62,7 @@ async fn fetch(mut request: Request, env: Env, _context: Context) -> Result<Resp
         files: &files,
         now: now(),
         ip: request.headers().get("CF-Connecting-IP")?,
+        secrets_key: env.secret("SECRETS_KEY").ok().map(|key| key.to_string()),
     };
     match answer(route, &mut request, &call).await {
         Ok(response) => Ok(response),
@@ -182,6 +188,16 @@ async fn answer(
         Route::RefsAmong(org) => refs::among(org, request, call).await,
         Route::NoteRef { org, saved } => refs::note(org, saved, request, call).await,
         Route::RemoveRef { org, saved } => refs::remove(org, saved, request, call).await,
+
+        Route::OrgSettings(org) => settings::org(org, request, call).await,
+        Route::SetOrgSettings(org) => settings::set_org(org, request, call).await,
+        Route::SetSecret { org, secret } => settings::set_secret(org, secret, request, call).await,
+        Route::ClearSecret { org, secret } => {
+            settings::clear_secret(org, secret, request, call).await
+        }
+        Route::RevealSecret { org, secret } => settings::reveal(org, secret, request, call).await,
+        Route::MemberSettings(org) => settings::member(org, request, call).await,
+        Route::SetMemberSettings(org) => settings::set_member(org, request, call).await,
     }
 }
 

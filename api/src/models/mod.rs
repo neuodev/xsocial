@@ -22,6 +22,7 @@ pub mod responses;
 pub mod runs;
 pub mod scrapes;
 pub mod sessions;
+pub mod settings;
 pub mod tags;
 pub mod throttles;
 pub mod users;
@@ -45,6 +46,10 @@ impl Db {
 
     pub fn engagements(&self) -> engagements::Engagements<'_> {
         engagements::Engagements { db: self }
+    }
+
+    pub fn settings(&self) -> settings::Settings<'_> {
+        settings::Settings { db: self }
     }
 
     pub fn refs(&self) -> refs::Refs<'_> {

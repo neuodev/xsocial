@@ -90,6 +90,14 @@
 //! POST   /v1/orgs/<org>/refs/among            the refs among a page's posts
 //! PUT    /v1/orgs/<org>/refs/<id>/note        note a ref
 //! DELETE /v1/orgs/<org>/refs/<id>             forget a ref
+//!
+//! GET    /v1/orgs/<org>/settings              its settings, its secrets' hints
+//! PUT    /v1/orgs/<org>/settings              change them                        (admins)
+//! PUT    /v1/orgs/<org>/secrets/<name>        set a secret                       (admins)
+//! DELETE /v1/orgs/<org>/secrets/<name>        clear one                          (admins)
+//! GET    /v1/orgs/<org>/secrets/apify-token   the Apify token, for a collection
+//! GET    /v1/orgs/<org>/me/settings           one's own settings in it
+//! PUT    /v1/orgs/<org>/me/settings           change them
 //! ```
 
 use worker::Method;
@@ -184,6 +192,14 @@ pub enum Route<'a> {
     RefsAmong(&'a str),
     NoteRef { org: &'a str, saved: &'a str },
     RemoveRef { org: &'a str, saved: &'a str },
+
+    OrgSettings(&'a str),
+    SetOrgSettings(&'a str),
+    SetSecret { org: &'a str, secret: &'a str },
+    ClearSecret { org: &'a str, secret: &'a str },
+    RevealSecret { org: &'a str, secret: &'a str },
+    MemberSettings(&'a str),
+    SetMemberSettings(&'a str),
 }
 
 /// Where a request goes: an action, or why none.
@@ -381,6 +397,20 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "refs", saved, "note"] => {
             to(&[(Method::Put, Route::NoteRef { org, saved })])
         }
+
+        ["v1", "orgs", org, "settings"] => to(&[
+            (Method::Get, Route::OrgSettings(org)),
+            (Method::Put, Route::SetOrgSettings(org)),
+        ]),
+        ["v1", "orgs", org, "secrets", secret] => to(&[
+            (Method::Put, Route::SetSecret { org, secret }),
+            (Method::Delete, Route::ClearSecret { org, secret }),
+            (Method::Get, Route::RevealSecret { org, secret }),
+        ]),
+        ["v1", "orgs", org, "me", "settings"] => to(&[
+            (Method::Get, Route::MemberSettings(org)),
+            (Method::Put, Route::SetMemberSettings(org)),
+        ]),
         _ => Routed::NotFound,
     }
 }
@@ -771,6 +801,46 @@ mod tests {
                     org: "o",
                     saved: "r",
                 },
+            ),
+            (Method::Get, "/v1/orgs/o/settings", Route::OrgSettings("o")),
+            (
+                Method::Put,
+                "/v1/orgs/o/settings",
+                Route::SetOrgSettings("o"),
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/secrets/s",
+                Route::SetSecret {
+                    org: "o",
+                    secret: "s",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/secrets/s",
+                Route::ClearSecret {
+                    org: "o",
+                    secret: "s",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/secrets/s",
+                Route::RevealSecret {
+                    org: "o",
+                    secret: "s",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/me/settings",
+                Route::MemberSettings("o"),
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/me/settings",
+                Route::SetMemberSettings("o"),
             ),
         ];
 

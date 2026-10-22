@@ -39,6 +39,11 @@ argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "pa
 # SHA-256, of the session tokens and invitation codes kept (src/secrets.rs). WebCrypto has it,
 # but only as a promise; this is synchronous, small, and the desktop's lockfile already has it.
 sha2 = "0.10.9"
+# The org's secrets (its Apify token and Publora key) encrypted at rest with AES-256-GCM
+# (src/cipher.rs), as docs/cloud.md asks. Pure Rust, so it builds for wasm and is tested natively;
+# Workers' WebCrypto has AES-GCM, but only through promises and JavaScript glue workers-rs doesn't
+# wrap. Without its default `getrandom`: each nonce comes from src/random.rs.
+aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
 # Tokens and codes written as URL-safe text (src/secrets.rs); the desktop's version.
 base64 = "0.23.1"
 # Ids: random UUIDs (src/random.rs), from bytes we draw ourselves; no randomness of its own.
@@ -99,6 +104,10 @@ harness = false
 
 [[test]]
 name = "refs"
+harness = false
+
+[[test]]
+name = "settings"
 harness = false
 
 # It is built with the `api` profile (size over speed, not stripped), in the workspace's

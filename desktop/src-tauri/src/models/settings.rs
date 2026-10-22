@@ -2,8 +2,6 @@
 //! never handle the raw key or its text value.
 
 use rusqlite::{OptionalExtension, params};
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
 
 use crate::db::Database;
 use crate::models::activities::Importance;
@@ -53,34 +51,6 @@ text_enum!(Setting {
     RunBudget => "run-budget",
 });
 
-/// What the user said each level of importance means, which Claude follows to rank each activity
-/// (src/engagement.rs); `None` for a level they did not describe. Sent to and from the window as
-/// `{ "high": "A lead's launch or funding.", "medium": null, "low": "Job posts." }`.
-///
-/// Medium needs no description: an activity that fits neither high nor low is medium anyway.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ImportanceLevels {
-    /// What makes a post or comment matter most: "A lead announcing a new role, funding or a
-    /// launch".
-    pub high: Option<String>,
-    /// Optional: what fits neither high nor low is medium anyway.
-    pub medium: Option<String>,
-    /// What matters least: "Job posts, hiring announcements and event promotions".
-    pub low: Option<String>,
-}
-
-impl ImportanceLevels {
-    /// What `level` means, as the user described it; `None` when they did not.
-    pub fn of(&self, level: Importance) -> Option<&str> {
-        match level {
-            Importance::High => self.high.as_deref(),
-            Importance::Medium => self.medium.as_deref(),
-            Importance::Low => self.low.as_deref(),
-        }
-    }
-}
-
 // The setting holding what a level of importance means.
 fn importance_key(level: Importance) -> Setting {
     match level {
@@ -90,9 +60,13 @@ fn importance_key(level: Importance) -> Setting {
     }
 }
 
-// The Claude model the AI engine answers with, and how much it thinks before it answers, shared
-// with the API (packages/core).
-pub use xsocial_core::settings::{Effort, Model};
+// What the settings' values are and the rules they are checked by, shared with the API
+// (packages/core): the Claude model the AI engine answers with and how much it thinks, what each
+// level of importance means, the run budget's and the daily limit's bounds, and a secret's hint.
+pub use xsocial_core::settings::{
+    DEFAULT_RUN_BUDGET_CENTS, Effort, ImportanceLevels, Model, check_apify_token,
+    check_daily_limit, check_run_budget, hint,
+};
 
 /// The model and the thinking level every run of the AI engine uses: the proposals it writes
 /// and the agent's chats alike.
@@ -101,21 +75,6 @@ pub struct Engine {
     pub model: Model,
     pub effort: Effort,
 }
-
-/// The most proposals of one lead the user may let go out a day.
-pub const MAX_DAILY_LIMIT: u32 = 50;
-
-/// What one run may spend on Apify until the user sets another run budget, in US cents: $1.00.
-/// Checking a lead costs $0.001 when it posted nothing new and $0.002 a post, so $1.00 checks
-/// about 950 quiet leads, or fewer with posts.
-pub const DEFAULT_RUN_BUDGET_CENTS: u32 = 100;
-
-/// The smallest run budget the user may set, in cents: $0.10, about 95 checks.
-pub const MIN_RUN_BUDGET_CENTS: u32 = 10;
-
-/// The largest run budget the user may set, in cents: $50.00, so a typo (5000 for 50.00) cannot
-/// spend a month's credit in one run.
-pub const MAX_RUN_BUDGET_CENTS: u32 = 5_000;
 
 pub struct Settings<'a> {
     db: &'a Database,
@@ -409,99 +368,9 @@ impl<'a> Settings<'a> {
     }
 }
 
-/// Why `cents` cannot be the run budget, or `None` when it can.
-///
-/// | cents | result                  |
-/// | ----- | ----------------------- |
-/// | 100   | `None`                  |
-/// | 9     | at least $0.10 a run    |
-/// | 5001  | at most $50.00 a run    |
-pub fn check_run_budget(cents: u32) -> Option<String> {
-    if cents < MIN_RUN_BUDGET_CENTS {
-        return Some(format!(
-            "the run budget is at least {} a run",
-            dollars(MIN_RUN_BUDGET_CENTS)
-        ));
-    }
-    if cents > MAX_RUN_BUDGET_CENTS {
-        return Some(format!(
-            "the run budget is at most {} a run",
-            dollars(MAX_RUN_BUDGET_CENTS)
-        ));
-    }
-    None
-}
-
-// Cents as dollars, for a message: 10 → "$0.10", 5000 → "$50.00".
-fn dollars(cents: u32) -> String {
-    format!("${}.{:02}", cents / 100, cents % 100)
-}
-
-/// Why `limit` cannot be the most proposals per lead a day, or `None` when it can.
-///
-/// | limit | result         |
-/// | ----- | -------------- |
-/// | 3     | `None`         |
-/// | 0     | at least 1     |
-/// | 51    | at most 50     |
-pub fn check_daily_limit(limit: u32) -> Option<String> {
-    if limit == 0 {
-        return Some("the limit is at least 1 a day: turn it off for no limit".to_string());
-    }
-    if limit > MAX_DAILY_LIMIT {
-        return Some(format!(
-            "the limit is at most {MAX_DAILY_LIMIT} a day per person"
-        ));
-    }
-    None
-}
-
-/// Why `token` cannot be an Apify API token, or `None` when it could be. Only what is plainly
-/// something else is refused: older Apify tokens do not all start with `apify_api_`, so the
-/// prefix is not required.
-///
-/// | token                                            | result                             |
-/// | ------------------------------------------------ | ---------------------------------- |
-/// | `apify_api_4bWnbAWuXzYqZfC1aBcD2eFgH3iJkL5mNoP6` | `None`                             |
-/// | `  apify_api_4bWn  ` (spaces around)             | `None`: they are trimmed on saving |
-/// | `https://www.linkedin.com/in/jane-doe`           | looks like a link                  |
-/// | `apify api 4bWn`                                 | has spaces in it                   |
-pub fn check_apify_token(token: &str) -> Option<&'static str> {
-    let token = token.trim();
-    if token.contains("://") || token.starts_with("www.") {
-        return Some("that looks like a link, not an Apify API token");
-    }
-    if token.chars().any(char::is_whitespace) {
-        return Some("an Apify API token has no spaces in it");
-    }
-    None
-}
-
-/// A secret with its middle hidden: the first 12 and last 4 characters, enough to tell two
-/// tokens apart and nowhere near enough to use one. A short secret shows only its end, so the
-/// visible part never adds up to most of it.
-///
-/// | secret                                            | hint               |
-/// | ------------------------------------------------- | ------------------ |
-/// | `apify_api_4bWnbAWuXzYqZfC1aBcD2eFgH3iJkL5mNoP6`  | `apify_api_4b…NoP6`|
-/// | `short-secret-123` (16 characters or fewer)       | `…-123`            |
-/// | `abc`                                             | `…`                |
-pub fn hint(secret: &str) -> String {
-    let chars: Vec<char> = secret.chars().collect();
-    let end: String = chars.iter().skip(chars.len().saturating_sub(4)).collect();
-    if chars.len() <= 4 {
-        return "…".to_string();
-    }
-    if chars.len() <= 16 {
-        return format!("…{end}");
-    }
-    let start: String = chars.iter().take(12).collect();
-    format!("{start}…{end}")
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{check_apify_token, check_daily_limit, check_run_budget, hint};
+    use super::check_daily_limit;
     use crate::db::Database;
 
     // Nothing described at first; saved trimmed, all three at once; a blank one clears its own.
@@ -639,30 +508,6 @@ mod tests {
     }
 
     #[test]
-    fn refuses_what_is_plainly_not_an_apify_token() {
-        assert_eq!(
-            check_apify_token("apify_api_4bWnbAWuXzYqZfC1aBcD2eFgH3iJkL5mNoP6"),
-            None
-        );
-        assert_eq!(check_apify_token("  4bWnbAWuXzYqZfC1  "), None);
-        assert_eq!(check_apify_token(""), None);
-        assert!(check_apify_token("https://www.linkedin.com/in/jane-doe").is_some());
-        assert!(check_apify_token("www.linkedin.com/in/jane-doe").is_some());
-        assert!(check_apify_token("apify api 4bWn").is_some());
-    }
-
-    #[test]
-    fn hides_the_middle_of_a_secret() {
-        assert_eq!(
-            hint("apify_api_4bWnbAWuXzYqZfC1aBcD2eFgH3iJkL5mNoP6"),
-            "apify_api_4b…NoP6"
-        );
-        assert_eq!(hint("short-secret-123"), "…-123");
-        assert_eq!(hint("abcd"), "…");
-        assert_eq!(hint(""), "…");
-    }
-
-    #[test]
     fn hints_at_the_saved_apify_token_only() {
         let db = Database::open_in_memory().unwrap();
         assert_eq!(db.settings().apify_token_hint().unwrap(), None);
@@ -753,20 +598,5 @@ mod tests {
 
         db.settings().set_run_budget_cents(350).unwrap();
         assert_eq!(db.settings().run_budget_cents().unwrap(), 350);
-    }
-
-    #[test]
-    fn refuses_a_run_budget_out_of_bounds() {
-        assert_eq!(check_run_budget(100), None);
-        assert_eq!(check_run_budget(10), None);
-        assert_eq!(check_run_budget(5_000), None);
-        assert_eq!(
-            check_run_budget(9).as_deref(),
-            Some("the run budget is at least $0.10 a run")
-        );
-        assert_eq!(
-            check_run_budget(5_001).as_deref(),
-            Some("the run budget is at most $50.00 a run")
-        );
     }
 }

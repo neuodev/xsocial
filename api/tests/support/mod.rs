@@ -17,6 +17,9 @@
 pub mod collected;
 pub mod people;
 
+/// The key the tests' API seals the org's secrets under: base64 of 32 bytes, used nowhere else.
+pub const SECRETS_KEY: &str = "dGVzdHMtb25seS1rZXkteHNvY2lhbC1zZWNyZXRzISE=";
+
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -105,6 +108,9 @@ impl Api {
                 &port,
             ])
             .args(["--inspector-port", &inspector, "--persist-to", persist])
+            // The key the org's secrets are sealed under (src/cipher.rs), as the deployed Worker
+            // has it from `wrangler secret put`: a test's own, base64 of 32 bytes.
+            .args(["--var", &format!("SECRETS_KEY:{SECRETS_KEY}")])
             .args([
                 "--log-level",
                 "error",

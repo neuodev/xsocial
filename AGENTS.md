@@ -72,7 +72,9 @@ commit scope.
   clean. `pnpm api migrate:local` migrates the local D1 and `pnpm api dev` serves it through
   wrangler; `pnpm api migrate:remote` migrates the deployed D1 and `pnpm api deploy` ships it.
   `pnpm api clean` removes everything the API keeps locally: its build, its tools, its local
-  D1, and its compiled crate.
+  D1, and its compiled crate. Its secrets (`SECRETS_KEY`, which seals the org's secrets:
+  `src/cipher.rs`) are set with `wrangler secret put`, and locally in `api/.dev.vars` (copy
+  `.dev.vars.example`).
 - `core` (`packages/core`): the Rust crate `xsocial-core`, what the desktop app and the API
   share so they never disagree on it: the kebab-case enums their data is made of (each declared
   with `text_enum!`, its text written once for JSON, MCP's JSON Schema and, with the `sqlite`

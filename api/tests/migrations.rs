@@ -110,6 +110,9 @@ fn applies_every_migration_to_an_empty_database() {
         "responses",
         "profile_views",
         "refs",
+        "org_settings",
+        "org_secrets",
+        "member_settings",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -1070,4 +1073,66 @@ fn saves_a_posts_ref_once_per_org() {
     db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
         .unwrap();
     assert_eq!(count(&db, "refs"), 0);
+}
+
+// --- settings ------------------------------------------------------------------------------
+
+#[test]
+fn keeps_an_orgs_settings_within_their_bounds() {
+    let db = with_jane_at_acme();
+    let set = |cents: i64, collect: i64| {
+        db.execute(
+            "INSERT INTO org_settings (org_id, run_budget_cents, collect_comments, updated_at)
+             VALUES ('acme', ?1, ?2, 1)
+             ON CONFLICT (org_id) DO UPDATE SET run_budget_cents = ?1, collect_comments = ?2",
+            params![cents, collect],
+        )
+    };
+
+    assert!(set(9, 0).is_err());
+    assert!(set(5_001, 0).is_err());
+    assert!(set(100, 2).is_err());
+    assert!(set(100, 1).is_ok());
+}
+
+#[test]
+fn keeps_only_the_two_secrets_of_an_org() {
+    let db = with_jane_at_acme();
+    let set = |name: &str| {
+        db.execute(
+            "INSERT INTO org_secrets (org_id, name, sealed, hint, updated_by, updated_at)
+             VALUES ('acme', ?1, 'c2VhbGVk', '…1234', 'jane', 1)",
+            [name],
+        )
+    };
+
+    assert!(set("apify-token").is_ok());
+    assert!(set("publora-key").is_ok());
+    assert!(set("apify-token").is_err(), "one of each");
+    assert!(set("stripe-key").is_err());
+}
+
+#[test]
+fn keeps_a_members_settings_with_their_membership() {
+    let db = with_jane_at_acme();
+    let set = |member: &str, model: &str, limit: i64| {
+        db.execute(
+            "INSERT INTO member_settings (org_id, member_id, model, daily_limit, auto_react,
+                                          auto_repost, scheduling, advanced, updated_at)
+             VALUES ('acme', ?1, ?2, ?3, 0, 0, 1, 0, 1)",
+            params![member, model, limit],
+        )
+    };
+
+    assert!(
+        set("jane", "sonnet", 3).is_err(),
+        "a model by its full name"
+    );
+    assert!(set("jane", "claude-opus-5-5", 51).is_err());
+    assert!(set("omar", "claude-opus-5-5", 3).is_err(), "no member");
+    assert!(set("jane", "claude-opus-5-5", 3).is_ok());
+
+    db.execute("DELETE FROM members WHERE user_id = 'jane'", [])
+        .unwrap();
+    assert_eq!(count(&db, "member_settings"), 0);
 }
