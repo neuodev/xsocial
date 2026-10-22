@@ -1,7 +1,7 @@
 //! What a post shows besides its text: its photos, a video's cover, a document's pages, and the
-//! card of what it links to (an article, a job). Read from the Apify item stored with each
-//! activity (`activities.raw`), when the activity is read, so every post has them, those
-//! collected before this was written included.
+//! card of what it links to (an article, a job). Read from an activity's Apify item: by the
+//! desktop when it reads an activity (its `activities.raw`), and by the API once, as a scrape
+//! stores it, keeping the result with the activity (its `activities.media`).
 //!
 //! The posts actor gives them in these fields of a post, and the same ones in the `post` of a
 //! comment or reaction (the post it was on), and in the `repost` of a post that quotes another:
@@ -17,17 +17,18 @@
 //! Each field is read on its own, so one in an unexpected shape loses only itself. LinkedIn's
 //! image links are signed and stop working after a few weeks (`?e=1793232000`, in seconds), so
 //! an image whose link has expired is left out ([`fresh`]): neither the window nor Claude can
-//! open it.
+//! open it. Kept, they are left out as they are read ([`Media::fresh`]).
 
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::models::activities::Kind;
+use crate::activities::Kind;
 
-/// What a post shows besides its text. Empty for a post of text alone.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, JsonSchema)]
+/// What a post shows besides its text. Empty for a post of text alone. Read back from JSON as
+/// written, so the API keeps it as JSON.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Media {
     /// Its pictures in the order LinkedIn shows them: the photos, a video's cover, a document's
@@ -39,7 +40,7 @@ pub struct Media {
 }
 
 /// One picture of a post.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Image {
     pub kind: ImageKind,
@@ -51,7 +52,7 @@ pub struct Image {
 }
 
 /// What a picture is of.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum ImageKind {
     /// A photo posted with the post.
@@ -63,7 +64,7 @@ pub enum ImageKind {
 }
 
 /// What a post links to or attaches, as LinkedIn shows it in a card under the text.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Card {
     pub kind: CardKind,
@@ -88,9 +89,19 @@ impl Media {
             .map(|image| image.url.as_str())
             .chain(card)
     }
+
+    /// Without the images whose links have expired by `now` (milliseconds): what the window
+    /// and Claude can still open. The card stays, its picture only while its link works.
+    pub fn fresh(mut self, now: i64) -> Media {
+        self.images.retain(|image| fresh(&image.url, now));
+        if let Some(card) = &mut self.card {
+            card.image = card.image.take().filter(|url| fresh(url, now));
+        }
+        self
+    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum CardKind {
     Article,
@@ -99,20 +110,26 @@ pub enum CardKind {
 }
 
 /// The media of an activity's post, from its stored Apify item, without the images whose links
-/// have expired by `now` (milliseconds): a post's own, or, for a comment or reaction, the post
-/// it was on. A repost's item is the original post's, so its media are the original's.
+/// have expired by `now` (milliseconds): [`of_item`], then [`Media::fresh`].
+pub fn read(raw: &str, kind: Kind, now: i64) -> Media {
+    let Ok(item) = serde_json::from_str::<Value>(raw) else {
+        return Media::default();
+    };
+    of_item(&item, kind).fresh(now)
+}
+
+/// The media of an activity's post, from its Apify item, every image whatever its link's age:
+/// a post's own, or, for a comment or reaction, the post it was on. A repost's item is the
+/// original post's, so its media are the original's.
 ///
 /// | activity | read from            | e.g.                                        |
 /// | -------- | -------------------- | ------------------------------------------- |
 /// | post     | the item             | a job shared alone: no images, a job card   |
 /// | comment  | the item's `post`    | the photo of the post they commented on     |
 /// | anything | an item not JSON     | no media                                    |
-pub fn read(raw: &str, kind: Kind, now: i64) -> Media {
-    let Ok(item) = serde_json::from_str::<Value>(raw) else {
-        return Media::default();
-    };
+pub fn of_item(item: &Value, kind: Kind) -> Media {
     let post = match kind {
-        Kind::Post => &item,
+        Kind::Post => item,
         Kind::Comment | Kind::Reaction => &item["post"],
     };
     let mut media = of_post(post);
@@ -120,10 +137,6 @@ pub fn read(raw: &str, kind: Kind, now: i64) -> Media {
         let theirs = of_post(quoted);
         media.images.extend(theirs.images);
         media.card = media.card.or(theirs.card);
-    }
-    media.images.retain(|image| fresh(&image.url, now));
-    if let Some(card) = &mut media.card {
-        card.image = card.image.take().filter(|url| fresh(url, now));
     }
     media
 }

@@ -881,3 +881,15 @@ fn removes_an_activitys_proposal_and_choices_with_it() {
         assert_eq!(count(&db, table), 0, "{table}");
     }
 }
+
+// --- review --------------------------------------------------------------------------------
+
+#[test]
+fn keeps_an_activitys_media_only_as_json() {
+    let db = with_a_scrape();
+    add_activity(&db, "a", "post", "1", None).unwrap();
+    let set = |media: &str| db.execute("UPDATE activities SET media = ?1 WHERE id = 'a'", [media]);
+
+    assert!(set("photos").is_err());
+    assert!(set(r#"{ "images": [], "card": null }"#).is_ok());
+}

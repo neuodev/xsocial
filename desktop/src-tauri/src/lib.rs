@@ -25,7 +25,8 @@ mod images;
 mod ipc;
 mod knowledge;
 mod mcp;
-mod media;
+// What a post shows besides its text, read from its Apify item: shared with the API.
+use xsocial_core::media;
 mod models;
 mod monitor;
 mod pacing;

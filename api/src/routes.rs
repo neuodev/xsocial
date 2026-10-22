@@ -60,6 +60,17 @@
 //! PUT    /v1/orgs/<org>/proposals/<id>/choices     revise its choices         (its lead's owner)
 //! PUT    /v1/orgs/<org>/proposals/<id>/suggestion  change its suggestion      (its lead's owner)
 //! GET    /v1/orgs/<org>/proposals/<id>/transcript  how Claude wrote it        (its lead's owner)
+//! GET    /v1/orgs/<org>/proposals             a page of one's own, by status (?status=)
+//! GET    /v1/orgs/<org>/proposals/count       how many of one's own, by status (?status=)
+//!
+//! GET    /v1/orgs/<org>/review                a page of one's review (?shelf=&importance=)
+//! GET    /v1/orgs/<org>/review/counts         its counts by importance (?shelf=)
+//! GET    /v1/orgs/<org>/feed                  a page of the org's feed (?kind=&leads=&importance=)
+//! GET    /v1/orgs/<org>/feed/counts           its counts by importance (?kind=&leads=)
+//! GET    /v1/orgs/<org>/activities/<id>       one activity
+//! POST   /v1/orgs/<org>/activities/<id>/settle  settle it                     (its lead's owner)
+//! POST   /v1/orgs/<org>/activities/<id>/snooze  snooze it                     (its lead's owner)
+//! POST   /v1/orgs/<org>/activities/<id>/wake    wake it                       (its lead's owner)
 //! ```
 
 use worker::Method;
@@ -124,6 +135,17 @@ pub enum Route<'a> {
     ReviseProposal { org: &'a str, proposal: &'a str },
     SuggestProposal { org: &'a str, proposal: &'a str },
     Transcript { org: &'a str, proposal: &'a str },
+    Proposals(&'a str),
+    ProposalCount(&'a str),
+
+    Review(&'a str),
+    ReviewCounts(&'a str),
+    Feed(&'a str),
+    FeedCounts(&'a str),
+    Activity { org: &'a str, activity: &'a str },
+    Settle { org: &'a str, activity: &'a str },
+    Snooze { org: &'a str, activity: &'a str },
+    Wake { org: &'a str, activity: &'a str },
 }
 
 /// Where a request goes: an action, or why none.
@@ -233,9 +255,13 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             to(&[(Method::Post, Route::ScrapeResults { org, scrape })])
         }
 
-        // Before `proposals/<id>`: no proposal's id is "lease".
+        ["v1", "orgs", org, "proposals"] => to(&[(Method::Get, Route::Proposals(org))]),
+        // Before `proposals/<id>`: no proposal's id is "lease" or "count".
         ["v1", "orgs", org, "proposals", "lease"] => {
             to(&[(Method::Post, Route::LeaseProposal(org))])
+        }
+        ["v1", "orgs", org, "proposals", "count"] => {
+            to(&[(Method::Get, Route::ProposalCount(org))])
         }
         ["v1", "orgs", org, "proposals", proposal] => {
             to(&[(Method::Get, Route::Proposal { org, proposal })])
@@ -257,6 +283,23 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         }
         ["v1", "orgs", org, "proposals", proposal, "transcript"] => {
             to(&[(Method::Get, Route::Transcript { org, proposal })])
+        }
+
+        ["v1", "orgs", org, "review"] => to(&[(Method::Get, Route::Review(org))]),
+        ["v1", "orgs", org, "review", "counts"] => to(&[(Method::Get, Route::ReviewCounts(org))]),
+        ["v1", "orgs", org, "feed"] => to(&[(Method::Get, Route::Feed(org))]),
+        ["v1", "orgs", org, "feed", "counts"] => to(&[(Method::Get, Route::FeedCounts(org))]),
+        ["v1", "orgs", org, "activities", activity] => {
+            to(&[(Method::Get, Route::Activity { org, activity })])
+        }
+        ["v1", "orgs", org, "activities", activity, "settle"] => {
+            to(&[(Method::Post, Route::Settle { org, activity })])
+        }
+        ["v1", "orgs", org, "activities", activity, "snooze"] => {
+            to(&[(Method::Post, Route::Snooze { org, activity })])
+        }
+        ["v1", "orgs", org, "activities", activity, "wake"] => {
+            to(&[(Method::Post, Route::Wake { org, activity })])
         }
         _ => Routed::NotFound,
     }
@@ -515,6 +558,56 @@ mod tests {
                 Route::Transcript {
                     org: "o",
                     proposal: "p",
+                },
+            ),
+            (Method::Get, "/v1/orgs/o/proposals", Route::Proposals("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/proposals/count",
+                Route::ProposalCount("o"),
+            ),
+            (Method::Get, "/v1/orgs/o/review", Route::Review("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/review/counts",
+                Route::ReviewCounts("o"),
+            ),
+            (Method::Get, "/v1/orgs/o/feed", Route::Feed("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/feed/counts",
+                Route::FeedCounts("o"),
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/activities/a",
+                Route::Activity {
+                    org: "o",
+                    activity: "a",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/activities/a/settle",
+                Route::Settle {
+                    org: "o",
+                    activity: "a",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/activities/a/snooze",
+                Route::Snooze {
+                    org: "o",
+                    activity: "a",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/activities/a/wake",
+                Route::Wake {
+                    org: "o",
+                    activity: "a",
                 },
             ),
         ];

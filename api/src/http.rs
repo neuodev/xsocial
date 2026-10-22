@@ -137,6 +137,18 @@ pub fn query(request: &Request, name: &str) -> Result<Option<String>, Refusal> {
         .map(|(_, value)| value.into_owned()))
 }
 
+/// The query parameter `name` read as one of `T`'s values, a kebab-case enum's text:
+/// `?kind=post` → `Some(Kind::Post)`; `None` when it isn't there; a 400 naming it for any other
+/// text (`?kind=Post`).
+pub fn query_as<T: DeserializeOwned>(request: &Request, name: &str) -> Result<Option<T>, Refusal> {
+    query(request, name)?
+        .map(|text| {
+            serde_json::from_value(serde_json::Value::String(text))
+                .map_err(|_| Refusal::bad_request(format!("`{name}` isn't one this route takes.")))
+        })
+        .transpose()
+}
+
 /// A page's size when none is asked for, and the largest one asked for that is taken.
 const DEFAULT_PAGE: usize = 50;
 const MAX_PAGE: usize = 100;

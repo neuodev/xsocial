@@ -124,7 +124,7 @@ pub async fn lease(org: &str, request: &mut Request, call: &Call<'_>) -> Result<
     let activity = call
         .db
         .activities()
-        .get(org, &proposal.activity_id)
+        .get(org, &proposal.activity_id, call.now)
         .await?
         .ok_or_else(|| Refusal::internal(format!("proposal {id} has no activity")))?;
     let leased = Leased {

@@ -14,6 +14,7 @@
 // (tests/orgs.rs seeds no password, so never calls `argon2id`).
 #![allow(dead_code)]
 
+pub mod collected;
 pub mod people;
 
 use std::net::TcpListener;

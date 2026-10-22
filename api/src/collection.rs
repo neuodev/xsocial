@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use worker::{Request, Response};
 use xsocial_core::activities::Kind;
+use xsocial_core::media;
 use xsocial_core::priority::Tier;
 use xsocial_core::proposals::Reaction;
 use xsocial_core::runs::Status;
@@ -487,7 +488,7 @@ pub async fn lead_activities(
     let page = call
         .db
         .activities()
-        .page_of_lead(org, lead, asked.from.as_deref(), asked.limit)
+        .page_of_lead(org, lead, asked.from.as_deref(), asked.limit, call.now)
         .await?;
     Ok(http::json(200, &page)?)
 }
@@ -645,6 +646,7 @@ fn activity(found: &Found, id: String) -> NewActivity {
         target_author_url: target.and_then(|target| target.author_url.clone()),
         share_id: share_id(found.kind, &found.raw),
         thread_id: thread_id(found.kind, &found.raw),
+        media: media::of_item(&found.raw, found.kind),
     }
 }
 

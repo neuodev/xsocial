@@ -21,6 +21,7 @@ mod orgs;
 mod password;
 mod proposals;
 mod random;
+mod review;
 mod routes;
 mod secrets;
 mod tags;
@@ -140,6 +141,17 @@ async fn answer(
         Route::Transcript { org, proposal } => {
             proposals::transcript(org, proposal, request, call).await
         }
+        Route::Proposals(org) => review::proposals(org, request, call).await,
+        Route::ProposalCount(org) => review::proposal_count(org, request, call).await,
+
+        Route::Review(org) => review::review(org, request, call).await,
+        Route::ReviewCounts(org) => review::review_counts(org, request, call).await,
+        Route::Feed(org) => review::feed(org, request, call).await,
+        Route::FeedCounts(org) => review::feed_counts(org, request, call).await,
+        Route::Activity { org, activity } => review::show(org, activity, request, call).await,
+        Route::Settle { org, activity } => review::settle(org, activity, request, call).await,
+        Route::Snooze { org, activity } => review::snooze(org, activity, request, call).await,
+        Route::Wake { org, activity } => review::wake(org, activity, request, call).await,
     }
 }
 

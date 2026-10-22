@@ -89,8 +89,10 @@ struct Row {
 
 /// A choice as D1 answers it: its pick a number, 0 or 1.
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ChoiceRow {
     id: String,
+    proposal_id: String,
     position: i64,
     text: String,
     reason: String,
@@ -102,10 +104,23 @@ const PROPOSAL: &str = "proposals.id, proposals.activity_id AS activityId,
     proposals.suggested_reaction AS suggestedReaction,
     proposals.suggested_action AS suggestedAction,
     proposals.suggestion_reason AS suggestionReason, proposals.error,
-    proposals.created_at AS createdAt, proposals.updated_at AS updatedAt
-    FROM proposals
+    proposals.created_at AS createdAt, proposals.updated_at AS updatedAt";
+
+/// What [`PROPOSAL`] reads from: each proposal with its activity and lead.
+const PROPOSAL_FROM: &str = "FROM proposals
     JOIN activities ON activities.id = proposals.activity_id
     JOIN leads ON leads.id = activities.lead_id";
+
+/// A failed proposal whose activity its owner settled: nothing waits on it, so it is in no list
+/// of its status. Retrying it still writes it again.
+const SETTLED_FAILURE: &str = "(proposals.status = 'failed' AND activities.settled_at IS NOT NULL)";
+
+/// A page of proposals, and the proposal the next page starts at; `None` after the last.
+#[derive(Debug, Serialize)]
+pub struct Page {
+    pub proposals: Vec<Proposal>,
+    pub next: Option<String>,
+}
 
 /// A proposal to open for an activity a scrape is storing: both ids, made in Rust.
 #[derive(Debug, Serialize)]
@@ -252,7 +267,10 @@ impl Proposals<'_> {
         let row: Option<Row> = self
             .db
             .statement(
-                &format!("SELECT {PROPOSAL} WHERE proposals.org_id = ?1 AND proposals.id = ?2"),
+                &format!(
+                    "SELECT {PROPOSAL} {PROPOSAL_FROM}
+                     WHERE proposals.org_id = ?1 AND proposals.id = ?2"
+                ),
                 &[D1Type::Text(org), D1Type::Text(id)],
             )?
             .first(None)
@@ -260,17 +278,100 @@ impl Proposals<'_> {
         let Some(row) = row else {
             return Ok(None);
         };
-        let choices: Vec<ChoiceRow> = self
+        let choices = self.choices_of(org, &[row.id.as_str()]).await?;
+        Ok(Some(proposal(row, choices)?))
+    }
+
+    /// Up to `limit` of `org`'s proposals in `status` on the leads `owner` owns, with their
+    /// choices, the oldest first (the order the writer takes them in), from the proposal `from`
+    /// on, and the proposal the next page starts at. A failed one whose activity its owner
+    /// settled is left out: nothing waits on it. Of proposals a b c d e, limit 2: from none →
+    /// [a b], next c; from c → [c d], next e; from e → [e], no next.
+    pub async fn page(
+        &self,
+        org: &str,
+        owner: &str,
+        status: Status,
+        from: Option<&str>,
+        limit: usize,
+    ) -> worker::Result<Page> {
+        let rows: Vec<Row> = self
             .db
             .statement(
-                "SELECT id, position, text, reason, pick FROM choices
-                 WHERE org_id = ?1 AND proposal_id = ?2 ORDER BY position",
-                &[D1Type::Text(org), D1Type::Text(id)],
+                &format!(
+                    "SELECT {PROPOSAL} {PROPOSAL_FROM}
+                     WHERE proposals.org_id = ?1 AND leads.owner_id = ?2
+                       AND proposals.status = ?3 AND NOT {SETTLED_FAILURE}
+                       AND (?4 IS NULL OR (proposals.created_at, proposals.id) >= (
+                             SELECT created_at, id FROM proposals WHERE org_id = ?1 AND id = ?4))
+                     ORDER BY proposals.created_at, proposals.id LIMIT ?5"
+                ),
+                &[
+                    D1Type::Text(org),
+                    D1Type::Text(owner),
+                    D1Type::Text(status.as_str()),
+                    optional(from),
+                    D1Type::Integer((limit + 1) as i32),
+                ],
             )?
             .all()
             .await?
             .results()?;
-        Ok(Some(proposal(row, choices)?))
+        let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+        let mut choices = self.choices_of(org, &ids).await?;
+        let mut proposals = Vec::with_capacity(rows.len());
+        for row in rows {
+            let (its, rest) = choices
+                .into_iter()
+                .partition(|choice| choice.proposal_id == row.id);
+            choices = rest;
+            proposals.push(proposal(row, its)?);
+        }
+        let next = (proposals.len() > limit)
+            .then(|| proposals.pop().map(|proposal| proposal.id))
+            .flatten();
+        Ok(Page { proposals, next })
+    }
+
+    /// How many of `org`'s proposals on the leads `owner` owns are in `status`, as [`Self::page`]
+    /// lists them: e.g. 2 being written.
+    pub async fn count(&self, org: &str, owner: &str, status: Status) -> worker::Result<i64> {
+        #[derive(Deserialize)]
+        struct Count {
+            count: i64,
+        }
+        let counted: Option<Count> = self
+            .db
+            .statement(
+                &format!(
+                    "SELECT count(*) AS count {PROPOSAL_FROM}
+                     WHERE proposals.org_id = ?1 AND leads.owner_id = ?2
+                       AND proposals.status = ?3 AND NOT {SETTLED_FAILURE}"
+                ),
+                &[
+                    D1Type::Text(org),
+                    D1Type::Text(owner),
+                    D1Type::Text(status.as_str()),
+                ],
+            )?
+            .first(None)
+            .await?;
+        Ok(counted.map_or(0, |counted| counted.count))
+    }
+
+    /// The choices of `org`'s proposals `ids`, in each one's order.
+    async fn choices_of(&self, org: &str, ids: &[&str]) -> worker::Result<Vec<ChoiceRow>> {
+        let ids = json(ids)?;
+        self.db
+            .statement(
+                "SELECT id, proposal_id AS proposalId, position, text, reason, pick FROM choices
+                 WHERE org_id = ?1 AND proposal_id IN (SELECT value FROM json_each(?2))
+                 ORDER BY proposal_id, position",
+                &[D1Type::Text(org), D1Type::Text(&ids)],
+            )?
+            .all()
+            .await?
+            .results()
     }
 
     /// Whether `org`'s proposal `id` is being written under `lease`.

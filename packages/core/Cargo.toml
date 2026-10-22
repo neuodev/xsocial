@@ -17,13 +17,11 @@ sqlite = ["dep:rusqlite"]
 serde = { version = "1", features = ["derive"] }
 # And describes itself to MCP clients as a JSON Schema string limited to its texts.
 schemars = "1"
+# The Apify items a post's media are read from (media.rs).
+serde_json = "1"
 # The desktop's version (desktop/src-tauri/Cargo.toml), which turns on `bundled` there.
 rusqlite = { version = "0.40.2", optional = true }
 # Parse a LinkedIn profile's link, and decode and encode its slug (leads.rs, `canonical_url`);
 # both pure Rust, so they build for WebAssembly. The desktop's versions.
 url = "2.5.8"
 percent-encoding = "2.3.2"
-
-[dev-dependencies]
-# The tests read and write the enums as JSON.
-serde_json = "1"

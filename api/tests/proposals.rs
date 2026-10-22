@@ -11,114 +11,8 @@ mod support;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-use support::people::{As, Person, Test, text};
-
-impl As<'_> {
-    /// Collects Jane Doe, a new lead of the user in `org`: one scrape that finds a post (`p1`),
-    /// a comment (`c1`) and a reaction (`r1`) of hers. Her id.
-    fn collect(&self, org: &str) -> String {
-        let lead = self.post(
-            &format!("/v1/orgs/{org}/leads"),
-            json!({ "text": "https://www.linkedin.com/in/jane-doe" }),
-        );
-        assert_eq!(lead.status, StatusCode::OK, "{lead:?}");
-        let lead = text(&lead.body["leads"][0]["id"]);
-        self.scraped(org, &lead, &["p1", "c1", "r1"]);
-        lead
-    }
-
-    /// Runs a scrape of `lead` in `org` that finds the activities `found`: each a post, a
-    /// comment or a reaction by its id's first letter.
-    fn scraped(&self, org: &str, lead: &str, found: &[&str]) {
-        let run = self.post(&format!("/v1/orgs/{org}/runs"), json!({}));
-        assert_eq!(run.status, StatusCode::CREATED, "{run:?}");
-        let run = text(&run.body["id"]);
-        let scrape = self.post(
-            &format!("/v1/orgs/{org}/runs/{run}/scrapes"),
-            json!({ "leadId": lead, "source": "posts" }),
-        );
-        assert_eq!(scrape.status, StatusCode::CREATED, "{scrape:?}");
-        let scrape = text(&scrape.body["id"]);
-        let activities: Vec<Value> = found.iter().map(|id| activity(id)).collect();
-        let results = self.post(
-            &format!("/v1/orgs/{org}/scrapes/{scrape}/results"),
-            json!({ "costUsd": 0.001, "activities": activities }),
-        );
-        assert_eq!(results.status, StatusCode::OK, "{results:?}");
-        let finished = self.post(&format!("/v1/orgs/{org}/runs/{run}/finish"), json!({}));
-        assert_eq!(finished.status, StatusCode::OK, "{finished:?}");
-    }
-
-    /// Leases the next proposal the user's writer should write in `org`: the proposal, its
-    /// activity and the lease; `None` when none waits.
-    fn lease(&self, org: &str) -> Option<Value> {
-        let answer = self.post(&format!("/v1/orgs/{org}/proposals/lease"), json!({}));
-        match answer.status {
-            StatusCode::NO_CONTENT => None,
-            StatusCode::OK => Some(answer.body),
-            _ => panic!("{answer:?}"),
-        }
-    }
-
-    /// Leases the proposal of `kind` ("comment" for the post, "reply" for the comment), leasing
-    /// past the other.
-    fn lease_kind(&self, org: &str, kind: &str) -> Value {
-        let first = self.lease(org).expect("a proposal waits");
-        if first["proposal"]["kind"] == kind {
-            return first;
-        }
-        let second = self.lease(org).expect("a second proposal waits");
-        assert_eq!(second["proposal"]["kind"], kind);
-        second
-    }
-
-    fn answer(&self, org: &str, leased: &Value, body: Value) -> support::Answer {
-        let id = text(&leased["proposal"]["id"]);
-        self.post(&format!("/v1/orgs/{org}/proposals/{id}/answer"), body)
-    }
-}
-
-/// An activity of Jane's: `p…` a post, `c…` a comment, `r…` a reaction.
-fn activity(id: &str) -> Value {
-    let url = format!("https://www.linkedin.com/feed/update/urn:li:activity:{id}");
-    let target = json!({ "url": "https://www.linkedin.com/feed/update/urn:li:activity:9" });
-    match &id[..1] {
-        "p" => json!({ "kind": "post", "externalId": id, "url": url, "text": "We're hiring!",
-                       "raw": { "id": id } }),
-        "c" => json!({ "kind": "comment", "externalId": id, "url": url, "text": "Congrats!",
-                       "target": target, "raw": { "id": id } }),
-        _ => json!({ "kind": "reaction", "externalId": id, "url": url, "target": target,
-                     "raw": { "id": id } }),
-    }
-}
-
-/// What a writer sends for the proposal `leased`, under its lease: a post's with a summary and
-/// a suggestion to comment, a reply's without; three choices, the second its pick.
-fn written(leased: &Value) -> Value {
-    let mut body = json!({
-        "lease": leased["lease"],
-        "choices": [
-            { "text": " Which roles? ", "reason": "Asks." },
-            { "text": "Congrats!", "reason": "Cheers." },
-            { "text": "Remote too?", "reason": "Asks more." },
-        ],
-        "pick": 2,
-        "transcript": { "system": "You are…", "attempts": [{ "outcome": "read" }] },
-    });
-    if leased["proposal"]["kind"] == "comment" {
-        body["summary"] = json!(" منشور عن التوظيف. ");
-        body["suggestion"] = json!({ "reaction": "like", "action": "comment", "reason": " Why " });
-    }
-    body
-}
-
-/// Jane, in her org with her lead collected.
-fn jane_collected(test: &Test) -> (Person, String, String) {
-    let jane = test.person("jane");
-    let org = test.by(&jane).org("Acme");
-    let lead = test.by(&jane).collect(&org);
-    (jane, org, lead)
-}
+use support::collected::{activity, jane_collected, written};
+use support::people::{Test, text};
 
 /// A scrape's results open a proposal for each new post and comment, for the lead's owner's
 /// writer; a reaction gets none, and an activity found again opens nothing more.
@@ -240,8 +134,7 @@ fn writes_a_proposal_under_its_lease(test: &Test) {
 /// no comments.
 fn writes_a_reply_and_a_post_without_comments(test: &Test) {
     let (jane, org, _) = jane_collected(test);
-    let reply = test.by(&jane).lease_kind(&org, "reply");
-    let post = test.by(&jane).lease(&org).expect("the post's proposal");
+    let (post, reply) = test.by(&jane).lease_both(&org);
 
     let replied = test.by(&jane).answer(&org, &reply, written(&reply));
     let mut liked = written(&post);
@@ -263,8 +156,7 @@ type Change = dyn Fn(&mut Value);
 /// still the writer's to answer.
 fn refuses_an_answer_of_the_wrong_shape(test: &Test) {
     let (jane, org, _) = jane_collected(test);
-    let post = test.by(&jane).lease_kind(&org, "comment");
-    let reply = test.by(&jane).lease(&org).expect("the comment's proposal");
+    let (post, reply) = test.by(&jane).lease_both(&org);
     let with = |leased: &Value, change: &Change| {
         let mut body = written(leased);
         change(&mut body);
@@ -362,8 +254,7 @@ fn fails_and_retries_a_proposal(test: &Test) {
 /// them back.
 fn revises_a_written_proposal(test: &Test) {
     let (jane, org, _) = jane_collected(test);
-    let post = test.by(&jane).lease_kind(&org, "comment");
-    let reply = test.by(&jane).lease(&org).expect("the comment's proposal");
+    let (post, reply) = test.by(&jane).lease_both(&org);
     let (post_id, reply_id) = (
         text(&post["proposal"]["id"]),
         text(&reply["proposal"]["id"]),

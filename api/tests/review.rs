@@ -1,0 +1,382 @@
+//! The review routes (src/review.rs), called over HTTP on the real build (tests/support): a
+//! member's review in its order, snoozing, waking and settling, the org's feed every member reads,
+//! what an activity shows, a member's proposals by status, and who may do what.
+//!
+//! Each test makes its own people and orgs (tests/support/people.rs), so the tests run at once
+//! without meeting.
+
+mod support;
+
+use reqwest::StatusCode;
+use serde_json::{Value, json};
+
+use support::collected::{activity, jane_collected, url};
+use support::people::{As, Test, text};
+
+impl As<'_> {
+    /// The activities' LinkedIn ids (the end of their links) a list route answers, in order.
+    fn ids(&self, path: &str) -> Vec<String> {
+        let answer = self.get(path);
+        assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
+        answer.body["activities"]
+            .as_array()
+            .expect("a list of activities")
+            .iter()
+            .map(linkedin_id)
+            .collect()
+    }
+
+    /// The id of `org`'s activity of LinkedIn id `id`, from the feed.
+    fn activity_id(&self, org: &str, id: &str) -> String {
+        let feed = self.get(&format!("/v1/orgs/{org}/feed"));
+        let found = feed.body["activities"]
+            .as_array()
+            .expect("a list of activities")
+            .iter()
+            .find(|activity| linkedin_id(activity) == id)
+            .unwrap_or_else(|| panic!("{id} in the feed"));
+        text(&found["id"])
+    }
+
+    fn counts(&self, path: &str) -> Value {
+        let answer = self.get(path);
+        assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
+        answer.body
+    }
+}
+
+/// An activity's LinkedIn id: the end of its link, as `activity` makes it ("p1").
+fn linkedin_id(activity: &Value) -> String {
+    text(&activity["url"])
+        .rsplit(':')
+        .next()
+        .expect("a link")
+        .to_string()
+}
+
+/// The review lists the activities of one's own leads whose proposal is written, the most
+/// important first, then newest first; a page at a time. One still being written is not in it.
+fn lists_ones_review_most_important_first(test: &Test) {
+    let jane = test.person("jane");
+    let org = test.by(&jane).org("Acme");
+    let lead = test.by(&jane).add_lead(&org, "jane-doe");
+    test.by(&jane)
+        .scraped(&org, &lead, &["p1", "p2", "p3", "c4", "p5"]);
+    // p5 stays being written: its lease is taken, never answered.
+    let levels = |link: &str| match link.rsplit(':').next() {
+        Some("p1") => Some("high"),
+        Some("p3") => Some("low"),
+        Some("c4") => Some("high"),
+        _ => None,
+    };
+    let writing = loop {
+        let leased = test.by(&jane).lease(&org).expect("a proposal waits");
+        if linkedin_id(&leased["activity"]) == "p5" {
+            break leased;
+        }
+        let mut body = support::collected::written(&leased);
+        if let Some(level) = levels(&text(&leased["activity"]["url"])) {
+            body["importance"] = json!(level);
+        }
+        assert_eq!(
+            test.by(&jane).answer(&org, &leased, body).status,
+            StatusCode::OK
+        );
+    };
+    test.by(&jane).write_all(&org, levels);
+    assert_eq!(writing["proposal"]["status"], "writing");
+
+    let review = format!("/v1/orgs/{org}/review");
+    // High: c4 is newer than p1. Then the unranked p2, standing with medium, then the low p3.
+    assert_eq!(test.by(&jane).ids(&review), ["c4", "p1", "p2", "p3"]);
+    assert_eq!(
+        test.by(&jane).counts(&format!("{review}/counts")),
+        json!({ "high": 2, "medium": 1, "low": 1 })
+    );
+    assert_eq!(
+        test.by(&jane).ids(&format!("{review}?importance=medium")),
+        ["p2"]
+    );
+
+    let first = test.by(&jane).get(&format!("{review}?limit=3"));
+    assert_eq!(first.body["activities"].as_array().unwrap().len(), 3);
+    let next = text(&first.body["next"]);
+    let last = test.by(&jane).get(&format!("{review}?limit=3&from={next}"));
+    assert_eq!(
+        last.body["activities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(linkedin_id)
+            .collect::<Vec<_>>(),
+        ["p3"]
+    );
+    assert_eq!(last.body["next"], Value::Null);
+}
+
+/// Snoozed, an activity leaves the review for the snoozed shelf until woken, or until its time
+/// comes; settled, it leaves both, once.
+fn snoozes_wakes_and_settles_an_activity(test: &Test) {
+    let (jane, org, _) = jane_collected(test);
+    test.by(&jane).write_all(&org, |_| None);
+    let post = test.by(&jane).activity_id(&org, "p1");
+    let action = |name: &str, body: Value| {
+        test.by(&jane)
+            .post(&format!("/v1/orgs/{org}/activities/{post}/{name}"), body)
+    };
+    let waiting = format!("/v1/orgs/{org}/review");
+    let snoozed = format!("/v1/orgs/{org}/review?shelf=snoozed");
+    let later = test.by(&jane).get(&waiting).body["activities"][0]["createdAt"]
+        .as_i64()
+        .unwrap()
+        + 3_600_000;
+
+    assert_eq!(action("wake", json!({})).status, StatusCode::CONFLICT);
+    assert_eq!(
+        action("snooze", json!({ "until": 1_000 })).status,
+        StatusCode::BAD_REQUEST,
+        "a moment past"
+    );
+    let snoozing = action("snooze", json!({ "until": later }));
+    assert_eq!(snoozing.status, StatusCode::OK, "{snoozing:?}");
+    assert_eq!(snoozing.body["snoozedUntil"], json!(later));
+    assert_eq!(test.by(&jane).ids(&waiting), ["c1"]);
+    assert_eq!(test.by(&jane).ids(&snoozed), ["p1"]);
+    assert_eq!(
+        test.by(&jane)
+            .counts(&format!("/v1/orgs/{org}/review/counts?shelf=snoozed")),
+        json!({ "high": 0, "medium": 1, "low": 0 })
+    );
+
+    assert_eq!(action("wake", json!({})).status, StatusCode::OK);
+    // Both unranked, and done at the same moment: in either order.
+    let mut woken = test.by(&jane).ids(&waiting);
+    woken.sort();
+    assert_eq!(woken, ["c1", "p1"]);
+
+    let settled = action("settle", json!({}));
+    assert_eq!(settled.status, StatusCode::OK);
+    assert!(settled.body["settledAt"].as_i64().is_some());
+    assert_eq!(test.by(&jane).ids(&waiting), ["c1"]);
+    assert!(test.by(&jane).ids(&snoozed).is_empty());
+    assert_eq!(action("settle", json!({})).status, StatusCode::CONFLICT);
+    assert_eq!(
+        action("snooze", json!({ "until": later })).status,
+        StatusCode::CONFLICT
+    );
+}
+
+/// Every member reads the org's feed, everything collected of everyone's leads, narrowed by
+/// kind, leads and importance; each reviews only their own leads' activities.
+fn shows_the_orgs_feed_to_every_member(test: &Test) {
+    let (jane, org, janes) = jane_collected(test);
+    let omar = test.person("omar");
+    let code = test.by(&jane).invite(&org, "member");
+    assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
+    let omars = test.by(&omar).add_lead(&org, "omar-k");
+    test.by(&omar).scraped(&org, &omars, &["p7"]);
+    test.by(&jane)
+        .write_all(&org, |link| link.ends_with("p1").then_some("high"));
+    test.by(&omar).write_all(&org, |_| Some("low"));
+
+    let feed = format!("/v1/orgs/{org}/feed");
+    let mut everything = test.by(&omar).ids(&feed);
+    everything.sort();
+    assert_eq!(everything, ["c1", "p1", "p7", "r1"]);
+    let mut posts = test.by(&omar).ids(&format!("{feed}?kind=post"));
+    posts.sort();
+    assert_eq!(posts, ["p1", "p7"]);
+    let mut janes_only = test.by(&omar).ids(&format!("{feed}?leads={janes}"));
+    janes_only.sort();
+    assert_eq!(janes_only, ["c1", "p1", "r1"]);
+    assert_eq!(
+        test.by(&omar).ids(&format!("{feed}?importance=high")),
+        ["p1"]
+    );
+    assert_eq!(
+        test.by(&omar).counts(&format!("{feed}/counts")),
+        json!({ "high": 1, "medium": 2, "low": 1 })
+    );
+    assert_eq!(
+        test.by(&omar)
+            .counts(&format!("{feed}/counts?kind=post&leads={omars},{janes}")),
+        json!({ "high": 1, "medium": 0, "low": 1 })
+    );
+    for refused in ["?kind=Post", "?importance=urgent", "?limit=0"] {
+        assert_eq!(
+            test.by(&omar).get(&format!("{feed}{refused}")).status,
+            StatusCode::BAD_REQUEST,
+            "{refused}"
+        );
+    }
+
+    assert_eq!(
+        test.by(&omar).ids(&format!("/v1/orgs/{org}/review")),
+        ["p7"]
+    );
+    let mut theirs = test.by(&jane).ids(&format!("/v1/orgs/{org}/review"));
+    theirs.sort();
+    assert_eq!(theirs, ["c1", "p1"]);
+}
+
+/// An activity shows its lead, its proposal, its tags, and what its post shows besides its text,
+/// without the images whose links have expired.
+fn shows_an_activity_with_its_lead_proposal_and_media(test: &Test) {
+    let jane = test.person("jane");
+    let org = test.by(&jane).org("Acme");
+    let lead = test.by(&jane).add_lead(&org, "jane-doe");
+    let fresh = "https://media.licdn.com/dms/image/a/0?e=4102444800&v=beta";
+    let expired = "https://media.licdn.com/dms/image/b/0?e=1000000000&v=beta";
+    let mut post = activity("p1");
+    post["raw"] = json!({
+        "id": "p1",
+        "postImages": [{ "url": fresh, "width": 800, "height": 600 }, { "url": expired }],
+        "article": { "title": "Physical AI explained", "subtitle": "youtube.com",
+                     "link": "https://youtu.be/x", "image": { "url": expired } },
+    });
+    test.by(&jane).scraped_items(&org, &lead, vec![post]);
+    let tag = test.by(&jane).post(
+        &format!("/v1/orgs/{org}/tags"),
+        json!({ "name": "Hiring", "description": "A job they share." }),
+    );
+    let leased = test.by(&jane).lease(&org).expect("the post's proposal");
+    let mut body = support::collected::written(&leased);
+    body["tagIds"] = json!([tag.body["id"]]);
+    assert_eq!(
+        test.by(&jane).answer(&org, &leased, body).status,
+        StatusCode::OK
+    );
+    let id = test.by(&jane).activity_id(&org, "p1");
+
+    let shown = test
+        .by(&jane)
+        .get(&format!("/v1/orgs/{org}/activities/{id}"));
+
+    assert_eq!(shown.status, StatusCode::OK, "{shown:?}");
+    let activity = &shown.body;
+    assert_eq!(activity["leadId"], json!(lead));
+    assert_eq!(activity["leadUrl"], "https://www.linkedin.com/in/jane-doe");
+    assert_eq!(activity["ownerId"], json!(jane.id));
+    assert_eq!(activity["url"], json!(url("p1")));
+    assert_eq!(activity["tags"], json!(["Hiring"]));
+    assert_eq!(activity["proposalId"], leased["proposal"]["id"]);
+    assert_eq!(activity["proposalStatus"], "written");
+    assert_eq!(activity["summary"], "منشور عن التوظيف.");
+    assert_eq!(
+        activity["media"],
+        json!({
+            "images": [{ "kind": "photo", "url": fresh, "width": 800, "height": 600 }],
+            "card": { "kind": "article", "title": "Physical AI explained",
+                      "subtitle": "youtube.com", "url": "https://youtu.be/x", "image": null },
+        })
+    );
+}
+
+/// A member lists their proposals by status, the oldest first, and counts them; a failed one
+/// whose activity they settled no longer waits on anything.
+fn lists_ones_proposals_by_status(test: &Test) {
+    let (jane, org, _) = jane_collected(test);
+    let list = |status: &str| -> Vec<String> {
+        let answer = test
+            .by(&jane)
+            .get(&format!("/v1/orgs/{org}/proposals?status={status}"));
+        assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
+        answer.body["proposals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|proposal| text(&proposal["kind"]))
+            .collect()
+    };
+    let count = |status: &str| {
+        test.by(&jane)
+            .get(&format!("/v1/orgs/{org}/proposals/count?status={status}"))
+            .body["count"]
+            .clone()
+    };
+
+    assert_eq!(list("writing").len(), 2);
+    assert_eq!(count("writing"), json!(2));
+    let leased = test.by(&jane).lease_kind(&org, "comment");
+    let id = text(&leased["proposal"]["id"]);
+    let failed = test.by(&jane).post(
+        &format!("/v1/orgs/{org}/proposals/{id}/fail"),
+        json!({ "lease": leased["lease"], "error": "Claude timed out" }),
+    );
+    assert_eq!(failed.status, StatusCode::OK);
+    assert_eq!(list("failed"), ["comment"]);
+    assert_eq!(list("writing"), ["reply"]);
+
+    let post = test.by(&jane).activity_id(&org, "p1");
+    let settled = test.by(&jane).post(
+        &format!("/v1/orgs/{org}/activities/{post}/settle"),
+        json!({}),
+    );
+    assert_eq!(settled.status, StatusCode::OK);
+    assert!(list("failed").is_empty());
+    assert_eq!(count("failed"), json!(0));
+    assert_eq!(
+        test.by(&jane)
+            .get(&format!("/v1/orgs/{org}/proposals?status=sent"))
+            .status,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+/// Any member reads an activity; only its lead's owner settles, snoozes or wakes it. Outside
+/// the org, none of it exists.
+fn keeps_an_activity_to_its_leads_owner(test: &Test) {
+    let (jane, org, _) = jane_collected(test);
+    let omar = test.person("omar");
+    let lina = test.person("lina");
+    let code = test.by(&jane).invite(&org, "member");
+    assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
+    let post = test.by(&jane).activity_id(&org, "p1");
+    let path = |action: &str| format!("/v1/orgs/{org}/activities/{post}/{action}");
+
+    assert_eq!(
+        test.by(&omar)
+            .get(&format!("/v1/orgs/{org}/activities/{post}"))
+            .status,
+        StatusCode::OK
+    );
+    for action in ["settle", "wake"] {
+        assert_eq!(
+            test.by(&omar).post(&path(action), json!({})).status,
+            StatusCode::FORBIDDEN,
+            "{action}"
+        );
+    }
+    assert_eq!(
+        test.by(&omar)
+            .post(&path("snooze"), json!({ "until": 4_102_444_800_000_i64 }))
+            .status,
+        StatusCode::FORBIDDEN
+    );
+
+    let outside = [
+        test.by(&lina)
+            .get(&format!("/v1/orgs/{org}/activities/{post}")),
+        test.by(&lina).post(&path("settle"), json!({})),
+        test.by(&lina).get(&format!("/v1/orgs/{org}/review")),
+        test.by(&lina).get(&format!("/v1/orgs/{org}/feed")),
+        test.by(&lina).get(&format!("/v1/orgs/{org}/proposals")),
+    ];
+    for answer in outside {
+        assert_eq!(answer.status, StatusCode::NOT_FOUND, "{answer:?}");
+    }
+}
+
+fn main() {
+    support::people::run(
+        5,
+        &tests![
+            lists_ones_review_most_important_first,
+            snoozes_wakes_and_settles_an_activity,
+            shows_the_orgs_feed_to_every_member,
+            shows_an_activity_with_its_lead_proposal_and_media,
+            lists_ones_proposals_by_status,
+            keeps_an_activity_to_its_leads_owner,
+        ],
+    );
+}
