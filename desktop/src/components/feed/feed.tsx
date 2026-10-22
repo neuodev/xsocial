@@ -5,7 +5,7 @@ import { api, type FeedQuery, type Importance, type Lead, type Status } from "@/
 import { Unavailable } from "@/components/common/unavailable";
 import { ActivityCard } from "@/components/feed/activity";
 import { Filters, feedKind, type Narrowed } from "@/components/feed/filters";
-import { Review } from "@/components/feed/review";
+import { Review, Snoozed } from "@/components/feed/review";
 import { Writing } from "@/components/feed/writing";
 import type { Tab } from "@/components/header";
 import { Answer } from "@/components/proposals/answer";
@@ -31,10 +31,11 @@ export function Activity({ status, onTab }: { status: Loaded<Status>; onTab: (ta
 }
 
 // What the screen opens on: To review, every level.
-const OPENED: Narrowed = { view: "review", leadIds: [], importance: null };
+const OPENED: Narrowed = { view: "review", leadIds: [], importance: null, snoozed: false };
 
 function Body({ narrowed }: { narrowed: Narrowed }) {
-	const { view, leadIds, importance } = narrowed;
+	const { view, leadIds, importance, snoozed } = narrowed;
+	if (view === "review" && snoozed) return <Snoozed />;
 	if (view === "review") return <Review importance={importance} />;
 	if (view === "writing") return <Writing />;
 	const query: FeedQuery = { kind: feedKind(view), leadIds, importance, from: null };
