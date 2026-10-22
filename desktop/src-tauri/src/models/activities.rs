@@ -48,6 +48,33 @@ impl Importance {
     pub const ALL: [Self; 3] = [Self::High, Self::Medium, Self::Low];
 }
 
+/// How many activities of a list are at each level of importance, the unranked ones with medium:
+/// those waiting for the user's review ([`Activities::count_to_review_by_importance`]), or the
+/// feed's ([`Activities::count_feed_by_importance`]). The counts of the Activity screen's
+/// sub-tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct ImportanceCounts {
+    pub high: i64,
+    pub medium: i64,
+    pub low: i64,
+}
+
+impl ImportanceCounts {
+    /// Reads a row of three counts, high, medium and low, in that order.
+    fn from_row(row: &Row) -> rusqlite::Result<Self> {
+        Ok(Self {
+            high: row.get(0)?,
+            medium: row.get(1)?,
+            low: row.get(2)?,
+        })
+    }
+
+    /// Every level together: `{ high: 2, medium: 5, low: 1 }` → 8.
+    pub fn total(&self) -> i64 {
+        self.high + self.medium + self.low
+    }
+}
+
 /// An activity as a scrape found it, before it is stored.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Found {
@@ -190,9 +217,20 @@ const THREAD_ID: &str = "CASE WHEN ?4 = 'post' AND json_valid(?14)
          THEN CAST(json_extract(?14, '$.engagement.id') AS TEXT) END";
 
 /// Which activities wait for the user's review, as a condition on `activities`, `leads` and
-/// `proposals` ([`Activities::to_review`]).
+/// `proposals` ([`Activities::to_review_page`]).
 const TO_REVIEW: &str = "activities.settled_at IS NULL AND leads.removed_at IS NULL
      AND proposals.status = 'written'";
+
+/// An activity's importance as the review files it: the one Claude judged, or medium for one not
+/// ranked (no level described, or written before ranking), as what fits neither high nor low.
+const IMPORTANCE: &str = "coalesce(activities.importance, 'medium')";
+
+/// Which activities the feed shows, as a condition on `activities` and `leads` with a kind as
+/// `?1` and the leads as `?2` ([`lead_ids_json`]), each null for every one: those of leads still
+/// on the list ([`Activities::feed`], [`Activities::count_feed_by_importance`]).
+const IN_FEED: &str = "leads.removed_at IS NULL
+     AND (?1 IS NULL OR activities.kind = ?1)
+     AND (?2 IS NULL OR activities.lead_id IN (SELECT value FROM json_each(?2)))";
 
 /// An activity in the feed, with the lead who did it.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
@@ -319,7 +357,7 @@ fn count_column(reaction: Reaction) -> String {
 
 /// Which activities the feed shows; every field left `None` (or empty) widens it. Sent by the
 /// window, so its fields arrive camelCase:
-/// `{ "kind": "comment", "leadIds": [], "from": null }`.
+/// `{ "kind": "comment", "leadIds": [], "importance": "high", "from": null }`.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FeedQuery {
@@ -327,6 +365,10 @@ pub struct FeedQuery {
     /// Only these leads' activity; every lead's when empty.
     #[serde(default)]
     pub lead_ids: Vec<String>,
+    /// Only the activities of this level, the unranked ones (no proposal yet, no level
+    /// described, or written before ranking) with medium, as the review files them.
+    #[serde(default)]
+    pub importance: Option<Importance>,
     /// The activity the page starts at, from the previous page's `next`; `None` for the first.
     pub from: Option<String>,
 }
@@ -589,12 +631,16 @@ impl<'a> Activities<'a> {
     /// For a low post from today, a high one from yesterday and an unranked one from an hour
     /// ago: the high one, the unranked one, then the low one.
     ///
+    /// `importance` keeps only those of one level, the unranked ones standing with medium again:
+    /// `Some(Medium)` on the same three gives the unranked one alone; `None` keeps all three.
+    ///
     /// A page at a time: up to `limit`, from the activity `from` on (the first when `None`), and
     /// the activity the next page starts at; `None` after the last. Paged by an activity rather
     /// than an offset, as `Proposals::page`: `from` keeps its place in the order once settled, so
     /// the next page starts where it should; an unknown `from` gives an empty page.
     pub fn to_review_page(
         &self,
+        importance: Option<Importance>,
         from: Option<&str>,
         limit: u32,
     ) -> rusqlite::Result<(Vec<Activity>, Option<String>)> {
@@ -611,14 +657,17 @@ impl<'a> Activities<'a> {
         let connection = self.db.connection();
         let mut statement = connection.prepare(&format!(
             "{SELECT_ACTIVITY} WHERE {TO_REVIEW}
+               AND (?3 IS NULL OR {IMPORTANCE} = ?3)
                AND (?1 IS NULL OR ({order}) >= (
                      SELECT {start} FROM activities AS start WHERE start.id = ?1))
              ORDER BY {order}
              LIMIT ?2"
         ))?;
         // One more than the page holds: if it comes back, it is where the next page starts.
-        let rows =
-            statement.query_map(params![from, limit.saturating_add(1)], Activity::from_row)?;
+        let rows = statement.query_map(
+            params![from, limit.saturating_add(1), importance],
+            Activity::from_row,
+        )?;
         let mut activities = rows.collect::<rusqlite::Result<Vec<_>>>()?;
         let size = usize::try_from(limit).unwrap_or(usize::MAX);
         let next = activities.get(size).map(|activity| activity.id.clone());
@@ -626,18 +675,23 @@ impl<'a> Activities<'a> {
         Ok((activities, next))
     }
 
-    /// How many activities wait for the user's review ([`Self::to_review`]): the Activity tab's
-    /// count.
-    pub fn count_to_review(&self) -> rusqlite::Result<i64> {
+    /// How many activities wait for the user's review ([`Self::to_review_page`]) at each level of
+    /// importance, the unranked ones with medium, as the review files them: the counts of To
+    /// review's sub-tabs, which add up to the Activity tab's. A high, an unranked and a low one
+    /// → `{ high: 1, medium: 1, low: 1 }`.
+    pub fn count_to_review_by_importance(&self) -> rusqlite::Result<ImportanceCounts> {
         self.db.connection().query_row(
             &format!(
-                "SELECT count(*) FROM activities
+                "SELECT count(*) FILTER (WHERE {IMPORTANCE} = 'high'),
+                        count(*) FILTER (WHERE {IMPORTANCE} = 'medium'),
+                        count(*) FILTER (WHERE {IMPORTANCE} = 'low')
+                 FROM activities
                  JOIN leads ON leads.id = activities.lead_id
                  LEFT JOIN proposals ON proposals.activity_id = activities.id
                  WHERE {TO_REVIEW}"
             ),
             [],
-            |row| row.get(0),
+            ImportanceCounts::from_row,
         )
     }
 
@@ -750,18 +804,12 @@ impl<'a> Activities<'a> {
     /// the list, narrowed by `query`. Paged by an activity rather than an offset, so pages stay
     /// steady while a run adds activities; a `from` that does not exist gives an empty page.
     pub fn feed(&self, query: &FeedQuery, limit: u32) -> rusqlite::Result<FeedPage> {
-        // The leads go in as one JSON array, `["id1","id2"]`, which SQLite's json_each reads as
-        // rows: one parameter, however many leads. Null when there are none: every lead.
-        let lead_ids = (!query.lead_ids.is_empty())
-            .then(|| serde_json::to_string(&query.lead_ids))
-            .transpose()
-            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+        let lead_ids = lead_ids_json(&query.lead_ids)?;
         let connection = self.db.connection();
         let mut statement = connection.prepare(&format!(
             "{SELECT_ACTIVITY}
-             WHERE leads.removed_at IS NULL
-               AND (?1 IS NULL OR activities.kind = ?1)
-               AND (?2 IS NULL OR activities.lead_id IN (SELECT value FROM json_each(?2)))
+             WHERE {IN_FEED}
+               AND (?5 IS NULL OR {IMPORTANCE} = ?5)
                AND (?3 IS NULL OR (activities.created_at, activities.rowid) <= (
                      SELECT start.created_at, start.rowid FROM activities AS start
                      WHERE start.id = ?3))
@@ -770,7 +818,13 @@ impl<'a> Activities<'a> {
         ))?;
         // One more than the page holds: if it comes back, it is where the next page starts.
         let rows = statement.query_map(
-            params![query.kind, lead_ids, query.from, limit.saturating_add(1)],
+            params![
+                query.kind,
+                lead_ids,
+                query.from,
+                limit.saturating_add(1),
+                query.importance
+            ],
             Activity::from_row,
         )?;
         let mut activities = rows.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -781,6 +835,40 @@ impl<'a> Activities<'a> {
         activities.truncate(page_size);
         Ok(FeedPage { activities, next })
     }
+
+    /// How many activities the feed holds at each level of importance, the unranked ones with
+    /// medium, for a kind (every kind when `None`) and some leads (every lead when empty): the
+    /// counts of the feed's sub-tabs, which follow its pills and its lead picker. Jane's high and
+    /// low posts and John's unranked one: every lead → `{ high: 1, medium: 1, low: 1 }`; Jane's
+    /// → `{ high: 1, medium: 0, low: 1 }`; comments → all 0.
+    pub fn count_feed_by_importance(
+        &self,
+        kind: Option<Kind>,
+        lead_ids: &[String],
+    ) -> rusqlite::Result<ImportanceCounts> {
+        let lead_ids = lead_ids_json(lead_ids)?;
+        self.db.connection().query_row(
+            &format!(
+                "SELECT count(*) FILTER (WHERE {IMPORTANCE} = 'high'),
+                        count(*) FILTER (WHERE {IMPORTANCE} = 'medium'),
+                        count(*) FILTER (WHERE {IMPORTANCE} = 'low')
+                 FROM activities
+                 JOIN leads ON leads.id = activities.lead_id
+                 WHERE {IN_FEED}"
+            ),
+            params![kind, lead_ids],
+            ImportanceCounts::from_row,
+        )
+    }
+}
+
+/// Some leads as one JSON array, `["id1","id2"]`, which SQLite's json_each reads as rows: one
+/// parameter, however many leads. `None` for none, which [`IN_FEED`] reads as every lead.
+fn lead_ids_json(lead_ids: &[String]) -> rusqlite::Result<Option<String>> {
+    (!lead_ids.is_empty())
+        .then(|| serde_json::to_string(lead_ids))
+        .transpose()
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
 }
 
 #[cfg(test)]
@@ -914,7 +1002,8 @@ mod tests {
     }
 
     // A low post from today, a high one from two days ago and an unranked one from yesterday:
-    // high first, then the unranked one as medium, then low, whatever their age.
+    // high first, then the unranked one as medium, then low, whatever their age; and each level
+    // on its own.
     #[test]
     fn lists_what_to_review_the_most_important_first_then_newest() {
         use crate::models::proposals::fixtures::{get, written_post};
@@ -942,7 +1031,7 @@ mod tests {
 
         let order: Vec<String> = db
             .activities()
-            .to_review_page(None, 10)
+            .to_review_page(None, None, 10)
             .unwrap()
             .0
             .into_iter()
@@ -959,9 +1048,24 @@ mod tests {
             ]
         );
 
+        // One level only: the unranked one stands with medium, ahead of the older medium one.
+        let of = |importance: Importance| -> Vec<String> {
+            let (activities, _) = db
+                .activities()
+                .to_review_page(Some(importance), None, 10)
+                .unwrap();
+            activities.into_iter().map(|activity| activity.id).collect()
+        };
+        assert_eq!(of(Importance::High), [high_two_days_ago.as_str()]);
+        assert_eq!(
+            of(Importance::Medium),
+            [unranked_yesterday.as_str(), medium_two_days_ago.as_str()]
+        );
+        assert_eq!(of(Importance::Low), [low_today.as_str()]);
+
         // The same order a page at a time, each from where the one before said.
         let page = |from: Option<&str>| {
-            let (activities, next) = db.activities().to_review_page(from, 2).unwrap();
+            let (activities, next) = db.activities().to_review_page(None, from, 2).unwrap();
             let ids: Vec<String> = activities.into_iter().map(|activity| activity.id).collect();
             (ids, next)
         };
@@ -971,6 +1075,45 @@ mod tests {
         // The next page's first one settled meanwhile: the page still starts where it was.
         db.activities().settle(&medium_two_days_ago, 10).unwrap();
         assert_eq!(page(next.as_deref()), (vec![low_today], None));
+    }
+
+    // Two high, an unranked one and a low one, then a high one settled: the unranked one counts
+    // with medium, the settled one no more.
+    #[test]
+    fn counts_what_to_review_at_each_importance() {
+        use crate::models::proposals::fixtures::{get, written_post};
+        use crate::models::proposals::{Action, Reaction};
+
+        let db = Database::open_in_memory().unwrap();
+        let post = |importance: Option<Importance>| {
+            let proposal = written_post(&db, Reaction::Like, Action::None);
+            let activity = get(&db, &proposal).activity_id;
+            if let Some(importance) = importance {
+                db.activities().rank(&activity, importance).unwrap();
+            }
+            activity
+        };
+        let high = post(Some(Importance::High));
+        post(Some(Importance::High));
+        post(None);
+        post(Some(Importance::Low));
+        let counts = || db.activities().count_to_review_by_importance().unwrap();
+
+        let expected = ImportanceCounts {
+            high: 2,
+            medium: 1,
+            low: 1,
+        };
+        assert_eq!(counts(), expected);
+
+        db.activities().settle(&high, 10).unwrap();
+        assert_eq!(
+            counts(),
+            ImportanceCounts {
+                high: 1,
+                ..expected
+            }
+        );
     }
 
     #[test]
@@ -1467,6 +1610,55 @@ mod tests {
             ..FeedQuery::default()
         };
         assert_eq!(ids(&db.activities().feed(&johns, 10).unwrap()), vec!["p2"]);
+    }
+
+    // Jane's high and low posts and John's unranked one: each level of the feed on its own, the
+    // unranked one with medium, and how many each level holds, narrowed by kind and lead as the
+    // feed is.
+    #[test]
+    fn narrows_the_feed_by_importance_and_counts_each_level() {
+        let db = Database::open_in_memory().unwrap();
+        let (jane, jane_scrape) = setup(&db, "linkedin.com/in/jane");
+        let (john, john_scrape) = setup(&db, "linkedin.com/in/john");
+        db.activities()
+            .record(&jane, &jane_scrape, &[post("h"), post("l")])
+            .unwrap();
+        db.activities()
+            .record(&john, &john_scrape, &[post("j")])
+            .unwrap();
+        let everything = db.activities().feed(&FeedQuery::default(), 10).unwrap();
+        for activity in &everything.activities {
+            let importance = match activity.external_id_for_test() {
+                "h" => Importance::High,
+                "l" => Importance::Low,
+                _ => continue,
+            };
+            db.activities().rank(&activity.id, importance).unwrap();
+        }
+
+        let of = |importance: Importance| -> Vec<String> {
+            let query = FeedQuery {
+                importance: Some(importance),
+                ..FeedQuery::default()
+            };
+            let page = db.activities().feed(&query, 10).unwrap();
+            ids(&page).into_iter().map(str::to_string).collect()
+        };
+        assert_eq!(of(Importance::High), ["h"]);
+        assert_eq!(of(Importance::Medium), ["j"]);
+        assert_eq!(of(Importance::Low), ["l"]);
+
+        let count = |kind: Option<Kind>, lead_ids: &[String]| {
+            db.activities()
+                .count_feed_by_importance(kind, lead_ids)
+                .unwrap()
+        };
+        let counts = |high, medium, low| ImportanceCounts { high, medium, low };
+        assert_eq!(count(None, &[]), counts(1, 1, 1));
+        assert_eq!(count(Some(Kind::Post), &[]), counts(1, 1, 1));
+        assert_eq!(count(Some(Kind::Comment), &[]), counts(0, 0, 0));
+        assert_eq!(count(None, &[jane]), counts(1, 0, 1));
+        assert_eq!(count(None, &[john]), counts(0, 1, 0));
     }
 
     #[test]

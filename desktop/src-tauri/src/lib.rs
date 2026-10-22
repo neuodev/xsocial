@@ -164,6 +164,7 @@ pub fn run() {
             commands::set_ref_note,
             commands::remove_ref,
             commands::feed,
+            commands::count_feed,
             commands::status,
             commands::runs,
             commands::run_details,

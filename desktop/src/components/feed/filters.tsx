@@ -67,11 +67,11 @@ export function Filters({
 // How many activities wait for review, and how many suggestions are being written or failed to
 // be; none while the app's status loads.
 //
-//   { toReview: 4, writing: 1, failedWriting: 2 } → { review: 4, writing: 3 }
+//   { toReview: { total: 4, … }, writing: 1, failedWriting: 2 } → { review: 4, writing: 3 }
 function countsOf(status: Loaded<Status>): { review: number; writing: number } | null {
 	if (status.state !== "ready") return null;
 	const { toReview, writing, failedWriting } = status.data;
-	return { review: toReview, writing: writing + failedWriting };
+	return { review: toReview.total, writing: writing + failedWriting };
 }
 
 // Every lead, or some, picked from a list with a search box: nothing chosen means every lead.
