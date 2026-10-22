@@ -28,7 +28,7 @@ use crate::engagement::Revision;
 use crate::extension::Versions;
 use crate::images::Sent;
 use crate::media::Media;
-use crate::models::activities::{FeedPage, FeedQuery, Importance, ImportanceCounts, Kind};
+use crate::models::activities::{FeedPage, FeedQuery, Importance, ImportanceCounts, Kind, Shelf};
 use crate::models::blocklist::Blocked;
 use crate::models::chats::Chat;
 use crate::models::engagements::{ByHand, Engagement, Source as EngagementSource};
@@ -1878,6 +1878,7 @@ impl Server {
     ) -> Result<Json<CardPage>, String> {
         self.state
             .review(
+                Shelf::Waiting,
                 args.importance,
                 args.cursor.as_deref(),
                 page_size(args.limit),
@@ -1887,7 +1888,51 @@ impl Server {
     }
 
     #[tool(
-        description = "How many lead activities wait for the user's review: `total`, and `byImportance` at each level (`high`, `medium` with those not ranked yet, `low`), which add up to it; as review lists them with `importance`. The same as get_status's `toReview`, for the Chrome extension's panel, which shows them as To review's tabs."
+        description = "Lists the lead activities the user snoozed out of their review until later (snooze_activity), as review shows them and in its order: each back in review on its own the next day. A page at a time: pass a page's `next` as `cursor` for the next one; `next` is null after the last."
+    )]
+    async fn list_snoozed(
+        &self,
+        Parameters(args): Parameters<CursorArgs>,
+    ) -> Result<Json<CardPage>, String> {
+        self.state
+            .review(
+                Shelf::Snoozed,
+                None,
+                args.cursor.as_deref(),
+                page_size(args.limit),
+            )
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "Snoozes a lead activity (by its id from review) out of the user's review until tomorrow, the start of the next local day, when it is back in review on its own; to leave it for another day without settling it, as when one lead posted many times today. Snoozing it again then moves it a day on. Refused for one settled. Only when the user asks."
+    )]
+    async fn snooze_activity(
+        &self,
+        Parameters(args): Parameters<ActivityItemArgs>,
+    ) -> Result<Json<ActivityCard>, String> {
+        self.state
+            .snooze_activity(&args.activity_id)
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "Wakes a snoozed lead activity (by its id from list_snoozed): back in the user's review now, rather than tomorrow. Refused for one not snoozed. Only when the user asks."
+    )]
+    async fn wake_activity(
+        &self,
+        Parameters(args): Parameters<ActivityItemArgs>,
+    ) -> Result<Json<ActivityCard>, String> {
+        self.state
+            .wake_activity(&args.activity_id)
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "How many lead activities wait for the user's review: `total`, and `byImportance` at each level (`high`, `medium` with those not ranked yet, `low`), which add up to it; as review lists them with `importance`; and how many the user `snoozed` until later (list_snoozed), in none of those. The same as get_status's `toReview`, for the Chrome extension's panel, which shows them as To review's tabs."
     )]
     async fn count_to_review(&self) -> Result<Json<ToReview>, String> {
         self.state.to_review().map(Json).map_err(message)
@@ -2586,6 +2631,9 @@ mod tests {
             "remove_ref",
             "review",
             "count_to_review",
+            "list_snoozed",
+            "snooze_activity",
+            "wake_activity",
             "settle_activity",
             "set_activity_importance",
             "set_activity_tags",

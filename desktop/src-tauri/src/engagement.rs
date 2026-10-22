@@ -1419,6 +1419,7 @@ mod tests {
             engagement: None,
             created_at: 1_791_450_000_000,
             settled_at: None,
+            snoozed_until: None,
             proposal_id: None,
             proposal_status: None,
         }

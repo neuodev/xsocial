@@ -89,11 +89,13 @@ export const ImportanceCountsSchema = z.strictObject({
 });
 
 // How many activities wait for the user's review: `total`, and `byImportance` at each level,
-// which add up to it: `{ total: 8, byImportance: { high: 2, medium: 5, low: 1 } }`. Mirrors
-// `ToReview` in src-tauri/src/state.rs: the status's `toReview`, and count_to_review's answer.
+// which add up to it; and `snoozed`, those snoozed out of it until later, in none of those:
+// `{ total: 8, byImportance: { high: 2, medium: 5, low: 1 }, snoozed: 3 }`. Mirrors `ToReview`
+// in src-tauri/src/state.rs: the status's `toReview`, and count_to_review's answer.
 export const ToReviewSchema = z.strictObject({
 	total: z.int(),
 	byImportance: ImportanceCountsSchema,
+	snoozed: z.int(),
 });
 
 export type ToReview = z.infer<typeof ToReviewSchema>;

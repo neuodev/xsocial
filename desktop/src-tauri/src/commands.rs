@@ -21,7 +21,7 @@ use crate::extension::Versions;
 use crate::knowledge;
 use crate::mcp::{self, Connection};
 use crate::models::activities::{
-    FeedPage, FeedQuery, Importance, ImportanceCounts, Kind as ActivityKind,
+    FeedPage, FeedQuery, Importance, ImportanceCounts, Kind as ActivityKind, Shelf,
 };
 use crate::models::chats::Chat;
 use crate::models::engagements::{ByHand, Engagement, Source as EngagementSource};
@@ -482,7 +482,32 @@ pub async fn review(
     importance: Option<Importance>,
     from: Option<String>,
 ) -> Result<CardPage> {
-    state.review(importance, from.as_deref(), REVIEW_PAGE)
+    state.review(Shelf::Waiting, importance, from.as_deref(), REVIEW_PAGE)
+}
+
+/// A page of the activities the user snoozed out of the review until later (To review's Snoozed
+/// sub-tab), in the review's order, from the activity `from` on (the first when null).
+#[tauri::command]
+pub async fn snoozed(state: State<'_, Arc<AppState>>, from: Option<String>) -> Result<CardPage> {
+    state.review(Shelf::Snoozed, None, from.as_deref(), REVIEW_PAGE)
+}
+
+/// Snoozes an activity out of the review until tomorrow, when it is back on its own.
+#[tauri::command]
+pub async fn snooze_activity(
+    state: State<'_, Arc<AppState>>,
+    activity_id: String,
+) -> Result<ActivityCard> {
+    state.snooze_activity(&activity_id)
+}
+
+/// Wakes a snoozed activity: back in the review now.
+#[tauri::command]
+pub async fn wake_activity(
+    state: State<'_, Arc<AppState>>,
+    activity_id: String,
+) -> Result<ActivityCard> {
+    state.wake_activity(&activity_id)
 }
 
 /// Settles an activity: it leaves the review.
