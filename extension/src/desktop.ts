@@ -244,8 +244,8 @@ export type Desktop = {
 	block: (profiles: string[]) => Promise<BlockedAdded>;
 	// Takes a profile off the blocklist; false when it was not on it.
 	unblock: (profile: string) => Promise<boolean>;
-	// The leads' activities waiting for the user's review, newest first, each with its proposal,
-	// schedules and engagements.
+	// The leads' activities waiting for the user's review, the most important first, then newest,
+	// each with its proposal, schedules and engagements.
 	review: () => Promise<ActivityCard[]>;
 	// Settles an activity, taking it off the review: the user engaged with it, or chose not to.
 	settleActivity: (activityId: string) => Promise<ActivityCard>;

@@ -9,7 +9,8 @@ import { type Blocked, blocked, desktop } from "@/panel/connection";
 // | state      | meaning                                      | panel shows             |
 // | ---------- | -------------------------------------------- | ----------------------- |
 // | `loading`  | asking the app, the first time               | skeletons of the cards  |
-// | `ready`    | the activities to review, newest first       | one card each           |
+// | `ready`    | the activities to review, most important     | one card each           |
+// |            | first, then newest                           |                         |
 // | `failed`   | the app could not be reached, or it refused  | the reason, "Try again" |
 // | `outdated` | this extension is not the app's version      | how to update it        |
 export type Loaded = { state: "loading" } | { state: "ready"; cards: ActivityCard[] } | Blocked;
