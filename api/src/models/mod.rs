@@ -17,6 +17,7 @@ pub mod members;
 pub mod notes;
 pub mod orgs;
 pub mod proposals;
+pub mod refs;
 pub mod responses;
 pub mod runs;
 pub mod scrapes;
@@ -24,6 +25,7 @@ pub mod sessions;
 pub mod tags;
 pub mod throttles;
 pub mod users;
+pub mod views;
 
 use worker::{D1Database, D1PreparedStatement, D1Result, D1Type};
 
@@ -43,6 +45,14 @@ impl Db {
 
     pub fn engagements(&self) -> engagements::Engagements<'_> {
         engagements::Engagements { db: self }
+    }
+
+    pub fn refs(&self) -> refs::Refs<'_> {
+        refs::Refs { db: self }
+    }
+
+    pub fn views(&self) -> views::Views<'_> {
+        views::Views { db: self }
     }
 
     pub fn responses(&self) -> responses::Responses<'_> {

@@ -81,6 +81,15 @@
 //! POST   /v1/orgs/<org>/responses             record a response, from a notification
 //! POST   /v1/orgs/<org>/responses/shown       complete replies a post's page shows
 //! GET    /v1/orgs/<org>/leads/<id>/past       what came of earlier proposals for a lead
+//!
+//! POST   /v1/orgs/<org>/profile-views         record the views of one's profile a page shows
+//! POST   /v1/orgs/<org>/profile-views/viewers the leads among a page's viewers, with views
+//! GET    /v1/orgs/<org>/profile-views         the leads who viewed one's profile (?since=)
+//! GET    /v1/orgs/<org>/refs                  its refs
+//! POST   /v1/orgs/<org>/refs                  save a post as a ref
+//! POST   /v1/orgs/<org>/refs/among            the refs among a page's posts
+//! PUT    /v1/orgs/<org>/refs/<id>/note        note a ref
+//! DELETE /v1/orgs/<org>/refs/<id>             forget a ref
 //! ```
 
 use worker::Method;
@@ -166,6 +175,15 @@ pub enum Route<'a> {
     Respond(&'a str),
     ShownReplies(&'a str),
     Past { org: &'a str, lead: &'a str },
+
+    RecordViews(&'a str),
+    Viewers(&'a str),
+    Views(&'a str),
+    Refs(&'a str),
+    SaveRef(&'a str),
+    RefsAmong(&'a str),
+    NoteRef { org: &'a str, saved: &'a str },
+    RemoveRef { org: &'a str, saved: &'a str },
 }
 
 /// Where a request goes: an action, or why none.
@@ -342,6 +360,26 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         }
         ["v1", "orgs", org, "leads", lead, "past"] => {
             to(&[(Method::Get, Route::Past { org, lead })])
+        }
+
+        ["v1", "orgs", org, "profile-views"] => to(&[
+            (Method::Post, Route::RecordViews(org)),
+            (Method::Get, Route::Views(org)),
+        ]),
+        ["v1", "orgs", org, "profile-views", "viewers"] => {
+            to(&[(Method::Post, Route::Viewers(org))])
+        }
+        ["v1", "orgs", org, "refs"] => to(&[
+            (Method::Get, Route::Refs(org)),
+            (Method::Post, Route::SaveRef(org)),
+        ]),
+        // Before `refs/<id>`: no ref's id is "among".
+        ["v1", "orgs", org, "refs", "among"] => to(&[(Method::Post, Route::RefsAmong(org))]),
+        ["v1", "orgs", org, "refs", saved] => {
+            to(&[(Method::Delete, Route::RemoveRef { org, saved })])
+        }
+        ["v1", "orgs", org, "refs", saved, "note"] => {
+            to(&[(Method::Put, Route::NoteRef { org, saved })])
         }
         _ => Routed::NotFound,
     }
@@ -702,6 +740,36 @@ mod tests {
                 Route::Past {
                     org: "o",
                     lead: "l",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/profile-views",
+                Route::RecordViews("o"),
+            ),
+            (Method::Get, "/v1/orgs/o/profile-views", Route::Views("o")),
+            (
+                Method::Post,
+                "/v1/orgs/o/profile-views/viewers",
+                Route::Viewers("o"),
+            ),
+            (Method::Get, "/v1/orgs/o/refs", Route::Refs("o")),
+            (Method::Post, "/v1/orgs/o/refs", Route::SaveRef("o")),
+            (Method::Post, "/v1/orgs/o/refs/among", Route::RefsAmong("o")),
+            (
+                Method::Put,
+                "/v1/orgs/o/refs/r/note",
+                Route::NoteRef {
+                    org: "o",
+                    saved: "r",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/refs/r",
+                Route::RemoveRef {
+                    org: "o",
+                    saved: "r",
                 },
             ),
         ];

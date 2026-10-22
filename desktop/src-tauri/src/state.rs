@@ -44,7 +44,7 @@ use crate::models::notes::Note;
 use crate::models::proposals::{
     Kind as ProposalKind, Part, Proposal, Reaction, Status as ProposalStatus, Suggestion,
 };
-use crate::models::refs::{Author, Post, Ref};
+use crate::models::refs::{Post, Ref};
 use crate::models::researches::Research;
 use crate::models::responses::{
     Content as ResponseContent, Made as ResponseMade, Person, Response,
@@ -2044,18 +2044,10 @@ impl AppState {
     ///
     /// `urn:li:activity:7517177661505503232` → saved; `7517177661505503232` → refused
     pub fn save_ref(&self, post: Post) -> Result<Ref, Error> {
-        if !is_post_urn(&post.urn) {
-            return Err(Error(format!(
-                "{} is not a LinkedIn post: give its URN, e.g. urn:li:activity:7517177661505503232",
-                post.urn
-            )));
+        if let Some(problem) = post.problem() {
+            return Err(Error(problem));
         }
-        if post.posted.is_some_and(|posted| posted.precision <= 0) {
-            return Err(Error(
-                "the post's time has no precision: give the unit it is rounded to".to_string(),
-            ));
-        }
-        let saved = self.db.refs().save(&tidy(post))?;
+        let saved = self.db.refs().save(&post.tidy())?;
         (self.notify)();
         Ok(saved)
     }
@@ -2078,7 +2070,7 @@ impl AppState {
     ///
     /// `" Open with a question. "` → "Open with a question."; `"  "` → no note
     pub fn set_ref_note(&self, id: &str, note: Option<String>) -> Result<Ref, Error> {
-        let note = filled(note);
+        let note = xsocial_core::refs::filled(note);
         let Some(noted) = self.db.refs().set_note(id, note.as_deref())? else {
             return Err(Error("no such ref".to_string()));
         };
@@ -2562,41 +2554,6 @@ impl AppState {
 //   Comment " Thanks! " → Comment "Thanks!"
 //   Comment "   "       → "the comment is empty"
 //   Reaction like       → Reaction like
-// Whether `urn` names a LinkedIn post, by its activity or its share, as a page names it.
-//
-//   "urn:li:activity:7517177661505503232" → true
-//   "urn:li:ugcPost:7515394705287716864"  → true
-//   "urn:li:inAppPromotion:16342"         → false (an ad)
-//   "urn:li:activity:"                    → false
-fn is_post_urn(urn: &str) -> bool {
-    let id = ["urn:li:activity:", "urn:li:ugcPost:", "urn:li:share:"]
-        .iter()
-        .find_map(|prefix| urn.strip_prefix(prefix));
-    id.is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
-}
-
-// A post with its words trimmed, and each blank one none, as a page may pad them with spaces and
-// lines: " Recruitera\n" → "Recruitera", "  " → none.
-fn tidy(post: Post) -> Post {
-    Post {
-        author: Author {
-            name: filled(post.author.name),
-            url: filled(post.author.url),
-            picture_url: filled(post.author.picture_url),
-            headline: filled(post.author.headline),
-        },
-        context: filled(post.context),
-        text: filled(post.text),
-        ..post
-    }
-}
-
-fn filled(words: Option<String>) -> Option<String> {
-    words
-        .map(|words| words.trim().to_string())
-        .filter(|words| !words.is_empty())
-}
-
 fn trimmed(made: ByHand) -> Result<ByHand, Error> {
     let ByHand::Comment { text, urn } = made else {
         return Ok(made);
@@ -3708,7 +3665,7 @@ pub mod tests {
     // each change, the words come trimmed, and a URN that is no post's (an ad's) is refused.
     #[test]
     fn saves_finds_and_removes_refs() {
-        use crate::models::refs::{Counts, Posted};
+        use crate::models::refs::{Author, Counts, Posted};
         let (app, refreshed) = app();
         let post = |urn: &str| Post {
             urn: urn.to_string(),

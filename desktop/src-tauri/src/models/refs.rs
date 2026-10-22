@@ -4,102 +4,12 @@
 
 use rusqlite::{OptionalExtension, Row, params};
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::db::{Database, new_id, now};
 
-/// What a post shows besides its text, as the page showed it. In JSON, by its `kind`:
-///
-/// ```json
-/// { "kind": "image", "url": "https://media.licdn.com/…", "alt": "graphical user interface" }
-/// { "kind": "video", "coverUrl": "https://media.licdn.com/…" }
-/// { "kind": "document", "title": "Swipe" }
-/// ```
-///
-/// LinkedIn's image links are signed and stop working after a few weeks, so an old ref's
-/// images may no longer load.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(
-    tag = "kind",
-    rename_all = "kebab-case",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
-)]
-pub enum Media {
-    /// A photo; `alt` is LinkedIn's description of it, when it gives one.
-    Image { url: String, alt: Option<String> },
-    /// A video, by its cover; null when the page had not drawn it yet.
-    Video { cover_url: Option<String> },
-    /// A document (a carousel of pages), by its title; null when it shows none.
-    Document { title: Option<String> },
-}
-
-/// Who wrote a post, as the page names them; any of it unknown. In JSON:
-///
-/// ```json
-/// { "name": "Recruitera", "url": "https://www.linkedin.com/company/recruitera-ai/posts",
-///   "pictureUrl": "https://media.licdn.com/…", "headline": "5,818 followers" }
-/// ```
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Author {
-    pub name: Option<String>,
-    /// Their profile or company page.
-    pub url: Option<String>,
-    pub picture_url: Option<String>,
-    /// The line under their name: a person's headline, a company's followers.
-    pub headline: Option<String>,
-}
-
-/// How many reacted, commented and reposted, as the page counted them; each null when it showed
-/// no count (LinkedIn hides a zero).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Counts {
-    pub reactions: Option<i64>,
-    pub comments: Option<i64>,
-    pub reposts: Option<i64>,
-}
-
-/// About when a post was posted, as precise as the page said it: "2d" read at 10:00 is
-/// `{ at: two days before 10:00, precision: 86400000 }` (a day), in milliseconds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Posted {
-    pub at: i64,
-    pub precision: i64,
-}
-
-/// A post as a LinkedIn page shows it, to save as a ref. In JSON:
-///
-/// ```json
-/// { "urn": "urn:li:activity:7517177661505503232",
-///   "url": "https://www.linkedin.com/feed/update/urn:li:activity:7517177661505503232/",
-///   "author": { "name": "Recruitera", "url": "…", "pictureUrl": "…", "headline": "5,818 followers" },
-///   "context": null, "text": "So, have you checked us out yet? 👀\n\nYour recruitment hub…",
-///   "media": [{ "kind": "image", "url": "…", "alt": "graphical user interface, application" }],
-///   "counts": { "reactions": 6, "comments": null, "reposts": 1 },
-///   "posted": { "at": 1792071206994, "precision": 86400000 },
-///   "pageUrl": "https://www.linkedin.com/company/recruitera-ai/posts/" }
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Post {
-    /// The post: "urn:li:activity:7517177661505503232".
-    pub urn: String,
-    /// Its own page on LinkedIn.
-    pub url: String,
-    pub author: Author,
-    /// Why the page showed it, as the line above it says: "Recruitera reposted this".
-    pub context: Option<String>,
-    /// Its words, lines kept.
-    pub text: Option<String>,
-    pub media: Vec<Media>,
-    pub counts: Counts,
-    pub posted: Option<Posted>,
-    /// The page it was saved from.
-    pub page_url: String,
-}
+// A post as a page shows it, and the rules it is saved by, shared with the API (packages/core).
+pub use xsocial_core::refs::{Author, Counts, Media, Post, Posted};
 
 /// A saved post, as stored: the post as the page last showed it, the user's note on it, and when
 /// they saved it. In JSON, the post's fields beside these:
@@ -442,23 +352,5 @@ mod tests {
         assert!(db.refs().save(&post("7517177661505503232")).is_err());
         assert!(db.refs().save(&no_precision).is_err());
         assert!(db.refs().list().unwrap().is_empty());
-    }
-
-    #[test]
-    fn reads_media_by_its_kind_and_refuses_an_unknown_one() {
-        let video: Media =
-            serde_json::from_str(r#"{"kind":"video","coverUrl":"https://media.licdn.com/c"}"#)
-                .unwrap();
-        assert_eq!(
-            video,
-            Media::Video {
-                cover_url: Some("https://media.licdn.com/c".to_string())
-            }
-        );
-        assert!(serde_json::from_str::<Media>(r#"{"kind":"poll"}"#).is_err());
-        assert!(
-            serde_json::from_str::<Media>(r#"{"kind":"document","title":"Swipe","pages":3}"#)
-                .is_err()
-        );
     }
 }

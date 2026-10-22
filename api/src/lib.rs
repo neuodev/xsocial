@@ -22,11 +22,13 @@ mod orgs;
 mod password;
 mod proposals;
 mod random;
+mod refs;
 mod review;
 mod routes;
 mod secrets;
 mod tags;
 mod throttle;
+mod views;
 
 /// What every action has to hand: the database, the bucket of large values (R2), the time the
 /// request came in, and the IP it came from, which Cloudflare gives every request
@@ -171,6 +173,15 @@ async fn answer(
         Route::Respond(org) => engagements::respond(org, request, call).await,
         Route::ShownReplies(org) => engagements::shown(org, request, call).await,
         Route::Past { org, lead } => engagements::past(org, lead, request, call).await,
+
+        Route::RecordViews(org) => views::record(org, request, call).await,
+        Route::Viewers(org) => views::viewers(org, request, call).await,
+        Route::Views(org) => views::list(org, request, call).await,
+        Route::Refs(org) => refs::list(org, request, call).await,
+        Route::SaveRef(org) => refs::save(org, request, call).await,
+        Route::RefsAmong(org) => refs::among(org, request, call).await,
+        Route::NoteRef { org, saved } => refs::note(org, saved, request, call).await,
+        Route::RemoveRef { org, saved } => refs::remove(org, saved, request, call).await,
     }
 }
 

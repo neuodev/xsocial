@@ -108,6 +108,8 @@ fn applies_every_migration_to_an_empty_database() {
         "choices",
         "engagements",
         "responses",
+        "profile_views",
+        "refs",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -1013,4 +1015,59 @@ fn records_a_response_once_per_reply_and_per_person() {
     for table in ["engagements", "responses"] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
+}
+
+// --- profile views and refs ----------------------------------------------------------------
+
+#[test]
+fn records_a_view_by_a_lead_of_its_own_org_with_a_precision() {
+    let db = with_a_scrape();
+    add_org(&db, "globex", "Globex").unwrap();
+    let add = |org: &str, precision: i64| {
+        db.execute(
+            "INSERT INTO profile_views (id, org_id, member_id, lead_id, viewed_at, precision,
+                                        created_at)
+             VALUES (?1, ?2, 'jane', 'lead', 1, ?3, 1)",
+            params![format!("{org}-{precision}"), org, precision],
+        )
+    };
+
+    assert!(add("acme", 60_000).is_ok());
+    assert!(add("acme", 0).is_err());
+    assert!(add("globex", 60_000).is_err());
+}
+
+fn add_ref(db: &Connection, id: &str, urn: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO refs (id, org_id, saved_by, urn, url, page_url, created_at, updated_at)
+         VALUES (?1, 'acme', 'jane', ?2, 'https://www.linkedin.com/feed/update/x',
+                 'https://www.linkedin.com/feed/', 1, 1)",
+        params![id, urn],
+    )
+}
+
+#[test]
+fn saves_a_posts_ref_once_per_org() {
+    let db = with_jane_at_acme();
+
+    for urn in [
+        "urn:li:activity:7517177661505503232",
+        "urn:li:ugcPost:7515394705287716864",
+        "urn:li:share:1",
+    ] {
+        assert!(add_ref(&db, urn, urn).is_ok(), "{urn}");
+    }
+    for urn in [
+        "urn:li:inAppPromotion:16342",
+        "urn:li:activity:",
+        "urn:li:activity:12a",
+        "7517177661505503232",
+    ] {
+        assert!(add_ref(&db, urn, urn).is_err(), "{urn}");
+    }
+    assert!(add_ref(&db, "again", "urn:li:share:1").is_err());
+
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+    assert_eq!(count(&db, "refs"), 0);
 }
