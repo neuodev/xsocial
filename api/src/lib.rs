@@ -19,6 +19,7 @@ mod models;
 mod notes;
 mod orgs;
 mod password;
+mod proposals;
 mod random;
 mod routes;
 mod secrets;
@@ -117,6 +118,27 @@ async fn answer(
         }
         Route::LeadActivities { org, lead } => {
             collection::lead_activities(org, lead, request, call).await
+        }
+
+        Route::LeaseProposal(org) => proposals::lease(org, request, call).await,
+        Route::Proposal { org, proposal } => proposals::show(org, proposal, request, call).await,
+        Route::AnswerProposal { org, proposal } => {
+            proposals::answer(org, proposal, request, call).await
+        }
+        Route::FailProposal { org, proposal } => {
+            proposals::fail(org, proposal, request, call).await
+        }
+        Route::RetryProposal { org, proposal } => {
+            proposals::retry(org, proposal, request, call).await
+        }
+        Route::ReviseProposal { org, proposal } => {
+            proposals::revise(org, proposal, request, call).await
+        }
+        Route::SuggestProposal { org, proposal } => {
+            proposals::suggest(org, proposal, request, call).await
+        }
+        Route::Transcript { org, proposal } => {
+            proposals::transcript(org, proposal, request, call).await
         }
     }
 }

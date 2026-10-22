@@ -28,11 +28,11 @@
 //!
 //! # Where things are
 //!
-//! - the enums ([`Kind`], [`Status`], [`Reaction`], [`Action`], [`Part`]) are shared with the API,
-//!   from packages/core (`xsocial_core::proposals`).
-//! - suggestion.rs: what Claude suggests ([`Suggestion`]).
-//! - proposal.rs: a proposal as read ([`Proposal`], [`Choice`]) and the choices Claude wrote
-//!   ([`Written`]).
+//! - the enums ([`Kind`], [`Status`], [`Reaction`], [`Action`], [`Part`]), what Claude suggests
+//!   ([`Suggestion`]), the choices it wrote ([`Written`]) and the shape every proposal has
+//!   (`proposed`) are shared with the API, from packages/core (`xsocial_core::proposals`).
+//! - suggestion.rs: a suggestion as stored, in three columns.
+//! - proposal.rs: a proposal as read ([`Proposal`], [`Choice`]).
 //! - read.rs: reading proposals.
 //! - write.rs: what the writer does (src/engagement.rs): opening, suggesting, proposing,
 //!   revising, failing and retrying.
@@ -48,9 +48,8 @@ mod write;
 #[cfg(test)]
 pub(crate) mod fixtures;
 
-pub use proposal::{Choice, Proposal, Written};
-pub use suggestion::Suggestion;
-pub use xsocial_core::proposals::{Action, Kind, Part, Reaction, Status};
+pub use proposal::{Choice, Proposal};
+pub use xsocial_core::proposals::{Action, Kind, Part, Reaction, Status, Suggestion, Written};
 
 use crate::db::Database;
 

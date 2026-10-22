@@ -8,6 +8,7 @@ use worker::{D1PreparedStatement, D1Type};
 use xsocial_core::activities::{Importance, Kind};
 use xsocial_core::proposals::Reaction;
 
+use super::proposals::{Holding, guarded, held};
 use super::{Db, json, ms, optional};
 
 pub struct Activities<'a> {
@@ -274,6 +275,51 @@ impl Activities<'_> {
                 D1Type::Text(lead),
                 ms(now),
                 D1Type::Text(&rows),
+            ],
+        )
+    }
+
+    /// `org`'s activity `id`.
+    pub async fn get(&self, org: &str, id: &str) -> worker::Result<Option<Activity>> {
+        let row: Option<Row> = self
+            .db
+            .statement(
+                &format!("SELECT {ACTIVITY} FROM activities WHERE org_id = ?1 AND id = ?2"),
+                &[D1Type::Text(org), D1Type::Text(id)],
+            )?
+            .first(None)
+            .await?;
+        Ok(row.map(Row::activity))
+    }
+
+    /// Sets what Claude made of `org`'s activity `activity` with proposal `proposal`'s answer:
+    /// its summary and its importance, each only when given (a reply's activity has no summary;
+    /// importance only when the user described its levels). Only while `holding` holds
+    /// ([`held`]), for the writer's batch.
+    pub fn judge(
+        &self,
+        org: &str,
+        proposal: &str,
+        holding: Holding,
+        activity: &str,
+        summary: Option<&str>,
+        importance: Option<Importance>,
+    ) -> worker::Result<D1PreparedStatement> {
+        let [org_value, proposal_value, holding_value] = guarded(org, proposal, &holding);
+        self.db.statement(
+            &format!(
+                "UPDATE activities
+                 SET summary = coalesce(?5, summary), importance = coalesce(?6, importance)
+                 WHERE org_id = ?1 AND id = ?4 AND {}",
+                held(holding)
+            ),
+            &[
+                org_value,
+                proposal_value,
+                holding_value,
+                D1Type::Text(activity),
+                optional(summary),
+                optional(importance.map(Importance::as_str)),
             ],
         )
     }

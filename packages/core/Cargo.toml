@@ -12,8 +12,9 @@ publish = false
 sqlite = ["dep:rusqlite"]
 
 [dependencies]
-# Each enum goes to and from JSON as its text.
-serde = "1"
+# Each enum goes to and from JSON as its text; a few shared shapes (`proposals::Suggestion`) are
+# derived.
+serde = { version = "1", features = ["derive"] }
 # And describes itself to MCP clients as a JSON Schema string limited to its texts.
 schemars = "1"
 # The desktop's version (desktop/src-tauri/Cargo.toml), which turns on `bundled` there.

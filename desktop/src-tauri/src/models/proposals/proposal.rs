@@ -1,11 +1,10 @@
-//! A proposal as it is read ([`Proposal`], with its [`Choice`]s), and the choices Claude wrote
-//! before they are stored ([`Written`]).
+//! A proposal as it is read ([`Proposal`], with its [`Choice`]s).
 
 use rusqlite::Row;
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use super::{Kind, Status, Suggestion};
+use super::{Kind, Status, Suggestion, suggestion};
 
 /// One comment (or reply) Claude proposed, as stored.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
@@ -31,14 +30,6 @@ impl Choice {
             pick: row.get("pick")?,
         })
     }
-}
-
-/// A choice as Claude wrote it, before it is stored (its id and position come then).
-#[derive(Debug, Clone, PartialEq)]
-pub struct Written {
-    pub text: String,
-    pub reason: String,
-    pub pick: bool,
 }
 
 /// What Claude proposed for an activity, with its choices: nothing the user did with it, which is
@@ -71,7 +62,7 @@ impl Proposal {
             kind: row.get("kind")?,
             status: row.get("status")?,
             choices: Vec::new(),
-            suggestion: Suggestion::from_columns(
+            suggestion: suggestion::from_columns(
                 row.get("suggested_reaction")?,
                 row.get("suggested_action")?,
                 row.get("suggestion_reason")?,

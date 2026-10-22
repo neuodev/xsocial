@@ -34,6 +34,7 @@ use crate::Call;
 use crate::http::{self, Refusal};
 use crate::models::activities::{Counts, NewActivity};
 use crate::models::leads::Seen;
+use crate::models::proposals::Opening;
 use crate::models::runs::{NewRun, Run, Tiers};
 use crate::models::scrapes::{NewScrape, Scrape};
 use crate::orgs::{self, Entered};
@@ -393,8 +394,9 @@ pub async fn fail(
 
 /// `POST /v1/orgs/<org>/scrapes/<id>/results`: what a scrape found. Its items go to R2 as one
 /// bundle, then in one batch: the activities new to the lead are stored (one seen before stays as
-/// it is), every post's counts are set as now seen, what the items showed of the lead is
-/// remembered, and the scrape succeeds with how many it found, and how many were new. Sent again
+/// it is), each new post and comment gets a proposal for the lead's owner to write, every post's
+/// counts are set as now seen, what the items showed of the lead is remembered, and the scrape
+/// succeeds with how many it found, and how many were new. Sent again
 /// once it landed (the answer lost on the way back), it is refused with a 409, as the scrape has
 /// ended: what it found is stored already. Cut short before its batch, it can be sent again: the
 /// bundle is the same, and no activity is stored twice.
@@ -425,6 +427,17 @@ pub async fn results(
     for found in &found {
         new.push(activity(found, random::id()?));
     }
+    // A proposal's id for each post and comment, used only if it is new to the lead.
+    let mut openings = Vec::new();
+    for activity in new
+        .iter()
+        .filter(|activity| activity.kind != Kind::Reaction)
+    {
+        openings.push(Opening {
+            activity: activity.id.clone(),
+            proposal: random::id()?,
+        });
+    }
     let counts: Vec<Counts> = found.iter().filter_map(counts).collect();
     let seen = Seen {
         name: clean(body.lead.name),
@@ -437,6 +450,7 @@ pub async fn results(
     let mut statements = vec![
         db.activities()
             .record(org, &scrape.lead_id, id, &new, call.now)?,
+        db.proposals().open(org, id, &openings, call.now)?,
     ];
     if !counts.is_empty() {
         statements.push(

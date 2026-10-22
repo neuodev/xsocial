@@ -15,6 +15,7 @@ pub mod leads;
 pub mod members;
 pub mod notes;
 pub mod orgs;
+pub mod proposals;
 pub mod runs;
 pub mod scrapes;
 pub mod sessions;
@@ -36,6 +37,10 @@ impl Db {
 
     pub fn activities(&self) -> activities::Activities<'_> {
         activities::Activities { db: self }
+    }
+
+    pub fn proposals(&self) -> proposals::Proposals<'_> {
+        proposals::Proposals { db: self }
     }
 
     pub fn runs(&self) -> runs::Runs<'_> {

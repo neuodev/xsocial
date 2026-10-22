@@ -51,6 +51,15 @@
 //! POST   /v1/orgs/<org>/scrapes/<id>/fail     it failed                          (its member)
 //! POST   /v1/orgs/<org>/scrapes/<id>/results  what it found                      (its member)
 //! GET    /v1/orgs/<org>/leads/<id>/activities a page of what was found of a lead
+//!
+//! POST   /v1/orgs/<org>/proposals/lease       the next one to write, on one's desktop
+//! GET    /v1/orgs/<org>/proposals/<id>        one proposal
+//! POST   /v1/orgs/<org>/proposals/<id>/answer what Claude wrote               (its writer)
+//! POST   /v1/orgs/<org>/proposals/<id>/fail   writing it failed               (its writer)
+//! POST   /v1/orgs/<org>/proposals/<id>/retry  write it again                  (its lead's owner)
+//! PUT    /v1/orgs/<org>/proposals/<id>/choices     revise its choices         (its lead's owner)
+//! PUT    /v1/orgs/<org>/proposals/<id>/suggestion  change its suggestion      (its lead's owner)
+//! GET    /v1/orgs/<org>/proposals/<id>/transcript  how Claude wrote it        (its lead's owner)
 //! ```
 
 use worker::Method;
@@ -106,6 +115,15 @@ pub enum Route<'a> {
     FailScrape { org: &'a str, scrape: &'a str },
     ScrapeResults { org: &'a str, scrape: &'a str },
     LeadActivities { org: &'a str, lead: &'a str },
+
+    LeaseProposal(&'a str),
+    Proposal { org: &'a str, proposal: &'a str },
+    AnswerProposal { org: &'a str, proposal: &'a str },
+    FailProposal { org: &'a str, proposal: &'a str },
+    RetryProposal { org: &'a str, proposal: &'a str },
+    ReviseProposal { org: &'a str, proposal: &'a str },
+    SuggestProposal { org: &'a str, proposal: &'a str },
+    Transcript { org: &'a str, proposal: &'a str },
 }
 
 /// Where a request goes: an action, or why none.
@@ -213,6 +231,32 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         }
         ["v1", "orgs", org, "scrapes", scrape, "results"] => {
             to(&[(Method::Post, Route::ScrapeResults { org, scrape })])
+        }
+
+        // Before `proposals/<id>`: no proposal's id is "lease".
+        ["v1", "orgs", org, "proposals", "lease"] => {
+            to(&[(Method::Post, Route::LeaseProposal(org))])
+        }
+        ["v1", "orgs", org, "proposals", proposal] => {
+            to(&[(Method::Get, Route::Proposal { org, proposal })])
+        }
+        ["v1", "orgs", org, "proposals", proposal, "answer"] => {
+            to(&[(Method::Post, Route::AnswerProposal { org, proposal })])
+        }
+        ["v1", "orgs", org, "proposals", proposal, "fail"] => {
+            to(&[(Method::Post, Route::FailProposal { org, proposal })])
+        }
+        ["v1", "orgs", org, "proposals", proposal, "retry"] => {
+            to(&[(Method::Post, Route::RetryProposal { org, proposal })])
+        }
+        ["v1", "orgs", org, "proposals", proposal, "choices"] => {
+            to(&[(Method::Put, Route::ReviseProposal { org, proposal })])
+        }
+        ["v1", "orgs", org, "proposals", proposal, "suggestion"] => {
+            to(&[(Method::Put, Route::SuggestProposal { org, proposal })])
+        }
+        ["v1", "orgs", org, "proposals", proposal, "transcript"] => {
+            to(&[(Method::Get, Route::Transcript { org, proposal })])
         }
         _ => Routed::NotFound,
     }
@@ -412,6 +456,67 @@ mod tests {
                     scrape: "s",
                 },
             ),
+            (
+                Method::Post,
+                "/v1/orgs/o/proposals/lease",
+                Route::LeaseProposal("o"),
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/proposals/p",
+                Route::Proposal {
+                    org: "o",
+                    proposal: "p",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/proposals/p/answer",
+                Route::AnswerProposal {
+                    org: "o",
+                    proposal: "p",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/proposals/p/fail",
+                Route::FailProposal {
+                    org: "o",
+                    proposal: "p",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/proposals/p/retry",
+                Route::RetryProposal {
+                    org: "o",
+                    proposal: "p",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/proposals/p/choices",
+                Route::ReviseProposal {
+                    org: "o",
+                    proposal: "p",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/proposals/p/suggestion",
+                Route::SuggestProposal {
+                    org: "o",
+                    proposal: "p",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/proposals/p/transcript",
+                Route::Transcript {
+                    org: "o",
+                    proposal: "p",
+                },
+            ),
         ];
 
         for (method, path, expected) in cases {
@@ -438,6 +543,8 @@ mod tests {
             (Method::Get, "/v1/orgs/o/leads/remove"),
             (Method::Get, "/v1/orgs/o/tags/priority"),
             (Method::Get, "/v1/orgs/o/notes/n"),
+            (Method::Get, "/v1/orgs/o/proposals/lease"),
+            (Method::Delete, "/v1/orgs/o/proposals/p"),
         ] {
             assert_eq!(
                 route(&method, path),

@@ -3,9 +3,10 @@
 //! migrations/0002_leads.sql.
 
 use serde::{Deserialize, Serialize};
-use worker::D1Type;
+use worker::{D1PreparedStatement, D1Type};
 
-use super::{Db, changes, ms};
+use super::proposals::{Holding, guarded, held};
+use super::{Db, changes, json, ms};
 
 pub struct Tags<'a> {
     pub(super) db: &'a Db,
@@ -127,6 +128,53 @@ impl Tags<'_> {
             .run()
             .await?;
         Ok(changes(&result)? > 0)
+    }
+
+    /// Sets the tags `org`'s activity `activity` has to exactly `ids`, as Claude attached them
+    /// with proposal `proposal`'s answer, replacing any it had: two statements, the old ones off
+    /// and the new on, only while `holding` holds ([`held`]), for the writer's batch. An id that
+    /// is none of the org's tags (removed while Claude was writing) is skipped rather than
+    /// failing the rest, as the desktop does (`Tags::attach`).
+    pub fn attach(
+        &self,
+        org: &str,
+        proposal: &str,
+        holding: Holding,
+        activity: &str,
+        ids: &[String],
+    ) -> worker::Result<[D1PreparedStatement; 2]> {
+        let rows = json(ids)?;
+        let guard = held(holding);
+        let [org_value, proposal_value, holding_value] = guarded(org, proposal, &holding);
+        let off = self.db.statement(
+            &format!(
+                "DELETE FROM activity_tags WHERE org_id = ?1 AND activity_id = ?4 AND {guard}"
+            ),
+            &[
+                org_value,
+                proposal_value,
+                holding_value,
+                D1Type::Text(activity),
+            ],
+        )?;
+        let [org_value, proposal_value, holding_value] = guarded(org, proposal, &holding);
+        let on = self.db.statement(
+            &format!(
+                "INSERT INTO activity_tags (org_id, activity_id, tag_id)
+                 SELECT ?1, ?4, tags.id FROM json_each(?5)
+                 JOIN tags ON tags.org_id = ?1 AND tags.id = json_each.value
+                 WHERE {guard}
+                 ON CONFLICT (activity_id, tag_id) DO NOTHING"
+            ),
+            &[
+                org_value,
+                proposal_value,
+                holding_value,
+                D1Type::Text(activity),
+                D1Type::Text(&rows),
+            ],
+        )?;
+        Ok([off, on])
     }
 }
 

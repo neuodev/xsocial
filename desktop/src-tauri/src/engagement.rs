@@ -23,6 +23,7 @@ use chrono::DateTime;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use xsocial_core::proposals::{self, MAX_SUMMARY_CHARS, Proposed};
 
 use crate::agent::{self, Reading, Request};
 use crate::db::{Database, now};
@@ -614,11 +615,6 @@ fn date(ms: &Option<i64>) -> String {
         .unwrap_or_else(|| "an unknown date".to_string())
 }
 
-/// The longest comment LinkedIn takes (Publora's limit too), in characters. The rules ask for
-/// far less (under 400); this is the line [`read`] holds itself, without trusting Claude's
-/// own check.
-const MAX_CHARS: usize = 1_250;
-
 /// How an instruction or note about what to do with a post, rather than what to write, is
 /// checked: by the suggestion, not by each comment. Without it, "Only a Like on job posts"
 /// fails every comment on a job post, as no comment can be a Like, and the whole proposal with
@@ -660,10 +656,6 @@ pub fn checks(notes: &[Note], instructed: bool) -> Vec<Check> {
     });
     rules.chain(instructions).chain(notes).collect()
 }
-
-/// The longest summary of a post, in characters: two short Arabic sentences take about 150, so
-/// this only stops one that is not a summary any more.
-const MAX_SUMMARY_CHARS: usize = 300;
 
 /// What Claude reads about the `summary` it writes for a post. In the schema rather than the
 /// system prompt, so a reply's proposal, which has none, does not spend tokens on it.
@@ -918,32 +910,22 @@ pub struct Revised {
 }
 
 /// The choices of a revision, its pick marked: the same shape rules as a written proposal's
-/// ([`choices`]), with no self-checks.
+/// (`proposals::choices`, shared with the API), with no self-checks.
 pub fn revise(revision: Revision) -> Result<Vec<Written>, String> {
     let texts = revision
         .choices
         .into_iter()
         .map(|choice| (choice.text, choice.reason))
         .collect();
-    choices(texts, revision.pick)
-}
-
-/// What [`read`] takes from Claude's answer to store.
-#[derive(Debug, PartialEq)]
-pub struct Proposed {
-    /// What the post is about, in Arabic; `None` for a reply.
-    pub summary: Option<String>,
-    /// What Claude suggests doing with the post, and why; `None` for a reply.
-    pub suggestion: Option<Suggestion>,
-    /// The three choices, the pick marked; none for a post Claude suggests no comment on.
-    pub choices: Vec<Written>,
+    proposals::choices(texts, revision.pick)
 }
 
 /// Reads Claude's answer into what to store: the post's summary when it was asked for one
 /// (`summarize`, as given to [`schema`]), and the three choices, its pick marked. Claude Code
 /// checked its shape against [`schema`]; this is the deterministic guard behind it, which
 /// decides rather than trusting the model: it checks the shape again, refuses a choice whose own
-/// self-check failed or is missing, and counts the lengths itself.
+/// self-check failed or is missing, then holds the answer to the shape every proposal has
+/// (`proposals::proposed`, the API's check too), which counts the lengths itself.
 ///
 /// | answer                                                   | result                        |
 /// | -------------------------------------------------------- | ----------------------------- |
@@ -959,7 +941,6 @@ pub struct Proposed {
 /// | a summary in a reply's answer                            | `Err`                         |
 pub fn read(answer: Value, checks: &[Check], summarize: bool) -> Result<Proposed, String> {
     let answer = Answer::deserialize(answer).map_err(|error| error.to_string())?;
-    let summary = summary(answer.summary.as_deref(), summarize)?;
     for (number, choice) in (1..).zip(&answer.choices) {
         for check in checks {
             match choice.self_check.get(&check.key) {
@@ -979,128 +960,19 @@ pub fn read(answer: Value, checks: &[Check], summarize: bool) -> Result<Proposed
         .into_iter()
         .map(|choice| (choice.text, choice.reason))
         .collect();
-    let choices = choices(texts, answer.pick)?;
-    let suggestion = suggestion(answer.suggestion, summarize)?;
-    Ok(Proposed {
-        summary,
-        choices: kept(choices, suggestion.as_ref()),
-        suggestion,
-    })
-}
-
-/// The choices kept for the user: all of them for a reply, and for a post Claude suggests
-/// commenting on; none for a post it suggests only reacting to or reposting, so approving it
-/// sends no comment. Still written and checked either way: Claude judges whether a post deserves
-/// a comment by writing one.
-///
-/// | suggestion            | kept        |
-/// | --------------------- | ----------- |
-/// | none (a reply)        | all three   |
-/// | like, `comment`       | all three   |
-/// | like, `repost`        | none        |
-/// | celebrate, `none`     | none        |
-fn kept(choices: Vec<Written>, suggestion: Option<&Suggestion>) -> Vec<Written> {
-    match suggestion {
-        Some(suggestion) if suggestion.action != Action::Comment => Vec::new(),
-        _ => choices,
-    }
-}
-
-/// The suggestion to store, its reason trimmed, when one was asked for (`post`, the `summarize`
-/// given to [`schema`]); `None` for a reply. Its shape was checked when the answer was read: a
-/// missing reaction, an unknown action or reaction, or an extra field fails it.
-///
-/// | suggestion, post                                       | result                          |
-/// | ------------------------------------------------------ | ------------------------------- |
-/// | `celebrate` `none`, reason `" A milestone. "`, true    | the same, reason `"A milestone."` |
-/// | none, false                                            | `None`                          |
-/// | none, or a blank reason, true                          | `Err("the post has no suggestion")` |
-/// | any, false                                             | `Err("a reply has no suggestion")` |
-pub fn suggestion(
-    suggestion: Option<Suggestion>,
-    post: bool,
-) -> Result<Option<Suggestion>, String> {
-    let trimmed = suggestion
-        .map(|suggestion| Suggestion {
-            reason: suggestion.reason.trim().to_string(),
-            ..suggestion
-        })
-        .filter(|suggestion| !suggestion.reason.is_empty());
-    match (trimmed, post) {
-        (None, false) => Ok(None),
-        (Some(_), false) => Err("a reply has no suggestion".to_string()),
-        (None, true) => Err("the post has no suggestion".to_string()),
-        (Some(suggestion), true) => Ok(Some(suggestion)),
-    }
-}
-
-/// The summary to store, trimmed, when one was asked for (`summarize`); `None` when it was not.
-/// Counts the length itself rather than trusting Claude.
-///
-/// | summary, summarize           | result                                     |
-/// | ---------------------------- | ------------------------------------------ |
-/// | `" عن التوظيف "`, true        | `Some("عن التوظيف")`                       |
-/// | `None`, false                | `None`                                     |
-/// | `None` or `"  "`, true       | `Err("the post has no summary")`           |
-/// | 301 characters, true         | `Err("the summary is 301 characters, over 300")` |
-/// | `"عن التوظيف"`, false         | `Err("a reply has no summary")`            |
-fn summary(summary: Option<&str>, summarize: bool) -> Result<Option<String>, String> {
-    let summary = summary.map(str::trim).filter(|summary| !summary.is_empty());
-    match (summary, summarize) {
-        (None, false) => Ok(None),
-        (None, true) => Err("the post has no summary".to_string()),
-        (Some(_), false) => Err("a reply has no summary".to_string()),
-        (Some(summary), true) => {
-            let length = summary.chars().count();
-            if length > MAX_SUMMARY_CHARS {
-                return Err(format!(
-                    "the summary is {length} characters, over {MAX_SUMMARY_CHARS}"
-                ));
-            }
-            Ok(Some(summary.to_string()))
-        }
-    }
-}
-
-/// Three (text, reason) choices as stored, trimmed, the `pick`-th marked: the shape rules every
-/// proposal follows, however it was written. Counts the length itself rather than trusting
-/// Claude.
-///
-/// | choices, pick                          | result                          |
-/// | -------------------------------------- | ------------------------------- |
-/// | three, 2                               | the three, the second picked    |
-/// | `"  Congrats!  "` as a text            | `"Congrats!"`                   |
-/// | two, or four                           | `Err("2 choices instead of 3")` |
-/// | three, 0 or 4                          | `Err("pick 4 is not 1, 2 or 3")`|
-/// | a text that is only spaces             | `Err("choice 2 has no text")`   |
-/// | a text over 1,250 characters           | `Err("choice 3 is 1251 characters, over 1250")` |
-fn choices(texts: Vec<(String, String)>, pick: usize) -> Result<Vec<Written>, String> {
-    if texts.len() != 3 {
-        return Err(format!("{} choices instead of 3", texts.len()));
-    }
-    if !(1..=3).contains(&pick) {
-        return Err(format!("pick {pick} is not 1, 2 or 3"));
-    }
-    (1..)
-        .zip(texts)
-        .map(|(position, (text, reason))| {
-            let text = text.trim();
-            let length = text.chars().count();
-            if text.is_empty() {
-                return Err(format!("choice {position} has no text"));
-            }
-            if length > MAX_CHARS {
-                return Err(format!(
-                    "choice {position} is {length} characters, over {MAX_CHARS}"
-                ));
-            }
-            Ok(Written {
-                text: text.to_string(),
-                reason: reason.trim().to_string(),
-                pick: position == pick,
-            })
-        })
-        .collect()
+    // Only a post is summarized, so `summarize` says which kind of proposal this is.
+    let kind = if summarize {
+        Kind::Comment
+    } else {
+        Kind::Reply
+    };
+    proposals::proposed(
+        kind,
+        answer.summary.as_deref(),
+        answer.suggestion,
+        texts,
+        answer.pick,
+    )
 }
 
 /// Why a proposal could not be written.
@@ -1392,6 +1264,7 @@ mod tests {
     use super::*;
     use crate::models::activities::Target;
     use crate::models::proposals::Reaction;
+    use xsocial_core::proposals::MAX_CHARS;
 
     fn activity(kind: ActivityKind, text: Option<&str>) -> Activity {
         Activity {

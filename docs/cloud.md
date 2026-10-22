@@ -203,10 +203,12 @@ tokens never stay in the webview.
   lead's results as they arrive. The API deduplicates, stores and opens proposals. Several
   members' desktops can all have auto-run on; one runs the slot.
 - **Writing:** the desktop's writer asks for the next proposal to write among the leads its
-  member owns, with a lease. It downloads the images, runs Claude Code on the request the API
-  hands it (the prompt, the schema, the image URLs), and posts back the answer and the
-  transcript. The API validates the answer (`accept`, `ranking::read`), stores it, and plans
-  any automatic reaction or repost. A proposal waits while its owner's desktop is off.
+  member owns, with a lease. It builds the prompt (it needs the member's knowledge, which the
+  desktop mirrors), downloads the images, runs Claude Code, reads the answer with its
+  self-checks (`engagement::read`, `ranking::read`), and posts back what Claude wrote and the
+  transcript. The API checks it again against the shape every proposal has
+  (`xsocial_core::proposals::proposed`), stores it, and plans any automatic reaction or repost.
+  A proposal waits while its owner's desktop is off.
 - **Chats:** the messages are stored in the API. Claude Code's session stays on the desktop
   that started it; on another machine the chat continues in a fresh session, as already
   happens when a session is lost.

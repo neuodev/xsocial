@@ -2396,7 +2396,8 @@ impl AppState {
     /// longer waiting for the user or answers a comment.
     pub fn suggest_proposal(&self, id: &str, suggestion: Suggestion) -> Result<Proposal, Error> {
         // Trimmed as a written one is; for a post it fails only on a blank reason.
-        let Ok(Some(suggestion)) = engagement::suggestion(Some(suggestion), true) else {
+        let Ok(Some(suggestion)) = xsocial_core::proposals::suggestion(Some(suggestion), true)
+        else {
             return Err(Error("the suggestion needs a reason".to_string()));
         };
         if !self.db.proposals().resuggest(id, &suggestion)? {

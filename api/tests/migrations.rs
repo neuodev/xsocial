@@ -104,6 +104,8 @@ fn applies_every_migration_to_an_empty_database() {
         "scrapes",
         "activities",
         "activity_tags",
+        "proposals",
+        "choices",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -768,6 +770,114 @@ fn removes_an_orgs_collection_with_it() {
         .unwrap();
 
     for table in ["runs", "scrapes", "activities", "activity_tags"] {
+        assert_eq!(count(&db, table), 0, "{table}");
+    }
+}
+
+// --- proposals -----------------------------------------------------------------------------
+
+fn add_proposal(db: &Connection, id: &str, org: &str, activity: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO proposals (id, org_id, activity_id, kind, status, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 'comment', 'writing', 1, 1)",
+        params![id, org, activity],
+    )
+}
+
+/// A database with jane's post `a`, and a proposal `p` being written for it.
+fn with_a_proposal() -> Connection {
+    let db = with_a_scrape();
+    add_activity(&db, "a", "post", "1", None).unwrap();
+    add_proposal(&db, "p", "acme", "a").unwrap();
+    db
+}
+
+#[test]
+fn proposes_once_per_activity_of_its_own_org() {
+    let db = with_a_proposal();
+    add_org(&db, "globex", "Globex").unwrap();
+    add_activity(&db, "b", "post", "2", None).unwrap();
+
+    assert!(add_proposal(&db, "again", "acme", "a").is_err());
+    assert!(add_proposal(&db, "theirs", "globex", "b").is_err());
+    assert!(add_proposal(&db, "q", "acme", "b").is_ok());
+}
+
+#[test]
+fn keeps_a_proposals_failure_suggestion_and_lease_in_step() {
+    let db = with_a_proposal();
+    let set = |assignments: &str| {
+        db.execute(
+            &format!("UPDATE proposals SET {assignments} WHERE id = 'p'"),
+            [],
+        )
+    };
+
+    assert!(set("status = 'failed'").is_err(), "no error");
+    assert!(
+        set("error = 'timed out'").is_err(),
+        "an error while writing"
+    );
+    assert!(
+        set("suggested_reaction = 'like', suggested_action = 'repost'").is_err(),
+        "no reason"
+    );
+    assert!(set("lease_id = 'l'").is_err(), "a lease with no end");
+    assert!(set("lease_id = 'l', lease_until = 2").is_ok());
+    assert!(set("status = 'written'").is_err(), "written, still leased");
+    assert!(set("status = 'written', lease_id = NULL, lease_until = NULL").is_ok());
+    assert!(
+        set(
+            "kind = 'reply', suggested_reaction = 'like', suggested_action = 'none',
+                 suggestion_reason = 'Why'"
+        )
+        .is_err(),
+        "a reply's suggestion"
+    );
+}
+
+fn add_choice(
+    db: &Connection,
+    id: &str,
+    position: i64,
+    text: &str,
+    pick: bool,
+) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO choices (id, org_id, proposal_id, position, text, reason, pick)
+         VALUES (?1, 'acme', 'p', ?2, ?3, 'Asks.', ?4)",
+        params![id, position, text, pick],
+    )
+}
+
+#[test]
+fn proposes_up_to_three_choices_one_picked() {
+    let db = with_a_proposal();
+
+    assert!(add_choice(&db, "a", 1, "Congrats!", true).is_ok());
+    assert!(
+        add_choice(&db, "b", 2, "Which roles?", true).is_err(),
+        "two picks"
+    );
+    assert!(
+        add_choice(&db, "c", 1, "Again", false).is_err(),
+        "one per position"
+    );
+    assert!(add_choice(&db, "d", 4, "Fourth", false).is_err());
+    assert!(add_choice(&db, "e", 2, "", false).is_err(), "no text");
+    assert!(add_choice(&db, "f", 2, &"é".repeat(1251), false).is_err());
+    assert!(add_choice(&db, "g", 2, &"é".repeat(1250), false).is_ok());
+}
+
+#[test]
+fn removes_an_activitys_proposal_and_choices_with_it() {
+    let db = with_a_proposal();
+    add_choice(&db, "a", 1, "Congrats!", true).unwrap();
+
+    db.execute("DELETE FROM activities WHERE id = 'a'", [])
+        .unwrap();
+
+    for table in ["proposals", "choices"] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
 }
