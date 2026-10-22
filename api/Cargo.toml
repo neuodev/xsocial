@@ -11,9 +11,19 @@ publish = false
 # writes the JavaScript shim that loads it into build/.
 crate-type = ["cdylib"]
 
+# The command-line tools the API's scripts run, which `pnpm install` installs into .tools/
+# (gitignored) at these versions (tools.sh), as npm installs dev dependencies into node_modules.
+# Cargo itself has no dependencies on programs, only on libraries, so it ignores this section;
+# tools.sh reads it. After changing a version here, or `pnpm api clean`, run `pnpm api tools`:
+# pnpm runs its `postinstall` only when it installs something.
+[package.metadata.tools]
+# Compiles the API to WebAssembly and writes the JavaScript that loads it (package.json, `build`).
+# The same version as the `worker` crate below, which it must match.
+worker-build = "0.8.7"
+
 [dependencies]
 # Cloudflare's Rust SDK for Workers: the fetch event, Request and Response, and the D1 binding
-# (`d1`). Its version must match worker-build's, pinned in package.json.
+# (`d1`). Its version must match worker-build's, pinned above.
 worker = { version = "0.8.7", features = ["d1"] }
 # Bodies in and out as JSON, read into and written from Rust types.
 serde = { version = "1", features = ["derive"] }

@@ -15,10 +15,8 @@
 	// JavaScript shim that loads it into build/.
 	"main": "build/index.js",
 	"build": {
-		// package.json's `build`, which runs worker-build. worker-build is a Rust tool on
-		// crates.io only (npm has none), so `build` installs it into .tools/ (gitignored) at the
-		// version pinned there, as npm installs a dev dependency into node_modules: once, then
-		// in a tenth of a second, and never outside the project.
+		// package.json's `build`, which runs worker-build from .tools/, where `pnpm install`
+		// installed it at the version pinned in Cargo.toml (tools.sh).
 		"command": "pnpm run build"
 	},
 

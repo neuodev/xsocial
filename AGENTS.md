@@ -59,9 +59,13 @@ commit scope.
   the D1 `xsocial` (`env.d1("DB")`), whose schema is `migrations/`, in the desktop's model style;
   `tests/migrations.rs` applies them to an in-memory SQLite and checks what each table refuses,
   and `tests/accounts.rs` calls the routes over HTTP on the real build in `wrangler dev`
-  (`tests/support`). Its tests are Rust, never TypeScript. `pnpm api dev` serves it
-  locally through wrangler (apply the migrations to its local D1 first, with
-  `pnpm --dir api exec wrangler d1 migrations apply xsocial --local`); `pnpm api deploy` ships it.
+  (`tests/support`). Its tests are Rust, never TypeScript. Its tools (worker-build) are pinned in
+  its Cargo.toml's `[package.metadata.tools]` and installed into `api/.tools` by `pnpm install`
+  (`api/tools.sh`), never globally; `pnpm api tools` installs them again after a change or a
+  clean. `pnpm api migrate:local` migrates the local D1 and `pnpm api dev` serves it through
+  wrangler; `pnpm api migrate:remote` migrates the deployed D1 and `pnpm api deploy` ships it.
+  `pnpm api clean` removes everything the API keeps locally: its build, its tools, its local
+  D1, and its compiled crate.
 - `core` (`packages/core`): the Rust crate `xsocial-core`, what the desktop app and the API
   share so they never disagree on it: the kebab-case enums their data is made of (each declared
   with `text_enum!`, its text written once for JSON, MCP's JSON Schema and, with the `sqlite`

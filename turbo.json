@@ -44,6 +44,9 @@
 		"clean": {
 			"cache": false
 		},
+		"tools": {
+			"cache": false
+		},
 		"migrate:local": {
 			"cache": false
 		},
