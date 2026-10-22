@@ -1,9 +1,8 @@
-import { Avatar, Button, IconButton, Page, Pill, Skeleton } from "@xsocial/ui";
+import { Avatar, Button, IconButton, More, Page, Pill, Skeleton } from "@xsocial/ui";
 import { ExternalLink, NotebookPen, Search, Trash2 } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { type Added, api, attempt, type Lead, type LeadCounts, type LeadsQuery } from "@/api";
-import { More } from "@/components/common/more";
 import { Unavailable } from "@/components/common/unavailable";
 import { allToggled, pickedAmong, toggled } from "@/components/leads/filter";
 import { LeadNotes } from "@/components/leads/notes";

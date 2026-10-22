@@ -1,4 +1,4 @@
-import { Skeleton } from "@xsocial/ui";
+import { More, Skeleton } from "@xsocial/ui";
 import type { ReactNode } from "react";
 
 import {
@@ -8,7 +8,6 @@ import {
 	type Proposal,
 	type Schedule,
 } from "@/api";
-import { More } from "@/components/common/more";
 import { Unavailable } from "@/components/common/unavailable";
 import { ActivityCard } from "@/components/feed/activity";
 import { Composer } from "@/components/feed/composer";

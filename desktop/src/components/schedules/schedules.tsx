@@ -1,8 +1,7 @@
-import { Avatar, Clamped, Page, Pill, Skeleton } from "@xsocial/ui";
+import { Avatar, Clamped, More, Page, Pill, Skeleton } from "@xsocial/ui";
 import { useState } from "react";
 
 import { type Activity, api, type ScheduleCard, type ScheduleStatus, type Status } from "@/api";
-import { More } from "@/components/common/more";
 import { Unavailable } from "@/components/common/unavailable";
 import { ScheduleLine } from "@/components/schedules/line";
 import { leadLabel } from "@/format";

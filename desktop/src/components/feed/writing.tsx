@@ -1,8 +1,7 @@
 import type { ProposalCard, ProposalStatus } from "@xsocial/common";
-import { Skeleton } from "@xsocial/ui";
+import { More, Skeleton } from "@xsocial/ui";
 
 import { api } from "@/api";
-import { More } from "@/components/common/more";
 import { Unavailable } from "@/components/common/unavailable";
 import { Proposal } from "@/components/proposals/proposal";
 import type { Loaded } from "@/hooks/command";

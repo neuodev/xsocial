@@ -161,9 +161,10 @@ programmers. When writing or changing Rust:
   infinitely: the model answers up to a page from a given item on, ordered by a stable key
   (`(created_at, rowid)`), with the id of the next page's first item as `next` (null after the
   last); the command and the MCP tool take it back as `from` / `cursor`
-  (`models/proposals/read.rs`, `page`). The window loads it with `usePages`
-  (`desktop/src/hooks/pages.ts`) and ends the list with `More`, which asks for the next page as
-  it scrolls near.
+  (`models/proposals/read.rs`, `page`). The window and the extension's panel load it with
+  `usePages` from `@xsocial/ui` (the window through `desktop/src/hooks/pages.ts`, which reloads
+  on `monitor-changed`) and end the list with `More`, which asks for the next page as it
+  scrolls near.
 - Errors not tied to one field show as toasts (`toast()` in `desktop/src/toasts.ts`);
   `useCommand` and `attempt` raise them for you.
 - Every Rust change passes `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and

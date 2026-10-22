@@ -8,6 +8,7 @@ import {
 	ChatViewSchema,
 	EngagementSchema,
 	type Importance,
+	ImportanceCountsSchema,
 	type Kind,
 	MessageSchema,
 	ProposalCardSchema,
@@ -19,6 +20,7 @@ import {
 	SchedulePageSchema,
 	type ScheduleStatus,
 	safeAsync,
+	ToReviewSchema,
 } from "@xsocial/common";
 import { z } from "zod";
 
@@ -305,11 +307,6 @@ const UpdateSchema = z.discriminatedUnion("state", [
 
 export type Update = z.infer<typeof UpdateSchema>;
 
-// How many activities of a list are at each level of importance, the unranked ones with medium:
-// those to review, or the feed's. The counts of the Activity screen's sub-tabs. Mirrors
-// `ImportanceCounts` in src-tauri/src/models/activities.rs.
-const ImportanceCountsSchema = z.strictObject({ high: z.int(), medium: z.int(), low: z.int() });
-
 export type ImportanceCounts = z.infer<typeof ImportanceCountsSchema>;
 
 const StatusSchema = z.strictObject({
@@ -362,7 +359,7 @@ const StatusSchema = z.strictObject({
 	// How many activities wait for the user's review: `total`, the Activity tab's count and To
 	// review's pill's, and `byImportance`, the counts of its sub-tabs, the unranked ones with
 	// medium, which add up to it. Mirrors `ToReview` in src-tauri/src/state.rs.
-	toReview: z.strictObject({ total: z.int(), byImportance: ImportanceCountsSchema }),
+	toReview: ToReviewSchema,
 	// The app's version, "1.1.0": desktop/package.json's, which its GitHub release is tagged with.
 	version: z.string(),
 	// Whether a newer release is out to install, as last checked.

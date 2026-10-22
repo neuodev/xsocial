@@ -1,11 +1,13 @@
 import {
 	type ActivityCard,
 	ActivityCardSchema,
+	type CardPage,
 	CardPageSchema,
 	type Chat,
 	ChatSchema,
 	type ChatView,
 	ChatViewSchema,
+	type Importance,
 	type Message,
 	MessageSchema,
 	type Post,
@@ -13,6 +15,8 @@ import {
 	ProposalCardSchema,
 	type Ref,
 	RefSchema,
+	type ToReview,
+	ToReviewSchema,
 } from "@xsocial/common";
 import { z } from "zod";
 
@@ -168,6 +172,10 @@ const RefsSchema = z.strictObject({ refs: z.array(RefSchema) });
 const ReviewSchema = z.strictObject({ activities: z.array(ActivityCardSchema) });
 const RecordedSchema = z.strictObject({ activities: z.array(ActivityCardSchema) });
 
+// How many activities a page of To review holds: each card is tall, so a few screens of the
+// panel, as the desktop window's page.
+const REVIEW_PAGE = 20;
+
 // The chat tools' results, mirroring `Chats`, `Opened` and `Deleted` in src-tauri/src/mcp.rs. A
 // chat, its messages and a proposal card are the very JSON the window reads (@xsocial/common).
 const ChatsSchema = z.strictObject({ chats: z.array(ChatSchema) });
@@ -244,9 +252,13 @@ export type Desktop = {
 	block: (profiles: string[]) => Promise<BlockedAdded>;
 	// Takes a profile off the blocklist; false when it was not on it.
 	unblock: (profile: string) => Promise<boolean>;
-	// The leads' activities waiting for the user's review, the most important first, then newest,
-	// each with its proposal, schedules and engagements.
-	review: () => Promise<ActivityCard[]>;
+	// A page of the leads' activities waiting for the user's review, the most important first,
+	// then newest, each with its proposal, schedules and engagements: of one level of `importance`
+	// (null for all, the unranked ones with medium), from the activity `cursor` on (the previous
+	// page's `next`, null for the first).
+	review: (importance: Importance | null, cursor: string | null) => Promise<CardPage>;
+	// How many activities wait for review, in all and at each level: To review's tabs' counts.
+	countToReview: () => Promise<ToReview>;
 	// Settles an activity, taking it off the review: the user engaged with it, or chose not to.
 	settleActivity: (activityId: string) => Promise<ActivityCard>;
 	// Records what the user made by hand on the post or comment LinkedIn calls `linkedinId`
@@ -348,14 +360,6 @@ export function connect(): Desktop {
 		return answer.structuredContent;
 	}
 
-	// Every activity to review from `cursor` on, following the review's pages (`CardPage` in
-	// src-tauri/src/state.rs) to the last, 100 at a time: the panel shows them all.
-	async function reviewFrom(cursor: string | null): Promise<ActivityCard[]> {
-		const page = CardPageSchema.parse(await call("review", { cursor, limit: 100 }));
-		if (page.next === null) return page.activities;
-		return [...page.activities, ...(await reviewFrom(page.next))];
-	}
-
 	return {
 		closed: () => closed !== null,
 		// Chrome reports no `onDisconnect` to the side that disconnects, so it is marked here.
@@ -380,7 +384,9 @@ export function connect(): Desktop {
 		block: async (profiles) => BlockedAddedSchema.parse(await call("block_profiles", { profiles })),
 		unblock: async (profile) =>
 			RemovedSchema.parse(await call("unblock_profile", { profile })).removed,
-		review: async () => reviewFrom(null),
+		review: async (importance, cursor) =>
+			CardPageSchema.parse(await call("review", { importance, cursor, limit: REVIEW_PAGE })),
+		countToReview: async () => ToReviewSchema.parse(await call("count_to_review", {})),
 		settleActivity: async (activityId) =>
 			ActivityCardSchema.parse(await call("settle_activity", { activityId })),
 		recordEngaged: async (engaged) =>

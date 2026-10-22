@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { shown } from "@/hooks/pages";
+import { shown } from "@/pages";
 
 const byName = (item: { name: string }) => item.name;
 const items = (...names: string[]) => names.map((name) => ({ name }));
