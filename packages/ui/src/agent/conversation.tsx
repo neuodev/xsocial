@@ -243,6 +243,7 @@ function Composer({
 	const input = useRef<HTMLTextAreaElement>(null);
 	const empty = text.trim() === "";
 	useGrow(input, text);
+	useFocusOnOpen(input);
 	const moveCaret = useCaret(input, text);
 
 	const at = typing(text, caret);
@@ -370,6 +371,18 @@ function choicesFor({
 	return offered.filter(
 		(mention) => !attached.includes(mention.name) && mention.name.startsWith(at.query),
 	);
+}
+
+// Puts the user in the box to write in as it opens, so they can type at once: when the panel
+// opens on a chat, when they open another or start a new one (each mounts its own box). The
+// caret goes at the end of any draft it opened with, and the panel does not scroll to it.
+function useFocusOnOpen(input: React.RefObject<HTMLTextAreaElement | null>) {
+	useEffect(() => {
+		const area = input.current;
+		if (area === null) return;
+		area.focus({ preventScroll: true });
+		area.setSelectionRange(area.value.length, area.value.length);
+	}, [input]);
 }
 
 // Puts the caret where it is asked once the text it goes in has rendered: a mention picked from
