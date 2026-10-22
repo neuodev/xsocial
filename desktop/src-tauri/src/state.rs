@@ -995,7 +995,7 @@ impl AppState {
                 .count(&[ScheduleStatus::Scheduled, ScheduleStatus::Sending])?,
             failed: self.db.schedules().count(&[ScheduleStatus::Failed])?,
             leads: self.db.leads().list()?.len(),
-            to_review: self.db.activities().count_to_review_by_importance()?.into(),
+            to_review: self.to_review()?,
             version: self.version.clone(),
             update: self.updates.state(),
         })
@@ -1984,6 +1984,13 @@ impl AppState {
         }
         (self.notify)();
         Ok(())
+    }
+
+    /// How many activities wait for the user's review, in all and at each level of importance,
+    /// the unranked ones with medium ([`ToReview`]): To review's tabs' counts, in the window
+    /// (through the status) and in the extension's panel.
+    pub fn to_review(&self) -> Result<ToReview, Error> {
+        Ok(self.db.activities().count_to_review_by_importance()?.into())
     }
 
     /// The lead activities waiting for the user's review, newest first, each with what Claude

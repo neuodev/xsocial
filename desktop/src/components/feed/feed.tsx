@@ -1,8 +1,7 @@
-import { Notice, Page, Skeleton } from "@xsocial/ui";
+import { More, Notice, Page, Skeleton } from "@xsocial/ui";
 import { useState } from "react";
 
 import { api, type FeedQuery, type Importance, type Lead, type Status } from "@/api";
-import { More } from "@/components/common/more";
 import { Unavailable } from "@/components/common/unavailable";
 import { ActivityCard } from "@/components/feed/activity";
 import { Filters, feedKind, type Narrowed } from "@/components/feed/filters";

@@ -1,74 +1,96 @@
-import { type ActivityCard, safeAsync } from "@xsocial/common";
+import { type ActivityCard, type Importance, safeAsync, type ToReview } from "@xsocial/common";
+import { toast, usePages } from "@xsocial/ui";
 import { useCallback, useEffect, useState } from "react";
 
 import { onEngaged } from "@/messages";
 import { type Blocked, blocked, desktop } from "@/panel/connection";
 
-// The activities waiting for the user's review, as the panel holds them:
+// Whether To review can ask the app at all, checked when it opens and on "Try again":
 //
 // | state      | meaning                                      | panel shows             |
 // | ---------- | -------------------------------------------- | ----------------------- |
-// | `loading`  | asking the app, the first time               | skeletons of the cards  |
-// | `ready`    | the activities to review, most important     | one card each           |
-// |            | first, then newest                           |                         |
+// | `loading`  | asking the app                               | skeletons of the cards  |
+// | `open`     | the app answers, at this extension's version | the tabs and the cards  |
 // | `failed`   | the app could not be reached, or it refused  | the reason, "Try again" |
 // | `outdated` | this extension is not the app's version      | how to update it        |
-export type Loaded = { state: "loading" } | { state: "ready"; cards: ActivityCard[] } | Blocked;
+export type Gate = { state: "loading" } | { state: "open" } | Blocked;
 
-// How often the list is read again while it is open: the app writes proposals after each run
-// (8am and 1pm), and the user may act from the desktop window or Claude, none of which the
-// panel hears of.
+// How often the list and its counts are read again while open: the app writes proposals after
+// each run (8am and 1pm), and the user may act from the desktop window or Claude, none of which
+// the panel hears of.
 export const REFRESH_EVERY = 30 * 1000;
 
-// The activities to review, once the app has confirmed it works with this extension's version.
-async function load(): Promise<Loaded> {
-	const stop = await blocked();
-	if (stop) return stop;
-	const answer = await safeAsync(() => desktop().review());
-	if (answer.errored()) return { state: "failed", error: answer.error().message };
-	return { state: "ready", cards: answer.unwrap() };
+// Asks the app whether the panel can use it, when mounted and again on `retry`, from the
+// skeleton.
+export function useGate(): { gate: Gate; retry: () => void } {
+	const [gate, setGate] = useState<Gate>({ state: "loading" });
+	const check = useCallback(async () => {
+		setGate({ state: "loading" });
+		const stop = await blocked();
+		if (stop) return setGate(stop);
+		setGate({ state: "open" });
+	}, []);
+	useEffect(() => {
+		check();
+	}, [check]);
+	return { gate, retry: check };
 }
 
-// Loads the activities on mount, then every REFRESH_EVERY, after each change, and as soon as
-// the service worker records something the user made by hand (record.ts), without the skeleton
-// in between, so the list does not flash; `retry` starts over from the skeleton. `settle`
-// settles one, taking it off the list, and resolves with why it could not, or null once it did.
-export function useReview() {
-	const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
+// Calls `changed` every REFRESH_EVERY and as soon as the service worker records something the user
+// made by hand (record.ts), until the returned function stops it.
+function onChanged(changed: () => void): () => void {
+	const timer = setInterval(changed, REFRESH_EVERY);
+	const stop = onEngaged(changed);
+	return () => {
+		clearInterval(timer);
+		stop();
+	};
+}
 
-	const refresh = useCallback(async () => setLoaded(await load()), []);
-
-	const retry = useCallback(async () => {
-		setLoaded({ state: "loading" });
-		await refresh();
-	}, [refresh]);
-
-	useEffect(() => {
-		let current = true;
-		const reload = () => {
-			void load().then((next) => {
-				if (current) setLoaded(next);
-			});
-		};
-		reload();
-		const timer = setInterval(reload, REFRESH_EVERY);
-		const stop = onEngaged(reload);
-		return () => {
-			current = false;
-			clearInterval(timer);
-			stop();
-		};
-	}, []);
+// To review's activities of one level of `importance` (null for all), a page at a time as the
+// list scrolls, paged by cursor in the app as in the desktop window (@xsocial/ui's `usePages`),
+// and its tabs' counts; both read again on each change (onChanged), without the skeleton in
+// between. `settle` settles one, taking it off the list, and resolves with why it could not, or
+// null once it did.
+export function useReview(importance: Importance | null) {
+	const [cards, more, reload] = usePages({
+		load: async (from) => {
+			const page = await desktop().review(importance, from);
+			return { items: page.activities, next: page.next, total: null };
+		},
+		key: importance ?? "all",
+		id: (card: ActivityCard) => card.activity.id,
+		onChange: onChanged,
+		report: toast,
+	});
+	const [counts, recount] = useCounts();
 
 	const settle = useCallback(
 		async (activityId: string): Promise<string | null> => {
 			const answer = await safeAsync(() => desktop().settleActivity(activityId));
-			await refresh();
+			reload();
+			recount();
 			if (answer.errored()) return answer.error().message;
 			return null;
 		},
-		[refresh],
+		[reload, recount],
 	);
 
-	return { loaded, retry, settle };
+	return { cards, more, counts, settle };
+}
+
+// How many activities wait for review, in all and at each level: null until the app first
+// answers, and kept as they were when a later read fails (its toast says why).
+function useCounts(): [ToReview | null, () => void] {
+	const [counts, setCounts] = useState<ToReview | null>(null);
+	const recount = useCallback(async () => {
+		const answer = await safeAsync(() => desktop().countToReview());
+		if (answer.errored()) return toast(answer.error().message);
+		setCounts(answer.unwrap());
+	}, []);
+	useEffect(() => {
+		recount();
+		return onChanged(recount);
+	}, [recount]);
+	return [counts, recount];
 }

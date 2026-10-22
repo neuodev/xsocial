@@ -1,10 +1,9 @@
-import { Clamped, REACTION_LOOKS, Skeleton } from "@xsocial/ui";
+import { Clamped, More, REACTION_LOOKS, Skeleton } from "@xsocial/ui";
 import { MessageCircleReply, ThumbsUp } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { api, type ActivityCard as Card, type Response } from "@/api";
 import { Section } from "@/components/analytics/section";
-import { More } from "@/components/common/more";
 import { Unavailable } from "@/components/common/unavailable";
 import { ActivityCard } from "@/components/feed/activity";
 import { Engaged } from "@/components/feed/engaged";

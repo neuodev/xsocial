@@ -50,7 +50,7 @@ use crate::search;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, BlockedAdded, CardPage, ChatView, CheckPage, Engage,
     Error, LeadViews, MessageImage, Notified, ProposalCard, ProposalPage, RunDetails, RunPage,
-    SchedulePage, ShownReply, Status, Usage, Viewer, Writing,
+    SchedulePage, ShownReply, Status, ToReview, Usage, Viewer, Writing,
 };
 use crate::updates::Update;
 use crate::{channel, ipc, knowledge};
@@ -1887,6 +1887,13 @@ impl Server {
     }
 
     #[tool(
+        description = "How many lead activities wait for the user's review: `total`, and `byImportance` at each level (`high`, `medium` with those not ranked yet, `low`), which add up to it; as review lists them with `importance`. The same as get_status's `toReview`, for the Chrome extension's panel, which shows them as To review's tabs."
+    )]
+    async fn count_to_review(&self) -> Result<Json<ToReview>, String> {
+        self.state.to_review().map(Json).map_err(message)
+    }
+
+    #[tool(
         description = "Lists the lead activities the user's comments are on, by the comments' URNs on LinkedIn (urn:li:comment:(activity:…,…) or (ugcPost:…,…)), in their order, each once, as review shows them: with its engagements and responses. A comment not recorded, on no lead's activity, is passed over. For the Chrome extension's panel beside LinkedIn's notifications page; Claude uses review, list_engagements and list_responses."
     )]
     async fn activities_for_comments(
@@ -2578,6 +2585,7 @@ mod tests {
             "set_ref_note",
             "remove_ref",
             "review",
+            "count_to_review",
             "settle_activity",
             "set_activity_importance",
             "set_activity_tags",

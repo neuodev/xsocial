@@ -1,8 +1,7 @@
-import { Button, Page, Skeleton } from "@xsocial/ui";
+import { Button, More, Page, Skeleton } from "@xsocial/ui";
 import { useState } from "react";
 
 import { api, attempt, type Lead, type Run, type Status } from "@/api";
-import { More } from "@/components/common/more";
 import { Unavailable } from "@/components/common/unavailable";
 import { BudgetCoverage } from "@/components/runs/coverage";
 import { RunReport } from "@/components/runs/report";

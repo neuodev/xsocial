@@ -1,7 +1,8 @@
-import { Sentinel } from "@xsocial/ui";
 import type { ReactNode } from "react";
 
-// The end of a list paged by cursor (hooks/pages.ts): while there is a next page, the skeleton of
+import { Sentinel } from "@/sentinel";
+
+// The end of a list paged by cursor (pages.ts): while there is a next page, the skeleton of
 // what comes next, which asks for that page as it scrolls near; nothing after the last page.
 // Keyed by the cursor, so it asks afresh for each page.
 //
