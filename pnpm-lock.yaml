@@ -210,15 +210,6 @@ importers:
 
   worker:
     devDependencies:
-      '@cloudflare/workers-types':
-        specifier: 5.20261009.1
-        version: 5.20261009.1
-      typescript:
-        specifier: 7.0.2
-        version: 7.0.2
-      vitest:
-        specifier: 4.1.11
-        version: 4.1.11(@types/node@24.19.2)(@vitest/coverage-v8@4.1.11)(happy-dom@20.14.6)(vite@8.3.4(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0))
       wrangler:
         specifier: 4.149.0
         version: 4.149.0(@cloudflare/workers-types@5.20261009.1)(@types/node@24.19.2)
@@ -2546,7 +2537,8 @@ snapshots:
   '@cloudflare/workerd-windows-64@1.20261006.1':
     optional: true
 
-  '@cloudflare/workers-types@5.20261009.1': {}
+  '@cloudflare/workers-types@5.20261009.1':
+    optional: true
 
   '@cspotcode/source-map-support@0.8.1':
     dependencies:

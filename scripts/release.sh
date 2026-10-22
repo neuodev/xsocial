@@ -79,9 +79,8 @@ export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
 
 # --- Build ------------------------------------------------------------------------------
 
-# The Rust targets of both builds, added to the toolchain pinned in
-# desktop/src-tauri/rust-toolchain.toml, which rustup reads from that folder. Already added
-# ones are skipped.
+# The Rust targets of both builds, added to the toolchain pinned in rust-toolchain.toml at the
+# root, which rustup reads from any folder below it. Already added ones are skipped.
 (cd desktop/src-tauri && rustup target add aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-msvc)
 
 # Release builds also make the signed update files (on macOS the app as a .tar.gz, on Windows

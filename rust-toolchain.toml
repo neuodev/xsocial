@@ -1,0 +1,11 @@
+# The Rust version the desktop app and the Worker are built and checked with, here and by
+# scripts/release.sh, so a new Clippy lint or an editor that needs a newer toolchain is met by a
+# deliberate bump, not by whichever stable each machine happens to have. rustup reads it from the
+# folder `cargo` runs in or any folder above it, so this one file at the root covers
+# desktop/src-tauri and worker alike, and installs the toolchain on the first `cargo` run.
+# Upgrade by changing the version here in a PR, with the code any new lints ask for.
+[toolchain]
+channel = "1.99.0"
+components = ["rustfmt", "clippy"]
+# The Worker compiles to WebAssembly (worker/).
+targets = ["wasm32-unknown-unknown"]

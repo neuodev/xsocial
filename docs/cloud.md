@@ -130,8 +130,11 @@ the email. Every user must belong to an org, so the first sign-in offers to crea
 - **Rust, `workers-rs`** (`worker` crate, built by `worker-build`), replacing today's TypeScript
   `/health` stub in `worker/`. It stays a pnpm workspace so `pnpm worker dev|test|deploy` go
   through turbo as now.
-- **One Cargo workspace at the root** with three members: `desktop/src-tauri`, `worker`, and a new
-  `packages/core`, so they share one `Cargo.lock`.
+- **Three crates, one toolchain:** `desktop/src-tauri`, `worker`, and a new `packages/core` that
+  both depend on by path, all built with the root `rust-toolchain.toml`. Each app keeps its own
+  `Cargo.lock` and `target/`. A Cargo workspace at the root would share them, but would move
+  `desktop/src-tauri/target`, which `scripts/release.sh` and turbo's bundle outputs point at;
+  it is a separate change if we want it later.
 - **`packages/core`** holds what both sides need: the types and kebab-case enums, and the pure
   rules (`schedule`, `pacing`, `priority`, `sources`, `ranking`, `coverage`, `report`, `budget`,
   `analytics`, `profile`, `search`, the URL canonicalisers). It compiles to
@@ -260,11 +263,11 @@ keeps its local database through stage 9. Stage 10 switches it over and ships wi
 1. **This plan.**
 2. **The Rust Worker.**
    - `workers-rs` replaces the TS stub, with `/health` and its test.
-   - One Cargo workspace at the root, and `wrangler.jsonc` with the D1, R2 and Durable Object
-     bindings.
-   - Two environments: dev runs `wrangler dev` locally, with its own local D1; prod is
-     deployed. Each is named per channel in `channel.rs` and `channel.ts`.
+   - The root `rust-toolchain.toml`, which adds the wasm target.
    - Turbo tasks, and AGENTS.md updated: Rust no longer lives only in `desktop/src-tauri`.
+   - The bindings (D1, R2, Durable Objects) come with the first code that uses them. So do the
+     two environments: dev runs `wrangler dev` locally, with its own local D1, and prod is
+     deployed. Each one's URL is named per channel in `channel.rs`, from stage 5.
 3. **`packages/core`.** The types, enums and pure rules move out of the desktop into a crate
    that compiles to wasm, with the clock and time zone passed in. The desktop uses it, with no
    change in behaviour, and every existing test still passes.

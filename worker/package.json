@@ -1,18 +1,13 @@
 {
 	"name": "@xsocial/worker",
 	"private": true,
-	"type": "module",
 	"scripts": {
 		"dev": "wrangler dev",
 		"deploy": "wrangler deploy",
-		"typecheck": "tsc --noEmit",
-		"test": "vitest run",
-		"cf-typegen": "wrangler types"
+		"typecheck": "cargo check --target wasm32-unknown-unknown",
+		"test": "cargo test"
 	},
 	"devDependencies": {
-		"@cloudflare/workers-types": "5.20261009.1",
-		"typescript": "7.0.2",
-		"vitest": "4.1.11",
 		"wrangler": "4.149.0"
 	}
 }

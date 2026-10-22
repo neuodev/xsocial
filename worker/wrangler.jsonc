@@ -5,12 +5,20 @@
 	// scripts/release.sh uploads to. A wrangler login reaches several accounts, and would
 	// otherwise ask which one, or fail with no terminal to ask in.
 	"account_id": "71ff617ac9880739917258ea4cde751b",
-	"main": "src/index.ts",
 	// Must not exceed the installed workerd runtime's date.
 	"compatibility_date": "2026-10-01",
-	"observability": { "enabled": true }
+	"observability": { "enabled": true },
+
+	// The Worker is Rust (src/lib.rs), compiled to WebAssembly before every `wrangler dev` and
+	// `wrangler deploy` by worker-build, which writes the module and the JavaScript shim that
+	// loads it into build/. Pinned to the `worker` crate's version in Cargo.toml, which it must
+	// match; the first build installs it into cargo's bin folder (~/.cargo/bin).
+	"main": "build/index.js",
+	"build": {
+		"command": "cargo install --quiet --locked worker-build@0.8.7 && worker-build --release"
+	}
 
 	// Plain config goes in "vars"; secrets go through `wrangler secret put` (and `.dev.vars`
-	// locally). Bindings (D1, R2, KV, Durable Objects) are added here as the backend grows,
-	// then `pnpm worker cf-typegen` regenerates their types.
+	// locally). Bindings (D1, R2, Durable Objects) are added here with the first code that
+	// uses them, and read in Rust through `Env`.
 }

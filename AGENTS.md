@@ -47,8 +47,12 @@ commit scope.
   WebSocket on localhost (`src/reload.ts`, `reloader` in `vite.config.ts`). Each copy's manifest
   `key` fixes its ID, which the desktop app of the same channel allows by name (see Channels
   below).
-- `worker`: our backend, a Cloudflare Worker the desktop app talks to. `pnpm worker dev`
-  serves it locally through wrangler; `pnpm worker deploy` ships it.
+- `worker`: our backend, a Cloudflare Worker written in Rust (`workers-rs`), compiled to
+  WebAssembly by worker-build, which the desktop app talks to. It is becoming the app's backend:
+  the data (D1), the files (R2), the rules and orgs move to it, and the desktop keeps only what a
+  desktop app is for (docs/cloud.md). The routing is decided in pure code (`src/routes.rs`),
+  tested natively with `cargo test`; `src/lib.rs` only turns its answer into a `Response`.
+  `pnpm worker dev` serves it locally through wrangler; `pnpm worker deploy` ships it.
 - `common` (`packages/common`): utilities shared by the TypeScript workspaces, and the zod
   schemas of what the desktop app answers (`src/app/`), which the window and the extension's
   panel both read, as the window's commands and MCP answer the same JSON.
@@ -79,7 +83,8 @@ workspace needs its own entry in the root `package.json` scripts.
 
 ## Rust: one edit at a time, explained
 
-Rust lives only in `desktop/src-tauri`, where the app's logic is. The people on this project are not experienced Rust
+Rust lives in `desktop/src-tauri`, the desktop app, and in `worker`, the backend, both built with
+the toolchain pinned in the root `rust-toolchain.toml`. The people on this project are not experienced Rust
 programmers. When writing or changing Rust:
 
 - Make one focused edit at a time. Do not batch unrelated Rust changes into a single step.
@@ -94,10 +99,11 @@ programmers. When writing or changing Rust:
   - **Idiomatic Rust**: how an experienced Rust developer would write it, and the convention
     behind it (errors as values with `Result`, no `unwrap` outside tests, small traits,
     borrowing over cloning, modules over giant files, `#[cfg(test)]` unit tests).
-- Prefer the standard library and Tauri's own APIs. Add a crate only when they clearly fall
-  short, and say why.
+- Prefer the standard library and Tauri's (or, in the Worker, `workers-rs`'s) own APIs. Add a
+  crate only when they clearly fall short, and say why.
 - Code must pass `cargo fmt`, `cargo clippy` and `cargo test` (`pnpm typecheck` runs
-  `cargo check` through turbo).
+  `cargo check` through turbo). In `worker`, also run clippy for the target it ships as:
+  `cargo clippy --all-targets --target wasm32-unknown-unknown -- -D warnings`.
 
 ## Editing files
 

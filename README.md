@@ -5,19 +5,19 @@ A desktop app built with Tauri, backed by a Cloudflare Worker.
 | Workspace | What it is |
 | --- | --- |
 | `desktop` | Tauri 2 app: React + Vite frontend (`src/`), Rust shell (`src-tauri/`). |
-| `worker` | Cloudflare Worker, our backend. |
+| `worker` | Cloudflare Worker, our backend, in Rust (`workers-rs`). |
 | `packages/common` | TypeScript utilities shared by the workspaces. |
 
 ## Development
 
 Requirements: Node 24 (`.nvmrc`), pnpm 11, and rustup
 ([Tauri prerequisites](https://tauri.app/start/prerequisites/)), which installs the Rust version
-pinned in `desktop/src-tauri/rust-toolchain.toml` on the first `cargo` run.
+pinned in `rust-toolchain.toml` on the first `cargo` run.
 
 ```sh
 pnpm install
 pnpm dev          # every workspace's dev task, through turbo
-pnpm typecheck    # tsc, plus cargo check for the desktop shell
+pnpm typecheck    # tsc, plus cargo check for the desktop shell and the Worker
 pnpm test
 pnpm lint         # Biome; `pnpm format` to fix
 

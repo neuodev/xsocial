@@ -37,9 +37,6 @@
 			"dependsOn": ["typecheck", "test"],
 			"passThroughEnv": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"]
 		},
-		"cf-typegen": {
-			"cache": false
-		},
 		"tauri": {
 			"cache": false
 		}
