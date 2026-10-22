@@ -1,4 +1,7 @@
+import { CircleAlert, X } from "lucide-react";
 import { useSyncExternalStore } from "react";
+
+import { IconButton } from "@/button";
 
 // Error toasts: failures not tied to one field (a command failing, a chat that could not load).
 // Any code can raise one with `toast(message)`; the `Toasts` component, placed once in each app's
@@ -44,8 +47,7 @@ export function useToasts(): Toast[] {
 	return useSyncExternalStore(subscribe, () => toasts);
 }
 
-// The toasts, stacked at the bottom right over every screen: DESIGN.md's floating surface (white,
-// hairline, layered soft shadow), with the error colour reserved for the edge that marks it.
+// The toasts, stacked at the bottom right over every screen.
 export function Toasts() {
 	const toasts = useToasts();
 	return (
@@ -60,21 +62,63 @@ export function Toasts() {
 	);
 }
 
+// One toast, DESIGN.md's floating surface (white, hairline, layered soft shadow) with the error
+// colour kept to its icon: what went wrong as its title, the cause under it, quieter, and the
+// close button in its corner.
+//
+//   (!)  Could not reach Publora                           (×)
+//        error sending request for url (https://api.publora.com/…)
 function ToastCard({ toast }: { toast: Toast }) {
+	const { title, detail } = parts(toast.message);
 	return (
 		<div
 			role="alert"
-			className="pointer-events-auto flex items-start gap-3 rounded-md border border-hairline border-s-4 border-s-error bg-canvas-elevated p-4 shadow-[0px_2px_2px_rgba(0,0,0,0.04),0px_8px_16px_-4px_rgba(0,0,0,0.08)]"
+			className="pointer-events-auto flex items-start gap-3 rounded-md border border-hairline bg-canvas-elevated py-3 ps-4 pe-2 shadow-[0_2px_2px_rgba(0,0,0,0.04),0_8px_16px_-4px_rgba(0,0,0,0.08)]"
 		>
-			<p className="flex-1 text-body-md text-ink">{toast.message}</p>
-			<button
-				type="button"
-				aria-label="Dismiss"
-				className="flex size-6 cursor-pointer items-center justify-center rounded-full text-body-md text-mute hover:bg-hairline-soft hover:text-ink"
+			<CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-error" />
+			<div className="flex min-w-0 flex-1 flex-col gap-0.5">
+				<p className="text-label-sm text-ink">{title}</p>
+				<Detail detail={detail} />
+			</div>
+			<IconButton
+				label="Dismiss"
+				icon={<X aria-hidden="true" />}
+				className="-mt-1.5"
 				onClick={() => dismiss(toast.id)}
-			>
-				×
-			</button>
+			/>
 		</div>
 	);
+}
+
+// The cause under the title, cut to three lines; a link or path in it breaks anywhere rather than
+// running out of the card. Nothing for a message with no cause.
+function Detail({ detail }: { detail: string | null }) {
+	if (detail === null) return null;
+	return <p className="line-clamp-3 text-body-sm text-mute wrap-anywhere">{detail}</p>;
+}
+
+// A message split into what went wrong and why: errors from the app read "what: why", the part
+// before the first ": " the title, begun with a capital, and the rest its detail. One with no
+// ": " is all title.
+//
+// | message                                                    | title                   | detail                        |
+// | ---------------------------------------------------------- | ----------------------- | ----------------------------- |
+// | "could not reach Publora: error sending request for url…"  | "Could not reach Publora" | "error sending request for url…" |
+// | "the database failed: no such table: leads"                | "The database failed"   | "no such table: leads"        |
+// | "Couldn't save your note: the app closed"                  | "Couldn't save your note" | "the app closed"            |
+// | "no such lead"                                             | "No such lead"          | null                          |
+// | "error: : nothing"                                         | "Error"                 | ": nothing"                   |
+export function parts(message: string): { title: string; detail: string | null } {
+	const split = message.indexOf(": ");
+	if (split === -1) return { title: capitalized(message), detail: null };
+	const detail = message.slice(split + 2).trim();
+	return {
+		title: capitalized(message.slice(0, split)),
+		detail: detail === "" ? null : detail,
+	};
+}
+
+// "could not reach" → "Could not reach"; "" stays "".
+function capitalized(text: string): string {
+	return text.charAt(0).toUpperCase() + text.slice(1);
 }
