@@ -8,117 +8,25 @@
 
 use rusqlite::{Connection, OptionalExtension, Params, Row, params};
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::db::{Database, new_id, now};
 use crate::models::proposals::{Part, Reaction};
 use crate::models::schedules;
 
-// Where the app learned of an engagement, shared with the API (packages/core).
-pub use xsocial_core::engagements::Source;
+// What an engagement is, where the app learned of it, and the rules engagements are told apart
+// by, shared with the API (packages/core).
+pub use xsocial_core::engagements::{
+    ByHand, Content, Known, Recorded, Source, comment_id_of, fuller, known_comment, post_id_of,
+    same_comment, same_words,
+};
 
-/// One thing the user made by hand on LinkedIn on a lead's post or comment, as the Chrome
-/// extension saw it, or as they or Claude said. In JSON (the window, MCP), tagged by its `part`:
-///
-/// ```json
-/// { "part": "reaction", "reaction": "celebrate" }
-/// { "part": "repost", "urn": "urn:li:share:7350000000000000000" }
-/// { "part": "comment", "text": "Well said!", "urn": null }
-/// { "part": "unreaction" }
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(tag = "part", rename_all = "kebab-case", deny_unknown_fields)]
-pub enum ByHand {
-    /// Reacted to the lead's post, in place of any reaction before.
-    Reaction { reaction: Reaction },
-    /// Took back their reaction to the lead's post.
-    Unreaction,
-    /// Reposted the lead's post, as the post `urn` on LinkedIn when it was seen.
-    Repost { urn: Option<String> },
-    /// Commented on the lead's post, or replied to their comment, with `text`, as the comment
-    /// `urn` on LinkedIn when it was seen.
-    Comment { text: String, urn: Option<String> },
-}
-
-impl ByHand {
-    /// What it records, as an engagement's content and URN; `None` for an unreaction, which
-    /// takes a reaction back rather than recording one.
-    ///
-    ///   { part: "repost", urn: "urn:li:share:7" } → (Content::Repost, Some("urn:li:share:7"))
-    ///   { part: "unreaction" }                    → None
-    pub fn engagement(&self) -> Option<(Content, Option<String>)> {
-        match self {
-            Self::Reaction { reaction } => Some((
-                Content::Reaction {
-                    reaction: *reaction,
-                },
-                None,
-            )),
-            Self::Unreaction => None,
-            Self::Repost { urn } => Some((Content::Repost, urn.clone())),
-            Self::Comment { text, urn } => {
-                Some((Content::Comment { text: text.clone() }, urn.clone()))
-            }
-        }
-    }
-}
-
-/// What an engagement is, with what it carries; what a schedule sends, too. In JSON, tagged by its
-/// part:
-///
-/// ```json
-/// { "part": "reaction", "reaction": "like" }
-/// { "part": "repost" }
-/// { "part": "comment", "text": "Well said!" }
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
-#[serde(tag = "part", rename_all = "kebab-case")]
-pub enum Content {
-    Reaction { reaction: Reaction },
-    Repost,
-    Comment { text: String },
-}
-
-impl Content {
-    /// Which part it is: `Content::Repost` → `Part::Repost`.
-    pub fn part(&self) -> Part {
-        match self {
-            Self::Reaction { .. } => Part::Reaction,
-            Self::Repost => Part::Repost,
-            Self::Comment { .. } => Part::Comment,
-        }
-    }
-
-    /// Its reaction, stored in the `reaction` column; `None` but for a reaction.
-    pub(crate) fn reaction(&self) -> Option<Reaction> {
-        match self {
-            Self::Reaction { reaction } => Some(*reaction),
-            Self::Repost | Self::Comment { .. } => None,
-        }
-    }
-
-    /// Its text, stored in the `text` column; `None` but for a comment.
-    pub(crate) fn text(&self) -> Option<&str> {
-        match self {
-            Self::Comment { text } => Some(text),
-            Self::Reaction { .. } | Self::Repost => None,
-        }
-    }
-
-    /// Read back from a row's `part`, `reaction` and `text` columns, which the table's CHECKs keep
-    /// in step: a reaction always has its `reaction`, a comment its `text`.
-    pub(crate) fn from_row(row: &Row) -> rusqlite::Result<Self> {
-        let part: Part = row.get("part")?;
-        Ok(match part {
-            Part::Reaction => Self::Reaction {
-                reaction: row.get("reaction")?,
-            },
-            Part::Repost => Self::Repost,
-            Part::Comment => Self::Comment {
-                text: row.get("text")?,
-            },
-        })
-    }
+/// An engagement's content read back from a row's `part`, `reaction` and `text` columns, which
+/// the table's CHECKs keep in step: a reaction always has its `reaction`, a comment its `text`.
+pub(crate) fn content_from_row(row: &Row) -> rusqlite::Result<Content> {
+    let part: Part = row.get("part")?;
+    let content = Content::from_columns(part, row.get("reaction")?, row.get("text")?);
+    content.ok_or(rusqlite::Error::InvalidQuery)
 }
 
 /// One thing done on LinkedIn, as stored. In JSON, its content's fields sit beside the others:
@@ -151,7 +59,7 @@ impl Engagement {
         Ok(Self {
             id: row.get("id")?,
             activity_id: row.get("activity_id")?,
-            content: Content::from_row(row)?,
+            content: content_from_row(row)?,
             linkedin_urn: row.get("linkedin_urn")?,
             source: row.get("source")?,
             made_at: row.get("made_at")?,
@@ -374,9 +282,9 @@ pub(crate) fn record(connection: &Connection, made: &Made) -> rusqlite::Result<O
     let activity = made.activity_id.as_str();
     let known = match &made.content {
         Content::Reaction { reaction } => {
-            Known::when(standing_reaction(connection, activity)? == Some(*reaction))
+            same_or_new(standing_reaction(connection, activity)? == Some(*reaction))
         }
-        Content::Repost => Known::when(exists(
+        Content::Repost => same_or_new(exists(
             connection,
             "SELECT 1 FROM engagements WHERE activity_id = ?1 AND part = 'repost'",
             [activity],
@@ -387,7 +295,18 @@ pub(crate) fn record(connection: &Connection, made: &Made) -> rusqlite::Result<O
     };
     match known {
         Known::Same => return Ok(None),
+        Known::Named(id) => {
+            connection.execute(
+                "UPDATE engagements SET linkedin_urn = ?2 WHERE id = ?1",
+                params![id, made.linkedin_urn],
+            )?;
+            return Ok(None);
+        }
         Known::Completed(id) => {
+            connection.execute(
+                "UPDATE engagements SET text = ?2 WHERE id = ?1",
+                params![id, made.content.text()],
+            )?;
             return connection
                 .query_row(
                     "SELECT * FROM engagements WHERE id = ?1",
@@ -453,39 +372,12 @@ fn standing_reaction(
         .optional()
 }
 
-// What is recorded already of an engagement about to be recorded.
-enum Known {
-    // Nothing: it is recorded as new.
-    New,
-    // The same, as it was: nothing changes.
-    Same,
-    // The same comment, by this id, whose text was cut short: it now has the fuller one.
-    Completed(String),
+// `Same` when a reaction or repost was found recorded, `New` when not.
+fn same_or_new(found: bool) -> Known {
+    if found { Known::Same } else { Known::New }
 }
 
-impl Known {
-    // `Same` when it was found, `New` when not.
-    fn when(found: bool) -> Self {
-        if found { Self::Same } else { Self::New }
-    }
-}
-
-// What is recorded already of a comment on the activity, so seeing it again adds nothing: one as
-// the same comment on LinkedIn (`same_comment`), or one with the same words (`same_words`) and no
-// URN to tell them apart, as when the extension recorded it as it was made, with no URN (its
-// request's answer is not read), and then saw it on the post's page, with one. That one is then
-// given the URN, so the next time it is found by it. Two comments of the same words, each with
-// its own URN, are two. The same comment recorded with its text cut short, as a notification
-// shows it, gets the fuller text (`fuller`) when seen whole, as on its post's page.
-//
-// | made                      | recorded                | known   |
-// | ------------------------- | ----------------------- | ------- |
-// | "Hi" as URN u             | "Hi" as URN u           | same    |
-// | "Hi there" as URN u       | "Hi th…" as URN u       | completed: now "Hi there" |
-// | "Hi" as URN u             | "Hi", no URN            | same, and it gets URN u |
-// | "Hi" as URN v             | "Hi" as URN u           | new: another comment |
-// | "Hi", no URN              | "Hi", any URN or none   | same    |
-// | "Hi", no URN              | "Hello"                 | new     |
+// What is recorded already of a comment on the activity (`known_comment`, shared with the API).
 fn comment_recorded(
     connection: &Connection,
     activity_id: &str,
@@ -505,135 +397,15 @@ fn comment_recorded(
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    if let Some(urn) = urn {
-        let same = comments.iter().find(|(_, _, known)| {
-            known
-                .as_deref()
-                .is_some_and(|known| same_comment(known, urn))
-        });
-        if let Some((id, recorded, _)) = same {
-            if !fuller(recorded, text) {
-                return Ok(Known::Same);
-            }
-            connection.execute(
-                "UPDATE engagements SET text = ?2 WHERE id = ?1",
-                params![id, text],
-            )?;
-            return Ok(Known::Completed(id.clone()));
-        }
-    }
-    // With a URN, only one recorded without any can be it; without one, any of the same words.
-    let Some((id, _, _)) = comments.into_iter().find(|(_, recorded, known)| {
-        same_words(recorded, text) && (urn.is_none() || known.is_none())
-    }) else {
-        return Ok(Known::New);
-    };
-    if let Some(urn) = urn {
-        connection.execute(
-            "UPDATE engagements SET linkedin_urn = ?2 WHERE id = ?1",
-            params![id, urn],
-        )?;
-    }
-    Ok(Known::Same)
-}
-
-/// The id of the comment a comment's URN names, after the post it is on; `None` for a URN of
-/// any other form.
-///
-/// | urn                                                   | id                    |
-/// | ----------------------------------------------------- | --------------------- |
-/// | `urn:li:comment:(activity:7514376744083030019,7514490210546499584)` | `7514490210546499584` |
-/// | `urn:li:comment:(ugcPost:7516386688269733891,7516610787713548288)`  | `7516610787713548288` |
-/// | `urn:li:comment:7516610787713548288`, `urn:li:share:7` | `None`               |
-pub fn comment_id_of(urn: &str) -> Option<&str> {
-    comment_urn_ids(urn).map(|(_, comment)| comment)
-}
-
-/// The id of the post a comment's URN names it on, by its activity or by its share, as
-/// [`Activities::with_linkedin_id`](crate::models::activities::Activities::with_linkedin_id)
-/// finds a post; `None` for a URN of any other form.
-///
-/// | urn                                                   | post id               |
-/// | ----------------------------------------------------- | --------------------- |
-/// | `urn:li:comment:(activity:7514376744083030019,7514490210546499584)` | `7514376744083030019` |
-/// | `urn:li:comment:(ugcPost:7516386688269733891,7516610787713548288)`  | `7516386688269733891` |
-/// | `urn:li:comment:7516610787713548288`, `urn:li:share:7` | `None`               |
-pub fn post_id_of(urn: &str) -> Option<&str> {
-    comment_urn_ids(urn).map(|(post, _)| post)
-}
-
-// The post's and the comment's ids a comment's URN holds, both all digits. The post is named
-// by its kind, or by its own whole URN, as LinkedIn's requests name it when the user comments
-// (extension/src/engaged.ts):
-//
-//   `urn:li:comment:(ugcPost:7516,7517)`        → ("7516", "7517")
-//   `urn:li:comment:(urn:li:ugcPost:7516,7517)` → ("7516", "7517")
-fn comment_urn_ids(urn: &str) -> Option<(&str, &str)> {
-    let inner = urn.strip_prefix("urn:li:comment:(")?.strip_suffix(')')?;
-    let (post, comment) = inner.split_once(',')?;
-    let (_, post) = post.rsplit_once(':')?;
-    let digits = |id: &str| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit());
-    (digits(post) && digits(comment)).then_some((post, comment))
-}
-
-// Whether two URNs name the same comment: by the comment's own id when both carry one, as
-// LinkedIn names the post a comment is on by its activity in one place and by its share in
-// another; else by the whole URN.
-//
-// | a                              | b                              | same |
-// | ------------------------------ | ------------------------------ | ---- |
-// | `…(activity:7517479559219392512,7517924698068791296)` | `…(ugcPost:7517479500000000000,7517924698068791296)` | yes |
-// | `…(activity:7517,7518)`        | `…(activity:7517,7519)`        | no   |
-// | `urn:li:comment:1`             | `urn:li:comment:1`             | yes  |
-pub(crate) fn same_comment(a: &str, b: &str) -> bool {
-    match (comment_id_of(a), comment_id_of(b)) {
-        (Some(a), Some(b)) => a == b,
-        _ => a == b,
-    }
-}
-
-/// Whether `seen` is the fuller text of what was recorded as `recorded`, cut short where a
-/// notification shows it: the words of `recorded`, its trailing "…" or "..." dropped, start
-/// `seen`, the last of them perhaps cut in the middle, and `seen` says more. Spacing and line
-/// breaks do not count, as in `same_words`.
-///
-/// | recorded                    | seen                              | fuller |
-/// | --------------------------- | --------------------------------- | ------ |
-/// | "I worked on…"              | "I worked on an EdTech product"   | yes    |
-/// | "I worked on an Ed…"        | "I worked on an EdTech product"   | yes    |
-/// | "I worked on"               | "I worked on an EdTech product"   | yes    |
-/// | "I worked on an EdTech product" | "I worked on an EdTech product" | no: the same |
-/// | "I worked on an EdTech product" | "I worked on"                 | no: shorter  |
-/// | "I worked at…"              | "I worked on an EdTech product"   | no: other words |
-/// | "…"                         | anything                          | no: nothing to go by |
-pub(crate) fn fuller(recorded: &str, seen: &str) -> bool {
-    if same_words(recorded, seen) {
-        return false;
-    }
-    let cut = recorded.trim_end().trim_end_matches(['…', '.']);
-    let recorded_words: Vec<&str> = cut.split_whitespace().collect();
-    let seen_words: Vec<&str> = seen.split_whitespace().collect();
-    let Some((last, before)) = recorded_words.split_last() else {
-        return false;
-    };
-    if seen_words.len() < recorded_words.len() {
-        return false;
-    }
-    let says_more =
-        seen_words.len() > recorded_words.len() || seen_words[before.len()].len() > last.len();
-    seen_words[..before.len()] == *before && seen_words[before.len()].starts_with(last) && says_more
-}
-
-// Whether two texts say the same, whatever their spacing and line breaks: a comment's text as
-// its request sent it and as its post's page shows it may break lines differently.
-//
-// | a                     | b                    | same |
-// | --------------------- | -------------------- | ---- |
-// | "Well said, Jane!"    | "Well said,  Jane!\n" | yes  |
-// | "Line one\nLine two"  | "Line one Line two"  | yes  |
-// | "Well said"           | "Well put"           | no   |
-pub(crate) fn same_words(a: &str, b: &str) -> bool {
-    a.split_whitespace().eq(b.split_whitespace())
+    let recorded: Vec<Recorded> = comments
+        .iter()
+        .map(|(id, text, urn)| Recorded {
+            id,
+            text,
+            urn: urn.as_deref(),
+        })
+        .collect();
+    Ok(known_comment(&recorded, text, urn))
 }
 
 // Whether `sql`, run with `params`, finds a row.
@@ -873,60 +645,6 @@ mod tests {
                 .complete_comment(&made_live.id, "Well said, Jane! See you soon. Cheers")
                 .unwrap()
         );
-    }
-
-    #[test]
-    fn reads_a_comments_and_its_posts_ids_from_its_urn() {
-        // (urn, its post's id, its comment's id)
-        let cases = [
-            (
-                "urn:li:comment:(activity:7514376744083030019,7514490210546499584)",
-                Some("7514376744083030019"),
-                Some("7514490210546499584"),
-            ),
-            (
-                "urn:li:comment:(ugcPost:7516386688269733891,7516610787713548288)",
-                Some("7516386688269733891"),
-                Some("7516610787713548288"),
-            ),
-            // As LinkedIn's requests name the post when the user comments.
-            (
-                "urn:li:comment:(urn:li:ugcPost:7514313023847759873,7516091022758760448)",
-                Some("7514313023847759873"),
-                Some("7516091022758760448"),
-            ),
-            ("urn:li:comment:7516610787713548288", None, None),
-            ("urn:li:comment:(activity:7514,)", None, None),
-            ("urn:li:comment:(7514,7515)", None, None),
-            ("urn:li:comment:(activity:,7515)", None, None),
-            ("urn:li:share:7", None, None),
-        ];
-        for (urn, post, comment) in cases {
-            assert_eq!(
-                (post_id_of(urn), comment_id_of(urn)),
-                (post, comment),
-                "{urn}"
-            );
-        }
-    }
-
-    #[test]
-    fn tells_a_fuller_text_of_one_cut_short() {
-        let full = "I worked on an EdTech product";
-        let cases = [
-            ("I worked on…", full, true),
-            ("I worked on an Ed…", full, true),
-            ("I worked on", full, true),
-            ("I worked on an\nEdTech...", full, true),
-            (full, full, false),
-            ("Hi.", "Hi.", false),
-            (full, "I worked on", false),
-            ("I worked at…", full, false),
-            ("…", full, false),
-        ];
-        for (recorded, seen, expected) in cases {
-            assert_eq!(fuller(recorded, seen), expected, "{recorded:?} / {seen:?}");
-        }
     }
 
     // Publora returns the URN of a repost or comment it made, never of a reaction.

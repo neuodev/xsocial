@@ -106,6 +106,8 @@ fn applies_every_migration_to_an_empty_database() {
         "activity_tags",
         "proposals",
         "choices",
+        "engagements",
+        "responses",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -892,4 +894,123 @@ fn keeps_an_activitys_media_only_as_json() {
 
     assert!(set("photos").is_err());
     assert!(set(r#"{ "images": [], "card": null }"#).is_ok());
+}
+
+// --- engagements ---------------------------------------------------------------------------
+
+/// Records `part` (with its reaction or text) by `member` on jane's post `a`, as `id`.
+fn add_engagement(
+    db: &Connection,
+    id: &str,
+    member: &str,
+    part: &str,
+    detail: Option<&str>,
+) -> rusqlite::Result<usize> {
+    let (reaction, text) = match part {
+        "reaction" => (detail, None),
+        "comment" => (None, detail),
+        _ => (None, None),
+    };
+    db.execute(
+        "INSERT INTO engagements (id, org_id, member_id, activity_id, part, reaction, text, source,
+                                  made_at, created_at)
+         VALUES (?1, 'acme', ?2, 'a', ?3, ?4, ?5, 'manual', 1, 1)",
+        params![id, member, part, reaction, text],
+    )
+}
+
+/// A database with jane's post `a`, and omar at acme too.
+fn with_a_post_to_engage() -> Connection {
+    let db = with_a_scrape();
+    add_activity(&db, "a", "post", "1", None).unwrap();
+    add_user(&db, "omar", "omar@example.com").unwrap();
+    add_member(&db, "acme", "omar", "member").unwrap();
+    db
+}
+
+#[test]
+fn keeps_one_standing_reaction_and_one_repost_per_member() {
+    let db = with_a_post_to_engage();
+
+    assert!(add_engagement(&db, "a", "jane", "reaction", Some("like")).is_ok());
+    assert!(add_engagement(&db, "b", "jane", "reaction", Some("love")).is_err());
+    assert!(add_engagement(&db, "c", "omar", "reaction", Some("love")).is_ok());
+    db.execute("UPDATE engagements SET undone_at = 2 WHERE id = 'a'", [])
+        .unwrap();
+    assert!(add_engagement(&db, "d", "jane", "reaction", Some("love")).is_ok());
+
+    assert!(add_engagement(&db, "e", "jane", "repost", None).is_ok());
+    assert!(add_engagement(&db, "f", "jane", "repost", None).is_err());
+    assert!(add_engagement(&db, "g", "omar", "repost", None).is_ok());
+}
+
+#[test]
+fn keeps_an_engagements_content_in_step_with_its_part() {
+    let db = with_a_post_to_engage();
+
+    assert!(add_engagement(&db, "a", "jane", "reaction", None).is_err());
+    assert!(add_engagement(&db, "b", "jane", "reaction", Some("wow")).is_err());
+    assert!(add_engagement(&db, "c", "jane", "comment", None).is_err());
+    assert!(add_engagement(&db, "d", "jane", "comment", Some("Well said!")).is_ok());
+    assert!(
+        db.execute("UPDATE engagements SET undone_at = 2 WHERE id = 'd'", [])
+            .is_err(),
+        "only a reaction is taken back"
+    );
+}
+
+fn add_response(
+    db: &Connection,
+    id: &str,
+    part: &str,
+    by: &str,
+    urn: Option<&str>,
+) -> rusqlite::Result<usize> {
+    let text = urn.map(|_| "Thanks!");
+    db.execute(
+        "INSERT INTO responses (id, org_id, engagement_id, part, text, linkedin_urn, by_name,
+                                made_at, created_at)
+         VALUES (?1, 'acme', 'comment', ?2, ?3, ?4, ?5, 1, 1)",
+        params![id, part, text, urn, by],
+    )
+}
+
+#[test]
+fn records_a_response_once_per_reply_and_per_person() {
+    let db = with_a_post_to_engage();
+    add_engagement(&db, "comment", "jane", "comment", Some("Well said!")).unwrap();
+
+    assert!(add_response(&db, "a", "reaction", "Jane Doe", None).is_ok());
+    assert!(add_response(&db, "b", "reaction", "Jane Doe", None).is_err());
+    assert!(add_response(&db, "c", "reaction", "Omar K", None).is_ok());
+    assert!(
+        add_response(
+            &db,
+            "d",
+            "reply",
+            "Jane Doe",
+            Some("urn:li:comment:(activity:1,2)")
+        )
+        .is_ok()
+    );
+    assert!(
+        add_response(
+            &db,
+            "e",
+            "reply",
+            "Omar K",
+            Some("urn:li:comment:(activity:1,2)")
+        )
+        .is_err()
+    );
+    assert!(
+        add_response(&db, "f", "reply", "Jane Doe", None).is_err(),
+        "a reply without its URN"
+    );
+
+    db.execute("DELETE FROM activities WHERE id = 'a'", [])
+        .unwrap();
+    for table in ["engagements", "responses"] {
+        assert_eq!(count(&db, table), 0, "{table}");
+    }
 }

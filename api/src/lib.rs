@@ -13,6 +13,7 @@ mod accounts;
 mod auth;
 mod collection;
 mod email;
+mod engagements;
 mod http;
 mod leads;
 mod models;
@@ -152,6 +153,24 @@ async fn answer(
         Route::Settle { org, activity } => review::settle(org, activity, request, call).await,
         Route::Snooze { org, activity } => review::snooze(org, activity, request, call).await,
         Route::Wake { org, activity } => review::wake(org, activity, request, call).await,
+
+        Route::Engagements { org, activity } => {
+            engagements::list(org, activity, request, call).await
+        }
+        Route::RecordEngagement { org, activity } => {
+            engagements::record(org, activity, request, call).await
+        }
+        Route::Responses { org, activity } => {
+            engagements::responses(org, activity, request, call).await
+        }
+        Route::Engaged(org) => engagements::engaged(org, request, call).await,
+        Route::EngagedComments(org) => engagements::on_comments(org, request, call).await,
+        Route::DeleteEngagement { org, engagement } => {
+            engagements::delete(org, engagement, request, call).await
+        }
+        Route::Respond(org) => engagements::respond(org, request, call).await,
+        Route::ShownReplies(org) => engagements::shown(org, request, call).await,
+        Route::Past { org, lead } => engagements::past(org, lead, request, call).await,
     }
 }
 

@@ -8,10 +8,11 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::db::{Database, new_id, now};
-use crate::models::engagements::{comment_id_of, fuller, same_comment, same_words};
+use crate::models::engagements::{comment_id_of, fuller, same_comment};
 use crate::models::leads::canonical_url;
 use crate::models::proposals::Reaction;
 use crate::models::text_enum;
+use xsocial_core::engagements::better_text;
 
 /// What a response is, with what it carries. In JSON, tagged by its part:
 ///
@@ -260,20 +261,6 @@ impl<'a> Responses<'a> {
         transaction.commit()?;
         Ok(activities)
     }
-}
-
-// Whether a reply's text as its post's page shows it, `seen`, should take the place of the one
-// recorded from a notification: it says more (`fuller`), or the same words with the line breaks
-// the notification drops. The page shows the reply whole, so it is the better of the two.
-//
-// | recorded               | seen                     | better |
-// | ---------------------- | ------------------------ | ------ |
-// | "Thanks! It was plan…" | "Thanks! It was planned." | yes   |
-// | "Hi Jane  See you"     | "Hi Jane\n\nSee you"     | yes    |
-// | "Hi Jane\n\nSee you"   | "Hi Jane\n\nSee you"     | no: the same |
-// | "Thanks! It was planned." | "Thanks!"             | no: shorter |
-fn better_text(recorded: &str, seen: &str) -> bool {
-    fuller(recorded, seen) || (recorded != seen && same_words(recorded, seen))
 }
 
 // Records a reaction by the person `made.by`, who is `by_url` when known: in the place of theirs

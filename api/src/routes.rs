@@ -71,6 +71,16 @@
 //! POST   /v1/orgs/<org>/activities/<id>/settle  settle it                     (its lead's owner)
 //! POST   /v1/orgs/<org>/activities/<id>/snooze  snooze it                     (its lead's owner)
 //! POST   /v1/orgs/<org>/activities/<id>/wake    wake it                       (its lead's owner)
+//!
+//! GET    /v1/orgs/<org>/activities/<id>/engagements  one's engagements on it
+//! POST   /v1/orgs/<org>/activities/<id>/engagements  record one made by hand
+//! GET    /v1/orgs/<org>/activities/<id>/responses    the responses to one's comments on it
+//! POST   /v1/orgs/<org>/engaged               record one, by LinkedIn's id (the extension)
+//! POST   /v1/orgs/<org>/engaged/comments      the activities one's comments are on
+//! DELETE /v1/orgs/<org>/engagements/<id>      delete one recorded by mistake  (its member)
+//! POST   /v1/orgs/<org>/responses             record a response, from a notification
+//! POST   /v1/orgs/<org>/responses/shown       complete replies a post's page shows
+//! GET    /v1/orgs/<org>/leads/<id>/past       what came of earlier proposals for a lead
 //! ```
 
 use worker::Method;
@@ -146,6 +156,16 @@ pub enum Route<'a> {
     Settle { org: &'a str, activity: &'a str },
     Snooze { org: &'a str, activity: &'a str },
     Wake { org: &'a str, activity: &'a str },
+
+    Engagements { org: &'a str, activity: &'a str },
+    RecordEngagement { org: &'a str, activity: &'a str },
+    Responses { org: &'a str, activity: &'a str },
+    Engaged(&'a str),
+    EngagedComments(&'a str),
+    DeleteEngagement { org: &'a str, engagement: &'a str },
+    Respond(&'a str),
+    ShownReplies(&'a str),
+    Past { org: &'a str, lead: &'a str },
 }
 
 /// Where a request goes: an action, or why none.
@@ -300,6 +320,28 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         }
         ["v1", "orgs", org, "activities", activity, "wake"] => {
             to(&[(Method::Post, Route::Wake { org, activity })])
+        }
+
+        ["v1", "orgs", org, "activities", activity, "engagements"] => to(&[
+            (Method::Get, Route::Engagements { org, activity }),
+            (Method::Post, Route::RecordEngagement { org, activity }),
+        ]),
+        ["v1", "orgs", org, "activities", activity, "responses"] => {
+            to(&[(Method::Get, Route::Responses { org, activity })])
+        }
+        ["v1", "orgs", org, "engaged"] => to(&[(Method::Post, Route::Engaged(org))]),
+        ["v1", "orgs", org, "engaged", "comments"] => {
+            to(&[(Method::Post, Route::EngagedComments(org))])
+        }
+        ["v1", "orgs", org, "engagements", engagement] => {
+            to(&[(Method::Delete, Route::DeleteEngagement { org, engagement })])
+        }
+        ["v1", "orgs", org, "responses"] => to(&[(Method::Post, Route::Respond(org))]),
+        ["v1", "orgs", org, "responses", "shown"] => {
+            to(&[(Method::Post, Route::ShownReplies(org))])
+        }
+        ["v1", "orgs", org, "leads", lead, "past"] => {
+            to(&[(Method::Get, Route::Past { org, lead })])
         }
         _ => Routed::NotFound,
     }
@@ -608,6 +650,58 @@ mod tests {
                 Route::Wake {
                     org: "o",
                     activity: "a",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/activities/a/engagements",
+                Route::Engagements {
+                    org: "o",
+                    activity: "a",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/activities/a/engagements",
+                Route::RecordEngagement {
+                    org: "o",
+                    activity: "a",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/activities/a/responses",
+                Route::Responses {
+                    org: "o",
+                    activity: "a",
+                },
+            ),
+            (Method::Post, "/v1/orgs/o/engaged", Route::Engaged("o")),
+            (
+                Method::Post,
+                "/v1/orgs/o/engaged/comments",
+                Route::EngagedComments("o"),
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/engagements/e",
+                Route::DeleteEngagement {
+                    org: "o",
+                    engagement: "e",
+                },
+            ),
+            (Method::Post, "/v1/orgs/o/responses", Route::Respond("o")),
+            (
+                Method::Post,
+                "/v1/orgs/o/responses/shown",
+                Route::ShownReplies("o"),
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/leads/l/past",
+                Route::Past {
+                    org: "o",
+                    lead: "l",
                 },
             ),
         ];

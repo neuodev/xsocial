@@ -23,7 +23,7 @@ use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::db::{Database, new_id, now};
-use crate::models::engagements::Content;
+use crate::models::engagements::{Content, content_from_row};
 use crate::models::proposals::Part;
 
 // Where a schedule stands, in the life drawn above; shared with the API (packages/core).
@@ -60,7 +60,7 @@ impl Schedule {
         Ok(Self {
             id: row.get("id")?,
             proposal_id: row.get("proposal_id")?,
-            content: Content::from_row(row)?,
+            content: content_from_row(row)?,
             due_at: row.get("due_at")?,
             status: row.get("status")?,
             engagement_id: row.get("engagement_id")?,

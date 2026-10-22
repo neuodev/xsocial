@@ -625,6 +625,102 @@ impl Activities<'_> {
         .await
     }
 
+    /// `org`'s activities of `kind` LinkedIn names `linkedin_id`: by their own id, a post's share
+    /// id, or the id its reactions and comments go to (`thread_id`). Oldest first. A repost and
+    /// its original are both found by the original's thread.
+    pub async fn with_linkedin_id(
+        &self,
+        org: &str,
+        kind: Kind,
+        linkedin_id: &str,
+    ) -> worker::Result<Vec<String>> {
+        self.ids(
+            "SELECT id FROM activities
+             WHERE org_id = ?1 AND kind = ?2
+               AND (external_id = ?3 OR share_id = ?3 OR thread_id = ?3)
+             ORDER BY created_at, id",
+            &[
+                D1Type::Text(org),
+                D1Type::Text(kind.as_str()),
+                D1Type::Text(linkedin_id),
+            ],
+        )
+        .await
+    }
+
+    /// `org`'s activities on one post, by LinkedIn's id for it (as [`Self::with_linkedin_id`]
+    /// finds a post): the post itself, a lead's repost of it, and the leads' comments on it, by
+    /// their links, which name the post. Oldest first.
+    ///
+    /// | activity                                                            | on post 7348743038074089472 |
+    /// | ------------------------------------------------------------------- | --------------------------- |
+    /// | post 7348743038074089472                                            | yes                         |
+    /// | comment, target_url `…/posts/jane_hiring-activity-7348743038074089472` | yes                      |
+    /// | post 7348831781036400646                                            | no                          |
+    pub async fn on_post(&self, org: &str, post_id: &str) -> worker::Result<Vec<String>> {
+        self.ids(
+            "SELECT id FROM activities
+             WHERE org_id = ?1 AND (
+                 (kind = 'post' AND (external_id = ?2 OR share_id = ?2 OR thread_id = ?2))
+                 OR (kind = 'comment' AND (instr(target_url, ?2) > 0 OR instr(url, ?2) > 0)))
+             ORDER BY created_at, id",
+            &[D1Type::Text(org), D1Type::Text(post_id)],
+        )
+        .await
+    }
+
+    /// Up to `limit` of `org`'s lead `lead`'s activities that have an outcome for `member`,
+    /// besides `except`, newest first (by when the lead posted or commented): those `member`
+    /// engaged with on LinkedIn, or settled. The writer shows Claude what came of its earlier
+    /// proposals for the lead. One still waiting, with nothing done on it, has none yet.
+    pub async fn past(
+        &self,
+        org: &str,
+        member: &str,
+        lead: &str,
+        except: Option<&str>,
+        limit: usize,
+        now: i64,
+    ) -> worker::Result<Vec<Activity>> {
+        let rows: Vec<Row> = self
+            .db
+            .statement(
+                &format!(
+                    "{SELECT_ACTIVITY}
+                     WHERE activities.org_id = ?1 AND activities.lead_id = ?3
+                       AND (?4 IS NULL OR activities.id <> ?4)
+                       AND (activities.settled_at IS NOT NULL OR EXISTS (
+                             SELECT 1 FROM engagements
+                             WHERE engagements.activity_id = activities.id
+                               AND engagements.member_id = ?2))
+                     ORDER BY coalesce(activities.occurred_at, activities.created_at) DESC,
+                              activities.id DESC
+                     LIMIT ?5"
+                ),
+                &[
+                    D1Type::Text(org),
+                    D1Type::Text(member),
+                    D1Type::Text(lead),
+                    optional(except),
+                    D1Type::Integer(limit as i32),
+                ],
+            )?
+            .all()
+            .await?
+            .results()?;
+        rows.into_iter().map(|row| row.activity(now)).collect()
+    }
+
+    /// The ids `sql` reads, with `values`.
+    async fn ids(&self, sql: &str, values: &[D1Type<'_>]) -> worker::Result<Vec<String>> {
+        #[derive(Deserialize)]
+        struct Id {
+            id: String,
+        }
+        let ids: Vec<Id> = self.db.statement(sql, values)?.all().await?.results()?;
+        Ok(ids.into_iter().map(|id| id.id).collect())
+    }
+
     /// Settles `org`'s activity `id` at `at`: its lead's owner engaged with it, or chose not to,
     /// and it leaves their review. False for an unknown id, or one settled already, which keeps
     /// its time.

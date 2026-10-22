@@ -282,6 +282,31 @@ impl Proposals<'_> {
         Ok(Some(proposal(row, choices)?))
     }
 
+    /// The proposal answering `org`'s activity `activity`, with its choices; `None` for an
+    /// activity with none (a reaction).
+    pub async fn for_activity(
+        &self,
+        org: &str,
+        activity: &str,
+    ) -> worker::Result<Option<Proposal>> {
+        let row: Option<Row> = self
+            .db
+            .statement(
+                &format!(
+                    "SELECT {PROPOSAL} {PROPOSAL_FROM}
+                     WHERE proposals.org_id = ?1 AND proposals.activity_id = ?2"
+                ),
+                &[D1Type::Text(org), D1Type::Text(activity)],
+            )?
+            .first(None)
+            .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let choices = self.choices_of(org, &[row.id.as_str()]).await?;
+        Ok(Some(proposal(row, choices)?))
+    }
+
     /// Up to `limit` of `org`'s proposals in `status` on the leads `owner` owns, with their
     /// choices, the oldest first (the order the writer takes them in), from the proposal `from`
     /// on, and the proposal the next page starts at. A failed one whose activity its owner

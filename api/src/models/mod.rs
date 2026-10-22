@@ -10,12 +10,14 @@
 
 pub mod activities;
 pub mod blacklist;
+pub mod engagements;
 pub mod invitations;
 pub mod leads;
 pub mod members;
 pub mod notes;
 pub mod orgs;
 pub mod proposals;
+pub mod responses;
 pub mod runs;
 pub mod scrapes;
 pub mod sessions;
@@ -37,6 +39,14 @@ impl Db {
 
     pub fn activities(&self) -> activities::Activities<'_> {
         activities::Activities { db: self }
+    }
+
+    pub fn engagements(&self) -> engagements::Engagements<'_> {
+        engagements::Engagements { db: self }
+    }
+
+    pub fn responses(&self) -> responses::Responses<'_> {
+        responses::Responses { db: self }
     }
 
     pub fn proposals(&self) -> proposals::Proposals<'_> {
