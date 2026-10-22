@@ -47,36 +47,65 @@ function onChanged(changed: () => void): () => void {
 	};
 }
 
-// To review's activities of one level of `importance` (null for all), a page at a time as the
-// list scrolls, paged by cursor in the app as in the desktop window (@xsocial/ui's `usePages`),
-// and its tabs' counts; both read again on each change (onChanged), without the skeleton in
-// between. `settle` settles one, taking it off the list, and resolves with why it could not, or
-// null once it did.
-export function useReview(importance: Importance | null) {
+// The To review sub-tab open: one level of importance (null for All), or Snoozed, what the user
+// put off until tomorrow.
+export type Tab = { importance: Importance | null; snoozed: boolean };
+
+// What a card's buttons do to its activity, each resolving with why it could not, or null once
+// it did: settle it, taking it off the list; snooze it until tomorrow; or wake it, back in To
+// review now.
+export type Act = (activityId: string) => Promise<string | null>;
+export type Acts = { settle: Act; snooze: Act; wake: Act };
+
+// To review's activities of the `tab` open, a page at a time as the list scrolls, paged by
+// cursor in the app as in the desktop window (@xsocial/ui's `usePages`), and its tabs' counts;
+// both read again on each change (onChanged), without the skeleton in between, and once a card's
+// button did something (`acts`).
+export function useReview(tab: Tab) {
 	const [cards, more, reload] = usePages({
 		load: async (from) => {
-			const page = await desktop().review(importance, from);
+			const page = await pageOf(tab, from);
 			return { items: page.activities, next: page.next, total: null };
 		},
-		key: importance ?? "all",
+		key: keyOf(tab),
 		id: (card: ActivityCard) => card.activity.id,
 		onChange: onChanged,
 		report: toast,
 	});
 	const [counts, recount] = useCounts();
 
-	const settle = useCallback(
-		async (activityId: string): Promise<string | null> => {
-			const answer = await safeAsync(() => desktop().settleActivity(activityId));
-			reload();
-			recount();
-			if (answer.errored()) return answer.error().message;
-			return null;
-		},
+	// Does `action` to an activity, then reads the list and its counts again.
+	const act = useCallback(
+		(action: (activityId: string) => Promise<ActivityCard>): Act =>
+			async (activityId) => {
+				const answer = await safeAsync(() => action(activityId));
+				reload();
+				recount();
+				if (answer.errored()) return answer.error().message;
+				return null;
+			},
 		[reload, recount],
 	);
+	const acts: Acts = {
+		settle: act((id) => desktop().settleActivity(id)),
+		snooze: act((id) => desktop().snoozeActivity(id)),
+		wake: act((id) => desktop().wakeActivity(id)),
+	};
 
-	return { cards, more, counts, settle };
+	return { cards, more, counts, acts };
+}
+
+// A page of the tab open: the snoozed activities, or those waiting at its level.
+function pageOf(tab: Tab, from: string | null) {
+	if (tab.snoozed) return desktop().snoozed(from);
+	return desktop().review(tab.importance, from);
+}
+
+// The name the list goes by, so another tab loads afresh: "snoozed", "high", or "all".
+function keyOf(tab: Tab): string {
+	if (tab.snoozed) return "snoozed";
+	if (tab.importance === null) return "all";
+	return tab.importance;
 }
 
 // How many activities wait for review, in all and at each level: null until the app first

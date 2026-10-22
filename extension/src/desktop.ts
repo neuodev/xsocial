@@ -259,6 +259,13 @@ export type Desktop = {
 	review: (importance: Importance | null, cursor: string | null) => Promise<CardPage>;
 	// How many activities wait for review, in all and at each level: To review's tabs' counts.
 	countToReview: () => Promise<ToReview>;
+	// A page of the activities snoozed out of the review until later (To review's Snoozed tab),
+	// from the activity `cursor` on (the previous page's `next`, null for the first).
+	snoozed: (cursor: string | null) => Promise<CardPage>;
+	// Snoozes an activity out of the review until tomorrow, when it is back on its own.
+	snoozeActivity: (activityId: string) => Promise<ActivityCard>;
+	// Wakes a snoozed activity: back in the review now.
+	wakeActivity: (activityId: string) => Promise<ActivityCard>;
 	// Settles an activity, taking it off the review: the user engaged with it, or chose not to.
 	settleActivity: (activityId: string) => Promise<ActivityCard>;
 	// Records what the user made by hand on the post or comment LinkedIn calls `linkedinId`
@@ -387,6 +394,12 @@ export function connect(): Desktop {
 		review: async (importance, cursor) =>
 			CardPageSchema.parse(await call("review", { importance, cursor, limit: REVIEW_PAGE })),
 		countToReview: async () => ToReviewSchema.parse(await call("count_to_review", {})),
+		snoozed: async (cursor) =>
+			CardPageSchema.parse(await call("list_snoozed", { cursor, limit: REVIEW_PAGE })),
+		snoozeActivity: async (activityId) =>
+			ActivityCardSchema.parse(await call("snooze_activity", { activityId })),
+		wakeActivity: async (activityId) =>
+			ActivityCardSchema.parse(await call("wake_activity", { activityId })),
 		settleActivity: async (activityId) =>
 			ActivityCardSchema.parse(await call("settle_activity", { activityId })),
 		recordEngaged: async (engaged) =>
