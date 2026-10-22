@@ -1,7 +1,7 @@
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "xsocial-api",
-	// The Cloudflare account ("Ahmed Ghait") that owns this Worker and the `xsocial` R2 bucket
+	// The Cloudflare account ("Ahmed Ghait") that owns this Worker and the `xsocial-assets` R2 bucket
 	// scripts/release.sh uploads to. A wrangler login reaches several accounts, and would
 	// otherwise ask which one, or fail with no terminal to ask in.
 	"account_id": "71ff617ac9880739917258ea4cde751b",
@@ -37,7 +37,7 @@
 	],
 
 	// The large values, read in Rust as `env.bucket("DATA")`: for now each scrape's Apify items,
-	// as collected (src/collection.rs). Private, apart from the public `xsocial` bucket the
+	// as collected (src/collection.rs). Private, apart from the public `xsocial-assets` bucket the
 	// releases are served from; `wrangler dev` keeps a local one in .wrangler/. Made once, with
 	// `wrangler r2 bucket create xsocial-data`.
 	"r2_buckets": [{ "binding": "DATA", "bucket_name": "xsocial-data" }]

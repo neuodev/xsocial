@@ -120,9 +120,9 @@ gh release create "$tag" "$out"/* --target "$(git rev-parse HEAD)" --title "$tag
 
 # --- R2 ---------------------------------------------------------------------------------
 
-# Uploads to the `xsocial` R2 bucket, served at https://xsocial.ahmedghait.com, each file twice:
-# under its version, kept for good, and under fixed names in `latest/`, the links we give
-# users. The update files and their signatures go under the version too, and
+# Uploads to the `xsocial-assets` R2 bucket, served at https://xsocial.ahmedghait.com, each
+# file twice: under its version, kept for good, and under fixed names in `latest/`, the links
+# we give users. The update files and their signatures go under the version too, and
 # `latest/update.json`, which the installed apps read, points to them. For release 1.2.0:
 #
 #   desktop/1.2.0/Xsocial_1.2.0_universal.dmg           desktop/latest/Xsocial.dmg
@@ -132,7 +132,7 @@ gh release create "$tag" "$out"/* --target "$(git rev-parse HEAD)" --title "$tag
 
 # put <file> <key> <content-type> <cache-control>: the file downloads under its key's own name.
 put() {
-	pnpm --dir api exec wrangler r2 object put "xsocial/desktop/$2" --remote \
+	pnpm --dir api exec wrangler r2 object put "xsocial-assets/desktop/$2" --remote \
 		--file "$1" \
 		--content-type "$3" \
 		--content-disposition "attachment; filename=\"$(basename "$2")\"" \
@@ -174,7 +174,7 @@ const manifest = {
 console.log(JSON.stringify(manifest, null, 2));
 SCRIPT
 cat "$manifest"
-pnpm --dir api exec wrangler r2 object put xsocial/desktop/latest/update.json --remote \
+pnpm --dir api exec wrangler r2 object put xsocial-assets/desktop/latest/update.json --remote \
 	--file "$manifest" \
 	--content-type application/json \
 	--cache-control no-cache

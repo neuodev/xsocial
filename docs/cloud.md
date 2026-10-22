@@ -175,7 +175,7 @@ tokens never stay in the webview.
   `batch()`, which is atomic.
 - **R2** holds the large values: activities' raw Apify items, transcripts, chat images, knowledge
   files and saved pages. They live in a private bucket, `xsocial-data`, apart from the public
-  `xsocial` bucket the releases are served from. Keys are `orgs/<org>/…` or
+  `xsocial-assets` bucket the releases are served from. Keys are `orgs/<org>/…` or
   `orgs/<org>/members/<member>/…`.
 - **One Durable Object per org, `Org`**, does two things:
   - It holds the members' WebSocket connections (hibernating, so it costs nothing while idle)

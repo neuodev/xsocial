@@ -46,7 +46,7 @@ The app's version is written once, as the `version` in `desktop/package.json`
 The script releases from `main` as pushed, and refuses uncommitted changes, another commit, or a
 version already released, so the repo and its releases cannot drift apart. It builds the
 installers on your Mac (GitHub's macOS and Windows runners cost far more), publishes them as the
-GitHub release `v1.2.0`, and uploads them to the `xsocial` R2 bucket, served at
+GitHub release `v1.2.0`, and uploads them to the `xsocial-assets` R2 bucket, served at
 `https://xsocial.ahmedghait.com`: under `desktop/<version>/`, and under fixed names, the links
 we give users:
 
