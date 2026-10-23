@@ -63,7 +63,9 @@ commit scope.
   natively; `src/lib.rs` sends each route to its action and turns an answer or a refusal
   (`src/http.rs`) into a `Response`.
   Each org has a Durable Object, `Org` (`src/object.rs`), which holds its members' desktops'
-  WebSockets and tells them "changed" after every write to the org.
+  WebSockets and tells them "changed" after every write to the org, and runs the org's publisher
+  (`src/publisher.rs`): its alarm sends each member's scheduled engagements through Publora, paced
+  in their time zone.
   Every query lives in `src/models/`, one module per table, as on the desktop. Its database is
   the D1 `xsocial` (`env.d1("DB")`), whose schema is `migrations/`, in the desktop's model style;
   `tests/migrations.rs` applies them to an in-memory SQLite and checks what each table refuses,
@@ -179,16 +181,23 @@ experienced Rust programmers. When writing or changing Rust:
 
 ## Desktop
 
-- Native code does the work; the webview only renders. The database, Apify, the schedule and
-  anything touching the operating system live in Rust (`desktop/src-tauri/src`). The React
+- Native code does the work; the webview only renders. The API calls, Apify, Claude Code, the
+  schedule and anything touching the operating system live in Rust (`desktop/src-tauri/src`). The React
   side (`desktop/src`) calls the commands in `commands.rs` through `api.ts`, parses every
   answer with a strict zod schema, and re-fetches on the `monitor-changed` event.
-- The database follows xhire's model style in Rust: `migrations/` is the only source of the
-  schema (STRICT tables, millisecond timestamps, UUIDs, kebab-case enums with `CHECK`s),
+- The org's data lives on the API (docs/cloud.md). The app reaches it as the signed-in user,
+  in the org they work in, through `Remote` (`remote/`, from `account.remote()`): one module per
+  domain, each an `impl Remote` block over the API's routes, reading the answers into the app's
+  own types (`models/`), so the window and MCP receive the same JSON as before. The API tells
+  the app "changed" over a WebSocket (`changes.rs`), which re-emits `monitor-changed`.
+- The local database keeps only what the move to the cloud reads (backup.rs, the import of a
+  device's data, once) and what means something on the device alone (launch at login, the
+  knowledge folders). It follows xhire's model style in Rust: `migrations/` is the only source
+  of the schema (STRICT tables, millisecond timestamps, UUIDs, kebab-case enums with `CHECK`s),
   `db.rs` opens and migrates it, and `models/` holds one module per table, reached as
-  `db.leads().add(…)`. Every query lives in a model; enums use `text_enum!`. A view's name ends
-  in `_view` (`proposals_engaged_view`), so a query shows at a glance whether it reads a table,
-  which it can write to, or a view, which it cannot.
+  `db.settings().launch_at_login()`. Every query lives in a model; enums use `text_enum!`. A
+  view's name ends in `_view` (`proposals_engaged_view`), so a query shows at a glance whether
+  it reads a table, which it can write to, or a view, which it cannot.
 - Keep pure rules apart from effects so they are tested without a clock, a network or a
   window: `schedule.rs` (when to run), `sources.rs` (reading Apify items), `monitor::store`.
 - Every action lives once, on `AppState` (`state.rs`). The window's commands (`commands.rs`)
@@ -216,7 +225,10 @@ experienced Rust programmers. When writing or changing Rust:
 - Errors not tied to one field show as toasts (`toast()` in `desktop/src/toasts.ts`);
   `useCommand` and `attempt` raise them for you.
 - Every Rust change passes `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and
-  `cargo test` in `desktop/src-tauri`.
+  `cargo test` in `desktop/src-tauri`. The tests of what goes through the API run against one
+  real build of it per test binary, in `wrangler dev` (`xsocial_testing::shared`, started on
+  first use and stopped with the binary), each test with people and orgs of its own
+  (`remote::tests::Test`), so they need `pnpm install` first, as the API's do.
 - The app bundles the built extension of its channel (`bundle.resources` in `tauri.conf.json`
   and `tauri.dev.conf.json`), so `extension/dist` and `extension/dist-dev` must exist before any
   `cargo` command: turbo builds them first for every `pnpm desktop …` task; run

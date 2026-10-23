@@ -73,7 +73,7 @@ first admin; an org always keeps at least one.
 | `profile_views` | member | views of the member's own profile |
 | `chats`, `messages` | member | `message_images.data` moves to R2 |
 | `links`, knowledge files | member | the pages and files move to R2, mirrored to the desktop for Claude Code to read |
-| `folders` | device | stays in a small local store on the desktop |
+| `folders` | device | stays in the desktop's local database, with `launch-at-login` |
 | `settings` | split | see below |
 
 Settings split four ways:
@@ -176,21 +176,26 @@ tokens never stay in the webview.
   `coverage`, `report`, `budget`, `analytics`, `profile`, `search`, the URL canonicalisers). It compiles to
   `wasm32-unknown-unknown`, so it has no `rusqlite`, `tauri`, `tokio` or `reqwest`. The clock and
   the time zone are passed in, never read from `chrono::Local`: in a Worker, `Local` is UTC.
-- **D1** holds the data. It has a fresh schema, `api/migrations/0001_init.sql`, applied by
-  `wrangler d1 migrations`. It is not a replay of the desktop's 58 migrations, several of which
-  rebuild tables with foreign keys off, which D1 does not allow. It keeps the model's conventions:
+- **D1** holds the data. It has a fresh schema, `api/migrations/` (one migration per domain, from
+  `0001_accounts.sql` on), applied by `wrangler d1 migrations`. It is not a replay of the
+  desktop's 58 migrations, several of which rebuild tables with foreign keys off, which D1 does
+  not allow. It keeps the model's conventions:
   STRICT tables, millisecond timestamps, UUIDs, kebab-case enums with `CHECK`s, `_view` views,
   cursor paging on `(created_at, id)`. Every query lives in `api/src/models/`, one module per
   table, as `models/` does on the desktop today. Writes that must happen together go in one D1
   `batch()`, which is atomic.
 - **R2** holds the large values: activities' raw Apify items, transcripts, chat images, knowledge
   files and saved pages. They live in a private bucket, `xsocial-data`, apart from the public
-  `xsocial-assets` bucket the releases are served from. Keys are `orgs/<org>/…` or
-  `orgs/<org>/members/<member>/…`.
+  `xsocial-assets` bucket the releases are served from. Keys are `orgs/<org>/…` (a scrape's
+  Apify items, `scrapes/<scrape>.json`; a proposal's transcript) or
+  `orgs/<org>/members/<member>/…` (`images/<id>`, `links/<id>.md|pdf`, `files/<name>`).
 - **One Durable Object per org, `Org`**, does two things:
   - It holds the members' WebSocket connections (hibernating, so it costs nothing while idle)
-    and broadcasts a bare "changed". The desktop re-emits it as `monitor-changed`, so the
-    window refetches as it does now.
+    and broadcasts a bare "changed" after every write to the org (routes.rs, `changes`; a few
+    POSTs that only read, like leasing a proposal, tell nothing). The desktop keeps one socket
+    open while signed in (`desktop/src-tauri/src/changes.rs`): on each "changed" it drops its
+    cached leads, re-emits `monitor-changed`, so the window refetches as it does now, and wakes
+    the writer.
   - It runs the publisher: an alarm set to the next due schedule, or the end of the pacing gap,
     sends one part through Publora and sets the next alarm. It keeps today's rules (working
     hours, 10–20 minute gaps, the daily limit) in each member's own time zone.
@@ -220,10 +225,12 @@ tokens never stay in the webview.
   (`xsocial_core::proposals::proposed`), stores it, and plans any automatic reaction or repost.
   A proposal waits while its owner's desktop is off.
 - **Chats:** the messages are stored in the API. Claude Code's session stays on the desktop
-  that started it; on another machine the chat continues in a fresh session, as already
-  happens when a session is lost.
+  that started it, which the chat names beside it (`session_device`); on another machine the
+  chat continues in a fresh session, as already happens when a session is lost.
 - **Knowledge:** files and pages live in R2. The desktop mirrors the member's copy to
-  `<app data>/knowledge`, which is where Claude Code reads them from.
+  `<app data>/knowledge` before Claude Code reads it: what is new or changed is downloaded, and
+  what the API no longer has is deleted. So no knowledge action runs while the import holds the
+  device (§5): the uploads it has still to send would be deleted.
 
 The desktop needs the network: Apify, Publora and Claude already do. When the API can't be
 reached, the window says so, and a scheduled collection retries as it does when Apify fails
@@ -237,9 +244,10 @@ losing a row, and safe to stop and restart at any point.
 **Nothing local is changed or deleted.**
 
 - Before the import starts, the app copies `xsocial.db` to
-  `xsocial-backup-<yyyy-mm-dd>.db` beside it, using SQLite's online backup API. That is a
-  consistent copy, even of a database in WAL mode.
-- The import reads only that copy, opened read-only.
+  `xsocial-backup-<yyyy-mm-dd>.db` beside it, with `VACUUM INTO`, one consistent read of the
+  whole database, even in WAL mode.
+- The import reads only that copy, opened read-only, and the knowledge folder (each link's saved
+  page, and the uploads), which nothing changes while the device is held.
 - The original stays where it is after the move, so an older version of the app can still open
   it, and so can we, should a user need something from it.
 
@@ -251,16 +259,20 @@ the app quits mid-import, it opens straight back into the import and continues.
 
 - **Rows keep their ids.** Every local row has a UUID, or an older 32-hex random id. Either is
   unique across all users, so it can be the row's id in D1 too. Rows are written with
-  `INSERT … ON CONFLICT (id) DO NOTHING`, so a row already sent is skipped, never duplicated
+  `INSERT … ON CONFLICT DO NOTHING`, so a row already sent is skipped, never duplicated
   or overwritten.
-- **Rows go in dependency order** (leads, runs, scrapes, activities, proposals, choices, tags,
-  … chats, messages), in chunks that fit D1's limits (100 bound values a statement). Each chunk
-  is one atomic `batch()`, so it either fully lands or doesn't land at all.
+- **Rows go in dependency order** (`xsocial_core::imports::Table`: leads, …, activities,
+  proposals, …, refs, then chats, messages, their images, links and files), in chunks of up to
+  500 rows (100 of those that carry an Apify item or bytes). A chunk's rows go into one statement
+  as a JSON array (`INSERT … SELECT … FROM json_each(?)`), so a chunk costs a few queries
+  whatever its size. Each chunk is one atomic `batch()`, so it either fully lands or doesn't
+  land at all.
 - **Progress is kept on the API:** one `imports` row per user, org and device, with the last
   id sent for each table. A restart resumes after it. Restarting from zero is also safe; it
   only takes longer.
-- **Files go to R2 under keys made from their row's id** (`…/messages/<id>/images/<position>`),
-  so uploading one again overwrites it with the same bytes.
+- **Files go to R2 under keys made from their row's id** (an image's `…/images/<id>`, a saved
+  page's `…/links/<id>.md`; an upload's by its name), so uploading one again overwrites it with
+  the same bytes. An upload whose name the member has in the org already keeps the org's.
 
 **Natural keys can already be taken.** When a second member imports into an org that already has
 some of the same leads, tags or refs, their rows meet the per-org unique keys. A
@@ -280,17 +292,19 @@ secrets only if the org has none yet.
 
 **It is verified before the switch.**
 
-- When every table is sent, the app asks the API for, per table, how many of this import's
-  rows it holds, and a hash of their ids. It compares those with the local copy, counting merged
-  rows as present.
-- Only when they all match does the import end and the app switch to the API for good.
-- Any mismatch shows which table differs and offers to try again, which resends only what's
-  missing. Until the switch, the local database is still the app's source of truth.
+- When every table is sent, the app asks the API, a thousand ids at a time, which of the copy's
+  rows it lacks (`POST …/imports/<id>/check`). A row landed, merged into the org's or left out
+  with a reason counts as there. It sends those it lacks again, and asks again.
+- Only when none lacks does the import end and the app switch to the API for good.
+- Rows still lacking fail the import with which table, for the user to try again, which resends
+  only what's missing. Rows left out (a link to no LinkedIn profile, a saved page gone from the
+  disk) are listed with why.
 
 **What stays behind.**
 
 - **Knowledge folders** stay as device settings on the same machine, re-read from disk.
-- **Claude Code chat sessions** stay in Claude Code's own history and resume on that machine.
+- **Claude Code chat sessions** stay in Claude Code's own history and resume on that machine: an
+  imported chat's session is named as the importing device's.
 - **The legacy `usage` table** is imported read-only, so the cost history before scrapes recorded
   their own costs is kept.
 
@@ -341,11 +355,15 @@ keeps its local database through stage 9. Stage 10 switches it over and ships wi
    pacing, in each member's time zone.
 9. **The import**, on both sides: the backup copy, chunked idempotent upload, id mapping,
    verification, resume. Tested on copies of real databases, interrupted at random points.
-10. **The switch.**
-    - `AppState` calls the API instead of `models/`, and the scheduler, writer and chats run
-      against it.
-    - Knowledge is mirrored from R2, and the desktop keeps a WebSocket to its org.
-    - `rusqlite` stays only for the import.
+10. **The switch**, domain by domain, each with the desktop's tests run against the shared
+    `wrangler dev` (packages/testing, `shared`):
+    - 10a: leads, blocklist, tags and notes; 10b: the collection (runs, scrapes, the scheduler's
+      slots); 10c: the writer's leases; 10d: review, engagements and schedules, with the
+      publisher on the API; 10e: views, refs, settings and analytics; 10f: chats and knowledge,
+      mirrored from R2; and the import of chats, messages, images, links and files.
+    - 10g: the desktop keeps a WebSocket to its org (`changes.rs`).
+    - 10h: the local queries nothing runs any more are gone. `rusqlite` stays for the import's
+      copy, and for what stays on the device: launch at login and the knowledge folders.
 11. **Lead owners.** Assigning and reassigning leads in the window and the extension, and each
     member's queue showing only their leads.
 
