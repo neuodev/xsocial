@@ -199,6 +199,35 @@ pub fn ranking_problem(tags: &[Tag], ids: &[String]) -> Option<&'static str> {
     None
 }
 
+impl Tags<'_> {
+    /// Puts exactly the tags `ids` of `org`'s on its activity `activity`, in place of those it
+    /// had, as its lead's owner asked; an id not of the org's tags is left out. For the caller's
+    /// batch: the old ones off, then the new ones on.
+    pub fn set_on(
+        &self,
+        org: &str,
+        activity: &str,
+        ids: &[String],
+    ) -> worker::Result<[D1PreparedStatement; 2]> {
+        let rows = json(ids)?;
+        let off = self.db.statement(
+            "DELETE FROM activity_tags WHERE org_id = ?1 AND activity_id = ?2",
+            &[D1Type::Text(org), D1Type::Text(activity)],
+        )?;
+        let on = self.db.statement(
+            "INSERT INTO activity_tags (org_id, activity_id, tag_id)
+             SELECT ?1, ?2, id FROM tags
+             WHERE org_id = ?1 AND id IN (SELECT value FROM json_each(?3))",
+            &[
+                D1Type::Text(org),
+                D1Type::Text(activity),
+                D1Type::Text(&rows),
+            ],
+        )?;
+        Ok([off, on])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

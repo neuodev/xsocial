@@ -204,6 +204,12 @@ async fn answer(
         Route::Feed(org) => review::feed(org, request, call).await,
         Route::FeedCounts(org) => review::feed_counts(org, request, call).await,
         Route::Activity { org, activity } => review::show(org, activity, request, call).await,
+        Route::Cards(org) => review::cards(org, request, call).await,
+        Route::SetImportance { org, activity } => {
+            review::set_importance(org, activity, request, call).await
+        }
+        Route::SetTags { org, activity } => review::set_tags(org, activity, request, call).await,
+        Route::Raw { org, activity } => review::raw(org, activity, request, call).await,
         Route::Settle { org, activity } => review::settle(org, activity, request, call).await,
         Route::Snooze { org, activity } => review::snooze(org, activity, request, call).await,
         Route::Wake { org, activity } => review::wake(org, activity, request, call).await,

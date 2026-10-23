@@ -471,7 +471,7 @@ pub async fn results(
 }
 
 /// `GET /v1/orgs/<org>/leads/<lead>/activities?from=&limit=`: a page of what collection found of
-/// a lead, the latest stored first.
+/// a lead, the latest it did first.
 pub async fn lead_activities(
     org: &str,
     lead: &str,

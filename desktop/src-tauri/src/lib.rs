@@ -35,8 +35,6 @@ mod page;
 mod priority;
 mod profile;
 mod prompt;
-mod publisher;
-mod publora;
 mod ranking;
 mod remote;
 mod report;
@@ -67,7 +65,6 @@ use crate::db::Database;
 use crate::extension::Extension;
 use crate::knowledge::Knowledge;
 use crate::monitor::Monitor;
-use crate::publisher::Publisher;
 use crate::state::{AppState, LoginItem, Moving, Notify, Wake};
 use crate::updates::Updates;
 use crate::vault::Keychain;
@@ -315,9 +312,6 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let db = Arc::new(Database::open(dir.join("xsocial.db"))?);
     // A chat whose answer was cut short says so, rather than waiting for ever.
     db.messages().answer_interrupted()?;
-    // A schedule cut short mid-send may be on LinkedIn already: failed, for the user to check,
-    // rather than sent again.
-    db.schedules().fail_interrupted()?;
 
     // Tells the window to fetch again; shared by the monitor and every change made through the
     // window or MCP.
@@ -359,14 +353,10 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         changed();
         woken.wake();
     }));
-    // The publisher (src/publisher.rs) checks for a due comment every minute by itself; actions
-    // wake it sooner.
-    let changed = notify.clone();
-    let publisher = Publisher::start(db.clone(), presence.clone(), move || changed());
+    // Schedules are sent by the org's Durable Object on the API (api/src/publisher.rs), not here.
     let writing = writer.clone();
     let wake = Wake {
         writer: Arc::new(move || writer.wake()),
-        publisher: Arc::new(move || publisher.wake()),
     };
 
     // The login item follows the setting, which is on until the user turns it off. A failure

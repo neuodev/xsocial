@@ -16,7 +16,7 @@ pub use xsocial_core::activities::{Importance, Kind};
 /// those waiting for the user's review ([`Activities::count_to_review_by_importance`]), or the
 /// feed's ([`Activities::count_feed_by_importance`]). The counts of the Activity screen's
 /// sub-tabs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ImportanceCounts {
     pub high: i64,
     pub medium: i64,
@@ -384,7 +384,7 @@ pub struct Collected {
 }
 
 /// A page of the feed, and the activity the next page starts at; `None` after the last page.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FeedPage {
     pub activities: Vec<Activity>,

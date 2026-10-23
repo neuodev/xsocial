@@ -282,6 +282,39 @@ impl Proposals<'_> {
         Ok(Some(proposal(row, choices)?))
     }
 
+    /// The proposals answering `org`'s activities `activities` (a JSON array of ids), with their
+    /// choices, in no order; none for an activity with none. Two queries, however many.
+    pub async fn for_activities(
+        &self,
+        org: &str,
+        activities: &str,
+    ) -> worker::Result<Vec<Proposal>> {
+        let rows: Vec<Row> = self
+            .db
+            .statement(
+                &format!(
+                    "SELECT {PROPOSAL} {PROPOSAL_FROM}
+                     WHERE proposals.org_id = ?1
+                       AND proposals.activity_id IN (SELECT value FROM json_each(?2))"
+                ),
+                &[D1Type::Text(org), D1Type::Text(activities)],
+            )?
+            .all()
+            .await?
+            .results()?;
+        let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+        let mut choices = self.choices_of(org, &ids).await?;
+        let mut proposals = Vec::with_capacity(rows.len());
+        for row in rows {
+            let (its, rest) = choices
+                .into_iter()
+                .partition(|choice| choice.proposal_id == row.id);
+            choices = rest;
+            proposals.push(proposal(row, its)?);
+        }
+        Ok(proposals)
+    }
+
     /// The proposal answering `org`'s activity `activity`, with its choices; `None` for an
     /// activity with none (a reaction).
     pub async fn for_activity(

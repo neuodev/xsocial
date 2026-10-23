@@ -42,7 +42,6 @@ use crate::models::schedules::Status as ScheduleStatus;
 use crate::models::settings::{Effort, ImportanceLevels, Model};
 use crate::models::tags::Tag;
 use crate::profile::Profile;
-use crate::publora::Connection as Linkedin;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, BackupView, CardPage, ChatView, CheckPage, Engage,
     Error, MessageImage, ProposalCard, ProposalPage, RunDetails, RunPage, SchedulePage, Status,
@@ -51,6 +50,7 @@ use crate::state::{
 use crate::transcript::Transcript;
 use crate::updates::Update;
 use crate::{agent, channel, claude, search};
+use xsocial_core::publora::Connection as Linkedin;
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -154,7 +154,7 @@ pub async fn send_message(
         page: None,
         images,
     };
-    state.send(&chat_id, writing)
+    state.send(&chat_id, writing).await
 }
 
 /// An image the user sent with a chat message, for the chat to show.
@@ -229,7 +229,7 @@ pub async fn list_leads(
 /// year and by importance, and what it cost.
 #[tauri::command]
 pub async fn lead_profile(state: State<'_, Arc<AppState>>, id: String) -> Result<Profile> {
-    state.lead_profile(&id)
+    state.lead_profile(&id).await
 }
 
 /// How many activities a page of a lead's profile holds: each card is tall, so a few screens.
@@ -243,7 +243,9 @@ pub async fn lead_activities(
     id: String,
     from: Option<String>,
 ) -> Result<CardPage> {
-    state.lead_activities(&id, from.as_deref(), LEAD_ACTIVITIES_PAGE)
+    state
+        .lead_activities(&id, from.as_deref(), LEAD_ACTIVITIES_PAGE)
+        .await
 }
 
 /// How many leads match a search in each tier and band of importance: the Leads screen's tabs.
@@ -295,7 +297,7 @@ pub async fn remove_ref(state: State<'_, Arc<AppState>>, id: String) -> Result<b
 
 #[tauri::command]
 pub async fn feed(state: State<'_, Arc<AppState>>, query: FeedQuery) -> Result<FeedPage> {
-    state.feed(&query, FEED_PAGE)
+    state.feed(&query, FEED_PAGE).await
 }
 
 /// How many activities the feed holds at each level of importance, for a kind (every kind when
@@ -306,7 +308,7 @@ pub async fn count_feed(
     kind: Option<ActivityKind>,
     lead_ids: Vec<String>,
 ) -> Result<ImportanceCounts> {
-    state.count_feed(kind, &lead_ids)
+    state.count_feed(kind, &lead_ids).await
 }
 
 #[tauri::command]
@@ -373,7 +375,7 @@ pub async fn set_apify_token(state: State<'_, Arc<AppState>>, token: String) -> 
 
 #[tauri::command]
 pub async fn set_publora_key(state: State<'_, Arc<AppState>>, key: String) -> Result<()> {
-    state.set_publora_key(&key)
+    state.set_publora_key(&key).await
 }
 
 /// The LinkedIn accounts connected to Publora, for the Settings screen to choose from.
@@ -429,13 +431,13 @@ pub async fn set_collect_comments(state: State<'_, Arc<AppState>>, enabled: bool
 /// Turns reacting on its own to the posts Xsocial suggests reacting to on or off.
 #[tauri::command]
 pub async fn set_auto_react(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<()> {
-    state.set_auto_react(enabled)
+    state.set_auto_react(enabled).await
 }
 
 /// Turns reposting on its own the posts Xsocial suggests reposting on or off.
 #[tauri::command]
 pub async fn set_auto_repost(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<()> {
-    state.set_auto_repost(enabled)
+    state.set_auto_repost(enabled).await
 }
 
 /// Picks the Claude model the AI engine answers with.
@@ -458,7 +460,9 @@ pub async fn record_engagement(
     activity_id: String,
     made: ByHand,
 ) -> Result<ActivityCard> {
-    state.record_engagement(&activity_id, made, EngagementSource::Manual)
+    state
+        .record_engagement(&activity_id, made, EngagementSource::Manual)
+        .await
 }
 
 /// What was done on LinkedIn on an activity, the earliest first.
@@ -467,13 +471,13 @@ pub async fn list_engagements(
     state: State<'_, Arc<AppState>>,
     activity_id: String,
 ) -> Result<Vec<Engagement>> {
-    state.engagements(&activity_id)
+    state.engagements(&activity_id).await
 }
 
 /// Deletes an engagement recorded by mistake.
 #[tauri::command]
 pub async fn delete_engagement(state: State<'_, Arc<AppState>>, id: String) -> Result<()> {
-    state.delete_engagement(&id)
+    state.delete_engagement(&id).await
 }
 
 /// How many activities a page of To review holds: each card is tall, so a few screens.
@@ -489,14 +493,18 @@ pub async fn review(
     importance: Option<Importance>,
     from: Option<String>,
 ) -> Result<CardPage> {
-    state.review(Shelf::Waiting, importance, from.as_deref(), REVIEW_PAGE)
+    state
+        .review(Shelf::Waiting, importance, from.as_deref(), REVIEW_PAGE)
+        .await
 }
 
 /// A page of the activities the user snoozed out of the review until later (To review's Snoozed
 /// sub-tab), in the review's order, from the activity `from` on (the first when null).
 #[tauri::command]
 pub async fn snoozed(state: State<'_, Arc<AppState>>, from: Option<String>) -> Result<CardPage> {
-    state.review(Shelf::Snoozed, None, from.as_deref(), REVIEW_PAGE)
+    state
+        .review(Shelf::Snoozed, None, from.as_deref(), REVIEW_PAGE)
+        .await
 }
 
 /// Snoozes an activity out of the review until tomorrow, when it is back on its own.
@@ -505,7 +513,7 @@ pub async fn snooze_activity(
     state: State<'_, Arc<AppState>>,
     activity_id: String,
 ) -> Result<ActivityCard> {
-    state.snooze_activity(&activity_id)
+    state.snooze_activity(&activity_id).await
 }
 
 /// Wakes a snoozed activity: back in the review now.
@@ -514,7 +522,7 @@ pub async fn wake_activity(
     state: State<'_, Arc<AppState>>,
     activity_id: String,
 ) -> Result<ActivityCard> {
-    state.wake_activity(&activity_id)
+    state.wake_activity(&activity_id).await
 }
 
 /// Settles an activity: it leaves the review.
@@ -523,7 +531,7 @@ pub async fn settle_activity(
     state: State<'_, Arc<AppState>>,
     activity_id: String,
 ) -> Result<ActivityCard> {
-    state.settle_activity(&activity_id)
+    state.settle_activity(&activity_id).await
 }
 
 /// Schedules the engagement the user chose for an activity, paced in the queue, or sent at once
@@ -549,25 +557,27 @@ pub async fn schedules(
     statuses: Vec<ScheduleStatus>,
     from: Option<String>,
 ) -> Result<SchedulePage> {
-    state.schedules(&statuses, from.as_deref(), SCHEDULES_PAGE)
+    state
+        .schedules(&statuses, from.as_deref(), SCHEDULES_PAGE)
+        .await
 }
 
 /// Sends a failed schedule again.
 #[tauri::command]
 pub async fn retry_schedule(state: State<'_, Arc<AppState>>, id: String) -> Result<()> {
-    state.retry_schedule(&id)
+    state.retry_schedule(&id).await
 }
 
 /// Cancels a schedule still waiting.
 #[tauri::command]
 pub async fn cancel_schedule(state: State<'_, Arc<AppState>>, id: String) -> Result<()> {
-    state.cancel_schedule(&id)
+    state.cancel_schedule(&id).await
 }
 
 /// Turns making things on LinkedIn through Publora (the queue, "Post now") on or off.
 #[tauri::command]
 pub async fn set_scheduling(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<()> {
-    state.set_scheduling(enabled)
+    state.set_scheduling(enabled).await
 }
 
 /// Turns the automatic runs at 8am and 1pm on or off.
@@ -579,7 +589,7 @@ pub async fn set_auto_run(state: State<'_, Arc<AppState>>, enabled: bool) -> Res
 /// Shows or hides the advanced views, such as a proposal's transcript.
 #[tauri::command]
 pub async fn set_advanced(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<()> {
-    state.set_advanced(enabled)
+    state.set_advanced(enabled).await
 }
 
 /// What Claude was given and did while writing a proposal, read for people (src/transcript.rs);
@@ -595,7 +605,7 @@ pub async fn proposal_transcript(
 /// Sets the most proposals of one lead that go out a day, or removes the limit (`null`).
 #[tauri::command]
 pub async fn set_daily_limit(state: State<'_, Arc<AppState>>, limit: Option<u32>) -> Result<()> {
-    state.set_daily_limit(limit)
+    state.set_daily_limit(limit).await
 }
 
 /// Sets what one run may spend on Apify, in US cents: 100 for $1.00.

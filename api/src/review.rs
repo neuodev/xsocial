@@ -12,19 +12,32 @@
 //! POST /v1/orgs/<org>/activities/<id>/settle
 //! GET  /v1/orgs/<org>/feed?kind=post&leads=<id>,<id>&importance=&from=&limit=
 //! GET  /v1/orgs/<org>/proposals?status=failed&from=&limit=
+//! POST /v1/orgs/<org>/activities/cards                   { "ids": ["…", "…"] }
+//! PUT  /v1/orgs/<org>/activities/<id>/importance         { "importance": "high" }
+//! PUT  /v1/orgs/<org>/activities/<id>/tags               { "tagIds": ["…"] }
+//! GET  /v1/orgs/<org>/activities/<id>/raw
 //! ```
+//!
+//! A card is an activity as the review shows it: with its proposal, and the user's own
+//! schedules and engagements on it, and the responses to them. The desktop asks for a page's
+//! cards at once, in five queries whatever their number, D1 counting each query a request makes.
 
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use worker::{Request, Response};
 use xsocial_core::activities::{Importance, Kind};
 use xsocial_core::proposals::Status;
 
 use crate::Call;
+use crate::collection::{bundle_key, item_key};
 use crate::http::{self, Refusal};
 use crate::models::activities::{Activity, FeedAsked, Shelf};
+use crate::models::engagements::Engagement;
 use crate::models::proposals::Proposal;
+use crate::models::responses::Response as ResponseMade;
+use crate::models::schedules::Schedule;
 use crate::orgs::{self, Entered};
 
 /// The most leads a feed is narrowed to at once.
@@ -41,6 +54,45 @@ struct Snooze {
 #[derive(Serialize)]
 struct Count {
     count: i64,
+}
+
+/// The most activities one request asks the cards of.
+const MAX_CARDS: usize = 100;
+
+/// `POST /v1/orgs/<org>/activities/cards`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CardsAsked {
+    ids: Vec<String>,
+}
+
+/// `PUT /v1/orgs/<org>/activities/<id>/importance`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Ranking {
+    importance: Importance,
+}
+
+/// `PUT /v1/orgs/<org>/activities/<id>/tags`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Tagging {
+    tag_ids: Vec<String>,
+}
+
+/// An activity as the review shows it, for the user asking.
+#[derive(Serialize)]
+struct Card {
+    activity: Activity,
+    proposal: Option<Proposal>,
+    schedules: Vec<Schedule>,
+    engagements: Vec<Engagement>,
+    responses: Vec<ResponseMade>,
+}
+
+#[derive(Serialize)]
+struct Cards {
+    cards: Vec<Card>,
 }
 
 /// `GET /v1/orgs/<org>/review?shelf=&importance=&from=&limit=`: a page of the user's review, the
@@ -260,6 +312,144 @@ pub async fn proposal_count(
         .count(org, &entered.user, status)
         .await?;
     Ok(http::json(200, &Count { count })?)
+}
+
+/// `POST /v1/orgs/<org>/activities/cards`: the activities `ids` as the review shows them to the
+/// user, in the order asked, each with its proposal and the user's schedules, engagements and
+/// their responses; an id the org has no activity of is left out. A 400 for more than 100.
+pub async fn cards(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    let body: CardsAsked = http::body(request).await?;
+    if body.ids.len() > MAX_CARDS {
+        return Err(Refusal::bad_request(format!(
+            "Ask for the cards of at most {MAX_CARDS} activities."
+        )));
+    }
+    let ids = serde_json::to_string(&body.ids)
+        .map_err(|error| Refusal::internal(format!("the cards' activities: {error}")))?;
+    let db = call.db;
+    let mut activities = db.activities().among(org, &ids, call.now).await?;
+    let mut proposals = db.proposals().for_activities(org, &ids).await?;
+    let mut schedules = db
+        .schedules()
+        .for_activities(org, &entered.user, &ids)
+        .await?;
+    let mut engagements = db
+        .engagements()
+        .on_activities(org, &entered.user, &ids)
+        .await?;
+    let mut responses = db
+        .responses()
+        .on_activities(org, &entered.user, &ids)
+        .await?;
+
+    let mut cards = Vec::with_capacity(activities.len());
+    for id in &body.ids {
+        let Some(at) = activities.iter().position(|activity| activity.id == *id) else {
+            continue;
+        };
+        let activity = activities.swap_remove(at);
+        let proposal = proposals
+            .iter()
+            .position(|proposal| proposal.activity_id == *id)
+            .map(|at| proposals.swap_remove(at));
+        cards.push(Card {
+            activity,
+            proposal,
+            schedules: take(&mut schedules, |schedule| schedule.activity_id == *id),
+            engagements: take(&mut engagements, |engagement| engagement.activity_id == *id),
+            responses: take(&mut responses, |(activity, _)| activity == id)
+                .into_iter()
+                .map(|(_, response)| response)
+                .collect(),
+        });
+    }
+    Ok(http::json(200, &Cards { cards })?)
+}
+
+/// `PUT /v1/orgs/<org>/activities/<id>/importance`: how much the activity matters, over what
+/// Claude judged, as its lead's owner sets it; the review lists it by its new level.
+pub async fn set_importance(
+    org: &str,
+    id: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    let body: Ranking = http::body(request).await?;
+    own(call, &entered, org, id).await?;
+    call.db
+        .activities()
+        .set_importance(org, id, body.importance)
+        .await?;
+    respond(call, org, id).await
+}
+
+/// `PUT /v1/orgs/<org>/activities/<id>/tags`: exactly these of the org's tags on the activity, in
+/// place of those Claude put on it, as its lead's owner sets them; none takes every tag off. A
+/// 400 for an id not of the org's tags, changing nothing.
+pub async fn set_tags(
+    org: &str,
+    id: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    let body: Tagging = http::body(request).await?;
+    own(call, &entered, org, id).await?;
+    let tags = call.db.tags().list(org).await?;
+    if let Some(unknown) = body
+        .tag_ids
+        .iter()
+        .find(|tag| !tags.iter().any(|known| known.id == **tag))
+    {
+        return Err(Refusal::bad_request(format!(
+            "No tag of the org's has the id {unknown}."
+        )));
+    }
+    let db = call.db;
+    db.batch(db.tags().set_on(org, id, &body.tag_ids)?.into())
+        .await?;
+    respond(call, org, id).await
+}
+
+/// `GET /v1/orgs/<org>/activities/<id>/raw`: the item Apify returned for the activity, as
+/// collected (kept in R2 with its scrape's); `null` when it is no longer there.
+pub async fn raw(
+    org: &str,
+    id: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    orgs::enter(request, call, org).await?;
+    let item = call
+        .db
+        .activities()
+        .item(org, id)
+        .await?
+        .ok_or_else(Refusal::not_found)?;
+    let bundle = call
+        .files
+        .get(bundle_key(org, &item.scrape_id))
+        .execute()
+        .await?;
+    let text = match bundle.as_ref().and_then(|object| object.body()) {
+        Some(body) => body.text().await?,
+        None => String::new(),
+    };
+    let items: Map<String, Value> = serde_json::from_str(&text).unwrap_or_default();
+    let raw = items
+        .get(&item_key(item.kind, &item.external_id))
+        .cloned()
+        .unwrap_or(Value::Null);
+    Ok(http::json(200, &raw)?)
+}
+
+/// What of `rows` `keep` keeps, taken out of them, in their order.
+fn take<T>(rows: &mut Vec<T>, keep: impl Fn(&T) -> bool) -> Vec<T> {
+    let (kept, rest) = std::mem::take(rows).into_iter().partition(|row| keep(row));
+    *rows = rest;
+    kept
 }
 
 // --- What the actions share -----------------------------------------------------------------

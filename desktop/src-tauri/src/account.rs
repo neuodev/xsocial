@@ -42,7 +42,7 @@ pub struct Account {
 }
 
 /// Whether someone is signed in on this device, as a session kept in the vault: what the
-/// background work (scheduler.rs, writer.rs, publisher.rs) and MCP (mcp.rs) check before acting,
+/// background work (scheduler.rs, writer.rs) and MCP (mcp.rs) check before acting,
 /// so nothing happens on a signed-out device. Asks no server, so a session the server can't
 /// confirm right now (offline) counts as signed in; a 401 later forgets it, and this with it.
 ///

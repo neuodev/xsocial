@@ -9,6 +9,7 @@
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::cloud::segment;
 use crate::models::blocklist::Blocked;
 use crate::models::leads::{Lead, Seen};
 use crate::priority::Candidate;
@@ -72,6 +73,11 @@ impl Remote {
         let path = query("/leads/find", &[("profile", Some(url.to_string()))]);
         let found: Found = self.get(&path).await?;
         Ok(found.lead)
+    }
+
+    /// One lead, on the list or not; `None` for an id the org has none of.
+    pub async fn lead(&self, id: &str) -> Result<Option<Lead>, Error> {
+        self.maybe(&format!("/leads/{}", segment(id))).await
     }
 
     /// Adds every profile in `text` (one per line, or separated by spaces or commas), with what

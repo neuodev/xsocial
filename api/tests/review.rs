@@ -395,6 +395,79 @@ fn keeps_an_activity_to_its_leads_owner(test: &Test) {
     }
 }
 
+/// A page of activities as cards, in the order asked: each with its proposal and the user's own
+/// engagements; an unknown id left out, and more than 100 refused.
+fn shows_activities_as_cards_in_the_order_asked(test: &Test) {
+    let (jane, org, _) = jane_collected(test);
+    test.by(&jane).write_all(&org, |_| None);
+    let post = test.by(&jane).activity_id(&org, "p1");
+    let comment = test.by(&jane).activity_id(&org, "c1");
+    let liked = test.by(&jane).post(
+        &format!("/v1/orgs/{org}/activities/{post}/engagements"),
+        json!({ "made": { "part": "reaction", "reaction": "like" }, "source": "manual" }),
+    );
+    assert_eq!(liked.status, StatusCode::OK, "{liked:?}");
+
+    let answer = test.by(&jane).post(
+        &format!("/v1/orgs/{org}/activities/cards"),
+        json!({ "ids": [comment, "nope", post] }),
+    );
+    let too_many: Vec<String> = (0..101).map(|n| n.to_string()).collect();
+    let refused = test.by(&jane).post(
+        &format!("/v1/orgs/{org}/activities/cards"),
+        json!({ "ids": too_many }),
+    );
+
+    assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
+    let cards = answer.body["cards"].as_array().unwrap();
+    let ids: Vec<&Value> = cards.iter().map(|card| &card["activity"]["id"]).collect();
+    assert_eq!(ids, [&json!(comment), &json!(post)]);
+    assert_eq!(cards[0]["proposal"]["kind"], "reply");
+    assert_eq!(cards[1]["engagements"][0]["reaction"], "like");
+    assert_eq!(cards[1]["schedules"], json!([]));
+    assert_eq!(cards[1]["responses"], json!([]));
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+}
+
+/// The lead's owner sets how much an activity matters and its tags, over what Claude judged;
+/// another member may not, and a tag not the org's is refused, changing nothing. Its Apify item
+/// reads back as collected.
+fn sets_an_activitys_importance_and_tags_as_its_owner(test: &Test) {
+    let (jane, org, _) = jane_collected(test);
+    let omar = test.person("omar");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
+    assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
+    let post = test.by(&jane).activity_id(&org, "p1");
+    let path = |action: &str| format!("/v1/orgs/{org}/activities/{post}/{action}");
+    let tag = test.by(&jane).post(
+        &format!("/v1/orgs/{org}/tags"),
+        json!({ "name": "Hiring", "description": "A job they share." }),
+    );
+    let tag = text(&tag.body["id"]);
+
+    let ranked = test
+        .by(&jane)
+        .put(&path("importance"), json!({ "importance": "high" }));
+    let tagged = test
+        .by(&jane)
+        .put(&path("tags"), json!({ "tagIds": [tag] }));
+    let unknown = test
+        .by(&jane)
+        .put(&path("tags"), json!({ "tagIds": ["nope"] }));
+    let theirs = test
+        .by(&omar)
+        .put(&path("importance"), json!({ "importance": "low" }));
+    let raw = test.by(&omar).get(&path("raw"));
+
+    assert_eq!(ranked.body["importance"], "high", "{ranked:?}");
+    assert_eq!(tagged.body["tags"], json!(["Hiring"]), "{tagged:?}");
+    assert_eq!(unknown.status, StatusCode::BAD_REQUEST);
+    assert_eq!(theirs.status, StatusCode::FORBIDDEN);
+    assert_eq!(raw.body, json!({ "id": "p1" }));
+    let untagged = test.by(&jane).put(&path("tags"), json!({ "tagIds": [] }));
+    assert_eq!(untagged.body["tags"], json!([]));
+}
+
 fn main() {
     support::people::run(
         5,
@@ -405,6 +478,8 @@ fn main() {
             shows_an_activity_with_its_lead_proposal_and_media,
             lists_ones_proposals_by_status,
             keeps_an_activity_to_its_leads_owner,
+            shows_activities_as_cards_in_the_order_asked,
+            sets_an_activitys_importance_and_tags_as_its_owner,
         ],
     );
 }

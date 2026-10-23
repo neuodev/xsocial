@@ -144,7 +144,6 @@ function waits(on: BackupWait[]): string {
 const WAITS: Record<BackupWait, string> = {
 	run: "the run collecting your leads' activity",
 	writer: "Claude finishing a proposal",
-	publisher: "a reaction, repost or comment going out on LinkedIn",
 	chat: "Claude finishing an answer in a chat",
 };
 

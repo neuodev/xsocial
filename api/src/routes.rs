@@ -74,6 +74,10 @@
 //! POST   /v1/orgs/<org>/activities/<id>/settle  settle it                     (its lead's owner)
 //! POST   /v1/orgs/<org>/activities/<id>/snooze  snooze it                     (its lead's owner)
 //! POST   /v1/orgs/<org>/activities/<id>/wake    wake it                       (its lead's owner)
+//! PUT    /v1/orgs/<org>/activities/<id>/importance  set how much it matters     (its lead's owner)
+//! PUT    /v1/orgs/<org>/activities/<id>/tags    set its tags                  (its lead's owner)
+//! GET    /v1/orgs/<org>/activities/<id>/raw     its Apify item, as collected
+//! POST   /v1/orgs/<org>/activities/cards        activities as the review shows them
 //!
 //! GET    /v1/orgs/<org>/activities/<id>/engagements  one's engagements on it
 //! POST   /v1/orgs/<org>/activities/<id>/engagements  record one made by hand
@@ -197,6 +201,10 @@ pub enum Route<'a> {
     Feed(&'a str),
     FeedCounts(&'a str),
     Activity { org: &'a str, activity: &'a str },
+    Cards(&'a str),
+    SetImportance { org: &'a str, activity: &'a str },
+    SetTags { org: &'a str, activity: &'a str },
+    Raw { org: &'a str, activity: &'a str },
     Settle { org: &'a str, activity: &'a str },
     Snooze { org: &'a str, activity: &'a str },
     Wake { org: &'a str, activity: &'a str },
@@ -400,6 +408,16 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "review", "counts"] => to(&[(Method::Get, Route::ReviewCounts(org))]),
         ["v1", "orgs", org, "feed"] => to(&[(Method::Get, Route::Feed(org))]),
         ["v1", "orgs", org, "feed", "counts"] => to(&[(Method::Get, Route::FeedCounts(org))]),
+        ["v1", "orgs", org, "activities", "cards"] => to(&[(Method::Post, Route::Cards(org))]),
+        ["v1", "orgs", org, "activities", activity, "importance"] => {
+            to(&[(Method::Put, Route::SetImportance { org, activity })])
+        }
+        ["v1", "orgs", org, "activities", activity, "tags"] => {
+            to(&[(Method::Put, Route::SetTags { org, activity })])
+        }
+        ["v1", "orgs", org, "activities", activity, "raw"] => {
+            to(&[(Method::Get, Route::Raw { org, activity })])
+        }
         ["v1", "orgs", org, "activities", activity] => {
             to(&[(Method::Get, Route::Activity { org, activity })])
         }
@@ -521,13 +539,16 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
 
 /// The org whose data `method` on `path` may change, which its members' desktops are told of
 /// once it did (src/object.rs): any request but a read on a path within an org. `None` for a
-/// read, and for what is no org's (signing in, creating an org).
+/// read, and for what is no org's (signing in, creating an org). A read is a GET, or one of the
+/// POSTs that only read, taking a list too long for a query ([`READ_ONLY`]): telling the
+/// desktops of those would have each read again, and tell them again, without end.
 ///
 /// | method | path                               | org      |
 /// | ------ | ---------------------------------- | -------- |
 /// | POST   | /v1/orgs/acme/leads                | `acme`   |
 /// | DELETE | /v1/orgs/acme/members/u            | `acme`   |
 /// | GET    | /v1/orgs/acme/leads                | none     |
+/// | POST   | /v1/orgs/acme/activities/cards     | none     |
 /// | POST   | /v1/orgs                           | none     |
 /// | POST   | /v1/sessions                       | none     |
 pub fn changes<'a>(method: &Method, path: &'a str) -> Option<&'a str> {
@@ -535,9 +556,31 @@ pub fn changes<'a>(method: &Method, path: &'a str) -> Option<&'a str> {
         return None;
     }
     match path.split('/').skip(1).collect::<Vec<_>>().as_slice() {
+        ["v1", "orgs", _, rest @ ..] if READ_ONLY.iter().any(|read| reads(read, rest)) => None,
         ["v1", "orgs", org, _, ..] if !org.is_empty() => Some(org),
         _ => None,
     }
+}
+
+/// The POSTs within an org that only read, by their path after `/v1/orgs/<org>/`; `*` is any
+/// one segment (an id). Leasing a proposal to write changes nothing a window shows, and its
+/// desktop asks again until none is left, which, told, every writer would.
+const READ_ONLY: [&[&str]; 6] = [
+    &["activities", "cards"],
+    &["proposals", "lease"],
+    &["refs", "among"],
+    &["engaged", "comments"],
+    &["profile-views", "viewers"],
+    &["imports", "*", "check"],
+];
+
+/// Whether `segments` are those of `pattern`, `*` matching any one.
+fn reads(pattern: &[&str], segments: &[&str]) -> bool {
+    pattern.len() == segments.len()
+        && pattern
+            .iter()
+            .zip(segments)
+            .all(|(expected, segment)| *expected == "*" || expected == segment)
 }
 
 /// The route of `routes` that takes `method`, else `MethodNotAllowed`: the path exists.
@@ -824,6 +867,35 @@ mod tests {
                 Method::Get,
                 "/v1/orgs/o/activities/a",
                 Route::Activity {
+                    org: "o",
+                    activity: "a",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/activities/cards",
+                Route::Cards("o"),
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/activities/a/importance",
+                Route::SetImportance {
+                    org: "o",
+                    activity: "a",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/activities/a/tags",
+                Route::SetTags {
+                    org: "o",
+                    activity: "a",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/activities/a/raw",
+                Route::Raw {
                     org: "o",
                     activity: "a",
                 },
@@ -1144,6 +1216,16 @@ mod tests {
             Some("acme")
         );
         assert_eq!(changes(Method::Get, "/v1/orgs/acme/leads"), None);
+        assert_eq!(
+            changes(Method::Post, "/v1/orgs/acme/activities/cards"),
+            None
+        );
+        assert_eq!(changes(Method::Post, "/v1/orgs/acme/refs/among"), None);
+        assert_eq!(changes(Method::Post, "/v1/orgs/acme/imports/i/check"), None);
+        assert_eq!(
+            changes(Method::Post, "/v1/orgs/acme/imports/i/rows"),
+            Some("acme")
+        );
         assert_eq!(changes(Method::Post, "/v1/orgs"), None);
         assert_eq!(changes(Method::Post, "/v1/orgs/acme"), None);
         assert_eq!(changes(Method::Post, "/v1/orgs//leads"), None);

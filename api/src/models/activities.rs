@@ -533,8 +533,9 @@ impl Activities<'_> {
         )
     }
 
-    /// Up to `limit` of `org`'s lead `lead`'s activities, the latest stored first, from the
-    /// activity `from` on, as read at `now`. An unknown `from` gives an empty page.
+    /// Up to `limit` of `org`'s lead `lead`'s activities, the latest done first (when the lead
+    /// did it, or when it was stored, for a reaction, which has no time), from the activity
+    /// `from` on, as read at `now`. An unknown `from` gives an empty page.
     pub async fn page_of_lead(
         &self,
         org: &str,
@@ -549,9 +550,14 @@ impl Activities<'_> {
                 &format!(
                     "{SELECT_ACTIVITY}
                      WHERE activities.org_id = ?1 AND activities.lead_id = ?2
-                       AND (?3 IS NULL OR (activities.created_at, activities.id) <= (
-                             SELECT created_at, id FROM activities WHERE lead_id = ?2 AND id = ?3))
-                     ORDER BY activities.created_at DESC, activities.id DESC LIMIT ?4"
+                       AND (?3 IS NULL
+                            OR (coalesce(activities.occurred_at, activities.created_at),
+                                activities.id) <= (
+                                 SELECT coalesce(occurred_at, created_at), id FROM activities
+                                 WHERE lead_id = ?2 AND id = ?3))
+                     ORDER BY coalesce(activities.occurred_at, activities.created_at) DESC,
+                              activities.id DESC
+                     LIMIT ?4"
                 ),
                 &[
                     D1Type::Text(org),
@@ -885,6 +891,23 @@ impl Activities<'_> {
             org,
             id,
             ms(at),
+        )
+        .await
+    }
+
+    /// Sets how much `org`'s activity `id` matters, over what Claude judged, as its lead's owner
+    /// asked. False for an unknown id.
+    pub async fn set_importance(
+        &self,
+        org: &str,
+        id: &str,
+        importance: Importance,
+    ) -> worker::Result<bool> {
+        self.change(
+            "UPDATE activities SET importance = ?3 WHERE org_id = ?1 AND id = ?2",
+            org,
+            id,
+            D1Type::Text(importance.as_str()),
         )
         .await
     }

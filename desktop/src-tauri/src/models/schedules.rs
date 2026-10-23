@@ -20,7 +20,7 @@
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::db::{Database, new_id, now};
 use crate::models::engagements::{Content, content_from_row};
@@ -37,7 +37,7 @@ pub use xsocial_core::schedules::Status;
 ///   "dueAt": 1791000000000, "status": "scheduled", "engagementId": null, "error": null,
 ///   "createdAt": 1790999000000, "updatedAt": 1790999000000 }
 /// ```
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Schedule {
     pub id: String,

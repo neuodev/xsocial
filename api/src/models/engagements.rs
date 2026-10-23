@@ -152,6 +152,35 @@ impl Engagements<'_> {
         rows.into_iter().map(Row::engagement).collect()
     }
 
+    /// What `member` did on `org`'s activities `activities` (a JSON array of ids), each
+    /// activity's the earliest first, undone reactions included.
+    pub async fn on_activities(
+        &self,
+        org: &str,
+        member: &str,
+        activities: &str,
+    ) -> worker::Result<Vec<Engagement>> {
+        let rows: Vec<Row> = self
+            .db
+            .statement(
+                &format!(
+                    "SELECT {ENGAGEMENT} FROM engagements
+                     WHERE org_id = ?1 AND member_id = ?2
+                       AND activity_id IN (SELECT value FROM json_each(?3))
+                     ORDER BY made_at, created_at, id"
+                ),
+                &[
+                    D1Type::Text(org),
+                    D1Type::Text(member),
+                    D1Type::Text(activities),
+                ],
+            )?
+            .all()
+            .await?
+            .results()?;
+        rows.into_iter().map(Row::engagement).collect()
+    }
+
     /// The reaction `member` has standing on `org`'s activity `activity`: the one not taken back.
     pub async fn standing_reaction(
         &self,

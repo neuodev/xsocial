@@ -1,14 +1,237 @@
-//! The org's activities as its members review them, on the API (api/src/review.rs): one
-//! activity, each member's review of their own leads' activities, and the org's feed.
+//! The org's activities as its members review them, on the API (api/src/review.rs): each
+//! member's review of their own leads' activities, the org's feed, one activity, and an
+//! activity as the review shows it, with its proposal and the member's own schedules,
+//! engagements and their responses: its card. A page's cards come in one request.
+
+use serde::Deserialize;
+use serde_json::{Value, json};
 
 use crate::cloud::segment;
-use crate::models::activities::Activity;
-use crate::remote::Remote;
-use crate::state::Error;
+use crate::models::activities::{
+    Activity, FeedPage, FeedQuery, Importance, ImportanceCounts, Kind, Shelf,
+};
+use crate::remote::{Remote, query};
+use crate::state::{ActivityCard, CardPage, Error};
+
+/// The most activities one request asks the cards of (api/src/review.rs, `MAX_CARDS`).
+pub const MAX_CARDS: usize = 100;
+
+/// The review's shelf as the API names it.
+fn shelf(shelf: Shelf) -> &'static str {
+    match shelf {
+        Shelf::Waiting => "waiting",
+        Shelf::Snoozed => "snoozed",
+    }
+}
+
+#[derive(Deserialize)]
+struct Cards {
+    cards: Vec<ActivityCard>,
+}
+
+#[derive(Deserialize)]
+struct Activities {
+    activities: Vec<Activity>,
+}
 
 impl Remote {
     /// One of the org's activities; `None` for an id it has none of.
     pub async fn activity(&self, id: &str) -> Result<Option<Activity>, Error> {
         self.maybe(&format!("/activities/{}", segment(id))).await
     }
+
+    /// The activities `ids` as the review shows them to the member, in the order asked, an id
+    /// the org has none of left out; [`MAX_CARDS`] a request.
+    pub async fn cards(&self, ids: &[String]) -> Result<Vec<ActivityCard>, Error> {
+        let mut cards = Vec::with_capacity(ids.len());
+        for chunk in ids.chunks(MAX_CARDS) {
+            let answer: Cards = self
+                .post("/activities/cards", json!({ "ids": chunk }))
+                .await?;
+            cards.extend(answer.cards);
+        }
+        Ok(cards)
+    }
+
+    /// The activity `id` as the review shows it; refused for an id the org has none of.
+    pub async fn card(&self, id: &str) -> Result<ActivityCard, Error> {
+        self.cards(&[id.to_string()])
+            .await?
+            .pop()
+            .ok_or_else(|| Error(format!("no activity with id {id}")))
+    }
+
+    /// The cards of `activities`, in their order.
+    pub async fn cards_of(&self, activities: Vec<Activity>) -> Result<Vec<ActivityCard>, Error> {
+        let ids: Vec<String> = activities.into_iter().map(|activity| activity.id).collect();
+        self.cards(&ids).await
+    }
+
+    /// A page of the member's review on `shelf`, the most important first, then the newest:
+    /// up to `limit`, from the activity `from`, as cards.
+    pub async fn review(
+        &self,
+        shelf: Shelf,
+        importance: Option<Importance>,
+        from: Option<&str>,
+        limit: u32,
+    ) -> Result<CardPage, Error> {
+        let path = query(
+            "/review",
+            &[
+                ("shelf", Some(self::shelf(shelf).to_string())),
+                (
+                    "importance",
+                    importance.map(|level| level.as_str().to_string()),
+                ),
+                ("from", from.map(str::to_string)),
+                ("limit", Some(limit.clamp(1, 100).to_string())),
+            ],
+        );
+        let page: FeedPage = self.get(&path).await?;
+        Ok(CardPage {
+            activities: self.cards_of(page.activities).await?,
+            next: page.next,
+        })
+    }
+
+    /// How many activities wait on the member's `shelf`, by importance.
+    pub async fn review_counts(&self, shelf: Shelf) -> Result<ImportanceCounts, Error> {
+        let path = query(
+            "/review/counts",
+            &[("shelf", Some(self::shelf(shelf).into()))],
+        );
+        self.get(&path).await
+    }
+
+    /// A page of the org's feed, as `query` narrows it, up to `limit` (1 to 100).
+    pub async fn feed(&self, asked: &FeedQuery, limit: u32) -> Result<FeedPage, Error> {
+        let path = query(
+            "/feed",
+            &[
+                ("kind", asked.kind.map(|kind| kind.as_str().to_string())),
+                ("leads", leads(&asked.lead_ids)),
+                (
+                    "importance",
+                    asked.importance.map(|level| level.as_str().to_string()),
+                ),
+                ("from", asked.from.clone()),
+                ("limit", Some(limit.clamp(1, 100).to_string())),
+            ],
+        );
+        self.get(&path).await
+    }
+
+    /// How many activities the feed holds by importance, for `kind` and `lead_ids` (every
+    /// kind, every lead, when none).
+    pub async fn feed_counts(
+        &self,
+        kind: Option<Kind>,
+        lead_ids: &[String],
+    ) -> Result<ImportanceCounts, Error> {
+        let path = query(
+            "/feed/counts",
+            &[
+                ("kind", kind.map(|kind| kind.as_str().to_string())),
+                ("leads", leads(lead_ids)),
+            ],
+        );
+        self.get(&path).await
+    }
+
+    /// Settles the activity `id`, out of its lead's owner's review; one settled already stays.
+    pub async fn settle(&self, id: &str) -> Result<(), Error> {
+        let path = format!("/activities/{}/settle", segment(id));
+        let _ = self.attempt::<Activity>(&path, json!({})).await?;
+        Ok(())
+    }
+
+    /// Snoozes the activity `id` until `until`.
+    pub async fn snooze(&self, id: &str, until: i64) -> Result<(), Error> {
+        let path = format!("/activities/{}/snooze", segment(id));
+        let _: Activity = self.post(&path, json!({ "until": until })).await?;
+        Ok(())
+    }
+
+    /// Wakes the snoozed activity `id`, back in its owner's review now.
+    pub async fn wake(&self, id: &str) -> Result<(), Error> {
+        let path = format!("/activities/{}/wake", segment(id));
+        let _: Activity = self.post(&path, json!({})).await?;
+        Ok(())
+    }
+
+    /// Sets how much the activity `id` matters, over what Claude judged.
+    pub async fn set_importance(&self, id: &str, importance: Importance) -> Result<(), Error> {
+        let path = format!("/activities/{}/importance", segment(id));
+        let _: Activity = self.put(&path, json!({ "importance": importance })).await?;
+        Ok(())
+    }
+
+    /// Puts exactly the tags `tag_ids` on the activity `id`.
+    pub async fn set_tags(&self, id: &str, tag_ids: &[String]) -> Result<(), Error> {
+        let path = format!("/activities/{}/tags", segment(id));
+        let _: Activity = self.put(&path, json!({ "tagIds": tag_ids })).await?;
+        Ok(())
+    }
+
+    /// The Apify item the activity `id` was read from, as collected; `None` for an unknown id,
+    /// and `Some(Value::Null)` for one whose item is no longer kept.
+    pub async fn raw(&self, id: &str) -> Result<Option<Value>, Error> {
+        self.maybe(&format!("/activities/{}/raw", segment(id)))
+            .await
+    }
+
+    /// A page of what was collected of the lead `lead`, the latest done first, as cards.
+    pub async fn lead_activities(
+        &self,
+        lead: &str,
+        from: Option<&str>,
+        limit: u32,
+    ) -> Result<CardPage, Error> {
+        let path = query(
+            &format!("/leads/{}/activities", segment(lead)),
+            &[
+                ("from", from.map(str::to_string)),
+                ("limit", Some(limit.clamp(1, 100).to_string())),
+            ],
+        );
+        let page: FeedPage = self.get(&path).await?;
+        Ok(CardPage {
+            activities: self.cards_of(page.activities).await?,
+            next: page.next,
+        })
+    }
+
+    /// Every activity collected of the lead `lead`, the latest done first, page after page.
+    pub async fn all_lead_activities(&self, lead: &str) -> Result<Vec<Activity>, Error> {
+        let mut all = Vec::new();
+        let mut from: Option<String> = None;
+        loop {
+            let path = query(
+                &format!("/leads/{}/activities", segment(lead)),
+                &[("from", from.clone()), ("limit", Some("100".into()))],
+            );
+            let page: FeedPage = self.get(&path).await?;
+            all.extend(page.activities);
+            match page.next {
+                Some(next) => from = Some(next),
+                None => return Ok(all),
+            }
+        }
+    }
+
+    /// The activities an answer names (`{"activities": […]}`), as cards.
+    pub(crate) async fn cards_answered(&self, answer: Value) -> Result<Vec<ActivityCard>, Error> {
+        let activities: Activities = serde_json::from_value(answer).map_err(|error| {
+            Error(format!(
+                "the server answered in an unexpected shape ({error})"
+            ))
+        })?;
+        self.cards_of(activities.activities).await
+    }
+}
+
+/// Lead ids as the feed takes them, comma-separated; `None` for none, every lead.
+fn leads(ids: &[String]) -> Option<String> {
+    (!ids.is_empty()).then(|| ids.join(","))
 }

@@ -208,6 +208,35 @@ impl Schedules<'_> {
         row.map(Row::schedule).transpose()
     }
 
+    /// `member`'s schedules of the proposals answering `org`'s activities `activities` (a JSON
+    /// array of ids), in the order [`Self::for_proposal`] lists one proposal's.
+    pub async fn for_activities(
+        &self,
+        org: &str,
+        member: &str,
+        activities: &str,
+    ) -> worker::Result<Vec<Schedule>> {
+        let rows: Vec<Row> = self
+            .db
+            .statement(
+                &format!(
+                    "SELECT {SCHEDULE} {SCHEDULE_FROM}
+                     WHERE schedules.org_id = ?1 AND schedules.member_id = ?2
+                       AND proposals.activity_id IN (SELECT value FROM json_each(?3))
+                     ORDER BY schedules.created_at, schedules.due_at, schedules.id"
+                ),
+                &[
+                    D1Type::Text(org),
+                    D1Type::Text(member),
+                    D1Type::Text(activities),
+                ],
+            )?
+            .all()
+            .await?
+            .results()?;
+        rows.into_iter().map(Row::schedule).collect()
+    }
+
     /// `member`'s schedules of `org`'s proposal `proposal`, the earliest made first, finished
     /// ones included; those made together (one choice's parts) in the order they go out.
     pub async fn for_proposal(

@@ -4,7 +4,7 @@
 //! the same on the desktop and the API.
 
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::engagements::Content;
 use crate::proposals::{Action, Kind, Part, Reaction, Suggestion};
@@ -41,7 +41,7 @@ text_enum!(Status {
 /// { "reaction": "celebrate", "repost": false, "comment": "Congrats, Jane!" }
 /// { "reaction": null, "repost": false, "comment": "Thank you!" }
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Engage {
     /// The reaction to give the lead's post; null for none, and always for a reply.

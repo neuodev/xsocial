@@ -108,8 +108,6 @@ pub enum Busy {
     Run,
     /// Claude writing a proposal.
     Writer,
-    /// A part being sent through Publora.
-    Publisher,
     /// Claude answering in a chat.
     Chat,
 }

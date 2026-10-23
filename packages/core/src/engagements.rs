@@ -39,7 +39,7 @@ text_enum!(Source {
 /// { "part": "comment", "text": "Well said!", "urn": null }
 /// { "part": "unreaction" }
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "part", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum ByHand {
     /// Reacted to the lead's post, in place of any reaction before.

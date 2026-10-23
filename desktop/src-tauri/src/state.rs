@@ -3,7 +3,6 @@
 //! added from Claude and one added in the window go through the same code, and either way the
 //! window is told to refresh.
 
-use std::collections::BTreeSet;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -36,7 +35,7 @@ use crate::models::activities::{
 use crate::models::blocklist::Blocked;
 use crate::models::chats::Chat;
 use crate::models::engagements::{
-    ByHand, Content, Engagement as Engaged, Source as EngagementSource, comment_id_of, post_id_of,
+    ByHand, Engagement as Engaged, Source as EngagementSource, comment_id_of, post_id_of,
 };
 use crate::models::images::Image;
 use crate::models::leads::{Lead, Seen, canonical_url};
@@ -44,15 +43,13 @@ use crate::models::leads::{Lead, Seen, canonical_url};
 use crate::models::links::Link;
 use crate::models::messages::{Message, PageRef, Role};
 use crate::models::notes::Note;
-use crate::models::proposals::{Part, Proposal, Status as ProposalStatus, Suggestion};
+use crate::models::proposals::{Proposal, Status as ProposalStatus, Suggestion};
 use crate::models::refs::{Post, Ref};
 use crate::models::researches::Research;
-use crate::models::responses::{
-    Content as ResponseContent, Made as ResponseMade, Person, Response,
-};
+use crate::models::responses::{Content as ResponseContent, Person, Response};
 use crate::models::runs::{Run, Status as RunStatus};
 use crate::models::schedules::{Schedule, Status as ScheduleStatus};
-use crate::models::scrapes::{Charge, Scrape};
+use crate::models::scrapes::Scrape;
 use crate::models::settings::{
     Effort, ImportanceLevels, Model, check_apify_token, check_daily_limit, check_run_budget,
 };
@@ -60,8 +57,6 @@ use crate::models::tags::{self, Tag};
 use crate::models::viewings::{ProfileView, Viewed};
 use crate::monitor::{Monitor, NotStarted};
 use crate::page::{self, Kept, Page, Pages};
-use crate::publisher::{self, NotSent};
-use crate::publora::{Connection, Publora};
 use crate::report::{self, Report};
 use crate::research::{self, Plan, Researched};
 use crate::search;
@@ -70,6 +65,7 @@ use crate::updates::{self, Update, Updates};
 use crate::writer::Writer;
 use crate::{channel, schedule};
 use crate::{priority, profile};
+use xsocial_core::publora::Connection;
 
 /// Tells the window to fetch again, after anything it shows has changed.
 pub type Notify = Arc<dyn Fn() + Send + Sync>;
@@ -143,9 +139,6 @@ pub struct BackupView {
 pub struct Wake {
     /// The proposal writer (src/writer.rs), after a proposal is sent back to be written.
     pub writer: Notify,
-    /// The publisher (src/publisher.rs), after an engagement is scheduled, a schedule retried, or
-    /// Publora is set up.
-    pub publisher: Notify,
 }
 
 impl Wake {
@@ -154,7 +147,6 @@ impl Wake {
     pub fn none() -> Self {
         Self {
             writer: Arc::new(|| {}),
-            publisher: Arc::new(|| {}),
         }
     }
 }
@@ -411,7 +403,7 @@ pub struct ProposalPage {
 /// (`None` while it has none), what is scheduled for it, the earliest made first, what was
 /// done on LinkedIn, the earliest first, and what people did in answer to the user's comments
 /// among it, the earliest first.
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ActivityCard {
     pub activity: Activity,
@@ -462,7 +454,7 @@ pub struct LeadViews {
 /// { "urn": "urn:li:comment:(activity:7517479559219392512,7517935479871406081)",
 ///   "text": "Ahmed Ghait\nI respect your perspective, and I can see your point." }
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ShownReply {
     /// The reply, as its URN on LinkedIn.
@@ -481,7 +473,7 @@ pub struct ShownReply {
 ///   "by": { "name": "Jane Doe", "url": "https://www.linkedin.com/in/jane-doe" },
 ///   "madeAt": 1791000000000 }
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Notified {
     /// The user's comment answered, as LinkedIn names it, with the post it is on.
@@ -689,12 +681,11 @@ impl AppState {
         Ok(signed)
     }
 
-    // Someone just signed in: the window fetches again, and the writer and the publisher, which
-    // waited while no one was, take up what waits (the scheduler looks again within a minute).
+    // Someone just signed in: the window fetches again, and the writer, which waited while no
+    // one was, takes up what waits (the scheduler looks again within a minute).
     fn after_sign_in(&self) {
         (self.notify)();
         (self.wake.writer)();
-        (self.wake.publisher)();
     }
 
     // --- The move to the cloud (src/backup.rs) --------------------------------------------------
@@ -751,10 +742,6 @@ impl AppState {
         [
             (backup::Busy::Run, self.monitor.is_running()),
             (backup::Busy::Writer, moving.writer.is_writing()),
-            (
-                backup::Busy::Publisher,
-                self.db.schedules().sending().unwrap_or(true),
-            ),
             (backup::Busy::Chat, self.assistant.is_answering_any()),
         ]
         .into_iter()
@@ -867,8 +854,7 @@ impl AppState {
     /// A proposal being written is not waited for: one cut short stays `writing`, and is written
     /// again after the restart.
     pub fn is_quiet(&self) -> bool {
-        let sending = self.db.schedules().sending().unwrap_or(true);
-        !self.monitor.is_running() && !self.assistant.is_answering_any() && !sending
+        !self.monitor.is_running() && !self.assistant.is_answering_any()
     }
 
     /// Every lead on the org's list, oldest first.
@@ -964,38 +950,36 @@ impl AppState {
     /// it did and what the user did with it, how it answered, its activity over a year and by
     /// importance, what checking it cost, and its latest activities, each as the review shows
     /// it. Refused for an unknown id; a lead off the list has a profile, with no standing.
-    pub fn lead_profile(&self, id: &str) -> Result<profile::Profile, Error> {
-        let Some(lead) = self.db.leads().get(id)? else {
+    pub async fn lead_profile(&self, id: &str) -> Result<profile::Profile, Error> {
+        let remote = self.account.remote()?;
+        let Some(lead) = remote.lead(id).await? else {
             return Err(Error("no such lead".to_string()));
         };
-        let cards = self
-            .db
-            .activities()
-            .for_lead(id)?
+        let cards = remote
+            .cards_of(remote.all_lead_activities(id).await?)
+            .await?;
+        let listing = self.listing().await?;
+        let candidate = remote
+            .candidates()
+            .await?
             .into_iter()
-            .map(|activity| self.card(activity))
-            .collect::<Result<Vec<_>, _>>()?;
-        let now = db::now();
-        let candidates = self.db.leads().candidates(now)?;
-        let candidate = candidates
-            .iter()
-            .find(|candidate| candidate.lead_id == id)
-            .cloned();
-        let ranked_tags = self.db.tags().ranked()?;
-        let ranked = priority::ranked(candidates, &ranked_tags, now, &Local);
-        // Every check's charge, this lead's kept: the even shares of the runs that asked about
-        // every lead at once are worked out over all their leads.
-        let charges: Vec<Charge> = self
-            .db
-            .scrapes()
-            .lead_charges_since(0)?
+            .find(|candidate| candidate.lead_id == id);
+        // Every check's charge, this lead's kept, every day together.
+        let charges: Vec<_> = remote
+            .costs(0)
+            .await?
+            .charges
             .into_iter()
             .filter(|charge| charge.lead_id == id)
             .collect();
         let facts = profile::Facts {
-            ranked: &ranked,
+            ranked: &listing.ranked,
             candidate: candidate.as_ref(),
-            charges: &charges,
+            cost: profile::Cost {
+                usd: charges.iter().map(|charge| charge.usd).sum(),
+                checks: u32::try_from(charges.iter().map(|charge| charge.checks).sum::<i64>())
+                    .unwrap_or(0),
+            },
         };
         let today = Local::now().date_naive();
         Ok(profile::profile(lead, &cards, &facts, today, &Local))
@@ -1003,20 +987,17 @@ impl AppState {
 
     /// A page of a lead's activities, the latest done first, each as the review shows it: up to
     /// `limit`, from the activity `from` on (the latest when `None`), with the one the next page
-    /// starts at (models::activities::Activities::for_lead_page). Whether or not the lead is
-    /// still on the list.
-    pub fn lead_activities(
+    /// starts at. Whether or not the lead is still on the list.
+    pub async fn lead_activities(
         &self,
         lead_id: &str,
         from: Option<&str>,
         limit: u32,
     ) -> Result<CardPage, Error> {
-        let (activities, next) = self.db.activities().for_lead_page(lead_id, from, limit)?;
-        let activities = activities
-            .into_iter()
-            .map(|activity| self.card(activity))
-            .collect::<Result<_, Error>>()?;
-        Ok(CardPage { activities, next })
+        self.account
+            .remote()?
+            .lead_activities(lead_id, from, limit)
+            .await
     }
 
     /// Adds every profile in `text`: one per line, or separated by spaces or commas, as pasted
@@ -1077,32 +1058,23 @@ impl AppState {
         Ok(removed)
     }
 
-    pub fn feed(&self, query: &FeedQuery, limit: u32) -> Result<FeedPage, Error> {
-        Ok(self.db.activities().feed(query, limit)?)
+    pub async fn feed(&self, query: &FeedQuery, limit: u32) -> Result<FeedPage, Error> {
+        self.account.remote()?.feed(query, limit).await
     }
 
     /// How many activities the feed holds at each level of importance, the unranked ones with
-    /// medium, for a kind (every kind when `None`) and some leads (every lead when empty)
-    /// (models::activities::Activities::count_feed_by_importance).
-    pub fn count_feed(
+    /// medium, for a kind (every kind when `None`) and some leads (every lead when empty).
+    pub async fn count_feed(
         &self,
         kind: Option<ActivityKind>,
         lead_ids: &[String],
     ) -> Result<ImportanceCounts, Error> {
-        Ok(self
-            .db
-            .activities()
-            .count_feed_by_importance(kind, lead_ids)?)
+        self.account.remote()?.feed_counts(kind, lead_ids).await
     }
 
-    /// The Apify item an activity came from, parsed; `None` for an unknown id.
-    pub fn activity_raw(&self, id: &str) -> Result<Option<serde_json::Value>, Error> {
-        let Some(raw) = self.db.activities().raw(id)? else {
-            return Ok(None);
-        };
-        let value = serde_json::from_str(&raw)
-            .map_err(|error| Error(format!("the stored item is not JSON: {error}")))?;
-        Ok(Some(value))
+    /// The Apify item an activity came from, as collected; `None` for an unknown id.
+    pub async fn activity_raw(&self, id: &str) -> Result<Option<serde_json::Value>, Error> {
+        self.account.remote()?.raw(id).await
     }
 
     /// What an activity's post shows, with its images downloaded for Claude to look at: the
@@ -1112,7 +1084,7 @@ impl AppState {
         id: &str,
         limit: usize,
     ) -> Result<Option<(Media, Vec<Picture>)>, Error> {
-        let Some(activity) = self.db.activities().get(id)? else {
+        let Some(activity) = self.account.remote()?.activity(id).await? else {
             return Ok(None);
         };
         let urls: Vec<&str> = activity.media.image_urls().take(limit).collect();
@@ -1127,7 +1099,8 @@ impl AppState {
         let org = remote.org_settings().await?;
         let runs = remote.runs(None, recent.max(1)).await?.runs;
         let auto_run = org.auto_run_since.is_some();
-        let engine = remote.member_settings().await?.engine();
+        let member = remote.member_settings().await?;
+        let engine = member.engine();
         Ok(Status {
             // A run under way is the latest: the org runs one at a time.
             running: runs
@@ -1148,25 +1121,24 @@ impl AppState {
             launch_at_login: channel::CURRENT.starts_at_login()
                 && self.db.settings().launch_at_login()?,
             collect_comments: org.collect_comments,
-            scheduling: self.db.settings().scheduling()?,
-            auto_react: self.db.settings().auto_react()?,
-            auto_repost: self.db.settings().auto_repost()?,
-            daily_limit: self.db.settings().daily_limit()?,
-            advanced: self.db.settings().advanced()?,
+            scheduling: member.scheduling,
+            auto_react: member.auto_react,
+            auto_repost: member.auto_repost,
+            daily_limit: member.daily_limit,
+            advanced: member.advanced,
             model: engine.model,
             effort: engine.effort,
             run_budget_cents: org.run_budget_cents,
             publora_key_hint: org.secrets.publora_key,
-            publora_platform: self.db.settings().publora_platform()?,
+            publora_platform: member.publora_platform,
             writing: remote.count_proposals(ProposalStatus::Writing).await?,
             failed_writing: remote.count_proposals(ProposalStatus::Failed).await?,
-            queued: self
-                .db
-                .schedules()
-                .count(&[ScheduleStatus::Scheduled, ScheduleStatus::Sending])?,
-            failed: self.db.schedules().count(&[ScheduleStatus::Failed])?,
+            queued: remote
+                .count_schedules(&[ScheduleStatus::Scheduled, ScheduleStatus::Sending])
+                .await?,
+            failed: remote.count_schedules(&[ScheduleStatus::Failed]).await?,
             leads: self.listing().await?.leads.len(),
-            to_review: self.to_review()?,
+            to_review: self.to_review().await?,
             version: self.version.clone(),
             update: self.updates.state(),
         })
@@ -1352,18 +1324,16 @@ impl AppState {
     /// Turns giving every post its suggested reaction on its own, before the user reviews it, on
     /// or off, for the proposals written from now on. Those scheduled already stay in the queue,
     /// to cancel there (Schedules) if the user no longer wants them.
-    pub fn set_auto_react(&self, enabled: bool) -> Result<(), Error> {
-        self.db.settings().set_auto_react(enabled)?;
-        (self.notify)();
-        Ok(())
+    pub async fn set_auto_react(&self, enabled: bool) -> Result<(), Error> {
+        self.change_member_settings(json!({ "autoReact": enabled }))
+            .await
     }
 
     /// Turns reposting on its own the posts Xsocial suggests reposting on or off, as
     /// [`Self::set_auto_react`] does for reactions.
-    pub fn set_auto_repost(&self, enabled: bool) -> Result<(), Error> {
-        self.db.settings().set_auto_repost(enabled)?;
-        (self.notify)();
-        Ok(())
+    pub async fn set_auto_repost(&self, enabled: bool) -> Result<(), Error> {
+        self.change_member_settings(json!({ "autoRepost": enabled }))
+            .await
     }
 
     /// Picks the Claude model the AI engine answers with, from the next proposal it writes and
@@ -1392,11 +1362,9 @@ impl AppState {
     /// scheduled waits for it to be turned back on), nothing new can be scheduled or sent at once,
     /// and nothing is planned on its own; what the user makes by hand meanwhile cancels the same
     /// part waiting, so it never goes out twice. Back on, the queue picks up where it stopped.
-    pub fn set_scheduling(&self, enabled: bool) -> Result<(), Error> {
-        self.db.settings().set_scheduling(enabled)?;
-        (self.notify)();
-        (self.wake.publisher)();
-        Ok(())
+    pub async fn set_scheduling(&self, enabled: bool) -> Result<(), Error> {
+        self.change_member_settings(json!({ "scheduling": enabled }))
+            .await
     }
 
     /// Turns the automatic runs at 8am and 1pm on or off; Run now works either way. Turned
@@ -1415,10 +1383,9 @@ impl AppState {
 
     /// Shows or hides the window's advanced views, such as a proposal's transcript. Only what
     /// the window shows changes: transcripts are kept either way.
-    pub fn set_advanced(&self, enabled: bool) -> Result<(), Error> {
-        self.db.settings().set_advanced(enabled)?;
-        (self.notify)();
-        Ok(())
+    pub async fn set_advanced(&self, enabled: bool) -> Result<(), Error> {
+        self.change_member_settings(json!({ "advanced": enabled }))
+            .await
     }
 
     /// Sets the most items one run may collect from `source` across every lead, from the next
@@ -1427,14 +1394,12 @@ impl AppState {
     /// limit (`None`). From now on: what is scheduled or planned next is paced by it, and the
     /// publisher holds back what was queued before, a day at a time. "Post now" is not held to
     /// it.
-    pub fn set_daily_limit(&self, limit: Option<u32>) -> Result<(), Error> {
+    pub async fn set_daily_limit(&self, limit: Option<u32>) -> Result<(), Error> {
         if let Some(problem) = limit.and_then(check_daily_limit) {
             return Err(Error(problem));
         }
-        self.db.settings().set_daily_limit(limit)?;
-        (self.notify)();
-        (self.wake.publisher)();
-        Ok(())
+        self.change_member_settings(json!({ "dailyLimit": limit }))
+            .await
     }
 
     /// Sets what one run may spend on Apify, in US cents (100 for $1.00), from the next run on.
@@ -1471,28 +1436,20 @@ impl AppState {
     /// Saves the Publora API key schedules are sent with; an empty one clears it.
     /// Either way the LinkedIn connection to comment as is cleared too, for the user to choose
     /// it among the new key's connections.
-    pub fn set_publora_key(&self, key: &str) -> Result<(), Error> {
+    pub async fn set_publora_key(&self, key: &str) -> Result<(), Error> {
         let key = key.trim();
         if key.contains("://") || key.chars().any(char::is_whitespace) {
             return Err(Error(
                 "that does not look like a Publora API key: copy it from app.publora.com, under Settings, then API".to_string(),
             ));
         }
-        self.db.settings().set_publora_key(key)?;
-        (self.notify)();
-        Ok(())
+        self.set_secret("publora-key", key).await
     }
 
     /// The LinkedIn accounts connected to the user's Publora account, to choose which one
     /// comments. Asks Publora, so it needs the key saved first.
     pub async fn publora_connections(&self) -> Result<Vec<Connection>, Error> {
-        let Some(key) = self.db.settings().publora_key()? else {
-            return Err(Error("save your Publora API key first".to_string()));
-        };
-        Publora::new(key)
-            .linkedin_connections()
-            .await
-            .map_err(|error| Error(error.to_string()))
+        self.account.remote()?.publora_connections().await
     }
 
     /// Chooses the LinkedIn account to comment as, by its id in Publora ("linkedin-Tz9W5i6ZYG"),
@@ -1508,10 +1465,8 @@ impl AppState {
                 "your Publora account has no LinkedIn connection {platform_id}: connect it on app.publora.com"
             )));
         }
-        self.db.settings().set_publora_platform(platform_id)?;
-        (self.wake.publisher)();
-        (self.notify)();
-        Ok(())
+        self.change_member_settings(json!({ "publoraPlatform": platform_id }))
+            .await
     }
 
     /// Turns starting at login on or off, in the operating system and in the settings. A copy
@@ -1614,16 +1569,15 @@ impl AppState {
     /// Sets how much an activity matters, over what Claude judged with its proposal, as the
     /// user asked; the review lists it by its new level. Returns it as the review shows it;
     /// refused for an unknown id.
-    pub fn set_activity_importance(
+    pub async fn set_activity_importance(
         &self,
         activity_id: &str,
         importance: Importance,
     ) -> Result<ActivityCard, Error> {
-        if !self.db.activities().rank(activity_id, importance)? {
-            return Err(Error(format!("no activity with id {activity_id}")));
-        }
+        let remote = self.account.remote()?;
+        remote.set_importance(activity_id, importance).await?;
         (self.notify)();
-        self.activity_card(activity_id)
+        remote.card(activity_id).await
     }
 
     /// Sets an activity's tags to exactly these, by name, whatever their case, replacing those
@@ -1632,16 +1586,16 @@ impl AppState {
     ///
     /// With the tags "Job post" and "Funding", an activity tagged "Job post" and the names
     /// `["job post", "funding"]` is tagged with both; with `[]`, with neither.
-    pub fn set_activity_tags(
+    pub async fn set_activity_tags(
         &self,
         activity_id: &str,
         names: &[String],
     ) -> Result<ActivityCard, Error> {
-        let card = self.activity_card(activity_id)?;
-        let tag_ids = tags::resolve(&self.db.tags().list()?, names).map_err(Error)?;
-        self.db.tags().attach(&card.activity.id, &tag_ids)?;
+        let remote = self.account.remote()?;
+        let tag_ids = tags::resolve(&remote.tags().await?, names).map_err(Error)?;
+        remote.set_tags(activity_id, &tag_ids).await?;
         (self.notify)();
-        self.activity_card(activity_id)
+        remote.card(activity_id).await
     }
 
     /// Lets the AI engine read a folder of the user's, where it is: never written to.
@@ -1785,63 +1739,21 @@ impl AppState {
         Ok(Some(ProposalCard { proposal, activity }))
     }
 
-    // Refused, with what to do, while scheduling is off (Settings): then nothing is made through
-    // Publora, neither scheduled nor sent at once, and the user engages by hand.
-    fn check_scheduling(&self) -> Result<(), Error> {
-        if !self.db.settings().scheduling()? {
-            return Err(Error(
-                "scheduling is off: react, repost and comment on LinkedIn yourself, or turn scheduling on in Settings".to_string(),
-            ));
-        }
-        Ok(())
-    }
-
-    // Refused, with what to do, until Publora is set up: "Post now" needs it at once.
-    fn check_publishing(&self) -> Result<(), Error> {
-        let settings = self.db.settings();
-        if settings.publora_key()?.is_none() || settings.publora_platform()?.is_none() {
-            return Err(Error(
-                "set up publishing first: in Settings, save your Publora API key and choose the LinkedIn account".to_string(),
-            ));
-        }
-        Ok(())
-    }
-
-    // Sends these parts of a proposal at once, in order, through their schedules
-    // (publisher::send), stopping at the first that fails. A part the publisher claimed first,
-    // being due, is on its way anyway; Publora set up since the check but cleared since leaves
-    // the rest in the queue for later.
-    async fn send_parts(&self, id: &str, parts: &[Part]) -> Result<(), Error> {
-        for part in parts.iter().copied() {
-            // Read again for each part: the one before may have changed it.
-            let proposal = self.proposal(id)?;
-            let sent = publisher::send(&self.db, &proposal, part).await;
-            (self.notify)();
-            match sent {
-                Ok(()) | Err(NotSent::Taken | NotSent::NotSetUp) => {}
-                Err(NotSent::Failed(reason)) => {
-                    return Err(Error(format!("could not publish it: {reason}")));
-                }
-                Err(NotSent::Database(error)) => return Err(error.into()),
-            }
-        }
-        Ok(())
-    }
-
     /// Records what the user made by hand on LinkedIn on an activity: a reaction, a repost or a
     /// comment, as an engagement, told by `source` (Claude, or the user in the window or panel).
     /// That part's schedule still waiting is cancelled, so it never goes out twice. Works whether
     /// scheduling is on or off. Refused, with why, for an unknown activity, an empty comment, a
     /// reaction or repost on a lead's comment, or what was recorded already (the reaction
     /// standing, the repost). Returns the activity as the review shows it.
-    pub fn record_engagement(
+    pub async fn record_engagement(
         &self,
         activity_id: &str,
         made: ByHand,
         source: EngagementSource,
     ) -> Result<ActivityCard, Error> {
-        let card = self.activity_card(activity_id)?;
         let made = trimmed(made)?;
+        let remote = self.account.remote()?;
+        let card = remote.card(activity_id).await?;
         let on_comment = card.activity.kind == ActivityKind::Comment;
         if on_comment && !matches!(made, ByHand::Comment { .. }) {
             return Err(Error(
@@ -1849,61 +1761,51 @@ impl AppState {
                     .to_string(),
             ));
         }
-        if !self
-            .db
-            .engagements()
-            .record_by_hand(activity_id, &made, source, db::now())?
+        if remote
+            .record_engagement(activity_id, &made, source)
+            .await?
+            .is_err()
         {
             return Err(Error(by_hand_refusal(&made).to_string()));
         }
         (self.notify)();
-        (self.wake.publisher)();
-        self.activity_card(activity_id)
+        remote.card(activity_id).await
     }
 
-    /// Records what the user made by hand on a lead's post or comment, named by its LinkedIn id
-    /// (models::activities' `with_linkedin_id`), as the Chrome extension saw it in LinkedIn's own
-    /// requests: an engagement on each lead activity with that id, as
-    /// [`Self::record_engagement`] does (a reply to a comment is a comment on it). Returns the
-    /// activities it changed: none for an activity no lead wrote, and none when it was recorded
-    /// already (a repost seen twice), as the extension reports every time it sees one and only a
-    /// change matters.
-    pub fn record_by_hand_on_activity(
+    /// Records what the user made by hand on a lead's post or comment, named by its LinkedIn id,
+    /// as the Chrome extension saw it in LinkedIn's own requests: an engagement on each lead
+    /// activity with that id, as [`Self::record_engagement`] does (a reply to a comment is a
+    /// comment on it). Returns the activities it changed: none for an activity no lead wrote,
+    /// and none when it was recorded already (a repost seen twice), as the extension reports
+    /// every time it sees one and only a change matters.
+    pub async fn record_by_hand_on_activity(
         &self,
         kind: ActivityKind,
         linkedin_id: &str,
         made: ByHand,
     ) -> Result<Vec<ActivityCard>, Error> {
         let made = trimmed(made)?;
-        let at = db::now();
-        let mut recorded = Vec::new();
-        for activity_id in self.db.activities().with_linkedin_id(kind, linkedin_id)? {
-            if self.db.engagements().record_by_hand(
-                &activity_id,
-                &made,
-                EngagementSource::Extension,
-                at,
-            )? {
-                recorded.push(self.activity_card(&activity_id)?);
-            }
-        }
+        let recorded = self
+            .account
+            .remote()?
+            .record_engaged(kind, linkedin_id, &made)
+            .await?;
         if !recorded.is_empty() {
             (self.notify)();
-            (self.wake.publisher)();
         }
         Ok(recorded)
     }
 
-    /// What was done on LinkedIn on an activity (a lead's post or comment), the earliest first:
-    /// its reactions (one taken back is marked `undoneAt`), repost and comments, each with who
-    /// made it. Empty for an activity nothing was done on, or an unknown id.
-    pub fn engagements(&self, activity_id: &str) -> Result<Vec<Engaged>, Error> {
-        Ok(self.db.engagements().for_activity(activity_id)?)
+    /// What the user did on LinkedIn on an activity (a lead's post or comment), the earliest
+    /// first: their reactions (one taken back is marked `undoneAt`), repost and comments. Empty
+    /// for an activity nothing was done on.
+    pub async fn engagements(&self, activity_id: &str) -> Result<Vec<Engaged>, Error> {
+        self.account.remote()?.engagements(activity_id).await
     }
 
     /// Records a response to one of the user's comments (a reaction to it or a reply), as a
     /// LinkedIn notification tells it ([`Notified`]), on each comment engagement it answers. The
-    /// comment is found
+    /// API finds the comment
     ///
     /// 1. by its id on LinkedIn, among the comments recorded with their URN, whichever post
     ///    namespace they are named in (`activity:…` or `ugcPost:…`);
@@ -1917,80 +1819,17 @@ impl AppState {
     /// the activities it changed: none for a response recorded already, as the notifications
     /// page shows the same ones each time it opens, and none for an unknown comment. Refused,
     /// with why, for a URN that names no comment, nobody's name or an empty reply.
-    pub fn record_response(&self, notified: Notified) -> Result<Vec<ActivityCard>, Error> {
+    pub async fn record_response(&self, notified: Notified) -> Result<Vec<ActivityCard>, Error> {
         let notified = notified.trimmed()?;
         let urn = notified.comment_urn.as_str();
-        let (Some(post_id), Some(comment_id)) = (post_id_of(urn), comment_id_of(urn)) else {
+        if post_id_of(urn).is_none() || comment_id_of(urn).is_none() {
             return Err(Error(format!("{urn} names no comment")));
-        };
-        let engagements = self.db.engagements();
-        let mut changed = BTreeSet::new();
-        let mut comments = engagements.comments_with_id(comment_id)?;
-        if comments.is_empty()
-            && let Some(text) = &notified.comment_text
-        {
-            changed.extend(self.name_or_record_comment(urn, post_id, text, notified.made_at)?);
-            comments = engagements.comments_with_id(comment_id)?;
         }
-        for comment in comments {
-            let completed = match &notified.comment_text {
-                Some(text) => engagements.complete_comment(&comment.id, text)?,
-                None => false,
-            };
-            let made = ResponseMade {
-                engagement_id: comment.id,
-                content: notified.response.clone(),
-                by: notified.by.clone(),
-                made_at: notified.made_at,
-            };
-            if self.db.responses().record(&made)? || completed {
-                changed.insert(comment.activity_id);
-            }
+        let changed = self.account.remote()?.record_response(&notified).await?;
+        if !changed.is_empty() {
+            (self.notify)();
         }
-        if changed.is_empty() {
-            return Ok(Vec::new());
-        }
-        (self.notify)();
-        (self.wake.publisher)();
-        changed.iter().map(|id| self.activity_card(id)).collect()
-    }
-
-    // The user's comment `urn`, with `text`, on the post `post_id`, when no recorded comment
-    // carries its id: named by `urn` if the extension recorded it on that post unnamed, else
-    // recorded on the leads' posts with that id, made by hand at `at`. Returns the activities
-    // it is on now; none for a comment on no lead's post.
-    fn name_or_record_comment(
-        &self,
-        urn: &str,
-        post_id: &str,
-        text: &str,
-        at: i64,
-    ) -> Result<Vec<String>, Error> {
-        let engagements = self.db.engagements();
-        let on_post = self.db.activities().on_post(post_id)?;
-        let unnamed = engagements.unnamed_comments(text)?;
-        if let Some(comment) = unnamed
-            .iter()
-            .find(|comment| on_post.contains(&comment.activity_id))
-        {
-            engagements.name_comment(&comment.id, urn)?;
-            return Ok(vec![comment.activity_id.clone()]);
-        }
-        let made = ByHand::Comment {
-            text: text.to_string(),
-            urn: Some(urn.to_string()),
-        };
-        let mut recorded = Vec::new();
-        for activity_id in self
-            .db
-            .activities()
-            .with_linkedin_id(ActivityKind::Post, post_id)?
-        {
-            if engagements.record_by_hand(&activity_id, &made, EngagementSource::Extension, at)? {
-                recorded.push(activity_id);
-            }
-        }
-        Ok(recorded)
+        Ok(changed)
     }
 
     /// The lead activities the user's comments `comment_urns` are on, as the review shows them,
@@ -1999,51 +1838,39 @@ impl AppState {
     /// recorded (none on a lead's activity), or a URN that names no comment, is passed over.
     ///
     ///   [comment on jane's post, a comment on a stranger's, another on jane's post] → [jane's post]
-    pub fn activities_for_comments(
+    pub async fn activities_for_comments(
         &self,
         comment_urns: &[String],
     ) -> Result<Vec<ActivityCard>, Error> {
-        let mut activities: Vec<String> = Vec::new();
-        for comment_id in comment_urns.iter().filter_map(|urn| comment_id_of(urn)) {
-            for comment in self.db.engagements().comments_with_id(comment_id)? {
-                if !activities.contains(&comment.activity_id) {
-                    activities.push(comment.activity_id);
-                }
-            }
-        }
-        activities.iter().map(|id| self.activity_card(id)).collect()
+        self.account.remote()?.commented(comment_urns).await
     }
 
     /// Completes the replies a post's page shows ([`ShownReply`]), as the Chrome extension reads
     /// it, that are recorded from LinkedIn's notifications: each takes the page's text when it
-    /// says more, or the same with its lines (models::responses' `complete_reply`). Returns the
-    /// activities it changed, once each: none when the page shows no reply recorded, or each as
-    /// recorded already. A reply with no text, or a URN that names no comment, is passed over.
-    pub fn complete_replies(&self, shown: &[ShownReply]) -> Result<Vec<ActivityCard>, Error> {
-        let mut changed: Vec<String> = Vec::new();
-        for reply in shown {
-            let text = reply.text.trim();
-            if text.is_empty() {
-                continue;
-            }
-            for activity_id in self.db.responses().complete_reply(&reply.urn, text)? {
-                if !changed.contains(&activity_id) {
-                    changed.push(activity_id);
-                }
-            }
-        }
-        if changed.is_empty() {
+    /// says more, or the same with its lines. Returns the activities it changed, once each: none
+    /// when the page shows no reply recorded, or each as recorded already. A reply with no text,
+    /// or a URN that names no comment, is passed over.
+    pub async fn complete_replies(&self, shown: &[ShownReply]) -> Result<Vec<ActivityCard>, Error> {
+        let shown: Vec<ShownReply> = shown
+            .iter()
+            .filter(|reply| !reply.text.trim().is_empty())
+            .cloned()
+            .collect();
+        if shown.is_empty() {
             return Ok(Vec::new());
         }
-        (self.notify)();
-        changed.iter().map(|id| self.activity_card(id)).collect()
+        let changed = self.account.remote()?.complete_replies(&shown).await?;
+        if !changed.is_empty() {
+            (self.notify)();
+        }
+        Ok(changed)
     }
 
     /// What people did in answer to the user's comments on an activity, the earliest first:
     /// their reactions and replies, each with who made it and whether the lead did. Empty for
-    /// none, or an unknown id.
-    pub fn responses(&self, activity_id: &str) -> Result<Vec<Response>, Error> {
-        Ok(self.db.responses().for_activity(activity_id)?)
+    /// none.
+    pub async fn responses(&self, activity_id: &str) -> Result<Vec<Response>, Error> {
+        self.account.remote()?.responses(activity_id).await
     }
 
     /// Records the views of the user's profile that LinkedIn's "Who's viewed your profile" page
@@ -2188,14 +2015,9 @@ impl AppState {
     /// Deletes an engagement recorded by mistake, e.g. one the user says they never made; its
     /// proposal reads what is left, and keeps its status. Refused, with why, for an unknown id,
     /// and for one the app made through Publora, which is on LinkedIn for sure.
-    pub fn delete_engagement(&self, id: &str) -> Result<(), Error> {
-        if self.db.engagements().get(id)?.is_none() {
+    pub async fn delete_engagement(&self, id: &str) -> Result<(), Error> {
+        if !self.account.remote()?.delete_engagement(id).await? {
             return Err(Error("no such engagement".to_string()));
-        }
-        if !self.db.engagements().delete(id)? {
-            return Err(Error(
-                "the app made this one through Publora: it is on LinkedIn".to_string(),
-            ));
         }
         (self.notify)();
         Ok(())
@@ -2204,11 +2026,10 @@ impl AppState {
     /// How many activities wait for the user's review, in all and at each level of importance,
     /// the unranked ones with medium ([`ToReview`]): To review's tabs' counts, in the window
     /// (through the status) and in the extension's panel; and how many are snoozed.
-    pub fn to_review(&self) -> Result<ToReview, Error> {
-        let now = db::now();
-        let activities = self.db.activities();
-        let by_importance = activities.count_to_review_by_importance(Shelf::Waiting, now)?;
-        let snoozed = activities.count_to_review_by_importance(Shelf::Snoozed, now)?;
+    pub async fn to_review(&self) -> Result<ToReview, Error> {
+        let remote = self.account.remote()?;
+        let by_importance = remote.review_counts(Shelf::Waiting).await?;
+        let snoozed = remote.review_counts(Shelf::Snoozed).await?;
         Ok(ToReview {
             total: by_importance.total(),
             by_importance,
@@ -2216,105 +2037,70 @@ impl AppState {
         })
     }
 
-    /// The lead activities waiting for the user's review, newest first, each with what Claude
-    /// proposed for it, what is scheduled and what was done on LinkedIn ([`ActivityCard`]). An
-    /// activity leaves the list once settled ([`Self::settle_activity`]). `importance` keeps those
-    /// of one level only, the unranked ones with medium; `None` keeps them all. A page at a time:
-    /// up to `limit`, from the activity `from` on (the first when `None`), with the one the next
-    /// page starts at (models::activities::Activities::to_review_page). `shelf` lists those
-    /// waiting, or those the user snoozed until later ([`Self::snooze_activity`]).
-    pub fn review(
+    /// The lead activities waiting for the user's review, the most important first, then the
+    /// newest, each with what Claude proposed for it, what is scheduled and what was done on
+    /// LinkedIn ([`ActivityCard`]). An activity leaves the list once settled
+    /// ([`Self::settle_activity`]). `importance` keeps those of one level only, the unranked ones
+    /// with medium; `None` keeps them all. A page at a time: up to `limit`, from the activity
+    /// `from` on (the first when `None`), with the one the next page starts at. `shelf` lists
+    /// those waiting, or those the user snoozed until later ([`Self::snooze_activity`]).
+    pub async fn review(
         &self,
         shelf: Shelf,
         importance: Option<Importance>,
         from: Option<&str>,
         limit: u32,
     ) -> Result<CardPage, Error> {
-        let (activities, next) =
-            self.db
-                .activities()
-                .to_review_page(shelf, importance, from, limit, db::now())?;
-        let activities = activities
-            .into_iter()
-            .map(|activity| self.card(activity))
-            .collect::<Result<_, Error>>()?;
-        Ok(CardPage { activities, next })
+        self.account
+            .remote()?
+            .review(shelf, importance, from, limit)
+            .await
     }
 
     /// Snoozes an activity out of the review until tomorrow, the start of the next local day,
     /// when it is back in the review on its own; snoozing it again then moves it to the day after.
     /// Returns it as the review shows it; refused for an unknown id or one settled.
-    pub fn snooze_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
+    pub async fn snooze_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
         let until = Local::now()
             .date_naive()
             .succ_opt()
             .and_then(|tomorrow| schedule::to_epoch_ms(tomorrow.and_time(NaiveTime::MIN)))
             .ok_or_else(|| Error("no tomorrow to snooze until".to_string()))?;
-        if !self.db.activities().snooze(activity_id, until)? {
-            return Err(Error(
-                "only an activity still in the review can be snoozed".to_string(),
-            ));
-        }
+        let remote = self.account.remote()?;
+        remote.snooze(activity_id, until).await?;
         (self.notify)();
-        self.activity_card(activity_id)
+        remote.card(activity_id).await
     }
 
     /// Wakes a snoozed activity: back in the review now rather than tomorrow. Returns it as the
     /// review shows it; refused for an unknown id or one not snoozed.
-    pub fn wake_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
-        if !self.db.activities().wake(activity_id)? {
-            return Err(Error("only a snoozed activity can be woken".to_string()));
-        }
+    pub async fn wake_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
+        let remote = self.account.remote()?;
+        remote.wake(activity_id).await?;
         (self.notify)();
-        self.activity_card(activity_id)
-    }
-
-    /// One activity as the review shows it ([`ActivityCard`]); refused for an unknown id.
-    pub fn activity_card(&self, activity_id: &str) -> Result<ActivityCard, Error> {
-        let Some(activity) = self.db.activities().get(activity_id)? else {
-            return Err(Error("no such activity".to_string()));
-        };
-        self.card(activity)
-    }
-
-    // An activity with its proposal, the proposal's schedules, the activity's engagements and
-    // the responses to them.
-    fn card(&self, activity: Activity) -> Result<ActivityCard, Error> {
-        let proposal = self.db.proposals().for_activity(&activity.id)?;
-        let schedules = match &proposal {
-            Some(proposal) => self.db.schedules().for_proposal(&proposal.id)?,
-            None => Vec::new(),
-        };
-        let engagements = self.db.engagements().for_activity(&activity.id)?;
-        let responses = self.db.responses().for_activity(&activity.id)?;
-        Ok(ActivityCard {
-            activity,
-            proposal,
-            schedules,
-            engagements,
-            responses,
-        })
+        remote.card(activity_id).await
     }
 
     /// Settles an activity: the user engaged with it, or chose not to, and it leaves their
-    /// review. What is still scheduled for it goes out all the same. Returns it as the review
-    /// shows it; refused for an unknown id.
-    pub fn settle_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
-        let card = self.activity_card(activity_id)?;
-        self.db.activities().settle(activity_id, db::now())?;
+    /// review; one settled already stays as it is. What is still scheduled for it goes out all
+    /// the same. Returns it as the review shows it; refused for an unknown id.
+    pub async fn settle_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
+        let remote = self.account.remote()?;
+        remote.settle(activity_id).await?;
         (self.notify)();
-        self.activity_card(&card.activity.id)
+        remote.card(activity_id).await
     }
 
     /// Schedules the engagement the user chose for an activity ([`Engage`]): each part in its own
-    /// slot of the paced queue, in the order they go out, on the first day its lead is under
-    /// the daily limit (Settings), a random gap after the one before, in working hours
-    /// (src/pacing.rs). Nothing is written on its proposal, which stays what Claude proposed.
-    /// A part already scheduled keeps its time.
+    /// slot of the user's paced queue, in the order they go out, on the first day its lead is
+    /// under their daily limit (Settings), a random gap after the one before, in their working
+    /// hours, in their time zone. The org's Durable Object sends them through Publora
+    /// (api/src/publisher.rs). Nothing is written on its proposal, which stays what Claude
+    /// proposed. A part already scheduled keeps its time.
     ///
     /// With `now` ("Post now") every part skips the queue, the gap and working hours, and goes
-    /// out on LinkedIn before this returns; that needs Publora set up, which is checked first.
-    /// A part Publora refuses fails its schedule, and its reason is the error returned.
+    /// out on LinkedIn before this returns; that needs Publora set up. A part Publora refuses
+    /// fails its schedule, and its reason is the error returned.
     ///
     /// Refused, with why: while scheduling is off (Settings), for an activity Claude has
     /// proposed nothing for yet, for a reaction or repost on a lead's comment, an empty comment,
@@ -2326,102 +2112,60 @@ impl AppState {
         engage: &Engage,
         now: bool,
     ) -> Result<ActivityCard, Error> {
-        self.check_scheduling()?;
-        if now {
-            self.check_publishing()?;
-        }
-        let Some(proposal) = self.db.proposals().for_activity(activity_id)? else {
-            return Err(Error(
-                "Xsocial has not proposed anything for it yet".to_string(),
-            ));
-        };
-        let contents = engage
-            .contents(proposal.kind)
-            .map_err(|reason| Error(reason.to_string()))?;
-        let times = if now {
-            vec![db::now(); contents.len()]
-        } else {
-            let limit = self.db.settings().daily_limit()?;
-            self.db
-                .proposals()
-                .slots(&proposal.id, contents.len(), limit, db::now())?
-        };
-        let parts: Vec<(Content, i64)> = contents.into_iter().zip(times).collect();
-        let scheduled = self.db.schedules().add_all(&proposal.id, &parts)?;
-        if scheduled.is_empty() {
-            return Err(Error("all of it is scheduled already".to_string()));
-        }
+        let remote = self.account.remote()?;
+        let scheduled = remote.schedule(activity_id, engage, now).await;
         (self.notify)();
-        if now {
-            self.send_parts(&proposal.id, &scheduled).await?;
-        }
-        (self.wake.publisher)();
-        self.activity_card(activity_id)
+        scheduled?;
+        remote.card(activity_id).await
     }
 
-    /// The schedules in any of `statuses`, each with the activity it engages with, those still
-    /// to go out soonest first, the others latest first. A page at a time: up to `limit`, from
-    /// the schedule `from` on (the first when `None`), with the one the next page starts at
-    /// (models::schedules::Schedules::page).
-    pub fn schedules(
+    /// The user's schedules in any of `statuses`, each with the activity it engages with, those
+    /// still to go out soonest first, the others latest first. A page at a time: up to `limit`,
+    /// from the schedule `from` on (the first when `None`), with the one the next page starts at.
+    pub async fn schedules(
         &self,
         statuses: &[ScheduleStatus],
         from: Option<&str>,
         limit: u32,
     ) -> Result<SchedulePage, Error> {
-        let (schedules, next) = self.db.schedules().page(statuses, from, limit)?;
-        let schedules = schedules
+        let page = self
+            .account
+            .remote()?
+            .schedules(statuses, from, limit)
+            .await?;
+        let schedules = page
+            .schedules
             .into_iter()
             .map(|schedule| {
-                let activity = match self.db.proposals().get(&schedule.proposal_id)? {
-                    Some(proposal) => self.db.activities().get(&proposal.activity_id)?,
-                    None => None,
-                };
-                Ok(ScheduleCard { schedule, activity })
+                let activity = page
+                    .activities
+                    .iter()
+                    .find(|activity| activity.proposal_id.as_deref() == Some(&schedule.proposal_id))
+                    .cloned();
+                ScheduleCard { schedule, activity }
             })
-            .collect::<Result<_, Error>>()?;
-        Ok(SchedulePage { schedules, next })
+            .collect();
+        Ok(SchedulePage {
+            schedules,
+            next: page.next,
+        })
     }
 
     /// Sends a failed schedule again: what it held is scheduled anew, due now, so it goes out
     /// next (paced as everything is). Refused, with why, for an unknown id, one that did not
     /// fail, or a part made since.
-    pub fn retry_schedule(&self, id: &str) -> Result<(), Error> {
-        let schedule = self.schedule(id)?;
-        if schedule.status != ScheduleStatus::Failed {
-            return Err(Error(
-                "only a schedule that failed can be retried".to_string(),
-            ));
-        }
-        if !self.db.schedules().retry(id, db::now())? {
-            return Err(Error(
-                "it is scheduled again already, or was made since".to_string(),
-            ));
-        }
+    pub async fn retry_schedule(&self, id: &str) -> Result<(), Error> {
+        self.account.remote()?.retry_schedule(id).await?;
         (self.notify)();
-        (self.wake.publisher)();
         Ok(())
     }
 
     /// Cancels a schedule still waiting: it will not go out. Refused, with why, for an unknown
     /// id, or one being sent or finished.
-    pub fn cancel_schedule(&self, id: &str) -> Result<(), Error> {
-        self.schedule(id)?;
-        if !self.db.schedules().cancel(id)? {
-            return Err(Error(
-                "only a schedule still waiting can be cancelled".to_string(),
-            ));
-        }
+    pub async fn cancel_schedule(&self, id: &str) -> Result<(), Error> {
+        self.account.remote()?.cancel_schedule(id).await?;
         (self.notify)();
         Ok(())
-    }
-
-    // The schedule with this id; refused for an unknown id.
-    fn schedule(&self, id: &str) -> Result<Schedule, Error> {
-        self.db
-            .schedules()
-            .get(id)?
-            .ok_or_else(|| Error("no such schedule".to_string()))
     }
 
     /// Tries writing a failed proposal again. False when it had not failed.
@@ -2526,18 +2270,17 @@ impl AppState {
     /// ([`Self::page`]). With images, they are kept with the message, for the chat to show, and
     /// the agent sees them. Refused while the agent is still answering the message before, and
     /// for images Claude cannot take (src/images.rs, `receive`), before anything is kept.
-    pub fn send(&self, chat_id: &str, writing: Writing) -> Result<Message, Error> {
+    pub async fn send(&self, chat_id: &str, writing: Writing) -> Result<Message, Error> {
         if self.db.chats().get(chat_id)?.is_none() {
             return Err(Error(format!("no chat with id {chat_id}")));
         }
         if self.assistant.is_answering(chat_id) {
             return Err(Busy.into());
         }
-        let context = writing
-            .proposal_id
-            .as_deref()
-            .map(|id| self.proposal_context(id))
-            .transpose()?;
+        let context = match writing.proposal_id.as_deref() {
+            Some(id) => Some(self.proposal_context(id).await?),
+            None => None,
+        };
         let (pictures, kept): (Vec<Picture>, Vec<Image>) = images::receive(writing.images)
             .map_err(Error)?
             .into_iter()
@@ -2594,11 +2337,15 @@ impl AppState {
     // Everything about a proposal the agent needs to revise it without looking it up: the
     // proposal with its choices, the activity it answers (with the post it was on) and every
     // note about the lead, as JSON under a line saying which proposal the user means.
-    fn proposal_context(&self, proposal_id: &str) -> Result<String, Error> {
-        let proposal = self.proposal(proposal_id)?;
-        let activity = self.db.activities().get(&proposal.activity_id)?;
+    async fn proposal_context(&self, proposal_id: &str) -> Result<String, Error> {
+        let remote = self.account.remote()?;
+        let proposal = remote
+            .proposal(proposal_id)
+            .await?
+            .ok_or_else(|| Error(format!("no proposal with id {proposal_id}")))?;
+        let activity = remote.activity(&proposal.activity_id).await?;
         let notes = match &activity {
-            Some(activity) => self.db.notes().for_lead(&activity.lead_id)?,
+            Some(activity) => remote.notes(&activity.lead_id).await?,
             None => Vec::new(),
         };
         let context = serde_json::json!({
@@ -2630,13 +2377,6 @@ impl AppState {
         let deleted = self.db.chats().delete(id)?;
         (self.notify)();
         Ok(deleted)
-    }
-
-    fn proposal(&self, id: &str) -> Result<Proposal, Error> {
-        self.db
-            .proposals()
-            .get(id)?
-            .ok_or_else(|| Error(format!("no proposal with id {id}")))
     }
 }
 
@@ -2699,7 +2439,7 @@ pub mod tests {
     use std::sync::Mutex;
 
     use super::*;
-    use crate::models::proposals::{Kind as ProposalKind, Reaction};
+    use crate::models::proposals::Reaction;
     use crate::models::scrapes::Source;
     use crate::vault::Saved;
 
@@ -2936,40 +2676,6 @@ pub mod tests {
         assert!(!json.contains("mNoP6x") && !json.contains("AWuXzYq"));
     }
 
-    #[test]
-    fn counts_the_queued_and_failed_schedules() {
-        let (app, ids) = with_proposals();
-        let counts = || {
-            let schedules = app.db.schedules();
-            (
-                schedules
-                    .count(&[ScheduleStatus::Scheduled, ScheduleStatus::Sending])
-                    .unwrap(),
-                schedules.count(&[ScheduleStatus::Failed]).unwrap(),
-            )
-        };
-        assert_eq!(counts().1, 0);
-
-        // Scheduled: its reply waits in the queue.
-        let approved = ids.first().unwrap();
-        reply_due(&app, approved, "Well said.", 0);
-        assert_eq!(counts(), (1, 0));
-
-        // Then failed to publish.
-        let comment = app
-            .db
-            .schedules()
-            .claim(approved, Part::Comment)
-            .unwrap()
-            .unwrap();
-        app.db
-            .schedules()
-            .fail(&comment.id, "Publora is down")
-            .unwrap();
-
-        assert_eq!(counts(), (0, 1));
-    }
-
     #[tokio::test]
     async fn has_no_next_run_while_the_automatic_runs_are_off() {
         let (app, _) = cloud_app().await;
@@ -3154,48 +2860,6 @@ pub mod tests {
         assert!(nothing.unwrap_err().0.starts_with("ask for"));
     }
 
-    // The user overrides what Claude judged: a new level, then new tags by name, then none; an
-    // unknown activity or tag is refused, and the window is told of each change.
-    #[test]
-    fn sets_an_activitys_importance_and_tags() {
-        let (app, refreshes) = app();
-        let post = crate::models::proposals::fixtures::with_post(&app.db);
-        app.db.tags().add("Job post", "A job they share.").unwrap();
-        app.db.tags().add("Funding", "A round raised.").unwrap();
-        let names = |names: &[&str]| {
-            names
-                .iter()
-                .map(|name| name.to_string())
-                .collect::<Vec<_>>()
-        };
-
-        let ranked = app
-            .set_activity_importance(&post, Importance::High)
-            .unwrap();
-        let tagged = app
-            .set_activity_tags(&post, &names(&["funding", "JOB POST"]))
-            .unwrap();
-        let untagged = app.set_activity_tags(&post, &[]).unwrap();
-
-        assert_eq!(ranked.activity.importance, Some(Importance::High));
-        assert_eq!(tagged.activity.tags, ["Job post", "Funding"]);
-        assert!(untagged.activity.tags.is_empty());
-        assert!(
-            app.set_activity_importance("nope", Importance::Low)
-                .is_err()
-        );
-        assert!(app.set_activity_tags("nope", &[]).is_err());
-        let unknown = app
-            .set_activity_tags(&post, &names(&["Hiring"]))
-            .unwrap_err();
-        assert_eq!(
-            unknown.0,
-            r#"no tag named "Hiring"; the tags are "Job post", "Funding""#
-        );
-        // Three changes made.
-        assert_eq!(*refreshes.lock().unwrap(), 3);
-    }
-
     #[tokio::test]
     async fn ranks_the_tags_or_changes_nothing() {
         let (app, refreshes) = cloud_app().await;
@@ -3355,173 +3019,6 @@ pub mod tests {
         assert!(app.set_launch_at_login(false).is_ok());
     }
 
-    // The extension saw the user like the lead's post 7515 on LinkedIn: an engagement, and the
-    // like the app was to make on its own is cancelled. Seeing it again changes nothing, and a
-    // like on a post no lead wrote is no error.
-    #[test]
-    fn records_a_like_the_extension_saw_on_a_leads_post() {
-        use crate::models::activities::{Found, Kind as ActivityKind};
-        use crate::models::proposals::{Action, Suggestion};
-
-        let (app, _) = app();
-        let lead = app.db.leads().add("linkedin.com/in/jane").unwrap().unwrap();
-        let run = app.db.runs().start(None).unwrap();
-        let scrape = app
-            .db
-            .scrapes()
-            .start(&run.id, &lead.id, Source::Posts)
-            .unwrap();
-        let post = Found {
-            kind: ActivityKind::Post,
-            external_id: "7515".to_string(),
-            url: "https://www.linkedin.com/feed/update/urn:li:activity:7515".to_string(),
-            text: Some("We're hiring!".to_string()),
-            occurred_at: Some(1),
-            target: None,
-            engagement: None,
-            raw: "{}".to_string(),
-        };
-        app.db
-            .activities()
-            .record(&lead.id, &scrape.id, &[post])
-            .unwrap();
-        let activity = app
-            .db
-            .activities()
-            .with_linkedin_id(ActivityKind::Post, "7515")
-            .unwrap();
-        let id = app
-            .db
-            .proposals()
-            .open(&activity[0], ProposalKind::Comment)
-            .unwrap()
-            .unwrap()
-            .id;
-        let suggestion = Suggestion {
-            reaction: Reaction::Like,
-            action: Action::None,
-            reason: "A milestone.".to_string(),
-        };
-        app.db.proposals().suggest(&id, &suggestion).unwrap();
-        app.db.proposals().propose(&id, &[]).unwrap();
-        // The app was to like it on its own later.
-        app.db
-            .proposals()
-            .plan(&id, Part::Reaction, i64::MAX)
-            .unwrap();
-        let like = ByHand::Reaction {
-            reaction: Reaction::Like,
-        };
-
-        let on_post = |id: &str, made: ByHand| {
-            app.record_by_hand_on_activity(ActivityKind::Post, id, made)
-                .unwrap()
-        };
-
-        let recorded = on_post("7515", like.clone());
-
-        assert_eq!(recorded.len(), 1);
-        assert_eq!(recorded[0].engagements.len(), 1);
-        assert_eq!(
-            recorded[0].engagements[0].source,
-            EngagementSource::Extension
-        );
-        // Liked by hand: the like waiting is cancelled, never to go out twice.
-        assert_eq!(recorded[0].schedules[0].status, ScheduleStatus::Cancelled);
-        // The same like seen again is recorded once: nothing new to report.
-        assert!(on_post("7515", like.clone()).is_empty());
-        assert_eq!(app.engagements(&activity[0]).unwrap().len(), 1);
-        assert!(on_post("elsewhere", like).is_empty());
-        // The same id names no lead's comment.
-        let reply = ByHand::Comment {
-            text: "Thanks!".to_string(),
-            urn: None,
-        };
-        assert!(
-            app.record_by_hand_on_activity(ActivityKind::Comment, "7515", reply)
-                .unwrap()
-                .is_empty()
-        );
-    }
-
-    // A lead's post with no proposal (found before proposals existed, or still unanswered) gets
-    // the engagement all the same, and is reported as changed.
-    #[test]
-    fn records_what_the_extension_saw_on_a_post_with_no_proposal() {
-        use crate::models::activities::{Found, Kind as ActivityKind};
-
-        let (app, _) = app();
-        let lead = app.db.leads().add("linkedin.com/in/jane").unwrap().unwrap();
-        let run = app.db.runs().start(None).unwrap();
-        let scrape = app
-            .db
-            .scrapes()
-            .start(&run.id, &lead.id, Source::Posts)
-            .unwrap();
-        let post = Found {
-            kind: ActivityKind::Post,
-            external_id: "7515".to_string(),
-            url: "https://www.linkedin.com/feed/update/urn:li:activity:7515".to_string(),
-            text: None,
-            occurred_at: Some(1),
-            target: None,
-            engagement: None,
-            raw: "{}".to_string(),
-        };
-        app.db
-            .activities()
-            .record(&lead.id, &scrape.id, &[post])
-            .unwrap();
-        let activity = app
-            .db
-            .activities()
-            .with_linkedin_id(ActivityKind::Post, "7515")
-            .unwrap();
-
-        let repost = ByHand::Repost { urn: None };
-        let recorded = app
-            .record_by_hand_on_activity(ActivityKind::Post, "7515", repost)
-            .unwrap();
-
-        assert_eq!(recorded.len(), 1);
-        assert_eq!(recorded[0].proposal, None);
-        let engagements = app.engagements(&activity[0]).unwrap();
-        assert_eq!(engagements.len(), 1);
-        assert_eq!(engagements[0].source, EngagementSource::Extension);
-    }
-
-    /// The lead jane's post 7515 (its activity on LinkedIn): its activity id here.
-    pub fn janes_post(app: &AppState) -> String {
-        use crate::models::activities::Found;
-
-        let lead = app.db.leads().add("linkedin.com/in/jane").unwrap().unwrap();
-        let run = app.db.runs().start(None).unwrap();
-        let scrape = app
-            .db
-            .scrapes()
-            .start(&run.id, &lead.id, Source::Posts)
-            .unwrap();
-        let post = Found {
-            kind: ActivityKind::Post,
-            external_id: "7515".to_string(),
-            url: "https://www.linkedin.com/feed/update/urn:li:activity:7515".to_string(),
-            text: Some("We're hiring!".to_string()),
-            occurred_at: Some(1),
-            target: None,
-            engagement: None,
-            raw: "{}".to_string(),
-        };
-        app.db
-            .activities()
-            .record(&lead.id, &scrape.id, &[post])
-            .unwrap();
-        app.db
-            .activities()
-            .with_linkedin_id(ActivityKind::Post, "7515")
-            .unwrap()
-            .remove(0)
-    }
-
     // What a notification tells of a response by jane, the lead, to the user's comment `urn`.
     fn notified(urn: &str, comment_text: Option<&str>, response: ResponseContent) -> Notified {
         Notified {
@@ -3542,204 +3039,267 @@ pub mod tests {
         }
     }
 
-    // The extension saw the user comment on jane's post, named by its share (ugcPost:7514);
-    // jane's like of it, which the notification names by the post's activity (activity:7515),
-    // is recorded on it once, as the lead's.
-    #[test]
-    fn records_a_response_on_the_comment_it_answers() {
-        let (app, refreshed) = app();
-        let post = janes_post(&app);
-        let comment = ByHand::Comment {
-            text: "Well said, Jane!".to_string(),
-            urn: Some("urn:li:comment:(ugcPost:7514,9001)".to_string()),
-        };
-        app.record_by_hand_on_activity(ActivityKind::Post, "7515", comment)
-            .unwrap();
-        let before = *refreshed.lock().unwrap();
-        let like = || notified("urn:li:comment:(activity:7515,9001)", None, liked());
-
-        let recorded = app.record_response(like()).unwrap();
-
-        assert_eq!(recorded.len(), 1);
-        assert_eq!(recorded[0].activity.id, post);
-        assert_eq!(recorded[0].responses.len(), 1);
-        assert_eq!(*refreshed.lock().unwrap(), before + 1);
-        let responses = app.responses(&post).unwrap();
-        assert_eq!(responses.len(), 1);
-        assert_eq!(responses[0].content, liked());
-        assert!(responses[0].by_lead);
-        // The notifications page shows it again: nothing new.
-        assert!(app.record_response(like()).unwrap().is_empty());
-        assert_eq!(app.responses(&post).unwrap().len(), 1);
+    // The two comments' activities, the first one's id, from the review.
+    async fn reviewed(app: &AppState) -> Vec<ActivityCard> {
+        app.review(Shelf::Waiting, None, None, 20)
+            .await
+            .unwrap()
+            .activities
     }
 
-    // The extension saw the user comment on jane's post but could not name it: the notification
-    // finds it by its words, cut short there, and names it, so the next is found by its id.
-    #[test]
-    fn names_a_comment_seen_unnamed_by_its_words() {
-        let (app, _) = app();
-        let post = janes_post(&app);
-        let comment = ByHand::Comment {
-            text: "Well said, Jane! See you soon.".to_string(),
-            urn: None,
+    // The review shows each written activity as a card, with its proposal; settling one takes it
+    // out, and settling it again changes nothing; the counts follow.
+    #[tokio::test]
+    async fn reviews_each_written_activity_until_it_is_settled() {
+        let (app, _) = cloud_with_proposals().await;
+        let cards = reviewed(&app).await;
+        let first = cards[0].activity.id.clone();
+
+        let settled = app.settle_activity(&first).await.unwrap();
+        let again = app.settle_activity(&first).await.unwrap();
+
+        assert_eq!(cards.len(), 2);
+        assert!(cards.iter().all(|card| card.proposal.is_some()));
+        assert!(settled.activity.settled_at.is_some());
+        assert_eq!(again.activity.settled_at, settled.activity.settled_at);
+        let left = app.to_review().await.unwrap();
+        assert_eq!((left.total, left.snoozed), (1, 0));
+    }
+
+    // Snoozed until tomorrow's midnight, out of the waiting shelf and on the snoozed one; woken,
+    // back.
+    #[tokio::test]
+    async fn snoozes_an_activity_until_tomorrow_and_wakes_it() {
+        let (app, _) = cloud_with_proposals().await;
+        let first = reviewed(&app).await[0].activity.id.clone();
+
+        let snoozed = app.snooze_activity(&first).await.unwrap();
+        let shelved = app.review(Shelf::Snoozed, None, None, 20).await.unwrap();
+        let woken = app.wake_activity(&first).await.unwrap();
+
+        assert!(
+            snoozed
+                .activity
+                .snoozed_until
+                .is_some_and(|until| until > db::now())
+        );
+        assert_eq!(shelved.activities.len(), 1);
+        assert_eq!(app.to_review().await.unwrap().total, 2);
+        assert_eq!(woken.activity.snoozed_until, None);
+        assert!(app.wake_activity(&first).await.is_err(), "not snoozed");
+    }
+
+    // The user overrides what Claude judged: a new level, then tags by name, then none; a name
+    // no tag has is refused, naming the tags there are.
+    #[tokio::test]
+    async fn sets_an_activitys_importance_and_tags() {
+        let (app, _) = cloud_with_proposals().await;
+        let first = reviewed(&app).await[0].activity.id.clone();
+        app.add_tag("Job post", "A job they share.").await.unwrap();
+        app.add_tag("Funding", "A round raised.").await.unwrap();
+        let names = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| name.to_string())
+                .collect::<Vec<_>>()
         };
-        app.record_by_hand_on_activity(ActivityKind::Post, "7515", comment)
+
+        let ranked = app
+            .set_activity_importance(&first, Importance::High)
+            .await
             .unwrap();
-        let urn = "urn:li:comment:(activity:7515,9001)";
+        let tagged = app
+            .set_activity_tags(&first, &names(&["funding", "JOB POST"]))
+            .await
+            .unwrap();
+        let untagged = app.set_activity_tags(&first, &[]).await.unwrap();
+        let unknown = app
+            .set_activity_tags(&first, &names(&["Hiring"]))
+            .await
+            .unwrap_err();
+
+        assert_eq!(ranked.activity.importance, Some(Importance::High));
+        assert_eq!(tagged.activity.tags, ["Job post", "Funding"]);
+        assert!(untagged.activity.tags.is_empty());
+        assert_eq!(
+            unknown.0,
+            r#"no tag named "Hiring"; the tags are "Job post", "Funding""#
+        );
+    }
+
+    // A reply made by hand on a lead's comment is the user's engagement on it; a reaction is
+    // refused, as a comment only gets a reply; recorded twice, refused; deleted, gone.
+    #[tokio::test]
+    async fn records_a_reply_made_by_hand_and_deletes_it() {
+        let (app, _) = cloud_with_proposals().await;
+        let first = reviewed(&app).await[0].activity.id.clone();
+        let reply = ByHand::Comment {
+            text: " Thanks! ".to_string(),
+            urn: Some("urn:li:comment:(activity:9,555)".to_string()),
+        };
+
+        let card = app
+            .record_engagement(&first, reply.clone(), EngagementSource::Manual)
+            .await
+            .unwrap();
+        let twice = app
+            .record_engagement(&first, reply, EngagementSource::Manual)
+            .await;
+        let reaction = app
+            .record_engagement(
+                &first,
+                ByHand::Reaction {
+                    reaction: Reaction::Like,
+                },
+                EngagementSource::Manual,
+            )
+            .await;
+
+        assert_eq!(card.engagements.len(), 1);
+        assert!(twice.is_err());
+        assert!(reaction.unwrap_err().0.contains("only gets a reply"));
+        let engagement = app.engagements(&first).await.unwrap().remove(0);
+        app.delete_engagement(&engagement.id).await.unwrap();
+        assert!(app.engagements(&first).await.unwrap().is_empty());
+        assert_eq!(
+            app.delete_engagement(&engagement.id).await.unwrap_err().0,
+            "no such engagement"
+        );
+    }
+
+    // The extension saw the user reply to the lead's comment "a", named by its LinkedIn id: the
+    // engagement on it; then a notification of the lead liking that reply: its response, which
+    // the panel finds by the reply's URN.
+    #[tokio::test]
+    async fn records_what_the_extension_saw_and_the_response_to_it() {
+        let (app, _) = cloud_with_proposals().await;
+        let urn = "urn:li:comment:(activity:9,556)";
+        let reply = ByHand::Comment {
+            text: "Thank you!".to_string(),
+            urn: Some(urn.to_string()),
+        };
 
         let recorded = app
-            .record_response(notified(urn, Some("Well said, Jane! See…"), liked()))
+            .record_by_hand_on_activity(ActivityKind::Comment, "a", reply)
+            .await
             .unwrap();
-        let reply = ResponseContent::Reply {
-            text: "Thanks!".to_string(),
-            urn: "urn:li:comment:(activity:7515,9002)".to_string(),
-        };
-        app.record_response(notified(urn, None, reply)).unwrap();
+        let responded = app
+            .record_response(notified(urn, Some("Thank you!"), liked()))
+            .await
+            .unwrap();
+        let found = app
+            .activities_for_comments(&[urn.to_string()])
+            .await
+            .unwrap();
 
         assert_eq!(recorded.len(), 1);
-        let engagements = app.engagements(&post).unwrap();
-        assert_eq!(engagements.len(), 1);
-        assert_eq!(engagements[0].linkedin_urn.as_deref(), Some(urn));
-        assert_eq!(
-            engagements[0].content,
-            Content::Comment {
-                text: "Well said, Jane! See you soon.".to_string()
-            }
+        assert_eq!(responded.len(), 1);
+        assert_eq!(responded[0].responses.len(), 1);
+        assert_eq!(found.len(), 1);
+        let activity = &recorded[0].activity.id;
+        assert_eq!(app.responses(activity).await.unwrap().len(), 1);
+        assert!(
+            app.record_response(notified("urn:li:activity:9", None, liked()))
+                .await
+                .is_err()
         );
-        assert_eq!(app.responses(&post).unwrap().len(), 2);
+        assert!(app.complete_replies(&[]).await.unwrap().is_empty());
     }
 
-    // A comment the user made before the extension watched is known only from its
-    // notification: recorded on jane's post with the text it shows, cut short, which a fuller
-    // one completes. A comment on no lead's post, or one shown with no text, stays unknown.
-    #[test]
-    fn records_a_comment_known_only_from_its_notification() {
-        let (app, _) = app();
-        let post = janes_post(&app);
-        let urn = "urn:li:comment:(activity:7515,9001)";
-
-        let recorded = app
-            .record_response(notified(urn, Some("Thanks for sharing, Ja…"), liked()))
-            .unwrap();
-        let completed = app
-            .record_response(notified(urn, Some("Thanks for sharing, Jane!"), liked()))
-            .unwrap();
-
-        assert_eq!((recorded.len(), completed.len()), (1, 1));
-        let engagements = app.engagements(&post).unwrap();
-        assert_eq!(engagements.len(), 1);
-        assert_eq!(engagements[0].source, EngagementSource::Extension);
-        assert_eq!(engagements[0].made_at, 5_000);
-        assert_eq!(
-            engagements[0].content,
-            Content::Comment {
-                text: "Thanks for sharing, Jane!".to_string()
-            }
-        );
-        assert_eq!(app.responses(&post).unwrap().len(), 1);
-        let elsewhere = "urn:li:comment:(activity:9999,9003)";
-        assert!(
-            app.record_response(notified(elsewhere, Some("Hello"), liked()))
-                .unwrap()
-                .is_empty()
-        );
-        let untold = "urn:li:comment:(activity:7515,9004)";
-        assert!(
-            app.record_response(notified(untold, None, liked()))
-                .unwrap()
-                .is_empty()
-        );
-        assert_eq!(app.engagements(&post).unwrap().len(), 1);
-    }
-
-    // The notifications page shows responses to three comments: two of the user's on jane's
-    // post (named by its share, then by its activity) and one on a stranger's post, never
-    // recorded. Jane's post is listed once, with its response; the rest is passed over.
-    #[test]
-    fn lists_the_activities_the_users_comments_are_on() {
-        let (app, _) = app();
-        let post = janes_post(&app);
-        for (text, urn) in [
-            ("Well said!", "urn:li:comment:(ugcPost:7514,9001)"),
-            ("And more.", "urn:li:comment:(activity:7515,9002)"),
-        ] {
-            let comment = ByHand::Comment {
-                text: text.to_string(),
-                urn: Some(urn.to_string()),
-            };
-            app.record_by_hand_on_activity(ActivityKind::Post, "7515", comment)
-                .unwrap();
+    fn engage(reaction: Option<Reaction>, repost: bool, comment: Option<&str>) -> Engage {
+        Engage {
+            reaction,
+            repost,
+            comment: comment.map(str::to_string),
         }
-        app.record_response(notified(
-            "urn:li:comment:(activity:7515,9001)",
-            None,
-            liked(),
-        ))
-        .unwrap();
-        let shown = [
-            "urn:li:comment:(activity:7515,9001)",
-            "urn:li:comment:(activity:9999,9003)",
-            "urn:li:share:7515",
-            "urn:li:comment:(ugcPost:7514,9002)",
-        ]
-        .map(str::to_string);
-
-        let activities = app.activities_for_comments(&shown).unwrap();
-
-        assert_eq!(activities.len(), 1);
-        assert_eq!(activities[0].activity.id, post);
-        assert_eq!(activities[0].engagements.len(), 2);
-        assert_eq!(activities[0].responses.len(), 1);
-        assert!(app.activities_for_comments(&[]).unwrap().is_empty());
     }
 
-    // Jane's reply, recorded from its notification on one line, then seen on the post's page with
-    // its lines: the page's text takes its place, and the activity is reported changed once;
-    // seeing the page again, or a reply no notification told of, changes nothing.
-    #[test]
-    fn completes_a_reply_its_posts_page_shows() {
-        let (app, _) = app();
-        let post = janes_post(&app);
-        let comment = ByHand::Comment {
-            text: "Well said, Jane!".to_string(),
-            urn: Some("urn:li:comment:(activity:7515,9001)".to_string()),
-        };
-        app.record_by_hand_on_activity(ActivityKind::Post, "7515", comment)
-            .unwrap();
-        let reply = ResponseContent::Reply {
-            text: "Thanks!  See you there.".to_string(),
-            urn: "urn:li:comment:(activity:7515,9002)".to_string(),
-        };
-        app.record_response(notified("urn:li:comment:(activity:7515,9001)", None, reply))
-            .unwrap();
-        let shown = |urn: &str, text: &str| ShownReply {
-            urn: urn.to_string(),
-            text: text.to_string(),
-        };
-        let page = [
-            shown(
-                "urn:li:comment:(activity:7515,9002)",
-                "Thanks!\n\nSee you there.",
-            ),
-            shown(
-                "urn:li:comment:(activity:7515,9003)",
-                "Someone else's reply",
-            ),
-            shown("urn:li:comment:(activity:7515,9004)", "  "),
-        ];
+    // A reply scheduled in the user's paced queue, listed with its activity, cancelled; posting
+    // one now needs Publora set up first; scheduling off refuses both.
+    #[tokio::test]
+    async fn schedules_lists_and_cancels_an_engagement() {
+        let (app, _) = cloud_with_proposals().await;
+        let first = reviewed(&app).await[0].activity.id.clone();
 
-        let completed = app.complete_replies(&page).unwrap();
+        let card = app
+            .schedule_engagement(&first, &engage(None, false, Some("Agreed.")), false)
+            .await
+            .unwrap();
+        let now = app
+            .schedule_engagement(&first, &engage(None, false, Some("Now.")), true)
+            .await;
+        let page = app
+            .schedules(&[ScheduleStatus::Scheduled], None, 30)
+            .await
+            .unwrap();
 
-        assert_eq!(completed.len(), 1);
-        assert_eq!(completed[0].activity.id, post);
+        assert_eq!(card.schedules.len(), 1);
+        assert!(now.is_err(), "Publora is not set up");
+        assert_eq!(page.schedules.len(), 1);
+        let listed = &page.schedules[0];
         assert_eq!(
-            completed[0].responses[0].content,
-            ResponseContent::Reply {
-                text: "Thanks!\n\nSee you there.".to_string(),
-                urn: "urn:li:comment:(activity:7515,9002)".to_string(),
-            }
+            listed.activity.as_ref().map(|activity| &activity.id),
+            Some(&first)
         );
-        assert!(app.complete_replies(&page).unwrap().is_empty());
+        app.cancel_schedule(&listed.schedule.id).await.unwrap();
+        assert!(
+            app.retry_schedule(&listed.schedule.id).await.is_err(),
+            "it did not fail"
+        );
+        let status = app.status(5).await.unwrap();
+        assert_eq!((status.queued, status.failed), (0, 0));
+
+        app.set_scheduling(false).await.unwrap();
+        assert!(!app.status(5).await.unwrap().scheduling);
+        assert!(
+            app.schedule_engagement(&first, &engage(None, false, Some("Agreed.")), false)
+                .await
+                .is_err()
+        );
+    }
+
+    // The feed holds both comments, counted by importance, unranked ones as medium; the lead's
+    // profile counts them, and its timeline lists them as cards.
+    #[tokio::test]
+    async fn shows_the_feed_and_a_leads_profile() {
+        let (app, _) = cloud_with_proposals().await;
+        let lead = app.leads().await.unwrap().remove(0);
+
+        let feed = app.feed(&FeedQuery::default(), 50).await.unwrap();
+        let counts = app.count_feed(None, &[]).await.unwrap();
+        let profile = app.lead_profile(&lead.id).await.unwrap();
+        let timeline = app.lead_activities(&lead.id, None, 20).await.unwrap();
+
+        assert_eq!(feed.activities.len(), 2);
+        assert_eq!((counts.high, counts.medium, counts.low), (0, 2, 0));
+        assert_eq!(profile.lead.id, lead.id);
+        assert_eq!(timeline.activities.len(), 2);
+        assert!(
+            timeline
+                .activities
+                .iter()
+                .all(|card| card.proposal.is_some())
+        );
+        assert!(app.lead_profile("nope").await.is_err());
+        let raw = app
+            .activity_raw(&feed.activities[0].id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(raw["commentary"], "Congrats!");
+    }
+
+    #[tokio::test]
+    async fn describes_a_proposal_in_full_for_the_agent() {
+        let (app, ids) = cloud_with_proposals().await;
+
+        let context = app.proposal_context(&ids[0]).await.unwrap();
+
+        assert!(context.starts_with(&format!("The proposal I mean (id {})", ids[0])));
+        assert!(context.contains("\"choices\""));
+        assert!(context.contains("\"activity\""));
+        assert!(context.contains("Congrats!"));
+        assert!(context.contains("\"leadNotes\": []"));
     }
 
     // The profile-views page shows two viewers, one of them the lead jane (her profile as the
@@ -3843,67 +3403,6 @@ pub mod tests {
             precision: 0,
         });
         assert!(app.save_ref(unrounded).is_err());
-    }
-
-    #[test]
-    fn refuses_a_response_it_cannot_record() {
-        let (app, _) = app();
-        let urn = "urn:li:comment:(activity:7515,9001)";
-        let reply = |text: &str, urn: &str| ResponseContent::Reply {
-            text: text.to_string(),
-            urn: urn.to_string(),
-        };
-        let mut nameless = notified(urn, None, liked());
-        nameless.by.name = "  ".to_string();
-
-        let refusals = [
-            notified("urn:li:share:7515", None, liked()),
-            nameless,
-            notified(
-                urn,
-                None,
-                reply("  ", "urn:li:comment:(activity:7515,9002)"),
-            ),
-            notified(urn, None, reply("Thanks!", "urn:li:share:9002")),
-        ]
-        .map(|made| app.record_response(made).unwrap_err().0);
-
-        assert_eq!(
-            refusals,
-            [
-                "urn:li:share:7515 names no comment",
-                "who answered has no name",
-                "the reply is empty",
-                "the reply's urn:li:share:9002 names no comment",
-            ]
-        );
-    }
-
-    // Schedules a reply for the proposal `id`, due at `at`, as the user would.
-    fn reply_due(app: &AppState, id: &str, text: &str, at: i64) {
-        let reply = Content::Comment {
-            text: text.to_string(),
-        };
-        app.db.schedules().add_all(id, &[(reply, at)]).unwrap();
-    }
-
-    // An app with two of a lead's comments, each with a proposal Claude wrote.
-    fn with_proposals() -> (AppState, Vec<String>) {
-        use crate::models::proposals::Written;
-
-        let (app, ids) = being_written();
-        let choice = Written {
-            text: "Well said.".to_string(),
-            reason: "Agrees.".to_string(),
-            pick: true,
-        };
-        for id in &ids {
-            app.db
-                .proposals()
-                .propose(id, std::slice::from_ref(&choice))
-                .unwrap();
-        }
-        (app, ids)
     }
 
     /// A comment of jane's on Acme's post, as Apify's comments actor returns it.
@@ -4048,352 +3547,6 @@ pub mod tests {
         );
     }
 
-    // The activity a proposal answers.
-    fn activity_of(app: &AppState, id: &str) -> String {
-        app.db.proposals().get(id).unwrap().unwrap().activity_id
-    }
-
-    #[tokio::test]
-    async fn schedules_an_engagement_a_random_gap_later() {
-        let (app, ids) = with_proposals();
-        let before = db::now();
-        let reply = engage(None, false, Some("Well said!"));
-
-        let card = app
-            .schedule_engagement(&activity_of(&app, &ids[0]), &reply, false)
-            .await
-            .unwrap();
-
-        // At least the shortest gap later; how much later depends on the hour the test runs at
-        // (after 21:00 it is the next morning), which pacing's own tests cover.
-        assert!(card.schedules[0].due_at >= before + xsocial_core::pacing::MIN_GAP);
-    }
-
-    #[tokio::test]
-    async fn schedules_a_leads_engagements_past_the_daily_limit_on_a_later_day() {
-        use crate::pacing::day_of;
-
-        let (app, ids) = with_proposals();
-        assert!(app.set_daily_limit(Some(0)).is_err());
-        app.set_daily_limit(Some(1)).unwrap();
-        assert_eq!(app.db.settings().daily_limit().unwrap(), Some(1));
-
-        // Both are the same lead's: the second goes the day after the first, at the earliest.
-        let reply = engage(None, false, Some("Agreed."));
-        let mut due = Vec::new();
-        for id in &ids {
-            let card = app
-                .schedule_engagement(&activity_of(&app, id), &reply, false)
-                .await
-                .unwrap();
-            due.push(card.schedules[0].due_at);
-        }
-        let [first, second] = due[..] else {
-            panic!("two were scheduled");
-        };
-        assert!(day_of(second, &Local).start >= day_of(first, &Local).end);
-
-        app.set_daily_limit(None).unwrap();
-        assert_eq!(app.db.settings().daily_limit().unwrap(), None);
-    }
-
-    // With scheduling off nothing is scheduled, to the queue or to post now: the user engages
-    // by hand. Turned back on, scheduling works again.
-    #[tokio::test]
-    async fn refuses_to_schedule_while_scheduling_is_off() {
-        let (app, ids) = with_proposals();
-        app.set_scheduling(false).unwrap();
-        assert!(!app.db.settings().scheduling().unwrap());
-        let activity = activity_of(&app, &ids[0]);
-        let reply = engage(None, false, Some("Agreed."));
-
-        for now in [false, true] {
-            let error = app
-                .schedule_engagement(&activity, &reply, now)
-                .await
-                .unwrap_err();
-            assert!(error.0.starts_with("scheduling is off"));
-        }
-
-        app.set_scheduling(true).unwrap();
-        let card = app
-            .schedule_engagement(&activity, &reply, false)
-            .await
-            .unwrap();
-        assert_eq!(card.schedules.len(), 1);
-    }
-
-    // Posting now needs Publora; without it nothing is scheduled at all. (Sending itself talks
-    // to Publora, so it is not run in tests.)
-    #[tokio::test]
-    async fn refuses_to_post_now_until_publishing_is_set_up() {
-        let (app, ids) = with_proposals();
-        let activity = activity_of(&app, &ids[1]);
-
-        let error = app
-            .schedule_engagement(&activity, &engage(None, false, Some("Agreed.")), true)
-            .await
-            .unwrap_err();
-
-        assert!(error.0.starts_with("set up publishing first"));
-        assert!(app.activity_card(&activity).unwrap().schedules.is_empty());
-    }
-
-    // With scheduling off, a reply the user wrote on LinkedIn themselves is recorded, trimmed; a
-    // reaction to the lead's comment, or an empty reply, is not. These activities are the lead's
-    // comments.
-    #[test]
-    fn records_a_reply_made_by_hand() {
-        let (app, ids) = with_proposals();
-        app.set_scheduling(false).unwrap();
-        let activity = activity_of(&app, &ids[0]);
-
-        let like = ByHand::Reaction {
-            reaction: Reaction::Like,
-        };
-        let manual = EngagementSource::Manual;
-        let error = app.record_engagement(&activity, like, manual).unwrap_err();
-        assert!(error.0.starts_with("a lead's comment only gets a reply"));
-        let empty = ByHand::Comment {
-            text: "  ".to_string(),
-            urn: None,
-        };
-        assert!(app.record_engagement(&activity, empty, manual).is_err());
-
-        let reply = ByHand::Comment {
-            text: " Thank you! ".to_string(),
-            urn: Some("urn:li:comment:1".to_string()),
-        };
-        let recorded = app
-            .record_engagement(&activity, reply.clone(), manual)
-            .unwrap();
-        assert_eq!(recorded.engagements.len(), 1);
-        assert_eq!(recorded.engagements[0].source, manual);
-        assert_eq!(
-            recorded.engagements[0].content,
-            Content::Comment {
-                text: "Thank you!".to_string()
-            }
-        );
-
-        let error = app.record_engagement(&activity, reply, manual).unwrap_err();
-        assert_eq!(error.0, "this comment is recorded already");
-    }
-
-    // The review lists each activity whose proposal is written, with what was done on it, until
-    // the user settles it; one still being written waits in Writing instead.
-    #[test]
-    fn reviews_each_written_activity_until_it_is_settled() {
-        let (app, ids) = being_written();
-        let review = || {
-            app.review(Shelf::Waiting, None, None, 50)
-                .unwrap()
-                .activities
-        };
-        assert!(review().is_empty());
-        let choice = crate::models::proposals::Written {
-            text: "Well said.".to_string(),
-            reason: "Agrees.".to_string(),
-            pick: true,
-        };
-        app.db.proposals().propose(&ids[0], &[choice]).unwrap();
-        let reply = ByHand::Comment {
-            text: "Thanks!".to_string(),
-            urn: None,
-        };
-        app.record_engagement(&activity_of(&app, &ids[0]), reply, EngagementSource::Manual)
-            .unwrap();
-
-        let listed = review();
-        assert_eq!(listed.len(), 1);
-        let card = &listed[0];
-        assert_eq!(
-            card.proposal.as_ref().map(|p| p.id.as_str()),
-            Some(ids[0].as_str())
-        );
-        assert_eq!(card.engagements.len(), 1);
-        assert!(card.schedules.is_empty());
-
-        let settled = app.settle_activity(&card.activity.id).unwrap();
-        assert!(settled.activity.settled_at.is_some());
-        assert!(review().is_empty());
-    }
-
-    fn engage(reaction: Option<Reaction>, repost: bool, comment: Option<&str>) -> Engage {
-        Engage {
-            reaction,
-            repost,
-            comment: comment.map(str::to_string),
-        }
-    }
-
-    // What the user chose for an activity is scheduled, paced, with nothing written on its
-    // proposal; choosing it again schedules nothing new.
-    #[tokio::test]
-    async fn schedules_the_engagement_the_user_chose() {
-        let (app, ids) = with_proposals();
-        let before = app.db.proposals().get(&ids[0]).unwrap().unwrap();
-        let reply = engage(None, false, Some(" Thank you! "));
-
-        let card = app
-            .schedule_engagement(&before.activity_id, &reply, false)
-            .await
-            .unwrap();
-
-        assert_eq!(card.schedules.len(), 1);
-        assert_eq!(
-            card.schedules[0].content,
-            Content::Comment {
-                text: "Thank you!".to_string()
-            }
-        );
-        assert_eq!(card.schedules[0].status, ScheduleStatus::Scheduled);
-        let after = app.db.proposals().get(&ids[0]).unwrap().unwrap();
-        assert_eq!(after.status, before.status);
-        let error = app
-            .schedule_engagement(&before.activity_id, &reply, false)
-            .await
-            .unwrap_err();
-        assert_eq!(error.0, "all of it is scheduled already");
-        // A lead's comment only gets a reply.
-        let like = engage(Some(Reaction::Like), false, None);
-        assert!(
-            app.schedule_engagement(&before.activity_id, &like, false)
-                .await
-                .is_err()
-        );
-    }
-
-    // The schedules list, filtered by status, each with its activity; a waiting one can be
-    // cancelled, a failed one retried, each only then.
-    #[tokio::test]
-    async fn lists_cancels_and_retries_schedules() {
-        let (app, ids) = with_proposals();
-        reply_due(&app, &ids[0], "Well said!", 0);
-        let queue = [ScheduleStatus::Scheduled, ScheduleStatus::Sending];
-
-        let all =
-            |statuses: &[ScheduleStatus]| app.schedules(statuses, None, 50).unwrap().schedules;
-        let waiting = all(&queue);
-        assert_eq!(waiting.len(), 1);
-        assert!(waiting[0].activity.is_some());
-        let comment = waiting[0].schedule.id.clone();
-        assert!(app.retry_schedule(&comment).is_err());
-
-        app.cancel_schedule(&comment).unwrap();
-        assert!(all(&queue).is_empty());
-        assert_eq!(all(&[ScheduleStatus::Cancelled]).len(), 1);
-        let error = app.cancel_schedule(&comment).unwrap_err();
-        assert_eq!(error.0, "only a schedule still waiting can be cancelled");
-
-        // Publora refused the second's reply: retrying it schedules it again, due now. Its
-        // proposal is untouched: only the schedule failed.
-        reply_due(&app, &ids[1], "Agreed.", 0);
-        let claimed = app
-            .db
-            .schedules()
-            .claim(&ids[1], Part::Comment)
-            .unwrap()
-            .unwrap();
-        app.db
-            .schedules()
-            .fail(&claimed.id, "Publora is down")
-            .unwrap();
-        app.retry_schedule(&claimed.id).unwrap();
-        let again = all(&queue);
-        assert_eq!(again.len(), 1);
-        assert_eq!(
-            app.db.proposals().get(&ids[1]).unwrap().unwrap().status,
-            ProposalStatus::Written
-        );
-        assert!(app.retry_schedule(&claimed.id).is_err());
-    }
-
-    // An engagement recorded by mistake can be deleted, but not one Publora made.
-    #[test]
-    fn deletes_an_engagement_recorded_by_mistake() {
-        let (app, ids) = with_proposals();
-        let reply = ByHand::Comment {
-            text: "Thank you!".to_string(),
-            urn: None,
-        };
-        let activity = activity_of(&app, &ids[0]);
-        app.record_engagement(&activity, reply, EngagementSource::Claude)
-            .unwrap();
-        let engagement = app.engagements(&activity).unwrap().remove(0);
-
-        app.delete_engagement(&engagement.id).unwrap();
-
-        assert!(app.engagements(&activity).unwrap().is_empty());
-        let error = app.delete_engagement(&engagement.id).unwrap_err();
-        assert_eq!(error.0, "no such engagement");
-    }
-
-    // Two unranked activities to review, both counted with medium; then one ranked high, then
-    // settled.
-    #[test]
-    fn counts_the_activities_to_review_for_the_tab() {
-        let (app, ids) = with_proposals();
-        let counts = || {
-            let ToReview {
-                total,
-                by_importance: by,
-                snoozed,
-            } = app.to_review().unwrap();
-            (total, (by.high, by.medium, by.low), snoozed)
-        };
-        assert_eq!(counts(), (2, (0, 2, 0), 0));
-
-        let first = activity_of(&app, &ids[0]);
-        app.db.activities().rank(&first, Importance::High).unwrap();
-        assert_eq!(counts(), (2, (1, 1, 0), 0));
-
-        app.settle_activity(&first).unwrap();
-        assert_eq!(counts(), (1, (0, 1, 0), 0));
-    }
-
-    // Snoozed, an activity leaves the review for the Snoozed list until tomorrow, and the counts
-    // follow; woken, it is back at once. A settled one cannot be snoozed, nor one not snoozed woken.
-    #[test]
-    fn snoozes_an_activity_until_tomorrow_and_wakes_it() {
-        let (app, ids) = with_proposals();
-        let first = activity_of(&app, &ids[0]);
-        let waiting = || {
-            app.review(Shelf::Waiting, None, None, 50)
-                .unwrap()
-                .activities
-        };
-        let snoozed = || {
-            app.review(Shelf::Snoozed, None, None, 50)
-                .unwrap()
-                .activities
-        };
-        let counts = || {
-            let to_review = app.to_review().unwrap();
-            (to_review.total, to_review.snoozed)
-        };
-
-        let card = app.snooze_activity(&first).unwrap();
-        let until = card.activity.snoozed_until.unwrap();
-        assert!(until > db::now(), "until tomorrow, after now");
-        assert!(
-            until - db::now() <= 25 * 60 * 60 * 1000,
-            "no later than tomorrow"
-        );
-        assert_eq!(waiting().len(), 1);
-        assert_eq!(snoozed()[0].activity.id, first);
-        assert_eq!(counts(), (1, 1));
-
-        app.wake_activity(&first).unwrap();
-        assert_eq!(waiting().len(), 2);
-        assert!(snoozed().is_empty());
-        assert_eq!(counts(), (2, 0));
-        assert!(app.wake_activity(&first).is_err());
-
-        app.settle_activity(&first).unwrap();
-        assert!(app.snooze_activity(&first).is_err());
-    }
-
     #[tokio::test]
     async fn shows_each_proposal_with_the_activity_it_answers() {
         let (app, _) = cloud_with_proposals().await;
@@ -4413,32 +3566,6 @@ pub mod tests {
             .unwrap();
         assert_eq!(next.proposals.len(), 1);
         assert_eq!(next.next, None);
-    }
-
-    #[test]
-    fn shows_in_the_feed_whether_an_activity_has_a_proposal_and_reads_it_on_demand() {
-        let (app, ids) = with_proposals();
-        // The second is being written again, as after a failed writing was retried.
-        app.db
-            .connection()
-            .execute(
-                "UPDATE proposals SET status = 'writing' WHERE id = ?1",
-                [&ids[1]],
-            )
-            .unwrap();
-
-        let feed = app.feed(&FeedQuery::default(), 10).unwrap();
-
-        let mut statuses: Vec<Option<ProposalStatus>> = feed
-            .activities
-            .iter()
-            .map(|activity| activity.proposal_status)
-            .collect();
-        statuses.sort_by_key(|status| status.map(ProposalStatus::as_str));
-        assert_eq!(
-            statuses,
-            [Some(ProposalStatus::Writing), Some(ProposalStatus::Written)]
-        );
     }
 
     #[tokio::test]
@@ -4523,8 +3650,8 @@ pub mod tests {
         assert!(app.update_note(&note.id, "   ").await.is_err());
     }
 
-    #[test]
-    fn opens_an_empty_chat_and_refuses_what_cannot_be_sent() {
+    #[tokio::test]
+    async fn opens_an_empty_chat_and_refuses_what_cannot_be_sent() {
         let (app, _) = app();
         let chat = app.start_chat().unwrap();
 
@@ -4538,15 +3665,15 @@ pub mod tests {
             ..Writing::default()
         };
         assert_eq!(
-            app.send(&chat.id, writing("   ")).unwrap_err().0,
+            app.send(&chat.id, writing("   ")).await.unwrap_err().0,
             "write something to send"
         );
-        assert!(app.send("nope", writing("Hi")).is_err());
+        assert!(app.send("nope", writing("Hi")).await.is_err());
         let revise = Writing {
             proposal_id: Some("nope".to_string()),
             ..writing("Revise it")
         };
-        assert!(app.send(&chat.id, revise).is_err());
+        assert!(app.send(&chat.id, revise).await.is_err());
         // An image Claude cannot read is refused before the message is kept.
         let drawing = Writing {
             images: vec![Sent {
@@ -4555,7 +3682,13 @@ pub mod tests {
             }],
             ..writing("What is this?")
         };
-        assert!(app.send(&chat.id, drawing).unwrap_err().0.contains("svg"));
+        assert!(
+            app.send(&chat.id, drawing)
+                .await
+                .unwrap_err()
+                .0
+                .contains("svg")
+        );
         assert!(app.chat(&chat.id).unwrap().unwrap().messages.is_empty());
         assert!(app.message_image("nope").is_err());
         assert!(
@@ -4566,40 +3699,5 @@ pub mod tests {
         );
         assert!(app.delete_chat(&chat.id).unwrap());
         assert_eq!(app.chat(&chat.id).unwrap().map(|view| view.chat), None);
-    }
-
-    #[test]
-    fn describes_a_proposal_in_full_for_the_agent() {
-        let (app, ids) = with_proposals();
-
-        let context = app.proposal_context(&ids[0]).unwrap();
-
-        assert!(context.starts_with(&format!("The proposal I mean (id {})", ids[0])));
-        assert!(context.contains("\"choices\""));
-        assert!(context.contains("\"activity\""));
-        assert!(context.contains("Congrats!"));
-        assert!(context.contains("\"leadNotes\": []"));
-    }
-
-    // Quiet until a comment is on its way to LinkedIn, and again once it is published.
-    #[tokio::test]
-    async fn is_quiet_unless_a_comment_is_being_sent() {
-        let (app, ids) = with_proposals();
-        assert!(app.is_quiet());
-
-        reply_due(&app, &ids[0], "Well said!", 0);
-        let comment = app
-            .db
-            .schedules()
-            .claim(&ids[0], Part::Comment)
-            .unwrap()
-            .unwrap();
-        assert!(!app.is_quiet());
-
-        app.db
-            .proposals()
-            .sent(&comment, Some("urn"), 6_000)
-            .unwrap();
-        assert!(app.is_quiet());
     }
 }

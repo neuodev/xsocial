@@ -87,7 +87,7 @@ pub struct Person {
 ///   "by": { "name": "Jane Doe", "url": "https://www.linkedin.com/in/jane-doe" },
 ///   "byLead": true, "madeAt": 1791000000000, "createdAt": 1791000000500 }
 /// ```
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Response {
     pub id: String,

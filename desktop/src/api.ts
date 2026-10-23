@@ -819,7 +819,7 @@ export const BACKUP_TABLES = [
 export type BackupTable = (typeof BACKUP_TABLES)[number];
 
 // Work under way the backup lets finish before it copies (src-tauri/src/backup.rs, `Busy`).
-export const BACKUP_WAITS = ["run", "writer", "publisher", "chat"] as const;
+export const BACKUP_WAITS = ["run", "writer", "chat"] as const;
 
 export type BackupWait = (typeof BACKUP_WAITS)[number];
 

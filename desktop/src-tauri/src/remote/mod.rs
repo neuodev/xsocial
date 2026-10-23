@@ -8,11 +8,14 @@
 //! `GET /v1/orgs/<org>/leads`. A 401 forgets the session, as every call to the API does, so the
 //! window then shows the user signed out.
 
+pub mod analytics;
 pub mod collection;
+pub mod engagements;
 pub mod leads;
 pub mod notes;
 pub mod proposals;
 pub mod review;
+pub mod schedules;
 pub mod settings;
 pub mod tags;
 

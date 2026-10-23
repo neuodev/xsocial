@@ -46,7 +46,6 @@ use crate::models::settings::{Effort, ImportanceLevels, Model};
 use crate::models::tags::Tag;
 use crate::page::{self, Page, Within};
 use crate::profile::Profile;
-use crate::publora::Connection as Linkedin;
 use crate::research::{Plan, Researched, Within as Period};
 use crate::search;
 use crate::state::{
@@ -56,6 +55,7 @@ use crate::state::{
 };
 use crate::updates::Update;
 use crate::{channel, ipc, knowledge};
+use xsocial_core::publora::Connection as Linkedin;
 
 /// What the instructions tell Claude about the app, sent when a client connects.
 pub const INSTRUCTIONS: &str = "Xsocial monitors LinkedIn leads. The user keeps a list of leads \
@@ -999,6 +999,7 @@ impl Server {
     ) -> Result<Json<Profile>, String> {
         self.state
             .lead_profile(&args.lead_id)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1013,6 +1014,7 @@ impl Server {
         let limit = args.limit.unwrap_or(50).clamp(1, MAX_PAGE);
         self.state
             .lead_activities(&args.lead_id, args.cursor.as_deref(), limit)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1138,6 +1140,7 @@ impl Server {
         };
         self.state
             .feed(&query, page_size(args.limit))
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1152,6 +1155,7 @@ impl Server {
         let lead_ids = args.lead_ids.unwrap_or_default();
         self.state
             .count_feed(args.kind, &lead_ids)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1166,6 +1170,7 @@ impl Server {
         match self
             .state
             .activity_raw(&args.activity_id)
+            .await
             .map_err(message)?
         {
             Some(item) => Ok(Json(Item { item })),
@@ -1283,7 +1288,10 @@ impl Server {
         &self,
         Parameters(args): Parameters<PubloraKeyArgs>,
     ) -> Result<Json<Done>, String> {
-        self.state.set_publora_key(&args.key).map_err(message)?;
+        self.state
+            .set_publora_key(&args.key)
+            .await
+            .map_err(message)?;
         Ok(done(
             "Saved. Choose the LinkedIn account to comment as with set_publora_platform.",
         ))
@@ -1440,6 +1448,7 @@ impl Server {
     ) -> Result<Json<ActivityCard>, String> {
         self.state
             .set_activity_importance(&args.activity_id, args.importance)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1453,6 +1462,7 @@ impl Server {
     ) -> Result<Json<ActivityCard>, String> {
         self.state
             .set_activity_tags(&args.activity_id, &args.tags)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1640,7 +1650,10 @@ impl Server {
         &self,
         Parameters(args): Parameters<CommentsArgs>,
     ) -> Result<Json<Done>, String> {
-        self.state.set_auto_react(args.enabled).map_err(message)?;
+        self.state
+            .set_auto_react(args.enabled)
+            .await
+            .map_err(message)?;
         Ok(done("Saved."))
     }
 
@@ -1651,7 +1664,10 @@ impl Server {
         &self,
         Parameters(args): Parameters<CommentsArgs>,
     ) -> Result<Json<Done>, String> {
-        self.state.set_auto_repost(args.enabled).map_err(message)?;
+        self.state
+            .set_auto_repost(args.enabled)
+            .await
+            .map_err(message)?;
         Ok(done("Saved."))
     }
 
@@ -1684,7 +1700,10 @@ impl Server {
         &self,
         Parameters(args): Parameters<CommentsArgs>,
     ) -> Result<Json<Done>, String> {
-        self.state.set_scheduling(args.enabled).map_err(message)?;
+        self.state
+            .set_scheduling(args.enabled)
+            .await
+            .map_err(message)?;
         Ok(done("Saved."))
     }
 
@@ -1709,7 +1728,10 @@ impl Server {
         &self,
         Parameters(args): Parameters<CommentsArgs>,
     ) -> Result<Json<Done>, String> {
-        self.state.set_advanced(args.enabled).map_err(message)?;
+        self.state
+            .set_advanced(args.enabled)
+            .await
+            .map_err(message)?;
         Ok(done("Saved."))
     }
 
@@ -1755,7 +1777,10 @@ impl Server {
         &self,
         Parameters(args): Parameters<DailyLimitArgs>,
     ) -> Result<Json<Done>, String> {
-        self.state.set_daily_limit(args.limit).map_err(message)?;
+        self.state
+            .set_daily_limit(args.limit)
+            .await
+            .map_err(message)?;
         Ok(done("Saved."))
     }
 
@@ -1819,6 +1844,7 @@ impl Server {
     ) -> Result<Json<ActivityCard>, String> {
         self.state
             .record_engagement(&args.activity_id, args.made, EngagementSource::Claude)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1830,7 +1856,11 @@ impl Server {
         &self,
         Parameters(args): Parameters<ActivityItemArgs>,
     ) -> Result<Json<Engagements>, String> {
-        let engagements = self.state.engagements(&args.activity_id).map_err(message)?;
+        let engagements = self
+            .state
+            .engagements(&args.activity_id)
+            .await
+            .map_err(message)?;
         Ok(Json(Engagements { engagements }))
     }
 
@@ -1844,6 +1874,7 @@ impl Server {
         let activities = self
             .state
             .complete_replies(&args.replies)
+            .await
             .map_err(message)?;
         Ok(Json(Recorded { activities }))
     }
@@ -1948,7 +1979,11 @@ impl Server {
         &self,
         Parameters(args): Parameters<ActivityItemArgs>,
     ) -> Result<Json<Responses>, String> {
-        let responses = self.state.responses(&args.activity_id).map_err(message)?;
+        let responses = self
+            .state
+            .responses(&args.activity_id)
+            .await
+            .map_err(message)?;
         Ok(Json(Responses { responses }))
     }
 
@@ -1961,6 +1996,7 @@ impl Server {
     ) -> Result<Json<Done>, String> {
         self.state
             .delete_engagement(&args.engagement_id)
+            .await
             .map_err(message)?;
         Ok(Json(Done {
             message: "Deleted.".to_string(),
@@ -1981,6 +2017,7 @@ impl Server {
                 args.cursor.as_deref(),
                 page_size(args.limit),
             )
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1999,6 +2036,7 @@ impl Server {
                 args.cursor.as_deref(),
                 page_size(args.limit),
             )
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -2012,6 +2050,7 @@ impl Server {
     ) -> Result<Json<ActivityCard>, String> {
         self.state
             .snooze_activity(&args.activity_id)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -2025,6 +2064,7 @@ impl Server {
     ) -> Result<Json<ActivityCard>, String> {
         self.state
             .wake_activity(&args.activity_id)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -2033,7 +2073,7 @@ impl Server {
         description = "How many lead activities wait for the user's review: `total`, and `byImportance` at each level (`high`, `medium` with those not ranked yet, `low`), which add up to it; as review lists them with `importance`; and how many the user `snoozed` until later (list_snoozed), in none of those. The same as get_status's `toReview`, for the Chrome extension's panel, which shows them as To review's tabs."
     )]
     async fn count_to_review(&self) -> Result<Json<ToReview>, String> {
-        self.state.to_review().map(Json).map_err(message)
+        self.state.to_review().await.map(Json).map_err(message)
     }
 
     #[tool(
@@ -2046,6 +2086,7 @@ impl Server {
         let activities = self
             .state
             .activities_for_comments(&args.comment_urns)
+            .await
             .map_err(message)?;
         Ok(Json(Review { activities }))
     }
@@ -2059,6 +2100,7 @@ impl Server {
     ) -> Result<Json<ActivityCard>, String> {
         self.state
             .settle_activity(&args.activity_id)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -2087,6 +2129,7 @@ impl Server {
         let limit = args.limit.unwrap_or(50).clamp(1, MAX_PAGE);
         self.state
             .schedules(&args.statuses, args.cursor.as_deref(), limit)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -2100,6 +2143,7 @@ impl Server {
     ) -> Result<Json<Done>, String> {
         self.state
             .retry_schedule(&args.schedule_id)
+            .await
             .map_err(message)?;
         Ok(Json(Done {
             message: "Scheduled again.".to_string(),
@@ -2115,6 +2159,7 @@ impl Server {
     ) -> Result<Json<Done>, String> {
         self.state
             .cancel_schedule(&args.schedule_id)
+            .await
             .map_err(message)?;
         Ok(Json(Done {
             message: "Cancelled.".to_string(),
@@ -2134,6 +2179,7 @@ impl Server {
         let activities = self
             .state
             .record_by_hand_on_activity(args.kind, &args.linkedin_id, args.made)
+            .await
             .map_err(message)?;
         Ok(Json(Recorded { activities }))
     }
@@ -2145,7 +2191,11 @@ impl Server {
         &self,
         Parameters(notified): Parameters<Notified>,
     ) -> Result<Json<Recorded>, String> {
-        let activities = self.state.record_response(notified).map_err(message)?;
+        let activities = self
+            .state
+            .record_response(notified)
+            .await
+            .map_err(message)?;
         Ok(Json(Recorded { activities }))
     }
 
@@ -2384,6 +2434,7 @@ impl Server {
                     images: args.images,
                 },
             )
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -2903,16 +2954,31 @@ mod tests {
     // recorded too, and the reply's fields sit beside the others.
     #[tokio::test]
     async fn records_and_lists_a_response_through_the_tools() {
-        let (state, _) = app();
-        let post = crate::state::tests::janes_post(&state);
+        use crate::models::activities::Kind as ActivityKind;
+        use crate::models::engagements::ByHand;
+
+        let (state, _) = crate::state::tests::cloud_with_proposals().await;
+        // The user replied to jane's comment "a" on Acme's post 9, as the extension saw it.
+        let replied = state
+            .record_by_hand_on_activity(
+                ActivityKind::Comment,
+                "a",
+                ByHand::Comment {
+                    text: "Well said, Jane!".to_string(),
+                    urn: Some("urn:li:comment:(activity:9,9001)".to_string()),
+                },
+            )
+            .await
+            .unwrap();
+        let post = replied[0].activity.id.clone();
         let server = Server::new(Arc::new(state));
         let notified: Notified = serde_json::from_value(serde_json::json!({
-            "commentUrn": "urn:li:comment:(activity:7515,9001)",
+            "commentUrn": "urn:li:comment:(activity:9,9001)",
             "commentText": "Well said, Jane!",
             "response": {
                 "part": "reply",
                 "text": "Thanks!",
-                "urn": "urn:li:comment:(activity:7515,9002)"
+                "urn": "urn:li:comment:(activity:9,9002)"
             },
             "by": { "name": "Jane", "url": "https://www.linkedin.com/in/jane/" },
             "madeAt": 5000
@@ -2938,7 +3004,7 @@ mod tests {
                 "engagementId": comment.id,
                 "part": "reply",
                 "text": "Thanks!",
-                "urn": "urn:li:comment:(activity:7515,9002)",
+                "urn": "urn:li:comment:(activity:9,9002)",
                 "by": { "name": "Jane", "url": "https://www.linkedin.com/in/jane" },
                 "byLead": true,
                 "madeAt": 5000,
@@ -2949,7 +3015,7 @@ mod tests {
 
     #[tokio::test]
     async fn caps_a_page_of_activity() {
-        let (state, _) = app();
+        let (state, _) = cloud_app().await;
         let server = Server::new(Arc::new(state));
 
         let Json(page) = server

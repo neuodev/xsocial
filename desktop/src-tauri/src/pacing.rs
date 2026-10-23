@@ -4,7 +4,7 @@
 
 use uuid::Uuid;
 
-pub use xsocial_core::pacing::{Day, day_of, may_publish, slot};
+pub use xsocial_core::pacing::{Day, slot};
 
 /// A random number from 0 to 1, from the operating system's randomness (through a random
 /// UUID, which the app already depends on, rather than adding a crate for one number).
