@@ -2,8 +2,11 @@
 //! and putting profiles on the blacklist and taking them off (docs/cloud.md, §2). Every route
 //! enters the org first (orgs.rs, `enter`): a 404 for anyone outside it.
 //!
-//! Whoever adds a lead owns it; a member removes their own leads, an admin anyone's. Any member
-//! may blacklist a profile, which takes it off the list of leads whoever owns it.
+//! A new lead goes to the member the org's settings name for new leads (`defaultOwnerId`), or,
+//! with none (or one no longer in the org), to whoever adds it. Its owner is whose review queue
+//! its activities go to and whose desktop writes its proposals; an admin reassigns leads, one or
+//! many at once (`PUT …/leads/owner`). A member removes their own leads, an admin anyone's. Any
+//! member may blacklist a profile, which takes it off the list of leads whoever owns it.
 //!
 //! ```json
 //! POST /v1/orgs/<org>/leads   { "text": "linkedin.com/in/jane-doe, not-a-profile" }
@@ -63,6 +66,21 @@ struct ToRemove {
 #[serde(deny_unknown_fields)]
 struct ToBlacklist {
     text: String,
+}
+
+/// `PUT /v1/orgs/<org>/leads/owner`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToAssign {
+    /// Each a lead's id, or its profile in any form.
+    leads: Vec<String>,
+    /// The member they go to.
+    owner: String,
+}
+
+#[derive(Serialize)]
+struct Assigned {
+    assigned: usize,
 }
 
 /// What adding did: the leads on the list now, in the order given; what was not a profile; and
@@ -167,9 +185,10 @@ pub async fn show(
     Ok(http::json(200, &lead)?)
 }
 
-/// `POST /v1/orgs/<org>/leads`: adds the profiles in `text` as the user's leads, but those
-/// blacklisted, and fills in what the pages they came from showed of them (`details`). One on
-/// the list already stays whoever's it is; one removed comes back.
+/// `POST /v1/orgs/<org>/leads`: adds the profiles in `text` as the leads of the org's default
+/// owner, or the user's ([`owner_of_new`]), but those blacklisted, and fills in what the pages
+/// they came from showed of them (`details`). One on the list already stays whoever's it is;
+/// one removed comes back, its owner as it was.
 pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
     let body: NewLeads = http::body(request).await?;
@@ -190,8 +209,9 @@ pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Re
         }
     }
 
+    let owner = owner_of_new(call, org, &entered).await?;
     let db = call.db.leads();
-    let mut leads = db.add_all(org, &entered.user, &new, call.now).await?;
+    let mut leads = db.add_all(org, &owner, &new, call.now).await?;
     let seen = details(&body.details, &leads);
     if !seen.is_empty() {
         db.remember_all(org, &seen, call.now).await?;
@@ -222,20 +242,44 @@ pub async fn remove(
         return Err(too_many());
     }
 
-    // A profile in any form names its lead; anything else is taken as an id.
-    let (mut ids, mut urls) = (Vec::new(), Vec::new());
-    for lead in body.leads {
-        match canonical_url(&lead) {
-            Some(url) => urls.push(url),
-            None => ids.push(lead),
-        }
-    }
+    let (ids, urls) = named(body.leads);
     let removed = call
         .db
         .leads()
         .remove(org, &ids, &urls, owner_unless_admin(&entered), call.now)
         .await?;
     Ok(http::json(200, &Removed { removed })?)
+}
+
+/// `PUT /v1/orgs/<org>/leads/owner`: gives leads, each named by its id or its profile, to the
+/// member `owner`, for the org's admins; their activities, the review of them and the writing of
+/// their proposals go with them. How many changed hands: a lead off the list, or the member's
+/// already, does not. A 400 for an owner who is no member of the org, or more than 500 leads.
+pub async fn assign(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    if entered.role != Role::Admin {
+        return Err(Refusal::new(403, "Only an org's admins can do this."));
+    }
+    let body: ToAssign = http::body(request).await?;
+    if body.leads.len() > MAX_ENTRIES {
+        return Err(too_many());
+    }
+    if call.db.members().role(org, &body.owner).await?.is_none() {
+        return Err(Refusal::bad_request(
+            "Leads can only go to a member of this org.",
+        ));
+    }
+    let (ids, urls) = named(body.leads);
+    let assigned = call
+        .db
+        .leads()
+        .assign(org, &ids, &urls, &body.owner, call.now)
+        .await?;
+    Ok(http::json(200, &Assigned { assigned })?)
 }
 
 /// `GET /v1/orgs/<org>/blacklist`: the blacklisted profiles, the latest first.
@@ -367,6 +411,32 @@ fn details(seen: &[Seen], added: &[Lead]) -> Vec<Details> {
                 })
         })
         .collect()
+}
+
+/// The leads `leads` name, as ids and as canonical profiles: a profile in any form names its
+/// lead; anything else is taken as an id. `["linkedin.com/in/Jane", "a1b2"]` →
+/// `(["a1b2"], ["https://www.linkedin.com/in/jane"])`.
+fn named(leads: Vec<String>) -> (Vec<String>, Vec<String>) {
+    let (mut ids, mut urls) = (Vec::new(), Vec::new());
+    for lead in leads {
+        match canonical_url(&lead) {
+            Some(url) => urls.push(url),
+            None => ids.push(lead),
+        }
+    }
+    (ids, urls)
+}
+
+/// Who the leads the user adds go to: the member the org's settings name for new leads, while
+/// they are in the org; else the user.
+async fn owner_of_new(call: &Call<'_>, org: &str, entered: &Entered) -> Result<String, Refusal> {
+    let default = call.db.settings().org(org).await?.default_owner_id;
+    if let Some(owner) = default
+        && call.db.members().role(org, &owner).await?.is_some()
+    {
+        return Ok(owner);
+    }
+    Ok(entered.user.clone())
 }
 
 /// Whose leads the user may remove: their own, or as an admin, anyone's (`None`).

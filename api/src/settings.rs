@@ -6,6 +6,7 @@
 //! ```text
 //! GET /v1/orgs/<org>/settings                  { "runBudgetCents": 100, …, "secrets": { "apifyToken": "apify_api_4b…NoP6", … } }
 //! PUT /v1/orgs/<org>/settings                  { "collectComments": true }              (admins)
+//! PUT /v1/orgs/<org>/settings                  { "defaultOwnerId": "<user>" }  new leads go to them (admins)
 //! PUT /v1/orgs/<org>/secrets/apify-token       { "value": "apify_api_…" }               (admins)
 //! GET /v1/orgs/<org>/secrets/apify-token       the whole token, for a desktop to run a collection
 //! GET /v1/orgs/<org>/me/settings
@@ -69,6 +70,9 @@ struct OrgChange {
     /// All three levels at once, each trimmed; an empty or missing one clears that level's.
     #[serde(default)]
     importance: Option<ImportanceLevels>,
+    /// The member the org's new leads go to; `null` for whoever adds them.
+    #[serde(default, deserialize_with = "change")]
+    default_owner_id: Change<String>,
 }
 
 /// `PUT /v1/orgs/<org>/me/settings`.
@@ -142,7 +146,8 @@ pub async fn org(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Re
 }
 
 /// `PUT /v1/orgs/<org>/settings`: changes the org's settings, for its admins. A 400 for a run
-/// budget out of $0.10 to $50.00, or a level of importance over 1,000 characters.
+/// budget out of $0.10 to $50.00, a level of importance over 1,000 characters, or a default
+/// owner who is no member of the org.
 pub async fn set_org(
     org: &str,
     request: &mut Request,
@@ -180,6 +185,16 @@ pub async fn set_org(
             )));
         }
         settings.importance = levels;
+    }
+    if let Some(owner) = change.default_owner_id {
+        if let Some(owner) = &owner
+            && call.db.members().role(org, owner).await?.is_none()
+        {
+            return Err(Refusal::bad_request(
+                "New leads can only go to a member of this org.",
+            ));
+        }
+        settings.default_owner_id = owner;
     }
     call.db.settings().set_org(org, &settings, call.now).await?;
     org_view(call, org).await

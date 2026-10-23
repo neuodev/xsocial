@@ -47,6 +47,8 @@ const HOST = channelFor(import.meta.env.MODE).host;
 // What the app knows about a lead; mirrors `Lead` in src-tauri/src/models/leads.rs.
 export const LeadSchema = z.strictObject({
 	id: z.string(),
+	// The member who owns it, by user id.
+	ownerId: z.string(),
 	linkedinUrl: z.string(),
 	// Null until a scrape names them.
 	name: z.string().nullable(),

@@ -119,6 +119,9 @@ export type Effort = (typeof EFFORTS)[number];
 
 export const LeadSchema = z.strictObject({
 	id: z.string(),
+	// The member who owns it, by user id: whose review its activities go to and whose desktop
+	// writes its proposals.
+	ownerId: z.string(),
 	linkedinUrl: z.string(),
 	name: z.string().nullable(),
 	// Their LinkedIn profile picture; the link expires after a few weeks, so it may not load.
@@ -340,6 +343,8 @@ const StatusSchema = z.strictObject({
 	effort: z.enum(EFFORTS),
 	// What one run may spend on Apify, in US cents: 100 for $1.00.
 	runBudgetCents: z.int(),
+	// The member the org's new leads go to, by user id; null for whoever adds them.
+	defaultOwnerId: z.string().nullable(),
 	// The saved Publora API key with its middle hidden; null when none is saved. The key itself
 	// never reaches the window.
 	publoraKeyHint: z.string().nullable(),
@@ -958,6 +963,8 @@ export const api = {
 	removeLead: (id: string) => call(z.boolean(), "remove_lead", { id }),
 	// How many of the leads were removed.
 	removeLeads: (ids: string[]) => call(z.int(), "remove_leads", { ids }),
+	// Gives leads to a member (admins only); how many changed hands.
+	assignLeads: (leads: { ids: string[]; owner: string }) => call(z.int(), "assign_leads", leads),
 	// The posts saved as refs from the extension's panel, the latest saved first.
 	refs: () => call(z.array(RefSchema), "refs"),
 	// A blank note, or null, takes it off.
@@ -992,6 +999,8 @@ export const api = {
 	coverage: (days: number) => call(CoverageSchema, "coverage", { days }),
 	analytics: (days: number) => call(AnalyticsSchema, "analytics", { days }),
 	setCollectComments: (enabled: boolean) => call(z.null(), "set_collect_comments", { enabled }),
+	// The member new leads go to (admins only); null for whoever adds them.
+	setDefaultOwner: (owner: string | null) => call(z.null(), "set_default_owner", { owner }),
 	// Turning one off also drops what it planned and has not done yet.
 	setAutoReact: (enabled: boolean) => call(z.null(), "set_auto_react", { enabled }),
 	setAutoRepost: (enabled: boolean) => call(z.null(), "set_auto_repost", { enabled }),

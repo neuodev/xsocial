@@ -471,6 +471,85 @@ impl Raw for As<'_> {
     }
 }
 
+/// An admin gives leads, several at once, to a member, whose review and writing they go to; a
+/// member may not, nor give them to someone outside the org.
+fn gives_leads_to_a_member_several_at_once(test: &Test) {
+    let (jane, omar) = (test.person("jane"), test.person("omar"));
+    let org = test.by(&jane).org("Acme");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
+    assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
+    let added = test.by(&jane).add(&org, &format!("{JANE_DOE} {OMAR}"));
+    let ids: Vec<String> = added["leads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|lead| text(&lead["id"]))
+        .collect();
+    let path = format!("/v1/orgs/{org}/leads/owner");
+
+    let given = test
+        .by(&jane)
+        .put(&path, json!({ "leads": ids, "owner": omar.id }));
+    let again = test
+        .by(&jane)
+        .put(&path, json!({ "leads": [JANE_DOE], "owner": omar.id }));
+    let by_member = test
+        .by(&omar)
+        .put(&path, json!({ "leads": [OMAR], "owner": jane.id }));
+    let outside = test
+        .by(&jane)
+        .put(&path, json!({ "leads": [OMAR], "owner": "someone-else" }));
+
+    assert_eq!(given.body, json!({ "assigned": 2 }), "{given:?}");
+    assert_eq!(again.body, json!({ "assigned": 0 }), "theirs already");
+    assert_eq!(by_member.status, StatusCode::FORBIDDEN);
+    assert_eq!(outside.status, StatusCode::BAD_REQUEST);
+    let (_, page) = test.by(&jane).page(&org, "");
+    let owners: Vec<&Value> = page["leads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|lead| &lead["ownerId"])
+        .collect();
+    assert_eq!(owners, [&json!(omar.id), &json!(omar.id)]);
+}
+
+/// With a member named for new leads, whoever adds a lead, it is theirs; once they leave the
+/// org, or the setting is cleared, a lead is its adder's again. Only an admin names them, and
+/// only a member of the org.
+fn gives_new_leads_to_the_member_the_org_names(test: &Test) {
+    let (jane, omar) = (test.person("jane"), test.person("omar"));
+    let org = test.by(&jane).org("Acme");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
+    assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
+    let settings = format!("/v1/orgs/{org}/settings");
+    let owner_of = |answer: &Value| text(&answer["leads"][0]["ownerId"]);
+
+    let named = test
+        .by(&jane)
+        .put(&settings, json!({ "defaultOwnerId": omar.id }));
+    let by_member = test
+        .by(&omar)
+        .put(&settings, json!({ "defaultOwnerId": null }));
+    let outside = test
+        .by(&jane)
+        .put(&settings, json!({ "defaultOwnerId": "someone-else" }));
+
+    assert_eq!(named.body["defaultOwnerId"], json!(omar.id), "{named:?}");
+    assert_eq!(by_member.status, StatusCode::FORBIDDEN);
+    assert_eq!(outside.status, StatusCode::BAD_REQUEST);
+    assert_eq!(owner_of(&test.by(&jane).add(&org, JANE_DOE)), omar.id);
+    let removed = test
+        .by(&jane)
+        .delete(&format!("/v1/orgs/{org}/members/{}", omar.id));
+    assert_eq!(removed.status, StatusCode::NO_CONTENT, "{removed:?}");
+    assert_eq!(owner_of(&test.by(&jane).add(&org, OMAR)), jane.id);
+    let cleared = test
+        .by(&jane)
+        .put(&settings, json!({ "defaultOwnerId": null }));
+    assert_eq!(cleared.body["defaultOwnerId"], Value::Null);
+}
+
 fn main() {
     support::people::run(
         2,
@@ -490,6 +569,8 @@ fn main() {
             refuses_a_blank_note_or_one_on_no_lead,
             keeps_each_orgs_leads_apart,
             hides_an_orgs_data_from_those_outside_it,
+            gives_leads_to_a_member_several_at_once,
+            gives_new_leads_to_the_member_the_org_names,
         ],
     );
 }

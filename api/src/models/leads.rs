@@ -381,6 +381,37 @@ impl Leads<'_> {
             .collect())
     }
 
+    /// Gives `owner` at `now` `org`'s leads on the list whose id is one of `ids` or whose profile
+    /// is one of `urls`; how many changed hands (one already theirs does not).
+    pub async fn assign(
+        &self,
+        org: &str,
+        ids: &[String],
+        urls: &[String],
+        owner: &str,
+        now: i64,
+    ) -> worker::Result<usize> {
+        let (ids, urls) = (json(ids)?, json(urls)?);
+        let result = self
+            .db
+            .statement(
+                "UPDATE leads SET owner_id = ?4, updated_at = ?5
+                 WHERE org_id = ?1 AND removed_at IS NULL AND owner_id <> ?4
+                   AND (id IN (SELECT value FROM json_each(?2))
+                        OR linkedin_url IN (SELECT value FROM json_each(?3)))",
+                &[
+                    D1Type::Text(org),
+                    D1Type::Text(&ids),
+                    D1Type::Text(&urls),
+                    D1Type::Text(owner),
+                    ms(now),
+                ],
+            )?
+            .run()
+            .await?;
+        changes(&result)
+    }
+
     /// Takes off `org`'s list at `now` its leads whose id is one of `ids` or whose profile is one
     /// of `urls`, only those `owner` owns when given (a member removes their own; an admin,
     /// anyone's); how many were on it.

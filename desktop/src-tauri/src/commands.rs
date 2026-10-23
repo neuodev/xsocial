@@ -273,6 +273,17 @@ pub async fn remove_leads(state: State<'_, Arc<AppState>>, ids: Vec<String>) -> 
     state.remove_leads(&ids).await
 }
 
+/// Gives the leads picked on the Leads screen to the member `owner` (admins only); returns how
+/// many changed hands.
+#[tauri::command]
+pub async fn assign_leads(
+    state: State<'_, Arc<AppState>>,
+    ids: Vec<String>,
+    owner: String,
+) -> Result<usize> {
+    state.assign_leads(&ids, &owner).await
+}
+
 /// The refs, the latest saved first, for the Refs screen. The window saves none: the extension's
 /// panel does, beside the page that shows the post.
 #[tauri::command]
@@ -426,6 +437,15 @@ pub async fn costs(state: State<'_, Arc<AppState>>) -> Result<Costs> {
 #[tauri::command]
 pub async fn set_collect_comments(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<()> {
     state.set_collect_comments(enabled).await
+}
+
+/// Names the member the org's new leads go to (admins only); none gives each to whoever adds it.
+#[tauri::command]
+pub async fn set_default_owner(
+    state: State<'_, Arc<AppState>>,
+    owner: Option<String>,
+) -> Result<()> {
+    state.set_default_owner(owner.as_deref()).await
 }
 
 /// Turns reacting on its own to the posts Xsocial suggests reacting to on or off.

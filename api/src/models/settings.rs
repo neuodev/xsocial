@@ -27,16 +27,20 @@ pub struct OrgSettings {
     pub auto_run_since: Option<i64>,
     /// What each level of importance means.
     pub importance: ImportanceLevels,
+    /// The member the org's new leads go to, whoever adds them; `None` for whoever adds them.
+    pub default_owner_id: Option<String>,
 }
 
 impl Default for OrgSettings {
-    /// A new org's: a $1.00 run budget, posts alone, the automatic runs on, no level described.
+    /// A new org's: a $1.00 run budget, posts alone, the automatic runs on, no level described,
+    /// and each new lead its adder's.
     fn default() -> Self {
         Self {
             run_budget_cents: DEFAULT_RUN_BUDGET_CENTS,
             collect_comments: false,
             auto_run_since: Some(0),
             importance: ImportanceLevels::default(),
+            default_owner_id: None,
         }
     }
 }
@@ -123,6 +127,7 @@ struct OrgRow {
     importance_high: Option<String>,
     importance_medium: Option<String>,
     importance_low: Option<String>,
+    default_owner_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -153,7 +158,8 @@ impl Settings<'_> {
             .statement(
                 "SELECT run_budget_cents AS runBudgetCents, collect_comments AS collectComments,
                         auto_run_since AS autoRunSince, importance_high AS importanceHigh,
-                        importance_medium AS importanceMedium, importance_low AS importanceLow
+                        importance_medium AS importanceMedium, importance_low AS importanceLow,
+                        default_owner_id AS defaultOwnerId
                  FROM org_settings WHERE org_id = ?1",
                 &[D1Type::Text(org)],
             )?
@@ -168,6 +174,7 @@ impl Settings<'_> {
                 medium: row.importance_medium,
                 low: row.importance_low,
             },
+            default_owner_id: row.default_owner_id,
         }))
     }
 
@@ -179,8 +186,8 @@ impl Settings<'_> {
             .statement(
                 "INSERT INTO org_settings (org_id, run_budget_cents, collect_comments,
                                            auto_run_since, importance_high, importance_medium,
-                                           importance_low, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                                           importance_low, default_owner_id, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
                  ON CONFLICT (org_id) DO UPDATE SET
                      run_budget_cents = excluded.run_budget_cents,
                      collect_comments = excluded.collect_comments,
@@ -188,6 +195,7 @@ impl Settings<'_> {
                      importance_high = excluded.importance_high,
                      importance_medium = excluded.importance_medium,
                      importance_low = excluded.importance_low,
+                     default_owner_id = excluded.default_owner_id,
                      updated_at = excluded.updated_at",
                 &[
                     D1Type::Text(org),
@@ -197,6 +205,7 @@ impl Settings<'_> {
                     optional(importance.high.as_deref()),
                     optional(importance.medium.as_deref()),
                     optional(importance.low.as_deref()),
+                    optional(settings.default_owner_id.as_deref()),
                     ms(now),
                 ],
             )?

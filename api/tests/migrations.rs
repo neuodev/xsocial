@@ -1175,6 +1175,23 @@ fn keeps_an_orgs_settings_within_their_bounds() {
 }
 
 #[test]
+fn gives_new_leads_only_to_someone_who_has_an_account() {
+    let db = with_jane_at_acme();
+    let name = |owner: &str| {
+        db.execute(
+            "INSERT INTO org_settings (org_id, run_budget_cents, collect_comments,
+                                       default_owner_id, updated_at)
+             VALUES ('acme', 100, 0, ?1, 1)
+             ON CONFLICT (org_id) DO UPDATE SET default_owner_id = ?1",
+            [owner],
+        )
+    };
+
+    assert!(name("jane").is_ok());
+    assert!(name("nobody").is_err(), "no such user");
+}
+
+#[test]
 fn keeps_only_the_two_secrets_of_an_org() {
     let db = with_jane_at_acme();
     let set = |name: &str| {

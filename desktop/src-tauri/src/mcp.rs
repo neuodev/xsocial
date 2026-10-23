@@ -198,6 +198,22 @@ pub struct RemoveLeadsArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AssignLeadsArgs {
+    /// The leads, each by id or by LinkedIn profile URL in any form.
+    pub leads: Vec<String>,
+    /// The member they go to, by user id (list_org_members).
+    pub owner: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DefaultOwnerArgs {
+    /// The member new leads go to, by user id (list_org_members); null for whoever adds them.
+    pub owner: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ActivityArgs {
     /// Only this kind: "post" or "comment". Every kind when left out.
     pub kind: Option<Kind>,
@@ -709,6 +725,13 @@ pub struct RemovedCount {
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
+pub struct AssignedCount {
+    /// How many leads changed hands; one the member owned already, or matching no lead on the
+    /// list, counts for nothing.
+    pub assigned: usize,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
 pub struct Item {
     /// Everything the Apify actor returned for the activity: engagement counts, images, the
     /// author's headline, the post it was on.
@@ -1123,6 +1146,21 @@ impl Server {
             .await
             .map_err(message)?;
         Ok(Json(RemovedCount { removed }))
+    }
+
+    #[tool(
+        description = "Gives leads, each by id or profile URL, to a member of the org (`owner`, a user id from list_org_members), for the org's admins only. A lead's owner is whose review its activities go to and whose desktop writes its proposals, in their voice. Returns how many changed hands. Only when the user asks."
+    )]
+    async fn assign_leads(
+        &self,
+        Parameters(args): Parameters<AssignLeadsArgs>,
+    ) -> Result<Json<AssignedCount>, String> {
+        let assigned = self
+            .state
+            .assign_leads(&args.leads, &args.owner)
+            .await
+            .map_err(message)?;
+        Ok(Json(AssignedCount { assigned }))
     }
 
     #[tool(
@@ -1647,6 +1685,20 @@ impl Server {
     ) -> Result<Json<Done>, String> {
         self.state
             .set_collect_comments(args.enabled)
+            .await
+            .map_err(message)?;
+        Ok(done("Saved."))
+    }
+
+    #[tool(
+        description = "Names the member the org's new leads go to, whoever adds them (`owner`, a user id from list_org_members), or null for each to go to whoever adds it; for the org's admins only. get_status shows it as `defaultOwnerId`. Only when the user asks."
+    )]
+    async fn set_default_owner(
+        &self,
+        Parameters(args): Parameters<DefaultOwnerArgs>,
+    ) -> Result<Json<Done>, String> {
+        self.state
+            .set_default_owner(args.owner.as_deref())
             .await
             .map_err(message)?;
         Ok(done("Saved."))

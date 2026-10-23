@@ -263,6 +263,8 @@ pub struct Status {
     pub collect_comments: bool,
     /// What one run may spend on Apify, in US cents: 100 for $1.00.
     pub run_budget_cents: u32,
+    /// The member the org's new leads go to, by their user id; null for whoever adds them.
+    pub default_owner_id: Option<String>,
     /// The saved Publora API key with its middle hidden; null when none is saved, in which case
     /// what is scheduled waits in the queue. The key itself is never sent.
     pub publora_key_hint: Option<String>,
@@ -1085,6 +1087,14 @@ impl AppState {
         Ok(removed)
     }
 
+    /// Gives leads (ids or profiles) to the member `owner`, as an admin: their review and the
+    /// writing of their proposals go to them. How many changed hands.
+    pub async fn assign_leads(&self, leads: &[String], owner: &str) -> Result<usize, Error> {
+        let assigned = self.account.remote()?.assign_leads(leads, owner).await?;
+        self.changed_leads();
+        Ok(assigned)
+    }
+
     pub async fn feed(&self, query: &FeedQuery, limit: u32) -> Result<FeedPage, Error> {
         self.account.remote()?.feed(query, limit).await
     }
@@ -1156,6 +1166,7 @@ impl AppState {
             model: engine.model,
             effort: engine.effort,
             run_budget_cents: org.run_budget_cents,
+            default_owner_id: org.default_owner_id,
             publora_key_hint: org.secrets.publora_key,
             publora_platform: member.publora_platform,
             writing: remote.count_proposals(ProposalStatus::Writing).await?,
@@ -1363,6 +1374,13 @@ impl AppState {
     /// Turns collecting the leads' comments on or off, from the next run on.
     pub async fn set_collect_comments(&self, enabled: bool) -> Result<(), Error> {
         self.change_org_settings(json!({ "collectComments": enabled }))
+            .await
+    }
+
+    /// Names the member the org's new leads go to, whoever adds them (admins only); `None` gives
+    /// each new lead to whoever adds it.
+    pub async fn set_default_owner(&self, owner: Option<&str>) -> Result<(), Error> {
+        self.change_org_settings(json!({ "defaultOwnerId": owner }))
             .await
     }
 
@@ -2653,6 +2671,55 @@ pub mod tests {
         );
         assert!(!app.remove_lead("linkedin.com/in/nobody").await.unwrap());
         assert!(app.leads().await.unwrap().is_empty());
+    }
+
+    // Jane, an admin, names Omar for the org's new leads: the lead she adds is his, and Status
+    // says who they go to. She gives it back to herself with another, by id or URL: only the one
+    // that was his changes hands.
+    #[tokio::test]
+    async fn gives_leads_to_the_member_named_for_them_and_to_whom_an_admin_picks() {
+        let test = crate::remote::tests::Test::new();
+        let jane = test.admin("jane").await;
+        test.member(&jane, "omar", crate::cloud::Role::Member).await;
+        let org = jane.remote().unwrap().org().to_string();
+        let (app, _) = app_of(jane);
+        let members = app.org_members(&org).await.unwrap();
+        let id_of = |name: &str| {
+            let email = test.email(name);
+            members
+                .iter()
+                .find(|member| member.email == email)
+                .map(|member| member.user_id.clone())
+                .unwrap()
+        };
+        let (jane_id, omar_id) = (id_of("jane"), id_of("omar"));
+        app.add_leads("linkedin.com/in/sam").await.unwrap();
+
+        app.set_default_owner(Some(&omar_id)).await.unwrap();
+        let added = app.add_leads("linkedin.com/in/lina").await.unwrap();
+        let assigned = app
+            .assign_leads(
+                &[
+                    added.leads[0].id.clone(),
+                    "https://www.linkedin.com/in/sam".to_string(),
+                ],
+                &jane_id,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(added.leads[0].owner_id, omar_id);
+        assert_eq!(assigned, 1, "Sam was Jane's already");
+        let status = app.status(1).await.unwrap();
+        assert_eq!(status.default_owner_id, Some(omar_id));
+        let owners: Vec<String> = app
+            .leads()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|lead| lead.owner_id)
+            .collect();
+        assert_eq!(owners, [jane_id.clone(), jane_id]);
     }
 
     // Several at once, by id or URL, the window told once: unknown names and a lead named twice

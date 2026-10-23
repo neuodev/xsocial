@@ -6,6 +6,7 @@ import { settled } from "@/panel/lookup";
 
 const lead: Lead = {
 	id: "1",
+	ownerId: "omar",
 	linkedinUrl: "https://www.linkedin.com/in/jane-doe",
 	name: "Jane Doe",
 	pictureUrl: null,

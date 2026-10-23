@@ -5,6 +5,7 @@ import { allToggled, pickedAmong, toggled } from "@/components/leads/filter";
 
 const lead = (id: string, name: string | null, slug: string): Lead => ({
 	id,
+	ownerId: "omar",
 	linkedinUrl: `https://www.linkedin.com/in/${slug}`,
 	name,
 	pictureUrl: null,

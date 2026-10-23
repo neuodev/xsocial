@@ -768,6 +768,7 @@ mod tests {
             .collect();
         let lead = Lead {
             id: "jane".to_string(),
+            owner_id: "omar".to_string(),
             linkedin_url: "https://www.linkedin.com/in/jane".to_string(),
             name: None,
             picture_url: None,

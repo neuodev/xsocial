@@ -43,8 +43,9 @@ org:
 - **Each lead has an owner**, one member of the org. The lead's activities go straight to its
   owner: they show in the owner's review queue, their proposals are written by the owner's
   desktop in the owner's voice (the owner's instructions and knowledge), and their engagements
-  are scheduled on the owner's LinkedIn account. A lead's owner is whoever added it; an admin
-  can reassign it, and its activities follow it.
+  are scheduled on the owner's LinkedIn account. A lead's owner is whoever added it, or the
+  member the org names for its new leads; an admin can reassign it, and its activities follow
+  it.
 - **Each member owns** their engagements, schedules and the responses to them, their profile
   views, their settings (instructions, model, effort, daily limit, auto-react, auto-repost,
   scheduling, time zone), which of the org's Publora connections is theirs, their knowledge
@@ -364,8 +365,12 @@ keeps its local database through stage 9. Stage 10 switches it over and ships wi
     - 10g: the desktop keeps a WebSocket to its org (`changes.rs`).
     - 10h: the local queries nothing runs any more are gone. `rusqlite` stays for the import's
       copy, and for what stays on the device: launch at login and the knowledge folders.
-11. **Lead owners.** Assigning and reassigning leads in the window and the extension, and each
-    member's queue showing only their leads.
+11. **Lead owners.** Each member's review, writing and proposals were their own leads' from
+    stage 7. An admin gives leads to a member, many at once (`PUT /v1/orgs/<org>/leads/owner`;
+    the Leads screen's "Assign to…" on the leads picked, each row showing its owner's avatar),
+    and names the member the org's new leads go to, whoever adds them (`defaultOwnerId` in the
+    org's settings; "New leads go to" in Settings, Org). With none named, or one no longer in the
+    org, a lead is its adder's.
 
 ## 7. Open questions
 

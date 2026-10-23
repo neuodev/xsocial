@@ -519,6 +519,7 @@ mod tests {
     fn jane() -> Lead {
         Lead {
             id: "jane".to_string(),
+            owner_id: "omar".to_string(),
             linkedin_url: "https://www.linkedin.com/in/jane-doe".to_string(),
             name: None,
             picture_url: None,

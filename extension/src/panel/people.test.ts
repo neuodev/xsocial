@@ -23,6 +23,7 @@ const person = (slug: string): Person => ({
 
 const lead = (slug: string): Lead => ({
 	id: slug,
+	ownerId: "omar",
 	linkedinUrl: `https://www.linkedin.com/in/${slug}`,
 	name: null,
 	pictureUrl: null,

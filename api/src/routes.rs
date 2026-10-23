@@ -29,6 +29,7 @@
 //! GET    /v1/orgs/<org>/leads/all             every lead on the list
 //! GET    /v1/orgs/<org>/leads/find            the lead of a profile (?profile=)
 //! POST   /v1/orgs/<org>/leads/remove          remove leads             (one's own, or admins)
+//! PUT    /v1/orgs/<org>/leads/owner           give leads to a member   (admins)
 //! GET    /v1/orgs/<org>/leads/<id>            one lead
 //! GET    /v1/orgs/<org>/leads/<id>/notes      a lead's notes
 //! POST   /v1/orgs/<org>/leads/<id>/notes      write a note on it
@@ -193,6 +194,7 @@ pub enum Route<'a> {
     AddLeads(&'a str),
     FindLead(&'a str),
     RemoveLeads(&'a str),
+    AssignLeads(&'a str),
     Lead { org: &'a str, lead: &'a str },
     Notes { org: &'a str, lead: &'a str },
     AddNote { org: &'a str, lead: &'a str },
@@ -389,6 +391,7 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         // Before `leads/<id>`: no lead's id is "find" or "remove".
         ["v1", "orgs", org, "leads", "find"] => to(&[(Method::Get, Route::FindLead(org))]),
         ["v1", "orgs", org, "leads", "remove"] => to(&[(Method::Post, Route::RemoveLeads(org))]),
+        ["v1", "orgs", org, "leads", "owner"] => to(&[(Method::Put, Route::AssignLeads(org))]),
         ["v1", "orgs", org, "leads", "all"] => to(&[(Method::Get, Route::AllLeads(org))]),
         ["v1", "orgs", org, "leads", lead] => to(&[(Method::Get, Route::Lead { org, lead })]),
         ["v1", "orgs", org, "leads", lead, "notes"] => to(&[
@@ -803,6 +806,11 @@ mod tests {
                 Method::Post,
                 "/v1/orgs/o/leads/remove",
                 Route::RemoveLeads("o"),
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/leads/owner",
+                Route::AssignLeads("o"),
             ),
             (
                 Method::Get,

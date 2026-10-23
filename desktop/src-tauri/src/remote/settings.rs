@@ -22,6 +22,8 @@ pub struct OrgSettings {
     /// When the automatic runs were last turned on (0 for always); `None` while they are off.
     pub auto_run_since: Option<i64>,
     pub importance: ImportanceLevels,
+    /// The member the org's new leads go to, whoever adds them; `None` for whoever adds them.
+    pub default_owner_id: Option<String>,
     /// The secrets, only as hints: "apify_api_4b…NoP6", or `None` when not set.
     pub secrets: Hints,
 }

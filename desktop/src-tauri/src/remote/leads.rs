@@ -44,6 +44,11 @@ struct Removed {
 }
 
 #[derive(Deserialize)]
+struct Assigned {
+    assigned: usize,
+}
+
+#[derive(Deserialize)]
 struct Blacklist {
     blacklisted: Vec<Blocked>,
 }
@@ -111,6 +116,20 @@ impl Remote {
             removed += answer.removed;
         }
         Ok(removed)
+    }
+
+    /// Gives the leads `names`, each an id or a profile in any form, to the member `owner`,
+    /// [`MAX_ENTRIES`] at a time, as an admin; how many changed hands (one theirs already, or off
+    /// the list, does not).
+    pub async fn assign_leads(&self, names: &[String], owner: &str) -> Result<usize, Error> {
+        let mut assigned = 0;
+        for chunk in names.chunks(MAX_ENTRIES) {
+            let answer: Assigned = self
+                .put("/leads/owner", json!({ "leads": chunk, "owner": owner }))
+                .await?;
+            assigned += answer.assigned;
+        }
+        Ok(assigned)
     }
 
     /// The profiles never to add as leads, the latest first.

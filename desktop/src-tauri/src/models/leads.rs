@@ -9,6 +9,10 @@ pub use xsocial_core::leads::canonical_url;
 #[serde(rename_all = "camelCase")]
 pub struct Lead {
     pub id: String,
+    /// The member who owns it, by their user id: whose review its activities go to and whose
+    /// desktop writes its proposals. Its adder, or the member the org gives new leads to, until
+    /// an admin gives it to another.
+    pub owner_id: String,
     /// Always canonical: see [`canonical_url`].
     pub linkedin_url: String,
     /// Null until the page they were added from, or a scrape, names them.
