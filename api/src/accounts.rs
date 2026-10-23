@@ -1,13 +1,18 @@
-//! The account actions (routes.rs): creating an account with an invitation code, signing in and
-//! out, the user's sessions, and changing one's password (docs/cloud.md, §3).
+//! The account actions (routes.rs): reading an invitation's code, creating an account with it,
+//! signing in and out, the user's sessions, and changing one's password (docs/cloud.md, §3).
 //!
-//! Bodies and answers are JSON, their fields camelCase. Signing in and creating an account
-//! answer the session's token, the only time it is ever sent:
+//! Bodies and answers are JSON, their fields camelCase. An invitation is made out to one email,
+//! so creating an account takes only its code and a password: the code is read first, to show
+//! whom it is for and what it joins, then used. Signing in and creating an account answer the
+//! session's token, the only time it is ever sent:
 //!
 //! ```json
-//! POST /v1/sessions   { "email": "jane@example.com", "password": "…", "device": "Jane's Mac" }
-//! 201                 { "token": "q3Z…", "user": { "id": "…", "email": "jane@example.com" },
-//!                       "orgId": null }
+//! POST /v1/invitations/lookup  { "code": "04821" }
+//! 200                          { "email": "jane@example.com", "org": { "id": "…", "name": "Acme" },
+//!                                "role": "member", "hasAccount": false }
+//! POST /v1/accounts            { "code": "04821", "password": "…", "device": "Jane's Mac" }
+//! 201                          { "token": "q3Z…", "user": { "id": "…", "email": "jane@example.com" },
+//!                                "orgId": "…" }
 //! ```
 
 use serde::{Deserialize, Serialize};
@@ -17,19 +22,46 @@ use crate::Call;
 use crate::auth;
 use crate::http::{self, Refusal};
 use crate::models::invitations::{Invitation, Standing};
+use crate::models::members::Role;
 use crate::models::sessions::Listed;
-use crate::models::throttles::{email_key, ip_key};
+use crate::models::throttles::{code_key, email_key, ip_key};
 use crate::models::users::NewUser;
 use crate::{email, password, random, secrets, throttle};
 
-/// `POST /v1/accounts`.
+/// `POST /v1/accounts`: the account's email is its invitation's.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NewAccount {
     code: String,
-    email: String,
     password: String,
     device: String,
+}
+
+/// `POST /v1/invitations/lookup`, and `POST /v1/invitations/accept` (orgs.rs).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Code {
+    pub code: String,
+}
+
+/// What an open invitation's code is for, as its holder sees it before using it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Lookup {
+    /// Whom it is for: the account it creates, or the one that may accept it.
+    email: String,
+    /// The org it joins; `None` for an account invitation, whose holder creates their own.
+    org: Option<OrgNamed>,
+    role: Option<Role>,
+    /// Whether `email` already has an account: then its holder signs in and joins, rather than
+    /// creating one.
+    has_account: bool,
+}
+
+#[derive(Serialize)]
+struct OrgNamed {
+    id: String,
+    name: String,
 }
 
 /// `POST /v1/sessions`.
@@ -79,16 +111,40 @@ struct SessionItem {
     current: bool,
 }
 
-/// `POST /v1/accounts`: creates an account with an invitation's code, makes it a member of the
-/// invitation's org if it has one, and signs it in. The invitation is used up.
+/// `POST /v1/invitations/lookup`: what an open invitation's code is for, with no session: whom it
+/// is for, the org it joins, and whether that email has an account yet. A code no invitation has
+/// counts against the asker's IP, as a guess (throttle.rs, `CODE_LIMIT`).
+pub async fn lookup(request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
+    let body: Code = http::body(request).await?;
+    let invitation = open_invitation(call, &body.code).await?;
+    let has_account = call.db.users().by_email(&invitation.email).await?.is_some();
+    let org = invitation
+        .org_id
+        .zip(invitation.org_name)
+        .map(|(id, name)| OrgNamed { id, name });
+    Ok(http::json(
+        200,
+        &Lookup {
+            email: invitation.email,
+            org,
+            role: invitation.role,
+            has_account,
+        },
+    )?)
+}
+
+/// `POST /v1/accounts`: creates the account an invitation is made out to, with its email and the
+/// password given, makes it a member of the invitation's org if it has one, and signs it in. The
+/// invitation is used up. An email that already has an account is a 409: its owner signs in and
+/// accepts the code instead (`POST /v1/invitations/accept`).
 pub async fn create(request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     let body: NewAccount = http::body(request).await?;
-    let email = clean_email(&body.email)?;
     password::check(&body.password).map_err(|problem| Refusal::bad_request(problem.message()))?;
     let device = device_name(&body.device)?;
-    let code_hash = secrets::hash(body.code.trim());
 
-    let invitation = open_invitation(call, &code_hash).await?;
+    let invitation = open_invitation(call, &body.code).await?;
+    let code_hash = secrets::hash(body.code.trim());
+    let email = invitation.email.clone();
     if call.db.users().by_email(&email).await?.is_some() {
         return Err(email_taken());
     }
@@ -280,7 +336,7 @@ pub async fn change_password(request: &mut Request, call: &Call<'_>) -> Result<R
 // --- What the actions share -----------------------------------------------------------------
 
 /// `text` as an email address, or a 400.
-fn clean_email(text: &str) -> Result<String, Refusal> {
+pub fn clean_email(text: &str) -> Result<String, Refusal> {
     email::clean(text)
         .ok_or_else(|| Refusal::bad_request("This doesn't look like an email address."))
 }
@@ -297,19 +353,32 @@ fn device_name(text: &str) -> Result<String, Refusal> {
     Ok(name.to_string())
 }
 
-/// The invitation whose code hashes to `code_hash`, if it can still be used, or why not.
-pub async fn open_invitation(call: &Call<'_>, code_hash: &str) -> Result<Invitation, Refusal> {
+/// The invitation `code` opens, if it can still be used, or why not. A code no invitation has
+/// counts as a guess against the asker's IP, and once there have been too many, any code waits
+/// (a 429), whether it is right or not.
+pub async fn open_invitation(call: &Call<'_>, code: &str) -> Result<Invitation, Refusal> {
+    let keys: Vec<(String, i64)> = call
+        .ip
+        .as_deref()
+        .map(|ip| (code_key(ip), throttle::CODE_LIMIT))
+        .into_iter()
+        .collect();
+    hold_back(call, &keys).await?;
+    match invitation(call, &secrets::hash(code.trim())).await {
+        Err(refusal) if refusal.status == 404 => Err(failed(call, &keys, refusal).await?),
+        found => found,
+    }
+}
+
+/// The invitation whose code hashes to `code_hash`, if it can still be used, or why not; with no
+/// throttle, for a code already let through.
+async fn invitation(call: &Call<'_>, code_hash: &str) -> Result<Invitation, Refusal> {
     let invitation = call
         .db
         .invitations()
-        .by_code(code_hash)
+        .by_code(code_hash, call.now)
         .await?
-        .ok_or_else(|| {
-            Refusal::new(
-                404,
-                "No invitation has this code. Check it was copied whole.",
-            )
-        })?;
+        .ok_or_else(|| Refusal::new(404, "No invitation has this code. Check all 5 digits."))?;
     unusable(&invitation, call.now).map_or(Ok(invitation), Err)
 }
 
@@ -327,14 +396,14 @@ fn unusable(invitation: &Invitation, now: i64) -> Option<Refusal> {
 fn email_taken() -> Refusal {
     Refusal::new(
         409,
-        "An account with this email already exists. Sign in instead.",
+        "An account with this email already exists. Sign in, then accept the code.",
     )
 }
 
 /// Why creating an account failed after its checks passed: someone used the invitation, or took
 /// the email, in between; or, if neither, a failure of our own.
 async fn lost_race(call: &Call<'_>, code_hash: &str, email: &str, error: worker::Error) -> Refusal {
-    if let Err(refusal) = open_invitation(call, code_hash).await {
+    if let Err(refusal) = invitation(call, code_hash).await {
         return refusal;
     }
     match call.db.users().by_email(email).await {

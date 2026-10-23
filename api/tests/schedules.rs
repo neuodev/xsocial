@@ -234,7 +234,7 @@ fn keeps_each_members_schedules_their_own(test: &Test) {
     );
     let id = text(&scheduled.body["schedules"][0]["id"]);
     let omar = test.person("omar");
-    let code = test.by(&jane).invite(&org, "member");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
     assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
 
     let theirs = test.by(&omar).schedule(

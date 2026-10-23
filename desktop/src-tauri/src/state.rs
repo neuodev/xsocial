@@ -20,7 +20,7 @@ use crate::apify::Apify;
 use crate::assistant::{Assistant, Busy};
 use crate::backup::{self, Backup};
 use crate::budget::{self, ResearchDay, RunSpend};
-use crate::cloud::{Invitation, Made, Member, Role as OrgRole, Session};
+use crate::cloud::{Invitation, Invited, Made, Member, Role as OrgRole, Session};
 use crate::coverage::{self, BudgetCoverage};
 use crate::db::{self, Database};
 use crate::engagement::{self, Revision};
@@ -659,14 +659,15 @@ impl AppState {
         Ok(signed)
     }
 
-    /// Creates an account with an invitation `code`, signed in.
-    pub async fn create_account(
-        &self,
-        code: &str,
-        email: &str,
-        password: &str,
-    ) -> Result<Signed, Error> {
-        let signed = self.account.create_account(code, email, password).await?;
+    /// What the invitation `code` is for: whom, and which org, if any.
+    pub async fn look_up_invitation(&self, code: &str) -> Result<Invited, Error> {
+        self.account.look_up_invitation(code).await
+    }
+
+    /// Accepts the invitation `code` with `password`, signed in: creates the account it is made
+    /// out to, or signs in to it, and joins its org, if it has one.
+    pub async fn accept_invitation(&self, code: &str, password: &str) -> Result<Signed, Error> {
+        let signed = self.account.accept_invitation(code, password).await?;
         self.after_sign_in();
         Ok(signed)
     }
@@ -791,9 +792,10 @@ impl AppState {
         Ok(())
     }
 
-    /// Makes an invitation to `org` with `role`, and its code, for the admin to pass on.
-    pub async fn invite(&self, org: &str, role: OrgRole) -> Result<Made, Error> {
-        let made = self.account.invite(org, role).await?;
+    /// Makes an invitation to `org` for `email` with `role`, and its code, for the admin to pass
+    /// on.
+    pub async fn invite(&self, org: &str, email: &str, role: OrgRole) -> Result<Made, Error> {
+        let made = self.account.invite(org, email, role).await?;
         (self.notify)();
         Ok(made)
     }

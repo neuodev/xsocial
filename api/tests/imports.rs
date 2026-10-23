@@ -371,7 +371,7 @@ fn merges_into_what_the_org_has_already(test: &Test) {
     );
     assert_eq!(tag.status, StatusCode::CREATED, "{tag:?}");
     let jane = test.person("jane");
-    let code = test.by(&omar).invite(&org, "member");
+    let code = test.by(&omar).invite(&org, &test.email("jane"), "member");
     assert_eq!(test.by(&jane).join(&code).status, StatusCode::OK);
     let local = Local { n: test.n };
     let import = test.by(&jane).import(&org, "Jane's Mac");
@@ -480,7 +480,7 @@ fn imports_into_a_second_org_apart_from_the_first(test: &Test) {
     assert_eq!(feed[0]["tags"], json!(["Hiring"]));
 
     let omar = test.person("omar");
-    let code = test.by(&jane).invite(&first, "member");
+    let code = test.by(&jane).invite(&first, &test.email("omar"), "member");
     assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
     assert_eq!(
         test.by(&omar)

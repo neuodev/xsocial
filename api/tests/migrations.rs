@@ -11,15 +11,31 @@ use rusqlite::{Connection, params};
 /// A fresh database with every migration applied, in the order of their file names
 /// (0001_accounts.sql, 0002_…), as `wrangler d1 migrations apply` does.
 fn database() -> Connection {
+    let db = empty();
+    migrate(&db, |_| true);
+    db
+}
+
+/// An empty database, with foreign keys on.
+fn empty() -> Connection {
     let db = Connection::open_in_memory().expect("an in-memory database opens");
     db.pragma_update(None, "foreign_keys", true)
         .expect("foreign keys turn on");
+    db
+}
 
+/// Applies to `db`, in order, the migrations whose file name `pick` takes.
+fn migrate(db: &Connection, pick: impl Fn(&str) -> bool) {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
     let mut files: Vec<_> = fs::read_dir(&folder)
         .expect("migrations/ is readable")
         .map(|entry| entry.expect("a migration is readable").path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "sql"))
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(&pick)
+        })
         .collect();
     files.sort();
 
@@ -28,7 +44,6 @@ fn database() -> Connection {
         db.execute_batch(&sql)
             .unwrap_or_else(|error| panic!("{} fails: {error}", file.display()));
     }
-    db
 }
 
 /// A well-formed Argon2id hash, as the API stores one (the salt and hash are made up).
@@ -268,7 +283,7 @@ fn removes_an_orgs_members_with_it() {
 
 // --- invitations ---------------------------------------------------------------------------
 
-/// Adds an invitation, its code's hash made of `digit`, open for a week from 1.
+/// Adds an invitation for omar, its code's hash made of `digit`, open for a week from 1.
 fn invite(
     db: &Connection,
     digit: char,
@@ -277,8 +292,9 @@ fn invite(
     created_by: Option<&str>,
 ) -> rusqlite::Result<usize> {
     db.execute(
-        "INSERT INTO invitations (id, code_hash, org_id, role, created_by, created_at, expires_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, 1, 604800001)",
+        "INSERT INTO invitations (id, code_hash, email, org_id, role, created_by, created_at,
+                                  expires_at)
+         VALUES (?1, ?2, 'omar@example.com', ?3, ?4, ?5, 1, 604800001)",
         params![digit.to_string(), digest(digit), org, role, created_by],
     )
 }
@@ -309,16 +325,67 @@ fn makes_an_account_invitation_with_no_org_role_or_maker() {
 }
 
 #[test]
-fn gives_each_code_one_invitation() {
+fn keeps_the_accepted_invitations_through_0012_with_who_accepted_them() {
+    let db = empty();
+    migrate(&db, |name| name < "0012");
+    add_user(&db, "jane", "jane@example.com").unwrap();
+    db.execute_batch(&format!(
+        "INSERT INTO invitations (id, code_hash, created_at, expires_at, accepted_by, accepted_at)
+         VALUES ('used', '{}', 1, 2, 'jane', 1);
+         INSERT INTO invitations (id, code_hash, created_at, expires_at)
+         VALUES ('open', '{}', 1, 2);
+         INSERT INTO throttles (key, failures, failed_at) VALUES ('ip:203.0.113.7', 3, 1);",
+        digest('a'),
+        digest('b')
+    ))
+    .unwrap();
+
+    migrate(&db, |name| name >= "0012");
+
+    let kept: Vec<(String, String)> = db
+        .prepare("SELECT id, email FROM invitations")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(kept, [("used".into(), "jane@example.com".into())]);
+    assert_eq!(count(&db, "throttles"), 1);
+}
+
+#[test]
+fn lets_a_code_come_round_again() {
     let db = with_jane_at_acme();
     invite(&db, 'a', None, None, None).unwrap();
 
     let again = db.execute(
-        "INSERT INTO invitations (id, code_hash, created_at, expires_at) VALUES ('z', ?1, 1, 2)",
+        "INSERT INTO invitations (id, code_hash, email, created_at, expires_at)
+         VALUES ('z', ?1, 'lina@example.com', 1, 2)",
         [digest('a')],
     );
 
-    assert!(again.is_err());
+    assert!(
+        again.is_ok(),
+        "the API keeps open codes apart, not the schema"
+    );
+}
+
+#[test]
+fn makes_an_invitation_out_to_one_trimmed_lower_cased_email() {
+    let db = with_jane_at_acme();
+    let invite = |id: &str, email: Option<&str>| {
+        db.execute(
+            "INSERT INTO invitations (id, code_hash, email, created_at, expires_at)
+             VALUES (?1, ?2, ?3, 1, 2)",
+            params![id, digest('b'), email],
+        )
+    };
+
+    assert!(invite("1", Some("omar@example.com")).is_ok());
+    assert!(invite("2", None).is_err());
+    assert!(invite("3", Some("Omar@example.com")).is_err());
+    assert!(invite("4", Some(" omar@example.com")).is_err());
+    assert!(invite("5", Some("omar")).is_err());
 }
 
 #[test]
@@ -367,7 +434,7 @@ fn removes_an_orgs_invitations_with_it() {
 // --- throttles -----------------------------------------------------------------------------
 
 #[test]
-fn throttles_an_email_address_or_an_ip() {
+fn throttles_an_email_address_an_ip_or_its_codes() {
     let db = database();
     let add = |key: &str| {
         db.execute(
@@ -378,6 +445,7 @@ fn throttles_an_email_address_or_an_ip() {
 
     assert!(add("email:jane@example.com").is_ok());
     assert!(add("ip:203.0.113.7").is_ok());
+    assert!(add("code:203.0.113.7").is_ok());
     assert!(add("email:").is_err());
     assert!(add("jane@example.com").is_err());
 }

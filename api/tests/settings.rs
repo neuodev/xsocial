@@ -18,7 +18,7 @@ fn jane_and_omar(test: &Test) -> (Person, Person, String) {
     let jane = test.person("jane");
     let omar = test.person("omar");
     let org = test.by(&jane).org("Acme");
-    let code = test.by(&jane).invite(&org, "member");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
     assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
     (jane, omar, org)
 }

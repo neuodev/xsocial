@@ -82,7 +82,7 @@ fn tells_every_member_when_something_changes(test: &Test) {
     let jane = test.person("jane");
     let org = test.by(&jane).org("Acme");
     let omar = test.person("omar");
-    let code = test.by(&jane).invite(&org, "member");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
     assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
     let lina = test.person("lina");
     let theirs = test.by(&lina).org("Globex");

@@ -19,7 +19,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::account::{Signed, Standing};
 // A member's role in an org, renamed apart from a chat message's.
-use crate::cloud::{Invitation, Made, Member, Role as OrgRole, Session};
+use crate::cloud::{Invitation, Invited, Made, Member, Role as OrgRole, Session};
 use crate::extension::Versions;
 use crate::knowledge;
 use crate::mcp::{self, Connection};
@@ -883,15 +883,21 @@ pub async fn sign_in(
     state.sign_in(&email, &password).await
 }
 
-/// Creates an account with an invitation code, signed in.
+/// What an invitation code is for: whom, and which org, if any.
 #[tauri::command]
-pub async fn create_account(
+pub async fn look_up_invitation(state: State<'_, Arc<AppState>>, code: String) -> Result<Invited> {
+    state.look_up_invitation(&code).await
+}
+
+/// Accepts an invitation code with a password, signed in: creates its account, or signs in to
+/// it, and joins its org, if it has one.
+#[tauri::command]
+pub async fn accept_invitation(
     state: State<'_, Arc<AppState>>,
     code: String,
-    email: String,
     password: String,
 ) -> Result<Signed> {
-    state.create_account(&code, &email, &password).await
+    state.accept_invitation(&code, &password).await
 }
 
 #[tauri::command]
@@ -943,8 +949,13 @@ pub async fn remove_member(
 
 /// Makes an invitation to the org, and its code, shown this once for the admin to pass on.
 #[tauri::command]
-pub async fn invite(state: State<'_, Arc<AppState>>, org: String, role: OrgRole) -> Result<Made> {
-    state.invite(&org, role).await
+pub async fn invite(
+    state: State<'_, Arc<AppState>>,
+    org: String,
+    email: String,
+    role: OrgRole,
+) -> Result<Made> {
+    state.invite(&org, &email, role).await
 }
 
 #[tauri::command]

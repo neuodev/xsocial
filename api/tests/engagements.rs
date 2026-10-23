@@ -207,7 +207,7 @@ fn keeps_each_members_engagements_their_own(test: &Test) {
     let (jane, org, _) = jane_collected(test);
     let omar = test.person("omar");
     let lina = test.person("lina");
-    let code = test.by(&jane).invite(&org, "member");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
     assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
     let post = test.by(&jane).activity_id(&org, "p1");
     let like = json!({ "part": "reaction", "reaction": "like" });

@@ -230,7 +230,7 @@ fn stores_an_activity_once_and_refreshes_its_counts(test: &Test) {
 fn runs_one_run_of_an_org_at_a_time(test: &Test) {
     let (jane, omar) = (test.person("jane"), test.person("omar"));
     let org = test.by(&jane).org("Acme");
-    let code = test.by(&jane).invite(&org, "member");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
     test.by(&omar).join(&code);
     let run = test.by(&jane).run(&org, json!({}));
 
@@ -350,7 +350,7 @@ fn ends_a_run_partial_and_fails_what_is_left(test: &Test) {
 fn keeps_a_run_to_the_member_who_started_it(test: &Test) {
     let (jane, omar) = (test.person("jane"), test.person("omar"));
     let org = test.by(&jane).org("Acme");
-    let code = test.by(&jane).invite(&org, "admin");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "admin");
     test.by(&omar).join(&code);
     let lead = test.by(&jane).lead(&org);
     let run = test.by(&jane).run(&org, json!({}));

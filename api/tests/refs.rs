@@ -34,7 +34,7 @@ fn saves_notes_and_removes_a_ref(test: &Test) {
     let jane = test.person("jane");
     let omar = test.person("omar");
     let org = test.by(&jane).org("Acme");
-    let code = test.by(&jane).invite(&org, "member");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
     assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
     const FIRST: &str = "urn:li:activity:7517177661505503232";
     const SECOND: &str = "urn:li:ugcPost:7515394705287716864";

@@ -78,7 +78,7 @@ fn adds_leads_owned_by_whoever_adds_them(test: &Test) {
 fn adds_a_profile_once_and_brings_a_removed_one_back(test: &Test) {
     let (jane, omar) = (test.person("jane"), test.person("omar"));
     let org = test.by(&jane).org("Acme");
-    let code = test.by(&jane).invite(&org, "member");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
     test.by(&omar).join(&code);
 
     let first = test.by(&jane).add(&org, JANE_DOE)["leads"][0].clone();
@@ -191,7 +191,7 @@ fn finds_a_lead_by_any_form_of_its_profile(test: &Test) {
 fn lets_a_member_remove_their_own_leads_and_an_admin_anyones(test: &Test) {
     let (jane, omar) = (test.person("jane"), test.person("omar"));
     let org = test.by(&jane).org("Acme");
-    let code = test.by(&jane).invite(&org, "member");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
     test.by(&omar).join(&code);
     let janes = text(&test.by(&jane).add(&org, JANE_DOE)["leads"][0]["id"]);
     test.by(&omar).add(&org, OMAR);
@@ -337,7 +337,7 @@ fn refuses_a_tag_named_twice_or_badly(test: &Test) {
 fn writes_notes_that_only_their_author_changes(test: &Test) {
     let (jane, omar) = (test.person("jane"), test.person("omar"));
     let org = test.by(&jane).org("Acme");
-    let code = test.by(&jane).invite(&org, "member");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
     test.by(&omar).join(&code);
     let lead = text(&test.by(&jane).add(&org, JANE_DOE)["leads"][0]["id"]);
     let path = format!("/v1/orgs/{org}/leads/{lead}/notes");

@@ -885,20 +885,23 @@ const MemberSchema = z.strictObject({
 
 export type Member = z.infer<typeof MemberSchema>;
 
-// An invitation just made (cloud.rs, `Made`), with its code: the only time the code is seen.
+// An invitation just made (cloud.rs, `Made`), with its code (5 digits): the only time the code
+// is seen. `email` is whom it is for; no other account can use it.
 const MadeSchema = z.strictObject({
 	id: z.string(),
 	code: z.string(),
+	email: z.string(),
 	role: z.enum(ORG_ROLES),
 	expiresAt: z.int(),
 });
 
 export type Made = z.infer<typeof MadeSchema>;
 
-// One of an org's open invitations, without its code (cloud.rs, `Invitation`); `createdBy` is
-// the email of the admin who made it.
+// One of an org's open invitations, without its code (cloud.rs, `Invitation`): `email` is whom
+// it is for, `createdBy` the email of the admin who made it.
 const InvitationSchema = z.strictObject({
 	id: z.string(),
+	email: z.string(),
 	role: z.enum(ORG_ROLES),
 	createdBy: z.string(),
 	createdAt: z.int(),
@@ -906,6 +909,18 @@ const InvitationSchema = z.strictObject({
 });
 
 export type Invitation = z.infer<typeof InvitationSchema>;
+
+// What an invitation's code is for, read before it is used (cloud.rs, `Invited`): whom it is for,
+// the org it joins (null for an account invitation, whose holder creates their own org), and
+// whether that email has an account already, which its holder then signs in to.
+const InvitedSchema = z.strictObject({
+	email: z.string(),
+	org: z.strictObject({ id: z.string(), name: z.string() }).nullable(),
+	role: z.enum(ORG_ROLES).nullable(),
+	hasAccount: z.boolean(),
+});
+
+export type Invited = z.infer<typeof InvitedSchema>;
 
 // Calls a command and parses its answer. A command that fails rejects with its message. An
 // answer that does not fit its schema means the window and the native side are out of step (an
@@ -1106,9 +1121,12 @@ export const api = {
 	backUp: () => call(z.null(), "back_up"),
 	signIn: (credentials: { email: string; password: string }) =>
 		call(SignedSchema, "sign_in", credentials),
-	// With an invitation code; an org's code also makes the user a member of it, worked in.
-	createAccount: (account: { code: string; email: string; password: string }) =>
-		call(SignedSchema, "create_account", account),
+	// What an invitation code is for, before it is used: whom, and which org.
+	lookUpInvitation: (code: string) => call(InvitedSchema, "look_up_invitation", { code }),
+	// Accepts an invitation code with a password, signed in: creates the account it is made out
+	// to, or signs in to it; an org's code also makes the user a member of it, worked in.
+	acceptInvitation: (invitation: { code: string; password: string }) =>
+		call(SignedSchema, "accept_invitation", invitation),
 	// Signs this device out even when the server can't be reached.
 	signOut: () => call(z.null(), "sign_out"),
 	// Works in another of the user's orgs, on this device.
@@ -1125,7 +1143,8 @@ export const api = {
 	// would leave the org without an admin.
 	removeMember: (member: { org: string; user: string }) => call(z.null(), "remove_member", member),
 	// Admins only. The code it answers is shown this once, for the admin to pass on.
-	invite: (invitation: { org: string; role: OrgRole }) => call(MadeSchema, "invite", invitation),
+	invite: (invitation: { org: string; email: string; role: OrgRole }) =>
+		call(MadeSchema, "invite", invitation),
 	orgInvitations: (org: string) => call(z.array(InvitationSchema), "org_invitations", { org }),
 	revokeInvitation: (invitation: { org: string; id: string }) =>
 		call(z.null(), "revoke_invitation", invitation),

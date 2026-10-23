@@ -1,6 +1,6 @@
 //! People for the tests on orgs and their data (tests/orgs.rs, tests/leads.rs): each test has
-//! its own number `n` and makes its accounts with the invitations seeded for it
-//! ("account-n-jane", …), each a person ("jane-n@example.com", …) who makes their own orgs, so
+//! its own number `n` and makes its accounts with the invitations seeded for it (5 digits each,
+//! [`code`]), each made out to a person ("jane-n@example.com", …) who makes their own orgs, so
 //! the tests run at once without meeting. Calls go from the test's own IP, in its file's
 //! `subnet`, so no two tests share a throttle.
 
@@ -20,14 +20,29 @@ pub const PEOPLE: [&str; 5] = ["jane", "omar", "lina", "sami", "noor"];
 /// Far in the future (2100-01-01), for invitations that stay open.
 pub const OPEN_UNTIL: i64 = 4_102_444_800_000;
 
-/// An account invitation per person per test, "account-n-jane", for `tests` tests.
+/// Test `n`'s account invitation for `person`: 5 digits, test 7's noor "00074" (the test, then
+/// the person's place in [`PEOPLE`]), so no two meet in a file of up to 9,999 tests.
+pub fn code(n: u32, person: &str) -> String {
+    let place = PEOPLE
+        .iter()
+        .position(|name| *name == person)
+        .unwrap_or_else(|| panic!("{person} is none of PEOPLE"));
+    format!("{:05}", n * 10 + u32::try_from(place).expect("few people"))
+}
+
+/// Test `n`'s `person`'s email: "jane-7@example.com".
+pub fn email(n: u32, person: &str) -> String {
+    format!("{person}-{n}@example.com")
+}
+
+/// An account invitation per person per test, made out to their email, for `tests` tests.
 pub fn seed(tests: u32) -> String {
     (1..=tests)
-        .flat_map(|n| PEOPLE.map(|person| format!("account-{n}-{person}")))
-        .map(|code| {
+        .flat_map(|n| PEOPLE.map(|person| (code(n, person), email(n, person))))
+        .map(|(code, email)| {
             format!(
-                "INSERT INTO invitations (id, code_hash, created_at, expires_at)
-                 VALUES ('{code}', '{}', 0, {OPEN_UNTIL});\n",
+                "INSERT INTO invitations (id, code_hash, email, created_at, expires_at)
+                 VALUES ('account-{code}', '{}', '{email}', 0, {OPEN_UNTIL});\n",
                 sha256(&code)
             )
         })
@@ -62,6 +77,11 @@ impl Test {
         self.api.call(method, path, &self.ip(), token, body)
     }
 
+    /// This test's `person`'s email: jane → "jane-7@example.com".
+    pub fn email(&self, person: &str) -> String {
+        email(self.n, person)
+    }
+
     /// `person` as who calls: `test.by(&jane).post(…)`.
     pub fn by<'a>(&'a self, person: &'a Person) -> As<'a> {
         As { test: self, person }
@@ -74,8 +94,7 @@ impl Test {
             "/v1/accounts",
             None,
             Some(json!({
-                "code": format!("account-{}-{name}", self.n),
-                "email": format!("{name}-{}@example.com", self.n),
+                "code": code(self.n, name),
                 "password": PASSWORD,
                 "device": "Mac",
             })),
@@ -122,11 +141,11 @@ impl As<'_> {
         text(&answer.body["id"])
     }
 
-    /// Makes an invitation to `org` with `role`, and its code.
-    pub fn invite(&self, org: &str, role: &str) -> String {
+    /// Makes an invitation to `org` for `email` with `role`, and its code.
+    pub fn invite(&self, org: &str, email: &str, role: &str) -> String {
         let answer = self.post(
             &format!("/v1/orgs/{org}/invitations"),
-            json!({ "role": role }),
+            json!({ "email": email, "role": role }),
         );
         assert_eq!(answer.status, StatusCode::CREATED, "{answer:?}");
         text(&answer.body["code"])

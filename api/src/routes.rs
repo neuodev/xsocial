@@ -3,6 +3,7 @@
 //! `cargo test`.
 //!
 //! ```text
+//! POST   /v1/invitations/lookup               what a code is for                 (no session)
 //! POST   /v1/accounts                         create an account with a code      (no session)
 //! POST   /v1/sessions                         sign in                            (no session)
 //! GET    /v1/sessions                         the user's sessions
@@ -127,6 +128,7 @@ use worker::Method;
 /// An action of the API, with the ids its path names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Route<'a> {
+    LookUpInvitation,
     CreateAccount,
     SignIn,
     Sessions,
@@ -274,6 +276,7 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
 
     let to = |routes: &[(Method, Route<'a>)]| -> Routed<'a> { pick(method, routes) };
     match segments.as_slice() {
+        ["v1", "invitations", "lookup"] => to(&[(Method::Post, Route::LookUpInvitation)]),
         ["v1", "accounts"] => to(&[(Method::Post, Route::CreateAccount)]),
         ["v1", "sessions"] => to(&[
             (Method::Post, Route::SignIn),
@@ -551,6 +554,11 @@ mod tests {
     #[test]
     fn routes_each_action() {
         let cases = [
+            (
+                Method::Post,
+                "/v1/invitations/lookup",
+                Route::LookUpInvitation,
+            ),
             (Method::Post, "/v1/accounts", Route::CreateAccount),
             (Method::Post, "/v1/sessions", Route::SignIn),
             (Method::Get, "/v1/sessions", Route::Sessions),

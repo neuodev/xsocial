@@ -55,6 +55,8 @@ impl Members<'_> {
     /// Makes `user` a member of the org of the invitation `invitation`, with its role, at `now`:
     /// only if `user` is who accepted it, so in a batch after `invitations().accept`, only the
     /// one who claimed the invitation joins. For an account invitation (no org) it adds nothing.
+    /// The same person accepting on two devices at once joins once: the second finds the
+    /// membership there and leaves it.
     pub fn add_by_invitation(
         &self,
         invitation: &str,
@@ -64,7 +66,8 @@ impl Members<'_> {
         self.db.statement(
             "INSERT INTO members (org_id, user_id, role, created_at, updated_at)
              SELECT org_id, ?2, role, ?3, ?3 FROM invitations
-             WHERE id = ?1 AND org_id IS NOT NULL AND accepted_by = ?2",
+             WHERE id = ?1 AND org_id IS NOT NULL AND accepted_by = ?2
+             ON CONFLICT (org_id, user_id) DO NOTHING",
             &[D1Type::Text(invitation), D1Type::Text(user), ms(now)],
         )
     }
@@ -92,6 +95,20 @@ impl Members<'_> {
             )?
             .first(Some("role"))
             .await
+    }
+
+    /// Whether the account `email` is a member of `org`.
+    pub async fn has_email(&self, org: &str, email: &str) -> worker::Result<bool> {
+        let role: Option<Role> = self
+            .db
+            .statement(
+                "SELECT members.role FROM members JOIN users ON users.id = members.user_id
+                 WHERE members.org_id = ?1 AND users.email = ?2",
+                &[D1Type::Text(org), D1Type::Text(email)],
+            )?
+            .first(Some("role"))
+            .await?;
+        Ok(role.is_some())
     }
 
     /// `org`'s members, in the order they joined.

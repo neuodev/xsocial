@@ -340,7 +340,7 @@ fn keeps_a_proposal_to_its_leads_owner(test: &Test) {
     let (jane, org, _) = jane_collected(test);
     let omar = test.person("omar");
     let lina = test.person("lina");
-    let code = test.by(&jane).invite(&org, "member");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
     assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
     let leased = test.by(&jane).lease_kind(&org, "comment");
     let id = text(&leased["proposal"]["id"]);

@@ -1,11 +1,11 @@
 //! The account routes (src/accounts.rs), called over HTTP on the real build (packages/testing):
-//! creating an account with an invitation, signing in and out, sessions, changing a password,
-//! and every refusal. Run with `cargo test` in api/ (or `pnpm api test`); the first run builds
-//! the API, which takes a minute.
+//! reading an invitation's code, creating an account with it, signing in and out, sessions,
+//! changing a password, and every refusal. Run with `cargo test` in api/ (or `pnpm api test`);
+//! the first run builds the API, which takes a minute.
 //!
 //! Each test is named for what it shows, and uses its own number `n`: its accounts' emails
-//! ("jane-n@example.com"), its IP ("10.0.0.n") and the invitations seeded for it
-//! ("account-n-…"), so the tests run at once without meeting.
+//! ("jane-n@example.com"), its IP ("10.0.0.n") and the invitations seeded for it (5 digits, the
+//! test then the slot: test 7's "b" is "00071"), so the tests run at once without meeting.
 
 use xsocial_testing as support;
 
@@ -27,8 +27,20 @@ const ADMIN_PASSWORD: &str = "admin password 1";
 /// Far in the future (2100-01-01), for invitations that stay open.
 const OPEN_UNTIL: i64 = 4_102_444_800_000;
 
+/// Each test's invitations, by slot: their letter, and whom they are made out to.
+/// - "a": an account invitation for jane;
+/// - "b": an account invitation for omar;
+/// - "c": an account invitation for Acme's admin, who has an account already;
+/// - "m": Acme's invitation for omar, as a member.
+const SLOTS: [&str; 4] = ["a", "b", "c", "m"];
+
+/// Codes no test makes: an expired, a revoked and a used invitation.
+const EXPIRED: &str = "99990";
+const REVOKED: &str = "99991";
+const ACCEPTED: &str = "99992";
+
 /// The rows the tests start from: Acme and its admin, and invitations of every kind, each test's
-/// own. Codes are any text here; the API keeps only their SHA-256.
+/// own. The API keeps only their codes' SHA-256.
 fn seed() -> String {
     let mut sql = format!(
         "INSERT INTO users (id, email, password, created_at, updated_at)
@@ -38,59 +50,42 @@ fn seed() -> String {
          VALUES ('acme', 'admin', 'admin', 0, 0);\n",
         argon2id(ADMIN_PASSWORD)
     );
-    let invitation = |code: &str, org: &str, role: &str, by: &str, expires: i64, end: &str| {
+    let invitation = |code: &str, email: &str, org: &str, expires: i64, end: &str| {
+        let (org, role, by) = match org {
+            "acme" => ("'acme'", "'member'", "'admin'"),
+            _ => ("NULL", "NULL", "NULL"),
+        };
         format!(
-            "INSERT INTO invitations (id, code_hash, org_id, role, created_by, created_at,
+            "INSERT INTO invitations (id, code_hash, email, org_id, role, created_by, created_at,
                                       expires_at, accepted_by, accepted_at, revoked_at)
-             VALUES ('{code}', '{}', {org}, {role}, {by}, 0, {expires}, {end});\n",
+             VALUES ('{code}', '{}', '{email}', {org}, {role}, {by}, 0, {expires}, {end});\n",
             sha256(code)
         )
     };
+    let open = "NULL, NULL, NULL";
     for n in 1..=30 {
-        for letter in ["a", "b", "c"] {
-            let code = format!("account-{n}-{letter}");
-            sql += &invitation(
-                &code,
-                "NULL",
-                "NULL",
-                "NULL",
-                OPEN_UNTIL,
-                "NULL, NULL, NULL",
-            );
-        }
-        let member = format!("acme-member-{n}");
+        let test = Test { api: None, n };
+        sql += &invitation(&test.code("a"), &test.email("jane"), "", OPEN_UNTIL, open);
+        sql += &invitation(&test.code("b"), &test.email("omar"), "", OPEN_UNTIL, open);
+        sql += &invitation(&test.code("c"), ADMIN_EMAIL, "", OPEN_UNTIL, open);
         sql += &invitation(
-            &member,
-            "'acme'",
-            "'member'",
-            "'admin'",
+            &test.code("m"),
+            &test.email("omar"),
+            "acme",
             OPEN_UNTIL,
-            "NULL, NULL, NULL",
+            open,
         );
     }
-    sql += &invitation("expired", "NULL", "NULL", "NULL", 1, "NULL, NULL, NULL");
-    sql += &invitation(
-        "revoked",
-        "NULL",
-        "NULL",
-        "NULL",
-        OPEN_UNTIL,
-        "NULL, NULL, 5",
-    );
-    sql += &invitation(
-        "accepted",
-        "NULL",
-        "NULL",
-        "NULL",
-        OPEN_UNTIL,
-        "'admin', 5, NULL",
-    );
+    sql += &invitation(EXPIRED, "x@example.com", "", 1, open);
+    sql += &invitation(REVOKED, "x@example.com", "", OPEN_UNTIL, "NULL, NULL, 5");
+    sql += &invitation(ACCEPTED, ADMIN_EMAIL, "", OPEN_UNTIL, "'admin', 5, NULL");
     sql
 }
 
-/// What a test calls the API with: its number, for its emails, IP and invitations.
+/// What a test calls the API with: its number, for its emails, IP and invitations. Seeding
+/// reads only the number, before the API runs.
 struct Test {
-    api: Arc<Api>,
+    api: Option<Arc<Api>>,
     n: u32,
 }
 
@@ -104,18 +99,35 @@ impl Test {
         format!("{name}-{}@example.com", self.n)
     }
 
-    /// This test's invitation `letter`: "account-7-a".
-    fn code(&self, letter: &str) -> String {
-        format!("account-{}-{letter}", self.n)
+    /// This test's invitation in `slot` ([`SLOTS`]): test 7's "b" → "00071".
+    fn code(&self, slot: &str) -> String {
+        let place = SLOTS
+            .iter()
+            .position(|letter| *letter == slot)
+            .unwrap_or_else(|| panic!("{slot} is none of SLOTS"));
+        format!(
+            "{:05}",
+            self.n * 10 + u32::try_from(place).expect("few slots")
+        )
+    }
+
+    fn api(&self) -> &Api {
+        self.api.as_deref().expect("the API runs")
     }
 
     fn call(&self, method: Method, path: &str, token: Option<&str>, body: Option<Value>) -> Answer {
-        self.api.call(method, path, &self.ip(), token, body)
+        self.api().call(method, path, &self.ip(), token, body)
     }
 
-    /// Creates the account `email` with the invitation `code`.
-    fn create(&self, code: &str, email: &str, password: &str) -> Answer {
-        let body = json!({ "code": code, "email": email, "password": password, "device": "Mac" });
+    /// What `code` is for.
+    fn look_up(&self, code: &str) -> Answer {
+        let body = json!({ "code": code });
+        self.call(Method::POST, "/v1/invitations/lookup", None, Some(body))
+    }
+
+    /// Creates the account the invitation `code` is made out to.
+    fn create(&self, code: &str, password: &str) -> Answer {
+        let body = json!({ "code": code, "password": password, "device": "Mac" });
         self.call(Method::POST, "/v1/accounts", None, Some(body))
     }
 
@@ -125,9 +137,9 @@ impl Test {
         self.call(Method::POST, "/v1/sessions", None, Some(body))
     }
 
-    /// Makes the account `name` with this test's invitation "a", and its session's token.
-    fn jane(&self, name: &str) -> String {
-        let answer = self.create(&self.code("a"), &self.email(name), PASSWORD);
+    /// Makes jane's account with this test's invitation "a", and its session's token.
+    fn jane(&self) -> String {
+        let answer = self.create(&self.code("a"), PASSWORD);
         assert_eq!(answer.status, StatusCode::CREATED, "{answer:?}");
         token(&answer)
     }
@@ -143,12 +155,29 @@ fn token(answer: &Answer) -> String {
 
 // --- Creating an account --------------------------------------------------------------------
 
-fn creates_an_account_with_an_account_invitation(test: &Test) {
-    let answer = test.create(
-        &test.code("a"),
-        &format!(" Jane-{}@Example.com", test.n),
-        PASSWORD,
+fn tells_whom_a_code_is_for_before_it_is_used(test: &Test) {
+    let account = test.look_up(&test.code("a"));
+    let org = test.look_up(&format!(" {} ", test.code("m")));
+
+    assert_eq!(account.status, StatusCode::OK, "{account:?}");
+    assert_eq!(
+        account.body,
+        json!({ "email": test.email("jane"), "org": null, "role": null, "hasAccount": false })
     );
+    assert_eq!(
+        org.body,
+        json!({
+            "email": test.email("omar"),
+            "org": { "id": "acme", "name": "Acme" },
+            "role": "member",
+            "hasAccount": false,
+        })
+    );
+    assert_eq!(test.look_up(&test.code("c")).body["hasAccount"], true);
+}
+
+fn creates_the_account_an_account_invitation_is_for(test: &Test) {
+    let answer = test.create(&test.code("a"), PASSWORD);
 
     assert_eq!(answer.status, StatusCode::CREATED, "{answer:?}");
     assert_eq!(answer.body["user"]["email"], test.email("jane"));
@@ -162,31 +191,30 @@ fn creates_an_account_with_an_account_invitation(test: &Test) {
 }
 
 fn joins_the_org_of_an_orgs_invitation(test: &Test) {
-    let code = format!("acme-member-{}", test.n);
-    let answer = test.create(&code, &test.email("omar"), PASSWORD);
+    let answer = test.create(&test.code("m"), PASSWORD);
 
     assert_eq!(answer.status, StatusCode::CREATED, "{answer:?}");
     assert_eq!(answer.body["orgId"], "acme");
+    assert_eq!(answer.body["user"]["email"], test.email("omar"));
 }
 
 fn uses_an_invitation_once(test: &Test) {
-    test.jane("jane");
+    test.jane();
 
-    let again = test.create(&test.code("a"), &test.email("omar"), PASSWORD);
+    let again = test.create(&test.code("a"), PASSWORD);
 
     assert_eq!(again.status, StatusCode::GONE);
     assert_eq!(again.error(), "This invitation was already used.");
+    assert_eq!(test.look_up(&test.code("a")).status, StatusCode::GONE);
 }
 
 fn makes_one_account_however_close_together_a_code_is_used(test: &Test) {
-    let threads: Vec<_> = ["jane", "omar", "lina", "sami"]
-        .into_iter()
-        .map(|name| {
-            let api = Arc::clone(&test.api);
-            let (code, email, ip) = (test.code("a"), test.email(name), test.ip());
+    let threads: Vec<_> = (0..4)
+        .map(|_| {
+            let api = Arc::clone(test.api.as_ref().expect("the API runs"));
+            let (code, ip) = (test.code("a"), test.ip());
             std::thread::spawn(move || {
-                let body =
-                    json!({ "code": code, "email": email, "password": PASSWORD, "device": "Mac" });
+                let body = json!({ "code": code, "password": PASSWORD, "device": "Mac" });
                 api.call(Method::POST, "/v1/accounts", &ip, None, Some(body))
                     .status
             })
@@ -203,77 +231,76 @@ fn makes_one_account_however_close_together_a_code_is_used(test: &Test) {
         .count();
     assert_eq!(made, 1, "{statuses:?}");
     assert!(
-        statuses
-            .iter()
-            .all(|status| *status == StatusCode::CREATED || *status == StatusCode::GONE)
+        statuses.iter().all(
+            |status| [StatusCode::CREATED, StatusCode::GONE, StatusCode::CONFLICT].contains(status)
+        ),
+        "{statuses:?}"
     );
 }
 
 fn refuses_an_unknown_expired_or_revoked_code(test: &Test) {
     let cases = [
         (
-            "no-such-code",
+            "12a45",
             StatusCode::NOT_FOUND,
-            "No invitation has this code. Check it was copied whole.",
+            "No invitation has this code. Check all 5 digits.",
         ),
         (
-            "expired",
+            EXPIRED,
             StatusCode::GONE,
             "This invitation expired. Ask for a new one.",
         ),
         (
-            "revoked",
+            REVOKED,
             StatusCode::GONE,
             "This invitation was taken back. Ask for a new one.",
         ),
         (
-            "accepted",
+            ACCEPTED,
             StatusCode::GONE,
             "This invitation was already used.",
         ),
     ];
 
     for (code, status, message) in cases {
-        let answer = test.create(code, &test.email("jane"), PASSWORD);
+        let answer = test.create(code, PASSWORD);
         assert_eq!((answer.status, answer.error()), (status, message), "{code}");
+        assert_eq!(test.look_up(code).status, status, "{code}");
     }
 }
 
 fn refuses_an_email_that_has_an_account_and_keeps_the_code(test: &Test) {
-    let answer = test.create(&test.code("a"), ADMIN_EMAIL, PASSWORD);
+    let answer = test.create(&test.code("c"), PASSWORD);
 
     assert_eq!(answer.status, StatusCode::CONFLICT);
     assert_eq!(
-        test.create(&test.code("a"), &test.email("jane"), PASSWORD)
-            .status,
-        StatusCode::CREATED
+        answer.error(),
+        "An account with this email already exists. Sign in, then accept the code."
     );
+    assert_eq!(test.look_up(&test.code("c")).status, StatusCode::OK);
 }
 
-fn refuses_a_bad_email_password_or_device(test: &Test) {
+fn refuses_a_bad_password_or_device_or_an_email_of_ones_own(test: &Test) {
     let code = test.code("a");
     let bad = [
-        json!({ "code": code, "email": "jane", "password": PASSWORD, "device": "Mac" }),
-        json!({ "code": code, "email": test.email("jane"), "password": "short", "device": "Mac" }),
-        json!({ "code": code, "email": test.email("jane"), "password": PASSWORD, "device": " " }),
-        json!({ "code": code, "email": test.email("jane"), "password": PASSWORD }),
-        json!({ "code": code, "email": test.email("jane"), "password": PASSWORD, "device": "Mac", "admin": true }),
+        json!({ "code": code, "password": "short", "device": "Mac" }),
+        json!({ "code": code, "password": PASSWORD, "device": " " }),
+        json!({ "code": code, "password": PASSWORD }),
+        json!({ "code": code, "email": test.email("omar"), "password": PASSWORD, "device": "Mac" }),
+        json!({ "code": code, "password": PASSWORD, "device": "Mac", "admin": true }),
     ];
 
     for body in bad {
         let answer = test.call(Method::POST, "/v1/accounts", None, Some(body.clone()));
         assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{body}");
     }
-    assert_eq!(
-        test.create(&code, &test.email("jane"), PASSWORD).status,
-        StatusCode::CREATED
-    );
+    assert_eq!(test.create(&code, PASSWORD).status, StatusCode::CREATED);
 }
 
 // --- Signing in -----------------------------------------------------------------------------
 
 fn signs_in_with_the_right_password(test: &Test) {
-    test.jane("jane");
+    test.jane();
 
     let answer = test.sign_in(&test.email("jane").to_uppercase(), PASSWORD);
 
@@ -284,7 +311,7 @@ fn signs_in_with_the_right_password(test: &Test) {
 }
 
 fn refuses_a_wrong_password_and_an_unknown_email_alike(test: &Test) {
-    test.jane("jane");
+    test.jane();
 
     let wrong = test.sign_in(&test.email("jane"), "not the password");
     let unknown = test.sign_in(&test.email("nobody"), PASSWORD);
@@ -298,7 +325,7 @@ fn refuses_a_wrong_password_and_an_unknown_email_alike(test: &Test) {
 }
 
 fn holds_an_email_back_after_five_failures_in_a_row(test: &Test) {
-    test.jane("jane");
+    test.jane();
     for _ in 0..5 {
         assert_eq!(
             test.sign_in(&test.email("jane"), "wrong").status,
@@ -314,7 +341,7 @@ fn holds_an_email_back_after_five_failures_in_a_row(test: &Test) {
             .is_some_and(|seconds| seconds.parse::<u64>().is_ok_and(|s| s > 0 && s <= 60))
     );
     // Another address is not held back.
-    test.create(&test.code("b"), &test.email("omar"), PASSWORD);
+    test.create(&test.code("b"), PASSWORD);
     assert_eq!(
         test.sign_in(&test.email("omar"), PASSWORD).status,
         StatusCode::CREATED
@@ -322,7 +349,7 @@ fn holds_an_email_back_after_five_failures_in_a_row(test: &Test) {
 }
 
 fn clears_an_emails_failures_when_it_signs_in(test: &Test) {
-    test.jane("jane");
+    test.jane();
     for _ in 0..4 {
         test.sign_in(&test.email("jane"), "wrong");
     }
@@ -362,7 +389,7 @@ fn refuses_a_request_with_no_session_or_an_unknown_one(test: &Test) {
 }
 
 fn signs_out(test: &Test) {
-    let token = test.jane("jane");
+    let token = test.jane();
 
     let out = test.call(Method::DELETE, "/v1/sessions/current", Some(&token), None);
 
@@ -374,7 +401,7 @@ fn signs_out(test: &Test) {
 }
 
 fn lists_the_users_sessions_marking_the_one_asking(test: &Test) {
-    test.jane("jane");
+    test.jane();
     let second = token(&test.sign_in(&test.email("jane"), PASSWORD));
 
     let answer = test.call(Method::GET, "/v1/sessions", Some(&second), None);
@@ -396,7 +423,7 @@ fn lists_the_users_sessions_marking_the_one_asking(test: &Test) {
 }
 
 fn ends_one_of_the_users_sessions_and_no_one_elses(test: &Test) {
-    let first = test.jane("jane");
+    let first = test.jane();
     let second = token(&test.sign_in(&test.email("jane"), PASSWORD));
     let sessions = test
         .call(Method::GET, "/v1/sessions", Some(&second), None)
@@ -409,7 +436,7 @@ fn ends_one_of_the_users_sessions_and_no_one_elses(test: &Test) {
         .to_string();
 
     // Someone else can't end it.
-    let omar = token(&test.create(&test.code("b"), &test.email("omar"), PASSWORD));
+    let omar = token(&test.create(&test.code("b"), PASSWORD));
     let path = format!("/v1/sessions/{first_id}");
     assert_eq!(
         test.call(Method::DELETE, &path, Some(&omar), None).status,
@@ -438,7 +465,7 @@ fn ends_one_of_the_users_sessions_and_no_one_elses(test: &Test) {
 // --- Changing a password --------------------------------------------------------------------
 
 fn changes_the_password_and_ends_the_other_sessions(test: &Test) {
-    let other = test.jane("jane");
+    let other = test.jane();
     let current = token(&test.sign_in(&test.email("jane"), PASSWORD));
     let body = json!({ "current": PASSWORD, "password": "a brand new password" });
 
@@ -466,7 +493,7 @@ fn changes_the_password_and_ends_the_other_sessions(test: &Test) {
 }
 
 fn refuses_a_wrong_current_password_or_a_short_new_one(test: &Test) {
-    let token = test.jane("jane");
+    let token = test.jane();
     let change = |current: &str, password: &str| {
         let body = json!({ "current": current, "password": password });
         test.call(Method::PUT, "/v1/me/password", Some(&token), Some(body))
@@ -513,13 +540,14 @@ fn main() {
     let api = Arc::new(Api::start(&seed()));
 
     let tests = tests![
-        creates_an_account_with_an_account_invitation,
+        tells_whom_a_code_is_for_before_it_is_used,
+        creates_the_account_an_account_invitation_is_for,
         joins_the_org_of_an_orgs_invitation,
         uses_an_invitation_once,
         makes_one_account_however_close_together_a_code_is_used,
         refuses_an_unknown_expired_or_revoked_code,
         refuses_an_email_that_has_an_account_and_keeps_the_code,
-        refuses_a_bad_email_password_or_device,
+        refuses_a_bad_password_or_device_or_an_email_of_ones_own,
         signs_in_with_the_right_password,
         refuses_a_wrong_password_and_an_unknown_email_alike,
         holds_an_email_back_after_five_failures_in_a_row,
@@ -538,7 +566,7 @@ fn main() {
         .zip(1..)
         .map(|((name, run), n)| {
             let test = Test {
-                api: Arc::clone(&api),
+                api: Some(Arc::clone(&api)),
                 n,
             };
             Trial::test(name, move || {

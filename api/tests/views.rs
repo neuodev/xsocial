@@ -145,7 +145,7 @@ fn keeps_each_members_views_their_own(test: &Test) {
     let omar = test.person("omar");
     let lina = test.person("lina");
     let org = test.by(&jane).org("Acme");
-    let code = test.by(&jane).invite(&org, "member");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
     assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
     let added = test.by(&jane).post(
         &format!("/v1/orgs/{org}/leads"),

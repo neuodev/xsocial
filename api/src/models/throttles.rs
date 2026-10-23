@@ -1,5 +1,5 @@
-//! Failed sign-ins in a row, per email address and per IP: the counts the throttle's rule
-//! (throttle.rs) reads.
+//! Failed sign-ins in a row, per email address and per IP, and failed invitation codes per IP:
+//! the counts the throttle's rule (throttle.rs) reads.
 
 use serde::Deserialize;
 use worker::D1Type;
@@ -19,13 +19,18 @@ pub struct Failures {
     pub failed_at: i64,
 }
 
-/// A throttle's key: "email:jane@example.com", "ip:203.0.113.7".
+/// A throttle's key: "email:jane@example.com", "ip:203.0.113.7", "code:203.0.113.7".
 pub fn email_key(email: &str) -> String {
     format!("email:{email}")
 }
 
 pub fn ip_key(ip: &str) -> String {
     format!("ip:{ip}")
+}
+
+/// Codes tried from `ip` that no open invitation has.
+pub fn code_key(ip: &str) -> String {
+    format!("code:{ip}")
 }
 
 impl Throttles<'_> {

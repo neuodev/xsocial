@@ -65,10 +65,10 @@ fn joins_an_org_with_its_code_shown_once(test: &Test) {
     let (jane, omar) = (test.person("jane"), test.person("omar"));
     let org = test.by(&jane).org("Acme");
 
-    let code = test.by(&jane).invite(&org, "member");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
     let joined = test.by(&omar).join(&code);
 
-    assert_eq!(code.len(), 22);
+    assert!(code.len() == 5 && code.chars().all(|digit| digit.is_ascii_digit()));
     assert_eq!(joined.status, StatusCode::OK, "{joined:?}");
     assert_eq!(
         (&joined.body["id"], &joined.body["role"]),
@@ -89,48 +89,94 @@ fn joins_an_org_with_its_code_shown_once(test: &Test) {
 fn creates_an_account_in_the_org_with_its_code(test: &Test) {
     let jane = test.person("jane");
     let org = test.by(&jane).org("Acme");
-    let code = test.by(&jane).invite(&org, "admin");
+    let email = format!("new-{}@example.com", test.n);
+    let code = test.by(&jane).invite(&org, &email.to_uppercase(), "admin");
 
-    let body = json!({ "code": code, "email": format!("new-{}@example.com", test.n), "password": PASSWORD, "device": "Mac" });
+    let lookup = test.call(
+        Method::POST,
+        "/v1/invitations/lookup",
+        None,
+        Some(json!({ "code": code })),
+    );
+    let body = json!({ "code": code, "password": PASSWORD, "device": "Mac" });
     let answer = test.call(Method::POST, "/v1/accounts", None, Some(body));
 
+    assert_eq!(
+        lookup.body,
+        json!({
+            "email": email,
+            "org": { "id": org, "name": "Acme" },
+            "role": "admin",
+            "hasAccount": false,
+        })
+    );
     assert_eq!(answer.status, StatusCode::CREATED, "{answer:?}");
     assert_eq!(answer.body["orgId"], json!(org));
+    assert_eq!(answer.body["user"]["email"], json!(email));
     let roles = test.by(&jane).roles(&org);
     assert!(roles.contains(&(text(&answer.body["user"]["id"]), "admin".to_string())));
 }
 
 fn uses_an_orgs_code_once(test: &Test) {
-    let (jane, omar, lina) = (
-        test.person("jane"),
-        test.person("omar"),
-        test.person("lina"),
-    );
+    let (jane, omar) = (test.person("jane"), test.person("omar"));
     let org = test.by(&jane).org("Acme");
-    let code = test.by(&jane).invite(&org, "member");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
 
     assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
-    let again = test.by(&lina).join(&code);
+    test.by(&jane)
+        .delete(&format!("/v1/orgs/{org}/members/{}", omar.id));
+    let again = test.by(&omar).join(&code);
 
     assert_eq!(
         (again.status, again.body["error"].clone()),
         (StatusCode::GONE, json!("This invitation was already used."))
     );
     assert_eq!(
-        test.by(&lina).get(&format!("/v1/orgs/{org}")).status,
+        test.by(&omar).get(&format!("/v1/orgs/{org}")).status,
         StatusCode::NOT_FOUND
     );
 }
 
-fn lets_one_person_join_however_close_together_a_code_is_used(test: &Test) {
-    let jane = test.person("jane");
-    let others: Vec<Person> = ["omar", "lina", "sami", "noor"]
-        .map(|name| test.person(name))
-        .into();
+fn joins_only_with_a_code_made_out_to_ones_own_email(test: &Test) {
+    let (jane, omar, lina) = (
+        test.person("jane"),
+        test.person("omar"),
+        test.person("lina"),
+    );
     let org = test.by(&jane).org("Acme");
-    let code = test.by(&jane).invite(&org, "member");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
 
-    let threads: Vec<_> = others
+    let refused = test.by(&lina).join(&code);
+
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{refused:?}");
+    assert_eq!(
+        test.by(&omar).join(&code).status,
+        StatusCode::OK,
+        "the code is still open"
+    );
+}
+
+fn lets_one_join_count_however_close_together_a_code_is_used(test: &Test) {
+    let (jane, omar) = (test.person("jane"), test.person("omar"));
+    // Omar, signed in on four devices, uses his code on all four at once.
+    let devices: Vec<Person> = (0..4)
+        .map(|_| {
+            let answer = test.call(
+                Method::POST,
+                "/v1/sessions",
+                None,
+                Some(json!({ "email": test.email("omar"), "password": PASSWORD, "device": "Mac" })),
+            );
+            Person {
+                token: text(&answer.body["token"]),
+                id: omar.id.clone(),
+            }
+        })
+        .collect();
+    let org = test.by(&jane).org("Acme");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
+
+    let threads: Vec<_> = devices
         .iter()
         .map(|person| {
             let (api, ip, token, code) = (
@@ -157,46 +203,38 @@ fn lets_one_person_join_however_close_together_a_code_is_used(test: &Test) {
         .map(|thread| thread.join().expect("the call ran"))
         .collect();
 
-    assert_eq!(
-        statuses
-            .iter()
-            .filter(|status| **status == StatusCode::OK)
-            .count(),
-        1,
+    assert!(
+        statuses.iter().all(
+            |status| [StatusCode::OK, StatusCode::GONE, StatusCode::CONFLICT].contains(status)
+        ),
         "{statuses:?}"
     );
-    assert!(
-        statuses
-            .iter()
-            .all(|status| *status == StatusCode::OK || *status == StatusCode::GONE)
-    );
+    assert!(statuses.contains(&StatusCode::OK), "{statuses:?}");
     assert_eq!(test.by(&jane).roles(&org).len(), 2);
 }
 
-fn refuses_joining_twice_and_keeps_the_code(test: &Test) {
-    let (jane, omar, lina) = (
-        test.person("jane"),
-        test.person("omar"),
-        test.person("lina"),
-    );
+fn refuses_inviting_a_member_or_what_is_not_an_email(test: &Test) {
+    let (jane, omar) = (test.person("jane"), test.person("omar"));
     let org = test.by(&jane).org("Acme");
-    test.by(&omar).join(&test.by(&jane).invite(&org, "member"));
-    let code = test.by(&jane).invite(&org, "admin");
+    test.by(&omar)
+        .join(&test.by(&jane).invite(&org, &test.email("omar"), "member"));
+    let invite = |email: &str| {
+        test.by(&jane)
+            .post(
+                &format!("/v1/orgs/{org}/invitations"),
+                json!({ "email": email, "role": "admin" }),
+            )
+            .status
+    };
 
-    let again = test.by(&omar).join(&code);
-
-    assert_eq!(again.status, StatusCode::CONFLICT);
-    assert_eq!(
-        test.by(&lina).join(&code).status,
-        StatusCode::OK,
-        "the code is still open"
-    );
+    assert_eq!(invite(&test.email("omar")), StatusCode::CONFLICT);
+    assert_eq!(invite("omar"), StatusCode::BAD_REQUEST);
 }
 
 fn refuses_an_account_code_to_join_with(test: &Test) {
     let omar = test.person("omar");
 
-    let answer = test.by(&omar).join(&format!("account-{}-lina", test.n));
+    let answer = test.by(&omar).join(&support::people::code(test.n, "lina"));
 
     assert_eq!(answer.status, StatusCode::BAD_REQUEST);
 }
@@ -210,11 +248,32 @@ fn refuses_an_unknown_code(test: &Test) {
     );
 }
 
+fn holds_back_an_ip_guessing_codes(test: &Test) {
+    let guess = |code: &str| {
+        test.call(
+            Method::POST,
+            "/v1/invitations/lookup",
+            None,
+            Some(json!({ "code": code })),
+        )
+        .status
+    };
+
+    for attempt in 0..10 {
+        assert_eq!(guess(&format!("x{attempt}")), StatusCode::NOT_FOUND);
+    }
+    assert_eq!(
+        guess(&support::people::code(test.n, "jane")),
+        StatusCode::TOO_MANY_REQUESTS,
+        "even the right code waits"
+    );
+}
+
 fn lists_and_revokes_open_invitations(test: &Test) {
     let (jane, omar) = (test.person("jane"), test.person("omar"));
     let org = test.by(&jane).org("Acme");
-    let first = test.by(&jane).invite(&org, "member");
-    test.by(&jane).invite(&org, "admin");
+    let first = test.by(&jane).invite(&org, &test.email("omar"), "member");
+    test.by(&jane).invite(&org, &test.email("lina"), "admin");
     let path = format!("/v1/orgs/{org}/invitations");
 
     let open = test.by(&jane).get(&path).body["invitations"].clone();
@@ -229,6 +288,10 @@ fn lists_and_revokes_open_invitations(test: &Test) {
         listed
             .iter()
             .all(|one| one["createdBy"] == json!(format!("jane-{}@example.com", test.n)))
+    );
+    assert_eq!(
+        listed.first().map(|one| &one["email"]),
+        Some(&json!(test.email("lina")))
     );
     assert!(
         listed.iter().all(|one| one.get("code").is_none()),
@@ -262,7 +325,7 @@ fn refuses_a_role_that_does_not_exist(test: &Test) {
 
     let answer = test.by(&jane).post(
         &format!("/v1/orgs/{org}/invitations"),
-        json!({ "role": "owner" }),
+        json!({ "email": test.email("omar"), "role": "owner" }),
     );
 
     assert_eq!(answer.status, StatusCode::BAD_REQUEST);
@@ -291,13 +354,14 @@ fn hides_an_org_from_those_outside_it(test: &Test) {
 fn keeps_admins_actions_to_admins(test: &Test) {
     let (jane, omar) = (test.person("jane"), test.person("omar"));
     let org = test.by(&jane).org("Acme");
-    test.by(&omar).join(&test.by(&jane).invite(&org, "member"));
+    test.by(&omar)
+        .join(&test.by(&jane).invite(&org, &test.email("omar"), "member"));
     let as_omar = test.by(&omar);
 
     let refused = [
         as_omar.post(
             &format!("/v1/orgs/{org}/invitations"),
-            json!({ "role": "member" }),
+            json!({ "email": test.email("lina"), "role": "member" }),
         ),
         as_omar.get(&format!("/v1/orgs/{org}/invitations")),
         as_omar.delete(&format!("/v1/orgs/{org}/invitations/any")),
@@ -325,7 +389,8 @@ fn keeps_admins_actions_to_admins(test: &Test) {
 fn changes_roles_but_always_keeps_an_admin(test: &Test) {
     let (jane, omar) = (test.person("jane"), test.person("omar"));
     let org = test.by(&jane).org("Acme");
-    test.by(&omar).join(&test.by(&jane).invite(&org, "member"));
+    test.by(&omar)
+        .join(&test.by(&jane).invite(&org, &test.email("omar"), "member"));
     let role = |of: &Person, role: &str| {
         test.by(&jane)
             .put(
@@ -359,7 +424,8 @@ fn changes_roles_but_always_keeps_an_admin(test: &Test) {
 fn never_loses_its_last_admin_however_close_together(test: &Test) {
     let (jane, omar) = (test.person("jane"), test.person("omar"));
     let org = test.by(&jane).org("Acme");
-    test.by(&omar).join(&test.by(&jane).invite(&org, "admin"));
+    test.by(&omar)
+        .join(&test.by(&jane).invite(&org, &test.email("omar"), "admin"));
 
     // Each demotes the other at the same moment.
     let threads: Vec<_> = [(&jane, &omar), (&omar, &jane)]
@@ -395,8 +461,10 @@ fn removes_members_and_lets_them_leave(test: &Test) {
         test.person("lina"),
     );
     let org = test.by(&jane).org("Acme");
-    test.by(&omar).join(&test.by(&jane).invite(&org, "member"));
-    test.by(&lina).join(&test.by(&jane).invite(&org, "member"));
+    test.by(&omar)
+        .join(&test.by(&jane).invite(&org, &test.email("omar"), "member"));
+    test.by(&lina)
+        .join(&test.by(&jane).invite(&org, &test.email("lina"), "member"));
 
     let removed = test
         .by(&jane)
@@ -436,10 +504,12 @@ fn main() {
             joins_an_org_with_its_code_shown_once,
             creates_an_account_in_the_org_with_its_code,
             uses_an_orgs_code_once,
-            lets_one_person_join_however_close_together_a_code_is_used,
-            refuses_joining_twice_and_keeps_the_code,
+            joins_only_with_a_code_made_out_to_ones_own_email,
+            lets_one_join_count_however_close_together_a_code_is_used,
+            refuses_inviting_a_member_or_what_is_not_an_email,
             refuses_an_account_code_to_join_with,
             refuses_an_unknown_code,
+            holds_back_an_ip_guessing_codes,
             lists_and_revokes_open_invitations,
             refuses_a_role_that_does_not_exist,
             hides_an_org_from_those_outside_it,

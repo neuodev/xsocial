@@ -1,6 +1,7 @@
-//! Invitations: one-time codes that bring someone in, kept as the code's SHA-256 (secrets.rs). An
-//! org's invitation makes its holder a member with its role; an account invitation (no org) only
-//! makes the account. See migrations/0001_accounts.sql.
+//! Invitations: one-time 5-digit codes that bring one person in, by email, kept as the code's
+//! SHA-256 (secrets.rs). An org's invitation makes its holder a member with its role; an account
+//! invitation (no org) only makes the account. See migrations/0001_accounts.sql and
+//! 0012_invitations.sql.
 
 use serde::{Deserialize, Serialize};
 use worker::{D1PreparedStatement, D1Type};
@@ -17,8 +18,14 @@ pub struct Invitations<'a> {
 #[serde(rename_all = "camelCase")]
 pub struct Invitation {
     pub id: String,
+    /// Who it is for: the email of the account it creates, or that may accept it.
+    pub email: String,
     /// The org it joins; `None` for an account invitation.
     pub org_id: Option<String>,
+    /// The org's name, to show whoever holds the code what they are joining.
+    pub org_name: Option<String>,
+    /// The role it joins the org with; `None` for an account invitation.
+    pub role: Option<Role>,
     pub expires_at: i64,
     pub accepted_at: Option<i64>,
     pub revoked_at: Option<i64>,
@@ -51,14 +58,25 @@ impl Invitation {
 }
 
 impl Invitations<'_> {
-    /// The invitation whose code hashes to `code_hash`, if there is one.
-    pub async fn by_code(&self, code_hash: &str) -> worker::Result<Option<Invitation>> {
+    /// The invitation whose code hashes to `code_hash` at `now`, if there is one. A code can come
+    /// round again once its invitation is used, revoked or expired, so of several, the open one
+    /// (there is at most one) comes first, then the newest: what the code means now, or else why
+    /// it no longer works.
+    pub async fn by_code(&self, code_hash: &str, now: i64) -> worker::Result<Option<Invitation>> {
         self.db
             .statement(
-                "SELECT id, org_id AS orgId, expires_at AS expiresAt, accepted_at AS acceptedAt,
-                        revoked_at AS revokedAt
-                 FROM invitations WHERE code_hash = ?1",
-                &[D1Type::Text(code_hash)],
+                "SELECT invitations.id, invitations.email, invitations.org_id AS orgId,
+                        orgs.name AS orgName, invitations.role,
+                        invitations.expires_at AS expiresAt,
+                        invitations.accepted_at AS acceptedAt,
+                        invitations.revoked_at AS revokedAt
+                 FROM invitations LEFT JOIN orgs ON orgs.id = invitations.org_id
+                 WHERE invitations.code_hash = ?1
+                 ORDER BY (invitations.accepted_at IS NULL AND invitations.revoked_at IS NULL
+                           AND invitations.expires_at > ?2) DESC,
+                          invitations.created_at DESC
+                 LIMIT 1",
+                &[D1Type::Text(code_hash), ms(now)],
             )?
             .first(None)
             .await
@@ -75,16 +93,25 @@ impl Invitations<'_> {
         )
     }
 
-    /// Adds `org`'s invitation `new`, made by its admin `by` at `now`, open for [`LIFETIME_MS`].
-    pub async fn add(&self, new: &NewInvitation<'_>, now: i64) -> worker::Result<()> {
-        self.db
+    /// Adds `org`'s invitation `new`, made by its admin `by` at `now`, open for [`LIFETIME_MS`],
+    /// unless an open invitation already has its code; whether it was added. A `false` asks for
+    /// another code: one in a hundred thousand per open invitation.
+    pub async fn add(&self, new: &NewInvitation<'_>, now: i64) -> worker::Result<bool> {
+        let result = self
+            .db
             .statement(
-                "INSERT INTO invitations (id, code_hash, org_id, role, created_by, created_at,
-                                          expires_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO invitations (id, code_hash, email, org_id, role, created_by,
+                                          created_at, expires_at)
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+                 WHERE NOT EXISTS (
+                     SELECT 1 FROM invitations
+                     WHERE code_hash = ?2 AND accepted_at IS NULL AND revoked_at IS NULL
+                       AND expires_at > ?7
+                 )",
                 &[
                     D1Type::Text(new.id),
                     D1Type::Text(new.code_hash),
+                    D1Type::Text(new.email),
                     D1Type::Text(new.org),
                     D1Type::Text(new.role.as_str()),
                     D1Type::Text(new.by),
@@ -94,14 +121,15 @@ impl Invitations<'_> {
             )?
             .run()
             .await?;
-        Ok(())
+        Ok(changes(&result)? > 0)
     }
 
     /// `org`'s invitations still open at `now`, the newest first.
     pub async fn open_of_org(&self, org: &str, now: i64) -> worker::Result<Vec<Listed>> {
         self.db
             .statement(
-                "SELECT invitations.id, invitations.role, users.email AS createdBy,
+                "SELECT invitations.id, invitations.email, invitations.role,
+                        users.email AS createdBy,
                         invitations.created_at AS createdAt, invitations.expires_at AS expiresAt
                  FROM invitations JOIN users ON users.id = invitations.created_by
                  WHERE invitations.org_id = ?1 AND invitations.accepted_at IS NULL
@@ -138,6 +166,8 @@ pub struct NewInvitation<'a> {
     pub id: &'a str,
     /// The SHA-256 of its code, which is given out once.
     pub code_hash: &'a str,
+    /// Who it is for, trimmed and lower-cased.
+    pub email: &'a str,
     pub org: &'a str,
     pub role: Role,
     /// The admin making it.
@@ -150,6 +180,8 @@ pub struct NewInvitation<'a> {
 #[serde(rename_all = "camelCase")]
 pub struct Listed {
     pub id: String,
+    /// Who it is for.
+    pub email: String,
     pub role: Role,
     /// The email of the admin who made it.
     pub created_by: String,
@@ -164,7 +196,10 @@ mod tests {
     fn invitation(accepted_at: Option<i64>, revoked_at: Option<i64>) -> Invitation {
         Invitation {
             id: "a".into(),
+            email: "jane@example.com".into(),
             org_id: None,
+            org_name: None,
+            role: None,
             expires_at: 100,
             accepted_at,
             revoked_at,

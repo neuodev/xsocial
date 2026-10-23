@@ -94,19 +94,29 @@ tables in D1, with no third party. An account is an email address and a password
 ever sent: addresses are not verified, and there is no "forgot password" (see §7).
 
 **Accounts are by invitation only.** Since an unverified address proves nothing, nobody can sign
-up on their own; an account is created only by accepting an **invitation code**:
+up on their own; an account is created only by accepting an **invitation code**, which is made
+out to one email address:
 
-- **An org's invitation**, made by one of its admins with the role to join as: whoever accepts it
-  joins that org. Someone who already has an account accepts it while signed in; someone new
-  accepts it by creating their account with it (email, password, code).
-- **An account invitation**, with no org, made by us: whoever accepts it creates an account, then
-  their first org, whose admin they are. It is how today's users, and anyone starting a new org,
-  come in. A small script makes one (`scripts/invite.sh`, stage 4): it generates the code,
-  stores its hash in D1 with `wrangler d1 execute`, and prints the code.
+- **An org's invitation**, made by one of its admins for an email, with the role to join as:
+  whoever accepts it joins that org. Accepting it is joining: someone new creates their account
+  with it, and is a member at once; someone who already has an account signs in with it, and
+  joins.
+- **An account invitation**, with no org, made by us for an email: whoever accepts it creates
+  that account, then names their first org, whose admin they are; they are offered no org to
+  join. It is how today's users, and anyone starting a new org, come in. A small script makes
+  one (`scripts/invite.sh <email>`): it draws the code, stores its hash in D1 with
+  `wrangler d1 execute`, and prints the code.
 
-A code is 128 random bits, shown as a short string to copy, and sent however the admin likes
-(chat, in person). It works once, expires after 7 days, and is stored only as its SHA-256 hash, so
-a leaked database holds no usable code. An admin can list and revoke the open ones.
+Creating an account is the code and a password, nothing more. The app reads the code first
+(`POST /v1/invitations/lookup`, with no session), shows the org it joins and the email it is
+for, that email fixed, and asks only for a password.
+
+A code is 5 random digits ("04821"), easy to read out or type from a chat, and sent however the
+admin likes. It works once, for its email only, and expires after 7 days. Only its SHA-256 is
+stored, though that hides little for 5 digits; what keeps a code safe is that it is short-lived,
+single-use and bound to its email, and that guesses are throttled per IP (10 free, then a wait
+that doubles). A code is unique among the open invitations, so a used, revoked or expired one may
+be drawn again later. An admin can list and revoke the open ones.
 
 **Passwords** are hashed with **Argon2id** (the `argon2` crate, pure Rust, built for wasm), each
 with its own random salt, stored in the PHC string format, which records the parameters, so they
@@ -312,7 +322,7 @@ keeps its local database through stage 9. Stage 10 switches it over and ships wi
      invitations and throttles, with `tests/migrations.rs` checking what each table refuses on
      an in-memory SQLite.
    - 4b: Argon2id passwords, sessions, throttling, and the routes to accept an invitation, sign
-     in, sign out, list and end sessions, and change one's password; `scripts/invite.sh` for
+     in, sign out, list and end sessions, and change one's password; `scripts/invite.sh <email>` for
      account invitations. Tested in Rust over HTTP against the real build in `wrangler dev`,
      with its own local D1, for every refusal.
 5. **Orgs in the API.** Create an org, list one's orgs, the members and their roles, invite

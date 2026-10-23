@@ -120,6 +120,7 @@ async fn answer(
     call: &Call<'_>,
 ) -> std::result::Result<Response, Refusal> {
     match route {
+        Route::LookUpInvitation => accounts::lookup(request, call).await,
         Route::CreateAccount => accounts::create(request, call).await,
         Route::SignIn => accounts::sign_in(request, call).await,
         Route::Sessions => accounts::sessions(request, call).await,

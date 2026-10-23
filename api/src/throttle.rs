@@ -13,6 +13,10 @@
 //!
 //! An IP gets ten times the room (limit 50): several people can share one, behind an office's
 //! router, and one guesser trying many addresses is still held back.
+//!
+//! Invitation codes that open no invitation are counted per IP too, apart (limit 10): a code is
+//! only 5 digits, so a guesser must be held back early. From one IP that is 10 guesses, then
+//! about 30 a day, of 100,000 codes.
 
 /// A minute, an hour and a day, in milliseconds.
 const MINUTE_MS: i64 = 60 * 1000;
@@ -24,6 +28,9 @@ pub const EMAIL_LIMIT: i64 = 5;
 
 /// And for one IP.
 pub const IP_LIMIT: i64 = 50;
+
+/// How many unknown invitation codes in a row cost nothing, for one IP.
+pub const CODE_LIMIT: i64 = 10;
 
 /// How long, in milliseconds, an attempt at `now` must still wait, after `failures` failures in a
 /// row, the last at `failed_at`, under `limit`; `None` if it may go ahead. With limit 5, and the

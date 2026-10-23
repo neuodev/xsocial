@@ -9,16 +9,16 @@
 //! ```json
 //! POST /v1/orgs                     { "name": "Acme" }
 //! 201                               { "id": "…", "name": "Acme", "role": "admin" }
-//! POST /v1/orgs/<org>/invitations   { "role": "member" }
-//! 201                               { "id": "…", "code": "kW8…", "role": "member",
-//!                                     "expiresAt": 1791604800000 }
+//! POST /v1/orgs/<org>/invitations   { "email": "omar@example.com", "role": "member" }
+//! 201                               { "id": "…", "code": "04821", "email": "omar@example.com",
+//!                                     "role": "member", "expiresAt": 1791604800000 }
 //! ```
 
 use serde::{Deserialize, Serialize};
 use worker::{Request, Response};
 
 use crate::Call;
-use crate::accounts::open_invitation;
+use crate::accounts::{Code, clean_email, open_invitation};
 use crate::auth::{self, Signed};
 use crate::http::{self, Refusal};
 use crate::models::invitations::{LIFETIME_MS, Listed, NewInvitation};
@@ -33,17 +33,18 @@ struct NewOrg {
     name: String,
 }
 
-/// `POST /v1/invitations/accept`.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Code {
-    code: String,
-}
-
-/// `PUT /v1/orgs/<org>/members/<user>` and `POST /v1/orgs/<org>/invitations`.
+/// `PUT /v1/orgs/<org>/members/<user>`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WithRole {
+    role: Role,
+}
+
+/// `POST /v1/orgs/<org>/invitations`: whom to invite, and as what.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewInvite {
+    email: String,
     role: Role,
 }
 
@@ -68,6 +69,7 @@ struct InvitationList {
 struct Made {
     id: String,
     code: String,
+    email: String,
     role: Role,
     expires_at: i64,
 }
@@ -103,19 +105,28 @@ pub async fn list(request: &mut Request, call: &Call<'_>) -> Result<Response, Re
     Ok(http::json(200, &OrgList { orgs })?)
 }
 
-/// `POST /v1/invitations/accept`: joins the org of an org's invitation, with its role. The code is
-/// used up, once; accepting it while already a member is refused without using it.
+/// `POST /v1/invitations/accept`: joins the org of an org's invitation, with its role, if it is
+/// made out to the signed-in user's email. The code is used up, once; accepting it while already
+/// a member is refused without using it.
 pub async fn join(request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     let signed = auth::signed_in(request, call.db, call.now).await?;
     let body: Code = http::body(request).await?;
-    let code_hash = secrets::hash(body.code.trim());
 
-    let invitation = open_invitation(call, &code_hash).await?;
+    let invitation = open_invitation(call, &body.code).await?;
     let Some(org) = invitation.org_id.as_deref() else {
         return Err(Refusal::bad_request(
             "This code creates an account, and you have one. Ask an org's admin for its invitation.",
         ));
     };
+    if invitation.email != signed.email {
+        return Err(Refusal::new(
+            403,
+            format!(
+                "This invitation is for {}. Sign in as them to accept it.",
+                invitation.email
+            ),
+        ));
+    }
     if call.db.members().role(org, &signed.user).await?.is_some() {
         return Err(Refusal::new(409, "You're already a member of this org."));
     }
@@ -133,10 +144,8 @@ pub async fn join(request: &mut Request, call: &Call<'_>) -> Result<Response, Re
     .await?;
 
     let Some(joined) = db.orgs().joined(org, &signed.user).await? else {
-        return Err(open_invitation(call, &code_hash)
-            .await
-            .err()
-            .unwrap_or_else(|| Refusal::internal("joining an org added no membership")));
+        // Someone used the code in between: it is no longer open.
+        return Err(Refusal::new(410, "This invitation was already used."));
     };
     Ok(http::json(200, &joined)?)
 }
@@ -212,8 +221,9 @@ pub async fn remove(
     Ok(http::done()?)
 }
 
-/// `POST /v1/orgs/<org>/invitations`: makes an invitation to the org with a role, and answers its
-/// code, once; admins only. It works once, for 7 days.
+/// `POST /v1/orgs/<org>/invitations`: makes an invitation to the org for one email with a role,
+/// and answers its code, once; admins only. It works once, for 7 days, for that email only. An
+/// email already a member is a 409.
 pub async fn invite(
     org: &str,
     request: &mut Request,
@@ -221,29 +231,43 @@ pub async fn invite(
 ) -> Result<Response, Refusal> {
     let signed = auth::signed_in(request, call.db, call.now).await?;
     admin(call, &signed, org).await?;
-    let body: WithRole = http::body(request).await?;
+    let body: NewInvite = http::body(request).await?;
+    let email = clean_email(&body.email)?;
+    if call.db.members().has_email(org, &email).await? {
+        return Err(Refusal::new(409, format!("{email} is already a member.")));
+    }
 
     let id = random::id()?;
-    let code = secrets::code()?;
-    let new = NewInvitation {
-        id: &id,
-        code_hash: &code.hash,
-        org,
-        role: body.role,
-        by: &signed.user,
-    };
-    call.db.invitations().add(&new, call.now).await?;
-
-    Ok(http::json(
-        201,
-        &Made {
-            id,
-            code: code.text,
+    // A code no open invitation has: a draw meets an open one's 1 time in 100,000 per open
+    // invitation, so a few tries always find one.
+    for _ in 0..CODE_TRIES {
+        let code = secrets::code()?;
+        let new = NewInvitation {
+            id: &id,
+            code_hash: &code.hash,
+            email: &email,
+            org,
             role: body.role,
-            expires_at: call.now + LIFETIME_MS,
-        },
-    )?)
+            by: &signed.user,
+        };
+        if call.db.invitations().add(&new, call.now).await? {
+            return Ok(http::json(
+                201,
+                &Made {
+                    id,
+                    code: code.text,
+                    email,
+                    role: body.role,
+                    expires_at: call.now + LIFETIME_MS,
+                },
+            )?);
+        }
+    }
+    Err(Refusal::internal("every code drawn was taken"))
 }
+
+/// How many codes [`invite`] draws before giving up.
+const CODE_TRIES: usize = 5;
 
 /// `GET /v1/orgs/<org>/invitations`: the org's open invitations, the newest first, without their
 /// codes; admins only.

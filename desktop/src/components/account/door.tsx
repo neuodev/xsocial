@@ -3,7 +3,7 @@ import { Button, Skeleton } from "@xsocial/ui";
 import { api, attempt } from "@/api";
 import { Entry } from "@/components/account/entry";
 import { Welcome } from "@/components/account/welcome";
-import { JoinOrCreate } from "@/components/org/join";
+import { Create } from "@/components/org/join";
 
 // What the window shows instead of the app until the user may use it (app.tsx, `Door`): no one
 // uses Xsocial without signing in, existing users with their data on this computer included, and
@@ -15,21 +15,23 @@ export function SignInFirst() {
 	return (
 		<Welcome
 			title="Sign in to Xsocial"
-			help="Accounts are by invitation: create yours with the code you were sent."
+			help="Accounts are by invitation: create yours with the 5-digit code you were sent."
 		>
 			<Entry />
 		</Welcome>
 	);
 }
 
-// Signed in, in no org yet: joining one with an admin's code, or creating one.
+// Signed in, in no org yet: naming their own. Someone an org invited joined it with their
+// account, so this is for those who came in with an account's code (scripts/invite.sh), or who
+// left every org; joining another org with an admin's code is in Settings, once in one.
 export function OrgFirst({ email }: { email: string }) {
 	return (
 		<Welcome
-			title="Join or create an org"
-			help="Xsocial works in an org: your team, its leads and its LinkedIn accounts."
+			title="Name your org"
+			help="Xsocial works in an org: your team, its leads and its LinkedIn accounts. You'll be its admin."
 		>
-			<JoinOrCreate />
+			<Create label="Org name" />
 			<SignedInAs email={email} />
 		</Welcome>
 	);

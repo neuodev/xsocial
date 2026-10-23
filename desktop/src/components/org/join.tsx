@@ -53,7 +53,10 @@ function Join() {
 	);
 }
 
-function Create() {
+// Creating an org, which the user becomes the admin of.
+//
+//   Org name  [Acme                ] (Create)
+export function Create({ label = "Or create an org" }: { label?: string }) {
 	const [name, setName] = useState("");
 	const [busy, setBusy] = useState(false);
 
@@ -69,7 +72,7 @@ function Create() {
 		<form onSubmit={submit} className="flex items-end gap-3">
 			<div className="flex-1">
 				<Field
-					label="Or create an org"
+					label={label}
 					dir="auto"
 					maxLength={MAX_NAME}
 					value={name}

@@ -1,7 +1,12 @@
 //! Session tokens and invitation codes: random secrets handed out once and kept only as their
-//! SHA-256 (docs/cloud.md, §3), so a leaked database holds none that works. A secret is looked
-//! up by its hash, which is safe without a slow hash: a 128- or 256-bit random value can't be
-//! guessed from its SHA-256, unlike a password.
+//! SHA-256 (docs/cloud.md, §3). A secret is looked up by its hash. For a token that is safe
+//! without a slow hash: 256 random bits can't be guessed from their SHA-256, unlike a password,
+//! so a leaked database holds no token that works.
+//!
+//! An invitation code is only 5 digits, to be read out or typed from a chat, so its hash hides
+//! nothing (100,000 hashes are a moment's work). It is safe by other means instead: it works
+//! once, for 7 days, only for the email it was made out to, and guesses are throttled per IP
+//! (accounts.rs, `code:` throttles).
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -30,11 +35,16 @@ pub fn token() -> Result<Secret, random::Error> {
     Secret::of::<32>()
 }
 
-/// An org's invitation code: 128 random bits, 22 characters to copy and send, "kW8…".
+/// An invitation code: 5 random digits, "04821", any of the 100,000 as likely as the others.
 /// scripts/invite.sh makes account invitations' codes the same way.
 pub fn code() -> Result<Secret, random::Error> {
-    Secret::of::<16>()
+    let text = format!("{:05}", random::below(CODES)?);
+    let hash = hash(&text);
+    Ok(Secret { text, hash })
 }
+
+/// How many codes there are: "00000" to "99999".
+const CODES: u32 = 100_000;
 
 /// A secret's SHA-256, as the tables store it: 64 lower-case hex digits. `hash("abc")` →
 /// "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".
@@ -64,12 +74,21 @@ mod tests {
     }
 
     #[test]
-    fn makes_tokens_of_256_bits_and_codes_of_128_in_url_safe_text() {
-        let (token, code) = (token().unwrap(), code().unwrap());
+    fn makes_tokens_of_256_bits_in_url_safe_text() {
+        let token = token().unwrap();
 
         assert_eq!(token.text.len(), 43);
-        assert_eq!(code.text.len(), 22);
-        assert!(is_url_safe(&token.text) && is_url_safe(&code.text));
+        assert!(is_url_safe(&token.text));
+    }
+
+    #[test]
+    fn makes_codes_of_5_digits_padded_with_zeros() {
+        let codes: Vec<Secret> = (0..100).map(|_| code().unwrap()).collect();
+
+        assert!(codes.iter().all(|code| code.text.len() == 5
+            && code.text.chars().all(|digit| digit.is_ascii_digit())
+            && code.hash == hash(&code.text)));
+        assert!(codes.windows(2).any(|pair| pair[0].text != pair[1].text));
     }
 
     #[test]

@@ -179,7 +179,7 @@ fn snoozes_wakes_and_settles_an_activity(test: &Test) {
 fn shows_the_orgs_feed_to_every_member(test: &Test) {
     let (jane, org, janes) = jane_collected(test);
     let omar = test.person("omar");
-    let code = test.by(&jane).invite(&org, "member");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
     assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
     let omars = test.by(&omar).add_lead(&org, "omar-k");
     test.by(&omar).scraped(&org, &omars, &["p7"]);
@@ -337,7 +337,7 @@ fn keeps_an_activity_to_its_leads_owner(test: &Test) {
     let (jane, org, _) = jane_collected(test);
     let omar = test.person("omar");
     let lina = test.person("lina");
-    let code = test.by(&jane).invite(&org, "member");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
     assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
     let post = test.by(&jane).activity_id(&org, "p1");
     let path = |action: &str| format!("/v1/orgs/{org}/activities/{post}/{action}");

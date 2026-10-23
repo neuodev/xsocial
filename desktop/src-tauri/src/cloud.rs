@@ -118,9 +118,31 @@ pub struct Member {
 #[serde(rename_all = "camelCase")]
 pub struct Made {
     pub id: String,
+    /// 5 digits: "04821".
     pub code: String,
+    /// Whom it is for: only their account can use it.
+    pub email: String,
     pub role: Role,
     pub expires_at: i64,
+}
+
+/// What an invitation's code is for, read before it is used: whom it is for, the org it joins
+/// (`None` for an account invitation, whose holder creates their own org), and whether that
+/// email has an account already (then its holder signs in to accept it).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Invited {
+    pub email: String,
+    pub org: Option<OrgNamed>,
+    pub role: Option<Role>,
+    pub has_account: bool,
+}
+
+/// An org by name, as an invitation shows it before its holder is a member.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct OrgNamed {
+    pub id: String,
+    pub name: String,
 }
 
 /// One of an org's open invitations, without its code.
@@ -128,6 +150,8 @@ pub struct Made {
 #[serde(rename_all = "camelCase")]
 pub struct Invitation {
     pub id: String,
+    /// Whom it is for.
+    pub email: String,
     pub role: Role,
     /// The email of the admin who made it.
     pub created_by: String,
@@ -201,7 +225,7 @@ struct Refusal {
     error: String,
 }
 
-/// What a sign-in or account creation needs.
+/// What a sign-in needs.
 pub struct Credentials<'a> {
     pub email: &'a str,
     pub password: &'a str,
@@ -225,18 +249,22 @@ impl Cloud {
 
     // --- Accounts -------------------------------------------------------------------------------
 
-    /// `POST /v1/accounts`: creates an account with an invitation `code`, signed in.
+    /// `POST /v1/invitations/lookup`: what the invitation `code` is for, before using it.
+    pub async fn look_up_invitation(&self, code: &str) -> Result<Invited, Refused> {
+        let body = json!({ "code": code });
+        self.send(Method::POST, "/v1/invitations/lookup", None, Some(body))
+            .await
+    }
+
+    /// `POST /v1/accounts`: creates the account the invitation `code` is made out to, with
+    /// `password`, signed in on `device`.
     pub async fn create_account(
         &self,
         code: &str,
-        credentials: &Credentials<'_>,
+        password: &str,
+        device: &str,
     ) -> Result<Started, Refused> {
-        let body = json!({
-            "code": code,
-            "email": credentials.email,
-            "password": credentials.password,
-            "device": credentials.device,
-        });
+        let body = json!({ "code": code, "password": password, "device": device });
         self.send(Method::POST, "/v1/accounts", None, Some(body))
             .await
     }
@@ -344,16 +372,18 @@ impl Cloud {
         self.done(Method::DELETE, &path, token, None).await
     }
 
-    /// `POST /v1/orgs/<org>/invitations`: makes an invitation, and its code.
-    pub async fn invite(&self, token: &str, org: &str, role: Role) -> Result<Made, Refused> {
+    /// `POST /v1/orgs/<org>/invitations`: makes an invitation for `email`, and its code.
+    pub async fn invite(
+        &self,
+        token: &str,
+        org: &str,
+        email: &str,
+        role: Role,
+    ) -> Result<Made, Refused> {
         let path = format!("/v1/orgs/{}/invitations", segment(org));
-        self.send(
-            Method::POST,
-            &path,
-            Some(token),
-            Some(json!({ "role": role })),
-        )
-        .await
+        let body = json!({ "email": email, "role": role });
+        self.send(Method::POST, &path, Some(token), Some(body))
+            .await
     }
 
     /// `GET /v1/orgs/<org>/invitations`: its open invitations.

@@ -22,6 +22,20 @@ pub fn id() -> Result<String, Error> {
     Ok(Builder::from_random_bytes(bytes()?).into_uuid().to_string())
 }
 
+/// A random whole number from 0 to `bound - 1`, each as likely as the others: `below(100_000)` →
+/// 4821. A draw of 32 bits is taken modulo `bound` only when it falls under the largest multiple
+/// of `bound` 32 bits hold; otherwise it is drawn again (rarely: for 100,000, 0.0016% of the
+/// time), since the draws above it would make the smallest numbers likelier than the rest.
+pub fn below(bound: u32) -> Result<u32, Error> {
+    let fair = u32::MAX - u32::MAX % bound;
+    loop {
+        let draw = u32::from_le_bytes(bytes()?);
+        if draw < fair {
+            return Ok(draw % bound);
+        }
+    }
+}
+
 /// A random number from 0 to 1, both included: how long a gap the pacing draws
 /// (`xsocial_core::pacing::due`), 0 the shortest and 1 the longest.
 pub fn fraction() -> Result<f64, Error> {
@@ -45,6 +59,14 @@ mod tests {
         assert_eq!(id.len(), 36);
         assert_eq!(id, id.to_lowercase());
         assert_eq!(Uuid::parse_str(&id).unwrap().get_version_num(), 4);
+    }
+
+    #[test]
+    fn draws_whole_numbers_below_the_bound() {
+        let draws: Vec<u32> = (0..1000).map(|_| below(10).unwrap()).collect();
+
+        assert!(draws.iter().all(|draw| *draw < 10));
+        assert!((0..10).all(|number| draws.contains(&number)));
     }
 
     #[test]

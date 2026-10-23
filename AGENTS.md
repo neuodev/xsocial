@@ -55,8 +55,8 @@ commit scope.
   backend: the data (D1), the files (R2), the rules and orgs move to it, and the desktop keeps
   only what a desktop app is for (docs/cloud.md). It is its own identity provider: invite-only
   accounts, Argon2id passwords, opaque sessions, and throttled sign-ins (`src/accounts.rs`);
-  `scripts/invite.sh` makes an account invitation. Orgs, their members' roles and their
-  invitations are `src/orgs.rs`; every route on an org (`/v1/orgs/<org>/…`) checks the user's
+  `scripts/invite.sh <email>` makes an account invitation (5 digits, made out to that email).
+  Orgs, their members' roles and their invitations are `src/orgs.rs`; every route on an org (`/v1/orgs/<org>/…`) checks the user's
   membership first, answers 404 to anyone outside it and 403 to a member asking for an admin's
   action, and an org always keeps an admin. The routing is decided in pure code
   (`src/routes.rs`), and so are the rules (`password.rs`, `throttle.rs`, `email.rs`), tested

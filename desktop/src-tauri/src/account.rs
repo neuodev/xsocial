@@ -22,8 +22,8 @@ use xsocial_core::imports::{Settings, Table};
 use crate::backup::Destination;
 use crate::channel;
 use crate::cloud::{
-    Cloud, Credentials, Import, Invitation, Landing, Made, Member, Org, Refused, Role, Session,
-    Started, User,
+    Cloud, Credentials, Import, Invitation, Invited, Landing, Made, Member, Org, Refused, Role,
+    Session, Started, User,
 };
 use crate::state::Error;
 use crate::vault::{Saved, Vault};
@@ -172,21 +172,30 @@ impl Account {
         self.start(started).await
     }
 
-    /// Creates an account with an invitation `code`, and signs it in. An org's code also makes
-    /// the user a member of that org, which becomes the one they work in.
-    pub async fn create_account(
-        &self,
-        code: &str,
-        email: &str,
-        password: &str,
-    ) -> Result<Signed, Error> {
-        let credentials = self.credentials(email, password);
-        let started = self
-            .cloud
-            .create_account(code, &credentials)
-            .await
-            .map_err(said)?;
-        self.start(started).await
+    /// What the invitation `code` is for: whom, and which org, if any.
+    pub async fn look_up_invitation(&self, code: &str) -> Result<Invited, Error> {
+        self.cloud.look_up_invitation(code).await.map_err(said)
+    }
+
+    /// Accepts the invitation `code` with `password`, signed in: creates the account it is made
+    /// out to, or, when that email has one already, signs in to it. An org's code makes the user
+    /// a member of that org, which becomes the one they work in; an account's code (ours,
+    /// scripts/invite.sh) leaves them to create their first org.
+    pub async fn accept_invitation(&self, code: &str, password: &str) -> Result<Signed, Error> {
+        let invited = self.look_up_invitation(code).await?;
+        if !invited.has_account {
+            let started = self
+                .cloud
+                .create_account(code, password, &self.device)
+                .await
+                .map_err(said)?;
+            return self.start(started).await;
+        }
+        let signed = self.sign_in(&invited.email, password).await?;
+        match invited.org {
+            Some(_) => self.join_org(code).await,
+            None => Ok(signed),
+        }
     }
 
     /// Signs out: ends the session on the API, then forgets it here. Forgotten even when the API
@@ -246,10 +255,11 @@ impl Account {
         self.call(self.cloud.remove_member(&token, org, user).await)
     }
 
-    /// Makes an invitation to `org` with `role`, and its code, shown this once; admins only.
-    pub async fn invite(&self, org: &str, role: Role) -> Result<Made, Error> {
+    /// Makes an invitation to `org` for `email` with `role`, and its code, shown this once;
+    /// admins only.
+    pub async fn invite(&self, org: &str, email: &str, role: Role) -> Result<Made, Error> {
         let token = self.signed_token()?;
-        self.call(self.cloud.invite(&token, org, role).await)
+        self.call(self.cloud.invite(&token, org, email, role).await)
     }
 
     /// `org`'s open invitations; admins only.
@@ -572,10 +582,11 @@ mod tests {
     }
 
     // The whole life of an account, on the API `pnpm api dev` serves (the dev channel's), with
-    // vaults in memory: create it with an account invitation from `./scripts/invite.sh`, create
-    // an org, invite someone who joins with the code, change their role, see the sessions,
-    // change the password, sign out.
+    // vaults in memory: read and accept an account invitation from `./scripts/invite.sh`, create
+    // an org, invite someone who accepts the code with only a password, change their role, see
+    // the sessions, change the password, sign out.
     //
+    //   ./scripts/invite.sh jane@example.com   # prints the code
     //   XSOCIAL_INVITE=<code> cargo test -- --ignored lives_a_whole_account
     #[tokio::test]
     #[ignore = "calls the API `pnpm api dev` serves, with a code from scripts/invite.sh"]
@@ -587,20 +598,17 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_millis();
-        let (jane, omar) = (
-            format!("jane-{stamp}@example.com"),
-            format!("omar-{stamp}@example.com"),
-        );
+        let omar = format!("omar-{stamp}@example.com");
         let password = "correct horse battery";
         let account = Account::new(Cloud::new(), Box::new(Memory::default()));
 
-        let signed = account
-            .create_account(&code, &jane, password)
-            .await
-            .unwrap();
+        let invited = account.look_up_invitation(&code).await.unwrap();
+        assert!(invited.org.is_none() && !invited.has_account);
+        let signed = account.accept_invitation(&code, password).await.unwrap();
+        let jane = signed.user.email.clone();
         assert_eq!(
-            (signed.user.email.as_str(), signed.org.as_deref()),
-            (jane.as_str(), None)
+            (jane.as_str(), signed.org.as_deref()),
+            (invited.email.as_str(), None)
         );
 
         let signed = account.create_org("Acme").await.unwrap();
@@ -614,14 +622,14 @@ mod tests {
             }]
         );
 
-        let made = account.invite(&org, Role::Member).await.unwrap();
+        let made = account.invite(&org, &omar, Role::Member).await.unwrap();
         assert_eq!(account.invitations(&org).await.unwrap().len(), 1);
         let other = Account::new(Cloud::new(), Box::new(Memory::default()));
-        let joined = other
-            .create_account(&made.code, &omar, password)
-            .await
-            .unwrap();
+        let invited = other.look_up_invitation(&made.code).await.unwrap();
+        assert_eq!(invited.org.map(|org| org.name).as_deref(), Some("Acme"));
+        let joined = other.accept_invitation(&made.code, password).await.unwrap();
         assert_eq!(joined.org.as_deref(), Some(org.as_str()));
+        assert_eq!(joined.user.email, omar);
 
         let members = account.members(&org).await.unwrap();
         assert_eq!(members.len(), 2);
