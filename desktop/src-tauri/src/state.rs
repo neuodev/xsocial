@@ -6,7 +6,8 @@
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Days, Local, NaiveDate, NaiveTime};
 use schemars::JsonSchema;
@@ -68,7 +69,6 @@ use crate::updates::{self, Update, Updates};
 use crate::writer::Writer;
 use crate::{channel, schedule};
 use crate::{priority, profile};
-use xsocial_core::leads::entries;
 
 /// Tells the window to fetch again, after anything it shows has changed.
 pub type Notify = Arc<dyn Fn() + Send + Sync>;
@@ -103,7 +103,22 @@ pub struct AppState {
     /// This device's move to the cloud (src/backup.rs), and the writer it waits for; `None` in
     /// tests, which have nothing to move.
     moving: Option<Moving>,
+    /// The leads on the list as `list_leads` and `count_leads` last read them from the API.
+    listing: Mutex<Option<Arc<Listing>>>,
 }
+
+/// The leads on the org's list, and their places in the order a run checks them, as read from
+/// the API at `read_at`, for searching and counting them (src/search.rs).
+struct Listing {
+    leads: Vec<Lead>,
+    ranked: Vec<priority::Ranked>,
+    read_at: Instant,
+}
+
+/// How long the leads read for searching serve before they are read again: long enough for a
+/// page and its counts, asked together, to share one read; short enough that another member's
+/// change shows within a moment.
+const LISTING_FOR: Duration = Duration::from_secs(20);
 
 /// The backup, and the proposal writer it lets finish before it copies.
 pub struct Moving {
@@ -613,6 +628,7 @@ impl AppState {
             pages: Pages::default(),
             account,
             moving: None,
+            listing: Mutex::new(None),
         }
     }
 
@@ -854,8 +870,9 @@ impl AppState {
         !self.monitor.is_running() && !self.assistant.is_answering_any() && !sending
     }
 
-    pub fn leads(&self) -> Result<Vec<Lead>, Error> {
-        Ok(self.db.leads().list()?)
+    /// Every lead on the org's list, oldest first.
+    pub async fn leads(&self) -> Result<Vec<Lead>, Error> {
+        self.account.remote()?.leads().await
     }
 
     /// Copies the Chrome extension bundled in the app to `~/Downloads/Xsocial Extension`, for
@@ -884,31 +901,62 @@ impl AppState {
 
     /// The lead on the list for the LinkedIn profile at `url`, in any form; `None` when that
     /// profile is not on the list. The Chrome extension asks this for the profile you are on.
-    pub fn find_lead(&self, url: &str) -> Result<Option<Lead>, Error> {
-        Ok(self.db.leads().find(url)?)
+    pub async fn find_lead(&self, url: &str) -> Result<Option<Lead>, Error> {
+        self.account.remote()?.find_lead(url).await
     }
 
     /// A page of the leads on the list that match `query`, oldest first or in the order a run
     /// checks them (src/search.rs): only some profiles, words, a regular expression, a tier or a
     /// band of importance, a page at a time. Refused, saying why, for a regular expression that
     /// does not parse.
-    pub fn list_leads(&self, query: &search::Query) -> Result<search::Page, Error> {
-        search::select(self.db.leads().list()?, &self.ranked()?, query).map_err(Error)
+    pub async fn list_leads(&self, query: &search::Query) -> Result<search::Page, Error> {
+        let listing = self.listing().await?;
+        search::select(listing.leads.clone(), &listing.ranked, query).map_err(Error)
     }
 
     /// How many leads match `query` in each tier and band of importance, its own tier and
     /// importance left aside (src/search.rs): the Leads screen's tabs.
-    pub fn count_leads(&self, query: &search::Query) -> Result<search::Counts, Error> {
-        search::counts(&self.db.leads().list()?, &self.ranked()?, query).map_err(Error)
+    pub async fn count_leads(&self, query: &search::Query) -> Result<search::Counts, Error> {
+        let listing = self.listing().await?;
+        search::counts(&listing.leads, &listing.ranked, query).map_err(Error)
     }
 
-    // The leads on the list in the order a run would check them now, with their tiers and bands
-    // (src/priority.rs). About 5 ms for 1,300 leads, so read afresh for each page.
-    fn ranked(&self) -> Result<Vec<priority::Ranked>, Error> {
+    // The leads on the list, and the order a run would check them in now, with their tiers and
+    // bands (src/priority.rs), as `list_leads` and `count_leads` search them: read from the API
+    // (every lead, the candidates, the tags) at most once every LISTING_FOR, as the Leads screen
+    // asks for a page and its counts together, and afresh after any change made here.
+    async fn listing(&self) -> Result<Arc<Listing>, Error> {
+        if let Some(listing) = self.lock_listing().as_ref()
+            && listing.read_at.elapsed() < LISTING_FOR
+        {
+            return Ok(listing.clone());
+        }
+        let remote = self.account.remote()?;
+        let leads = remote.leads().await?;
+        let candidates = remote.candidates().await?;
+        let ranked_tags = remote.ranked_tags().await?;
         let now = db::now();
-        let candidates = self.db.leads().candidates(now)?;
-        let ranked_tags = self.db.tags().ranked()?;
-        Ok(priority::ranked(candidates, &ranked_tags, now, &Local))
+        let listing = Arc::new(Listing {
+            leads,
+            ranked: priority::ranked(candidates, &ranked_tags, now, &Local),
+            read_at: Instant::now(),
+        });
+        *self.lock_listing() = Some(listing.clone());
+        Ok(listing)
+    }
+
+    // Forgets the leads read for searching, after a change to them, their tags or the tags'
+    // ranks, so the next search reads them again.
+    fn changed_leads(&self) {
+        *self.lock_listing() = None;
+        (self.notify)();
+    }
+
+    fn lock_listing(&self) -> std::sync::MutexGuard<'_, Option<Arc<Listing>>> {
+        // A poisoned lock still holds a whole value: it is only ever replaced.
+        self.listing
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// A lead's profile (src/profile.rs): where it stands in the order a run checks leads, what
@@ -973,121 +1021,58 @@ impl AppState {
     /// Adds every profile in `text`: one per line, or separated by spaces or commas, as pasted
     /// from a spreadsheet. A profile already on the list comes back as it is; blank entries are
     /// ignored.
-    pub fn add_leads(&self, text: &str) -> Result<Added, Error> {
-        let added = self.insert_leads(text)?;
-        (self.notify)();
-        Ok(added)
-    }
-
-    // Puts every profile in `text` on the list, without telling the window, so each public
-    // action tells it once.
-    fn insert_leads(&self, text: &str) -> Result<Added, Error> {
-        let mut added = Added {
-            leads: Vec::new(),
-            rejected: Vec::new(),
-            blocked: Vec::new(),
-        };
-        for entry in entries(text) {
-            if self.db.blocklist().contains(entry)? {
-                added.blocked.push(entry.to_string());
-                continue;
-            }
-            match self.db.leads().add(entry)? {
-                Some(lead) => added.leads.push(lead),
-                None => added.rejected.push(entry.to_string()),
-            }
-        }
-        Ok(added)
+    pub async fn add_leads(&self, text: &str) -> Result<Added, Error> {
+        self.add_seen_leads(text, Vec::new()).await
     }
 
     /// The profiles the user never wants as leads, the latest blocked first.
-    pub fn blocklist(&self) -> Result<Vec<Blocked>, Error> {
-        Ok(self.db.blocklist().list()?)
+    pub async fn blocklist(&self) -> Result<Vec<Blocked>, Error> {
+        self.account.remote()?.blocklist().await
     }
 
     /// Puts every profile in `text` (as [`Self::add_leads`] reads it) on the blocklist, so it
     /// cannot be added as a lead, from anywhere, until it is taken off. One that is a lead now is
     /// taken off the list of leads too; its collected activity is kept.
-    pub fn block_profiles(&self, text: &str) -> Result<BlockedAdded, Error> {
-        let mut result = BlockedAdded {
-            blocked: Vec::new(),
-            rejected: Vec::new(),
-            removed_leads: 0,
-        };
-        for entry in entries(text) {
-            match self.db.blocklist().add(entry)? {
-                Some(blocked) => result.blocked.push(blocked),
-                None => result.rejected.push(entry.to_string()),
-            }
-        }
-        let urls: Vec<String> = result
-            .blocked
-            .iter()
-            .map(|blocked| blocked.linkedin_url.clone())
-            .collect();
-        result.removed_leads = self.remove_leads(&urls)?;
-        (self.notify)();
+    pub async fn block_profiles(&self, text: &str) -> Result<BlockedAdded, Error> {
+        let result = self.account.remote()?.block(text).await?;
+        self.changed_leads();
         Ok(result)
     }
 
     /// Takes a profile, in any form, off the blocklist, so it can be added again; it is not added
     /// back by this. False when it was not on it.
-    pub fn unblock_profile(&self, profile: &str) -> Result<bool, Error> {
-        let removed = self.db.blocklist().remove(profile)?;
+    pub async fn unblock_profile(&self, profile: &str) -> Result<bool, Error> {
+        let removed = self.account.remote()?.unblock(profile).await?;
         (self.notify)();
         Ok(removed)
     }
 
     /// Adds the profiles in `text`, as [`Self::add_leads`] does, and remembers what their pages
     /// show about them (`seen`), so their name, headline and picture are there before the next
-    /// run. Details only fill what is not known yet (models::leads::Leads::remember_details).
-    /// Details for a profile that was not added (not in `text`, or not a profile) are left out.
-    pub fn add_seen_leads(&self, text: &str, seen: Vec<Seen>) -> Result<Added, Error> {
-        let mut added = self.insert_leads(text)?;
-        for (profile, details) in seen.into_iter().map(Seen::into_parts) {
-            let Some(url) = canonical_url(&profile) else {
-                continue;
-            };
-            let Some(lead) = added.leads.iter_mut().find(|lead| lead.linkedin_url == url) else {
-                continue;
-            };
-            self.db.leads().remember_details(&lead.id, &details)?;
-            if let Some(known) = self.db.leads().find(&url)? {
-                *lead = known;
-            }
-        }
-        (self.notify)();
+    /// run. Details only fill what is not known yet. Details for a profile that was not added
+    /// (not in `text`, or not a profile) are left out.
+    pub async fn add_seen_leads(&self, text: &str, seen: Vec<Seen>) -> Result<Added, Error> {
+        let added = self.account.remote()?.add_leads(text, &seen).await?;
+        self.changed_leads();
         Ok(added)
     }
 
     /// Takes a lead off the list, named by its id or by its profile URL in any form. Their
     /// activities are kept, so adding them back restores their history. False when no lead on
     /// the list matches.
-    pub fn remove_lead(&self, lead: &str) -> Result<bool, Error> {
-        Ok(self.remove_leads(&[lead.to_string()])? == 1)
+    pub async fn remove_lead(&self, lead: &str) -> Result<bool, Error> {
+        Ok(self.remove_leads(&[lead.to_string()]).await? == 1)
     }
 
-    /// Takes several leads off the list at once, each named as `remove_lead` takes it, in one
-    /// database statement, and tells the window once. Returns how many were removed; names that
-    /// match no lead on the list (never added, removed already, named twice) count for nothing.
+    /// Takes several leads off the list at once, each named as `remove_lead` takes it, and tells
+    /// the window once. Returns how many were removed; names that match no lead on the list
+    /// (never added, removed already, named twice) count for nothing. A member removes only
+    /// their own leads; an admin, anyone's.
     ///
     /// `["<jane's id>", "linkedin.com/in/john", "linkedin.com/in/nobody"]` → 2
-    pub fn remove_leads(&self, leads: &[String]) -> Result<usize, Error> {
-        // Names become ids here, as a profile URL in any form needs canonical_url to match;
-        // then the database removes them all together.
-        let list = self.db.leads().list()?;
-        let ids: Vec<String> = leads
-            .iter()
-            .filter_map(|lead| {
-                let url = canonical_url(lead);
-                list.iter().find(|candidate| {
-                    candidate.id == *lead || Some(&candidate.linkedin_url) == url.as_ref()
-                })
-            })
-            .map(|found| found.id.clone())
-            .collect();
-        let removed = self.db.leads().remove_all(&ids)?;
-        (self.notify)();
+    pub async fn remove_leads(&self, leads: &[String]) -> Result<usize, Error> {
+        let removed = self.account.remote()?.remove_leads(leads).await?;
+        self.changed_leads();
         Ok(removed)
     }
 
@@ -1229,7 +1214,7 @@ impl AppState {
     /// (src/analytics.rs); and the list of leads over the same days: how much of it was active,
     /// was engaged with and responded, and its growth week by week (src/analytics/leads.rs); and
     /// how many of the leads are in each tier now (src/priority.rs).
-    pub fn analytics(&self, days: u32) -> Result<Analytics, Error> {
+    pub async fn analytics(&self, days: u32) -> Result<Analytics, Error> {
         let today = Local::now().date_naive();
         let first = today
             .checked_sub_days(Days::new(u64::from(days.saturating_sub(1))))
@@ -1240,7 +1225,9 @@ impl AppState {
         Ok(Analytics {
             days: analytics::days(&collected, first, today, &Local),
             leads: analytics::leads::leads(&standings, today, &Local),
-            tiers: priority::Tiers::count(self.ranked()?.iter().map(|lead| lead.tier)),
+            tiers: priority::Tiers::count(
+                self.listing().await?.ranked.iter().map(|lead| lead.tier),
+            ),
         })
     }
 
@@ -1530,45 +1517,42 @@ impl AppState {
         Ok(())
     }
 
-    /// The tags the user defined, in the order they added them.
-    pub fn tags(&self) -> Result<Vec<Tag>, Error> {
-        Ok(self.db.tags().list()?)
+    /// The org's tags, in the order they were added.
+    pub async fn tags(&self) -> Result<Vec<Tag>, Error> {
+        self.account.remote()?.tags().await
     }
 
     /// Defines a tag, which Claude attaches from the next proposal on to the activities its
     /// description fits. Refused, with why, without a name or a description, with a name too
     /// long, or one another tag has.
-    pub fn add_tag(&self, name: &str, description: &str) -> Result<Tag, Error> {
+    pub async fn add_tag(&self, name: &str, description: &str) -> Result<Tag, Error> {
         if let Some(problem) = tags::check(name, description) {
             return Err(Error(problem));
         }
-        let Some(tag) = self.db.tags().add(name, description)? else {
-            return Err(Error(format!("a tag named \"{}\" exists", name.trim())));
-        };
+        let tag = self.account.remote()?.add_tag(name, description).await?;
         (self.notify)();
         Ok(tag)
     }
 
     /// Renames a tag or rewrites its description; the activities that have it keep it. Refused as
     /// [`Self::add_tag`] is, and for an unknown id.
-    pub fn update_tag(&self, id: &str, name: &str, description: &str) -> Result<Tag, Error> {
+    pub async fn update_tag(&self, id: &str, name: &str, description: &str) -> Result<Tag, Error> {
         if let Some(problem) = tags::check(name, description) {
             return Err(Error(problem));
         }
-        let Some(tag) = self.db.tags().update(id, name, description)? else {
-            return Err(Error(format!(
-                "no tag with this id, or another tag is named \"{}\"",
-                name.trim()
-            )));
-        };
+        let tag = self
+            .account
+            .remote()?
+            .update_tag(id, name, description)
+            .await?;
         (self.notify)();
         Ok(tag)
     }
 
     /// Removes a tag, and takes it off every activity that has it. False for an unknown id.
-    pub fn remove_tag(&self, id: &str) -> Result<bool, Error> {
-        let removed = self.db.tags().remove(id)?;
-        (self.notify)();
+    pub async fn remove_tag(&self, id: &str) -> Result<bool, Error> {
+        let removed = self.account.remote()?.remove_tag(id).await?;
+        self.changed_leads();
         Ok(removed)
     }
 
@@ -1576,14 +1560,10 @@ impl AppState {
     /// the leads whose posts carry it (src/priority.rs); every tag left out is unranked, and an
     /// empty list unranks them all. Returns the tags as they stand. Refused, changing nothing,
     /// for an unknown id or one given twice.
-    pub fn set_priority_tags(&self, ids: &[String]) -> Result<Vec<Tag>, Error> {
-        if !self.db.tags().prioritize(ids)? {
-            return Err(Error(
-                "a tag to rank is unknown or given twice: list each tag's id once".to_string(),
-            ));
-        }
-        (self.notify)();
-        self.tags()
+    pub async fn set_priority_tags(&self, ids: &[String]) -> Result<Vec<Tag>, Error> {
+        let tags = self.account.remote()?.rank_tags(ids).await?;
+        self.changed_leads();
+        Ok(tags)
     }
 
     /// Sets how much an activity matters, over what Claude judged with its proposal, as the
@@ -2388,34 +2368,28 @@ impl AppState {
     }
 
     /// What the user taught Claude about a lead, oldest first.
-    pub fn lead_notes(&self, lead_id: &str) -> Result<Vec<Note>, Error> {
-        Ok(self.db.notes().for_lead(lead_id)?)
+    pub async fn lead_notes(&self, lead_id: &str) -> Result<Vec<Note>, Error> {
+        self.account.remote()?.notes(lead_id).await
     }
 
     /// Teaches Claude something about engaging with a lead, used for every proposal for them
     /// from now on.
-    pub fn add_note(&self, lead_id: &str, text: &str) -> Result<Note, Error> {
-        let Some(note) = self.db.notes().add(lead_id, text)? else {
-            return Err(Error("a note needs some text".to_string()));
-        };
+    pub async fn add_note(&self, lead_id: &str, text: &str) -> Result<Note, Error> {
+        let note = self.account.remote()?.add_note(lead_id, text).await?;
         (self.notify)();
         Ok(note)
     }
 
-    /// Forgets a note about a lead. False for an unknown id.
-    pub fn remove_note(&self, id: &str) -> Result<bool, Error> {
-        let removed = self.db.notes().remove(id)?;
+    /// Forgets a note about a lead, one's own. False for an unknown id.
+    pub async fn remove_note(&self, id: &str) -> Result<bool, Error> {
+        let removed = self.account.remote()?.remove_note(id).await?;
         (self.notify)();
         Ok(removed)
     }
 
-    /// Rewrites a note about a lead, by hand in the window or by Claude.
-    pub fn update_note(&self, id: &str, text: &str) -> Result<Note, Error> {
-        let Some(note) = self.db.notes().update(id, text)? else {
-            return Err(Error(
-                "no note with this id, or no text: to forget a note, remove it".to_string(),
-            ));
-        };
+    /// Rewrites a note about a lead, one's own, by hand in the window or by Claude.
+    pub async fn update_note(&self, id: &str, text: &str) -> Result<Note, Error> {
+        let note = self.account.remote()?.update_note(id, text).await?;
         (self.notify)();
         Ok(note)
     }
@@ -2679,7 +2653,15 @@ pub mod tests {
         app_of(account(None)).0
     }
 
-    fn app_of(account: Account) -> (AppState, Arc<Mutex<usize>>) {
+    /// An app signed in to the API every test shares (packages/testing) as jane, admin of an
+    /// org of her own, which it works in; what is still kept locally is in a fresh in-memory
+    /// database, as in [`app`].
+    pub async fn cloud_app() -> (AppState, Arc<Mutex<usize>>) {
+        let test = crate::remote::tests::Test::new();
+        app_of(test.admin("jane").await)
+    }
+
+    pub(crate) fn app_of(account: Account) -> (AppState, Arc<Mutex<usize>>) {
         let db = Arc::new(Database::open_in_memory().unwrap());
         let monitor = Arc::new(Monitor::new(db.clone(), || {}));
         let refreshes = Arc::new(Mutex::new(0));
@@ -2728,12 +2710,13 @@ pub mod tests {
         Arc::new(Knowledge::open(db, root).unwrap())
     }
 
-    #[test]
-    fn adds_a_pasted_list_and_says_which_entries_were_not_profiles() {
-        let (app, refreshes) = app();
+    #[tokio::test]
+    async fn adds_a_pasted_list_and_says_which_entries_were_not_profiles() {
+        let (app, refreshes) = cloud_app().await;
 
         let added = app
             .add_leads("linkedin.com/in/jane,\nhttps://www.linkedin.com/in/john  acme.com")
+            .await
             .unwrap();
 
         let urls: Vec<&str> = added
@@ -2752,9 +2735,9 @@ pub mod tests {
         assert_eq!(*refreshes.lock().unwrap(), 1);
     }
 
-    #[test]
-    fn adds_leads_with_what_their_pages_show() {
-        let (app, _) = app();
+    #[tokio::test]
+    async fn adds_leads_with_what_their_pages_show() {
+        let (app, _) = cloud_app().await;
         let seen = |profile: &str, name: &str| Seen {
             profile: profile.to_string(),
             name: Some(name.to_string()),
@@ -2773,6 +2756,7 @@ pub mod tests {
                     seen("linkedin.com/in/someone-else", "Someone"),
                 ],
             )
+            .await
             .unwrap();
 
         let nada = added.leads.first().unwrap();
@@ -2783,22 +2767,24 @@ pub mod tests {
         assert_eq!(added.rejected, ["acme.com"]);
         assert!(
             app.find_lead("linkedin.com/in/someone-else")
+                .await
                 .unwrap()
                 .is_none()
         );
     }
 
-    #[test]
-    fn lists_a_page_of_the_leads_a_query_matches() {
-        let (app, _) = app();
+    #[tokio::test]
+    async fn lists_a_page_of_the_leads_a_query_matches() {
+        let (app, _) = cloud_app().await;
         app.add_leads("linkedin.com/in/jane-doe linkedin.com/in/john-roe")
+            .await
             .unwrap();
         let only_jane = search::Query {
             profiles: Some(vec!["https://www.linkedin.com/in/Jane-Doe/".to_string()]),
             ..search::Query::default()
         };
 
-        let page = app.list_leads(&only_jane).unwrap();
+        let page = app.list_leads(&only_jane).await.unwrap();
         assert_eq!(
             page.leads.first().map(|lead| lead.linkedin_url.as_str()),
             Some("https://www.linkedin.com/in/jane-doe")
@@ -2809,30 +2795,36 @@ pub mod tests {
             regex: Some("(".to_string()),
             ..search::Query::default()
         };
-        assert!(app.list_leads(&broken).is_err());
+        assert!(app.list_leads(&broken).await.is_err());
     }
 
-    #[test]
-    fn removes_a_lead_by_id_or_by_profile_url() {
-        let (app, _) = app();
+    #[tokio::test]
+    async fn removes_a_lead_by_id_or_by_profile_url() {
+        let (app, _) = cloud_app().await;
         let added = app
             .add_leads("linkedin.com/in/jane linkedin.com/in/john")
+            .await
             .unwrap();
         let jane = added.leads.first().unwrap();
 
-        assert!(app.remove_lead(&jane.id).unwrap());
-        assert!(app.remove_lead("https://eg.linkedin.com/in/JOHN/").unwrap());
-        assert!(!app.remove_lead("linkedin.com/in/nobody").unwrap());
-        assert!(app.leads().unwrap().is_empty());
+        assert!(app.remove_lead(&jane.id).await.unwrap());
+        assert!(
+            app.remove_lead("https://eg.linkedin.com/in/JOHN/")
+                .await
+                .unwrap()
+        );
+        assert!(!app.remove_lead("linkedin.com/in/nobody").await.unwrap());
+        assert!(app.leads().await.unwrap().is_empty());
     }
 
     // Several at once, by id or URL, the window told once: unknown names and a lead named twice
     // count for nothing, and the rest of the list stays.
-    #[test]
-    fn removes_several_leads_at_once() {
-        let (app, refreshes) = app();
+    #[tokio::test]
+    async fn removes_several_leads_at_once() {
+        let (app, refreshes) = cloud_app().await;
         let added = app
             .add_leads("linkedin.com/in/jane linkedin.com/in/john linkedin.com/in/sam")
+            .await
             .unwrap();
         let jane = added.leads.first().unwrap().id.clone();
         let told = *refreshes.lock().unwrap();
@@ -2844,11 +2836,13 @@ pub mod tests {
                 jane,
                 "linkedin.com/in/nobody".to_string(),
             ])
+            .await
             .unwrap();
 
         assert_eq!(removed, 2);
         let left: Vec<String> = app
             .leads()
+            .await
             .unwrap()
             .into_iter()
             .map(|l| l.linkedin_url)
@@ -2862,7 +2856,7 @@ pub mod tests {
         let (app, _) = app();
         app.set_apify_token("apify_api_4bWnbAWuXzYqZfC1aBcD2eFgH3iJkL5mNoP6")
             .unwrap();
-        app.add_leads("linkedin.com/in/jane").unwrap();
+        app.db.leads().add("linkedin.com/in/jane").unwrap();
 
         let status = app.status(5).unwrap();
 
@@ -3017,28 +3011,31 @@ pub mod tests {
 
     // Defined, renamed and removed, the window told each time; a blank description, or a name
     // another tag has, is refused with why.
-    #[test]
-    fn defines_tags_and_refuses_unclear_ones() {
-        let (app, refreshes) = app();
+    #[tokio::test]
+    async fn defines_tags_and_refuses_unclear_ones() {
+        let (app, refreshes) = cloud_app().await;
 
-        let job = app.add_tag("Job post", "A job they share.").unwrap();
-        let funding = app.add_tag("Funding", "A round raised.").unwrap();
-        let blank = app.add_tag("Hiring", "  ").unwrap_err();
-        let taken = app.add_tag("job post", "Again.").unwrap_err();
+        let job = app.add_tag("Job post", "A job they share.").await.unwrap();
+        let funding = app.add_tag("Funding", "A round raised.").await.unwrap();
+        let blank = app.add_tag("Hiring", "  ").await.unwrap_err();
+        let taken = app.add_tag("job post", "Again.").await.unwrap_err();
         let clash = app
             .update_tag(&funding.id, "JOB POST", "A round.")
+            .await
             .unwrap_err();
         let renamed = app
             .update_tag(&job.id, "Hiring", "A job they share.")
+            .await
             .unwrap();
-        assert!(app.remove_tag(&funding.id).unwrap());
+        assert!(app.remove_tag(&funding.id).await.unwrap());
 
         assert!(blank.0.contains("description"));
-        assert_eq!(taken.0, "a tag named \"job post\" exists");
+        assert_eq!(taken.0, "A tag named \"job post\" exists already.");
         assert!(clash.0.contains("JOB POST"));
         assert_eq!(renamed.name, "Hiring");
         let names: Vec<String> = app
             .tags()
+            .await
             .unwrap()
             .into_iter()
             .map(|tag| tag.name)
@@ -3087,8 +3084,8 @@ pub mod tests {
     fn sets_an_activitys_importance_and_tags() {
         let (app, refreshes) = app();
         let post = crate::models::proposals::fixtures::with_post(&app.db);
-        app.add_tag("Job post", "A job they share.").unwrap();
-        app.add_tag("Funding", "A round raised.").unwrap();
+        app.db.tags().add("Job post", "A job they share.").unwrap();
+        app.db.tags().add("Funding", "A round raised.").unwrap();
         let names = |names: &[&str]| {
             names
                 .iter()
@@ -3119,18 +3116,19 @@ pub mod tests {
             unknown.0,
             r#"no tag named "Hiring"; the tags are "Job post", "Funding""#
         );
-        // Two tags defined, then three changes made.
-        assert_eq!(*refreshes.lock().unwrap(), 5);
+        // Three changes made.
+        assert_eq!(*refreshes.lock().unwrap(), 3);
     }
 
-    #[test]
-    fn ranks_the_tags_or_changes_nothing() {
-        let (app, refreshes) = app();
-        let funding = app.add_tag("Funding", "A round.").unwrap();
-        let hiring = app.add_tag("Hiring", "A job.").unwrap();
+    #[tokio::test]
+    async fn ranks_the_tags_or_changes_nothing() {
+        let (app, refreshes) = cloud_app().await;
+        let funding = app.add_tag("Funding", "A round.").await.unwrap();
+        let hiring = app.add_tag("Hiring", "A job.").await.unwrap();
 
         let tags = app
             .set_priority_tags(&[hiring.id.clone(), funding.id.clone()])
+            .await
             .unwrap();
         let places: Vec<(&str, Option<u32>)> = tags
             .iter()
@@ -3138,8 +3136,8 @@ pub mod tests {
             .collect();
         assert_eq!(places, [("Funding", Some(1)), ("Hiring", Some(0))]);
 
-        assert!(app.set_priority_tags(&["nope".to_string()]).is_err());
-        let unchanged = app.tags().unwrap();
+        assert!(app.set_priority_tags(&["nope".to_string()]).await.is_err());
+        let unchanged = app.tags().await.unwrap();
         assert_eq!(unchanged.first().and_then(|tag| tag.priority), Some(1));
         // Two tags added, then one ranking saved; the refused one tells nobody.
         assert_eq!(*refreshes.lock().unwrap(), 3);
@@ -4320,16 +4318,20 @@ pub mod tests {
         assert!(app.suggest_proposal(&ids[0], like("A job post.")).is_err());
     }
 
-    #[test]
-    fn edits_a_note_by_hand() {
-        let (app, _) = app();
-        let lead = app.db.leads().add("linkedin.com/in/jane").unwrap().unwrap();
-        let note = app.add_note(&lead.id, "Short.").unwrap();
+    #[tokio::test]
+    async fn edits_a_note_by_hand() {
+        let (app, _) = cloud_app().await;
+        let added = app.add_leads("linkedin.com/in/jane").await.unwrap();
+        let lead = added.leads.first().unwrap();
+        let note = app.add_note(&lead.id, "Short.").await.unwrap();
 
-        let edited = app.update_note(&note.id, "Two lines at most.").unwrap();
+        let edited = app
+            .update_note(&note.id, "Two lines at most.")
+            .await
+            .unwrap();
 
         assert_eq!(edited.text, "Two lines at most.");
-        assert!(app.update_note(&note.id, "   ").is_err());
+        assert!(app.update_note(&note.id, "   ").await.is_err());
     }
 
     #[test]

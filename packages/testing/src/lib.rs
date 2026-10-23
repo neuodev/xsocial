@@ -4,7 +4,9 @@
 //! migrations applied and the test's rows seeded. Nothing reaches Cloudflare.
 //!
 //! [`Api::start`] does all of that, once per test file; dropping the [`Api`] stops `wrangler dev`
-//! and removes the folder, however the tests ended. Each test then makes its own accounts (its
+//! and removes the folder, however the tests ended. The desktop's tests, run by Rust's own
+//! harness, which has no hook to stop anything after the last test, share one instead,
+//! [`shared`], which stops itself when the tests' process ends ([`WATCH`]). Each test then makes its own accounts (its
 //! own emails) and calls from its own IP (`CF-Connecting-IP`), so tests running at once never
 //! share a row or a throttle.
 //!
@@ -20,7 +22,9 @@ pub const SECRETS_KEY: &str = "dGVzdHMtb25seS1rZXkteHNvY2lhbC1zZWNyZXRzISE=";
 
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
@@ -35,8 +39,26 @@ pub struct Api {
     /// The stand-in it sends to instead of Publora.
     pub publora: publora::Publora,
     wrangler: Child,
+    /// The watch's end of the pipe ([`WATCH`]): open while this process runs.
+    _watched: ChildStdin,
     folder: PathBuf,
 }
+
+/// How `wrangler dev` is watched: run by `sh`, which waits on its stdin, a pipe from the tests'
+/// process. The pipe closes when that process ends, however it ends (the last test done, a
+/// panic, Ctrl-C), and the shell then stops wrangler and workerd (their whole process group:
+/// asking first, forcing after 3 seconds) and removes the test's folder. So an API no `Drop`
+/// ever stops, [`shared`]'s, still never outlives its tests.
+///
+/// `sh -c WATCH sh <folder> pnpm exec wrangler dev …`: `$1` is the folder, the rest the command.
+const WATCH: &str = r#"folder=$1; shift
+"$@" &
+read -r _ || true
+trap '' TERM
+kill -TERM 0
+sleep 3
+rm -rf "$folder"
+kill -KILL 0"#;
 
 /// What a call answered.
 #[derive(Debug)]
@@ -99,8 +121,9 @@ impl Api {
         let publora = publora::Publora::start();
         let port = free_port().to_string();
         let inspector = free_port().to_string();
-        let wrangler = pnpm(crate_folder)
+        let mut wrangler = watched(crate_folder, &folder)
             .args([
+                "pnpm",
                 "exec",
                 "wrangler",
                 "dev",
@@ -120,10 +143,11 @@ impl Api {
                 "error",
                 "--show-interactive-dev-session=false",
             ])
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .spawn()
             .expect("wrangler dev starts");
+        let watched = wrangler.stdin.take().expect("the watch's stdin is a pipe");
 
         let api = Api {
             base: format!("http://127.0.0.1:{port}"),
@@ -133,6 +157,7 @@ impl Api {
                 .expect("the HTTP client is made"),
             publora,
             wrangler,
+            _watched: watched,
             folder,
         };
         api.wait_until_up();
@@ -213,6 +238,48 @@ fn pnpm(folder: &Path) -> Command {
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     command
+}
+
+/// The command given after it, run in the API's folder under [`WATCH`], which removes `test`
+/// (the test's folder) once it has stopped it; in a process group of its own, as [`pnpm`].
+fn watched(folder: &Path, test: &Path) -> Command {
+    let mut command = Command::new("sh");
+    command
+        .current_dir(folder)
+        .args(["-c", WATCH, "sh"])
+        .arg(test);
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    command
+}
+
+/// How many tests the [`shared`] API holds invitations for: test numbers 1 to this.
+pub const SHARED_TESTS: u32 = 1000;
+
+/// One API for every test of this process, started at the first call, seeded with invitations
+/// for [`SHARED_TESTS`] tests (people.rs); each test takes its own number with [`number`]. It
+/// stops when the process ends ([`WATCH`]).
+///
+/// Started on a thread of its own: its HTTP client blocks, which an async test's runtime
+/// forbids.
+pub fn shared() -> &'static Api {
+    static API: OnceLock<Api> = OnceLock::new();
+    API.get_or_init(|| {
+        thread::spawn(|| Api::start(&people::seed(SHARED_TESTS)))
+            .join()
+            .expect("the shared API starts")
+    })
+}
+
+/// A test number of [`shared`]'s no other test of this process has: 1, 2, 3…
+pub fn number() -> u32 {
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    assert!(
+        n <= SHARED_TESTS,
+        "more than {SHARED_TESTS} tests share the API"
+    );
+    n
 }
 
 /// Runs `wrangler <args>` to the end, failing the tests if it fails.

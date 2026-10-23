@@ -6636,6 +6636,7 @@ dependencies = [
  "url",
  "uuid",
  "xsocial-core",
+ "xsocial-testing",
 ]
 
 [[package]]

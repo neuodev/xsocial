@@ -48,8 +48,10 @@ use crate::models::text_enum;
 // (packages/core).
 pub use xsocial_core::priority::{ACTIVE_MS, DORMANT_MS, Tier};
 
-/// A lead as the order reads it: what Xsocial knows of its posts.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// A lead as the order reads it: what Xsocial knows of its posts, as the API answers it
+/// (`GET /runs/candidates`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Candidate {
     pub lead_id: String,
     /// When its posts were last checked, successfully; `None` if never.

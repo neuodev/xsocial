@@ -142,6 +142,7 @@ async fn answer(
         Route::Revoke { org, invitation } => orgs::revoke(org, invitation, request, call).await,
 
         Route::Leads(org) => leads::list(org, request, call).await,
+        Route::AllLeads(org) => leads::all(org, request, call).await,
         Route::AddLeads(org) => leads::add(org, request, call).await,
         Route::FindLead(org) => leads::find(org, request, call).await,
         Route::RemoveLeads(org) => leads::remove(org, request, call).await,

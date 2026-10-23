@@ -134,7 +134,7 @@ pub struct Report {
 }
 
 /// Where the local data goes: the API's import routes, for the org this device works in, as the
-/// signed-in user (account.rs, `Importing`), or a test's own.
+/// signed-in user (remote/, `Remote`), or a test's own.
 pub trait Destination {
     /// Starts this device's import, or resumes it.
     async fn start(&self) -> Result<Import, Refused>;

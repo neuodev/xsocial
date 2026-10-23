@@ -145,6 +145,29 @@ fn pages_through_the_leads_oldest_first(test: &Test) {
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
 }
 
+fn lists_every_lead_on_the_list_at_once(test: &Test) {
+    let jane = test.person("jane");
+    let org = test.by(&jane).org("Acme");
+    for slug in ["a", "b", "c"] {
+        test.by(&jane).add(&org, &format!("linkedin.com/in/{slug}"));
+    }
+    test.by(&jane).post(
+        &format!("/v1/orgs/{org}/leads/remove"),
+        json!({ "leads": ["https://www.linkedin.com/in/b"] }),
+    );
+
+    let all = test.by(&jane).get(&format!("/v1/orgs/{org}/leads/all"));
+
+    assert_eq!(all.status, StatusCode::OK, "{all:?}");
+    assert_eq!(
+        urls(&all.body["leads"]),
+        [
+            "https://www.linkedin.com/in/a",
+            "https://www.linkedin.com/in/c"
+        ]
+    );
+}
+
 fn searches_the_leads_for_every_word(test: &Test) {
     let jane = test.person("jane");
     let org = test.by(&jane).org("Acme");
@@ -406,6 +429,7 @@ fn hides_an_orgs_data_from_those_outside_it(test: &Test) {
     let lead = text(&test.by(&jane).add(&org, JANE_DOE)["leads"][0]["id"]);
     let calls = [
         (Method::GET, format!("/v1/orgs/{org}/leads")),
+        (Method::GET, format!("/v1/orgs/{org}/leads/all")),
         (Method::POST, format!("/v1/orgs/{org}/leads")),
         (
             Method::GET,
@@ -455,6 +479,7 @@ fn main() {
             adds_a_profile_once_and_brings_a_removed_one_back,
             fills_in_what_the_page_showed_without_overwriting_it,
             pages_through_the_leads_oldest_first,
+            lists_every_lead_on_the_list_at_once,
             searches_the_leads_for_every_word,
             finds_a_lead_by_any_form_of_its_profile,
             lets_a_member_remove_their_own_leads_and_an_admin_anyones,

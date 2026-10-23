@@ -5,6 +5,12 @@
 //! expression, e.g. `Status { running: db.runs().running()?, recent: db.runs().recent(20)? }`.
 //! (A model that held the lock itself would keep it until the end of that statement, and the
 //! second call would wait for ever on its own thread.)
+//!
+//! The org's data is moving to the API (docs/cloud.md, stage 10), domain by domain, and the app's
+//! actions with it (remote/). The queries a moved domain no longer runs stay until the move ends,
+//! as the tests of the domains still here write their rows with them; then what the move to the
+//! cloud (backup.rs) does not read goes.
+#![cfg_attr(not(test), allow(dead_code))]
 
 pub mod activities;
 pub mod blocklist;

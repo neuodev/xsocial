@@ -26,6 +26,7 @@
 //!
 //! GET    /v1/orgs/<org>/leads                 a page of its leads (?search=&from=&limit=)
 //! POST   /v1/orgs/<org>/leads                 add leads
+//! GET    /v1/orgs/<org>/leads/all             every lead on the list
 //! GET    /v1/orgs/<org>/leads/find            the lead of a profile (?profile=)
 //! POST   /v1/orgs/<org>/leads/remove          remove leads             (one's own, or admins)
 //! GET    /v1/orgs/<org>/leads/<id>            one lead
@@ -150,6 +151,7 @@ pub enum Route<'a> {
     Revoke { org: &'a str, invitation: &'a str },
 
     Leads(&'a str),
+    AllLeads(&'a str),
     AddLeads(&'a str),
     FindLead(&'a str),
     RemoveLeads(&'a str),
@@ -311,6 +313,7 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         // Before `leads/<id>`: no lead's id is "find" or "remove".
         ["v1", "orgs", org, "leads", "find"] => to(&[(Method::Get, Route::FindLead(org))]),
         ["v1", "orgs", org, "leads", "remove"] => to(&[(Method::Post, Route::RemoveLeads(org))]),
+        ["v1", "orgs", org, "leads", "all"] => to(&[(Method::Get, Route::AllLeads(org))]),
         ["v1", "orgs", org, "leads", lead] => to(&[(Method::Get, Route::Lead { org, lead })]),
         ["v1", "orgs", org, "leads", lead, "notes"] => to(&[
             (Method::Get, Route::Notes { org, lead }),
@@ -603,6 +606,7 @@ mod tests {
                 },
             ),
             (Method::Get, "/v1/orgs/o/leads", Route::Leads("o")),
+            (Method::Get, "/v1/orgs/o/leads/all", Route::AllLeads("o")),
             (Method::Post, "/v1/orgs/o/leads", Route::AddLeads("o")),
             (Method::Get, "/v1/orgs/o/leads/find", Route::FindLead("o")),
             (

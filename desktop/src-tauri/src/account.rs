@@ -25,6 +25,7 @@ use crate::cloud::{
     Cloud, Credentials, Import, Invitation, Invited, Landing, Made, Member, Org, Refused, Role,
     Session, Started, User,
 };
+use crate::remote::Remote;
 use crate::state::Error;
 use crate::vault::{Saved, Vault};
 
@@ -334,15 +335,45 @@ impl Account {
         self.forget()
     }
 
-    /// Where this device's local data goes (backup.rs): the org it works in, as the signed-in
-    /// user. `None` while signed out, or before they work in an org.
-    pub fn importing(&self) -> Option<Importing<'_>> {
-        let saved = self.lock().clone()?;
-        Some(Importing {
+    /// The org this device works in, on the API, as the signed-in user (remote/): what every
+    /// action on the org's data calls. Refused while signed out, or before an org is chosen.
+    pub fn remote(&self) -> Result<Remote<'_>, Error> {
+        let saved = self.lock().clone();
+        let Some(saved) = saved else {
+            return Err(Error("You're signed out. Sign in again.".into()));
+        };
+        let Some(org) = saved.org else {
+            return Err(Error("Choose the org you work in first.".into()));
+        };
+        Ok(Remote {
             account: self,
             token: saved.token,
-            org: saved.org?,
+            org,
         })
+    }
+
+    /// Where this device's local data goes (backup.rs): the org it works in, as the signed-in
+    /// user. `None` while signed out, or before they work in an org.
+    pub fn importing(&self) -> Option<Remote<'_>> {
+        self.remote().ok()
+    }
+
+    /// The API's client.
+    pub(crate) fn cloud(&self) -> &Cloud {
+        &self.cloud
+    }
+
+    /// `result` as the app's error, forgetting the session when the API says it ended.
+    pub(crate) fn checked<T>(&self, result: Result<T, Refused>) -> Result<T, Error> {
+        self.call(result)
+    }
+
+    /// Forgets the session, after the API said it ended; a vault that can't be cleared is only
+    /// logged, since the session is gone either way.
+    pub(crate) fn forget_session(&self) {
+        if let Err(error) = self.forget() {
+            eprintln!("{error}");
+        }
     }
 
     /// The session's token; `None` when signed out.
@@ -414,25 +445,9 @@ fn active(remembered: Option<&str>, orgs: &[Org]) -> Option<String> {
 /// The API's import routes, as the signed-in user, into the org this device works in, from this
 /// device: where the backup sends the local data (backup.rs). A 401 forgets the session, as
 /// every call does.
-pub struct Importing<'a> {
-    account: &'a Account,
-    token: String,
-    org: String,
-}
-
-impl Importing<'_> {
-    /// `result`, forgetting the session when the API says it ended.
-    fn checked<T>(&self, result: Result<T, Refused>) -> Result<T, Refused> {
-        if let Err(Refused::SignedOut(_)) = &result {
-            let _ = self.account.forget();
-        }
-        result
-    }
-}
-
-impl Destination for Importing<'_> {
+impl Destination for Remote<'_> {
     async fn start(&self) -> Result<Import, Refused> {
-        let cloud = &self.account.cloud;
+        let cloud = self.account.cloud();
         let started = cloud
             .start_import(&self.token, &self.org, &self.account.device)
             .await;
@@ -446,7 +461,7 @@ impl Destination for Importing<'_> {
         last: &str,
         rows: &[Value],
     ) -> Result<Landing, Refused> {
-        let cloud = &self.account.cloud;
+        let cloud = self.account.cloud();
         let sent = cloud
             .send_rows(&self.token, &self.org, import, table, last, rows)
             .await;
@@ -459,7 +474,7 @@ impl Destination for Importing<'_> {
         table: Table,
         ids: &[String],
     ) -> Result<Vec<String>, Refused> {
-        let cloud = &self.account.cloud;
+        let cloud = self.account.cloud();
         let missing = cloud
             .missing_rows(&self.token, &self.org, import, table, ids)
             .await;
@@ -467,7 +482,7 @@ impl Destination for Importing<'_> {
     }
 
     async fn settings(&self, import: &str, settings: &Settings) -> Result<(), Refused> {
-        let cloud = &self.account.cloud;
+        let cloud = self.account.cloud();
         let filled = cloud
             .import_settings(&self.token, &self.org, import, settings)
             .await;
@@ -475,7 +490,7 @@ impl Destination for Importing<'_> {
     }
 
     async fn finish(&self, import: &str) -> Result<(), Refused> {
-        let cloud = &self.account.cloud;
+        let cloud = self.account.cloud();
         let finished = cloud.finish_import(&self.token, &self.org, import).await;
         self.checked(finished)
     }

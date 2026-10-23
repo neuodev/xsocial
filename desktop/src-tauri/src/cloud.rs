@@ -38,6 +38,10 @@ pub struct Cloud {
 pub enum Refused {
     /// The session is no longer valid (401): signed out, its token forgotten.
     SignedOut(String),
+    /// What was asked for isn't there (404), or isn't the user's to see, in words for the user.
+    NotFound(String),
+    /// What was asked for can't be done now (409): already done, or no longer possible.
+    Conflict(String),
     /// Refused for what the API says (another 4xx), in words for the user.
     Said(String),
     /// The API couldn't be reached, or failed (a 5xx, or an answer it shouldn't give).
@@ -49,6 +53,8 @@ impl Refused {
     pub fn message(&self) -> &str {
         match self {
             Refused::SignedOut(message)
+            | Refused::NotFound(message)
+            | Refused::Conflict(message)
             | Refused::Said(message)
             | Refused::Unavailable(message) => message,
         }
@@ -492,6 +498,29 @@ impl Cloud {
 
     // --- Sending --------------------------------------------------------------------------------
 
+    /// Calls `method path` signed in with `token`, with `body` as JSON if given, and reads the
+    /// answer's JSON as `T`: what the org's routes (remote/) go through.
+    pub async fn json<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        token: &str,
+        body: Option<Value>,
+    ) -> Result<T, Refused> {
+        self.send(method, path, Some(token), body).await
+    }
+
+    /// Calls `method path` signed in with `token`, for a route that answers nothing (204).
+    pub async fn empty(
+        &self,
+        method: Method,
+        path: &str,
+        token: &str,
+        body: Option<Value>,
+    ) -> Result<(), Refused> {
+        self.done(method, path, token, body).await
+    }
+
     /// Calls `method path`, signed in with `token` if given, with `body` as JSON if given, and
     /// reads the answer's JSON as `T`.
     async fn send<T: DeserializeOwned>(
@@ -572,7 +601,9 @@ fn read<T: DeserializeOwned>(status: StatusCode, text: &str) -> Result<T, Refuse
 ///
 /// ```text
 /// 401 {"error":"You're signed out. Sign in again."}  → SignedOut("You're signed out. …")
-/// 409 {"error":"You're already a member of this org."} → Said("You're already a member …")
+/// 404 {"error":"Not found."}                         → NotFound("Not found.")
+/// 409 {"error":"You're already a member of this org."} → Conflict("You're already a member …")
+/// 400 {"error":"Name the org in 1 to 100 …"}         → Said("Name the org in 1 to 100 …")
 /// 500 {"error":"Something went wrong on our side."}    → Unavailable("Something went wrong …")
 /// 502 <html>…                                        → Unavailable("Xsocial's server failed …")
 /// ```
@@ -583,6 +614,8 @@ fn refused(status: StatusCode, text: &str) -> Refused {
         (StatusCode::UNAUTHORIZED, Err(_)) => {
             Refused::SignedOut("You're signed out. Sign in again.".into())
         }
+        (StatusCode::NOT_FOUND, Ok(message)) => Refused::NotFound(message),
+        (StatusCode::CONFLICT, Ok(message)) => Refused::Conflict(message),
         (status, Ok(message)) if status.is_client_error() => Refused::Said(message),
         (_, Ok(message)) => Refused::Unavailable(message),
         (status, Err(_)) => unavailable(format!("Xsocial's server failed ({status}). Try again.")),
@@ -594,8 +627,8 @@ fn unavailable(message: String) -> Refused {
 }
 
 /// An id as one segment of a path: anything but letters, digits, "-" and "_" escaped, so an id
-/// can never reach another route ("a/b" → "a%2Fb").
-fn segment(id: &str) -> String {
+/// can never reach another route ("a/b" → "a%2Fb"). Escapes a query's value as well.
+pub fn segment(id: &str) -> String {
     id.bytes()
         .map(|byte| match byte {
             b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' => (byte as char).to_string(),
@@ -630,7 +663,15 @@ mod tests {
                 StatusCode::CONFLICT,
                 r#"{"error":"You're already a member of this org."}"#
             ),
-            Refused::Said("You're already a member of this org.".into())
+            Refused::Conflict("You're already a member of this org.".into())
+        );
+        assert_eq!(
+            refused(StatusCode::NOT_FOUND, r#"{"error":"Not found."}"#),
+            Refused::NotFound("Not found.".into())
+        );
+        assert_eq!(
+            refused(StatusCode::BAD_REQUEST, r#"{"error":"Too long."}"#),
+            Refused::Said("Too long.".into())
         );
     }
 

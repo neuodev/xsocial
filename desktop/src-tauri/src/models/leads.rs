@@ -9,7 +9,7 @@ pub use xsocial_core::leads::canonical_url;
 use crate::db::{Database, new_id, now};
 use crate::priority::{self, Candidate};
 
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Lead {
     pub id: String,
@@ -60,7 +60,7 @@ pub struct Details {
 /// One profile's [`Details`], as `add_leads` takes them alongside its list of profiles: the
 /// profile in any form [`canonical_url`] accepts, then what its page shows. Flat rather than
 /// nesting `Details`, which serde cannot combine with `deny_unknown_fields`.
-#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Seen {
     /// The LinkedIn profile, as in `profiles`.
@@ -72,19 +72,6 @@ pub struct Seen {
     pub location: Option<String>,
     /// Their profile picture's address on LinkedIn's servers.
     pub picture_url: Option<String>,
-}
-
-impl Seen {
-    /// The profile, and the details to remember for it.
-    pub fn into_parts(self) -> (String, Details) {
-        let details = Details {
-            name: self.name,
-            headline: self.headline,
-            location: self.location,
-            picture_url: self.picture_url,
-        };
-        (self.profile, details)
-    }
 }
 
 /// A lead as the analytics count it (src/analytics/leads.rs): when it was added and removed, and
@@ -318,7 +305,6 @@ impl<'a> Leads<'a> {
     /// Takes one lead off the list, as [`Self::remove_all`] does. False when no lead on the list
     /// has this id. Only the tests remove a single lead by id; the app goes through
     /// `AppState::remove_leads`.
-    #[cfg(test)]
     pub fn remove(&self, id: &str) -> rusqlite::Result<bool> {
         Ok(self.remove_all(&[id.to_string()])? == 1)
     }

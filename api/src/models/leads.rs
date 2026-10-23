@@ -153,6 +153,22 @@ struct Count {
 }
 
 impl Leads<'_> {
+    /// Every one of `org`'s leads on the list, oldest first: what the desktop searches, ranks
+    /// and counts itself (its search.rs and priority.rs), in one read rather than page by page.
+    pub async fn all(&self, org: &str) -> worker::Result<Vec<Lead>> {
+        self.db
+            .statement(
+                &format!(
+                    "SELECT {LEAD} FROM leads WHERE org_id = ?1 AND removed_at IS NULL
+                     ORDER BY created_at, id"
+                ),
+                &[D1Type::Text(org)],
+            )?
+            .all()
+            .await?
+            .results()
+    }
+
     /// Up to `limit` of `org`'s leads on the list, oldest first, from the lead `from` on (the
     /// previous page's `next`; the first page when `None`), keeping those holding every one of
     /// `words` (lower-cased) in their name, headline, location or profile link.

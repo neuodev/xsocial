@@ -89,6 +89,12 @@ struct BlacklistView {
     blacklisted: Vec<Blacklisted>,
 }
 
+/// Every lead on the list (`GET /leads/all`).
+#[derive(Serialize)]
+struct Everyone {
+    leads: Vec<Lead>,
+}
+
 /// What blacklisting did: the profiles blacklisted, what was not a profile, and how many leads
 /// it took off the list.
 #[derive(Serialize)]
@@ -121,6 +127,14 @@ pub async fn list(org: &str, request: &mut Request, call: &Call<'_>) -> Result<R
         .page(org, &words, asked.from.as_deref(), asked.limit)
         .await?;
     Ok(http::json(200, &page)?)
+}
+
+/// `GET /v1/orgs/<org>/leads/all`: every lead on the list, oldest first, for the desktop to
+/// search, rank and count itself.
+pub async fn all(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
+    orgs::enter(request, call, org).await?;
+    let leads = call.db.leads().all(org).await?;
+    Ok(http::json(200, &Everyone { leads })?)
 }
 
 /// `GET /v1/orgs/<org>/leads/find?profile=`: the lead on the list with this profile, in any

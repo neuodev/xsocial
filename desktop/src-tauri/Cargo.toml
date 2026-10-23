@@ -80,3 +80,9 @@ gethostname = "1.1.0"
 
 # Its release profile (the smallest, fastest binary) is in the workspace's Cargo.toml at the
 # root, where cargo reads profiles from.
+
+[dev-dependencies]
+# The tests calling the real API (packages/testing): `wrangler dev` serving the API's build with a
+# local D1 of its own, one for the whole test run (`xsocial_testing::shared`), so the window's
+# and MCP's actions are tested against the routes they now call.
+xsocial-testing = { path = "../../packages/testing" }

@@ -982,7 +982,11 @@ impl Server {
         &self,
         Parameters(query): Parameters<search::Query>,
     ) -> Result<Json<search::Page>, String> {
-        self.state.list_leads(&query).map(Json).map_err(message)
+        self.state
+            .list_leads(&query)
+            .await
+            .map(Json)
+            .map_err(message)
     }
 
     #[tool(
@@ -1019,7 +1023,11 @@ impl Server {
         &self,
         Parameters(query): Parameters<search::Query>,
     ) -> Result<Json<search::Counts>, String> {
-        self.state.count_leads(&query).map(Json).map_err(message)
+        self.state
+            .count_leads(&query)
+            .await
+            .map(Json)
+            .map_err(message)
     }
 
     #[tool(
@@ -1029,7 +1037,7 @@ impl Server {
         &self,
         Parameters(args): Parameters<FindLeadArgs>,
     ) -> Result<Json<Found>, String> {
-        let lead = self.state.find_lead(&args.profile).map_err(message)?;
+        let lead = self.state.find_lead(&args.profile).await.map_err(message)?;
         Ok(Json(Found { lead }))
     }
 
@@ -1043,6 +1051,7 @@ impl Server {
         let added = self
             .state
             .add_seen_leads(&args.profiles.join("\n"), args.details)
+            .await
             .map_err(message)?;
         match added.refusal() {
             Some(refusal) => Err(refusal),
@@ -1054,7 +1063,7 @@ impl Server {
         description = "The user's blocklist: the LinkedIn profiles they never want as leads, which add_leads refuses, the latest blocked first."
     )]
     async fn list_blocklist(&self) -> Result<Json<BlocklistView>, String> {
-        let blocked = self.state.blocklist().map_err(message)?;
+        let blocked = self.state.blocklist().await.map_err(message)?;
         Ok(Json(BlocklistView { blocked }))
     }
 
@@ -1067,6 +1076,7 @@ impl Server {
     ) -> Result<Json<BlockedAdded>, String> {
         self.state
             .block_profiles(&args.profiles.join("\n"))
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1078,7 +1088,11 @@ impl Server {
         &self,
         Parameters(args): Parameters<FindLeadArgs>,
     ) -> Result<Json<Removed>, String> {
-        let removed = self.state.unblock_profile(&args.profile).map_err(message)?;
+        let removed = self
+            .state
+            .unblock_profile(&args.profile)
+            .await
+            .map_err(message)?;
         Ok(Json(Removed { removed }))
     }
 
@@ -1089,7 +1103,7 @@ impl Server {
         &self,
         Parameters(args): Parameters<RemoveLeadArgs>,
     ) -> Result<Json<Removed>, String> {
-        let removed = self.state.remove_lead(&args.lead).map_err(message)?;
+        let removed = self.state.remove_lead(&args.lead).await.map_err(message)?;
         Ok(Json(Removed { removed }))
     }
 
@@ -1100,7 +1114,11 @@ impl Server {
         &self,
         Parameters(args): Parameters<RemoveLeadsArgs>,
     ) -> Result<Json<RemovedCount>, String> {
-        let removed = self.state.remove_leads(&args.leads).map_err(message)?;
+        let removed = self
+            .state
+            .remove_leads(&args.leads)
+            .await
+            .map_err(message)?;
         Ok(Json(RemovedCount { removed }))
     }
 
@@ -1325,7 +1343,7 @@ impl Server {
         description = "The tags the user defined, in the order they added them, each with what it means. The app's AI engine attaches to every post and comment, with its proposal, the tags whose description fits it."
     )]
     async fn list_tags(&self) -> Result<Json<Tags>, String> {
-        let tags = self.state.tags().map_err(message)?;
+        let tags = self.state.tags().await.map_err(message)?;
         Ok(Json(Tags { tags }))
     }
 
@@ -1335,6 +1353,7 @@ impl Server {
     async fn add_tag(&self, Parameters(args): Parameters<TagArgs>) -> Result<Json<Tag>, String> {
         self.state
             .add_tag(&args.name, &args.description)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1348,6 +1367,7 @@ impl Server {
     ) -> Result<Json<Tag>, String> {
         self.state
             .update_tag(&args.tag_id, &args.name, &args.description)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1362,6 +1382,7 @@ impl Server {
         let tags = self
             .state
             .set_priority_tags(&args.tag_ids)
+            .await
             .map_err(message)?;
         Ok(Json(Tags { tags }))
     }
@@ -1371,7 +1392,7 @@ impl Server {
         &self,
         Parameters(args): Parameters<TagIdArgs>,
     ) -> Result<Json<Changed>, String> {
-        let changed = self.state.remove_tag(&args.tag_id).map_err(message)?;
+        let changed = self.state.remove_tag(&args.tag_id).await.map_err(message)?;
         Ok(Json(Changed { changed }))
     }
 
@@ -1575,7 +1596,7 @@ impl Server {
         Parameters(args): Parameters<UsageArgs>,
     ) -> Result<Json<Analytics>, String> {
         let days = args.days.clamp(1, 365);
-        self.state.analytics(days).map(Json).map_err(message)
+        self.state.analytics(days).await.map(Json).map_err(message)
     }
 
     #[tool(
@@ -2125,7 +2146,11 @@ impl Server {
         &self,
         Parameters(args): Parameters<LeadArgs>,
     ) -> Result<Json<Notes>, String> {
-        let notes = self.state.lead_notes(&args.lead_id).map_err(message)?;
+        let notes = self
+            .state
+            .lead_notes(&args.lead_id)
+            .await
+            .map_err(message)?;
         Ok(Json(Notes { notes }))
     }
 
@@ -2138,6 +2163,7 @@ impl Server {
     ) -> Result<Json<Note>, String> {
         self.state
             .add_note(&args.lead_id, &args.text)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -2147,7 +2173,11 @@ impl Server {
         &self,
         Parameters(args): Parameters<NoteArgs>,
     ) -> Result<Json<Changed>, String> {
-        let changed = self.state.remove_note(&args.note_id).map_err(message)?;
+        let changed = self
+            .state
+            .remove_note(&args.note_id)
+            .await
+            .map_err(message)?;
         Ok(Json(Changed { changed }))
     }
 
@@ -2160,6 +2190,7 @@ impl Server {
     ) -> Result<Json<Note>, String> {
         self.state
             .update_note(&args.note_id, &args.text)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -2463,7 +2494,7 @@ pub async fn serve(server: Server, stream: Box<dyn ipc::Stream>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::tests::app;
+    use crate::state::tests::{app, cloud_app};
 
     #[test]
     fn instructions_name_the_tool_to_start_with() {
@@ -2479,8 +2510,8 @@ mod tests {
     async fn serves_a_session_over_a_stream() {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-        let (state, _) = app();
-        state.add_leads("linkedin.com/in/jane").unwrap();
+        let (state, _) = cloud_app().await;
+        state.add_leads("linkedin.com/in/jane").await.unwrap();
         let (app_end, claude_end) = tokio::io::duplex(64 * 1024);
         tokio::spawn(serve(Server::new(Arc::new(state)), Box::new(app_end)));
         let (from_app, mut to_app) = tokio::io::split(claude_end);
@@ -2742,7 +2773,7 @@ mod tests {
 
     #[tokio::test]
     async fn adds_and_lists_leads_through_the_tools() {
-        let (state, refreshes) = app();
+        let (state, refreshes) = cloud_app().await;
         let server = Server::new(Arc::new(state));
 
         let Json(added) = server
@@ -2772,7 +2803,7 @@ mod tests {
 
     #[tokio::test]
     async fn refuses_to_add_a_blocked_profile_until_it_is_unblocked() {
-        let (state, _) = app();
+        let (state, _) = cloud_app().await;
         let server = Server::new(Arc::new(state));
         let add = |profiles: Vec<&str>| {
             server.add_leads(Parameters(AddLeadsArgs {

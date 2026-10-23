@@ -90,7 +90,7 @@ pub async fn retry_proposal(state: State<'_, Arc<AppState>>, id: String) -> Resu
 
 #[tauri::command]
 pub async fn lead_notes(state: State<'_, Arc<AppState>>, lead_id: String) -> Result<Vec<Note>> {
-    state.lead_notes(&lead_id)
+    state.lead_notes(&lead_id).await
 }
 
 #[tauri::command]
@@ -99,12 +99,12 @@ pub async fn add_note(
     lead_id: String,
     text: String,
 ) -> Result<Note> {
-    state.add_note(&lead_id, &text)
+    state.add_note(&lead_id, &text).await
 }
 
 #[tauri::command]
 pub async fn remove_note(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
-    state.remove_note(&id)
+    state.remove_note(&id).await
 }
 
 #[tauri::command]
@@ -113,7 +113,7 @@ pub async fn update_note(
     id: String,
     text: String,
 ) -> Result<Note> {
-    state.update_note(&id, &text)
+    state.update_note(&id, &text).await
 }
 
 // Chats with the Xsocial agent. Window-only, not MCP tools: the agent is Claude itself, so it
@@ -210,7 +210,7 @@ const RECENT_RUNS: u32 = 20;
 
 #[tauri::command]
 pub async fn leads(state: State<'_, Arc<AppState>>) -> Result<Vec<Lead>> {
-    state.leads()
+    state.leads().await
 }
 
 /// One page of the leads matching a search (src/search.rs): the Leads screen loads it a page at
@@ -220,7 +220,7 @@ pub async fn list_leads(
     state: State<'_, Arc<AppState>>,
     query: search::Query,
 ) -> Result<search::Page> {
-    state.list_leads(&query)
+    state.list_leads(&query).await
 }
 
 /// A lead's profile page: where it stands, what it did and how it answered, its activity over a
@@ -250,23 +250,23 @@ pub async fn count_leads(
     state: State<'_, Arc<AppState>>,
     query: search::Query,
 ) -> Result<search::Counts> {
-    state.count_leads(&query)
+    state.count_leads(&query).await
 }
 
 #[tauri::command]
 pub async fn add_leads(state: State<'_, Arc<AppState>>, text: String) -> Result<Added> {
-    state.add_leads(&text)
+    state.add_leads(&text).await
 }
 
 #[tauri::command]
 pub async fn remove_lead(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
-    state.remove_lead(&id)
+    state.remove_lead(&id).await
 }
 
 /// Removes the leads picked on the Leads screen; returns how many were removed.
 #[tauri::command]
 pub async fn remove_leads(state: State<'_, Arc<AppState>>, ids: Vec<String>) -> Result<usize> {
-    state.remove_leads(&ids)
+    state.remove_leads(&ids).await
 }
 
 /// The refs, the latest saved first, for the Refs screen. The window saves none: the extension's
@@ -407,7 +407,7 @@ pub async fn coverage(state: State<'_, Arc<AppState>>, days: u32) -> Result<Budg
 /// How engagement went over the last `days` days, for the Analytics screen.
 #[tauri::command]
 pub async fn analytics(state: State<'_, Arc<AppState>>, days: u32) -> Result<Analytics> {
-    state.analytics(days)
+    state.analytics(days).await
 }
 
 /// What checking the leads cost against what it brought, by day, week and month, for the
@@ -628,7 +628,7 @@ pub async fn set_importance_levels(
 /// The tags the user defined, for Settings.
 #[tauri::command]
 pub async fn tags(state: State<'_, Arc<AppState>>) -> Result<Vec<Tag>> {
-    state.tags()
+    state.tags().await
 }
 
 #[tauri::command]
@@ -637,7 +637,7 @@ pub async fn add_tag(
     name: String,
     description: String,
 ) -> Result<Tag> {
-    state.add_tag(&name, &description)
+    state.add_tag(&name, &description).await
 }
 
 #[tauri::command]
@@ -647,12 +647,12 @@ pub async fn update_tag(
     name: String,
     description: String,
 ) -> Result<Tag> {
-    state.update_tag(&id, &name, &description)
+    state.update_tag(&id, &name, &description).await
 }
 
 #[tauri::command]
 pub async fn remove_tag(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
-    state.remove_tag(&id)
+    state.remove_tag(&id).await
 }
 
 /// Ranks the tags by interest, the first id highest; every tag left out is unranked.
@@ -661,7 +661,7 @@ pub async fn set_priority_tags(
     state: State<'_, Arc<AppState>>,
     ids: Vec<String>,
 ) -> Result<Vec<Tag>> {
-    state.set_priority_tags(&ids)
+    state.set_priority_tags(&ids).await
 }
 
 /// Opens the system's folder picker, and lets the AI engine read the folder chosen; null when
