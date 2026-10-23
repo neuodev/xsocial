@@ -14,6 +14,10 @@
 	// profile (the root Cargo.toml: size over speed), which writes the module and the
 	// JavaScript shim that loads it into build/.
 	"main": "build/index.js",
+	// The address the installed app reaches the API at (desktop/src-tauri/src/channel.rs,
+	// `api_url`). A custom domain: Cloudflare makes its DNS record and certificate on deploy, in
+	// the ahmedghait.com zone of this account.
+	"routes": [{ "pattern": "api.xsocial.ahmedghait.com", "custom_domain": true }],
 	// Where `pnpm api dev` serves it, which the dev desktop app talks to (its channel.rs,
 	// `api_url`). The tests pick a free port of their own.
 	"dev": { "ip": "127.0.0.1", "port": 8787 },
