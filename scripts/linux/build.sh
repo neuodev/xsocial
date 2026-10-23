@@ -42,6 +42,37 @@ docker info > /dev/null 2>&1 || {
 echo "==> Preparing the Linux build image"
 docker build --quiet --platform linux/amd64 --tag "$image" scripts/linux > /dev/null
 
+# On Apple Silicon, Docker runs the x64 container under emulation: Rosetta runs the Rust compiler,
+# QEMU crashes it or hangs (Tauri reports the crash as a panic). Docker Desktop uses Rosetta once
+# "Use Rosetta for x86_64/amd64 emulation on Apple Silicon" is on, in Settings, General (with "Use
+# Virtualization framework"). `rustc -vV` loads LLVM, as every build does; `rustc --version` alone
+# survives QEMU.
+
+# rustc_runs: whether `rustc -vV` finishes well in the x64 container within a minute. Detached,
+# so a hang is given up on, and its container removed either way.
+rustc_runs() {
+	local id code
+	id=$(docker run --detach --platform linux/amd64 "$image" rustc -vV)
+	for _ in $(seq 1 60); do
+		if [ "$(docker inspect --format '{{.State.Running}}' "$id")" = "false" ]; then
+			code=$(docker inspect --format '{{.State.ExitCode}}' "$id")
+			docker rm "$id" > /dev/null
+			[ "$code" = "0" ]
+			return
+		fi
+		sleep 1
+	done
+	docker rm --force "$id" > /dev/null
+	return 1
+}
+
+rustc_runs || {
+	echo "error: the Rust compiler crashes in the x64 container; turn on Rosetta in Docker Desktop" \
+		"(Settings, General: Use Virtualization framework, then Use Rosetta for x86_64/amd64" \
+		"emulation on Apple Silicon), then try again" >&2
+	exit 1
+}
+
 # The Tauri config to merge over tauri.conf.json (the updater's, from release.sh), passed in as
 # text, since the container sees none of the Mac's files but those mounted.
 merged=""
