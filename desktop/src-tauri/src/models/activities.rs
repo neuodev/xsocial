@@ -60,7 +60,7 @@ pub struct Found {
 }
 
 /// The post a comment or reaction was made on.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Target {
     pub url: String,
@@ -75,7 +75,7 @@ pub struct Target {
 /// How a post is doing: its reactions in all (LinkedIn calls them likes), comments and reposts,
 /// and its reactions by kind, the most given first, without the kinds nobody gave. For a
 /// repost, the original post's. Stored in the activity's `*_count` columns.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Engagement {
     pub reactions: i64,
     pub comments: i64,
@@ -84,7 +84,7 @@ pub struct Engagement {
 }
 
 /// How many gave the post one kind of reaction.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ReactionCount {
     pub reaction: Reaction,
     pub count: i64,
@@ -124,7 +124,7 @@ impl Engagement {
 /// A post's engagement and when it was counted: when the run that last found the post stored
 /// it. The counts only change when a run finds the post again, so they say as much about how
 /// long it had been up then as about how well it does.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Counted {
     #[serde(flatten)]
@@ -225,7 +225,7 @@ const IN_FEED: &str = "leads.removed_at IS NULL
      AND (?2 IS NULL OR activities.lead_id IN (SELECT value FROM json_each(?2)))";
 
 /// An activity in the feed, with the lead who did it.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Activity {
     pub id: String,

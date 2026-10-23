@@ -84,7 +84,7 @@ impl ByHand {
 /// { "part": "repost" }
 /// { "part": "comment", "text": "Well said!" }
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "part", rename_all = "kebab-case")]
 pub enum Content {
     Reaction { reaction: Reaction },

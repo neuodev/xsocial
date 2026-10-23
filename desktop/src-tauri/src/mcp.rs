@@ -1317,7 +1317,7 @@ impl Server {
         description = "Everything the app's AI engine knows about the user, whose LinkedIn account it writes for: their instructions, followed in everything written for them; their folders, which it only ever reads; the files they uploaded; and the links they gave, each saved once."
     )]
     async fn get_knowledge(&self) -> Result<Json<knowledge::View>, String> {
-        self.state.knowledge().map(Json).map_err(message)
+        self.state.knowledge().await.map(Json).map_err(message)
     }
 
     #[tool(
@@ -1327,7 +1327,10 @@ impl Server {
         &self,
         Parameters(args): Parameters<InstructionsArgs>,
     ) -> Result<Json<Done>, String> {
-        self.state.set_instructions(&args.text).map_err(message)?;
+        self.state
+            .set_instructions(&args.text)
+            .await
+            .map_err(message)?;
         Ok(done("Saved."))
     }
 
@@ -1659,7 +1662,7 @@ impl Server {
         &self,
         Parameters(args): Parameters<ModelArgs>,
     ) -> Result<Json<Done>, String> {
-        self.state.set_model(args.model).map_err(message)?;
+        self.state.set_model(args.model).await.map_err(message)?;
         Ok(done("Saved."))
     }
 
@@ -1670,7 +1673,7 @@ impl Server {
         &self,
         Parameters(args): Parameters<EffortArgs>,
     ) -> Result<Json<Done>, String> {
-        self.state.set_effort(args.effort).map_err(message)?;
+        self.state.set_effort(args.effort).await.map_err(message)?;
         Ok(done("Saved."))
     }
 
@@ -1720,6 +1723,7 @@ impl Server {
         match self
             .state
             .proposal_transcript(&args.proposal_id)
+            .await
             .map_err(message)?
         {
             Some(transcript) => Ok(Json(TranscriptResult { transcript })),
@@ -1765,6 +1769,7 @@ impl Server {
         let limit = args.limit.unwrap_or(50).clamp(1, MAX_PAGE);
         self.state
             .proposals(args.status, args.cursor.as_deref(), limit)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1779,6 +1784,7 @@ impl Server {
         match self
             .state
             .proposal_card(&args.proposal_id)
+            .await
             .map_err(message)?
         {
             Some(card) => Ok(Json(card)),
@@ -1796,6 +1802,7 @@ impl Server {
         match self
             .state
             .activity_proposal(&args.activity_id)
+            .await
             .map_err(message)?
         {
             Some(proposal) => Ok(Json(proposal)),
@@ -2152,6 +2159,7 @@ impl Server {
         let changed = self
             .state
             .retry_proposal(&args.proposal_id)
+            .await
             .map_err(message)?;
         Ok(Json(Changed { changed }))
     }
@@ -2221,6 +2229,7 @@ impl Server {
     ) -> Result<Json<Proposal>, String> {
         self.state
             .revise_proposal(&args.proposal_id, args.revision)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -2234,6 +2243,7 @@ impl Server {
     ) -> Result<Json<Proposal>, String> {
         self.state
             .suggest_proposal(&args.proposal_id, args.suggestion)
+            .await
             .map(Json)
             .map_err(message)
     }

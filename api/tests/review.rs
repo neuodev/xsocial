@@ -305,6 +305,26 @@ fn lists_ones_proposals_by_status(test: &Test) {
 
     assert_eq!(list("writing").len(), 2);
     assert_eq!(count("writing"), json!(2));
+    let page = test
+        .by(&jane)
+        .get(&format!("/v1/orgs/{org}/proposals?status=writing"))
+        .body;
+    let answered: Vec<&Value> = page["proposals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|proposal| &proposal["activityId"])
+        .collect();
+    let with: Vec<&Value> = page["activities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|activity| &activity["id"])
+        .collect();
+    assert!(
+        answered.iter().all(|id| with.contains(id)),
+        "each proposal's activity comes with the page"
+    );
     let leased = test.by(&jane).lease_kind(&org, "comment");
     let id = text(&leased["proposal"]["id"]);
     let failed = test.by(&jane).post(

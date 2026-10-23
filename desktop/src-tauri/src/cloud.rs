@@ -510,6 +510,22 @@ impl Cloud {
         self.send(method, path, Some(token), body).await
     }
 
+    /// Calls `method path` signed in with `token`, with `body` as JSON if given, for a route that
+    /// answers JSON, or nothing (204) when it has nothing to give: `None` then.
+    pub async fn json_or_nothing<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        token: &str,
+        body: Option<Value>,
+    ) -> Result<Option<T>, Refused> {
+        let (status, text) = self.call(method, path, Some(token), body, TIMEOUT).await?;
+        if status == StatusCode::NO_CONTENT {
+            return Ok(None);
+        }
+        read(status, &text).map(Some)
+    }
+
     /// Calls `method path` signed in with `token`, for a route that answers nothing (204).
     pub async fn empty(
         &self,

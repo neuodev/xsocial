@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::cloud::segment;
-use crate::models::settings::ImportanceLevels;
+use crate::models::settings::{Effort, Engine, ImportanceLevels, Model};
 use crate::remote::Remote;
 use crate::state::Error;
 
@@ -34,6 +34,34 @@ pub struct Hints {
     pub publora_key: Option<String>,
 }
 
+/// The member's own settings in the org (`GET /me/settings`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberSettings {
+    pub instructions: Option<String>,
+    pub model: Model,
+    pub effort: Effort,
+    /// The most proposals of one lead that go out a day; `None` for no limit.
+    pub daily_limit: Option<u32>,
+    pub auto_react: bool,
+    pub auto_repost: bool,
+    pub scheduling: bool,
+    pub advanced: bool,
+    pub publora_platform: Option<String>,
+    /// Their time zone's IANA name, "Africa/Cairo", as their desktop last said.
+    pub time_zone: String,
+}
+
+impl MemberSettings {
+    /// The model and the thinking level the AI engine answers the member with.
+    pub fn engine(&self) -> Engine {
+        Engine {
+            model: self.model,
+            effort: self.effort,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct Token {
     token: String,
@@ -53,6 +81,17 @@ impl Remote {
     /// Changes the org's settings named in `change` (admins only): `{"collectComments": true}`.
     pub async fn change_org_settings(&self, change: Value) -> Result<OrgSettings, Error> {
         self.put("/settings", change).await
+    }
+
+    /// The member's own settings.
+    pub async fn member_settings(&self) -> Result<MemberSettings, Error> {
+        self.get("/me/settings").await
+    }
+
+    /// Changes the member's own settings named in `change`; `null` clears one that can be:
+    /// `{"dailyLimit": null}`.
+    pub async fn change_member_settings(&self, change: Value) -> Result<MemberSettings, Error> {
+        self.put("/me/settings", change).await
     }
 
     /// Sets the org's secret `name` ("apify-token" or "publora-key") to `value` (admins only);

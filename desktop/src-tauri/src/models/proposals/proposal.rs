@@ -2,12 +2,12 @@
 
 use rusqlite::Row;
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{Kind, Status, Suggestion, suggestion};
 
 /// One comment (or reply) Claude proposed, as stored.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Choice {
     pub id: String,
@@ -34,7 +34,7 @@ impl Choice {
 
 /// What Claude proposed for an activity, with its choices: nothing the user did with it, which is
 /// in its schedules and the activity's engagements.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Proposal {
     pub id: String,

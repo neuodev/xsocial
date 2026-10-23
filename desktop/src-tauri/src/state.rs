@@ -1127,7 +1127,7 @@ impl AppState {
         let org = remote.org_settings().await?;
         let runs = remote.runs(None, recent.max(1)).await?.runs;
         let auto_run = org.auto_run_since.is_some();
-        let engine = self.db.settings().engine()?;
+        let engine = remote.member_settings().await?.engine();
         Ok(Status {
             // A run under way is the latest: the org runs one at a time.
             running: runs
@@ -1158,8 +1158,8 @@ impl AppState {
             run_budget_cents: org.run_budget_cents,
             publora_key_hint: org.secrets.publora_key,
             publora_platform: self.db.settings().publora_platform()?,
-            writing: self.db.proposals().count(ProposalStatus::Writing)?,
-            failed_writing: self.db.proposals().count(ProposalStatus::Failed)?,
+            writing: remote.count_proposals(ProposalStatus::Writing).await?,
+            failed_writing: remote.count_proposals(ProposalStatus::Failed).await?,
             queued: self
                 .db
                 .schedules()
@@ -1368,15 +1368,22 @@ impl AppState {
 
     /// Picks the Claude model the AI engine answers with, from the next proposal it writes and
     /// the next message of a chat on; one under way finishes with the model it started with.
-    pub fn set_model(&self, model: Model) -> Result<(), Error> {
-        self.db.settings().set_model(model)?;
-        (self.notify)();
-        Ok(())
+    pub async fn set_model(&self, model: Model) -> Result<(), Error> {
+        self.change_member_settings(json!({ "model": model })).await
     }
 
     /// Picks how hard the AI engine thinks, as [`Self::set_model`] picks its model.
-    pub fn set_effort(&self, effort: Effort) -> Result<(), Error> {
-        self.db.settings().set_effort(effort)?;
+    pub async fn set_effort(&self, effort: Effort) -> Result<(), Error> {
+        self.change_member_settings(json!({ "effort": effort }))
+            .await
+    }
+
+    // Changes the user's own settings in the org named in `change`, and tells the window.
+    async fn change_member_settings(&self, change: serde_json::Value) -> Result<(), Error> {
+        self.account
+            .remote()?
+            .change_member_settings(change)
+            .await?;
         (self.notify)();
         Ok(())
     }
@@ -1525,16 +1532,21 @@ impl AppState {
 
     /// Everything the AI engine knows about the user: their instructions, their folders, the
     /// files they uploaded and the links they gave.
-    pub fn knowledge(&self) -> Result<knowledge::View, Error> {
-        Ok(self.knowledge.view()?)
+    pub async fn knowledge(&self) -> Result<knowledge::View, Error> {
+        let instructions = self.account.remote()?.member_settings().await?.instructions;
+        Ok(knowledge::View {
+            instructions,
+            ..self.knowledge.view()?
+        })
     }
 
     /// Saves the user's instructions, which everything written for them follows from the next
     /// proposal or message on; empty ones clear them.
-    pub fn set_instructions(&self, text: &str) -> Result<(), Error> {
-        self.db.settings().set_instructions(text)?;
-        (self.notify)();
-        Ok(())
+    pub async fn set_instructions(&self, text: &str) -> Result<(), Error> {
+        let text = text.trim();
+        let instructions = (!text.is_empty()).then_some(text);
+        self.change_member_settings(json!({ "instructions": instructions }))
+            .await
     }
 
     /// What the user said each level of importance means, which Claude ranks every activity by.
@@ -1705,29 +1717,41 @@ impl AppState {
     /// A page of the proposals in one status, oldest first, each with the activity it answers:
     /// up to `limit`, from the proposal `from` on (the oldest when `None`), with the one the next
     /// page starts at (models::proposals::Proposals::page).
-    pub fn proposals(
+    pub async fn proposals(
         &self,
         status: ProposalStatus,
         from: Option<&str>,
         limit: u32,
     ) -> Result<ProposalPage, Error> {
-        let (proposals, next) = self.db.proposals().page(status, from, limit)?;
-        let proposals = proposals
+        let page = self
+            .account
+            .remote()?
+            .proposals(status, from, limit)
+            .await?;
+        let proposals = page
+            .proposals
             .into_iter()
             .map(|proposal| {
-                let activity = self.db.activities().get(&proposal.activity_id)?;
-                Ok(ProposalCard { proposal, activity })
+                let activity = page
+                    .activities
+                    .iter()
+                    .find(|activity| activity.id == proposal.activity_id)
+                    .cloned();
+                ProposalCard { proposal, activity }
             })
-            .collect::<Result<_, Error>>()?;
-        Ok(ProposalPage { proposals, next })
+            .collect();
+        Ok(ProposalPage {
+            proposals,
+            next: page.next,
+        })
     }
 
     /// What Claude was given and did while writing a proposal, read for people
     /// (src/transcript.rs): the system prompt, the question, the schema, its tools, and the
     /// steps and messages of each attempt. `None` when it has none: still being written, or
     /// written before transcripts were kept.
-    pub fn proposal_transcript(&self, id: &str) -> Result<Option<Transcript>, Error> {
-        let Some(stored) = self.db.transcripts().get(id)? else {
+    pub async fn proposal_transcript(&self, id: &str) -> Result<Option<Transcript>, Error> {
+        let Some(stored) = self.account.remote()?.transcript(id).await? else {
             return Ok(None);
         };
         let Some(transcript) = transcript::read(stored) else {
@@ -1739,17 +1763,25 @@ impl AppState {
     }
 
     /// The proposal answering an activity, with its choices; `None` when it has none.
-    pub fn activity_proposal(&self, activity_id: &str) -> Result<Option<Proposal>, Error> {
-        Ok(self.db.proposals().for_activity(activity_id)?)
+    pub async fn activity_proposal(&self, activity_id: &str) -> Result<Option<Proposal>, Error> {
+        let remote = self.account.remote()?;
+        let Some(activity) = remote.activity(activity_id).await? else {
+            return Ok(None);
+        };
+        let Some(proposal_id) = activity.proposal_id else {
+            return Ok(None);
+        };
+        remote.proposal(&proposal_id).await
     }
 
     /// One proposal with the activity it answers, e.g. for its card in a chat; `None` for an
     /// unknown id.
-    pub fn proposal_card(&self, id: &str) -> Result<Option<ProposalCard>, Error> {
-        let Some(proposal) = self.db.proposals().get(id)? else {
+    pub async fn proposal_card(&self, id: &str) -> Result<Option<ProposalCard>, Error> {
+        let remote = self.account.remote()?;
+        let Some(proposal) = remote.proposal(id).await? else {
             return Ok(None);
         };
-        let activity = self.db.activities().get(&proposal.activity_id)?;
+        let activity = remote.activity(&proposal.activity_id).await?;
         Ok(Some(ProposalCard { proposal, activity }))
     }
 
@@ -2393,8 +2425,8 @@ impl AppState {
     }
 
     /// Tries writing a failed proposal again. False when it had not failed.
-    pub fn retry_proposal(&self, id: &str) -> Result<bool, Error> {
-        let retried = self.db.proposals().retry(id)?;
+    pub async fn retry_proposal(&self, id: &str) -> Result<bool, Error> {
+        let retried = self.account.remote()?.retry_proposal(id).await?;
         (self.wake.writer)();
         (self.notify)();
         Ok(retried)
@@ -2431,35 +2463,34 @@ impl AppState {
     /// request in a chat, its pick marked. Refused, with why, when the choices break the shape
     /// rules (three, a pick among them, none empty or too long) or the proposal is no longer
     /// waiting for the user.
-    pub fn revise_proposal(&self, id: &str, revision: Revision) -> Result<Proposal, Error> {
+    pub async fn revise_proposal(&self, id: &str, revision: Revision) -> Result<Proposal, Error> {
         let choices = engagement::revise(revision).map_err(Error)?;
-        if !self.db.proposals().revise(id, &choices)? {
-            return Err(Error(
-                "only a proposal waiting for the user's review can be revised".to_string(),
-            ));
-        }
+        let proposal = self.account.remote()?.revise_proposal(id, &choices).await?;
         (self.notify)();
-        self.proposal(id)
+        Ok(proposal)
     }
 
     /// Replaces what Claude suggests doing with a post waiting for the user's review (react with
     /// which reaction, repost, or comment, and why), as the user asked in a chat, e.g. a like
     /// for every job post. Refused, with why, for a blank reason, or a proposal that is no
     /// longer waiting for the user or answers a comment.
-    pub fn suggest_proposal(&self, id: &str, suggestion: Suggestion) -> Result<Proposal, Error> {
+    pub async fn suggest_proposal(
+        &self,
+        id: &str,
+        suggestion: Suggestion,
+    ) -> Result<Proposal, Error> {
         // Trimmed as a written one is; for a post it fails only on a blank reason.
         let Ok(Some(suggestion)) = xsocial_core::proposals::suggestion(Some(suggestion), true)
         else {
             return Err(Error("the suggestion needs a reason".to_string()));
         };
-        if !self.db.proposals().resuggest(id, &suggestion)? {
-            return Err(Error(
-                "only a proposal for a post, waiting for the user's review, takes a suggestion"
-                    .to_string(),
-            ));
-        }
+        let proposal = self
+            .account
+            .remote()?
+            .suggest_proposal(id, &suggestion)
+            .await?;
         (self.notify)();
-        self.proposal(id)
+        Ok(proposal)
     }
 
     /// The chats with the Xsocial agent, the latest written in first.
@@ -3007,9 +3038,9 @@ pub mod tests {
         assert!(app.run_details("nope").await.unwrap().is_none());
     }
 
-    #[test]
-    fn uploads_all_the_files_or_none() {
-        let (app, _) = app();
+    #[tokio::test]
+    async fn uploads_all_the_files_or_none() {
+        let (app, _) = cloud_app().await;
         let disk = std::env::temp_dir().join(format!("xsocial-disk-{}", crate::db::new_id()));
         std::fs::create_dir_all(&disk).unwrap();
         for name in ["bio.md", "photo.png"] {
@@ -3021,17 +3052,18 @@ pub mod tests {
 
         assert!(refused.unwrap_err().0.contains("not photo.png"));
         assert_eq!(uploaded.len(), 1);
-        assert_eq!(app.knowledge().unwrap().files, uploaded);
+        assert_eq!(app.knowledge().await.unwrap().files, uploaded);
     }
 
-    #[test]
-    fn saves_the_users_instructions() {
-        let (app, refreshes) = app();
+    #[tokio::test]
+    async fn saves_the_users_instructions() {
+        let (app, refreshes) = cloud_app().await;
 
         app.set_instructions("Write as me, in first person.")
+            .await
             .unwrap();
 
-        let knowledge = app.knowledge().unwrap();
+        let knowledge = app.knowledge().await.unwrap();
         assert_eq!(
             knowledge.instructions.as_deref(),
             Some("Write as me, in first person.")
@@ -3919,12 +3951,82 @@ pub mod tests {
             .unwrap();
         app.db.proposals().open_for_scrape(&scrape.id).unwrap();
         let ids: Vec<String> = app
+            .db
+            .proposals()
+            .in_status(ProposalStatus::Writing)
+            .unwrap()
+            .into_iter()
+            .map(|proposal| proposal.id)
+            .collect();
+        (app, ids)
+    }
+
+    /// An app signed in to the shared API as jane (as [`cloud_app`]), with two comments of her
+    /// lead collected there, each with a proposal being written.
+    pub async fn cloud_being_written() -> (AppState, Vec<String>) {
+        use crate::priority::{Tier, Tiers};
+
+        let (app, _) = cloud_app().await;
+        let remote = app.account.remote().unwrap();
+        let mut added = remote.add_leads("linkedin.com/in/jane", &[]).await.unwrap();
+        let lead = added.leads.remove(0);
+        let run = remote
+            .start_run(None, &Tiers::default())
+            .await
+            .unwrap()
+            .unwrap();
+        let scrape = remote
+            .start_scrape(&run.id, &lead.id, Source::Comments, Tier::Active)
+            .await
+            .unwrap();
+        let results = crate::monitor::results(crate::monitor::Returned {
+            source: Source::Comments,
+            lead: &lead,
+            items: &[comment_item("a"), comment_item("b")],
+            since: 0,
+            cost_usd: 0.0,
+            looked_up: false,
+        });
+        remote.scrape_results(&scrape.id, &results).await.unwrap();
+        remote.finish_run(&run.id).await.unwrap();
+        let ids = remote
             .proposals(ProposalStatus::Writing, None, 50)
+            .await
             .unwrap()
             .proposals
             .into_iter()
-            .map(|card| card.proposal.id)
+            .map(|proposal| proposal.id)
             .collect();
+        (app, ids)
+    }
+
+    /// [`cloud_being_written`], each proposal written: three choices, the first picked.
+    pub async fn cloud_with_proposals() -> (AppState, Vec<String>) {
+        use crate::remote::proposals::{Answer, Written};
+
+        let (app, ids) = cloud_being_written().await;
+        let remote = app.account.remote().unwrap();
+        while let Some(leased) = remote.lease_proposal().await.unwrap() {
+            let written = |text| Written {
+                text,
+                reason: "Agrees.",
+            };
+            let answer = Answer {
+                lease: &leased.lease,
+                summary: None,
+                suggestion: None,
+                choices: vec![written("Well said."), written("True."), written("Agreed.")],
+                pick: 1,
+                importance: None,
+                tag_ids: &[],
+                transcript: &serde_json::Value::Null,
+            };
+            remote
+                .answer_proposal(&leased.proposal.id, &answer)
+                .await
+                .unwrap()
+                .unwrap();
+        }
         (app, ids)
     }
 
@@ -4292,11 +4394,14 @@ pub mod tests {
         assert!(app.snooze_activity(&first).is_err());
     }
 
-    #[test]
-    fn shows_each_proposal_with_the_activity_it_answers() {
-        let (app, _) = with_proposals();
+    #[tokio::test]
+    async fn shows_each_proposal_with_the_activity_it_answers() {
+        let (app, _) = cloud_with_proposals().await;
 
-        let page = app.proposals(ProposalStatus::Written, None, 1).unwrap();
+        let page = app
+            .proposals(ProposalStatus::Written, None, 1)
+            .await
+            .unwrap();
 
         assert_eq!(page.proposals.len(), 1);
         let activity = page.proposals[0].activity.as_ref().unwrap();
@@ -4304,6 +4409,7 @@ pub mod tests {
         // The second on the next page, and none after it.
         let next = app
             .proposals(ProposalStatus::Written, page.next.as_deref(), 1)
+            .await
             .unwrap();
         assert_eq!(next.proposals.len(), 1);
         assert_eq!(next.next, None);
@@ -4333,18 +4439,27 @@ pub mod tests {
             statuses,
             [Some(ProposalStatus::Writing), Some(ProposalStatus::Written)]
         );
-        let activity = feed.activities.first().unwrap();
-        let proposal = app.activity_proposal(&activity.id).unwrap().unwrap();
-        assert_eq!(proposal.activity_id, activity.id);
-        assert_eq!(proposal.choices.len(), 1);
-        assert_eq!(app.activity_proposal("nope").unwrap(), None);
     }
 
-    #[test]
-    fn revises_a_written_proposal_and_refuses_a_bad_revision() {
+    #[tokio::test]
+    async fn reads_an_activitys_proposal_on_demand() {
+        let (app, ids) = cloud_with_proposals().await;
+        let card = app.proposal_card(&ids[0]).await.unwrap().unwrap();
+        let activity = card.activity.unwrap();
+
+        let proposal = app.activity_proposal(&activity.id).await.unwrap().unwrap();
+
+        assert_eq!(proposal.id, ids[0]);
+        assert_eq!(proposal.choices.len(), 3);
+        assert_eq!(app.activity_proposal("nope").await.unwrap(), None);
+        assert!(app.proposal_card("nope").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn revises_a_written_proposal_and_refuses_a_bad_revision() {
         use crate::engagement::Revised;
 
-        let (app, ids) = with_proposals();
+        let (app, ids) = cloud_with_proposals().await;
         let revision = |texts: [&str; 3]| Revision {
             choices: texts
                 .map(|text| Revised {
@@ -4357,31 +4472,26 @@ pub mod tests {
 
         let revised = app
             .revise_proposal(&ids[0], revision(["Which roles?", "Remote?", "Congrats!"]))
+            .await
             .unwrap();
 
         let texts: Vec<&str> = revised.choices.iter().map(|c| c.text.as_str()).collect();
         assert_eq!(texts, ["Which roles?", "Remote?", "Congrats!"]);
         assert!(revised.choices[1].pick);
         let empty = app.revise_proposal(&ids[0], revision(["a", " ", "c"]));
-        assert_eq!(empty.unwrap_err().0, "choice 2 has no text");
-        // One that failed to be written has nothing to revise.
-        app.db
-            .connection()
-            .execute(
-                "UPDATE proposals SET status = 'failed', error = 'down' WHERE id = ?1",
-                [&ids[1]],
-            )
-            .unwrap();
+        let refused = empty.await.unwrap_err().0.to_lowercase();
+        assert!(refused.contains("choice 2 has no text"), "{refused}");
         assert!(
-            app.revise_proposal(&ids[1], revision(["a", "b", "c"]))
+            app.revise_proposal("nope", revision(["a", "b", "c"]))
+                .await
                 .is_err()
         );
     }
 
-    #[test]
-    fn refuses_a_suggestion_for_a_reply_or_without_a_reason() {
-        // with_proposals' proposals answer comments: replies, which take no suggestion.
-        let (app, ids) = with_proposals();
+    #[tokio::test]
+    async fn refuses_a_suggestion_for_a_reply_or_without_a_reason() {
+        // These proposals answer comments: replies, which take no suggestion.
+        let (app, ids) = cloud_with_proposals().await;
         let like = |reason: &str| Suggestion {
             reaction: Reaction::Like,
             action: crate::models::proposals::Action::None,
@@ -4389,8 +4499,12 @@ pub mod tests {
         };
 
         let blank = app.suggest_proposal(&ids[0], like("  "));
-        assert_eq!(blank.unwrap_err().0, "the suggestion needs a reason");
-        assert!(app.suggest_proposal(&ids[0], like("A job post.")).is_err());
+        assert_eq!(blank.await.unwrap_err().0, "the suggestion needs a reason");
+        assert!(
+            app.suggest_proposal(&ids[0], like("A job post."))
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]

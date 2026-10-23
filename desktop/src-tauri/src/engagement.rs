@@ -25,19 +25,20 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use xsocial_core::proposals::{self, MAX_SUMMARY_CHARS, Proposed};
 // What the app makes on its own of a post just written for; shared with the API.
-pub use xsocial_core::schedules::{Auto, auto_parts};
 
 use crate::agent::{self, Reading, Request};
-use crate::db::{Database, now};
 use crate::images;
 use crate::knowledge::{self, Knowledge};
 use crate::media::{Card, CardKind, ImageKind, Media};
-use crate::models::activities::{Activity, FeedQuery, Kind as ActivityKind};
+use crate::models::activities::{Activity, Kind as ActivityKind};
 use crate::models::engagements::{Content, Engagement};
 use crate::models::notes::Note;
-use crate::models::proposals::{Action, Kind, Part, Proposal, Status, Suggestion, Written};
+use crate::models::proposals::{Action, Kind, Proposal, Status, Suggestion, Written};
+use crate::models::settings::Engine;
 use crate::prompt::{Section, compose, render, section};
 use crate::ranking::{self, Criteria, Ranked};
+use crate::remote::proposals::Leased;
+use crate::remote::{self, Remote};
 
 /// How many of the lead's recent activities Claude reads besides the one it answers: enough to
 /// know what they care about lately, few enough to keep the prompt small (each is clipped to a
@@ -257,7 +258,8 @@ section! {
 
 /// One of the lead's earlier activities with an outcome (models::activities'
 /// `settled_for_lead`): what Claude proposed for it, if anything, and what was done on it on
-/// LinkedIn, whoever did it. Gathered by [`write`].
+/// LinkedIn, whoever did it. Gathered by [`write`], from the API (`GET /leads/<id>/past`).
+#[derive(Deserialize)]
 pub struct Past {
     pub activity: Activity,
     pub proposal: Option<Proposal>,
@@ -941,7 +943,25 @@ pub fn revise(revision: Revision) -> Result<Vec<Written>, String> {
 /// | `" عن التوظيف "` as the summary of a post                | `Some("عن التوظيف")`          |
 /// | a post's summary missing, blank, or over 300 characters  | `Err`                         |
 /// | a summary in a reply's answer                            | `Err`                         |
+#[cfg(test)]
 pub fn read(answer: Value, checks: &[Check], summarize: bool) -> Result<Proposed, String> {
+    read_answer(answer, checks, summarize).map(|read| read.proposed)
+}
+
+/// What Claude answered for a proposal, read: the proposal as it is kept ([`read`]), and the
+/// three choices and the pick as Claude wrote them, which the API checks again itself and keeps
+/// only when the post's suggestion is a comment.
+#[derive(Debug)]
+pub struct Read {
+    pub proposed: Proposed,
+    /// Each choice's (text, reason), in Claude's order.
+    pub choices: Vec<(String, String)>,
+    /// 1 to 3.
+    pub pick: usize,
+}
+
+/// [`read`], keeping the choices and the pick as Claude wrote them.
+pub fn read_answer(answer: Value, checks: &[Check], summarize: bool) -> Result<Read, String> {
     let answer = Answer::deserialize(answer).map_err(|error| error.to_string())?;
     for (number, choice) in (1..).zip(&answer.choices) {
         for check in checks {
@@ -957,7 +977,7 @@ pub fn read(answer: Value, checks: &[Check], summarize: bool) -> Result<Proposed
             }
         }
     }
-    let texts = answer
+    let texts: Vec<(String, String)> = answer
         .choices
         .into_iter()
         .map(|choice| (choice.text, choice.reason))
@@ -968,13 +988,18 @@ pub fn read(answer: Value, checks: &[Check], summarize: bool) -> Result<Proposed
     } else {
         Kind::Reply
     };
-    proposals::proposed(
+    let proposed = proposals::proposed(
         kind,
         answer.summary.as_deref(),
         answer.suggestion,
-        texts,
+        texts.clone(),
         answer.pick,
-    )
+    )?;
+    Ok(Read {
+        proposed,
+        choices: texts,
+        pick: answer.pick,
+    })
 }
 
 /// Why a proposal could not be written.
@@ -987,6 +1012,8 @@ pub enum Error {
     /// What the user keeps about themselves could not be read (src/knowledge.rs).
     Knowledge(knowledge::Error),
     Database(rusqlite::Error),
+    /// The API could not be asked for the proposal's context, or answered with it.
+    Api(String),
 }
 
 impl fmt::Display for Error {
@@ -997,7 +1024,14 @@ impl fmt::Display for Error {
             Self::Unreadable(reason) => write!(f, "The suggestions were refused: {reason}"),
             Self::Knowledge(error) => write!(f, "What you keep about yourself: {error}"),
             Self::Database(error) => write!(f, "the database failed: {error}"),
+            Self::Api(error) => f.write_str(error),
         }
+    }
+}
+
+impl From<crate::state::Error> for Error {
+    fn from(error: crate::state::Error) -> Self {
+        Self::Api(error.0)
     }
 }
 
@@ -1007,68 +1041,132 @@ impl From<rusqlite::Error> for Error {
     }
 }
 
-/// Writes one proposal: gathers its context, asks Claude, and stores the three choices. Returns
-/// false when there was nothing to write: the proposal is gone, no longer being written (the
-/// user declined it meanwhile), or its activity is.
-pub async fn write(db: &Database, knowledge: &Knowledge, proposal_id: &str) -> Result<bool, Error> {
-    let Some(proposal) = db.proposals().get(proposal_id)? else {
-        return Ok(false);
-    };
-    if proposal.status != Status::Writing {
-        return Ok(false);
-    }
-    let Some(activity) = db.activities().get(&proposal.activity_id)? else {
-        return Ok(false);
-    };
-    let query = FeedQuery {
-        lead_ids: vec![activity.lead_id.clone()],
-        ..FeedQuery::default()
-    };
+/// Writes one proposal this desktop leased (remote/proposals.rs): gathers its context from the
+/// API, asks Claude, and answers the proposal there under the lease, which stores the choices,
+/// the post's summary, importance and tags, and plans the member's automatic reaction or repost;
+/// or fails it there, saying why, with how Claude was asked, when Claude did not answer or its
+/// answer was refused twice. An answer refused for a lost lease is dropped: whoever holds the
+/// proposal now writes it.
+///
+/// An `Err` is the API's, which could not be asked: the proposal stays leased, and is written
+/// again once the lease runs out.
+pub async fn write(remote: &Remote, knowledge: &Knowledge, leased: &Leased) -> Result<(), Error> {
+    let (proposal, activity) = (&leased.proposal, &leased.activity);
     // One more than the history holds, in case the activity itself is among them.
-    let history: Vec<Activity> = db
-        .activities()
-        .feed(&query, HISTORY + 1)?
-        .activities
+    let history: Vec<Activity> = remote
+        .lead_feed(&activity.lead_id, HISTORY + 1)
+        .await?
         .into_iter()
         .filter(|other| other.id != activity.id)
         .take(HISTORY as usize)
         .collect();
-    let notes = db.notes().for_lead(&activity.lead_id)?;
-    let past = db
-        .activities()
-        .settled_for_lead(&activity.lead_id, &activity.id, PAST)?
-        .into_iter()
-        .map(|earlier| {
-            Ok(Past {
-                proposal: db.proposals().for_activity(&earlier.id)?,
-                engagements: db.engagements().for_activity(&earlier.id)?,
-                activity: earlier,
-            })
-        })
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let notes = remote.notes(&activity.lead_id).await?;
+    let past = remote.past(&activity.lead_id, &activity.id, PAST).await?;
+    let member = remote.member_settings().await?;
+    let criteria = Criteria {
+        levels: remote.org_settings().await?.importance,
+        tags: remote.tags().await?,
+    };
 
-    let instructions = db.settings().instructions()?;
-    let summary = knowledge.summary().map_err(Error::Knowledge)?;
-    let folders = knowledge.folders().map_err(Error::Knowledge)?;
-
-    let system = system(&summary.sections(instructions.as_deref()));
-    let prompt = question(&Context {
+    let asked = ask(Asked {
+        knowledge,
         kind: proposal.kind,
-        activity: &activity,
+        activity,
         history: &history,
         notes: &notes,
         past: &past,
+        instructions: member.instructions.as_deref(),
+        engine: member.engine(),
+        criteria: &criteria,
+    })
+    .await;
+    let (read, ranked) = match asked.read {
+        Ok(read) => read,
+        Err(error) => {
+            let reason = error.to_string();
+            return remote
+                .fail_proposal(
+                    &proposal.id,
+                    &leased.lease,
+                    &reason,
+                    asked.transcript.as_ref(),
+                )
+                .await
+                .map_err(Error::from);
+        }
+    };
+    let transcript = asked.transcript.unwrap_or(Value::Null);
+    let answer = remote::proposals::Answer {
+        lease: &leased.lease,
+        summary: read.proposed.summary.as_deref(),
+        suggestion: read.proposed.suggestion.as_ref(),
+        choices: read
+            .choices
+            .iter()
+            .map(|(text, reason)| remote::proposals::Written { text, reason })
+            .collect(),
+        pick: read.pick,
+        importance: ranked.importance,
+        tag_ids: &ranked.tag_ids,
+        transcript: &transcript,
+    };
+    // Refused for a lost lease: whoever holds the proposal now writes it.
+    let _ = remote.answer_proposal(&proposal.id, &answer).await?;
+    Ok(())
+}
+
+/// What a proposal is written from: the user's knowledge, what it answers and its lead's
+/// context, the member's instructions and engine, and what their org's levels and tags mean.
+struct Asked<'a> {
+    knowledge: &'a Knowledge,
+    kind: Kind,
+    activity: &'a Activity,
+    history: &'a [Activity],
+    notes: &'a [Note],
+    past: &'a [Past],
+    instructions: Option<&'a str>,
+    engine: Engine,
+    criteria: &'a Criteria,
+}
+
+/// What came of asking Claude: what it answered, read, or why there is nothing to store; and how
+/// it was asked, every attempt included, when it was (`None` when the knowledge could not be
+/// read, before Claude was asked).
+struct Answered {
+    read: Result<(Read, Ranked), Error>,
+    transcript: Option<Value>,
+}
+
+// Builds the prompt and the schema from what `asked` holds, downloads the post's images, and
+// asks Claude until its answer is read (`ask_until_read`).
+async fn ask(asked: Asked<'_>) -> Answered {
+    let knowledge = asked.knowledge;
+    let (summary, folders) = match (knowledge.summary(), knowledge.folders()) {
+        (Ok(summary), Ok(folders)) => (summary, folders),
+        (Err(error), _) | (_, Err(error)) => {
+            return Answered {
+                read: Err(Error::Knowledge(error)),
+                transcript: None,
+            };
+        }
+    };
+    let system = system(&summary.sections(asked.instructions));
+    let prompt = question(&Context {
+        kind: asked.kind,
+        activity: asked.activity,
+        history: asked.history,
+        notes: asked.notes,
+        past: asked.past,
     });
-    let checks = checks(&notes, instructions.is_some());
+    let checks = checks(asked.notes, asked.instructions.is_some());
     // Only posts, reposts included, are summarized: a comment is short enough to read as it is.
-    let summarize = proposal.kind == Kind::Comment;
-    let criteria = Criteria::load(db)?;
-    let schema = schema(&checks, summarize, ranking::properties(&criteria));
+    let summarize = asked.kind == Kind::Comment;
+    let schema = schema(&checks, summarize, ranking::properties(asked.criteria));
     // The post's images, as `shows` tells Claude: the first MAX_IMAGES, each that downloads.
-    let urls: Vec<&str> = activity.media.image_urls().take(MAX_IMAGES).collect();
+    let urls: Vec<&str> = asked.activity.media.image_urls().take(MAX_IMAGES).collect();
     let pictures = images::fetch(&urls).await;
     let request = Request {
-        engine: db.settings().engine()?,
+        engine: asked.engine,
         system: &system,
         prompt: &prompt,
         images: &pictures,
@@ -1079,51 +1177,11 @@ pub async fn write(db: &Database, knowledge: &Knowledge, proposal_id: &str) -> R
             tools: !summary.is_empty(),
         },
     };
-    let (read, attempts) = ask_until_read(&request, &checks, summarize, &criteria).await;
-    // Kept first, so a proposal that failed has its transcript too: that is when it is read.
-    db.transcripts()
-        .save(&proposal.id, &transcript(&request, &urls, attempts))?;
-    let (proposed, ranked) = read?;
-    // Stored before the choices, so the post's card shows them by the time they are proposed.
-    if let Some(summary) = &proposed.summary {
-        db.activities().summarize(&activity.id, summary)?;
+    let (read, attempts) = ask_until_read(&request, &checks, summarize, asked.criteria).await;
+    Answered {
+        read,
+        transcript: Some(transcript(&request, &urls, attempts)),
     }
-    if let Some(importance) = ranked.importance {
-        db.activities().rank(&activity.id, importance)?;
-    }
-    db.tags().attach(&activity.id, &ranked.tag_ids)?;
-    if let Some(suggestion) = &proposed.suggestion {
-        db.proposals().suggest(&proposal.id, suggestion)?;
-    }
-    if !db.proposals().propose(&proposal.id, &proposed.choices)? {
-        return Ok(false);
-    }
-    let settings = db.settings();
-    let auto = Auto::new(
-        settings.scheduling()?,
-        settings.auto_react()?,
-        settings.auto_repost()?,
-    );
-    plan_on_its_own(
-        db,
-        &proposal.id,
-        &auto_parts(proposed.suggestion.as_ref(), auto),
-    )?;
-    Ok(true)
-}
-
-/// Plans `parts` of a written post for the app to make on its own (auto-react, auto-repost) as
-/// schedules, each in the next slot of the paced queue, in order, on the first day its lead is
-/// under the daily limit (Settings). Used once, when the post's proposal is written.
-pub fn plan_on_its_own(db: &Database, proposal_id: &str, parts: &[Part]) -> rusqlite::Result<()> {
-    let limit = db.settings().daily_limit()?;
-    let slots = db
-        .proposals()
-        .slots(proposal_id, parts.len(), limit, now())?;
-    for (part, at) in parts.iter().zip(slots) {
-        db.proposals().plan(proposal_id, *part, at)?;
-    }
-    Ok(())
 }
 
 /// How many times Claude is asked before a refused answer fails the proposal: a second try
@@ -1139,7 +1197,7 @@ async fn ask_until_read(
     checks: &[Check],
     summarize: bool,
     criteria: &Criteria,
-) -> (Result<(Proposed, Ranked), Error>, Vec<Value>) {
+) -> (Result<(Read, Ranked), Error>, Vec<Value>) {
     let mut attempts = Vec::new();
     let mut refused = String::new();
     for _ in 0..ATTEMPTS {
@@ -1173,9 +1231,9 @@ fn accept(
     checks: &[Check],
     summarize: bool,
     criteria: &Criteria,
-) -> Result<(Proposed, Ranked), String> {
+) -> Result<(Read, Ranked), String> {
     let (ranked, rest) = ranking::read(answer, criteria)?;
-    Ok((read(rest, checks, summarize)?, ranked))
+    Ok((read_answer(rest, checks, summarize)?, ranked))
 }
 
 /// One time Claude was asked, as the transcript keeps it: how it ended, `accepted`, `refused`
@@ -1728,8 +1786,9 @@ mod tests {
             answer
         };
 
-        let (proposed, ranked_as) = accept(ranked(true, "low"), &checks, false, &criteria).unwrap();
-        assert_eq!(proposed.choices.len(), 3);
+        let (read, ranked_as) = accept(ranked(true, "low"), &checks, false, &criteria).unwrap();
+        assert_eq!(read.proposed.choices.len(), 3);
+        assert_eq!((read.choices.len(), read.pick), (3, 1));
         assert_eq!(ranked_as.importance, Some(Importance::Low));
         assert_eq!(
             accept(ranked(true, "medium"), &checks, false, &criteria).unwrap_err(),
@@ -2089,40 +2148,38 @@ mod tests {
         }
     }
 
-    // Writes a proposal for the newest post or comment in a copy of a real database, with the
-    // installed Claude Code, and prints it: for judging the prompt by its results. Left out of
-    // `cargo test`, as it runs on the plan of whoever runs it:
-    // `XSOCIAL_DB=/path/to/copy.db cargo test engagement -- --ignored --nocapture`
+    // Writes the next proposal waiting for an account on the API `pnpm api dev` serves, with
+    // the installed Claude Code, and prints it: for judging the prompt by its results. Left out
+    // of `cargo test`, as it runs on the plan of whoever runs it, and answers the proposal:
+    // `XSOCIAL_EMAIL=… XSOCIAL_PASSWORD=… cargo test engagement -- --ignored --nocapture`
     #[tokio::test]
-    #[ignore = "runs the installed Claude Code on a real database"]
+    #[ignore = "runs the installed Claude Code on a proposal waiting on the dev API"]
     async fn writes_a_real_proposal() {
-        let path = std::env::var("XSOCIAL_DB").expect("XSOCIAL_DB names a copy of a database");
-        let db = Database::open(path).unwrap();
-        let activity: String = db
-            .connection()
-            .query_row(
-                "SELECT id FROM activities WHERE kind IN ('post', 'comment')
-                 ORDER BY created_at DESC LIMIT 1",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        let kind = match db.activities().get(&activity).unwrap().unwrap().kind {
-            ActivityKind::Post => Kind::Comment,
-            _ => Kind::Reply,
-        };
-        let proposal = match db.proposals().open(&activity, kind).unwrap() {
-            Some(proposal) => proposal,
-            None => panic!("this copy already has a proposal for {activity}"),
-        };
+        use std::sync::Arc;
 
-        let db = std::sync::Arc::new(db);
+        use crate::account::Account;
+        use crate::cloud::Cloud;
+        use crate::db::Database;
+        use crate::vault::Memory;
+
+        let email = std::env::var("XSOCIAL_EMAIL").expect("XSOCIAL_EMAIL names an account");
+        let password = std::env::var("XSOCIAL_PASSWORD").expect("XSOCIAL_PASSWORD is its own");
+        let account = Arc::new(Account::new(Cloud::new(), Box::new(Memory::default())));
+        account.sign_in(&email, &password).await.unwrap();
+        let remote = account.remote().unwrap();
+        let leased = remote
+            .lease_proposal()
+            .await
+            .unwrap()
+            .expect("a proposal waits to be written");
+        let db = Arc::new(Database::open_in_memory().unwrap());
         let root = std::env::temp_dir().join("xsocial-real-proposal");
-        let knowledge = Knowledge::open(db.clone(), root).unwrap();
-        let wrote = write(&db, &knowledge, &proposal.id).await;
+        let knowledge = Knowledge::open(db, root).unwrap();
 
-        let proposal = db.proposals().get(&proposal.id).unwrap().unwrap();
+        let wrote = write(&remote, &knowledge, &leased).await;
+
+        let proposal = remote.proposal(&leased.proposal.id).await.unwrap();
         println!("{wrote:?}\n{proposal:#?}");
-        assert!(matches!(wrote, Ok(true)), "{wrote:?}");
+        assert!(wrote.is_ok(), "{wrote:?}");
     }
 }

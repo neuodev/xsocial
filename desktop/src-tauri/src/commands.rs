@@ -65,7 +65,9 @@ pub async fn proposals(
     status: ProposalStatus,
     from: Option<String>,
 ) -> Result<ProposalPage> {
-    state.proposals(status, from.as_deref(), PROPOSALS_PAGE)
+    state
+        .proposals(status, from.as_deref(), PROPOSALS_PAGE)
+        .await
 }
 
 /// The proposal answering an activity, for its card in the feed; null when it has none.
@@ -74,18 +76,18 @@ pub async fn activity_proposal(
     state: State<'_, Arc<AppState>>,
     activity_id: String,
 ) -> Result<Option<Proposal>> {
-    state.activity_proposal(&activity_id)
+    state.activity_proposal(&activity_id).await
 }
 
 /// One proposal with the activity it answers, for its card in a chat; null for an unknown id.
 #[tauri::command]
 pub async fn proposal(state: State<'_, Arc<AppState>>, id: String) -> Result<Option<ProposalCard>> {
-    state.proposal_card(&id)
+    state.proposal_card(&id).await
 }
 
 #[tauri::command]
 pub async fn retry_proposal(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
-    state.retry_proposal(&id)
+    state.retry_proposal(&id).await
 }
 
 #[tauri::command]
@@ -439,13 +441,13 @@ pub async fn set_auto_repost(state: State<'_, Arc<AppState>>, enabled: bool) -> 
 /// Picks the Claude model the AI engine answers with.
 #[tauri::command]
 pub async fn set_model(state: State<'_, Arc<AppState>>, model: Model) -> Result<()> {
-    state.set_model(model)
+    state.set_model(model).await
 }
 
 /// Picks how hard the AI engine thinks.
 #[tauri::command]
 pub async fn set_effort(state: State<'_, Arc<AppState>>, effort: Effort) -> Result<()> {
-    state.set_effort(effort)
+    state.set_effort(effort).await
 }
 
 /// Records a reaction, repost or comment the user made by hand on LinkedIn on an activity, as
@@ -587,7 +589,7 @@ pub async fn proposal_transcript(
     state: State<'_, Arc<AppState>>,
     id: String,
 ) -> Result<Option<Transcript>> {
-    state.proposal_transcript(&id)
+    state.proposal_transcript(&id).await
 }
 
 /// Sets the most proposals of one lead that go out a day, or removes the limit (`null`).
@@ -605,12 +607,12 @@ pub async fn set_run_budget(state: State<'_, Arc<AppState>>, cents: u32) -> Resu
 /// Everything the AI engine knows about the user, for Settings.
 #[tauri::command]
 pub async fn knowledge(state: State<'_, Arc<AppState>>) -> Result<knowledge::View> {
-    state.knowledge()
+    state.knowledge().await
 }
 
 #[tauri::command]
 pub async fn set_instructions(state: State<'_, Arc<AppState>>, text: String) -> Result<()> {
-    state.set_instructions(&text)
+    state.set_instructions(&text).await
 }
 
 /// What the user said each level of importance means, for Settings.

@@ -14,6 +14,8 @@
 //! GET  /v1/orgs/<org>/proposals?status=failed&from=&limit=
 //! ```
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 use worker::{Request, Response};
 use xsocial_core::activities::{Importance, Kind};
@@ -22,6 +24,7 @@ use xsocial_core::proposals::Status;
 use crate::Call;
 use crate::http::{self, Refusal};
 use crate::models::activities::{Activity, FeedAsked, Shelf};
+use crate::models::proposals::Proposal;
 use crate::orgs::{self, Entered};
 
 /// The most leads a feed is narrowed to at once.
@@ -196,8 +199,9 @@ pub async fn wake(
 }
 
 /// `GET /v1/orgs/<org>/proposals?status=&from=&limit=`: a page of the proposals in one status
-/// (`writing`, the default, `written` or `failed`) on the leads the user owns, the oldest first.
-/// A failed one whose activity was settled is left out.
+/// (`writing`, the default, `written` or `failed`) on the leads the user owns, the oldest first,
+/// with the activities they answer (each once, in no order). A failed one whose activity was
+/// settled is left out.
 pub async fn proposals(
     org: &str,
     request: &mut Request,
@@ -217,7 +221,28 @@ pub async fn proposals(
             asked.limit,
         )
         .await?;
+    let ids: BTreeSet<&str> = page
+        .proposals
+        .iter()
+        .map(|proposal| proposal.activity_id.as_str())
+        .collect();
+    let ids = serde_json::to_string(&ids)
+        .map_err(|error| Refusal::internal(format!("a page's activities: {error}")))?;
+    let activities = call.db.activities().among(org, &ids, call.now).await?;
+    let page = ProposalPage {
+        proposals: page.proposals,
+        activities,
+        next: page.next,
+    };
     Ok(http::json(200, &page)?)
+}
+
+/// A page of proposals, with the activities they answer, and where the next page starts.
+#[derive(Serialize)]
+struct ProposalPage {
+    proposals: Vec<Proposal>,
+    activities: Vec<Activity>,
+    next: Option<String>,
 }
 
 /// `GET /v1/orgs/<org>/proposals/count?status=`: how many of the user's proposals are in one

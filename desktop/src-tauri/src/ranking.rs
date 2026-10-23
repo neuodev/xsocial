@@ -32,7 +32,6 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::db::Database;
 use crate::models::activities::Importance;
 use crate::models::settings::ImportanceLevels;
 use crate::models::tags::Tag;
@@ -45,14 +44,6 @@ pub struct Criteria {
 }
 
 impl Criteria {
-    /// As the user left them in Settings.
-    pub fn load(db: &Database) -> rusqlite::Result<Self> {
-        Ok(Self {
-            levels: db.settings().importance_levels()?,
-            tags: db.tags().list()?,
-        })
-    }
-
     /// The levels the user described, from the most to the least, each with its description.
     ///
     /// | high          | medium | low          | described                     |

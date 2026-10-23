@@ -11,6 +11,8 @@
 pub mod collection;
 pub mod leads;
 pub mod notes;
+pub mod proposals;
+pub mod review;
 pub mod settings;
 pub mod tags;
 
@@ -74,6 +76,22 @@ impl Remote {
             Err(Refused::Conflict(why)) => Ok(Err(why)),
             answer => self.account.checked(answer).map(Ok),
         }
+    }
+
+    /// `POST` `body` to the org's `path`, its answer read as `T`, or `None` when it answers
+    /// nothing (204): no proposal waiting to be written.
+    pub async fn post_or_nothing<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: Value,
+    ) -> Result<Option<T>, Error> {
+        let path = self.path(path);
+        let answer = self
+            .account
+            .cloud()
+            .json_or_nothing(Method::POST, &path, &self.token, Some(body))
+            .await;
+        self.account.checked(answer)
     }
 
     /// `method` with `body` on the org's `path`, which answers nothing (204).

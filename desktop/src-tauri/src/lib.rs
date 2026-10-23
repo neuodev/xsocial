@@ -347,9 +347,12 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // The proposal writer (src/writer.rs) is woken whenever the monitor stores something, as a
     // scrape may have opened proposals for new posts and comments.
     let changed = notify.clone();
-    let writer = Writer::start(db.clone(), knowledge.clone(), presence.clone(), move || {
-        changed()
-    });
+    let writer = Writer::start(
+        account.clone(),
+        knowledge.clone(),
+        presence.clone(),
+        move || changed(),
+    );
     let changed = notify.clone();
     let woken = writer.clone();
     let monitor = Arc::new(Monitor::new(account.clone(), move || {

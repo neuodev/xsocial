@@ -8,7 +8,7 @@
 
 use rusqlite::{Connection, OptionalExtension, Params, Row, params};
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::db::{Database, new_id, now};
 use crate::models::proposals::{Part, Reaction};
@@ -36,7 +36,7 @@ pub(crate) fn content_from_row(row: &Row) -> rusqlite::Result<Content> {
 ///   "linkedinUrn": null, "source": "extension", "madeAt": 1791000000000, "undoneAt": null,
 ///   "createdAt": 1791000000500 }
 /// ```
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Engagement {
     pub id: String,
