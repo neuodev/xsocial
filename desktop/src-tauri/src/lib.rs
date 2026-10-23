@@ -5,15 +5,19 @@
 //! and 1pm runs happen with the window closed. Closing the window hides it; "Quit" in the
 //! tray's menu ends the app. While it runs, Claude can drive it through MCP (`mcp.rs`).
 
+mod account;
 mod agent;
 mod analytics;
 mod apify;
 mod assistant;
+mod backup;
 mod bridge;
 mod budget;
+mod changes;
 mod channel;
 mod chrome;
 mod claude;
+mod cloud;
 mod commands;
 mod coverage;
 mod db;
@@ -23,17 +27,16 @@ mod images;
 mod ipc;
 mod knowledge;
 mod mcp;
-mod media;
+// What a post shows besides its text, read from its Apify item: shared with the API.
+use xsocial_core::media;
 mod models;
 mod monitor;
-mod pacing;
 mod page;
 mod priority;
 mod profile;
 mod prompt;
-mod publisher;
-mod publora;
 mod ranking;
+mod remote;
 mod report;
 mod research;
 mod schedule;
@@ -43,6 +46,7 @@ mod sources;
 mod state;
 mod transcript;
 mod updates;
+mod vault;
 mod writer;
 
 use std::sync::Arc;
@@ -54,13 +58,16 @@ use tauri::{App, AppHandle, Emitter, Manager, RunEvent, Theme, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_window_state::StateFlags;
 
+use crate::account::Account;
+use crate::backup::Backup;
+use crate::cloud::Cloud;
 use crate::db::Database;
 use crate::extension::Extension;
 use crate::knowledge::Knowledge;
 use crate::monitor::Monitor;
-use crate::publisher::Publisher;
-use crate::state::{AppState, LoginItem, Notify, Wake};
+use crate::state::{AppState, LoginItem, Moving, Notify, Wake};
 use crate::updates::Updates;
+use crate::vault::Keychain;
 use crate::writer::Writer;
 
 /// The argument that starts the MCP bridge for Claude Desktop instead of the app (main.rs).
@@ -160,6 +167,7 @@ pub fn run() {
             commands::add_leads,
             commands::remove_lead,
             commands::remove_leads,
+            commands::assign_leads,
             commands::refs,
             commands::set_ref_note,
             commands::remove_ref,
@@ -179,6 +187,7 @@ pub fn run() {
             commands::analytics,
             commands::costs,
             commands::set_collect_comments,
+            commands::set_default_owner,
             commands::set_auto_react,
             commands::set_auto_repost,
             commands::set_model,
@@ -216,6 +225,25 @@ pub fn run() {
             commands::download_extension,
             commands::open_linkedin,
             commands::open_link,
+            commands::account,
+            commands::backup,
+            commands::back_up,
+            commands::sign_in,
+            commands::look_up_invitation,
+            commands::accept_invitation,
+            commands::sign_out,
+            commands::switch_org,
+            commands::create_org,
+            commands::join_org,
+            commands::org_members,
+            commands::set_member_role,
+            commands::remove_member,
+            commands::invite,
+            commands::org_invitations,
+            commands::revoke_invitation,
+            commands::sessions,
+            commands::end_session,
+            commands::change_password,
             commands::proposals,
             commands::record_engagement,
             commands::list_engagements,
@@ -273,7 +301,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let identifier = &app.config().identifier;
     if identifier != channel::CURRENT.identifier() {
         return Err(format!(
-            "this {} build runs with the config of {identifier}; start it with `pnpm desktop dev`",
+            "this {} build runs with the config of {identifier}; start it with `pnpm dev`",
             channel::CURRENT.name()
         )
         .into());
@@ -284,14 +312,6 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let dir = app.path().app_data_dir()?;
     std::fs::create_dir_all(&dir)?;
     let db = Arc::new(Database::open(dir.join("xsocial.db"))?);
-    // Anything still marked running was cut short when the app last quit.
-    db.runs().fail_interrupted()?;
-    db.scrapes().fail_interrupted()?;
-    // A chat whose answer was cut short says so, rather than waiting for ever.
-    db.messages().answer_interrupted()?;
-    // A schedule cut short mid-send may be on LinkedIn already: failed, for the user to check,
-    // rather than sent again.
-    db.schedules().fail_interrupted()?;
 
     // Tells the window to fetch again; shared by the monitor and every change made through the
     // window or MCP.
@@ -301,25 +321,45 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     });
     // What the user keeps about themselves for the AI engine (src/knowledge.rs), in
     // <app data>/knowledge, which the AI engine runs in.
-    let knowledge = Arc::new(Knowledge::open(db.clone(), dir.join("knowledge"))?);
+    let knowledge = Arc::new(Knowledge::open(
+        db.clone(),
+        dir.join(crate::knowledge::FOLDER),
+    )?);
+
+    // The account with our API (src/account.rs): this channel's API, and the session the
+    // operating system's credential store keeps for this channel. The background work below waits
+    // while no one is signed in (`presence`).
+    let account = Arc::new(Account::new(Cloud::new(), Box::new(Keychain)));
+    let presence = account.presence();
+
+    // This device's move to the cloud (src/backup.rs), before any background work starts: until
+    // its data is in the cloud, the device is held still (`presence`) and the window shows only
+    // the backup. The first start after the update that brings it opens signed out, once.
+    let changed = notify.clone();
+    let (backup, first) = Backup::open(&dir, db.clone(), presence.clone(), move || changed())?;
+    if first {
+        account.sign_out_here().map_err(|error| error.0)?;
+    }
 
     // The proposal writer (src/writer.rs) is woken whenever the monitor stores something, as a
     // scrape may have opened proposals for new posts and comments.
     let changed = notify.clone();
-    let writer = Writer::start(db.clone(), knowledge.clone(), move || changed());
+    let writer = Writer::start(
+        account.clone(),
+        knowledge.clone(),
+        presence.clone(),
+        move || changed(),
+    );
     let changed = notify.clone();
     let woken = writer.clone();
-    let monitor = Arc::new(Monitor::new(db.clone(), move || {
+    let monitor = Arc::new(Monitor::new(account.clone(), move || {
         changed();
         woken.wake();
     }));
-    // The publisher (src/publisher.rs) checks for a due comment every minute by itself; actions
-    // wake it sooner.
-    let changed = notify.clone();
-    let publisher = Publisher::start(db.clone(), move || changed());
+    // Schedules are sent by the org's Durable Object on the API (api/src/publisher.rs), not here.
+    let writing = writer.clone();
     let wake = Wake {
         writer: Arc::new(move || writer.wake()),
-        publisher: Arc::new(move || publisher.wake()),
     };
 
     // The login item follows the setting, which is on until the user turns it off. A failure
@@ -347,18 +387,26 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // first quiet moment; off in the dev build.
     let updates = Updates::start(app.handle().clone(), notify.clone());
 
-    scheduler::start(db.clone(), monitor.clone());
-    let state = Arc::new(AppState::new(
-        db,
-        monitor,
-        knowledge,
-        notify,
-        wake,
-        login_item,
-        extension,
-        version,
-        updates.clone(),
-    ));
+    scheduler::start(account.clone(), monitor.clone(), presence);
+    let listening = account.clone();
+    let state = Arc::new(
+        AppState::new(
+            db,
+            monitor,
+            knowledge,
+            notify,
+            wake,
+            login_item,
+            extension,
+            version,
+            updates.clone(),
+            account,
+        )
+        .moving(Moving {
+            backup: Arc::new(backup),
+            writer: writing,
+        }),
+    );
     // The updater asks the state whether the app is quiet before installing on its own. A weak
     // reference, since the state holds the updater: the two would otherwise keep each other.
     let quiet = Arc::downgrade(&state);
@@ -368,6 +416,13 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // For `RunEvent::Exit` (in `run`), which restarts into an update just installed.
     app.manage(updates.clone());
     mcp::start(state.clone());
+    // Told by the API whenever anything of the org changes, on any of its desktops or the API's
+    // own publisher (src/changes.rs).
+    let told = state.clone();
+    changes::start(listening, move || told.changed_on_the_api());
+    // The API paces the user's schedules in their time zone: this device's, now.
+    let zoned = state.clone();
+    tauri::async_runtime::spawn(async move { zoned.tell_time_zone().await });
     // If Claude Desktop already has Xsocial but at another path (the app moved), point it here.
     // Never adds it, and a failure (no Claude, an odd config) leaves the app running.
     let _ = claude::refresh();
@@ -415,7 +470,10 @@ fn tray(app: &App) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show(app),
             "run" => {
-                let _ = app.state::<Arc<AppState>>().run_now();
+                let state = app.state::<Arc<AppState>>().inner().clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = state.run_now().await;
+                });
             }
             "quit" => app.exit(0),
             _ => {}

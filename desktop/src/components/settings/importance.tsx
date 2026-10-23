@@ -21,7 +21,6 @@ export function Importance() {
 		<Card
 			title="Importance"
 			help="Xsocial ranks every new post and comment high, medium or low by what you write here, and lists the most important first. Say what makes one matter, or not; whatever fits neither high nor low is medium."
-			keywords={["rank", "ranking", "high", "medium", "low", "priority"]}
 		>
 			<ImportanceBody levels={levels} />
 		</Card>

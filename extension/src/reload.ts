@@ -1,6 +1,6 @@
 import { flush, log } from "@/log";
 
-// The dev extension reloads itself whenever `pnpm extension dev` (run by `pnpm desktop dev`)
+// The dev extension reloads itself whenever `pnpm extension dev` (run by `pnpm dev`)
 // has rebuilt it, so a change shows in Chrome without pressing reload on its card. The watcher
 // says "reload" over a WebSocket on localhost after each build (vite.config.ts, `reloader`);
 // the service worker listens, and reloads the whole extension, panel included. An open

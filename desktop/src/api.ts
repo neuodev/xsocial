@@ -119,6 +119,9 @@ export type Effort = (typeof EFFORTS)[number];
 
 export const LeadSchema = z.strictObject({
 	id: z.string(),
+	// The member who owns it, by user id: whose review its activities go to and whose desktop
+	// writes its proposals.
+	ownerId: z.string(),
 	linkedinUrl: z.string(),
 	name: z.string().nullable(),
 	// Their LinkedIn profile picture; the link expires after a few weeks, so it may not load.
@@ -340,6 +343,8 @@ const StatusSchema = z.strictObject({
 	effort: z.enum(EFFORTS),
 	// What one run may spend on Apify, in US cents: 100 for $1.00.
 	runBudgetCents: z.int(),
+	// The member the org's new leads go to, by user id; null for whoever adds them.
+	defaultOwnerId: z.string().nullable(),
 	// The saved Publora API key with its middle hidden; null when none is saved. The key itself
 	// never reaches the window.
 	publoraKeyHint: z.string().nullable(),
@@ -757,6 +762,176 @@ const TranscriptSchema = z.strictObject({
 
 export type Transcript = z.infer<typeof TranscriptSchema>;
 
+// What a member may do in an org (src-tauri/src/cloud.rs, `Role`): run it, its members and
+// invitations (`admin`), or work their own leads (`member`).
+export const ORG_ROLES = ["admin", "member"] as const;
+
+export type OrgRole = (typeof ORG_ROLES)[number];
+
+// An org the user belongs to, with their role in it (cloud.rs, `Org`).
+const OrgSchema = z.strictObject({
+	id: z.string(),
+	name: z.string(),
+	role: z.enum(ORG_ROLES),
+});
+
+export type Org = z.infer<typeof OrgSchema>;
+
+// Who is signed in on this device (src-tauri/src/account.rs, `Signed`): the user, their orgs,
+// and the id of the one this device works in, null until they create or join one.
+const SignedSchema = z.strictObject({
+	user: z.strictObject({ id: z.string(), email: z.string() }),
+	orgs: z.array(OrgSchema),
+	org: z.string().nullable(),
+});
+
+export type Signed = z.infer<typeof SignedSchema>;
+
+// Where this device stands with its account (account.rs, `Standing`): signed out; signed in, as
+// whom; or `unreachable`, holding a session the server could not be asked about (offline), which
+// still counts as signed in, with the `reason`.
+const AccountStandingSchema = z.discriminatedUnion("state", [
+	z.strictObject({ state: z.literal("signed-out") }),
+	SignedSchema.extend({ state: z.literal("signed-in") }),
+	z.strictObject({ state: z.literal("unreachable"), reason: z.string() }),
+]);
+
+export type AccountStanding = z.infer<typeof AccountStandingSchema>;
+
+// The local tables the backup sends to the cloud, in the order it sends them
+// (packages/core/src/imports.rs, `Table`).
+export const BACKUP_TABLES = [
+	"leads",
+	"blocklist",
+	"tags",
+	"notes",
+	"runs",
+	"scrapes",
+	"usage",
+	"researches",
+	"activities",
+	"activity-tags",
+	"proposals",
+	"choices",
+	"transcripts",
+	"engagements",
+	"schedules",
+	"responses",
+	"profile-views",
+	"refs",
+	"chats",
+	"messages",
+	"message-images",
+	"links",
+	"files",
+] as const;
+
+export type BackupTable = (typeof BACKUP_TABLES)[number];
+
+// Work under way the backup lets finish before it copies (src-tauri/src/backup.rs, `Busy`).
+export const BACKUP_WAITS = ["run", "writer", "chat"] as const;
+
+export type BackupWait = (typeof BACKUP_WAITS)[number];
+
+// What the backup is doing (backup.rs, `Status`).
+const BackupStatusSchema = z.discriminatedUnion("state", [
+	z.strictObject({ state: z.literal("needed") }),
+	z.strictObject({ state: z.literal("waiting"), on: z.array(z.enum(BACKUP_WAITS)) }),
+	z.strictObject({ state: z.literal("copying") }),
+	z.strictObject({
+		state: z.literal("sending"),
+		table: z.enum(BACKUP_TABLES),
+		sent: z.number(),
+		total: z.number(),
+	}),
+	z.strictObject({ state: z.literal("checking"), table: z.enum(BACKUP_TABLES) }),
+	z.strictObject({ state: z.literal("failed"), reason: z.string() }),
+	z.strictObject({ state: z.literal("done") }),
+]);
+
+export type BackupStatus = z.infer<typeof BackupStatusSchema>;
+
+// What came of one table (backup.rs, `Outcome`): its rows, those sent, those the org had
+// already (merged into its own), and those left out, each with why.
+const BackupOutcomeSchema = z.strictObject({
+	table: z.enum(BACKUP_TABLES),
+	total: z.number(),
+	sent: z.number(),
+	merged: z.number(),
+	skipped: z.array(z.strictObject({ id: z.string(), reason: z.string() })),
+});
+
+export type BackupOutcome = z.infer<typeof BackupOutcomeSchema>;
+
+// This device's move to the cloud (state.rs, `BackupView`): whether it is still needed (the
+// window shows nothing else until it is done), and where it is.
+const BackupSchema = z.strictObject({
+	needed: z.boolean(),
+	status: BackupStatusSchema,
+	tables: z.array(BackupOutcomeSchema),
+});
+
+export type Backup = z.infer<typeof BackupSchema>;
+
+// A device the user is signed in on (cloud.rs, `Session`), "Xsocial on Janes-MacBook-Pro";
+// `current` for this one.
+const SessionSchema = z.strictObject({
+	id: z.string(),
+	device: z.string(),
+	createdAt: z.int(),
+	usedAt: z.int(),
+	current: z.boolean(),
+});
+
+export type Session = z.infer<typeof SessionSchema>;
+
+// A member of an org (cloud.rs, `Member`); `createdAt` is when they joined.
+const MemberSchema = z.strictObject({
+	userId: z.string(),
+	email: z.string(),
+	role: z.enum(ORG_ROLES),
+	createdAt: z.int(),
+});
+
+export type Member = z.infer<typeof MemberSchema>;
+
+// An invitation just made (cloud.rs, `Made`), with its code (5 digits): the only time the code
+// is seen. `email` is whom it is for; no other account can use it.
+const MadeSchema = z.strictObject({
+	id: z.string(),
+	code: z.string(),
+	email: z.string(),
+	role: z.enum(ORG_ROLES),
+	expiresAt: z.int(),
+});
+
+export type Made = z.infer<typeof MadeSchema>;
+
+// One of an org's open invitations, without its code (cloud.rs, `Invitation`): `email` is whom
+// it is for, `createdBy` the email of the admin who made it.
+const InvitationSchema = z.strictObject({
+	id: z.string(),
+	email: z.string(),
+	role: z.enum(ORG_ROLES),
+	createdBy: z.string(),
+	createdAt: z.int(),
+	expiresAt: z.int(),
+});
+
+export type Invitation = z.infer<typeof InvitationSchema>;
+
+// What an invitation's code is for, read before it is used (cloud.rs, `Invited`): whom it is for,
+// the org it joins (null for an account invitation, whose holder creates their own org), and
+// whether that email has an account already, which its holder then signs in to.
+const InvitedSchema = z.strictObject({
+	email: z.string(),
+	org: z.strictObject({ id: z.string(), name: z.string() }).nullable(),
+	role: z.enum(ORG_ROLES).nullable(),
+	hasAccount: z.boolean(),
+});
+
+export type Invited = z.infer<typeof InvitedSchema>;
+
 // Calls a command and parses its answer. A command that fails rejects with its message. An
 // answer that does not fit its schema means the window and the native side are out of step (an
 // update reached one before the other): that rejects with a sentence the user can act on, and the
@@ -788,6 +963,8 @@ export const api = {
 	removeLead: (id: string) => call(z.boolean(), "remove_lead", { id }),
 	// How many of the leads were removed.
 	removeLeads: (ids: string[]) => call(z.int(), "remove_leads", { ids }),
+	// Gives leads to a member (admins only); how many changed hands.
+	assignLeads: (leads: { ids: string[]; owner: string }) => call(z.int(), "assign_leads", leads),
 	// The posts saved as refs from the extension's panel, the latest saved first.
 	refs: () => call(z.array(RefSchema), "refs"),
 	// A blank note, or null, takes it off.
@@ -822,6 +999,8 @@ export const api = {
 	coverage: (days: number) => call(CoverageSchema, "coverage", { days }),
 	analytics: (days: number) => call(AnalyticsSchema, "analytics", { days }),
 	setCollectComments: (enabled: boolean) => call(z.null(), "set_collect_comments", { enabled }),
+	// The member new leads go to (admins only); null for whoever adds them.
+	setDefaultOwner: (owner: string | null) => call(z.null(), "set_default_owner", { owner }),
 	// Turning one off also drops what it planned and has not done yet.
 	setAutoReact: (enabled: boolean) => call(z.null(), "set_auto_react", { enabled }),
 	setAutoRepost: (enabled: boolean) => call(z.null(), "set_auto_repost", { enabled }),
@@ -945,6 +1124,50 @@ export const api = {
 	sendMessage: (message: { chatId: string; text: string; proposalId: string | null }) =>
 		call(MessageSchema, "send_message", { ...message, images: [] }),
 	deleteChat: (id: string) => call(z.boolean(), "delete_chat", { id }),
+	// The account with Xsocial's server (src-tauri/src/account.rs). Each but `account` asks the
+	// server, so fails while it can't be reached. Passwords and codes go from here to the server and
+	// are never kept; the session stays on the native side.
+	// Where this device stands; never fails for the server being out of reach (`unreachable`).
+	account: () => call(AccountStandingSchema, "account"),
+	// Whether this device's data has still to move to the cloud, and where its backup is.
+	backup: () => call(BackupSchema, "backup"),
+	// Starts the backup, or resumes it, and returns at once; it reports through `backup`.
+	backUp: () => call(z.null(), "back_up"),
+	signIn: (credentials: { email: string; password: string }) =>
+		call(SignedSchema, "sign_in", credentials),
+	// What an invitation code is for, before it is used: whom, and which org.
+	lookUpInvitation: (code: string) => call(InvitedSchema, "look_up_invitation", { code }),
+	// Accepts an invitation code with a password, signed in: creates the account it is made out
+	// to, or signs in to it; an org's code also makes the user a member of it, worked in.
+	acceptInvitation: (invitation: { code: string; password: string }) =>
+		call(SignedSchema, "accept_invitation", invitation),
+	// Signs this device out even when the server can't be reached.
+	signOut: () => call(z.null(), "sign_out"),
+	// Works in another of the user's orgs, on this device.
+	switchOrg: (org: string) => call(SignedSchema, "switch_org", { org }),
+	// The user becomes its admin, and works in it.
+	createOrg: (name: string) => call(SignedSchema, "create_org", { name }),
+	// With an org's invitation code; the user works in it.
+	joinOrg: (code: string) => call(SignedSchema, "join_org", { code }),
+	orgMembers: (org: string) => call(z.array(MemberSchema), "org_members", { org }),
+	// Admins only; refused when it would leave the org without an admin.
+	setMemberRole: (change: { org: string; user: string; role: OrgRole }) =>
+		call(z.null(), "set_member_role", change),
+	// Removes a member (admins only), or leaves the org when `user` is the user; refused when it
+	// would leave the org without an admin.
+	removeMember: (member: { org: string; user: string }) => call(z.null(), "remove_member", member),
+	// Admins only. The code it answers is shown this once, for the admin to pass on.
+	invite: (invitation: { org: string; email: string; role: OrgRole }) =>
+		call(MadeSchema, "invite", invitation),
+	orgInvitations: (org: string) => call(z.array(InvitationSchema), "org_invitations", { org }),
+	revokeInvitation: (invitation: { org: string; id: string }) =>
+		call(z.null(), "revoke_invitation", invitation),
+	sessions: () => call(z.array(SessionSchema), "sessions"),
+	// Signs that device out.
+	endSession: (id: string) => call(z.null(), "end_session", { id }),
+	// Signs every other device out.
+	changePassword: (change: { current: string; password: string }) =>
+		call(z.null(), "change_password", change),
 };
 
 // Runs a command for a button and shows any failure as a toast, e.g. "add your Apify API token in

@@ -1,0 +1,19 @@
+{
+	"name": "@xsocial/api",
+	"private": true,
+	"scripts": {
+		"postinstall": "./tools.sh",
+		"tools": "./tools.sh",
+		"build": ".tools/bin/worker-build --profile api",
+		"clean": "rm -rf build .tools .wrangler && cargo clean --package xsocial-api && cargo clean --package xsocial-api --target wasm32-unknown-unknown && cargo clean --package xsocial-api --target wasm32-unknown-unknown --profile api",
+		"dev": "CI=true wrangler d1 migrations apply xsocial --local && wrangler dev",
+		"deploy": "wrangler deploy",
+		"migrate:local": "wrangler d1 migrations apply xsocial --local",
+		"migrate:remote": "wrangler d1 migrations apply xsocial --remote",
+		"typecheck": "cargo check --target wasm32-unknown-unknown",
+		"test": "cargo test"
+	},
+	"devDependencies": {
+		"wrangler": "4.149.0"
+	}
+}

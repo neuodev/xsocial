@@ -1,9 +1,11 @@
 import { Button, Page, Skeleton, Switch } from "@xsocial/ui";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
-import { api, attempt, type Connection, type Status } from "@/api";
+import { type AccountStanding, api, attempt, type Connection, type Status } from "@/api";
+import { Account } from "@/components/account/account";
 import { Snippet } from "@/components/common/snippet";
 import { Unavailable } from "@/components/common/unavailable";
+import { Org } from "@/components/org/org";
 import { Advanced } from "@/components/settings/advanced";
 import { ClaudeCode } from "@/components/settings/agent";
 import { Appearance } from "@/components/settings/appearance";
@@ -15,60 +17,98 @@ import { Instructions } from "@/components/settings/instructions";
 import { Knowledge } from "@/components/settings/knowledge";
 import { Priority } from "@/components/settings/priority";
 import { Publishing } from "@/components/settings/publishing";
-import { NoMatch, SearchBox, SearchContext } from "@/components/settings/search";
 import { Secret } from "@/components/settings/secret";
+import { Section, type Section as SectionName, SectionTabs } from "@/components/settings/sections";
 import { Tags } from "@/components/settings/tags";
 import { Updates } from "@/components/settings/updates";
 import { type Loaded, useCommand } from "@/hooks/command";
 
-// The Settings screen: the Apify token, whether runs happen at the scheduled times and what they
-// may spend, publishing through Publora, starting at login, what the
-// AI engine knows about the user (their instructions, what makes an activity important, their
-// tags, and their material), the window's theme, the AI
-// engine itself (which writes the proposals), the advanced views, connecting Claude Desktop, the
-// Chrome extension, and last, the app's version and its updates. A search box above them keeps
-// only the cards that match what is typed (search.tsx), and says so when none does.
-export function Settings({ status, onChanged }: { status: Loaded<Status>; onChanged: () => void }) {
+// The Settings screen, in tabs (sections.tsx), opening on Account:
+//
+//   Account     the user's account: who is signed in, their password, their sessions
+//   Org         the org: its members, who its new leads go to, its invitations
+//   Collection  the Apify token, whether runs happen at the scheduled times, what they may spend
+//   Publishing  publishing through Publora, reacting and reposting on their own
+//   AI          what the AI engine knows about the user (their instructions, what makes an
+//               activity important, their tags, their material) and the engine itself
+//   App         the window's theme, starting at login, connecting Claude Desktop, the Chrome
+//               extension, the advanced views, and the app's version and its updates
+export function Settings({
+	status,
+	onChanged,
+	account,
+	onAccountRetry,
+}: {
+	status: Loaded<Status>;
+	onChanged: () => void;
+	account: AccountStanding;
+	onAccountRetry: () => void;
+}) {
 	const [knowledge] = useCommand(api.knowledge);
-	const [query, setQuery] = useState("");
+	const [open, setOpen] = useState<SectionName>("account");
 	return (
 		<Page eyebrow="Preferences" title="Settings">
-			<SearchBox query={query} onQuery={setQuery} />
-			<SearchContext.Provider value={query}>
-				<div className="flex flex-col gap-4">
-					<Preferences status={status} onChanged={onChanged} />
+			<SectionTabs open={open} onOpen={setOpen} />
+			<div className="flex flex-col gap-4">
+				<Section section="account" open={open}>
+					<Account account={account} onRetry={onAccountRetry} />
+				</Section>
+				<Section section="org" open={open}>
+					<Org account={account} status={status} onChanged={onChanged} />
+				</Section>
+				<Section section="collection" open={open}>
+					<WithStatus status={status}>
+						{(loaded) => (
+							<>
+								<ApifyToken hint={loaded.apifyTokenHint} onChanged={onChanged} />
+								<AutomaticRuns status={loaded} onChanged={onChanged} />
+								<Budgets status={loaded} onChanged={onChanged} />
+							</>
+						)}
+					</WithStatus>
+				</Section>
+				<Section section="publishing" open={open}>
+					<WithStatus status={status}>
+						{(loaded) => <Publishing status={loaded} onChanged={onChanged} />}
+					</WithStatus>
+				</Section>
+				<Section section="ai" open={open}>
 					<Instructions knowledge={knowledge} />
 					<Importance />
 					<Tags />
 					<Priority />
 					<Knowledge knowledge={knowledge} />
-					<Appearance />
 					<ClaudeCode status={status} onChanged={onChanged} />
-					<Advanced status={status} onChanged={onChanged} />
+				</Section>
+				<Section section="app" open={open}>
+					<Appearance />
+					<WithStatus status={status}>
+						{(loaded) => <LaunchAtLogin enabled={loaded.launchAtLogin} onChanged={onChanged} />}
+					</WithStatus>
 					<ConnectClaude />
 					<ChromeExtension />
+					<Advanced status={status} onChanged={onChanged} />
 					<Updates status={status} onChanged={onChanged} />
-					<NoMatch />
-				</div>
-			</SearchContext.Provider>
+				</Section>
+			</div>
 		</Page>
 	);
 }
 
-function Preferences({ status, onChanged }: { status: Loaded<Status>; onChanged: () => void }) {
+// The cards that read the status, once it is loaded: their skeleton meanwhile, and a note when
+// it could not be loaded (its toast says why).
+function WithStatus({
+	status,
+	children,
+}: {
+	status: Loaded<Status>;
+	children: (status: Status) => ReactNode;
+}) {
 	if (status.state === "loading") {
 		return <Skeleton className="h-40 w-full rounded-md" label="Loading settings" />;
 	}
 	if (status.state === "failed") return <Unavailable what="the settings" />;
-	return (
-		<>
-			<ApifyToken hint={status.data.apifyTokenHint} onChanged={onChanged} />
-			<AutomaticRuns status={status.data} onChanged={onChanged} />
-			<Budgets status={status.data} onChanged={onChanged} />
-			<Publishing status={status.data} onChanged={onChanged} />
-			<LaunchAtLogin enabled={status.data.launchAtLogin} onChanged={onChanged} />
-		</>
-	);
+	return <>{children(status.data)}</>;
 }
 
 // The Apify token the runs use.
@@ -105,7 +145,6 @@ function AutomaticRuns({ status, onChanged }: { status: Status; onChanged: () =>
 		<Card
 			title="Automatic runs"
 			help={`Collects your leads' activity at ${status.schedule.join(" and ")} every day. Off, nothing is collected unless you press Run now; turned back on, runs start with the next scheduled time.`}
-			keywords={["Run at the scheduled times", "schedule", "pause"]}
 		>
 			<div className="flex items-center gap-3">
 				<p className="flex-1 text-label-sm text-ink">Run at the scheduled times</p>
@@ -127,7 +166,6 @@ function LaunchAtLogin({ enabled, onChanged }: { enabled: boolean; onChanged: ()
 		<Card
 			title="Start at login"
 			help="Runs in the menu bar so the 8am and 1pm runs happen with the window closed. A run missed while the computer was asleep or off happens as soon as it is back."
-			keywords={["startup", "menu bar", "background"]}
 		>
 			<div className="flex items-center gap-3">
 				<p className="flex-1 text-label-sm text-ink">Start Xsocial when you log in</p>
@@ -144,7 +182,6 @@ function ConnectClaude() {
 		<Card
 			title="Desktop AI app"
 			help="Lets your desktop AI app see your leads, activity and runs, and act on them (add leads, run now, change settings). It starts Xsocial if it is not running."
-			keywords={["Claude Desktop", "MCP", "Cowork"]}
 		>
 			<ClaudeDesktop />
 			<ByHand />

@@ -17,6 +17,9 @@ use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
+use crate::account::{Signed, Standing};
+// A member's role in an org, renamed apart from a chat message's.
+use crate::cloud::{Invitation, Invited, Made, Member, Role as OrgRole, Session};
 use crate::extension::Versions;
 use crate::knowledge;
 use crate::mcp::{self, Connection};
@@ -39,15 +42,15 @@ use crate::models::schedules::Status as ScheduleStatus;
 use crate::models::settings::{Effort, ImportanceLevels, Model};
 use crate::models::tags::Tag;
 use crate::profile::Profile;
-use crate::publora::Connection as Linkedin;
 use crate::state::{
-    ActivityCard, Added, Analytics, AppState, CardPage, ChatView, CheckPage, Engage, Error,
-    MessageImage, ProposalCard, ProposalPage, RunDetails, RunPage, SchedulePage, Status, Usage,
-    Writing,
+    ActivityCard, Added, Analytics, AppState, BackupView, CardPage, ChatView, CheckPage, Engage,
+    Error, MessageImage, ProposalCard, ProposalPage, RunDetails, RunPage, SchedulePage, Status,
+    Usage, Writing,
 };
 use crate::transcript::Transcript;
 use crate::updates::Update;
 use crate::{agent, channel, claude, search};
+use xsocial_core::publora::Connection as Linkedin;
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -62,7 +65,9 @@ pub async fn proposals(
     status: ProposalStatus,
     from: Option<String>,
 ) -> Result<ProposalPage> {
-    state.proposals(status, from.as_deref(), PROPOSALS_PAGE)
+    state
+        .proposals(status, from.as_deref(), PROPOSALS_PAGE)
+        .await
 }
 
 /// The proposal answering an activity, for its card in the feed; null when it has none.
@@ -71,23 +76,23 @@ pub async fn activity_proposal(
     state: State<'_, Arc<AppState>>,
     activity_id: String,
 ) -> Result<Option<Proposal>> {
-    state.activity_proposal(&activity_id)
+    state.activity_proposal(&activity_id).await
 }
 
 /// One proposal with the activity it answers, for its card in a chat; null for an unknown id.
 #[tauri::command]
 pub async fn proposal(state: State<'_, Arc<AppState>>, id: String) -> Result<Option<ProposalCard>> {
-    state.proposal_card(&id)
+    state.proposal_card(&id).await
 }
 
 #[tauri::command]
 pub async fn retry_proposal(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
-    state.retry_proposal(&id)
+    state.retry_proposal(&id).await
 }
 
 #[tauri::command]
 pub async fn lead_notes(state: State<'_, Arc<AppState>>, lead_id: String) -> Result<Vec<Note>> {
-    state.lead_notes(&lead_id)
+    state.lead_notes(&lead_id).await
 }
 
 #[tauri::command]
@@ -96,12 +101,12 @@ pub async fn add_note(
     lead_id: String,
     text: String,
 ) -> Result<Note> {
-    state.add_note(&lead_id, &text)
+    state.add_note(&lead_id, &text).await
 }
 
 #[tauri::command]
 pub async fn remove_note(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
-    state.remove_note(&id)
+    state.remove_note(&id).await
 }
 
 #[tauri::command]
@@ -110,7 +115,7 @@ pub async fn update_note(
     id: String,
     text: String,
 ) -> Result<Note> {
-    state.update_note(&id, &text)
+    state.update_note(&id, &text).await
 }
 
 // Chats with the Xsocial agent. Window-only, not MCP tools: the agent is Claude itself, so it
@@ -118,18 +123,18 @@ pub async fn update_note(
 
 #[tauri::command]
 pub async fn chats(state: State<'_, Arc<AppState>>) -> Result<Vec<Chat>> {
-    state.chats()
+    state.chats().await
 }
 
 #[tauri::command]
 pub async fn start_chat(state: State<'_, Arc<AppState>>) -> Result<Chat> {
-    state.start_chat()
+    state.start_chat().await
 }
 
 /// A chat with its messages; null for an unknown id.
 #[tauri::command]
 pub async fn chat(state: State<'_, Arc<AppState>>, id: String) -> Result<Option<ChatView>> {
-    state.chat(&id)
+    state.chat(&id).await
 }
 
 /// Writes in a chat, with the images the user sent, if any; the agent's answer arrives later,
@@ -149,18 +154,18 @@ pub async fn send_message(
         page: None,
         images,
     };
-    state.send(&chat_id, writing)
+    state.send(&chat_id, writing).await
 }
 
 /// An image the user sent with a chat message, for the chat to show.
 #[tauri::command]
 pub async fn message_image(state: State<'_, Arc<AppState>>, id: String) -> Result<MessageImage> {
-    state.message_image(&id)
+    state.message_image(&id).await
 }
 
 #[tauri::command]
 pub async fn delete_chat(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
-    state.delete_chat(&id)
+    state.delete_chat(&id).await
 }
 
 /// Whether Claude Code is installed and signed in, for Settings to say whether proposals can be
@@ -207,7 +212,7 @@ const RECENT_RUNS: u32 = 20;
 
 #[tauri::command]
 pub async fn leads(state: State<'_, Arc<AppState>>) -> Result<Vec<Lead>> {
-    state.leads()
+    state.leads().await
 }
 
 /// One page of the leads matching a search (src/search.rs): the Leads screen loads it a page at
@@ -217,14 +222,14 @@ pub async fn list_leads(
     state: State<'_, Arc<AppState>>,
     query: search::Query,
 ) -> Result<search::Page> {
-    state.list_leads(&query)
+    state.list_leads(&query).await
 }
 
 /// A lead's profile page: where it stands, what it did and how it answered, its activity over a
 /// year and by importance, and what it cost.
 #[tauri::command]
 pub async fn lead_profile(state: State<'_, Arc<AppState>>, id: String) -> Result<Profile> {
-    state.lead_profile(&id)
+    state.lead_profile(&id).await
 }
 
 /// How many activities a page of a lead's profile holds: each card is tall, so a few screens.
@@ -238,7 +243,9 @@ pub async fn lead_activities(
     id: String,
     from: Option<String>,
 ) -> Result<CardPage> {
-    state.lead_activities(&id, from.as_deref(), LEAD_ACTIVITIES_PAGE)
+    state
+        .lead_activities(&id, from.as_deref(), LEAD_ACTIVITIES_PAGE)
+        .await
 }
 
 /// How many leads match a search in each tier and band of importance: the Leads screen's tabs.
@@ -247,30 +254,41 @@ pub async fn count_leads(
     state: State<'_, Arc<AppState>>,
     query: search::Query,
 ) -> Result<search::Counts> {
-    state.count_leads(&query)
+    state.count_leads(&query).await
 }
 
 #[tauri::command]
 pub async fn add_leads(state: State<'_, Arc<AppState>>, text: String) -> Result<Added> {
-    state.add_leads(&text)
+    state.add_leads(&text).await
 }
 
 #[tauri::command]
 pub async fn remove_lead(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
-    state.remove_lead(&id)
+    state.remove_lead(&id).await
 }
 
 /// Removes the leads picked on the Leads screen; returns how many were removed.
 #[tauri::command]
 pub async fn remove_leads(state: State<'_, Arc<AppState>>, ids: Vec<String>) -> Result<usize> {
-    state.remove_leads(&ids)
+    state.remove_leads(&ids).await
+}
+
+/// Gives the leads picked on the Leads screen to the member `owner` (admins only); returns how
+/// many changed hands.
+#[tauri::command]
+pub async fn assign_leads(
+    state: State<'_, Arc<AppState>>,
+    ids: Vec<String>,
+    owner: String,
+) -> Result<usize> {
+    state.assign_leads(&ids, &owner).await
 }
 
 /// The refs, the latest saved first, for the Refs screen. The window saves none: the extension's
 /// panel does, beside the page that shows the post.
 #[tauri::command]
 pub async fn refs(state: State<'_, Arc<AppState>>) -> Result<Vec<Ref>> {
-    state.refs()
+    state.refs().await
 }
 
 /// Writes the user's note on a ref from the Refs screen; a blank one, or none, takes it off.
@@ -280,17 +298,17 @@ pub async fn set_ref_note(
     id: String,
     note: Option<String>,
 ) -> Result<Ref> {
-    state.set_ref_note(&id, note)
+    state.set_ref_note(&id, note).await
 }
 
 #[tauri::command]
 pub async fn remove_ref(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
-    state.remove_ref(&id)
+    state.remove_ref(&id).await
 }
 
 #[tauri::command]
 pub async fn feed(state: State<'_, Arc<AppState>>, query: FeedQuery) -> Result<FeedPage> {
-    state.feed(&query, FEED_PAGE)
+    state.feed(&query, FEED_PAGE).await
 }
 
 /// How many activities the feed holds at each level of importance, for a kind (every kind when
@@ -301,12 +319,12 @@ pub async fn count_feed(
     kind: Option<ActivityKind>,
     lead_ids: Vec<String>,
 ) -> Result<ImportanceCounts> {
-    state.count_feed(kind, &lead_ids)
+    state.count_feed(kind, &lead_ids).await
 }
 
 #[tauri::command]
 pub async fn status(state: State<'_, Arc<AppState>>) -> Result<Status> {
-    state.status(RECENT_RUNS)
+    state.status(RECENT_RUNS).await
 }
 
 /// How many runs a page of the Runs screen's list holds.
@@ -316,7 +334,7 @@ const RUNS_PAGE: u32 = 20;
 /// latest when null).
 #[tauri::command]
 pub async fn runs(state: State<'_, Arc<AppState>>, from: Option<String>) -> Result<RunPage> {
-    state.runs(from.as_deref(), RUNS_PAGE)
+    state.runs(from.as_deref(), RUNS_PAGE).await
 }
 
 /// A run, its report and how many scrapes it made; null for an unknown id.
@@ -325,7 +343,7 @@ pub async fn run_details(
     state: State<'_, Arc<AppState>>,
     run_id: String,
 ) -> Result<Option<RunDetails>> {
-    state.run_details(&run_id)
+    state.run_details(&run_id).await
 }
 
 /// How many checks a page of a run's checks holds: one short row each.
@@ -339,12 +357,14 @@ pub async fn run_checks(
     run_id: String,
     from: Option<String>,
 ) -> Result<CheckPage> {
-    state.run_checks(&run_id, from.as_deref(), CHECKS_PAGE)
+    state
+        .run_checks(&run_id, from.as_deref(), CHECKS_PAGE)
+        .await
 }
 
 #[tauri::command]
 pub async fn run_now(state: State<'_, Arc<AppState>>) -> Result<()> {
-    state.run_now()
+    state.run_now().await
 }
 
 #[tauri::command]
@@ -361,12 +381,12 @@ pub async fn install_update(state: State<'_, Arc<AppState>>) -> Result<()> {
 
 #[tauri::command]
 pub async fn set_apify_token(state: State<'_, Arc<AppState>>, token: String) -> Result<()> {
-    state.set_apify_token(&token)
+    state.set_apify_token(&token).await
 }
 
 #[tauri::command]
 pub async fn set_publora_key(state: State<'_, Arc<AppState>>, key: String) -> Result<()> {
-    state.set_publora_key(&key)
+    state.set_publora_key(&key).await
 }
 
 /// The LinkedIn accounts connected to Publora, for the Settings screen to choose from.
@@ -391,56 +411,65 @@ pub async fn set_launch_at_login(state: State<'_, Arc<AppState>>, enabled: bool)
 /// What runs spent on Apify over the last `days` days, for the usage chart.
 #[tauri::command]
 pub async fn usage(state: State<'_, Arc<AppState>>, days: u32) -> Result<Usage> {
-    state.usage(days)
+    state.usage(days).await
 }
 
 /// How far the run budget went in the runs of the last `days` days, tier by tier, and what run
 /// budget would check each tier in full, for the Runs screen.
 #[tauri::command]
 pub async fn coverage(state: State<'_, Arc<AppState>>, days: u32) -> Result<BudgetCoverage> {
-    state.coverage(days)
+    state.coverage(days).await
 }
 
 /// How engagement went over the last `days` days, for the Analytics screen.
 #[tauri::command]
 pub async fn analytics(state: State<'_, Arc<AppState>>, days: u32) -> Result<Analytics> {
-    state.analytics(days)
+    state.analytics(days).await
 }
 
 /// What checking the leads cost against what it brought, by day, week and month, for the
 /// Analytics screen.
 #[tauri::command]
 pub async fn costs(state: State<'_, Arc<AppState>>) -> Result<Costs> {
-    state.costs()
+    state.costs().await
 }
 
 #[tauri::command]
 pub async fn set_collect_comments(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<()> {
-    state.set_collect_comments(enabled)
+    state.set_collect_comments(enabled).await
+}
+
+/// Names the member the org's new leads go to (admins only); none gives each to whoever adds it.
+#[tauri::command]
+pub async fn set_default_owner(
+    state: State<'_, Arc<AppState>>,
+    owner: Option<String>,
+) -> Result<()> {
+    state.set_default_owner(owner.as_deref()).await
 }
 
 /// Turns reacting on its own to the posts Xsocial suggests reacting to on or off.
 #[tauri::command]
 pub async fn set_auto_react(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<()> {
-    state.set_auto_react(enabled)
+    state.set_auto_react(enabled).await
 }
 
 /// Turns reposting on its own the posts Xsocial suggests reposting on or off.
 #[tauri::command]
 pub async fn set_auto_repost(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<()> {
-    state.set_auto_repost(enabled)
+    state.set_auto_repost(enabled).await
 }
 
 /// Picks the Claude model the AI engine answers with.
 #[tauri::command]
 pub async fn set_model(state: State<'_, Arc<AppState>>, model: Model) -> Result<()> {
-    state.set_model(model)
+    state.set_model(model).await
 }
 
 /// Picks how hard the AI engine thinks.
 #[tauri::command]
 pub async fn set_effort(state: State<'_, Arc<AppState>>, effort: Effort) -> Result<()> {
-    state.set_effort(effort)
+    state.set_effort(effort).await
 }
 
 /// Records a reaction, repost or comment the user made by hand on LinkedIn on an activity, as
@@ -451,7 +480,9 @@ pub async fn record_engagement(
     activity_id: String,
     made: ByHand,
 ) -> Result<ActivityCard> {
-    state.record_engagement(&activity_id, made, EngagementSource::Manual)
+    state
+        .record_engagement(&activity_id, made, EngagementSource::Manual)
+        .await
 }
 
 /// What was done on LinkedIn on an activity, the earliest first.
@@ -460,13 +491,13 @@ pub async fn list_engagements(
     state: State<'_, Arc<AppState>>,
     activity_id: String,
 ) -> Result<Vec<Engagement>> {
-    state.engagements(&activity_id)
+    state.engagements(&activity_id).await
 }
 
 /// Deletes an engagement recorded by mistake.
 #[tauri::command]
 pub async fn delete_engagement(state: State<'_, Arc<AppState>>, id: String) -> Result<()> {
-    state.delete_engagement(&id)
+    state.delete_engagement(&id).await
 }
 
 /// How many activities a page of To review holds: each card is tall, so a few screens.
@@ -482,14 +513,18 @@ pub async fn review(
     importance: Option<Importance>,
     from: Option<String>,
 ) -> Result<CardPage> {
-    state.review(Shelf::Waiting, importance, from.as_deref(), REVIEW_PAGE)
+    state
+        .review(Shelf::Waiting, importance, from.as_deref(), REVIEW_PAGE)
+        .await
 }
 
 /// A page of the activities the user snoozed out of the review until later (To review's Snoozed
 /// sub-tab), in the review's order, from the activity `from` on (the first when null).
 #[tauri::command]
 pub async fn snoozed(state: State<'_, Arc<AppState>>, from: Option<String>) -> Result<CardPage> {
-    state.review(Shelf::Snoozed, None, from.as_deref(), REVIEW_PAGE)
+    state
+        .review(Shelf::Snoozed, None, from.as_deref(), REVIEW_PAGE)
+        .await
 }
 
 /// Snoozes an activity out of the review until tomorrow, when it is back on its own.
@@ -498,7 +533,7 @@ pub async fn snooze_activity(
     state: State<'_, Arc<AppState>>,
     activity_id: String,
 ) -> Result<ActivityCard> {
-    state.snooze_activity(&activity_id)
+    state.snooze_activity(&activity_id).await
 }
 
 /// Wakes a snoozed activity: back in the review now.
@@ -507,7 +542,7 @@ pub async fn wake_activity(
     state: State<'_, Arc<AppState>>,
     activity_id: String,
 ) -> Result<ActivityCard> {
-    state.wake_activity(&activity_id)
+    state.wake_activity(&activity_id).await
 }
 
 /// Settles an activity: it leaves the review.
@@ -516,7 +551,7 @@ pub async fn settle_activity(
     state: State<'_, Arc<AppState>>,
     activity_id: String,
 ) -> Result<ActivityCard> {
-    state.settle_activity(&activity_id)
+    state.settle_activity(&activity_id).await
 }
 
 /// Schedules the engagement the user chose for an activity, paced in the queue, or sent at once
@@ -542,37 +577,39 @@ pub async fn schedules(
     statuses: Vec<ScheduleStatus>,
     from: Option<String>,
 ) -> Result<SchedulePage> {
-    state.schedules(&statuses, from.as_deref(), SCHEDULES_PAGE)
+    state
+        .schedules(&statuses, from.as_deref(), SCHEDULES_PAGE)
+        .await
 }
 
 /// Sends a failed schedule again.
 #[tauri::command]
 pub async fn retry_schedule(state: State<'_, Arc<AppState>>, id: String) -> Result<()> {
-    state.retry_schedule(&id)
+    state.retry_schedule(&id).await
 }
 
 /// Cancels a schedule still waiting.
 #[tauri::command]
 pub async fn cancel_schedule(state: State<'_, Arc<AppState>>, id: String) -> Result<()> {
-    state.cancel_schedule(&id)
+    state.cancel_schedule(&id).await
 }
 
 /// Turns making things on LinkedIn through Publora (the queue, "Post now") on or off.
 #[tauri::command]
 pub async fn set_scheduling(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<()> {
-    state.set_scheduling(enabled)
+    state.set_scheduling(enabled).await
 }
 
 /// Turns the automatic runs at 8am and 1pm on or off.
 #[tauri::command]
 pub async fn set_auto_run(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<()> {
-    state.set_auto_run(enabled)
+    state.set_auto_run(enabled).await
 }
 
 /// Shows or hides the advanced views, such as a proposal's transcript.
 #[tauri::command]
 pub async fn set_advanced(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<()> {
-    state.set_advanced(enabled)
+    state.set_advanced(enabled).await
 }
 
 /// What Claude was given and did while writing a proposal, read for people (src/transcript.rs);
@@ -582,36 +619,36 @@ pub async fn proposal_transcript(
     state: State<'_, Arc<AppState>>,
     id: String,
 ) -> Result<Option<Transcript>> {
-    state.proposal_transcript(&id)
+    state.proposal_transcript(&id).await
 }
 
 /// Sets the most proposals of one lead that go out a day, or removes the limit (`null`).
 #[tauri::command]
 pub async fn set_daily_limit(state: State<'_, Arc<AppState>>, limit: Option<u32>) -> Result<()> {
-    state.set_daily_limit(limit)
+    state.set_daily_limit(limit).await
 }
 
 /// Sets what one run may spend on Apify, in US cents: 100 for $1.00.
 #[tauri::command]
 pub async fn set_run_budget(state: State<'_, Arc<AppState>>, cents: u32) -> Result<()> {
-    state.set_run_budget(cents)
+    state.set_run_budget(cents).await
 }
 
 /// Everything the AI engine knows about the user, for Settings.
 #[tauri::command]
 pub async fn knowledge(state: State<'_, Arc<AppState>>) -> Result<knowledge::View> {
-    state.knowledge()
+    state.knowledge().await
 }
 
 #[tauri::command]
 pub async fn set_instructions(state: State<'_, Arc<AppState>>, text: String) -> Result<()> {
-    state.set_instructions(&text)
+    state.set_instructions(&text).await
 }
 
 /// What the user said each level of importance means, for Settings.
 #[tauri::command]
 pub async fn importance_levels(state: State<'_, Arc<AppState>>) -> Result<ImportanceLevels> {
-    state.importance_levels()
+    state.importance_levels().await
 }
 
 #[tauri::command]
@@ -619,13 +656,13 @@ pub async fn set_importance_levels(
     state: State<'_, Arc<AppState>>,
     levels: ImportanceLevels,
 ) -> Result<()> {
-    state.set_importance_levels(&levels)
+    state.set_importance_levels(&levels).await
 }
 
 /// The tags the user defined, for Settings.
 #[tauri::command]
 pub async fn tags(state: State<'_, Arc<AppState>>) -> Result<Vec<Tag>> {
-    state.tags()
+    state.tags().await
 }
 
 #[tauri::command]
@@ -634,7 +671,7 @@ pub async fn add_tag(
     name: String,
     description: String,
 ) -> Result<Tag> {
-    state.add_tag(&name, &description)
+    state.add_tag(&name, &description).await
 }
 
 #[tauri::command]
@@ -644,12 +681,12 @@ pub async fn update_tag(
     name: String,
     description: String,
 ) -> Result<Tag> {
-    state.update_tag(&id, &name, &description)
+    state.update_tag(&id, &name, &description).await
 }
 
 #[tauri::command]
 pub async fn remove_tag(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
-    state.remove_tag(&id)
+    state.remove_tag(&id).await
 }
 
 /// Ranks the tags by interest, the first id highest; every tag left out is unranked.
@@ -658,7 +695,7 @@ pub async fn set_priority_tags(
     state: State<'_, Arc<AppState>>,
     ids: Vec<String>,
 ) -> Result<Vec<Tag>> {
-    state.set_priority_tags(&ids)
+    state.set_priority_tags(&ids).await
 }
 
 /// Opens the system's folder picker, and lets the AI engine read the folder chosen; null when
@@ -715,12 +752,12 @@ pub async fn choose_knowledge_files(
         .map(|file| file.into_path())
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(|error| Error(format!("could not use those files: {error}")))?;
-    state.upload_knowledge_files(&paths)
+    state.upload_knowledge_files(&paths).await
 }
 
 #[tauri::command]
 pub async fn remove_knowledge_file(state: State<'_, Arc<AppState>>, name: String) -> Result<bool> {
-    state.remove_knowledge_file(&name)
+    state.remove_knowledge_file(&name).await
 }
 
 #[tauri::command]
@@ -735,7 +772,7 @@ pub async fn refresh_link(state: State<'_, Arc<AppState>>, id: String) -> Result
 
 #[tauri::command]
 pub async fn remove_link(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
-    state.remove_link(&id)
+    state.remove_link(&id).await
 }
 
 /// How to connect Claude Desktop to the app's MCP server by hand, for the Settings screen.
@@ -838,6 +875,159 @@ fn is_web_link(url: &str) -> bool {
         matches!(url.scheme(), "http" | "https")
             && url.host_str().is_some_and(|host| !host.is_empty())
     })
+}
+
+// --- The account (src/account.rs) ---------------------------------------------------------------
+//
+// Passwords come in from the window and go straight to the API; the session's token never goes
+// back out. Window-only, these, apart from the read-only ones MCP also has (mcp.rs): Claude never
+// handles a password or an invitation code.
+
+/// Where this device stands: signed out, signed in (as whom), or unreachable.
+#[tauri::command]
+pub async fn account(state: State<'_, Arc<AppState>>) -> Result<Standing> {
+    state.account().await
+}
+
+/// Whether this device's data has still to move to the cloud, and where its backup is.
+#[tauri::command]
+pub fn backup(state: State<'_, Arc<AppState>>) -> BackupView {
+    state.backup()
+}
+
+/// Starts moving this device's data to the cloud, or resumes it, in the background, and returns
+/// at once; the window follows it with `backup`, fetched again at each `monitor-changed`.
+/// Refused at once while signed out or before an org is chosen.
+#[tauri::command]
+pub async fn back_up(state: State<'_, Arc<AppState>>) -> Result<()> {
+    state.check_back_up()?;
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = state.back_up().await;
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn sign_in(
+    state: State<'_, Arc<AppState>>,
+    email: String,
+    password: String,
+) -> Result<Signed> {
+    state.sign_in(&email, &password).await
+}
+
+/// What an invitation code is for: whom, and which org, if any.
+#[tauri::command]
+pub async fn look_up_invitation(state: State<'_, Arc<AppState>>, code: String) -> Result<Invited> {
+    state.look_up_invitation(&code).await
+}
+
+/// Accepts an invitation code with a password, signed in: creates its account, or signs in to
+/// it, and joins its org, if it has one.
+#[tauri::command]
+pub async fn accept_invitation(
+    state: State<'_, Arc<AppState>>,
+    code: String,
+    password: String,
+) -> Result<Signed> {
+    state.accept_invitation(&code, &password).await
+}
+
+#[tauri::command]
+pub async fn sign_out(state: State<'_, Arc<AppState>>) -> Result<()> {
+    state.sign_out().await
+}
+
+/// Works in another of the user's orgs, on this device.
+#[tauri::command]
+pub async fn switch_org(state: State<'_, Arc<AppState>>, org: String) -> Result<Signed> {
+    state.switch_org(&org).await
+}
+
+#[tauri::command]
+pub async fn create_org(state: State<'_, Arc<AppState>>, name: String) -> Result<Signed> {
+    state.create_org(&name).await
+}
+
+/// Joins an org with its invitation code.
+#[tauri::command]
+pub async fn join_org(state: State<'_, Arc<AppState>>, code: String) -> Result<Signed> {
+    state.join_org(&code).await
+}
+
+#[tauri::command]
+pub async fn org_members(state: State<'_, Arc<AppState>>, org: String) -> Result<Vec<Member>> {
+    state.org_members(&org).await
+}
+
+#[tauri::command]
+pub async fn set_member_role(
+    state: State<'_, Arc<AppState>>,
+    org: String,
+    user: String,
+    role: OrgRole,
+) -> Result<()> {
+    state.set_member_role(&org, &user, role).await
+}
+
+/// Removes a member, or leaves the org when `user` is the user.
+#[tauri::command]
+pub async fn remove_member(
+    state: State<'_, Arc<AppState>>,
+    org: String,
+    user: String,
+) -> Result<()> {
+    state.remove_member(&org, &user).await
+}
+
+/// Makes an invitation to the org, and its code, shown this once for the admin to pass on.
+#[tauri::command]
+pub async fn invite(
+    state: State<'_, Arc<AppState>>,
+    org: String,
+    email: String,
+    role: OrgRole,
+) -> Result<Made> {
+    state.invite(&org, &email, role).await
+}
+
+#[tauri::command]
+pub async fn org_invitations(
+    state: State<'_, Arc<AppState>>,
+    org: String,
+) -> Result<Vec<Invitation>> {
+    state.org_invitations(&org).await
+}
+
+#[tauri::command]
+pub async fn revoke_invitation(
+    state: State<'_, Arc<AppState>>,
+    org: String,
+    id: String,
+) -> Result<()> {
+    state.revoke_invitation(&org, &id).await
+}
+
+/// The user's sessions: the devices they're signed in on.
+#[tauri::command]
+pub async fn sessions(state: State<'_, Arc<AppState>>) -> Result<Vec<Session>> {
+    state.sessions().await
+}
+
+#[tauri::command]
+pub async fn end_session(state: State<'_, Arc<AppState>>, id: String) -> Result<()> {
+    state.end_session(&id).await
+}
+
+/// Changes the password, given the current one; every other device is signed out.
+#[tauri::command]
+pub async fn change_password(
+    state: State<'_, Arc<AppState>>,
+    current: String,
+    password: String,
+) -> Result<()> {
+    state.change_password(&current, &password).await
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 //! A monitor run: checks the leads one by one, in the order src/priority.rs gives them, until the
-//! run's budget in US dollars is spent, and stores what each check collects, deduplicated. The
+//! run's budget in US dollars is spent, and reports what each check collects to the org on the
+//! API (remote/collection.rs), which stores it deduplicated and opens the proposals. The
 //! scheduler (src/scheduler.rs) starts one at 8am and 1pm; the window's "Run now" button starts
 //! one on demand.
 //!
@@ -9,13 +10,16 @@
 //!
 //! ```text
 //! run ─┬─ order the leads: fresh, active, quiet, dormant; then turn, importance, tags
+//!      ├─ claim the run on the API: one at a time per org, and a slot only once, whoever's
+//!      │  desktop asks first
 //!      ├─ for each in turn, while the run's budget affords its most: check it (8 at a time)
 //!      │    └─ fresh: its latest post of the last 60 days; else what it did since its last check
 //!      └─ the leads the budget did not reach wait, untouched, for the next run
 //! ```
 //!
 //! Every run, scheduled or manual, starts with the whole run budget set in Settings, whatever the
-//! runs before it spent.
+//! runs before it spent. Its status follows from its scrapes, as the API finishes it: all
+//! succeeded, none, or some.
 
 use std::fmt;
 use std::sync::Arc;
@@ -26,13 +30,17 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 use tokio::task::JoinSet;
 
+use crate::account::Account;
 use crate::apify::Apify;
-use crate::db::{Database, now};
+use crate::db::now;
 use crate::models::leads::Lead;
-use crate::models::runs::{Run, Status};
-use crate::models::scrapes::{Scrape, Source};
+use crate::models::runs::Run;
+use crate::models::scrapes::Source;
 use crate::priority::{self, Candidate, Tier, Tiers};
+use crate::remote::Remote;
+use crate::remote::collection::{MAX_ACTIVITIES, Reported, Results, Seen};
 use crate::sources::{self, Ask, Read};
+use crate::state::Error;
 
 /// How many leads are checked at once: enough that a run over a thousand leads takes minutes,
 /// not hours, and few enough to stay well inside Apify's limit on runs at once (each takes 256
@@ -47,9 +55,10 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// checks do not make it reload a thousand times.
 const TELL_EVERY: Duration = Duration::from_secs(5);
 
-/// Runs the monitor, one run at a time.
+/// Runs the monitor, one run at a time on this desktop; the API keeps it to one per org.
 pub struct Monitor {
-    db: Arc<Database>,
+    /// The account whose org's leads are checked, as the user signed in on this desktop.
+    account: Arc<Account>,
     /// Held for the length of a run, so a manual run cannot overlap a scheduled one.
     lock: Mutex<()>,
     /// Told whenever a run changes what the window shows: a run starting or ending, leads being
@@ -60,13 +69,17 @@ pub struct Monitor {
 /// Why a run did not start.
 #[derive(Debug)]
 pub enum NotStarted {
-    /// No Apify token has been saved yet.
+    /// The org has no Apify token yet.
     NoToken,
     /// There is nobody to monitor.
     NoLeads,
-    /// Another run is in progress.
+    /// Another run is in progress on this desktop.
     AlreadyRunning,
-    Database(rusqlite::Error),
+    /// The API would not start it, in its words: another member's run is under way, or the slot
+    /// is not due (it ran already, or was tried three times, or within the last 15 minutes).
+    Refused(String),
+    /// The API could not be asked, or failed.
+    Api(String),
 }
 
 impl fmt::Display for NotStarted {
@@ -75,21 +88,21 @@ impl fmt::Display for NotStarted {
             Self::NoToken => write!(f, "add your Apify API token in Settings first"),
             Self::NoLeads => write!(f, "add a lead to monitor first"),
             Self::AlreadyRunning => write!(f, "a run is already in progress"),
-            Self::Database(error) => write!(f, "the database failed: {error}"),
+            Self::Refused(why) | Self::Api(why) => f.write_str(why),
         }
     }
 }
 
-impl From<rusqlite::Error> for NotStarted {
-    fn from(error: rusqlite::Error) -> Self {
-        Self::Database(error)
+impl From<Error> for NotStarted {
+    fn from(error: Error) -> Self {
+        Self::Api(error.0)
     }
 }
 
 impl Monitor {
-    pub fn new(db: Arc<Database>, changed: impl Fn() + Send + Sync + 'static) -> Self {
+    pub fn new(account: Arc<Account>, changed: impl Fn() + Send + Sync + 'static) -> Self {
         Self {
-            db,
+            account,
             lock: Mutex::new(()),
             changed: Box::new(changed),
         }
@@ -97,89 +110,68 @@ impl Monitor {
 
     /// Runs the monitor, at `slot` for a scheduled run or `None` for a manual one, and returns
     /// the finished run. Fails to start, recording nothing, when there is no token, no lead, or
-    /// a run already in progress; once started, a failing check is recorded on the run
-    /// (`partial` or `failed`) instead of ending it. Leads the budget did not reach are not
-    /// failures: the run's `planned` says how many it set out to check.
+    /// a run already in progress (here, or on another member's desktop), or the slot is not due;
+    /// once started, a failing check is recorded on the run (`partial` or `failed`) instead of
+    /// ending it. Leads the budget did not reach are not failures: the run's `planned` says how
+    /// many it set out to check.
     pub async fn run(&self, slot: Option<&str>) -> Result<Run, NotStarted> {
         let Ok(_guard) = self.lock.try_lock() else {
             return Err(NotStarted::AlreadyRunning);
         };
-        let inputs = self.inputs()?;
-        // Ordered before the run starts: once started, a run must reach its end, or it would
-        // stay "running" until the next launch.
+        let remote = self.account.remote()?;
+        let inputs = inputs(&remote).await?;
         let started = now();
         let ordered = priority::order(
-            self.db.leads().candidates(started)?,
-            &self.db.tags().ranked()?,
+            remote.candidates().await?,
+            &remote.ranked_tags().await?,
             started,
             &Local,
         );
-
-        let run = self.db.runs().start(slot)?;
-        (self.changed)();
-        let checked = self.check_all(&run, inputs, ordered, started).await;
-        self.db.runs().finish(&run.id, outcome(checked))?;
-        (self.changed)();
-
-        let finished = self.db.runs().get(&run.id)?;
-        Ok(finished.unwrap_or(run))
-    }
-
-    /// Whether a run is in progress now, so an update waits rather than cutting it short (its
-    /// scrapes would stay "running").
-    pub fn is_running(&self) -> bool {
-        self.lock.try_lock().is_err()
-    }
-
-    /// Whether a run could start now, for the "Run now" button to answer at once and run in
-    /// the background. `run` checks the same again: something can change in between.
-    pub fn check(&self) -> Result<(), NotStarted> {
-        if self.lock.try_lock().is_err() {
-            return Err(NotStarted::AlreadyRunning);
-        }
-        self.inputs().map(|_| ())
-    }
-
-    // What a run needs: the Apify token, at least one lead, the sources to collect (posts
-    // always, comments when turned on in Settings) and the run's budget.
-    fn inputs(&self) -> Result<Inputs, NotStarted> {
-        let Some(token) = self.db.settings().apify_token()? else {
-            return Err(NotStarted::NoToken);
-        };
-        let leads = self.db.leads().list()?;
-        if leads.is_empty() {
-            return Err(NotStarted::NoLeads);
-        }
-        let mut sources = vec![Source::Posts];
-        if self.db.settings().collect_comments()? {
-            sources.push(Source::Comments);
-        }
-        let budget_usd = f64::from(self.db.settings().run_budget_cents()?) / 100.0;
-        Ok(Inputs {
-            token,
-            leads,
-            sources,
-            budget_usd,
-        })
-    }
-
-    // Checks the `ordered` leads while the run's budget affords each one's most, AT_ONCE at a
-    // time, and returns whether each check succeeded.
-    async fn check_all(
-        &self,
-        run: &Run,
-        inputs: Inputs,
-        ordered: Vec<Candidate>,
-        started: i64,
-    ) -> Vec<bool> {
-        // Only the run's report loses it if it cannot be written.
         let tiers = Tiers::count(
             ordered
                 .iter()
                 .map(|candidate| priority::tier(candidate, started)),
         );
-        let _ = self.db.runs().set_planned(&run.id, tiers);
 
+        let run = remote
+            .start_run(slot, &tiers)
+            .await?
+            .map_err(NotStarted::Refused)?;
+        (self.changed)();
+        self.check_all(&remote, &run, inputs, ordered, started)
+            .await;
+        // Unfinished, the run ends when its lease does, 15 minutes after its last report.
+        let finished = remote.finish_run(&run.id).await.unwrap_or(run);
+        (self.changed)();
+        Ok(finished)
+    }
+
+    /// Whether a run is in progress on this desktop now, so an update waits rather than cutting
+    /// it short.
+    pub fn is_running(&self) -> bool {
+        self.lock.try_lock().is_err()
+    }
+
+    /// Whether a run could start now, for the "Run now" button to answer at once and run in
+    /// the background. `run` checks the same again: something can change in between, and only
+    /// the API knows whether another member's run is under way.
+    pub async fn check(&self) -> Result<(), NotStarted> {
+        if self.lock.try_lock().is_err() {
+            return Err(NotStarted::AlreadyRunning);
+        }
+        inputs(&self.account.remote()?).await.map(|_| ())
+    }
+
+    // Checks the `ordered` leads while the run's budget affords each one's most, AT_ONCE at a
+    // time, each reporting what it found.
+    async fn check_all(
+        &self,
+        remote: &Remote,
+        run: &Run,
+        inputs: Inputs,
+        ordered: Vec<Candidate>,
+        started: i64,
+    ) {
         let apify = Arc::new(Apify::with_timeout(inputs.token, CHECK_TIMEOUT));
         let mut purse = Purse {
             budget: inputs.budget_usd,
@@ -187,7 +179,6 @@ impl Monitor {
             held: 0.0,
         };
         let mut tasks: JoinSet<Checked> = JoinSet::new();
-        let mut succeeded = Vec::new();
         let mut told = Instant::now();
 
         for candidate in ordered {
@@ -207,7 +198,7 @@ impl Monitor {
                 let Some(done) = tasks.join_next().await else {
                     break;
                 };
-                succeeded.extend(purse.settle(done));
+                purse.settle(done);
                 self.tell(&mut told);
             }
             if !purse.affords(most) {
@@ -215,7 +206,7 @@ impl Monitor {
             }
             purse.held += most;
             let check = Check {
-                db: self.db.clone(),
+                remote: remote.clone(),
                 apify: apify.clone(),
                 run_id: run.id.clone(),
                 lead: lead.clone(),
@@ -226,10 +217,9 @@ impl Monitor {
             tasks.spawn(check.run());
         }
         while let Some(done) = tasks.join_next().await {
-            succeeded.extend(purse.settle(done));
+            purse.settle(done);
             self.tell(&mut told);
         }
-        succeeded
     }
 
     // Tells the window the run changed, at most every TELL_EVERY.
@@ -242,7 +232,30 @@ impl Monitor {
     }
 }
 
-// What `Monitor::inputs` gathers for a run.
+// What a run needs, from the org's settings on the API: its Apify token, at least one lead, the
+// sources to collect (posts always, comments when turned on in Settings) and the run's budget.
+async fn inputs(remote: &Remote) -> Result<Inputs, NotStarted> {
+    let Some(token) = remote.apify_token().await? else {
+        return Err(NotStarted::NoToken);
+    };
+    let leads = remote.leads().await?;
+    if leads.is_empty() {
+        return Err(NotStarted::NoLeads);
+    }
+    let settings = remote.org_settings().await?;
+    let mut sources = vec![Source::Posts];
+    if settings.collect_comments {
+        sources.push(Source::Comments);
+    }
+    Ok(Inputs {
+        token,
+        leads,
+        sources,
+        budget_usd: f64::from(settings.run_budget_cents) / 100.0,
+    })
+}
+
+// What `inputs` gathers for a run.
 struct Inputs {
     token: String,
     /// The leads on the list, to find each one the order names.
@@ -274,17 +287,15 @@ impl Purse {
         self.spent + self.held + most <= self.budget + 1e-9
     }
 
-    /// Frees what a finished check held and counts what it was charged; returns whether each of
-    /// its scrapes succeeded.
-    fn settle(&mut self, done: Result<Checked, tokio::task::JoinError>) -> Vec<bool> {
+    /// Frees what a finished check held and counts what it was charged.
+    fn settle(&mut self, done: Result<Checked, tokio::task::JoinError>) {
         let Ok(checked) = done else {
-            // A check that panicked: its hold stays counted as spent, the safe side, and it is
-            // one failed scrape. Its rows stay "running" until the next launch fails them.
-            return vec![false];
+            // A check that panicked: its hold stays counted as spent, the safe side. Its scrape
+            // stays "running" until the run finishes, which fails it.
+            return;
         };
         self.held -= checked.held;
         self.spent += checked.charged;
-        checked.succeeded
     }
 }
 
@@ -328,17 +339,16 @@ fn plan(candidate: &Candidate, sources: &[Source], now: i64) -> Vec<Plan> {
         .collect()
 }
 
-/// What a finished check returns to the run: whether each of its scrapes succeeded, what it
-/// held of the budget, and what Apify charged for it.
+/// What a finished check returns to the run: what it held of the budget, and what Apify charged
+/// for it.
 struct Checked {
-    succeeded: Vec<bool>,
     held: f64,
     charged: f64,
 }
 
 /// One lead's check, run as a task of its own.
 struct Check {
-    db: Arc<Database>,
+    remote: Remote,
     apify: Arc<Apify>,
     run_id: String,
     lead: Lead,
@@ -351,29 +361,24 @@ struct Check {
 impl Check {
     async fn run(self) -> Checked {
         let held = self.plans.iter().map(|plan| plan.most).sum();
-        let mut succeeded = Vec::new();
         let mut charged = 0.0;
         for plan in &self.plans {
-            let (ok, cost) = self.scrape(plan).await;
-            succeeded.push(ok);
-            charged += cost;
+            charged += self.scrape(plan).await;
         }
-        Checked {
-            succeeded,
-            held,
-            charged,
-        }
+        Checked { held, charged }
     }
 
-    // One source of the lead: an actor run capped at the plan's items and cost, its items
-    // stored. Returns whether it succeeded and what it cost, in US dollars: priced from the items
-    // it returned (sources::Price::charged), as Apify's own figure lags behind as the run ends; its most
-    // when the run failed, the safe side for the budget.
-    async fn scrape(&self, plan: &Plan) -> (bool, f64) {
-        let scrapes = self.db.scrapes();
-        let started = scrapes.start_check(&self.run_id, &self.lead.id, plan.source, self.tier);
+    // One source of the lead: an actor run capped at the plan's items and cost, what it found
+    // reported. Returns what it cost, in US dollars: priced from the items it returned
+    // (sources::Price::charged), as Apify's own figure lags behind as the run ends; its most when
+    // the run failed, the safe side for the budget.
+    async fn scrape(&self, plan: &Plan) -> f64 {
+        let remote = &self.remote;
+        let started = remote
+            .start_scrape(&self.run_id, &self.lead.id, plan.source, self.tier)
+            .await;
         let Ok(scrape) = started else {
-            return (false, 0.0);
+            return 0.0;
         };
         let input = sources::input(plan.source, &self.lead.linkedin_url, plan.ask, self.now);
         let finished = self
@@ -385,32 +390,35 @@ impl Check {
                 Some(plan.most),
                 |apify_run_id| {
                     // Only for looking the run up later; losing it loses nothing else.
-                    let _ = scrapes.started_on_apify(&scrape.id, apify_run_id);
+                    let (remote, id) = (remote.clone(), scrape.id.clone());
+                    let apify_run_id = apify_run_id.to_string();
+                    tokio::spawn(async move {
+                        let _ = remote.scrape_on_apify(&id, &apify_run_id).await;
+                    });
                 },
             )
             .await;
         let finished = match finished {
             Ok(finished) => finished,
             Err(error) => {
-                let _ = scrapes.fail(&scrape.id, &error.to_string());
-                return (false, plan.most);
+                let _ = remote.fail_scrape(&scrape.id, &error.to_string()).await;
+                return plan.most;
             }
         };
         let cost = sources::price(plan.source).charged(finished.items.len(), finished.cost_usd);
-        let _ = scrapes.charge(&scrape.id, cost);
-
-        let since = plan.ask.since(self.now);
         let items = own_items(plan.source, &self.lead, finished.items);
-        let stored = store(&self.db, &scrape, &self.lead, &items, since);
-        let done = match &stored {
-            Ok((found, added)) => scrapes.succeed(&scrape.id, *found, *added),
-            Err(error) => scrapes.fail(&scrape.id, &error.to_string()),
-        };
-        let ok = stored.is_ok() && done.is_ok();
-        if ok && plan.ask == Ask::Latest {
-            let _ = self.db.leads().looked_up(&self.lead.id, self.now);
+        let results = results(Returned {
+            source: plan.source,
+            lead: &self.lead,
+            items: &items,
+            since: plan.ask.since(self.now),
+            cost_usd: cost,
+            looked_up: plan.ask == Ask::Latest,
+        });
+        if let Err(error) = remote.scrape_results(&scrape.id, &results).await {
+            let _ = remote.fail_scrape(&scrape.id, &error.0).await;
         }
-        (ok, cost)
+        cost
     }
 }
 
@@ -447,79 +455,79 @@ pub fn latest_headline(items: &[sources::Item]) -> Option<&str> {
         .map(|(_, headline)| headline)
 }
 
-/// Stores the items one scrape returned: reads each, keeps those inside the window, records
-/// them (deduplicated), learns the lead's name and picture if an item gives them, and opens a
-/// proposal for each new post and comment, for the writer to write. Returns how many were
-/// inside the window and how many of those were new.
+/// What one scrape returned, to report: its items, from `source`, of `lead`, the window starting
+/// at `since`, what it cost, and whether it was the lead's first look.
+pub struct Returned<'a> {
+    pub source: Source,
+    pub lead: &'a Lead,
+    pub items: &'a [Value],
+    pub since: i64,
+    pub cost_usd: f64,
+    pub looked_up: bool,
+}
+
+/// What a scrape reports to the API: its items read (sources::read), those inside the window
+/// kept, each with its item; and what the items show of the lead (their name and picture, the
+/// first given; their latest headline), which fill what the API does not know yet, or update.
+/// At most [`MAX_ACTIVITIES`]: a scrape asks for 30 items at most.
 ///
-/// For example, five items of which one is a week old and one unreadable: `found` is 3, and
-/// `added` is 3 on the first run and 0 on the next, which finds the same three again.
-pub fn store(
-    db: &Database,
-    scrape: &Scrape,
-    lead: &Lead,
-    items: &[serde_json::Value],
-    since: i64,
-) -> rusqlite::Result<(i64, i64)> {
-    let inside: Vec<sources::Item> = items
+/// For example, five items of which one is a week old and one unreadable report 3 activities;
+/// the API stores those it has not stored before.
+pub fn results(returned: Returned<'_>) -> Results {
+    let inside: Vec<sources::Item> = returned
+        .items
         .iter()
-        .filter_map(
-            |item| match sources::read(scrape.source, item, &lead.linkedin_url, since) {
+        .filter_map(|item| {
+            match sources::read(
+                returned.source,
+                item,
+                &returned.lead.linkedin_url,
+                returned.since,
+            ) {
                 Read::Inside(item) => Some(*item),
                 Read::Outside | Read::OwnPost | Read::Unreadable => None,
-            },
-        )
+            }
+        })
         .collect();
-
-    if let Some(name) = inside.iter().find_map(|item| item.lead_name.as_deref()) {
-        db.leads().remember_name(&lead.id, name)?;
-    }
-    if let Some(picture) = inside.iter().find_map(|item| item.lead_picture.as_deref()) {
-        db.leads().remember_picture(&lead.id, picture)?;
-    }
-    if let Some(headline) = latest_headline(&inside) {
-        db.leads().remember_headline(&lead.id, headline)?;
-    }
-
-    let found: Vec<_> = inside.into_iter().map(|item| item.activity).collect();
-    let added = db.activities().record(&lead.id, &scrape.id, &found)?;
-    // Claude proposes how to answer each new post and comment (src/writer.rs).
-    db.proposals().open_for_scrape(&scrape.id)?;
-    Ok((count(found.len()), count(added)))
-}
-
-// Counts are stored as SQLite INTEGERs (i64); a run never finds anywhere near i64::MAX.
-fn count(n: usize) -> i64 {
-    i64::try_from(n).unwrap_or(i64::MAX)
-}
-
-/// A run's status from whether each of its scrapes succeeded: all of them `succeeded`, none of
-/// them `failed`, some `partial`. A run with no scrapes (a budget too small for even the first
-/// lead, or every lead removed as it started) succeeded at nothing.
-pub fn outcome(succeeded: Vec<bool>) -> Status {
-    let ok = succeeded.iter().filter(|&&ok| ok).count();
-    match (ok, succeeded.len()) {
-        (ok, total) if ok == total => Status::Succeeded,
-        (0, _) => Status::Failed,
-        _ => Status::Partial,
+    let lead = Seen {
+        name: inside.iter().find_map(|item| item.lead_name.clone()),
+        picture_url: inside.iter().find_map(|item| item.lead_picture.clone()),
+        headline: latest_headline(&inside).map(str::to_string),
+    };
+    Results {
+        cost_usd: returned.cost_usd,
+        lead,
+        looked_up: returned.looked_up,
+        activities: inside
+            .into_iter()
+            .take(MAX_ACTIVITIES)
+            .map(|item| Reported::from(item.activity))
+            .collect(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::proposals::{Kind, Status as ProposalStatus};
+    use crate::remote::tests::Test;
     use crate::sources::Window;
     use serde_json::json;
 
     const HOUR_MS: i64 = 60 * 60 * 1000;
     const NOW: i64 = 1_000_000 * HOUR_MS;
 
-    fn setup(db: &Database, source: Source) -> (Lead, Scrape) {
-        let run = db.runs().start(None).unwrap();
-        let lead = db.leads().add("linkedin.com/in/jane-doe").unwrap().unwrap();
-        let scrape = db.scrapes().start(&run.id, &lead.id, source).unwrap();
-        (lead, scrape)
+    fn jane() -> Lead {
+        Lead {
+            id: "jane".to_string(),
+            owner_id: "omar".to_string(),
+            linkedin_url: "https://www.linkedin.com/in/jane-doe".to_string(),
+            name: None,
+            picture_url: None,
+            headline: None,
+            location: None,
+            created_at: 0,
+            removed_at: None,
+        }
     }
 
     // An item from `at` (None: no date) whose lead's headline is `headline`.
@@ -559,33 +567,6 @@ mod tests {
         assert_eq!(latest_headline(&[item(Some(1), None)]), None);
     }
 
-    #[test]
-    fn writes_a_headline_only_when_it_differs() {
-        let db = Database::open_in_memory().unwrap();
-        let (lead, _) = setup(&db, Source::Comments);
-
-        assert!(
-            db.leads()
-                .remember_headline(&lead.id, "CTO @ Aguru")
-                .unwrap()
-        );
-        assert!(
-            !db.leads()
-                .remember_headline(&lead.id, "CTO @ Aguru")
-                .unwrap()
-        );
-        assert!(
-            db.leads()
-                .remember_headline(&lead.id, "CAIO @ URCA")
-                .unwrap()
-        );
-        let stored = db.leads().list().unwrap();
-        assert_eq!(
-            stored.first().and_then(|lead| lead.headline.as_deref()),
-            Some("CAIO @ URCA")
-        );
-    }
-
     fn comment(id: &str, created_at: i64) -> serde_json::Value {
         json!({
             "id": id,
@@ -597,11 +578,20 @@ mod tests {
         })
     }
 
+    // What `results` reports of `items`, comments, from `since`.
+    fn reported(items: &[Value], since: i64) -> Results {
+        results(Returned {
+            source: Source::Comments,
+            lead: &jane(),
+            items,
+            since,
+            cost_usd: 0.01,
+            looked_up: false,
+        })
+    }
+
     #[test]
-    fn stores_what_is_inside_the_window_once() {
-        let db = Database::open_in_memory().unwrap();
-        let (lead, scrape) = setup(&db, Source::Comments);
-        let since = 1_000;
+    fn reports_what_is_inside_the_window_with_its_item() {
         let items = [
             comment("a", 2_000),
             comment("b", 3_000),
@@ -610,84 +600,58 @@ mod tests {
             json!({ "error": "rate limited" }),
         ];
 
-        assert_eq!(store(&db, &scrape, &lead, &items, since).unwrap(), (3, 3));
-        assert_eq!(store(&db, &scrape, &lead, &items, since).unwrap(), (3, 0));
+        let results = reported(&items, 1_000);
+
+        let sent = serde_json::to_value(&results).unwrap();
+        let ids: Vec<&str> = sent["activities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|activity| activity["externalId"].as_str())
+            .collect();
+        assert_eq!(ids.len(), 3);
+        assert_eq!(sent["activities"][0]["raw"]["commentary"], "Congrats!");
+        assert_eq!(sent["costUsd"], 0.01);
     }
 
     #[test]
     fn keeps_a_fresh_leads_latest_post_only_from_the_last_60_days() {
-        let db = Database::open_in_memory().unwrap();
-        let (lead, scrape) = setup(&db, Source::Comments);
         let now = 100 * 24 * 60 * 60 * 1000;
-        let since = Ask::Latest.since(now);
+        let day = 24 * 60 * 60 * 1000;
 
         // 59 days old is kept; 61 days old, should an actor return it, is not.
-        let day = 24 * 60 * 60 * 1000;
-        assert_eq!(
-            store(
-                &db,
-                &scrape,
-                &lead,
-                &[
-                    comment("recent", now - 59 * day),
-                    comment("stale", now - 61 * day)
-                ],
-                since
-            )
-            .unwrap(),
-            (1, 1)
+        let results = reported(
+            &[
+                comment("recent", now - 59 * day),
+                comment("stale", now - 61 * day),
+            ],
+            Ask::Latest.since(now),
         );
+
+        assert_eq!(results.activities.len(), 1);
     }
 
     #[test]
-    fn opens_a_proposal_for_each_new_comment_once() {
-        let db = Database::open_in_memory().unwrap();
-        let (lead, scrape) = setup(&db, Source::Comments);
-        let items = [comment("a", 2_000), comment("b", 3_000)];
+    fn learns_the_leads_name_from_the_items() {
+        let results = reported(&[comment("a", 2_000)], 1_000);
 
-        store(&db, &scrape, &lead, &items, 1_000).unwrap();
-        store(&db, &scrape, &lead, &items, 1_000).unwrap();
-
-        let writing = db.proposals().in_status(ProposalStatus::Writing).unwrap();
-        assert_eq!(writing.len(), 2);
-        assert!(writing.iter().all(|proposal| proposal.kind == Kind::Reply));
-    }
-
-    #[test]
-    fn learns_the_leads_name() {
-        let db = Database::open_in_memory().unwrap();
-        let (lead, scrape) = setup(&db, Source::Comments);
-
-        store(&db, &scrape, &lead, &[comment("a", 2_000)], 1_000).unwrap();
-
-        let name = db.leads().get(&lead.id).unwrap().unwrap().name;
-        assert_eq!(name.as_deref(), Some("Jane Doe"));
-    }
-
-    #[test]
-    fn stores_nothing_from_an_empty_scrape() {
-        let db = Database::open_in_memory().unwrap();
-        let (lead, scrape) = setup(&db, Source::Posts);
-
-        assert_eq!(store(&db, &scrape, &lead, &[], 0).unwrap(), (0, 0));
+        assert_eq!(results.lead.name.as_deref(), Some("Jane Doe"));
+        assert!(reported(&[], 0).activities.is_empty());
     }
 
     #[test]
     fn keeps_only_the_items_of_the_lead_asked_about() {
-        let db = Database::open_in_memory().unwrap();
-        let (jane, _) = setup(&db, Source::Comments);
         let items = vec![
             json!({ "id": "1", "query": { "profile": "linkedin.com/in/Jane-Doe/" } }),
             json!({ "id": "2", "query": { "profile": "linkedin.com/in/john-roe" } }),
             json!({ "id": "3" }),
         ];
 
-        let kept: Vec<Value> = own_items(Source::Comments, &jane, items);
+        let kept: Vec<Value> = own_items(Source::Comments, &jane(), items);
 
         let ids: Vec<&str> = kept.iter().filter_map(|item| item["id"].as_str()).collect();
         assert_eq!(ids, ["1", "3"]);
     }
-
     #[test]
     fn asks_a_fresh_lead_for_its_latest_post_alone() {
         let fresh = Candidate {
@@ -759,72 +723,86 @@ mod tests {
             held: 0.06,
         };
         let checked = Checked {
-            succeeded: vec![true, true],
             held: 0.06,
             charged: 0.002,
         };
 
-        let succeeded = purse.settle(Ok(checked));
+        purse.settle(Ok(checked));
 
-        assert_eq!(succeeded, [true, true]);
         assert!((purse.held - 0.0).abs() < 1e-9);
         assert!((purse.spent - 1.002).abs() < 1e-9);
     }
 
-    #[test]
-    fn collects_comments_only_once_turned_on() {
-        let db = Arc::new(Database::open_in_memory().unwrap());
-        db.settings().set_apify_token("apify_api_123").unwrap();
-        db.leads().add("linkedin.com/in/jane-doe").unwrap();
-        db.settings().set_run_budget_cents(350).unwrap();
-        let monitor = Monitor::new(db.clone(), || {});
-
-        let inputs = monitor.inputs().unwrap();
-        assert_eq!(inputs.sources, [Source::Posts]);
-        assert!((inputs.budget_usd - 3.5).abs() < 1e-9);
-
-        db.settings().set_collect_comments(true).unwrap();
-        assert_eq!(
-            monitor.inputs().unwrap().sources,
-            [Source::Posts, Source::Comments]
-        );
-    }
-
-    #[test]
-    fn sums_up_a_run_from_its_scrapes() {
-        assert_eq!(outcome(vec![true, true, true]), Status::Succeeded);
-        assert_eq!(outcome(vec![true, false, true]), Status::Partial);
-        assert_eq!(outcome(vec![false, false]), Status::Failed);
-        assert_eq!(outcome(vec![]), Status::Succeeded);
-    }
-
+    // An org with no Apify token, then no leads, starts no run; then one could start. Only an
+    // admin sets the token; the members' desktops read it.
     #[tokio::test]
     async fn does_not_start_without_a_token_or_leads() {
-        let db = Arc::new(Database::open_in_memory().unwrap());
-        let monitor = Monitor::new(db.clone(), || {});
+        let test = Test::new();
+        let jane = test.admin("jane").await;
+        let monitor = Monitor::new(jane.clone(), || {});
+        let remote = jane.remote().unwrap();
 
         assert!(matches!(monitor.run(None).await, Err(NotStarted::NoToken)));
-        assert!(matches!(monitor.check(), Err(NotStarted::NoToken)));
+        assert!(matches!(monitor.check().await, Err(NotStarted::NoToken)));
 
-        db.settings().set_apify_token("apify_api_123").unwrap();
+        remote
+            .set_secret("apify-token", "apify_api_1234567890")
+            .await
+            .unwrap();
         assert!(matches!(monitor.run(None).await, Err(NotStarted::NoLeads)));
 
-        db.leads().add("linkedin.com/in/jane-doe").unwrap();
-        assert!(monitor.check().is_ok());
+        remote
+            .add_leads("linkedin.com/in/jane-doe", &[])
+            .await
+            .unwrap();
+        assert!(monitor.check().await.is_ok());
+        assert!(remote.runs(None, 1).await.unwrap().runs.is_empty());
+    }
 
-        assert!(db.runs().recent(1).unwrap().is_empty());
+    // The org's settings say what a run collects and spends.
+    #[tokio::test]
+    async fn collects_comments_only_once_turned_on() {
+        let test = Test::new();
+        let jane = test.admin("jane").await;
+        let remote = jane.remote().unwrap();
+        remote
+            .set_secret("apify-token", "apify_api_1234567890")
+            .await
+            .unwrap();
+        remote
+            .add_leads("linkedin.com/in/jane-doe", &[])
+            .await
+            .unwrap();
+        remote
+            .change_org_settings(json!({ "runBudgetCents": 350 }))
+            .await
+            .unwrap();
+
+        let before = inputs(&remote).await.unwrap();
+        remote
+            .change_org_settings(json!({ "collectComments": true }))
+            .await
+            .unwrap();
+        let after = inputs(&remote).await.unwrap();
+
+        assert_eq!(before.sources, [Source::Posts]);
+        assert!((before.budget_usd - 3.5).abs() < 1e-9);
+        assert_eq!(after.sources, [Source::Posts, Source::Comments]);
     }
 
     #[tokio::test]
     async fn runs_one_at_a_time() {
-        let db = Arc::new(Database::open_in_memory().unwrap());
-        let monitor = Monitor::new(db, || {});
+        let test = Test::new();
+        let monitor = Monitor::new(test.admin("jane").await, || {});
         let _running = monitor.lock.try_lock().unwrap();
 
         assert!(matches!(
             monitor.run(None).await,
             Err(NotStarted::AlreadyRunning)
         ));
-        assert!(matches!(monitor.check(), Err(NotStarted::AlreadyRunning)));
+        assert!(matches!(
+            monitor.check().await,
+            Err(NotStarted::AlreadyRunning)
+        ));
     }
 }

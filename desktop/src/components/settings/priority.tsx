@@ -22,7 +22,6 @@ export function Priority() {
 		<Card
 			title="Priority tags"
 			help="Runs check first the leads whose recent posts carry the tag at the top, then the next. It sorts leads equally active, equally due and with equally important posts, so it decides who is checked when the budget runs short."
-			keywords={["priority", "rank", "order", "interest", "tags"]}
 		>
 			<Body tags={tags} />
 		</Card>

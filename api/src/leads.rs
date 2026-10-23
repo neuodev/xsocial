@@ -1,0 +1,483 @@
+//! An org's leads and its blacklist (routes.rs): listing, finding, adding and removing leads,
+//! and putting profiles on the blacklist and taking them off (docs/cloud.md, §2). Every route
+//! enters the org first (orgs.rs, `enter`): a 404 for anyone outside it.
+//!
+//! A new lead goes to the member the org's settings name for new leads (`defaultOwnerId`), or,
+//! with none (or one no longer in the org), to whoever adds it. Its owner is whose review queue
+//! its activities go to and whose desktop writes its proposals; an admin reassigns leads, one or
+//! many at once (`PUT …/leads/owner`). A member removes their own leads, an admin anyone's. Any
+//! member may blacklist a profile, which takes it off the list of leads whoever owns it.
+//!
+//! ```json
+//! POST /v1/orgs/<org>/leads   { "text": "linkedin.com/in/jane-doe, not-a-profile" }
+//! 200                         { "leads": [{ "id": "…", "ownerId": "…",
+//!                                           "linkedinUrl": "https://www.linkedin.com/in/jane-doe",
+//!                                           … }],
+//!                               "rejected": ["not-a-profile"], "blacklisted": [] }
+//! ```
+
+use serde::{Deserialize, Serialize};
+use worker::{Request, Response};
+use xsocial_core::leads::{canonical_url, entries};
+
+use crate::Call;
+use crate::http::{self, Refusal};
+use crate::models::blacklist::Blacklisted;
+use crate::models::leads::{Details, Lead, MAX_WORDS, NewLead};
+use crate::models::members::Role;
+use crate::orgs::{self, Entered};
+use crate::random;
+
+/// The most profiles one request adds, blacklists or removes: a long pasted list goes in parts.
+const MAX_ENTRIES: usize = 500;
+
+/// `POST /v1/orgs/<org>/leads`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewLeads {
+    /// Profiles, one per line or separated by spaces or commas.
+    text: String,
+    /// What the pages they were added from show of them (the Chrome extension sends it).
+    #[serde(default)]
+    details: Vec<Seen>,
+}
+
+/// What a page showed of a profile.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Seen {
+    profile: String,
+    name: Option<String>,
+    headline: Option<String>,
+    location: Option<String>,
+    picture_url: Option<String>,
+}
+
+/// `POST /v1/orgs/<org>/leads/remove`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToRemove {
+    /// Each a lead's id, or its profile in any form.
+    leads: Vec<String>,
+}
+
+/// `POST /v1/orgs/<org>/blacklist`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToBlacklist {
+    text: String,
+}
+
+/// `PUT /v1/orgs/<org>/leads/owner`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToAssign {
+    /// Each a lead's id, or its profile in any form.
+    leads: Vec<String>,
+    /// The member they go to.
+    owner: String,
+}
+
+#[derive(Serialize)]
+struct Assigned {
+    assigned: usize,
+}
+
+/// What adding did: the leads on the list now, in the order given; what was not a profile; and
+/// the profiles not added for being blacklisted, each as given.
+#[derive(Serialize)]
+struct Added {
+    leads: Vec<Lead>,
+    rejected: Vec<String>,
+    blacklisted: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct Found {
+    lead: Option<Lead>,
+}
+
+#[derive(Serialize)]
+struct Removed {
+    removed: usize,
+}
+
+#[derive(Serialize)]
+struct BlacklistView {
+    blacklisted: Vec<Blacklisted>,
+}
+
+/// Every lead on the list (`GET /leads/all`).
+#[derive(Serialize)]
+struct Everyone {
+    leads: Vec<Lead>,
+}
+
+/// What blacklisting did: the profiles blacklisted, what was not a profile, and how many leads
+/// it took off the list.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BlacklistAdded {
+    blacklisted: Vec<Blacklisted>,
+    rejected: Vec<String>,
+    removed_leads: usize,
+}
+
+/// `GET /v1/orgs/<org>/leads?search=&from=&limit=`: a page of the leads on the list, oldest
+/// first, holding every word of `search` in their name, headline, location or profile, from the
+/// lead `from` on (the previous page's `next`), `limit` (1 to 100, 50 by default) at most.
+pub async fn list(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
+    orgs::enter(request, call, org).await?;
+    let search = http::query(request, "search")?;
+    let words: Vec<String> = search
+        .as_deref()
+        .unwrap_or("")
+        .to_lowercase()
+        .split_whitespace()
+        .take(MAX_WORDS)
+        .map(str::to_string)
+        .collect();
+    let asked = http::page(request)?;
+
+    let page = call
+        .db
+        .leads()
+        .page(org, &words, asked.from.as_deref(), asked.limit)
+        .await?;
+    Ok(http::json(200, &page)?)
+}
+
+/// `GET /v1/orgs/<org>/leads/all`: every lead on the list, oldest first, for the desktop to
+/// search, rank and count itself.
+pub async fn all(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
+    orgs::enter(request, call, org).await?;
+    let leads = call.db.leads().all(org).await?;
+    Ok(http::json(200, &Everyone { leads })?)
+}
+
+/// `GET /v1/orgs/<org>/leads/find?profile=`: the lead on the list with this profile, in any
+/// form, or null.
+pub async fn find(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
+    orgs::enter(request, call, org).await?;
+    let profile = http::query(request, "profile")?
+        .ok_or_else(|| Refusal::bad_request("Say which profile to find."))?;
+    let lead = match canonical_url(&profile) {
+        Some(url) => call.db.leads().find(org, &url).await?,
+        None => None,
+    };
+    Ok(http::json(200, &Found { lead })?)
+}
+
+/// `GET /v1/orgs/<org>/leads/<id>`: one lead, on the list or removed.
+pub async fn show(
+    org: &str,
+    id: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    orgs::enter(request, call, org).await?;
+    let lead = call
+        .db
+        .leads()
+        .get(org, id)
+        .await?
+        .ok_or_else(Refusal::not_found)?;
+    Ok(http::json(200, &lead)?)
+}
+
+/// `POST /v1/orgs/<org>/leads`: adds the profiles in `text` as the leads of the org's default
+/// owner, or the user's ([`owner_of_new`]), but those blacklisted, and fills in what the pages
+/// they came from showed of them (`details`). One on the list already stays whoever's it is;
+/// one removed comes back, its owner as it was.
+pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    let body: NewLeads = http::body(request).await?;
+    let given = parse(&body.text)?;
+
+    let urls: Vec<String> = given.profiles.iter().map(|(_, url)| url.clone()).collect();
+    let blacklisted_urls = call.db.blacklist().blacklisted_of(org, &urls).await?;
+    let mut new = Vec::new();
+    let mut blacklisted = Vec::new();
+    for (entry, url) in given.profiles {
+        if blacklisted_urls.contains(&url) {
+            blacklisted.push(entry);
+        } else if !new.iter().any(|lead: &NewLead| lead.url == url) {
+            new.push(NewLead {
+                id: random::id()?,
+                url,
+            });
+        }
+    }
+
+    let owner = owner_of_new(call, org, &entered).await?;
+    let db = call.db.leads();
+    let mut leads = db.add_all(org, &owner, &new, call.now).await?;
+    let seen = details(&body.details, &leads);
+    if !seen.is_empty() {
+        db.remember_all(org, &seen, call.now).await?;
+        let ids: Vec<String> = leads.iter().map(|lead| lead.id.clone()).collect();
+        leads = db.all_of(org, &ids).await?;
+    }
+
+    Ok(http::json(
+        200,
+        &Added {
+            leads,
+            rejected: given.rejected,
+            blacklisted,
+        },
+    )?)
+}
+
+/// `POST /v1/orgs/<org>/leads/remove`: takes leads off the list, each named by its id or its
+/// profile; a member only their own, an admin anyone's. How many were on it.
+pub async fn remove(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    let body: ToRemove = http::body(request).await?;
+    if body.leads.len() > MAX_ENTRIES {
+        return Err(too_many());
+    }
+
+    let (ids, urls) = named(body.leads);
+    let removed = call
+        .db
+        .leads()
+        .remove(org, &ids, &urls, owner_unless_admin(&entered), call.now)
+        .await?;
+    Ok(http::json(200, &Removed { removed })?)
+}
+
+/// `PUT /v1/orgs/<org>/leads/owner`: gives leads, each named by its id or its profile, to the
+/// member `owner`, for the org's admins; their activities, the review of them and the writing of
+/// their proposals go with them. How many changed hands: a lead off the list, or the member's
+/// already, does not. A 400 for an owner who is no member of the org, or more than 500 leads.
+pub async fn assign(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    if entered.role != Role::Admin {
+        return Err(Refusal::new(403, "Only an org's admins can do this."));
+    }
+    let body: ToAssign = http::body(request).await?;
+    if body.leads.len() > MAX_ENTRIES {
+        return Err(too_many());
+    }
+    if call.db.members().role(org, &body.owner).await?.is_none() {
+        return Err(Refusal::bad_request(
+            "Leads can only go to a member of this org.",
+        ));
+    }
+    let (ids, urls) = named(body.leads);
+    let assigned = call
+        .db
+        .leads()
+        .assign(org, &ids, &urls, &body.owner, call.now)
+        .await?;
+    Ok(http::json(200, &Assigned { assigned })?)
+}
+
+/// `GET /v1/orgs/<org>/blacklist`: the blacklisted profiles, the latest first.
+pub async fn blacklist(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    orgs::enter(request, call, org).await?;
+    let blacklisted = call.db.blacklist().list(org).await?;
+    Ok(http::json(200, &BlacklistView { blacklisted })?)
+}
+
+/// `POST /v1/orgs/<org>/blacklist`: blacklists the profiles in `text`, and takes them off the
+/// list of leads, whoever owns them.
+pub async fn add_to_blacklist(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    let body: ToBlacklist = http::body(request).await?;
+    let given = parse(&body.text)?;
+
+    let mut new: Vec<NewLead> = Vec::new();
+    for (_, url) in given.profiles {
+        if !new.iter().any(|listed| listed.url == url) {
+            new.push(NewLead {
+                id: random::id()?,
+                url,
+            });
+        }
+    }
+    let blacklisted = call
+        .db
+        .blacklist()
+        .add_all(org, &entered.user, &new, call.now)
+        .await?;
+    let urls: Vec<String> = new.into_iter().map(|listed| listed.url).collect();
+    let removed_leads = call
+        .db
+        .leads()
+        .remove(org, &[], &urls, None, call.now)
+        .await?;
+
+    Ok(http::json(
+        200,
+        &BlacklistAdded {
+            blacklisted,
+            rejected: given.rejected,
+            removed_leads,
+        },
+    )?)
+}
+
+/// `DELETE /v1/orgs/<org>/blacklist?profile=`: takes a profile off the blacklist; a 404 if it
+/// wasn't on it.
+pub async fn remove_from_blacklist(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    orgs::enter(request, call, org).await?;
+    let profile = http::query(request, "profile")?
+        .ok_or_else(|| Refusal::bad_request("Say which profile to take off the blacklist."))?;
+    let url = canonical_url(&profile).ok_or_else(Refusal::not_found)?;
+    if !call.db.blacklist().remove(org, &url).await? {
+        return Err(Refusal::not_found());
+    }
+    Ok(http::done()?)
+}
+
+// --- What the actions share -----------------------------------------------------------------
+
+/// A pasted list, read: each profile as given with its canonical form, and what was no profile.
+#[derive(Debug)]
+struct Given {
+    profiles: Vec<(String, String)>,
+    rejected: Vec<String>,
+}
+
+/// The entries of `text` (packages/core, leads::entries), each a profile or not; a 400 past
+/// [`MAX_ENTRIES`].
+fn parse(text: &str) -> Result<Given, Refusal> {
+    let mut given = Given {
+        profiles: Vec::new(),
+        rejected: Vec::new(),
+    };
+    for entry in entries(text) {
+        match canonical_url(entry) {
+            Some(url) => given.profiles.push((entry.to_string(), url)),
+            None => given.rejected.push(entry.to_string()),
+        }
+    }
+    if given.profiles.len() + given.rejected.len() > MAX_ENTRIES {
+        return Err(too_many());
+    }
+    Ok(given)
+}
+
+fn too_many() -> Refusal {
+    Refusal::bad_request(format!(
+        "At most {MAX_ENTRIES} profiles at a time: send the rest after."
+    ))
+}
+
+/// What the pages showed of the leads just added, each cleaned: a profile not among them is
+/// left out, and a blank value is none.
+fn details(seen: &[Seen], added: &[Lead]) -> Vec<Details> {
+    let clean = |value: &Option<String>| {
+        value
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    };
+    seen.iter()
+        .filter_map(|seen| {
+            let url = canonical_url(&seen.profile)?;
+            added
+                .iter()
+                .any(|lead| lead.linkedin_url == url)
+                .then(|| Details {
+                    url,
+                    name: clean(&seen.name),
+                    headline: clean(&seen.headline),
+                    location: clean(&seen.location),
+                    picture_url: clean(&seen.picture_url),
+                })
+        })
+        .collect()
+}
+
+/// The leads `leads` name, as ids and as canonical profiles: a profile in any form names its
+/// lead; anything else is taken as an id. `["linkedin.com/in/Jane", "a1b2"]` →
+/// `(["a1b2"], ["https://www.linkedin.com/in/jane"])`.
+fn named(leads: Vec<String>) -> (Vec<String>, Vec<String>) {
+    let (mut ids, mut urls) = (Vec::new(), Vec::new());
+    for lead in leads {
+        match canonical_url(&lead) {
+            Some(url) => urls.push(url),
+            None => ids.push(lead),
+        }
+    }
+    (ids, urls)
+}
+
+/// Who the leads the user adds go to: the member the org's settings name for new leads, while
+/// they are in the org; else the user.
+async fn owner_of_new(call: &Call<'_>, org: &str, entered: &Entered) -> Result<String, Refusal> {
+    let default = call.db.settings().org(org).await?.default_owner_id;
+    if let Some(owner) = default
+        && call.db.members().role(org, &owner).await?.is_some()
+    {
+        return Ok(owner);
+    }
+    Ok(entered.user.clone())
+}
+
+/// Whose leads the user may remove: their own, or as an admin, anyone's (`None`).
+fn owner_unless_admin(entered: &Entered) -> Option<&str> {
+    match entered.role {
+        Role::Admin => None,
+        Role::Member => Some(&entered.user),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_a_pasted_list_into_profiles_and_the_rest() {
+        let given =
+            parse("linkedin.com/in/Jane-Doe, jane\nhttps://www.linkedin.com/in/omar").unwrap();
+
+        assert_eq!(
+            given.profiles,
+            [
+                (
+                    "linkedin.com/in/Jane-Doe".to_string(),
+                    "https://www.linkedin.com/in/jane-doe".to_string()
+                ),
+                (
+                    "https://www.linkedin.com/in/omar".to_string(),
+                    "https://www.linkedin.com/in/omar".to_string()
+                ),
+            ]
+        );
+        assert_eq!(given.rejected, ["jane"]);
+    }
+
+    #[test]
+    fn refuses_more_than_500_entries_at_once() {
+        assert!(parse(&"x ".repeat(MAX_ENTRIES)).is_ok());
+        assert_eq!(
+            parse(&"x ".repeat(MAX_ENTRIES + 1)).unwrap_err().status,
+            400
+        );
+    }
+}

@@ -6,19 +6,23 @@
 //! Each chat (models::chats) is one Claude Code session: the first message starts it, every
 //! later one continues it, so Claude remembers the conversation. Answers run in the background,
 //! one at a time per chat; the window shows the user's message at once and Claude's when it
-//! comes.
+//! comes. The chats, their messages and the tool calls Claude makes are kept on the API
+//! (remote/chats.rs), each member's own; a chat's session stays on the desktop that started it,
+//! and another of the member's desktops continues the chat in a session of its own.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::Value;
 
+use crate::account::Account;
 use crate::agent::{self, Event, Reading, Session, Turn};
-use crate::db::Database;
 use crate::images::Picture;
 use crate::knowledge::Knowledge;
-use crate::models::messages::{Finished, Role, ToolStatus};
+use crate::models::messages::{Role, ToolStatus};
 use crate::prompt::{Section, compose, section};
+use crate::remote::Remote;
+use crate::remote::chats::Said;
 use crate::state::Notify;
 
 section! {
@@ -161,7 +165,8 @@ pub struct Busy;
 
 /// Answers chat messages in the background, one at a time per chat.
 pub struct Assistant {
-    db: Arc<Database>,
+    /// The account whose chats these are, as the user signed in on this desktop.
+    account: Arc<Account>,
     /// What the user keeps about themselves, which the agent knows them by.
     knowledge: Arc<Knowledge>,
     /// Told when an answer arrives, so the window shows it.
@@ -172,9 +177,9 @@ pub struct Assistant {
 }
 
 impl Assistant {
-    pub fn new(db: Arc<Database>, knowledge: Arc<Knowledge>, changed: Notify) -> Arc<Self> {
+    pub fn new(account: Arc<Account>, knowledge: Arc<Knowledge>, changed: Notify) -> Arc<Self> {
         Arc::new(Self {
-            db,
+            account,
             knowledge,
             changed,
             answering: Mutex::new(HashSet::new()),
@@ -210,8 +215,17 @@ impl Assistant {
                 Ok(text) => (Role::Claude, text.clone()),
                 Err(error) => (Role::Error, error.clone()),
             };
-            // Recorded even if the chat was deleted meanwhile: the insert then fails, harmlessly.
-            let _ = assistant.db.messages().add(&chat_id, role, &text);
+            // Recorded even if the chat was deleted meanwhile: the API then refuses, harmlessly.
+            if let Ok(remote) = assistant.account.remote() {
+                let said = Said {
+                    role,
+                    text: &text,
+                    proposal: None,
+                    page: None,
+                    images: &[],
+                };
+                let _ = remote.say(&chat_id, &said).await;
+            }
             assistant.answering().remove(&chat_id);
             (assistant.changed)();
         });
@@ -231,9 +245,24 @@ impl Assistant {
         message: &str,
         images: &[Picture],
     ) -> Result<String, String> {
-        let database = |error: rusqlite::Error| format!("the database failed: {error}");
-        let saved = self.db.chats().session(chat_id).map_err(database)?;
-        let instructions = self.db.settings().instructions().map_err(database)?;
+        let remote = self.account.remote().map_err(|error| error.0)?;
+        let shown = remote
+            .chat(chat_id)
+            .await
+            .map_err(|error| error.0)?
+            .ok_or_else(|| format!("no chat with id {chat_id}"))?;
+        // A session another desktop started is not on this one: the chat goes on in a new one.
+        let saved = shown
+            .session
+            .filter(|session| session.device == self.account.device())
+            .map(|session| session.id);
+        let member = remote.member_settings().await.map_err(|error| error.0)?;
+        let engine = member.engine();
+        let instructions = member.instructions;
+        self.knowledge
+            .sync(&remote)
+            .await
+            .map_err(|error| error.to_string())?;
         let summary = self
             .knowledge
             .summary()
@@ -244,7 +273,6 @@ impl Assistant {
             .map_err(|error| error.to_string())?;
         let system = system(&summary.sections(instructions.as_deref()));
         let mcp_config = mcp_config()?;
-        let engine = self.db.settings().engine().map_err(database)?;
         let turn = |session| Turn {
             session,
             engine,
@@ -260,40 +288,66 @@ impl Assistant {
         };
 
         if let Some(id) = &saved {
-            match self.turn(chat_id, &turn(Session::Resume(id))).await {
+            match self
+                .turn(&remote, chat_id, &turn(Session::Resume(id)))
+                .await
+            {
                 Err(agent::Error::Failed(reason)) if reason.starts_with(LOST_SESSION) => {}
                 answered => return answered.map_err(|error| error.to_string()),
             }
         }
         let new_id = crate::db::new_id();
         let reply = self
-            .turn(chat_id, &turn(Session::Start(&new_id)))
+            .turn(&remote, chat_id, &turn(Session::Start(&new_id)))
             .await
             .map_err(|error| error.to_string())?;
-        self.db
-            .chats()
-            .set_session(chat_id, &new_id)
-            .map_err(database)?;
+        remote
+            .set_session(chat_id, &new_id, self.account.device())
+            .await
+            .map_err(|error| error.0)?;
         Ok(reply)
     }
 
-    // Runs one turn, each tool call showing in the chat as it starts and ends. Claude Code names
-    // a call by its own id; `calls` holds the app's message for each, and what it was given.
-    async fn turn(&self, chat_id: &str, turn: &Turn<'_>) -> Result<String, agent::Error> {
-        let mut calls: HashMap<String, (String, Value)> = HashMap::new();
-        agent::reply(turn, |event| {
-            self.record(chat_id, &mut calls, event);
-            (self.changed)();
-        })
-        .await
+    // Runs one turn, each tool call showing in the chat as it starts and ends. Claude Code tells
+    // of them as it streams, which `record` keeps on the API in their order, as they come, while
+    // the turn goes on. Claude Code names a call by its own id; `calls` holds the app's message
+    // for each, and what it was given.
+    async fn turn(
+        &self,
+        remote: &Remote,
+        chat_id: &str,
+        turn: &Turn<'_>,
+    ) -> Result<String, agent::Error> {
+        let (told, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let replying = async move {
+            agent::reply(turn, |event| {
+                let _ = told.send(event);
+            })
+            .await
+        };
+        let recording = async {
+            let mut calls: HashMap<String, (String, Value)> = HashMap::new();
+            while let Some(event) = events.recv().await {
+                self.record(remote, chat_id, &mut calls, event).await;
+                (self.changed)();
+            }
+        };
+        let (reply, ()) = tokio::join!(replying, recording);
+        reply
     }
 
     // Records a tool call starting, as a running tool message, or ending, as done or failed with
     // the proposal it read or rewrote. A failure to record is skipped: the answer still comes.
-    fn record(&self, chat_id: &str, calls: &mut HashMap<String, (String, Value)>, event: Event) {
+    async fn record(
+        &self,
+        remote: &Remote,
+        chat_id: &str,
+        calls: &mut HashMap<String, (String, Value)>,
+        event: Event,
+    ) {
         match event {
             Event::ToolStarted { call, name, input } => {
-                if let Ok(message) = self.db.messages().start_tool(chat_id, &name, &input) {
+                if let Ok(message) = remote.call_tool(chat_id, &name, &input).await {
                     calls.insert(call, (message.id, input));
                 }
             }
@@ -311,12 +365,9 @@ impl Assistant {
                     ToolStatus::Done
                 };
                 let proposal = proposal_of(&input, &output);
-                let finished = Finished {
-                    status,
-                    output: &output,
-                    proposal_id: proposal.as_deref(),
-                };
-                let _ = self.db.messages().finish_tool(&message_id, finished);
+                let _ = remote
+                    .end_tool(&message_id, status, &output, proposal.as_deref())
+                    .await;
             }
             Event::Answered(_) => {}
         }

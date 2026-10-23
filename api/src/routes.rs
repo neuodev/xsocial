@@ -1,0 +1,1410 @@
+//! Which action a request asks for, decided from its method and path alone, apart from the
+//! actions themselves (accounts.rs, orgs.rs), so the routing is tested natively with
+//! `cargo test`.
+//!
+//! ```text
+//! POST   /v1/invitations/lookup               what a code is for                 (no session)
+//! POST   /v1/accounts                         create an account with a code      (no session)
+//! POST   /v1/sessions                         sign in                            (no session)
+//! GET    /v1/sessions                         the user's sessions
+//! DELETE /v1/sessions/current                 sign out
+//! DELETE /v1/sessions/<id>                    end one of the user's sessions
+//! GET    /v1/me                               who is signed in
+//! PUT    /v1/me/password                      change one's password
+//!
+//! POST   /v1/orgs                             create an org
+//! GET    /v1/orgs                             the user's orgs
+//! POST   /v1/invitations/accept               join an org with its code
+//! GET    /v1/orgs/<org>                       the org
+//! GET    /v1/orgs/<org>/changes               a WebSocket told "changed" after each change
+//! GET    /v1/orgs/<org>/members               its members
+//! PUT    /v1/orgs/<org>/members/<user>        change a member's role             (admins)
+//! DELETE /v1/orgs/<org>/members/<user>        remove a member, or leave
+//! POST   /v1/orgs/<org>/invitations           invite: make a code                (admins)
+//! GET    /v1/orgs/<org>/invitations           its open invitations               (admins)
+//! DELETE /v1/orgs/<org>/invitations/<id>      revoke one                         (admins)
+//!
+//! GET    /v1/orgs/<org>/leads                 a page of its leads (?search=&from=&limit=)
+//! POST   /v1/orgs/<org>/leads                 add leads
+//! GET    /v1/orgs/<org>/leads/all             every lead on the list
+//! GET    /v1/orgs/<org>/leads/find            the lead of a profile (?profile=)
+//! POST   /v1/orgs/<org>/leads/remove          remove leads             (one's own, or admins)
+//! PUT    /v1/orgs/<org>/leads/owner           give leads to a member   (admins)
+//! GET    /v1/orgs/<org>/leads/<id>            one lead
+//! GET    /v1/orgs/<org>/leads/<id>/notes      a lead's notes
+//! POST   /v1/orgs/<org>/leads/<id>/notes      write a note on it
+//! PUT    /v1/orgs/<org>/notes/<id>            rewrite a note                     (its author)
+//! DELETE /v1/orgs/<org>/notes/<id>            remove a note                      (its author)
+//! GET    /v1/orgs/<org>/blacklist             its blacklisted profiles
+//! POST   /v1/orgs/<org>/blacklist             blacklist profiles
+//! DELETE /v1/orgs/<org>/blacklist             take one off it (?profile=)
+//! GET    /v1/orgs/<org>/tags                  its tags
+//! POST   /v1/orgs/<org>/tags                  add a tag
+//! PUT    /v1/orgs/<org>/tags/priority         rank the tags
+//! PUT    /v1/orgs/<org>/tags/<id>             change a tag
+//! DELETE /v1/orgs/<org>/tags/<id>             remove a tag
+//!
+//! GET    /v1/orgs/<org>/runs                  a page of its runs (?from=&limit=)
+//! POST   /v1/orgs/<org>/runs                  start a run, on one's desktop
+//! GET    /v1/orgs/<org>/runs/candidates       the leads, as a run plans them
+//! GET    /v1/orgs/<org>/runs/<id>             one run
+//! POST   /v1/orgs/<org>/runs/<id>/finish      end it                             (its member)
+//! GET    /v1/orgs/<org>/runs/<id>/scrapes     a page of its scrapes
+//! POST   /v1/orgs/<org>/runs/<id>/scrapes     start one                          (its member)
+//! POST   /v1/orgs/<org>/scrapes/<id>/apify    the Apify run it became            (its member)
+//! POST   /v1/orgs/<org>/scrapes/<id>/fail     it failed                          (its member)
+//! POST   /v1/orgs/<org>/scrapes/<id>/results  what it found                      (its member)
+//! GET    /v1/orgs/<org>/leads/<id>/activities a page of what was found of a lead
+//!
+//! POST   /v1/orgs/<org>/proposals/lease       the next one to write, on one's desktop
+//! GET    /v1/orgs/<org>/proposals/<id>        one proposal
+//! POST   /v1/orgs/<org>/proposals/<id>/answer what Claude wrote               (its writer)
+//! POST   /v1/orgs/<org>/proposals/<id>/fail   writing it failed               (its writer)
+//! POST   /v1/orgs/<org>/proposals/<id>/retry  write it again                  (its lead's owner)
+//! PUT    /v1/orgs/<org>/proposals/<id>/choices     revise its choices         (its lead's owner)
+//! PUT    /v1/orgs/<org>/proposals/<id>/suggestion  change its suggestion      (its lead's owner)
+//! GET    /v1/orgs/<org>/proposals/<id>/transcript  how Claude wrote it        (its lead's owner)
+//! GET    /v1/orgs/<org>/proposals             a page of one's own, by status (?status=)
+//! GET    /v1/orgs/<org>/proposals/count       how many of one's own, by status (?status=)
+//!
+//! GET    /v1/orgs/<org>/review                a page of one's review (?shelf=&importance=)
+//! GET    /v1/orgs/<org>/review/counts         its counts by importance (?shelf=)
+//! GET    /v1/orgs/<org>/feed                  a page of the org's feed (?kind=&leads=&importance=)
+//! GET    /v1/orgs/<org>/feed/counts           its counts by importance (?kind=&leads=)
+//! GET    /v1/orgs/<org>/activities/<id>       one activity
+//! POST   /v1/orgs/<org>/activities/<id>/settle  settle it                     (its lead's owner)
+//! POST   /v1/orgs/<org>/activities/<id>/snooze  snooze it                     (its lead's owner)
+//! POST   /v1/orgs/<org>/activities/<id>/wake    wake it                       (its lead's owner)
+//! PUT    /v1/orgs/<org>/activities/<id>/importance  set how much it matters     (its lead's owner)
+//! PUT    /v1/orgs/<org>/activities/<id>/tags    set its tags                  (its lead's owner)
+//! GET    /v1/orgs/<org>/activities/<id>/raw     its Apify item, as collected
+//! POST   /v1/orgs/<org>/activities/cards        activities as the review shows them
+//!
+//! GET    /v1/orgs/<org>/activities/<id>/engagements  one's engagements on it
+//! POST   /v1/orgs/<org>/activities/<id>/engagements  record one made by hand
+//! GET    /v1/orgs/<org>/activities/<id>/responses    the responses to one's comments on it
+//! POST   /v1/orgs/<org>/engaged               record one, by LinkedIn's id (the extension)
+//! POST   /v1/orgs/<org>/engaged/comments      the activities one's comments are on
+//! DELETE /v1/orgs/<org>/engagements/<id>      delete one recorded by mistake  (its member)
+//! POST   /v1/orgs/<org>/responses             record a response, from a notification
+//! POST   /v1/orgs/<org>/responses/shown       complete replies a post's page shows
+//! GET    /v1/orgs/<org>/leads/<id>/past       what came of earlier proposals for a lead
+//!
+//! POST   /v1/orgs/<org>/activities/<id>/schedules  schedule an engagement     (its lead's owner)
+//! GET    /v1/orgs/<org>/activities/<id>/schedules  one's schedules of its proposal
+//! GET    /v1/orgs/<org>/schedules             a page of one's own, by status (?status=)
+//! GET    /v1/orgs/<org>/schedules/count       how many of one's own, by status (?status=)
+//! POST   /v1/orgs/<org>/schedules/<id>/retry  send a failed one again           (its member)
+//! POST   /v1/orgs/<org>/schedules/<id>/cancel cancel one still waiting          (its member)
+//! GET    /v1/orgs/<org>/publora/connections   the LinkedIn accounts to send as
+//!
+//! POST   /v1/orgs/<org>/profile-views         record the views of one's profile a page shows
+//! POST   /v1/orgs/<org>/profile-views/viewers the leads among a page's viewers, with views
+//! GET    /v1/orgs/<org>/profile-views         the leads who viewed one's profile (?since=)
+//! GET    /v1/orgs/<org>/refs                  its refs
+//! POST   /v1/orgs/<org>/refs                  save a post as a ref
+//! POST   /v1/orgs/<org>/refs/among            the refs among a page's posts
+//! PUT    /v1/orgs/<org>/refs/<id>/note        note a ref
+//! DELETE /v1/orgs/<org>/refs/<id>             forget a ref
+//!
+//! GET    /v1/orgs/<org>/chats                 one's chats
+//! POST   /v1/orgs/<org>/chats                 start one
+//! GET    /v1/orgs/<org>/chats/<id>            one, with its messages             (its member)
+//! DELETE /v1/orgs/<org>/chats/<id>            delete one                         (its member)
+//! PUT    /v1/orgs/<org>/chats/<id>/session    the session a desktop answers it in (its member)
+//! POST   /v1/orgs/<org>/chats/<id>/messages   add a message                      (its member)
+//! POST   /v1/orgs/<org>/chats/<id>/tools      a tool call the agent made         (its member)
+//! PUT    /v1/orgs/<org>/messages/<id>/tool    end a tool call                    (its member)
+//! GET    /v1/orgs/<org>/images/<id>           an image sent with a message       (its member)
+//! GET    /v1/orgs/<org>/knowledge             one's files and links
+//! PUT    /v1/orgs/<org>/files                 upload a file
+//! GET    /v1/orgs/<org>/files                 one, its bytes (?name=)
+//! DELETE /v1/orgs/<org>/files                 forget one (?name=)
+//! POST   /v1/orgs/<org>/links                 save a page linked to
+//! GET    /v1/orgs/<org>/links/<id>/body       its saved page
+//! DELETE /v1/orgs/<org>/links/<id>            forget one
+//!
+//! GET    /v1/orgs/<org>/settings              its settings, its secrets' hints
+//! PUT    /v1/orgs/<org>/settings              change them                        (admins)
+//! PUT    /v1/orgs/<org>/secrets/<name>        set a secret                       (admins)
+//! DELETE /v1/orgs/<org>/secrets/<name>        clear one                          (admins)
+//! GET    /v1/orgs/<org>/secrets/apify-token   the Apify token, for a collection
+//! GET    /v1/orgs/<org>/me/settings           one's own settings in it
+//! PUT    /v1/orgs/<org>/me/settings           change them
+//!
+//! GET    /v1/orgs/<org>/analytics/engagement  one's own leads' (?since=)
+//! GET    /v1/orgs/<org>/analytics/costs       its charges and returns by day (?since=&offset=)
+//! GET    /v1/orgs/<org>/analytics/coverage    its runs and checks by tier (?since=)
+//! GET    /v1/orgs/<org>/analytics/usage       its runs' spending and research (?since=)
+//! POST   /v1/orgs/<org>/researches            record a research one ran
+//!
+//! POST   /v1/orgs/<org>/imports               start or resume one's import from a device
+//! GET    /v1/orgs/<org>/imports/<id>          how far it got                    (its member)
+//! POST   /v1/orgs/<org>/imports/<id>/rows     land a chunk of a table's rows    (its member)
+//! POST   /v1/orgs/<org>/imports/<id>/check    which of a table's rows are missing (its member)
+//! PUT    /v1/orgs/<org>/imports/<id>/settings fill what is not set yet          (its member)
+//! POST   /v1/orgs/<org>/imports/<id>/finish   it is verified: done              (its member)
+//! ```
+
+use worker::Method;
+
+/// An action of the API, with the ids its path names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Route<'a> {
+    LookUpInvitation,
+    CreateAccount,
+    SignIn,
+    Sessions,
+    SignOut,
+    EndSession(&'a str),
+    Me,
+    ChangePassword,
+
+    CreateOrg,
+    Orgs,
+    JoinOrg,
+    Org(&'a str),
+    Changes(&'a str),
+    Members(&'a str),
+    SetRole { org: &'a str, user: &'a str },
+    RemoveMember { org: &'a str, user: &'a str },
+    Invite(&'a str),
+    Invitations(&'a str),
+    Revoke { org: &'a str, invitation: &'a str },
+
+    Chats(&'a str),
+    StartChat(&'a str),
+    Chat { org: &'a str, chat: &'a str },
+    DeleteChat { org: &'a str, chat: &'a str },
+    ChatSession { org: &'a str, chat: &'a str },
+    AddMessage { org: &'a str, chat: &'a str },
+    CallTool { org: &'a str, chat: &'a str },
+    EndTool { org: &'a str, message: &'a str },
+    Image { org: &'a str, image: &'a str },
+    Knowledge(&'a str),
+    PutFile(&'a str),
+    File(&'a str),
+    RemoveFile(&'a str),
+    SaveLink(&'a str),
+    LinkBody { org: &'a str, link: &'a str },
+    RemoveLink { org: &'a str, link: &'a str },
+
+    Leads(&'a str),
+    AllLeads(&'a str),
+    AddLeads(&'a str),
+    FindLead(&'a str),
+    RemoveLeads(&'a str),
+    AssignLeads(&'a str),
+    Lead { org: &'a str, lead: &'a str },
+    Notes { org: &'a str, lead: &'a str },
+    AddNote { org: &'a str, lead: &'a str },
+    UpdateNote { org: &'a str, note: &'a str },
+    RemoveNote { org: &'a str, note: &'a str },
+    Blacklist(&'a str),
+    AddToBlacklist(&'a str),
+    RemoveFromBlacklist(&'a str),
+    Tags(&'a str),
+    AddTag(&'a str),
+    RankTags(&'a str),
+    UpdateTag { org: &'a str, tag: &'a str },
+    RemoveTag { org: &'a str, tag: &'a str },
+
+    Runs(&'a str),
+    StartRun(&'a str),
+    Candidates(&'a str),
+    Run { org: &'a str, run: &'a str },
+    FinishRun { org: &'a str, run: &'a str },
+    Scrapes { org: &'a str, run: &'a str },
+    StartScrape { org: &'a str, run: &'a str },
+    OnApify { org: &'a str, scrape: &'a str },
+    FailScrape { org: &'a str, scrape: &'a str },
+    ScrapeResults { org: &'a str, scrape: &'a str },
+    LeadActivities { org: &'a str, lead: &'a str },
+
+    LeaseProposal(&'a str),
+    Proposal { org: &'a str, proposal: &'a str },
+    AnswerProposal { org: &'a str, proposal: &'a str },
+    FailProposal { org: &'a str, proposal: &'a str },
+    RetryProposal { org: &'a str, proposal: &'a str },
+    ReviseProposal { org: &'a str, proposal: &'a str },
+    SuggestProposal { org: &'a str, proposal: &'a str },
+    Transcript { org: &'a str, proposal: &'a str },
+    Proposals(&'a str),
+    ProposalCount(&'a str),
+
+    Review(&'a str),
+    ReviewCounts(&'a str),
+    Feed(&'a str),
+    FeedCounts(&'a str),
+    Activity { org: &'a str, activity: &'a str },
+    Cards(&'a str),
+    SetImportance { org: &'a str, activity: &'a str },
+    SetTags { org: &'a str, activity: &'a str },
+    Raw { org: &'a str, activity: &'a str },
+    Settle { org: &'a str, activity: &'a str },
+    Snooze { org: &'a str, activity: &'a str },
+    Wake { org: &'a str, activity: &'a str },
+
+    Engagements { org: &'a str, activity: &'a str },
+    RecordEngagement { org: &'a str, activity: &'a str },
+    Responses { org: &'a str, activity: &'a str },
+    Engaged(&'a str),
+    EngagedComments(&'a str),
+    DeleteEngagement { org: &'a str, engagement: &'a str },
+    Respond(&'a str),
+    ShownReplies(&'a str),
+    Past { org: &'a str, lead: &'a str },
+
+    ScheduleEngagement { org: &'a str, activity: &'a str },
+    ActivitySchedules { org: &'a str, activity: &'a str },
+    Schedules(&'a str),
+    ScheduleCount(&'a str),
+    RetrySchedule { org: &'a str, schedule: &'a str },
+    CancelSchedule { org: &'a str, schedule: &'a str },
+    PubloraConnections(&'a str),
+
+    RecordViews(&'a str),
+    Viewers(&'a str),
+    Views(&'a str),
+    Refs(&'a str),
+    SaveRef(&'a str),
+    RefsAmong(&'a str),
+    NoteRef { org: &'a str, saved: &'a str },
+    RemoveRef { org: &'a str, saved: &'a str },
+
+    OrgSettings(&'a str),
+    SetOrgSettings(&'a str),
+    SetSecret { org: &'a str, secret: &'a str },
+    ClearSecret { org: &'a str, secret: &'a str },
+    RevealSecret { org: &'a str, secret: &'a str },
+    MemberSettings(&'a str),
+    SetMemberSettings(&'a str),
+
+    Analytics { org: &'a str, view: View },
+    Research(&'a str),
+
+    StartImport(&'a str),
+    Import { org: &'a str, import: &'a str },
+    ImportRows { org: &'a str, import: &'a str },
+    CheckImport { org: &'a str, import: &'a str },
+    ImportSettings { org: &'a str, import: &'a str },
+    FinishImport { org: &'a str, import: &'a str },
+}
+
+/// Which facts an analytics route serves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    Engagement,
+    Costs,
+    Coverage,
+    Usage,
+}
+
+/// Where a request goes: an action, or why none.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Routed<'a> {
+    To(Route<'a>),
+    /// The path exists, but not with this method: `GET /v1/accounts` → 405.
+    MethodNotAllowed,
+    /// No such path: `GET /v1/nope`, or `/v1/me/` with its trailing slash → 404.
+    NotFound,
+}
+
+/// Where `method` on `path` goes. `DELETE /v1/sessions/0d6b…` →
+/// `To(EndSession("0d6b…"))`; `PUT /v1/sessions` → `MethodNotAllowed`.
+pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
+    // "/v1/sessions/current" → ["v1", "sessions", "current"]. An empty segment (a doubled or
+    // trailing slash) is no id, so it matches no route.
+    let segments: Vec<&str> = path.split('/').skip(1).collect();
+    if segments.iter().any(|segment| segment.is_empty()) {
+        return Routed::NotFound;
+    }
+
+    let to = |routes: &[(Method, Route<'a>)]| -> Routed<'a> { pick(method, routes) };
+    match segments.as_slice() {
+        ["v1", "invitations", "lookup"] => to(&[(Method::Post, Route::LookUpInvitation)]),
+        ["v1", "accounts"] => to(&[(Method::Post, Route::CreateAccount)]),
+        ["v1", "sessions"] => to(&[
+            (Method::Post, Route::SignIn),
+            (Method::Get, Route::Sessions),
+        ]),
+        ["v1", "sessions", "current"] => to(&[(Method::Delete, Route::SignOut)]),
+        ["v1", "sessions", id] => to(&[(Method::Delete, Route::EndSession(id))]),
+        ["v1", "me"] => to(&[(Method::Get, Route::Me)]),
+        ["v1", "me", "password"] => to(&[(Method::Put, Route::ChangePassword)]),
+
+        ["v1", "orgs"] => to(&[(Method::Post, Route::CreateOrg), (Method::Get, Route::Orgs)]),
+        ["v1", "invitations", "accept"] => to(&[(Method::Post, Route::JoinOrg)]),
+        ["v1", "orgs", org] => to(&[(Method::Get, Route::Org(org))]),
+        ["v1", "orgs", org, "changes"] => to(&[(Method::Get, Route::Changes(org))]),
+        ["v1", "orgs", org, "members"] => to(&[(Method::Get, Route::Members(org))]),
+        ["v1", "orgs", org, "members", user] => to(&[
+            (Method::Put, Route::SetRole { org, user }),
+            (Method::Delete, Route::RemoveMember { org, user }),
+        ]),
+        ["v1", "orgs", org, "invitations"] => to(&[
+            (Method::Post, Route::Invite(org)),
+            (Method::Get, Route::Invitations(org)),
+        ]),
+        ["v1", "orgs", org, "invitations", invitation] => {
+            to(&[(Method::Delete, Route::Revoke { org, invitation })])
+        }
+
+        ["v1", "orgs", org, "chats"] => to(&[
+            (Method::Get, Route::Chats(org)),
+            (Method::Post, Route::StartChat(org)),
+        ]),
+        ["v1", "orgs", org, "chats", chat] => to(&[
+            (Method::Get, Route::Chat { org, chat }),
+            (Method::Delete, Route::DeleteChat { org, chat }),
+        ]),
+        ["v1", "orgs", org, "chats", chat, "session"] => {
+            to(&[(Method::Put, Route::ChatSession { org, chat })])
+        }
+        ["v1", "orgs", org, "chats", chat, "messages"] => {
+            to(&[(Method::Post, Route::AddMessage { org, chat })])
+        }
+        ["v1", "orgs", org, "chats", chat, "tools"] => {
+            to(&[(Method::Post, Route::CallTool { org, chat })])
+        }
+        ["v1", "orgs", org, "messages", message, "tool"] => {
+            to(&[(Method::Put, Route::EndTool { org, message })])
+        }
+        ["v1", "orgs", org, "images", image] => to(&[(Method::Get, Route::Image { org, image })]),
+        ["v1", "orgs", org, "knowledge"] => to(&[(Method::Get, Route::Knowledge(org))]),
+        ["v1", "orgs", org, "files"] => to(&[
+            (Method::Put, Route::PutFile(org)),
+            (Method::Get, Route::File(org)),
+            (Method::Delete, Route::RemoveFile(org)),
+        ]),
+        ["v1", "orgs", org, "links"] => to(&[(Method::Post, Route::SaveLink(org))]),
+        ["v1", "orgs", org, "links", link, "body"] => {
+            to(&[(Method::Get, Route::LinkBody { org, link })])
+        }
+        ["v1", "orgs", org, "links", link] => {
+            to(&[(Method::Delete, Route::RemoveLink { org, link })])
+        }
+        ["v1", "orgs", org, "leads"] => to(&[
+            (Method::Get, Route::Leads(org)),
+            (Method::Post, Route::AddLeads(org)),
+        ]),
+        // Before `leads/<id>`: no lead's id is "find" or "remove".
+        ["v1", "orgs", org, "leads", "find"] => to(&[(Method::Get, Route::FindLead(org))]),
+        ["v1", "orgs", org, "leads", "remove"] => to(&[(Method::Post, Route::RemoveLeads(org))]),
+        ["v1", "orgs", org, "leads", "owner"] => to(&[(Method::Put, Route::AssignLeads(org))]),
+        ["v1", "orgs", org, "leads", "all"] => to(&[(Method::Get, Route::AllLeads(org))]),
+        ["v1", "orgs", org, "leads", lead] => to(&[(Method::Get, Route::Lead { org, lead })]),
+        ["v1", "orgs", org, "leads", lead, "notes"] => to(&[
+            (Method::Get, Route::Notes { org, lead }),
+            (Method::Post, Route::AddNote { org, lead }),
+        ]),
+        ["v1", "orgs", org, "notes", note] => to(&[
+            (Method::Put, Route::UpdateNote { org, note }),
+            (Method::Delete, Route::RemoveNote { org, note }),
+        ]),
+        ["v1", "orgs", org, "blacklist"] => to(&[
+            (Method::Get, Route::Blacklist(org)),
+            (Method::Post, Route::AddToBlacklist(org)),
+            (Method::Delete, Route::RemoveFromBlacklist(org)),
+        ]),
+        ["v1", "orgs", org, "tags"] => to(&[
+            (Method::Get, Route::Tags(org)),
+            (Method::Post, Route::AddTag(org)),
+        ]),
+        // Before `tags/<id>`: no tag's id is "priority".
+        ["v1", "orgs", org, "tags", "priority"] => to(&[(Method::Put, Route::RankTags(org))]),
+        ["v1", "orgs", org, "tags", tag] => to(&[
+            (Method::Put, Route::UpdateTag { org, tag }),
+            (Method::Delete, Route::RemoveTag { org, tag }),
+        ]),
+        ["v1", "orgs", org, "leads", lead, "activities"] => {
+            to(&[(Method::Get, Route::LeadActivities { org, lead })])
+        }
+
+        ["v1", "orgs", org, "runs"] => to(&[
+            (Method::Get, Route::Runs(org)),
+            (Method::Post, Route::StartRun(org)),
+        ]),
+        // Before `runs/<id>`: no run's id is "candidates".
+        ["v1", "orgs", org, "runs", "candidates"] => to(&[(Method::Get, Route::Candidates(org))]),
+        ["v1", "orgs", org, "runs", run] => to(&[(Method::Get, Route::Run { org, run })]),
+        ["v1", "orgs", org, "runs", run, "finish"] => {
+            to(&[(Method::Post, Route::FinishRun { org, run })])
+        }
+        ["v1", "orgs", org, "runs", run, "scrapes"] => to(&[
+            (Method::Get, Route::Scrapes { org, run }),
+            (Method::Post, Route::StartScrape { org, run }),
+        ]),
+        ["v1", "orgs", org, "scrapes", scrape, "apify"] => {
+            to(&[(Method::Post, Route::OnApify { org, scrape })])
+        }
+        ["v1", "orgs", org, "scrapes", scrape, "fail"] => {
+            to(&[(Method::Post, Route::FailScrape { org, scrape })])
+        }
+        ["v1", "orgs", org, "scrapes", scrape, "results"] => {
+            to(&[(Method::Post, Route::ScrapeResults { org, scrape })])
+        }
+
+        ["v1", "orgs", org, "proposals"] => to(&[(Method::Get, Route::Proposals(org))]),
+        // Before `proposals/<id>`: no proposal's id is "lease" or "count".
+        ["v1", "orgs", org, "proposals", "lease"] => {
+            to(&[(Method::Post, Route::LeaseProposal(org))])
+        }
+        ["v1", "orgs", org, "proposals", "count"] => {
+            to(&[(Method::Get, Route::ProposalCount(org))])
+        }
+        ["v1", "orgs", org, "proposals", proposal] => {
+            to(&[(Method::Get, Route::Proposal { org, proposal })])
+        }
+        ["v1", "orgs", org, "proposals", proposal, "answer"] => {
+            to(&[(Method::Post, Route::AnswerProposal { org, proposal })])
+        }
+        ["v1", "orgs", org, "proposals", proposal, "fail"] => {
+            to(&[(Method::Post, Route::FailProposal { org, proposal })])
+        }
+        ["v1", "orgs", org, "proposals", proposal, "retry"] => {
+            to(&[(Method::Post, Route::RetryProposal { org, proposal })])
+        }
+        ["v1", "orgs", org, "proposals", proposal, "choices"] => {
+            to(&[(Method::Put, Route::ReviseProposal { org, proposal })])
+        }
+        ["v1", "orgs", org, "proposals", proposal, "suggestion"] => {
+            to(&[(Method::Put, Route::SuggestProposal { org, proposal })])
+        }
+        ["v1", "orgs", org, "proposals", proposal, "transcript"] => {
+            to(&[(Method::Get, Route::Transcript { org, proposal })])
+        }
+
+        ["v1", "orgs", org, "review"] => to(&[(Method::Get, Route::Review(org))]),
+        ["v1", "orgs", org, "review", "counts"] => to(&[(Method::Get, Route::ReviewCounts(org))]),
+        ["v1", "orgs", org, "feed"] => to(&[(Method::Get, Route::Feed(org))]),
+        ["v1", "orgs", org, "feed", "counts"] => to(&[(Method::Get, Route::FeedCounts(org))]),
+        ["v1", "orgs", org, "activities", "cards"] => to(&[(Method::Post, Route::Cards(org))]),
+        ["v1", "orgs", org, "activities", activity, "importance"] => {
+            to(&[(Method::Put, Route::SetImportance { org, activity })])
+        }
+        ["v1", "orgs", org, "activities", activity, "tags"] => {
+            to(&[(Method::Put, Route::SetTags { org, activity })])
+        }
+        ["v1", "orgs", org, "activities", activity, "raw"] => {
+            to(&[(Method::Get, Route::Raw { org, activity })])
+        }
+        ["v1", "orgs", org, "activities", activity] => {
+            to(&[(Method::Get, Route::Activity { org, activity })])
+        }
+        ["v1", "orgs", org, "activities", activity, "settle"] => {
+            to(&[(Method::Post, Route::Settle { org, activity })])
+        }
+        ["v1", "orgs", org, "activities", activity, "snooze"] => {
+            to(&[(Method::Post, Route::Snooze { org, activity })])
+        }
+        ["v1", "orgs", org, "activities", activity, "wake"] => {
+            to(&[(Method::Post, Route::Wake { org, activity })])
+        }
+
+        ["v1", "orgs", org, "activities", activity, "engagements"] => to(&[
+            (Method::Get, Route::Engagements { org, activity }),
+            (Method::Post, Route::RecordEngagement { org, activity }),
+        ]),
+        ["v1", "orgs", org, "activities", activity, "responses"] => {
+            to(&[(Method::Get, Route::Responses { org, activity })])
+        }
+        ["v1", "orgs", org, "engaged"] => to(&[(Method::Post, Route::Engaged(org))]),
+        ["v1", "orgs", org, "engaged", "comments"] => {
+            to(&[(Method::Post, Route::EngagedComments(org))])
+        }
+        ["v1", "orgs", org, "engagements", engagement] => {
+            to(&[(Method::Delete, Route::DeleteEngagement { org, engagement })])
+        }
+        ["v1", "orgs", org, "responses"] => to(&[(Method::Post, Route::Respond(org))]),
+        ["v1", "orgs", org, "responses", "shown"] => {
+            to(&[(Method::Post, Route::ShownReplies(org))])
+        }
+        ["v1", "orgs", org, "leads", lead, "past"] => {
+            to(&[(Method::Get, Route::Past { org, lead })])
+        }
+
+        ["v1", "orgs", org, "activities", activity, "schedules"] => to(&[
+            (Method::Post, Route::ScheduleEngagement { org, activity }),
+            (Method::Get, Route::ActivitySchedules { org, activity }),
+        ]),
+        ["v1", "orgs", org, "schedules"] => to(&[(Method::Get, Route::Schedules(org))]),
+        ["v1", "orgs", org, "schedules", "count"] => {
+            to(&[(Method::Get, Route::ScheduleCount(org))])
+        }
+        ["v1", "orgs", org, "schedules", schedule, "retry"] => {
+            to(&[(Method::Post, Route::RetrySchedule { org, schedule })])
+        }
+        ["v1", "orgs", org, "schedules", schedule, "cancel"] => {
+            to(&[(Method::Post, Route::CancelSchedule { org, schedule })])
+        }
+        ["v1", "orgs", org, "publora", "connections"] => {
+            to(&[(Method::Get, Route::PubloraConnections(org))])
+        }
+
+        ["v1", "orgs", org, "profile-views"] => to(&[
+            (Method::Post, Route::RecordViews(org)),
+            (Method::Get, Route::Views(org)),
+        ]),
+        ["v1", "orgs", org, "profile-views", "viewers"] => {
+            to(&[(Method::Post, Route::Viewers(org))])
+        }
+        ["v1", "orgs", org, "refs"] => to(&[
+            (Method::Get, Route::Refs(org)),
+            (Method::Post, Route::SaveRef(org)),
+        ]),
+        // Before `refs/<id>`: no ref's id is "among".
+        ["v1", "orgs", org, "refs", "among"] => to(&[(Method::Post, Route::RefsAmong(org))]),
+        ["v1", "orgs", org, "refs", saved] => {
+            to(&[(Method::Delete, Route::RemoveRef { org, saved })])
+        }
+        ["v1", "orgs", org, "refs", saved, "note"] => {
+            to(&[(Method::Put, Route::NoteRef { org, saved })])
+        }
+
+        ["v1", "orgs", org, "settings"] => to(&[
+            (Method::Get, Route::OrgSettings(org)),
+            (Method::Put, Route::SetOrgSettings(org)),
+        ]),
+        ["v1", "orgs", org, "secrets", secret] => to(&[
+            (Method::Put, Route::SetSecret { org, secret }),
+            (Method::Delete, Route::ClearSecret { org, secret }),
+            (Method::Get, Route::RevealSecret { org, secret }),
+        ]),
+        ["v1", "orgs", org, "me", "settings"] => to(&[
+            (Method::Get, Route::MemberSettings(org)),
+            (Method::Put, Route::SetMemberSettings(org)),
+        ]),
+
+        ["v1", "orgs", org, "analytics", view] => {
+            let view = match *view {
+                "engagement" => View::Engagement,
+                "costs" => View::Costs,
+                "coverage" => View::Coverage,
+                "usage" => View::Usage,
+                _ => return Routed::NotFound,
+            };
+            to(&[(Method::Get, Route::Analytics { org, view })])
+        }
+        ["v1", "orgs", org, "researches"] => to(&[(Method::Post, Route::Research(org))]),
+
+        ["v1", "orgs", org, "imports"] => to(&[(Method::Post, Route::StartImport(org))]),
+        ["v1", "orgs", org, "imports", import] => {
+            to(&[(Method::Get, Route::Import { org, import })])
+        }
+        ["v1", "orgs", org, "imports", import, "rows"] => {
+            to(&[(Method::Post, Route::ImportRows { org, import })])
+        }
+        ["v1", "orgs", org, "imports", import, "check"] => {
+            to(&[(Method::Post, Route::CheckImport { org, import })])
+        }
+        ["v1", "orgs", org, "imports", import, "settings"] => {
+            to(&[(Method::Put, Route::ImportSettings { org, import })])
+        }
+        ["v1", "orgs", org, "imports", import, "finish"] => {
+            to(&[(Method::Post, Route::FinishImport { org, import })])
+        }
+        _ => Routed::NotFound,
+    }
+}
+
+/// The org whose data `method` on `path` may change, which its members' desktops are told of
+/// once it did (src/object.rs): any request but a read on a path within an org. `None` for a
+/// read, and for what is no org's (signing in, creating an org). A read is a GET, or one of the
+/// POSTs that only read, taking a list too long for a query ([`READ_ONLY`]): telling the
+/// desktops of those would have each read again, and tell them again, without end.
+///
+/// | method | path                               | org      |
+/// | ------ | ---------------------------------- | -------- |
+/// | POST   | /v1/orgs/acme/leads                | `acme`   |
+/// | DELETE | /v1/orgs/acme/members/u            | `acme`   |
+/// | GET    | /v1/orgs/acme/leads                | none     |
+/// | POST   | /v1/orgs/acme/activities/cards     | none     |
+/// | POST   | /v1/orgs                           | none     |
+/// | POST   | /v1/sessions                       | none     |
+pub fn changes<'a>(method: &Method, path: &'a str) -> Option<&'a str> {
+    if *method == Method::Get || *method == Method::Head {
+        return None;
+    }
+    match path.split('/').skip(1).collect::<Vec<_>>().as_slice() {
+        ["v1", "orgs", _, rest @ ..] if READ_ONLY.iter().any(|read| reads(read, rest)) => None,
+        ["v1", "orgs", org, _, ..] if !org.is_empty() => Some(org),
+        _ => None,
+    }
+}
+
+/// The POSTs within an org that only read, by their path after `/v1/orgs/<org>/`; `*` is any
+/// one segment (an id). Leasing a proposal to write changes nothing a window shows, and its
+/// desktop asks again until none is left, which, told, every writer would.
+const READ_ONLY: [&[&str]; 6] = [
+    &["activities", "cards"],
+    &["proposals", "lease"],
+    &["refs", "among"],
+    &["engaged", "comments"],
+    &["profile-views", "viewers"],
+    &["imports", "*", "check"],
+];
+
+/// Whether `segments` are those of `pattern`, `*` matching any one.
+fn reads(pattern: &[&str], segments: &[&str]) -> bool {
+    pattern.len() == segments.len()
+        && pattern
+            .iter()
+            .zip(segments)
+            .all(|(expected, segment)| *expected == "*" || expected == segment)
+}
+
+/// The route of `routes` that takes `method`, else `MethodNotAllowed`: the path exists.
+fn pick<'a>(method: &Method, routes: &[(Method, Route<'a>)]) -> Routed<'a> {
+    routes
+        .iter()
+        .find(|(taken, _)| taken == method)
+        .map_or(Routed::MethodNotAllowed, |(_, route)| {
+            Routed::To(route.clone())
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn routes_each_action() {
+        let cases = [
+            (
+                Method::Post,
+                "/v1/invitations/lookup",
+                Route::LookUpInvitation,
+            ),
+            (Method::Post, "/v1/accounts", Route::CreateAccount),
+            (Method::Post, "/v1/sessions", Route::SignIn),
+            (Method::Get, "/v1/sessions", Route::Sessions),
+            (Method::Delete, "/v1/sessions/current", Route::SignOut),
+            (Method::Delete, "/v1/sessions/abc", Route::EndSession("abc")),
+            (Method::Get, "/v1/me", Route::Me),
+            (Method::Put, "/v1/me/password", Route::ChangePassword),
+            (Method::Post, "/v1/orgs", Route::CreateOrg),
+            (Method::Get, "/v1/orgs", Route::Orgs),
+            (Method::Post, "/v1/invitations/accept", Route::JoinOrg),
+            (Method::Get, "/v1/orgs/o", Route::Org("o")),
+            (Method::Get, "/v1/orgs/o/changes", Route::Changes("o")),
+            (Method::Get, "/v1/orgs/o/members", Route::Members("o")),
+            (
+                Method::Put,
+                "/v1/orgs/o/members/u",
+                Route::SetRole {
+                    org: "o",
+                    user: "u",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/members/u",
+                Route::RemoveMember {
+                    org: "o",
+                    user: "u",
+                },
+            ),
+            (Method::Post, "/v1/orgs/o/invitations", Route::Invite("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/invitations",
+                Route::Invitations("o"),
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/invitations/i",
+                Route::Revoke {
+                    org: "o",
+                    invitation: "i",
+                },
+            ),
+            (Method::Get, "/v1/orgs/o/chats", Route::Chats("o")),
+            (Method::Post, "/v1/orgs/o/chats", Route::StartChat("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/chats/c",
+                Route::Chat {
+                    org: "o",
+                    chat: "c",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/chats/c",
+                Route::DeleteChat {
+                    org: "o",
+                    chat: "c",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/chats/c/session",
+                Route::ChatSession {
+                    org: "o",
+                    chat: "c",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/chats/c/messages",
+                Route::AddMessage {
+                    org: "o",
+                    chat: "c",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/chats/c/tools",
+                Route::CallTool {
+                    org: "o",
+                    chat: "c",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/messages/m/tool",
+                Route::EndTool {
+                    org: "o",
+                    message: "m",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/images/i",
+                Route::Image {
+                    org: "o",
+                    image: "i",
+                },
+            ),
+            (Method::Get, "/v1/orgs/o/knowledge", Route::Knowledge("o")),
+            (Method::Put, "/v1/orgs/o/files", Route::PutFile("o")),
+            (Method::Get, "/v1/orgs/o/files", Route::File("o")),
+            (Method::Delete, "/v1/orgs/o/files", Route::RemoveFile("o")),
+            (Method::Post, "/v1/orgs/o/links", Route::SaveLink("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/links/l/body",
+                Route::LinkBody {
+                    org: "o",
+                    link: "l",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/links/l",
+                Route::RemoveLink {
+                    org: "o",
+                    link: "l",
+                },
+            ),
+            (Method::Get, "/v1/orgs/o/leads", Route::Leads("o")),
+            (Method::Get, "/v1/orgs/o/leads/all", Route::AllLeads("o")),
+            (Method::Post, "/v1/orgs/o/leads", Route::AddLeads("o")),
+            (Method::Get, "/v1/orgs/o/leads/find", Route::FindLead("o")),
+            (
+                Method::Post,
+                "/v1/orgs/o/leads/remove",
+                Route::RemoveLeads("o"),
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/leads/owner",
+                Route::AssignLeads("o"),
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/leads/l",
+                Route::Lead {
+                    org: "o",
+                    lead: "l",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/leads/l/notes",
+                Route::Notes {
+                    org: "o",
+                    lead: "l",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/leads/l/notes",
+                Route::AddNote {
+                    org: "o",
+                    lead: "l",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/notes/n",
+                Route::UpdateNote {
+                    org: "o",
+                    note: "n",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/notes/n",
+                Route::RemoveNote {
+                    org: "o",
+                    note: "n",
+                },
+            ),
+            (Method::Get, "/v1/orgs/o/blacklist", Route::Blacklist("o")),
+            (
+                Method::Post,
+                "/v1/orgs/o/blacklist",
+                Route::AddToBlacklist("o"),
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/blacklist",
+                Route::RemoveFromBlacklist("o"),
+            ),
+            (Method::Get, "/v1/orgs/o/tags", Route::Tags("o")),
+            (Method::Post, "/v1/orgs/o/tags", Route::AddTag("o")),
+            (
+                Method::Put,
+                "/v1/orgs/o/tags/priority",
+                Route::RankTags("o"),
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/tags/t",
+                Route::UpdateTag { org: "o", tag: "t" },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/tags/t",
+                Route::RemoveTag { org: "o", tag: "t" },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/leads/l/activities",
+                Route::LeadActivities {
+                    org: "o",
+                    lead: "l",
+                },
+            ),
+            (Method::Get, "/v1/orgs/o/runs", Route::Runs("o")),
+            (Method::Post, "/v1/orgs/o/runs", Route::StartRun("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/runs/candidates",
+                Route::Candidates("o"),
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/runs/r",
+                Route::Run { org: "o", run: "r" },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/runs/r/finish",
+                Route::FinishRun { org: "o", run: "r" },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/runs/r/scrapes",
+                Route::Scrapes { org: "o", run: "r" },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/runs/r/scrapes",
+                Route::StartScrape { org: "o", run: "r" },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/scrapes/s/apify",
+                Route::OnApify {
+                    org: "o",
+                    scrape: "s",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/scrapes/s/fail",
+                Route::FailScrape {
+                    org: "o",
+                    scrape: "s",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/scrapes/s/results",
+                Route::ScrapeResults {
+                    org: "o",
+                    scrape: "s",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/proposals/lease",
+                Route::LeaseProposal("o"),
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/proposals/p",
+                Route::Proposal {
+                    org: "o",
+                    proposal: "p",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/proposals/p/answer",
+                Route::AnswerProposal {
+                    org: "o",
+                    proposal: "p",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/proposals/p/fail",
+                Route::FailProposal {
+                    org: "o",
+                    proposal: "p",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/proposals/p/retry",
+                Route::RetryProposal {
+                    org: "o",
+                    proposal: "p",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/proposals/p/choices",
+                Route::ReviseProposal {
+                    org: "o",
+                    proposal: "p",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/proposals/p/suggestion",
+                Route::SuggestProposal {
+                    org: "o",
+                    proposal: "p",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/proposals/p/transcript",
+                Route::Transcript {
+                    org: "o",
+                    proposal: "p",
+                },
+            ),
+            (Method::Get, "/v1/orgs/o/proposals", Route::Proposals("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/proposals/count",
+                Route::ProposalCount("o"),
+            ),
+            (Method::Get, "/v1/orgs/o/review", Route::Review("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/review/counts",
+                Route::ReviewCounts("o"),
+            ),
+            (Method::Get, "/v1/orgs/o/feed", Route::Feed("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/feed/counts",
+                Route::FeedCounts("o"),
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/activities/a",
+                Route::Activity {
+                    org: "o",
+                    activity: "a",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/activities/cards",
+                Route::Cards("o"),
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/activities/a/importance",
+                Route::SetImportance {
+                    org: "o",
+                    activity: "a",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/activities/a/tags",
+                Route::SetTags {
+                    org: "o",
+                    activity: "a",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/activities/a/raw",
+                Route::Raw {
+                    org: "o",
+                    activity: "a",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/activities/a/settle",
+                Route::Settle {
+                    org: "o",
+                    activity: "a",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/activities/a/snooze",
+                Route::Snooze {
+                    org: "o",
+                    activity: "a",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/activities/a/wake",
+                Route::Wake {
+                    org: "o",
+                    activity: "a",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/activities/a/engagements",
+                Route::Engagements {
+                    org: "o",
+                    activity: "a",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/activities/a/engagements",
+                Route::RecordEngagement {
+                    org: "o",
+                    activity: "a",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/activities/a/responses",
+                Route::Responses {
+                    org: "o",
+                    activity: "a",
+                },
+            ),
+            (Method::Post, "/v1/orgs/o/engaged", Route::Engaged("o")),
+            (
+                Method::Post,
+                "/v1/orgs/o/engaged/comments",
+                Route::EngagedComments("o"),
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/engagements/e",
+                Route::DeleteEngagement {
+                    org: "o",
+                    engagement: "e",
+                },
+            ),
+            (Method::Post, "/v1/orgs/o/responses", Route::Respond("o")),
+            (
+                Method::Post,
+                "/v1/orgs/o/responses/shown",
+                Route::ShownReplies("o"),
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/leads/l/past",
+                Route::Past {
+                    org: "o",
+                    lead: "l",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/profile-views",
+                Route::RecordViews("o"),
+            ),
+            (Method::Get, "/v1/orgs/o/profile-views", Route::Views("o")),
+            (
+                Method::Post,
+                "/v1/orgs/o/profile-views/viewers",
+                Route::Viewers("o"),
+            ),
+            (Method::Get, "/v1/orgs/o/refs", Route::Refs("o")),
+            (Method::Post, "/v1/orgs/o/refs", Route::SaveRef("o")),
+            (Method::Post, "/v1/orgs/o/refs/among", Route::RefsAmong("o")),
+            (
+                Method::Put,
+                "/v1/orgs/o/refs/r/note",
+                Route::NoteRef {
+                    org: "o",
+                    saved: "r",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/refs/r",
+                Route::RemoveRef {
+                    org: "o",
+                    saved: "r",
+                },
+            ),
+            (Method::Get, "/v1/orgs/o/settings", Route::OrgSettings("o")),
+            (
+                Method::Put,
+                "/v1/orgs/o/settings",
+                Route::SetOrgSettings("o"),
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/secrets/s",
+                Route::SetSecret {
+                    org: "o",
+                    secret: "s",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/secrets/s",
+                Route::ClearSecret {
+                    org: "o",
+                    secret: "s",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/secrets/s",
+                Route::RevealSecret {
+                    org: "o",
+                    secret: "s",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/me/settings",
+                Route::MemberSettings("o"),
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/me/settings",
+                Route::SetMemberSettings("o"),
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/analytics/engagement",
+                Route::Analytics {
+                    org: "o",
+                    view: View::Engagement,
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/analytics/costs",
+                Route::Analytics {
+                    org: "o",
+                    view: View::Costs,
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/analytics/coverage",
+                Route::Analytics {
+                    org: "o",
+                    view: View::Coverage,
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/analytics/usage",
+                Route::Analytics {
+                    org: "o",
+                    view: View::Usage,
+                },
+            ),
+            (Method::Post, "/v1/orgs/o/researches", Route::Research("o")),
+            (
+                Method::Post,
+                "/v1/orgs/o/activities/a/schedules",
+                Route::ScheduleEngagement {
+                    org: "o",
+                    activity: "a",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/activities/a/schedules",
+                Route::ActivitySchedules {
+                    org: "o",
+                    activity: "a",
+                },
+            ),
+            (Method::Get, "/v1/orgs/o/schedules", Route::Schedules("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/schedules/count",
+                Route::ScheduleCount("o"),
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/schedules/s/retry",
+                Route::RetrySchedule {
+                    org: "o",
+                    schedule: "s",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/schedules/s/cancel",
+                Route::CancelSchedule {
+                    org: "o",
+                    schedule: "s",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/publora/connections",
+                Route::PubloraConnections("o"),
+            ),
+            (Method::Post, "/v1/orgs/o/imports", Route::StartImport("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/imports/i",
+                Route::Import {
+                    org: "o",
+                    import: "i",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/imports/i/rows",
+                Route::ImportRows {
+                    org: "o",
+                    import: "i",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/imports/i/check",
+                Route::CheckImport {
+                    org: "o",
+                    import: "i",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/imports/i/settings",
+                Route::ImportSettings {
+                    org: "o",
+                    import: "i",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/imports/i/finish",
+                Route::FinishImport {
+                    org: "o",
+                    import: "i",
+                },
+            ),
+        ];
+
+        for (method, path, expected) in cases {
+            assert_eq!(
+                route(&method, path),
+                Routed::To(expected),
+                "{method:?} {path}"
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_a_method_its_path_does_not_take() {
+        for (method, path) in [
+            (Method::Get, "/v1/accounts"),
+            (Method::Put, "/v1/sessions"),
+            (Method::Get, "/v1/sessions/abc"),
+            (Method::Delete, "/v1/orgs"),
+            (Method::Get, "/v1/invitations/accept"),
+            (Method::Delete, "/v1/orgs/o"),
+            (Method::Get, "/v1/orgs/o/members/u"),
+            (Method::Get, "/v1/orgs/o/invitations/i"),
+            (Method::Delete, "/v1/orgs/o/leads/l"),
+            (Method::Get, "/v1/orgs/o/leads/remove"),
+            (Method::Get, "/v1/orgs/o/tags/priority"),
+            (Method::Get, "/v1/orgs/o/notes/n"),
+            (Method::Get, "/v1/orgs/o/proposals/lease"),
+            (Method::Delete, "/v1/orgs/o/proposals/p"),
+            (Method::Post, "/v1/orgs/o/schedules"),
+            (Method::Get, "/v1/orgs/o/schedules/s/cancel"),
+        ] {
+            assert_eq!(
+                route(&method, path),
+                Routed::MethodNotAllowed,
+                "{method:?} {path}"
+            );
+        }
+    }
+
+    #[test]
+    fn tells_which_org_a_request_may_change() {
+        let changes = |method: Method, path| super::changes(&method, path);
+
+        assert_eq!(changes(Method::Post, "/v1/orgs/acme/leads"), Some("acme"));
+        assert_eq!(
+            changes(Method::Delete, "/v1/orgs/acme/members/u"),
+            Some("acme")
+        );
+        assert_eq!(
+            changes(Method::Put, "/v1/orgs/acme/me/settings"),
+            Some("acme")
+        );
+        assert_eq!(changes(Method::Get, "/v1/orgs/acme/leads"), None);
+        assert_eq!(
+            changes(Method::Post, "/v1/orgs/acme/activities/cards"),
+            None
+        );
+        assert_eq!(changes(Method::Post, "/v1/orgs/acme/refs/among"), None);
+        assert_eq!(changes(Method::Post, "/v1/orgs/acme/imports/i/check"), None);
+        assert_eq!(
+            changes(Method::Post, "/v1/orgs/acme/imports/i/rows"),
+            Some("acme")
+        );
+        assert_eq!(changes(Method::Post, "/v1/orgs"), None);
+        assert_eq!(changes(Method::Post, "/v1/orgs/acme"), None);
+        assert_eq!(changes(Method::Post, "/v1/orgs//leads"), None);
+        assert_eq!(changes(Method::Post, "/v1/sessions"), None);
+    }
+
+    #[test]
+    fn finds_nothing_at_other_paths() {
+        for path in [
+            "/",
+            "/v1",
+            "/v1/me/",
+            "/v1//me",
+            "/v1/sessions/",
+            "/v1/orgs//members",
+            "/v1/orgs/o/notes",
+            "/v1/orgs/o/leads/l/notes/n",
+            "/v1/invitations",
+            "/v1/orgs/o/analytics/profit",
+            "/v1/orgs/o/schedules/s",
+            "/v2/me",
+            "/health",
+        ] {
+            assert_eq!(route(&Method::Get, path), Routed::NotFound, "{path}");
+        }
+    }
+}

@@ -186,7 +186,7 @@ mod tests {
     }
 
     fn dev_build() -> Value {
-        json!({ "command": "/repo/desktop/src-tauri/target/debug/xsocial", "args": ["--mcp"] })
+        json!({ "command": "/repo/target/debug/xsocial", "args": ["--mcp"] })
     }
 
     #[test]

@@ -1,0 +1,652 @@
+//! Schedules (routes.rs): what a member chose to send through Publora on their leads' activities,
+//! each part in its own slot of their paced queue, and what the app plans on its own once a
+//! proposal is written (auto-react, auto-repost). Every route enters the org first (orgs.rs,
+//! `enter`): a 404 for anyone outside it. Each member's schedules are their own, sent on their
+//! LinkedIn account; only a lead's owner schedules on its activities. The rules are
+//! packages/core's (`pacing`, `schedules`), the same as the desktop's (its state.rs,
+//! `schedule_engagement`), paced in the member's own time zone (their settings).
+//!
+//! ```text
+//! POST /v1/orgs/<org>/activities/<id>/schedules  { "reaction": "like", "repost": false, "comment": "Well said!" }
+//! POST /v1/orgs/<org>/activities/<id>/schedules?now=true   the same, sent at once ("Post now")
+//! GET  /v1/orgs/<org>/activities/<id>/schedules  one's schedules of its proposal
+//! GET  /v1/orgs/<org>/schedules?status=scheduled,sending&from=&limit=
+//! GET  /v1/orgs/<org>/schedules/count?status=failed           { "count": 1 }
+//! POST /v1/orgs/<org>/schedules/<id>/retry
+//! POST /v1/orgs/<org>/schedules/<id>/cancel
+//! GET  /v1/orgs/<org>/publora/connections        the LinkedIn accounts to send as
+//! ```
+//!
+//! The publisher (src/publisher.rs), run by the org's Durable Object, sends each part as it
+//! falls due; "Post now" sends through it at once.
+
+use std::collections::BTreeSet;
+use std::convert::Infallible;
+
+use chrono_tz::Tz;
+use serde::Serialize;
+use worker::{Request, Response};
+use xsocial_core::engagements::Content;
+use xsocial_core::pacing::{self, Day};
+use xsocial_core::proposals::{Part, Suggestion};
+use xsocial_core::publora::Connection;
+use xsocial_core::schedules::{Auto, Engage, Status, auto_parts};
+
+use crate::Call;
+use crate::http::{self, Refusal, sentence};
+use crate::models::activities::Activity;
+use crate::models::proposals::{Holding, Proposal};
+use crate::models::schedules::{NewSchedule, Queued, Schedule};
+use crate::models::settings::MemberSettings;
+use crate::orgs::{self, Entered};
+use crate::publisher::NotSent;
+use crate::publora::Publora;
+use crate::random;
+
+#[derive(Serialize)]
+struct Schedules {
+    schedules: Vec<Schedule>,
+}
+
+/// A page of schedules, with the activities they engage with, and where the next page starts.
+#[derive(Serialize)]
+struct Page {
+    schedules: Vec<Schedule>,
+    activities: Vec<Activity>,
+    next: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Count {
+    count: i64,
+}
+
+#[derive(Serialize)]
+struct Connections {
+    connections: Vec<Connection>,
+}
+
+/// `POST /v1/orgs/<org>/activities/<id>/schedules`: schedules the engagement the user chose for
+/// an activity of a lead they own ([`Engage`]): each part in its own slot of their paced queue,
+/// in the order they go out, on the first day its lead is under their daily limit, a random gap
+/// after the one before, in working hours in their time zone (`xsocial_core::pacing`). A part
+/// already waiting keeps its time. Answers the user's schedules of the activity's proposal.
+///
+/// With `?now=true` ("Post now"), every part skips the queue, the gap and working hours, and
+/// goes out on LinkedIn before this answers, in order, which needs Publora set up (a 409 until
+/// it is). A part Publora refuses fails its schedule, and is a 502 saying why.
+///
+/// A 400 for what cannot be sent (a reaction or repost on a lead's comment, an empty comment,
+/// nothing chosen), a 403 for another member's lead, a 404 for no such activity, and a 409 while
+/// the user has scheduling off, for an activity Claude has proposed nothing for yet, or for only
+/// what is waiting already.
+pub async fn schedule(
+    org: &str,
+    activity: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    let engage: Engage = http::body(request).await?;
+    let proposal = proposal_of(call, &entered, org, activity).await?;
+    let contents = engage
+        .contents(proposal.kind)
+        .map_err(|reason| Refusal::bad_request(sentence(reason)))?;
+    let settings = call.db.settings().member(org, &entered.user).await?;
+    if !settings.scheduling {
+        return Err(Refusal::new(
+            409,
+            "Scheduling is off: react, repost and comment on LinkedIn yourself, or turn \
+             scheduling on in Settings.",
+        ));
+    }
+    let now = http::query(request, "now")?.as_deref() == Some("true");
+    let publisher = call.publisher();
+    if now && publisher.account(org, &entered.user).await?.is_none() {
+        return Err(Refusal::new(
+            409,
+            "Set up publishing first: an admin saves the org's Publora key, and you choose your \
+             LinkedIn account, in Settings.",
+        ));
+    }
+    let planned = if now {
+        at_once(contents, call.now)?
+    } else {
+        plan(call, org, &entered.user, &proposal, &settings, contents).await?
+    };
+    let db = call.db;
+    let statements = planned
+        .iter()
+        .map(|planned| {
+            let new = planned.for_member(&entered.user, &proposal, call.now);
+            db.schedules().add(org, &new, None)
+        })
+        .collect::<worker::Result<Vec<_>>>()?;
+    let results = db.batch_results(statements).await?;
+    let mut scheduled = Vec::new();
+    for (planned, result) in planned.iter().zip(&results) {
+        if crate::models::changes(result)? > 0 {
+            scheduled.push(planned.id.as_str());
+        }
+    }
+    if scheduled.is_empty() {
+        return Err(Refusal::new(409, "All of it is scheduled already."));
+    }
+    if now {
+        // In order, stopping at the first Publora refuses. One the publisher took first, being
+        // due, is on its way anyway.
+        for id in scheduled {
+            match publisher.send(org, id, call.now).await {
+                Ok(()) | Err(NotSent::Taken | NotSent::NotSetUp) => {}
+                Err(NotSent::Failed(reason)) => {
+                    return Err(Refusal::new(
+                        502,
+                        format!("Could not publish it: {reason}."),
+                    ));
+                }
+                Err(NotSent::Broken(error)) => return Err(error.into()),
+            }
+        }
+    }
+    of_proposal(call, org, &entered.user, &proposal.id).await
+}
+
+/// `contents`, each to go out at once ("Post now"), skipping the queue: due `now`, each a
+/// millisecond after the one before, so they keep their order (the reaction, the repost, then
+/// the comment) wherever they are listed by when they are due.
+fn at_once(contents: Vec<Content>, now: i64) -> Result<Vec<Planned>, Refusal> {
+    contents
+        .into_iter()
+        .zip(now..)
+        .map(|(content, due_at)| {
+            Ok(Planned {
+                id: random::id()?,
+                content,
+                due_at,
+            })
+        })
+        .collect()
+}
+
+/// `GET /v1/orgs/<org>/activities/<id>/schedules`: the user's schedules of the activity's
+/// proposal, the earliest made first, finished ones included; none before Claude proposed for it.
+/// A 404 for no such activity.
+pub async fn of_activity(
+    org: &str,
+    activity: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    let found = call
+        .db
+        .activities()
+        .get(org, activity, call.now)
+        .await?
+        .ok_or_else(Refusal::not_found)?;
+    let Some(proposal) = call.db.proposals().for_activity(org, &found.id).await? else {
+        return Ok(http::json(
+            200,
+            &Schedules {
+                schedules: Vec::new(),
+            },
+        )?);
+    };
+    of_proposal(call, org, &entered.user, &proposal.id).await
+}
+
+/// `GET /v1/orgs/<org>/schedules?status=&from=&limit=`: a page of the user's schedules in any
+/// of `status` (comma-separated; `scheduled,sending` when none is), those still to go out
+/// soonest due first, the others latest changed first, with the activities they engage with.
+pub async fn list(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    let statuses = statuses(request)?;
+    let asked = http::page(request)?;
+    let page = call
+        .db
+        .schedules()
+        .page(
+            org,
+            &entered.user,
+            &statuses,
+            asked.from.as_deref(),
+            asked.limit,
+        )
+        .await?;
+    let ids: BTreeSet<&str> = page
+        .schedules
+        .iter()
+        .map(|schedule| schedule.activity_id.as_str())
+        .collect();
+    let ids = serde_json::to_string(&ids)
+        .map_err(|error| Refusal::internal(format!("a page's activities: {error}")))?;
+    let activities = call.db.activities().among(org, &ids, call.now).await?;
+    let page = Page {
+        schedules: page.schedules,
+        activities,
+        next: page.next,
+    };
+    Ok(http::json(200, &page)?)
+}
+
+/// `GET /v1/orgs/<org>/schedules/count?status=`: how many of the user's schedules are in any of
+/// `status`, as [`list`] reads it: `{ "count": 3 }`.
+pub async fn count(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    let statuses = statuses(request)?;
+    let count = call
+        .db
+        .schedules()
+        .count(org, &entered.user, &statuses)
+        .await?;
+    Ok(http::json(200, &Count { count })?)
+}
+
+/// `POST /v1/orgs/<org>/schedules/<id>/retry`: sends a failed schedule of the user's again: what
+/// it held is scheduled anew, due now, so it goes out next (paced as everything is). Answers
+/// the user's schedules of its proposal. A 404 for no such schedule of the user's, a 409 for one
+/// that did not fail, whose part is waiting again already, or that they made since.
+pub async fn retry(
+    org: &str,
+    id: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    let schedule = own(call, &entered, org, id).await?;
+    if schedule.status != Status::Failed {
+        return Err(Refusal::new(
+            409,
+            "Only a schedule that failed can be retried.",
+        ));
+    }
+    let again = random::id()?;
+    let retried = call
+        .db
+        .schedules()
+        .retry(org, &entered.user, id, &again, call.now, call.now)
+        .await?;
+    if !retried {
+        return Err(Refusal::new(
+            409,
+            "It is scheduled again already, or was made since.",
+        ));
+    }
+    of_proposal(call, org, &entered.user, &schedule.proposal_id).await
+}
+
+/// `POST /v1/orgs/<org>/schedules/<id>/cancel`: cancels a schedule of the user's still waiting:
+/// it will not go out. Answers the user's schedules of its proposal. A 404 for no such schedule
+/// of the user's, a 409 for one being sent or finished.
+pub async fn cancel(
+    org: &str,
+    id: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    let schedule = own(call, &entered, org, id).await?;
+    if !call
+        .db
+        .schedules()
+        .cancel(org, &entered.user, id, call.now)
+        .await?
+    {
+        return Err(Refusal::new(
+            409,
+            "Only a schedule still waiting can be cancelled.",
+        ));
+    }
+    of_proposal(call, org, &entered.user, &schedule.proposal_id).await
+}
+
+/// `GET /v1/orgs/<org>/publora/connections`: the LinkedIn accounts connected to the org's
+/// Publora account, for the user to choose the one their schedules go out as (Settings,
+/// `publoraPlatform`): `{ "connections": [{ "platformId": "linkedin-Tz9W5i6ZYG", … }] }`. A 409
+/// until an admin saves the org's Publora key; a 502 saying why when Publora refuses.
+pub async fn connections(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    orgs::enter(request, call, org).await?;
+    let Some(key) = call.publisher().key(org).await? else {
+        return Err(Refusal::new(
+            409,
+            "The org has no Publora key yet: an admin saves it in Settings.",
+        ));
+    };
+    let publora = Publora::new(&call.publora_url, key);
+    let connections = publora
+        .linkedin_connections()
+        .await
+        .map_err(|error| Refusal::new(502, sentence(&error.to_string())))?;
+    Ok(http::json(200, &Connections { connections })?)
+}
+
+// --- Planning, for the writer too -----------------------------------------------------------
+
+/// A part about to be scheduled: its id, what it sends and when it is due.
+pub struct Planned {
+    pub id: String,
+    pub content: Content,
+    pub due_at: i64,
+}
+
+impl Planned {
+    /// It, to schedule for `member` on `proposal`, at `now`.
+    pub fn for_member<'a>(
+        &'a self,
+        member: &'a str,
+        proposal: &'a Proposal,
+        now: i64,
+    ) -> NewSchedule<'a> {
+        NewSchedule {
+            id: &self.id,
+            member,
+            proposal: &proposal.id,
+            content: &self.content,
+            due_at: self.due_at,
+            now,
+        }
+    }
+}
+
+/// The parts the app plans on its own for `member`'s post just written for (`proposal`, with
+/// Claude's `suggestion`), as their settings allow ([`Auto`], [`auto_parts`]): the suggested
+/// reaction, and the repost when one is suggested and they have not reposted it yet; each in
+/// the next slot of their paced queue. None for a reply, or with both turned off. For the
+/// writer's batch, which schedules them as it answers (src/proposals.rs, `answer`), under its
+/// lease ([`Holding`]).
+pub async fn auto(
+    call: &Call<'_>,
+    org: &str,
+    member: &str,
+    proposal: &Proposal,
+    suggestion: Option<&Suggestion>,
+) -> Result<Vec<Planned>, Refusal> {
+    let settings = call.db.settings().member(org, member).await?;
+    let on = Auto::new(
+        settings.scheduling,
+        settings.auto_react,
+        settings.auto_repost,
+    );
+    let parts = auto_parts(suggestion, on);
+    let Some(suggestion) = suggestion.filter(|_| !parts.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let reposted = parts.contains(&Part::Repost)
+        && call
+            .db
+            .engagements()
+            .on_activity(org, member, &proposal.activity_id)
+            .await?
+            .iter()
+            .any(|engagement| engagement.content.part() == Part::Repost);
+    let contents: Vec<Content> = parts
+        .into_iter()
+        .filter_map(|part| match part {
+            Part::Reaction => Some(Content::Reaction {
+                reaction: suggestion.reaction,
+            }),
+            Part::Repost => (!reposted).then_some(Content::Repost),
+            Part::Comment => None,
+        })
+        .collect();
+    if contents.is_empty() {
+        return Ok(Vec::new());
+    }
+    plan(call, org, member, proposal, &settings, contents).await
+}
+
+/// The writer's guard for what [`auto`] planned: the statements adding them, which land only
+/// while it holds the proposal's lease, before the statement that marks it written.
+pub fn auto_statements(
+    call: &Call<'_>,
+    org: &str,
+    member: &str,
+    proposal: &Proposal,
+    planned: &[Planned],
+    holding: &Holding<'_>,
+) -> worker::Result<Vec<worker::D1PreparedStatement>> {
+    planned
+        .iter()
+        .map(|planned| {
+            call.db.schedules().add(
+                org,
+                &planned.for_member(member, proposal, call.now),
+                Some(holding),
+            )
+        })
+        .collect()
+}
+
+/// When each of `contents` of `member`'s `proposal` goes out, in order, each after the one
+/// before in their paced queue, as [`slots`] says.
+async fn plan(
+    call: &Call<'_>,
+    org: &str,
+    member: &str,
+    proposal: &Proposal,
+    settings: &MemberSettings,
+    contents: Vec<Content>,
+) -> Result<Vec<Planned>, Refusal> {
+    let zone = settings.zone();
+    let today = pacing::day_of(call.now, &zone);
+    let schedules = call.db.schedules();
+    let queue = Queue {
+        waiting: schedules.queue(org, member).await?,
+        made: schedules.made_since(org, member, today.start).await?,
+        proposal: &proposal.id,
+        lead: &proposal.lead_id,
+        limit: settings.daily_limit,
+    };
+    let mut randoms = Vec::with_capacity(contents.len());
+    for _ in &contents {
+        randoms.push(random::fraction()?);
+    }
+    let times = queue.slots(call.now, &randoms, &zone);
+    contents
+        .into_iter()
+        .zip(times)
+        .map(|(content, due_at)| {
+            Ok(Planned {
+                id: random::id()?,
+                content,
+                due_at,
+            })
+        })
+        .collect()
+}
+
+/// A member's queue as the pacing reads it, for one part after another of `proposal` of
+/// `lead`: what is waiting to go out, and what they made today, and the most proposals of one
+/// lead they let go out a day (`None` for no limit).
+struct Queue<'a> {
+    waiting: Vec<Queued>,
+    made: Vec<Queued>,
+    proposal: &'a str,
+    lead: &'a str,
+    limit: Option<u32>,
+}
+
+impl Queue<'_> {
+    /// When each next part goes out, one per random draw (0 to 1, how long its gap is), in
+    /// order: each in the paced queue after the one before (`xsocial_core::pacing::slot`), on
+    /// the first day its lead has had fewer than the limit of its other proposals go out or due.
+    ///
+    /// For example, at 12:00 with a like of John's due at 14:00 today and a gap of 10 minutes
+    /// (a draw of 0): 14:10, then 14:20. With a limit of 1 and another of Jane's posts liked
+    /// today, Jane's next go tomorrow from 9:00.
+    fn slots(&self, now: i64, randoms: &[f64], zone: &Tz) -> Vec<i64> {
+        let mut taken: Vec<i64> = Vec::with_capacity(randoms.len());
+        for random in randoms {
+            let latest_on = |day: Day| -> Result<Option<i64>, Infallible> {
+                let waiting = self.waiting.iter().map(|queued| queued.at);
+                Ok(waiting
+                    .chain(taken.iter().copied())
+                    .filter(|at| day.holds(*at))
+                    .max())
+            };
+            let used_on = |day: Day| -> Result<u32, Infallible> {
+                let others: BTreeSet<&str> = self
+                    .waiting
+                    .iter()
+                    .chain(&self.made)
+                    .filter(|queued| {
+                        queued.lead_id == self.lead
+                            && queued.proposal_id != self.proposal
+                            && day.holds(queued.at)
+                    })
+                    .map(|queued| queued.proposal_id.as_str())
+                    .collect();
+                Ok(u32::try_from(others.len()).unwrap_or(u32::MAX))
+            };
+            let Ok(at) = pacing::slot(now, *random, zone, self.limit, latest_on, used_on);
+            taken.push(at);
+        }
+        taken
+    }
+}
+
+// --- What the actions share -----------------------------------------------------------------
+
+/// The `?status=` asked for, comma-separated: `scheduled,sending` when none is; a 400 for a
+/// status that is not one.
+fn statuses(request: &Request) -> Result<Vec<Status>, Refusal> {
+    let Some(asked) = http::query(request, "status")? else {
+        return Ok(vec![Status::Scheduled, Status::Sending]);
+    };
+    asked
+        .split(',')
+        .map(str::trim)
+        .filter(|status| !status.is_empty())
+        .map(|status| {
+            serde_json::from_value(serde_json::Value::String(status.to_string()))
+                .map_err(|_| Refusal::bad_request(format!("No schedule is {status:?}.")))
+        })
+        .collect()
+}
+
+/// The proposal of the org's activity `activity`, of a lead the user owns: a 404 for no such
+/// activity, a 403 for another member's, a 409 before Claude proposed anything for it.
+async fn proposal_of(
+    call: &Call<'_>,
+    entered: &Entered,
+    org: &str,
+    activity: &str,
+) -> Result<Proposal, Refusal> {
+    let found = call
+        .db
+        .activities()
+        .get(org, activity, call.now)
+        .await?
+        .ok_or_else(Refusal::not_found)?;
+    if found.owner_id != entered.user {
+        return Err(Refusal::new(403, "This activity is another member's."));
+    }
+    call.db
+        .proposals()
+        .for_activity(org, &found.id)
+        .await?
+        .ok_or_else(|| Refusal::new(409, "Xsocial has not proposed anything for it yet."))
+}
+
+/// The user's schedule `id` in the org, or a 404: another member's is not theirs to see.
+async fn own(call: &Call<'_>, entered: &Entered, org: &str, id: &str) -> Result<Schedule, Refusal> {
+    call.db
+        .schedules()
+        .get(org, &entered.user, id)
+        .await?
+        .ok_or_else(Refusal::not_found)
+}
+
+/// The user's schedules of the org's proposal `proposal`, as the routes answer.
+async fn of_proposal(
+    call: &Call<'_>,
+    org: &str,
+    member: &str,
+    proposal: &str,
+) -> Result<Response, Refusal> {
+    let schedules = call
+        .db
+        .schedules()
+        .for_proposal(org, member, proposal)
+        .await?;
+    Ok(http::json(200, &Schedules { schedules })?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    // Cairo, three hours east of UTC in October, so local days differ from UTC's.
+    fn zone() -> Tz {
+        chrono_tz::Africa::Cairo
+    }
+
+    // 2026-10-`day` at `hour`:`minute` in Cairo, in milliseconds.
+    fn at(day: u32, hour: u32, minute: u32) -> i64 {
+        zone()
+            .with_ymd_and_hms(2026, 10, day, hour, minute, 0)
+            .unwrap()
+            .timestamp_millis()
+    }
+
+    fn queued(proposal: &str, lead: &str, at: i64) -> Queued {
+        Queued {
+            proposal_id: proposal.to_string(),
+            lead_id: lead.to_string(),
+            at,
+        }
+    }
+
+    fn queue(waiting: Vec<Queued>, made: Vec<Queued>, limit: Option<u32>) -> Queue<'static> {
+        Queue {
+            waiting,
+            made,
+            proposal: "p",
+            lead: "jane",
+            limit,
+        }
+    }
+
+    #[test]
+    fn paces_each_part_after_the_one_before_it() {
+        let queue = queue(vec![queued("q", "john", at(10, 14, 0))], Vec::new(), None);
+
+        assert_eq!(
+            queue.slots(at(10, 12, 0), &[0.0, 0.0], &zone()),
+            [at(10, 14, 10), at(10, 14, 20)]
+        );
+        assert!(queue.slots(at(10, 12, 0), &[], &zone()).is_empty());
+    }
+
+    #[test]
+    fn moves_a_lead_at_their_limit_to_the_next_day() {
+        // Another post of Jane's was liked this morning; John's like waits at 14:00.
+        let made = vec![queued("other", "jane", at(10, 9, 30))];
+        let waiting = vec![queued("q", "john", at(10, 14, 0))];
+
+        assert_eq!(
+            queue(waiting.clone(), made.clone(), Some(2)).slots(at(10, 12, 0), &[0.0], &zone()),
+            [at(10, 14, 10)]
+        );
+        assert_eq!(
+            queue(waiting, made, Some(1)).slots(at(10, 12, 0), &[0.0], &zone()),
+            [at(11, 9, 0)]
+        );
+    }
+
+    #[test]
+    fn does_not_count_the_proposal_itself_against_the_limit() {
+        // Its own like went out this morning; its comment goes today.
+        let made = vec![queued("p", "jane", at(10, 9, 30))];
+
+        assert_eq!(
+            queue(Vec::new(), made, Some(1)).slots(at(10, 12, 0), &[0.0], &zone()),
+            [at(10, 12, 10)]
+        );
+    }
+}

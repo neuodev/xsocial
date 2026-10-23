@@ -1,0 +1,313 @@
+//! xsocial's API, the backend the desktop app talks to (see docs/cloud.md), run as a Cloudflare
+//! Worker and compiled to WebAssembly by worker-build. The Workers runtime calls `fetch` for
+//! every request: `routes` decides which action it asks for, `accounts` or `orgs` does it, and
+//! a refusal (`http::Refusal`) becomes its JSON error.
+
+use worker::{Bucket, Context, Date, Env, ObjectNamespace, Request, Response, Result, event};
+
+use crate::http::Refusal;
+use crate::models::Db;
+use crate::routes::{Route, Routed, View};
+
+mod accounts;
+mod analytics;
+mod auth;
+mod chats;
+mod cipher;
+mod collection;
+mod email;
+mod engagements;
+mod http;
+mod imports;
+mod knowledge;
+mod leads;
+mod models;
+mod notes;
+mod object;
+mod orgs;
+mod password;
+mod proposals;
+mod publisher;
+mod publora;
+mod random;
+mod refs;
+mod review;
+mod routes;
+mod schedules;
+mod secrets;
+mod settings;
+mod tags;
+mod throttle;
+mod views;
+
+/// What every action has to hand: the database, the bucket of large values (R2), the orgs'
+/// Durable Objects, the time the request came in, and the IP it came from, which Cloudflare
+/// gives every request (`CF-Connecting-IP`) and a local `wrangler dev` may not.
+pub struct Call<'a> {
+    pub db: &'a Db,
+    pub files: &'a Bucket,
+    /// Each org's `Org` object (src/object.rs), by the org's id.
+    pub objects: &'a ObjectNamespace,
+    pub now: i64,
+    pub ip: Option<String>,
+    /// The key the org's secrets are sealed under (src/cipher.rs): the Worker secret
+    /// `SECRETS_KEY`; `None` where it isn't set, which only the routes on secrets refuse.
+    pub secrets_key: Option<String>,
+    /// Where Publora's API is (`publora_url`).
+    pub publora_url: String,
+}
+
+impl Call<'_> {
+    /// The publisher, to send the org's schedules through Publora (src/publisher.rs).
+    pub fn publisher(&self) -> publisher::Publisher<'_> {
+        publisher::Publisher {
+            db: self.db,
+            files: self.files,
+            secrets_key: self.secrets_key.as_deref(),
+            publora_url: &self.publora_url,
+        }
+    }
+}
+
+/// Where Publora's API is: the var `PUBLORA_URL` (wrangler.jsonc), its real address unless the
+/// tests set their stand-in's.
+pub fn publora_url(env: &Env) -> String {
+    env.var("PUBLORA_URL")
+        .map(|url| url.to_string())
+        .unwrap_or_else(|_| xsocial_core::publora::API.to_string())
+}
+
+/// Answers one request. Once one that may change an org's data has (`routes::changes`), the org's
+/// desktops are told (src/object.rs), after the answer is on its way.
+#[event(fetch)]
+async fn fetch(mut request: Request, env: Env, context: Context) -> Result<Response> {
+    let path = request.path();
+    let method = request.method();
+    let route = match routes::route(&method, &path) {
+        Routed::To(route) => route,
+        Routed::MethodNotAllowed => return Refusal::method_not_allowed().response(),
+        Routed::NotFound => return Refusal::not_found().response(),
+    };
+
+    let db = Db::new(env.d1("DB")?);
+    let files = env.bucket("DATA")?;
+    let objects = env.durable_object("ORG")?;
+    let call = Call {
+        db: &db,
+        files: &files,
+        objects: &objects,
+        now: now(),
+        ip: request.headers().get("CF-Connecting-IP")?,
+        secrets_key: env.secret("SECRETS_KEY").ok().map(|key| key.to_string()),
+        publora_url: publora_url(&env),
+    };
+    match answer(route, &mut request, &call).await {
+        Ok(response) => {
+            // A refusal changed nothing; whatever answered 2xx may have.
+            if let Some(org) = routes::changes(&method, &path)
+                && (200..300).contains(&response.status_code())
+            {
+                object::changed(&objects, org, &context);
+            }
+            Ok(response)
+        }
+        Err(refusal) => refusal.response(),
+    }
+}
+
+/// The answer to `route`: the action it names, done.
+async fn answer(
+    route: Route<'_>,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> std::result::Result<Response, Refusal> {
+    match route {
+        Route::LookUpInvitation => accounts::lookup(request, call).await,
+        Route::CreateAccount => accounts::create(request, call).await,
+        Route::SignIn => accounts::sign_in(request, call).await,
+        Route::Sessions => accounts::sessions(request, call).await,
+        Route::SignOut => accounts::sign_out(request, call).await,
+        Route::EndSession(id) => accounts::end_session(id, request, call).await,
+        Route::Me => accounts::me(request, call).await,
+        Route::ChangePassword => accounts::change_password(request, call).await,
+
+        Route::CreateOrg => orgs::create(request, call).await,
+        Route::Orgs => orgs::list(request, call).await,
+        Route::JoinOrg => orgs::join(request, call).await,
+        Route::Org(org) => orgs::show(org, request, call).await,
+        Route::Changes(org) => object::connect(org, request, call).await,
+        Route::Members(org) => orgs::members(org, request, call).await,
+        Route::SetRole { org, user } => orgs::set_role(org, user, request, call).await,
+        Route::RemoveMember { org, user } => orgs::remove(org, user, request, call).await,
+        Route::Invite(org) => orgs::invite(org, request, call).await,
+        Route::Invitations(org) => orgs::invitations(org, request, call).await,
+        Route::Revoke { org, invitation } => orgs::revoke(org, invitation, request, call).await,
+
+        Route::Chats(org) => chats::list(org, request, call).await,
+        Route::StartChat(org) => chats::start(org, request, call).await,
+        Route::Chat { org, chat } => chats::show(org, chat, request, call).await,
+        Route::DeleteChat { org, chat } => chats::delete(org, chat, request, call).await,
+        Route::ChatSession { org, chat } => chats::set_session(org, chat, request, call).await,
+        Route::AddMessage { org, chat } => chats::add(org, chat, request, call).await,
+        Route::CallTool { org, chat } => chats::call_tool(org, chat, request, call).await,
+        Route::EndTool { org, message } => chats::end_tool(org, message, request, call).await,
+        Route::Image { org, image } => chats::image(org, image, request, call).await,
+        Route::Knowledge(org) => knowledge::show(org, request, call).await,
+        Route::PutFile(org) => knowledge::put_file(org, request, call).await,
+        Route::File(org) => knowledge::file(org, request, call).await,
+        Route::RemoveFile(org) => knowledge::remove_file(org, request, call).await,
+        Route::SaveLink(org) => knowledge::save_link(org, request, call).await,
+        Route::LinkBody { org, link } => knowledge::link_body(org, link, request, call).await,
+        Route::RemoveLink { org, link } => knowledge::remove_link(org, link, request, call).await,
+        Route::Leads(org) => leads::list(org, request, call).await,
+        Route::AllLeads(org) => leads::all(org, request, call).await,
+        Route::AddLeads(org) => leads::add(org, request, call).await,
+        Route::FindLead(org) => leads::find(org, request, call).await,
+        Route::RemoveLeads(org) => leads::remove(org, request, call).await,
+        Route::AssignLeads(org) => leads::assign(org, request, call).await,
+        Route::Lead { org, lead } => leads::show(org, lead, request, call).await,
+        Route::Notes { org, lead } => notes::list(org, lead, request, call).await,
+        Route::AddNote { org, lead } => notes::add(org, lead, request, call).await,
+        Route::UpdateNote { org, note } => notes::update(org, note, request, call).await,
+        Route::RemoveNote { org, note } => notes::remove(org, note, request, call).await,
+        Route::Blacklist(org) => leads::blacklist(org, request, call).await,
+        Route::AddToBlacklist(org) => leads::add_to_blacklist(org, request, call).await,
+        Route::RemoveFromBlacklist(org) => leads::remove_from_blacklist(org, request, call).await,
+        Route::Tags(org) => tags::list(org, request, call).await,
+        Route::AddTag(org) => tags::add(org, request, call).await,
+        Route::RankTags(org) => tags::rank(org, request, call).await,
+        Route::UpdateTag { org, tag } => tags::update(org, tag, request, call).await,
+        Route::RemoveTag { org, tag } => tags::remove(org, tag, request, call).await,
+
+        Route::Runs(org) => collection::list(org, request, call).await,
+        Route::StartRun(org) => collection::start(org, request, call).await,
+        Route::Candidates(org) => collection::candidates(org, request, call).await,
+        Route::Run { org, run } => collection::show(org, run, request, call).await,
+        Route::FinishRun { org, run } => collection::finish(org, run, request, call).await,
+        Route::Scrapes { org, run } => collection::scrapes(org, run, request, call).await,
+        Route::StartScrape { org, run } => collection::start_scrape(org, run, request, call).await,
+        Route::OnApify { org, scrape } => collection::on_apify(org, scrape, request, call).await,
+        Route::FailScrape { org, scrape } => collection::fail(org, scrape, request, call).await,
+        Route::ScrapeResults { org, scrape } => {
+            collection::results(org, scrape, request, call).await
+        }
+        Route::LeadActivities { org, lead } => {
+            collection::lead_activities(org, lead, request, call).await
+        }
+
+        Route::LeaseProposal(org) => proposals::lease(org, request, call).await,
+        Route::Proposal { org, proposal } => proposals::show(org, proposal, request, call).await,
+        Route::AnswerProposal { org, proposal } => {
+            proposals::answer(org, proposal, request, call).await
+        }
+        Route::FailProposal { org, proposal } => {
+            proposals::fail(org, proposal, request, call).await
+        }
+        Route::RetryProposal { org, proposal } => {
+            proposals::retry(org, proposal, request, call).await
+        }
+        Route::ReviseProposal { org, proposal } => {
+            proposals::revise(org, proposal, request, call).await
+        }
+        Route::SuggestProposal { org, proposal } => {
+            proposals::suggest(org, proposal, request, call).await
+        }
+        Route::Transcript { org, proposal } => {
+            proposals::transcript(org, proposal, request, call).await
+        }
+        Route::Proposals(org) => review::proposals(org, request, call).await,
+        Route::ProposalCount(org) => review::proposal_count(org, request, call).await,
+
+        Route::Review(org) => review::review(org, request, call).await,
+        Route::ReviewCounts(org) => review::review_counts(org, request, call).await,
+        Route::Feed(org) => review::feed(org, request, call).await,
+        Route::FeedCounts(org) => review::feed_counts(org, request, call).await,
+        Route::Activity { org, activity } => review::show(org, activity, request, call).await,
+        Route::Cards(org) => review::cards(org, request, call).await,
+        Route::SetImportance { org, activity } => {
+            review::set_importance(org, activity, request, call).await
+        }
+        Route::SetTags { org, activity } => review::set_tags(org, activity, request, call).await,
+        Route::Raw { org, activity } => review::raw(org, activity, request, call).await,
+        Route::Settle { org, activity } => review::settle(org, activity, request, call).await,
+        Route::Snooze { org, activity } => review::snooze(org, activity, request, call).await,
+        Route::Wake { org, activity } => review::wake(org, activity, request, call).await,
+
+        Route::Engagements { org, activity } => {
+            engagements::list(org, activity, request, call).await
+        }
+        Route::RecordEngagement { org, activity } => {
+            engagements::record(org, activity, request, call).await
+        }
+        Route::Responses { org, activity } => {
+            engagements::responses(org, activity, request, call).await
+        }
+        Route::Engaged(org) => engagements::engaged(org, request, call).await,
+        Route::EngagedComments(org) => engagements::on_comments(org, request, call).await,
+        Route::DeleteEngagement { org, engagement } => {
+            engagements::delete(org, engagement, request, call).await
+        }
+        Route::Respond(org) => engagements::respond(org, request, call).await,
+        Route::ShownReplies(org) => engagements::shown(org, request, call).await,
+        Route::Past { org, lead } => engagements::past(org, lead, request, call).await,
+
+        Route::ScheduleEngagement { org, activity } => {
+            schedules::schedule(org, activity, request, call).await
+        }
+        Route::ActivitySchedules { org, activity } => {
+            schedules::of_activity(org, activity, request, call).await
+        }
+        Route::Schedules(org) => schedules::list(org, request, call).await,
+        Route::ScheduleCount(org) => schedules::count(org, request, call).await,
+        Route::RetrySchedule { org, schedule } => {
+            schedules::retry(org, schedule, request, call).await
+        }
+        Route::CancelSchedule { org, schedule } => {
+            schedules::cancel(org, schedule, request, call).await
+        }
+        Route::PubloraConnections(org) => schedules::connections(org, request, call).await,
+
+        Route::RecordViews(org) => views::record(org, request, call).await,
+        Route::Viewers(org) => views::viewers(org, request, call).await,
+        Route::Views(org) => views::list(org, request, call).await,
+        Route::Refs(org) => refs::list(org, request, call).await,
+        Route::SaveRef(org) => refs::save(org, request, call).await,
+        Route::RefsAmong(org) => refs::among(org, request, call).await,
+        Route::NoteRef { org, saved } => refs::note(org, saved, request, call).await,
+        Route::RemoveRef { org, saved } => refs::remove(org, saved, request, call).await,
+
+        Route::OrgSettings(org) => settings::org(org, request, call).await,
+        Route::SetOrgSettings(org) => settings::set_org(org, request, call).await,
+        Route::SetSecret { org, secret } => settings::set_secret(org, secret, request, call).await,
+        Route::ClearSecret { org, secret } => {
+            settings::clear_secret(org, secret, request, call).await
+        }
+        Route::RevealSecret { org, secret } => settings::reveal(org, secret, request, call).await,
+        Route::MemberSettings(org) => settings::member(org, request, call).await,
+        Route::SetMemberSettings(org) => settings::set_member(org, request, call).await,
+
+        Route::Analytics { org, view } => match view {
+            View::Engagement => analytics::engagement(org, request, call).await,
+            View::Costs => analytics::costs(org, request, call).await,
+            View::Coverage => analytics::coverage(org, request, call).await,
+            View::Usage => analytics::usage(org, request, call).await,
+        },
+        Route::Research(org) => analytics::research(org, request, call).await,
+
+        Route::StartImport(org) => imports::start(org, request, call).await,
+        Route::Import { org, import } => imports::show(org, import, request, call).await,
+        Route::ImportRows { org, import } => imports::rows(org, import, request, call).await,
+        Route::CheckImport { org, import } => imports::check(org, import, request, call).await,
+        Route::ImportSettings { org, import } => {
+            imports::settings(org, import, request, call).await
+        }
+        Route::FinishImport { org, import } => imports::finish(org, import, request, call).await,
+    }
+}
+
+/// The time, in milliseconds since the epoch. A Worker's clock only moves between requests'
+/// awaits, never within a computation, so one reading per request is all an action needs.
+fn now() -> i64 {
+    // A u64 of milliseconds since 1970 fits an i64 for the next 290 million years.
+    Date::now().as_millis() as i64
+}

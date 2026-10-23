@@ -22,7 +22,21 @@ const LOADING = { state: "loading" } as const;
 // `key` names the command's inputs: `useCommand(() => api.scrapes(runId), runId)`. A new key
 // loads afresh and shows loading meanwhile, rather than the previous key's answer, so switching
 // the feed's filter never flashes the old filter's activities.
-export function useCommand<T>(load: () => Promise<T>, key = ""): [Loaded<T>, () => void] {
+//
+// `quiet` is for an answer from Xsocial's server (the account), which reloads with every change
+// and may be out of reach for a while: a failure then raises no toast, and keeps what was loaded
+// before, if anything was, rather than showing it missing.
+//
+// | quiet | before    | reload fails with "offline" | shows                         |
+// | ----- | --------- | --------------------------- | ----------------------------- |
+// | no    | anything  | toast "offline"             | failed                        |
+// | yes   | loading   | no toast                    | failed                        |
+// | yes   | ready (A) | no toast                    | ready (A)                     |
+export function useCommand<T>(
+	load: () => Promise<T>,
+	key = "",
+	{ quiet = false }: { quiet?: boolean } = {},
+): [Loaded<T>, () => void] {
 	const [answer, setAnswer] = useState<{ key: string; loaded: Loaded<T> } | null>(null);
 
 	// The latest `load`, so `reload` can stay the same function across renders.
@@ -33,12 +47,13 @@ export function useCommand<T>(load: () => Promise<T>, key = ""): [Loaded<T>, () 
 	const reload = useCallback(async () => {
 		const result = await safeAsync(() => latest.current());
 		const error = result.error();
+		if (error && quiet) return setAnswer((before) => kept(before, key, error.message));
 		if (error) {
 			toast(error.message);
 			return setAnswer({ key, loaded: { state: "failed", error: error.message } });
 		}
 		setAnswer({ key, loaded: { state: "ready", data: result.unwrap() } });
-	}, [key, latest]);
+	}, [key, latest, quiet]);
 
 	useEffect(() => {
 		reload();
@@ -50,4 +65,14 @@ export function useCommand<T>(load: () => Promise<T>, key = ""): [Loaded<T>, () 
 
 	if (answer === null || answer.key !== key) return [LOADING, reload];
 	return [answer.loaded, reload];
+}
+
+// What a quiet load shows after failing: what it had loaded for the same key, else the failure.
+function kept<T>(
+	before: { key: string; loaded: Loaded<T> } | null,
+	key: string,
+	error: string,
+): { key: string; loaded: Loaded<T> } {
+	if (before?.key === key && before.loaded.state === "ready") return before;
+	return { key, loaded: { state: "failed", error } };
 }

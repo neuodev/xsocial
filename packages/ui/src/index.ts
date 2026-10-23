@@ -32,6 +32,7 @@ export { useLatest } from "@/latest";
 export { LinkedinIcon } from "@/linkedin";
 export { Logo, Mark } from "@/logo";
 export { Markdown } from "@/markdown";
+export { Menu, type MenuAction } from "@/menu";
 export { More } from "@/more";
 export { RefNote } from "@/note";
 export { Notice } from "@/notice";

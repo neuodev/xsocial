@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
 	<title>Xsocial</title>
-	<!-- The dev app's icon (`pnpm desktop dev`), a blueprint: the mark as a pane of frosted glass
+	<!-- The dev app's icon (`pnpm dev`), a blueprint: the mark as a pane of frosted glass
 	     on a blue tile ruled with a fine grid (in the manner of Zed's). The geometry is the
 	     installed app's (../icon.svg), on
 	     Apple's grid: an 824px rounded tile, centred on a transparent 1024px canvas, holding the

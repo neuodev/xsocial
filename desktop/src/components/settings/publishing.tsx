@@ -21,21 +21,6 @@ export function Publishing({ status, onChanged }: { status: Status; onChanged: (
 		<Card
 			title="Publishing on LinkedIn"
 			help="Approved comments are posted through Publora, one at a time, 10 to 20 minutes apart, from 9am to 9pm; Post now posts at once. Get the API key on app.publora.com, under Settings, then API."
-			keywords={[
-				"Publora API key",
-				"LinkedIn account",
-				"Schedule through Publora",
-				"scheduling",
-				"by hand",
-				"queue",
-				"Like on its own",
-				"Repost on its own",
-				"react",
-				"automatic",
-				"Limit per person a day",
-				"per lead",
-				"daily",
-			]}
 		>
 			<Secret
 				label="Publora API key"

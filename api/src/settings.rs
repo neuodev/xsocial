@@ -1,0 +1,447 @@
+//! Settings (routes.rs), split as docs/cloud.md says: the org's, which any member reads and its
+//! admins change; the org's secrets, which its admins set and only ever show as hints; and each
+//! member's own in the org. Every route enters the org first (orgs.rs, `enter`): a 404 for anyone
+//! outside it. The rules are packages/core's (`settings`), the same as the desktop's.
+//!
+//! ```text
+//! GET /v1/orgs/<org>/settings                  { "runBudgetCents": 100, …, "secrets": { "apifyToken": "apify_api_4b…NoP6", … } }
+//! PUT /v1/orgs/<org>/settings                  { "collectComments": true }              (admins)
+//! PUT /v1/orgs/<org>/settings                  { "defaultOwnerId": "<user>" }  new leads go to them (admins)
+//! PUT /v1/orgs/<org>/secrets/apify-token       { "value": "apify_api_…" }               (admins)
+//! GET /v1/orgs/<org>/secrets/apify-token       the whole token, for a desktop to run a collection
+//! GET /v1/orgs/<org>/me/settings
+//! PUT /v1/orgs/<org>/me/settings               { "dailyLimit": 3, "timeZone": "Africa/Cairo" }
+//! ```
+//!
+//! A change names only what it changes; a nullable setting given as `null` is cleared
+//! (`"dailyLimit": null` lifts the limit), and one left out stays as it was.
+//!
+//! The secrets are sealed under the API's key (src/cipher.rs). The Apify token leaves the API
+//! whole only to a member's desktop, whose native side runs the collection with it and never
+//! shows it; the Publora key never leaves it, as the publisher runs here.
+
+use chrono_tz::Tz;
+use serde::{Deserialize, Deserializer, Serialize};
+use worker::{Request, Response};
+use xsocial_core::settings::{
+    Effort, ImportanceLevels, Model, check_apify_token, check_daily_limit, check_run_budget, hint,
+};
+
+use crate::Call;
+use crate::cipher::Cipher;
+use crate::http::{self, Refusal, sentence};
+use crate::models::members::Role;
+use crate::models::settings::{OrgSettings, Secret};
+use crate::orgs::{self, Entered};
+
+/// The longest instructions, in characters: a page or two, as many as Claude reads in every
+/// proposal.
+const MAX_INSTRUCTIONS: usize = 10_000;
+
+/// The longest description of a level of importance, in characters.
+const MAX_IMPORTANCE: usize = 1_000;
+
+/// The longest secret, in characters: far more than an Apify token or a Publora key.
+const MAX_SECRET: usize = 500;
+
+/// A setting that may be cleared: absent leaves it, `null` clears it, a value sets it.
+/// `{}` → `None`; `{ "dailyLimit": null }` → `Some(None)`; `{ "dailyLimit": 3 }` → `Some(Some(3))`.
+type Change<T> = Option<Option<T>>;
+
+/// Reads a present field, `null` included, as a change ([`Change`]); serde gives an absent one
+/// its default, `None`.
+fn change<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Change<T>, D::Error> {
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+/// `PUT /v1/orgs/<org>/settings`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct OrgChange {
+    #[serde(default)]
+    run_budget_cents: Option<u32>,
+    #[serde(default)]
+    collect_comments: Option<bool>,
+    /// Turns the automatic runs on, as of now, or off.
+    #[serde(default)]
+    auto_run: Option<bool>,
+    /// All three levels at once, each trimmed; an empty or missing one clears that level's.
+    #[serde(default)]
+    importance: Option<ImportanceLevels>,
+    /// The member the org's new leads go to; `null` for whoever adds them.
+    #[serde(default, deserialize_with = "change")]
+    default_owner_id: Change<String>,
+}
+
+/// `PUT /v1/orgs/<org>/me/settings`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct MemberChange {
+    /// Trimmed; blank or `null` clears them.
+    #[serde(default, deserialize_with = "change")]
+    instructions: Change<String>,
+    #[serde(default)]
+    model: Option<Model>,
+    #[serde(default)]
+    effort: Option<Effort>,
+    /// 1 to 50; `null` for no limit.
+    #[serde(default, deserialize_with = "change")]
+    daily_limit: Change<u32>,
+    #[serde(default)]
+    auto_react: Option<bool>,
+    #[serde(default)]
+    auto_repost: Option<bool>,
+    #[serde(default)]
+    scheduling: Option<bool>,
+    #[serde(default)]
+    advanced: Option<bool>,
+    /// Which of the org's Publora connections is theirs; `null` forgets it.
+    #[serde(default, deserialize_with = "change")]
+    publora_platform: Change<String>,
+    /// The time zone they are in, by its IANA name: "Africa/Cairo".
+    #[serde(default)]
+    time_zone: Option<String>,
+}
+
+/// `PUT /v1/orgs/<org>/secrets/<name>`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SecretValue {
+    value: String,
+}
+
+/// The org's settings, with its secrets' hints.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OrgView {
+    #[serde(flatten)]
+    settings: OrgSettings,
+    secrets: Hints,
+}
+
+/// Each secret's hint; `None` for one not set.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Hints {
+    apify_token: Option<String>,
+    publora_key: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Hint {
+    hint: String,
+}
+
+#[derive(Serialize)]
+struct Token {
+    token: String,
+}
+
+/// `GET /v1/orgs/<org>/settings`: the org's settings, with its secrets' hints.
+pub async fn org(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
+    orgs::enter(request, call, org).await?;
+    org_view(call, org).await
+}
+
+/// `PUT /v1/orgs/<org>/settings`: changes the org's settings, for its admins. A 400 for a run
+/// budget out of $0.10 to $50.00, a level of importance over 1,000 characters, or a default
+/// owner who is no member of the org.
+pub async fn set_org(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    admin(&entered)?;
+    let change: OrgChange = http::body(request).await?;
+    let mut settings = call.db.settings().org(org).await?;
+    if let Some(cents) = change.run_budget_cents {
+        if let Some(problem) = check_run_budget(cents) {
+            return Err(Refusal::bad_request(sentence(&problem)));
+        }
+        settings.run_budget_cents = cents;
+    }
+    if let Some(collect) = change.collect_comments {
+        settings.collect_comments = collect;
+    }
+    settings.auto_run_since = match (change.auto_run, settings.auto_run_since) {
+        (Some(false), _) => None,
+        // Turned on as of now, so a slot that passed while they were off is not run; already
+        // on, they stay on since when they were.
+        (Some(true), None) => Some(call.now),
+        (_, since) => since,
+    };
+    if let Some(levels) = change.importance {
+        let levels = levels.trimmed();
+        let long = [&levels.high, &levels.medium, &levels.low]
+            .into_iter()
+            .flatten()
+            .any(|text| text.chars().count() > MAX_IMPORTANCE);
+        if long {
+            return Err(Refusal::bad_request(format!(
+                "Describe a level in at most {MAX_IMPORTANCE} characters."
+            )));
+        }
+        settings.importance = levels;
+    }
+    if let Some(owner) = change.default_owner_id {
+        if let Some(owner) = &owner
+            && call.db.members().role(org, owner).await?.is_none()
+        {
+            return Err(Refusal::bad_request(
+                "New leads can only go to a member of this org.",
+            ));
+        }
+        settings.default_owner_id = owner;
+    }
+    call.db.settings().set_org(org, &settings, call.now).await?;
+    org_view(call, org).await
+}
+
+/// `PUT /v1/orgs/<org>/secrets/<name>`: sets one of the org's secrets, `apify-token` or
+/// `publora-key`, for its admins, sealed; answers its hint. Trimmed; a 400 for an empty one (it
+/// is cleared with DELETE), one over 500 characters, or an Apify token that is plainly something
+/// else (a link). A new Publora key forgets each member's Publora connection, which may be
+/// another account's.
+pub async fn set_secret(
+    org: &str,
+    name: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    admin(&entered)?;
+    let secret = secret(name)?;
+    let body: SecretValue = http::body(request).await?;
+    let value = body.value.trim();
+    if value.is_empty() {
+        return Err(Refusal::bad_request(
+            "Give the secret, or clear it with DELETE.",
+        ));
+    }
+    if value.chars().count() > MAX_SECRET {
+        return Err(Refusal::bad_request(format!(
+            "A secret is at most {MAX_SECRET} characters."
+        )));
+    }
+    if secret == Secret::ApifyToken
+        && let Some(problem) = check_apify_token(value)
+    {
+        return Err(Refusal::bad_request(sentence(problem)));
+    }
+    let sealed = cipher(call)?
+        .seal(value, &place(org, secret))
+        .map_err(Refusal::internal)?;
+    let shown = hint(value);
+    let settings = call.db.settings();
+    let mut statements =
+        vec![settings.set_secret(org, secret, &sealed, &shown, &entered.user, call.now)?];
+    if secret == Secret::PubloraKey {
+        statements.push(settings.forget_platforms(org)?);
+    }
+    call.db.batch(statements).await?;
+    Ok(http::json(200, &Hint { hint: shown })?)
+}
+
+/// `DELETE /v1/orgs/<org>/secrets/<name>`: clears one of the org's secrets, for its admins.
+/// Clearing the Publora key forgets each member's Publora connection too.
+pub async fn clear_secret(
+    org: &str,
+    name: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    admin(&entered)?;
+    let secret = secret(name)?;
+    let settings = call.db.settings();
+    let mut statements = vec![settings.clear_secret(org, secret)?];
+    if secret == Secret::PubloraKey {
+        statements.push(settings.forget_platforms(org)?);
+    }
+    call.db.batch(statements).await?;
+    Ok(http::done()?)
+}
+
+/// `GET /v1/orgs/<org>/secrets/apify-token`: the org's whole Apify token, for a member's desktop
+/// to run a collection with, on its native side. A 404 until an admin sets it; a 403 for the
+/// Publora key, which never leaves the API.
+pub async fn reveal(
+    org: &str,
+    name: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    orgs::enter(request, call, org).await?;
+    let secret = secret(name)?;
+    if secret != Secret::ApifyToken {
+        return Err(Refusal::new(403, "The Publora key never leaves the API."));
+    }
+    let sealed = call
+        .db
+        .settings()
+        .secret(org, secret)
+        .await?
+        .ok_or_else(Refusal::not_found)?;
+    let token = cipher(call)?
+        .open(&sealed.sealed, &place(org, secret))
+        .map_err(Refusal::internal)?;
+    Ok(http::json(200, &Token { token })?)
+}
+
+/// `GET /v1/orgs/<org>/me/settings`: the user's settings in the org.
+pub async fn member(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    let settings = call.db.settings().member(org, &entered.user).await?;
+    Ok(http::json(200, &settings)?)
+}
+
+/// `PUT /v1/orgs/<org>/me/settings`: changes the user's settings in the org. A 400 for a daily
+/// limit out of 1 to 50, instructions over 10,000 characters, or a time zone the IANA database
+/// does not name.
+pub async fn set_member(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    let change: MemberChange = http::body(request).await?;
+    let mut settings = call.db.settings().member(org, &entered.user).await?;
+    if let Some(instructions) = change.instructions {
+        let instructions = filled(instructions);
+        if instructions
+            .as_deref()
+            .is_some_and(|text| text.chars().count() > MAX_INSTRUCTIONS)
+        {
+            return Err(Refusal::bad_request(format!(
+                "Write your instructions in at most {MAX_INSTRUCTIONS} characters."
+            )));
+        }
+        settings.instructions = instructions;
+    }
+    if let Some(model) = change.model {
+        settings.model = model;
+    }
+    if let Some(effort) = change.effort {
+        settings.effort = effort;
+    }
+    if let Some(limit) = change.daily_limit {
+        if let Some(problem) = limit.and_then(check_daily_limit) {
+            return Err(Refusal::bad_request(sentence(&problem)));
+        }
+        settings.daily_limit = limit;
+    }
+    if let Some(on) = change.auto_react {
+        settings.auto_react = on;
+    }
+    if let Some(on) = change.auto_repost {
+        settings.auto_repost = on;
+    }
+    if let Some(on) = change.scheduling {
+        settings.scheduling = on;
+    }
+    if let Some(on) = change.advanced {
+        settings.advanced = on;
+    }
+    if let Some(platform) = change.publora_platform {
+        settings.publora_platform = filled(platform);
+    }
+    if let Some(name) = change.time_zone {
+        // Stored as the database names it: " africa/cairo " is not a name, "Africa/Cairo" is.
+        let Ok(zone) = name.parse::<Tz>() else {
+            return Err(Refusal::bad_request(format!(
+                "No time zone is named {name:?}: give its IANA name, such as \"Africa/Cairo\"."
+            )));
+        };
+        settings.time_zone = zone.name().to_string();
+    }
+    call.db
+        .settings()
+        .set_member(org, &entered.user, &settings, call.now)
+        .await?;
+    Ok(http::json(200, &settings)?)
+}
+
+// --- What the actions share -----------------------------------------------------------------
+
+/// The org's settings with its secrets' hints, as a route answers them.
+async fn org_view(call: &Call<'_>, org: &str) -> Result<Response, Refusal> {
+    let settings = call.db.settings();
+    let view = OrgView {
+        settings: settings.org(org).await?,
+        secrets: Hints {
+            apify_token: settings
+                .secret(org, Secret::ApifyToken)
+                .await?
+                .map(|sealed| sealed.hint),
+            publora_key: settings
+                .secret(org, Secret::PubloraKey)
+                .await?
+                .map(|sealed| sealed.hint),
+        },
+    };
+    Ok(http::json(200, &view)?)
+}
+
+/// Nothing, for one of the org's admins; a 403 for a member.
+fn admin(entered: &Entered) -> Result<(), Refusal> {
+    if entered.role != Role::Admin {
+        return Err(Refusal::new(403, "Only an org's admins can do this."));
+    }
+    Ok(())
+}
+
+/// The secret a path names, or a 404: `apify-token` → `Secret::ApifyToken`.
+fn secret(name: &str) -> Result<Secret, Refusal> {
+    serde_json::from_value(serde_json::Value::String(name.to_string()))
+        .map_err(|_| Refusal::not_found())
+}
+
+/// Where a secret belongs, which it is sealed bound to: "<org>:apify-token". The publisher opens
+/// the Publora key with it (src/publisher.rs).
+pub fn place(org: &str, secret: Secret) -> String {
+    format!("{org}:{}", secret.as_str())
+}
+
+/// The cipher under the API's key, or a 500 when it isn't set.
+pub fn cipher(call: &Call<'_>) -> Result<Cipher, Refusal> {
+    Cipher::new(call.secrets_key.as_deref()).map_err(Refusal::internal)
+}
+
+/// Words as kept: trimmed, and none when blank.
+fn filled(words: Option<String>) -> Option<String> {
+    words
+        .map(|words| words.trim().to_string())
+        .filter(|words| !words.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_a_change_absent_null_or_set() {
+        let read = |json: serde_json::Value| -> Change<u32> {
+            serde_json::from_value::<MemberChange>(json)
+                .unwrap()
+                .daily_limit
+        };
+
+        assert_eq!(read(serde_json::json!({})), None);
+        assert_eq!(read(serde_json::json!({ "dailyLimit": null })), Some(None));
+        assert_eq!(read(serde_json::json!({ "dailyLimit": 3 })), Some(Some(3)));
+    }
+
+    #[test]
+    fn names_only_the_two_secrets() {
+        assert_eq!(secret("apify-token").unwrap(), Secret::ApifyToken);
+        assert_eq!(secret("publora-key").unwrap(), Secret::PubloraKey);
+        assert_eq!(secret("apify_token").unwrap_err().status, 404);
+    }
+}

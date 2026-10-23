@@ -1,0 +1,284 @@
+//! The org's Durable Object, `Org` (docs/cloud.md, §4): one per org, named by its id, which holds
+//! its members' desktops' WebSockets and tells them, with a bare "changed", whenever something
+//! of the org's changed, for each desktop to fetch again what it shows (as `monitor-changed`
+//! does on the desktop today). What changed is never said: a desktop reads it through the routes,
+//! which check who may read what.
+//!
+//! ```text
+//!   desktop ──GET /v1/orgs/<org>/changes (WebSocket)──> Worker ──/connect──> Org
+//!   desktop ──POST /v1/orgs/<org>/leads─────────────────> Worker ──/changed──> Org ──"changed"──> desktops
+//! ```
+//!
+//! The sockets hibernate: while nothing changes, the object is evicted from memory and costs
+//! nothing, and Cloudflare keeps the connections open. A desktop keeps its socket alive by
+//! sending "ping", which the runtime answers "pong" itself, without waking the object.
+//!
+//! It also runs the org's publisher (src/publisher.rs): its alarm is set for when the publisher
+//! should next run (`Publisher::next_wake`: the next part due, or when pacing next lets a member
+//! send one), and set again after every change, which may have scheduled, cancelled or let one go.
+//! When it rings, the publisher sends what is due, the desktops are told, and it is set again.
+//!
+//! ```text
+//!   change ──/changed──> Org ──alarm at next wake──> publish_due ──"changed"──> desktops
+//!                         ^────────────── set again ───────────────┘
+//! ```
+//!
+//! An object is named by its org's id, but cannot read that name back, so the Worker gives it
+//! with every request (`?org=`), and it keeps it in its storage for its alarm.
+
+use chrono::{DateTime, Utc};
+use worker::{
+    Context, DurableObject, Env, Headers, Method, ObjectNamespace, Request, RequestInit, Response,
+    State, WebSocket, WebSocketIncomingMessage, WebSocketPair, console_error, durable_object,
+    worker_sys::WebSocketRequestResponsePair,
+};
+
+use crate::http::Refusal;
+use crate::models::Db;
+use crate::publisher::Publisher;
+use crate::{Call, now, orgs, publora_url};
+
+/// Where the object keeps its org's id.
+const ORG: &str = "org";
+
+/// The soonest an alarm is set for, after now: a run that left a part due sets the next a second
+/// on at least, never in a loop at once.
+const AT_LEAST: i64 = 1000;
+
+/// What every socket is sent when something of its org changed.
+pub const CHANGED: &str = "changed";
+
+/// A desktop's keep-alive, and the answer the runtime gives it without waking the object.
+const PING: &str = "ping";
+const PONG: &str = "pong";
+
+/// The address the Worker reaches its org's object at: any host will do, as a stub only routes
+/// by path. `/connect?member=<id>` opens a socket; `/changed?org=<id>` tells every socket, and
+/// sets the publisher's alarm again.
+const OBJECT: &str = "https://org";
+
+#[durable_object]
+pub struct Org {
+    state: State,
+    env: Env,
+}
+
+impl DurableObject for Org {
+    fn new(state: State, env: Env) -> Self {
+        // A pair the runtime can't make leaves pings unanswered, which only costs a desktop its
+        // keep-alive: it reconnects when its socket drops.
+        if let Ok(pair) = WebSocketRequestResponsePair::new(PING, PONG) {
+            state.set_websocket_auto_response(&pair);
+        }
+        Self { state, env }
+    }
+
+    async fn fetch(&self, request: Request) -> worker::Result<Response> {
+        match request.path().as_str() {
+            "/connect" => self.open(&request),
+            "/changed" => {
+                self.tell(CHANGED);
+                if let Some(org) = query(&request, "org")? {
+                    self.remember(&org).await?;
+                    self.arm(&org).await?;
+                }
+                Ok(Response::empty()?.with_status(204))
+            }
+            _ => Response::error("Not found", 404),
+        }
+    }
+
+    /// The publisher's turn: sends what is due, tells the desktops if anything changed, and sets
+    /// the alarm for the next turn. A failure is thrown, for the runtime to ring again (it
+    /// retries a failed alarm, a few times, waiting longer each time).
+    async fn alarm(&self) -> worker::Result<Response> {
+        let Some(org) = self.state.storage().get::<String>(ORG).await? else {
+            return Response::ok("no org");
+        };
+        let environment = self.environment()?;
+        if environment.publisher().publish_due(&org, now()).await? {
+            self.tell(CHANGED);
+        }
+        self.arm(&org).await?;
+        Response::ok("published")
+    }
+
+    /// A desktop says nothing but "ping", which the runtime answers itself; anything else is
+    /// ignored.
+    async fn websocket_message(
+        &self,
+        _socket: WebSocket,
+        _message: WebSocketIncomingMessage,
+    ) -> worker::Result<()> {
+        Ok(())
+    }
+
+    /// The desktop went away: its socket is closed in answer, and the runtime forgets it.
+    async fn websocket_close(
+        &self,
+        socket: WebSocket,
+        _code: usize,
+        _reason: String,
+        _was_clean: bool,
+    ) -> worker::Result<()> {
+        // Closed already, when the runtime answered the close itself: nothing more to do.
+        let _ = socket.close(Some(1000), Some("closed"));
+        Ok(())
+    }
+
+    async fn websocket_error(
+        &self,
+        _socket: WebSocket,
+        error: worker::Error,
+    ) -> worker::Result<()> {
+        console_error!("a desktop's socket failed: {error}");
+        Ok(())
+    }
+}
+
+impl Org {
+    /// Opens a socket for the member `?member=` names, tagged with their id (for telling one
+    /// member alone, or closing a member's sockets as they leave), held by the runtime so the
+    /// object may hibernate. (Not `connect`: `#[durable_object]` gives the object one of its
+    /// own, for TCP.)
+    fn open(&self, request: &Request) -> worker::Result<Response> {
+        let member = query(request, "member")?.unwrap_or_default();
+        let pair = WebSocketPair::new()?;
+        self.state
+            .accept_websocket_with_tags(&pair.server, &[member.as_str()]);
+        Response::from_websocket(pair.client)
+    }
+
+    /// Sends `message` to every socket held. One that fails (closing as it is sent) is left to
+    /// its close.
+    fn tell(&self, message: &str) {
+        for socket in self.state.get_websockets() {
+            let _ = socket.send_with_str(message);
+        }
+    }
+
+    /// Keeps `org` as the object's org, once, for its alarm.
+    async fn remember(&self, org: &str) -> worker::Result<()> {
+        let storage = self.state.storage();
+        if storage.get::<String>(ORG).await?.is_none() {
+            storage.put(ORG, org).await?;
+        }
+        Ok(())
+    }
+
+    /// Sets the alarm for when the publisher should next run for `org`, at least a second from
+    /// now; clears it when nothing waits.
+    async fn arm(&self, org: &str) -> worker::Result<()> {
+        let environment = self.environment()?;
+        let now = now();
+        let storage = self.state.storage();
+        let Some(wake) = environment.publisher().next_wake(org, now).await? else {
+            return storage.delete_alarm().await;
+        };
+        let at = DateTime::<Utc>::from_timestamp_millis(wake.max(now + AT_LEAST))
+            .ok_or_else(|| worker::Error::RustError(format!("no such moment: {wake}")))?;
+        storage.set_alarm(at).await
+    }
+
+    /// What the publisher sends with, from the Worker's environment.
+    fn environment(&self) -> worker::Result<Environment> {
+        Ok(Environment {
+            db: Db::new(self.env.d1("DB")?),
+            files: self.env.bucket("DATA")?,
+            secrets_key: self
+                .env
+                .secret("SECRETS_KEY")
+                .ok()
+                .map(|key| key.to_string()),
+            publora_url: publora_url(&self.env),
+        })
+    }
+}
+
+/// What the publisher sends with, owned by the object while it runs: the database, the bucket
+/// the Apify items are in, the key secrets are sealed under, and where Publora is.
+struct Environment {
+    db: Db,
+    files: worker::Bucket,
+    secrets_key: Option<String>,
+    publora_url: String,
+}
+
+impl Environment {
+    fn publisher(&self) -> Publisher<'_> {
+        Publisher {
+            db: &self.db,
+            files: &self.files,
+            secrets_key: self.secrets_key.as_deref(),
+            publora_url: &self.publora_url,
+        }
+    }
+}
+
+/// The query parameter `name` of `request`'s URL; `None` when it isn't there.
+fn query(request: &Request, name: &str) -> worker::Result<Option<String>> {
+    Ok(request
+        .url()?
+        .query_pairs()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.into_owned()))
+}
+
+/// `GET /v1/orgs/<org>/changes`, a WebSocket upgrade: the user's desktop's socket to the org's
+/// object, told "changed" after every change to the org's data. The session is checked as it
+/// opens, as for every route; a 426 for a request that does not ask for a WebSocket.
+pub async fn connect(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    let upgrade = request.headers().get("Upgrade")?;
+    if !upgrade.is_some_and(|upgrade| upgrade.eq_ignore_ascii_case("websocket")) {
+        return Err(Refusal::new(426, "This route opens a WebSocket."));
+    }
+    let headers = Headers::new();
+    headers.set("Upgrade", "websocket")?;
+    let mut init = RequestInit::new();
+    init.with_method(Method::Get).with_headers(headers);
+    let mut url = worker::Url::parse(&format!("{OBJECT}/connect"))
+        .map_err(|error| Refusal::internal(format!("the object's address: {error}")))?;
+    url.query_pairs_mut().append_pair("member", &entered.user);
+    let to_object = Request::new_with_init(url.as_str(), &init)?;
+    let stub = call.objects.id_from_name(org)?.get_stub()?;
+    Ok(stub.fetch_with_request(to_object).await?)
+}
+
+/// Tells `org`'s object that something of the org's changed, for it to tell every desktop, once
+/// the answer is on its way (`Context::wait_until`): the caller never waits on it. A failure is
+/// only logged: the desktops miss one "changed", and catch up at the next.
+pub fn changed(objects: &ObjectNamespace, org: &str, context: &Context) {
+    let stub = objects.id_from_name(org).and_then(|id| id.get_stub());
+    let stub = match stub {
+        Ok(stub) => stub,
+        Err(error) => {
+            console_error!("org {org}'s object can't be reached: {error}");
+            return;
+        }
+    };
+    let mut url = match worker::Url::parse(&format!("{OBJECT}/changed")) {
+        Ok(url) => url,
+        Err(error) => {
+            console_error!("the object's address: {error}");
+            return;
+        }
+    };
+    url.query_pairs_mut().append_pair("org", org);
+    let org = org.to_string();
+    context.wait_until(async move {
+        let mut init = RequestInit::new();
+        init.with_method(Method::Post);
+        let told = match Request::new_with_init(url.as_str(), &init) {
+            Ok(request) => stub.fetch_with_request(request).await.map(|_| ()),
+            Err(error) => Err(error),
+        };
+        if let Err(error) = told {
+            console_error!("org {org}'s desktops weren't told of a change: {error}");
+        }
+    });
+}

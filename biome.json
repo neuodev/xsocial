@@ -6,7 +6,7 @@
 		"useIgnoreFile": true
 	},
 	"files": {
-		"includes": ["**", "!**/worker-configuration.d.ts", "!desktop/src-tauri/gen"]
+		"includes": ["**", "!desktop/src-tauri/gen"]
 	},
 	"formatter": {
 		"enabled": true,

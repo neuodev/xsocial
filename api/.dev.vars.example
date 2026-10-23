@@ -1,0 +1,6 @@
+# The API's secrets for `pnpm api dev` (and `pnpm dev`): copy this file to .dev.vars (gitignored),
+# which wrangler dev reads. The deployed Worker has its own, set with `wrangler secret put`.
+
+# The key the org's secrets (Apify token, Publora key) are sealed under (src/cipher.rs): base64 of
+# 32 random bytes. Make one with `openssl rand -base64 32`.
+SECRETS_KEY=

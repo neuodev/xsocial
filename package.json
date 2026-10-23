@@ -15,8 +15,9 @@
 		"format": "biome check --write .",
 		"desktop": "turbo run --filter=@xsocial/desktop",
 		"extension": "turbo run --filter=@xsocial/extension",
-		"worker": "turbo run --filter=@xsocial/worker",
+		"api": "turbo run --filter=@xsocial/api",
 		"common": "turbo run --filter=@xsocial/common",
+		"core": "turbo run --filter=@xsocial/core",
 		"ui": "turbo run --filter=@xsocial/ui"
 	},
 	"devDependencies": {

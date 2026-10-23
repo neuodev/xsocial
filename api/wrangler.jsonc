@@ -1,0 +1,67 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "xsocial-api",
+	// The Cloudflare account ("Ahmed Ghait") that owns this Worker and the `xsocial-assets` R2 bucket
+	// scripts/release.sh uploads to. A wrangler login reaches several accounts, and would
+	// otherwise ask which one, or fail with no terminal to ask in.
+	"account_id": "71ff617ac9880739917258ea4cde751b",
+	// Must not exceed the installed workerd runtime's date.
+	"compatibility_date": "2026-10-01",
+	"observability": { "enabled": true },
+
+	// The API is Rust (src/lib.rs), compiled to WebAssembly before every `wrangler dev` and
+	// `wrangler deploy` by worker-build (package.json's `build`), with the workspace's `api`
+	// profile (the root Cargo.toml: size over speed), which writes the module and the
+	// JavaScript shim that loads it into build/.
+	"main": "build/index.js",
+	// The address the installed app reaches the API at (desktop/src-tauri/src/channel.rs,
+	// `api_url`). A custom domain: Cloudflare makes its DNS record and certificate on deploy, in
+	// the ahmedghait.com zone of this account.
+	"routes": [{ "pattern": "api.xsocial.ahmedghait.com", "custom_domain": true }],
+	// Where `pnpm api dev` serves it, which the dev desktop app talks to (its channel.rs,
+	// `api_url`). The tests pick a free port of their own.
+	"dev": { "ip": "127.0.0.1", "port": 8787 },
+	"build": {
+		// package.json's `build`, which runs worker-build from .tools/, where `pnpm install`
+		// installed it at the version pinned in Cargo.toml (tools.sh).
+		"command": "pnpm run build"
+	},
+
+	// The database, read in Rust as `env.d1("DB")`. Its schema is migrations/, applied with
+	// `wrangler d1 migrations apply xsocial --local` for `wrangler dev` (and by the tests, to a
+	// fresh copy each run), `--remote` for the deployed one. `wrangler dev` keeps its local copy
+	// in .wrangler/.
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "xsocial",
+			"database_id": "3183950f-c4d1-4461-ab6d-a9f18a91a707",
+			"migrations_dir": "migrations"
+		}
+	],
+
+	// The large values, read in Rust as `env.bucket("DATA")`: for now each scrape's Apify items,
+	// as collected (src/collection.rs). Private, apart from the public `xsocial-assets` bucket the
+	// releases are served from; `wrangler dev` keeps a local one in .wrangler/. Made once, with
+	// `wrangler r2 bucket create xsocial-data`.
+	"r2_buckets": [{ "binding": "DATA", "bucket_name": "xsocial-data" }],
+
+	// One Durable Object per org, `Org` (src/object.rs), read in Rust as
+	// `env.durable_object("ORG")`, named by the org's id: it holds its members' desktops'
+	// WebSockets and tells them when something changed. `wrangler dev` runs it locally.
+	"durable_objects": {
+		"bindings": [{ "name": "ORG", "class_name": "Org" }]
+	},
+	// Each class's history, applied once each on deploy, in order. The free plan keeps a Durable
+	// Object's storage in SQLite only (`new_sqlite_classes`).
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Org"] }],
+
+	// Plain config, read in Rust as `env.var(…)`. Secrets go through `wrangler secret put` (and
+	// `.dev.vars` locally). Bindings are added here with the first code that uses them, and read
+	// in Rust through `Env`.
+	"vars": {
+		// Where the publisher sends through Publora (src/publora.rs). The tests point it at a
+		// stand-in of their own (packages/testing/src/publora.rs) with `--var`.
+		"PUBLORA_URL": "https://api.publora.com/api/v1"
+	}
+}

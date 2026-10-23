@@ -1,12 +1,13 @@
 {
 	"$schema": "https://turbo.build/schema.json",
+	"globalDependencies": ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"],
 	"tasks": {
 		"build": {
 			"dependsOn": ["^build"],
-			"outputs": ["dist/**", "dist-dev/**"]
+			"outputs": ["dist/**", "dist-dev/**", "build/**"]
 		},
 		"typecheck": {
-			"dependsOn": ["^build"]
+			"dependsOn": ["^build", "^typecheck"]
 		},
 		"test": {
 			"dependsOn": ["^build"]
@@ -16,12 +17,6 @@
 			"cache": false,
 			"persistent": true
 		},
-		"@xsocial/desktop#dev": {
-			"dependsOn": ["^build"],
-			"cache": false,
-			"persistent": true,
-			"with": ["@xsocial/extension#dev"]
-		},
 		"vite": {
 			"dependsOn": ["^build"],
 			"cache": false,
@@ -29,7 +24,7 @@
 		},
 		"bundle": {
 			"dependsOn": ["^build"],
-			"outputs": ["src-tauri/target/**/release/bundle/**"],
+			"outputs": ["$TURBO_ROOT$/target/**/release/bundle/**"],
 			"passThroughEnv": ["TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD"]
 		},
 		"deploy": {
@@ -37,11 +32,21 @@
 			"dependsOn": ["typecheck", "test"],
 			"passThroughEnv": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"]
 		},
-		"cf-typegen": {
-			"cache": false
-		},
 		"tauri": {
 			"cache": false
+		},
+		"clean": {
+			"cache": false
+		},
+		"tools": {
+			"cache": false
+		},
+		"migrate:local": {
+			"cache": false
+		},
+		"migrate:remote": {
+			"cache": false,
+			"passThroughEnv": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"]
 		}
 	}
 }

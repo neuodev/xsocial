@@ -17,7 +17,7 @@
 //! - **paths**: the way each post and comment went, from how important it was, to what the user
 //!   did with it (commented; else reacted or reposted; else nothing), to whether the lead liked or
 //!   replied to the user's comment: the profile's flow chart;
-//! - **cost**: what Apify charged for checking them, every check (`Scrapes::lead_charges_since`).
+//! - **cost**: what Apify charged for checking them, every check (the API's costs, by day).
 //!
 //! Their activities themselves, each with its proposal, schedules, the user's engagements and
 //! the responses to them, come a page at a time (`AppState::lead_activities`).
@@ -36,7 +36,6 @@ use crate::models::activities::{Importance, Kind};
 use crate::models::engagements::Content as Done;
 use crate::models::leads::Lead;
 use crate::models::responses::Content as Answer;
-use crate::models::scrapes::Charge;
 use crate::models::text_enum;
 use crate::priority::{Band, Candidate, Ranked, Tier};
 use crate::state::ActivityCard;
@@ -197,11 +196,11 @@ pub struct Cost {
 
 /// What a profile is drawn from besides the lead and its cards: every lead in the order a run
 /// checks them, what the order read of this lead (its times; `None` off the list), and what
-/// each check of it cost.
+/// checking it cost, every check together.
 pub struct Facts<'a> {
     pub ranked: &'a [Ranked],
     pub candidate: Option<&'a Candidate>,
-    pub charges: &'a [Charge],
+    pub cost: Cost,
 }
 
 /// The lead's profile, from its cards (every activity's, the latest done first) and `facts`, as
@@ -225,10 +224,7 @@ pub fn profile<Tz: TimeZone>(
         calendar,
         importance,
         paths,
-        cost: Cost {
-            usd: facts.charges.iter().map(|charge| charge.usd).sum(),
-            checks: count(facts.charges.len()),
-        },
+        cost: facts.cost.clone(),
     }
 }
 
@@ -772,6 +768,7 @@ mod tests {
             .collect();
         let lead = Lead {
             id: "jane".to_string(),
+            owner_id: "omar".to_string(),
             linkedin_url: "https://www.linkedin.com/in/jane".to_string(),
             name: None,
             picture_url: None,
@@ -780,22 +777,13 @@ mod tests {
             created_at: 1,
             removed_at: None,
         };
-        let charges = [
-            Charge {
-                lead_id: "jane".to_string(),
-                at: 1,
-                usd: 0.25,
-            },
-            Charge {
-                lead_id: "jane".to_string(),
-                at: 2,
-                usd: 0.5,
-            },
-        ];
         let facts = Facts {
             ranked: &[],
             candidate: None,
-            charges: &charges,
+            cost: Cost {
+                usd: 0.75,
+                checks: 2,
+            },
         };
 
         let drawn = profile(lead, &cards, &facts, date(2026, 10, 21), &zone());

@@ -22,7 +22,9 @@ use rmcp::{ErrorData, Json, RoleServer, ServerHandler, ServiceExt, tool, tool_ro
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::account::Standing;
 use crate::analytics::costs::Costs;
+use crate::cloud::Member;
 use crate::coverage::BudgetCoverage;
 use crate::engagement::Revision;
 use crate::extension::Versions;
@@ -44,7 +46,6 @@ use crate::models::settings::{Effort, ImportanceLevels, Model};
 use crate::models::tags::Tag;
 use crate::page::{self, Page, Within};
 use crate::profile::Profile;
-use crate::publora::Connection as Linkedin;
 use crate::research::{Plan, Researched, Within as Period};
 use crate::search;
 use crate::state::{
@@ -54,6 +55,7 @@ use crate::state::{
 };
 use crate::updates::Update;
 use crate::{channel, ipc, knowledge};
+use xsocial_core::publora::Connection as Linkedin;
 
 /// What the instructions tell Claude about the app, sent when a client connects.
 pub const INSTRUCTIONS: &str = "Xsocial monitors LinkedIn leads. The user keeps a list of leads \
@@ -115,6 +117,17 @@ struct Viewed {
 /// The name the Chrome extension's panel gives itself when it connects (extension/src/desktop.ts),
 /// which gets it the chat tools ([`Server::router_for`]).
 pub const EXTENSION: &str = "xsocial-extension";
+
+/// The tools that answer while no one is signed in: where the account stands, so Claude can say
+/// why the rest are refused, and the extension's version check, so its panel still says whether
+/// it is current. Every other tool answers [`SIGN_IN_FIRST`] until someone signs in, in the window.
+const OPEN_SIGNED_OUT: [&str; 2] = ["get_account", "check_extension"];
+
+const SIGN_IN_FIRST: &str =
+    "No one is signed in to Xsocial on this computer. Open the Xsocial window and sign in first.";
+
+const BACK_UP_FIRST: &str = "Xsocial is moving this computer's data to the cloud. Open the \
+                             Xsocial window and let the backup finish first.";
 
 /// The MCP server: one per connection, all sharing the app's state.
 ///
@@ -181,6 +194,22 @@ pub struct RemoveLeadArgs {
 pub struct RemoveLeadsArgs {
     /// The leads, each by id or by LinkedIn profile URL in any form.
     pub leads: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AssignLeadsArgs {
+    /// The leads, each by id or by LinkedIn profile URL in any form.
+    pub leads: Vec<String>,
+    /// The member they go to, by user id (list_org_members).
+    pub owner: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DefaultOwnerArgs {
+    /// The member new leads go to, by user id (list_org_members); null for whoever adds them.
+    pub owner: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -654,6 +683,23 @@ pub struct Found {
     pub lead: Option<Lead>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OrgArgs {
+    /// The org's id, from get_account's `orgs`.
+    pub org_id: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AccountView {
+    pub account: Standing,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MemberList {
+    pub members: Vec<Member>,
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Removed {
     /// False when nothing matched: no lead on the list, or no profile on the blocklist.
@@ -676,6 +722,13 @@ pub struct BlockArgs {
 pub struct RemovedCount {
     /// How many leads were removed; names matching no lead on the list count for nothing.
     pub removed: usize,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AssignedCount {
+    /// How many leads changed hands; one the member owned already, or matching no lead on the
+    /// list, counts for nothing.
+    pub assigned: usize,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -906,7 +959,30 @@ impl Server {
         description = "Where the monitor stands: the run in progress, the latest runs, when the next scheduled run starts, the schedule, how many leads are monitored, whether an Apify token is saved (shown with its middle hidden) and whether the app starts at login; how many activities wait for review (`toReview`: its `total`, and `byImportance`: `high`, `medium` with those not ranked, `low`). Also the app's version, and `update`: whether a newer version is out to install (see check_for_update)."
     )]
     async fn get_status(&self) -> Result<Json<Status>, String> {
-        self.state.status(20).map(Json).map_err(message)
+        self.state.status(20).await.map(Json).map_err(message)
+    }
+
+    #[tool(
+        description = "Who is signed in to Xsocial's server on this device, as `account.state`: `signed-out` (every other tool is refused until the user signs in, in the window); `signed-in`, with the `user` (`id`, `email`), their `orgs` (each `id`, `name` and their `role` in it: admin or member) and `org`, the id of the one this device works in (null until they create or join one); or `unreachable`, with the `reason`: signed in, but the server could not be asked who as (offline), and the app works on. Signing in, creating an account, inviting and joining are done in the window, never here. For now the app's data stays on this machine; the org only says who it will belong to."
+    )]
+    async fn get_account(&self) -> Result<Json<AccountView>, String> {
+        let account = self.state.account().await.map_err(message)?;
+        Ok(Json(AccountView { account }))
+    }
+
+    #[tool(
+        description = "The members of one of the user's orgs (by its id from get_account's `orgs`), in the order they joined: each `userId`, `email`, `role` (admin or member) and when they joined (`createdAt`)."
+    )]
+    async fn list_org_members(
+        &self,
+        Parameters(args): Parameters<OrgArgs>,
+    ) -> Result<Json<MemberList>, String> {
+        let members = self
+            .state
+            .org_members(&args.org_id)
+            .await
+            .map_err(message)?;
+        Ok(Json(MemberList { members }))
     }
 
     #[tool(
@@ -918,6 +994,7 @@ impl Server {
     ) -> Result<Json<RunPage>, String> {
         self.state
             .runs(args.cursor.as_deref(), args.limit())
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -929,7 +1006,11 @@ impl Server {
         &self,
         Parameters(query): Parameters<search::Query>,
     ) -> Result<Json<search::Page>, String> {
-        self.state.list_leads(&query).map(Json).map_err(message)
+        self.state
+            .list_leads(&query)
+            .await
+            .map(Json)
+            .map_err(message)
     }
 
     #[tool(
@@ -941,6 +1022,7 @@ impl Server {
     ) -> Result<Json<Profile>, String> {
         self.state
             .lead_profile(&args.lead_id)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -955,6 +1037,7 @@ impl Server {
         let limit = args.limit.unwrap_or(50).clamp(1, MAX_PAGE);
         self.state
             .lead_activities(&args.lead_id, args.cursor.as_deref(), limit)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -966,7 +1049,11 @@ impl Server {
         &self,
         Parameters(query): Parameters<search::Query>,
     ) -> Result<Json<search::Counts>, String> {
-        self.state.count_leads(&query).map(Json).map_err(message)
+        self.state
+            .count_leads(&query)
+            .await
+            .map(Json)
+            .map_err(message)
     }
 
     #[tool(
@@ -976,7 +1063,7 @@ impl Server {
         &self,
         Parameters(args): Parameters<FindLeadArgs>,
     ) -> Result<Json<Found>, String> {
-        let lead = self.state.find_lead(&args.profile).map_err(message)?;
+        let lead = self.state.find_lead(&args.profile).await.map_err(message)?;
         Ok(Json(Found { lead }))
     }
 
@@ -990,6 +1077,7 @@ impl Server {
         let added = self
             .state
             .add_seen_leads(&args.profiles.join("\n"), args.details)
+            .await
             .map_err(message)?;
         match added.refusal() {
             Some(refusal) => Err(refusal),
@@ -1001,7 +1089,7 @@ impl Server {
         description = "The user's blocklist: the LinkedIn profiles they never want as leads, which add_leads refuses, the latest blocked first."
     )]
     async fn list_blocklist(&self) -> Result<Json<BlocklistView>, String> {
-        let blocked = self.state.blocklist().map_err(message)?;
+        let blocked = self.state.blocklist().await.map_err(message)?;
         Ok(Json(BlocklistView { blocked }))
     }
 
@@ -1014,6 +1102,7 @@ impl Server {
     ) -> Result<Json<BlockedAdded>, String> {
         self.state
             .block_profiles(&args.profiles.join("\n"))
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1025,7 +1114,11 @@ impl Server {
         &self,
         Parameters(args): Parameters<FindLeadArgs>,
     ) -> Result<Json<Removed>, String> {
-        let removed = self.state.unblock_profile(&args.profile).map_err(message)?;
+        let removed = self
+            .state
+            .unblock_profile(&args.profile)
+            .await
+            .map_err(message)?;
         Ok(Json(Removed { removed }))
     }
 
@@ -1036,7 +1129,7 @@ impl Server {
         &self,
         Parameters(args): Parameters<RemoveLeadArgs>,
     ) -> Result<Json<Removed>, String> {
-        let removed = self.state.remove_lead(&args.lead).map_err(message)?;
+        let removed = self.state.remove_lead(&args.lead).await.map_err(message)?;
         Ok(Json(Removed { removed }))
     }
 
@@ -1047,8 +1140,27 @@ impl Server {
         &self,
         Parameters(args): Parameters<RemoveLeadsArgs>,
     ) -> Result<Json<RemovedCount>, String> {
-        let removed = self.state.remove_leads(&args.leads).map_err(message)?;
+        let removed = self
+            .state
+            .remove_leads(&args.leads)
+            .await
+            .map_err(message)?;
         Ok(Json(RemovedCount { removed }))
+    }
+
+    #[tool(
+        description = "Gives leads, each by id or profile URL, to a member of the org (`owner`, a user id from list_org_members), for the org's admins only. A lead's owner is whose review its activities go to and whose desktop writes its proposals, in their voice. Returns how many changed hands. Only when the user asks."
+    )]
+    async fn assign_leads(
+        &self,
+        Parameters(args): Parameters<AssignLeadsArgs>,
+    ) -> Result<Json<AssignedCount>, String> {
+        let assigned = self
+            .state
+            .assign_leads(&args.leads, &args.owner)
+            .await
+            .map_err(message)?;
+        Ok(Json(AssignedCount { assigned }))
     }
 
     #[tool(
@@ -1066,6 +1178,7 @@ impl Server {
         };
         self.state
             .feed(&query, page_size(args.limit))
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1080,6 +1193,7 @@ impl Server {
         let lead_ids = args.lead_ids.unwrap_or_default();
         self.state
             .count_feed(args.kind, &lead_ids)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1094,6 +1208,7 @@ impl Server {
         match self
             .state
             .activity_raw(&args.activity_id)
+            .await
             .map_err(message)?
         {
             Some(item) => Ok(Json(Item { item })),
@@ -1138,7 +1253,12 @@ impl Server {
         &self,
         Parameters(args): Parameters<RunArgs>,
     ) -> Result<Json<RunDetails>, String> {
-        match self.state.run_details(&args.run_id).map_err(message)? {
+        match self
+            .state
+            .run_details(&args.run_id)
+            .await
+            .map_err(message)?
+        {
             Some(details) => Ok(Json(details)),
             None => Err(format!("no run with id {}", args.run_id)),
         }
@@ -1154,6 +1274,7 @@ impl Server {
         let limit = args.limit.unwrap_or(50).clamp(1, MAX_PAGE);
         self.state
             .run_checks(&args.run_id, args.cursor.as_deref(), limit)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1162,7 +1283,7 @@ impl Server {
         description = "Starts a run now, outside the schedule, and returns at once; follow it with get_status. Billed to the user's Apify account, so only when the user asks. Fails when no Apify token is saved, no lead is monitored, or a run is already going."
     )]
     async fn run_now(&self) -> Result<Json<Done>, String> {
-        self.state.run_now().map_err(message)?;
+        self.state.run_now().await.map_err(message)?;
         Ok(done("The run started. get_status shows its progress."))
     }
 
@@ -1191,7 +1312,10 @@ impl Server {
         &self,
         Parameters(args): Parameters<TokenArgs>,
     ) -> Result<Json<Done>, String> {
-        self.state.set_apify_token(&args.token).map_err(message)?;
+        self.state
+            .set_apify_token(&args.token)
+            .await
+            .map_err(message)?;
         Ok(done("Saved."))
     }
 
@@ -1202,7 +1326,10 @@ impl Server {
         &self,
         Parameters(args): Parameters<PubloraKeyArgs>,
     ) -> Result<Json<Done>, String> {
-        self.state.set_publora_key(&args.key).map_err(message)?;
+        self.state
+            .set_publora_key(&args.key)
+            .await
+            .map_err(message)?;
         Ok(done(
             "Saved. Choose the LinkedIn account to comment as with set_publora_platform.",
         ))
@@ -1236,7 +1363,7 @@ impl Server {
         description = "Everything the app's AI engine knows about the user, whose LinkedIn account it writes for: their instructions, followed in everything written for them; their folders, which it only ever reads; the files they uploaded; and the links they gave, each saved once."
     )]
     async fn get_knowledge(&self) -> Result<Json<knowledge::View>, String> {
-        self.state.knowledge().map(Json).map_err(message)
+        self.state.knowledge().await.map(Json).map_err(message)
     }
 
     #[tool(
@@ -1246,7 +1373,10 @@ impl Server {
         &self,
         Parameters(args): Parameters<InstructionsArgs>,
     ) -> Result<Json<Done>, String> {
-        self.state.set_instructions(&args.text).map_err(message)?;
+        self.state
+            .set_instructions(&args.text)
+            .await
+            .map_err(message)?;
         Ok(done("Saved."))
     }
 
@@ -1254,7 +1384,11 @@ impl Server {
         description = "What the user said each level of importance means: high, medium and low, each null when they did not describe it. The app's AI engine ranks every post and comment by them with its proposal; one that fits neither high nor low is medium."
     )]
     async fn get_importance_levels(&self) -> Result<Json<ImportanceLevels>, String> {
-        self.state.importance_levels().map(Json).map_err(message)
+        self.state
+            .importance_levels()
+            .await
+            .map(Json)
+            .map_err(message)
     }
 
     #[tool(
@@ -1264,7 +1398,10 @@ impl Server {
         &self,
         Parameters(levels): Parameters<ImportanceLevels>,
     ) -> Result<Json<Done>, String> {
-        self.state.set_importance_levels(&levels).map_err(message)?;
+        self.state
+            .set_importance_levels(&levels)
+            .await
+            .map_err(message)?;
         Ok(done("Saved."))
     }
 
@@ -1272,7 +1409,7 @@ impl Server {
         description = "The tags the user defined, in the order they added them, each with what it means. The app's AI engine attaches to every post and comment, with its proposal, the tags whose description fits it."
     )]
     async fn list_tags(&self) -> Result<Json<Tags>, String> {
-        let tags = self.state.tags().map_err(message)?;
+        let tags = self.state.tags().await.map_err(message)?;
         Ok(Json(Tags { tags }))
     }
 
@@ -1282,6 +1419,7 @@ impl Server {
     async fn add_tag(&self, Parameters(args): Parameters<TagArgs>) -> Result<Json<Tag>, String> {
         self.state
             .add_tag(&args.name, &args.description)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1295,6 +1433,7 @@ impl Server {
     ) -> Result<Json<Tag>, String> {
         self.state
             .update_tag(&args.tag_id, &args.name, &args.description)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1309,6 +1448,7 @@ impl Server {
         let tags = self
             .state
             .set_priority_tags(&args.tag_ids)
+            .await
             .map_err(message)?;
         Ok(Json(Tags { tags }))
     }
@@ -1318,7 +1458,7 @@ impl Server {
         &self,
         Parameters(args): Parameters<TagIdArgs>,
     ) -> Result<Json<Changed>, String> {
-        let changed = self.state.remove_tag(&args.tag_id).map_err(message)?;
+        let changed = self.state.remove_tag(&args.tag_id).await.map_err(message)?;
         Ok(Json(Changed { changed }))
     }
 
@@ -1353,6 +1493,7 @@ impl Server {
     ) -> Result<Json<ActivityCard>, String> {
         self.state
             .set_activity_importance(&args.activity_id, args.importance)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1366,6 +1507,7 @@ impl Server {
     ) -> Result<Json<ActivityCard>, String> {
         self.state
             .set_activity_tags(&args.activity_id, &args.tags)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1406,6 +1548,7 @@ impl Server {
     ) -> Result<Json<knowledge::File>, String> {
         self.state
             .add_knowledge_file(&args.name, &args.text)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1418,6 +1561,7 @@ impl Server {
         let changed = self
             .state
             .remove_knowledge_file(&args.name)
+            .await
             .map_err(message)?;
         Ok(Json(Changed { changed }))
     }
@@ -1452,7 +1596,7 @@ impl Server {
         &self,
         Parameters(args): Parameters<IdArgs>,
     ) -> Result<Json<Changed>, String> {
-        let changed = self.state.remove_link(&args.id).map_err(message)?;
+        let changed = self.state.remove_link(&args.id).await.map_err(message)?;
         Ok(Json(Changed { changed }))
     }
 
@@ -1500,7 +1644,7 @@ impl Server {
         Parameters(args): Parameters<UsageArgs>,
     ) -> Result<Json<Usage>, String> {
         let days = args.days.clamp(1, 365);
-        self.state.usage(days).map(Json).map_err(message)
+        self.state.usage(days).await.map(Json).map_err(message)
     }
 
     #[tool(
@@ -1511,7 +1655,7 @@ impl Server {
         Parameters(args): Parameters<UsageArgs>,
     ) -> Result<Json<BudgetCoverage>, String> {
         let days = args.days.clamp(1, 365);
-        self.state.coverage(days).map(Json).map_err(message)
+        self.state.coverage(days).await.map(Json).map_err(message)
     }
 
     #[tool(
@@ -1522,14 +1666,14 @@ impl Server {
         Parameters(args): Parameters<UsageArgs>,
     ) -> Result<Json<Analytics>, String> {
         let days = args.days.clamp(1, 365);
-        self.state.analytics(days).map(Json).map_err(message)
+        self.state.analytics(days).await.map(Json).map_err(message)
     }
 
     #[tool(
         description = "What checking the leads costs on Apify against what it brings: `days` (the last 30), `weeks` (the last 12, Sunday to Saturday) and `months` (the last 12), each period oldest first, the current one so far last, from the first Apify priced a check. Each by its first local day (`start`): `spentUsd` on the checks started in it (a check's own charge, or its even share of a run that asked about every lead at once), `checked` leads, `active` leads (posted or commented in it), `responded` leads (liked or replied to the user's comment in it), `perActiveUsd` and `perRespondedUsd` (spent over each; null with none), and `silentUsd`, what checking the leads that were not active cost. Removed leads count too. When silent leads take most of the spend, suggest a lower run budget (set_run_budget) or removing leads that never post."
     )]
     async fn get_costs(&self) -> Result<Json<Costs>, String> {
-        self.state.costs().map(Json).map_err(message)
+        self.state.costs().await.map(Json).map_err(message)
     }
 
     #[tool(
@@ -1541,6 +1685,21 @@ impl Server {
     ) -> Result<Json<Done>, String> {
         self.state
             .set_collect_comments(args.enabled)
+            .await
+            .map_err(message)?;
+        Ok(done("Saved."))
+    }
+
+    #[tool(
+        description = "Names the member the org's new leads go to, whoever adds them (`owner`, a user id from list_org_members), or null for each to go to whoever adds it; for the org's admins only. get_status shows it as `defaultOwnerId`. Only when the user asks."
+    )]
+    async fn set_default_owner(
+        &self,
+        Parameters(args): Parameters<DefaultOwnerArgs>,
+    ) -> Result<Json<Done>, String> {
+        self.state
+            .set_default_owner(args.owner.as_deref())
+            .await
             .map_err(message)?;
         Ok(done("Saved."))
     }
@@ -1552,7 +1711,10 @@ impl Server {
         &self,
         Parameters(args): Parameters<CommentsArgs>,
     ) -> Result<Json<Done>, String> {
-        self.state.set_auto_react(args.enabled).map_err(message)?;
+        self.state
+            .set_auto_react(args.enabled)
+            .await
+            .map_err(message)?;
         Ok(done("Saved."))
     }
 
@@ -1563,7 +1725,10 @@ impl Server {
         &self,
         Parameters(args): Parameters<CommentsArgs>,
     ) -> Result<Json<Done>, String> {
-        self.state.set_auto_repost(args.enabled).map_err(message)?;
+        self.state
+            .set_auto_repost(args.enabled)
+            .await
+            .map_err(message)?;
         Ok(done("Saved."))
     }
 
@@ -1574,7 +1739,7 @@ impl Server {
         &self,
         Parameters(args): Parameters<ModelArgs>,
     ) -> Result<Json<Done>, String> {
-        self.state.set_model(args.model).map_err(message)?;
+        self.state.set_model(args.model).await.map_err(message)?;
         Ok(done("Saved."))
     }
 
@@ -1585,7 +1750,7 @@ impl Server {
         &self,
         Parameters(args): Parameters<EffortArgs>,
     ) -> Result<Json<Done>, String> {
-        self.state.set_effort(args.effort).map_err(message)?;
+        self.state.set_effort(args.effort).await.map_err(message)?;
         Ok(done("Saved."))
     }
 
@@ -1596,7 +1761,10 @@ impl Server {
         &self,
         Parameters(args): Parameters<CommentsArgs>,
     ) -> Result<Json<Done>, String> {
-        self.state.set_scheduling(args.enabled).map_err(message)?;
+        self.state
+            .set_scheduling(args.enabled)
+            .await
+            .map_err(message)?;
         Ok(done("Saved."))
     }
 
@@ -1607,7 +1775,10 @@ impl Server {
         &self,
         Parameters(args): Parameters<CommentsArgs>,
     ) -> Result<Json<Done>, String> {
-        self.state.set_auto_run(args.enabled).map_err(message)?;
+        self.state
+            .set_auto_run(args.enabled)
+            .await
+            .map_err(message)?;
         Ok(done("Saved."))
     }
 
@@ -1618,7 +1789,10 @@ impl Server {
         &self,
         Parameters(args): Parameters<CommentsArgs>,
     ) -> Result<Json<Done>, String> {
-        self.state.set_advanced(args.enabled).map_err(message)?;
+        self.state
+            .set_advanced(args.enabled)
+            .await
+            .map_err(message)?;
         Ok(done("Saved."))
     }
 
@@ -1632,6 +1806,7 @@ impl Server {
         match self
             .state
             .proposal_transcript(&args.proposal_id)
+            .await
             .map_err(message)?
         {
             Some(transcript) => Ok(Json(TranscriptResult { transcript })),
@@ -1649,7 +1824,10 @@ impl Server {
         &self,
         Parameters(args): Parameters<RunBudgetArgs>,
     ) -> Result<Json<Done>, String> {
-        self.state.set_run_budget(args.cents).map_err(message)?;
+        self.state
+            .set_run_budget(args.cents)
+            .await
+            .map_err(message)?;
         Ok(done("Saved."))
     }
 
@@ -1660,7 +1838,10 @@ impl Server {
         &self,
         Parameters(args): Parameters<DailyLimitArgs>,
     ) -> Result<Json<Done>, String> {
-        self.state.set_daily_limit(args.limit).map_err(message)?;
+        self.state
+            .set_daily_limit(args.limit)
+            .await
+            .map_err(message)?;
         Ok(done("Saved."))
     }
 
@@ -1674,6 +1855,7 @@ impl Server {
         let limit = args.limit.unwrap_or(50).clamp(1, MAX_PAGE);
         self.state
             .proposals(args.status, args.cursor.as_deref(), limit)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1688,6 +1870,7 @@ impl Server {
         match self
             .state
             .proposal_card(&args.proposal_id)
+            .await
             .map_err(message)?
         {
             Some(card) => Ok(Json(card)),
@@ -1705,6 +1888,7 @@ impl Server {
         match self
             .state
             .activity_proposal(&args.activity_id)
+            .await
             .map_err(message)?
         {
             Some(proposal) => Ok(Json(proposal)),
@@ -1721,6 +1905,7 @@ impl Server {
     ) -> Result<Json<ActivityCard>, String> {
         self.state
             .record_engagement(&args.activity_id, args.made, EngagementSource::Claude)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1732,7 +1917,11 @@ impl Server {
         &self,
         Parameters(args): Parameters<ActivityItemArgs>,
     ) -> Result<Json<Engagements>, String> {
-        let engagements = self.state.engagements(&args.activity_id).map_err(message)?;
+        let engagements = self
+            .state
+            .engagements(&args.activity_id)
+            .await
+            .map_err(message)?;
         Ok(Json(Engagements { engagements }))
     }
 
@@ -1746,6 +1935,7 @@ impl Server {
         let activities = self
             .state
             .complete_replies(&args.replies)
+            .await
             .map_err(message)?;
         Ok(Json(Recorded { activities }))
     }
@@ -1760,6 +1950,7 @@ impl Server {
         let leads = self
             .state
             .record_profile_views(&args.viewers)
+            .await
             .map_err(message)?;
         Ok(Json(Viewers { leads }))
     }
@@ -1774,6 +1965,7 @@ impl Server {
         let leads = self
             .state
             .profile_viewers(&args.profiles)
+            .await
             .map_err(message)?;
         Ok(Json(Viewers { leads }))
     }
@@ -1787,7 +1979,7 @@ impl Server {
     ) -> Result<Json<Viewers>, String> {
         const DAY: i64 = 24 * 60 * 60 * 1000;
         let since = crate::db::now() - i64::from(args.days.unwrap_or(90)) * DAY;
-        let leads = self.state.profile_views(since).map_err(message)?;
+        let leads = self.state.profile_views(since).await.map_err(message)?;
         Ok(Json(Viewers { leads }))
     }
 
@@ -1795,7 +1987,7 @@ impl Server {
         description = "Saves a LinkedIn post as a ref, a reference the user keeps for writing their own posts, from any author (a lead, a company, anyone), as a page shows it: its URN, link, author, the line above it (\"Recruitera reposted this\"), text, media, counts, about when it was posted, and the page it was saved from. A post saved already is brought up to date: what the page shows replaces what was kept, what it leaves out is kept. Returns the ref. For the Chrome extension's panel; only when the user asks."
     )]
     async fn save_ref(&self, Parameters(post): Parameters<Post>) -> Result<Json<Ref>, String> {
-        let saved = self.state.save_ref(post).map_err(message)?;
+        let saved = self.state.save_ref(post).await.map_err(message)?;
         Ok(Json(saved))
     }
 
@@ -1803,7 +1995,7 @@ impl Server {
         description = "Lists the refs, the LinkedIn posts the user saved as references for writing their own posts, the latest saved first, each as the page they were saved from showed it: author, text, media (images by link, a video's cover, a document's title), counts of reactions, comments and reposts (null where the page showed none), about when it was posted (`posted.at`, as precise as `posted.precision`), the user's note on it (why they saved it, what to take from it; null when none), and when the user saved it (createdAt)."
     )]
     async fn list_refs(&self) -> Result<Json<Refs>, String> {
-        let refs = self.state.refs().map_err(message)?;
+        let refs = self.state.refs().await.map_err(message)?;
         Ok(Json(Refs { refs }))
     }
 
@@ -1814,7 +2006,7 @@ impl Server {
         &self,
         Parameters(args): Parameters<UrnsArgs>,
     ) -> Result<Json<Refs>, String> {
-        let refs = self.state.refs_among(&args.urns).map_err(message)?;
+        let refs = self.state.refs_among(&args.urns).await.map_err(message)?;
         Ok(Json(Refs { refs }))
     }
 
@@ -1828,6 +2020,7 @@ impl Server {
         let noted = self
             .state
             .set_ref_note(&args.ref_id, args.note)
+            .await
             .map_err(message)?;
         Ok(Json(noted))
     }
@@ -1839,7 +2032,7 @@ impl Server {
         &self,
         Parameters(args): Parameters<RefArgs>,
     ) -> Result<Json<Removed>, String> {
-        let removed = self.state.remove_ref(&args.ref_id).map_err(message)?;
+        let removed = self.state.remove_ref(&args.ref_id).await.map_err(message)?;
         Ok(Json(Removed { removed }))
     }
 
@@ -1850,7 +2043,11 @@ impl Server {
         &self,
         Parameters(args): Parameters<ActivityItemArgs>,
     ) -> Result<Json<Responses>, String> {
-        let responses = self.state.responses(&args.activity_id).map_err(message)?;
+        let responses = self
+            .state
+            .responses(&args.activity_id)
+            .await
+            .map_err(message)?;
         Ok(Json(Responses { responses }))
     }
 
@@ -1863,6 +2060,7 @@ impl Server {
     ) -> Result<Json<Done>, String> {
         self.state
             .delete_engagement(&args.engagement_id)
+            .await
             .map_err(message)?;
         Ok(Json(Done {
             message: "Deleted.".to_string(),
@@ -1883,6 +2081,7 @@ impl Server {
                 args.cursor.as_deref(),
                 page_size(args.limit),
             )
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1901,6 +2100,7 @@ impl Server {
                 args.cursor.as_deref(),
                 page_size(args.limit),
             )
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1914,6 +2114,7 @@ impl Server {
     ) -> Result<Json<ActivityCard>, String> {
         self.state
             .snooze_activity(&args.activity_id)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1927,6 +2128,7 @@ impl Server {
     ) -> Result<Json<ActivityCard>, String> {
         self.state
             .wake_activity(&args.activity_id)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1935,7 +2137,7 @@ impl Server {
         description = "How many lead activities wait for the user's review: `total`, and `byImportance` at each level (`high`, `medium` with those not ranked yet, `low`), which add up to it; as review lists them with `importance`; and how many the user `snoozed` until later (list_snoozed), in none of those. The same as get_status's `toReview`, for the Chrome extension's panel, which shows them as To review's tabs."
     )]
     async fn count_to_review(&self) -> Result<Json<ToReview>, String> {
-        self.state.to_review().map(Json).map_err(message)
+        self.state.to_review().await.map(Json).map_err(message)
     }
 
     #[tool(
@@ -1948,6 +2150,7 @@ impl Server {
         let activities = self
             .state
             .activities_for_comments(&args.comment_urns)
+            .await
             .map_err(message)?;
         Ok(Json(Review { activities }))
     }
@@ -1961,6 +2164,7 @@ impl Server {
     ) -> Result<Json<ActivityCard>, String> {
         self.state
             .settle_activity(&args.activity_id)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1989,6 +2193,7 @@ impl Server {
         let limit = args.limit.unwrap_or(50).clamp(1, MAX_PAGE);
         self.state
             .schedules(&args.statuses, args.cursor.as_deref(), limit)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -2002,6 +2207,7 @@ impl Server {
     ) -> Result<Json<Done>, String> {
         self.state
             .retry_schedule(&args.schedule_id)
+            .await
             .map_err(message)?;
         Ok(Json(Done {
             message: "Scheduled again.".to_string(),
@@ -2017,6 +2223,7 @@ impl Server {
     ) -> Result<Json<Done>, String> {
         self.state
             .cancel_schedule(&args.schedule_id)
+            .await
             .map_err(message)?;
         Ok(Json(Done {
             message: "Cancelled.".to_string(),
@@ -2036,6 +2243,7 @@ impl Server {
         let activities = self
             .state
             .record_by_hand_on_activity(args.kind, &args.linkedin_id, args.made)
+            .await
             .map_err(message)?;
         Ok(Json(Recorded { activities }))
     }
@@ -2047,7 +2255,11 @@ impl Server {
         &self,
         Parameters(notified): Parameters<Notified>,
     ) -> Result<Json<Recorded>, String> {
-        let activities = self.state.record_response(notified).map_err(message)?;
+        let activities = self
+            .state
+            .record_response(notified)
+            .await
+            .map_err(message)?;
         Ok(Json(Recorded { activities }))
     }
 
@@ -2061,6 +2273,7 @@ impl Server {
         let changed = self
             .state
             .retry_proposal(&args.proposal_id)
+            .await
             .map_err(message)?;
         Ok(Json(Changed { changed }))
     }
@@ -2072,7 +2285,11 @@ impl Server {
         &self,
         Parameters(args): Parameters<LeadArgs>,
     ) -> Result<Json<Notes>, String> {
-        let notes = self.state.lead_notes(&args.lead_id).map_err(message)?;
+        let notes = self
+            .state
+            .lead_notes(&args.lead_id)
+            .await
+            .map_err(message)?;
         Ok(Json(Notes { notes }))
     }
 
@@ -2085,6 +2302,7 @@ impl Server {
     ) -> Result<Json<Note>, String> {
         self.state
             .add_note(&args.lead_id, &args.text)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -2094,7 +2312,11 @@ impl Server {
         &self,
         Parameters(args): Parameters<NoteArgs>,
     ) -> Result<Json<Changed>, String> {
-        let changed = self.state.remove_note(&args.note_id).map_err(message)?;
+        let changed = self
+            .state
+            .remove_note(&args.note_id)
+            .await
+            .map_err(message)?;
         Ok(Json(Changed { changed }))
     }
 
@@ -2107,6 +2329,7 @@ impl Server {
     ) -> Result<Json<Note>, String> {
         self.state
             .update_note(&args.note_id, &args.text)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -2120,6 +2343,7 @@ impl Server {
     ) -> Result<Json<Proposal>, String> {
         self.state
             .revise_proposal(&args.proposal_id, args.revision)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -2133,6 +2357,7 @@ impl Server {
     ) -> Result<Json<Proposal>, String> {
         self.state
             .suggest_proposal(&args.proposal_id, args.suggestion)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -2223,13 +2448,13 @@ impl Server {
 impl Server {
     #[tool(description = "The chats with the Xsocial agent, the latest written in first.")]
     async fn list_chats(&self) -> Result<Json<Chats>, String> {
-        let chats = self.state.chats().map_err(message)?;
+        let chats = self.state.chats().await.map_err(message)?;
         Ok(Json(Chats { chats }))
     }
 
     #[tool(description = "Starts a new, empty chat with the Xsocial agent.")]
     async fn start_chat(&self) -> Result<Json<Chat>, String> {
-        self.state.start_chat().map(Json).map_err(message)
+        self.state.start_chat().await.map(Json).map_err(message)
     }
 
     #[tool(
@@ -2239,7 +2464,7 @@ impl Server {
         &self,
         Parameters(args): Parameters<ChatArgs>,
     ) -> Result<Json<Opened>, String> {
-        let chat = self.state.chat(&args.chat_id).map_err(message)?;
+        let chat = self.state.chat(&args.chat_id).await.map_err(message)?;
         Ok(Json(Opened { chat }))
     }
 
@@ -2252,6 +2477,7 @@ impl Server {
     ) -> Result<Json<MessageImage>, String> {
         self.state
             .message_image(&args.image_id)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -2273,6 +2499,7 @@ impl Server {
                     images: args.images,
                 },
             )
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -2282,7 +2509,11 @@ impl Server {
         &self,
         Parameters(args): Parameters<ChatArgs>,
     ) -> Result<Json<Deleted>, String> {
-        let deleted = self.state.delete_chat(&args.chat_id).map_err(message)?;
+        let deleted = self
+            .state
+            .delete_chat(&args.chat_id)
+            .await
+            .map_err(message)?;
         Ok(Json(Deleted { deleted }))
     }
 }
@@ -2306,6 +2537,14 @@ impl ServerHandler for Server {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        if !OPEN_SIGNED_OUT.contains(&request.name.as_ref()) {
+            if !self.state.is_signed_in() {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(SIGN_IN_FIRST)]).into());
+            }
+            if self.state.is_held() {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(BACK_UP_FIRST)]).into());
+            }
+        }
         // Picked before `context` moves into the call, which consumes it.
         let router = self.router_for(&context);
         router
@@ -2402,7 +2641,7 @@ pub async fn serve(server: Server, stream: Box<dyn ipc::Stream>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::tests::app;
+    use crate::state::tests::cloud_app;
 
     #[test]
     fn instructions_name_the_tool_to_start_with() {
@@ -2418,8 +2657,8 @@ mod tests {
     async fn serves_a_session_over_a_stream() {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-        let (state, _) = app();
-        state.add_leads("linkedin.com/in/jane").unwrap();
+        let (state, _) = cloud_app().await;
+        state.add_leads("linkedin.com/in/jane").await.unwrap();
         let (app_end, claude_end) = tokio::io::duplex(64 * 1024);
         tokio::spawn(serve(Server::new(Arc::new(state)), Box::new(app_end)));
         let (from_app, mut to_app) = tokio::io::split(claude_end);
@@ -2444,12 +2683,44 @@ mod tests {
         assert_eq!(leads[0]["linkedinUrl"], "https://www.linkedin.com/in/jane");
     }
 
+    // With no one signed in, a tool is refused, saying to sign in, as a tool error Claude reads;
+    // get_account still answers, so Claude can tell why.
+    #[tokio::test]
+    async fn refuses_every_tool_but_the_accounts_while_signed_out() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let state = crate::state::tests::signed_out_app();
+        let (app_end, claude_end) = tokio::io::duplex(64 * 1024);
+        tokio::spawn(serve(Server::new(Arc::new(state)), Box::new(app_end)));
+        let (from_app, mut to_app) = tokio::io::split(claude_end);
+        let mut lines = BufReader::new(from_app).lines();
+
+        let session = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_leads","arguments":{}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_account","arguments":{}}}
+"#;
+        to_app.write_all(session.as_bytes()).await.unwrap();
+        let mut answers = Vec::new();
+        for _ in 0..3 {
+            let line = lines.next_line().await.unwrap().unwrap();
+            answers.push(serde_json::from_str::<serde_json::Value>(&line).unwrap());
+        }
+        let by_id = |id: u64| answers.iter().find(|answer| answer["id"] == id).unwrap();
+
+        let refused = &by_id(2)["result"];
+        assert_eq!(refused["isError"], true);
+        assert_eq!(refused["content"][0]["text"], SIGN_IN_FIRST);
+        let account = &by_id(3)["result"]["structuredContent"]["account"];
+        assert_eq!(account["state"], "signed-out");
+    }
+
     // The tools a client sees, after a handshake naming it `client`, then what calling
     // `start_chat` answers it.
     async fn tools_seen_by(client: &str) -> (Vec<String>, serde_json::Value) {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-        let (state, _) = app();
+        let (state, _) = cloud_app().await;
         let (app_end, client_end) = tokio::io::duplex(256 * 1024);
         tokio::spawn(serve(Server::new(Arc::new(state)), Box::new(app_end)));
         let (from_app, mut to_app) = tokio::io::split(client_end);
@@ -2523,7 +2794,7 @@ mod tests {
 
     #[tokio::test]
     async fn chats_through_the_tools() {
-        let server = Server::new(Arc::new(app().0));
+        let server = Server::new(Arc::new(cloud_app().await.0));
 
         let Json(chat) = server.start_chat().await.unwrap();
         let Json(Chats { chats }) = server.list_chats().await.unwrap();
@@ -2649,7 +2920,7 @@ mod tests {
 
     #[tokio::test]
     async fn adds_and_lists_leads_through_the_tools() {
-        let (state, refreshes) = app();
+        let (state, refreshes) = cloud_app().await;
         let server = Server::new(Arc::new(state));
 
         let Json(added) = server
@@ -2679,7 +2950,7 @@ mod tests {
 
     #[tokio::test]
     async fn refuses_to_add_a_blocked_profile_until_it_is_unblocked() {
-        let (state, _) = app();
+        let (state, _) = cloud_app().await;
         let server = Server::new(Arc::new(state));
         let add = |profiles: Vec<&str>| {
             server.add_leads(Parameters(AddLeadsArgs {
@@ -2728,7 +2999,7 @@ mod tests {
 
     #[tokio::test]
     async fn explains_failures_as_tool_errors() {
-        let (state, _) = app();
+        let (state, _) = cloud_app().await;
         let server = Server::new(Arc::new(state));
 
         // `.err()` rather than `unwrap_err()`: the tools' success types are not Debug.
@@ -2752,16 +3023,31 @@ mod tests {
     // recorded too, and the reply's fields sit beside the others.
     #[tokio::test]
     async fn records_and_lists_a_response_through_the_tools() {
-        let (state, _) = app();
-        let post = crate::state::tests::janes_post(&state);
+        use crate::models::activities::Kind as ActivityKind;
+        use crate::models::engagements::ByHand;
+
+        let (state, _) = crate::state::tests::cloud_with_proposals().await;
+        // The user replied to jane's comment "a" on Acme's post 9, as the extension saw it.
+        let replied = state
+            .record_by_hand_on_activity(
+                ActivityKind::Comment,
+                "a",
+                ByHand::Comment {
+                    text: "Well said, Jane!".to_string(),
+                    urn: Some("urn:li:comment:(activity:9,9001)".to_string()),
+                },
+            )
+            .await
+            .unwrap();
+        let post = replied[0].activity.id.clone();
         let server = Server::new(Arc::new(state));
         let notified: Notified = serde_json::from_value(serde_json::json!({
-            "commentUrn": "urn:li:comment:(activity:7515,9001)",
+            "commentUrn": "urn:li:comment:(activity:9,9001)",
             "commentText": "Well said, Jane!",
             "response": {
                 "part": "reply",
                 "text": "Thanks!",
-                "urn": "urn:li:comment:(activity:7515,9002)"
+                "urn": "urn:li:comment:(activity:9,9002)"
             },
             "by": { "name": "Jane", "url": "https://www.linkedin.com/in/jane/" },
             "madeAt": 5000
@@ -2787,7 +3073,7 @@ mod tests {
                 "engagementId": comment.id,
                 "part": "reply",
                 "text": "Thanks!",
-                "urn": "urn:li:comment:(activity:7515,9002)",
+                "urn": "urn:li:comment:(activity:9,9002)",
                 "by": { "name": "Jane", "url": "https://www.linkedin.com/in/jane" },
                 "byLead": true,
                 "madeAt": 5000,
@@ -2798,7 +3084,7 @@ mod tests {
 
     #[tokio::test]
     async fn caps_a_page_of_activity() {
-        let (state, _) = app();
+        let (state, _) = cloud_app().await;
         let server = Server::new(Arc::new(state));
 
         let Json(page) = server

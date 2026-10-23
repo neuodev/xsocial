@@ -1,0 +1,1031 @@
+//! What collection found: one post, comment or reaction of a lead, once however many scrapes find
+//! it (`(lead_id, kind, external_id)`). Seen again, only a post's counts are refreshed. Its Apify
+//! item is in R2, in the bundle of the scrape that first found it (collection.rs); what its post
+//! shows besides its text is read from the item as it is stored, and kept with it (`media`). See
+//! migrations/0003_collection.sql and 0005_review.sql.
+//!
+//! Read as the desktop's window shows it ([`Activity`]): with its lead, its tags and its
+//! proposal. Three lists: a lead's activities, the org's feed, and a member's review, the
+//! unsettled activities of the leads they own whose proposal Claude wrote, each waiting or
+//! snoozed ([`Shelf`]).
+
+use serde::{Deserialize, Serialize};
+use worker::{D1PreparedStatement, D1Type};
+use xsocial_core::activities::{Importance, Kind};
+use xsocial_core::media::Media;
+use xsocial_core::proposals::{Reaction, Status as ProposalStatus};
+
+use super::proposals::{Holding, guarded, held};
+use super::{Db, changes, json, ms, optional};
+
+pub struct Activities<'a> {
+    pub(super) db: &'a Db,
+}
+
+/// An activity about to be stored, as the desktop read it from its Apify item.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewActivity {
+    /// Its id, if it is new.
+    pub id: String,
+    pub kind: Kind,
+    pub external_id: String,
+    pub url: String,
+    pub text: Option<String>,
+    pub occurred_at: Option<i64>,
+    pub target_url: Option<String>,
+    pub target_text: Option<String>,
+    pub target_author: Option<String>,
+    pub target_author_picture: Option<String>,
+    pub target_author_url: Option<String>,
+    pub share_id: Option<String>,
+    pub thread_id: Option<String>,
+    /// What its post shows besides its text, read from its item, every image kept.
+    pub media: Media,
+}
+
+/// A post's counts as one scrape saw them.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Counts {
+    pub external_id: String,
+    pub reactions: i64,
+    pub comments: i64,
+    pub shares: i64,
+    pub like: i64,
+    pub celebrate: i64,
+    pub support: i64,
+    pub love: i64,
+    pub insightful: i64,
+    pub funny: i64,
+}
+
+/// An activity, as the desktop's `Activity` (desktop/src-tauri/src/models/activities.rs): with
+/// the lead who did it, and its owner, whose review it is in.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Activity {
+    pub id: String,
+    pub lead_id: String,
+    pub lead_name: Option<String>,
+    pub lead_url: String,
+    /// The lead's profile picture, as the latest scrape found it.
+    pub lead_picture: Option<String>,
+    pub owner_id: String,
+    pub kind: Kind,
+    pub url: String,
+    pub text: Option<String>,
+    pub occurred_at: Option<i64>,
+    /// The post a comment or reaction was made on.
+    pub target: Option<Target>,
+    /// What its post shows besides its text, the images whose links expired left out.
+    pub media: Media,
+    /// What a post is about, written with its proposal; `None` for a comment, and until then.
+    pub summary: Option<String>,
+    /// How much it matters, judged with its proposal; `None` until then.
+    pub importance: Option<Importance>,
+    /// The names of the org's tags Claude attached to it, in the order they were added.
+    pub tags: Vec<String>,
+    /// How a post is doing, as last counted.
+    pub engagement: Option<Engagement>,
+    pub created_at: i64,
+    /// When its lead's owner settled it; `None` while it waits in their review.
+    pub settled_at: Option<i64>,
+    /// Until when its lead's owner snoozed it; `None` for one never snoozed, or woken since.
+    pub snoozed_until: Option<i64>,
+    /// The proposal answering it, and where writing it stands; `None` for a reaction.
+    pub proposal_id: Option<String>,
+    pub proposal_status: Option<ProposalStatus>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Target {
+    pub url: String,
+    pub text: Option<String>,
+    pub author: Option<String>,
+    pub author_picture: Option<String>,
+    pub author_url: Option<String>,
+}
+
+/// A post's reactions in all, comments and reposts, and its reactions by kind, the most given
+/// first, those nobody gave left out.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Engagement {
+    pub reactions: i64,
+    pub comments: i64,
+    pub shares: i64,
+    pub kinds: Vec<ReactionCount>,
+    pub counted_at: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ReactionCount {
+    pub reaction: Reaction,
+    pub count: i64,
+}
+
+/// How many activities of a list are at each level of importance, the unranked ones with medium,
+/// as the review files them: the counts of the review's and the feed's sub-tabs.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ImportanceCounts {
+    pub high: i64,
+    pub medium: i64,
+    pub low: i64,
+}
+
+/// The two lists a member's unsettled activities fall in, by their snooze at a moment: waiting
+/// in the review, or snoozed until later.
+///
+/// | snoozed_until        | at 10:00 on Oct 22 |
+/// | -------------------- | ------------------ |
+/// | null                 | waiting            |
+/// | Oct 22, 00:00        | waiting (woken)    |
+/// | Oct 23, 00:00        | snoozed            |
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Shelf {
+    Waiting,
+    Snoozed,
+}
+
+impl Shelf {
+    /// The condition on `activities` for this list, `now` being the SQL placeholder of the moment
+    /// it is read at ("?3").
+    fn condition(self, now: &str) -> String {
+        match self {
+            Shelf::Waiting => {
+                format!("(activities.snoozed_until IS NULL OR activities.snoozed_until <= {now})")
+            }
+            Shelf::Snoozed => format!("activities.snoozed_until > {now}"),
+        }
+    }
+}
+
+/// Which activities of the org's feed to list; every field left `None` widens it.
+pub struct FeedAsked<'a> {
+    pub kind: Option<Kind>,
+    /// Only these leads' activities, as a JSON array (`["id1","id2"]`); every lead's when `None`.
+    pub leads: Option<&'a str>,
+    pub importance: Option<Importance>,
+}
+
+/// An activity as D1 answers it: flat.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Row {
+    id: String,
+    lead_id: String,
+    lead_name: Option<String>,
+    lead_url: String,
+    lead_picture: Option<String>,
+    owner_id: String,
+    kind: Kind,
+    url: String,
+    text: Option<String>,
+    occurred_at: Option<i64>,
+    target_url: Option<String>,
+    target_text: Option<String>,
+    target_author: Option<String>,
+    target_author_picture: Option<String>,
+    target_author_url: Option<String>,
+    media: Option<String>,
+    counted_at: Option<i64>,
+    reaction_count: Option<i64>,
+    comment_count: Option<i64>,
+    share_count: Option<i64>,
+    like_count: Option<i64>,
+    celebrate_count: Option<i64>,
+    support_count: Option<i64>,
+    love_count: Option<i64>,
+    insightful_count: Option<i64>,
+    funny_count: Option<i64>,
+    summary: Option<String>,
+    importance: Option<Importance>,
+    tag_names: String,
+    created_at: i64,
+    settled_at: Option<i64>,
+    snoozed_until: Option<i64>,
+    proposal_id: Option<String>,
+    proposal_status: Option<ProposalStatus>,
+}
+
+impl Row {
+    /// The activity as read at `now`: its media without the images whose links have expired.
+    fn activity(self, now: i64) -> worker::Result<Activity> {
+        let media = match self.media.as_deref() {
+            Some(media) => serde_json::from_str::<Media>(media)
+                .map_err(|error| bad_row(&self.id, "media", error))?
+                .fresh(now),
+            None => Media::default(),
+        };
+        let tags: Vec<String> = serde_json::from_str(&self.tag_names)
+            .map_err(|error| bad_row(&self.id, "tags", error))?;
+        let target = self.target_url.map(|url| Target {
+            url,
+            text: self.target_text,
+            author: self.target_author,
+            author_picture: self.target_author_picture,
+            author_url: self.target_author_url,
+        });
+        let kinds = [
+            (Reaction::Like, self.like_count),
+            (Reaction::Celebrate, self.celebrate_count),
+            (Reaction::Support, self.support_count),
+            (Reaction::Love, self.love_count),
+            (Reaction::Insightful, self.insightful_count),
+            (Reaction::Funny, self.funny_count),
+        ];
+        let engagement = self.counted_at.map(|counted_at| Engagement {
+            reactions: self.reaction_count.unwrap_or(0),
+            comments: self.comment_count.unwrap_or(0),
+            shares: self.share_count.unwrap_or(0),
+            kinds: by_most(kinds),
+            counted_at,
+        });
+        Ok(Activity {
+            id: self.id,
+            lead_id: self.lead_id,
+            lead_name: self.lead_name,
+            lead_url: self.lead_url,
+            lead_picture: self.lead_picture,
+            owner_id: self.owner_id,
+            kind: self.kind,
+            url: self.url,
+            text: self.text,
+            occurred_at: self.occurred_at,
+            target,
+            media,
+            summary: self.summary,
+            importance: self.importance,
+            tags,
+            engagement,
+            created_at: self.created_at,
+            settled_at: self.settled_at,
+            snoozed_until: self.snoozed_until,
+            proposal_id: self.proposal_id,
+            proposal_status: self.proposal_status,
+        })
+    }
+}
+
+/// A column of activity `id` the table's CHECKs or this module wrote, which does not read back:
+/// a bug, not the user's.
+fn bad_row(id: &str, column: &str, error: serde_json::Error) -> worker::Error {
+    worker::Error::RustError(format!("activity {id}'s {column}: {error}"))
+}
+
+/// The kinds of reactions given, the most first: like 3, love 8, celebrate 0 → love 8, like 3.
+/// Two given as often keep the order they're listed in.
+fn by_most(kinds: [(Reaction, Option<i64>); 6]) -> Vec<ReactionCount> {
+    let mut given: Vec<ReactionCount> = kinds
+        .into_iter()
+        .filter_map(|(reaction, count)| {
+            count
+                .filter(|count| *count > 0)
+                .map(|count| ReactionCount { reaction, count })
+        })
+        .collect();
+    given.sort_by_key(|kind| std::cmp::Reverse(kind.count));
+    given
+}
+
+/// The start of every query reading activities as [`Activity`]: each with its lead, its tags'
+/// names (a JSON array, in the order the tags were added) and its proposal.
+const SELECT_ACTIVITY: &str = "SELECT activities.id, activities.lead_id AS leadId,
+        leads.name AS leadName, leads.linkedin_url AS leadUrl,
+        leads.picture_url AS leadPicture, leads.owner_id AS ownerId, activities.kind,
+        activities.url, activities.text, activities.occurred_at AS occurredAt,
+        activities.target_url AS targetUrl, activities.target_text AS targetText,
+        activities.target_author AS targetAuthor,
+        activities.target_author_picture AS targetAuthorPicture,
+        activities.target_author_url AS targetAuthorUrl, activities.media,
+        activities.counted_at AS countedAt, activities.reaction_count AS reactionCount,
+        activities.comment_count AS commentCount, activities.share_count AS shareCount,
+        activities.like_count AS likeCount, activities.celebrate_count AS celebrateCount,
+        activities.support_count AS supportCount, activities.love_count AS loveCount,
+        activities.insightful_count AS insightfulCount, activities.funny_count AS funnyCount,
+        activities.summary, activities.importance, activities.created_at AS createdAt,
+        activities.settled_at AS settledAt, activities.snoozed_until AS snoozedUntil,
+        proposals.id AS proposalId, proposals.status AS proposalStatus,
+        (SELECT json_group_array(name) FROM (
+             SELECT tags.name FROM activity_tags JOIN tags ON tags.id = activity_tags.tag_id
+             WHERE activity_tags.activity_id = activities.id
+             ORDER BY tags.created_at, tags.id)) AS tagNames
+    FROM activities
+    JOIN leads ON leads.id = activities.lead_id
+    LEFT JOIN proposals ON proposals.activity_id = activities.id";
+
+/// An activity's importance as the review files it: the one Claude judged, or medium for one
+/// not ranked, as what fits neither high nor low.
+const IMPORTANCE: &str = "coalesce(activities.importance, 'medium')";
+
+/// What is in a member's review, waiting or snoozed: not settled, of a lead still on the list,
+/// its proposal written. One still being written, or whose writing failed, is in neither.
+const UNSETTLED: &str = "activities.settled_at IS NULL AND leads.removed_at IS NULL
+     AND proposals.status = 'written'";
+
+/// The order of a member's review, as one key, ascending, compared as one row value to say what
+/// comes from an activity on: the most important first, then newest first (by when the lead
+/// posted or commented), then by id. `table` is the activities' name in the query.
+fn review_key(table: &str) -> String {
+    format!(
+        "CASE {table}.importance WHEN 'high' THEN 0 WHEN 'low' THEN 2 ELSE 1 END,
+         -coalesce({table}.occurred_at, {table}.created_at), {table}.id"
+    )
+}
+
+/// What the org's feed shows, as a condition with a kind as `?2`, the leads as `?3` (a JSON
+/// array) and an importance as `?4`, each null for every one: the activities of leads still on
+/// the list.
+const IN_FEED: &str = "activities.org_id = ?1 AND leads.removed_at IS NULL
+     AND (?2 IS NULL OR activities.kind = ?2)
+     AND (?3 IS NULL OR activities.lead_id IN (SELECT value FROM json_each(?3)))
+     AND (?4 IS NULL OR coalesce(activities.importance, 'medium') = ?4)";
+
+/// Where an activity is: its kind and link, and where its Apify item is kept (in its scrape's
+/// bundle in R2, under its kind and LinkedIn id: src/collection.rs, `item_key`).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Item {
+    pub kind: Kind,
+    pub url: String,
+    pub scrape_id: String,
+    pub external_id: String,
+}
+
+/// What became of one collected activity, as the desktop's analytics count it (its
+/// `models::activities::Collected`).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Collected {
+    /// When it was collected.
+    pub at: i64,
+    /// Where writing the proposal answering it stands; `None` when it has none.
+    pub proposal: Option<ProposalStatus>,
+    pub commented: bool,
+    pub engaged: bool,
+    pub scheduled: bool,
+    pub settled: bool,
+}
+
+/// How many of something one lead had on one day: "2026-10-21", in the caller's time zone.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeadDay {
+    pub lead_id: String,
+    pub day: String,
+    pub count: i64,
+}
+
+/// A page of activities, and the activity the next page starts at; `None` after the last.
+#[derive(Debug, Serialize)]
+pub struct Page {
+    pub activities: Vec<Activity>,
+    pub next: Option<String>,
+}
+
+impl Activities<'_> {
+    /// Stores `found` as `org`'s lead `lead`'s activities, found by `scrape` at `now`, in one
+    /// statement: one already stored (the same lead, kind and LinkedIn id) stays as it is.
+    pub fn record(
+        &self,
+        org: &str,
+        lead: &str,
+        scrape: &str,
+        found: &[NewActivity],
+        now: i64,
+    ) -> worker::Result<D1PreparedStatement> {
+        let rows = json(found)?;
+        // "WHERE true" lets SQLite tell the upsert's ON CONFLICT from a join's ON.
+        self.db.statement(
+            "INSERT INTO activities (id, org_id, lead_id, scrape_id, kind, external_id, url, text,
+                                     occurred_at, target_url, target_text, target_author,
+                                     target_author_picture, target_author_url, share_id,
+                                     thread_id, media, created_at)
+             SELECT value ->> 'id', ?1, ?2, ?3, value ->> 'kind', value ->> 'externalId',
+                    value ->> 'url', value ->> 'text', value ->> 'occurredAt',
+                    value ->> 'targetUrl', value ->> 'targetText', value ->> 'targetAuthor',
+                    value ->> 'targetAuthorPicture', value ->> 'targetAuthorUrl',
+                    value ->> 'shareId', value ->> 'threadId', value -> 'media', ?4
+             FROM json_each(?5) WHERE true
+             ON CONFLICT (lead_id, kind, external_id) DO NOTHING",
+            &[
+                D1Type::Text(org),
+                D1Type::Text(lead),
+                D1Type::Text(scrape),
+                ms(now),
+                D1Type::Text(&rows),
+            ],
+        )
+    }
+
+    /// Sets the counts of `org`'s lead `lead`'s posts, new or seen before, as `counts` saw them
+    /// at `now`, in one statement.
+    pub fn count(
+        &self,
+        org: &str,
+        lead: &str,
+        counts: &[Counts],
+        now: i64,
+    ) -> worker::Result<D1PreparedStatement> {
+        let rows = json(counts)?;
+        self.db.statement(
+            "UPDATE activities SET counted_at = ?3,
+                 reaction_count = seen.value ->> 'reactions',
+                 comment_count = seen.value ->> 'comments',
+                 share_count = seen.value ->> 'shares',
+                 like_count = seen.value ->> 'like',
+                 celebrate_count = seen.value ->> 'celebrate',
+                 support_count = seen.value ->> 'support',
+                 love_count = seen.value ->> 'love',
+                 insightful_count = seen.value ->> 'insightful',
+                 funny_count = seen.value ->> 'funny'
+             FROM json_each(?4) AS seen
+             WHERE activities.org_id = ?1 AND activities.lead_id = ?2
+               AND activities.kind = 'post'
+               AND activities.external_id = seen.value ->> 'externalId'",
+            &[
+                D1Type::Text(org),
+                D1Type::Text(lead),
+                ms(now),
+                D1Type::Text(&rows),
+            ],
+        )
+    }
+
+    /// `org`'s activity `id`, as read at `now`, whether or not its lead is still on the list.
+    pub async fn get(&self, org: &str, id: &str, now: i64) -> worker::Result<Option<Activity>> {
+        let row: Option<Row> = self
+            .db
+            .statement(
+                &format!("{SELECT_ACTIVITY} WHERE activities.org_id = ?1 AND activities.id = ?2"),
+                &[D1Type::Text(org), D1Type::Text(id)],
+            )?
+            .first(None)
+            .await?;
+        row.map(|row| row.activity(now)).transpose()
+    }
+
+    /// Where `org`'s activity `id` is, as the publisher needs it to answer it on LinkedIn: its
+    /// kind, its link, and where its Apify item is (the scrape that first found it, and its
+    /// LinkedIn id).
+    pub async fn item(&self, org: &str, id: &str) -> worker::Result<Option<Item>> {
+        self.db
+            .statement(
+                "SELECT kind, url, scrape_id AS scrapeId, external_id AS externalId
+                 FROM activities WHERE org_id = ?1 AND id = ?2",
+                &[D1Type::Text(org), D1Type::Text(id)],
+            )?
+            .first(None)
+            .await
+    }
+
+    /// `org`'s activities among `ids` (a JSON array of ids), as read at `now`, in no particular
+    /// order: those a page of schedules is about. An id not of `org`'s matches nothing.
+    pub async fn among(&self, org: &str, ids: &str, now: i64) -> worker::Result<Vec<Activity>> {
+        let rows: Vec<Row> = self
+            .db
+            .statement(
+                &format!(
+                    "{SELECT_ACTIVITY}
+                     WHERE activities.org_id = ?1
+                       AND activities.id IN (SELECT value FROM json_each(?2))"
+                ),
+                &[D1Type::Text(org), D1Type::Text(ids)],
+            )?
+            .all()
+            .await?
+            .results()?;
+        rows.into_iter().map(|row| row.activity(now)).collect()
+    }
+
+    /// Sets what Claude made of `org`'s activity `activity` with proposal `proposal`'s answer:
+    /// its summary and its importance, each only when given (a reply's activity has no summary;
+    /// importance only when the user described its levels). Only while `holding` holds
+    /// ([`held`]), for the writer's batch.
+    pub fn judge(
+        &self,
+        org: &str,
+        proposal: &str,
+        holding: Holding,
+        activity: &str,
+        summary: Option<&str>,
+        importance: Option<Importance>,
+    ) -> worker::Result<D1PreparedStatement> {
+        let [org_value, proposal_value, holding_value] = guarded(org, proposal, &holding);
+        self.db.statement(
+            &format!(
+                "UPDATE activities
+                 SET summary = coalesce(?5, summary), importance = coalesce(?6, importance)
+                 WHERE org_id = ?1 AND id = ?4 AND {}",
+                held(holding)
+            ),
+            &[
+                org_value,
+                proposal_value,
+                holding_value,
+                D1Type::Text(activity),
+                optional(summary),
+                optional(importance.map(Importance::as_str)),
+            ],
+        )
+    }
+
+    /// Up to `limit` of `org`'s lead `lead`'s activities, the latest done first (when the lead
+    /// did it, or when it was stored, for a reaction, which has no time), from the activity
+    /// `from` on, as read at `now`. An unknown `from` gives an empty page.
+    pub async fn page_of_lead(
+        &self,
+        org: &str,
+        lead: &str,
+        from: Option<&str>,
+        limit: usize,
+        now: i64,
+    ) -> worker::Result<Page> {
+        let rows: Vec<Row> = self
+            .db
+            .statement(
+                &format!(
+                    "{SELECT_ACTIVITY}
+                     WHERE activities.org_id = ?1 AND activities.lead_id = ?2
+                       AND (?3 IS NULL
+                            OR (coalesce(activities.occurred_at, activities.created_at),
+                                activities.id) <= (
+                                 SELECT coalesce(occurred_at, created_at), id FROM activities
+                                 WHERE lead_id = ?2 AND id = ?3))
+                     ORDER BY coalesce(activities.occurred_at, activities.created_at) DESC,
+                              activities.id DESC
+                     LIMIT ?4"
+                ),
+                &[
+                    D1Type::Text(org),
+                    D1Type::Text(lead),
+                    optional(from),
+                    D1Type::Integer((limit + 1) as i32),
+                ],
+            )?
+            .all()
+            .await?
+            .results()?;
+        page(rows, limit, now)
+    }
+
+    /// Up to `limit` activities of `owner`'s review in `org`, on `shelf` at `now`: the unsettled
+    /// activities of the leads they own whose proposal Claude wrote, the most important first,
+    /// then newest first, from the activity `from` on. `importance` keeps those of one level,
+    /// the unranked ones with medium.
+    ///
+    /// For a low post from today, a high one from yesterday and an unranked one from an hour
+    /// ago: the high one, the unranked one, then the low one. Paged by an activity, which keeps
+    /// its place in the order once settled, so the next page starts where it should.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn review(
+        &self,
+        org: &str,
+        owner: &str,
+        shelf: Shelf,
+        importance: Option<Importance>,
+        from: Option<&str>,
+        limit: usize,
+        now: i64,
+    ) -> worker::Result<Page> {
+        let (order, start) = (review_key("activities"), review_key("start"));
+        let shelved = shelf.condition("?3");
+        let rows: Vec<Row> = self
+            .db
+            .statement(
+                &format!(
+                    "{SELECT_ACTIVITY}
+                     WHERE activities.org_id = ?1 AND leads.owner_id = ?2 AND {UNSETTLED}
+                       AND {shelved}
+                       AND (?4 IS NULL OR {IMPORTANCE} = ?4)
+                       AND (?5 IS NULL OR ({order}) >= (
+                             SELECT {start} FROM activities AS start
+                             WHERE start.org_id = ?1 AND start.id = ?5))
+                     ORDER BY {order} LIMIT ?6"
+                ),
+                &[
+                    D1Type::Text(org),
+                    D1Type::Text(owner),
+                    ms(now),
+                    optional(importance.map(Importance::as_str)),
+                    optional(from),
+                    D1Type::Integer((limit + 1) as i32),
+                ],
+            )?
+            .all()
+            .await?
+            .results()?;
+        page(rows, limit, now)
+    }
+
+    /// How many activities of `owner`'s review in `org` are on `shelf` at `now`, at each level of
+    /// importance: a high, an unranked and a low one → `{ high: 1, medium: 1, low: 1 }`.
+    pub async fn review_counts(
+        &self,
+        org: &str,
+        owner: &str,
+        shelf: Shelf,
+        now: i64,
+    ) -> worker::Result<ImportanceCounts> {
+        let shelved = shelf.condition("?3");
+        self.counts(
+            &format!(
+                "FROM activities
+                 JOIN leads ON leads.id = activities.lead_id
+                 LEFT JOIN proposals ON proposals.activity_id = activities.id
+                 WHERE activities.org_id = ?1 AND leads.owner_id = ?2 AND {UNSETTLED}
+                   AND {shelved}"
+            ),
+            &[D1Type::Text(org), D1Type::Text(owner), ms(now)],
+        )
+        .await
+    }
+
+    /// Up to `limit` activities of `org`'s feed, as `asked`, the newest found first, from the
+    /// activity `from` on, as read at `now`: those of every member's leads still on the list.
+    pub async fn feed(
+        &self,
+        org: &str,
+        asked: &FeedAsked<'_>,
+        from: Option<&str>,
+        limit: usize,
+        now: i64,
+    ) -> worker::Result<Page> {
+        let rows: Vec<Row> = self
+            .db
+            .statement(
+                &format!(
+                    "{SELECT_ACTIVITY}
+                     WHERE {IN_FEED}
+                       AND (?5 IS NULL OR (activities.created_at, activities.id) <= (
+                             SELECT created_at, id FROM activities
+                             WHERE org_id = ?1 AND id = ?5))
+                     ORDER BY activities.created_at DESC, activities.id DESC LIMIT ?6"
+                ),
+                &[
+                    D1Type::Text(org),
+                    optional(asked.kind.map(Kind::as_str)),
+                    optional(asked.leads),
+                    optional(asked.importance.map(Importance::as_str)),
+                    optional(from),
+                    D1Type::Integer((limit + 1) as i32),
+                ],
+            )?
+            .all()
+            .await?
+            .results()?;
+        page(rows, limit, now)
+    }
+
+    /// How many activities `org`'s feed holds at each level of importance, for a kind and some
+    /// leads as `asked` (its importance aside): the counts of the feed's sub-tabs.
+    pub async fn feed_counts(
+        &self,
+        org: &str,
+        asked: &FeedAsked<'_>,
+    ) -> worker::Result<ImportanceCounts> {
+        self.counts(
+            &format!("FROM activities JOIN leads ON leads.id = activities.lead_id WHERE {IN_FEED}"),
+            &[
+                D1Type::Text(org),
+                optional(asked.kind.map(Kind::as_str)),
+                optional(asked.leads),
+                D1Type::Null,
+            ],
+        )
+        .await
+    }
+
+    /// `org`'s activities of `kind` LinkedIn names `linkedin_id`: by their own id, a post's share
+    /// id, or the id its reactions and comments go to (`thread_id`). Oldest first. A repost and
+    /// its original are both found by the original's thread.
+    pub async fn with_linkedin_id(
+        &self,
+        org: &str,
+        kind: Kind,
+        linkedin_id: &str,
+    ) -> worker::Result<Vec<String>> {
+        self.ids(
+            "SELECT id FROM activities
+             WHERE org_id = ?1 AND kind = ?2
+               AND (external_id = ?3 OR share_id = ?3 OR thread_id = ?3)
+             ORDER BY created_at, id",
+            &[
+                D1Type::Text(org),
+                D1Type::Text(kind.as_str()),
+                D1Type::Text(linkedin_id),
+            ],
+        )
+        .await
+    }
+
+    /// `org`'s activities on one post, by LinkedIn's id for it (as [`Self::with_linkedin_id`]
+    /// finds a post): the post itself, a lead's repost of it, and the leads' comments on it, by
+    /// their links, which name the post. Oldest first.
+    ///
+    /// | activity                                                            | on post 7348743038074089472 |
+    /// | ------------------------------------------------------------------- | --------------------------- |
+    /// | post 7348743038074089472                                            | yes                         |
+    /// | comment, target_url `…/posts/jane_hiring-activity-7348743038074089472` | yes                      |
+    /// | post 7348831781036400646                                            | no                          |
+    pub async fn on_post(&self, org: &str, post_id: &str) -> worker::Result<Vec<String>> {
+        self.ids(
+            "SELECT id FROM activities
+             WHERE org_id = ?1 AND (
+                 (kind = 'post' AND (external_id = ?2 OR share_id = ?2 OR thread_id = ?2))
+                 OR (kind = 'comment' AND (instr(target_url, ?2) > 0 OR instr(url, ?2) > 0)))
+             ORDER BY created_at, id",
+            &[D1Type::Text(org), D1Type::Text(post_id)],
+        )
+        .await
+    }
+
+    /// Up to `limit` of `org`'s lead `lead`'s activities that have an outcome for `member`,
+    /// besides `except`, newest first (by when the lead posted or commented): those `member`
+    /// engaged with on LinkedIn, or settled. The writer shows Claude what came of its earlier
+    /// proposals for the lead. One still waiting, with nothing done on it, has none yet.
+    pub async fn past(
+        &self,
+        org: &str,
+        member: &str,
+        lead: &str,
+        except: Option<&str>,
+        limit: usize,
+        now: i64,
+    ) -> worker::Result<Vec<Activity>> {
+        let rows: Vec<Row> = self
+            .db
+            .statement(
+                &format!(
+                    "{SELECT_ACTIVITY}
+                     WHERE activities.org_id = ?1 AND activities.lead_id = ?3
+                       AND (?4 IS NULL OR activities.id <> ?4)
+                       AND (activities.settled_at IS NOT NULL OR EXISTS (
+                             SELECT 1 FROM engagements
+                             WHERE engagements.activity_id = activities.id
+                               AND engagements.member_id = ?2))
+                     ORDER BY coalesce(activities.occurred_at, activities.created_at) DESC,
+                              activities.id DESC
+                     LIMIT ?5"
+                ),
+                &[
+                    D1Type::Text(org),
+                    D1Type::Text(member),
+                    D1Type::Text(lead),
+                    optional(except),
+                    D1Type::Integer(limit as i32),
+                ],
+            )?
+            .all()
+            .await?
+            .results()?;
+        rows.into_iter().map(|row| row.activity(now)).collect()
+    }
+
+    /// What became of each activity collected of `owner`'s leads in `org` since `since`, oldest
+    /// first, as the desktop's analytics count it (its `Collected`): its proposal's status, and
+    /// whether `owner` commented on it, reacted to or reposted it, has something of it waiting
+    /// to go out, or settled it.
+    pub async fn collected(
+        &self,
+        org: &str,
+        owner: &str,
+        since: i64,
+    ) -> worker::Result<Vec<Collected>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Row {
+            at: i64,
+            proposal: Option<ProposalStatus>,
+            commented: i64,
+            engaged: i64,
+            scheduled: i64,
+            settled: i64,
+        }
+        let rows: Vec<Row> = self
+            .db
+            .statement(
+                "SELECT activities.created_at AS at, proposals.status AS proposal,
+                        EXISTS (SELECT 1 FROM engagements
+                                WHERE engagements.activity_id = activities.id
+                                  AND engagements.member_id = ?2
+                                  AND engagements.part = 'comment') AS commented,
+                        EXISTS (SELECT 1 FROM engagements
+                                WHERE engagements.activity_id = activities.id
+                                  AND engagements.member_id = ?2
+                                  AND engagements.part IN ('reaction', 'repost')) AS engaged,
+                        EXISTS (SELECT 1 FROM schedules
+                                WHERE schedules.proposal_id = proposals.id
+                                  AND schedules.member_id = ?2
+                                  AND schedules.status IN ('scheduled', 'sending')) AS scheduled,
+                        activities.settled_at IS NOT NULL AS settled
+                 FROM activities
+                 JOIN leads ON leads.id = activities.lead_id
+                 LEFT JOIN proposals ON proposals.activity_id = activities.id
+                 WHERE activities.org_id = ?1 AND leads.owner_id = ?2
+                   AND activities.created_at >= ?3
+                 ORDER BY activities.created_at, activities.id",
+                &[D1Type::Text(org), D1Type::Text(owner), ms(since)],
+            )?
+            .all()
+            .await?
+            .results()?;
+        Ok(rows
+            .into_iter()
+            .map(|row| Collected {
+                at: row.at,
+                proposal: row.proposal,
+                commented: row.commented == 1,
+                engaged: row.engaged == 1,
+                scheduled: row.scheduled == 1,
+                settled: row.settled == 1,
+            })
+            .collect())
+    }
+
+    /// How many posts and comments each of `org`'s leads made each day since `since`, by when
+    /// they made it (or were found, for one with no time), its day taken `offset` milliseconds
+    /// from UTC (the caller's time zone): what checking a lead brought, for the costs.
+    pub async fn posted_by_day(
+        &self,
+        org: &str,
+        since: i64,
+        offset: i64,
+    ) -> worker::Result<Vec<LeadDay>> {
+        self.db
+            .statement(
+                "SELECT lead_id AS leadId,
+                        date((coalesce(occurred_at, created_at) + ?3) / 1000, 'unixepoch') AS day,
+                        count(*) AS count
+                 FROM activities
+                 WHERE org_id = ?1 AND kind IN ('post', 'comment')
+                   AND coalesce(occurred_at, created_at) >= ?2
+                 GROUP BY lead_id, day ORDER BY day, lead_id",
+                &[D1Type::Text(org), ms(since), ms(offset)],
+            )?
+            .all()
+            .await?
+            .results()
+    }
+
+    /// The ids `sql` reads, with `values`.
+    async fn ids(&self, sql: &str, values: &[D1Type<'_>]) -> worker::Result<Vec<String>> {
+        #[derive(Deserialize)]
+        struct Id {
+            id: String,
+        }
+        let ids: Vec<Id> = self.db.statement(sql, values)?.all().await?.results()?;
+        Ok(ids.into_iter().map(|id| id.id).collect())
+    }
+
+    /// Settles `org`'s activity `id` at `at`: its lead's owner engaged with it, or chose not to,
+    /// and it leaves their review. False for an unknown id, or one settled already, which keeps
+    /// its time.
+    pub async fn settle(&self, org: &str, id: &str, at: i64) -> worker::Result<bool> {
+        self.change(
+            "UPDATE activities SET settled_at = ?3
+             WHERE org_id = ?1 AND id = ?2 AND settled_at IS NULL",
+            org,
+            id,
+            ms(at),
+        )
+        .await
+    }
+
+    /// Sets how much `org`'s activity `id` matters, over what Claude judged, as its lead's owner
+    /// asked. False for an unknown id.
+    pub async fn set_importance(
+        &self,
+        org: &str,
+        id: &str,
+        importance: Importance,
+    ) -> worker::Result<bool> {
+        self.change(
+            "UPDATE activities SET importance = ?3 WHERE org_id = ?1 AND id = ?2",
+            org,
+            id,
+            D1Type::Text(importance.as_str()),
+        )
+        .await
+    }
+
+    /// Snoozes `org`'s activity `id` until `until`, out of the review until then; again on one
+    /// snoozed already moves it. False for an unknown id, or one settled, no longer in the review
+    /// to snooze.
+    pub async fn snooze(&self, org: &str, id: &str, until: i64) -> worker::Result<bool> {
+        self.change(
+            "UPDATE activities SET snoozed_until = ?3
+             WHERE org_id = ?1 AND id = ?2 AND settled_at IS NULL",
+            org,
+            id,
+            ms(until),
+        )
+        .await
+    }
+
+    /// Wakes `org`'s snoozed activity `id`: back in the review now. False for an unknown id, or
+    /// one not snoozed.
+    pub async fn wake(&self, org: &str, id: &str) -> worker::Result<bool> {
+        self.change(
+            "UPDATE activities SET snoozed_until = NULL
+             WHERE org_id = ?1 AND id = ?2 AND snoozed_until IS NOT NULL AND ?3 IS NULL",
+            org,
+            id,
+            D1Type::Null,
+        )
+        .await
+    }
+
+    /// Runs `sql` on `org`'s activity `id`, with `value` as `?3`; whether it changed it.
+    async fn change(
+        &self,
+        sql: &str,
+        org: &str,
+        id: &str,
+        value: D1Type<'_>,
+    ) -> worker::Result<bool> {
+        let result = self
+            .db
+            .statement(sql, &[D1Type::Text(org), D1Type::Text(id), value])?
+            .run()
+            .await?;
+        Ok(changes(&result)? == 1)
+    }
+
+    /// The counts by importance of the activities `from` (the query after the SELECT) reads.
+    async fn counts(&self, from: &str, values: &[D1Type<'_>]) -> worker::Result<ImportanceCounts> {
+        let counts: Option<ImportanceCounts> = self
+            .db
+            .statement(
+                &format!(
+                    "SELECT count(*) FILTER (WHERE {IMPORTANCE} = 'high') AS high,
+                            count(*) FILTER (WHERE {IMPORTANCE} = 'medium') AS medium,
+                            count(*) FILTER (WHERE {IMPORTANCE} = 'low') AS low
+                     {from}"
+                ),
+                values,
+            )?
+            .first(None)
+            .await?;
+        counts.ok_or_else(|| worker::Error::RustError("a count gave no row".into()))
+    }
+}
+
+/// A page of `limit` from `rows`, read with one more than it holds: if that one came, it is
+/// where the next page starts.
+fn page(rows: Vec<Row>, limit: usize, now: i64) -> worker::Result<Page> {
+    let mut activities = rows
+        .into_iter()
+        .map(|row| row.activity(now))
+        .collect::<worker::Result<Vec<_>>>()?;
+    let next = (activities.len() > limit)
+        .then(|| activities.pop().map(|activity| activity.id))
+        .flatten();
+    Ok(Page { activities, next })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lists_the_reactions_given_the_most_first() {
+        let kinds = [
+            (Reaction::Like, Some(3)),
+            (Reaction::Celebrate, Some(0)),
+            (Reaction::Support, None),
+            (Reaction::Love, Some(8)),
+            (Reaction::Insightful, Some(3)),
+            (Reaction::Funny, Some(0)),
+        ];
+
+        let given: Vec<_> = by_most(kinds)
+            .into_iter()
+            .map(|kind| (kind.reaction, kind.count))
+            .collect();
+
+        assert_eq!(
+            given,
+            [
+                (Reaction::Love, 8),
+                (Reaction::Like, 3),
+                (Reaction::Insightful, 3)
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_a_snooze_as_of_a_moment() {
+        assert_eq!(
+            Shelf::Waiting.condition("?3"),
+            "(activities.snoozed_until IS NULL OR activities.snoozed_until <= ?3)"
+        );
+        assert_eq!(
+            Shelf::Snoozed.condition("?3"),
+            "activities.snoozed_until > ?3"
+        );
+    }
+}

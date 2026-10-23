@@ -13,11 +13,9 @@ use crate::models::runs::{Run, Status};
 /// The times of day the monitor runs, local time.
 pub const TIMES: [(u32, u32); 2] = [(8, 0), (13, 0)];
 
-/// How often a slot is attempted before it is given up until the next one.
-pub const MAX_ATTEMPTS: usize = 3;
-
-/// How long to wait after a failed attempt before trying the slot again.
-pub const RETRY_AFTER_MS: i64 = 15 * 60 * 1000;
+// How often a slot is attempted, and how long apart: shared with the API, which holds to them
+// when a desktop starts a slot's run (packages/core).
+pub use xsocial_core::runs::{MAX_ATTEMPTS, RETRY_AFTER_MS};
 
 /// How slots are written in `runs.slot`: local wall-clock time, "2026-10-10T08:00".
 const SLOT_FORMAT: &str = "%Y-%m-%dT%H:%M";

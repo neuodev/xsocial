@@ -28,40 +28,15 @@
 //!
 //! # Where things are
 //!
-//! - kinds.rs: the enums ([`Kind`], [`Status`], [`Reaction`], [`Action`], [`Part`]).
-//! - suggestion.rs: what Claude suggests ([`Suggestion`]).
-//! - proposal.rs: a proposal as read ([`Proposal`], [`Choice`]) and the choices Claude wrote
-//!   ([`Written`]).
-//! - read.rs: reading proposals.
-//! - write.rs: what the writer does (src/engagement.rs): opening, suggesting, proposing,
-//!   revising, failing and retrying.
-//! - queue.rs: pacing the schedules by lead and by day for the publisher (src/publisher.rs), and
-//!   recording what it sent.
+//! - the enums ([`Kind`], [`Status`], [`Reaction`], [`Action`], [`Part`]), what Claude suggests
+//!   ([`Suggestion`]), the choices it wrote ([`Written`]) and the shape every proposal has
+//!   (`proposed`) are shared with the API, from packages/core (`xsocial_core::proposals`).
+//! - proposal.rs: a proposal as read ([`Proposal`], [`Choice`]).
+//!
+//! The proposals are the org's, on the API (remote/proposals.rs); the table here is only read by
+//! the move to the cloud (backup.rs).
 
-mod kinds;
-mod proposal;
-mod queue;
-mod read;
-mod suggestion;
-mod write;
+pub mod proposal;
 
-#[cfg(test)]
-pub(crate) mod fixtures;
-
-pub use kinds::{Action, Kind, Part, Reaction, Status};
-pub use proposal::{Choice, Proposal, Written};
-pub use suggestion::Suggestion;
-
-use crate::db::Database;
-
-/// The proposals table, reached as `db.proposals()`. Its queries are spread over this module's
-/// files by who uses them (see above), each an `impl Proposals` block of its own.
-pub struct Proposals<'a> {
-    db: &'a Database,
-}
-
-impl<'a> Proposals<'a> {
-    pub(crate) fn new(db: &'a Database) -> Self {
-        Self { db }
-    }
-}
+pub use proposal::Proposal;
+pub use xsocial_core::proposals::{Action, Kind, Reaction, Status, Suggestion, Written};

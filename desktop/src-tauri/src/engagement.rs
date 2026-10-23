@@ -23,18 +23,22 @@ use chrono::DateTime;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use xsocial_core::proposals::{self, MAX_SUMMARY_CHARS, Proposed};
+// What the app makes on its own of a post just written for; shared with the API.
 
 use crate::agent::{self, Reading, Request};
-use crate::db::{Database, now};
 use crate::images;
 use crate::knowledge::{self, Knowledge};
 use crate::media::{Card, CardKind, ImageKind, Media};
-use crate::models::activities::{Activity, FeedQuery, Kind as ActivityKind};
+use crate::models::activities::{Activity, Kind as ActivityKind};
 use crate::models::engagements::{Content, Engagement};
 use crate::models::notes::Note;
-use crate::models::proposals::{Action, Kind, Part, Proposal, Status, Suggestion, Written};
+use crate::models::proposals::{Action, Kind, Proposal, Status, Suggestion, Written};
+use crate::models::settings::Engine;
 use crate::prompt::{Section, compose, render, section};
 use crate::ranking::{self, Criteria, Ranked};
+use crate::remote::proposals::Leased;
+use crate::remote::{self, Remote};
 
 /// How many of the lead's recent activities Claude reads besides the one it answers: enough to
 /// know what they care about lately, few enough to keep the prompt small (each is clipped to a
@@ -254,7 +258,8 @@ section! {
 
 /// One of the lead's earlier activities with an outcome (models::activities'
 /// `settled_for_lead`): what Claude proposed for it, if anything, and what was done on it on
-/// LinkedIn, whoever did it. Gathered by [`write`].
+/// LinkedIn, whoever did it. Gathered by [`write`], from the API (`GET /leads/<id>/past`).
+#[derive(Deserialize)]
 pub struct Past {
     pub activity: Activity,
     pub proposal: Option<Proposal>,
@@ -614,11 +619,6 @@ fn date(ms: &Option<i64>) -> String {
         .unwrap_or_else(|| "an unknown date".to_string())
 }
 
-/// The longest comment LinkedIn takes (Publora's limit too), in characters. The rules ask for
-/// far less (under 400); this is the line [`read`] holds itself, without trusting Claude's
-/// own check.
-const MAX_CHARS: usize = 1_250;
-
 /// How an instruction or note about what to do with a post, rather than what to write, is
 /// checked: by the suggestion, not by each comment. Without it, "Only a Like on job posts"
 /// fails every comment on a job post, as no comment can be a Like, and the whole proposal with
@@ -660,10 +660,6 @@ pub fn checks(notes: &[Note], instructed: bool) -> Vec<Check> {
     });
     rules.chain(instructions).chain(notes).collect()
 }
-
-/// The longest summary of a post, in characters: two short Arabic sentences take about 150, so
-/// this only stops one that is not a summary any more.
-const MAX_SUMMARY_CHARS: usize = 300;
 
 /// What Claude reads about the `summary` it writes for a post. In the schema rather than the
 /// system prompt, so a reply's proposal, which has none, does not spend tokens on it.
@@ -855,14 +851,15 @@ struct Answer {
     /// Asked for a post only ([`schema`]), so absent from a reply's answer.
     #[serde(default)]
     summary: Option<String>,
-    // Read only to refuse an answer without them; they guide Claude, not the user.
-    #[allow(dead_code)]
-    lead_recap: String,
-    #[allow(dead_code)]
-    language: AnswerLanguage,
+    // Read only to refuse an answer without them; they guide Claude, not the user. Named with a
+    // leading `_`, the Rust way to say a field is never read, and so their JSON names.
+    #[serde(rename = "leadRecap")]
+    _lead_recap: String,
+    #[serde(rename = "language")]
+    _language: AnswerLanguage,
     choices: Vec<AnswerChoice>,
-    #[allow(dead_code)]
-    pick_rationale: String,
+    #[serde(rename = "pickRationale")]
+    _pick_rationale: String,
     pick: usize,
     /// Asked for a post only ([`schema`]), as `summary` is. Read straight into the union, which
     /// refuses any other shape.
@@ -882,8 +879,9 @@ enum AnswerLanguage {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct AnswerChoice {
-    #[allow(dead_code)]
-    approach: String,
+    // Read only to refuse a choice without it, as `Answer`'s `_lead_recap`.
+    #[serde(rename = "approach")]
+    _approach: String,
     text: String,
     reason: String,
     self_check: BTreeMap<String, Verdict>,
@@ -918,32 +916,22 @@ pub struct Revised {
 }
 
 /// The choices of a revision, its pick marked: the same shape rules as a written proposal's
-/// ([`choices`]), with no self-checks.
+/// (`proposals::choices`, shared with the API), with no self-checks.
 pub fn revise(revision: Revision) -> Result<Vec<Written>, String> {
     let texts = revision
         .choices
         .into_iter()
         .map(|choice| (choice.text, choice.reason))
         .collect();
-    choices(texts, revision.pick)
-}
-
-/// What [`read`] takes from Claude's answer to store.
-#[derive(Debug, PartialEq)]
-pub struct Proposed {
-    /// What the post is about, in Arabic; `None` for a reply.
-    pub summary: Option<String>,
-    /// What Claude suggests doing with the post, and why; `None` for a reply.
-    pub suggestion: Option<Suggestion>,
-    /// The three choices, the pick marked; none for a post Claude suggests no comment on.
-    pub choices: Vec<Written>,
+    proposals::choices(texts, revision.pick)
 }
 
 /// Reads Claude's answer into what to store: the post's summary when it was asked for one
 /// (`summarize`, as given to [`schema`]), and the three choices, its pick marked. Claude Code
 /// checked its shape against [`schema`]; this is the deterministic guard behind it, which
 /// decides rather than trusting the model: it checks the shape again, refuses a choice whose own
-/// self-check failed or is missing, and counts the lengths itself.
+/// self-check failed or is missing, then holds the answer to the shape every proposal has
+/// (`proposals::proposed`, the API's check too), which counts the lengths itself.
 ///
 /// | answer                                                   | result                        |
 /// | -------------------------------------------------------- | ----------------------------- |
@@ -957,9 +945,26 @@ pub struct Proposed {
 /// | `" عن التوظيف "` as the summary of a post                | `Some("عن التوظيف")`          |
 /// | a post's summary missing, blank, or over 300 characters  | `Err`                         |
 /// | a summary in a reply's answer                            | `Err`                         |
+#[cfg(test)]
 pub fn read(answer: Value, checks: &[Check], summarize: bool) -> Result<Proposed, String> {
+    read_answer(answer, checks, summarize).map(|read| read.proposed)
+}
+
+/// What Claude answered for a proposal, read: the proposal as it is kept ([`read`]), and the
+/// three choices and the pick as Claude wrote them, which the API checks again itself and keeps
+/// only when the post's suggestion is a comment.
+#[derive(Debug)]
+pub struct Read {
+    pub proposed: Proposed,
+    /// Each choice's (text, reason), in Claude's order.
+    pub choices: Vec<(String, String)>,
+    /// 1 to 3.
+    pub pick: usize,
+}
+
+/// [`read`], keeping the choices and the pick as Claude wrote them.
+pub fn read_answer(answer: Value, checks: &[Check], summarize: bool) -> Result<Read, String> {
     let answer = Answer::deserialize(answer).map_err(|error| error.to_string())?;
-    let summary = summary(answer.summary.as_deref(), summarize)?;
     for (number, choice) in (1..).zip(&answer.choices) {
         for check in checks {
             match choice.self_check.get(&check.key) {
@@ -974,133 +979,29 @@ pub fn read(answer: Value, checks: &[Check], summarize: bool) -> Result<Proposed
             }
         }
     }
-    let texts = answer
+    let texts: Vec<(String, String)> = answer
         .choices
         .into_iter()
         .map(|choice| (choice.text, choice.reason))
         .collect();
-    let choices = choices(texts, answer.pick)?;
-    let suggestion = suggestion(answer.suggestion, summarize)?;
-    Ok(Proposed {
-        summary,
-        choices: kept(choices, suggestion.as_ref()),
-        suggestion,
+    // Only a post is summarized, so `summarize` says which kind of proposal this is.
+    let kind = if summarize {
+        Kind::Comment
+    } else {
+        Kind::Reply
+    };
+    let proposed = proposals::proposed(
+        kind,
+        answer.summary.as_deref(),
+        answer.suggestion,
+        texts.clone(),
+        answer.pick,
+    )?;
+    Ok(Read {
+        proposed,
+        choices: texts,
+        pick: answer.pick,
     })
-}
-
-/// The choices kept for the user: all of them for a reply, and for a post Claude suggests
-/// commenting on; none for a post it suggests only reacting to or reposting, so approving it
-/// sends no comment. Still written and checked either way: Claude judges whether a post deserves
-/// a comment by writing one.
-///
-/// | suggestion            | kept        |
-/// | --------------------- | ----------- |
-/// | none (a reply)        | all three   |
-/// | like, `comment`       | all three   |
-/// | like, `repost`        | none        |
-/// | celebrate, `none`     | none        |
-fn kept(choices: Vec<Written>, suggestion: Option<&Suggestion>) -> Vec<Written> {
-    match suggestion {
-        Some(suggestion) if suggestion.action != Action::Comment => Vec::new(),
-        _ => choices,
-    }
-}
-
-/// The suggestion to store, its reason trimmed, when one was asked for (`post`, the `summarize`
-/// given to [`schema`]); `None` for a reply. Its shape was checked when the answer was read: a
-/// missing reaction, an unknown action or reaction, or an extra field fails it.
-///
-/// | suggestion, post                                       | result                          |
-/// | ------------------------------------------------------ | ------------------------------- |
-/// | `celebrate` `none`, reason `" A milestone. "`, true    | the same, reason `"A milestone."` |
-/// | none, false                                            | `None`                          |
-/// | none, or a blank reason, true                          | `Err("the post has no suggestion")` |
-/// | any, false                                             | `Err("a reply has no suggestion")` |
-pub fn suggestion(
-    suggestion: Option<Suggestion>,
-    post: bool,
-) -> Result<Option<Suggestion>, String> {
-    let trimmed = suggestion
-        .map(|suggestion| Suggestion {
-            reason: suggestion.reason.trim().to_string(),
-            ..suggestion
-        })
-        .filter(|suggestion| !suggestion.reason.is_empty());
-    match (trimmed, post) {
-        (None, false) => Ok(None),
-        (Some(_), false) => Err("a reply has no suggestion".to_string()),
-        (None, true) => Err("the post has no suggestion".to_string()),
-        (Some(suggestion), true) => Ok(Some(suggestion)),
-    }
-}
-
-/// The summary to store, trimmed, when one was asked for (`summarize`); `None` when it was not.
-/// Counts the length itself rather than trusting Claude.
-///
-/// | summary, summarize           | result                                     |
-/// | ---------------------------- | ------------------------------------------ |
-/// | `" عن التوظيف "`, true        | `Some("عن التوظيف")`                       |
-/// | `None`, false                | `None`                                     |
-/// | `None` or `"  "`, true       | `Err("the post has no summary")`           |
-/// | 301 characters, true         | `Err("the summary is 301 characters, over 300")` |
-/// | `"عن التوظيف"`, false         | `Err("a reply has no summary")`            |
-fn summary(summary: Option<&str>, summarize: bool) -> Result<Option<String>, String> {
-    let summary = summary.map(str::trim).filter(|summary| !summary.is_empty());
-    match (summary, summarize) {
-        (None, false) => Ok(None),
-        (None, true) => Err("the post has no summary".to_string()),
-        (Some(_), false) => Err("a reply has no summary".to_string()),
-        (Some(summary), true) => {
-            let length = summary.chars().count();
-            if length > MAX_SUMMARY_CHARS {
-                return Err(format!(
-                    "the summary is {length} characters, over {MAX_SUMMARY_CHARS}"
-                ));
-            }
-            Ok(Some(summary.to_string()))
-        }
-    }
-}
-
-/// Three (text, reason) choices as stored, trimmed, the `pick`-th marked: the shape rules every
-/// proposal follows, however it was written. Counts the length itself rather than trusting
-/// Claude.
-///
-/// | choices, pick                          | result                          |
-/// | -------------------------------------- | ------------------------------- |
-/// | three, 2                               | the three, the second picked    |
-/// | `"  Congrats!  "` as a text            | `"Congrats!"`                   |
-/// | two, or four                           | `Err("2 choices instead of 3")` |
-/// | three, 0 or 4                          | `Err("pick 4 is not 1, 2 or 3")`|
-/// | a text that is only spaces             | `Err("choice 2 has no text")`   |
-/// | a text over 1,250 characters           | `Err("choice 3 is 1251 characters, over 1250")` |
-fn choices(texts: Vec<(String, String)>, pick: usize) -> Result<Vec<Written>, String> {
-    if texts.len() != 3 {
-        return Err(format!("{} choices instead of 3", texts.len()));
-    }
-    if !(1..=3).contains(&pick) {
-        return Err(format!("pick {pick} is not 1, 2 or 3"));
-    }
-    (1..)
-        .zip(texts)
-        .map(|(position, (text, reason))| {
-            let text = text.trim();
-            let length = text.chars().count();
-            if text.is_empty() {
-                return Err(format!("choice {position} has no text"));
-            }
-            if length > MAX_CHARS {
-                return Err(format!(
-                    "choice {position} is {length} characters, over {MAX_CHARS}"
-                ));
-            }
-            Ok(Written {
-                text: text.to_string(),
-                reason: reason.trim().to_string(),
-                pick: position == pick,
-            })
-        })
-        .collect()
 }
 
 /// Why a proposal could not be written.
@@ -1113,6 +1014,8 @@ pub enum Error {
     /// What the user keeps about themselves could not be read (src/knowledge.rs).
     Knowledge(knowledge::Error),
     Database(rusqlite::Error),
+    /// The API could not be asked for the proposal's context, or answered with it.
+    Api(String),
 }
 
 impl fmt::Display for Error {
@@ -1123,7 +1026,14 @@ impl fmt::Display for Error {
             Self::Unreadable(reason) => write!(f, "The suggestions were refused: {reason}"),
             Self::Knowledge(error) => write!(f, "What you keep about yourself: {error}"),
             Self::Database(error) => write!(f, "the database failed: {error}"),
+            Self::Api(error) => f.write_str(error),
         }
+    }
+}
+
+impl From<crate::state::Error> for Error {
+    fn from(error: crate::state::Error) -> Self {
+        Self::Api(error.0)
     }
 }
 
@@ -1133,68 +1043,133 @@ impl From<rusqlite::Error> for Error {
     }
 }
 
-/// Writes one proposal: gathers its context, asks Claude, and stores the three choices. Returns
-/// false when there was nothing to write: the proposal is gone, no longer being written (the
-/// user declined it meanwhile), or its activity is.
-pub async fn write(db: &Database, knowledge: &Knowledge, proposal_id: &str) -> Result<bool, Error> {
-    let Some(proposal) = db.proposals().get(proposal_id)? else {
-        return Ok(false);
-    };
-    if proposal.status != Status::Writing {
-        return Ok(false);
-    }
-    let Some(activity) = db.activities().get(&proposal.activity_id)? else {
-        return Ok(false);
-    };
-    let query = FeedQuery {
-        lead_ids: vec![activity.lead_id.clone()],
-        ..FeedQuery::default()
-    };
+/// Writes one proposal this desktop leased (remote/proposals.rs): gathers its context from the
+/// API, asks Claude, and answers the proposal there under the lease, which stores the choices,
+/// the post's summary, importance and tags, and plans the member's automatic reaction or repost;
+/// or fails it there, saying why, with how Claude was asked, when Claude did not answer or its
+/// answer was refused twice. An answer refused for a lost lease is dropped: whoever holds the
+/// proposal now writes it.
+///
+/// An `Err` is the API's, which could not be asked: the proposal stays leased, and is written
+/// again once the lease runs out.
+pub async fn write(remote: &Remote, knowledge: &Knowledge, leased: &Leased) -> Result<(), Error> {
+    let (proposal, activity) = (&leased.proposal, &leased.activity);
     // One more than the history holds, in case the activity itself is among them.
-    let history: Vec<Activity> = db
-        .activities()
-        .feed(&query, HISTORY + 1)?
-        .activities
+    let history: Vec<Activity> = remote
+        .lead_feed(&activity.lead_id, HISTORY + 1)
+        .await?
         .into_iter()
         .filter(|other| other.id != activity.id)
         .take(HISTORY as usize)
         .collect();
-    let notes = db.notes().for_lead(&activity.lead_id)?;
-    let past = db
-        .activities()
-        .settled_for_lead(&activity.lead_id, &activity.id, PAST)?
-        .into_iter()
-        .map(|earlier| {
-            Ok(Past {
-                proposal: db.proposals().for_activity(&earlier.id)?,
-                engagements: db.engagements().for_activity(&earlier.id)?,
-                activity: earlier,
-            })
-        })
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let notes = remote.notes(&activity.lead_id).await?;
+    let past = remote.past(&activity.lead_id, &activity.id, PAST).await?;
+    let member = remote.member_settings().await?;
+    knowledge.sync(remote).await.map_err(Error::Knowledge)?;
+    let criteria = Criteria {
+        levels: remote.org_settings().await?.importance,
+        tags: remote.tags().await?,
+    };
 
-    let instructions = db.settings().instructions()?;
-    let summary = knowledge.summary().map_err(Error::Knowledge)?;
-    let folders = knowledge.folders().map_err(Error::Knowledge)?;
-
-    let system = system(&summary.sections(instructions.as_deref()));
-    let prompt = question(&Context {
+    let asked = ask(Asked {
+        knowledge,
         kind: proposal.kind,
-        activity: &activity,
+        activity,
         history: &history,
         notes: &notes,
         past: &past,
+        instructions: member.instructions.as_deref(),
+        engine: member.engine(),
+        criteria: &criteria,
+    })
+    .await;
+    let (read, ranked) = match asked.read {
+        Ok(read) => read,
+        Err(error) => {
+            let reason = error.to_string();
+            return remote
+                .fail_proposal(
+                    &proposal.id,
+                    &leased.lease,
+                    &reason,
+                    asked.transcript.as_ref(),
+                )
+                .await
+                .map_err(Error::from);
+        }
+    };
+    let transcript = asked.transcript.unwrap_or(Value::Null);
+    let answer = remote::proposals::Answer {
+        lease: &leased.lease,
+        summary: read.proposed.summary.as_deref(),
+        suggestion: read.proposed.suggestion.as_ref(),
+        choices: read
+            .choices
+            .iter()
+            .map(|(text, reason)| remote::proposals::Written { text, reason })
+            .collect(),
+        pick: read.pick,
+        importance: ranked.importance,
+        tag_ids: &ranked.tag_ids,
+        transcript: &transcript,
+    };
+    // Refused for a lost lease: whoever holds the proposal now writes it.
+    let _ = remote.answer_proposal(&proposal.id, &answer).await?;
+    Ok(())
+}
+
+/// What a proposal is written from: the user's knowledge, what it answers and its lead's
+/// context, the member's instructions and engine, and what their org's levels and tags mean.
+struct Asked<'a> {
+    knowledge: &'a Knowledge,
+    kind: Kind,
+    activity: &'a Activity,
+    history: &'a [Activity],
+    notes: &'a [Note],
+    past: &'a [Past],
+    instructions: Option<&'a str>,
+    engine: Engine,
+    criteria: &'a Criteria,
+}
+
+/// What came of asking Claude: what it answered, read, or why there is nothing to store; and how
+/// it was asked, every attempt included, when it was (`None` when the knowledge could not be
+/// read, before Claude was asked).
+struct Answered {
+    read: Result<(Read, Ranked), Error>,
+    transcript: Option<Value>,
+}
+
+// Builds the prompt and the schema from what `asked` holds, downloads the post's images, and
+// asks Claude until its answer is read (`ask_until_read`).
+async fn ask(asked: Asked<'_>) -> Answered {
+    let knowledge = asked.knowledge;
+    let (summary, folders) = match (knowledge.summary(), knowledge.folders()) {
+        (Ok(summary), Ok(folders)) => (summary, folders),
+        (Err(error), _) | (_, Err(error)) => {
+            return Answered {
+                read: Err(Error::Knowledge(error)),
+                transcript: None,
+            };
+        }
+    };
+    let system = system(&summary.sections(asked.instructions));
+    let prompt = question(&Context {
+        kind: asked.kind,
+        activity: asked.activity,
+        history: asked.history,
+        notes: asked.notes,
+        past: asked.past,
     });
-    let checks = checks(&notes, instructions.is_some());
+    let checks = checks(asked.notes, asked.instructions.is_some());
     // Only posts, reposts included, are summarized: a comment is short enough to read as it is.
-    let summarize = proposal.kind == Kind::Comment;
-    let criteria = Criteria::load(db)?;
-    let schema = schema(&checks, summarize, ranking::properties(&criteria));
+    let summarize = asked.kind == Kind::Comment;
+    let schema = schema(&checks, summarize, ranking::properties(asked.criteria));
     // The post's images, as `shows` tells Claude: the first MAX_IMAGES, each that downloads.
-    let urls: Vec<&str> = activity.media.image_urls().take(MAX_IMAGES).collect();
+    let urls: Vec<&str> = asked.activity.media.image_urls().take(MAX_IMAGES).collect();
     let pictures = images::fetch(&urls).await;
     let request = Request {
-        engine: db.settings().engine()?,
+        engine: asked.engine,
         system: &system,
         prompt: &prompt,
         images: &pictures,
@@ -1205,98 +1180,11 @@ pub async fn write(db: &Database, knowledge: &Knowledge, proposal_id: &str) -> R
             tools: !summary.is_empty(),
         },
     };
-    let (read, attempts) = ask_until_read(&request, &checks, summarize, &criteria).await;
-    // Kept first, so a proposal that failed has its transcript too: that is when it is read.
-    db.transcripts()
-        .save(&proposal.id, &transcript(&request, &urls, attempts))?;
-    let (proposed, ranked) = read?;
-    // Stored before the choices, so the post's card shows them by the time they are proposed.
-    if let Some(summary) = &proposed.summary {
-        db.activities().summarize(&activity.id, summary)?;
+    let (read, attempts) = ask_until_read(&request, &checks, summarize, asked.criteria).await;
+    Answered {
+        read,
+        transcript: Some(transcript(&request, &urls, attempts)),
     }
-    if let Some(importance) = ranked.importance {
-        db.activities().rank(&activity.id, importance)?;
-    }
-    db.tags().attach(&activity.id, &ranked.tag_ids)?;
-    if let Some(suggestion) = &proposed.suggestion {
-        db.proposals().suggest(&proposal.id, suggestion)?;
-    }
-    if !db.proposals().propose(&proposal.id, &proposed.choices)? {
-        return Ok(false);
-    }
-    let auto = Auto::from_settings(db)?;
-    plan_on_its_own(
-        db,
-        &proposal.id,
-        &auto_parts(proposed.suggestion.as_ref(), auto),
-    )?;
-    Ok(true)
-}
-
-/// Which of the actions the user lets the app take on its own (Settings).
-#[derive(Debug, Clone, Copy)]
-pub struct Auto {
-    pub react: bool,
-    pub repost: bool,
-}
-
-impl Auto {
-    /// As the user left them in Settings; both off while scheduling is off, as nothing goes out
-    /// through Publora then.
-    ///
-    /// | scheduling | auto react | auto repost | react | repost |
-    /// | ---------- | ---------- | ----------- | ----- | ------ |
-    /// | on         | on         | off         | true  | false  |
-    /// | off        | on         | on          | false | false  |
-    pub fn from_settings(db: &Database) -> rusqlite::Result<Self> {
-        let scheduling = db.settings().scheduling()?;
-        Ok(Self {
-            react: scheduling && db.settings().auto_react()?,
-            repost: scheduling && db.settings().auto_repost()?,
-        })
-    }
-}
-
-/// What the app does on its own with a post it has just written for, before the user reviews
-/// it: what Claude suggests, of the kinds the user turned on. A comment always waits for the
-/// user's approval.
-///
-/// | suggestion            | auto react | auto repost | made on its own     |
-/// | --------------------- | ---------- | ----------- | ------------------- |
-/// | like, `none`          | on         | any         | the reaction        |
-/// | like, `repost`        | on         | on          | the reaction, repost |
-/// | like, `repost`        | off        | on          | the repost          |
-/// | like, `comment`       | on         | on          | the reaction        |
-/// | like, any             | off        | off         | nothing             |
-/// | none (a reply)        | on         | on          | nothing             |
-pub fn auto_parts(suggestion: Option<&Suggestion>, auto: Auto) -> Vec<Part> {
-    let Some(suggestion) = suggestion else {
-        return Vec::new();
-    };
-    [
-        (Part::Reaction, auto.react),
-        (
-            Part::Repost,
-            auto.repost && suggestion.action == Action::Repost,
-        ),
-    ]
-    .into_iter()
-    .filter_map(|(part, on)| on.then_some(part))
-    .collect()
-}
-
-/// Plans `parts` of a written post for the app to make on its own (auto-react, auto-repost) as
-/// schedules, each in the next slot of the paced queue, in order, on the first day its lead is
-/// under the daily limit (Settings). Used once, when the post's proposal is written.
-pub fn plan_on_its_own(db: &Database, proposal_id: &str, parts: &[Part]) -> rusqlite::Result<()> {
-    let limit = db.settings().daily_limit()?;
-    let slots = db
-        .proposals()
-        .slots(proposal_id, parts.len(), limit, now())?;
-    for (part, at) in parts.iter().zip(slots) {
-        db.proposals().plan(proposal_id, *part, at)?;
-    }
-    Ok(())
 }
 
 /// How many times Claude is asked before a refused answer fails the proposal: a second try
@@ -1312,7 +1200,7 @@ async fn ask_until_read(
     checks: &[Check],
     summarize: bool,
     criteria: &Criteria,
-) -> (Result<(Proposed, Ranked), Error>, Vec<Value>) {
+) -> (Result<(Read, Ranked), Error>, Vec<Value>) {
     let mut attempts = Vec::new();
     let mut refused = String::new();
     for _ in 0..ATTEMPTS {
@@ -1346,9 +1234,9 @@ fn accept(
     checks: &[Check],
     summarize: bool,
     criteria: &Criteria,
-) -> Result<(Proposed, Ranked), String> {
+) -> Result<(Read, Ranked), String> {
     let (ranked, rest) = ranking::read(answer, criteria)?;
-    Ok((read(rest, checks, summarize)?, ranked))
+    Ok((read_answer(rest, checks, summarize)?, ranked))
 }
 
 /// One time Claude was asked, as the transcript keeps it: how it ended, `accepted`, `refused`
@@ -1392,6 +1280,7 @@ mod tests {
     use super::*;
     use crate::models::activities::Target;
     use crate::models::proposals::Reaction;
+    use xsocial_core::proposals::MAX_CHARS;
 
     fn activity(kind: ActivityKind, text: Option<&str>) -> Activity {
         Activity {
@@ -1437,7 +1326,7 @@ mod tests {
     // A written proposal for a post with this suggestion, and its pick when it has one.
     fn proposal(suggestion: Option<Suggestion>, pick: Option<&str>) -> Proposal {
         let choices = pick
-            .map(|text| crate::models::proposals::Choice {
+            .map(|text| crate::models::proposals::proposal::Choice {
                 id: "c1".to_string(),
                 position: 1,
                 text: text.to_string(),
@@ -1900,8 +1789,9 @@ mod tests {
             answer
         };
 
-        let (proposed, ranked_as) = accept(ranked(true, "low"), &checks, false, &criteria).unwrap();
-        assert_eq!(proposed.choices.len(), 3);
+        let (read, ranked_as) = accept(ranked(true, "low"), &checks, false, &criteria).unwrap();
+        assert_eq!(read.proposed.choices.len(), 3);
+        assert_eq!((read.choices.len(), read.pick), (3, 1));
         assert_eq!(ranked_as.importance, Some(Importance::Low));
         assert_eq!(
             accept(ranked(true, "medium"), &checks, false, &criteria).unwrap_err(),
@@ -2199,48 +2089,6 @@ mod tests {
     }
 
     #[test]
-    fn plans_only_the_actions_the_user_turned_on() {
-        use crate::models::proposals::Reaction;
-
-        let suggest = |action| Suggestion {
-            reaction: Reaction::Like,
-            action,
-            reason: "Because.".to_string(),
-        };
-        let like = suggest(Action::None);
-        let repost = suggest(Action::Repost);
-        let comment = suggest(Action::Comment);
-        let off = Auto {
-            react: false,
-            repost: false,
-        };
-        let both = Auto {
-            react: true,
-            repost: true,
-        };
-        let react_only = Auto {
-            react: true,
-            repost: false,
-        };
-        let repost_only = Auto {
-            react: false,
-            repost: true,
-        };
-
-        let nothing: Vec<Part> = Vec::new();
-        assert_eq!(auto_parts(Some(&like), react_only), [Part::Reaction]);
-        assert_eq!(auto_parts(Some(&like), repost_only), nothing);
-        assert_eq!(
-            auto_parts(Some(&repost), both),
-            [Part::Reaction, Part::Repost]
-        );
-        assert_eq!(auto_parts(Some(&repost), repost_only), [Part::Repost]);
-        assert_eq!(auto_parts(Some(&comment), both), [Part::Reaction]);
-        assert_eq!(auto_parts(Some(&repost), off), nothing);
-        assert_eq!(auto_parts(None, both), nothing);
-    }
-
-    #[test]
     fn revises_freely_within_the_shape_rules() {
         let revised = |texts: &[&str], pick| {
             let choices = texts
@@ -2303,40 +2151,38 @@ mod tests {
         }
     }
 
-    // Writes a proposal for the newest post or comment in a copy of a real database, with the
-    // installed Claude Code, and prints it: for judging the prompt by its results. Left out of
-    // `cargo test`, as it runs on the plan of whoever runs it:
-    // `XSOCIAL_DB=/path/to/copy.db cargo test engagement -- --ignored --nocapture`
+    // Writes the next proposal waiting for an account on the API `pnpm api dev` serves, with
+    // the installed Claude Code, and prints it: for judging the prompt by its results. Left out
+    // of `cargo test`, as it runs on the plan of whoever runs it, and answers the proposal:
+    // `XSOCIAL_EMAIL=… XSOCIAL_PASSWORD=… cargo test engagement -- --ignored --nocapture`
     #[tokio::test]
-    #[ignore = "runs the installed Claude Code on a real database"]
+    #[ignore = "runs the installed Claude Code on a proposal waiting on the dev API"]
     async fn writes_a_real_proposal() {
-        let path = std::env::var("XSOCIAL_DB").expect("XSOCIAL_DB names a copy of a database");
-        let db = Database::open(path).unwrap();
-        let activity: String = db
-            .connection()
-            .query_row(
-                "SELECT id FROM activities WHERE kind IN ('post', 'comment')
-                 ORDER BY created_at DESC LIMIT 1",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        let kind = match db.activities().get(&activity).unwrap().unwrap().kind {
-            ActivityKind::Post => Kind::Comment,
-            _ => Kind::Reply,
-        };
-        let proposal = match db.proposals().open(&activity, kind).unwrap() {
-            Some(proposal) => proposal,
-            None => panic!("this copy already has a proposal for {activity}"),
-        };
+        use std::sync::Arc;
 
-        let db = std::sync::Arc::new(db);
+        use crate::account::Account;
+        use crate::cloud::Cloud;
+        use crate::db::Database;
+        use crate::vault::Memory;
+
+        let email = std::env::var("XSOCIAL_EMAIL").expect("XSOCIAL_EMAIL names an account");
+        let password = std::env::var("XSOCIAL_PASSWORD").expect("XSOCIAL_PASSWORD is its own");
+        let account = Arc::new(Account::new(Cloud::new(), Box::new(Memory::default())));
+        account.sign_in(&email, &password).await.unwrap();
+        let remote = account.remote().unwrap();
+        let leased = remote
+            .lease_proposal()
+            .await
+            .unwrap()
+            .expect("a proposal waits to be written");
+        let db = Arc::new(Database::open_in_memory().unwrap());
         let root = std::env::temp_dir().join("xsocial-real-proposal");
-        let knowledge = Knowledge::open(db.clone(), root).unwrap();
-        let wrote = write(&db, &knowledge, &proposal.id).await;
+        let knowledge = Knowledge::open(db, root).unwrap();
 
-        let proposal = db.proposals().get(&proposal.id).unwrap().unwrap();
+        let wrote = write(&remote, &knowledge, &leased).await;
+
+        let proposal = remote.proposal(&leased.proposal.id).await.unwrap();
         println!("{wrote:?}\n{proposal:#?}");
-        assert!(matches!(wrote, Ok(true)), "{wrote:?}");
+        assert!(wrote.is_ok(), "{wrote:?}");
     }
 }

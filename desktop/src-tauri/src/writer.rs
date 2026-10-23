@@ -1,27 +1,44 @@
 //! Writes the waiting proposals in the background, one at a time, for as long as the app runs.
-//! A monitor run opens a proposal for each new post and comment (models::proposals::
-//! open_for_scrape) and wakes the writer, which asks Claude for each in turn
-//! (src/engagement.rs).
+//! A run, on any member's desktop, has the API open a proposal for each new post and comment;
+//! this desktop's writer leases the next one waiting on the leads its member owns
+//! (remote/proposals.rs) and asks Claude for it (src/engagement.rs), in turn, until none waits.
+//! It looks when woken (a run here stored something, a proposal was sent back to be written) and
+//! every few minutes ([`LOOK_EVERY`]), for what another member's run opened.
 //!
 //! One at a time, because each runs Claude Code on the user's own plan: a run that found twenty
-//! posts should not start twenty Claude sessions at once. Proposals left being written when the
-//! app quit are simply written at the next launch.
+//! posts should not start twenty Claude sessions at once. A proposal left leased when the app quit
+//! is written again once its lease runs out, here or on another of the member's desktops.
+//!
+//! Nothing is written while no one is signed in, or while the device is held as its data moves
+//! to the cloud (backup.rs): what waits is written once it may be, which wakes the writer
+//! (state.rs). A proposal being written when the device is held is finished first, and the
+//! backup waits for it ([`Writer::is_writing`]).
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use tokio::sync::Notify;
 
-use crate::db::Database;
+use crate::account::{Account, Presence};
 use crate::engagement;
 use crate::knowledge::Knowledge;
-use crate::models::proposals::Status;
+
+/// How often the writer looks for proposals to write without being woken: another member's run
+/// opens the proposals of their leads, which this desktop learns of only by asking.
+const LOOK_EVERY: Duration = Duration::from_secs(5 * 60);
 
 pub struct Writer {
-    db: Arc<Database>,
+    /// The account whose member's proposals this desktop writes.
+    account: Arc<Account>,
     /// What the user keeps about themselves, which every proposal is written with.
     knowledge: Arc<Knowledge>,
     /// Woken when there may be something new to write.
     wake: Notify,
+    /// Whether someone is signed in, and the device not held; nothing is written otherwise.
+    presence: Presence,
+    /// Whether a proposal is being written now.
+    writing: AtomicBool,
     /// Told after each proposal is written or fails, so the window shows it.
     changed: Box<dyn Fn() + Send + Sync>,
 }
@@ -30,21 +47,24 @@ impl Writer {
     /// Starts the writer on Tauri's async runtime. It writes whatever is already waiting, then
     /// sleeps until woken.
     pub fn start(
-        db: Arc<Database>,
+        account: Arc<Account>,
         knowledge: Arc<Knowledge>,
+        presence: Presence,
         changed: impl Fn() + Send + Sync + 'static,
     ) -> Arc<Self> {
         let writer = Arc::new(Self {
-            db,
+            account,
             knowledge,
             wake: Notify::new(),
+            presence,
+            writing: AtomicBool::new(false),
             changed: Box::new(changed),
         });
         let running = writer.clone();
         tauri::async_runtime::spawn(async move {
             loop {
                 running.write_waiting().await;
-                running.wake.notified().await;
+                let _ = tokio::time::timeout(LOOK_EVERY, running.wake.notified()).await;
             }
         });
         writer
@@ -56,30 +76,37 @@ impl Writer {
         self.wake.notify_one();
     }
 
+    /// Whether Claude is writing a proposal now, for the backup to wait until it is done.
+    pub fn is_writing(&self) -> bool {
+        self.writing.load(Ordering::SeqCst)
+    }
+
     // Writes the waiting proposals, oldest first, until none is left. A proposal that cannot be
-    // written is marked failed with the reason, for the user to retry or decline, so it is not
-    // tried again and again. Stops early if the database fails, until the next wake.
+    // written is failed with the reason, on the API, for the user to retry or decline, so it is
+    // not tried again and again. Stops early if the API cannot be reached, until the next look.
     async fn write_waiting(&self) {
         loop {
-            let Ok(waiting) = self.db.proposals().in_status(Status::Writing) else {
+            // Marked writing before looking whether it may: the backup holds the device, then
+            // waits while one is being written, so whichever comes second sees the other (both
+            // in one order: `SeqCst`), and none slips in between.
+            self.writing.store(true, Ordering::SeqCst);
+            let leased = match (self.presence.active(), self.account.remote()) {
+                (true, Ok(remote)) => match remote.lease_proposal().await {
+                    Ok(Some(leased)) => Some((remote, leased)),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let Some((remote, leased)) = leased else {
+                self.writing.store(false, Ordering::SeqCst);
                 return;
             };
-            let Some(next) = waiting.into_iter().next() else {
-                return;
-            };
-            let failure = match engagement::write(&self.db, &self.knowledge, &next.id).await {
-                Ok(true) => None,
-                Ok(false) => Some("its activity is no longer collected".to_string()),
-                Err(error) => Some(error.to_string()),
-            };
-            // `fail` only touches a proposal still being written, so a proposal the user
-            // declined meanwhile stays declined.
-            if let Some(reason) = failure
-                && self.db.proposals().fail(&next.id, &reason).is_err()
-            {
+            let written = engagement::write(&remote, &self.knowledge, &leased).await;
+            self.writing.store(false, Ordering::SeqCst);
+            (self.changed)();
+            if written.is_err() {
                 return;
             }
-            (self.changed)();
         }
     }
 }

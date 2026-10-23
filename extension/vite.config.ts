@@ -14,7 +14,7 @@ import { completed, SharedManifestSchema } from "./src/manifest";
 // manifest gives it, and the channel's manifest.json and icons.
 //
 //   vite build             → dist/      the prod copy, the one the installed app ships
-//   vite build --mode dev  → dist-dev/  the dev copy, the one `pnpm desktop dev` ships
+//   vite build --mode dev  → dist-dev/  the dev copy, the one `pnpm dev` ships
 //
 // `pnpm extension build` makes both; `pnpm extension dev` rebuilds the dev copy on every
 // change; then press reload on its card in chrome://extensions (and reopen the panel).
@@ -49,7 +49,7 @@ export default defineConfig(({ mode }) => {
 });
 
 // Tells the dev extension in Chrome to reload itself after each rebuild (src/reload.ts): while
-// `pnpm extension dev` watches (`vite build --watch --mode dev`, which `pnpm desktop dev` runs
+// `pnpm extension dev` watches (`vite build --watch --mode dev`, which `pnpm dev` runs
 // too), a WebSocket server on localhost at the channel's `reloadPort` says "reload" to every
 // connected extension once the new files are written. Nothing for a one-off `vite build`, nor
 // for the prod copy, which has no port.

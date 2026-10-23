@@ -1,0 +1,1517 @@
+//! The schema (migrations/), applied in order to an empty in-memory SQLite, the engine D1 runs,
+//! with foreign keys enforced as D1 always does: what each table stores, and what its CHECKs,
+//! keys and references refuse. The routes that write these rows are tested on their own
+//! (tests/accounts.rs).
+
+use std::fs;
+use std::path::Path;
+
+use rusqlite::{Connection, params};
+
+/// A fresh database with every migration applied, in the order of their file names
+/// (0001_accounts.sql, 0002_…), as `wrangler d1 migrations apply` does.
+fn database() -> Connection {
+    let db = empty();
+    migrate(&db, |_| true);
+    db
+}
+
+/// An empty database, with foreign keys on.
+fn empty() -> Connection {
+    let db = Connection::open_in_memory().expect("an in-memory database opens");
+    db.pragma_update(None, "foreign_keys", true)
+        .expect("foreign keys turn on");
+    db
+}
+
+/// Applies to `db`, in order, the migrations whose file name `pick` takes.
+fn migrate(db: &Connection, pick: impl Fn(&str) -> bool) {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let mut files: Vec<_> = fs::read_dir(&folder)
+        .expect("migrations/ is readable")
+        .map(|entry| entry.expect("a migration is readable").path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "sql"))
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(&pick)
+        })
+        .collect();
+    files.sort();
+
+    for file in files {
+        let sql = fs::read_to_string(&file).expect("a migration is text");
+        db.execute_batch(&sql)
+            .unwrap_or_else(|error| panic!("{} fails: {error}", file.display()));
+    }
+}
+
+/// A well-formed Argon2id hash, as the API stores one (the salt and hash are made up).
+const PASSWORD: &str = "$argon2id$v=19$m=4096,t=1,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo";
+
+/// A SHA-256 as stored: 64 lower-case hex digits. `digest('a')` is "aaaa…a".
+fn digest(digit: char) -> String {
+    digit.to_string().repeat(64)
+}
+
+fn add_user(db: &Connection, id: &str, email: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO users (id, email, password, created_at, updated_at) VALUES (?1, ?2, ?3, 1, 1)",
+        params![id, email, PASSWORD],
+    )
+}
+
+fn add_org(db: &Connection, id: &str, name: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO orgs (id, name, created_at, updated_at) VALUES (?1, ?2, 1, 1)",
+        params![id, name],
+    )
+}
+
+fn add_member(db: &Connection, org: &str, user: &str, role: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO members (org_id, user_id, role, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 1, 1)",
+        params![org, user, role],
+    )
+}
+
+fn add_session(db: &Connection, id: &str, user: &str, token_hash: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO sessions (id, user_id, token_hash, device, created_at, used_at, expires_at)
+         VALUES (?1, ?2, ?3, 'Jane''s MacBook Pro', 1, 1, 2)",
+        params![id, user, token_hash],
+    )
+}
+
+fn count(db: &Connection, table: &str) -> i64 {
+    db.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+        row.get(0)
+    })
+    .expect("the table counts")
+}
+
+/// A database with one user, `jane`, admin of one org, `acme`.
+fn with_jane_at_acme() -> Connection {
+    let db = database();
+    add_user(&db, "jane", "jane@example.com").unwrap();
+    add_org(&db, "acme", "Acme").unwrap();
+    add_member(&db, "acme", "jane", "admin").unwrap();
+    db
+}
+
+#[test]
+fn applies_every_migration_to_an_empty_database() {
+    let db = database();
+
+    for table in [
+        "users",
+        "sessions",
+        "orgs",
+        "members",
+        "invitations",
+        "throttles",
+        "leads",
+        "blacklist",
+        "tags",
+        "notes",
+        "runs",
+        "scrapes",
+        "activities",
+        "activity_tags",
+        "proposals",
+        "choices",
+        "engagements",
+        "responses",
+        "profile_views",
+        "refs",
+        "org_settings",
+        "org_secrets",
+        "member_settings",
+        "usage",
+        "researches",
+        "schedules",
+        "imports",
+        "import_tables",
+        "import_ids",
+        "chats",
+        "messages",
+        "message_images",
+        "links",
+        "knowledge_files",
+    ] {
+        assert_eq!(count(&db, table), 0, "{table}");
+    }
+}
+
+// --- users ---------------------------------------------------------------------------------
+
+#[test]
+fn stores_an_email_only_trimmed_and_lower_cased() {
+    let db = database();
+
+    assert!(add_user(&db, "a", "jane@example.com").is_ok());
+    assert!(add_user(&db, "b", "Jane@example.com").is_err());
+    assert!(add_user(&db, "c", " jane2@example.com").is_err());
+}
+
+#[test]
+fn refuses_what_is_not_an_email() {
+    let db = database();
+
+    for email in [
+        "",
+        "jane",
+        "@example.com",
+        "jane@",
+        &format!("{}@x.co", "a".repeat(250)),
+    ] {
+        assert!(add_user(&db, email, email).is_err(), "{email:?}");
+    }
+}
+
+#[test]
+fn gives_an_email_one_account() {
+    let db = database();
+    add_user(&db, "a", "jane@example.com").unwrap();
+
+    assert!(add_user(&db, "b", "jane@example.com").is_err());
+}
+
+#[test]
+fn stores_only_an_argon2id_hash_as_the_password() {
+    let db = database();
+    let add = |password: &str| {
+        db.execute(
+            "INSERT INTO users (id, email, password, created_at, updated_at)
+             VALUES ('a', 'jane@example.com', ?1, 1, 1)",
+            [password],
+        )
+    };
+
+    assert!(add("hunter2hunter2").is_err());
+    assert!(add("$argon2i$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA").is_err());
+    assert!(add(PASSWORD).is_ok());
+}
+
+// --- sessions ------------------------------------------------------------------------------
+
+#[test]
+fn stores_a_sessions_token_only_as_its_sha256() {
+    let db = with_jane_at_acme();
+
+    assert!(add_session(&db, "a", "jane", "not-a-digest").is_err());
+    assert!(add_session(&db, "b", "jane", &digest('A')).is_err());
+    assert!(add_session(&db, "c", "jane", &"a".repeat(63)).is_err());
+    assert!(add_session(&db, "d", "jane", &digest('a')).is_ok());
+    assert!(
+        add_session(&db, "e", "jane", &digest('a')).is_err(),
+        "one session per token"
+    );
+}
+
+#[test]
+fn keeps_a_sessions_times_in_order() {
+    let db = with_jane_at_acme();
+    let add = |created: i64, used: i64, expires: i64| {
+        db.execute(
+            "INSERT INTO sessions (id, user_id, token_hash, device, created_at, used_at, expires_at)
+             VALUES ('a', 'jane', ?1, 'Mac', ?2, ?3, ?4)",
+            params![digest('a'), created, used, expires],
+        )
+    };
+
+    assert!(add(2, 1, 3).is_err(), "used before it was created");
+    assert!(add(1, 3, 3).is_err(), "used once it had expired");
+    assert!(add(1, 2, 3).is_ok());
+}
+
+#[test]
+fn ends_a_users_sessions_and_memberships_with_their_account() {
+    let db = with_jane_at_acme();
+    add_session(&db, "a", "jane", &digest('a')).unwrap();
+
+    db.execute("DELETE FROM users WHERE id = 'jane'", [])
+        .unwrap();
+
+    assert_eq!(count(&db, "sessions"), 0);
+    assert_eq!(count(&db, "members"), 0);
+    assert_eq!(count(&db, "orgs"), 1, "the org stays");
+}
+
+// --- orgs and members ----------------------------------------------------------------------
+
+#[test]
+fn names_an_org_with_no_padding() {
+    let db = database();
+
+    assert!(add_org(&db, "a", "").is_err());
+    assert!(add_org(&db, "b", " Acme").is_err());
+    assert!(add_org(&db, "c", &"a".repeat(101)).is_err());
+    assert!(add_org(&db, "d", "Acme").is_ok());
+}
+
+#[test]
+fn makes_a_member_an_admin_or_a_member() {
+    let db = with_jane_at_acme();
+    add_user(&db, "omar", "omar@example.com").unwrap();
+
+    assert!(add_member(&db, "acme", "omar", "owner").is_err());
+    assert!(add_member(&db, "acme", "omar", "member").is_ok());
+}
+
+#[test]
+fn makes_a_user_a_member_of_an_org_once() {
+    let db = with_jane_at_acme();
+
+    assert!(add_member(&db, "acme", "jane", "member").is_err());
+}
+
+#[test]
+fn makes_only_existing_users_members_of_existing_orgs() {
+    let db = with_jane_at_acme();
+
+    assert!(add_member(&db, "acme", "nobody", "member").is_err());
+    assert!(add_member(&db, "nowhere", "jane", "member").is_err());
+}
+
+#[test]
+fn removes_an_orgs_members_with_it() {
+    let db = with_jane_at_acme();
+
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+
+    assert_eq!(count(&db, "members"), 0);
+    assert_eq!(count(&db, "users"), 1, "jane keeps her account");
+}
+
+// --- invitations ---------------------------------------------------------------------------
+
+/// Adds an invitation for omar, its code's hash made of `digit`, open for a week from 1.
+fn invite(
+    db: &Connection,
+    digit: char,
+    org: Option<&str>,
+    role: Option<&str>,
+    created_by: Option<&str>,
+) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO invitations (id, code_hash, email, org_id, role, created_by, created_at,
+                                  expires_at)
+         VALUES (?1, ?2, 'omar@example.com', ?3, ?4, ?5, 1, 604800001)",
+        params![digit.to_string(), digest(digit), org, role, created_by],
+    )
+}
+
+#[test]
+fn makes_an_orgs_invitation_with_a_role_by_an_admin() {
+    let db = with_jane_at_acme();
+
+    assert!(invite(&db, 'a', Some("acme"), Some("member"), Some("jane")).is_ok());
+    assert!(
+        invite(&db, 'b', Some("acme"), None, Some("jane")).is_err(),
+        "no role"
+    );
+    assert!(
+        invite(&db, 'c', Some("acme"), Some("member"), None).is_err(),
+        "nobody made it"
+    );
+    assert!(invite(&db, 'd', Some("acme"), Some("guest"), Some("jane")).is_err());
+}
+
+#[test]
+fn makes_an_account_invitation_with_no_org_role_or_maker() {
+    let db = with_jane_at_acme();
+
+    assert!(invite(&db, 'a', None, None, None).is_ok());
+    assert!(invite(&db, 'b', None, Some("member"), None).is_err());
+    assert!(invite(&db, 'c', None, None, Some("jane")).is_err());
+}
+
+#[test]
+fn keeps_the_accepted_invitations_through_0012_with_who_accepted_them() {
+    let db = empty();
+    migrate(&db, |name| name < "0012");
+    add_user(&db, "jane", "jane@example.com").unwrap();
+    db.execute_batch(&format!(
+        "INSERT INTO invitations (id, code_hash, created_at, expires_at, accepted_by, accepted_at)
+         VALUES ('used', '{}', 1, 2, 'jane', 1);
+         INSERT INTO invitations (id, code_hash, created_at, expires_at)
+         VALUES ('open', '{}', 1, 2);
+         INSERT INTO throttles (key, failures, failed_at) VALUES ('ip:203.0.113.7', 3, 1);",
+        digest('a'),
+        digest('b')
+    ))
+    .unwrap();
+
+    migrate(&db, |name| name >= "0012");
+
+    let kept: Vec<(String, String)> = db
+        .prepare("SELECT id, email FROM invitations")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(kept, [("used".into(), "jane@example.com".into())]);
+    assert_eq!(count(&db, "throttles"), 1);
+}
+
+#[test]
+fn lets_a_code_come_round_again() {
+    let db = with_jane_at_acme();
+    invite(&db, 'a', None, None, None).unwrap();
+
+    let again = db.execute(
+        "INSERT INTO invitations (id, code_hash, email, created_at, expires_at)
+         VALUES ('z', ?1, 'lina@example.com', 1, 2)",
+        [digest('a')],
+    );
+
+    assert!(
+        again.is_ok(),
+        "the API keeps open codes apart, not the schema"
+    );
+}
+
+#[test]
+fn makes_an_invitation_out_to_one_trimmed_lower_cased_email() {
+    let db = with_jane_at_acme();
+    let invite = |id: &str, email: Option<&str>| {
+        db.execute(
+            "INSERT INTO invitations (id, code_hash, email, created_at, expires_at)
+             VALUES (?1, ?2, ?3, 1, 2)",
+            params![id, digest('b'), email],
+        )
+    };
+
+    assert!(invite("1", Some("omar@example.com")).is_ok());
+    assert!(invite("2", None).is_err());
+    assert!(invite("3", Some("Omar@example.com")).is_err());
+    assert!(invite("4", Some(" omar@example.com")).is_err());
+    assert!(invite("5", Some("omar")).is_err());
+}
+
+#[test]
+fn records_who_accepted_an_invitation_and_when_together() {
+    let db = with_jane_at_acme();
+    invite(&db, 'a', None, None, None).unwrap();
+    let accept = |by: Option<&str>, at: Option<i64>| {
+        db.execute(
+            "UPDATE invitations SET accepted_by = ?1, accepted_at = ?2 WHERE id = 'a'",
+            params![by, at],
+        )
+    };
+
+    assert!(accept(Some("jane"), None).is_err());
+    assert!(accept(None, Some(5)).is_err());
+    assert!(accept(Some("jane"), Some(5)).is_ok());
+}
+
+#[test]
+fn never_both_accepts_and_revokes_an_invitation() {
+    let db = with_jane_at_acme();
+    invite(&db, 'a', None, None, None).unwrap();
+    db.execute(
+        "UPDATE invitations SET accepted_by = 'jane', accepted_at = 5 WHERE id = 'a'",
+        [],
+    )
+    .unwrap();
+
+    let revoke = db.execute("UPDATE invitations SET revoked_at = 6 WHERE id = 'a'", []);
+
+    assert!(revoke.is_err());
+}
+
+#[test]
+fn removes_an_orgs_invitations_with_it() {
+    let db = with_jane_at_acme();
+    invite(&db, 'a', Some("acme"), Some("member"), Some("jane")).unwrap();
+    invite(&db, 'b', None, None, None).unwrap();
+
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+
+    assert_eq!(count(&db, "invitations"), 1, "the account invitation stays");
+}
+
+// --- throttles -----------------------------------------------------------------------------
+
+#[test]
+fn throttles_an_email_address_an_ip_or_its_codes() {
+    let db = database();
+    let add = |key: &str| {
+        db.execute(
+            "INSERT INTO throttles (key, failures, failed_at) VALUES (?1, 1, 1)",
+            [key],
+        )
+    };
+
+    assert!(add("email:jane@example.com").is_ok());
+    assert!(add("ip:203.0.113.7").is_ok());
+    assert!(add("code:203.0.113.7").is_ok());
+    assert!(add("email:").is_err());
+    assert!(add("jane@example.com").is_err());
+}
+
+// --- leads ---------------------------------------------------------------------------------
+
+const JANE_DOE: &str = "https://www.linkedin.com/in/jane-doe";
+
+fn add_lead(db: &Connection, id: &str, org: &str, url: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO leads (id, org_id, owner_id, linkedin_url, created_at, updated_at)
+         VALUES (?1, ?2, 'jane', ?3, 1, 1)",
+        params![id, org, url],
+    )
+}
+
+#[test]
+fn keeps_a_profile_once_per_org() {
+    let db = with_jane_at_acme();
+    add_org(&db, "globex", "Globex").unwrap();
+
+    assert!(add_lead(&db, "a", "acme", JANE_DOE).is_ok());
+    assert!(add_lead(&db, "b", "acme", JANE_DOE).is_err());
+    assert!(
+        add_lead(&db, "c", "globex", JANE_DOE).is_ok(),
+        "another org's"
+    );
+}
+
+#[test]
+fn stores_only_a_canonical_profile_link() {
+    let db = with_jane_at_acme();
+
+    for url in [
+        "https://www.linkedin.com/in/",
+        "linkedin.com/in/jane-doe",
+        "https://www.linkedin.com/company/acme",
+    ] {
+        assert!(add_lead(&db, url, "acme", url).is_err(), "{url}");
+    }
+}
+
+#[test]
+fn refuses_blank_details_and_an_unknown_owner() {
+    let db = with_jane_at_acme();
+    add_lead(&db, "a", "acme", JANE_DOE).unwrap();
+    let set = |column: &str| {
+        db.execute(
+            &format!("UPDATE leads SET {column} = '' WHERE id = 'a'"),
+            [],
+        )
+    };
+
+    for column in ["name", "picture_url", "headline", "location"] {
+        assert!(set(column).is_err(), "{column}");
+    }
+    assert!(
+        db.execute("UPDATE leads SET owner_id = 'nobody' WHERE id = 'a'", [])
+            .is_err()
+    );
+}
+
+#[test]
+fn removes_an_orgs_leads_and_their_notes_with_it() {
+    let db = with_jane_at_acme();
+    add_lead(&db, "a", "acme", JANE_DOE).unwrap();
+    add_note(&db, "n", "acme", "a", "Met at a meetup.").unwrap();
+
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+
+    assert_eq!(count(&db, "leads"), 0);
+    assert_eq!(count(&db, "notes"), 0);
+}
+
+// --- blacklist -----------------------------------------------------------------------------
+
+#[test]
+fn blacklists_a_profile_once_per_org() {
+    let db = with_jane_at_acme();
+    let blacklist = |id: &str, url: &str| {
+        db.execute(
+            "INSERT INTO blacklist (id, org_id, linkedin_url, created_by, created_at)
+             VALUES (?1, 'acme', ?2, 'jane', 1)",
+            params![id, url],
+        )
+    };
+
+    assert!(blacklist("a", JANE_DOE).is_ok());
+    assert!(blacklist("b", JANE_DOE).is_err());
+    assert!(blacklist("c", "jane-doe").is_err());
+}
+
+// --- tags ----------------------------------------------------------------------------------
+
+fn add_tag(
+    db: &Connection,
+    id: &str,
+    name: &str,
+    priority: Option<i64>,
+) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO tags (id, org_id, name, description, priority, created_at, updated_at)
+         VALUES (?1, 'acme', ?2, 'A job they share.', ?3, 1, 1)",
+        params![id, name, priority],
+    )
+}
+
+#[test]
+fn names_a_tag_once_per_org_whatever_its_case() {
+    let db = with_jane_at_acme();
+
+    assert!(add_tag(&db, "a", "Job post", None).is_ok());
+    assert!(add_tag(&db, "b", "JOB POST", None).is_err());
+}
+
+#[test]
+fn takes_a_trimmed_name_of_1_to_40_characters() {
+    let db = with_jane_at_acme();
+
+    assert!(
+        add_tag(&db, "a", &"ع".repeat(40), None).is_ok(),
+        "characters, not bytes"
+    );
+    for name in ["", " Job post", &"x".repeat(41)] {
+        assert!(add_tag(&db, name, name, None).is_err(), "{name:?}");
+    }
+}
+
+#[test]
+fn ranks_no_two_tags_at_one_place() {
+    let db = with_jane_at_acme();
+
+    assert!(add_tag(&db, "a", "Job post", Some(0)).is_ok());
+    assert!(add_tag(&db, "b", "Funding", Some(0)).is_err());
+    assert!(add_tag(&db, "c", "Launch", Some(1)).is_ok());
+    assert!(add_tag(&db, "d", "Event", None).is_ok());
+    assert!(
+        add_tag(&db, "e", "Hiring", None).is_ok(),
+        "any number unranked"
+    );
+    assert!(add_tag(&db, "f", "Award", Some(-1)).is_err());
+}
+
+// --- notes ---------------------------------------------------------------------------------
+
+fn add_note(
+    db: &Connection,
+    id: &str,
+    org: &str,
+    lead: &str,
+    text: &str,
+) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO notes (id, org_id, lead_id, member_id, text, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 'jane', ?4, 1, 1)",
+        params![id, org, lead, text],
+    )
+}
+
+#[test]
+fn writes_a_note_only_on_a_lead_of_its_own_org() {
+    let db = with_jane_at_acme();
+    add_org(&db, "globex", "Globex").unwrap();
+    add_lead(&db, "a", "acme", JANE_DOE).unwrap();
+
+    assert!(add_note(&db, "n", "acme", "a", "Met at a meetup.").is_ok());
+    assert!(add_note(&db, "m", "globex", "a", "Met at a meetup.").is_err());
+    assert!(add_note(&db, "o", "acme", "nobody", "Met at a meetup.").is_err());
+}
+
+#[test]
+fn refuses_a_blank_or_untrimmed_note() {
+    let db = with_jane_at_acme();
+    add_lead(&db, "a", "acme", JANE_DOE).unwrap();
+
+    for text in ["", " ", " Met at a meetup."] {
+        assert!(add_note(&db, text, "acme", "a", text).is_err(), "{text:?}");
+    }
+}
+
+// --- runs ----------------------------------------------------------------------------------
+
+fn add_run(db: &Connection, id: &str, org: &str, slot: Option<&str>) -> rusqlite::Result<usize> {
+    let trigger = if slot.is_some() {
+        "scheduled"
+    } else {
+        "manual"
+    };
+    db.execute(
+        "INSERT INTO runs (id, org_id, started_by, trigger, slot, status, started_at, lease_until)
+         VALUES (?1, ?2, 'jane', ?3, ?4, 'running', 1, 2)",
+        params![id, org, trigger, slot],
+    )
+}
+
+fn finish_run(db: &Connection, id: &str) {
+    db.execute(
+        "UPDATE runs SET status = 'succeeded', finished_at = 3 WHERE id = ?1",
+        [id],
+    )
+    .unwrap();
+}
+
+#[test]
+fn runs_one_run_of_an_org_at_a_time() {
+    let db = with_jane_at_acme();
+    add_org(&db, "globex", "Globex").unwrap();
+
+    assert!(add_run(&db, "a", "acme", None).is_ok());
+    assert!(add_run(&db, "b", "acme", None).is_err());
+    assert!(add_run(&db, "c", "globex", None).is_ok(), "another org's");
+    finish_run(&db, "a");
+    assert!(add_run(&db, "d", "acme", Some("2026-10-22T08:00")).is_ok());
+}
+
+#[test]
+fn names_a_slot_for_a_scheduled_run_only() {
+    let db = with_jane_at_acme();
+    let add = |id: &str, trigger: &str, slot: Option<&str>| {
+        db.execute(
+            "INSERT INTO runs (id, org_id, started_by, trigger, slot, status, started_at,
+                               lease_until, finished_at)
+             VALUES (?1, 'acme', 'jane', ?2, ?3, 'failed', 1, 2, 3)",
+            params![id, trigger, slot],
+        )
+    };
+
+    assert!(add("a", "scheduled", Some("2026-10-22T08:00")).is_ok());
+    assert!(add("b", "scheduled", None).is_err());
+    assert!(add("c", "manual", Some("2026-10-22T08:00")).is_err());
+    assert!(add("d", "scheduled", Some("8am")).is_err());
+}
+
+// --- scrapes -------------------------------------------------------------------------------
+
+fn add_scrape(
+    db: &Connection,
+    id: &str,
+    org: &str,
+    run: &str,
+    lead: &str,
+) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO scrapes (id, org_id, run_id, lead_id, source, status, tier, started_at)
+         VALUES (?1, ?2, ?3, ?4, 'posts', 'running', 'fresh', 1)",
+        params![id, org, run, lead],
+    )
+}
+
+/// Acme with Jane Doe as a lead (`lead`), a run (`run`), and its scrape of her posts (`scrape`).
+fn with_a_scrape() -> Connection {
+    let db = with_jane_at_acme();
+    add_lead(&db, "lead", "acme", JANE_DOE).unwrap();
+    add_run(&db, "run", "acme", None).unwrap();
+    add_scrape(&db, "scrape", "acme", "run", "lead").unwrap();
+    db
+}
+
+#[test]
+fn scrapes_a_lead_once_per_run_and_source() {
+    let db = with_a_scrape();
+
+    assert!(add_scrape(&db, "again", "acme", "run", "lead").is_err());
+}
+
+#[test]
+fn scrapes_only_a_lead_and_a_run_of_its_own_org() {
+    let db = with_a_scrape();
+    add_org(&db, "globex", "Globex").unwrap();
+    add_run(&db, "theirs", "globex", None).unwrap();
+
+    assert!(add_scrape(&db, "x", "globex", "theirs", "lead").is_err());
+    assert!(add_scrape(&db, "y", "acme", "theirs", "lead").is_err());
+}
+
+#[test]
+fn keeps_what_a_scrape_reports_in_step_with_its_status() {
+    let db = with_a_scrape();
+    let set = |assignments: &str| {
+        db.execute(
+            &format!("UPDATE scrapes SET {assignments} WHERE id = 'scrape'"),
+            [],
+        )
+    };
+
+    assert!(
+        set("status = 'succeeded', finished_at = 2").is_err(),
+        "no counts"
+    );
+    assert!(
+        set("status = 'succeeded', finished_at = 2, found = 1, added = 2").is_err(),
+        "more added than found"
+    );
+    assert!(
+        set("status = 'failed', finished_at = 2").is_err(),
+        "no error"
+    );
+    assert!(set("status = 'failed', finished_at = 2, error = 'Apify failed'").is_ok());
+}
+
+// --- activities ----------------------------------------------------------------------------
+
+fn add_activity(
+    db: &Connection,
+    id: &str,
+    kind: &str,
+    external_id: &str,
+    target: Option<&str>,
+) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO activities (id, org_id, lead_id, scrape_id, kind, external_id, url,
+                                 target_url, created_at)
+         VALUES (?1, 'acme', 'lead', 'scrape', ?2, ?3, 'https://www.linkedin.com/feed/x', ?4, 1)",
+        params![id, kind, external_id, target],
+    )
+}
+
+#[test]
+fn keeps_an_activity_once_per_lead_kind_and_linkedin_id() {
+    let db = with_a_scrape();
+
+    assert!(add_activity(&db, "a", "post", "123", None).is_ok());
+    assert!(add_activity(&db, "b", "post", "123", None).is_err());
+    assert!(
+        add_activity(
+            &db,
+            "c",
+            "comment",
+            "123",
+            Some("https://www.linkedin.com/feed/y")
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn needs_the_post_a_comment_or_reaction_was_made_on() {
+    let db = with_a_scrape();
+
+    assert!(add_activity(&db, "a", "comment", "1", None).is_err());
+    assert!(add_activity(&db, "b", "reaction", "2", None).is_err());
+}
+
+#[test]
+fn counts_a_posts_engagement_all_at_once_or_not_at_all() {
+    let db = with_a_scrape();
+    add_activity(&db, "a", "post", "1", None).unwrap();
+    let set = |assignments: &str| {
+        db.execute(
+            &format!("UPDATE activities SET {assignments} WHERE id = 'a'"),
+            [],
+        )
+    };
+
+    assert!(set("counted_at = 2, reaction_count = 3").is_err());
+    assert!(
+        set(
+            "counted_at = 2, reaction_count = 3, comment_count = 1, share_count = 0,
+             like_count = 3, celebrate_count = 0, support_count = 0, love_count = 0,
+             insightful_count = 0, funny_count = 0"
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn tags_an_activity_only_with_its_orgs_tags() {
+    let db = with_a_scrape();
+    add_activity(&db, "a", "post", "1", None).unwrap();
+    add_tag(&db, "job", "Job post", None).unwrap();
+    add_org(&db, "globex", "Globex").unwrap();
+    db.execute(
+        "INSERT INTO tags (id, org_id, name, description, created_at, updated_at)
+         VALUES ('theirs', 'globex', 'Funding', 'A round.', 1, 1)",
+        [],
+    )
+    .unwrap();
+    let tag = |org: &str, tag: &str| {
+        db.execute(
+            "INSERT INTO activity_tags (org_id, activity_id, tag_id) VALUES (?1, 'a', ?2)",
+            params![org, tag],
+        )
+    };
+
+    assert!(tag("acme", "job").is_ok());
+    assert!(tag("acme", "theirs").is_err());
+    assert!(tag("globex", "theirs").is_err());
+}
+
+#[test]
+fn removes_an_orgs_collection_with_it() {
+    let db = with_a_scrape();
+    add_activity(&db, "a", "post", "1", None).unwrap();
+    add_tag(&db, "job", "Job post", None).unwrap();
+    db.execute(
+        "INSERT INTO activity_tags (org_id, activity_id, tag_id) VALUES ('acme', 'a', 'job')",
+        [],
+    )
+    .unwrap();
+
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+
+    for table in ["runs", "scrapes", "activities", "activity_tags"] {
+        assert_eq!(count(&db, table), 0, "{table}");
+    }
+}
+
+// --- proposals -----------------------------------------------------------------------------
+
+fn add_proposal(db: &Connection, id: &str, org: &str, activity: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO proposals (id, org_id, activity_id, kind, status, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 'comment', 'writing', 1, 1)",
+        params![id, org, activity],
+    )
+}
+
+/// A database with jane's post `a`, and a proposal `p` being written for it.
+fn with_a_proposal() -> Connection {
+    let db = with_a_scrape();
+    add_activity(&db, "a", "post", "1", None).unwrap();
+    add_proposal(&db, "p", "acme", "a").unwrap();
+    db
+}
+
+#[test]
+fn proposes_once_per_activity_of_its_own_org() {
+    let db = with_a_proposal();
+    add_org(&db, "globex", "Globex").unwrap();
+    add_activity(&db, "b", "post", "2", None).unwrap();
+
+    assert!(add_proposal(&db, "again", "acme", "a").is_err());
+    assert!(add_proposal(&db, "theirs", "globex", "b").is_err());
+    assert!(add_proposal(&db, "q", "acme", "b").is_ok());
+}
+
+#[test]
+fn keeps_a_proposals_failure_suggestion_and_lease_in_step() {
+    let db = with_a_proposal();
+    let set = |assignments: &str| {
+        db.execute(
+            &format!("UPDATE proposals SET {assignments} WHERE id = 'p'"),
+            [],
+        )
+    };
+
+    assert!(set("status = 'failed'").is_err(), "no error");
+    assert!(
+        set("error = 'timed out'").is_err(),
+        "an error while writing"
+    );
+    assert!(
+        set("suggested_reaction = 'like', suggested_action = 'repost'").is_err(),
+        "no reason"
+    );
+    assert!(set("lease_id = 'l'").is_err(), "a lease with no end");
+    assert!(set("lease_id = 'l', lease_until = 2").is_ok());
+    assert!(set("status = 'written'").is_err(), "written, still leased");
+    assert!(set("status = 'written', lease_id = NULL, lease_until = NULL").is_ok());
+    assert!(
+        set(
+            "kind = 'reply', suggested_reaction = 'like', suggested_action = 'none',
+                 suggestion_reason = 'Why'"
+        )
+        .is_err(),
+        "a reply's suggestion"
+    );
+}
+
+fn add_choice(
+    db: &Connection,
+    id: &str,
+    position: i64,
+    text: &str,
+    pick: bool,
+) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO choices (id, org_id, proposal_id, position, text, reason, pick)
+         VALUES (?1, 'acme', 'p', ?2, ?3, 'Asks.', ?4)",
+        params![id, position, text, pick],
+    )
+}
+
+#[test]
+fn proposes_up_to_three_choices_one_picked() {
+    let db = with_a_proposal();
+
+    assert!(add_choice(&db, "a", 1, "Congrats!", true).is_ok());
+    assert!(
+        add_choice(&db, "b", 2, "Which roles?", true).is_err(),
+        "two picks"
+    );
+    assert!(
+        add_choice(&db, "c", 1, "Again", false).is_err(),
+        "one per position"
+    );
+    assert!(add_choice(&db, "d", 4, "Fourth", false).is_err());
+    assert!(add_choice(&db, "e", 2, "", false).is_err(), "no text");
+    assert!(add_choice(&db, "f", 2, &"é".repeat(1251), false).is_err());
+    assert!(add_choice(&db, "g", 2, &"é".repeat(1250), false).is_ok());
+}
+
+#[test]
+fn removes_an_activitys_proposal_and_choices_with_it() {
+    let db = with_a_proposal();
+    add_choice(&db, "a", 1, "Congrats!", true).unwrap();
+
+    db.execute("DELETE FROM activities WHERE id = 'a'", [])
+        .unwrap();
+
+    for table in ["proposals", "choices"] {
+        assert_eq!(count(&db, table), 0, "{table}");
+    }
+}
+
+// --- review --------------------------------------------------------------------------------
+
+#[test]
+fn keeps_an_activitys_media_only_as_json() {
+    let db = with_a_scrape();
+    add_activity(&db, "a", "post", "1", None).unwrap();
+    let set = |media: &str| db.execute("UPDATE activities SET media = ?1 WHERE id = 'a'", [media]);
+
+    assert!(set("photos").is_err());
+    assert!(set(r#"{ "images": [], "card": null }"#).is_ok());
+}
+
+// --- engagements ---------------------------------------------------------------------------
+
+/// Records `part` (with its reaction or text) by `member` on jane's post `a`, as `id`.
+fn add_engagement(
+    db: &Connection,
+    id: &str,
+    member: &str,
+    part: &str,
+    detail: Option<&str>,
+) -> rusqlite::Result<usize> {
+    let (reaction, text) = match part {
+        "reaction" => (detail, None),
+        "comment" => (None, detail),
+        _ => (None, None),
+    };
+    db.execute(
+        "INSERT INTO engagements (id, org_id, member_id, activity_id, part, reaction, text, source,
+                                  made_at, created_at)
+         VALUES (?1, 'acme', ?2, 'a', ?3, ?4, ?5, 'manual', 1, 1)",
+        params![id, member, part, reaction, text],
+    )
+}
+
+/// A database with jane's post `a`, and omar at acme too.
+fn with_a_post_to_engage() -> Connection {
+    let db = with_a_scrape();
+    add_activity(&db, "a", "post", "1", None).unwrap();
+    add_user(&db, "omar", "omar@example.com").unwrap();
+    add_member(&db, "acme", "omar", "member").unwrap();
+    db
+}
+
+#[test]
+fn keeps_one_standing_reaction_and_one_repost_per_member() {
+    let db = with_a_post_to_engage();
+
+    assert!(add_engagement(&db, "a", "jane", "reaction", Some("like")).is_ok());
+    assert!(add_engagement(&db, "b", "jane", "reaction", Some("love")).is_err());
+    assert!(add_engagement(&db, "c", "omar", "reaction", Some("love")).is_ok());
+    db.execute("UPDATE engagements SET undone_at = 2 WHERE id = 'a'", [])
+        .unwrap();
+    assert!(add_engagement(&db, "d", "jane", "reaction", Some("love")).is_ok());
+
+    assert!(add_engagement(&db, "e", "jane", "repost", None).is_ok());
+    assert!(add_engagement(&db, "f", "jane", "repost", None).is_err());
+    assert!(add_engagement(&db, "g", "omar", "repost", None).is_ok());
+}
+
+#[test]
+fn keeps_an_engagements_content_in_step_with_its_part() {
+    let db = with_a_post_to_engage();
+
+    assert!(add_engagement(&db, "a", "jane", "reaction", None).is_err());
+    assert!(add_engagement(&db, "b", "jane", "reaction", Some("wow")).is_err());
+    assert!(add_engagement(&db, "c", "jane", "comment", None).is_err());
+    assert!(add_engagement(&db, "d", "jane", "comment", Some("Well said!")).is_ok());
+    assert!(
+        db.execute("UPDATE engagements SET undone_at = 2 WHERE id = 'd'", [])
+            .is_err(),
+        "only a reaction is taken back"
+    );
+}
+
+fn add_response(
+    db: &Connection,
+    id: &str,
+    part: &str,
+    by: &str,
+    urn: Option<&str>,
+) -> rusqlite::Result<usize> {
+    let text = urn.map(|_| "Thanks!");
+    db.execute(
+        "INSERT INTO responses (id, org_id, engagement_id, part, text, linkedin_urn, by_name,
+                                made_at, created_at)
+         VALUES (?1, 'acme', 'comment', ?2, ?3, ?4, ?5, 1, 1)",
+        params![id, part, text, urn, by],
+    )
+}
+
+#[test]
+fn records_a_response_once_per_reply_and_per_person() {
+    let db = with_a_post_to_engage();
+    add_engagement(&db, "comment", "jane", "comment", Some("Well said!")).unwrap();
+
+    assert!(add_response(&db, "a", "reaction", "Jane Doe", None).is_ok());
+    assert!(add_response(&db, "b", "reaction", "Jane Doe", None).is_err());
+    assert!(add_response(&db, "c", "reaction", "Omar K", None).is_ok());
+    assert!(
+        add_response(
+            &db,
+            "d",
+            "reply",
+            "Jane Doe",
+            Some("urn:li:comment:(activity:1,2)")
+        )
+        .is_ok()
+    );
+    assert!(
+        add_response(
+            &db,
+            "e",
+            "reply",
+            "Omar K",
+            Some("urn:li:comment:(activity:1,2)")
+        )
+        .is_err()
+    );
+    assert!(
+        add_response(&db, "f", "reply", "Jane Doe", None).is_err(),
+        "a reply without its URN"
+    );
+
+    db.execute("DELETE FROM activities WHERE id = 'a'", [])
+        .unwrap();
+    for table in ["engagements", "responses"] {
+        assert_eq!(count(&db, table), 0, "{table}");
+    }
+}
+
+// --- profile views and refs ----------------------------------------------------------------
+
+#[test]
+fn records_a_view_by_a_lead_of_its_own_org_with_a_precision() {
+    let db = with_a_scrape();
+    add_org(&db, "globex", "Globex").unwrap();
+    let add = |org: &str, precision: i64| {
+        db.execute(
+            "INSERT INTO profile_views (id, org_id, member_id, lead_id, viewed_at, precision,
+                                        created_at)
+             VALUES (?1, ?2, 'jane', 'lead', 1, ?3, 1)",
+            params![format!("{org}-{precision}"), org, precision],
+        )
+    };
+
+    assert!(add("acme", 60_000).is_ok());
+    assert!(add("acme", 0).is_err());
+    assert!(add("globex", 60_000).is_err());
+}
+
+fn add_ref(db: &Connection, id: &str, urn: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO refs (id, org_id, saved_by, urn, url, page_url, created_at, updated_at)
+         VALUES (?1, 'acme', 'jane', ?2, 'https://www.linkedin.com/feed/update/x',
+                 'https://www.linkedin.com/feed/', 1, 1)",
+        params![id, urn],
+    )
+}
+
+#[test]
+fn saves_a_posts_ref_once_per_org() {
+    let db = with_jane_at_acme();
+
+    for urn in [
+        "urn:li:activity:7517177661505503232",
+        "urn:li:ugcPost:7515394705287716864",
+        "urn:li:share:1",
+    ] {
+        assert!(add_ref(&db, urn, urn).is_ok(), "{urn}");
+    }
+    for urn in [
+        "urn:li:inAppPromotion:16342",
+        "urn:li:activity:",
+        "urn:li:activity:12a",
+        "7517177661505503232",
+    ] {
+        assert!(add_ref(&db, urn, urn).is_err(), "{urn}");
+    }
+    assert!(add_ref(&db, "again", "urn:li:share:1").is_err());
+
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+    assert_eq!(count(&db, "refs"), 0);
+}
+
+// --- settings ------------------------------------------------------------------------------
+
+#[test]
+fn keeps_an_orgs_settings_within_their_bounds() {
+    let db = with_jane_at_acme();
+    let set = |cents: i64, collect: i64| {
+        db.execute(
+            "INSERT INTO org_settings (org_id, run_budget_cents, collect_comments, updated_at)
+             VALUES ('acme', ?1, ?2, 1)
+             ON CONFLICT (org_id) DO UPDATE SET run_budget_cents = ?1, collect_comments = ?2",
+            params![cents, collect],
+        )
+    };
+
+    assert!(set(9, 0).is_err());
+    assert!(set(5_001, 0).is_err());
+    assert!(set(100, 2).is_err());
+    assert!(set(100, 1).is_ok());
+}
+
+#[test]
+fn gives_new_leads_only_to_someone_who_has_an_account() {
+    let db = with_jane_at_acme();
+    let name = |owner: &str| {
+        db.execute(
+            "INSERT INTO org_settings (org_id, run_budget_cents, collect_comments,
+                                       default_owner_id, updated_at)
+             VALUES ('acme', 100, 0, ?1, 1)
+             ON CONFLICT (org_id) DO UPDATE SET default_owner_id = ?1",
+            [owner],
+        )
+    };
+
+    assert!(name("jane").is_ok());
+    assert!(name("nobody").is_err(), "no such user");
+}
+
+#[test]
+fn keeps_only_the_two_secrets_of_an_org() {
+    let db = with_jane_at_acme();
+    let set = |name: &str| {
+        db.execute(
+            "INSERT INTO org_secrets (org_id, name, sealed, hint, updated_by, updated_at)
+             VALUES ('acme', ?1, 'c2VhbGVk', '…1234', 'jane', 1)",
+            [name],
+        )
+    };
+
+    assert!(set("apify-token").is_ok());
+    assert!(set("publora-key").is_ok());
+    assert!(set("apify-token").is_err(), "one of each");
+    assert!(set("stripe-key").is_err());
+}
+
+#[test]
+fn keeps_a_members_settings_with_their_membership() {
+    let db = with_jane_at_acme();
+    let set = |member: &str, model: &str, limit: i64| {
+        db.execute(
+            "INSERT INTO member_settings (org_id, member_id, model, daily_limit, auto_react,
+                                          auto_repost, scheduling, advanced, updated_at)
+             VALUES ('acme', ?1, ?2, ?3, 0, 0, 1, 0, 1)",
+            params![member, model, limit],
+        )
+    };
+
+    assert!(
+        set("jane", "sonnet", 3).is_err(),
+        "a model by its full name"
+    );
+    assert!(set("jane", "claude-opus-5-5", 51).is_err());
+    assert!(set("omar", "claude-opus-5-5", 3).is_err(), "no member");
+    assert!(set("jane", "claude-opus-5-5", 3).is_ok());
+
+    db.execute("DELETE FROM members WHERE user_id = 'jane'", [])
+        .unwrap();
+    assert_eq!(count(&db, "member_settings"), 0);
+}
+
+// --- usage and researches ------------------------------------------------------------------
+
+#[test]
+fn keeps_a_runs_spending_once_per_source() {
+    let db = with_a_scrape();
+    let add = |id: &str, source: &str, leads: i64, active: i64| {
+        db.execute(
+            "INSERT INTO usage (id, org_id, run_id, source, leads, active, budget, returned,
+                                created_at)
+             VALUES (?1, 'acme', 'run', ?2, ?3, ?4, 100, 6, 1)",
+            params![id, source, leads, active],
+        )
+    };
+
+    assert!(add("a", "posts", 10, 3).is_ok());
+    assert!(add("b", "posts", 10, 3).is_err(), "once per source");
+    assert!(
+        add("c", "comments", 3, 4).is_err(),
+        "more active than checked"
+    );
+    assert!(add("d", "comments", 10, 2).is_ok());
+
+    db.execute("DELETE FROM runs WHERE id = 'run'", []).unwrap();
+    assert_eq!(count(&db, "usage"), 0);
+}
+
+#[test]
+fn records_a_research_of_a_profile() {
+    let db = with_jane_at_acme();
+    let add = |id: &str, profile: &str| {
+        db.execute(
+            "INSERT INTO researches (id, org_id, member_id, profile_url, details, posts, comments,
+                                     returned, created_at)
+             VALUES (?1, 'acme', 'jane', ?2, 1, 10, 0, 7, 1)",
+            params![id, profile],
+        )
+    };
+
+    assert!(add("a", "https://www.linkedin.com/in/jane-doe").is_ok());
+    assert!(add("b", "https://example.com/jane").is_err());
+}
+
+// --- schedules -----------------------------------------------------------------------------
+
+/// Schedules `part` of proposal `p` for jane, as `id`, in `status`: a like, a repost, or the
+/// comment "Well said!".
+fn add_schedule(db: &Connection, id: &str, part: &str, status: &str) -> rusqlite::Result<usize> {
+    let (reaction, text) = match part {
+        "reaction" => (Some("like"), None),
+        "comment" => (None, Some("Well said!")),
+        _ => (None, None),
+    };
+    let error = (status == "failed").then_some("Publora is down");
+    db.execute(
+        "INSERT INTO schedules (id, org_id, member_id, proposal_id, part, reaction, text, due_at,
+                                status, error, created_at, updated_at)
+         VALUES (?1, 'acme', 'jane', 'p', ?2, ?3, ?4, 5, ?5, ?6, 1, 1)",
+        params![id, part, reaction, text, status, error],
+    )
+}
+
+#[test]
+fn keeps_one_part_of_a_kind_waiting_per_proposal() {
+    let db = with_a_proposal();
+
+    assert!(add_schedule(&db, "a", "reaction", "scheduled").is_ok());
+    assert!(add_schedule(&db, "b", "reaction", "sending").is_err());
+    assert!(add_schedule(&db, "c", "comment", "scheduled").is_ok());
+    // Once it is no longer waiting, the part may be scheduled again.
+    db.execute(
+        "UPDATE schedules SET status = 'cancelled' WHERE id = 'a'",
+        [],
+    )
+    .unwrap();
+    assert!(add_schedule(&db, "d", "reaction", "scheduled").is_ok());
+    assert!(add_schedule(&db, "e", "reaction", "failed").is_ok());
+}
+
+#[test]
+fn keeps_a_schedules_content_and_outcome_in_step() {
+    let db = with_a_proposal();
+    add_schedule(&db, "a", "reaction", "scheduled").unwrap();
+    let set = |assignments: &str| {
+        db.execute(
+            &format!("UPDATE schedules SET {assignments} WHERE id = 'a'"),
+            [],
+        )
+    };
+
+    assert!(set("reaction = NULL").is_err(), "a reaction with none");
+    assert!(set("text = 'Nice'").is_err(), "a reaction's text");
+    assert!(set("status = 'failed'").is_err(), "failed, saying no why");
+    assert!(set("status = 'done'").is_err(), "done, as no engagement");
+    assert!(
+        set("status = 'done', engagement_id = 'nowhere'").is_err(),
+        "an engagement that does not exist"
+    );
+    add_engagement(&db, "liked", "jane", "reaction", Some("like")).unwrap();
+    assert!(set("status = 'done', engagement_id = 'liked'").is_ok());
+    assert!(add_schedule(&db, "b", "reaction", "scheduled").is_ok());
+    assert!(set("status = 'scheduled'").is_err(), "waiting while done");
+}
+
+#[test]
+fn removes_an_activitys_schedules_with_it() {
+    let db = with_a_proposal();
+    add_engagement(&db, "liked", "jane", "reaction", Some("like")).unwrap();
+    add_schedule(&db, "a", "reaction", "scheduled").unwrap();
+    db.execute(
+        "UPDATE schedules SET status = 'done', engagement_id = 'liked' WHERE id = 'a'",
+        [],
+    )
+    .unwrap();
+    add_schedule(&db, "b", "comment", "scheduled").unwrap();
+
+    db.execute("DELETE FROM activities WHERE id = 'a'", [])
+        .unwrap();
+
+    for table in ["proposals", "schedules", "engagements"] {
+        assert_eq!(count(&db, table), 0, "{table}");
+    }
+}
+
+#[test]
+fn keeps_a_members_time_zone_as_a_name() {
+    let db = with_jane_at_acme();
+    let set = |zone: Option<&str>| {
+        db.execute(
+            "INSERT OR REPLACE INTO member_settings (org_id, member_id, auto_react, auto_repost,
+                                                     scheduling, advanced, time_zone, updated_at)
+             VALUES ('acme', 'jane', 0, 0, 1, 0, ?1, 1)",
+            [zone],
+        )
+    };
+
+    assert!(set(Some("")).is_err());
+    assert!(set(Some("Africa/Cairo")).is_ok());
+    assert!(set(None).is_ok(), "none set yet");
+}
+
+// --- imports -------------------------------------------------------------------------------
+
+fn add_import(db: &Connection, id: &str, device: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO imports (id, org_id, member_id, device, status, created_at, updated_at)
+         VALUES (?1, 'acme', 'jane', ?2, 'importing', 1, 1)",
+        params![id, device],
+    )
+}
+
+#[test]
+fn keeps_one_import_per_member_org_and_device() {
+    let db = with_jane_at_acme();
+
+    assert!(add_import(&db, "a", "Jane's Mac").is_ok());
+    assert!(
+        add_import(&db, "b", "Jane's Mac").is_err(),
+        "the same device"
+    );
+    assert!(add_import(&db, "c", "Jane's PC").is_ok());
+    assert!(add_import(&db, "d", "").is_err(), "no device");
+    assert!(
+        db.execute("UPDATE imports SET status = 'done' WHERE id = 'a'", [])
+            .is_err(),
+        "done, with no time"
+    );
+    assert!(
+        db.execute(
+            "UPDATE imports SET status = 'done', finished_at = 2 WHERE id = 'a'",
+            []
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn records_a_row_mapped_or_left_out_with_why_and_forgets_it_with_its_import() {
+    let db = with_jane_at_acme();
+    add_import(&db, "i", "Jane's Mac").unwrap();
+    let record = |local: &str, remote: Option<&str>, reason: Option<&str>| {
+        db.execute(
+            "INSERT INTO import_ids (import_id, name, local_id, remote_id, reason)
+             VALUES ('i', 'leads', ?1, ?2, ?3)",
+            params![local, remote, reason],
+        )
+    };
+    let progress = |name: &str| {
+        db.execute(
+            "INSERT INTO import_tables (import_id, name, last, sent, updated_at)
+             VALUES ('i', ?1, 'x', 1, 1)",
+            [name],
+        )
+    };
+
+    assert!(record("a", Some("org-lead"), None).is_ok());
+    assert!(record("b", None, Some("not a LinkedIn profile")).is_ok());
+    assert!(record("c", None, None).is_err(), "neither");
+    assert!(record("d", Some("x"), Some("why")).is_err(), "both");
+    assert!(progress("activity-tags").is_ok());
+    assert!(progress("message-images").is_ok(), "rebuilt for the chats");
+    assert!(progress("activity_tags").is_err(), "kebab-case");
+
+    db.execute("DELETE FROM members WHERE user_id = 'jane'", [])
+        .unwrap();
+    for table in ["imports", "import_tables", "import_ids"] {
+        assert_eq!(count(&db, table), 0, "{table}");
+    }
+}
+
+// --- chats and knowledge -------------------------------------------------------------------
+
+#[test]
+fn keeps_a_tool_calls_fields_to_tool_messages_and_a_page_whole() {
+    let db = with_jane_at_acme();
+    db.execute(
+        "INSERT INTO chats (id, org_id, member_id, created_at, updated_at)
+         VALUES ('c', 'acme', 'jane', 1, 1)",
+        [],
+    )
+    .unwrap();
+    let message = |id: &str,
+                   role: &str,
+                   input: Option<&str>,
+                   status: Option<&str>,
+                   page: (Option<&str>, Option<&str>)| {
+        db.execute(
+            "INSERT INTO messages (id, org_id, chat_id, role, text, tool_input, tool_status,
+                                   page_title, page_url, created_at)
+             VALUES (?1, 'acme', 'c', ?2, 'Hi', ?3, ?4, ?5, ?6, 1)",
+            params![id, role, input, status, page.0, page.1],
+        )
+    };
+
+    assert!(message("1", "user", None, None, (None, None)).is_ok());
+    assert!(message("2", "tool", Some("{}"), Some("running"), (None, None)).is_ok());
+    assert!(
+        message("3", "tool", None, Some("running"), (None, None)).is_err(),
+        "no input"
+    );
+    assert!(
+        message("4", "user", None, Some("done"), (None, None)).is_err(),
+        "not a tool"
+    );
+    assert!(message("5", "tool", Some("not json"), Some("done"), (None, None)).is_err());
+    assert!(
+        message("6", "user", None, None, (Some("Jane"), None)).is_err(),
+        "half a page"
+    );
+}
+
+#[test]
+fn keeps_a_members_chats_links_and_files_with_their_membership() {
+    let db = with_jane_at_acme();
+    db.execute_batch(
+        "INSERT INTO chats (id, org_id, member_id, created_at, updated_at)
+         VALUES ('c', 'acme', 'jane', 1, 1);
+         INSERT INTO links (id, org_id, member_id, url, file, fetched_at, created_at)
+         VALUES ('l', 'acme', 'jane', 'https://janedoe.com', 'l.md', 1, 1);
+         INSERT INTO knowledge_files (org_id, member_id, name, bytes, updated_at)
+         VALUES ('acme', 'jane', 'cv.pdf', 10, 1);",
+    )
+    .unwrap();
+    let file = |name: &str| {
+        db.execute(
+            "INSERT INTO knowledge_files (org_id, member_id, name, bytes, updated_at)
+             VALUES ('acme', 'jane', ?1, 10, 1)",
+            [name],
+        )
+    };
+    assert!(file("../cv.pdf").is_err());
+    assert!(file(".env").is_err());
+
+    db.execute(
+        "DELETE FROM members WHERE org_id = 'acme' AND user_id = 'jane'",
+        [],
+    )
+    .unwrap();
+
+    assert_eq!(count(&db, "chats"), 0);
+    assert_eq!(count(&db, "links"), 0);
+    assert_eq!(count(&db, "knowledge_files"), 0);
+}

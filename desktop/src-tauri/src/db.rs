@@ -2,8 +2,12 @@
 //! live in `models/`, one module per table; the rest of the app goes through the models:
 //!
 //! ```ignore
-//! let lead = db.leads().add("https://www.linkedin.com/in/jane-doe")?;
+//! let at_login = db.settings().launch_at_login()?;
 //! ```
+//!
+//! The org's data lives on the API now (docs/cloud.md); this database keeps what the device
+//! keeps for itself (its settings, the user's folders), and what it held before, which the move
+//! to the cloud (backup.rs) reads from a copy of it.
 //!
 //! Conventions, as in xhire:
 //! - **STRICT tables.** SQLite rejects a value of the wrong type instead of storing it.

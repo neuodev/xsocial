@@ -29,18 +29,34 @@
 //! The dormant line: $1.00 less the $0.578 the three tiers before it cost leaves $0.422, which
 //! buys 401 checks at $0.00105 (401.9, rounded down): 401 of 900 is 44.6%, so 44%.
 //!
-//! Pure: the runs, the checks and the budget come in as values, so each count is a test.
+//! Pure: the runs, their checks counted by tier and source (as the API counts them, [`Checks`]),
+//! and the budget come in as values, so each count is a test.
 
 use std::collections::BTreeMap;
 
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::models::runs::Run;
-use crate::models::scrapes::{Scrape, Source};
+use crate::models::scrapes::Source;
 use crate::priority::{Tier, Tiers};
-use crate::report::{self, Coverage};
+use crate::report::Coverage;
 use crate::sources;
+
+/// A run's checks of one tier and source, counted, as the API answers them
+/// (`GET /analytics/coverage`): how many scrapes, of how many leads, how many of them Apify
+/// charged for, and what it charged for them in all.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Checks {
+    pub run_id: String,
+    pub tier: Tier,
+    pub source: Source,
+    pub scrapes: i64,
+    pub leads: i64,
+    pub charged: i64,
+    pub cost_usd: f64,
+}
 
 /// How far the run budget goes. See the module's doc.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
@@ -85,43 +101,56 @@ pub struct TierCost {
     pub covered_percent: Option<u32>,
 }
 
-/// How far `budget_usd` goes, from the `runs` that recorded tiers and the `scrapes` that did
-/// (both oldest first).
-pub fn coverage(runs: &[Run], scrapes: &[Scrape], budget_usd: f64) -> BudgetCoverage {
+/// How far `budget_usd` goes, from the `runs` that recorded tiers (oldest first) and their
+/// `checks`.
+pub fn coverage(runs: &[Run], checks: &[Checks], budget_usd: f64) -> BudgetCoverage {
     let latest = runs.iter().rev().find_map(|run| run.planned_tiers);
     BudgetCoverage {
         budget_usd,
         runs: runs
             .iter()
             .filter(|run| run.planned_tiers.is_some())
-            .map(|run| covered_run(run, scrapes))
+            .map(|run| covered_run(run, checks))
             .collect(),
-        costs: latest.map_or_else(Vec::new, |plan| costs(plan, scrapes, budget_usd)),
+        costs: latest.map_or_else(Vec::new, |plan| costs(plan, checks, budget_usd)),
     }
 }
 
-/// One run's coverage, from its own checks of posts among `scrapes`.
+/// One run's coverage, from its own checks of posts among `checks`.
 ///
 /// For a run planning `{ active: 3, quiet: 5 }` with posts checks of active leads a and b and
 /// quiet lead c, and comments checks besides: active 2 of 3, quiet 1 of 5.
-fn covered_run(run: &Run, scrapes: &[Scrape]) -> RunCoverage {
-    let posts: Vec<&Scrape> = scrapes
-        .iter()
-        .filter(|scrape| scrape.run_id == run.id && scrape.source == Source::Posts)
-        .collect();
+fn covered_run(run: &Run, checks: &[Checks]) -> RunCoverage {
+    let planned = run.planned_tiers.unwrap_or_default();
+    let checked = |tier: Tier| -> i64 {
+        checks
+            .iter()
+            .filter(|checks| {
+                checks.run_id == run.id && checks.source == Source::Posts && checks.tier == tier
+            })
+            .map(|checks| checks.leads)
+            .sum()
+    };
     RunCoverage {
         run_id: run.id.clone(),
         started_at: run.started_at,
-        tiers: report::coverage(run, &posts),
+        tiers: Tier::ALL
+            .into_iter()
+            .map(|tier| Coverage {
+                tier,
+                planned: planned.of(tier),
+                checked: u32::try_from(checked(tier)).unwrap_or(0),
+            })
+            .collect(),
     }
 }
 
 /// What each tier of `plan` costs a run, adding up in the order runs check them, with how much
 /// of it `budget_usd` covers. See the module's doc for the example.
-fn costs(plan: Tiers, scrapes: &[Scrape], budget_usd: f64) -> Vec<TierCost> {
+fn costs(plan: Tiers, checks: &[Checks], budget_usd: f64) -> Vec<TierCost> {
     let measured: BTreeMap<Tier, f64> = Tier::ALL
         .into_iter()
-        .filter_map(|tier| Some((tier, check_usd(scrapes, tier)?)))
+        .filter_map(|tier| Some((tier, check_usd(checks, tier)?)))
         .collect();
     let fallback = average(measured.values().copied()).unwrap_or(sources::POSTS_PRICE.most(0));
     let mut cumulative_usd = 0.0;
@@ -195,20 +224,18 @@ fn percent(covered: u32, leads: u32) -> Option<u32> {
 ///
 /// For posts checks of $0.001 and $0.002 and a comments check of $0.003, all active: $0.006 over
 /// 2 checks, $0.003 a check.
-fn check_usd(scrapes: &[Scrape], tier: Tier) -> Option<f64> {
-    let of_tier: Vec<&Scrape> = scrapes
+fn check_usd(checks: &[Checks], tier: Tier) -> Option<f64> {
+    let of_tier: Vec<&Checks> = checks.iter().filter(|checks| checks.tier == tier).collect();
+    let priced: i64 = of_tier
         .iter()
-        .filter(|scrape| scrape.tier == Some(tier) && scrape.cost_usd.is_some())
-        .collect();
-    let checks = of_tier
-        .iter()
-        .filter(|scrape| scrape.source == Source::Posts)
-        .count();
-    if checks == 0 {
+        .filter(|checks| checks.source == Source::Posts)
+        .map(|checks| checks.charged)
+        .sum();
+    if priced == 0 {
         return None;
     }
-    let charged: f64 = of_tier.iter().filter_map(|scrape| scrape.cost_usd).sum();
-    Some(charged / count_f64(checks))
+    let charged: f64 = of_tier.iter().map(|checks| checks.cost_usd).sum();
+    Some(charged / priced as f64)
 }
 
 // The mean of some values; `None` for none.
@@ -217,16 +244,11 @@ fn average(values: impl Iterator<Item = f64>) -> Option<f64> {
     (n > 0).then(|| sum / f64::from(n))
 }
 
-// A number of checks to divide by: exact as f64 up to 2^53, far more than ever run.
-fn count_f64(checks: usize) -> f64 {
-    f64::from(u32::try_from(checks).unwrap_or(u32::MAX))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::models::runs::{Status as RunStatus, Trigger};
-    use crate::models::scrapes::Status;
+    use crate::models::scrapes::{Scrape, Status};
 
     // A run started at `at`, its id "run-<at>", planning `plan`.
     fn run(at: i64, plan: Tiers) -> Run {
@@ -259,6 +281,45 @@ mod tests {
             started_at: at,
             finished_at: Some(at + 1),
         }
+    }
+
+    // `scrapes` counted by run, tier and source, as the API counts them (its `checks_since`).
+    fn counted(scrapes: &[Scrape]) -> Vec<Checks> {
+        let mut checks: Vec<Checks> = Vec::new();
+        for scrape in scrapes {
+            let tier = scrape.tier.expect("a tiered check");
+            let same = |checks: &&mut Checks| {
+                checks.run_id == scrape.run_id
+                    && checks.tier == tier
+                    && checks.source == scrape.source
+            };
+            let others_of_lead = scrapes.iter().any(|other| {
+                other.id != scrape.id
+                    && other.run_id == scrape.run_id
+                    && other.tier == scrape.tier
+                    && other.source == scrape.source
+                    && other.lead_id == scrape.lead_id
+                    && other.id < scrape.id
+            });
+            match checks.iter_mut().find(same) {
+                Some(found) => {
+                    found.scrapes += 1;
+                    found.leads += i64::from(!others_of_lead);
+                    found.charged += i64::from(scrape.cost_usd.is_some());
+                    found.cost_usd += scrape.cost_usd.unwrap_or(0.0);
+                }
+                None => checks.push(Checks {
+                    run_id: scrape.run_id.clone(),
+                    tier,
+                    source: scrape.source,
+                    scrapes: 1,
+                    leads: 1,
+                    charged: i64::from(scrape.cost_usd.is_some()),
+                    cost_usd: scrape.cost_usd.unwrap_or(0.0),
+                }),
+            }
+        }
+        checks
     }
 
     fn plan(fresh: u32, active: u32, quiet: u32, dormant: u32) -> Tiers {
@@ -297,7 +358,7 @@ mod tests {
             check(afternoon, "c", Source::Posts, Tier::Quiet, 0.001),
         ];
 
-        let covered = coverage(&runs, &scrapes, 1.0);
+        let covered = coverage(&runs, &counted(&scrapes), 1.0);
 
         let by_run: Vec<(i64, Shares)> = covered
             .runs
@@ -376,7 +437,7 @@ mod tests {
             check(0, "d", Source::Posts, Tier::Dormant, 0.00105),
         ];
 
-        let costs = coverage(&runs, &scrapes, 1.0).costs;
+        let costs = coverage(&runs, &counted(&scrapes), 1.0).costs;
 
         let rows: Vec<(Tier, u32, u32, Option<u32>)> = costs
             .iter()
@@ -406,10 +467,10 @@ mod tests {
             check(0, "a", Source::Comments, Tier::Active, 0.003),
         ];
 
-        let usd = check_usd(&scrapes, Tier::Active).unwrap();
+        let usd = check_usd(&counted(&scrapes), Tier::Active).unwrap();
 
         assert!((usd - 0.003).abs() < 1e-9);
-        assert_eq!(check_usd(&scrapes, Tier::Quiet), None);
+        assert_eq!(check_usd(&counted(&scrapes), Tier::Quiet), None);
     }
 
     #[test]
@@ -417,7 +478,7 @@ mod tests {
         let runs = [run(0, plan(0, 1, 1, 0))];
         let scrapes = [check(0, "a", Source::Posts, Tier::Active, 0.003)];
 
-        let costs = coverage(&runs, &scrapes, 1.0).costs;
+        let costs = coverage(&runs, &counted(&scrapes), 1.0).costs;
         let quiet = costs.iter().find(|cost| cost.tier == Tier::Quiet).unwrap();
         assert!((quiet.check_usd - 0.003).abs() < 1e-9);
 

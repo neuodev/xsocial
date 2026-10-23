@@ -309,6 +309,7 @@ mod tests {
     fn lead(slug: &str, name: &str, headline: &str, location: &str) -> Lead {
         Lead {
             id: slug.to_string(),
+            owner_id: "omar".to_string(),
             linkedin_url: format!("https://www.linkedin.com/in/{slug}"),
             name: Some(name.to_string()),
             picture_url: None,

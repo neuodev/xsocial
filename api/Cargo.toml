@@ -1,0 +1,154 @@
+[package]
+name = "xsocial-api"
+version = "0.1.0"
+description = "xsocial's API, its backend, run as a Cloudflare Worker"
+edition = "2024"
+publish = false
+
+[lib]
+# A Cloudflare Worker is a WebAssembly module, which Rust builds as a C-style dynamic library
+# (`cdylib`). worker-build (wrangler.jsonc, `build`) compiles it for wasm32-unknown-unknown and
+# writes the JavaScript shim that loads it into build/.
+crate-type = ["cdylib"]
+
+# The command-line tools the API's scripts run, which `pnpm install` installs into .tools/
+# (gitignored) at these versions (tools.sh), as npm installs dev dependencies into node_modules.
+# Cargo itself has no dependencies on programs, only on libraries, so it ignores this section;
+# tools.sh reads it. After changing a version here, or `pnpm api clean`, run `pnpm api tools`:
+# pnpm runs its `postinstall` only when it installs something.
+[package.metadata.tools]
+# Compiles the API to WebAssembly and writes the JavaScript that loads it (package.json, `build`).
+# The same version as the `worker` crate below, which it must match.
+worker-build = "0.8.7"
+
+[dependencies]
+# What the API shares with the desktop app (packages/core): `text_enum!` and the kebab-case enums,
+# without the `sqlite` feature, which only the desktop turns on.
+xsocial-core = { path = "../packages/core" }
+# Cloudflare's Rust SDK for Workers: the fetch event, Request and Response, and the D1 binding
+# (`d1`). Its version must match worker-build's, pinned above.
+worker = { version = "0.8.7", features = ["d1"] }
+# Only for `#[durable_object]` (src/object.rs), whose expansion names this crate itself; the
+# version `worker` already uses, which the lockfile keeps the one.
+wasm-bindgen = "0.2.129"
+# Bodies in and out as JSON, read into and written from Rust types.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Passwords, hashed with Argon2id (src/password.rs): OWASP's first choice, in pure Rust, so it
+# builds for wasm; Workers' own WebCrypto has no Argon2, and caps PBKDF2 far below OWASP's
+# guidance. Without its default `getrandom`: the salt comes from src/random.rs, the one source of
+# randomness here.
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash"] }
+# SHA-256, of the session tokens and invitation codes kept (src/secrets.rs). WebCrypto has it,
+# but only as a promise; this is synchronous, small, and the desktop's lockfile already has it.
+sha2 = "0.10.9"
+# The org's secrets (its Apify token and Publora key) encrypted at rest with AES-256-GCM
+# (src/cipher.rs), as docs/cloud.md asks. Pure Rust, so it builds for wasm and is tested natively;
+# Workers' WebCrypto has AES-GCM, but only through promises and JavaScript glue workers-rs doesn't
+# wrap. Without its default `getrandom`: each nonce comes from src/random.rs.
+aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
+# Tokens and codes written as URL-safe text (src/secrets.rs); the desktop's version.
+base64 = "0.23.1"
+# Ids: random UUIDs (src/random.rs), from bytes we draw ourselves; no randomness of its own.
+uuid = "1.27.0"
+# The randomness every salt, token, code and id is drawn from (src/random.rs). In the Worker it
+# reads the runtime's `crypto.getRandomValues` (`wasm_js`); in native tests, the system's.
+getrandom = "0.4.3"
+# Days and working hours in each member's own time zone (pacing, packages/core): a Worker's
+# `Local` is UTC, and its runtime has no time zone data of its own. chrono-tz compiles the IANA
+# database into the Worker (about 200 KB gzipped, of the free plan's 3 MB). chrono is the desktop's version, without its
+# clock: the time comes from the request (`Call::now`).
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+chrono-tz = "0.10.4"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4.3", features = ["wasm_js"] }
+
+# Only for `cargo test`, which runs natively, never in the Worker (only the library is built for
+# wasm32: `cargo clippy --lib --target wasm32-unknown-unknown`).
+[dev-dependencies]
+# tests/migrations.rs applies migrations/ to an in-memory SQLite, the engine D1 runs, to check
+# what the schema refuses. `bundled`, as on the desktop (its version too), so it doesn't depend
+# on the system's SQLite.
+rusqlite = { version = "0.40.2", features = ["bundled"] }
+# The tests calling the real build, served by `wrangler dev` (packages/testing): starting it,
+# the people they sign in as, a stand-in Publora.
+xsocial-testing = { path = "../packages/testing" }
+# Their calls' statuses and bodies: a plain blocking client is all a test needs (the desktop's
+# version, with `blocking`).
+reqwest = { version = "0.13.5", features = ["blocking", "json"] }
+# Runs those tests with a `main` of our own (`harness = false` below), which starts `wrangler dev`
+# once for all of them and stops it after, however they end; the standard harness has no
+# set-up or tear-down around a whole file. It reports each test as `cargo test` does
+# (xsocial-testing's `people::run`, and tests/accounts.rs's own).
+libtest-mimic = "0.8.2"
+# tests/changes.rs opens the WebSocket a desktop keeps to its org, as a plain blocking client
+# over a TCP stream of its own (to give it a read timeout); reqwest has no WebSockets.
+tungstenite = "0.30.0"
+
+[[test]]
+name = "accounts"
+harness = false
+
+[[test]]
+name = "orgs"
+harness = false
+
+[[test]]
+name = "leads"
+harness = false
+
+[[test]]
+name = "chats"
+harness = false
+
+[[test]]
+name = "collection"
+harness = false
+
+[[test]]
+name = "proposals"
+harness = false
+
+[[test]]
+name = "review"
+harness = false
+
+[[test]]
+name = "engagements"
+harness = false
+
+[[test]]
+name = "views"
+harness = false
+
+[[test]]
+name = "refs"
+harness = false
+
+[[test]]
+name = "settings"
+harness = false
+
+[[test]]
+name = "analytics"
+harness = false
+
+[[test]]
+name = "schedules"
+harness = false
+
+[[test]]
+name = "changes"
+harness = false
+
+[[test]]
+name = "publisher"
+harness = false
+
+[[test]]
+name = "imports"
+harness = false
+
+# It is built with the `api` profile (size over speed, not stripped), in the workspace's
+# Cargo.toml at the root, where cargo reads profiles from.

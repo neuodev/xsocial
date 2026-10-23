@@ -2,7 +2,8 @@ import { Button, Logo, Tooltip } from "@xsocial/ui";
 import { RefreshCw } from "lucide-react";
 import { useState } from "react";
 
-import { api, attempt, type Status } from "@/api";
+import { type AccountStanding, api, attempt, type Status } from "@/api";
+import { OrgSwitcher } from "@/components/org/switcher";
 import type { Loaded } from "@/hooks/command";
 
 export const TABS = [
@@ -26,16 +27,19 @@ const TAB_LABELS: Record<Tab, string> = {
 	settings: "Settings",
 };
 
-// The nav bar: the wordmark, the screens with their counts, and an update waiting to install.
-// Where the monitor stands, and Run now, are on the Runs screen.
+// The nav bar: the wordmark, the screens with their counts, and at its end the org this device
+// works in and an update waiting to install. Where the monitor stands, and Run now, are on the
+// Runs screen.
 export function Header({
 	tab,
 	onTab,
 	status,
+	account,
 }: {
 	tab: Tab;
 	onTab: (tab: Tab) => void;
 	status: Loaded<Status>;
+	account: AccountStanding;
 }) {
 	return (
 		<header className="sticky top-0 z-10 flex items-center gap-6 border-hairline border-b bg-canvas px-6 py-3">
@@ -51,7 +55,10 @@ export function Header({
 					/>
 				))}
 			</nav>
-			<UpdateNow status={status} />
+			<div className="ms-auto flex items-center gap-2">
+				<OrgSwitcher account={account} />
+				<UpdateNow status={status} />
+			</div>
 		</header>
 	);
 }

@@ -1,4 +1,5 @@
 import { cva, type VariantProps } from "class-variance-authority";
+import { LoaderCircle } from "lucide-react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
 import { Tooltip } from "@/tooltip";
@@ -29,11 +30,44 @@ const button = cva(
 
 type Props = ButtonHTMLAttributes<HTMLButtonElement> & {
 	variant: NonNullable<VariantProps<typeof button>["variant"]>;
+	// Waiting on what it sent (a sign-in, a save): it spins before its label and takes no
+	// second press until the answer is back.
+	busy?: boolean;
 };
 
 // A button that only submits a form when asked to (`type="submit"`).
-export function Button({ variant, className, type = "button", ...props }: Props) {
-	return <button type={type} className={button({ variant, className })} {...props} />;
+//
+//   (Sign in)   →   (◌ Sign in)   while `busy`
+export function Button({
+	variant,
+	className,
+	type = "button",
+	busy = false,
+	disabled,
+	children,
+	...props
+}: Props) {
+	return (
+		<button
+			type={type}
+			aria-busy={busy}
+			disabled={busy || disabled}
+			className={button({ variant, className })}
+			{...props}
+		>
+			<Spinner busy={busy} />
+			{children}
+		</button>
+	);
+}
+
+// Inline before the label, on its baseline, so it needs nothing of the button's own layout; as
+// the first child, it takes the icon's narrower side padding (`button`).
+function Spinner({ busy }: { busy: boolean }) {
+	if (!busy) return null;
+	return (
+		<LoaderCircle aria-hidden="true" className="me-1.5 inline size-4 animate-spin align-[-3px]" />
+	);
 }
 
 type IconProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "type" | "title"> & {
