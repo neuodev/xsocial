@@ -15,6 +15,7 @@
 //! GET    /v1/orgs                             the user's orgs
 //! POST   /v1/invitations/accept               join an org with its code
 //! GET    /v1/orgs/<org>                       the org
+//! GET    /v1/orgs/<org>/changes               a WebSocket told "changed" after each change
 //! GET    /v1/orgs/<org>/members               its members
 //! PUT    /v1/orgs/<org>/members/<user>        change a member's role             (admins)
 //! DELETE /v1/orgs/<org>/members/<user>        remove a member, or leave
@@ -130,6 +131,7 @@ pub enum Route<'a> {
     Orgs,
     JoinOrg,
     Org(&'a str),
+    Changes(&'a str),
     Members(&'a str),
     SetRole { org: &'a str, user: &'a str },
     RemoveMember { org: &'a str, user: &'a str },
@@ -269,6 +271,7 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs"] => to(&[(Method::Post, Route::CreateOrg), (Method::Get, Route::Orgs)]),
         ["v1", "invitations", "accept"] => to(&[(Method::Post, Route::JoinOrg)]),
         ["v1", "orgs", org] => to(&[(Method::Get, Route::Org(org))]),
+        ["v1", "orgs", org, "changes"] => to(&[(Method::Get, Route::Changes(org))]),
         ["v1", "orgs", org, "members"] => to(&[(Method::Get, Route::Members(org))]),
         ["v1", "orgs", org, "members", user] => to(&[
             (Method::Put, Route::SetRole { org, user }),
@@ -474,6 +477,27 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
     }
 }
 
+/// The org whose data `method` on `path` may change, which its members' desktops are told of
+/// once it did (src/object.rs): any request but a read on a path within an org. `None` for a
+/// read, and for what is no org's (signing in, creating an org).
+///
+/// | method | path                               | org      |
+/// | ------ | ---------------------------------- | -------- |
+/// | POST   | /v1/orgs/acme/leads                | `acme`   |
+/// | DELETE | /v1/orgs/acme/members/u            | `acme`   |
+/// | GET    | /v1/orgs/acme/leads                | none     |
+/// | POST   | /v1/orgs                           | none     |
+/// | POST   | /v1/sessions                       | none     |
+pub fn changes<'a>(method: &Method, path: &'a str) -> Option<&'a str> {
+    if *method == Method::Get || *method == Method::Head {
+        return None;
+    }
+    match path.split('/').skip(1).collect::<Vec<_>>().as_slice() {
+        ["v1", "orgs", org, _, ..] if !org.is_empty() => Some(org),
+        _ => None,
+    }
+}
+
 /// The route of `routes` that takes `method`, else `MethodNotAllowed`: the path exists.
 fn pick<'a>(method: &Method, routes: &[(Method, Route<'a>)]) -> Routed<'a> {
     routes
@@ -502,6 +526,7 @@ mod tests {
             (Method::Get, "/v1/orgs", Route::Orgs),
             (Method::Post, "/v1/invitations/accept", Route::JoinOrg),
             (Method::Get, "/v1/orgs/o", Route::Org("o")),
+            (Method::Get, "/v1/orgs/o/changes", Route::Changes("o")),
             (Method::Get, "/v1/orgs/o/members", Route::Members("o")),
             (
                 Method::Put,
@@ -1009,6 +1034,26 @@ mod tests {
                 "{method:?} {path}"
             );
         }
+    }
+
+    #[test]
+    fn tells_which_org_a_request_may_change() {
+        let changes = |method: Method, path| super::changes(&method, path);
+
+        assert_eq!(changes(Method::Post, "/v1/orgs/acme/leads"), Some("acme"));
+        assert_eq!(
+            changes(Method::Delete, "/v1/orgs/acme/members/u"),
+            Some("acme")
+        );
+        assert_eq!(
+            changes(Method::Put, "/v1/orgs/acme/me/settings"),
+            Some("acme")
+        );
+        assert_eq!(changes(Method::Get, "/v1/orgs/acme/leads"), None);
+        assert_eq!(changes(Method::Post, "/v1/orgs"), None);
+        assert_eq!(changes(Method::Post, "/v1/orgs/acme"), None);
+        assert_eq!(changes(Method::Post, "/v1/orgs//leads"), None);
+        assert_eq!(changes(Method::Post, "/v1/sessions"), None);
     }
 
     #[test]

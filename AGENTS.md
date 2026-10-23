@@ -62,6 +62,8 @@ commit scope.
   (`src/routes.rs`), and so are the rules (`password.rs`, `throttle.rs`, `email.rs`), tested
   natively; `src/lib.rs` sends each route to its action and turns an answer or a refusal
   (`src/http.rs`) into a `Response`.
+  Each org has a Durable Object, `Org` (`src/object.rs`), which holds its members' desktops'
+  WebSockets and tells them "changed" after every write to the org.
   Every query lives in `src/models/`, one module per table, as on the desktop. Its database is
   the D1 `xsocial` (`env.d1("DB")`), whose schema is `migrations/`, in the desktop's model style;
   `tests/migrations.rs` applies them to an in-memory SQLite and checks what each table refuses,

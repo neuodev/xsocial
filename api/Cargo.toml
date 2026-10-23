@@ -28,6 +28,9 @@ xsocial-core = { path = "../packages/core" }
 # Cloudflare's Rust SDK for Workers: the fetch event, Request and Response, and the D1 binding
 # (`d1`). Its version must match worker-build's, pinned above.
 worker = { version = "0.8.7", features = ["d1"] }
+# Only for `#[durable_object]` (src/object.rs), whose expansion names this crate itself; the
+# version `worker` already uses, which the lockfile keeps the one.
+wasm-bindgen = "0.2.129"
 # Bodies in and out as JSON, read into and written from Rust types.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -75,6 +78,9 @@ reqwest = { version = "0.13.5", features = ["blocking", "json"] }
 # once for all of them and stops it after, however they end; the standard harness has no
 # set-up or tear-down around a whole file. It reports each test as `cargo test` does.
 libtest-mimic = "0.8.2"
+# tests/changes.rs opens the WebSocket a desktop keeps to its org, as a plain blocking client
+# over a TCP stream of its own (to give it a read timeout); reqwest has no WebSockets.
+tungstenite = "0.30.0"
 
 [[test]]
 name = "accounts"
@@ -122,6 +128,10 @@ harness = false
 
 [[test]]
 name = "schedules"
+harness = false
+
+[[test]]
+name = "changes"
 harness = false
 
 # It is built with the `api` profile (size over speed, not stripped), in the workspace's

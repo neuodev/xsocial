@@ -134,6 +134,11 @@ impl Api {
         api
     }
 
+    /// Where it is served: `http://127.0.0.1:<port>`.
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
     /// Calls `method path`, from `ip`, signed in with `token` if given, with `body` as JSON if
     /// given.
     pub fn call(

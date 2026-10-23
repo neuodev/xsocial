@@ -3,7 +3,7 @@
 //! every request: `routes` decides which action it asks for, `accounts` or `orgs` does it, and
 //! a refusal (`http::Refusal`) becomes its JSON error.
 
-use worker::{Bucket, Context, Date, Env, Request, Response, Result, event};
+use worker::{Bucket, Context, Date, Env, ObjectNamespace, Request, Response, Result, event};
 
 use crate::http::Refusal;
 use crate::models::Db;
@@ -20,6 +20,7 @@ mod http;
 mod leads;
 mod models;
 mod notes;
+mod object;
 mod orgs;
 mod password;
 mod proposals;
@@ -34,12 +35,14 @@ mod tags;
 mod throttle;
 mod views;
 
-/// What every action has to hand: the database, the bucket of large values (R2), the time the
-/// request came in, and the IP it came from, which Cloudflare gives every request
-/// (`CF-Connecting-IP`) and a local `wrangler dev` may not.
+/// What every action has to hand: the database, the bucket of large values (R2), the orgs'
+/// Durable Objects, the time the request came in, and the IP it came from, which Cloudflare
+/// gives every request (`CF-Connecting-IP`) and a local `wrangler dev` may not.
 pub struct Call<'a> {
     pub db: &'a Db,
     pub files: &'a Bucket,
+    /// Each org's `Org` object (src/object.rs), by the org's id.
+    pub objects: &'a ObjectNamespace,
     pub now: i64,
     pub ip: Option<String>,
     /// The key the org's secrets are sealed under (src/cipher.rs): the Worker secret
@@ -47,11 +50,13 @@ pub struct Call<'a> {
     pub secrets_key: Option<String>,
 }
 
-/// Answers one request.
+/// Answers one request. Once one that may change an org's data has (`routes::changes`), the org's
+/// desktops are told (src/object.rs), after the answer is on its way.
 #[event(fetch)]
-async fn fetch(mut request: Request, env: Env, _context: Context) -> Result<Response> {
+async fn fetch(mut request: Request, env: Env, context: Context) -> Result<Response> {
     let path = request.path();
-    let route = match routes::route(&request.method(), &path) {
+    let method = request.method();
+    let route = match routes::route(&method, &path) {
         Routed::To(route) => route,
         Routed::MethodNotAllowed => return Refusal::method_not_allowed().response(),
         Routed::NotFound => return Refusal::not_found().response(),
@@ -59,15 +64,25 @@ async fn fetch(mut request: Request, env: Env, _context: Context) -> Result<Resp
 
     let db = Db::new(env.d1("DB")?);
     let files = env.bucket("DATA")?;
+    let objects = env.durable_object("ORG")?;
     let call = Call {
         db: &db,
         files: &files,
+        objects: &objects,
         now: now(),
         ip: request.headers().get("CF-Connecting-IP")?,
         secrets_key: env.secret("SECRETS_KEY").ok().map(|key| key.to_string()),
     };
     match answer(route, &mut request, &call).await {
-        Ok(response) => Ok(response),
+        Ok(response) => {
+            // A refusal changed nothing; whatever answered 2xx may have.
+            if let Some(org) = routes::changes(&method, &path)
+                && (200..300).contains(&response.status_code())
+            {
+                object::changed(&objects, org, &context);
+            }
+            Ok(response)
+        }
         Err(refusal) => refusal.response(),
     }
 }
@@ -91,6 +106,7 @@ async fn answer(
         Route::Orgs => orgs::list(request, call).await,
         Route::JoinOrg => orgs::join(request, call).await,
         Route::Org(org) => orgs::show(org, request, call).await,
+        Route::Changes(org) => object::connect(org, request, call).await,
         Route::Members(org) => orgs::members(org, request, call).await,
         Route::SetRole { org, user } => orgs::set_role(org, user, request, call).await,
         Route::RemoveMember { org, user } => orgs::remove(org, user, request, call).await,
