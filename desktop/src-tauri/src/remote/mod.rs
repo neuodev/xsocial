@@ -18,6 +18,7 @@ pub mod review;
 pub mod schedules;
 pub mod settings;
 pub mod tags;
+pub mod views;
 
 use std::sync::Arc;
 
@@ -63,6 +64,18 @@ impl Remote {
     /// `GET` the org's `path`, `None` when it isn't there (404): one run, one proposal.
     pub async fn maybe<T: DeserializeOwned>(&self, path: &str) -> Result<Option<T>, Error> {
         match self.call(Method::GET, path, None).await {
+            Err(Refused::NotFound(_)) => Ok(None),
+            answer => self.account.checked(answer).map(Some),
+        }
+    }
+
+    /// `PUT` `body` to the org's `path`, `None` when what it names isn't there (404).
+    pub async fn put_or_missing<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: Value,
+    ) -> Result<Option<T>, Error> {
+        match self.call(Method::PUT, path, Some(body)).await {
             Err(Refused::NotFound(_)) => Ok(None),
             answer => self.account.checked(answer).map(Some),
         }

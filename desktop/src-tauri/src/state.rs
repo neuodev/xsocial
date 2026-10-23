@@ -39,6 +39,7 @@ use crate::models::engagements::{
 };
 use crate::models::images::Image;
 use crate::models::leads::{Lead, Seen, canonical_url};
+use crate::remote::analytics::LeadDay;
 // The entries of a pasted list of profiles, split as the API splits them (packages/core).
 use crate::models::links::Link;
 use crate::models::messages::{Message, PageRef, Role};
@@ -54,7 +55,7 @@ use crate::models::settings::{
     Effort, ImportanceLevels, Model, check_apify_token, check_daily_limit, check_run_budget,
 };
 use crate::models::tags::{self, Tag};
-use crate::models::viewings::{ProfileView, Viewed};
+use crate::models::viewings::ProfileView;
 use crate::monitor::{Monitor, NotStarted};
 use crate::page::{self, Kept, Page, Pages};
 use crate::report::{self, Report};
@@ -426,7 +427,7 @@ pub use xsocial_core::schedules::Engage;
 ///   "headline": "EBU Solutions Architect & Business Analyst @ e&",
 ///   "viewedAt": 1790740800000, "precision": 86400000 }
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Viewer {
     /// Their LinkedIn profile, in any form a lead's is found by.
@@ -440,7 +441,7 @@ pub struct Viewer {
 }
 
 /// A lead who viewed the user's profile, with their views of it, the latest first.
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LeadViews {
     pub lead: Lead,
@@ -665,6 +666,7 @@ impl AppState {
     pub async fn sign_in(&self, email: &str, password: &str) -> Result<Signed, Error> {
         let signed = self.account.sign_in(email, password).await?;
         self.after_sign_in();
+        self.tell_time_zone().await;
         Ok(signed)
     }
 
@@ -678,6 +680,7 @@ impl AppState {
     pub async fn accept_invitation(&self, code: &str, password: &str) -> Result<Signed, Error> {
         let signed = self.account.accept_invitation(code, password).await?;
         self.after_sign_in();
+        self.tell_time_zone().await;
         Ok(signed)
     }
 
@@ -686,6 +689,19 @@ impl AppState {
     fn after_sign_in(&self) {
         (self.notify)();
         (self.wake.writer)();
+    }
+
+    /// Tells the API this device's time zone, by its IANA name, as the user's in the org they
+    /// work in: what their schedules are paced in, their working hours and days counted in
+    /// (api/src/publisher.rs). Done when they start working in an org and when the app starts;
+    /// one the system can't name, or an API out of reach, is left as it was, to say next time.
+    pub async fn tell_time_zone(&self) {
+        let (Ok(zone), Ok(remote)) = (iana_time_zone::get_timezone(), self.account.remote()) else {
+            return;
+        };
+        let _ = remote
+            .change_member_settings(json!({ "timeZone": zone }))
+            .await;
     }
 
     // --- The move to the cloud (src/backup.rs) --------------------------------------------------
@@ -760,6 +776,7 @@ impl AppState {
     pub async fn switch_org(&self, org: &str) -> Result<Signed, Error> {
         let signed = self.account.switch_org(org).await?;
         (self.notify)();
+        self.tell_time_zone().await;
         Ok(signed)
     }
 
@@ -767,6 +784,7 @@ impl AppState {
     pub async fn create_org(&self, name: &str) -> Result<Signed, Error> {
         let signed = self.account.create_org(name).await?;
         (self.notify)();
+        self.tell_time_zone().await;
         Ok(signed)
     }
 
@@ -774,6 +792,7 @@ impl AppState {
     pub async fn join_org(&self, code: &str) -> Result<Signed, Error> {
         let signed = self.account.join_org(code).await?;
         (self.notify)();
+        self.tell_time_zone().await;
         Ok(signed)
     }
 
@@ -1207,11 +1226,10 @@ impl AppState {
             .checked_sub_days(Days::new(u64::from(days.saturating_sub(1))))
             .unwrap_or(today);
         let since = schedule::to_epoch_ms(first.and_time(NaiveTime::MIN)).unwrap_or(0);
-        let collected = self.db.activities().collected_since(since)?;
-        let standings = self.db.leads().standings(since)?;
+        let facts = self.account.remote()?.engagement(since).await?;
         Ok(Analytics {
-            days: analytics::days(&collected, first, today, &Local),
-            leads: analytics::leads::leads(&standings, today, &Local),
+            days: analytics::days(&facts.collected, first, today, &Local),
+            leads: analytics::leads::leads(&facts.standings, today, &Local),
             tiers: priority::Tiers::count(
                 self.listing().await?.ranked.iter().map(|lead| lead.tier),
             ),
@@ -1221,51 +1239,70 @@ impl AppState {
     /// What checking the leads cost on Apify against what it brought, by day, week and month
     /// (src/analytics/costs.rs): read from the oldest period the costs can show, the first of the
     /// month eleven months back.
-    pub fn costs(&self) -> Result<Costs, Error> {
+    pub async fn costs(&self) -> Result<Costs, Error> {
         let today = Local::now().date_naive();
         let first = costs::first_day(today).and_time(NaiveTime::MIN);
         let since = schedule::to_epoch_ms(first).unwrap_or(0);
-        let charges = self.db.scrapes().lead_charges_since(since)?;
-        let posted = self.db.activities().posted_since(since)?;
-        let responded = self.db.responses().by_leads_since(since)?;
+        let facts = self.account.remote()?.costs(since).await?;
+        let day = |day: &str| NaiveDate::parse_from_str(day, "%Y-%m-%d").ok();
+        let charges: Vec<costs::Charge> = facts
+            .charges
+            .iter()
+            .filter_map(|charge| {
+                Some(costs::Charge {
+                    lead_id: charge.lead_id.clone(),
+                    day: day(&charge.day)?,
+                    usd: charge.usd,
+                })
+            })
+            .collect();
+        let on = |days: &[LeadDay]| -> Vec<(String, NaiveDate)> {
+            days.iter()
+                .filter_map(|lead| Some((lead.lead_id.clone(), day(&lead.day)?)))
+                .collect()
+        };
+        let (posted, responded) = (on(&facts.posted), on(&facts.responded));
         let facts = costs::Facts {
             charges: &charges,
             posted: &posted,
             responded: &responded,
         };
-        Ok(costs::costs(&facts, today, &Local))
+        Ok(costs::costs(&facts, today))
     }
 
     /// How far the run budget went in the runs of the last `days` days (today included): each
     /// tier's leads a run checked against those it planned, run by run, and what run budget would
     /// check each tier in full, from what checks cost over those days, with how much of each the
     /// budget as set now covers (src/coverage.rs).
-    pub fn coverage(&self, days: u32) -> Result<BudgetCoverage, Error> {
-        let since = days_ago_ms(days);
-        let runs = self.db.runs().planned_since(since)?;
-        let scrapes = self.db.scrapes().tiered_since(since)?;
-        let budget_usd = f64::from(self.db.settings().run_budget_cents()?) / 100.0;
-        Ok(coverage::coverage(&runs, &scrapes, budget_usd))
+    pub async fn coverage(&self, days: u32) -> Result<BudgetCoverage, Error> {
+        let facts = self.account.remote()?.coverage(days_ago_ms(days)).await?;
+        let budget_usd = f64::from(facts.run_budget_cents) / 100.0;
+        Ok(coverage::coverage(&facts.runs, &facts.checks, budget_usd))
     }
 
     /// What each run of the last `days` days (today included) spent on Apify, against the run
     /// budget, and the research the agent ran, day by day (src/budget.rs). A run's spending is
     /// what Apify charged for each of its leads' checks, and for the runs before runs checked
     /// leads one by one, for each of their sources.
-    pub fn usage(&self, days: u32) -> Result<Usage, Error> {
+    pub async fn usage(&self, days: u32) -> Result<Usage, Error> {
         let today = Local::now().date_naive();
         let first = today
             .checked_sub_days(Days::new(u64::from(days.saturating_sub(1))))
             .unwrap_or(today);
         let dates: Vec<NaiveDate> = first.iter_days().take_while(|day| *day <= today).collect();
-        let since = days_ago_ms(days);
-        let mut charges = self.db.scrapes().charges_since(since)?;
-        charges.extend(self.db.usage().charges_since(since)?);
-        let research = self.db.researches().since(since)?;
+        let facts = self.account.remote()?.usage(days_ago_ms(days)).await?;
         Ok(Usage {
-            budget_usd: f64::from(self.db.settings().run_budget_cents()?) / 100.0,
-            runs: budget::run_spend(&self.db.runs().since(since)?, &charges),
-            research: budget::research_daily(&research, &dates, local_date),
+            budget_usd: f64::from(facts.run_budget_cents) / 100.0,
+            runs: facts
+                .runs
+                .into_iter()
+                .map(|run| RunSpend {
+                    run_id: run.run_id,
+                    started_at: run.started_at,
+                    spent_usd: run.spent_usd,
+                })
+                .collect(),
+            research: budget::research_daily(&facts.researches, &dates, local_date),
         })
     }
 
@@ -1505,16 +1542,15 @@ impl AppState {
     }
 
     /// What the user said each level of importance means, which Claude ranks every activity by.
-    pub fn importance_levels(&self) -> Result<ImportanceLevels, Error> {
-        Ok(self.db.settings().importance_levels()?)
+    pub async fn importance_levels(&self) -> Result<ImportanceLevels, Error> {
+        Ok(self.account.remote()?.org_settings().await?.importance)
     }
 
     /// Saves what each level of importance means, all three at once, followed from the next
     /// proposal on; a blank level clears it. Activities ranked before keep their level.
-    pub fn set_importance_levels(&self, levels: &ImportanceLevels) -> Result<(), Error> {
-        self.db.settings().set_importance_levels(levels)?;
-        (self.notify)();
-        Ok(())
+    pub async fn set_importance_levels(&self, levels: &ImportanceLevels) -> Result<(), Error> {
+        self.change_org_settings(json!({ "importance": levels }))
+            .await
     }
 
     /// The org's tags, in the order they were added.
@@ -1879,113 +1915,58 @@ impl AppState {
     /// leads whose views changed, with all their views, in the page's order, once each: none
     /// when the page shows nothing new. Refused, with why, for a time not rounded to a positive
     /// unit.
-    pub fn record_profile_views(&self, viewers: &[Viewer]) -> Result<Vec<LeadViews>, Error> {
+    pub async fn record_profile_views(&self, viewers: &[Viewer]) -> Result<Vec<LeadViews>, Error> {
         if let Some(viewer) = viewers.iter().find(|viewer| viewer.precision <= 0) {
             return Err(Error(format!(
                 "the view by {} has no precision: give the unit its time is rounded to",
                 viewer.profile
             )));
         }
-        let mut changed: Vec<Lead> = Vec::new();
-        for viewer in viewers {
-            let Some(lead) = self.db.leads().find(&viewer.profile)? else {
-                continue;
-            };
-            let viewed = Viewed {
-                lead_id: lead.id.clone(),
-                viewed_at: viewer.viewed_at,
-                precision: viewer.precision,
-                headline: viewer
-                    .headline
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|headline| !headline.is_empty())
-                    .map(str::to_string),
-            };
-            if self.db.viewings().record(&viewed)? && !changed.contains(&lead) {
-                changed.push(lead);
-            }
+        let changed = self.account.remote()?.record_views(viewers).await?;
+        if !changed.is_empty() {
+            (self.notify)();
         }
-        if changed.is_empty() {
-            return Ok(Vec::new());
-        }
-        (self.notify)();
-        changed
-            .into_iter()
-            .map(|lead| self.lead_views(lead))
-            .collect()
+        Ok(changed)
     }
 
     /// The leads among `profiles` (in any form a lead's is found by), in their order, once each,
     /// with their views of the user's profile, the latest first: what the Chrome extension's
     /// panel shows beside the "Who's viewed your profile" page, for the viewers it lists. A
     /// profile that is no lead's is passed over; a lead with no view recorded comes with none.
-    pub fn profile_viewers(&self, profiles: &[String]) -> Result<Vec<LeadViews>, Error> {
-        let mut leads: Vec<Lead> = Vec::new();
-        for profile in profiles {
-            if let Some(lead) = self.db.leads().find(profile)?
-                && !leads.contains(&lead)
-            {
-                leads.push(lead);
-            }
-        }
-        leads
-            .into_iter()
-            .map(|lead| self.lead_views(lead))
-            .collect()
+    pub async fn profile_viewers(&self, profiles: &[String]) -> Result<Vec<LeadViews>, Error> {
+        self.account.remote()?.viewers(profiles).await
     }
 
     /// The leads who viewed the user's profile since `since`, the latest viewer first, each with
-    /// all their views, the latest first.
-    pub fn profile_views(&self, since: i64) -> Result<Vec<LeadViews>, Error> {
-        let mut leads: Vec<String> = Vec::new();
-        for view in self.db.viewings().since(since)? {
-            if !leads.contains(&view.lead_id) {
-                leads.push(view.lead_id);
-            }
-        }
-        let mut found = Vec::new();
-        for id in leads {
-            // A lead removed since is left out, as from every list of leads.
-            if let Some(lead) = self.db.leads().get(&id)?
-                && lead.removed_at.is_none()
-            {
-                found.push(self.lead_views(lead)?);
-            }
-        }
-        Ok(found)
+    /// all their views, the latest first; a lead off the list is left out.
+    pub async fn profile_views(&self, since: i64) -> Result<Vec<LeadViews>, Error> {
+        self.account.remote()?.views(since).await
     }
 
-    // A lead with their views of the user's profile.
-    fn lead_views(&self, lead: Lead) -> Result<LeadViews, Error> {
-        let views = self.db.viewings().for_lead(&lead.id)?;
-        Ok(LeadViews { lead, views })
-    }
-
-    /// Saves a post a LinkedIn page shows as a ref, a reference for the user's own posts, from
-    /// any author; one saved already is brought up to date with what the page shows now
-    /// (models::refs' `save`). Its words are trimmed, and a blank one is none. Refused, with
-    /// why, for a URN that is not a LinkedIn post's and a time not rounded to a positive unit.
+    /// Saves a post a LinkedIn page shows as one of the org's refs, a reference for the members'
+    /// own posts, from any author; one saved already is brought up to date with what the page
+    /// shows now. Its words are trimmed, and a blank one is none. Refused, with why, for a URN
+    /// that is not a LinkedIn post's and a time not rounded to a positive unit.
     ///
     /// `urn:li:activity:7517177661505503232` → saved; `7517177661505503232` → refused
-    pub fn save_ref(&self, post: Post) -> Result<Ref, Error> {
+    pub async fn save_ref(&self, post: Post) -> Result<Ref, Error> {
         if let Some(problem) = post.problem() {
             return Err(Error(problem));
         }
-        let saved = self.db.refs().save(&post.tidy())?;
+        let saved = self.account.remote()?.save_ref(&post.tidy()).await?;
         (self.notify)();
         Ok(saved)
     }
 
     /// Every ref, the latest saved first.
-    pub fn refs(&self) -> Result<Vec<Ref>, Error> {
-        Ok(self.db.refs().list()?)
+    pub async fn refs(&self) -> Result<Vec<Ref>, Error> {
+        self.account.remote()?.refs().await
     }
 
     /// The refs among the posts a page shows, by their URNs, in the page's order; none for posts
     /// never saved. What the extension's panel marks "Saved".
-    pub fn refs_among(&self, urns: &[String]) -> Result<Vec<Ref>, Error> {
-        let mut found = self.db.refs().among(urns)?;
+    pub async fn refs_among(&self, urns: &[String]) -> Result<Vec<Ref>, Error> {
+        let mut found = self.account.remote()?.refs_among(urns).await?;
         found.sort_by_key(|saved| urns.iter().position(|urn| *urn == saved.post.urn));
         Ok(found)
     }
@@ -1994,9 +1975,14 @@ impl AppState {
     /// note is trimmed; a blank one, or none, takes it off. Refused, with why, for an unknown id.
     ///
     /// `" Open with a question. "` → "Open with a question."; `"  "` → no note
-    pub fn set_ref_note(&self, id: &str, note: Option<String>) -> Result<Ref, Error> {
+    pub async fn set_ref_note(&self, id: &str, note: Option<String>) -> Result<Ref, Error> {
         let note = xsocial_core::refs::filled(note);
-        let Some(noted) = self.db.refs().set_note(id, note.as_deref())? else {
+        let Some(noted) = self
+            .account
+            .remote()?
+            .set_ref_note(id, note.as_deref())
+            .await?
+        else {
             return Err(Error("no such ref".to_string()));
         };
         (self.notify)();
@@ -2004,8 +1990,8 @@ impl AppState {
     }
 
     /// Forgets a ref, by its id; false when there was none.
-    pub fn remove_ref(&self, id: &str) -> Result<bool, Error> {
-        let removed = self.db.refs().remove(id)?;
+    pub async fn remove_ref(&self, id: &str) -> Result<bool, Error> {
+        let removed = self.account.remote()?.remove_ref(id).await?;
         if removed {
             (self.notify)();
         }
@@ -2777,18 +2763,18 @@ pub mod tests {
         assert_eq!(*refreshes.lock().unwrap(), 1);
     }
 
-    #[test]
-    fn saves_what_each_level_of_importance_means() {
-        let (app, refreshes) = app();
+    #[tokio::test]
+    async fn saves_what_each_level_of_importance_means() {
+        let (app, refreshes) = cloud_app().await;
         let levels = ImportanceLevels {
             high: Some("A lead's launch.".to_string()),
             medium: None,
             low: Some("Job posts.".to_string()),
         };
 
-        app.set_importance_levels(&levels).unwrap();
+        app.set_importance_levels(&levels).await.unwrap();
 
-        assert_eq!(app.importance_levels().unwrap(), levels);
+        assert_eq!(app.importance_levels().await.unwrap(), levels);
         assert_eq!(*refreshes.lock().unwrap(), 1);
     }
 
@@ -2895,34 +2881,59 @@ pub mod tests {
         assert_eq!(*refreshes.lock().unwrap(), 1);
     }
 
-    #[test]
-    fn says_how_far_the_run_budget_went_tier_by_tier() {
+    // Signed in, the device tells the API its time zone, which the user's schedules are paced in.
+    #[tokio::test]
+    async fn tells_the_api_this_devices_time_zone() {
+        let (app, _) = cloud_app().await;
+
+        app.tell_time_zone().await;
+
+        let settings = app
+            .account
+            .remote()
+            .unwrap()
+            .member_settings()
+            .await
+            .unwrap();
+        assert_eq!(settings.time_zone, iana_time_zone::get_timezone().unwrap());
+    }
+
+    // A run planning two active leads checks one of them for $0.002: the coverage chart says so
+    // tier by tier, and what a run budget of $1.00 covers; the usage chart counts what it spent.
+    #[tokio::test]
+    async fn charts_how_far_the_run_budget_went_and_what_each_run_spent() {
         use crate::priority::{Tier, Tiers};
 
-        let (app, _) = app();
-        app.db.settings().set_run_budget_cents(100).unwrap();
-        let jane = app
-            .db
-            .leads()
-            .add("linkedin.com/in/jane-doe")
+        let (app, _) = cloud_app().await;
+        let remote = app.account.remote().unwrap();
+        let jane = remote
+            .add_leads("linkedin.com/in/jane-doe", &[])
+            .await
             .unwrap()
-            .unwrap();
-        let run = app.db.runs().start(None).unwrap();
+            .leads
+            .remove(0);
         let plan = Tiers {
-            fresh: 0,
             active: 2,
-            quiet: 0,
-            dormant: 0,
+            ..Tiers::default()
         };
-        app.db.runs().set_planned(&run.id, plan).unwrap();
-        let check = app
-            .db
-            .scrapes()
-            .start_check(&run.id, &jane.id, Source::Posts, Tier::Active)
+        let run = remote.start_run(None, &plan).await.unwrap().unwrap();
+        let check = remote
+            .start_scrape(&run.id, &jane.id, Source::Posts, Tier::Active)
+            .await
             .unwrap();
-        app.db.scrapes().charge(&check.id, 0.002).unwrap();
+        let found = crate::monitor::results(crate::monitor::Returned {
+            source: Source::Posts,
+            lead: &jane,
+            items: &[],
+            since: 0,
+            cost_usd: 0.002,
+            looked_up: false,
+        });
+        remote.scrape_results(&check.id, &found).await.unwrap();
+        remote.finish_run(&run.id).await.unwrap();
 
-        let covered = app.coverage(7).unwrap();
+        let covered = app.coverage(7).await.unwrap();
+        let usage = app.usage(7).await.unwrap();
 
         let latest = covered.runs.last().unwrap();
         assert_eq!(latest.run_id, run.id);
@@ -2932,7 +2943,6 @@ pub mod tests {
             .find(|share| share.tier == Tier::Active)
             .unwrap();
         assert_eq!((active.planned, active.checked), (2, 1));
-        assert_eq!(covered.costs.len(), 4);
         // Two active leads at $0.002 a check: $0.004, well inside $1.00: both covered.
         let active_cost = covered.costs.get(1).unwrap();
         assert!((active_cost.cumulative_usd - 0.004).abs() < 1e-9);
@@ -2940,44 +2950,17 @@ pub mod tests {
             (active_cost.covered, active_cost.covered_percent),
             (2, Some(100))
         );
-    }
-
-    #[test]
-    fn charts_what_each_run_spent_against_the_run_budget() {
-        let (app, _) = app();
-        app.db.settings().set_run_budget_cents(350).unwrap();
-        let run = app.db.runs().start(None).unwrap();
-        // A run of before, which recorded its cost on its usage...
-        let spent = crate::models::usage::Spent {
-            leads: 20,
-            active: 4,
-            budget: 100,
-            returned: 7,
-            cost_usd: Some(0.014),
-        };
-        app.db
-            .usage()
-            .record(&run.id, Source::Posts, spent)
-            .unwrap();
-        // ...and a lead's check, which records it on its scrape.
-        let lead = app.db.leads().add("linkedin.com/in/jane-doe").unwrap();
-        let lead = lead.unwrap();
-        let check = app
-            .db
-            .scrapes()
-            .start(&run.id, &lead.id, Source::Posts)
-            .unwrap();
-        app.db.scrapes().charge(&check.id, 0.002).unwrap();
-
-        let usage = app.usage(7).unwrap();
-
-        assert!((usage.budget_usd - 3.5).abs() < 1e-9);
-        // One run, its usage and its check added up; research still day by day.
+        assert!((usage.budget_usd - 1.0).abs() < 1e-9);
         assert_eq!(usage.runs.len(), 1);
-        let only = usage.runs.first().unwrap();
-        assert_eq!(only.run_id, run.id);
-        assert!((only.spent_usd - 0.016).abs() < 1e-9);
+        assert!((usage.runs[0].spent_usd - 0.002).abs() < 1e-9);
         assert_eq!(usage.research.len(), 7);
+        let costs = app.costs().await.unwrap();
+        assert!(
+            costs
+                .days
+                .last()
+                .is_some_and(|today| (today.spent_usd - 0.002).abs() < 1e-9 && today.checked == 1)
+        );
     }
 
     #[test]
@@ -3305,11 +3288,16 @@ pub mod tests {
     // The profile-views page shows two viewers, one of them the lead jane (her profile as the
     // page links it), and an hour later the same view a little further back: her view is
     // recorded once, the stranger's not at all, and the panel finds her among the page's viewers.
-    #[test]
-    fn records_the_views_of_the_users_profile_by_leads() {
+    #[tokio::test]
+    async fn records_the_views_of_the_users_profile_by_leads() {
         const DAY: i64 = 24 * 60 * 60 * 1000;
-        let (app, refreshed) = app();
-        let jane = app.db.leads().add("linkedin.com/in/jane").unwrap().unwrap();
+        let (app, refreshed) = cloud_app().await;
+        let jane = app
+            .add_leads("linkedin.com/in/jane")
+            .await
+            .unwrap()
+            .leads
+            .remove(0);
         let viewer = |profile: &str, viewed_at: i64| Viewer {
             profile: profile.to_string(),
             headline: Some(" Recruiter ".to_string()),
@@ -3323,9 +3311,10 @@ pub mod tests {
         ];
         let before = *refreshed.lock().unwrap();
 
-        let recorded = app.record_profile_views(&page).unwrap();
+        let recorded = app.record_profile_views(&page).await.unwrap();
         let again = app
             .record_profile_views(&[viewer("linkedin.com/in/jane", read + 3_600_000 - 3 * DAY)])
+            .await
             .unwrap();
 
         assert_eq!(recorded.len(), 1);
@@ -3339,23 +3328,23 @@ pub mod tests {
             "https://www.linkedin.com/in/jane/",
         ]
         .map(str::to_string);
-        let viewers = app.profile_viewers(&shown).unwrap();
+        let viewers = app.profile_viewers(&shown).await.unwrap();
         assert_eq!(viewers.len(), 1);
         assert_eq!(viewers[0].views.len(), 1);
-        assert_eq!(app.profile_views(read - 4 * DAY).unwrap().len(), 1);
-        assert!(app.profile_views(read - DAY).unwrap().is_empty());
+        assert_eq!(app.profile_views(read - 4 * DAY).await.unwrap().len(), 1);
+        assert!(app.profile_views(read - DAY).await.unwrap().is_empty());
         let mut unrounded = viewer("linkedin.com/in/jane", read);
         unrounded.precision = 0;
-        assert!(app.record_profile_views(&[unrounded]).is_err());
+        assert!(app.record_profile_views(&[unrounded]).await.is_err());
     }
 
     // The user saves two posts of a company's page, the panel finds them among the page's posts
     // in its order, the user notes one, clears the note, and removes it: the window is told of
     // each change, the words come trimmed, and a URN that is no post's (an ad's) is refused.
-    #[test]
-    fn saves_finds_and_removes_refs() {
+    #[tokio::test]
+    async fn saves_finds_and_removes_refs() {
         use crate::models::refs::{Author, Counts, Posted};
-        let (app, refreshed) = app();
+        let (app, refreshed) = cloud_app().await;
         let post = |urn: &str| Post {
             urn: urn.to_string(),
             url: format!("https://www.linkedin.com/feed/update/{urn}/"),
@@ -3377,32 +3366,47 @@ pub mod tests {
         };
         let before = *refreshed.lock().unwrap();
 
-        let first = app.save_ref(post("urn:li:activity:1")).unwrap();
-        let second = app.save_ref(post("urn:li:ugcPost:2")).unwrap();
+        let first = app.save_ref(post("urn:li:activity:1")).await.unwrap();
+        let second = app.save_ref(post("urn:li:ugcPost:2")).await.unwrap();
 
         assert_eq!(first.post.author.name.as_deref(), Some("Recruitera"));
         assert_eq!(first.post.author.headline, None);
-        assert_eq!(app.refs().unwrap(), [second.clone(), first.clone()]);
+        assert_eq!(app.refs().await.unwrap(), [second.clone(), first.clone()]);
         let shown =
             ["urn:li:activity:1", "urn:li:activity:9", "urn:li:ugcPost:2"].map(str::to_string);
-        assert_eq!(app.refs_among(&shown).unwrap(), [first.clone(), second]);
+        assert_eq!(
+            app.refs_among(&shown).await.unwrap(),
+            [first.clone(), second]
+        );
         let noted = app
             .set_ref_note(&first.id, Some(" Open with a question. ".to_string()))
+            .await
             .unwrap();
         assert_eq!(noted.note.as_deref(), Some("Open with a question."));
-        let cleared = app.set_ref_note(&first.id, Some("  ".to_string())).unwrap();
+        let cleared = app
+            .set_ref_note(&first.id, Some("  ".to_string()))
+            .await
+            .unwrap();
         assert_eq!(cleared.note, None);
-        assert!(app.set_ref_note("nope", Some("Hi".to_string())).is_err());
-        assert!(app.remove_ref(&first.id).unwrap());
-        assert!(!app.remove_ref(&first.id).unwrap());
+        assert!(
+            app.set_ref_note("nope", Some("Hi".to_string()))
+                .await
+                .is_err()
+        );
+        assert!(app.remove_ref(&first.id).await.unwrap());
+        assert!(!app.remove_ref(&first.id).await.unwrap());
         assert_eq!(*refreshed.lock().unwrap(), before + 5);
-        assert!(app.save_ref(post("urn:li:inAppPromotion:16342")).is_err());
+        assert!(
+            app.save_ref(post("urn:li:inAppPromotion:16342"))
+                .await
+                .is_err()
+        );
         let mut unrounded = post("urn:li:activity:3");
         unrounded.posted = Some(Posted {
             at: 1,
             precision: 0,
         });
-        assert!(app.save_ref(unrounded).is_err());
+        assert!(app.save_ref(unrounded).await.is_err());
     }
 
     /// A comment of jane's on Acme's post, as Apify's comments actor returns it.

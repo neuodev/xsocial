@@ -4,7 +4,7 @@
 
 use rusqlite::{OptionalExtension, Row, params};
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::db::{Database, new_id, now};
 
@@ -18,7 +18,7 @@ pub use xsocial_core::refs::{Author, Counts, Media, Post, Posted};
 /// { "id": "…", "urn": "urn:li:activity:…", …, "note": "Open with a question, like this.",
 ///   "createdAt": 1792200000000, "updatedAt": 1792200000000 }
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Ref {
     pub id: String,

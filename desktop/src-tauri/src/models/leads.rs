@@ -84,7 +84,8 @@ pub struct Seen {
 /// - `commented`: the user commented on one of its activities;
 /// - `responded`: the lead itself liked or replied to one of those comments, told by the profile
 ///   the notification links, or by the name when it links none.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Standing {
     pub added_at: i64,
     pub removed_at: Option<i64>,

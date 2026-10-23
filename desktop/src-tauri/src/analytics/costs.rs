@@ -6,8 +6,8 @@
 //! A period is local: a day; a week, Sunday to Saturday, as the list's growth counts them
 //! (leads.rs); or a calendar month. Each period counts on its own:
 //!
-//! - **spent**: what the checks started in it cost (`Scrapes::lead_charges_since`: a check's own
-//!   charge, or its share of a run that asked about every lead at once);
+//! - **spent**: what the checks started in it cost (a check's own charge, or its share of a run
+//!   that asked about every lead at once);
 //! - **checked**: the leads with at least one such check;
 //! - **active**: the leads that posted or commented in it, whether or not a check in it found it
 //!   (a post on Monday evening is found by Tuesday's check, so a day can count a lead active
@@ -22,18 +22,17 @@
 //!
 //! Every lead counts, removed ones too: they were checked, and cost, while on the list.
 //!
-//! Pure: the charges, the posts, the responses, today and the time zone come in as values, so
-//! each number is a test.
+//! Pure: the charges, the posts and the responses, each on its local day (the API counts them by
+//! day, in this desktop's offset from UTC), and today come in as values, so each number is a test.
 
 use std::collections::HashSet;
 use std::iter;
 
-use chrono::{Datelike, Days, Months, NaiveDate, TimeZone};
+use chrono::{Datelike, Days, Months, NaiveDate};
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use super::leads::{local_date, week_start};
-use crate::models::scrapes::Charge;
+use super::leads::week_start;
 
 /// How many days, weeks and months the costs show at most, the latest ones.
 pub const DAYS: u32 = 30;
@@ -69,25 +68,34 @@ pub struct Period {
     pub silent_usd: f64,
 }
 
-/// What the costs are counted from: every check's charge, and (the lead's id, when) of each post
-/// or comment and of each response of a lead's own to a comment of the user's.
+/// What the costs are counted from: what checking each lead cost each day, and (the lead's id,
+/// the day) of the days it posted or commented, and of those it responded to a comment of the
+/// user's.
 pub struct Facts<'a> {
     pub charges: &'a [Charge],
-    pub posted: &'a [(String, i64)],
-    pub responded: &'a [(String, i64)],
+    pub posted: &'a [(String, NaiveDate)],
+    pub responded: &'a [(String, NaiveDate)],
 }
 
-/// The costs as of `today` in `zone`.
+/// What checking one lead cost on one local day, in US dollars.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Charge {
+    pub lead_id: String,
+    pub day: NaiveDate,
+    pub usd: f64,
+}
+
+/// The costs as of `today`.
 ///
 /// For example, on Wednesday Oct 21 with Jane checked for $0.002 and Omar for $0.001 that day,
 /// Jane having posted and replied to the user's comment, today's period is
 /// `{ start: "2026-10-21", spent_usd: 0.003, checked: 2, active: 1, responded: 1,
 /// per_active_usd: 0.003, per_responded_usd: 0.003, silent_usd: 0.001 }`: Omar's check.
-pub fn costs<Tz: TimeZone>(facts: &Facts, today: NaiveDate, zone: &Tz) -> Costs {
+pub fn costs(facts: &Facts, today: NaiveDate) -> Costs {
     Costs {
-        days: periods(Unit::Day, facts, today, zone),
-        weeks: periods(Unit::Week, facts, today, zone),
-        months: periods(Unit::Month, facts, today, zone),
+        days: periods(Unit::Day, facts, today),
+        weeks: periods(Unit::Week, facts, today),
+        months: periods(Unit::Month, facts, today),
     }
 }
 
@@ -156,13 +164,12 @@ impl Unit {
 
 /// Every period of `unit` from the one Apify first priced a check in to today's, at most the
 /// last [`Unit::limit`], oldest first; none before a priced check.
-fn periods<Tz: TimeZone>(unit: Unit, facts: &Facts, today: NaiveDate, zone: &Tz) -> Vec<Period> {
-    let period_of = |at: i64| local_date(at, zone).map(|date| unit.start(date));
+fn periods(unit: Unit, facts: &Facts, today: NaiveDate) -> Vec<Period> {
     let this = unit.start(today);
     let Some(first) = facts
         .charges
         .iter()
-        .filter_map(|charge| period_of(charge.at))
+        .map(|charge| unit.start(charge.day))
         .min()
     else {
         return Vec::new();
@@ -176,11 +183,11 @@ fn periods<Tz: TimeZone>(unit: Unit, facts: &Facts, today: NaiveDate, zone: &Tz)
         .into_iter()
         .skip(shown)
         .map(|start| {
-            let within = |at: i64| period_of(at) == Some(start);
+            let within = |day: NaiveDate| unit.start(day) == start;
             let charges: Vec<&Charge> = facts
                 .charges
                 .iter()
-                .filter(|charge| within(charge.at))
+                .filter(|charge| within(charge.day))
                 .collect();
             period(
                 start,
@@ -192,11 +199,10 @@ fn periods<Tz: TimeZone>(unit: Unit, facts: &Facts, today: NaiveDate, zone: &Tz)
         .collect()
 }
 
-// The leads with at least one of `moments`, (the lead's id, when), within a period.
-fn leads_within(moments: &[(String, i64)], within: impl Fn(i64) -> bool) -> HashSet<&str> {
-    moments
-        .iter()
-        .filter(|(_, at)| within(*at))
+// The leads with at least one of `days`, (the lead's id, the day), within a period.
+fn leads_within(days: &[(String, NaiveDate)], within: impl Fn(NaiveDate) -> bool) -> HashSet<&str> {
+    days.iter()
+        .filter(|(_, day)| within(*day))
         .map(|(lead_id, _)| lead_id.as_str())
         .collect()
 }
@@ -244,35 +250,21 @@ fn count(leads: usize) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::FixedOffset;
-
-    // Cairo's offset, so a local day differs from the UTC one and a mix-up would show.
-    fn zone() -> FixedOffset {
-        FixedOffset::east_opt(3 * 3600).unwrap()
-    }
 
     fn date(month: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(2026, month, day).unwrap()
     }
 
-    // 2026-`month`-`day` at `hour`:00 in [`zone`], in milliseconds.
-    fn at(month: u32, day: u32, hour: u32) -> i64 {
-        zone()
-            .with_ymd_and_hms(2026, month, day, hour, 0, 0)
-            .unwrap()
-            .timestamp_millis()
-    }
-
-    fn charge(lead_id: &str, at: i64, usd: f64) -> Charge {
+    fn charge(lead_id: &str, day: NaiveDate, usd: f64) -> Charge {
         Charge {
             lead_id: lead_id.to_string(),
-            at,
+            day,
             usd,
         }
     }
 
-    fn moment(lead_id: &str, at: i64) -> (String, i64) {
-        (lead_id.to_string(), at)
+    fn on(lead_id: &str, day: NaiveDate) -> (String, NaiveDate) {
+        (lead_id.to_string(), day)
     }
 
     // The periods' starts and what was spent in each, rounded to the tenth of a cent.
@@ -290,20 +282,20 @@ mod tests {
     fn counts_a_day_of_spending_against_the_leads_it_brought() {
         // Jane posted and liked the user's comment; Omar posted; Sara and Nada did nothing.
         let charges = [
-            charge("jane", at(10, 21, 8), 0.002),
-            charge("omar", at(10, 21, 8), 0.002),
-            charge("sara", at(10, 21, 8), 0.001),
-            charge("nada", at(10, 21, 13), 0.001),
+            charge("jane", date(10, 21), 0.002),
+            charge("omar", date(10, 21), 0.002),
+            charge("sara", date(10, 21), 0.001),
+            charge("nada", date(10, 21), 0.001),
         ];
-        let posted = [moment("jane", at(10, 21, 7)), moment("omar", at(10, 21, 6))];
-        let responded = [moment("jane", at(10, 21, 12))];
+        let posted = [on("jane", date(10, 21)), on("omar", date(10, 21))];
+        let responded = [on("jane", date(10, 21))];
         let facts = Facts {
             charges: &charges,
             posted: &posted,
             responded: &responded,
         };
 
-        let today = costs(&facts, date(10, 21), &zone()).days;
+        let today = costs(&facts, date(10, 21)).days;
 
         let [day] = today.as_slice() else {
             panic!("one day: {today:?}");
@@ -324,14 +316,14 @@ mod tests {
 
     #[test]
     fn has_no_cost_per_lead_without_such_leads() {
-        let charges = [charge("sara", at(10, 21, 8), 0.001)];
+        let charges = [charge("sara", date(10, 21), 0.001)];
         let facts = Facts {
             charges: &charges,
             posted: &[],
             responded: &[],
         };
 
-        let today = costs(&facts, date(10, 21), &zone()).days;
+        let today = costs(&facts, date(10, 21)).days;
 
         assert_eq!(
             today
@@ -342,14 +334,14 @@ mod tests {
     }
 
     #[test]
-    fn groups_by_local_day_sunday_week_and_calendar_month_from_the_first_priced_check() {
+    fn groups_by_day_sunday_week_and_calendar_month_from_the_first_priced_check() {
         let charges = [
             // Wednesday Sep 30: September, the week of Sunday Sep 27.
-            charge("jane", at(9, 30, 12), 0.1),
-            // 01:00 on Sunday Oct 18 in Cairo is still Saturday in UTC: Oct 18, its own week.
-            charge("jane", at(10, 18, 1), 0.2),
+            charge("jane", date(9, 30), 0.1),
+            // Sunday Oct 18: its own week.
+            charge("jane", date(10, 18), 0.2),
             // Wednesday Oct 21, today.
-            charge("jane", at(10, 21, 8), 0.4),
+            charge("jane", date(10, 21), 0.4),
         ];
         let facts = Facts {
             charges: &charges,
@@ -357,7 +349,7 @@ mod tests {
             responded: &[],
         };
 
-        let counted = costs(&facts, date(10, 21), &zone());
+        let counted = costs(&facts, date(10, 21));
 
         assert_eq!(
             spent(&counted.months),
@@ -382,14 +374,14 @@ mod tests {
     #[test]
     fn shows_at_most_the_last_periods() {
         // A check a year before today: 30 days, 12 weeks and 12 months shown, the latest.
-        let charges = [charge("jane", at(1, 2, 12) - 365 * 86_400_000, 0.1)];
+        let charges = [charge("jane", date(1, 2) - Days::new(365), 0.1)];
         let facts = Facts {
             charges: &charges,
             posted: &[],
             responded: &[],
         };
 
-        let counted = costs(&facts, date(10, 21), &zone());
+        let counted = costs(&facts, date(10, 21));
 
         assert_eq!(counted.days.len(), 30);
         assert_eq!(counted.weeks.len(), 12);
@@ -406,14 +398,14 @@ mod tests {
 
     #[test]
     fn has_no_periods_before_a_priced_check() {
-        let posted = [moment("jane", at(10, 21, 7))];
+        let posted = [on("jane", date(10, 21))];
         let facts = Facts {
             charges: &[],
             posted: &posted,
             responded: &[],
         };
 
-        assert_eq!(costs(&facts, date(10, 21), &zone()), Costs::default());
+        assert_eq!(costs(&facts, date(10, 21)), Costs::default());
     }
 
     #[test]

@@ -6,7 +6,7 @@
 
 use rusqlite::{OptionalExtension, Row, params};
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::db::{Database, new_id, now};
 
@@ -16,7 +16,7 @@ use crate::db::{Database, new_id, now};
 /// { "id": "…", "leadId": "…", "viewedAt": 1791000000000, "precision": 86400000,
 ///   "headline": "EBU Solutions Architect & Business Analyst @ e&", "createdAt": 1791000000500 }
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileView {
     pub id: String,

@@ -77,6 +77,10 @@ keyring = "4.2.0"
 # src/account.rs). The standard library has no hostname; this is what Tauri's own os plugin
 # uses for it, without the rest of that plugin.
 gethostname = "1.1.0"
+# The machine's time zone by its IANA name ("Africa/Cairo"), which the API paces each member's
+# schedules in (remote/settings.rs): chrono's `Local` knows the offset but not the name. The
+# crate chrono itself reads the zone with, already in the build.
+iana-time-zone = "0.1.65"
 
 # Its release profile (the smallest, fastest binary) is in the workspace's Cargo.toml at the
 # root, where cargo reads profiles from.

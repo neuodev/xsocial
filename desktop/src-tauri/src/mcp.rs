@@ -1346,7 +1346,11 @@ impl Server {
         description = "What the user said each level of importance means: high, medium and low, each null when they did not describe it. The app's AI engine ranks every post and comment by them with its proposal; one that fits neither high nor low is medium."
     )]
     async fn get_importance_levels(&self) -> Result<Json<ImportanceLevels>, String> {
-        self.state.importance_levels().map(Json).map_err(message)
+        self.state
+            .importance_levels()
+            .await
+            .map(Json)
+            .map_err(message)
     }
 
     #[tool(
@@ -1356,7 +1360,10 @@ impl Server {
         &self,
         Parameters(levels): Parameters<ImportanceLevels>,
     ) -> Result<Json<Done>, String> {
-        self.state.set_importance_levels(&levels).map_err(message)?;
+        self.state
+            .set_importance_levels(&levels)
+            .await
+            .map_err(message)?;
         Ok(done("Saved."))
     }
 
@@ -1597,7 +1604,7 @@ impl Server {
         Parameters(args): Parameters<UsageArgs>,
     ) -> Result<Json<Usage>, String> {
         let days = args.days.clamp(1, 365);
-        self.state.usage(days).map(Json).map_err(message)
+        self.state.usage(days).await.map(Json).map_err(message)
     }
 
     #[tool(
@@ -1608,7 +1615,7 @@ impl Server {
         Parameters(args): Parameters<UsageArgs>,
     ) -> Result<Json<BudgetCoverage>, String> {
         let days = args.days.clamp(1, 365);
-        self.state.coverage(days).map(Json).map_err(message)
+        self.state.coverage(days).await.map(Json).map_err(message)
     }
 
     #[tool(
@@ -1626,7 +1633,7 @@ impl Server {
         description = "What checking the leads costs on Apify against what it brings: `days` (the last 30), `weeks` (the last 12, Sunday to Saturday) and `months` (the last 12), each period oldest first, the current one so far last, from the first Apify priced a check. Each by its first local day (`start`): `spentUsd` on the checks started in it (a check's own charge, or its even share of a run that asked about every lead at once), `checked` leads, `active` leads (posted or commented in it), `responded` leads (liked or replied to the user's comment in it), `perActiveUsd` and `perRespondedUsd` (spent over each; null with none), and `silentUsd`, what checking the leads that were not active cost. Removed leads count too. When silent leads take most of the spend, suggest a lower run budget (set_run_budget) or removing leads that never post."
     )]
     async fn get_costs(&self) -> Result<Json<Costs>, String> {
-        self.state.costs().map(Json).map_err(message)
+        self.state.costs().await.map(Json).map_err(message)
     }
 
     #[tool(
@@ -1889,6 +1896,7 @@ impl Server {
         let leads = self
             .state
             .record_profile_views(&args.viewers)
+            .await
             .map_err(message)?;
         Ok(Json(Viewers { leads }))
     }
@@ -1903,6 +1911,7 @@ impl Server {
         let leads = self
             .state
             .profile_viewers(&args.profiles)
+            .await
             .map_err(message)?;
         Ok(Json(Viewers { leads }))
     }
@@ -1916,7 +1925,7 @@ impl Server {
     ) -> Result<Json<Viewers>, String> {
         const DAY: i64 = 24 * 60 * 60 * 1000;
         let since = crate::db::now() - i64::from(args.days.unwrap_or(90)) * DAY;
-        let leads = self.state.profile_views(since).map_err(message)?;
+        let leads = self.state.profile_views(since).await.map_err(message)?;
         Ok(Json(Viewers { leads }))
     }
 
@@ -1924,7 +1933,7 @@ impl Server {
         description = "Saves a LinkedIn post as a ref, a reference the user keeps for writing their own posts, from any author (a lead, a company, anyone), as a page shows it: its URN, link, author, the line above it (\"Recruitera reposted this\"), text, media, counts, about when it was posted, and the page it was saved from. A post saved already is brought up to date: what the page shows replaces what was kept, what it leaves out is kept. Returns the ref. For the Chrome extension's panel; only when the user asks."
     )]
     async fn save_ref(&self, Parameters(post): Parameters<Post>) -> Result<Json<Ref>, String> {
-        let saved = self.state.save_ref(post).map_err(message)?;
+        let saved = self.state.save_ref(post).await.map_err(message)?;
         Ok(Json(saved))
     }
 
@@ -1932,7 +1941,7 @@ impl Server {
         description = "Lists the refs, the LinkedIn posts the user saved as references for writing their own posts, the latest saved first, each as the page they were saved from showed it: author, text, media (images by link, a video's cover, a document's title), counts of reactions, comments and reposts (null where the page showed none), about when it was posted (`posted.at`, as precise as `posted.precision`), the user's note on it (why they saved it, what to take from it; null when none), and when the user saved it (createdAt)."
     )]
     async fn list_refs(&self) -> Result<Json<Refs>, String> {
-        let refs = self.state.refs().map_err(message)?;
+        let refs = self.state.refs().await.map_err(message)?;
         Ok(Json(Refs { refs }))
     }
 
@@ -1943,7 +1952,7 @@ impl Server {
         &self,
         Parameters(args): Parameters<UrnsArgs>,
     ) -> Result<Json<Refs>, String> {
-        let refs = self.state.refs_among(&args.urns).map_err(message)?;
+        let refs = self.state.refs_among(&args.urns).await.map_err(message)?;
         Ok(Json(Refs { refs }))
     }
 
@@ -1957,6 +1966,7 @@ impl Server {
         let noted = self
             .state
             .set_ref_note(&args.ref_id, args.note)
+            .await
             .map_err(message)?;
         Ok(Json(noted))
     }
@@ -1968,7 +1978,7 @@ impl Server {
         &self,
         Parameters(args): Parameters<RefArgs>,
     ) -> Result<Json<Removed>, String> {
-        let removed = self.state.remove_ref(&args.ref_id).map_err(message)?;
+        let removed = self.state.remove_ref(&args.ref_id).await.map_err(message)?;
         Ok(Json(Removed { removed }))
     }
 

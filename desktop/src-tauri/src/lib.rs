@@ -412,6 +412,9 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // For `RunEvent::Exit` (in `run`), which restarts into an update just installed.
     app.manage(updates.clone());
     mcp::start(state.clone());
+    // The API paces the user's schedules in their time zone: this device's, now.
+    let zoned = state.clone();
+    tauri::async_runtime::spawn(async move { zoned.tell_time_zone().await });
     // If Claude Desktop already has Xsocial but at another path (the app moved), point it here.
     // Never adds it, and a failure (no Claude, an odd config) leaves the app running.
     let _ = claude::refresh();

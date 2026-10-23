@@ -373,7 +373,8 @@ pub struct FeedQuery {
 /// answering it stands (`None` when it has none), what was done on it on LinkedIn (a comment; a
 /// reaction or repost), whether something waits to go out for it, and whether the user settled
 /// it.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Collected {
     pub at: i64,
     pub proposal: Option<ProposalStatus>,

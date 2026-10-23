@@ -3,11 +3,13 @@
 //! the agent and never stored.
 
 use rusqlite::{Row, params};
+use serde::Deserialize;
 
 use crate::db::{Database, new_id, now};
 
 /// One research, as kept.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Research {
     /// "https://www.linkedin.com/in/jane-doe".
     pub profile_url: String,

@@ -277,7 +277,7 @@ pub async fn remove_leads(state: State<'_, Arc<AppState>>, ids: Vec<String>) -> 
 /// panel does, beside the page that shows the post.
 #[tauri::command]
 pub async fn refs(state: State<'_, Arc<AppState>>) -> Result<Vec<Ref>> {
-    state.refs()
+    state.refs().await
 }
 
 /// Writes the user's note on a ref from the Refs screen; a blank one, or none, takes it off.
@@ -287,12 +287,12 @@ pub async fn set_ref_note(
     id: String,
     note: Option<String>,
 ) -> Result<Ref> {
-    state.set_ref_note(&id, note)
+    state.set_ref_note(&id, note).await
 }
 
 #[tauri::command]
 pub async fn remove_ref(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
-    state.remove_ref(&id)
+    state.remove_ref(&id).await
 }
 
 #[tauri::command]
@@ -400,14 +400,14 @@ pub async fn set_launch_at_login(state: State<'_, Arc<AppState>>, enabled: bool)
 /// What runs spent on Apify over the last `days` days, for the usage chart.
 #[tauri::command]
 pub async fn usage(state: State<'_, Arc<AppState>>, days: u32) -> Result<Usage> {
-    state.usage(days)
+    state.usage(days).await
 }
 
 /// How far the run budget went in the runs of the last `days` days, tier by tier, and what run
 /// budget would check each tier in full, for the Runs screen.
 #[tauri::command]
 pub async fn coverage(state: State<'_, Arc<AppState>>, days: u32) -> Result<BudgetCoverage> {
-    state.coverage(days)
+    state.coverage(days).await
 }
 
 /// How engagement went over the last `days` days, for the Analytics screen.
@@ -420,7 +420,7 @@ pub async fn analytics(state: State<'_, Arc<AppState>>, days: u32) -> Result<Ana
 /// Analytics screen.
 #[tauri::command]
 pub async fn costs(state: State<'_, Arc<AppState>>) -> Result<Costs> {
-    state.costs()
+    state.costs().await
 }
 
 #[tauri::command]
@@ -628,7 +628,7 @@ pub async fn set_instructions(state: State<'_, Arc<AppState>>, text: String) -> 
 /// What the user said each level of importance means, for Settings.
 #[tauri::command]
 pub async fn importance_levels(state: State<'_, Arc<AppState>>) -> Result<ImportanceLevels> {
-    state.importance_levels()
+    state.importance_levels().await
 }
 
 #[tauri::command]
@@ -636,7 +636,7 @@ pub async fn set_importance_levels(
     state: State<'_, Arc<AppState>>,
     levels: ImportanceLevels,
 ) -> Result<()> {
-    state.set_importance_levels(&levels)
+    state.set_importance_levels(&levels).await
 }
 
 /// The tags the user defined, for Settings.
