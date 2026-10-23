@@ -8,6 +8,12 @@
 # already there takes a tenth of a second. Nothing is installed outside the project.
 set -euo pipefail
 
+# The Linux build of the desktop app (scripts/linux/build.sh) installs the packages to bundle the
+# app alone, and needs none of the API's tools.
+if [ "${XSOCIAL_NO_API_TOOLS:-}" = "1" ]; then
+	exit 0
+fi
+
 cd "$(dirname "$0")"
 
 # worker-build's version, from its line in [package.metadata.tools]:

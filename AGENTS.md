@@ -18,7 +18,8 @@
 A pnpm + turbo monorepo, linted and formatted by Biome. Each workspace name is also its
 commit scope.
 
-- `desktop`: the Xsocial desktop app, built with Tauri 2 for macOS and Windows. It keeps a
+- `desktop`: the Xsocial desktop app, built with Tauri 2 for macOS, Windows and Linux (the
+  Linux build in Docker: scripts/linux/). It keeps a
   list of leads (LinkedIn profiles), collects their posts, comments and reactions of the last
   72 hours through Apify at 8am and 1pm, and shows them deduplicated. `pnpm dev` opens the
   app with hot reload, beside the extension's and the API's dev tasks; `pnpm desktop bundle`

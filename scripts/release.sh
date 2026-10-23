@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# Releases the desktop app from this Mac: builds the installers for macOS and Windows, publishes
-# them as a GitHub release, and uploads them to Cloudflare R2, where users and the installed
-# apps download them, then empties the build folder (target/). It runs here rather than on GitHub's runners, whose macOS and Windows
+# Releases Xsocial from this Mac: builds the desktop app's installers for macOS, Windows and Linux,
+# migrates and deploys the API they talk to, publishes the installers as a GitHub release, and
+# uploads them to Cloudflare R2, where users and the installed apps download them, then empties
+# the build folders. It runs here rather than on GitHub's runners, whose macOS and Windows
 # minutes cost far more than the build is worth.
+#
+# The API goes out after every installer built, and before any is published: an app that updates
+# finds the API it expects already there.
 #
 #   ./scripts/release.sh
 #
@@ -19,13 +23,22 @@
 #   needed. It is cross-compiled: Rust's MSVC target, linked by `cargo-xwin` against
 #   Microsoft's SDK (which it downloads once to ~/.cache/cargo-xwin), and packed by NSIS.
 #   Tauri supports this only for unsigned installers, which ours are.
+# - Linux: an x64 AppImage, which updates itself, and a .deb, built in Docker
+#   (scripts/linux/build.sh): Tauri links the app against Linux's GTK and WebKit, so it cannot be
+#   cross-compiled from macOS as Windows is.
 #
-# Once, install what it needs and sign in:
+# The API (api/) is migrated (`pnpm api migrate:remote`) and deployed (`pnpm api deploy`, which
+# runs its checks and tests first) to https://api.xsocial.ahmedghait.com, then asked for its
+# /health.
+#
+# Once, install what it needs and sign in, and set the API's secret:
 #
 #   brew install nsis llvm lld
+#   brew install --cask docker      (then open Docker Desktop; it must be running)
 #   cargo install --locked cargo-xwin
 #   gh auth login
 #   pnpm --dir api exec wrangler login
+#   pnpm --dir api exec wrangler secret put SECRETS_KEY
 #
 # The update files are signed with the private key at ~/.tauri/xsocial-updater.key (see
 # "Updates" in the README), or the one in TAURI_SIGNING_PRIVATE_KEY if set. The key has no
@@ -53,9 +66,10 @@ fail() {
 # default. The Windows build needs their clang-cl, llvm-rc and lld-link.
 export PATH="$(brew --prefix llvm)/bin:$(brew --prefix lld)/bin:$PATH"
 
-for tool in makensis cargo-xwin clang-cl llvm-rc lld-link gh; do
+for tool in makensis cargo-xwin clang-cl llvm-rc lld-link gh docker; do
 	command -v "$tool" > /dev/null || fail "$tool is missing; see the top of scripts/release.sh for what to install"
 done
+docker info > /dev/null 2>&1 || fail "Docker is not running; open Docker Desktop"
 
 [ -z "$(git status --porcelain)" ] || fail "uncommitted changes; release from a clean main"
 git fetch --quiet origin main
@@ -66,6 +80,10 @@ if gh release view "$tag" > /dev/null 2>&1; then
 fi
 pnpm --dir api exec wrangler whoami > /dev/null 2>&1 ||
 	fail "wrangler is not signed in; run \`pnpm --dir api exec wrangler login\`"
+# The deployed API seals the org's secrets with SECRETS_KEY (api/src/cipher.rs), and refuses to
+# without it.
+pnpm --dir api exec wrangler secret list 2> /dev/null | grep -q '"SECRETS_KEY"' ||
+	fail "the API has no SECRETS_KEY; run \`pnpm --dir api exec wrangler secret put SECRETS_KEY\`"
 
 if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
 	key="$HOME/.tauri/xsocial-updater.key"
@@ -98,6 +116,11 @@ pnpm desktop bundle -- --target universal-apple-darwin --config "$updater"
 echo "==> Building Windows $version (x64)"
 pnpm desktop bundle -- --runner cargo-xwin --target x86_64-pc-windows-msvc --config "$updater"
 
+# In Docker, into a folder of its own: the AppImage, its .sig, and the .deb.
+echo "==> Building Linux $version (x64)"
+linux="$target/linux/$version"
+scripts/linux/build.sh "$linux" "$updater"
+
 # One flat folder of the release's files. Tauri names the macOS update file after the app
 # alone, `Xsocial.app.tar.gz`; it takes the version, as every file of a release does, so
 # versions never overwrite each other once uploaded.
@@ -109,7 +132,29 @@ cp "$mac/dmg/Xsocial_${version}_universal.dmg" "$out/"
 cp "$mac/macos/Xsocial.app.tar.gz" "$out/Xsocial_${version}_universal.app.tar.gz"
 cp "$mac/macos/Xsocial.app.tar.gz.sig" "$out/Xsocial_${version}_universal.app.tar.gz.sig"
 cp "$windows/Xsocial_${version}_x64-setup.exe" "$windows/Xsocial_${version}_x64-setup.exe.sig" "$out/"
+cp "$linux/Xsocial_${version}_amd64.AppImage" "$linux/Xsocial_${version}_amd64.AppImage.sig" "$out/"
+cp "$linux/Xsocial_${version}_amd64.deb" "$out/"
 ls -l "$out"
+
+# --- The API ----------------------------------------------------------------------------
+
+# Its database's new migrations first, then the Worker, which reads them. A deploy runs the API's
+# checks and tests first (turbo.json, `deploy`), and stops the release if one fails.
+echo "==> Migrating the API's database"
+pnpm api migrate:remote
+
+echo "==> Deploying the API"
+pnpm api deploy
+
+# The new Worker answers within moments, a first deploy to the custom domain once Cloudflare has
+# made its certificate: asked every 5 seconds, for up to 2 minutes.
+echo "==> Checking the API"
+api="https://api.xsocial.ahmedghait.com/health"
+for _ in $(seq 1 24); do
+	curl --silent --fail --max-time 10 "$api" > /dev/null && break
+	sleep 5
+done
+curl --silent --fail --max-time 10 "$api" > /dev/null || fail "$api does not answer"
 
 # --- GitHub release ---------------------------------------------------------------------
 
@@ -127,6 +172,8 @@ gh release create "$tag" "$out"/* --target "$(git rev-parse HEAD)" --title "$tag
 #
 #   desktop/1.2.0/Xsocial_1.2.0_universal.dmg           desktop/latest/Xsocial.dmg
 #   desktop/1.2.0/Xsocial_1.2.0_x64-setup.exe           desktop/latest/Xsocial-setup.exe
+#   desktop/1.2.0/Xsocial_1.2.0_amd64.AppImage          desktop/latest/Xsocial.AppImage
+#   desktop/1.2.0/Xsocial_1.2.0_amd64.deb               desktop/latest/Xsocial.deb
 #   desktop/1.2.0/Xsocial_1.2.0_universal.app.tar.gz    desktop/latest/update.json
 #   (and each update file's .sig)
 
@@ -146,6 +193,8 @@ for file in "$out"/*; do
 done
 put "$out/Xsocial_${version}_universal.dmg" latest/Xsocial.dmg application/octet-stream no-cache
 put "$out/Xsocial_${version}_x64-setup.exe" latest/Xsocial-setup.exe application/octet-stream no-cache
+put "$out/Xsocial_${version}_amd64.AppImage" latest/Xsocial.AppImage application/octet-stream no-cache
+put "$out/Xsocial_${version}_amd64.deb" latest/Xsocial.deb application/octet-stream no-cache
 
 # The manifest the installed apps read (Tauri's updater format): the version, the release's
 # notes, and per platform the update file's address and signature. The universal macOS file
@@ -169,6 +218,7 @@ const manifest = {
     "darwin-aarch64": mac,
     "darwin-x86_64": mac,
     "windows-x86_64": update(`Xsocial_${version}_x64-setup.exe`),
+    "linux-x86_64": update(`Xsocial_${version}_amd64.AppImage`),
   },
 };
 console.log(JSON.stringify(manifest, null, 2));
@@ -187,11 +237,13 @@ pnpm --dir api exec wrangler r2 object put xsocial-assets/desktop/latest/update.
 #   release's files gathered in $out, and the debug builds that pile up between releases (see
 #   `[profile.dev]` in the root Cargo.toml);
 # - empties turbo's local cache, which keeps a copy of every `bundle` task's output, the
-#   installers again, a few hundred MB a release.
+#   installers again, a few hundred MB a release;
+# - removes the Docker volume of the Linux build (scripts/linux/build.sh), its own target/.
 #
 # The next `cargo` or `pnpm dev` builds from scratch, which takes a few minutes, once.
 echo "==> Cleaning up the build"
 cargo clean
 rm -rf "$root/.turbo/cache"
+docker volume rm --force xsocial-linux-target > /dev/null
 
 echo "==> Released $tag"
