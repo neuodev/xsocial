@@ -11,6 +11,7 @@
 
 pub mod activities;
 pub mod engagements;
+pub mod imports;
 pub mod leads;
 pub mod media;
 pub mod messages;

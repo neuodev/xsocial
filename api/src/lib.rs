@@ -17,6 +17,7 @@ mod collection;
 mod email;
 mod engagements;
 mod http;
+mod imports;
 mod leads;
 mod models;
 mod notes;
@@ -265,6 +266,15 @@ async fn answer(
             View::Usage => analytics::usage(org, request, call).await,
         },
         Route::Research(org) => analytics::research(org, request, call).await,
+
+        Route::StartImport(org) => imports::start(org, request, call).await,
+        Route::Import { org, import } => imports::show(org, import, request, call).await,
+        Route::ImportRows { org, import } => imports::rows(org, import, request, call).await,
+        Route::CheckImport { org, import } => imports::check(org, import, request, call).await,
+        Route::ImportSettings { org, import } => {
+            imports::settings(org, import, request, call).await
+        }
+        Route::FinishImport { org, import } => imports::finish(org, import, request, call).await,
     }
 }
 

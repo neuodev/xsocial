@@ -395,7 +395,7 @@ pub fn place(org: &str, secret: Secret) -> String {
 }
 
 /// The cipher under the API's key, or a 500 when it isn't set.
-fn cipher(call: &Call<'_>) -> Result<Cipher, Refusal> {
+pub fn cipher(call: &Call<'_>) -> Result<Cipher, Refusal> {
     Cipher::new(call.secrets_key.as_deref()).map_err(Refusal::internal)
 }
 

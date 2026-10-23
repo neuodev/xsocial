@@ -11,6 +11,7 @@
 pub mod activities;
 pub mod blacklist;
 pub mod engagements;
+pub mod imports;
 pub mod invitations;
 pub mod leads;
 pub mod members;
@@ -88,6 +89,10 @@ impl Db {
 
     pub fn blacklist(&self) -> blacklist::Blacklist<'_> {
         blacklist::Blacklist { db: self }
+    }
+
+    pub fn imports(&self) -> imports::Imports<'_> {
+        imports::Imports { db: self }
     }
 
     pub fn invitations(&self) -> invitations::Invitations<'_> {

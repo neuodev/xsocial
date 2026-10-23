@@ -113,6 +113,13 @@
 //! GET    /v1/orgs/<org>/analytics/coverage    its runs and checks by tier (?since=)
 //! GET    /v1/orgs/<org>/analytics/usage       its runs' spending and research (?since=)
 //! POST   /v1/orgs/<org>/researches            record a research one ran
+//!
+//! POST   /v1/orgs/<org>/imports               start or resume one's import from a device
+//! GET    /v1/orgs/<org>/imports/<id>          how far it got                    (its member)
+//! POST   /v1/orgs/<org>/imports/<id>/rows     land a chunk of a table's rows    (its member)
+//! POST   /v1/orgs/<org>/imports/<id>/check    which of a table's rows are missing (its member)
+//! PUT    /v1/orgs/<org>/imports/<id>/settings fill what is not set yet          (its member)
+//! POST   /v1/orgs/<org>/imports/<id>/finish   it is verified: done              (its member)
 //! ```
 
 use worker::Method;
@@ -227,6 +234,13 @@ pub enum Route<'a> {
 
     Analytics { org: &'a str, view: View },
     Research(&'a str),
+
+    StartImport(&'a str),
+    Import { org: &'a str, import: &'a str },
+    ImportRows { org: &'a str, import: &'a str },
+    CheckImport { org: &'a str, import: &'a str },
+    ImportSettings { org: &'a str, import: &'a str },
+    FinishImport { org: &'a str, import: &'a str },
 }
 
 /// Which facts an analytics route serves.
@@ -478,6 +492,23 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             to(&[(Method::Get, Route::Analytics { org, view })])
         }
         ["v1", "orgs", org, "researches"] => to(&[(Method::Post, Route::Research(org))]),
+
+        ["v1", "orgs", org, "imports"] => to(&[(Method::Post, Route::StartImport(org))]),
+        ["v1", "orgs", org, "imports", import] => {
+            to(&[(Method::Get, Route::Import { org, import })])
+        }
+        ["v1", "orgs", org, "imports", import, "rows"] => {
+            to(&[(Method::Post, Route::ImportRows { org, import })])
+        }
+        ["v1", "orgs", org, "imports", import, "check"] => {
+            to(&[(Method::Post, Route::CheckImport { org, import })])
+        }
+        ["v1", "orgs", org, "imports", import, "settings"] => {
+            to(&[(Method::Put, Route::ImportSettings { org, import })])
+        }
+        ["v1", "orgs", org, "imports", import, "finish"] => {
+            to(&[(Method::Post, Route::FinishImport { org, import })])
+        }
         _ => Routed::NotFound,
     }
 }
@@ -1006,6 +1037,47 @@ mod tests {
                 Method::Get,
                 "/v1/orgs/o/publora/connections",
                 Route::PubloraConnections("o"),
+            ),
+            (Method::Post, "/v1/orgs/o/imports", Route::StartImport("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/imports/i",
+                Route::Import {
+                    org: "o",
+                    import: "i",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/imports/i/rows",
+                Route::ImportRows {
+                    org: "o",
+                    import: "i",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/imports/i/check",
+                Route::CheckImport {
+                    org: "o",
+                    import: "i",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/imports/i/settings",
+                Route::ImportSettings {
+                    org: "o",
+                    import: "i",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/imports/i/finish",
+                Route::FinishImport {
+                    org: "o",
+                    import: "i",
+                },
             ),
         ];
 

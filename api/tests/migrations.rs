@@ -116,6 +116,9 @@ fn applies_every_migration_to_an_empty_database() {
         "usage",
         "researches",
         "schedules",
+        "imports",
+        "import_tables",
+        "import_ids",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -1278,4 +1281,72 @@ fn keeps_a_members_time_zone_as_a_name() {
     assert!(set(Some("")).is_err());
     assert!(set(Some("Africa/Cairo")).is_ok());
     assert!(set(None).is_ok(), "none set yet");
+}
+
+// --- imports -------------------------------------------------------------------------------
+
+fn add_import(db: &Connection, id: &str, device: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO imports (id, org_id, member_id, device, status, created_at, updated_at)
+         VALUES (?1, 'acme', 'jane', ?2, 'importing', 1, 1)",
+        params![id, device],
+    )
+}
+
+#[test]
+fn keeps_one_import_per_member_org_and_device() {
+    let db = with_jane_at_acme();
+
+    assert!(add_import(&db, "a", "Jane's Mac").is_ok());
+    assert!(
+        add_import(&db, "b", "Jane's Mac").is_err(),
+        "the same device"
+    );
+    assert!(add_import(&db, "c", "Jane's PC").is_ok());
+    assert!(add_import(&db, "d", "").is_err(), "no device");
+    assert!(
+        db.execute("UPDATE imports SET status = 'done' WHERE id = 'a'", [])
+            .is_err(),
+        "done, with no time"
+    );
+    assert!(
+        db.execute(
+            "UPDATE imports SET status = 'done', finished_at = 2 WHERE id = 'a'",
+            []
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn records_a_row_mapped_or_left_out_with_why_and_forgets_it_with_its_import() {
+    let db = with_jane_at_acme();
+    add_import(&db, "i", "Jane's Mac").unwrap();
+    let record = |local: &str, remote: Option<&str>, reason: Option<&str>| {
+        db.execute(
+            "INSERT INTO import_ids (import_id, name, local_id, remote_id, reason)
+             VALUES ('i', 'leads', ?1, ?2, ?3)",
+            params![local, remote, reason],
+        )
+    };
+    let progress = |name: &str| {
+        db.execute(
+            "INSERT INTO import_tables (import_id, name, last, sent, updated_at)
+             VALUES ('i', ?1, 'x', 1, 1)",
+            [name],
+        )
+    };
+
+    assert!(record("a", Some("org-lead"), None).is_ok());
+    assert!(record("b", None, Some("not a LinkedIn profile")).is_ok());
+    assert!(record("c", None, None).is_err(), "neither");
+    assert!(record("d", Some("x"), Some("why")).is_err(), "both");
+    assert!(progress("activity-tags").is_ok());
+    assert!(progress("activity_tags").is_err(), "kebab-case");
+
+    db.execute("DELETE FROM members WHERE user_id = 'jane'", [])
+        .unwrap();
+    for table in ["imports", "import_tables", "import_ids"] {
+        assert_eq!(count(&db, table), 0, "{table}");
+    }
 }

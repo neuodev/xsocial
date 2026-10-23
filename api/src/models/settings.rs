@@ -205,6 +205,31 @@ impl Settings<'_> {
         Ok(())
     }
 
+    /// Whether `org`'s settings were ever changed, so an import fills them only while they are
+    /// all still the defaults.
+    pub async fn org_changed(&self, org: &str) -> worker::Result<bool> {
+        self.exists(
+            "SELECT 1 AS found FROM org_settings WHERE org_id = ?1",
+            &[D1Type::Text(org)],
+        )
+        .await
+    }
+
+    /// Whether `member`'s settings in `org` were ever changed, likewise.
+    pub async fn member_changed(&self, org: &str, member: &str) -> worker::Result<bool> {
+        self.exists(
+            "SELECT 1 AS found FROM member_settings WHERE org_id = ?1 AND member_id = ?2",
+            &[D1Type::Text(org), D1Type::Text(member)],
+        )
+        .await
+    }
+
+    /// Whether `sql` finds a row.
+    async fn exists(&self, sql: &str, values: &[D1Type<'_>]) -> worker::Result<bool> {
+        let found: Option<serde_json::Value> = self.db.statement(sql, values)?.first(None).await?;
+        Ok(found.is_some())
+    }
+
     /// `member`'s settings in `org`: their defaults until one changes.
     pub async fn member(&self, org: &str, member: &str) -> worker::Result<MemberSettings> {
         let row: Option<MemberRow> = self
