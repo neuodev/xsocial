@@ -14,6 +14,11 @@
 //! The user's folders are only ever read: the app writes nothing in them, and the AI engine only
 //! gets tools that read. What the user uploads is copied into the app's own folder instead.
 //!
+//! The uploads and the saved pages are the member's on the API (remote/knowledge.rs), for each
+//! of their desktops: the app's own folder mirrors them ([`Knowledge::sync`], before the AI
+//! engine reads it), and an upload or a link goes to the API as it is written here. The user's
+//! folders are this device's alone.
+//!
 //! Files rather than a search index: the AI engine searches them itself (Grep, Glob) and reads
 //! what fits (Read, which also reads PDFs), so there is nothing to embed or keep in sync, and a
 //! file the user edits in their folder is read as it is now.
@@ -24,15 +29,17 @@
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use crate::db::{Database, new_id};
+use crate::db::Database;
 use crate::models::links::Link;
 use crate::prompt::{Section, render, section};
+use crate::remote::Remote;
+use crate::remote::knowledge::Fetched;
 
 /// The kinds of file the AI engine reads well: text, and PDFs, which Claude Code reads page by
 /// page. Uploads must be one of them, and only they are listed from the user's folder.
@@ -64,6 +71,8 @@ pub enum Error {
     Refused(String),
     Io(io::Error),
     Database(rusqlite::Error),
+    /// The API could not be asked, or refused, in its words.
+    Api(String),
 }
 
 impl fmt::Display for Error {
@@ -72,6 +81,7 @@ impl fmt::Display for Error {
             Self::Refused(reason) => f.write_str(reason),
             Self::Io(error) => write!(f, "could not read or write the file: {error}"),
             Self::Database(error) => write!(f, "the database failed: {error}"),
+            Self::Api(error) => f.write_str(error),
         }
     }
 }
@@ -159,10 +169,18 @@ impl Summary {
     }
 }
 
+impl From<crate::state::Error> for Error {
+    fn from(error: crate::state::Error) -> Self {
+        Self::Api(error.0)
+    }
+}
+
 /// The app's knowledge folder and what the user keeps in it.
 pub struct Knowledge {
     db: Arc<Database>,
     root: PathBuf,
+    /// The member's links, as the API last listed them ([`Knowledge::sync`]).
+    links: Mutex<Vec<Link>>,
 }
 
 impl Knowledge {
@@ -170,7 +188,11 @@ impl Knowledge {
     pub fn open(db: Arc<Database>, root: PathBuf) -> io::Result<Self> {
         std::fs::create_dir_all(root.join("files"))?;
         std::fs::create_dir_all(root.join("links"))?;
-        Ok(Self { db, root })
+        Ok(Self {
+            db,
+            root,
+            links: Mutex::new(Vec::new()),
+        })
     }
 
     /// The app's knowledge folder, where the AI engine runs, so it may read what is in it.
@@ -209,10 +231,10 @@ impl Knowledge {
             })
             .collect();
         Ok(View {
-            instructions: self.db.settings().instructions()?,
+            instructions: None,
             folders,
             files: self.files()?,
-            links: self.db.links().list()?,
+            links: self.links(),
         })
     }
 
@@ -232,7 +254,7 @@ impl Knowledge {
             .collect();
         Ok(Summary {
             files: self.files()?.into_iter().map(|file| file.name).collect(),
-            links: self.db.links().list()?,
+            links: self.links(),
             folders,
         })
     }
@@ -310,13 +332,6 @@ impl Knowledge {
         Ok(files)
     }
 
-    /// Copies a file from the user's disk into the uploads, under its own name; see
-    /// [`check_upload`] and [`add_file`](Self::add_file).
-    pub fn upload(&self, path: &Path) -> Result<File, Error> {
-        let name = check_upload(path)?;
-        self.add_file(name, &std::fs::read(path)?)
-    }
-
     /// Saves a file in the uploads under `name`, or "name (2).ext" when that is taken, and
     /// returns it. Refused unless it is a kind the AI engine reads ([`READABLE`]), at most 10 MB,
     /// with a plain file name.
@@ -345,52 +360,155 @@ impl Knowledge {
         }
     }
 
-    /// Fetches the page at `url` and saves it for the AI engine to read. A link given before is
-    /// fetched again, in place.
-    pub async fn add_link(&self, url: &str) -> Result<Link, Error> {
-        let url = web_url(url)?;
-        let id = match self.db.links().find(url.as_str())? {
-            Some(link) => link.id,
-            None => new_id(),
+    /// The member's links, as the API last listed them, the latest first.
+    pub fn links(&self) -> Vec<Link> {
+        self.links
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Mirrors the member's uploads and saved pages on the API into the app's folder: what is
+    /// new or changed (by its size) is downloaded, what is no longer there deleted, and the links
+    /// kept for the prompt.
+    pub async fn sync(&self, remote: &Remote) -> Result<(), Error> {
+        let kept = remote.knowledge().await?;
+        let local = self.files()?;
+        for file in &kept.files {
+            let Some(name) = plain_name(&file.name) else {
+                continue;
+            };
+            let same = local
+                .iter()
+                .any(|known| known.name == name && known.size == file.bytes);
+            if !same && let Some(bytes) = remote.file(name).await? {
+                std::fs::write(self.files_dir().join(name), bytes)?;
+            }
+        }
+        for gone in local
+            .iter()
+            .filter(|known| !kept.files.iter().any(|file| file.name == known.name))
+        {
+            let _ = std::fs::remove_file(self.files_dir().join(&gone.name));
+        }
+        for link in &kept.links {
+            let path = self.links_dir().join(&link.file);
+            if plain_name(&link.file).is_some()
+                && !path.exists()
+                && let Some(bytes) = remote.link_body(&link.id).await?
+            {
+                std::fs::write(path, bytes)?;
+            }
+        }
+        for entry in std::fs::read_dir(self.links_dir())? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let kept_it = kept
+                .links
+                .iter()
+                .any(|link| name.to_str() == Some(link.file.as_str()));
+            if !kept_it {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+        *self
+            .links
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = kept.links;
+        Ok(())
+    }
+
+    /// Uploads a file of the user's disk to the API, under its own name, or "name (2).ext" when
+    /// that is taken, and keeps it in the app's folder; see [`check_upload`].
+    pub async fn upload_to(&self, remote: &Remote, path: &Path) -> Result<File, Error> {
+        let name = check_upload(path)?;
+        self.add_file_to(remote, name, &std::fs::read(path)?).await
+    }
+
+    /// Saves a file under `name` (or "name (2).ext") on the API and in the app's folder, as
+    /// [`Self::add_file`] checks it.
+    pub async fn add_file_to(
+        &self,
+        remote: &Remote,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<File, Error> {
+        let file = self.add_file(name, bytes)?;
+        if let Err(error) = remote.put_file(&file.name, bytes).await {
+            let _ = std::fs::remove_file(self.files_dir().join(&file.name));
+            return Err(error.into());
+        }
+        Ok(file)
+    }
+
+    /// Deletes an uploaded file, on the API and here; false when there was none of that name.
+    pub async fn remove_file_from(&self, remote: &Remote, name: &str) -> Result<bool, Error> {
+        let Some(name) = plain_name(name) else {
+            return Ok(false);
         };
-        self.save_link(&id, url.as_str()).await
+        let removed = remote.remove_file(name).await?;
+        self.remove_file(name)?;
+        Ok(removed)
+    }
+
+    /// Fetches the page at `url` and saves it for the AI engine to read, on the API and here. A
+    /// link given before is fetched again, in place.
+    pub async fn add_link(&self, remote: &Remote, url: &str) -> Result<Link, Error> {
+        let url = web_url(url)?;
+        self.save_link(remote, url.as_str()).await
     }
 
     /// Fetches a link's page again, replacing what was saved. `None` for an unknown id. A page
     /// that can no longer be fetched keeps what was saved before.
-    pub async fn refresh_link(&self, id: &str) -> Result<Option<Link>, Error> {
-        let Some(link) = self.db.links().get(id)? else {
+    pub async fn refresh_link(&self, remote: &Remote, id: &str) -> Result<Option<Link>, Error> {
+        let links = remote.knowledge().await?.links;
+        let Some(link) = links.into_iter().find(|link| link.id == id) else {
             return Ok(None);
         };
-        self.save_link(&link.id, &link.url).await.map(Some)
+        self.save_link(remote, &link.url).await.map(Some)
     }
 
-    /// Forgets a link and deletes its saved page; false for an unknown id.
-    pub fn remove_link(&self, id: &str) -> Result<bool, Error> {
-        let Some(link) = self.db.links().get(id)? else {
+    /// Forgets a link and deletes its saved page, on the API and here; false for an unknown id.
+    pub async fn remove_link(&self, remote: &Remote, id: &str) -> Result<bool, Error> {
+        let file = self
+            .links()
+            .into_iter()
+            .find(|link| link.id == id)
+            .map(|link| link.file);
+        if !remote.remove_link(id).await? {
             return Ok(false);
-        };
-        self.db.links().remove(&link.id)?;
-        let _ = std::fs::remove_file(self.links_dir().join(&link.file));
+        }
+        if let Some(file) = file.as_deref().and_then(plain_name) {
+            let _ = std::fs::remove_file(self.links_dir().join(file));
+        }
+        self.links
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|link| link.id != id);
         Ok(true)
     }
 
-    // Fetches the page, saves it as "<id>.<extension>", records it, and deletes the file saved
-    // before if its extension differs (a page that became a PDF).
-    async fn save_link(&self, id: &str, url: &str) -> Result<Link, Error> {
+    // Fetches the page, saves it on the API, which names its file "<id>.<extension>", then here,
+    // and keeps the link for the prompt.
+    async fn save_link(&self, remote: &Remote, url: &str) -> Result<Link, Error> {
         let page = fetch(url).await?;
-        let file = format!("{id}.{}", page.extension);
-        std::fs::write(self.links_dir().join(&file), &page.body)?;
-        let before = self.db.links().get(id)?;
-        let link = self
-            .db
-            .links()
-            .save(id, url, page.title.as_deref(), &file)?;
-        if let Some(before) = before
-            && before.file != link.file
-        {
-            let _ = std::fs::remove_file(self.links_dir().join(&before.file));
+        let fetched = Fetched {
+            url,
+            title: page.title.as_deref(),
+            extension: page.extension,
+            fetched_at: crate::db::now(),
+            body: &page.body,
+        };
+        let link = remote.save_link(&fetched).await?;
+        if let Some(file) = plain_name(&link.file) {
+            std::fs::write(self.links_dir().join(file), &page.body)?;
         }
+        let mut links = self
+            .links
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        links.retain(|known| known.id != link.id);
+        links.insert(0, link.clone());
         Ok(link)
     }
 }
@@ -819,6 +937,7 @@ pub fn title(html: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::new_id;
 
     // A fresh app folder under the system's temporary folder, with its knowledge folder and its
     // database.

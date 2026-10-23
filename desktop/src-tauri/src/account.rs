@@ -358,6 +358,11 @@ impl Account {
         self.remote().ok()
     }
 
+    /// What this device is called in the user's sessions, and the chats' (remote/chats.rs).
+    pub fn device(&self) -> &str {
+        &self.device
+    }
+
     /// The API's client.
     pub(crate) fn cloud(&self) -> &Cloud {
         &self.cloud

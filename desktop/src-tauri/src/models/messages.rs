@@ -4,7 +4,7 @@
 
 use rusqlite::{Row, params};
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::db::{Database, new_id, now};
@@ -13,7 +13,7 @@ use crate::models::images::Attached;
 // Who a message is from, and where a tool call stands, shared with the API (packages/core).
 pub use xsocial_core::messages::{Role, ToolStatus};
 
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Message {
     pub id: String,
@@ -40,7 +40,7 @@ pub struct Message {
 }
 
 /// Which page a message carried, as the chat names it.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PageRef {
     /// "Jane Doe | LinkedIn".

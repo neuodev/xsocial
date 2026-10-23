@@ -1063,6 +1063,7 @@ pub async fn write(remote: &Remote, knowledge: &Knowledge, leased: &Leased) -> R
     let notes = remote.notes(&activity.lead_id).await?;
     let past = remote.past(&activity.lead_id, &activity.id, PAST).await?;
     let member = remote.member_settings().await?;
+    knowledge.sync(remote).await.map_err(Error::Knowledge)?;
     let criteria = Criteria {
         levels: remote.org_settings().await?.importance,
         tags: remote.tags().await?,

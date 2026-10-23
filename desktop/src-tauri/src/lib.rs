@@ -310,8 +310,6 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let dir = app.path().app_data_dir()?;
     std::fs::create_dir_all(&dir)?;
     let db = Arc::new(Database::open(dir.join("xsocial.db"))?);
-    // A chat whose answer was cut short says so, rather than waiting for ever.
-    db.messages().answer_interrupted()?;
 
     // Tells the window to fetch again; shared by the monitor and every change made through the
     // window or MCP.

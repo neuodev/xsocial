@@ -1510,6 +1510,7 @@ impl Server {
     ) -> Result<Json<knowledge::File>, String> {
         self.state
             .add_knowledge_file(&args.name, &args.text)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1522,6 +1523,7 @@ impl Server {
         let changed = self
             .state
             .remove_knowledge_file(&args.name)
+            .await
             .map_err(message)?;
         Ok(Json(Changed { changed }))
     }
@@ -1556,7 +1558,7 @@ impl Server {
         &self,
         Parameters(args): Parameters<IdArgs>,
     ) -> Result<Json<Changed>, String> {
-        let changed = self.state.remove_link(&args.id).map_err(message)?;
+        let changed = self.state.remove_link(&args.id).await.map_err(message)?;
         Ok(Json(Changed { changed }))
     }
 
@@ -2394,13 +2396,13 @@ impl Server {
 impl Server {
     #[tool(description = "The chats with the Xsocial agent, the latest written in first.")]
     async fn list_chats(&self) -> Result<Json<Chats>, String> {
-        let chats = self.state.chats().map_err(message)?;
+        let chats = self.state.chats().await.map_err(message)?;
         Ok(Json(Chats { chats }))
     }
 
     #[tool(description = "Starts a new, empty chat with the Xsocial agent.")]
     async fn start_chat(&self) -> Result<Json<Chat>, String> {
-        self.state.start_chat().map(Json).map_err(message)
+        self.state.start_chat().await.map(Json).map_err(message)
     }
 
     #[tool(
@@ -2410,7 +2412,7 @@ impl Server {
         &self,
         Parameters(args): Parameters<ChatArgs>,
     ) -> Result<Json<Opened>, String> {
-        let chat = self.state.chat(&args.chat_id).map_err(message)?;
+        let chat = self.state.chat(&args.chat_id).await.map_err(message)?;
         Ok(Json(Opened { chat }))
     }
 
@@ -2423,6 +2425,7 @@ impl Server {
     ) -> Result<Json<MessageImage>, String> {
         self.state
             .message_image(&args.image_id)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -2454,7 +2457,11 @@ impl Server {
         &self,
         Parameters(args): Parameters<ChatArgs>,
     ) -> Result<Json<Deleted>, String> {
-        let deleted = self.state.delete_chat(&args.chat_id).map_err(message)?;
+        let deleted = self
+            .state
+            .delete_chat(&args.chat_id)
+            .await
+            .map_err(message)?;
         Ok(Json(Deleted { deleted }))
     }
 }
@@ -2582,7 +2589,7 @@ pub async fn serve(server: Server, stream: Box<dyn ipc::Stream>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::tests::{app, cloud_app};
+    use crate::state::tests::cloud_app;
 
     #[test]
     fn instructions_name_the_tool_to_start_with() {
@@ -2661,7 +2668,7 @@ mod tests {
     async fn tools_seen_by(client: &str) -> (Vec<String>, serde_json::Value) {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-        let (state, _) = app();
+        let (state, _) = cloud_app().await;
         let (app_end, client_end) = tokio::io::duplex(256 * 1024);
         tokio::spawn(serve(Server::new(Arc::new(state)), Box::new(app_end)));
         let (from_app, mut to_app) = tokio::io::split(client_end);
@@ -2735,7 +2742,7 @@ mod tests {
 
     #[tokio::test]
     async fn chats_through_the_tools() {
-        let server = Server::new(Arc::new(app().0));
+        let server = Server::new(Arc::new(cloud_app().await.0));
 
         let Json(chat) = server.start_chat().await.unwrap();
         let Json(Chats { chats }) = server.list_chats().await.unwrap();

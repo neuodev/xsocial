@@ -106,6 +106,23 @@
 //! PUT    /v1/orgs/<org>/refs/<id>/note        note a ref
 //! DELETE /v1/orgs/<org>/refs/<id>             forget a ref
 //!
+//! GET    /v1/orgs/<org>/chats                 one's chats
+//! POST   /v1/orgs/<org>/chats                 start one
+//! GET    /v1/orgs/<org>/chats/<id>            one, with its messages             (its member)
+//! DELETE /v1/orgs/<org>/chats/<id>            delete one                         (its member)
+//! PUT    /v1/orgs/<org>/chats/<id>/session    the session a desktop answers it in (its member)
+//! POST   /v1/orgs/<org>/chats/<id>/messages   add a message                      (its member)
+//! POST   /v1/orgs/<org>/chats/<id>/tools      a tool call the agent made         (its member)
+//! PUT    /v1/orgs/<org>/messages/<id>/tool    end a tool call                    (its member)
+//! GET    /v1/orgs/<org>/images/<id>           an image sent with a message       (its member)
+//! GET    /v1/orgs/<org>/knowledge             one's files and links
+//! PUT    /v1/orgs/<org>/files                 upload a file
+//! GET    /v1/orgs/<org>/files                 one, its bytes (?name=)
+//! DELETE /v1/orgs/<org>/files                 forget one (?name=)
+//! POST   /v1/orgs/<org>/links                 save a page linked to
+//! GET    /v1/orgs/<org>/links/<id>/body       its saved page
+//! DELETE /v1/orgs/<org>/links/<id>            forget one
+//!
 //! GET    /v1/orgs/<org>/settings              its settings, its secrets' hints
 //! PUT    /v1/orgs/<org>/settings              change them                        (admins)
 //! PUT    /v1/orgs/<org>/secrets/<name>        set a secret                       (admins)
@@ -153,6 +170,23 @@ pub enum Route<'a> {
     Invite(&'a str),
     Invitations(&'a str),
     Revoke { org: &'a str, invitation: &'a str },
+
+    Chats(&'a str),
+    StartChat(&'a str),
+    Chat { org: &'a str, chat: &'a str },
+    DeleteChat { org: &'a str, chat: &'a str },
+    ChatSession { org: &'a str, chat: &'a str },
+    AddMessage { org: &'a str, chat: &'a str },
+    CallTool { org: &'a str, chat: &'a str },
+    EndTool { org: &'a str, message: &'a str },
+    Image { org: &'a str, image: &'a str },
+    Knowledge(&'a str),
+    PutFile(&'a str),
+    File(&'a str),
+    RemoveFile(&'a str),
+    SaveLink(&'a str),
+    LinkBody { org: &'a str, link: &'a str },
+    RemoveLink { org: &'a str, link: &'a str },
 
     Leads(&'a str),
     AllLeads(&'a str),
@@ -314,6 +348,40 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             to(&[(Method::Delete, Route::Revoke { org, invitation })])
         }
 
+        ["v1", "orgs", org, "chats"] => to(&[
+            (Method::Get, Route::Chats(org)),
+            (Method::Post, Route::StartChat(org)),
+        ]),
+        ["v1", "orgs", org, "chats", chat] => to(&[
+            (Method::Get, Route::Chat { org, chat }),
+            (Method::Delete, Route::DeleteChat { org, chat }),
+        ]),
+        ["v1", "orgs", org, "chats", chat, "session"] => {
+            to(&[(Method::Put, Route::ChatSession { org, chat })])
+        }
+        ["v1", "orgs", org, "chats", chat, "messages"] => {
+            to(&[(Method::Post, Route::AddMessage { org, chat })])
+        }
+        ["v1", "orgs", org, "chats", chat, "tools"] => {
+            to(&[(Method::Post, Route::CallTool { org, chat })])
+        }
+        ["v1", "orgs", org, "messages", message, "tool"] => {
+            to(&[(Method::Put, Route::EndTool { org, message })])
+        }
+        ["v1", "orgs", org, "images", image] => to(&[(Method::Get, Route::Image { org, image })]),
+        ["v1", "orgs", org, "knowledge"] => to(&[(Method::Get, Route::Knowledge(org))]),
+        ["v1", "orgs", org, "files"] => to(&[
+            (Method::Put, Route::PutFile(org)),
+            (Method::Get, Route::File(org)),
+            (Method::Delete, Route::RemoveFile(org)),
+        ]),
+        ["v1", "orgs", org, "links"] => to(&[(Method::Post, Route::SaveLink(org))]),
+        ["v1", "orgs", org, "links", link, "body"] => {
+            to(&[(Method::Get, Route::LinkBody { org, link })])
+        }
+        ["v1", "orgs", org, "links", link] => {
+            to(&[(Method::Delete, Route::RemoveLink { org, link })])
+        }
         ["v1", "orgs", org, "leads"] => to(&[
             (Method::Get, Route::Leads(org)),
             (Method::Post, Route::AddLeads(org)),
@@ -646,6 +714,85 @@ mod tests {
                 Route::Revoke {
                     org: "o",
                     invitation: "i",
+                },
+            ),
+            (Method::Get, "/v1/orgs/o/chats", Route::Chats("o")),
+            (Method::Post, "/v1/orgs/o/chats", Route::StartChat("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/chats/c",
+                Route::Chat {
+                    org: "o",
+                    chat: "c",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/chats/c",
+                Route::DeleteChat {
+                    org: "o",
+                    chat: "c",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/chats/c/session",
+                Route::ChatSession {
+                    org: "o",
+                    chat: "c",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/chats/c/messages",
+                Route::AddMessage {
+                    org: "o",
+                    chat: "c",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/chats/c/tools",
+                Route::CallTool {
+                    org: "o",
+                    chat: "c",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/messages/m/tool",
+                Route::EndTool {
+                    org: "o",
+                    message: "m",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/images/i",
+                Route::Image {
+                    org: "o",
+                    image: "i",
+                },
+            ),
+            (Method::Get, "/v1/orgs/o/knowledge", Route::Knowledge("o")),
+            (Method::Put, "/v1/orgs/o/files", Route::PutFile("o")),
+            (Method::Get, "/v1/orgs/o/files", Route::File("o")),
+            (Method::Delete, "/v1/orgs/o/files", Route::RemoveFile("o")),
+            (Method::Post, "/v1/orgs/o/links", Route::SaveLink("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/links/l/body",
+                Route::LinkBody {
+                    org: "o",
+                    link: "l",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/links/l",
+                Route::RemoveLink {
+                    org: "o",
+                    link: "l",
                 },
             ),
             (Method::Get, "/v1/orgs/o/leads", Route::Leads("o")),

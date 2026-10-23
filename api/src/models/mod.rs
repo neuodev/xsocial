@@ -10,9 +10,11 @@
 
 pub mod activities;
 pub mod blacklist;
+pub mod chats;
 pub mod engagements;
 pub mod imports;
 pub mod invitations;
+pub mod knowledge;
 pub mod leads;
 pub mod members;
 pub mod notes;
@@ -45,6 +47,14 @@ impl Db {
 
     pub fn activities(&self) -> activities::Activities<'_> {
         activities::Activities { db: self }
+    }
+
+    pub fn chats(&self) -> chats::Chats<'_> {
+        chats::Chats { db: self }
+    }
+
+    pub fn knowledge(&self) -> knowledge::Knowledge<'_> {
+        knowledge::Knowledge { db: self }
     }
 
     pub fn engagements(&self) -> engagements::Engagements<'_> {

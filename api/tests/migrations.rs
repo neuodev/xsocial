@@ -134,6 +134,11 @@ fn applies_every_migration_to_an_empty_database() {
         "imports",
         "import_tables",
         "import_ids",
+        "chats",
+        "messages",
+        "message_images",
+        "links",
+        "knowledge_files",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -1417,4 +1422,78 @@ fn records_a_row_mapped_or_left_out_with_why_and_forgets_it_with_its_import() {
     for table in ["imports", "import_tables", "import_ids"] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
+}
+
+// --- chats and knowledge -------------------------------------------------------------------
+
+#[test]
+fn keeps_a_tool_calls_fields_to_tool_messages_and_a_page_whole() {
+    let db = with_jane_at_acme();
+    db.execute(
+        "INSERT INTO chats (id, org_id, member_id, created_at, updated_at)
+         VALUES ('c', 'acme', 'jane', 1, 1)",
+        [],
+    )
+    .unwrap();
+    let message = |id: &str,
+                   role: &str,
+                   input: Option<&str>,
+                   status: Option<&str>,
+                   page: (Option<&str>, Option<&str>)| {
+        db.execute(
+            "INSERT INTO messages (id, org_id, chat_id, role, text, tool_input, tool_status,
+                                   page_title, page_url, created_at)
+             VALUES (?1, 'acme', 'c', ?2, 'Hi', ?3, ?4, ?5, ?6, 1)",
+            params![id, role, input, status, page.0, page.1],
+        )
+    };
+
+    assert!(message("1", "user", None, None, (None, None)).is_ok());
+    assert!(message("2", "tool", Some("{}"), Some("running"), (None, None)).is_ok());
+    assert!(
+        message("3", "tool", None, Some("running"), (None, None)).is_err(),
+        "no input"
+    );
+    assert!(
+        message("4", "user", None, Some("done"), (None, None)).is_err(),
+        "not a tool"
+    );
+    assert!(message("5", "tool", Some("not json"), Some("done"), (None, None)).is_err());
+    assert!(
+        message("6", "user", None, None, (Some("Jane"), None)).is_err(),
+        "half a page"
+    );
+}
+
+#[test]
+fn keeps_a_members_chats_links_and_files_with_their_membership() {
+    let db = with_jane_at_acme();
+    db.execute_batch(
+        "INSERT INTO chats (id, org_id, member_id, created_at, updated_at)
+         VALUES ('c', 'acme', 'jane', 1, 1);
+         INSERT INTO links (id, org_id, member_id, url, file, fetched_at, created_at)
+         VALUES ('l', 'acme', 'jane', 'https://janedoe.com', 'l.md', 1, 1);
+         INSERT INTO knowledge_files (org_id, member_id, name, bytes, updated_at)
+         VALUES ('acme', 'jane', 'cv.pdf', 10, 1);",
+    )
+    .unwrap();
+    let file = |name: &str| {
+        db.execute(
+            "INSERT INTO knowledge_files (org_id, member_id, name, bytes, updated_at)
+             VALUES ('acme', 'jane', ?1, 10, 1)",
+            [name],
+        )
+    };
+    assert!(file("../cv.pdf").is_err());
+    assert!(file(".env").is_err());
+
+    db.execute(
+        "DELETE FROM members WHERE org_id = 'acme' AND user_id = 'jane'",
+        [],
+    )
+    .unwrap();
+
+    assert_eq!(count(&db, "chats"), 0);
+    assert_eq!(count(&db, "links"), 0);
+    assert_eq!(count(&db, "knowledge_files"), 0);
 }

@@ -123,18 +123,18 @@ pub async fn update_note(
 
 #[tauri::command]
 pub async fn chats(state: State<'_, Arc<AppState>>) -> Result<Vec<Chat>> {
-    state.chats()
+    state.chats().await
 }
 
 #[tauri::command]
 pub async fn start_chat(state: State<'_, Arc<AppState>>) -> Result<Chat> {
-    state.start_chat()
+    state.start_chat().await
 }
 
 /// A chat with its messages; null for an unknown id.
 #[tauri::command]
 pub async fn chat(state: State<'_, Arc<AppState>>, id: String) -> Result<Option<ChatView>> {
-    state.chat(&id)
+    state.chat(&id).await
 }
 
 /// Writes in a chat, with the images the user sent, if any; the agent's answer arrives later,
@@ -160,12 +160,12 @@ pub async fn send_message(
 /// An image the user sent with a chat message, for the chat to show.
 #[tauri::command]
 pub async fn message_image(state: State<'_, Arc<AppState>>, id: String) -> Result<MessageImage> {
-    state.message_image(&id)
+    state.message_image(&id).await
 }
 
 #[tauri::command]
 pub async fn delete_chat(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
-    state.delete_chat(&id)
+    state.delete_chat(&id).await
 }
 
 /// Whether Claude Code is installed and signed in, for Settings to say whether proposals can be
@@ -732,12 +732,12 @@ pub async fn choose_knowledge_files(
         .map(|file| file.into_path())
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(|error| Error(format!("could not use those files: {error}")))?;
-    state.upload_knowledge_files(&paths)
+    state.upload_knowledge_files(&paths).await
 }
 
 #[tauri::command]
 pub async fn remove_knowledge_file(state: State<'_, Arc<AppState>>, name: String) -> Result<bool> {
-    state.remove_knowledge_file(&name)
+    state.remove_knowledge_file(&name).await
 }
 
 #[tauri::command]
@@ -752,7 +752,7 @@ pub async fn refresh_link(state: State<'_, Arc<AppState>>, id: String) -> Result
 
 #[tauri::command]
 pub async fn remove_link(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
-    state.remove_link(&id)
+    state.remove_link(&id).await
 }
 
 /// How to connect Claude Desktop to the app's MCP server by hand, for the Settings screen.

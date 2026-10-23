@@ -14,9 +14,7 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use schemars::JsonSchema;
-use serde::Deserialize;
-
-use crate::models::images::Image;
+use serde::{Deserialize, Serialize};
 
 /// The most images one chat message carries.
 pub const MAX_SENT: usize = 10;
@@ -28,7 +26,7 @@ pub const MAX_SENT: usize = 10;
 pub const MAX_SENT_BYTES: usize = 700 * 1024;
 
 /// An image as the window and the extension's panel send it with a chat message.
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Sent {
     /// "image/jpeg", "image/png", "image/gif" or "image/webp".
@@ -47,7 +45,7 @@ pub struct Sent {
 /// | `image/svg+xml` second                  | `Err("image 2 is image/svg+xml: …")`           |
 /// | `"not base64!"` first                   | `Err("image 1 is not valid base64")`           |
 /// | a JPEG of 800 KB third                  | `Err("image 3 is 800 KB; at most 700 KB")`     |
-pub fn receive(sent: Vec<Sent>) -> Result<Vec<(Picture, Image)>, String> {
+pub fn receive(sent: Vec<Sent>) -> Result<Vec<Picture>, String> {
     if sent.len() > MAX_SENT {
         return Err(format!("a message carries at most {MAX_SENT} images"));
     }
@@ -71,22 +69,12 @@ pub fn receive(sent: Vec<Sent>) -> Result<Vec<(Picture, Image)>, String> {
                     MAX_SENT_BYTES / 1024
                 ));
             }
-            let picture = Picture {
+            Ok(Picture {
                 media_type,
                 data: image.data,
-            };
-            let kept = Image {
-                media_type: media_type.to_string(),
-                data: bytes,
-            };
-            Ok((picture, kept))
+            })
         })
         .collect()
-}
-
-/// An image kept with a message, as Claude and MCP take it: its bytes in base64.
-pub fn encode(image: &Image) -> String {
-    STANDARD.encode(&image.data)
 }
 
 /// How long one image may take to download before it is left out.
@@ -164,14 +152,9 @@ mod tests {
         let received =
             receive(vec![sent("image/png", b"png"), sent("image/JPEG", b"jpg")]).unwrap();
 
-        let types: Vec<&str> = received
-            .iter()
-            .map(|(picture, _)| picture.media_type)
-            .collect();
+        let types: Vec<&str> = received.iter().map(|picture| picture.media_type).collect();
         assert_eq!(types, ["image/png", "image/jpeg"]);
-        let (picture, kept) = &received[1];
-        assert_eq!(kept.data, b"jpg");
-        assert_eq!(picture.data, encode(kept));
+        assert_eq!(received[1].data, STANDARD.encode(b"jpg"));
     }
 
     #[test]

@@ -99,6 +99,10 @@ name = "leads"
 harness = false
 
 [[test]]
+name = "chats"
+harness = false
+
+[[test]]
 name = "collection"
 harness = false
 

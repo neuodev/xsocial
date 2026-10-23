@@ -37,7 +37,6 @@ use crate::models::chats::Chat;
 use crate::models::engagements::{
     ByHand, Engagement as Engaged, Source as EngagementSource, comment_id_of, post_id_of,
 };
-use crate::models::images::Image;
 use crate::models::leads::{Lead, Seen, canonical_url};
 use crate::remote::analytics::LeadDay;
 // The entries of a pasted list of profiles, split as the API splits them (packages/core).
@@ -58,6 +57,7 @@ use crate::models::tags::{self, Tag};
 use crate::models::viewings::ProfileView;
 use crate::monitor::{Monitor, NotStarted};
 use crate::page::{self, Kept, Page, Pages};
+use crate::remote::chats::Said;
 use crate::report::{self, Report};
 use crate::research::{self, Plan, Researched};
 use crate::search;
@@ -607,7 +607,7 @@ impl AppState {
         updates: Arc<Updates>,
         account: Arc<Account>,
     ) -> Self {
-        let assistant = Assistant::new(db.clone(), knowledge.clone(), notify.clone());
+        let assistant = Assistant::new(account.clone(), knowledge.clone(), notify.clone());
         Self {
             db,
             monitor,
@@ -1525,7 +1525,9 @@ impl AppState {
     /// Everything the AI engine knows about the user: their instructions, their folders, the
     /// files they uploaded and the links they gave.
     pub async fn knowledge(&self) -> Result<knowledge::View, Error> {
-        let instructions = self.account.remote()?.member_settings().await?.instructions;
+        let remote = self.account.remote()?;
+        self.knowledge.sync(&remote).await?;
+        let instructions = remote.member_settings().await?.instructions;
         Ok(knowledge::View {
             instructions,
             ..self.knowledge.view()?
@@ -1651,29 +1653,45 @@ impl AppState {
     /// Copies files from the user's disk into the app's own knowledge, all or none: a file it
     /// cannot take (a photo, over 10 MB) refuses the lot before any is copied, so trying again
     /// does not copy the rest twice.
-    pub fn upload_knowledge_files(&self, paths: &[PathBuf]) -> Result<Vec<knowledge::File>, Error> {
+    pub async fn upload_knowledge_files(
+        &self,
+        paths: &[PathBuf],
+    ) -> Result<Vec<knowledge::File>, Error> {
         for path in paths {
             knowledge::check_upload(path)?;
         }
-        let files = paths
-            .iter()
-            .map(|path| self.knowledge.upload(path))
-            .collect::<Result<_, _>>();
+        let remote = self.account.remote()?;
+        self.knowledge.sync(&remote).await?;
+        let mut files = Vec::with_capacity(paths.len());
+        for path in paths {
+            let uploaded = self.knowledge.upload_to(&remote, path).await;
+            files.push(uploaded);
+        }
         (self.notify)();
-        Ok(files?)
+        Ok(files.into_iter().collect::<Result<_, _>>()?)
     }
 
-    /// Saves a text file in the app's own knowledge, under `name`, or "name (2).md" when taken.
-    pub fn add_knowledge_file(&self, name: &str, text: &str) -> Result<knowledge::File, Error> {
-        let file = self.knowledge.add_file(name, text.as_bytes())?;
+    /// Saves a text file in the user's knowledge, under `name`, or "name (2).md" when taken.
+    pub async fn add_knowledge_file(
+        &self,
+        name: &str,
+        text: &str,
+    ) -> Result<knowledge::File, Error> {
+        let remote = self.account.remote()?;
+        self.knowledge.sync(&remote).await?;
+        let file = self
+            .knowledge
+            .add_file_to(&remote, name, text.as_bytes())
+            .await?;
         (self.notify)();
         Ok(file)
     }
 
-    /// Deletes an uploaded file from the app's own knowledge; false when there is none of that
+    /// Deletes an uploaded file from the user's knowledge; false when there is none of that
     /// name.
-    pub fn remove_knowledge_file(&self, name: &str) -> Result<bool, Error> {
-        let removed = self.knowledge.remove_file(name)?;
+    pub async fn remove_knowledge_file(&self, name: &str) -> Result<bool, Error> {
+        let remote = self.account.remote()?;
+        let removed = self.knowledge.remove_file_from(&remote, name).await?;
         (self.notify)();
         Ok(removed)
     }
@@ -1681,16 +1699,18 @@ impl AppState {
     /// Fetches a page and saves it for the AI engine to read; a link given before is fetched
     /// again.
     pub async fn add_link(&self, url: &str) -> Result<Link, Error> {
-        let link = self.knowledge.add_link(url).await?;
+        let remote = self.account.remote()?;
+        let link = self.knowledge.add_link(&remote, url).await?;
         (self.notify)();
         Ok(link)
     }
 
     /// Fetches a link's page again; what was saved stays when it can no longer be fetched.
     pub async fn refresh_link(&self, id: &str) -> Result<Link, Error> {
+        let remote = self.account.remote()?;
         let link = self
             .knowledge
-            .refresh_link(id)
+            .refresh_link(&remote, id)
             .await?
             .ok_or_else(|| Error(format!("no link {id}")))?;
         (self.notify)();
@@ -1698,8 +1718,9 @@ impl AppState {
     }
 
     /// Forgets a link and deletes its saved page; false for an unknown id.
-    pub fn remove_link(&self, id: &str) -> Result<bool, Error> {
-        let removed = self.knowledge.remove_link(id)?;
+    pub async fn remove_link(&self, id: &str) -> Result<bool, Error> {
+        let remote = self.account.remote()?;
+        let removed = self.knowledge.remove_link(&remote, id).await?;
         (self.notify)();
         Ok(removed)
     }
@@ -2224,27 +2245,27 @@ impl AppState {
     }
 
     /// The chats with the Xsocial agent, the latest written in first.
-    pub fn chats(&self) -> Result<Vec<Chat>, Error> {
-        Ok(self.db.chats().list()?)
+    pub async fn chats(&self) -> Result<Vec<Chat>, Error> {
+        self.account.remote()?.chats().await
     }
 
     /// Starts a new, empty chat with the Xsocial agent.
-    pub fn start_chat(&self) -> Result<Chat, Error> {
-        let chat = self.db.chats().start()?;
+    pub async fn start_chat(&self) -> Result<Chat, Error> {
+        let chat = self.account.remote()?.start_chat().await?;
         (self.notify)();
         Ok(chat)
     }
 
     /// A chat with its messages, and whether Claude is answering in it now; `None` for an
     /// unknown id.
-    pub fn chat(&self, id: &str) -> Result<Option<ChatView>, Error> {
-        let Some(chat) = self.db.chats().get(id)? else {
+    pub async fn chat(&self, id: &str) -> Result<Option<ChatView>, Error> {
+        let Some(shown) = self.account.remote()?.chat(id).await? else {
             return Ok(None);
         };
         Ok(Some(ChatView {
-            messages: self.db.messages().for_chat(id)?,
+            messages: shown.messages,
             answering: self.assistant.is_answering(id),
-            chat,
+            chat: shown.chat,
         }))
     }
 
@@ -2257,7 +2278,11 @@ impl AppState {
     /// the agent sees them. Refused while the agent is still answering the message before, and
     /// for images Claude cannot take (src/images.rs, `receive`), before anything is kept.
     pub async fn send(&self, chat_id: &str, writing: Writing) -> Result<Message, Error> {
-        if self.db.chats().get(chat_id)?.is_none() {
+        if writing.text.trim().is_empty() {
+            return Err(Error("write something to send".to_string()));
+        }
+        let remote = self.account.remote()?;
+        if remote.chat(chat_id).await?.is_none() {
             return Err(Error(format!("no chat with id {chat_id}")));
         }
         if self.assistant.is_answering(chat_id) {
@@ -2267,33 +2292,34 @@ impl AppState {
             Some(id) => Some(self.proposal_context(id).await?),
             None => None,
         };
-        let (pictures, kept): (Vec<Picture>, Vec<Image>) = images::receive(writing.images)
-            .map_err(Error)?
-            .into_iter()
-            .unzip();
-        let Some(mut message) = self.db.messages().add_with(
-            chat_id,
-            Role::User,
-            &writing.text,
-            writing.proposal_id.as_deref(),
-        )?
-        else {
-            return Err(Error("write something to send".to_string()));
-        };
-        message.images = self.db.images().add(&message.id, &kept)?;
-        let mention = match writing.page {
+        let pictures: Vec<Picture> = images::receive(writing.images).map_err(Error)?;
+        // As the API keeps them: each in its type's usual name ("image/jpeg").
+        let sent: Vec<Sent> = pictures
+            .iter()
+            .map(|picture| Sent {
+                media_type: picture.media_type.to_string(),
+                data: picture.data.clone(),
+            })
+            .collect();
+        let (page, mention) = match writing.page {
             Some(page) => {
                 let kept = self.pages.keep(page);
                 let named = PageRef {
                     title: kept.title.clone(),
                     url: kept.url.clone(),
                 };
-                self.db.messages().refer(&message.id, &named)?;
-                message.page = Some(named);
-                Some(page::mention(&kept))
+                (Some(named), Some(page::mention(&kept)))
             }
-            None => None,
+            None => (None, None),
         };
+        let said = Said {
+            role: Role::User,
+            text: &writing.text,
+            proposal: writing.proposal_id.as_deref(),
+            page: page.as_ref(),
+            images: &sent,
+        };
+        let message = remote.say(chat_id, &said).await?;
         let prompt = [Some(message.text.clone()), context, mention]
             .into_iter()
             .flatten()
@@ -2308,14 +2334,15 @@ impl AppState {
 
     /// An image the user sent with a chat message, for the chat to show: its type and its bytes
     /// in base64. Refused for an unknown id.
-    pub fn message_image(&self, id: &str) -> Result<MessageImage, Error> {
+    pub async fn message_image(&self, id: &str) -> Result<MessageImage, Error> {
         let image = self
-            .db
-            .images()
-            .get(id)?
+            .account
+            .remote()?
+            .image(id)
+            .await?
             .ok_or_else(|| Error(format!("no image with id {id}")))?;
         Ok(MessageImage {
-            data: images::encode(&image),
+            data: image.data,
             media_type: image.media_type,
         })
     }
@@ -2359,8 +2386,8 @@ impl AppState {
     }
 
     /// Deletes a chat and its messages. False for an unknown id.
-    pub fn delete_chat(&self, id: &str) -> Result<bool, Error> {
-        let deleted = self.db.chats().delete(id)?;
+    pub async fn delete_chat(&self, id: &str) -> Result<bool, Error> {
+        let deleted = self.account.remote()?.delete_chat(id).await?;
         (self.notify)();
         Ok(deleted)
     }
@@ -2730,6 +2757,24 @@ pub mod tests {
         assert!(app.run_details("nope").await.unwrap().is_none());
     }
 
+    // A file written on one desktop is on the member's others once they look: their knowledge
+    // folders mirror the API's; one removed there goes from the other's too.
+    #[tokio::test]
+    async fn mirrors_the_users_knowledge_on_every_desktop() {
+        let (app, _) = cloud_app().await;
+        let file = app.add_knowledge_file("bio.md", "# Jane").await.unwrap();
+        let other = knowledge(Arc::new(Database::open_in_memory().unwrap()));
+        let remote = app.account.remote().unwrap();
+
+        other.sync(&remote).await.unwrap();
+        let mirrored = std::fs::read_to_string(other.root().join("files/bio.md")).unwrap();
+        app.remove_knowledge_file(&file.name).await.unwrap();
+        other.sync(&remote).await.unwrap();
+
+        assert_eq!(mirrored, "# Jane");
+        assert!(!other.root().join("files/bio.md").exists());
+    }
+
     #[tokio::test]
     async fn uploads_all_the_files_or_none() {
         let (app, _) = cloud_app().await;
@@ -2739,8 +2784,13 @@ pub mod tests {
             std::fs::write(disk.join(name), "…").unwrap();
         }
 
-        let refused = app.upload_knowledge_files(&[disk.join("bio.md"), disk.join("photo.png")]);
-        let uploaded = app.upload_knowledge_files(&[disk.join("bio.md")]).unwrap();
+        let refused = app
+            .upload_knowledge_files(&[disk.join("bio.md"), disk.join("photo.png")])
+            .await;
+        let uploaded = app
+            .upload_knowledge_files(&[disk.join("bio.md")])
+            .await
+            .unwrap();
 
         assert!(refused.unwrap_err().0.contains("not photo.png"));
         assert_eq!(uploaded.len(), 1);
@@ -3656,14 +3706,14 @@ pub mod tests {
 
     #[tokio::test]
     async fn opens_an_empty_chat_and_refuses_what_cannot_be_sent() {
-        let (app, _) = app();
-        let chat = app.start_chat().unwrap();
+        let (app, _) = cloud_app().await;
+        let chat = app.start_chat().await.unwrap();
 
-        let view = app.chat(&chat.id).unwrap().unwrap();
+        let view = app.chat(&chat.id).await.unwrap().unwrap();
 
         assert!(view.messages.is_empty());
         assert!(!view.answering);
-        assert_eq!(app.chats().unwrap().len(), 1);
+        assert_eq!(app.chats().await.unwrap().len(), 1);
         let writing = |text: &str| Writing {
             text: text.to_string(),
             ..Writing::default()
@@ -3693,15 +3743,25 @@ pub mod tests {
                 .0
                 .contains("svg")
         );
-        assert!(app.chat(&chat.id).unwrap().unwrap().messages.is_empty());
-        assert!(app.message_image("nope").is_err());
+        assert!(
+            app.chat(&chat.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .messages
+                .is_empty()
+        );
+        assert!(app.message_image("nope").await.is_err());
         assert!(
             app.page("nope")
                 .unwrap_err()
                 .0
                 .starts_with("no page with id nope")
         );
-        assert!(app.delete_chat(&chat.id).unwrap());
-        assert_eq!(app.chat(&chat.id).unwrap().map(|view| view.chat), None);
+        assert!(app.delete_chat(&chat.id).await.unwrap());
+        assert_eq!(
+            app.chat(&chat.id).await.unwrap().map(|view| view.chat),
+            None
+        );
     }
 }

@@ -9,8 +9,10 @@
 //! window then shows the user signed out.
 
 pub mod analytics;
+pub mod chats;
 pub mod collection;
 pub mod engagements;
+pub mod knowledge;
 pub mod leads;
 pub mod notes;
 pub mod proposals;

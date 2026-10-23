@@ -12,12 +12,14 @@ use crate::routes::{Route, Routed, View};
 mod accounts;
 mod analytics;
 mod auth;
+mod chats;
 mod cipher;
 mod collection;
 mod email;
 mod engagements;
 mod http;
 mod imports;
+mod knowledge;
 mod leads;
 mod models;
 mod notes;
@@ -141,6 +143,22 @@ async fn answer(
         Route::Invitations(org) => orgs::invitations(org, request, call).await,
         Route::Revoke { org, invitation } => orgs::revoke(org, invitation, request, call).await,
 
+        Route::Chats(org) => chats::list(org, request, call).await,
+        Route::StartChat(org) => chats::start(org, request, call).await,
+        Route::Chat { org, chat } => chats::show(org, chat, request, call).await,
+        Route::DeleteChat { org, chat } => chats::delete(org, chat, request, call).await,
+        Route::ChatSession { org, chat } => chats::set_session(org, chat, request, call).await,
+        Route::AddMessage { org, chat } => chats::add(org, chat, request, call).await,
+        Route::CallTool { org, chat } => chats::call_tool(org, chat, request, call).await,
+        Route::EndTool { org, message } => chats::end_tool(org, message, request, call).await,
+        Route::Image { org, image } => chats::image(org, image, request, call).await,
+        Route::Knowledge(org) => knowledge::show(org, request, call).await,
+        Route::PutFile(org) => knowledge::put_file(org, request, call).await,
+        Route::File(org) => knowledge::file(org, request, call).await,
+        Route::RemoveFile(org) => knowledge::remove_file(org, request, call).await,
+        Route::SaveLink(org) => knowledge::save_link(org, request, call).await,
+        Route::LinkBody { org, link } => knowledge::link_body(org, link, request, call).await,
+        Route::RemoveLink { org, link } => knowledge::remove_link(org, link, request, call).await,
         Route::Leads(org) => leads::list(org, request, call).await,
         Route::AllLeads(org) => leads::all(org, request, call).await,
         Route::AddLeads(org) => leads::add(org, request, call).await,
