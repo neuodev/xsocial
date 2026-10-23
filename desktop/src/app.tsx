@@ -9,7 +9,7 @@ import { Analytics } from "@/components/analytics/analytics";
 import { Activity } from "@/components/feed/feed";
 import { Header, type Tab } from "@/components/header";
 import { Leads } from "@/components/leads/leads";
-import { current } from "@/components/org/org";
+import { current, orgOf } from "@/components/org/org";
 import { Refs } from "@/components/refs/refs";
 import { Runs } from "@/components/runs/runs";
 import { Schedules } from "@/components/schedules/schedules";
@@ -126,7 +126,7 @@ function Screen({
 	onAccountRetry: () => void;
 }) {
 	if (tab === "schedules") return <Schedules status={status} />;
-	if (tab === "leads") return <Leads />;
+	if (tab === "leads") return <Leads org={orgOf(account)} />;
 	if (tab === "refs") return <Refs />;
 	if (tab === "runs") return <Runs status={status} />;
 	if (tab === "analytics") return <Analytics />;

@@ -7,21 +7,32 @@ import { Field } from "@/components/account/field";
 // The longest org name the server takes (api/src/orgs.rs).
 const MAX_NAME = 100;
 
+// How many digits an invitation code has (api/src/secrets.rs, `code`).
+const CODE_DIGITS = 5;
+
+// Both buttons are as wide, so the two fields line up whatever their words.
+const BUTTON = "w-24 justify-center";
+
 // Joining an org with the invitation code an admin of it sent, or creating one, which the user
-// becomes the admin of. Either way this device works in it from then on.
+// becomes the admin of; in the dialog the org switcher opens (switcher.tsx). Either way this
+// device works in it from then on, and `onDone` closes the dialog.
 //
-//   Invitation code  [                    ] (Join)
-//   Org name         [Acme                ] (Create)
-export function JoinOrCreate() {
+//   Invitation code
+//   [04821                     ]  (  Join  )
+//   ─────────────── or ───────────────
+//   Name of your new org
+//   [Acme                      ]  ( Create )
+export function JoinOrCreate({ onDone }: { onDone: () => void }) {
 	return (
-		<div className="flex flex-col gap-3">
-			<Join />
-			<Create />
+		<div className="flex flex-col gap-4">
+			<Join onDone={onDone} />
+			<Or />
+			<Create label="Name of your new org" onDone={onDone} />
 		</div>
 	);
 }
 
-function Join() {
+function Join({ onDone }: { onDone: () => void }) {
 	const [code, setCode] = useState("");
 	const [busy, setBusy] = useState(false);
 
@@ -30,7 +41,9 @@ function Join() {
 		setBusy(true);
 		const joined = await attempt(() => api.joinOrg(code.trim()));
 		setBusy(false);
-		if (joined) setCode("");
+		if (!joined) return;
+		setCode("");
+		onDone();
 	}
 
 	return (
@@ -40,23 +53,43 @@ function Join() {
 					label="Invitation code"
 					autoComplete="off"
 					spellCheck={false}
+					inputMode="numeric"
+					maxLength={CODE_DIGITS}
 					mono
 					value={code}
 					onChange={setCode}
-					placeholder="The code an admin sent you"
+					placeholder="04821"
 				/>
 			</div>
-			<Button variant="ghost" type="submit" disabled={code.trim() === ""} busy={busy}>
+			<Button
+				variant="ghost"
+				type="submit"
+				disabled={code.trim() === ""}
+				busy={busy}
+				className={BUTTON}
+			>
 				Join
 			</Button>
 		</form>
 	);
 }
 
-// Creating an org, which the user becomes the admin of.
+// A hairline on either side of "or", between joining and creating.
+function Or() {
+	return (
+		<div className="flex items-center gap-3 text-body-sm text-mute">
+			<span className="h-px flex-1 bg-hairline" />
+			or
+			<span className="h-px flex-1 bg-hairline" />
+		</div>
+	);
+}
+
+// Creating an org, which the user becomes the admin of; `onDone` once it is made. Also the only
+// way in for someone in no org yet (account/door.tsx).
 //
 //   Org name  [Acme                ] (Create)
-export function Create({ label = "Or create an org" }: { label?: string }) {
+export function Create({ label, onDone }: { label: string; onDone?: () => void }) {
 	const [name, setName] = useState("");
 	const [busy, setBusy] = useState(false);
 
@@ -65,7 +98,9 @@ export function Create({ label = "Or create an org" }: { label?: string }) {
 		setBusy(true);
 		const created = await attempt(() => api.createOrg(name));
 		setBusy(false);
-		if (created) setName("");
+		if (!created) return;
+		setName("");
+		onDone?.();
 	}
 
 	return (
@@ -77,10 +112,16 @@ export function Create({ label = "Or create an org" }: { label?: string }) {
 					maxLength={MAX_NAME}
 					value={name}
 					onChange={setName}
-					placeholder="Its name, e.g. Acme"
+					placeholder="Acme"
 				/>
 			</div>
-			<Button variant="ghost" type="submit" disabled={name.trim() === ""} busy={busy}>
+			<Button
+				variant="ghost"
+				type="submit"
+				disabled={name.trim() === ""}
+				busy={busy}
+				className={BUTTON}
+			>
 				Create
 			</Button>
 		</form>

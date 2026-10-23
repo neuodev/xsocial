@@ -34,7 +34,6 @@ export function Advanced({ status, onChanged }: { status: Loaded<Status>; onChan
 		<Card
 			title="Advanced"
 			help="Features for looking under the hood, hidden until you turn them on."
-			keywords={["Show advanced features", ...FEATURES.map((feature) => feature.name)]}
 		>
 			<div className="flex items-center gap-3">
 				<p className="flex-1 text-label-sm text-ink">Show advanced features</p>

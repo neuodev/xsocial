@@ -2,10 +2,20 @@ import { Avatar, Button, IconButton, More, Page, Pill, Skeleton } from "@xsocial
 import { ExternalLink, NotebookPen, Search, Trash2 } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
-import { type Added, api, attempt, type Lead, type LeadCounts, type LeadsQuery } from "@/api";
+import {
+	type Added,
+	api,
+	attempt,
+	type Lead,
+	type LeadCounts,
+	type LeadsQuery,
+	type Member,
+	type Org,
+} from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { allToggled, pickedAmong, toggled } from "@/components/leads/filter";
 import { LeadNotes } from "@/components/leads/notes";
+import { AssignTo, Owner } from "@/components/leads/owner";
 import {
 	ALL,
 	bandTabs,
@@ -38,7 +48,12 @@ const SETTLE_MS = 300;
 // A lead's name opens their profile (profile/profile.tsx) in the screen's place. The list stays
 // mounted beneath it, only hidden, so Back finds it as it was left: the same search, tab, pages
 // loaded and selection, scrolled back to where it was.
-export function Leads() {
+//
+// Each lead shows who owns them (owner.tsx); an admin gives the picked leads to a member at once.
+// `org` is null while the server is out of reach and the org unknown: no owners show then.
+export function Leads({ org }: { org: Org | null }) {
+	const [members] = useCommand(() => membersOf(org), org === null ? "" : org.id);
+	const team: Team = { org, members };
 	const [text, setText] = useState("");
 	const [tab, setTab] = useState<Tab>(ALL);
 	const [opened, setOpened] = useState<string | null>(null);
@@ -74,7 +89,14 @@ export function Leads() {
 					<div className="flex flex-col gap-3">
 						<SearchBox text={text} onChange={setText} />
 						<Tabs counts={counts} open={tab} onOpen={setTab} />
-						<LeadList key={key} leads={leads} query={query} onOpen={open} onMore={more} />
+						<LeadList
+							key={key}
+							leads={leads}
+							query={query}
+							team={team}
+							onOpen={open}
+							onMore={more}
+						/>
 					</div>
 				</Page>
 			</div>
@@ -224,36 +246,49 @@ function Rejected({ rejected }: { rejected: string[] }) {
 	return <span className="text-error"> Not a LinkedIn profile: {rejected.join(", ")}</span>;
 }
 
+// The org the leads are in, with the user's role in it (null while unknown), and its members, who
+// own the leads.
+type Team = { org: Org | null; members: Loaded<Member[]> };
+
+// The org's members; none while the org is unknown.
+async function membersOf(org: Org | null): Promise<Member[]> {
+	if (org === null) return [];
+	return api.orgMembers(org.id);
+}
+
 type LeadListProps = {
 	leads: Loaded<Pages<Lead>>;
 	query: LeadsQuery;
+	team: Team;
 	onOpen: (leadId: string) => void;
 	onMore: (cursor: string) => void;
 };
 
 // The list's state, then the list; an empty tab says what it would hold. Keyed by the search and
 // tab, so a new one starts the list afresh, nothing picked.
-function LeadList({ leads, query, onOpen, onMore }: LeadListProps) {
+function LeadList({ leads, query, team, onOpen, onMore }: LeadListProps) {
 	if (leads.state === "loading") return <ListSkeleton />;
 	if (leads.state === "failed") return <Unavailable what="the leads" />;
 	if (leads.data.total === 0) return <None text={noneText(query.search, query)} />;
-	return <Monitored leads={leads.data} query={query} onOpen={onOpen} onMore={onMore} />;
+	return <Monitored leads={leads.data} query={query} team={team} onOpen={onOpen} onMore={onMore} />;
 }
 
 type MonitoredProps = {
 	leads: Pages<Lead>;
 	query: LeadsQuery;
+	team: Team;
 	onOpen: (leadId: string) => void;
 	onMore: (cursor: string) => void;
 };
 
 // The leads matching the search and tab, loaded so far, with a selection to remove several at
-// once, and the next page's skeleton at the end, which asks for it as it scrolls near (More).
+// once, or for an admin to give to a member, and the next page's skeleton at the end, which asks
+// for it as it scrolls near (More).
 //
-// The selection holds ids; the toolbar counts and removes only the picked leads loaded
-// (filter.ts), so a lead is never removed out of sight. Once removed, the app says so and the
-// list loads again without them.
-function Monitored({ leads, query, onOpen, onMore }: MonitoredProps) {
+// The selection holds ids; the toolbar counts, removes and assigns only the picked leads loaded
+// (filter.ts), so a lead never changes out of sight. Once removed or assigned, the app says so
+// and the list loads again; the leads assigned stay picked, the removed do not.
+function Monitored({ leads, query, team, onOpen, onMore }: MonitoredProps) {
 	const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
 	const shown = leads.items;
 	const picked = pickedAmong(shown, selected);
@@ -263,19 +298,27 @@ function Monitored({ leads, query, onOpen, onMore }: MonitoredProps) {
 		setSelected((now) => new Set([...now].filter((id) => !ids.includes(id))));
 	}
 
+	async function assign(owner: string) {
+		const ids = picked.map((lead) => lead.id);
+		await attempt(() => api.assignLeads({ ids, owner }));
+	}
+
 	return (
 		<div className="rounded-md border border-hairline bg-canvas-elevated">
 			<Toolbar
 				shown={shown}
 				total={leads.total}
 				picked={picked}
+				team={team}
 				onToggleAll={() => setSelected(allToggled(shown, selected))}
 				onRemove={() => remove(picked.map((lead) => lead.id))}
+				onAssign={assign}
 			/>
 			<Rows
 				shown={shown}
 				none={noneText(query.search, query)}
 				selected={selected}
+				members={team.members}
 				onOpen={onOpen}
 				onToggle={(id) => setSelected(toggled(selected, id))}
 				onRemove={(id) => remove([id])}
@@ -316,14 +359,16 @@ type ToolbarProps = {
 	shown: Lead[];
 	total: number | null;
 	picked: Lead[];
+	team: Team;
 	onToggleAll: () => void;
 	onRemove: () => void;
+	onAssign: (owner: string) => void;
 };
 
 // Above the rows: a box picking every lead loaded so far (or none), how many leads match the
 // search, or how many are picked, and, once some are picked, the button that removes them
-// together.
-function Toolbar({ shown, total, picked, onToggleAll, onRemove }: ToolbarProps) {
+// together and, for an admin, the menu that gives them to a member.
+function Toolbar({ shown, total, picked, team, onToggleAll, onRemove, onAssign }: ToolbarProps) {
 	const all = shown.length > 0 && picked.length === shown.length;
 	return (
 		<div className="flex h-12 items-center gap-3 border-b border-hairline px-5">
@@ -336,7 +381,15 @@ function Toolbar({ shown, total, picked, onToggleAll, onRemove }: ToolbarProps) 
 				className="size-4 accent-primary"
 			/>
 			<Count total={total} picked={picked.length} />
-			<RemovePicked picked={picked.length} onRemove={onRemove} />
+			<div className="ms-auto flex items-center gap-2">
+				<AssignTo
+					org={team.org}
+					members={team.members}
+					picked={picked.length}
+					onAssign={onAssign}
+				/>
+				<RemovePicked picked={picked.length} onRemove={onRemove} />
+			</div>
 		</div>
 	);
 }
@@ -360,7 +413,7 @@ function leadsText(leads: number): string {
 function RemovePicked({ picked, onRemove }: { picked: number; onRemove: () => void }) {
 	if (picked === 0) return null;
 	return (
-		<Button variant="ghost" onClick={onRemove} className="ms-auto flex items-center gap-1.5">
+		<Button variant="ghost" onClick={onRemove} className="flex items-center gap-1.5">
 			<Trash2 aria-hidden="true" className="size-4" />
 			Remove {count(picked)}
 		</Button>
@@ -371,13 +424,14 @@ type RowsProps = {
 	shown: Lead[];
 	none: string;
 	selected: ReadonlySet<string>;
+	members: Loaded<Member[]>;
 	onOpen: (id: string) => void;
 	onToggle: (id: string) => void;
 	onRemove: (id: string) => void;
 };
 
 // The leads loaded; `none` once the last of them was removed.
-function Rows({ shown, none, selected, onOpen, onToggle, onRemove }: RowsProps) {
+function Rows({ shown, none, selected, members, onOpen, onToggle, onRemove }: RowsProps) {
 	if (shown.length === 0) return <None text={none} />;
 	return (
 		<ul className="divide-y divide-hairline">
@@ -386,6 +440,7 @@ function Rows({ shown, none, selected, onOpen, onToggle, onRemove }: RowsProps) 
 					key={lead.id}
 					lead={lead}
 					picked={selected.has(lead.id)}
+					members={members}
 					onOpen={() => onOpen(lead.id)}
 					onToggle={() => onToggle(lead.id)}
 					onRemove={() => onRemove(lead.id)}
@@ -402,16 +457,17 @@ function None({ text }: { text: string }) {
 type LeadRowProps = {
 	lead: Lead;
 	picked: boolean;
+	members: Loaded<Member[]>;
 	onOpen: () => void;
 	onToggle: () => void;
 	onRemove: () => void;
 };
 
-// A lead with a box to pick them, their name, which opens their profile page, and three icon
-// buttons: their LinkedIn profile, their notes (what the user taught Claude about engaging with
-// them, notes.tsx) and removing them alone. Removing keeps their history, so adding them back
-// later does not show old activity as new.
-function LeadRow({ lead, picked, onOpen, onToggle, onRemove }: LeadRowProps) {
+// A lead with a box to pick them, their name, which opens their profile page, who owns them
+// (owner.tsx), and three icon buttons: their LinkedIn profile, their notes (what the user taught
+// Claude about engaging with them, notes.tsx) and removing them alone. Removing keeps their
+// history, so adding them back later does not show old activity as new.
+function LeadRow({ lead, picked, members, onOpen, onToggle, onRemove }: LeadRowProps) {
 	const [notes, setNotes] = useState(false);
 	const name = leadLabel(lead);
 
@@ -439,6 +495,7 @@ function LeadRow({ lead, picked, onOpen, onToggle, onRemove }: LeadRowProps) {
 				<span className="ms-auto shrink-0 text-body-sm text-mute">
 					Added {date(lead.createdAt)}
 				</span>
+				<Owner ownerId={lead.ownerId} members={members} />
 				<IconButton
 					label={`${name} on LinkedIn`}
 					icon={<ExternalLink aria-hidden="true" className="size-4" />}

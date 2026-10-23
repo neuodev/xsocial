@@ -1,35 +1,47 @@
-import { Button } from "@xsocial/ui";
+import { Button, Dialog } from "@xsocial/ui";
 import { type FormEvent, useState } from "react";
 
 import { api, attempt } from "@/api";
 import { MIN_PASSWORD, NewPassword } from "@/components/account/entry";
 import { Field } from "@/components/account/field";
+import { toast } from "@/toasts";
 
-// Changing the password, folded away until opened: the current one, then the new one. Every
-// other device is signed out by it; this one stays signed in, and says it was changed.
+// Changing the password: a button beside Sign out that opens a small dialog with the current
+// password, then the new one. Every other device is signed out by it; this one stays signed in,
+// and a toast says so as the dialog closes.
+//
+//   (Change password)
+//   ┌ Change password ─────────────────── [×] ┐
+//   │ Your other devices are signed out.       │
+//   │ Current password  [••••••••••••      👁] │
+//   │ New password      [                  👁] │
+//   │ At least 12 characters.                  │
+//   │                       (Change password) │
+//   └──────────────────────────────────────────┘
 export function ChangePassword() {
-	const [changed, setChanged] = useState(false);
-	return (
-		<details className="group">
-			<summary className="cursor-pointer text-body-sm text-mute hover:text-ink">
-				Change password
-			</summary>
-			<div className="mt-3">
-				<Changing changed={changed} onChanged={() => setChanged(true)} />
-			</div>
-		</details>
-	);
-}
+	const [open, setOpen] = useState(false);
 
-function Changing({ changed, onChanged }: { changed: boolean; onChanged: () => void }) {
-	if (changed) {
-		return (
-			<p className="text-body-md text-body">
-				Password changed. Your other devices were signed out.
-			</p>
-		);
+	function changed() {
+		setOpen(false);
+		toast("Password changed. Your other devices were signed out.");
 	}
-	return <PasswordForm onChanged={onChanged} />;
+
+	return (
+		<>
+			<Button variant="ghost" onClick={() => setOpen(true)}>
+				Change password
+			</Button>
+			<Dialog
+				open={open}
+				onOpenChange={setOpen}
+				size="small"
+				title="Change password"
+				description="Your other devices are signed out; this one stays signed in."
+			>
+				<PasswordForm onChanged={changed} />
+			</Dialog>
+		</>
+	);
 }
 
 function PasswordForm({ onChanged }: { onChanged: () => void }) {
@@ -57,7 +69,7 @@ function PasswordForm({ onChanged }: { onChanged: () => void }) {
 				onChange={setCurrent}
 			/>
 			<NewPassword label="New password" value={password} onChange={setPassword} />
-			<div>
+			<div className="flex justify-end">
 				<Button variant="primary" type="submit" disabled={!ready} busy={busy}>
 					Change password
 				</Button>

@@ -56,7 +56,7 @@ export function Header({
 				))}
 			</nav>
 			<div className="ms-auto flex items-center gap-2">
-				<OrgSwitcher account={account} onSettings={() => onTab("settings")} />
+				<OrgSwitcher account={account} />
 				<UpdateNow status={status} />
 			</div>
 		</header>

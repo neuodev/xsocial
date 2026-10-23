@@ -25,7 +25,6 @@ export function Tags() {
 		<Card
 			title="Tags"
 			help="Xsocial tags every new post and comment with each tag whose description fits it. Describe a tag as a test: what is in, and what is not."
-			keywords={["label", "category", "topic", "job post"]}
 		>
 			<TagList tags={tags} />
 			<AddTag />

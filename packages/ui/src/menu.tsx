@@ -15,6 +15,9 @@ type Props = {
 	"aria-label": string;
 	actions?: readonly MenuAction[];
 	disabled?: boolean;
+	// What the pill says while no option is chosen, e.g. "Assign to…" for a menu that does
+	// something with what is picked rather than show a setting.
+	placeholder?: string;
 };
 
 // A ghost pill naming the chosen option that opens a floating list to pick one other, with a
@@ -38,6 +41,7 @@ export function Menu({
 	"aria-label": label,
 	actions = [],
 	disabled = false,
+	placeholder,
 }: Props) {
 	const chosen = options.find((option) => option.value === value);
 	// Base UI hands back the picked value untyped; it is always one of the options' own.
@@ -49,7 +53,7 @@ export function Menu({
 		<Base.Root>
 			<Base.Trigger aria-label={label} disabled={disabled} className={trigger}>
 				<span dir="auto" className="truncate">
-					{chosen?.label}
+					{chosen?.label ?? placeholder}
 				</span>
 				<ChevronDown className="size-4 shrink-0 text-mute" aria-hidden />
 			</Base.Trigger>
