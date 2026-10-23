@@ -15,7 +15,7 @@ struct Notes {
     notes: Vec<Note>,
 }
 
-impl Remote<'_> {
+impl Remote {
     /// The notes on the lead `lead`, oldest first.
     pub async fn notes(&self, lead: &str) -> Result<Vec<Note>, Error> {
         let list: Notes = self.get(&format!("/leads/{}/notes", segment(lead))).await?;

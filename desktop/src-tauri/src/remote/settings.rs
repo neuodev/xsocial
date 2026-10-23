@@ -1,0 +1,83 @@
+//! The org's settings and the member's own, on the API (api/src/settings.rs), split as the org's
+//! data is (docs/cloud.md, §2): the org's (its runs' budget, comments, automatic runs, what each
+//! level of importance means), set by its admins, with its secrets only as hints; and each
+//! member's (their instructions, model, limits, scheduling, Publora account, time zone).
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::cloud::segment;
+use crate::models::settings::ImportanceLevels;
+use crate::remote::Remote;
+use crate::state::Error;
+
+/// The org's settings, as its members read them (`GET /settings`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrgSettings {
+    /// What one run may spend on Apify, in US cents.
+    pub run_budget_cents: u32,
+    /// Whether runs collect the leads' comments as well as their posts.
+    pub collect_comments: bool,
+    /// When the automatic runs were last turned on (0 for always); `None` while they are off.
+    pub auto_run_since: Option<i64>,
+    pub importance: ImportanceLevels,
+    /// The secrets, only as hints: "apify_api_4b…NoP6", or `None` when not set.
+    pub secrets: Hints,
+}
+
+/// The org's secrets' hints.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hints {
+    pub apify_token: Option<String>,
+    pub publora_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Token {
+    token: String,
+}
+
+#[derive(Deserialize)]
+struct Hint {
+    hint: String,
+}
+
+impl Remote {
+    /// The org's settings.
+    pub async fn org_settings(&self) -> Result<OrgSettings, Error> {
+        self.get("/settings").await
+    }
+
+    /// Changes the org's settings named in `change` (admins only): `{"collectComments": true}`.
+    pub async fn change_org_settings(&self, change: Value) -> Result<OrgSettings, Error> {
+        self.put("/settings", change).await
+    }
+
+    /// Sets the org's secret `name` ("apify-token" or "publora-key") to `value` (admins only);
+    /// its hint, "apify_api_4b…NoP6". A new Publora key forgets every member's account on it.
+    pub async fn set_secret(&self, name: &str, value: &str) -> Result<String, Error> {
+        let hint: Hint = self
+            .put(
+                &format!("/secrets/{}", segment(name)),
+                json!({ "value": value }),
+            )
+            .await?;
+        Ok(hint.hint)
+    }
+
+    /// Clears the org's secret `name` (admins only).
+    pub async fn clear_secret(&self, name: &str) -> Result<(), Error> {
+        self.removed(&format!("/secrets/{}", segment(name)))
+            .await
+            .map(|_| ())
+    }
+
+    /// The org's Apify token, whole, for a run or a research this desktop runs; `None` until an
+    /// admin sets it.
+    pub async fn apify_token(&self) -> Result<Option<String>, Error> {
+        let token: Option<Token> = self.maybe("/secrets/apify-token").await?;
+        Ok(token.map(|token| token.token))
+    }
+}

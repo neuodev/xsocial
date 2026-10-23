@@ -14,7 +14,7 @@ struct Tags {
     tags: Vec<Tag>,
 }
 
-impl Remote<'_> {
+impl Remote {
     /// The org's tags, in the order they were added.
     pub async fn tags(&self) -> Result<Vec<Tag>, Error> {
         let list: Tags = self.get("/tags").await?;

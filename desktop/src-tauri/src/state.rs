@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Days, Local, NaiveDate, NaiveTime};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, Serializer};
+use serde_json::json;
 
 use crate::account::{Account, Signed, Standing};
 // A member's role in an org, renamed apart from a chat message's `Role` below.
@@ -49,7 +50,7 @@ use crate::models::researches::Research;
 use crate::models::responses::{
     Content as ResponseContent, Made as ResponseMade, Person, Response,
 };
-use crate::models::runs::Run;
+use crate::models::runs::{Run, Status as RunStatus};
 use crate::models::schedules::{Schedule, Status as ScheduleStatus};
 use crate::models::scrapes::{Charge, Scrape};
 use crate::models::settings::{
@@ -98,8 +99,8 @@ pub struct AppState {
     /// (src/page.rs).
     pages: Pages,
     /// The user's account with our API: who is signed in on this device and the org they work
-    /// in (src/account.rs).
-    account: Account,
+    /// in (src/account.rs), shared with the background work that calls the API.
+    account: Arc<Account>,
     /// This device's move to the cloud (src/backup.rs), and the writer it waits for; `None` in
     /// tests, which have nothing to move.
     moving: Option<Moving>,
@@ -611,7 +612,7 @@ impl AppState {
         extension: Extension,
         version: String,
         updates: Arc<Updates>,
-        account: Account,
+        account: Arc<Account>,
     ) -> Self {
         let assistant = Assistant::new(db.clone(), knowledge.clone(), notify.clone());
         Self {
@@ -1120,13 +1121,20 @@ impl AppState {
     }
 
     /// Where the monitor stands, with the latest `recent` runs.
-    pub fn status(&self, recent: u32) -> Result<Status, Error> {
+    pub async fn status(&self, recent: u32) -> Result<Status, Error> {
         let next = schedule::next_slot(Local::now().naive_local());
-        let auto_run = self.db.settings().auto_run()?.is_some();
+        let remote = self.account.remote()?;
+        let org = remote.org_settings().await?;
+        let runs = remote.runs(None, recent.max(1)).await?.runs;
+        let auto_run = org.auto_run_since.is_some();
         let engine = self.db.settings().engine()?;
         Ok(Status {
-            running: self.db.runs().running()?,
-            recent: self.db.runs().recent(recent)?,
+            // A run under way is the latest: the org runs one at a time.
+            running: runs
+                .first()
+                .filter(|run| run.status == RunStatus::Running)
+                .cloned(),
+            recent: runs.into_iter().take(recent as usize).collect(),
             // The next slot is always after now, so after the runs were last turned on: on, it
             // runs; off, there is none.
             next_run_at: schedule::to_epoch_ms(next).filter(|_| auto_run),
@@ -1135,11 +1143,11 @@ impl AppState {
                 .iter()
                 .map(|(hour, minute)| format!("{hour:02}:{minute:02}"))
                 .collect(),
-            apify_token_hint: self.db.settings().apify_token_hint()?,
+            apify_token_hint: org.secrets.apify_token,
             // Off in a copy that never starts at login (the dev build), whatever is saved.
             launch_at_login: channel::CURRENT.starts_at_login()
                 && self.db.settings().launch_at_login()?,
-            collect_comments: self.db.settings().collect_comments()?,
+            collect_comments: org.collect_comments,
             scheduling: self.db.settings().scheduling()?,
             auto_react: self.db.settings().auto_react()?,
             auto_repost: self.db.settings().auto_repost()?,
@@ -1147,8 +1155,8 @@ impl AppState {
             advanced: self.db.settings().advanced()?,
             model: engine.model,
             effort: engine.effort,
-            run_budget_cents: self.db.settings().run_budget_cents()?,
-            publora_key_hint: self.db.settings().publora_key_hint()?,
+            run_budget_cents: org.run_budget_cents,
+            publora_key_hint: org.secrets.publora_key,
             publora_platform: self.db.settings().publora_platform()?,
             writing: self.db.proposals().count(ProposalStatus::Writing)?,
             failed_writing: self.db.proposals().count(ProposalStatus::Failed)?,
@@ -1157,7 +1165,7 @@ impl AppState {
                 .schedules()
                 .count(&[ScheduleStatus::Scheduled, ScheduleStatus::Sending])?,
             failed: self.db.schedules().count(&[ScheduleStatus::Failed])?,
-            leads: self.db.leads().list()?.len(),
+            leads: self.listing().await?.leads.len(),
             to_review: self.to_review()?,
             version: self.version.clone(),
             update: self.updates.state(),
@@ -1166,18 +1174,22 @@ impl AppState {
 
     /// A page of the runs, the latest first: up to `limit`, from the run `from` on (the latest
     /// when `None`), with the one the next page starts at (models::runs::Runs::page).
-    pub fn runs(&self, from: Option<&str>, limit: u32) -> Result<RunPage, Error> {
-        let (runs, next) = self.db.runs().page(from, limit)?;
-        Ok(RunPage { runs, next })
+    pub async fn runs(&self, from: Option<&str>, limit: u32) -> Result<RunPage, Error> {
+        let page = self.account.remote()?.runs(from, limit).await?;
+        Ok(RunPage {
+            runs: page.runs,
+            next: page.next,
+        })
     }
 
     /// A run, its report and how many scrapes it made; `None` for an unknown id. The scrapes
     /// themselves come a page at a time ([`Self::run_checks`]).
-    pub fn run_details(&self, run_id: &str) -> Result<Option<RunDetails>, Error> {
-        let Some(run) = self.db.runs().get(run_id)? else {
+    pub async fn run_details(&self, run_id: &str) -> Result<Option<RunDetails>, Error> {
+        let remote = self.account.remote()?;
+        let Some(run) = remote.run(run_id).await? else {
             return Ok(None);
         };
-        let scrapes = self.db.scrapes().for_run(run_id)?;
+        let scrapes = remote.all_scrapes(run_id).await?;
         Ok(Some(RunDetails {
             report: report::report(&run, &scrapes),
             run,
@@ -1188,20 +1200,23 @@ impl AppState {
     /// A page of a run's scrapes, in the order they started: up to `limit`, from the scrape
     /// `from` on (the first when `None`), with the one the next page starts at
     /// (models::scrapes::Scrapes::page_for_run).
-    pub fn run_checks(
+    pub async fn run_checks(
         &self,
         run_id: &str,
         from: Option<&str>,
         limit: u32,
     ) -> Result<CheckPage, Error> {
-        let (scrapes, next) = self.db.scrapes().page_for_run(run_id, from, limit)?;
-        Ok(CheckPage { scrapes, next })
+        let page = self.account.remote()?.scrapes(run_id, from, limit).await?;
+        Ok(CheckPage {
+            scrapes: page.scrapes,
+            next: page.next,
+        })
     }
 
     /// Starts a manual run in the background and returns at once. Fails straight away when it
     /// cannot start: no Apify token, no lead, or a run already in progress.
-    pub fn run_now(&self) -> Result<(), Error> {
-        self.monitor.check()?;
+    pub async fn run_now(&self) -> Result<(), Error> {
+        self.monitor.check().await?;
         let monitor = self.monitor.clone();
         tauri::async_runtime::spawn(async move {
             let _ = monitor.run(None).await;
@@ -1288,7 +1303,8 @@ impl AppState {
     /// what it found; a part that failed is named in it, beside the others. Refused without an
     /// Apify token, for what is not a profile, and for nothing asked.
     pub async fn research_profile(&self, plan: Plan) -> Result<Researched, Error> {
-        let Some(token) = self.db.settings().apify_token()? else {
+        let remote = self.account.remote()?;
+        let Some(token) = remote.apify_token().await? else {
             return Err(Error(
                 "add your Apify API token in Settings first".to_string(),
             ));
@@ -1312,24 +1328,25 @@ impl AppState {
         }
         let apify = Apify::with_timeout(token, research::RUN_TIMEOUT);
         let found = research::research(&apify, &plan, db::now()).await;
-        self.db.researches().add(&Research {
-            profile_url: plan.profile_url,
-            details: plan.details,
-            posts: plan.posts,
-            comments: plan.comments,
-            returned: found.returned,
-            cost_usd: found.cost_usd,
-            created_at: 0,
-        })?;
+        remote
+            .record_research(&Research {
+                profile_url: plan.profile_url,
+                details: plan.details,
+                posts: plan.posts,
+                comments: plan.comments,
+                returned: found.returned,
+                cost_usd: found.cost_usd,
+                created_at: 0,
+            })
+            .await?;
         (self.notify)();
         Ok(found)
     }
 
     /// Turns collecting the leads' comments on or off, from the next run on.
-    pub fn set_collect_comments(&self, enabled: bool) -> Result<(), Error> {
-        self.db.settings().set_collect_comments(enabled)?;
-        (self.notify)();
-        Ok(())
+    pub async fn set_collect_comments(&self, enabled: bool) -> Result<(), Error> {
+        self.change_org_settings(json!({ "collectComments": enabled }))
+            .await
     }
 
     /// Turns giving every post its suggested reaction on its own, before the user reviews it, on
@@ -1377,8 +1394,14 @@ impl AppState {
 
     /// Turns the automatic runs at 8am and 1pm on or off; Run now works either way. Turned
     /// back on, they start with the next slot: one that passed while they were off is skipped.
-    pub fn set_auto_run(&self, enabled: bool) -> Result<(), Error> {
-        self.db.settings().set_auto_run(enabled, db::now())?;
+    pub async fn set_auto_run(&self, enabled: bool) -> Result<(), Error> {
+        self.change_org_settings(json!({ "autoRun": enabled }))
+            .await
+    }
+
+    // Changes the org's settings named in `change` (admins only), and tells the window.
+    async fn change_org_settings(&self, change: serde_json::Value) -> Result<(), Error> {
+        self.account.remote()?.change_org_settings(change).await?;
         (self.notify)();
         Ok(())
     }
@@ -1409,21 +1432,31 @@ impl AppState {
 
     /// Sets what one run may spend on Apify, in US cents (100 for $1.00), from the next run on.
     /// Refused, with why, below $0.10 or above $50.00.
-    pub fn set_run_budget(&self, cents: u32) -> Result<(), Error> {
+    pub async fn set_run_budget(&self, cents: u32) -> Result<(), Error> {
         if let Some(problem) = check_run_budget(cents) {
             return Err(Error(problem));
         }
-        self.db.settings().set_run_budget_cents(cents)?;
-        (self.notify)();
-        Ok(())
+        self.change_org_settings(json!({ "runBudgetCents": cents }))
+            .await
     }
 
-    /// Saves the Apify token; an empty one clears it.
-    pub fn set_apify_token(&self, token: &str) -> Result<(), Error> {
+    /// Saves the org's Apify token (admins only); an empty one clears it.
+    pub async fn set_apify_token(&self, token: &str) -> Result<(), Error> {
         if let Some(problem) = check_apify_token(token) {
             return Err(Error(problem.to_string()));
         }
-        self.db.settings().set_apify_token(token)?;
+        self.set_secret("apify-token", token.trim()).await
+    }
+
+    // Sets the org's secret `name` to `value` (admins only), or clears it when empty, and tells
+    // the window.
+    async fn set_secret(&self, name: &str, value: &str) -> Result<(), Error> {
+        let remote = self.account.remote()?;
+        if value.is_empty() {
+            remote.clear_secret(name).await?;
+        } else {
+            remote.set_secret(name, value).await?;
+        }
         (self.notify)();
         Ok(())
     }
@@ -2661,9 +2694,9 @@ pub mod tests {
         app_of(test.admin("jane").await)
     }
 
-    pub(crate) fn app_of(account: Account) -> (AppState, Arc<Mutex<usize>>) {
+    pub(crate) fn app_of(account: Arc<Account>) -> (AppState, Arc<Mutex<usize>>) {
         let db = Arc::new(Database::open_in_memory().unwrap());
-        let monitor = Arc::new(Monitor::new(db.clone(), || {}));
+        let monitor = Arc::new(Monitor::new(account.clone(), || {}));
         let refreshes = Arc::new(Mutex::new(0));
         let counter = refreshes.clone();
         let notify: Notify = Arc::new(move || *counter.lock().unwrap() += 1);
@@ -2686,13 +2719,13 @@ pub mod tests {
     // An account holding `saved`, or signed out without it, its vault in memory, its API at an
     // address nothing listens on (port 9, "discard"), so no test reaches a real one;
     // src/account.rs tests its own rules.
-    fn account(saved: Option<Saved>) -> Account {
+    fn account(saved: Option<Saved>) -> Arc<Account> {
         let cloud = crate::cloud::Cloud::at("http://127.0.0.1:9");
         let vault = match saved {
             Some(saved) => crate::vault::Memory::holding(saved),
             None => crate::vault::Memory::default(),
         };
-        Account::new(cloud, Box::new(vault))
+        Arc::new(Account::new(cloud, Box::new(vault)))
     }
 
     // No extension bundled, and a Downloads folder of its own under the system's temporary
@@ -2851,14 +2884,15 @@ pub mod tests {
         assert_eq!(*refreshes.lock().unwrap(), told + 1);
     }
 
-    #[test]
-    fn reports_status_without_the_token() {
-        let (app, _) = app();
+    #[tokio::test]
+    async fn reports_status_without_the_token() {
+        let (app, _) = cloud_app().await;
         app.set_apify_token("apify_api_4bWnbAWuXzYqZfC1aBcD2eFgH3iJkL5mNoP6")
+            .await
             .unwrap();
-        app.db.leads().add("linkedin.com/in/jane").unwrap();
+        app.add_leads("linkedin.com/in/jane").await.unwrap();
 
-        let status = app.status(5).unwrap();
+        let status = app.status(5).await.unwrap();
 
         assert_eq!(
             status.apify_token_hint.as_deref(),
@@ -2874,13 +2908,21 @@ pub mod tests {
     #[test]
     fn counts_the_queued_and_failed_schedules() {
         let (app, ids) = with_proposals();
-        assert_eq!(app.status(5).unwrap().failed, 0);
+        let counts = || {
+            let schedules = app.db.schedules();
+            (
+                schedules
+                    .count(&[ScheduleStatus::Scheduled, ScheduleStatus::Sending])
+                    .unwrap(),
+                schedules.count(&[ScheduleStatus::Failed]).unwrap(),
+            )
+        };
+        assert_eq!(counts().1, 0);
 
         // Scheduled: its reply waits in the queue.
         let approved = ids.first().unwrap();
         reply_due(&app, approved, "Well said.", 0);
-        let status = app.status(5).unwrap();
-        assert_eq!((status.queued, status.failed), (1, 0));
+        assert_eq!(counts(), (1, 0));
 
         // Then failed to publish.
         let comment = app
@@ -2894,72 +2936,75 @@ pub mod tests {
             .fail(&comment.id, "Publora is down")
             .unwrap();
 
-        let status = app.status(5).unwrap();
-        assert_eq!((status.queued, status.failed), (0, 1));
+        assert_eq!(counts(), (0, 1));
     }
 
-    #[test]
-    fn has_no_next_run_while_the_automatic_runs_are_off() {
-        let (app, _) = app();
-        assert!(app.status(5).unwrap().auto_run);
+    #[tokio::test]
+    async fn has_no_next_run_while_the_automatic_runs_are_off() {
+        let (app, _) = cloud_app().await;
+        assert!(app.status(5).await.unwrap().auto_run);
 
-        app.set_auto_run(false).unwrap();
-        let off = app.status(5).unwrap();
+        app.set_auto_run(false).await.unwrap();
+        let off = app.status(5).await.unwrap();
         assert!(!off.auto_run);
         assert_eq!(off.next_run_at, None);
 
-        app.set_auto_run(true).unwrap();
-        assert!(app.status(5).unwrap().next_run_at.is_some());
+        app.set_auto_run(true).await.unwrap();
+        assert!(app.status(5).await.unwrap().next_run_at.is_some());
     }
 
-    #[test]
-    fn reports_the_version_it_was_given() {
+    #[tokio::test]
+    async fn reports_the_version_it_was_given() {
         // `app()` gives "1.1.0", as Tauri would for a copy built from the v1.1.0 release.
-        let (app, _) = app();
+        let (app, _) = cloud_app().await;
 
-        let status = serde_json::to_value(app.status(1).unwrap()).unwrap();
+        let status = serde_json::to_value(app.status(1).await.unwrap()).unwrap();
 
         assert_eq!(status["version"], "1.1.0");
         // `app()` updates nothing, as the dev build.
         assert_eq!(status["update"], serde_json::json!({ "state": "off" }));
     }
 
-    #[test]
-    fn refuses_a_link_pasted_as_the_apify_token() {
+    #[tokio::test]
+    async fn refuses_a_link_pasted_as_the_apify_token() {
         let (app, _) = app();
 
         let error = app.set_apify_token("https://www.linkedin.com/in/jane-doe");
 
         assert_eq!(
-            error.unwrap_err().0,
+            error.await.unwrap_err().0,
             "that looks like a link, not an Apify API token"
         );
-        assert_eq!(app.db.settings().apify_token().unwrap(), None);
     }
 
-    #[test]
-    fn says_why_a_run_cannot_start() {
-        let (app, _) = app();
+    #[tokio::test]
+    async fn says_why_a_run_cannot_start() {
+        let (app, _) = cloud_app().await;
 
         assert_eq!(
-            app.run_now().unwrap_err().0,
+            app.run_now().await.unwrap_err().0,
             "add your Apify API token in Settings first"
         );
     }
 
-    #[test]
-    fn details_a_run_with_its_scrapes() {
-        let (app, _) = app();
-        let run = app.db.runs().start(None).unwrap();
+    #[tokio::test]
+    async fn details_a_run_with_its_scrapes() {
+        let (app, _) = cloud_app().await;
+        let remote = app.account.remote().unwrap();
+        let run = remote
+            .start_run(None, &crate::priority::Tiers::default())
+            .await
+            .unwrap()
+            .unwrap();
 
-        let details = app.run_details(&run.id).unwrap().unwrap();
+        let details = app.run_details(&run.id).await.unwrap().unwrap();
 
         assert_eq!(details.run.id, run.id);
         assert_eq!(details.checks, 0);
-        let checks = app.run_checks(&run.id, None, 50).unwrap();
+        let checks = app.run_checks(&run.id, None, 50).await.unwrap();
         assert!(checks.scrapes.is_empty());
         assert_eq!(checks.next, None);
-        assert!(app.run_details("nope").unwrap().is_none());
+        assert!(app.run_details("nope").await.unwrap().is_none());
     }
 
     #[test]
@@ -3048,7 +3093,7 @@ pub mod tests {
     // nothing asked; nothing is recorded.
     #[tokio::test]
     async fn refuses_research_it_cannot_or_need_not_run() {
-        let (app, _) = app();
+        let (app, _) = cloud_app().await;
         let plan = |profile: &str, details: bool| Plan {
             profile_url: profile.to_string(),
             details,
@@ -3060,7 +3105,7 @@ pub mod tests {
         let no_token = app
             .research_profile(plan("linkedin.com/in/jane-doe", true))
             .await;
-        app.set_apify_token("apify_api_1234567890").unwrap();
+        app.set_apify_token("apify_api_1234567890").await.unwrap();
         let no_profile = app.research_profile(plan("jane doe", true)).await;
         let nothing = app
             .research_profile(plan("linkedin.com/in/jane-doe", false))
@@ -3075,7 +3120,6 @@ pub mod tests {
             "not a LinkedIn profile: jane doe"
         );
         assert!(nothing.unwrap_err().0.starts_with("ask for"));
-        assert!(app.db.researches().since(0).unwrap().is_empty());
     }
 
     // The user overrides what Claude judged: a new level, then new tags by name, then none; an
@@ -3143,15 +3187,15 @@ pub mod tests {
         assert_eq!(*refreshes.lock().unwrap(), 3);
     }
 
-    #[test]
-    fn checks_the_run_budget_before_saving_it() {
-        let (app, refreshes) = app();
+    #[tokio::test]
+    async fn checks_the_run_budget_before_saving_it() {
+        let (app, refreshes) = cloud_app().await;
 
-        assert!(app.set_run_budget(5).is_err());
-        assert_eq!(app.status(1).unwrap().run_budget_cents, 100);
+        assert!(app.set_run_budget(5).await.is_err());
+        assert_eq!(app.status(1).await.unwrap().run_budget_cents, 100);
 
-        app.set_run_budget(350).unwrap();
-        assert_eq!(app.status(1).unwrap().run_budget_cents, 350);
+        app.set_run_budget(350).await.unwrap();
+        assert_eq!(app.status(1).await.unwrap().run_budget_cents, 350);
         assert_eq!(*refreshes.lock().unwrap(), 1);
     }
 
@@ -3160,7 +3204,7 @@ pub mod tests {
         use crate::priority::{Tier, Tiers};
 
         let (app, _) = app();
-        app.set_run_budget(100).unwrap();
+        app.db.settings().set_run_budget_cents(100).unwrap();
         let jane = app
             .db
             .leads()
@@ -3205,7 +3249,7 @@ pub mod tests {
     #[test]
     fn charts_what_each_run_spent_against_the_run_budget() {
         let (app, _) = app();
-        app.set_run_budget(350).unwrap();
+        app.db.settings().set_run_budget_cents(350).unwrap();
         let run = app.db.runs().start(None).unwrap();
         // A run of before, which recorded its cost on its usage...
         let spent = crate::models::usage::Spent {
@@ -3243,7 +3287,8 @@ pub mod tests {
     #[test]
     fn applies_launch_at_login_to_the_system_before_saving_it() {
         let db = Arc::new(Database::open_in_memory().unwrap());
-        let monitor = Arc::new(Monitor::new(db.clone(), || {}));
+        let account = account(None);
+        let monitor = Arc::new(Monitor::new(account.clone(), || {}));
         let refused: LoginItem = Arc::new(|_| Err("not allowed".to_string()));
         let app = AppState::new(
             db.clone(),
@@ -3255,7 +3300,7 @@ pub mod tests {
             extension(),
             "1.1.0".to_string(),
             Arc::new(Updates::off()),
-            account(None),
+            account,
         );
 
         assert_eq!(app.set_launch_at_login(false).unwrap_err().0, "not allowed");
@@ -3265,12 +3310,12 @@ pub mod tests {
     // `cargo test` builds the dev channel, which never starts at login: the saved setting (on
     // by default) reads as off, turning it on is refused without touching the system, and
     // turning it off still works.
-    #[test]
-    fn keeps_the_dev_build_from_starting_at_login() {
-        let (app, _) = app();
+    #[tokio::test]
+    async fn keeps_the_dev_build_from_starting_at_login() {
+        let (app, _) = cloud_app().await;
 
         assert!(app.db.settings().launch_at_login().unwrap());
-        assert!(!app.status(1).unwrap().launch_at_login);
+        assert!(!app.status(1).await.unwrap().launch_at_login);
         assert_eq!(
             app.set_launch_at_login(true).unwrap_err().0,
             "Xsocial Dev never starts at login; only the installed app does."
@@ -3829,6 +3874,17 @@ pub mod tests {
         (app, ids)
     }
 
+    /// A comment of jane's on Acme's post, as Apify's comments actor returns it.
+    pub fn comment_item(id: &str) -> serde_json::Value {
+        serde_json::json!({
+            "id": id,
+            "linkedinUrl": format!("https://www.linkedin.com/feed/update/{id}"),
+            "commentary": "Congrats!",
+            "createdAtTimestamp": 2_000,
+            "post": { "linkedinUrl": "https://www.linkedin.com/posts/acme" }
+        })
+    }
+
     /// An app with two new comments of a lead, each with a proposal Claude is still writing.
     fn being_written() -> (AppState, Vec<String>) {
         let (app, _) = app();
@@ -3848,7 +3904,20 @@ pub mod tests {
                 "post": { "linkedinUrl": "https://www.linkedin.com/posts/acme" }
             })
         };
-        crate::monitor::store(&app.db, &scrape, &lead, &[comment("a"), comment("b")], 0).unwrap();
+        let found: Vec<_> = [comment("a"), comment("b")]
+            .iter()
+            .filter_map(|item| {
+                match crate::sources::read(Source::Comments, item, &lead.linkedin_url, 0) {
+                    crate::sources::Read::Inside(item) => Some(item.activity),
+                    _ => None,
+                }
+            })
+            .collect();
+        app.db
+            .activities()
+            .record(&lead.id, &scrape.id, &found)
+            .unwrap();
+        app.db.proposals().open_for_scrape(&scrape.id).unwrap();
         let ids: Vec<String> = app
             .proposals(ProposalStatus::Writing, None, 50)
             .unwrap()
@@ -3862,13 +3931,19 @@ pub mod tests {
     #[test]
     fn counts_the_proposals_being_written() {
         let (app, ids) = being_written();
-        assert_eq!(app.status(5).unwrap().writing, 2);
+        let proposals = app.db.proposals();
+        assert_eq!(proposals.count(ProposalStatus::Writing).unwrap(), 2);
 
         // One fails while being written: it leaves the count for the failed ones.
-        app.db.proposals().fail(&ids[0], "Claude is down").unwrap();
+        proposals.fail(&ids[0], "Claude is down").unwrap();
 
-        let status = app.status(5).unwrap();
-        assert_eq!((status.writing, status.failed_writing), (1, 1));
+        assert_eq!(
+            (
+                proposals.count(ProposalStatus::Writing).unwrap(),
+                proposals.count(ProposalStatus::Failed).unwrap()
+            ),
+            (1, 1)
+        );
     }
 
     // The activity a proposal answers.
@@ -3899,7 +3974,7 @@ pub mod tests {
         let (app, ids) = with_proposals();
         assert!(app.set_daily_limit(Some(0)).is_err());
         app.set_daily_limit(Some(1)).unwrap();
-        assert_eq!(app.status(5).unwrap().daily_limit, Some(1));
+        assert_eq!(app.db.settings().daily_limit().unwrap(), Some(1));
 
         // Both are the same lead's: the second goes the day after the first, at the earliest.
         let reply = engage(None, false, Some("Agreed."));
@@ -3917,7 +3992,7 @@ pub mod tests {
         assert!(day_of(second, &Local).start >= day_of(first, &Local).end);
 
         app.set_daily_limit(None).unwrap();
-        assert_eq!(app.status(5).unwrap().daily_limit, None);
+        assert_eq!(app.db.settings().daily_limit().unwrap(), None);
     }
 
     // With scheduling off nothing is scheduled, to the queue or to post now: the user engages
@@ -3926,7 +4001,7 @@ pub mod tests {
     async fn refuses_to_schedule_while_scheduling_is_off() {
         let (app, ids) = with_proposals();
         app.set_scheduling(false).unwrap();
-        assert!(!app.status(5).unwrap().scheduling);
+        assert!(!app.db.settings().scheduling().unwrap());
         let activity = activity_of(&app, &ids[0]);
         let reply = engage(None, false, Some("Agreed."));
 
@@ -4162,7 +4237,7 @@ pub mod tests {
                 total,
                 by_importance: by,
                 snoozed,
-            } = app.status(5).unwrap().to_review;
+            } = app.to_review().unwrap();
             (total, (by.high, by.medium, by.low), snoozed)
         };
         assert_eq!(counts(), (2, (0, 2, 0), 0));

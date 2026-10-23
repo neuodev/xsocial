@@ -313,9 +313,6 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let dir = app.path().app_data_dir()?;
     std::fs::create_dir_all(&dir)?;
     let db = Arc::new(Database::open(dir.join("xsocial.db"))?);
-    // Anything still marked running was cut short when the app last quit.
-    db.runs().fail_interrupted()?;
-    db.scrapes().fail_interrupted()?;
     // A chat whose answer was cut short says so, rather than waiting for ever.
     db.messages().answer_interrupted()?;
     // A schedule cut short mid-send may be on LinkedIn already: failed, for the user to check,
@@ -335,7 +332,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // The account with our API (src/account.rs): this channel's API, and the session the
     // operating system's credential store keeps for this channel. The background work below waits
     // while no one is signed in (`presence`).
-    let account = Account::new(Cloud::new(), Box::new(Keychain));
+    let account = Arc::new(Account::new(Cloud::new(), Box::new(Keychain)));
     let presence = account.presence();
 
     // This device's move to the cloud (src/backup.rs), before any background work starts: until
@@ -355,7 +352,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     });
     let changed = notify.clone();
     let woken = writer.clone();
-    let monitor = Arc::new(Monitor::new(db.clone(), move || {
+    let monitor = Arc::new(Monitor::new(account.clone(), move || {
         changed();
         woken.wake();
     }));
@@ -394,7 +391,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // first quiet moment; off in the dev build.
     let updates = Updates::start(app.handle().clone(), notify.clone());
 
-    scheduler::start(db.clone(), monitor.clone(), presence);
+    scheduler::start(account.clone(), monitor.clone(), presence);
     let state = Arc::new(
         AppState::new(
             db,
@@ -469,7 +466,10 @@ fn tray(app: &App) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show(app),
             "run" => {
-                let _ = app.state::<Arc<AppState>>().run_now();
+                let state = app.state::<Arc<AppState>>().inner().clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = state.run_now().await;
+                });
             }
             "quit" => app.exit(0),
             _ => {}

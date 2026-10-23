@@ -936,7 +936,7 @@ impl Server {
         description = "Where the monitor stands: the run in progress, the latest runs, when the next scheduled run starts, the schedule, how many leads are monitored, whether an Apify token is saved (shown with its middle hidden) and whether the app starts at login; how many activities wait for review (`toReview`: its `total`, and `byImportance`: `high`, `medium` with those not ranked, `low`). Also the app's version, and `update`: whether a newer version is out to install (see check_for_update)."
     )]
     async fn get_status(&self) -> Result<Json<Status>, String> {
-        self.state.status(20).map(Json).map_err(message)
+        self.state.status(20).await.map(Json).map_err(message)
     }
 
     #[tool(
@@ -971,6 +971,7 @@ impl Server {
     ) -> Result<Json<RunPage>, String> {
         self.state
             .runs(args.cursor.as_deref(), args.limit())
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1209,7 +1210,12 @@ impl Server {
         &self,
         Parameters(args): Parameters<RunArgs>,
     ) -> Result<Json<RunDetails>, String> {
-        match self.state.run_details(&args.run_id).map_err(message)? {
+        match self
+            .state
+            .run_details(&args.run_id)
+            .await
+            .map_err(message)?
+        {
             Some(details) => Ok(Json(details)),
             None => Err(format!("no run with id {}", args.run_id)),
         }
@@ -1225,6 +1231,7 @@ impl Server {
         let limit = args.limit.unwrap_or(50).clamp(1, MAX_PAGE);
         self.state
             .run_checks(&args.run_id, args.cursor.as_deref(), limit)
+            .await
             .map(Json)
             .map_err(message)
     }
@@ -1233,7 +1240,7 @@ impl Server {
         description = "Starts a run now, outside the schedule, and returns at once; follow it with get_status. Billed to the user's Apify account, so only when the user asks. Fails when no Apify token is saved, no lead is monitored, or a run is already going."
     )]
     async fn run_now(&self) -> Result<Json<Done>, String> {
-        self.state.run_now().map_err(message)?;
+        self.state.run_now().await.map_err(message)?;
         Ok(done("The run started. get_status shows its progress."))
     }
 
@@ -1262,7 +1269,10 @@ impl Server {
         &self,
         Parameters(args): Parameters<TokenArgs>,
     ) -> Result<Json<Done>, String> {
-        self.state.set_apify_token(&args.token).map_err(message)?;
+        self.state
+            .set_apify_token(&args.token)
+            .await
+            .map_err(message)?;
         Ok(done("Saved."))
     }
 
@@ -1615,6 +1625,7 @@ impl Server {
     ) -> Result<Json<Done>, String> {
         self.state
             .set_collect_comments(args.enabled)
+            .await
             .map_err(message)?;
         Ok(done("Saved."))
     }
@@ -1681,7 +1692,10 @@ impl Server {
         &self,
         Parameters(args): Parameters<CommentsArgs>,
     ) -> Result<Json<Done>, String> {
-        self.state.set_auto_run(args.enabled).map_err(message)?;
+        self.state
+            .set_auto_run(args.enabled)
+            .await
+            .map_err(message)?;
         Ok(done("Saved."))
     }
 
@@ -1723,7 +1737,10 @@ impl Server {
         &self,
         Parameters(args): Parameters<RunBudgetArgs>,
     ) -> Result<Json<Done>, String> {
-        self.state.set_run_budget(args.cents).map_err(message)?;
+        self.state
+            .set_run_budget(args.cents)
+            .await
+            .map_err(message)?;
         Ok(done("Saved."))
     }
 
@@ -2852,7 +2869,7 @@ mod tests {
 
     #[tokio::test]
     async fn explains_failures_as_tool_errors() {
-        let (state, _) = app();
+        let (state, _) = cloud_app().await;
         let server = Server::new(Arc::new(state));
 
         // `.err()` rather than `unwrap_err()`: the tools' success types are not Debug.

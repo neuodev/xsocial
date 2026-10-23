@@ -60,7 +60,7 @@ struct Candidates {
     leads: Vec<Candidate>,
 }
 
-impl Remote<'_> {
+impl Remote {
     /// Every lead on the list, oldest first.
     pub async fn leads(&self) -> Result<Vec<Lead>, Error> {
         let all: Leads = self.get("/leads/all").await?;

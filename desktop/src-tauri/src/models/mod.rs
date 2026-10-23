@@ -10,7 +10,7 @@
 //! actions with it (remote/). The queries a moved domain no longer runs stay until the move ends,
 //! as the tests of the domains still here write their rows with them; then what the move to the
 //! cloud (backup.rs) does not read goes.
-#![cfg_attr(not(test), allow(dead_code))]
+#![allow(dead_code)]
 
 pub mod activities;
 pub mod blocklist;

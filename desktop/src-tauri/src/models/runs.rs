@@ -2,7 +2,7 @@
 
 use rusqlite::{OptionalExtension, Row, params};
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::db::{Database, new_id, now};
 use crate::priority::Tiers;
@@ -10,7 +10,7 @@ use crate::priority::Tiers;
 // What started a run, and where it is, shared with the API (packages/core).
 pub use xsocial_core::runs::{Status, Trigger};
 
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Run {
     pub id: String,

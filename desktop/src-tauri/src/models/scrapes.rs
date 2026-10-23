@@ -3,7 +3,7 @@
 
 use rusqlite::{Row, params};
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::db::{Database, new_id, now};
 use crate::priority::Tier;
@@ -11,7 +11,7 @@ use crate::priority::Tier;
 // A scrape's source and status, shared with the API (packages/core).
 pub use xsocial_core::scrapes::{Source, Status};
 
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Scrape {
     pub id: String,

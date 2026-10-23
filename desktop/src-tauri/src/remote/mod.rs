@@ -8,9 +8,13 @@
 //! `GET /v1/orgs/<org>/leads`. A 401 forgets the session, as every call to the API does, so the
 //! window then shows the user signed out.
 
+pub mod collection;
 pub mod leads;
 pub mod notes;
+pub mod settings;
 pub mod tags;
+
+use std::sync::Arc;
 
 use reqwest::Method;
 use serde::de::DeserializeOwned;
@@ -20,14 +24,16 @@ use crate::account::Account;
 use crate::cloud::{Refused, segment};
 use crate::state::Error;
 
-/// The org `org` on the API, as the session `token` of `account`.
-pub struct Remote<'a> {
-    pub(crate) account: &'a Account,
+/// The org `org` on the API, as the session `token` of `account`: a handle to keep as long as
+/// needed and clone at will, as a run's checks each take one into a task of their own.
+#[derive(Clone)]
+pub struct Remote {
+    pub(crate) account: Arc<Account>,
     pub(crate) token: String,
     pub(crate) org: String,
 }
 
-impl Remote<'_> {
+impl Remote {
     /// The org's id.
     #[cfg(test)]
     pub fn org(&self) -> &str {
@@ -47,6 +53,38 @@ impl Remote<'_> {
     /// `PUT` `body` to the org's `path`, its answer read as `T`.
     pub async fn put<T: DeserializeOwned>(&self, path: &str, body: Value) -> Result<T, Error> {
         self.json(Method::PUT, path, Some(body)).await
+    }
+
+    /// `GET` the org's `path`, `None` when it isn't there (404): one run, one proposal.
+    pub async fn maybe<T: DeserializeOwned>(&self, path: &str) -> Result<Option<T>, Error> {
+        match self.call(Method::GET, path, None).await {
+            Err(Refused::NotFound(_)) => Ok(None),
+            answer => self.account.checked(answer).map(Some),
+        }
+    }
+
+    /// `POST` `body` to the org's `path`, or the API's word for why it can't be done now (a
+    /// 409): a run while another is under way, a retry of what didn't fail.
+    pub async fn attempt<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: Value,
+    ) -> Result<Result<T, String>, Error> {
+        match self.call(Method::POST, path, Some(body)).await {
+            Err(Refused::Conflict(why)) => Ok(Err(why)),
+            answer => self.account.checked(answer).map(Ok),
+        }
+    }
+
+    /// `method` with `body` on the org's `path`, which answers nothing (204).
+    pub async fn done(&self, method: Method, path: &str, body: Value) -> Result<(), Error> {
+        let path = self.path(path);
+        let done = self
+            .account
+            .cloud()
+            .empty(method, &path, &self.token, Some(body))
+            .await;
+        self.account.checked(done)
     }
 
     /// `DELETE` the org's `path`; whether there was one to delete (a 404 is `false`).
@@ -145,11 +183,11 @@ pub mod tests {
 
         /// `name` ("jane", "omar", … packages/testing's PEOPLE) signed in, in a vault of their
         /// own, with no org yet: their account created with the invitation made out to them.
-        pub async fn person(&self, name: &str) -> Account {
-            let account = Account::new(
+        pub async fn person(&self, name: &str) -> Arc<Account> {
+            let account = Arc::new(Account::new(
                 Cloud::at(xsocial_testing::shared().base()),
                 Box::new(Memory::default()),
-            );
+            ));
             account
                 .accept_invitation(&code(self.n, name), PASSWORD)
                 .await
@@ -158,14 +196,14 @@ pub mod tests {
         }
 
         /// `name` signed in, admin of an org of their own, "Acme", which they work in.
-        pub async fn admin(&self, name: &str) -> Account {
+        pub async fn admin(&self, name: &str) -> Arc<Account> {
             let account = self.person(name).await;
             account.create_org("Acme").await.expect("the org is made");
             account
         }
 
         /// `name` signed in as a member (`role`) of the org `admin` works in, working in it.
-        pub async fn member(&self, admin: &Account, name: &str, role: Role) -> Account {
+        pub async fn member(&self, admin: &Arc<Account>, name: &str, role: Role) -> Arc<Account> {
             let account = self.person(name).await;
             let org = admin.remote().expect("the admin works in an org");
             let made = admin

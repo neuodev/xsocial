@@ -309,7 +309,7 @@ pub async fn count_feed(
 
 #[tauri::command]
 pub async fn status(state: State<'_, Arc<AppState>>) -> Result<Status> {
-    state.status(RECENT_RUNS)
+    state.status(RECENT_RUNS).await
 }
 
 /// How many runs a page of the Runs screen's list holds.
@@ -319,7 +319,7 @@ const RUNS_PAGE: u32 = 20;
 /// latest when null).
 #[tauri::command]
 pub async fn runs(state: State<'_, Arc<AppState>>, from: Option<String>) -> Result<RunPage> {
-    state.runs(from.as_deref(), RUNS_PAGE)
+    state.runs(from.as_deref(), RUNS_PAGE).await
 }
 
 /// A run, its report and how many scrapes it made; null for an unknown id.
@@ -328,7 +328,7 @@ pub async fn run_details(
     state: State<'_, Arc<AppState>>,
     run_id: String,
 ) -> Result<Option<RunDetails>> {
-    state.run_details(&run_id)
+    state.run_details(&run_id).await
 }
 
 /// How many checks a page of a run's checks holds: one short row each.
@@ -342,12 +342,14 @@ pub async fn run_checks(
     run_id: String,
     from: Option<String>,
 ) -> Result<CheckPage> {
-    state.run_checks(&run_id, from.as_deref(), CHECKS_PAGE)
+    state
+        .run_checks(&run_id, from.as_deref(), CHECKS_PAGE)
+        .await
 }
 
 #[tauri::command]
 pub async fn run_now(state: State<'_, Arc<AppState>>) -> Result<()> {
-    state.run_now()
+    state.run_now().await
 }
 
 #[tauri::command]
@@ -364,7 +366,7 @@ pub async fn install_update(state: State<'_, Arc<AppState>>) -> Result<()> {
 
 #[tauri::command]
 pub async fn set_apify_token(state: State<'_, Arc<AppState>>, token: String) -> Result<()> {
-    state.set_apify_token(&token)
+    state.set_apify_token(&token).await
 }
 
 #[tauri::command]
@@ -419,7 +421,7 @@ pub async fn costs(state: State<'_, Arc<AppState>>) -> Result<Costs> {
 
 #[tauri::command]
 pub async fn set_collect_comments(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<()> {
-    state.set_collect_comments(enabled)
+    state.set_collect_comments(enabled).await
 }
 
 /// Turns reacting on its own to the posts Xsocial suggests reacting to on or off.
@@ -569,7 +571,7 @@ pub async fn set_scheduling(state: State<'_, Arc<AppState>>, enabled: bool) -> R
 /// Turns the automatic runs at 8am and 1pm on or off.
 #[tauri::command]
 pub async fn set_auto_run(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<()> {
-    state.set_auto_run(enabled)
+    state.set_auto_run(enabled).await
 }
 
 /// Shows or hides the advanced views, such as a proposal's transcript.
@@ -597,7 +599,7 @@ pub async fn set_daily_limit(state: State<'_, Arc<AppState>>, limit: Option<u32>
 /// Sets what one run may spend on Apify, in US cents: 100 for $1.00.
 #[tauri::command]
 pub async fn set_run_budget(state: State<'_, Arc<AppState>>, cents: u32) -> Result<()> {
-    state.set_run_budget(cents)
+    state.set_run_budget(cents).await
 }
 
 /// Everything the AI engine knows about the user, for Settings.

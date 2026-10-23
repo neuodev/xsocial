@@ -337,7 +337,7 @@ impl Account {
 
     /// The org this device works in, on the API, as the signed-in user (remote/): what every
     /// action on the org's data calls. Refused while signed out, or before an org is chosen.
-    pub fn remote(&self) -> Result<Remote<'_>, Error> {
+    pub fn remote(self: &Arc<Self>) -> Result<Remote, Error> {
         let saved = self.lock().clone();
         let Some(saved) = saved else {
             return Err(Error("You're signed out. Sign in again.".into()));
@@ -346,7 +346,7 @@ impl Account {
             return Err(Error("Choose the org you work in first.".into()));
         };
         Ok(Remote {
-            account: self,
+            account: Arc::clone(self),
             token: saved.token,
             org,
         })
@@ -354,7 +354,7 @@ impl Account {
 
     /// Where this device's local data goes (backup.rs): the org it works in, as the signed-in
     /// user. `None` while signed out, or before they work in an org.
-    pub fn importing(&self) -> Option<Remote<'_>> {
+    pub fn importing(self: &Arc<Self>) -> Option<Remote> {
         self.remote().ok()
     }
 
@@ -445,7 +445,7 @@ fn active(remembered: Option<&str>, orgs: &[Org]) -> Option<String> {
 /// The API's import routes, as the signed-in user, into the org this device works in, from this
 /// device: where the backup sends the local data (backup.rs). A 401 forgets the session, as
 /// every call does.
-impl Destination for Remote<'_> {
+impl Destination for Remote {
     async fn start(&self) -> Result<Import, Refused> {
         let cloud = self.account.cloud();
         let started = cloud

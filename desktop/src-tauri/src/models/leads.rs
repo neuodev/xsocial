@@ -319,23 +319,6 @@ impl<'a> Leads<'a> {
         Ok(())
     }
 
-    /// Keeps the lead's LinkedIn headline up to date with the latest a run found, so it says what
-    /// they do now. Compared first: only a headline that differs from the one known is written,
-    /// so a run that finds the same one changes nothing. Returns whether it changed.
-    ///
-    /// | known                     | the run finds              | after                      | changed |
-    /// | ------------------------- | -------------------------- | -------------------------- | ------- |
-    /// | none                      | "Chief AI Officer @ URCA"  | "Chief AI Officer @ URCA"  | yes     |
-    /// | "CTO @ Aguru"             | "Chief AI Officer @ URCA"  | "Chief AI Officer @ URCA"  | yes     |
-    /// | "Chief AI Officer @ URCA" | "Chief AI Officer @ URCA"  | unchanged                  | no      |
-    pub fn remember_headline(&self, id: &str, headline: &str) -> rusqlite::Result<bool> {
-        let changed = self.db.connection().execute(
-            "UPDATE leads SET headline = ?2 WHERE id = ?1 AND headline IS NOT ?2",
-            params![id, headline],
-        )?;
-        Ok(changed == 1)
-    }
-
     /// Records what the page the lead was added from says about them, each detail only where
     /// nothing is known yet: a run's findings, or an earlier page's, are kept. A blank detail
     /// counts as none.
