@@ -24,6 +24,8 @@ mod object;
 mod orgs;
 mod password;
 mod proposals;
+mod publisher;
+mod publora;
 mod random;
 mod refs;
 mod review;
@@ -48,6 +50,28 @@ pub struct Call<'a> {
     /// The key the org's secrets are sealed under (src/cipher.rs): the Worker secret
     /// `SECRETS_KEY`; `None` where it isn't set, which only the routes on secrets refuse.
     pub secrets_key: Option<String>,
+    /// Where Publora's API is (`publora_url`).
+    pub publora_url: String,
+}
+
+impl Call<'_> {
+    /// The publisher, to send the org's schedules through Publora (src/publisher.rs).
+    pub fn publisher(&self) -> publisher::Publisher<'_> {
+        publisher::Publisher {
+            db: self.db,
+            files: self.files,
+            secrets_key: self.secrets_key.as_deref(),
+            publora_url: &self.publora_url,
+        }
+    }
+}
+
+/// Where Publora's API is: the var `PUBLORA_URL` (wrangler.jsonc), its real address unless the
+/// tests set their stand-in's.
+pub fn publora_url(env: &Env) -> String {
+    env.var("PUBLORA_URL")
+        .map(|url| url.to_string())
+        .unwrap_or_else(|_| xsocial_core::publora::API.to_string())
 }
 
 /// Answers one request. Once one that may change an org's data has (`routes::changes`), the org's
@@ -72,6 +96,7 @@ async fn fetch(mut request: Request, env: Env, context: Context) -> Result<Respo
         now: now(),
         ip: request.headers().get("CF-Connecting-IP")?,
         secrets_key: env.secret("SECRETS_KEY").ok().map(|key| key.to_string()),
+        publora_url: publora_url(&env),
     };
     match answer(route, &mut request, &call).await {
         Ok(response) => {
@@ -212,6 +237,7 @@ async fn answer(
         Route::CancelSchedule { org, schedule } => {
             schedules::cancel(org, schedule, request, call).await
         }
+        Route::PubloraConnections(org) => schedules::connections(org, request, call).await,
 
         Route::RecordViews(org) => views::record(org, request, call).await,
         Route::Viewers(org) => views::viewers(org, request, call).await,

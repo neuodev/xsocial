@@ -8,15 +8,17 @@
 //!
 //! ```text
 //! POST /v1/orgs/<org>/activities/<id>/schedules  { "reaction": "like", "repost": false, "comment": "Well said!" }
+//! POST /v1/orgs/<org>/activities/<id>/schedules?now=true   the same, sent at once ("Post now")
 //! GET  /v1/orgs/<org>/activities/<id>/schedules  one's schedules of its proposal
 //! GET  /v1/orgs/<org>/schedules?status=scheduled,sending&from=&limit=
 //! GET  /v1/orgs/<org>/schedules/count?status=failed           { "count": 1 }
 //! POST /v1/orgs/<org>/schedules/<id>/retry
 //! POST /v1/orgs/<org>/schedules/<id>/cancel
+//! GET  /v1/orgs/<org>/publora/connections        the LinkedIn accounts to send as
 //! ```
 //!
-//! Nothing is sent yet: the publisher, which sends each part as it falls due, comes with the
-//! org's Durable Object.
+//! The publisher (src/publisher.rs), run by the org's Durable Object, sends each part as it
+//! falls due; "Post now" sends through it at once.
 
 use std::collections::BTreeSet;
 use std::convert::Infallible;
@@ -27,6 +29,7 @@ use worker::{Request, Response};
 use xsocial_core::engagements::Content;
 use xsocial_core::pacing::{self, Day};
 use xsocial_core::proposals::{Part, Suggestion};
+use xsocial_core::publora::Connection;
 use xsocial_core::schedules::{Auto, Engage, Status, auto_parts};
 
 use crate::Call;
@@ -36,6 +39,8 @@ use crate::models::proposals::{Holding, Proposal};
 use crate::models::schedules::{NewSchedule, Queued, Schedule};
 use crate::models::settings::MemberSettings;
 use crate::orgs::{self, Entered};
+use crate::publisher::NotSent;
+use crate::publora::Publora;
 use crate::random;
 
 #[derive(Serialize)]
@@ -56,11 +61,20 @@ struct Count {
     count: i64,
 }
 
+#[derive(Serialize)]
+struct Connections {
+    connections: Vec<Connection>,
+}
+
 /// `POST /v1/orgs/<org>/activities/<id>/schedules`: schedules the engagement the user chose for
 /// an activity of a lead they own ([`Engage`]): each part in its own slot of their paced queue,
 /// in the order they go out, on the first day its lead is under their daily limit, a random gap
 /// after the one before, in working hours in their time zone (`xsocial_core::pacing`). A part
 /// already waiting keeps its time. Answers the user's schedules of the activity's proposal.
+///
+/// With `?now=true` ("Post now"), every part skips the queue, the gap and working hours, and
+/// goes out on LinkedIn before this answers, in order, which needs Publora set up (a 409 until
+/// it is). A part Publora refuses fails its schedule, and is a 502 saying why.
 ///
 /// A 400 for what cannot be sent (a reaction or repost on a lead's comment, an empty comment,
 /// nothing chosen), a 403 for another member's lead, a 404 for no such activity, and a 409 while
@@ -86,7 +100,20 @@ pub async fn schedule(
              scheduling on in Settings.",
         ));
     }
-    let planned = plan(call, org, &entered.user, &proposal, &settings, contents).await?;
+    let now = http::query(request, "now")?.as_deref() == Some("true");
+    let publisher = call.publisher();
+    if now && publisher.account(org, &entered.user).await?.is_none() {
+        return Err(Refusal::new(
+            409,
+            "Set up publishing first: an admin saves the org's Publora key, and you choose your \
+             LinkedIn account, in Settings.",
+        ));
+    }
+    let planned = if now {
+        at_once(contents, call.now)?
+    } else {
+        plan(call, org, &entered.user, &proposal, &settings, contents).await?
+    };
     let db = call.db;
     let statements = planned
         .iter()
@@ -96,14 +123,49 @@ pub async fn schedule(
         })
         .collect::<worker::Result<Vec<_>>>()?;
     let results = db.batch_results(statements).await?;
-    let mut scheduled = 0;
-    for result in &results {
-        scheduled += crate::models::changes(result)?;
+    let mut scheduled = Vec::new();
+    for (planned, result) in planned.iter().zip(&results) {
+        if crate::models::changes(result)? > 0 {
+            scheduled.push(planned.id.as_str());
+        }
     }
-    if scheduled == 0 {
+    if scheduled.is_empty() {
         return Err(Refusal::new(409, "All of it is scheduled already."));
     }
+    if now {
+        // In order, stopping at the first Publora refuses. One the publisher took first, being
+        // due, is on its way anyway.
+        for id in scheduled {
+            match publisher.send(org, id, call.now).await {
+                Ok(()) | Err(NotSent::Taken | NotSent::NotSetUp) => {}
+                Err(NotSent::Failed(reason)) => {
+                    return Err(Refusal::new(
+                        502,
+                        format!("Could not publish it: {reason}."),
+                    ));
+                }
+                Err(NotSent::Broken(error)) => return Err(error.into()),
+            }
+        }
+    }
     of_proposal(call, org, &entered.user, &proposal.id).await
+}
+
+/// `contents`, each to go out at once ("Post now"), skipping the queue: due `now`, each a
+/// millisecond after the one before, so they keep their order (the reaction, the repost, then
+/// the comment) wherever they are listed by when they are due.
+fn at_once(contents: Vec<Content>, now: i64) -> Result<Vec<Planned>, Refusal> {
+    contents
+        .into_iter()
+        .zip(now..)
+        .map(|(content, due_at)| {
+            Ok(Planned {
+                id: random::id()?,
+                content,
+                due_at,
+            })
+        })
+        .collect()
 }
 
 /// `GET /v1/orgs/<org>/activities/<id>/schedules`: the user's schedules of the activity's
@@ -236,6 +298,30 @@ pub async fn cancel(
         ));
     }
     of_proposal(call, org, &entered.user, &schedule.proposal_id).await
+}
+
+/// `GET /v1/orgs/<org>/publora/connections`: the LinkedIn accounts connected to the org's
+/// Publora account, for the user to choose the one their schedules go out as (Settings,
+/// `publoraPlatform`): `{ "connections": [{ "platformId": "linkedin-Tz9W5i6ZYG", … }] }`. A 409
+/// until an admin saves the org's Publora key; a 502 saying why when Publora refuses.
+pub async fn connections(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    orgs::enter(request, call, org).await?;
+    let Some(key) = call.publisher().key(org).await? else {
+        return Err(Refusal::new(
+            409,
+            "The org has no Publora key yet: an admin saves it in Settings.",
+        ));
+    };
+    let publora = Publora::new(&call.publora_url, key);
+    let connections = publora
+        .linkedin_connections()
+        .await
+        .map_err(|error| Refusal::new(502, sentence(&error.to_string())))?;
+    Ok(http::json(200, &Connections { connections })?)
 }
 
 // --- Planning, for the writer too -----------------------------------------------------------

@@ -16,6 +16,7 @@
 
 pub mod collected;
 pub mod people;
+pub mod publora;
 
 /// The key the tests' API seals the org's secrets under: base64 of 32 bytes, used nowhere else.
 pub const SECRETS_KEY: &str = "dGVzdHMtb25seS1rZXkteHNvY2lhbC1zZWNyZXRzISE=";
@@ -34,6 +35,8 @@ use serde_json::Value;
 pub struct Api {
     base: String,
     client: Client,
+    /// The stand-in it sends to instead of Publora.
+    pub publora: publora::Publora,
     wrangler: Child,
     folder: PathBuf,
 }
@@ -95,6 +98,7 @@ impl Api {
             ],
         );
 
+        let publora = publora::Publora::start();
         let port = free_port().to_string();
         let inspector = free_port().to_string();
         let wrangler = pnpm(crate_folder)
@@ -111,6 +115,8 @@ impl Api {
             // The key the org's secrets are sealed under (src/cipher.rs), as the deployed Worker
             // has it from `wrangler secret put`: a test's own, base64 of 32 bytes.
             .args(["--var", &format!("SECRETS_KEY:{SECRETS_KEY}")])
+            // Publora, as a stand-in on this machine (support/publora.rs).
+            .args(["--var", &format!("PUBLORA_URL:{}", publora.url())])
             .args([
                 "--log-level",
                 "error",
@@ -127,6 +133,7 @@ impl Api {
                 .timeout(Duration::from_secs(60))
                 .build()
                 .expect("the HTTP client is made"),
+            publora,
             wrangler,
             folder,
         };

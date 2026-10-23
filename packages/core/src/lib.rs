@@ -17,6 +17,7 @@ pub mod messages;
 pub mod pacing;
 pub mod priority;
 pub mod proposals;
+pub mod publora;
 pub mod refs;
 pub mod runs;
 pub mod schedules;

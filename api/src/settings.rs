@@ -388,8 +388,9 @@ fn secret(name: &str) -> Result<Secret, Refusal> {
         .map_err(|_| Refusal::not_found())
 }
 
-/// Where a secret belongs, which it is sealed bound to: "<org>:apify-token".
-fn place(org: &str, secret: Secret) -> String {
+/// Where a secret belongs, which it is sealed bound to: "<org>:apify-token". The publisher opens
+/// the Publora key with it (src/publisher.rs).
+pub fn place(org: &str, secret: Secret) -> String {
     format!("{org}:{}", secret.as_str())
 }
 

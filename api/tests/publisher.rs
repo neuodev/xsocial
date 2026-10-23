@@ -1,0 +1,338 @@
+//! The publisher (src/publisher.rs), run by the org's Durable Object, over HTTP on the real build
+//! (tests/support), sending to a stand-in of Publora (tests/support/publora.rs), never to
+//! Publora: "Post now", the org's object sending a part as it falls due, what Publora refuses,
+//! and what waits until publishing is set up.
+//!
+//! Each test makes its own people and orgs (tests/support/people.rs), and gives its org a
+//! Publora key of its own, so the tests run at once without meeting, and each reads back only
+//! what was sent with its key.
+
+mod support;
+
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use reqwest::StatusCode;
+use serde_json::{Value, json};
+
+use support::Answer;
+use support::people::{As, Person, Test, text};
+
+/// How long a test waits for the org's object to send what fell due.
+const SENT_WITHIN: Duration = Duration::from_secs(15);
+
+/// Jane's lead's post, as Apify collects it: LinkedIn's activity 7001, shared as 8001.
+fn post() -> Value {
+    json!({ "kind": "post", "externalId": "7001",
+            "url": "https://www.linkedin.com/feed/update/urn:li:activity:7001",
+            "text": "We're hiring!", "occurredAt": 1_791_000_000_000_i64,
+            "raw": { "id": "7001", "shareUrn": "urn:li:share:8001" } })
+}
+
+/// Jane's lead's comment 7004, on the post 7003, as Apify collects it: where it is is in its link.
+fn comment() -> Value {
+    json!({ "kind": "comment", "externalId": "7004",
+            "url": "https://www.linkedin.com/feed/update/urn:li:activity:7003?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A7003%2C7004%29",
+            "text": "Congrats!", "occurredAt": 1_791_000_060_000_i64,
+            "target": { "url": "https://www.linkedin.com/feed/update/urn:li:activity:7003" },
+            "raw": { "id": "7004" } })
+}
+
+/// A time zone where it is about 2pm now, in working hours, so what falls due goes at once:
+/// "Etc/GMT-3" (three hours east of UTC) when it is 11:00 UTC.
+fn afternoon() -> String {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let hour = i64::try_from(now / 3600 % 24).unwrap();
+    let east = match (14 - hour).rem_euclid(24) {
+        east if east > 12 => east - 24,
+        east => east,
+    };
+    match east {
+        0 => "UTC".to_string(),
+        // The IANA's Etc zones count the other way: Etc/GMT-3 is UTC+3.
+        east if east > 0 => format!("Etc/GMT-{east}"),
+        west => format!("Etc/GMT+{}", -west),
+    }
+}
+
+/// Jane, in her org with her lead's post and comment collected and written for; the org's
+/// Publora key `key` saved, her LinkedIn connection chosen, in a time zone where it is working
+/// hours now. Her, the org, and the post's and the comment's activities.
+fn set_up(test: &Test, key: &str) -> (Person, String, String, String) {
+    let jane = test.person("jane");
+    let org = test.by(&jane).org("Acme");
+    let lead = test.by(&jane).add_lead(&org, "jane-doe");
+    test.by(&jane)
+        .scraped_items(&org, &lead, vec![post(), comment()]);
+    test.by(&jane).write_all(&org, |_| None);
+    test.by(&jane).publishing(&org, key);
+    let post = test.by(&jane).activity(&org, "7001");
+    let comment = test.by(&jane).activity(&org, "7004");
+    (jane, org, post, comment)
+}
+
+impl As<'_> {
+    /// Sets the org up to publish: its Publora key `key` (which forgets the members' chosen
+    /// connections), then the user's connection, in a time zone where it is working hours now,
+    /// with a daily limit their leads are far from (so the publisher checks it each run).
+    fn publishing(&self, org: &str, key: &str) {
+        let saved = self.put(
+            &format!("/v1/orgs/{org}/secrets/publora-key"),
+            json!({ "value": key }),
+        );
+        assert_eq!(saved.status, StatusCode::OK, "{saved:?}");
+        let chosen = self.put(
+            &format!("/v1/orgs/{org}/me/settings"),
+            json!({ "publoraPlatform": "linkedin-jane", "timeZone": afternoon(),
+                    "dailyLimit": 10 }),
+        );
+        assert_eq!(chosen.status, StatusCode::OK, "{chosen:?}");
+    }
+
+    /// The id of `org`'s activity of LinkedIn id `id`, from the feed.
+    fn activity(&self, org: &str, id: &str) -> String {
+        let feed = self.get(&format!("/v1/orgs/{org}/feed"));
+        let found = feed.body["activities"]
+            .as_array()
+            .expect("a list of activities")
+            .iter()
+            .find(|activity| text(&activity["url"]).contains(id))
+            .unwrap_or_else(|| panic!("{id} in the feed"));
+        text(&found["id"])
+    }
+
+    fn schedule(&self, org: &str, activity: &str, query: &str, engage: Value) -> Answer {
+        self.post(
+            &format!("/v1/orgs/{org}/activities/{activity}/schedules{query}"),
+            engage,
+        )
+    }
+
+    /// The user's schedules of `activity`'s proposal, as `(part, status)`, the earliest first.
+    fn parts(&self, org: &str, activity: &str) -> Vec<(String, String)> {
+        let answer = self.get(&format!("/v1/orgs/{org}/activities/{activity}/schedules"));
+        answer.body["schedules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|schedule| (text(&schedule["part"]), text(&schedule["status"])))
+            .collect()
+    }
+}
+
+fn parts(list: &[(&str, &str)]) -> Vec<(String, String)> {
+    list.iter()
+        .map(|(part, status)| (part.to_string(), status.to_string()))
+        .collect()
+}
+
+/// "Post now" sends each part at once, in order, as the member's own LinkedIn connection, where
+/// the activity is on LinkedIn: the post through its share, a reply in its comment's thread.
+/// Each is recorded as the member's engagement, made by the schedule.
+fn posts_now_as_the_members_connection(test: &Test) {
+    let key = "key-posts-now";
+    let (jane, org, post, comment) = set_up(test, key);
+
+    let posted = test.by(&jane).schedule(
+        &org,
+        &post,
+        "?now=true",
+        json!({ "reaction": "like", "repost": true, "comment": "Well said!" }),
+    );
+    assert_eq!(posted.status, StatusCode::OK, "{posted:?}");
+    let replied = test.by(&jane).schedule(
+        &org,
+        &comment,
+        "?now=true",
+        json!({ "reaction": null, "repost": false, "comment": "Thanks!" }),
+    );
+    assert_eq!(replied.status, StatusCode::OK, "{replied:?}");
+
+    assert_eq!(
+        test.by(&jane).parts(&org, &post),
+        parts(&[
+            ("reaction", "done"),
+            ("repost", "done"),
+            ("comment", "done")
+        ])
+    );
+    let sent: Vec<(String, Value)> = test
+        .api
+        .publora
+        .sent_with(key)
+        .into_iter()
+        .map(|sent| (format!("{} {}", sent.method, sent.path), sent.body))
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            (
+                "POST linkedin-reactions".to_string(),
+                json!({ "postedId": "urn:li:share:8001", "platformId": "linkedin-jane",
+                        "reactionType": "LIKE" })
+            ),
+            (
+                "POST linkedin-reshare".to_string(),
+                json!({ "platformId": "linkedin-jane", "parent": "urn:li:share:8001" })
+            ),
+            (
+                "POST linkedin-comments".to_string(),
+                json!({ "postedId": "urn:li:share:8001", "message": "Well said!",
+                        "platformId": "linkedin-jane" })
+            ),
+            (
+                "POST linkedin-comments".to_string(),
+                json!({ "postedId": "urn:li:activity:7003", "message": "Thanks!",
+                        "platformId": "linkedin-jane",
+                        "parentComment": "urn:li:comment:(urn:li:activity:7003,7004)" })
+            ),
+        ]
+    );
+    let engagements = test
+        .by(&jane)
+        .get(&format!("/v1/orgs/{org}/activities/{post}/engagements"));
+    // Made a moment apart, which may be the same millisecond here: sorted by part.
+    let mut made: Vec<(String, String, Value)> = engagements.body["engagements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|engagement| {
+            (
+                text(&engagement["part"]),
+                text(&engagement["source"]),
+                engagement["linkedinUrn"].clone(),
+            )
+        })
+        .collect();
+    made.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        made,
+        [
+            (
+                "comment".to_string(),
+                "schedule".to_string(),
+                json!("urn:li:comment:(urn:li:share:8001,9002)")
+            ),
+            ("reaction".to_string(), "schedule".to_string(), Value::Null),
+            (
+                "repost".to_string(),
+                "schedule".to_string(),
+                json!("urn:li:share:9001")
+            ),
+        ]
+    );
+}
+
+/// What Publora refuses fails its schedule with why, in words to act on; retried once the
+/// cause is fixed, it is due at once, and the org's object sends it on its own.
+fn sends_a_retried_part_as_it_falls_due(test: &Test) {
+    let refused_key = "refuse-429";
+    let (jane, org, post, _) = set_up(test, refused_key);
+
+    let refused = test.by(&jane).schedule(
+        &org,
+        &post,
+        "?now=true",
+        json!({ "reaction": "celebrate", "repost": false, "comment": null }),
+    );
+    assert_eq!(refused.status, StatusCode::BAD_GATEWAY, "{refused:?}");
+    assert_eq!(
+        refused.error(),
+        "Could not publish it: LinkedIn is limiting this account's comments, likes and reposts \
+         for now (429): retry later."
+    );
+    let schedules = test
+        .by(&jane)
+        .get(&format!("/v1/orgs/{org}/activities/{post}/schedules"));
+    let failed = &schedules.body["schedules"][0];
+    assert_eq!(failed["status"], "failed");
+    let failed = text(&failed["id"]);
+
+    let key = "key-retried";
+    test.by(&jane).publishing(&org, key);
+    let retried = test.by(&jane).post(
+        &format!("/v1/orgs/{org}/schedules/{failed}/retry"),
+        json!({}),
+    );
+    assert_eq!(retried.status, StatusCode::OK, "{retried:?}");
+
+    let started = Instant::now();
+    while test.by(&jane).parts(&org, &post)
+        != parts(&[("reaction", "failed"), ("reaction", "done")])
+    {
+        assert!(
+            started.elapsed() < SENT_WITHIN,
+            "sent on its own: {:?}",
+            test.by(&jane).parts(&org, &post)
+        );
+        thread::sleep(Duration::from_millis(250));
+    }
+    let sent = test.api.publora.sent_with(key);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].body["reactionType"], "PRAISE");
+}
+
+/// Until the org has a Publora key and the member a connection, nothing goes out: "Post now" is
+/// refused, and what is scheduled waits. The connections to choose from are the org's
+/// account's LinkedIn ones.
+fn waits_until_publishing_is_set_up(test: &Test) {
+    let jane = test.person("jane");
+    let org = test.by(&jane).org("Acme");
+    let lead = test.by(&jane).add_lead(&org, "jane-doe");
+    test.by(&jane).scraped_items(&org, &lead, vec![post()]);
+    test.by(&jane).write_all(&org, |_| None);
+    let post = test.by(&jane).activity(&org, "7001");
+    let connections = format!("/v1/orgs/{org}/publora/connections");
+    let like = json!({ "reaction": "like", "repost": false, "comment": null });
+
+    let now = test
+        .by(&jane)
+        .schedule(&org, &post, "?now=true", like.clone());
+    assert_eq!(now.status, StatusCode::CONFLICT, "{now:?}");
+    assert_eq!(
+        test.by(&jane).get(&connections).status,
+        StatusCode::CONFLICT
+    );
+    let later = test.by(&jane).schedule(&org, &post, "", like);
+    assert_eq!(later.status, StatusCode::OK, "{later:?}");
+
+    let key = "key-set-up";
+    test.by(&jane).publishing(&org, key);
+    let listed = test.by(&jane).get(&connections);
+    assert_eq!(listed.status, StatusCode::OK, "{listed:?}");
+    let ids: Vec<String> = listed.body["connections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|connection| text(&connection["platformId"]))
+        .collect();
+    assert_eq!(ids, ["linkedin-jane"]);
+
+    // Paced at least ten minutes away: set up now, it still waits its turn.
+    thread::sleep(Duration::from_secs(2));
+    assert_eq!(
+        test.by(&jane).parts(&org, &post),
+        parts(&[("reaction", "scheduled")])
+    );
+    assert!(
+        test.api
+            .publora
+            .sent_with(key)
+            .iter()
+            .all(|sent| sent.path == "platform-connections")
+    );
+}
+
+fn main() {
+    support::people::run(
+        13,
+        &tests![
+            posts_now_as_the_members_connection,
+            sends_a_retried_part_as_it_falls_due,
+            waits_until_publishing_is_set_up,
+        ],
+    );
+}

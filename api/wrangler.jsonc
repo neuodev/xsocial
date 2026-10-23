@@ -50,9 +50,14 @@
 	},
 	// Each class's history, applied once each on deploy, in order. The free plan keeps a Durable
 	// Object's storage in SQLite only (`new_sqlite_classes`).
-	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Org"] }]
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Org"] }],
 
-	// Plain config goes in "vars"; secrets go through `wrangler secret put` (and `.dev.vars`
-	// locally). Bindings are added here with the first code that uses them, and read in Rust
-	// through `Env`.
+	// Plain config, read in Rust as `env.var(…)`. Secrets go through `wrangler secret put` (and
+	// `.dev.vars` locally). Bindings are added here with the first code that uses them, and read
+	// in Rust through `Env`.
+	"vars": {
+		// Where the publisher sends through Publora (src/publora.rs). The tests point it at a
+		// stand-in of their own (tests/support/publora.rs) with `--var`.
+		"PUBLORA_URL": "https://api.publora.com/api/v1"
+	}
 }

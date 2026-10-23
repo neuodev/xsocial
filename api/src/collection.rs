@@ -415,7 +415,7 @@ pub async fn results(
 
     let bundle: Map<String, Value> = found
         .iter()
-        .map(|found| (key(found.kind, &found.external_id), found.raw.clone()))
+        .map(|found| (item_key(found.kind, &found.external_id), found.raw.clone()))
         .collect();
     let bundle = serde_json::to_string(&bundle)
         .map_err(|error| Refusal::internal(format!("a scrape's bundle: {error}")))?;
@@ -496,13 +496,13 @@ pub async fn lead_activities(
 // --- What the actions share -----------------------------------------------------------------
 
 /// Where in R2 a scrape's items are: `orgs/<org>/scrapes/<scrape>.json`, one JSON object of
-/// each item by its activity's [`key`].
+/// each item by its activity's [`item_key`].
 pub fn bundle_key(org: &str, scrape: &str) -> String {
     format!("orgs/{org}/scrapes/{scrape}.json")
 }
 
 /// An item's key in its scrape's bundle: its kind and LinkedIn id, "post:7514314028903628801".
-fn key(kind: Kind, external_id: &str) -> String {
+pub fn item_key(kind: Kind, external_id: &str) -> String {
     format!("{}:{external_id}", kind.as_str())
 }
 

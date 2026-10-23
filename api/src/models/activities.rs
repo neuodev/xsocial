@@ -344,6 +344,17 @@ const IN_FEED: &str = "activities.org_id = ?1 AND leads.removed_at IS NULL
      AND (?3 IS NULL OR activities.lead_id IN (SELECT value FROM json_each(?3)))
      AND (?4 IS NULL OR coalesce(activities.importance, 'medium') = ?4)";
 
+/// Where an activity is: its kind and link, and where its Apify item is kept (in its scrape's
+/// bundle in R2, under its kind and LinkedIn id: src/collection.rs, `item_key`).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Item {
+    pub kind: Kind,
+    pub url: String,
+    pub scrape_id: String,
+    pub external_id: String,
+}
+
 /// What became of one collected activity, as the desktop's analytics count it (its
 /// `models::activities::Collected`).
 #[derive(Debug, Serialize)]
@@ -455,6 +466,20 @@ impl Activities<'_> {
             .first(None)
             .await?;
         row.map(|row| row.activity(now)).transpose()
+    }
+
+    /// Where `org`'s activity `id` is, as the publisher needs it to answer it on LinkedIn: its
+    /// kind, its link, and where its Apify item is (the scrape that first found it, and its
+    /// LinkedIn id).
+    pub async fn item(&self, org: &str, id: &str) -> worker::Result<Option<Item>> {
+        self.db
+            .statement(
+                "SELECT kind, url, scrape_id AS scrapeId, external_id AS externalId
+                 FROM activities WHERE org_id = ?1 AND id = ?2",
+                &[D1Type::Text(org), D1Type::Text(id)],
+            )?
+            .first(None)
+            .await
     }
 
     /// `org`'s activities among `ids` (a JSON array of ids), as read at `now`, in no particular

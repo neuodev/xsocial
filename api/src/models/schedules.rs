@@ -12,6 +12,7 @@
 use serde::{Deserialize, Serialize};
 use worker::{D1PreparedStatement, D1Type};
 use xsocial_core::engagements::Content;
+use xsocial_core::pacing::Day;
 use xsocial_core::proposals::{Part, Reaction};
 use xsocial_core::schedules::Status;
 
@@ -26,14 +27,16 @@ pub struct Schedules<'a> {
 /// the activity it engages with. In JSON, its content's fields sit beside the others:
 ///
 /// ```json
-/// { "id": "…", "proposalId": "…", "activityId": "…", "part": "comment", "text": "Well said!",
-///   "dueAt": 1791000000000, "status": "scheduled", "engagementId": null, "error": null,
-///   "createdAt": 1790999000000, "updatedAt": 1790999000000 }
+/// { "id": "…", "memberId": "…", "proposalId": "…", "activityId": "…", "part": "comment",
+///   "text": "Well said!", "dueAt": 1791000000000, "status": "scheduled", "engagementId": null,
+///   "error": null, "createdAt": 1790999000000, "updatedAt": 1790999000000 }
 /// ```
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Schedule {
     pub id: String,
+    /// Whose LinkedIn account sends it.
+    pub member_id: String,
     pub proposal_id: String,
     pub activity_id: String,
     #[serde(flatten)]
@@ -54,6 +57,7 @@ pub struct Schedule {
 #[serde(rename_all = "camelCase")]
 struct Row {
     id: String,
+    member_id: String,
     proposal_id: String,
     activity_id: String,
     part: Part,
@@ -75,6 +79,7 @@ impl Row {
             })?;
         Ok(Schedule {
             id: self.id,
+            member_id: self.member_id,
             proposal_id: self.proposal_id,
             activity_id: self.activity_id,
             content,
@@ -88,7 +93,8 @@ impl Row {
     }
 }
 
-const SCHEDULE: &str = "schedules.id, schedules.proposal_id AS proposalId,
+const SCHEDULE: &str = "schedules.id, schedules.member_id AS memberId,
+    schedules.proposal_id AS proposalId,
     proposals.activity_id AS activityId, schedules.part, schedules.reaction, schedules.text,
     schedules.due_at AS dueAt, schedules.status, schedules.engagement_id AS engagementId,
     schedules.error, schedules.created_at AS createdAt, schedules.updated_at AS updatedAt";
@@ -448,6 +454,324 @@ impl Schedules<'_> {
             .all()
             .await?
             .results()
+    }
+}
+
+// --- The publisher's ------------------------------------------------------------------------
+
+/// A day in milliseconds, which [`Schedules::hold_back`] moves a part by.
+const DAY: i64 = 24 * 60 * 60 * 1000;
+
+/// Why a part whose sending was cut short failed: it may or may not be on LinkedIn, and sending
+/// it again could make it twice, so the member checks and retries.
+pub const INTERRUPTED: &str =
+    "sending it was cut short: check LinkedIn before you retry, it may be there already";
+
+/// Every part still to go out of `member` (`?2`) in `org` (`?1`), one row each, as
+/// `(id, activity_id, at)`: its proposal, the activity it answers, and when it is due.
+const DUE: &str = "SELECT proposals.id, proposals.activity_id, schedules.due_at AS at
+     FROM schedules JOIN proposals ON proposals.id = schedules.proposal_id
+     WHERE schedules.org_id = ?1 AND schedules.member_id = ?2
+       AND schedules.status IN ('scheduled', 'sending')";
+
+/// Every part `member` (`?2`) made on LinkedIn in `org` (`?1`) on an activity with a proposal,
+/// one row each, as [`DUE`] lists them, `at` when it was made, a reaction taken back since
+/// included (it was made).
+const MADE: &str = "SELECT proposals.id, proposals.activity_id, engagements.made_at AS at
+     FROM engagements JOIN proposals ON proposals.activity_id = engagements.activity_id
+     WHERE engagements.org_id = ?1 AND engagements.member_id = ?2";
+
+/// One moment, or none, as an aggregate answers it.
+#[derive(Deserialize)]
+struct Moment {
+    at: Option<i64>,
+}
+
+impl Schedules<'_> {
+    /// `org`'s schedule `id`, whoever's: for the publisher, which sends every member's.
+    pub async fn find(&self, org: &str, id: &str) -> worker::Result<Option<Schedule>> {
+        let row: Option<Row> = self
+            .db
+            .statement(
+                &format!(
+                    "SELECT {SCHEDULE} {SCHEDULE_FROM}
+                     WHERE schedules.org_id = ?1 AND schedules.id = ?2"
+                ),
+                &[D1Type::Text(org), D1Type::Text(id)],
+            )?
+            .first(None)
+            .await?;
+        row.map(Row::schedule).transpose()
+    }
+
+    /// Claims `org`'s schedule `id` for sending at `now`: true when it was waiting and no other
+    /// part of its proposal is being sent (its parts go out one after the other), and it is now
+    /// `sending`, for the caller alone to send. One statement, so two senders cannot both get it.
+    pub async fn claim(&self, org: &str, id: &str, now: i64) -> worker::Result<bool> {
+        let result = self
+            .db
+            .statement(
+                "UPDATE schedules SET status = 'sending', updated_at = ?3
+                 WHERE org_id = ?1 AND id = ?2 AND status = 'scheduled'
+                   AND NOT EXISTS (
+                       SELECT 1 FROM schedules AS busy
+                       WHERE busy.proposal_id = schedules.proposal_id
+                         AND busy.status = 'sending')",
+                &[D1Type::Text(org), D1Type::Text(id), ms(now)],
+            )?
+            .run()
+            .await?;
+        Ok(changes(&result)? == 1)
+    }
+
+    /// Records `org`'s claimed schedule `id` failed at `now`, with why; false when it was not
+    /// being sent.
+    pub async fn fail(&self, org: &str, id: &str, error: &str, now: i64) -> worker::Result<bool> {
+        let result = self
+            .db
+            .statement(
+                "UPDATE schedules SET status = 'failed', error = ?3, updated_at = ?4
+                 WHERE org_id = ?1 AND id = ?2 AND status = 'sending'",
+                &[
+                    D1Type::Text(org),
+                    D1Type::Text(id),
+                    D1Type::Text(error),
+                    ms(now),
+                ],
+            )?
+            .run()
+            .await?;
+        Ok(changes(&result)? == 1)
+    }
+
+    /// Finishes `org`'s claimed schedule `id` at `now`, once what it sent is recorded: `done`, as
+    /// the engagement `engagement`, or `cancelled` when that was not recorded (the member made
+    /// the same by hand meanwhile), pointing at no engagement of its own. For the caller's
+    /// batch, after the statement recording the engagement.
+    pub fn finish(
+        &self,
+        org: &str,
+        id: &str,
+        engagement: &str,
+        now: i64,
+    ) -> worker::Result<D1PreparedStatement> {
+        self.db.statement(
+            "UPDATE schedules
+             SET status = CASE WHEN EXISTS (SELECT 1 FROM engagements WHERE id = ?3)
+                               THEN 'done' ELSE 'cancelled' END,
+                 engagement_id = (SELECT id FROM engagements WHERE id = ?3),
+                 updated_at = ?4
+             WHERE org_id = ?1 AND id = ?2 AND status = 'sending'",
+            &[
+                D1Type::Text(org),
+                D1Type::Text(id),
+                D1Type::Text(engagement),
+                ms(now),
+            ],
+        )
+    }
+
+    /// Fails at `now` `org`'s schedules claimed before `before` and still being sent: their
+    /// sender stopped mid-send ([`INTERRUPTED`]). How many.
+    pub async fn fail_interrupted(
+        &self,
+        org: &str,
+        before: i64,
+        now: i64,
+    ) -> worker::Result<usize> {
+        let result = self
+            .db
+            .statement(
+                "UPDATE schedules SET status = 'failed', error = ?4, updated_at = ?3
+                 WHERE org_id = ?1 AND status = 'sending' AND updated_at < ?2",
+                &[
+                    D1Type::Text(org),
+                    ms(before),
+                    ms(now),
+                    D1Type::Text(INTERRUPTED),
+                ],
+            )?
+            .run()
+            .await?;
+        changes(&result)
+    }
+
+    /// The members of `org` with a part waiting that is due by `now`.
+    pub async fn due_members(&self, org: &str, now: i64) -> worker::Result<Vec<String>> {
+        #[derive(Deserialize)]
+        struct Member {
+            member: String,
+        }
+        let members: Vec<Member> = self
+            .db
+            .statement(
+                "SELECT DISTINCT member_id AS member FROM schedules
+                 WHERE org_id = ?1 AND status = 'scheduled' AND due_at <= ?2",
+                &[D1Type::Text(org), ms(now)],
+            )?
+            .all()
+            .await?
+            .results()?;
+        Ok(members.into_iter().map(|member| member.member).collect())
+    }
+
+    /// `member`'s part in `org` to send next: the waiting one due earliest by `now`, whose
+    /// proposal has no part being sent; `None` when nothing is due yet.
+    ///
+    /// | due                                  | now   | next        |
+    /// | ------------------------------------ | ----- | ----------- |
+    /// | like 12:20, comment 12:55            | 12:30 | the like    |
+    /// | like 12:20, comment 12:55            | 12:10 | nothing     |
+    /// | like 12:20 (sending), comment 12:15  | 12:30 | nothing     |
+    pub async fn next_due(
+        &self,
+        org: &str,
+        member: &str,
+        now: i64,
+    ) -> worker::Result<Option<Schedule>> {
+        let row: Option<Row> = self
+            .db
+            .statement(
+                &format!(
+                    "SELECT {SCHEDULE} {SCHEDULE_FROM}
+                     WHERE schedules.org_id = ?1 AND schedules.member_id = ?2
+                       AND schedules.status = 'scheduled' AND schedules.due_at <= ?3
+                       AND NOT EXISTS (
+                           SELECT 1 FROM schedules AS busy
+                           WHERE busy.proposal_id = schedules.proposal_id
+                             AND busy.status = 'sending')
+                     ORDER BY schedules.due_at, schedules.created_at, schedules.id
+                     LIMIT 1"
+                ),
+                &[D1Type::Text(org), D1Type::Text(member), ms(now)],
+            )?
+            .first(None)
+            .await?;
+        row.map(Row::schedule).transpose()
+    }
+
+    /// When the next of `org`'s waiting parts falls due after `now`; `None` when none waits.
+    pub async fn next_due_after(&self, org: &str, now: i64) -> worker::Result<Option<i64>> {
+        self.moment(
+            "SELECT min(due_at) AS at FROM schedules
+             WHERE org_id = ?1 AND status = 'scheduled' AND due_at > ?2",
+            &[D1Type::Text(org), ms(now)],
+        )
+        .await
+    }
+
+    /// When the part of `org`'s that has been sending the longest was claimed; `None` when none
+    /// is being sent.
+    pub async fn oldest_sending(&self, org: &str) -> worker::Result<Option<i64>> {
+        self.moment(
+            "SELECT min(updated_at) AS at FROM schedules
+             WHERE org_id = ?1 AND status = 'sending'",
+            &[D1Type::Text(org)],
+        )
+        .await
+    }
+
+    /// When `member` last acted on LinkedIn in `org` on an activity with a proposal, through the
+    /// publisher or by hand, so the next part, whichever kind, keeps its gap after it
+    /// (`xsocial_core::pacing`); `None` before the first. E.g. a comment published at 11:00 and
+    /// a like at 11:15 → 11:15.
+    pub async fn last_acted(&self, org: &str, member: &str) -> worker::Result<Option<i64>> {
+        self.moment(
+            &format!("SELECT max(at) AS at FROM ({MADE})"),
+            &[D1Type::Text(org), D1Type::Text(member)],
+        )
+        .await
+    }
+
+    /// Holds back to a later day `member`'s proposals in `org` whose lead had `limit` others go
+    /// out on `today` (their daily limit): one with a part due by `now`, none of its parts made
+    /// today, while `limit` other proposals of its lead had a part made today. Each of its
+    /// schedules still due before tomorrow moves by whole days to the same time on the first day
+    /// after today, keeping its place in that day's queue. How many proposals were held. The
+    /// publisher does this before it picks the next part, so the limit holds even for what was
+    /// scheduled before it was set; "Post now" does not go through it. As the desktop's
+    /// `Proposals::hold_back`:
+    ///
+    /// | due                 | Jane's others made today | limit | after                     |
+    /// | ------------------- | ------------------------ | ----- | ------------------------- |
+    /// | like 14:10 today    | 3                        | 3     | like 14:10 tomorrow       |
+    /// | like 14:10 today    | 2                        | 3     | as it was: it goes today  |
+    /// | like 9:05 yesterday | 3                        | 3     | like 9:05 tomorrow        |
+    pub async fn hold_back(
+        &self,
+        org: &str,
+        member: &str,
+        now: i64,
+        limit: u32,
+        today: Day,
+    ) -> worker::Result<usize> {
+        #[derive(Deserialize)]
+        struct Held {
+            id: String,
+        }
+        let held: Vec<Held> = self
+            .db
+            .statement(
+                &format!(
+                    "WITH due AS ({DUE}), made AS ({MADE})
+                     SELECT DISTINCT due.id FROM due
+                     JOIN activities ON activities.id = due.activity_id
+                     WHERE due.at <= ?3
+                       AND NOT EXISTS (
+                           SELECT 1 FROM schedules
+                           WHERE schedules.proposal_id = due.id AND schedules.status = 'sending')
+                       AND NOT EXISTS (
+                           SELECT 1 FROM made AS own
+                           WHERE own.id = due.id AND own.at >= ?4 AND own.at < ?5)
+                       AND (SELECT count(DISTINCT made.id) FROM made
+                            JOIN activities AS theirs ON theirs.id = made.activity_id
+                            WHERE theirs.lead_id = activities.lead_id AND made.id <> due.id
+                              AND made.at >= ?4 AND made.at < ?5) >= ?6"
+                ),
+                &[
+                    D1Type::Text(org),
+                    D1Type::Text(member),
+                    ms(now),
+                    ms(today.start),
+                    ms(today.end),
+                    D1Type::Integer(limit as i32),
+                ],
+            )?
+            .all()
+            .await?
+            .results()?;
+        if held.is_empty() {
+            return Ok(0);
+        }
+        let ids: Vec<&str> = held.iter().map(|held| held.id.as_str()).collect();
+        // E.g. due at 9:05 yesterday, with today ending at midnight: moved by
+        // ceil((midnight - 9:05 yesterday) / a day) = 2 days, to 9:05 tomorrow. Cast, as D1
+        // binds numbers as floats, whose division would not round.
+        self.db
+            .statement(
+                "UPDATE schedules
+                 SET due_at = due_at + CAST((?4 - due_at + ?5 - 1) / ?5 AS INTEGER) * ?5,
+                     updated_at = ?6
+                 WHERE org_id = ?1 AND member_id = ?2 AND status = 'scheduled' AND due_at < ?4
+                   AND proposal_id IN (SELECT value FROM json_each(?3))",
+                &[
+                    D1Type::Text(org),
+                    D1Type::Text(member),
+                    D1Type::Text(&json(&ids)?),
+                    ms(today.end),
+                    ms(DAY),
+                    ms(now),
+                ],
+            )?
+            .run()
+            .await?;
+        Ok(held.len())
+    }
+
+    /// The one moment `sql` answers as `at`.
+    async fn moment(&self, sql: &str, values: &[D1Type<'_>]) -> worker::Result<Option<i64>> {
+        let moment: Option<Moment> = self.db.statement(sql, values)?.first(None).await?;
+        Ok(moment.and_then(|moment| moment.at))
     }
 }
 

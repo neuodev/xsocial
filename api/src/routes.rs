@@ -89,6 +89,7 @@
 //! GET    /v1/orgs/<org>/schedules/count       how many of one's own, by status (?status=)
 //! POST   /v1/orgs/<org>/schedules/<id>/retry  send a failed one again           (its member)
 //! POST   /v1/orgs/<org>/schedules/<id>/cancel cancel one still waiting          (its member)
+//! GET    /v1/orgs/<org>/publora/connections   the LinkedIn accounts to send as
 //!
 //! POST   /v1/orgs/<org>/profile-views         record the views of one's profile a page shows
 //! POST   /v1/orgs/<org>/profile-views/viewers the leads among a page's viewers, with views
@@ -205,6 +206,7 @@ pub enum Route<'a> {
     ScheduleCount(&'a str),
     RetrySchedule { org: &'a str, schedule: &'a str },
     CancelSchedule { org: &'a str, schedule: &'a str },
+    PubloraConnections(&'a str),
 
     RecordViews(&'a str),
     Viewers(&'a str),
@@ -426,6 +428,9 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         }
         ["v1", "orgs", org, "schedules", schedule, "cancel"] => {
             to(&[(Method::Post, Route::CancelSchedule { org, schedule })])
+        }
+        ["v1", "orgs", org, "publora", "connections"] => {
+            to(&[(Method::Get, Route::PubloraConnections(org))])
         }
 
         ["v1", "orgs", org, "profile-views"] => to(&[
@@ -996,6 +1001,11 @@ mod tests {
                     org: "o",
                     schedule: "s",
                 },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/publora/connections",
+                Route::PubloraConnections("o"),
             ),
         ];
 

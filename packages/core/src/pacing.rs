@@ -148,6 +148,25 @@ pub fn may_publish<Tz: TimeZone>(now: i64, last_published: Option<i64>, zone: &T
     in_hours(now, zone) && last_published.is_none_or(|last| now - last >= MIN_GAP)
 }
 
+/// The first moment from `now` on the publisher may publish ([`may_publish`]): a gap after the
+/// last, in working hours. When a part is due but may not go yet, the publisher waits until then
+/// rather than looking again every minute.
+///
+/// | now   | last published | may publish from              |
+/// | ----- | -------------- | ----------------------------- |
+/// | 12:00 | none           | 12:00                         |
+/// | 12:00 | 11:55          | 12:05                         |
+/// | 22:00 | 21:55          | 9:00 the next day             |
+/// | 07:00 | none           | 9:00 the same day             |
+/// | 20:55 | 20:50          | 9:00 the next day, not 21:00  |
+pub fn next_allowed<Tz: TimeZone>(now: i64, last_published: Option<i64>, zone: &Tz) -> i64 {
+    let after = last_published.map_or(now, |last| (last + MIN_GAP).max(now));
+    if in_hours(after, zone) {
+        return after;
+    }
+    next_opening(after, zone)
+}
+
 // Whether `at` (milliseconds) falls in working hours in `zone`.
 fn in_hours<Tz: TimeZone>(at: i64, zone: &Tz) -> bool {
     local(at, zone).is_some_and(|time| (OPENS..CLOSES).contains(&time.hour()))
@@ -330,6 +349,17 @@ mod tests {
         assert!(may_publish(at(10, 9, 0), None, &zone()));
         assert!(may_publish(at(10, 20, 59), None, &zone()));
         assert!(!may_publish(at(10, 21, 0), None, &zone()));
+    }
+
+    #[test]
+    fn waits_for_the_gap_and_working_hours() {
+        let next = |now, last| next_allowed(now, last, &zone());
+
+        assert_eq!(next(at(10, 12, 0), None), at(10, 12, 0));
+        assert_eq!(next(at(10, 12, 0), Some(at(10, 11, 55))), at(10, 12, 5));
+        assert_eq!(next(at(10, 22, 0), Some(at(10, 21, 55))), at(11, 9, 0));
+        assert_eq!(next(at(10, 7, 0), None), at(10, 9, 0));
+        assert_eq!(next(at(10, 20, 55), Some(at(10, 20, 50))), at(11, 9, 0));
     }
 
     #[test]
