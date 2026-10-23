@@ -656,6 +656,14 @@ impl AppState {
         self.account.presence().signed_in()
     }
 
+    /// Something of the org changed on the API (changes.rs): the leads are read again, the
+    /// window fetches again, and the writer looks for proposals to write.
+    pub fn changed_on_the_api(&self) {
+        self.changed_leads();
+        (self.notify)();
+        (self.wake.writer)();
+    }
+
     /// Whether the device is held while its data moves to the cloud (backup.rs): MCP refuses its
     /// tools then too, and the window shows only the backup.
     pub fn is_held(&self) -> bool {

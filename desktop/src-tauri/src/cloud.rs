@@ -565,6 +565,54 @@ impl Cloud {
         Err(refused(status, &text))
     }
 
+    /// Opens the WebSocket the API tells `org`'s desktops "changed" on (changes.rs), signed in
+    /// with `token`: `GET /v1/orgs/<org>/changes`, upgraded, and the connection it upgraded.
+    ///
+    /// A WebSocket upgrades only from HTTP/1.1, so it goes through a client of its own that
+    /// speaks nothing else, while the app's other calls may go over HTTP/2. reqwest makes the
+    /// connection, so the socket is as secure, and goes through the same proxies, as every call;
+    /// tokio-tungstenite only reads and writes its frames.
+    pub async fn changes(&self, token: &str, org: &str) -> Result<reqwest::Upgraded, Refused> {
+        use base64::Engine;
+        use base64::engine::general_purpose::STANDARD;
+        use reqwest::header::{CONNECTION, UPGRADE};
+
+        let http = reqwest::Client::builder()
+            .http1_only()
+            .connect_timeout(TIMEOUT)
+            .build()
+            .map_err(|error| unavailable(format!("the connection can't be made ({error})")))?;
+        // The handshake's key: 16 random bytes in base64, which the server answers with its own
+        // proof it speaks WebSocket (RFC 6455, §4.1); a UUID v4's bytes are random enough.
+        let key = STANDARD.encode(uuid::Uuid::new_v4().as_bytes());
+        let request = http
+            .get(format!("{}/v1/orgs/{}/changes", self.base, segment(org)))
+            .bearer_auth(token)
+            .header(CONNECTION, "Upgrade")
+            .header(UPGRADE, "websocket")
+            .header("Sec-WebSocket-Version", "13")
+            .header("Sec-WebSocket-Key", key);
+        let unreachable = |error: String| {
+            unavailable(format!(
+                "Xsocial couldn't reach its server ({error}). Check your connection."
+            ))
+        };
+        // Only the handshake is timed: the connection it upgrades stays open as long as needed.
+        let response = tokio::time::timeout(TIMEOUT, request.send())
+            .await
+            .map_err(|_| unreachable("it took too long".to_string()))?
+            .map_err(|error| unreachable(error.to_string()))?;
+        let status = response.status();
+        if status != StatusCode::SWITCHING_PROTOCOLS {
+            let text = response.text().await.unwrap_or_default();
+            return Err(refused(status, &text));
+        }
+        response
+            .upgrade()
+            .await
+            .map_err(|error| unreachable(error.to_string()))
+    }
+
     /// The status and body of `method path`, given up on after `timeout`; a refusal for a 4xx or
     /// 5xx.
     async fn call(

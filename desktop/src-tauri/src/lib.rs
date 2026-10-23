@@ -13,6 +13,7 @@ mod assistant;
 mod backup;
 mod bridge;
 mod budget;
+mod changes;
 mod channel;
 mod chrome;
 mod claude;
@@ -386,6 +387,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let updates = Updates::start(app.handle().clone(), notify.clone());
 
     scheduler::start(account.clone(), monitor.clone(), presence);
+    let listening = account.clone();
     let state = Arc::new(
         AppState::new(
             db,
@@ -413,6 +415,10 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // For `RunEvent::Exit` (in `run`), which restarts into an update just installed.
     app.manage(updates.clone());
     mcp::start(state.clone());
+    // Told by the API whenever anything of the org changes, on any of its desktops or the API's
+    // own publisher (src/changes.rs).
+    let told = state.clone();
+    changes::start(listening, move || told.changed_on_the_api());
     // The API paces the user's schedules in their time zone: this device's, now.
     let zoned = state.clone();
     tauri::async_runtime::spawn(async move { zoned.tell_time_zone().await });
