@@ -41,6 +41,14 @@ use crate::prompt::{Section, render, section};
 use crate::remote::Remote;
 use crate::remote::knowledge::Fetched;
 
+/// The knowledge folder's name in the app's data folder: `<app data>/knowledge`, with the
+/// uploads in `files/` and the saved pages in `links/`.
+pub const FOLDER: &str = "knowledge";
+
+/// The uploads' folder in it, and the saved pages'.
+pub const FILES: &str = "files";
+pub const LINKS: &str = "links";
+
 /// The kinds of file the AI engine reads well: text, and PDFs, which Claude Code reads page by
 /// page. Uploads must be one of them, and only they are listed from the user's folder.
 pub const READABLE: [&str; 8] = ["md", "markdown", "txt", "pdf", "csv", "json", "html", "htm"];
@@ -186,8 +194,8 @@ pub struct Knowledge {
 impl Knowledge {
     /// The knowledge folder at `root`, made with its `files` and `links` folders if missing.
     pub fn open(db: Arc<Database>, root: PathBuf) -> io::Result<Self> {
-        std::fs::create_dir_all(root.join("files"))?;
-        std::fs::create_dir_all(root.join("links"))?;
+        std::fs::create_dir_all(root.join(FILES))?;
+        std::fs::create_dir_all(root.join(LINKS))?;
         Ok(Self {
             db,
             root,
@@ -201,11 +209,11 @@ impl Knowledge {
     }
 
     fn files_dir(&self) -> PathBuf {
-        self.root.join("files")
+        self.root.join(FILES)
     }
 
     fn links_dir(&self) -> PathBuf {
-        self.root.join("links")
+        self.root.join(LINKS)
     }
 
     /// Everything the AI engine knows about the user.

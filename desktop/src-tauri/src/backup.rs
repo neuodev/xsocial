@@ -251,8 +251,8 @@ impl Backup {
             tokio::time::sleep(WAIT_EVERY).await;
         }
         let copy = self.copy()?;
-        let copy =
-            Copy::open(&copy).map_err(|error| format!("the backup copy can't be read: {error}"))?;
+        let copy = Copy::open(&copy, &self.dir.join(crate::knowledge::FOLDER))
+            .map_err(|error| format!("the backup copy can't be read: {error}"))?;
         let settings = local_settings(&self.db)
             .map_err(|error| format!("the settings can't be read: {error}"))?;
         let report = |status: Status, tables: &[Outcome]| {
@@ -424,11 +424,13 @@ async fn send(
     to.send(import, table, last, &rows).await.map_err(said)
 }
 
-/// How many rows a page of `table` holds: the API's most a chunk takes (100 activities or
-/// transcripts, 500 of anything else).
+/// How many rows a page of `table` holds: the API's most a chunk takes (100 activities,
+/// transcripts or images, 500 of most), and only a few saved pages or files, each up to 10 MB,
+/// so a page of them is read into memory a few at a time.
 fn chunk_rows(table: Table) -> usize {
     match table {
-        Table::Activities | Table::Transcripts => 100,
+        Table::Links | Table::Files => 5,
+        Table::Activities | Table::Transcripts | Table::MessageImages => 100,
         _ => 500,
     }
 }
@@ -609,6 +611,7 @@ mod tests {
                 format!("{}:{}", row["activityId"], row["tagId"]).replace('"', "")
             }
             Table::Transcripts => row["proposalId"].as_str().unwrap().to_string(),
+            Table::Files => row["name"].as_str().unwrap().to_string(),
             _ => row["id"].as_str().unwrap().to_string(),
         }
     }
@@ -643,13 +646,13 @@ mod tests {
         (Folder(dir), db)
     }
 
-    /// The copy of `db` in `dir`, as the backup makes it.
+    /// The copy of `db` in `dir`, as the backup makes it, with the knowledge folder beside it.
     fn copy_of(dir: &Path, db: &Database) -> Copy {
         let path = dir.join("copy.db");
         db.connection()
             .execute("VACUUM INTO ?1", [path.to_string_lossy().to_string()])
             .unwrap();
-        Copy::open(&path).unwrap()
+        Copy::open(&path, &dir.join(crate::knowledge::FOLDER)).unwrap()
     }
 
     fn quiet(_: Status, _: &[Outcome]) {}
@@ -686,6 +689,63 @@ mod tests {
         );
         assert!(lock(&api.settings).is_some());
         assert!(api.finished.load(Ordering::SeqCst));
+    }
+
+    // The chats go with their messages and images; the links with their saved pages, and the
+    // uploads, read from the knowledge folder, but nothing hidden in it.
+    #[tokio::test]
+    async fn sends_the_chats_and_what_the_agent_knows_from_the_knowledge_folder() {
+        let (dir, db) = folder();
+        db.connection()
+            .execute_batch(
+                "INSERT INTO chats (id, title, session_id, created_at, updated_at)
+                     VALUES ('c', 'Hi', 's', 1, 2);
+                 INSERT INTO messages (id, chat_id, role, text, created_at)
+                     VALUES ('m', 'c', 'user', 'Hi', 1);
+                 INSERT INTO messages (id, chat_id, role, text, tool_input, tool_status,
+                                       created_at)
+                     VALUES ('t', 'c', 'tool', 'list_leads', '{\"search\":\"jane\"}', 'done', 2);
+                 INSERT INTO message_images (id, message_id, position, media_type, data)
+                     VALUES ('i', 'm', 0, 'image/png', x'89504e47');
+                 INSERT INTO links (id, url, title, file, fetched_at, created_at)
+                     VALUES ('l', 'https://janedoe.com/about', 'About', 'l.md', 1, 1);
+                 INSERT INTO links (id, url, title, file, fetched_at, created_at)
+                     VALUES ('k', 'https://janedoe.com/cv', NULL, 'k.pdf', 1, 1);",
+            )
+            .unwrap();
+        let knowledge = dir.join(crate::knowledge::FOLDER);
+        for (path, bytes) in [
+            ("links/l.md", "# About"),
+            ("files/cv.md", "# CV"),
+            ("files/.DS_Store", "x"),
+        ] {
+            let path = knowledge.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        }
+        let copy = copy_of(&dir, &db);
+        let api = Api::default();
+
+        upload(&copy, &local_settings(&db).unwrap(), &api, &quiet)
+            .await
+            .unwrap();
+
+        let kept = lock(&api.kept);
+        assert_eq!(kept[&Table::Chats]["c"]["sessionId"], "s");
+        assert_eq!(
+            kept[&Table::Messages]["t"]["toolInput"],
+            serde_json::json!({ "search": "jane" })
+        );
+        assert_eq!(kept[&Table::MessageImages]["i"]["data"], "iVBORw==");
+        assert_eq!(kept[&Table::Links]["l"]["data"], "IyBBYm91dA==");
+        assert_eq!(
+            kept[&Table::Links]["k"]["data"],
+            Value::Null,
+            "its saved page is gone: the API says so"
+        );
+        let files: Vec<&String> = kept[&Table::Files].keys().collect();
+        assert_eq!(files, ["cv.md"]);
+        assert_eq!(kept[&Table::Files]["cv.md"]["data"], "IyBDVg==");
     }
 
     #[tokio::test]

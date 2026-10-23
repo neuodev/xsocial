@@ -31,28 +31,34 @@
 //! and finishes the import once none is.
 //!
 //! A chunk's rows land in one statement, with the import's records and progress, in one batch;
-//! the Apify items of activities and the transcripts go to R2 first, keyed by their row's id, so
-//! writing one again writes the same.
+//! the Apify items of activities, the transcripts, and the bytes of the importer's images, saved
+//! pages and files go to R2 first, keyed by their row's id (a file's, by its name), so writing
+//! one again writes the same. A file of a name the importer has in the org already keeps the
+//! org's: it was uploaded since, on another of their desktops.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use worker::{Request, Response};
 use xsocial_core::activities::Kind;
 use xsocial_core::imports::{
-    Activity, ActivityTag, Blocked, Choice, Engagement, Lead, Note, ProfileView, Proposal, Ref,
-    Research, Response as Responded, Run, Schedule, Scrape, Settings, Table, Tag, Transcript,
-    Usage,
+    Activity, ActivityTag, Blocked, Chat, Choice, Engagement, File, Lead, Link, Message,
+    MessageImage, Note, ProfileView, Proposal, Ref, Research, Response as Responded, Run, Schedule,
+    Scrape, Settings, Table, Tag, Transcript, Usage,
 };
 use xsocial_core::media;
 use xsocial_core::refs::filled;
 use xsocial_core::settings::{check_apify_token, check_daily_limit, check_run_budget, hint};
 
 use crate::Call;
+use crate::chats::image_key;
 use crate::collection::{bundle_key, item_key};
 use crate::http::{self, Refusal};
+use crate::knowledge::{file_key, link_key};
 use crate::models::imports::{Import, Landed, api_table};
 use crate::models::settings::{MemberSettings, OrgSettings, Secret};
 use crate::orgs::{self, Entered};
@@ -60,10 +66,13 @@ use crate::proposals::transcript_key;
 use crate::random;
 use crate::settings::{cipher, place};
 
-/// The most rows a chunk holds; fewer for activities and transcripts, whose items and bodies go
-/// to R2 one by one.
+/// The most rows a chunk holds; fewer for activities, transcripts, images, links and files,
+/// whose items and bytes go to R2 one by one.
 const MAX_ROWS: usize = 500;
 const MAX_LARGE_ROWS: usize = 100;
+
+/// The largest image, saved page or file: 10 MB, as the desktop takes a file (its knowledge.rs).
+const MAX_BYTES: usize = 10 * 1024 * 1024;
 
 /// The most ids a check asks about at once.
 const MAX_IDS: usize = 1000;
@@ -128,13 +137,15 @@ struct Filled {
     secrets: Vec<&'static str>,
 }
 
-/// A row of a chunk, checked, on its way: its local key (its id; an activity tag's two), the
-/// row as it lands, and, for an activity, its Apify item.
+/// A row of a chunk, checked, on its way: its local key (its id; an activity tag's two; a
+/// file's name), the row as it lands, and what goes to R2: an activity's Apify item, or the
+/// bytes of an image, a saved page or a file.
 #[derive(Debug)]
 struct Ready {
     key: String,
     row: Value,
     raw: Option<Value>,
+    bytes: Option<Vec<u8>>,
 }
 
 /// `POST /v1/orgs/<org>/imports`: starts the user's import into the org from `device`, or
@@ -172,7 +183,7 @@ pub async fn show(
 /// `POST /v1/orgs/<org>/imports/<id>/rows`: lands a chunk of one table's rows, as the module's
 /// documentation says, and moves the table's progress on to `last`. Answers what came of them
 /// ([`Landing`]). A 400 for a row not in its table's shape, or more than a chunk holds (500, or
-/// 100 activities or transcripts); a 409 once the import is done.
+/// 100 activities, transcripts, images, links or files); a 409 once the import is done.
 pub async fn rows(
     org: &str,
     id: &str,
@@ -183,7 +194,11 @@ pub async fn rows(
     let import = importing(call, &entered, org, id).await?;
     let chunk: Chunk = http::body(request).await?;
     let most = match chunk.table {
-        Table::Activities | Table::Transcripts => MAX_LARGE_ROWS,
+        Table::Activities
+        | Table::Transcripts
+        | Table::MessageImages
+        | Table::Links
+        | Table::Files => MAX_LARGE_ROWS,
         _ => MAX_ROWS,
     };
     if chunk.rows.len() > most {
@@ -199,7 +214,8 @@ pub async fn rows(
     }
     let table = chunk.table;
     let received = chunk.rows.len();
-    let (ready, mut skipped) = accept(table, chunk.rows)?;
+    let (mut ready, mut skipped) = accept(table, chunk.rows)?;
+    dress(table, &mut ready, &import, call.now);
     let lander = Lander {
         call,
         org,
@@ -489,7 +505,66 @@ impl Lander<'_> {
             }));
             ready = there;
         }
+        for (field, parent) in self.table.loose() {
+            self.point_loosely(&mut ready, field, *parent).await?;
+        }
         Ok(ready)
+    }
+
+    /// Points each row's `field` at the org's row of `parent` it landed as, as [`Self::point`]
+    /// does, but clears it, keeping the row, when that row was not imported or is not in the org
+    /// (`Table::loose`): a message whose proposal did not land shows no card.
+    async fn point_loosely(
+        &self,
+        ready: &mut [Ready],
+        field: &str,
+        parent: Table,
+    ) -> Result<(), Refusal> {
+        let imports = self.call.db.imports();
+        let locals: BTreeSet<String> = ready
+            .iter()
+            .filter_map(|ready| ready.row[field].as_str().map(str::to_string))
+            .collect();
+        if locals.is_empty() {
+            return Ok(());
+        }
+        let landed: BTreeMap<String, Option<String>> = imports
+            .landed(self.import, parent, &json(&locals)?)
+            .await?
+            .into_iter()
+            .map(|landed| (landed.local, landed.remote))
+            .collect();
+        for row in ready.iter_mut() {
+            let Some(local) = row.row[field].as_str() else {
+                continue;
+            };
+            row.row[field] = match landed.get(local) {
+                Some(Some(remote)) => Value::String(remote.clone()),
+                Some(None) => Value::Null,
+                None => continue,
+            };
+        }
+        let Some(parents) = api_table(parent) else {
+            return Ok(());
+        };
+        let pointed: BTreeSet<String> = ready
+            .iter()
+            .filter_map(|ready| ready.row[field].as_str().map(str::to_string))
+            .collect();
+        if pointed.is_empty() {
+            return Ok(());
+        }
+        let held: BTreeSet<String> = imports
+            .held(parents, self.org, &json(&pointed)?)
+            .await?
+            .into_iter()
+            .collect();
+        for row in ready.iter_mut() {
+            if row.row[field].as_str().is_some_and(|id| !held.contains(id)) {
+                row.row[field] = Value::Null;
+            }
+        }
+        Ok(())
     }
 
     /// Maps the rows that cannot land under their own id: those whose id another org holds get
@@ -551,8 +626,8 @@ impl Lander<'_> {
     }
 
     /// For the tables told by a key rather than an id of their own (activity tags, by their
-    /// two ids; transcripts, by their proposal's), every row's landing, so a check can tell it
-    /// is there: its key as it landed.
+    /// two ids; transcripts, by their proposal's; files, by their name), every row's landing, so
+    /// a check can tell it is there: its key as it landed.
     fn kept_by_key(&self, ready: &[Ready]) -> Vec<Landed> {
         let remote = |ready: &Ready| match self.table {
             Table::ActivityTags => Some(format!(
@@ -561,6 +636,7 @@ impl Lander<'_> {
                 ready.row["tagId"].as_str().unwrap_or_default()
             )),
             Table::Transcripts => ready.row["proposalId"].as_str().map(str::to_string),
+            Table::Files => Some(ready.key.clone()),
             _ => None,
         };
         ready
@@ -576,9 +652,10 @@ impl Lander<'_> {
     }
 
     /// Writes to R2 what the rows keep there: each activity's Apify item, into the bundle of the
-    /// scrape that found it (`orgs/<org>/scrapes/<scrape>.json`, as collection.rs writes them),
-    /// and each transcript, as its proposal's, unless the proposal is the org's own already
-    /// (mapped to another), which keeps its own.
+    /// scrape that found it (`orgs/<org>/scrapes/<scrape>.json`, as collection.rs writes them);
+    /// each transcript, as its proposal's, unless the proposal is the org's own already (mapped
+    /// to another), which keeps its own; and the importer's images, saved pages and files, where
+    /// chats.rs and knowledge.rs keep them, but no file of a name they have already.
     async fn store(&self, ready: &[Ready]) -> Result<(), Refusal> {
         let files = self.call.files;
         match self.table {
@@ -623,6 +700,38 @@ impl Lander<'_> {
                         .await?;
                 }
             }
+            Table::MessageImages | Table::Links => {
+                for row in ready {
+                    let (Some(id), Some(bytes)) = (row.row["id"].as_str(), &row.bytes) else {
+                        continue;
+                    };
+                    let key = match self.table {
+                        Table::MessageImages => image_key(self.org, self.member, id),
+                        _ => link_key(self.org, self.member, &saved_page(&row.row, id)),
+                    };
+                    files.put(key, bytes.clone()).execute().await?;
+                }
+            }
+            Table::Files => {
+                let theirs: BTreeSet<String> = self
+                    .call
+                    .db
+                    .knowledge()
+                    .files(self.org, self.member)
+                    .await?
+                    .into_iter()
+                    .map(|file| file.name)
+                    .collect();
+                for row in ready.iter().filter(|row| !theirs.contains(&row.key)) {
+                    let Some(bytes) = &row.bytes else {
+                        continue;
+                    };
+                    files
+                        .put(file_key(self.org, self.member, &row.key), bytes.clone())
+                        .execute()
+                        .await?;
+                }
+            }
             _ => {}
         }
         Ok(())
@@ -654,6 +763,11 @@ fn accept(table: Table, rows: Vec<Value>) -> Result<(Vec<Ready>, Vec<Skipped>), 
             Table::Responses => typed(row, Responded::checked, |row| row.id.clone()),
             Table::ProfileViews => typed(row, ProfileView::checked, |row| row.id.clone()),
             Table::Refs => typed(row, Ref::checked, |row| row.id.clone()),
+            Table::Chats => typed(row, Chat::checked, |row| row.id.clone()),
+            Table::Messages => typed(row, Message::checked, |row| row.id.clone()),
+            Table::MessageImages => typed(row, MessageImage::checked, |row| row.id.clone()),
+            Table::Links => typed(row, Link::checked, |row| row.id.clone()),
+            Table::Files => typed(row, File::checked, |row| row.name.clone()),
         }
         .map_err(|error| {
             Refusal::bad_request(format!(
@@ -661,8 +775,8 @@ fn accept(table: Table, rows: Vec<Value>) -> Result<(Vec<Ready>, Vec<Skipped>), 
                 table.as_str()
             ))
         })?;
-        match outcome {
-            Ok((key, row)) => ready.push(with_media(table, key, row)),
+        match outcome.and_then(|(key, row)| taken_out(table, key, row)) {
+            Ok(row) => ready.push(row),
             Err((key, reason)) => skipped.push(Skipped { id: key, reason }),
         }
     }
@@ -687,26 +801,76 @@ fn typed<T: DeserializeOwned + Serialize>(
     })
 }
 
-/// A ready row; an activity's Apify item taken out of it, for R2, and what it shows read from
-/// the item (`media`), as collection.rs reads it.
-fn with_media(table: Table, key: String, mut row: Value) -> Ready {
-    if table != Table::Activities {
-        return Ready {
+/// A checked row, ready, with what goes to R2 taken out of it: an activity's Apify item, with
+/// what it shows read from the item (`media`), as collection.rs reads it; or the bytes of an
+/// image, a saved page or a file (its `data`, in base64), with a file's size as `bytes`. Not
+/// imported when those bytes are no base64, or over 10 MB.
+///
+/// ```text
+/// { "name": "cv.md", "data": "IyBDVg==" } → { "name": "cv.md", "bytes": 4 }, and 4 bytes for R2
+/// ```
+fn taken_out(table: Table, key: String, mut row: Value) -> Result<Ready, (String, String)> {
+    let taken = row.as_object_mut().and_then(|row| match table {
+        Table::Activities => row.remove("raw"),
+        Table::MessageImages | Table::Links | Table::Files => row.remove("data"),
+        _ => None,
+    });
+    let Some(taken) = taken else {
+        return Ok(Ready {
             key,
             row,
             raw: None,
-        };
+            bytes: None,
+        });
+    };
+    if table == Table::Activities {
+        let kind = serde_json::from_value(row["kind"].clone()).unwrap_or(Kind::Post);
+        row["media"] = serde_json::to_value(media::of_item(&taken, kind)).unwrap_or_default();
+        return Ok(Ready {
+            key,
+            row,
+            raw: Some(taken),
+            bytes: None,
+        });
     }
-    let raw = row
-        .as_object_mut()
-        .and_then(|row| row.remove("raw"))
-        .unwrap_or_default();
-    let kind = serde_json::from_value(row["kind"].clone()).unwrap_or(Kind::Post);
-    row["media"] = serde_json::to_value(media::of_item(&raw, kind)).unwrap_or_default();
-    Ready {
+    let bytes = match taken.as_str().map(|data| STANDARD.decode(data)) {
+        Some(Ok(bytes)) => bytes,
+        _ => return Err((key, "its bytes are not valid base64".to_string())),
+    };
+    if bytes.is_empty() || bytes.len() > MAX_BYTES {
+        return Err((key, "it holds no bytes, or more than 10 MB".to_string()));
+    }
+    if table == Table::Files {
+        row["bytes"] = Value::from(bytes.len());
+    }
+    Ok(Ready {
         key,
         row,
-        raw: Some(raw),
+        raw: None,
+        bytes: Some(bytes),
+    })
+}
+
+/// Fills in what only the import knows, before the rows land: a chat's session is on the
+/// device the import comes from, and a file was received `now`.
+fn dress(table: Table, ready: &mut [Ready], import: &Import, now: i64) {
+    for row in ready {
+        match table {
+            Table::Chats if row.row["sessionId"].is_string() => {
+                row.row["sessionDevice"] = Value::String(import.device.clone());
+            }
+            Table::Files => row.row["updatedAt"] = Value::from(now),
+            _ => {}
+        }
+    }
+}
+
+/// The file a link's page is saved as, named by the id it lands under (`id`, which may be the
+/// org's own): "<id>.pdf" for a PDF, "<id>.md" for a page read as Markdown.
+fn saved_page(row: &Value, id: &str) -> String {
+    match row["file"].as_str() {
+        Some(file) if file.ends_with(".pdf") => format!("{id}.pdf"),
+        _ => format!("{id}.md"),
     }
 }
 
@@ -732,9 +896,12 @@ fn pieces(ready: &[Ready]) -> Result<Vec<String>, Refusal> {
 }
 
 /// Whether `table`'s rows are told by a key rather than an id of their own: an activity tag
-/// (its two ids), a transcript (its proposal's).
+/// (its two ids), a transcript (its proposal's), a file (its name).
 fn keyed(table: Table) -> bool {
-    matches!(table, Table::ActivityTags | Table::Transcripts)
+    matches!(
+        table,
+        Table::ActivityTags | Table::Transcripts | Table::Files
+    )
 }
 
 /// One row of `table`, in words: "lead", "activity".
@@ -758,6 +925,11 @@ fn singular(table: Table) -> &'static str {
         Table::Responses => "response",
         Table::ProfileViews => "profile view",
         Table::Refs => "ref",
+        Table::Chats => "chat",
+        Table::Messages => "message",
+        Table::MessageImages => "message's image",
+        Table::Links => "link",
+        Table::Files => "file",
     }
 }
 
@@ -834,6 +1006,7 @@ mod tests {
             key: id.to_string(),
             row: json!({ "id": id, "text": "x".repeat(400_000) }),
             raw: None,
+            bytes: None,
         };
 
         assert_eq!(pieces(&[row("a"), row("b"), row("c")]).unwrap().len(), 2);

@@ -36,6 +36,9 @@ text_enum!(ToolStatus {
     Failed => "failed",
 });
 
+/// The kinds of image Claude reads, the only ones a message carries.
+pub const IMAGE_TYPES: [&str; 4] = ["image/jpeg", "image/png", "image/gif", "image/webp"];
+
 /// How long a chat's title is at most, in characters: enough to tell chats apart in a list.
 const TITLE_CHARS: usize = 60;
 

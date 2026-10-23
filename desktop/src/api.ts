@@ -814,6 +814,11 @@ export const BACKUP_TABLES = [
 	"responses",
 	"profile-views",
 	"refs",
+	"chats",
+	"messages",
+	"message-images",
+	"links",
+	"files",
 ] as const;
 
 export type BackupTable = (typeof BACKUP_TABLES)[number];

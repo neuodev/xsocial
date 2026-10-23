@@ -8,9 +8,10 @@
 //! The desktop builds these from its rows (its `import.rs`) and the API reads them (its
 //! `imports.rs`): one shape for both, so they cannot disagree on it.
 //!
-//! What is not here stays behind or comes later: the chats, their messages and the knowledge
-//! (links and files) move with their own domain; the folders and launch-at-login stay on the
-//! device; the settings move apart, as one object (the API's imports.rs, `settings`).
+//! The importer's chats, their messages and images, and what the agent knows them by (the links
+//! they saved and the files they uploaded) move too, as the importer's own. What is not here
+//! stays behind: the folders and launch-at-login stay on the device; the settings move apart, as
+//! one object (the API's imports.rs, `settings`).
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,7 @@ use serde_json::Value;
 use crate::activities::{Importance, Kind as ActivityKind};
 use crate::engagements::Source as EngagementSource;
 use crate::leads::canonical_url;
+use crate::messages::{IMAGE_TYPES, Role, ToolStatus};
 use crate::priority::Tier;
 use crate::proposals::{
     Action, Kind as ProposalKind, MAX_CHARS, Part, Reaction, Status as ProposalStatus,
@@ -51,6 +53,11 @@ pub enum Table {
     Responses,
     ProfileViews,
     Refs,
+    Chats,
+    Messages,
+    MessageImages,
+    Links,
+    Files,
 }
 
 text_enum!(Table {
@@ -72,11 +79,16 @@ text_enum!(Table {
     Responses => "responses",
     ProfileViews => "profile-views",
     Refs => "refs",
+    Chats => "chats",
+    Messages => "messages",
+    MessageImages => "message-images",
+    Links => "links",
+    Files => "files",
 });
 
 impl Table {
     /// Every table, in the order the desktop sends them.
-    pub const ALL: [Table; 18] = [
+    pub const ALL: [Table; 23] = [
         Table::Leads,
         Table::Blocklist,
         Table::Tags,
@@ -95,6 +107,11 @@ impl Table {
         Table::Responses,
         Table::ProfileViews,
         Table::Refs,
+        Table::Chats,
+        Table::Messages,
+        Table::MessageImages,
+        Table::Links,
+        Table::Files,
     ];
 
     /// The fields of its rows that point at another table's rows, and which: a note's `leadId`
@@ -114,12 +131,28 @@ impl Table {
                 ("engagementId", Table::Engagements),
             ],
             Table::Responses => &[("engagementId", Table::Engagements)],
+            Table::Messages => &[("chatId", Table::Chats)],
+            Table::MessageImages => &[("messageId", Table::Messages)],
             Table::Leads
             | Table::Blocklist
             | Table::Tags
             | Table::Runs
             | Table::Researches
-            | Table::Refs => &[],
+            | Table::Refs
+            | Table::Chats
+            | Table::Links
+            | Table::Files => &[],
+        }
+    }
+
+    /// The fields of its rows that point at another table's row, but which a row stands
+    /// without: pointed at the org's row as [`Table::parents`] are, and cleared when that row
+    /// was not imported. A message showing a proposal's card lands without it when the proposal
+    /// did not.
+    pub fn loose(self) -> &'static [(&'static str, Table)] {
+        match self {
+            Table::Messages => &[("proposalId", Table::Proposals)],
+            _ => &[],
         }
     }
 }
@@ -680,6 +713,190 @@ impl Ref {
     }
 }
 
+/// A local chat with the agent, the importer's own. Its Claude Code session, when it has one,
+/// is on the device the import comes from, which the API names beside it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Chat {
+    pub id: String,
+    pub title: Option<String>,
+    pub session_id: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl Chat {
+    /// As it lands: a blank title or session as none.
+    pub fn checked(self) -> Result<Self, String> {
+        Ok(Self {
+            title: filled(self.title),
+            session_id: filled(self.session_id),
+            ..self
+        })
+    }
+}
+
+/// A local message of a chat.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Message {
+    pub id: String,
+    pub chat_id: String,
+    pub role: Role,
+    pub text: String,
+    /// What the agent gave a tool, as JSON; only for a tool.
+    pub tool_input: Option<Value>,
+    pub tool_status: Option<ToolStatus>,
+    pub tool_output: Option<String>,
+    pub proposal_id: Option<String>,
+    pub page_title: Option<String>,
+    pub page_url: Option<String>,
+    pub created_at: i64,
+}
+
+impl Message {
+    /// As it lands: a tool's fields only on a tool (one with no input as given `{}`, one still
+    /// running when the app quit as failed), and a page only whole. Not imported with no text.
+    ///
+    /// ```text
+    /// tool "list_leads", running, no input → failed, input {}
+    /// user "Hi", page title "Jane" and no address → no page
+    /// ```
+    pub fn checked(self) -> Result<Self, String> {
+        if self.text.trim().is_empty() {
+            return Err("the message is empty".to_string());
+        }
+        let tool = self.role == Role::Tool;
+        let status = match self.tool_status {
+            Some(ToolStatus::Running) | None => ToolStatus::Failed,
+            Some(status) => status,
+        };
+        let input = self
+            .tool_input
+            .filter(|input| !input.is_null())
+            .unwrap_or_else(|| Value::Object(Default::default()));
+        let (page_title, page_url) = match (filled(self.page_title), filled(self.page_url)) {
+            (Some(title), Some(url)) => (Some(title), Some(url)),
+            _ => (None, None),
+        };
+        Ok(Self {
+            tool_input: tool.then_some(input),
+            tool_status: tool.then_some(status),
+            tool_output: self.tool_output.filter(|_| tool),
+            proposal_id: filled(self.proposal_id),
+            page_title,
+            page_url,
+            ..self
+        })
+    }
+}
+
+/// A local image sent with a message, its bytes in base64 (`data`), which go to R2.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MessageImage {
+    pub id: String,
+    pub message_id: String,
+    pub position: i64,
+    pub media_type: String,
+    pub data: String,
+}
+
+impl MessageImage {
+    /// As it lands; not imported when Claude reads no image of its type, or it has no bytes.
+    pub fn checked(self) -> Result<Self, String> {
+        if !IMAGE_TYPES.contains(&self.media_type.as_str()) {
+            return Err(format!("Claude reads no image of type {}", self.media_type));
+        }
+        if self.data.is_empty() || self.position < 0 {
+            return Err("the image has no bytes".to_string());
+        }
+        Ok(self)
+    }
+}
+
+/// A local link: a page the importer gave the agent, with the page as saved (`data`, its
+/// bytes in base64, read from the knowledge folder), which goes to R2; `None` when the saved
+/// page is gone from the disk.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Link {
+    pub id: String,
+    pub url: String,
+    pub title: Option<String>,
+    /// The saved page's file name, "<id>.md", or "<id>.pdf" for a PDF.
+    pub file: String,
+    pub fetched_at: i64,
+    pub created_at: i64,
+    pub data: Option<String>,
+}
+
+impl Link {
+    /// As it lands: a blank title as none, its file "<id>.md" or "<id>.pdf". Not imported when
+    /// its address is no web page's or its saved page is gone.
+    pub fn checked(self) -> Result<Self, String> {
+        let url = self.url.trim().to_string();
+        if !(url.starts_with("https://") || url.starts_with("http://")) {
+            return Err(format!("{url} is no web page's address"));
+        }
+        if self.data.as_deref().is_none_or(str::is_empty) {
+            return Err("its saved page is gone from the disk".to_string());
+        }
+        Ok(Self {
+            file: format!("{}.{}", self.id, self.extension()),
+            title: filled(self.title),
+            url,
+            ..self
+        })
+    }
+
+    /// The kind of file its page is saved as: "pdf", or "md".
+    pub fn extension(&self) -> &str {
+        if self.file.ends_with(".pdf") {
+            "pdf"
+        } else {
+            "md"
+        }
+    }
+}
+
+/// A file the importer uploaded for the agent, read from the knowledge folder, its bytes in
+/// base64 (`data`), which go to R2. Told by its name.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct File {
+    pub name: String,
+    pub data: String,
+}
+
+impl File {
+    /// As it lands; not imported when its name is no plain file's (no folder, not hidden, 1 to
+    /// 255 characters) or it is empty.
+    ///
+    /// ```text
+    /// "cv.pdf" → kept; ".env", "notes/cv.md" → not imported
+    /// ```
+    pub fn checked(self) -> Result<Self, String> {
+        if !is_plain_name(&self.name) {
+            return Err(format!("{} is no plain file name", self.name));
+        }
+        if self.data.is_empty() {
+            return Err("the file is empty".to_string());
+        }
+        Ok(self)
+    }
+}
+
+/// Whether `name` is a plain file's, as the API keeps a member's files: 1 to 255 characters, no
+/// folder, nothing hidden. "cv.pdf" is; "../cv.pdf", "a/b.md" and ".env" are not.
+pub fn is_plain_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().count() <= 255
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.starts_with('.')
+}
+
 /// The importer's local settings, as their desktop reads them, which the API splits as it
 /// keeps them (docs/cloud.md, §2): the org's (only for an org with none of its own yet), the
 /// importer's own (only while they have none in it), and the org's secrets (each only while the
@@ -719,7 +936,7 @@ mod tests {
     #[test]
     fn sends_each_table_after_those_it_points_at() {
         for table in Table::ALL {
-            for (_, parent) in table.parents() {
+            for (_, parent) in table.parents().iter().chain(table.loose()) {
                 assert!(*parent < table, "{table:?} after {parent:?}");
             }
         }
@@ -913,5 +1130,80 @@ mod tests {
             .unwrap_err(),
             "the activity has no LinkedIn id or link"
         );
+    }
+
+    #[test]
+    fn fails_a_tool_the_app_quit_in_the_middle_of_and_keeps_a_page_only_whole() {
+        let message = |role: Role, status: Option<ToolStatus>| Message {
+            id: "m".to_string(),
+            chat_id: "c".to_string(),
+            role,
+            text: "list_leads".to_string(),
+            tool_input: None,
+            tool_status: status,
+            tool_output: Some("[]".to_string()),
+            proposal_id: Some(" ".to_string()),
+            page_title: Some("Jane Doe".to_string()),
+            page_url: None,
+            created_at: 1,
+        };
+
+        let tool = message(Role::Tool, Some(ToolStatus::Running))
+            .checked()
+            .unwrap();
+        let said = message(Role::User, None).checked().unwrap();
+
+        assert_eq!(tool.tool_status, Some(ToolStatus::Failed));
+        assert_eq!(tool.tool_input, Some(json!({})));
+        assert_eq!((tool.page_title, tool.page_url), (None, None));
+        assert_eq!(tool.proposal_id, None);
+        assert_eq!(
+            (said.tool_input, said.tool_status, said.tool_output),
+            (None, None, None),
+            "a tool's fields only on a tool"
+        );
+        let empty = Message {
+            text: "  ".to_string(),
+            ..message(Role::User, None)
+        };
+        assert_eq!(empty.checked().unwrap_err(), "the message is empty");
+    }
+
+    #[test]
+    fn imports_what_the_agent_knows_only_when_it_can_be_read_again() {
+        let link = Link {
+            id: "l".to_string(),
+            url: " https://janedoe.com/about ".to_string(),
+            title: Some(" ".to_string()),
+            file: "l.pdf".to_string(),
+            fetched_at: 1,
+            created_at: 1,
+            data: Some("JVBE".to_string()),
+        };
+
+        let checked = link.clone().checked().unwrap();
+
+        assert_eq!(checked.url, "https://janedoe.com/about");
+        assert_eq!((checked.file.as_str(), checked.title), ("l.pdf", None));
+        let gone = Link { data: None, ..link };
+        assert_eq!(
+            gone.checked().unwrap_err(),
+            "its saved page is gone from the disk"
+        );
+        let file = |name: &str| File {
+            name: name.to_string(),
+            data: "IyBDVg==".to_string(),
+        };
+        assert!(file("cv notes.md").checked().is_ok());
+        assert!(file(".env").checked().is_err());
+        assert!(file("notes/cv.md").checked().is_err());
+        let drawing = MessageImage {
+            id: "i".to_string(),
+            message_id: "m".to_string(),
+            position: 0,
+            media_type: "image/svg+xml".to_string(),
+            data: "PHN2Zz4=".to_string(),
+        };
+        assert!(drawing.checked().is_err());
     }
 }

@@ -20,6 +20,9 @@ use support::people::{As, Person, Test, text};
 /// When the local rows were made: 2026-09-21, a month before the tests.
 const THEN: i64 = 1_790_000_000_000;
 
+/// A 1×1 PNG, in base64.
+const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAAAJRU5ErkJggg==";
+
 /// A local database, as the desktop reads it, its ids ending in the test's number.
 struct Local {
     n: u32,
@@ -32,7 +35,10 @@ impl Local {
 
     /// Every table's rows, in the order the desktop sends them: Jane Doe, a lead, with a post of
     /// hers collected and written for, liked and commented on, a reply to the comment, a view of
-    /// the importer's profile, a note; a blocked profile, a tag, a research and a ref.
+    /// the importer's profile, a note; a blocked profile, a tag, a research and a ref; a chat
+    /// with the agent (a question with a page and an image, a tool the app quit in the middle of,
+    /// an answer showing the proposal, and a message showing a proposal that is gone), a saved
+    /// page and an uploaded file.
     fn tables(&self) -> Vec<(&'static str, Vec<Value>)> {
         let id = |name: &str| self.id(name);
         let post = "https://www.linkedin.com/feed/update/urn:li:activity:7001";
@@ -157,18 +163,60 @@ impl Local {
                              "media": [], "pageUrl": "https://www.linkedin.com/feed/",
                              "createdAt": THEN, "updatedAt": THEN })],
             ),
+            (
+                "chats",
+                vec![json!({ "id": id("chat"), "title": "Which leads posted today?",
+                             "sessionId": "session-1", "createdAt": THEN,
+                             "updatedAt": THEN + 3_000 })],
+            ),
+            (
+                "messages",
+                vec![
+                    json!({ "id": id("asked"), "chatId": id("chat"), "role": "user",
+                            "text": "Which leads posted today?", "pageTitle": "Jane Doe | LinkedIn",
+                            "pageUrl": "https://www.linkedin.com/in/jane-doe/",
+                            "createdAt": THEN }),
+                    json!({ "id": id("tool"), "chatId": id("chat"), "role": "tool",
+                            "text": "list_leads", "toolInput": { "search": "jane" },
+                            "toolStatus": "running", "createdAt": THEN + 1_000 }),
+                    json!({ "id": id("answered"), "chatId": id("chat"), "role": "claude",
+                            "text": "Jane did.", "proposalId": id("proposal"),
+                            "createdAt": THEN + 2_000 }),
+                    json!({ "id": id("ghost"), "chatId": id("chat"), "role": "claude",
+                            "text": "And this one.", "proposalId": id("gone"),
+                            "createdAt": THEN + 3_000 }),
+                ],
+            ),
+            (
+                "message-images",
+                vec![json!({ "id": id("image"), "messageId": id("asked"), "position": 0,
+                             "mediaType": "image/png", "data": PIXEL })],
+            ),
+            (
+                "links",
+                vec![json!({ "id": id("link"), "url": "https://janedoe.com/about",
+                             "title": "About", "file": format!("{}.md", id("link")),
+                             "fetchedAt": THEN, "createdAt": THEN, "data": "IyBBYm91dA==" })],
+            ),
+            (
+                "files",
+                vec![json!({ "name": format!("cv-{}.md", self.n), "data": "IyBDVg==" })],
+            ),
         ]
     }
 
     /// The local ids of `rows`, as a check asks about them: an activity's tag by its two ids, a
-    /// transcript by its proposal's.
+    /// transcript by its proposal's, a file by its name.
     fn ids(rows: &[Value]) -> Vec<String> {
         rows.iter()
-            .map(|row| match (row.get("id"), row.get("tagId")) {
-                (Some(id), _) => text(id),
-                (None, Some(tag)) => format!("{}:{}", text(&row["activityId"]), text(tag)),
-                (None, None) => text(&row["proposalId"]),
-            })
+            .map(
+                |row| match (row.get("id"), row.get("tagId"), row.get("name")) {
+                    (Some(id), _, _) => text(id),
+                    (None, Some(tag), _) => format!("{}:{}", text(&row["activityId"]), text(tag)),
+                    (None, None, Some(name)) => text(name),
+                    (None, None, None) => text(&row["proposalId"]),
+                },
+            )
             .collect()
     }
 }
@@ -299,6 +347,43 @@ fn imports_every_table_once_however_often_it_is_sent(test: &Test) {
         .by(&jane)
         .list(&format!("/v1/orgs/{org}/blacklist"), "blacklisted");
     assert_eq!(blacklist.len(), 1, "{blacklist:?}");
+    // The chat, its session on the device the import came from; the tool the app quit in the
+    // middle of failed; the answer shows the proposal, and the one whose proposal is gone none.
+    let chat = test
+        .by(&jane)
+        .get(&format!("/v1/orgs/{org}/chats/{}", local.id("chat")));
+    assert_eq!(chat.status, StatusCode::OK, "{chat:?}");
+    assert_eq!(
+        chat.body["session"],
+        json!({ "id": "session-1", "device": "Jane's Mac" })
+    );
+    let messages = chat.body["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 4);
+    assert_eq!(messages[0]["page"]["title"], "Jane Doe | LinkedIn");
+    assert_eq!(messages[1]["toolStatus"], "failed");
+    assert_eq!(messages[2]["proposalId"], json!(proposal));
+    assert_eq!(messages[3]["proposalId"], Value::Null);
+    let image = test
+        .by(&jane)
+        .get(&format!("/v1/orgs/{org}/images/{}", local.id("image")));
+    assert_eq!(
+        image.body,
+        json!({ "mediaType": "image/png", "data": PIXEL })
+    );
+    let kept = test
+        .by(&jane)
+        .get(&format!("/v1/orgs/{org}/knowledge"))
+        .body;
+    assert_eq!(kept["files"][0]["name"], json!(format!("cv-{}.md", test.n)));
+    assert_eq!(kept["files"][0]["bytes"], 4);
+    assert_eq!(
+        kept["links"][0]["file"],
+        json!(format!("{}.md", local.id("link")))
+    );
+    let page = test
+        .by(&jane)
+        .get(&format!("/v1/orgs/{org}/links/{}/body", local.id("link")));
+    assert_eq!(page.body["data"], "IyBBYm91dA==");
 
     // Again, from the start: the same rows, nothing more.
     let resumed = test.by(&jane).import(&org, "Jane's Mac");
@@ -437,6 +522,38 @@ fn leaves_out_what_cannot_land_with_why(test: &Test) {
         json!({ "table": "notes", "ids": [local.id("orphan"), local.id("stray"), local.id("unsent")] }),
     );
     assert_eq!(checked.body["missing"], json!([local.id("unsent")]));
+
+    // A saved page gone from the disk, a hidden file, and a file that is no base64.
+    let links = test.by(&jane).send(
+        &org,
+        &import,
+        "links",
+        vec![
+            json!({ "id": local.id("lost"), "url": "https://janedoe.com/cv",
+                     "file": format!("{}.pdf", local.id("lost")), "fetchedAt": THEN,
+                     "createdAt": THEN, "data": null }),
+        ],
+    );
+    let files = test.by(&jane).send(
+        &org,
+        &import,
+        "files",
+        vec![
+            json!({ "name": ".env", "data": "S0VZPTE=" }),
+            json!({ "name": "notes.md", "data": "not base64!" }),
+        ],
+    );
+    assert_eq!(
+        links.body["skipped"],
+        json!([{ "id": local.id("lost"), "reason": "its saved page is gone from the disk" }])
+    );
+    assert_eq!(
+        files.body["skipped"],
+        json!([
+            { "id": ".env", "reason": ".env is no plain file name" },
+            { "id": "notes.md", "reason": "its bytes are not valid base64" },
+        ])
+    );
 
     let refused = test
         .by(&jane)

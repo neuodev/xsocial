@@ -1522,10 +1522,23 @@ impl AppState {
         Ok(())
     }
 
+    /// The org on the API, for what the agent knows of the user. Refused while the backup holds
+    /// the device (backup.rs): mirroring the API's knowledge into the folder deletes what the API
+    /// lacks, which until the backup is done includes the uploads and saved pages it has still to
+    /// send.
+    fn knowledge_remote(&self) -> Result<crate::remote::Remote, Error> {
+        if self.is_held() {
+            return Err(Error(
+                "Your data is moving to the cloud. Try again once it's done.".into(),
+            ));
+        }
+        self.account.remote()
+    }
+
     /// Everything the AI engine knows about the user: their instructions, their folders, the
     /// files they uploaded and the links they gave.
     pub async fn knowledge(&self) -> Result<knowledge::View, Error> {
-        let remote = self.account.remote()?;
+        let remote = self.knowledge_remote()?;
         self.knowledge.sync(&remote).await?;
         let instructions = remote.member_settings().await?.instructions;
         Ok(knowledge::View {
@@ -1660,7 +1673,7 @@ impl AppState {
         for path in paths {
             knowledge::check_upload(path)?;
         }
-        let remote = self.account.remote()?;
+        let remote = self.knowledge_remote()?;
         self.knowledge.sync(&remote).await?;
         let mut files = Vec::with_capacity(paths.len());
         for path in paths {
@@ -1677,7 +1690,7 @@ impl AppState {
         name: &str,
         text: &str,
     ) -> Result<knowledge::File, Error> {
-        let remote = self.account.remote()?;
+        let remote = self.knowledge_remote()?;
         self.knowledge.sync(&remote).await?;
         let file = self
             .knowledge
@@ -1690,7 +1703,7 @@ impl AppState {
     /// Deletes an uploaded file from the user's knowledge; false when there is none of that
     /// name.
     pub async fn remove_knowledge_file(&self, name: &str) -> Result<bool, Error> {
-        let remote = self.account.remote()?;
+        let remote = self.knowledge_remote()?;
         let removed = self.knowledge.remove_file_from(&remote, name).await?;
         (self.notify)();
         Ok(removed)
@@ -1699,7 +1712,7 @@ impl AppState {
     /// Fetches a page and saves it for the AI engine to read; a link given before is fetched
     /// again.
     pub async fn add_link(&self, url: &str) -> Result<Link, Error> {
-        let remote = self.account.remote()?;
+        let remote = self.knowledge_remote()?;
         let link = self.knowledge.add_link(&remote, url).await?;
         (self.notify)();
         Ok(link)
@@ -1707,7 +1720,7 @@ impl AppState {
 
     /// Fetches a link's page again; what was saved stays when it can no longer be fetched.
     pub async fn refresh_link(&self, id: &str) -> Result<Link, Error> {
-        let remote = self.account.remote()?;
+        let remote = self.knowledge_remote()?;
         let link = self
             .knowledge
             .refresh_link(&remote, id)
@@ -1719,7 +1732,7 @@ impl AppState {
 
     /// Forgets a link and deletes its saved page; false for an unknown id.
     pub async fn remove_link(&self, id: &str) -> Result<bool, Error> {
-        let remote = self.account.remote()?;
+        let remote = self.knowledge_remote()?;
         let removed = self.knowledge.remove_link(&remote, id).await?;
         (self.notify)();
         Ok(removed)

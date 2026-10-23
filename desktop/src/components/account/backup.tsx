@@ -166,6 +166,11 @@ const TABLES: Record<BackupTable, string> = {
 	responses: "Responses",
 	"profile-views": "Profile views",
 	refs: "Refs",
+	chats: "Chats",
+	messages: "Messages",
+	"message-images": "Images in chats",
+	links: "Saved pages",
+	files: "Uploaded files",
 };
 
 // A count as the window writes one: 2480 → "2,480".

@@ -1415,6 +1415,7 @@ fn records_a_row_mapped_or_left_out_with_why_and_forgets_it_with_its_import() {
     assert!(record("c", None, None).is_err(), "neither");
     assert!(record("d", Some("x"), Some("why")).is_err(), "both");
     assert!(progress("activity-tags").is_ok());
+    assert!(progress("message-images").is_ok(), "rebuilt for the chats");
     assert!(progress("activity_tags").is_err(), "kebab-case");
 
     db.execute("DELETE FROM members WHERE user_id = 'jane'", [])

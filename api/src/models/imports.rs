@@ -73,7 +73,8 @@ pub struct Pair {
     pub remote: String,
 }
 
-/// The table `table`'s rows land in; `None` for transcripts, which go to R2.
+/// The table `table`'s rows land in, told by their `id`; `None` for transcripts, which go to
+/// R2, and the member's files, told by their name.
 pub fn api_table(table: Table) -> Option<&'static str> {
     Some(match table {
         Table::Leads => "leads",
@@ -93,7 +94,11 @@ pub fn api_table(table: Table) -> Option<&'static str> {
         Table::Responses => "responses",
         Table::ProfileViews => "profile_views",
         Table::Refs => "refs",
-        Table::Transcripts => return None,
+        Table::Chats => "chats",
+        Table::Messages => "messages",
+        Table::MessageImages => "message_images",
+        Table::Links => "links",
+        Table::Transcripts | Table::Files => return None,
     })
 }
 
@@ -113,6 +118,7 @@ pub fn api_table(table: Table) -> Option<&'static str> {
 /// | schedules   | the importer's part of the proposal still to go out         |
 /// | responses   | reply with the same URN, or reaction by the same person     |
 /// | refs        | ref of the same post                                        |
+/// | links       | the importer's link to the same address                     |
 pub fn natural(table: Table) -> Option<&'static str> {
     Some(match table {
         Table::Leads => {
@@ -178,6 +184,12 @@ pub fn natural(table: Table) -> Option<&'static str> {
              JOIN refs AS x ON x.org_id = ?1 AND x.urn = r.value ->> 'urn'
              WHERE x.id <> r.value ->> 'id'"
         }
+        Table::Links => {
+            "SELECT r.value ->> 'id' AS local, x.id AS remote FROM json_each(?3) AS r
+             JOIN links AS x ON x.org_id = ?1 AND x.member_id = ?2
+                 AND x.url = r.value ->> 'url'
+             WHERE x.id <> r.value ->> 'id'"
+        }
         Table::Notes
         | Table::Runs
         | Table::Scrapes
@@ -185,14 +197,22 @@ pub fn natural(table: Table) -> Option<&'static str> {
         | Table::Researches
         | Table::ActivityTags
         | Table::Transcripts
-        | Table::ProfileViews => return None,
+        | Table::ProfileViews
+        | Table::Chats
+        | Table::Messages
+        | Table::MessageImages
+        | Table::Files => return None,
     })
 }
 
 /// The statement landing the rows of `table`; `None` for transcripts, which go to R2. What only
 /// the org has is filled in: the org, and the importer as each row's owner, member or author
 /// (`owner_id`, `member_id`, `started_by`, `created_by`, `saved_by`). A lead or note is last
-/// changed when it was made; a run's lease ran out when it finished.
+/// changed when it was made; a run's lease ran out when it finished. A chat's session is on the
+/// device the import comes from (`sessionDevice`, which src/imports.rs adds), a link's saved
+/// page is named by its id (which may be the org's own, not the local one), and a file's size
+/// and time are as src/imports.rs read and received it (`bytes`, `updatedAt`); the bytes of an
+/// image, a saved page and a file are in R2, not here.
 pub fn insert(table: Table) -> Option<&'static str> {
     Some(match table {
         Table::Leads => {
@@ -348,6 +368,44 @@ pub fn insert(table: Table) -> Option<&'static str> {
                     value ->> 'reposts', value ->> 'postedAt', value ->> 'precision',
                     value ->> 'pageUrl', value ->> 'note', value ->> 'createdAt',
                     value ->> 'updatedAt'
+             FROM json_each(?3) WHERE true ON CONFLICT DO NOTHING"
+        }
+        Table::Chats => {
+            "INSERT INTO chats (id, org_id, member_id, title, session_id, session_device,
+                               created_at, updated_at)
+             SELECT value ->> 'id', ?1, ?2, value ->> 'title', value ->> 'sessionId',
+                    CASE WHEN value ->> 'sessionId' IS NULL THEN NULL
+                         ELSE value ->> 'sessionDevice' END,
+                    value ->> 'createdAt', value ->> 'updatedAt'
+             FROM json_each(?3) WHERE true ON CONFLICT DO NOTHING"
+        }
+        Table::Messages => {
+            "INSERT INTO messages (id, org_id, chat_id, role, text, tool_input, tool_status,
+                                  tool_output, proposal_id, page_title, page_url, created_at)
+             SELECT value ->> 'id', ?1, value ->> 'chatId', value ->> 'role', value ->> 'text',
+                    CASE WHEN value ->> 'toolInput' IS NULL THEN NULL
+                         ELSE value -> 'toolInput' END,
+                    value ->> 'toolStatus', value ->> 'toolOutput', value ->> 'proposalId',
+                    value ->> 'pageTitle', value ->> 'pageUrl', value ->> 'createdAt'
+             FROM json_each(?3) WHERE true ON CONFLICT DO NOTHING"
+        }
+        Table::MessageImages => {
+            "INSERT INTO message_images (id, org_id, message_id, position, media_type)
+             SELECT value ->> 'id', ?1, value ->> 'messageId', value ->> 'position',
+                    value ->> 'mediaType'
+             FROM json_each(?3) WHERE true ON CONFLICT DO NOTHING"
+        }
+        Table::Links => {
+            "INSERT INTO links (id, org_id, member_id, url, title, file, fetched_at, created_at)
+             SELECT value ->> 'id', ?1, ?2, value ->> 'url', value ->> 'title',
+                    value ->> 'id' || CASE WHEN value ->> 'file' GLOB '*.pdf' THEN '.pdf'
+                                           ELSE '.md' END,
+                    value ->> 'fetchedAt', value ->> 'createdAt'
+             FROM json_each(?3) WHERE true ON CONFLICT DO NOTHING"
+        }
+        Table::Files => {
+            "INSERT INTO knowledge_files (org_id, member_id, name, bytes, updated_at)
+             SELECT ?1, ?2, value ->> 'name', value ->> 'bytes', value ->> 'updatedAt'
              FROM json_each(?3) WHERE true ON CONFLICT DO NOTHING"
         }
         Table::Transcripts => return None,

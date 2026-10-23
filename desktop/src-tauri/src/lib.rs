@@ -319,7 +319,10 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     });
     // What the user keeps about themselves for the AI engine (src/knowledge.rs), in
     // <app data>/knowledge, which the AI engine runs in.
-    let knowledge = Arc::new(Knowledge::open(db.clone(), dir.join("knowledge"))?);
+    let knowledge = Arc::new(Knowledge::open(
+        db.clone(),
+        dir.join(crate::knowledge::FOLDER),
+    )?);
 
     // The account with our API (src/account.rs): this channel's API, and the session the
     // operating system's credential store keeps for this channel. The background work below waits

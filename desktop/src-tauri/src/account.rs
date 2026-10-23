@@ -683,4 +683,68 @@ mod tests {
             Standing::SignedIn(signed) if signed.user.email == omar
         ));
     }
+
+    // The local database moves into the org on the API, chats and knowledge with it: the chat
+    // shows its messages and image, its session on this device, and the saved page and upload
+    // are the member's on every desktop.
+    #[tokio::test]
+    async fn moves_the_local_chats_and_knowledge_into_the_org() {
+        use crate::backup::{Copy, local_settings, upload};
+        use crate::db::Database;
+
+        let test = crate::remote::tests::Test::new();
+        let jane = test.admin("jane").await;
+        let remote = jane.remote().unwrap();
+        let dir = std::env::temp_dir().join(format!("xsocial-move-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Database::open(dir.join("xsocial.db")).unwrap();
+        let chat = uuid::Uuid::new_v4().to_string();
+        let link = uuid::Uuid::new_v4().to_string();
+        db.connection()
+            .execute_batch(&format!(
+                "INSERT INTO chats (id, title, session_id, created_at, updated_at)
+                     VALUES ('{chat}', 'Hi', 'session-1', 1, 2);
+                 INSERT INTO messages (id, chat_id, role, text, created_at)
+                     VALUES ('{chat}-m', '{chat}', 'user', 'Hi', 1);
+                 INSERT INTO message_images (id, message_id, position, media_type, data)
+                     VALUES ('{chat}-i', '{chat}-m', 0, 'image/png', x'89504e47');
+                 INSERT INTO links (id, url, title, file, fetched_at, created_at)
+                     VALUES ('{link}', 'https://janedoe.com/about', 'About', '{link}.md', 1, 1);"
+            ))
+            .unwrap();
+        let knowledge = dir.join(crate::knowledge::FOLDER);
+        std::fs::create_dir_all(knowledge.join("links")).unwrap();
+        std::fs::create_dir_all(knowledge.join("files")).unwrap();
+        std::fs::write(
+            knowledge.join("links").join(format!("{link}.md")),
+            "# About",
+        )
+        .unwrap();
+        std::fs::write(knowledge.join("files").join("cv.md"), "# CV").unwrap();
+        let path = dir.join("copy.db");
+        db.connection()
+            .execute("VACUUM INTO ?1", [path.to_string_lossy().to_string()])
+            .unwrap();
+        let copy = Copy::open(&path, &knowledge).unwrap();
+
+        let outcomes = upload(&copy, &local_settings(&db).unwrap(), &remote, &|_, _| {})
+            .await
+            .unwrap();
+
+        assert!(outcomes.iter().all(|outcome| outcome.skipped.is_empty()));
+        let shown = remote.chat(&chat).await.unwrap().unwrap();
+        assert_eq!(shown.messages.len(), 1);
+        let session = shown.session.unwrap();
+        assert_eq!(session.device, jane.device());
+        let image = &shown.messages[0].images[0];
+        assert_eq!(
+            remote.image(&image.id).await.unwrap().unwrap().data,
+            "iVBORw=="
+        );
+        let kept = remote.knowledge().await.unwrap();
+        assert_eq!(kept.files[0].name, "cv.md");
+        assert_eq!(kept.links[0].id, link);
+        assert_eq!(remote.link_body(&link).await.unwrap().unwrap(), b"# About");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

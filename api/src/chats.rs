@@ -21,7 +21,7 @@ use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use worker::{Request, Response};
-use xsocial_core::messages::{Role, ToolStatus};
+use xsocial_core::messages::{IMAGE_TYPES, Role, ToolStatus};
 
 use crate::Call;
 use crate::http::{self, Refusal};
@@ -36,9 +36,6 @@ const MAX_IMAGE_BYTES: usize = 700 * 1024;
 
 /// The longest message, and the longest a tool's output is kept, in characters.
 const MAX_TEXT: usize = 100_000;
-
-/// The types of image Claude reads.
-const IMAGE_TYPES: [&str; 4] = ["image/jpeg", "image/png", "image/gif", "image/webp"];
 
 #[derive(Serialize)]
 struct Chats {
