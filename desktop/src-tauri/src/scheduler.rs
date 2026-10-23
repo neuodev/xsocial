@@ -17,9 +17,9 @@ use crate::schedule;
 /// or of the computer waking up after one.
 const CHECK_EVERY: Duration = Duration::from_secs(60);
 
-/// Starts the scheduler on Tauri's async runtime. While no one is signed in (`presence`), it
-/// starts nothing; the slot it skipped runs at the next check after someone signs in, if it is
-/// still the latest.
+/// Starts the scheduler on Tauri's async runtime. While no one is signed in, or the device is
+/// held while its data moves to the cloud (`presence`, `active`), it starts nothing; the slot it
+/// skipped runs at the next check after, if it is still the latest.
 pub fn start(db: Arc<Database>, monitor: Arc<Monitor>, presence: Presence) {
     tauri::async_runtime::spawn(async move {
         let mut ticks = interval(CHECK_EVERY);
@@ -27,7 +27,7 @@ pub fn start(db: Arc<Database>, monitor: Arc<Monitor>, presence: Presence) {
         ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
             ticks.tick().await;
-            if presence.signed_in() {
+            if presence.active() {
                 check(&db, &monitor).await;
             }
         }

@@ -44,9 +44,9 @@ use crate::models::tags::Tag;
 use crate::profile::Profile;
 use crate::publora::Connection as Linkedin;
 use crate::state::{
-    ActivityCard, Added, Analytics, AppState, CardPage, ChatView, CheckPage, Engage, Error,
-    MessageImage, ProposalCard, ProposalPage, RunDetails, RunPage, SchedulePage, Status, Usage,
-    Writing,
+    ActivityCard, Added, Analytics, AppState, BackupView, CardPage, ChatView, CheckPage, Engage,
+    Error, MessageImage, ProposalCard, ProposalPage, RunDetails, RunPage, SchedulePage, Status,
+    Usage, Writing,
 };
 use crate::transcript::Transcript;
 use crate::updates::Update;
@@ -853,6 +853,25 @@ fn is_web_link(url: &str) -> bool {
 #[tauri::command]
 pub async fn account(state: State<'_, Arc<AppState>>) -> Result<Standing> {
     state.account().await
+}
+
+/// Whether this device's data has still to move to the cloud, and where its backup is.
+#[tauri::command]
+pub fn backup(state: State<'_, Arc<AppState>>) -> BackupView {
+    state.backup()
+}
+
+/// Starts moving this device's data to the cloud, or resumes it, in the background, and returns
+/// at once; the window follows it with `backup`, fetched again at each `monitor-changed`.
+/// Refused at once while signed out or before an org is chosen.
+#[tauri::command]
+pub async fn back_up(state: State<'_, Arc<AppState>>) -> Result<()> {
+    state.check_back_up()?;
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = state.back_up().await;
+    });
+    Ok(())
 }
 
 #[tauri::command]

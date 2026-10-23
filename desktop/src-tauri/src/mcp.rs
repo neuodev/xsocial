@@ -126,6 +126,9 @@ const OPEN_SIGNED_OUT: [&str; 2] = ["get_account", "check_extension"];
 const SIGN_IN_FIRST: &str =
     "No one is signed in to Xsocial on this computer. Open the Xsocial window and sign in first.";
 
+const BACK_UP_FIRST: &str = "Xsocial is moving this computer's data to the cloud. Open the \
+                             Xsocial window and let the backup finish first.";
+
 /// The MCP server: one per connection, all sharing the app's state.
 ///
 /// A "router" (rmcp's `ToolRouter`) is a table from each tool's name to the function that answers
@@ -2356,8 +2359,13 @@ impl ServerHandler for Server {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        if !self.state.is_signed_in() && !OPEN_SIGNED_OUT.contains(&request.name.as_ref()) {
-            return Ok(CallToolResult::error(vec![ContentBlock::text(SIGN_IN_FIRST)]).into());
+        if !OPEN_SIGNED_OUT.contains(&request.name.as_ref()) {
+            if !self.state.is_signed_in() {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(SIGN_IN_FIRST)]).into());
+            }
+            if self.state.is_held() {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(BACK_UP_FIRST)]).into());
+            }
         }
         // Picked before `context` moves into the call, which consumes it.
         let router = self.router_for(&context);

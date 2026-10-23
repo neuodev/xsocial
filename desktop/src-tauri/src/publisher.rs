@@ -78,10 +78,11 @@ impl Publisher {
 
     // Sends the schedule due earliest, if one is due and pacing allows it now: a comment,
     // reaction or repost the user scheduled, or a reaction or repost planned on their settings. Every kind keeps the same gap after the last action of any kind. Does nothing
-    // until Publora is set up, while scheduling is off (Settings) or no one is signed in, or when
-    // the database fails (the next check tries again).
+    // until Publora is set up, while scheduling is off (Settings), no one is signed in or the
+    // device is held while its data moves to the cloud, or when the database fails (the next
+    // check tries again).
     async fn publish_due(&self) {
-        if !self.presence.signed_in() || !matches!(self.db.settings().scheduling(), Ok(true)) {
+        if !self.presence.active() || !matches!(self.db.settings().scheduling(), Ok(true)) {
             return;
         }
         let Ok(last_acted) = self.db.proposals().last_acted() else {

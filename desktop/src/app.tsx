@@ -2,6 +2,7 @@ import { AgentContext, AgentPanel, type AgentState, CLOSED, Toasts, useAsk } fro
 import { useState } from "react";
 
 import { type AccountStanding, api, type Status } from "@/api";
+import { BackUpFirst } from "@/components/account/backup";
 import { CouldNotOpen, Opening, OrgFirst, SignInFirst } from "@/components/account/door";
 import { SOURCE } from "@/components/agent/source";
 import { Analytics } from "@/components/analytics/analytics";
@@ -37,8 +38,8 @@ export function App() {
 // | could not be read                     | why, and Try again             |
 // | signed out                            | sign in, or create an account  |
 // | signed in, in no org                  | join or create an org          |
-// | signed in, in an org                  | the app                        |
-// | unreachable (offline, with a session) | the app                        |
+// | signed in, in an org                  | the backup until done, the app |
+// | unreachable (offline, with a session) | the backup until done, the app |
 function Door({ account, onRetry }: { account: Loaded<AccountStanding>; onRetry: () => void }) {
 	if (account.state === "loading") return <Opening />;
 	if (account.state === "failed") return <CouldNotOpen error={account.error} onRetry={onRetry} />;
@@ -47,7 +48,25 @@ function Door({ account, onRetry }: { account: Loaded<AccountStanding>; onRetry:
 	if (standing.state === "signed-in" && current(standing) === null) {
 		return <OrgFirst email={standing.user.email} />;
 	}
-	return <Workspace account={standing} onAccountRetry={onRetry} />;
+	return <BackedUp account={standing} onAccountRetry={onRetry} />;
+}
+
+// The app, once this device's data is in the cloud: until then, only the backup
+// (`BackUpFirst`), once, after the update that brings the cloud; the native side holds the same
+// (src-tauri/src/backup.rs).
+function BackedUp({
+	account,
+	onAccountRetry,
+}: {
+	account: AccountStanding;
+	onAccountRetry: () => void;
+}) {
+	const [backup, reloadBackup] = useCommand(api.backup);
+	if (backup.state === "loading") return <Opening />;
+	if (backup.state === "failed")
+		return <CouldNotOpen error={backup.error} onRetry={reloadBackup} />;
+	if (backup.data.needed) return <BackUpFirst backup={backup.data} />;
+	return <Workspace account={account} onAccountRetry={onAccountRetry} />;
 }
 
 // The app: the header over the screen picked in it, and the Xsocial agent's panel, which any

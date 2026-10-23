@@ -793,6 +793,76 @@ const AccountStandingSchema = z.discriminatedUnion("state", [
 
 export type AccountStanding = z.infer<typeof AccountStandingSchema>;
 
+// The local tables the backup sends to the cloud, in the order it sends them
+// (packages/core/src/imports.rs, `Table`).
+export const BACKUP_TABLES = [
+	"leads",
+	"blocklist",
+	"tags",
+	"notes",
+	"runs",
+	"scrapes",
+	"usage",
+	"researches",
+	"activities",
+	"activity-tags",
+	"proposals",
+	"choices",
+	"transcripts",
+	"engagements",
+	"schedules",
+	"responses",
+	"profile-views",
+	"refs",
+] as const;
+
+export type BackupTable = (typeof BACKUP_TABLES)[number];
+
+// Work under way the backup lets finish before it copies (src-tauri/src/backup.rs, `Busy`).
+export const BACKUP_WAITS = ["run", "writer", "publisher", "chat"] as const;
+
+export type BackupWait = (typeof BACKUP_WAITS)[number];
+
+// What the backup is doing (backup.rs, `Status`).
+const BackupStatusSchema = z.discriminatedUnion("state", [
+	z.strictObject({ state: z.literal("needed") }),
+	z.strictObject({ state: z.literal("waiting"), on: z.array(z.enum(BACKUP_WAITS)) }),
+	z.strictObject({ state: z.literal("copying") }),
+	z.strictObject({
+		state: z.literal("sending"),
+		table: z.enum(BACKUP_TABLES),
+		sent: z.number(),
+		total: z.number(),
+	}),
+	z.strictObject({ state: z.literal("checking"), table: z.enum(BACKUP_TABLES) }),
+	z.strictObject({ state: z.literal("failed"), reason: z.string() }),
+	z.strictObject({ state: z.literal("done") }),
+]);
+
+export type BackupStatus = z.infer<typeof BackupStatusSchema>;
+
+// What came of one table (backup.rs, `Outcome`): its rows, those sent, those the org had
+// already (merged into its own), and those left out, each with why.
+const BackupOutcomeSchema = z.strictObject({
+	table: z.enum(BACKUP_TABLES),
+	total: z.number(),
+	sent: z.number(),
+	merged: z.number(),
+	skipped: z.array(z.strictObject({ id: z.string(), reason: z.string() })),
+});
+
+export type BackupOutcome = z.infer<typeof BackupOutcomeSchema>;
+
+// This device's move to the cloud (state.rs, `BackupView`): whether it is still needed (the
+// window shows nothing else until it is done), and where it is.
+const BackupSchema = z.strictObject({
+	needed: z.boolean(),
+	status: BackupStatusSchema,
+	tables: z.array(BackupOutcomeSchema),
+});
+
+export type Backup = z.infer<typeof BackupSchema>;
+
 // A device the user is signed in on (cloud.rs, `Session`), "Xsocial on Janes-MacBook-Pro";
 // `current` for this one.
 const SessionSchema = z.strictObject({
@@ -1030,6 +1100,10 @@ export const api = {
 	// are never kept; the session stays on the native side.
 	// Where this device stands; never fails for the server being out of reach (`unreachable`).
 	account: () => call(AccountStandingSchema, "account"),
+	// Whether this device's data has still to move to the cloud, and where its backup is.
+	backup: () => call(BackupSchema, "backup"),
+	// Starts the backup, or resumes it, and returns at once; it reports through `backup`.
+	backUp: () => call(z.null(), "back_up"),
 	signIn: (credentials: { email: string; password: string }) =>
 		call(SignedSchema, "sign_in", credentials),
 	// With an invitation code; an org's code also makes the user a member of it, worked in.

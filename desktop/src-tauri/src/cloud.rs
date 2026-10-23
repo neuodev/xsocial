@@ -15,11 +15,17 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use xsocial_core::imports::{Settings, Table};
+
 use crate::channel;
 
 /// How long a call may take before it fails: well over a sign-in's hashing, short enough that a
 /// window waiting on it doesn't hang.
 const TIMEOUT: Duration = Duration::from_secs(20);
+
+/// How long a chunk of an import may take: it may carry megabytes of transcripts over a slow
+/// connection.
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// The API.
 pub struct Cloud {
@@ -127,6 +133,46 @@ pub struct Invitation {
     pub created_by: String,
     pub created_at: i64,
     pub expires_at: i64,
+}
+
+/// This device's import of its local data into an org (backup.rs), as the API keeps it: its id,
+/// and how far each table got.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Import {
+    pub id: String,
+    pub tables: Vec<Progress>,
+}
+
+/// How far an import got with one local table: the last row sent, in the desktop's order, and
+/// how many rows were sent.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Progress {
+    pub name: Table,
+    pub last: String,
+    pub sent: i64,
+}
+
+/// What came of a chunk of rows: how many the org had already (merged into its own), and those
+/// not imported, with why.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Landing {
+    pub merged: usize,
+    pub skipped: Vec<Skipped>,
+}
+
+/// A local row not imported, and why: "not a LinkedIn profile: https://example.com/jane".
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct Skipped {
+    pub id: String,
+    pub reason: String,
+}
+
+#[derive(Deserialize)]
+struct Missing {
+    missing: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -323,6 +369,97 @@ impl Cloud {
         self.done(Method::DELETE, &path, token, None).await
     }
 
+    // --- Imports (backup.rs) --------------------------------------------------------------------
+
+    /// `POST /v1/orgs/<org>/imports`: starts this device's import into `org`, or resumes the
+    /// one started before.
+    pub async fn start_import(
+        &self,
+        token: &str,
+        org: &str,
+        device: &str,
+    ) -> Result<Import, Refused> {
+        let path = format!("/v1/orgs/{}/imports", segment(org));
+        let body = json!({ "device": device });
+        self.send(Method::POST, &path, Some(token), Some(body))
+            .await
+    }
+
+    /// `POST /v1/orgs/<org>/imports/<id>/rows`: sends a chunk of `table`'s rows, after which the
+    /// table is up to `last`.
+    pub async fn send_rows(
+        &self,
+        token: &str,
+        org: &str,
+        import: &str,
+        table: Table,
+        last: &str,
+        rows: &[Value],
+    ) -> Result<Landing, Refused> {
+        let path = format!("/v1/orgs/{}/imports/{}/rows", segment(org), segment(import));
+        let body = json!({ "table": table, "last": last, "rows": rows });
+        let (status, text) = self
+            .call(Method::POST, &path, Some(token), Some(body), UPLOAD_TIMEOUT)
+            .await?;
+        read(status, &text)
+    }
+
+    /// `POST /v1/orgs/<org>/imports/<id>/check`: which of `table`'s rows `ids` the org lacks.
+    pub async fn missing_rows(
+        &self,
+        token: &str,
+        org: &str,
+        import: &str,
+        table: Table,
+        ids: &[String],
+    ) -> Result<Vec<String>, Refused> {
+        let path = format!(
+            "/v1/orgs/{}/imports/{}/check",
+            segment(org),
+            segment(import)
+        );
+        let body = json!({ "table": table, "ids": ids });
+        let missing: Missing = self
+            .send(Method::POST, &path, Some(token), Some(body))
+            .await?;
+        Ok(missing.missing)
+    }
+
+    /// `PUT /v1/orgs/<org>/imports/<id>/settings`: fills what the org and the user have not set
+    /// yet from the local `settings`.
+    pub async fn import_settings(
+        &self,
+        token: &str,
+        org: &str,
+        import: &str,
+        settings: &Settings,
+    ) -> Result<(), Refused> {
+        let path = format!(
+            "/v1/orgs/{}/imports/{}/settings",
+            segment(org),
+            segment(import)
+        );
+        let body = serde_json::to_value(settings)
+            .map_err(|error| unavailable(format!("the settings can't be sent ({error})")))?;
+        let _: Value = self
+            .send(Method::PUT, &path, Some(token), Some(body))
+            .await?;
+        Ok(())
+    }
+
+    /// `POST /v1/orgs/<org>/imports/<id>/finish`: every table is verified; the import is done.
+    pub async fn finish_import(&self, token: &str, org: &str, import: &str) -> Result<(), Refused> {
+        let path = format!(
+            "/v1/orgs/{}/imports/{}/finish",
+            segment(org),
+            segment(import)
+        );
+        let _: Value = self
+            .send(Method::POST, &path, Some(token), Some(json!({})))
+            .await?;
+        Ok(())
+    }
+
     // --- Sending --------------------------------------------------------------------------------
 
     /// Calls `method path`, signed in with `token` if given, with `body` as JSON if given, and
@@ -334,7 +471,7 @@ impl Cloud {
         token: Option<&str>,
         body: Option<Value>,
     ) -> Result<T, Refused> {
-        let (status, text) = self.call(method, path, token, body).await?;
+        let (status, text) = self.call(method, path, token, body, TIMEOUT).await?;
         read(status, &text)
     }
 
@@ -346,25 +483,27 @@ impl Cloud {
         token: &str,
         body: Option<Value>,
     ) -> Result<(), Refused> {
-        let (status, text) = self.call(method, path, Some(token), body).await?;
+        let (status, text) = self.call(method, path, Some(token), body, TIMEOUT).await?;
         if status.is_success() {
             return Ok(());
         }
         Err(refused(status, &text))
     }
 
-    /// The status and body of `method path`; a refusal for a 4xx or 5xx.
+    /// The status and body of `method path`, given up on after `timeout`; a refusal for a 4xx or
+    /// 5xx.
     async fn call(
         &self,
         method: Method,
         path: &str,
         token: Option<&str>,
         body: Option<Value>,
+        timeout: Duration,
     ) -> Result<(StatusCode, String), Refused> {
         let mut request = self
             .http
             .request(method, format!("{}{path}", self.base))
-            .timeout(TIMEOUT);
+            .timeout(timeout);
         if let Some(token) = token {
             request = request.bearer_auth(token);
         }

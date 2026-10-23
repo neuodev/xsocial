@@ -7,10 +7,13 @@
 //! posts should not start twenty Claude sessions at once. Proposals left being written when the
 //! app quit are simply written at the next launch.
 //!
-//! Nothing is written while no one is signed in: what waits is written once someone signs in,
-//! which wakes the writer (state.rs).
+//! Nothing is written while no one is signed in, or while the device is held as its data moves
+//! to the cloud (backup.rs): what waits is written once it may be, which wakes the writer
+//! (state.rs). A proposal being written when the device is held is finished first, and the
+//! backup waits for it ([`Writer::is_writing`]).
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tokio::sync::Notify;
 
@@ -26,8 +29,10 @@ pub struct Writer {
     knowledge: Arc<Knowledge>,
     /// Woken when there may be something new to write.
     wake: Notify,
-    /// Whether someone is signed in; nothing is written otherwise.
+    /// Whether someone is signed in, and the device not held; nothing is written otherwise.
     presence: Presence,
+    /// Whether a proposal is being written now.
+    writing: AtomicBool,
     /// Told after each proposal is written or fails, so the window shows it.
     changed: Box<dyn Fn() + Send + Sync>,
 }
@@ -46,6 +51,7 @@ impl Writer {
             knowledge,
             wake: Notify::new(),
             presence,
+            writing: AtomicBool::new(false),
             changed: Box::new(changed),
         });
         let running = writer.clone();
@@ -64,21 +70,31 @@ impl Writer {
         self.wake.notify_one();
     }
 
+    /// Whether Claude is writing a proposal now, for the backup to wait until it is done.
+    pub fn is_writing(&self) -> bool {
+        self.writing.load(Ordering::SeqCst)
+    }
+
     // Writes the waiting proposals, oldest first, until none is left. A proposal that cannot be
     // written is marked failed with the reason, for the user to retry or decline, so it is not
     // tried again and again. Stops early if the database fails, until the next wake.
     async fn write_waiting(&self) {
         loop {
-            if !self.presence.signed_in() {
-                return;
-            }
-            let Ok(waiting) = self.db.proposals().in_status(Status::Writing) else {
+            // Marked writing before looking whether it may: the backup holds the device, then
+            // waits while one is being written, so whichever comes second sees the other (both
+            // in one order: `SeqCst`), and none slips in between.
+            self.writing.store(true, Ordering::SeqCst);
+            let next = match self.presence.active() {
+                true => self.db.proposals().in_status(Status::Writing),
+                false => Ok(Vec::new()),
+            };
+            let Some(next) = next.ok().and_then(|waiting| waiting.into_iter().next()) else {
+                self.writing.store(false, Ordering::SeqCst);
                 return;
             };
-            let Some(next) = waiting.into_iter().next() else {
-                return;
-            };
-            let failure = match engagement::write(&self.db, &self.knowledge, &next.id).await {
+            let written = engagement::write(&self.db, &self.knowledge, &next.id).await;
+            self.writing.store(false, Ordering::SeqCst);
+            let failure = match written {
                 Ok(true) => None,
                 Ok(false) => Some("its activity is no longer collected".to_string()),
                 Err(error) => Some(error.to_string()),

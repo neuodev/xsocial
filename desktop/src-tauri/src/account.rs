@@ -16,10 +16,14 @@ use std::sync::{Arc, Mutex};
 
 use schemars::JsonSchema;
 use serde::Serialize;
+use serde_json::Value;
+use xsocial_core::imports::{Settings, Table};
 
+use crate::backup::Destination;
 use crate::channel;
 use crate::cloud::{
-    Cloud, Credentials, Invitation, Made, Member, Org, Refused, Role, Session, Started, User,
+    Cloud, Credentials, Import, Invitation, Landing, Made, Member, Org, Refused, Role, Session,
+    Started, User,
 };
 use crate::state::Error;
 use crate::vault::{Saved, Vault};
@@ -41,18 +45,49 @@ pub struct Account {
 /// so nothing happens on a signed-out device. Asks no server, so a session the server can't
 /// confirm right now (offline) counts as signed in; a 401 later forgets it, and this with it.
 ///
-/// A cheap handle to share: each clone reads the same flag, which the account sets as sessions
-/// start and end.
+/// It also holds the device still while its local data moves to the cloud (backup.rs): the
+/// background work acts only when someone is signed in and the device is not held ([`active`]).
+///
+/// A cheap handle to share: each clone reads the same flags, which the account sets as sessions
+/// start and end, and the backup as it holds and lets go.
+///
+/// [`active`]: Presence::active
 #[derive(Clone, Default)]
-pub struct Presence(Arc<AtomicBool>);
+pub struct Presence {
+    signed_in: Arc<AtomicBool>,
+    held: Arc<AtomicBool>,
+}
 
 impl Presence {
     pub fn signed_in(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
+        self.signed_in.load(Ordering::Relaxed)
+    }
+
+    /// Whether the background work and MCP may act: someone is signed in, and the device is not
+    /// held while its data moves to the cloud.
+    ///
+    /// | signed in | held | active |
+    /// | --------- | ---- | ------ |
+    /// | yes       | no   | yes    |
+    /// | yes       | yes  | no     |
+    /// | no        | any  | no     |
+    pub fn active(&self) -> bool {
+        self.signed_in() && !self.held()
+    }
+
+    /// Whether the device is held while its local data moves to the cloud. In one order with the
+    /// writer's own flag (`SeqCst`), so the two never miss each other (writer.rs).
+    pub fn held(&self) -> bool {
+        self.held.load(Ordering::SeqCst)
+    }
+
+    /// Holds the device still (`true`), or lets it go once its data is in the cloud.
+    pub fn hold(&self, held: bool) {
+        self.held.store(held, Ordering::SeqCst);
     }
 
     fn set(&self, signed_in: bool) {
-        self.0.store(signed_in, Ordering::Relaxed);
+        self.signed_in.store(signed_in, Ordering::Relaxed);
     }
 }
 
@@ -283,6 +318,23 @@ impl Account {
         Ok(Signed { user, orgs, org })
     }
 
+    /// Forgets this device's session, without asking the API: the first start after the update
+    /// that moves the data to the cloud (backup.rs) opens signed out, for the user to sign in.
+    pub fn sign_out_here(&self) -> Result<(), Error> {
+        self.forget()
+    }
+
+    /// Where this device's local data goes (backup.rs): the org it works in, as the signed-in
+    /// user. `None` while signed out, or before they work in an org.
+    pub fn importing(&self) -> Option<Importing<'_>> {
+        let saved = self.lock().clone()?;
+        Some(Importing {
+            account: self,
+            token: saved.token,
+            org: saved.org?,
+        })
+    }
+
     /// The session's token; `None` when signed out.
     fn token(&self) -> Option<String> {
         self.lock().as_ref().map(|saved| saved.token.clone())
@@ -349,6 +401,76 @@ fn active(remembered: Option<&str>, orgs: &[Org]) -> Option<String> {
         .or_else(|| orgs.first().map(|org| org.id.clone()))
 }
 
+/// The API's import routes, as the signed-in user, into the org this device works in, from this
+/// device: where the backup sends the local data (backup.rs). A 401 forgets the session, as
+/// every call does.
+pub struct Importing<'a> {
+    account: &'a Account,
+    token: String,
+    org: String,
+}
+
+impl Importing<'_> {
+    /// `result`, forgetting the session when the API says it ended.
+    fn checked<T>(&self, result: Result<T, Refused>) -> Result<T, Refused> {
+        if let Err(Refused::SignedOut(_)) = &result {
+            let _ = self.account.forget();
+        }
+        result
+    }
+}
+
+impl Destination for Importing<'_> {
+    async fn start(&self) -> Result<Import, Refused> {
+        let cloud = &self.account.cloud;
+        let started = cloud
+            .start_import(&self.token, &self.org, &self.account.device)
+            .await;
+        self.checked(started)
+    }
+
+    async fn send(
+        &self,
+        import: &str,
+        table: Table,
+        last: &str,
+        rows: &[Value],
+    ) -> Result<Landing, Refused> {
+        let cloud = &self.account.cloud;
+        let sent = cloud
+            .send_rows(&self.token, &self.org, import, table, last, rows)
+            .await;
+        self.checked(sent)
+    }
+
+    async fn missing(
+        &self,
+        import: &str,
+        table: Table,
+        ids: &[String],
+    ) -> Result<Vec<String>, Refused> {
+        let cloud = &self.account.cloud;
+        let missing = cloud
+            .missing_rows(&self.token, &self.org, import, table, ids)
+            .await;
+        self.checked(missing)
+    }
+
+    async fn settings(&self, import: &str, settings: &Settings) -> Result<(), Refused> {
+        let cloud = &self.account.cloud;
+        let filled = cloud
+            .import_settings(&self.token, &self.org, import, settings)
+            .await;
+        self.checked(filled)
+    }
+
+    async fn finish(&self, import: &str) -> Result<(), Refused> {
+        let cloud = &self.account.cloud;
+        let finished = cloud.finish_import(&self.token, &self.org, import).await;
+        self.checked(finished)
+    }
+}
+
 /// What this device is called in the user's sessions: the app and the machine, "Xsocial on
 /// Janes-MacBook-Pro", without the ".local" macOS adds, and cut to the API's 100 characters.
 fn device_name(host: &str) -> String {
@@ -390,9 +512,16 @@ mod tests {
         assert!(signed_in.presence().signed_in());
         assert!(!signed_out.presence().signed_in());
 
+        // Held while its data moves to the cloud: signed in, but not acting.
         let handle = signed_in.presence();
+        assert!(handle.active());
+        handle.hold(true);
+        assert!(handle.signed_in() && !signed_in.presence().active());
+        handle.hold(false);
+        assert!(handle.active());
+
         signed_in.forget().unwrap();
-        assert!(!handle.signed_in());
+        assert!(!handle.signed_in() && !handle.active());
     }
 
     // A session the API can't be asked about (nothing listens on port 9) is unreachable, still

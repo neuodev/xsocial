@@ -10,6 +10,7 @@ mod agent;
 mod analytics;
 mod apify;
 mod assistant;
+mod backup;
 mod bridge;
 mod budget;
 mod channel;
@@ -59,13 +60,14 @@ use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_window_state::StateFlags;
 
 use crate::account::Account;
+use crate::backup::Backup;
 use crate::cloud::Cloud;
 use crate::db::Database;
 use crate::extension::Extension;
 use crate::knowledge::Knowledge;
 use crate::monitor::Monitor;
 use crate::publisher::Publisher;
-use crate::state::{AppState, LoginItem, Notify, Wake};
+use crate::state::{AppState, LoginItem, Moving, Notify, Wake};
 use crate::updates::Updates;
 use crate::vault::Keychain;
 use crate::writer::Writer;
@@ -224,6 +226,8 @@ pub fn run() {
             commands::open_linkedin,
             commands::open_link,
             commands::account,
+            commands::backup,
+            commands::back_up,
             commands::sign_in,
             commands::create_account,
             commands::sign_out,
@@ -332,6 +336,15 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let account = Account::new(Cloud::new(), Box::new(Keychain));
     let presence = account.presence();
 
+    // This device's move to the cloud (src/backup.rs), before any background work starts: until
+    // its data is in the cloud, the device is held still (`presence`) and the window shows only
+    // the backup. The first start after the update that brings it opens signed out, once.
+    let changed = notify.clone();
+    let (backup, first) = Backup::open(&dir, db.clone(), presence.clone(), move || changed())?;
+    if first {
+        account.sign_out_here().map_err(|error| error.0)?;
+    }
+
     // The proposal writer (src/writer.rs) is woken whenever the monitor stores something, as a
     // scrape may have opened proposals for new posts and comments.
     let changed = notify.clone();
@@ -348,6 +361,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // wake it sooner.
     let changed = notify.clone();
     let publisher = Publisher::start(db.clone(), presence.clone(), move || changed());
+    let writing = writer.clone();
     let wake = Wake {
         writer: Arc::new(move || writer.wake()),
         publisher: Arc::new(move || publisher.wake()),
@@ -379,18 +393,24 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let updates = Updates::start(app.handle().clone(), notify.clone());
 
     scheduler::start(db.clone(), monitor.clone(), presence);
-    let state = Arc::new(AppState::new(
-        db,
-        monitor,
-        knowledge,
-        notify,
-        wake,
-        login_item,
-        extension,
-        version,
-        updates.clone(),
-        account,
-    ));
+    let state = Arc::new(
+        AppState::new(
+            db,
+            monitor,
+            knowledge,
+            notify,
+            wake,
+            login_item,
+            extension,
+            version,
+            updates.clone(),
+            account,
+        )
+        .moving(Moving {
+            backup: Arc::new(backup),
+            writer: writing,
+        }),
+    );
     // The updater asks the state whether the app is quiet before installing on its own. A weak
     // reference, since the state holds the updater: the two would otherwise keep each other.
     let quiet = Arc::downgrade(&state);

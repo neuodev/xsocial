@@ -18,6 +18,7 @@ use crate::analytics;
 use crate::analytics::costs::{self, Costs};
 use crate::apify::Apify;
 use crate::assistant::{Assistant, Busy};
+use crate::backup::{self, Backup};
 use crate::budget::{self, ResearchDay, RunSpend};
 use crate::cloud::{Invitation, Made, Member, Role as OrgRole, Session};
 use crate::coverage::{self, BudgetCoverage};
@@ -64,6 +65,7 @@ use crate::research::{self, Plan, Researched};
 use crate::search;
 use crate::transcript::{self, Transcript};
 use crate::updates::{self, Update, Updates};
+use crate::writer::Writer;
 use crate::{channel, schedule};
 use crate::{priority, profile};
 use xsocial_core::leads::entries;
@@ -98,6 +100,25 @@ pub struct AppState {
     /// The user's account with our API: who is signed in on this device and the org they work
     /// in (src/account.rs).
     account: Account,
+    /// This device's move to the cloud (src/backup.rs), and the writer it waits for; `None` in
+    /// tests, which have nothing to move.
+    moving: Option<Moving>,
+}
+
+/// The backup, and the proposal writer it lets finish before it copies.
+pub struct Moving {
+    pub backup: Arc<Backup>,
+    pub writer: Arc<Writer>,
+}
+
+/// The move of this device's data to the cloud, as the window shows it: whether it is still
+/// needed (the window shows nothing else until it is done), and where it is.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupView {
+    pub needed: bool,
+    #[serde(flatten)]
+    pub report: backup::Report,
 }
 
 /// Wakes the background workers when an action gives them something to do sooner than they
@@ -591,6 +612,15 @@ impl AppState {
             updates,
             pages: Pages::default(),
             account,
+            moving: None,
+        }
+    }
+
+    /// The state with this device's move to the cloud (src/lib.rs, `setup`).
+    pub fn moving(self, moving: Moving) -> Self {
+        Self {
+            moving: Some(moving),
+            ..self
         }
     }
 
@@ -614,6 +644,12 @@ impl AppState {
     /// otherwise (mcp.rs).
     pub fn is_signed_in(&self) -> bool {
         self.account.presence().signed_in()
+    }
+
+    /// Whether the device is held while its data moves to the cloud (backup.rs): MCP refuses its
+    /// tools then too, and the window shows only the backup.
+    pub fn is_held(&self) -> bool {
+        self.account.presence().held()
     }
 
     /// Signs in with `email` and `password`.
@@ -641,6 +677,71 @@ impl AppState {
         (self.notify)();
         (self.wake.writer)();
         (self.wake.publisher)();
+    }
+
+    // --- The move to the cloud (src/backup.rs) --------------------------------------------------
+    //
+    // Once, after the update that brings the cloud: until this device's data is in the cloud,
+    // the window shows only the backup, the background work holds still and MCP refuses.
+
+    /// Whether this device's data has still to move to the cloud, and where its backup is.
+    pub fn backup(&self) -> BackupView {
+        match &self.moving {
+            Some(moving) => BackupView {
+                needed: moving.backup.needed(),
+                report: moving.backup.report(),
+            },
+            None => BackupView {
+                needed: false,
+                report: backup::Report {
+                    status: backup::Status::Done,
+                    tables: Vec::new(),
+                },
+            },
+        }
+    }
+
+    /// Moves this device's data into the org it works in: waits for the work under way, copies
+    /// the database, sends the copy and verifies it, as src/backup.rs says, reporting as it goes
+    /// (`backup`); resumes where a run before stopped. Once done, the background work takes up
+    /// what waits. Refused while signed out or before an org is chosen.
+    pub async fn back_up(&self) -> Result<(), Error> {
+        self.check_back_up()?;
+        let (Some(moving), Some(to)) = (&self.moving, self.account.importing()) else {
+            return Ok(());
+        };
+        moving.backup.run(|| self.busy(moving), &to).await;
+        if !moving.backup.needed() {
+            self.after_sign_in();
+        }
+        Ok(())
+    }
+
+    /// Whether the backup can start: refused, with what to do, while signed out or before an org
+    /// is chosen, for the window to say so at once.
+    pub fn check_back_up(&self) -> Result<(), Error> {
+        if self.account.importing().is_none() {
+            return Err(Error(
+                "Sign in, and choose the org your data goes to, first.".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// The work under way that the backup lets finish first.
+    fn busy(&self, moving: &Moving) -> Vec<backup::Busy> {
+        [
+            (backup::Busy::Run, self.monitor.is_running()),
+            (backup::Busy::Writer, moving.writer.is_writing()),
+            (
+                backup::Busy::Publisher,
+                self.db.schedules().sending().unwrap_or(true),
+            ),
+            (backup::Busy::Chat, self.assistant.is_answering_any()),
+        ]
+        .into_iter()
+        .filter_map(|(busy, under_way)| under_way.then_some(busy))
+        .collect()
     }
 
     /// Signs this device out.
