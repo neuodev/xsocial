@@ -407,17 +407,19 @@ mod tests {
     fn reads_the_transcripts_of_a_real_database() {
         let path = std::env::var("XSOCIAL_DB").expect("XSOCIAL_DB names a copy of a database");
         let db = crate::db::Database::open(path).unwrap();
-        let ids: Vec<String> = {
+        let stored: Vec<(String, String)> = {
             let connection = db.connection();
             let mut statement = connection
-                .prepare("SELECT proposal_id FROM transcripts")
+                .prepare("SELECT proposal_id, body FROM transcripts")
                 .unwrap();
-            let rows = statement.query_map([], |row| row.get(0)).unwrap();
+            let rows = statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .unwrap();
             rows.collect::<rusqlite::Result<_>>().unwrap()
         };
-        assert!(!ids.is_empty(), "the database has no transcripts");
-        for id in ids {
-            let stored = db.transcripts().get(&id).unwrap().unwrap();
+        assert!(!stored.is_empty(), "the database has no transcripts");
+        for (id, body) in stored {
+            let stored: serde_json::Value = serde_json::from_str(&body).unwrap();
             let transcript = read(stored).expect("a transcript in the stored shape");
             for attempt in &transcript.attempts {
                 let tools = attempt

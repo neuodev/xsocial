@@ -516,8 +516,6 @@ mod tests {
 
     use super::*;
     use crate::cloud::Progress;
-    use crate::models::proposals::fixtures::written_post;
-    use crate::models::proposals::{Action, Reaction};
 
     /// The API, as a test keeps it: every row it was sent, by table and key; what it was told to
     /// drop (taken, but not kept, as a request lost on its way); and whether it can be reached.
@@ -633,16 +631,45 @@ mod tests {
         }
     }
 
-    /// A data folder of its own, with a database holding two written posts of two leads, a
-    /// blocked profile and a tag.
+    /// A data folder of its own, with a database holding two written posts of two leads (Claude
+    /// suggests commenting on Jane's, with one choice, and only celebrating Omar's), a blocked
+    /// profile and a tag, written as the app before the cloud wrote them.
     fn folder() -> (Folder, Arc<Database>) {
         let dir = std::env::temp_dir().join(format!("xsocial-backup-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let db = Arc::new(Database::open(dir.join("xsocial.db")).unwrap());
-        written_post(&db, Reaction::Like, Action::Comment);
-        written_post(&db, Reaction::Celebrate, Action::None);
-        db.blocklist().add("linkedin.com/in/spam-bot").unwrap();
-        db.tags().add("Hiring", "A job post.").unwrap();
+        db.connection()
+            .execute_batch(
+                "INSERT INTO runs (id, trigger, status, started_at, finished_at)
+                     VALUES ('run', 'manual', 'succeeded', 1, 2);
+                 INSERT INTO leads (id, linkedin_url, created_at) VALUES
+                     ('jane', 'https://www.linkedin.com/in/jane-doe', 1),
+                     ('omar', 'https://www.linkedin.com/in/omar-k', 1);
+                 INSERT INTO scrapes (id, run_id, lead_id, source, status, found, added,
+                                      started_at, finished_at) VALUES
+                     ('s-jane', 'run', 'jane', 'posts', 'succeeded', 1, 1, 1, 2),
+                     ('s-omar', 'run', 'omar', 'posts', 'succeeded', 1, 1, 1, 2);
+                 INSERT INTO activities (id, lead_id, scrape_id, kind, external_id, url, text,
+                                         occurred_at, raw, created_at) VALUES
+                     ('a-jane', 'jane', 's-jane', 'post', '7001',
+                      'https://www.linkedin.com/posts/1', 'We''re hiring!', 1, '{}', 1),
+                     ('a-omar', 'omar', 's-omar', 'post', '7002',
+                      'https://www.linkedin.com/posts/2', 'We raised!', 1, '{}', 1);
+                 INSERT INTO proposals (id, activity_id, kind, status, suggested_reaction,
+                                        suggested_action, suggestion_reason, created_at,
+                                        updated_at) VALUES
+                     ('p-jane', 'a-jane', 'comment', 'written', 'like', 'comment', 'Because.',
+                      1, 2),
+                     ('p-omar', 'a-omar', 'comment', 'written', 'celebrate', 'none',
+                      'Because.', 1, 2);
+                 INSERT INTO choices (id, proposal_id, position, text, reason, pick)
+                     VALUES ('c', 'p-jane', 1, 'Congrats!', 'Because.', 1);
+                 INSERT INTO blocklist (id, linkedin_url, created_at)
+                     VALUES ('b', 'https://www.linkedin.com/in/spam-bot', 1);
+                 INSERT INTO tags (id, name, description, created_at, updated_at)
+                     VALUES ('t', 'Hiring', 'A job post.', 1, 1);",
+            )
+            .unwrap();
         (Folder(dir), db)
     }
 
@@ -869,7 +896,13 @@ mod tests {
         assert!(presence.held(), "still held");
         let copy = backup.marker().copy.unwrap();
         // Changed after the copy: not sent, as the copy is what moves.
-        db.tags().add("Later", "Made after the copy.").unwrap();
+        db.connection()
+            .execute(
+                "INSERT INTO tags (id, name, description, created_at, updated_at)
+                 VALUES ('later', 'Later', 'Made after the copy.', 3, 3)",
+                [],
+            )
+            .unwrap();
         let api = Api::default();
         backup.run(Vec::new, &api).await;
         assert_eq!(backup.marker().copy.unwrap(), copy);

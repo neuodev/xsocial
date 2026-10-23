@@ -1172,7 +1172,7 @@ impl AppState {
     }
 
     /// A page of the runs, the latest first: up to `limit`, from the run `from` on (the latest
-    /// when `None`), with the one the next page starts at (models::runs::Runs::page).
+    /// when `None`), with the one the next page starts at (remote/collection.rs, `runs`).
     pub async fn runs(&self, from: Option<&str>, limit: u32) -> Result<RunPage, Error> {
         let page = self.account.remote()?.runs(from, limit).await?;
         Ok(RunPage {
@@ -1198,7 +1198,7 @@ impl AppState {
 
     /// A page of a run's scrapes, in the order they started: up to `limit`, from the scrape
     /// `from` on (the first when `None`), with the one the next page starts at
-    /// (models::scrapes::Scrapes::page_for_run).
+    /// (remote/collection.rs, `scrapes`).
     pub async fn run_checks(
         &self,
         run_id: &str,
@@ -1748,7 +1748,7 @@ impl AppState {
 
     /// A page of the proposals in one status, oldest first, each with the activity it answers:
     /// up to `limit`, from the proposal `from` on (the oldest when `None`), with the one the next
-    /// page starts at (models::proposals::Proposals::page).
+    /// page starts at (remote/proposals.rs, `proposals`).
     pub async fn proposals(
         &self,
         status: ProposalStatus,
@@ -3414,7 +3414,7 @@ pub mod tests {
     // each change, the words come trimmed, and a URN that is no post's (an ad's) is refused.
     #[tokio::test]
     async fn saves_finds_and_removes_refs() {
-        use crate::models::refs::{Author, Counts, Posted};
+        use xsocial_core::refs::{Author, Counts, Posted};
         let (app, refreshed) = cloud_app().await;
         let post = |urn: &str| Post {
             urn: urn.to_string(),
@@ -3491,50 +3491,6 @@ pub mod tests {
         })
     }
 
-    /// An app with two new comments of a lead, each with a proposal Claude is still writing.
-    fn being_written() -> (AppState, Vec<String>) {
-        let (app, _) = app();
-        let lead = app.db.leads().add("linkedin.com/in/jane").unwrap().unwrap();
-        let run = app.db.runs().start(None).unwrap();
-        let scrape = app
-            .db
-            .scrapes()
-            .start(&run.id, &lead.id, crate::models::scrapes::Source::Comments)
-            .unwrap();
-        let comment = |id: &str| {
-            serde_json::json!({
-                "id": id,
-                "linkedinUrl": format!("https://www.linkedin.com/feed/update/{id}"),
-                "commentary": "Congrats!",
-                "createdAtTimestamp": 2_000,
-                "post": { "linkedinUrl": "https://www.linkedin.com/posts/acme" }
-            })
-        };
-        let found: Vec<_> = [comment("a"), comment("b")]
-            .iter()
-            .filter_map(|item| {
-                match crate::sources::read(Source::Comments, item, &lead.linkedin_url, 0) {
-                    crate::sources::Read::Inside(item) => Some(item.activity),
-                    _ => None,
-                }
-            })
-            .collect();
-        app.db
-            .activities()
-            .record(&lead.id, &scrape.id, &found)
-            .unwrap();
-        app.db.proposals().open_for_scrape(&scrape.id).unwrap();
-        let ids: Vec<String> = app
-            .db
-            .proposals()
-            .in_status(ProposalStatus::Writing)
-            .unwrap()
-            .into_iter()
-            .map(|proposal| proposal.id)
-            .collect();
-        (app, ids)
-    }
-
     /// An app signed in to the shared API as jane (as [`cloud_app`]), with two comments of her
     /// lead collected there, each with a proposal being written.
     pub async fn cloud_being_written() -> (AppState, Vec<String>) {
@@ -3602,24 +3558,6 @@ pub mod tests {
                 .unwrap();
         }
         (app, ids)
-    }
-
-    #[test]
-    fn counts_the_proposals_being_written() {
-        let (app, ids) = being_written();
-        let proposals = app.db.proposals();
-        assert_eq!(proposals.count(ProposalStatus::Writing).unwrap(), 2);
-
-        // One fails while being written: it leaves the count for the failed ones.
-        proposals.fail(&ids[0], "Claude is down").unwrap();
-
-        assert_eq!(
-            (
-                proposals.count(ProposalStatus::Writing).unwrap(),
-                proposals.count(ProposalStatus::Failed).unwrap()
-            ),
-            (1, 1)
-        );
     }
 
     #[tokio::test]

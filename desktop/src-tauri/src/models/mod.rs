@@ -1,16 +1,13 @@
-//! One module per table: its row type, its enums and its queries: `db.leads().list()?`.
+//! One module per table: its row type and its enums, which the app also reads the org's data
+//! from the API into (remote/), and, for the little the device keeps for itself (its settings,
+//! the user's folders), its queries: `db.settings().launch_at_login()?`. The rest of the tables
+//! are only read, whole, by the move to the cloud (backup.rs).
 //!
 //! A model holds only a reference to the database; each of its methods locks the connection for
 //! its own query and releases it before returning. So any number of model calls can share one
-//! expression, e.g. `Status { running: db.runs().running()?, recent: db.runs().recent(20)? }`.
-//! (A model that held the lock itself would keep it until the end of that statement, and the
-//! second call would wait for ever on its own thread.)
-//!
-//! The org's data is moving to the API (docs/cloud.md, stage 10), domain by domain, and the app's
-//! actions with it (remote/). The queries a moved domain no longer runs stay until the move ends,
-//! as the tests of the domains still here write their rows with them; then what the move to the
-//! cloud (backup.rs) does not read goes.
-#![allow(dead_code)]
+//! expression, e.g. `(db.settings().launch_at_login()?, db.folders().list()?)`. (A model that
+//! held the lock itself would keep it until the end of that statement, and the second call would
+//! wait for ever on its own thread.)
 
 pub mod activities;
 pub mod blocklist;
@@ -31,99 +28,17 @@ pub mod schedules;
 pub mod scrapes;
 pub mod settings;
 pub mod tags;
-pub mod transcripts;
-pub mod usage;
 pub mod viewings;
 
 use crate::db::Database;
 
 impl Database {
-    pub fn activities(&self) -> activities::Activities<'_> {
-        activities::Activities::new(self)
-    }
-
-    pub fn blocklist(&self) -> blocklist::Blocklist<'_> {
-        blocklist::Blocklist::new(self)
-    }
-
-    pub fn chats(&self) -> chats::Chats<'_> {
-        chats::Chats::new(self)
-    }
-
-    pub fn engagements(&self) -> engagements::Engagements<'_> {
-        engagements::Engagements::new(self)
-    }
-
     pub fn folders(&self) -> folders::Folders<'_> {
         folders::Folders::new(self)
     }
 
-    pub fn images(&self) -> images::Images<'_> {
-        images::Images::new(self)
-    }
-
-    pub fn leads(&self) -> leads::Leads<'_> {
-        leads::Leads::new(self)
-    }
-
-    pub fn links(&self) -> links::Links<'_> {
-        links::Links::new(self)
-    }
-
-    pub fn messages(&self) -> messages::Messages<'_> {
-        messages::Messages::new(self)
-    }
-
-    pub fn notes(&self) -> notes::Notes<'_> {
-        notes::Notes::new(self)
-    }
-
-    pub fn proposals(&self) -> proposals::Proposals<'_> {
-        proposals::Proposals::new(self)
-    }
-
-    pub fn refs(&self) -> refs::Refs<'_> {
-        refs::Refs::new(self)
-    }
-
-    pub fn researches(&self) -> researches::Researches<'_> {
-        researches::Researches::new(self)
-    }
-
-    pub fn responses(&self) -> responses::Responses<'_> {
-        responses::Responses::new(self)
-    }
-
-    pub fn runs(&self) -> runs::Runs<'_> {
-        runs::Runs::new(self)
-    }
-
-    pub fn schedules(&self) -> schedules::Schedules<'_> {
-        schedules::Schedules::new(self)
-    }
-
-    pub fn scrapes(&self) -> scrapes::Scrapes<'_> {
-        scrapes::Scrapes::new(self)
-    }
-
     pub fn settings(&self) -> settings::Settings<'_> {
         settings::Settings::new(self)
-    }
-
-    pub fn tags(&self) -> tags::Tags<'_> {
-        tags::Tags::new(self)
-    }
-
-    pub fn transcripts(&self) -> transcripts::Transcripts<'_> {
-        transcripts::Transcripts::new(self)
-    }
-
-    pub fn usage(&self) -> usage::Usages<'_> {
-        usage::Usages::new(self)
-    }
-
-    pub fn viewings(&self) -> viewings::Viewings<'_> {
-        viewings::Viewings::new(self)
     }
 }
 
@@ -163,12 +78,11 @@ mod tests {
     fn several_model_calls_share_one_statement() {
         let db = Database::open_in_memory().unwrap();
 
-        let (running, recent, leads) = (
-            db.runs().running().unwrap(),
-            db.runs().recent(5).unwrap(),
-            db.leads().list().unwrap(),
+        let (at_login, folders) = (
+            db.settings().launch_at_login().unwrap(),
+            db.folders().list().unwrap(),
         );
 
-        assert_eq!((running, recent.len(), leads.len()), (None, 0, 0));
+        assert_eq!((at_login, folders.len()), (true, 0));
     }
 }

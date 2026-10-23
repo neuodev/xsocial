@@ -230,16 +230,17 @@ impl ImportanceAnswer {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Fits {
-    #[allow(dead_code)]
-    evidence: String,
+    // Read only to refuse a verdict without it: a leading `_` says it is never read.
+    #[serde(rename = "evidence")]
+    _evidence: String,
     fits: bool,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Applies {
-    #[allow(dead_code)]
-    evidence: String,
+    #[serde(rename = "evidence")]
+    _evidence: String,
     applies: bool,
 }
 

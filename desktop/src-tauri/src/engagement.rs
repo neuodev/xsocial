@@ -851,14 +851,15 @@ struct Answer {
     /// Asked for a post only ([`schema`]), so absent from a reply's answer.
     #[serde(default)]
     summary: Option<String>,
-    // Read only to refuse an answer without them; they guide Claude, not the user.
-    #[allow(dead_code)]
-    lead_recap: String,
-    #[allow(dead_code)]
-    language: AnswerLanguage,
+    // Read only to refuse an answer without them; they guide Claude, not the user. Named with a
+    // leading `_`, the Rust way to say a field is never read, and so their JSON names.
+    #[serde(rename = "leadRecap")]
+    _lead_recap: String,
+    #[serde(rename = "language")]
+    _language: AnswerLanguage,
     choices: Vec<AnswerChoice>,
-    #[allow(dead_code)]
-    pick_rationale: String,
+    #[serde(rename = "pickRationale")]
+    _pick_rationale: String,
     pick: usize,
     /// Asked for a post only ([`schema`]), as `summary` is. Read straight into the union, which
     /// refuses any other shape.
@@ -878,8 +879,9 @@ enum AnswerLanguage {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct AnswerChoice {
-    #[allow(dead_code)]
-    approach: String,
+    // Read only to refuse a choice without it, as `Answer`'s `_lead_recap`.
+    #[serde(rename = "approach")]
+    _approach: String,
     text: String,
     reason: String,
     self_check: BTreeMap<String, Verdict>,
@@ -1324,7 +1326,7 @@ mod tests {
     // A written proposal for a post with this suggestion, and its pick when it has one.
     fn proposal(suggestion: Option<Suggestion>, pick: Option<&str>) -> Proposal {
         let choices = pick
-            .map(|text| crate::models::proposals::Choice {
+            .map(|text| crate::models::proposals::proposal::Choice {
                 id: "c1".to_string(),
                 position: 1,
                 text: text.to_string(),
