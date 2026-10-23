@@ -1,11 +1,11 @@
-//! The review routes (src/review.rs), called over HTTP on the real build (tests/support): a
+//! The review routes (src/review.rs), called over HTTP on the real build (packages/testing): a
 //! member's review in its order, snoozing, waking and settling, the org's feed every member reads,
 //! what an activity shows, a member's proposals by status, and who may do what.
 //!
-//! Each test makes its own people and orgs (tests/support/people.rs), so the tests run at once
+//! Each test makes its own people and orgs (packages/testing/src/people.rs), so the tests run at once
 //! without meeting.
 
-mod support;
+use xsocial_testing::{self as support, tests};
 
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -13,7 +13,15 @@ use serde_json::{Value, json};
 use support::collected::{activity, jane_collected, url};
 use support::people::{As, Test, text};
 
-impl As<'_> {
+/// What these tests ask the API, as one person (an extension of `As`, which lives in
+/// xsocial-testing).
+trait Reviewing {
+    fn ids(&self, path: &str) -> Vec<String>;
+    fn activity_id(&self, org: &str, id: &str) -> String;
+    fn counts(&self, path: &str) -> Value;
+}
+
+impl Reviewing for As<'_> {
     /// The activities' LinkedIn ids (the end of their links) a list route answers, in order.
     fn ids(&self, path: &str) -> Vec<String> {
         let answer = self.get(path);

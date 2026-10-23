@@ -67,8 +67,9 @@ commit scope.
   Every query lives in `src/models/`, one module per table, as on the desktop. Its database is
   the D1 `xsocial` (`env.d1("DB")`), whose schema is `migrations/`, in the desktop's model style;
   `tests/migrations.rs` applies them to an in-memory SQLite and checks what each table refuses,
-  and `tests/accounts.rs` and `tests/orgs.rs` call the routes over HTTP on the real build in
-  `wrangler dev` (`tests/support`). Its tests are Rust, never TypeScript. Its tools (worker-build) are pinned in
+  and the other `tests/` call the routes over HTTP on the real build in `wrangler dev`, started
+  by `packages/testing` (the crate `xsocial-testing`, a dev-dependency only, which the desktop's
+  tests use too). Its tests are Rust, never TypeScript. Its tools (worker-build) are pinned in
   its Cargo.toml's `[package.metadata.tools]` and installed into `api/.tools` by `pnpm install`
   (`api/tools.sh`), never globally; `pnpm api tools` installs them again after a change or a
   clean. `pnpm api migrate:local` migrates the local D1 and `pnpm api dev` serves it through
@@ -138,7 +139,7 @@ experienced Rust programmers. When writing or changing Rust:
   For `api` and `core`, also run clippy for the target they ship as, in their folder:
   `cargo clippy --lib --target wasm32-unknown-unknown -- -D warnings` (only the library is
   built for wasm; the tests run natively). `cargo test` in `api/` also runs its HTTP tests,
-  which start `wrangler dev` (tests/support), so it needs `pnpm install` first.
+  which start `wrangler dev` (packages/testing), so it needs `pnpm install` first.
 
 ## Editing files
 

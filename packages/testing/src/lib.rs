@@ -1,18 +1,15 @@
-//! The real API, for the tests that call it over HTTP: the build `wrangler dev` makes and
-//! serves (src/, compiled to WebAssembly, run by workerd as on Cloudflare), with its own local D1
-//! in a fresh folder, the migrations applied and the test's rows seeded. Nothing reaches
-//! Cloudflare.
+//! The real API, for the tests that call it over HTTP, the API's own (api/tests/) and the
+//! desktop's (its cloud tests): the build `wrangler dev` makes and serves (api/src/, compiled to
+//! WebAssembly, run by workerd as on Cloudflare), with its own local D1 in a fresh folder, the
+//! migrations applied and the test's rows seeded. Nothing reaches Cloudflare.
 //!
 //! [`Api::start`] does all of that, once per test file; dropping the [`Api`] stops `wrangler dev`
 //! and removes the folder, however the tests ended. Each test then makes its own accounts (its
 //! own emails) and calls from its own IP (`CF-Connecting-IP`), so tests running at once never
 //! share a row or a throttle.
 //!
-//! Needs Node and the API's packages (`pnpm install`), as `pnpm api dev` does.
-
-// Each test file is a crate of its own that includes this module, and uses only part of it
-// (tests/orgs.rs seeds no password, so never calls `argon2id`).
-#![allow(dead_code)]
+//! Only ever a dev-dependency: no app ships it. Needs Node and the API's packages
+//! (`pnpm install`), as `pnpm api dev` does.
 
 pub mod collected;
 pub mod people;
@@ -62,7 +59,8 @@ impl Api {
     /// Builds and serves the API on a free port, its D1 migrated and then seeded with `seed`
     /// (SQL). Waits until it answers, up to five minutes for a first build.
     pub fn start(seed: &str) -> Api {
-        let crate_folder = Path::new(env!("CARGO_MANIFEST_DIR"));
+        // The API's folder, beside this crate's: packages/testing → api.
+        let crate_folder = &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../api");
         let folder = std::env::temp_dir().join(format!("xsocial-api-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder).expect("the test's folder is made");

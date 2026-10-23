@@ -1,10 +1,10 @@
-//! The ref routes (src/refs.rs), called over HTTP on the real build (tests/support): the posts
+//! The ref routes (src/refs.rs), called over HTTP on the real build (packages/testing): the posts
 //! the org's members save as references, saved again as pages show them, noted and removed.
 //!
-//! Each test makes its own people and orgs (tests/support/people.rs), so the tests run at once
+//! Each test makes its own people and orgs (packages/testing/src/people.rs), so the tests run at once
 //! without meeting.
 
-mod support;
+use xsocial_testing::{self as support, tests};
 
 use reqwest::StatusCode;
 use serde_json::{Value, json};

@@ -1,12 +1,12 @@
 //! The engagement and response routes (src/engagements.rs), called over HTTP on the real build
-//! (tests/support): what a member records by hand and what the extension sees, each member's
+//! (packages/testing): what a member records by hand and what the extension sees, each member's
 //! their own; the responses LinkedIn's notifications tell of; and what came of earlier
 //! proposals for a lead.
 //!
-//! Each test makes its own people and orgs (tests/support/people.rs), so the tests run at once
+//! Each test makes its own people and orgs (packages/testing/src/people.rs), so the tests run at once
 //! without meeting.
 
-mod support;
+use xsocial_testing::{self as support, tests};
 
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -15,7 +15,16 @@ use support::Answer;
 use support::collected::{activity, jane_collected, url};
 use support::people::{As, Test, text};
 
-impl As<'_> {
+/// What these tests ask the API, as one person (an extension of `As`, which lives in
+/// xsocial-testing).
+trait Engaging {
+    fn activity_id(&self, org: &str, id: &str) -> String;
+    fn made(&self, org: &str, activity: &str, made: Value) -> Answer;
+    fn engagements(&self, org: &str, activity: &str) -> Vec<String>;
+    fn changed(&self, answer: Answer) -> Vec<String>;
+}
+
+impl Engaging for As<'_> {
     /// The id of `org`'s activity of LinkedIn id `id`, from the feed.
     fn activity_id(&self, org: &str, id: &str) -> String {
         let feed = self.get(&format!("/v1/orgs/{org}/feed"));

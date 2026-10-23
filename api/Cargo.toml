@@ -71,12 +71,16 @@ getrandom = { version = "0.4.3", features = ["wasm_js"] }
 # what the schema refuses. `bundled`, as on the desktop (its version too), so it doesn't depend
 # on the system's SQLite.
 rusqlite = { version = "0.40.2", features = ["bundled"] }
-# tests/accounts.rs calls the real build, served by `wrangler dev`, over HTTP: a plain blocking
-# client is all a test needs (the desktop's version, with `blocking`).
+# The tests calling the real build, served by `wrangler dev` (packages/testing): starting it,
+# the people they sign in as, a stand-in Publora.
+xsocial-testing = { path = "../packages/testing" }
+# Their calls' statuses and bodies: a plain blocking client is all a test needs (the desktop's
+# version, with `blocking`).
 reqwest = { version = "0.13.5", features = ["blocking", "json"] }
 # Runs those tests with a `main` of our own (`harness = false` below), which starts `wrangler dev`
 # once for all of them and stops it after, however they end; the standard harness has no
-# set-up or tear-down around a whole file. It reports each test as `cargo test` does.
+# set-up or tear-down around a whole file. It reports each test as `cargo test` does
+# (xsocial-testing's `people::run`, and tests/accounts.rs's own).
 libtest-mimic = "0.8.2"
 # tests/changes.rs opens the WebSocket a desktop keeps to its org, as a plain blocking client
 # over a TCP stream of its own (to give it a read timeout); reqwest has no WebSockets.

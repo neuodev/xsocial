@@ -1,11 +1,11 @@
-//! The analytics routes (src/analytics.rs), called over HTTP on the real build (tests/support):
+//! The analytics routes (src/analytics.rs), called over HTTP on the real build (packages/testing):
 //! the facts the desktop's charts are counted from, and the research members record.
 //!
-//! Each test makes its own people and orgs (tests/support/people.rs), so the tests run at once
+//! Each test makes its own people and orgs (packages/testing/src/people.rs), so the tests run at once
 //! without meeting. The activities `collected` makes are done at 2026-10-03 04:01 UTC
 //! (1,791,000,060,000 ms), a day earlier west of UTC−4.
 
-mod support;
+use xsocial_testing::{self as support, tests};
 
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -13,7 +13,14 @@ use serde_json::{Value, json};
 use support::collected::{activity, jane_collected, url};
 use support::people::{As, Test, text};
 
-impl As<'_> {
+/// What these tests ask the API, as one person (an extension of `As`, which lives in
+/// xsocial-testing).
+trait Facts {
+    fn facts(&self, org: &str, view: &str, query: &str) -> Value;
+    fn activity_id(&self, org: &str, id: &str) -> String;
+}
+
+impl Facts for As<'_> {
     fn facts(&self, org: &str, view: &str, query: &str) -> Value {
         let answer = self.get(&format!("/v1/orgs/{org}/analytics/{view}{query}"));
         assert_eq!(answer.status, StatusCode::OK, "{answer:?}");

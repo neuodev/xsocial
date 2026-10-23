@@ -1,13 +1,13 @@
-//! The import routes (src/imports.rs), over HTTP on the real build (tests/support): a member's
+//! The import routes (src/imports.rs), over HTTP on the real build (packages/testing): a member's
 //! local database, as their desktop sends it table by table, landing in an org whole and only
 //! once however often it is sent, merged into what the org has already, kept apart from a second
 //! org's copy, what cannot land left out with why, and the local settings filling what is not set
 //! yet.
 //!
-//! Each test makes its own people and orgs (tests/support/people.rs), and its local rows' ids
+//! Each test makes its own people and orgs (packages/testing/src/people.rs), and its local rows' ids
 //! end in its own number, so the tests run at once without meeting.
 
-mod support;
+use xsocial_testing::{self as support, tests};
 
 use std::collections::BTreeMap;
 
@@ -173,7 +173,17 @@ impl Local {
     }
 }
 
-impl As<'_> {
+/// What these tests ask the API, as one person (an extension of `As`, which lives in
+/// xsocial-testing).
+trait Importing {
+    fn import(&self, org: &str, device: &str) -> String;
+    fn send(&self, org: &str, import: &str, table: &str, rows: Vec<Value>) -> Answer;
+    fn send_all(&self, org: &str, import: &str, local: &Local) -> BTreeMap<String, Value>;
+    fn missing(&self, org: &str, import: &str, local: &Local) -> Vec<String>;
+    fn list(&self, path: &str, field: &str) -> Vec<Value>;
+}
+
+impl Importing for As<'_> {
     /// Starts (or resumes) the user's import into `org` from `device`, and its id.
     fn import(&self, org: &str, device: &str) -> String {
         let started = self.post(

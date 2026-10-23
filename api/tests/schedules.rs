@@ -1,12 +1,12 @@
-//! The schedules routes (src/schedules.rs), called over HTTP on the real build (tests/support):
+//! The schedules routes (src/schedules.rs), called over HTTP on the real build (packages/testing):
 //! scheduling what a lead's owner chose, paced in their time zone, listing, counting and
 //! cancelling it, what the app plans on its own as the writer answers, and what making a part by
 //! hand cancels.
 //!
-//! Each test makes its own people and orgs (tests/support/people.rs), so the tests run at once
+//! Each test makes its own people and orgs (packages/testing/src/people.rs), so the tests run at once
 //! without meeting. Nothing is sent: the publisher comes with the org's Durable Object.
 
-mod support;
+use xsocial_testing::{self as support, tests};
 
 use chrono::{TimeZone, Timelike};
 use reqwest::StatusCode;
@@ -19,7 +19,16 @@ use support::people::{As, Test, text};
 /// The shortest gap between two parts, as `xsocial_core::pacing::MIN_GAP`.
 const MIN_GAP: i64 = 10 * 60 * 1000;
 
-impl As<'_> {
+/// What these tests ask the API, as one person (an extension of `As`, which lives in
+/// xsocial-testing).
+trait Scheduling {
+    fn activity_id(&self, org: &str, id: &str) -> String;
+    fn schedule(&self, org: &str, activity: &str, engage: Value) -> Answer;
+    fn parts(&self, org: &str, activity: &str) -> Vec<(String, String)>;
+    fn settings(&self, org: &str, change: Value);
+}
+
+impl Scheduling for As<'_> {
     /// The id of `org`'s activity of LinkedIn id `id`, from the feed.
     fn activity_id(&self, org: &str, id: &str) -> String {
         let feed = self.get(&format!("/v1/orgs/{org}/feed"));

@@ -5,7 +5,7 @@
 //! anywhere but to Publora.
 //!
 //! Publora is at `PUBLORA_URL` (wrangler.jsonc's vars): its real address, and the tests' own
-//! stand-in when they run (tests/support/publora.rs).
+//! stand-in when they run (packages/testing/src/publora.rs).
 
 use std::fmt;
 

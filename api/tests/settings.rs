@@ -1,10 +1,10 @@
-//! The settings routes (src/settings.rs), called over HTTP on the real build (tests/support): an
+//! The settings routes (src/settings.rs), called over HTTP on the real build (packages/testing): an
 //! org's settings and secrets, which its admins change, and each member's own.
 //!
-//! Each test makes its own people and orgs (tests/support/people.rs), so the tests run at once
+//! Each test makes its own people and orgs (packages/testing/src/people.rs), so the tests run at once
 //! without meeting.
 
-mod support;
+use xsocial_testing::{self as support, tests};
 
 use reqwest::StatusCode;
 use serde_json::{Value, json};

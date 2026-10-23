@@ -1,4 +1,4 @@
-//! The account routes (src/accounts.rs), called over HTTP on the real build (tests/support):
+//! The account routes (src/accounts.rs), called over HTTP on the real build (packages/testing):
 //! creating an account with an invitation, signing in and out, sessions, changing a password,
 //! and every refusal. Run with `cargo test` in api/ (or `pnpm api test`); the first run builds
 //! the API, which takes a minute.
@@ -7,7 +7,7 @@
 //! ("jane-n@example.com"), its IP ("10.0.0.n") and the invitations seeded for it
 //! ("account-n-…"), so the tests run at once without meeting.
 
-mod support;
+use xsocial_testing as support;
 
 use std::sync::Arc;
 

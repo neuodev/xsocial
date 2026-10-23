@@ -165,7 +165,7 @@ pub type Run = fn(&Test);
 #[macro_export]
 macro_rules! tests {
     ($($test:ident),+ $(,)?) => {
-        [$((stringify!($test), $test as $crate::support::people::Run)),+]
+        [$((stringify!($test), $test as $crate::people::Run)),+]
     };
 }
 

@@ -57,7 +57,7 @@
 	// in Rust through `Env`.
 	"vars": {
 		// Where the publisher sends through Publora (src/publora.rs). The tests point it at a
-		// stand-in of their own (tests/support/publora.rs) with `--var`.
+		// stand-in of their own (packages/testing/src/publora.rs) with `--var`.
 		"PUBLORA_URL": "https://api.publora.com/api/v1"
 	}
 }

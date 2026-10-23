@@ -1,12 +1,12 @@
-//! The proposal routes (src/proposals.rs), called over HTTP on the real build (tests/support):
+//! The proposal routes (src/proposals.rs), called over HTTP on the real build (packages/testing):
 //! what a scrape's results open, the writer's lease and answer as a desktop makes them, what the
 //! lead's owner does with a proposal after, and who may do what.
 //!
-//! Each test makes its own people and orgs (tests/support/people.rs), so the tests run at once
+//! Each test makes its own people and orgs (packages/testing/src/people.rs), so the tests run at once
 //! without meeting. A lease running out takes 15 minutes, which a test can't wait for; the
 //! statement that takes an expired one over is the same that takes a new one.
 
-mod support;
+use xsocial_testing::{self as support, tests};
 
 use reqwest::StatusCode;
 use serde_json::{Value, json};

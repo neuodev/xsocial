@@ -1,10 +1,10 @@
-//! The org routes (src/orgs.rs), called over HTTP on the real build (tests/support): creating
+//! The org routes (src/orgs.rs), called over HTTP on the real build (packages/testing): creating
 //! an org, joining one with its code, members and their roles, invitations, and every refusal.
 //!
-//! Each test makes its own people and orgs (tests/support/people.rs), so the tests run at once
+//! Each test makes its own people and orgs (packages/testing/src/people.rs), so the tests run at once
 //! without meeting.
 
-mod support;
+use xsocial_testing::{self as support, tests};
 
 use std::sync::Arc;
 

@@ -1,13 +1,13 @@
 //! The publisher (src/publisher.rs), run by the org's Durable Object, over HTTP on the real build
-//! (tests/support), sending to a stand-in of Publora (tests/support/publora.rs), never to
+//! (packages/testing), sending to a stand-in of Publora (packages/testing/src/publora.rs), never to
 //! Publora: "Post now", the org's object sending a part as it falls due, what Publora refuses,
 //! and what waits until publishing is set up.
 //!
-//! Each test makes its own people and orgs (tests/support/people.rs), and gives its org a
+//! Each test makes its own people and orgs (packages/testing/src/people.rs), and gives its org a
 //! Publora key of its own, so the tests run at once without meeting, and each reads back only
 //! what was sent with its key.
 
-mod support;
+use xsocial_testing::{self as support, tests};
 
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -74,7 +74,16 @@ fn set_up(test: &Test, key: &str) -> (Person, String, String, String) {
     (jane, org, post, comment)
 }
 
-impl As<'_> {
+/// What these tests ask the API, as one person (an extension of `As`, which lives in
+/// xsocial-testing).
+trait Publishing {
+    fn publishing(&self, org: &str, key: &str);
+    fn activity(&self, org: &str, id: &str) -> String;
+    fn schedule(&self, org: &str, activity: &str, query: &str, engage: Value) -> Answer;
+    fn parts(&self, org: &str, activity: &str) -> Vec<(String, String)>;
+}
+
+impl Publishing for As<'_> {
     /// Sets the org up to publish: its Publora key `key` (which forgets the members' chosen
     /// connections), then the user's connection, in a time zone where it is working hours now,
     /// with a daily limit their leads are far from (so the publisher checks it each run).

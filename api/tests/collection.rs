@@ -1,11 +1,11 @@
 //! The collection routes (src/collection.rs), called over HTTP on the real build
-//! (tests/support): a run from start to finish as a desktop makes it, what its scrapes store, who
+//! (packages/testing): a run from start to finish as a desktop makes it, what its scrapes store, who
 //! may report into it, and every refusal.
 //!
-//! Each test makes its own people and orgs (tests/support/people.rs), so the tests run at once
+//! Each test makes its own people and orgs (packages/testing/src/people.rs), so the tests run at once
 //! without meeting.
 
-mod support;
+use xsocial_testing::{self as support, tests};
 
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -14,7 +14,18 @@ use support::people::{As, Test, text};
 
 const JANE_DOE: &str = "https://www.linkedin.com/in/jane-doe";
 
-impl As<'_> {
+/// What these tests ask the API, as one person (an extension of `As`, which lives in
+/// xsocial-testing).
+trait Collecting {
+    fn lead(&self, org: &str) -> String;
+    fn run(&self, org: &str, body: Value) -> String;
+    fn scrape(&self, org: &str, run: &str, lead: &str, source: &str) -> String;
+    fn results(&self, org: &str, scrape: &str, body: Value) -> Value;
+    fn finish(&self, org: &str, run: &str) -> Value;
+    fn activities(&self, org: &str, lead: &str) -> Vec<Value>;
+}
+
+impl Collecting for As<'_> {
     /// Adds Jane Doe to `org`'s leads, and her id.
     fn lead(&self, org: &str) -> String {
         let answer = self.post(

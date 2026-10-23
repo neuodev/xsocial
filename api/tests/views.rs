@@ -1,11 +1,11 @@
-//! The profile view routes (src/views.rs), called over HTTP on the real build (tests/support):
+//! The profile view routes (src/views.rs), called over HTTP on the real build (packages/testing):
 //! the views of a member's profile by the org's leads, read again and again from LinkedIn's page,
 //! each member's own.
 //!
-//! Each test makes its own people and orgs (tests/support/people.rs), so the tests run at once
+//! Each test makes its own people and orgs (packages/testing/src/people.rs), so the tests run at once
 //! without meeting.
 
-mod support;
+use xsocial_testing::{self as support, tests};
 
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -17,7 +17,13 @@ const DAY: i64 = 24 * 60 * MINUTE;
 /// When the page is read in these tests.
 const READ: i64 = 1_792_000_000_000;
 
-impl As<'_> {
+/// What these tests ask the API, as one person (an extension of `As`, which lives in
+/// xsocial-testing).
+trait Viewing {
+    fn viewed(&self, org: &str, viewers: Value) -> Vec<(String, usize)>;
+}
+
+impl Viewing for As<'_> {
     /// Records what the page shows, and the lead names (their profiles' slugs) whose views changed,
     /// with how many views each has.
     fn viewed(&self, org: &str, viewers: Value) -> Vec<(String, usize)> {

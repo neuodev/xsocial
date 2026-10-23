@@ -1,11 +1,11 @@
 //! The org's Durable Object (src/object.rs), reached over HTTP on the real build
-//! (tests/support): the WebSocket each member's desktop keeps to its org, told "changed" after
+//! (packages/testing): the WebSocket each member's desktop keeps to its org, told "changed" after
 //! every change to the org's data, and only then; who may open one; and its keep-alive.
 //!
-//! Each test makes its own people and orgs (tests/support/people.rs), so the tests run at once
+//! Each test makes its own people and orgs (packages/testing/src/people.rs), so the tests run at once
 //! without meeting.
 
-mod support;
+use xsocial_testing::{self as support, tests};
 
 use std::io::ErrorKind;
 use std::net::TcpStream;

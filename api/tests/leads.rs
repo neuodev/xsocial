@@ -1,11 +1,11 @@
 //! The routes on an org's leads, blacklist, tags and notes (src/leads.rs, src/tags.rs,
-//! src/notes.rs), called over HTTP on the real build (tests/support): what each does, who may do
+//! src/notes.rs), called over HTTP on the real build (packages/testing): what each does, who may do
 //! it, and every refusal.
 //!
-//! Each test makes its own people and orgs (tests/support/people.rs), so the tests run at once
+//! Each test makes its own people and orgs (packages/testing/src/people.rs), so the tests run at once
 //! without meeting.
 
-mod support;
+use xsocial_testing::{self as support, tests};
 
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -16,7 +16,14 @@ use support::people::{As, Test, text};
 const JANE_DOE: &str = "https://www.linkedin.com/in/jane-doe";
 const OMAR: &str = "https://www.linkedin.com/in/omar-k";
 
-impl As<'_> {
+/// What these tests ask the API, as one person (an extension of `As`, which lives in
+/// xsocial-testing).
+trait Leading {
+    fn add(&self, org: &str, text: &str) -> Value;
+    fn page(&self, org: &str, query: &str) -> (Vec<String>, Value);
+}
+
+impl Leading for As<'_> {
     /// Adds `text` to `org`'s leads, and what adding answered.
     fn add(&self, org: &str, text: &str) -> Value {
         let answer = self.post(&format!("/v1/orgs/{org}/leads"), json!({ "text": text }));
@@ -426,7 +433,11 @@ fn hides_an_orgs_data_from_those_outside_it(test: &Test) {
     assert_eq!(refused.status, StatusCode::NOT_FOUND);
 }
 
-impl As<'_> {
+trait Raw {
+    fn add_raw(&self, org: &str) -> Answer;
+}
+
+impl Raw for As<'_> {
     /// Adds a lead to `org`, whatever it answers.
     fn add_raw(&self, org: &str) -> Answer {
         self.post(

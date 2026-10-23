@@ -1,0 +1,21 @@
+[package]
+name = "xsocial-testing"
+version = "0.1.0"
+description = "The real API, served by wrangler dev, for the API's and the desktop's tests"
+edition = "2024"
+publish = false
+
+# Only ever a dev-dependency (api/Cargo.toml, desktop/src-tauri/Cargo.toml): no app ships it. Its
+# versions are the API's and the desktop's, which the one Cargo.lock keeps the same.
+[dependencies]
+# The calls to the API: a plain blocking client is all a test needs.
+reqwest = { version = "0.13.5", features = ["blocking", "json"] }
+serde_json = "1"
+# Runs a test file's tests with a `main` of its own (`people::run`), which starts `wrangler dev`
+# once for all of them and stops it after, however they end.
+libtest-mimic = "0.8.2"
+# The SHA-256 the API keeps invitation codes as, for the seeded ones.
+sha2 = "0.10.9"
+# The Argon2id hash the API keeps a password as, for a seeded account (`argon2id`): the API's
+# version, as it builds it.
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash"] }
