@@ -1,5 +1,5 @@
-//! Publora's API (https://docs.publora.com), as the publisher sends through it from the API: list
-//! the org's LinkedIn connections, and react, repost or comment as one of them. The desktop's
+//! Publora's API (https://docs.publora.com), as the API sends through it: list the org's channels
+//! (and the LinkedIn ones engagements go out as), and react, repost or comment as one of them. The desktop's
 //! publora.rs, with the Worker's `fetch` for HTTP; what is pure (targets, reaction names, answers
 //! and refusals) is packages/core's (`publora`). The org's key is unsealed only here, never sent
 //! anywhere but to Publora.
@@ -13,6 +13,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use wasm_bindgen::JsValue;
 use worker::{Fetch, Headers, Method, Request, RequestInit};
+use xsocial_core::channels::Channel;
 use xsocial_core::proposals::Reaction;
 use xsocial_core::publora::{
     Connection, Connections, Created, KEY_HEADER, Reshared, Target, reaction_type, refusal,
@@ -62,6 +63,13 @@ impl Publora {
     pub async fn linkedin_connections(&self) -> Result<Vec<Connection>, Error> {
         let answer: Connections = self.send(Method::Get, "platform-connections", None).await?;
         Ok(answer.linkedin())
+    }
+
+    /// The org's channels: the accounts connected to its Publora account on every platform we
+    /// publish to.
+    pub async fn channels(&self) -> Result<Vec<Channel>, Error> {
+        let answer: Connections = self.send(Method::Get, "platform-connections", None).await?;
+        Ok(answer.channels())
     }
 
     /// Publishes `message` at `target` as the LinkedIn connection `platform_id`, and returns

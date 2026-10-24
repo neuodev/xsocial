@@ -9,7 +9,7 @@
 //!
 //! | request                            | answer                                                    |
 //! | ---------------------------------- | --------------------------------------------------------- |
-//! | GET /api/v1/platform-connections   | a LinkedIn connection, `linkedin-jane`, and an X one      |
+//! | GET /api/v1/platform-connections   | `linkedin-jane`, `twitter-jane`, and `myspace-jane`, on a platform we don't publish to |
 //! | POST /api/v1/linkedin-reactions    | `{ "success": true }`                                     |
 //! | DELETE /api/v1/linkedin-reactions  | `{ "success": true }`                                     |
 //! | POST /api/v1/linkedin-reshare      | `{ "reshare": { "id": "urn:li:share:9001" } }`            |
@@ -134,6 +134,7 @@ fn reply(method: &str, path: &str, key: &str, body: &Value) -> (u16, Value) {
                   "profileImageUrl": null, "profileUrl": "https://linkedin.com/in/jane",
                   "connectionStatus": "active" },
                 { "platformId": "twitter-jane", "username": "jane" },
+                { "platformId": "myspace-jane", "username": "jane" },
             ] }),
         ),
         ("POST" | "DELETE", "linkedin-reactions") => (200, json!({ "success": true })),

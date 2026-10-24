@@ -50,6 +50,7 @@ use crate::state::{
 use crate::transcript::Transcript;
 use crate::updates::Update;
 use crate::{agent, channel, claude, search};
+use xsocial_core::channels::Channel;
 use xsocial_core::publora::Connection as Linkedin;
 
 type Result<T> = std::result::Result<T, Error>;
@@ -282,6 +283,12 @@ pub async fn assign_leads(
     owner: String,
 ) -> Result<usize> {
     state.assign_leads(&ids, &owner).await
+}
+
+/// The org's channels, read from Publora, for Content's Channels section.
+#[tauri::command]
+pub async fn channels(state: State<'_, Arc<AppState>>) -> Result<Vec<Channel>> {
+    state.channels().await
 }
 
 /// The refs, the latest saved first, for the Refs screen. The window saves none: the extension's

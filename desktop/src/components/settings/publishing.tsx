@@ -3,6 +3,7 @@ import { Avatar, Button, Skeleton, Switch } from "@xsocial/ui";
 import { useEffect, useState } from "react";
 
 import { api, attempt, type Linkedin, type Status } from "@/api";
+import { connectionName } from "@/components/common/connection";
 import { Unavailable } from "@/components/common/unavailable";
 import { Card } from "@/components/settings/card";
 import { DailyLimit } from "@/components/settings/limit";
@@ -166,7 +167,7 @@ function Account({
 	chosen: boolean;
 	onChanged: () => void;
 }) {
-	const name = accountName(account);
+	const name = connectionName(account);
 	return (
 		<li className="flex items-center gap-3 px-3 py-2">
 			<Avatar label={name} url={account.profileImageUrl} size="md" />
@@ -184,13 +185,6 @@ function Account({
 			/>
 		</li>
 	);
-}
-
-// An account's name as Publora knows it, or its id when it has none.
-function accountName(account: Linkedin): string {
-	if (account.displayName) return account.displayName;
-	if (account.username) return account.username;
-	return account.platformId;
 }
 
 function Reconnect({ account }: { account: Linkedin }) {

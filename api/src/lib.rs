@@ -12,6 +12,7 @@ use crate::routes::{Route, Routed, View};
 mod accounts;
 mod analytics;
 mod auth;
+mod channels;
 mod chats;
 mod cipher;
 mod collection;
@@ -266,6 +267,8 @@ async fn answer(
             schedules::cancel(org, schedule, request, call).await
         }
         Route::PubloraConnections(org) => schedules::connections(org, request, call).await,
+
+        Route::Channels(org) => channels::list(org, request, call).await,
 
         Route::RecordViews(org) => views::record(org, request, call).await,
         Route::Viewers(org) => views::viewers(org, request, call).await,

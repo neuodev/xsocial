@@ -168,6 +168,7 @@ pub fn run() {
             commands::remove_lead,
             commands::remove_leads,
             commands::assign_leads,
+            commands::channels,
             commands::refs,
             commands::set_ref_note,
             commands::remove_ref,

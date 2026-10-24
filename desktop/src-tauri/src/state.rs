@@ -66,6 +66,7 @@ use crate::updates::{self, Update, Updates};
 use crate::writer::Writer;
 use crate::{channel, schedule};
 use crate::{priority, profile};
+use xsocial_core::channels::Channel;
 use xsocial_core::publora::Connection;
 
 /// Tells the window to fetch again, after anything it shows has changed.
@@ -1513,6 +1514,13 @@ impl AppState {
     /// comments. Asks Publora, so it needs the key saved first.
     pub async fn publora_connections(&self) -> Result<Vec<Connection>, Error> {
         self.account.remote()?.publora_connections().await
+    }
+
+    /// The org's channels: the accounts connected to its Publora on every platform we publish
+    /// to, which its publications go out on (docs/content.md, §4.4). Asks Publora each time,
+    /// so it needs the org's key saved first.
+    pub async fn channels(&self) -> Result<Vec<Channel>, Error> {
+        self.account.remote()?.channels().await
     }
 
     /// Chooses the LinkedIn account to comment as, by its id in Publora ("linkedin-Tz9W5i6ZYG"),

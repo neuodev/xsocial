@@ -10,6 +10,7 @@
 //! One module per table, as the desktop's `models/` are: `xsocial_core::runs::Status`.
 
 pub mod activities;
+pub mod channels;
 pub mod engagements;
 pub mod imports;
 pub mod leads;

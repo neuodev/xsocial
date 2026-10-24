@@ -55,6 +55,7 @@ use crate::state::{
 };
 use crate::updates::Update;
 use crate::{channel, ipc, knowledge};
+use xsocial_core::channels::Channel;
 use xsocial_core::publora::Connection as Linkedin;
 
 /// What the instructions tell Claude about the app, sent when a client connects.
@@ -780,6 +781,12 @@ pub struct Viewers {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Refs {
     pub refs: Vec<Ref>,
+}
+
+/// The org's channels, as list_channels returns them.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Channels {
+    pub channels: Vec<Channel>,
 }
 
 /// Activities as the review shows them: those waiting for the user's review, as review returns
@@ -1989,6 +1996,14 @@ impl Server {
     async fn save_ref(&self, Parameters(post): Parameters<Post>) -> Result<Json<Ref>, String> {
         let saved = self.state.save_ref(post).await.map_err(message)?;
         Ok(Json(saved))
+    }
+
+    #[tool(
+        description = "Lists the org's channels: the social accounts connected to its Publora account (LinkedIn profiles and pages, X, Threads, Bluesky, …), which its own posts go out on, read from Publora now. Each has its `platform`, its Publora `platformId` (\"linkedin-Tz9W5i6ZYG\"), its name, username, picture and profile link, and `connectionStatus` as Publora gives it (`reconnect_required` when the user must connect it again on app.publora.com). Needs the org's Publora key saved."
+    )]
+    async fn list_channels(&self) -> Result<Json<Channels>, String> {
+        let channels = self.state.channels().await.map_err(message)?;
+        Ok(Json(Channels { channels }))
     }
 
     #[tool(

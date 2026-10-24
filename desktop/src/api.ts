@@ -11,6 +11,7 @@ import {
 	ImportanceCountsSchema,
 	type Kind,
 	MessageSchema,
+	PLATFORMS,
 	ProposalCardSchema,
 	ProposalPageSchema,
 	ProposalSchema,
@@ -52,6 +53,8 @@ export {
 	type MediaCard,
 	type MediaImage,
 	type Message,
+	PLATFORMS,
+	type Platform,
 	PROPOSAL_STATUSES,
 	type Proposal,
 	type ProposalCard,
@@ -508,6 +511,15 @@ const LinkedinSchema = z.strictObject({
 });
 
 export type Linkedin = z.infer<typeof LinkedinSchema>;
+
+// One of the org's channels: an account connected to its Publora on a platform we publish to,
+// Publora's fields beside its platform (`Channel` in packages/core/src/channels.rs).
+const ChannelSchema = z.strictObject({
+	platform: z.enum(PLATFORMS),
+	...LinkedinSchema.shape,
+});
+
+export type Channel = z.infer<typeof ChannelSchema>;
 
 // A folder of the user's the AI engine reads, where it is (src-tauri/src/knowledge.rs).
 const FolderSchema = z.strictObject({
@@ -966,6 +978,7 @@ export const api = {
 	// Gives leads to a member (admins only); how many changed hands.
 	assignLeads: (leads: { ids: string[]; owner: string }) => call(z.int(), "assign_leads", leads),
 	// The posts saved as refs from the extension's panel, the latest saved first.
+	channels: () => call(z.array(ChannelSchema), "channels"),
 	refs: () => call(z.array(RefSchema), "refs"),
 	// A blank note, or null, takes it off.
 	setRefNote: (ref: { id: string; note: string | null }) => call(RefSchema, "set_ref_note", ref),
