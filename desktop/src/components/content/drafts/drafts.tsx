@@ -13,8 +13,8 @@ import { type Pages, usePages } from "@/hooks/pages";
 
 // Content's Drafts (docs/content.md, §4.5), as a Linear list view across the panel: the org's
 // posts being written, drafts in its Publora, the latest made first, a page at a time as it
-// scrolls. A row opens the draft in the composer, beside the list; "+ New draft", the screen's
-// one primary action, opens it empty. Drafts come from ideas too ("Draft a post" on one), from
+// scrolls. A row opens the draft in the composer; "+ New draft", the screen's one primary
+// action, opens it empty. Drafts come from ideas too ("Draft a post" on one), from
 // refs, and from Claude (draft_publication). One made in Publora's app shows like any other.
 // Once scheduled (stage 7), a draft leaves this list.
 //
@@ -22,8 +22,19 @@ import { type Pages, usePages } from "@/hooks/pages";
 //   ───────────────────────────────────────────────────────────────────────────────────
 //   (J)(J)  Hiring is a team sport.  And most teams play it alone…  💡 📎 2   Oct 24
 //   (J)     Three things we learned shipping Xsocial                          Oct 22
+//
+// A draft opens on a page of its own in the list's place (composer.tsx), "Drafts" in the bar
+// going back to the list.
 export function Drafts() {
 	const [opened, setOpened] = useState<Opening | null>(null);
+	if (opened !== null) {
+		return <Composer key={opened.key} opening={opened} onBack={() => setOpened(null)} />;
+	}
+	return <List onOpen={setOpened} />;
+}
+
+// The list, and "+ New draft" in the bar, the screen's one primary action.
+function List({ onOpen }: { onOpen: (opening: Opening) => void }) {
 	const [channels] = useCommand(api.channels);
 	const [drafts, more] = usePages(
 		(from) => api.publications("draft", from),
@@ -35,7 +46,7 @@ export function Drafts() {
 			<BarActions>
 				<Button
 					variant="primary"
-					onClick={() => setOpened(openNew(EMPTY_SEED))}
+					onClick={() => onOpen(openNew(EMPTY_SEED))}
 					className="flex items-center gap-1.5"
 				>
 					<Plus aria-hidden="true" className="size-4" />
@@ -46,9 +57,8 @@ export function Drafts() {
 				drafts={drafts}
 				more={more}
 				channels={loadedChannels(channels)}
-				onOpen={(id) => setOpened(openSaved(id))}
+				onOpen={(id) => onOpen(openSaved(id))}
 			/>
-			<Open opened={opened} onClose={() => setOpened(null)} />
 		</>
 	);
 }
@@ -58,12 +68,6 @@ export function Drafts() {
 function loadedChannels(channels: Loaded<Channel[]>): Channel[] {
 	if (channels.state !== "ready") return [];
 	return channels.data;
-}
-
-// The composer, while a draft is open in it.
-function Open({ opened, onClose }: { opened: Opening | null; onClose: () => void }) {
-	if (opened === null) return null;
-	return <Composer key={opened.key} opening={opened} onClose={onClose} />;
 }
 
 // The drafts loaded so far, the next page asked for as the list scrolls near its end; its shape

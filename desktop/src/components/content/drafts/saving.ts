@@ -30,10 +30,17 @@ export function useDraft({ start, seed }: { start: Publication | null; seed: See
 	const [saved, setSaved] = useState(start);
 	const [written, setWritten] = useState(() => writtenOf(start, seed));
 	const [waiting, setWaiting] = useState(seed.assetIds);
+	// Its tags until it is made, which go in with it; a saved draft's are its own.
+	const [tagIds, setTagIds] = useState(seed.tagIds);
 	const [busy, setBusy] = useState(0);
 
 	// The same, as the queue's tasks read them when their turn comes, not when they were queued.
-	const current = useRef({ saved: start, written: writtenOf(start, seed), waiting: seed.assetIds });
+	const current = useRef({
+		saved: start,
+		written: writtenOf(start, seed),
+		waiting: seed.assetIds,
+		tagIds: seed.tagIds,
+	});
 	// The tasks queued, each starting once the last one is done; a draft deleted takes no more.
 	const queue = useRef<Promise<unknown>>(Promise.resolve());
 	const gone = useRef(false);
@@ -73,7 +80,7 @@ export function useDraft({ start, seed }: { start: Publication | null; seed: See
 			if (change === null) return null;
 			return api.updatePublication({ id: now.id, change });
 		}
-		const draft = newOf(text, seed, current.current.waiting);
+		const draft = newOf(text, { ...seed, tagIds: current.current.tagIds }, current.current.waiting);
 		if (draft === null) return null;
 		const made = await api.draftPublication(draft);
 		wait([]);
@@ -128,11 +135,16 @@ export function useDraft({ start, seed }: { start: Publication | null; seed: See
 		);
 	}
 
-	// All its tags from now on (TagMenu raises the toast).
-	function tag(tagIds: string[]) {
-		const now = current.current.saved;
-		if (now === null) return Promise.resolve();
-		return run(() => api.updatePublication({ id: now.id, change: { tagIds } }));
+	// All its tags from now on, in its turn: kept to go in with it, before it is made; its own,
+	// after (TagMenu raises the toast).
+	function tag(ids: string[]) {
+		return run(async () => {
+			const now = current.current.saved;
+			if (now !== null) return api.updatePublication({ id: now.id, change: { tagIds: ids } });
+			current.current.tagIds = ids;
+			setTagIds(ids);
+			return null;
+		});
 	}
 
 	// Deletes it in Publora once what is queued is done, and saves nothing more of it; whether it
@@ -150,6 +162,7 @@ export function useDraft({ start, seed }: { start: Publication | null; seed: See
 		saved,
 		written,
 		waiting,
+		tagIds,
 		saving: busy > 0,
 		write,
 		addFiles,

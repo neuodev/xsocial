@@ -51,8 +51,10 @@ const DRAG_DISTANCE = 8;
 // left to right, scrolling sideways past the panel's width, and a last, quiet lane to add a
 // group. Cards are dragged anywhere, lanes by their headers; a card's tags are picked, created,
 // renamed and removed from its tag button. At the bar's right: a search, a tag to keep to, and
-// "+ New idea", the screen's one primary action, which opens the first lane's field. Claude works the same board (list_ideas,
-// add_idea, move_idea…), and it reloads as anyone changes it.
+// "+ New idea", the screen's one primary action, which opens the first lane's field. Claude
+// works the same board (list_ideas, add_idea, move_idea…), and it reloads as anyone changes it.
+// "Draft a post" on an idea opens the draft on a page of its own in the board's place
+// (composer.tsx), "Ideas" in the bar going back to the board.
 //
 //   Content › Ideas                                  [🔍 Search] (Any tag ▾) (+ New idea)
 //   ◌ New  1        + │ ◔ Drafting  1     + │ ● Published  0  + │  + New group…
@@ -65,8 +67,13 @@ export function Ideas() {
 	const [tag, setTag] = useState<string | null>(null);
 	// The lane whose field is open for a new idea, if any.
 	const [adding, setAdding] = useState<string | null>(null);
+	// A post being drafted from an idea, on its page in the board's place.
+	const [drafting, setDrafting] = useState<Opening | null>(null);
 	const known = loadedTags(tags);
 	const filter: Kept = { tag, search: wordsOf(search) };
+	if (drafting !== null) {
+		return <Composer key={drafting.key} opening={drafting} onBack={() => setDrafting(null)} />;
+	}
 	return (
 		<>
 			<BarActions>
@@ -81,7 +88,14 @@ export function Ideas() {
 					New idea
 				</Button>
 			</BarActions>
-			<Board groups={groups} tags={known} filter={filter} adding={adding} onAdding={setAdding} />
+			<Board
+				groups={groups}
+				tags={known}
+				filter={filter}
+				adding={adding}
+				onAdding={setAdding}
+				onDraft={(idea) => setDrafting(openNew(seedOfIdea(idea)))}
+			/>
 		</>
 	);
 }
@@ -190,6 +204,8 @@ type Lanes = {
 	filter: Kept;
 	adding: string | null;
 	onAdding: (group: string | null) => void;
+	// Drafts a post from an idea, as it is written now.
+	onDraft: (idea: Idea) => void;
 };
 
 function Board({ groups, ...lanes }: Lanes & { groups: Loaded<IdeaGroup[]> }) {
@@ -214,15 +230,20 @@ function loadedTags(tags: Loaded<ContentTag[]>): ContentTag[] {
 //
 // Each shows in its new place at once (`moving`, `order`), and stays so while the app saves it
 // and refreshes; a save that fails puts it back, its toast saying why.
-function Columns({ groups, tags, filter, adding, onAdding }: Lanes & { groups: IdeaGroup[] }) {
+function Columns({
+	groups,
+	tags,
+	filter,
+	adding,
+	onAdding,
+	onDraft,
+}: Lanes & { groups: IdeaGroup[] }) {
 	const [moving, setMoving] = useState<Moving | null>(null);
 	const [order, setOrder] = useState<string[] | null>(null);
 	const [active, setActive] = useState<Dragged | null>(null);
 	const [overGroup, setOverGroup] = useState<string | null>(null);
-	// The idea open in its side peek, if any; and a post being drafted from one, in the composer
-	// in its place.
+	// The idea open in its side peek, if any.
 	const [opened, setOpened] = useState<string | null>(null);
-	const [drafting, setDrafting] = useState<Opening | null>(null);
 	const sensors = useSensors(
 		useSensor(BoardPointer, { activationConstraint: { distance: DRAG_DISTANCE } }),
 		// Space picks a card up and drops it; Enter is left to the card, which opens it.
@@ -317,20 +338,10 @@ function Columns({ groups, tags, filter, adding, onAdding }: Lanes & { groups: I
 				groups={shown}
 				tags={tags}
 				onClose={() => setOpened(null)}
-				onDraft={(idea) => {
-					setOpened(null);
-					setDrafting(openNew(seedOfIdea(idea)));
-				}}
+				onDraft={onDraft}
 			/>
-			<Drafting opening={drafting} onClose={() => setDrafting(null)} />
 		</DndContext>
 	);
-}
-
-// The composer, while a post is being drafted from an idea; the draft is in Drafts from then on.
-function Drafting({ opening, onClose }: { opening: Opening | null; onClose: () => void }) {
-	if (opening === null) return null;
-	return <Composer key={opening.key} opening={opening} onClose={onClose} />;
 }
 
 // The lanes' row, filling the panel from its left edge to its foot, scrolling sideways past its

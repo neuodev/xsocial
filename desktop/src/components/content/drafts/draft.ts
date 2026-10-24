@@ -1,12 +1,4 @@
-import type {
-	Idea,
-	NewPublication,
-	Publication,
-	PublicationChange,
-	Ref,
-	Room,
-	ToCheck,
-} from "@/api";
+import type { Idea, NewPublication, Publication, PublicationChange, Ref, ToCheck } from "@/api";
 
 // A draft's rules, apart from its screens (drafts.tsx, composer.tsx), so they are tested on their
 // own: what a draft starts from, what it saves, and how its room for text reads.
@@ -210,23 +202,25 @@ export function toggled(channels: string[], id: string): string[] {
 	return [...channels, id];
 }
 
-// How near a platform's limit a draft's text is: well within it, near it, or past it.
-export type Standing = "room" | "near" | "past";
-
-// How a platform's room for text reads, and how near its limit it is: what is left, or how far
-// past it; near once under a tenth of what it takes is left.
+// A short post's text cut where its platform's limit falls: what fits, and what is past it,
+// counted in characters as the user sees them (an emoji is one), as core counts them; all of it
+// fits while the limit is unknown.
 //
-// | takes | left | says       | standing |
-// | ----- | ---- | ---------- | -------- |
-// | 3,000 | 2,688 | "2,688"   | room     |
-// | 280   | 20   | "20"       | near     |
-// | 280   | 0    | "0"        | near     |
-// | 280   | −32  | "32 over"  | past     |
-export function roomOf(room: Room): { says: string; standing: Standing } {
-	if (room.left < 0) return { says: `${(-room.left).toLocaleString()} over`, standing: "past" };
-	const says = room.left.toLocaleString();
-	if (room.left < room.takes / 10) return { says, standing: "near" };
-	return { says, standing: "room" };
+// | content           | takes | within      | past        |
+// | ----------------- | ----- | ----------- | ----------- |
+// | "Hiring is a team" | 10   | "Hiring is " | "a team"   |
+// | "Hi 👋"            | 4    | "Hi 👋"      | ""         |
+// | "Hiring"          | null  | "Hiring"    | ""          |
+export function overflowOf(
+	content: string,
+	takes: number | null,
+): { within: string; past: string } {
+	if (takes === null) return { within: content, past: "" };
+	const characters = [...content];
+	return {
+		within: characters.slice(0, takes).join(""),
+		past: characters.slice(takes).join(""),
+	};
 }
 
 // A draft's first line, as its row names it, and the rest on one line after it, in grey.

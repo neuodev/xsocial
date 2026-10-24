@@ -18,7 +18,8 @@ type GrowingProps = {
 	onCancel?: () => void;
 	onFocus?: () => void;
 	onBlur?: () => void;
-	// Takes the caret as it appears: a field shown for typing at once (a tag being renamed).
+	// Takes the caret as it appears, after its text: a field shown for typing at once (a tag being
+	// renamed, a draft's text as its page or Write opens).
 	focusOnMount?: boolean;
 	// Its type, matched to what it stands in for: "text-body-md text-ink", "text-label-sm".
 	className?: string;
@@ -43,8 +44,13 @@ export function GrowingText({
 }: GrowingProps) {
 	const field = useRef<HTMLTextAreaElement>(null);
 
+	// Shown for typing at once, it takes the caret after its last character, to write on from
+	// there: "Hiring is a team sport.|", never "|Hiring…".
 	useEffect(() => {
-		if (focusOnMount) field.current?.focus();
+		const element = field.current;
+		if (!focusOnMount || element === null) return;
+		element.focus();
+		element.setSelectionRange(element.value.length, element.value.length);
 	}, [focusOnMount]);
 
 	// As tall as what it holds: shrunk to nothing, then grown to its content's height, after every

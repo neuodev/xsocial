@@ -1,10 +1,10 @@
 import { FilePlus } from "lucide-react";
 import { type DragEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
-// Refs as a drop zone for files of any kind (an image, a video, a PDF…): drag files over it and
-// the page says it takes them; drop, and each is handed to `onFiles` to save as a file ref. A
-// paste of files while no text field has the focus does the same. A drag of anything but files
-// (a link, a selection) is left alone.
+// A page as a drop zone for files of any kind (an image, a video, a PDF…): Refs, a draft. Drag
+// files over it and the page says what it does with them (`title`, `note`); drop, and they are
+// handed to `onFiles`. A paste of files while no text field has the focus does the same. A drag
+// of anything but files (a link, a selection) is left alone.
 //
 //   ┌ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ┐
 //           📄  Drop to save as refs
@@ -12,9 +12,13 @@ import { type DragEvent, type ReactNode, useEffect, useRef, useState } from "rea
 //   └ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ┘
 export function FileDrop({
 	onFiles,
+	title,
+	note,
 	children,
 }: {
 	onFiles: (files: File[]) => void;
+	title: string;
+	note: string;
 	children: ReactNode;
 }) {
 	const [over, setOver] = useState(false);
@@ -61,13 +65,13 @@ export function FileDrop({
 			className="relative flex min-h-full flex-col"
 		>
 			{children}
-			<Over over={over} />
+			<Over over={over} title={title} note={note} />
 		</div>
 	);
 }
 
-// What the zone says while files are dragged over it, over the list, which still shows under it.
-function Over({ over }: { over: boolean }) {
+// What the zone says while files are dragged over it, over the page, which still shows under it.
+function Over({ over, title, note }: { over: boolean; title: string; note: string }) {
 	if (!over) return null;
 	return (
 		<div
@@ -75,8 +79,8 @@ function Over({ over }: { over: boolean }) {
 			className="pointer-events-none absolute inset-3 z-20 flex flex-col items-center justify-center gap-1 rounded-md border border-mute border-dashed bg-canvas/90"
 		>
 			<FilePlus className="mb-1 size-5 text-mute" />
-			<p className="text-label-sm text-ink">Drop to save as refs</p>
-			<p className="text-body-sm text-mute">Files are kept in your library too</p>
+			<p className="text-label-sm text-ink">{title}</p>
+			<p className="text-body-sm text-mute">{note}</p>
 		</div>
 	);
 }

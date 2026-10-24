@@ -7,8 +7,8 @@ import {
 	EMPTY_SEED,
 	linesOf,
 	newOf,
+	overflowOf,
 	postOf,
-	roomOf,
 	seedOfIdea,
 	toggled,
 	writtenOf,
@@ -131,19 +131,10 @@ describe("a draft", () => {
 		expect(toggled(["A"], "B")).toEqual(["A", "B"]);
 	});
 
-	it("says each platform's room for text, and how near its limit it is", () => {
-		expect(roomOf({ platform: "linkedin", takes: 3000, left: 2688 })).toEqual({
-			says: "2,688",
-			standing: "room",
-		});
-		expect(roomOf({ platform: "twitter", takes: 280, left: 20 })).toEqual({
-			says: "20",
-			standing: "near",
-		});
-		expect(roomOf({ platform: "twitter", takes: 280, left: -32 })).toEqual({
-			says: "32 over",
-			standing: "past",
-		});
+	it("cuts a short post's text where its platform's limit falls", () => {
+		expect(overflowOf("Hiring is a team", 10)).toEqual({ within: "Hiring is ", past: "a team" });
+		expect(overflowOf("Hi 👋", 4)).toEqual({ within: "Hi 👋", past: "" });
+		expect(overflowOf("Hiring", null)).toEqual({ within: "Hiring", past: "" });
 	});
 
 	it("names a draft by its first line", () => {

@@ -15,7 +15,7 @@ import { useFrame } from "@/hooks/frame";
 // it will (headings, lists, to-dos, quotes, code, images, videos, files), typed as markdown or
 // through "/", saved a moment after each pause and when the peek closes. A file pasted, dropped
 // or picked in goes to the org's library as its content (library.ts). Above it, the group it is
-// in, its tags, "Draft a post" (the composer, in the peek's place, from its text and files), and
+// in, its tags, "Draft a post" (a draft's page, in the board's place, from its text and files), and
 // remove.
 //
 //   ┌──────────────────────────────────────────────────────────┐

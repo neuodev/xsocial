@@ -70,7 +70,8 @@ export function Refs() {
 	const [kind, setKind] = useRemembered<RefKind | null>("refs-kind", KindSchema, null);
 	const [tag, setTag] = useState<string | null>(null);
 	const [opened, setOpened] = useState<string | null>(null);
-	// A post being drafted from a ref, in the composer in its peek's place.
+	// A post being drafted from a ref, on its page in the list's place ("Refs" in the bar going
+	// back).
 	const [drafting, setDrafting] = useState<Opening | null>(null);
 	const [uploading, setUploading] = useState<Upload[]>([]);
 	const [tags] = useCommand(api.contentTags);
@@ -96,8 +97,16 @@ export function Refs() {
 		}
 	}, []);
 
+	// A post being drafted from a ref: its page, in the list's place.
+	if (drafting !== null) {
+		return <Composer key={drafting.key} opening={drafting} onBack={() => setDrafting(null)} />;
+	}
 	return (
-		<FileDrop onFiles={saveFiles}>
+		<FileDrop
+			onFiles={saveFiles}
+			title="Drop to save as refs"
+			note="Files are kept in your library too"
+		>
 			<div className="flex flex-wrap items-center gap-2 border-hairline border-b px-6 py-2.5">
 				<nav aria-label="Kinds of refs" className="flex flex-wrap items-center gap-1">
 					{KINDS.map((each) => (
@@ -129,7 +138,6 @@ export function Refs() {
 					setDrafting(openNew(seedOfRef(saved)));
 				}}
 			/>
-			<Drafting opening={drafting} onClose={() => setDrafting(null)} />
 		</FileDrop>
 	);
 }
@@ -379,12 +387,6 @@ function Opened({
 			onDraft={() => onDraft(saved)}
 		/>
 	);
-}
-
-// The composer, while a post is being drafted from a ref; the draft is in Drafts from then on.
-function Drafting({ opening, onClose }: { opening: Opening | null; onClose: () => void }) {
-	if (opening === null) return null;
-	return <Composer key={opening.key} opening={opening} onClose={onClose} />;
 }
 
 // No ref to show, quietly, under the add row: where they come from, or that none matches.

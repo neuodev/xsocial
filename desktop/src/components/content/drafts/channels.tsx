@@ -1,5 +1,5 @@
 import { Avatar, LinkedinIcon, Skeleton } from "@xsocial/ui";
-import { TriangleAlert } from "lucide-react";
+import { Check, TriangleAlert } from "lucide-react";
 
 import { api, attempt, type Channel } from "@/api";
 import { connectionName } from "@/components/common/connection";
@@ -10,14 +10,15 @@ import type { Loaded } from "@/hooks/command";
 // Where the org's channels are connected: its Publora account.
 const PUBLORA = "https://app.publora.com";
 
-// Where a draft goes, at the top of the composer, as Buffer picks its channels: each of the
-// org's channels a chip, its picture, name and platform, pressed to pick it or leave it out.
-// One picked stands out (ink, its picture in colour); the others stay quiet, greyed, until
-// hovered. One Publora lost the connection to says so; it can be picked, but posts only once
-// it is reconnected on Publora.
+// Where a draft goes, in the draft's properties, as Linear lists a label picker: each of the
+// org's channels one row, its picture, name and platform, pressed to pick it or leave it out, a
+// check at its end once picked. One left out stays quiet (its picture greyed) until hovered. One
+// Publora lost the connection to says so; it can be picked, but posts only once reconnected.
 //
-//   [(JM) Jane Mock  LinkedIn]  [(JM) Jane Mock  X]  [(AM) Acme  LinkedIn ⚠]
-//    ↑ picked: ink               ↑ left out: grey
+//   (JM) Jane Mock   LinkedIn       ✓
+//   (AM) Acme Mock   LinkedIn
+//   (JM) Jane Mock   X              ✓
+//   (JM) Jane Mock   Bluesky  ⚠
 export function ChannelPicker({
 	channels,
 	picked,
@@ -30,42 +31,43 @@ export function ChannelPicker({
 }) {
 	if (channels.state === "loading") return <Loading />;
 	if (channels.state === "failed") {
-		return <p className="text-body-sm text-mute">The channels couldn't be read from Publora.</p>;
+		return (
+			<p className="px-2 text-body-sm text-mute">The channels couldn't be read from Publora.</p>
+		);
 	}
 	if (channels.data.length === 0) return <NoChannels />;
 	return (
-		<fieldset className="flex flex-wrap gap-1.5">
-			<legend className="sr-only">Where it goes</legend>
+		<ul aria-label="Where it goes" className="flex flex-col">
 			{channels.data.map((channel) => (
-				<ChannelChip
+				<ChannelRow
 					key={channel.platformId}
 					channel={channel}
 					picked={picked.includes(channel.platformId)}
 					onPress={() => onPick(toggled(picked, channel.platformId))}
 				/>
 			))}
-		</fieldset>
+		</ul>
 	);
 }
 
-// A chip picked stands out in ink; one left out stays grey until hovered.
-function chip(picked: boolean): string {
+// A row picked reads in ink; one left out in grey, until hovered.
+function row(picked: boolean): string {
 	const base =
-		"flex h-8 cursor-pointer items-center gap-2 rounded-full border ps-1 pe-3 text-body-sm transition-colors focus-visible:outline-2 focus-visible:outline-primary";
-	if (picked) return `${base} border-ink bg-hairline-soft text-ink`;
-	return `${base} border-hairline text-mute hover:bg-hairline-soft hover:text-ink`;
+		"flex h-8 w-full cursor-pointer items-center gap-2 rounded-sm px-2 text-start text-body-md transition-colors hover:bg-hairline-soft focus-visible:bg-hairline-soft focus-visible:outline-none";
+	if (picked) return `${base} text-ink`;
+	return `${base} text-mute hover:text-ink`;
 }
 
 // Its picture, greyed and faint while it is left out.
 function picture(picked: boolean): string {
-	if (picked) return "flex transition";
-	return "flex opacity-50 grayscale transition";
+	if (picked) return "flex shrink-0 transition";
+	return "flex shrink-0 opacity-50 grayscale transition";
 }
 
-// One channel, as a chip to press: its picture, its name, its platform in grey.
+// One channel: its picture, its name, its platform in grey, and a check once picked.
 //
-//   [(JM) Jane Mock  LinkedIn]
-function ChannelChip({
+//   (JM) Jane Mock   LinkedIn       ✓
+function ChannelRow({
 	channel,
 	picked,
 	onPress,
@@ -76,18 +78,27 @@ function ChannelChip({
 }) {
 	const name = connectionName(channel);
 	return (
-		<button type="button" aria-pressed={picked} onClick={onPress} className={chip(picked)}>
-			<span className={picture(picked)}>
-				<Avatar label={name} url={channel.profileImageUrl} size="sm" />
-			</span>
-			<bdi className="max-w-40 truncate">{name}</bdi>
-			<span className="flex items-center gap-1 text-faint">
-				<PlatformMark channel={channel} />
-				{PLATFORM_NAMES[channel.platform]}
-			</span>
-			<Lost channel={channel} />
-		</button>
+		<li>
+			<button type="button" aria-pressed={picked} onClick={onPress} className={row(picked)}>
+				<span className={picture(picked)}>
+					<Avatar label={name} url={channel.profileImageUrl} size="sm" />
+				</span>
+				<bdi className="min-w-0 truncate">{name}</bdi>
+				<span className="flex shrink-0 items-center gap-1 text-body-sm text-faint">
+					<PlatformMark channel={channel} />
+					{PLATFORM_NAMES[channel.platform]}
+				</span>
+				<Lost channel={channel} />
+				<Picked picked={picked} />
+			</button>
+		</li>
 	);
+}
+
+// The check at the row's end, once picked; its room kept otherwise, so names line up.
+function Picked({ picked }: { picked: boolean }) {
+	if (!picked) return <span aria-hidden="true" className="ms-auto size-4 shrink-0" />;
+	return <Check aria-hidden="true" className="ms-auto size-4 shrink-0 text-ink" />;
 }
 
 // LinkedIn's mark before its name; the other platforms go by their name alone.
@@ -111,7 +122,7 @@ function Lost({ channel }: { channel: Channel }) {
 // No channel connected yet: where they come from.
 function NoChannels() {
 	return (
-		<p className="text-body-sm text-mute">
+		<p className="px-2 text-body-sm text-mute">
 			No channels yet.{" "}
 			<button
 				type="button"
@@ -125,13 +136,13 @@ function NoChannels() {
 	);
 }
 
-// The chips' shape while Publora answers.
+// The rows' shape while Publora answers.
 function Loading() {
 	return (
-		<div className="flex gap-1.5">
+		<div className="flex flex-col gap-2 px-2">
 			<span className="sr-only">Loading the channels</span>
-			<Skeleton className="h-8 w-40 rounded-full" />
-			<Skeleton className="h-8 w-32 rounded-full" />
+			<Skeleton className="h-6 w-full" />
+			<Skeleton className="h-6 w-4/5" />
 		</div>
 	);
 }

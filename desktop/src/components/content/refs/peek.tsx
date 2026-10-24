@@ -37,7 +37,7 @@ export function RefPeek({
 	saved: Ref;
 	tags: ContentTag[];
 	onClose: () => void;
-	// Drafts a post drawn from the ref, in the composer, in the peek's place.
+	// Drafts a post drawn from the ref, on a draft's page in the list's place.
 	onDraft: () => void;
 }) {
 	const { panel } = useFrame();
