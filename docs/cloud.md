@@ -140,8 +140,8 @@ PBKDF2 at the same cost.
 **Sessions** are opaque tokens: 256 random bits, given to the desktop once, at sign-in, and stored
 in D1 only as their SHA-256 hash, with the device's name and when they were last used.
 
-- The desktop keeps its token in the operating system's credential store (macOS Keychain, Windows
-  Credential Manager), one entry per channel, never in a file, in the database or in the webview.
+- The desktop keeps its token in the OS credential store (Keychain, Credential Manager), the dev
+  build in a file only the user reads (channel.rs); never in the database or the webview.
 - It sends it on every request as `Authorization: Bearer …`. The API looks up its hash, refuses an
   expired or revoked one (401), and slides its expiry: a session ends after 90 days unused.
 - Signing out deletes the session. Changing one's password ends every other session. A user can

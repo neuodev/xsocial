@@ -67,7 +67,6 @@ use crate::knowledge::Knowledge;
 use crate::monitor::Monitor;
 use crate::state::{AppState, LoginItem, Moving, Notify, Wake};
 use crate::updates::Updates;
-use crate::vault::Keychain;
 use crate::writer::Writer;
 
 /// The argument that starts the MCP bridge for Claude Desktop instead of the app (main.rs).
@@ -327,10 +326,10 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         dir.join(crate::knowledge::FOLDER),
     )?);
 
-    // The account with our API (src/account.rs): this channel's API, and the session the
-    // operating system's credential store keeps for this channel. The background work below waits
-    // while no one is signed in (`presence`).
-    let account = Arc::new(Account::new(Cloud::new(), Box::new(Keychain)));
+    // The account with our API (src/account.rs): this channel's API, and the session this
+    // channel keeps (src/vault.rs: the Keychain, or the dev build's file). The background work
+    // below waits while no one is signed in (`presence`).
+    let account = Arc::new(Account::new(Cloud::new(), vault::of_this_copy(&dir)));
     let presence = account.presence();
 
     // This device's move to the cloud (src/backup.rs), before any background work starts: until
