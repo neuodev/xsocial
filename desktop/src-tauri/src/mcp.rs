@@ -2791,6 +2791,7 @@ mod tests {
 
     #[test]
     fn lists_every_tool() {
+        // Every tool of every table the server joins, by name.
         let names: Vec<String> = (Server::tool_router()
             + Server::content_router()
             + Server::assets_router()
@@ -2800,6 +2801,7 @@ mod tests {
         .map(|tool| tool.name.to_string())
         .collect();
 
+        // Each tool Claude and the extension are told of is among them.
         for expected in [
             "get_status",
             "list_leads",
@@ -2894,6 +2896,7 @@ mod tests {
             "get_ref",
             "read_ref",
             "add_refs",
+            "update_ref",
             "refs_among",
             "set_ref_note",
             "tag_ref",

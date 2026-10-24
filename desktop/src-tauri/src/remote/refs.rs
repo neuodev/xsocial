@@ -1,11 +1,12 @@
 //! The org's refs on the API (api/src/refs.rs): what its members save to learn from for their
-//! own posts, LinkedIn posts, links and texts, each with one note and its content tags. The
-//! answers are packages/core's (`refs`), as the API writes them; what the app asks with is here
-//! ([`RefFilter`]), the shape the window's commands and the MCP tools take too.
+//! own posts, LinkedIn posts, links, texts and images, each with one note and its content tags.
+//! The answers are packages/core's (`refs`), as the API writes them; what the app asks with is
+//! here ([`RefFilter`]), the shape the window's commands and the MCP tools take too.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use xsocial_core::refs::RefChange;
 
 use crate::cloud::segment;
 use crate::models::refs::{Kind, NewRefs, Post, Ref, RefPage};
@@ -19,14 +20,14 @@ pub const MAX_ASKED: usize = 100;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RefFilter {
-    /// Only LinkedIn posts (`linkedin-post`), links (`link`) or texts (`text`).
+    /// Only LinkedIn posts (`linkedin-post`), links (`link`), texts (`text`) or images (`image`).
     #[serde(default)]
     pub kind: Option<Kind>,
     /// Only those with this content tag (an id from list_content_tags).
     #[serde(default)]
     pub tag: Option<String>,
-    /// Only those holding every one of these words in their text, title, site, author, note or
-    /// address.
+    /// Only those holding every one of these words in their text, title, site, author, note,
+    /// address or source.
     #[serde(default)]
     pub search: Option<String>,
 }
@@ -82,8 +83,8 @@ impl Remote {
         self.post("/refs", body).await
     }
 
-    /// Saves `refs` (activities, links read, texts) at once, with their tags; the refs saved, in
-    /// the order given.
+    /// Saves `refs` (activities, links read, texts, images of the library) at once, with their
+    /// tags; the refs saved, in the order given.
     pub async fn add_refs(&self, refs: &NewRefs) -> Result<Vec<Ref>, Error> {
         let body = serde_json::to_value(refs)
             .map_err(|error| Error(format!("the refs can't be sent ({error})")))?;
@@ -91,8 +92,18 @@ impl Remote {
         Ok(answer.refs)
     }
 
+    /// Changes what `change` gives of the image ref `id` (its title, address, source); `None` for
+    /// no such ref, or one that isn't an image's.
+    pub async fn change_ref(&self, id: &str, change: &RefChange) -> Result<Option<Ref>, Error> {
+        let body = serde_json::to_value(change)
+            .map_err(|error| Error(format!("the change can't be sent ({error})")))?;
+        self.put_or_missing(&format!("/refs/{}", segment(id)), body)
+            .await
+    }
+
     /// The refs among the posts `urns`, [`MAX_ASKED`] a request, in their order.
     pub async fn refs_among(&self, urns: &[String]) -> Result<Vec<Ref>, Error> {
+        // Asked a hundred at a time: 250 URNs are three requests, of 100, 100 and 50.
         let mut found = Vec::new();
         for chunk in urns.chunks(MAX_ASKED) {
             let answer: Refs = self.post("/refs/among", json!({ "urns": chunk })).await?;

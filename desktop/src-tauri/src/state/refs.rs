@@ -1,15 +1,21 @@
 //! The actions on the org's refs (docs/content.md, §4.2): what its members save to learn from
-//! for their own posts, of three kinds: LinkedIn posts (from a page the extension's panel lists,
-//! or a lead's activity), links (their page fetched here and read, its text kept to read again)
-//! and texts. Each lives once, here, on `AppState`; the window's commands (commands/refs.rs) and
-//! the MCP tools (mcp/refs.rs) are thin wrappers over them.
+//! for their own posts, of four kinds: LinkedIn posts (from a page the extension's panel lists,
+//! or a lead's activity), links (their page fetched here and read, its text kept to read again),
+//! texts, and images (one of the library's, one dropped on the window's Refs, or one the user
+//! sent the agent in a chat), with a title, an address and a source the user writes and changes.
+//! Each lives once, here, on `AppState`; the window's commands (commands/refs.rs) and the MCP
+//! tools (mcp/refs.rs) are thin wrappers over them.
 
 use std::time::Duration;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use xsocial_core::refs::filled;
+use xsocial_core::assets::{Kind as AssetKind, Purpose};
+use xsocial_core::refs::{NewImage, RefChange, filled};
 
+use super::assets::Pasted;
 use super::{AppState, Error};
 use crate::knowledge::{USER_AGENT, signs_in, web_url};
 use crate::models::refs::{NewActivityRef, NewLink, NewRefs, NewText, Post, Ref, RefPage};
@@ -32,13 +38,18 @@ const MAX_FETCHED: usize = 10 * 1024 * 1024;
 /// is read a part at a time.
 pub const MAX_READ: usize = 40_000;
 
-/// Refs to save at once: leads' activities, web addresses to read, and texts, with the content
-/// tags to put on them all. In JSON:
+/// The most characters of an image's title its file in the library is named after, under the
+/// library's 200 for a name, with room for its extension.
+const MAX_NAMED: usize = 190;
+
+/// Refs to save at once: leads' activities, web addresses to read, texts and images, with the
+/// content tags to put on them all. In JSON:
 ///
 /// ```json
 /// { "activities": [{ "id": "…", "note": "How she opens" }],
 ///   "links": [{ "url": "https://acme.com/hiring", "note": null }],
 ///   "texts": [{ "text": "Hire slowly, fire fast.", "url": null, "note": null }],
+///   "images": [{ "imageId": "…", "title": "Stripe's pricing page", "source": "Stripe's blog" }],
 ///   "tagIds": ["…"] }
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -54,6 +65,9 @@ pub struct RefsToAdd {
     /// Quotes or thoughts, with where they come from if said.
     #[serde(default)]
     pub texts: Vec<NewText>,
+    /// Images: the library's, or ones the user sent in a chat, with what the user says of them.
+    #[serde(default)]
+    pub images: Vec<ImageToAdd>,
     /// The org's content tags to put on every ref saved, by id (from list_content_tags).
     #[serde(default)]
     pub tag_ids: Vec<String>,
@@ -65,6 +79,34 @@ pub struct RefsToAdd {
 pub struct LinkToAdd {
     /// Its address: "https://acme.com/hiring" ("acme.com/hiring" is read as https).
     pub url: String,
+    /// Why it is saved, what to take from it.
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// An image to save as a ref, by one of two ids (exactly one): an image of the library
+/// (`assetId`), or one the user sent with a chat message (`imageId`, as the message names it),
+/// which is added to the library first, as someone else's (its purpose `reference`). With what
+/// the user says of it, each part optional. One of the library's saved again is the same ref,
+/// brought up to date.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImageToAdd {
+    /// An image of the library, by its id (from list_assets).
+    #[serde(default)]
+    pub asset_id: Option<String>,
+    /// An image the user sent with a chat message, by its id (the message lists them).
+    #[serde(default)]
+    pub image_id: Option<String>,
+    /// What it is: "Stripe's pricing page", "Jane's post on hiring".
+    #[serde(default)]
+    pub title: Option<String>,
+    /// An address it goes with: the post, the blog page, "https://…".
+    #[serde(default)]
+    pub url: Option<String>,
+    /// Where it comes from: "Stripe's blog", "Jane Doe on LinkedIn".
+    #[serde(default)]
+    pub source: Option<String>,
     /// Why it is saved, what to take from it.
     #[serde(default)]
     pub note: Option<String>,
@@ -104,7 +146,8 @@ impl AppState {
     }
 
     /// The part of the link `id`'s page from character `from` on, [`MAX_READ`] characters at
-    /// most. Refused for a ref with no page kept: a post, a text, a page that couldn't be read.
+    /// most. Refused for a ref with no page kept: a post, a text, an image, a page that couldn't
+    /// be read.
     pub async fn read_ref(&self, id: &str, from: usize) -> Result<PagePart, Error> {
         let page = self.account.remote()?.ref_page(id).await?.ok_or_else(|| {
             Error(
@@ -132,35 +175,101 @@ impl AppState {
     }
 
     /// Saves `refs` at once: each link's page fetched and read first (one that can't be
-    /// reached refuses them all, with why), then all of them, with their tags. The refs saved,
-    /// in the order given; one saved already (a post by its URN, a link by its address) is
-    /// brought up to date, and keeps its tags.
+    /// reached refuses them all, with why), each image sent in a chat added to the library,
+    /// then all of them, with their tags. The refs saved, in the order given; one saved already
+    /// (a post by its URN, a link by its address, an image by its asset) is brought up to date,
+    /// and keeps its tags.
     pub async fn add_refs(&self, refs: RefsToAdd) -> Result<Vec<Ref>, Error> {
-        let asked = refs.activities.len() + refs.links.len() + refs.texts.len();
+        // Nothing to save, or more than the API takes at once, is refused before anything is
+        // fetched or kept: 30 texts and 21 links → "save at most 50 refs at once".
+        let asked = refs.activities.len() + refs.links.len() + refs.texts.len() + refs.images.len();
         if asked == 0 {
             return Err(Error(
-                "give the activities, links or texts to save".to_string(),
+                "give the activities, links, texts or images to save".to_string(),
             ));
         }
         if asked > MAX_ADDED {
             return Err(Error(format!("save at most {MAX_ADDED} refs at once")));
         }
-        let remote = self.account.remote()?;
+
+        // The links are read first, as the likeliest to fail (a site down, an error page), so a
+        // refusal comes before any image is added to the library.
         let mut links = Vec::with_capacity(refs.links.len());
         for link in &refs.links {
             links.push(fetch_link(link).await?);
         }
-        let saved = remote
+        let mut images = Vec::with_capacity(refs.images.len());
+        for image in refs.images {
+            images.push(self.library_image(image).await?);
+        }
+
+        let saved = self
+            .account
+            .remote()?
             .add_refs(&NewRefs {
                 activities: refs.activities,
                 links,
                 texts: refs.texts,
-                images: Vec::new(),
+                images,
                 tag_ids: refs.tag_ids,
             })
             .await?;
         (self.notify)();
         Ok(saved)
+    }
+
+    /// Saves a file dropped or pasted on the window's Refs as an image ref: the file added to
+    /// the library as someone else's (its purpose `reference`), then its ref, which says nothing
+    /// yet; the user writes its title, address and source next ([`Self::update_ref`]). Refused,
+    /// before anything is kept, for a file that isn't an image.
+    ///
+    /// `pricing.png` (image/png) → an image ref; `deck.pdf` → "deck.pdf isn't an image"
+    pub async fn add_image_ref(&self, pasted: Pasted) -> Result<Ref, Error> {
+        if AssetKind::of(&pasted.mime) != AssetKind::Image {
+            return Err(Error(format!("{} isn't an image", pasted.name)));
+        }
+        let asset = self.add_asset_bytes(pasted, Purpose::Reference).await?;
+        let image = ImageToAdd {
+            asset_id: Some(asset.id),
+            image_id: None,
+            title: None,
+            url: None,
+            source: None,
+            note: None,
+        };
+        let saved = self
+            .add_refs(RefsToAdd {
+                images: vec![image],
+                ..RefsToAdd::default()
+            })
+            .await?;
+        saved
+            .into_iter()
+            .next()
+            .ok_or_else(|| Error("the image was kept, but no ref was saved for it".to_string()))
+    }
+
+    /// Changes what `change` gives of the image ref `id`: its title, the address it goes with,
+    /// where it comes from. Each part given replaces what it had, an empty one takes it off, and
+    /// one left out keeps it; the API trims them. Refused, with why, for no such ref, or one
+    /// that isn't an image's: a post, a link and a text are as they were saved.
+    ///
+    /// `{ "title": "Stripe pricing", "url": "" }` → that title, no address, its source kept
+    pub async fn update_ref(&self, id: &str, change: &RefChange) -> Result<Ref, Error> {
+        let changed = self
+            .account
+            .remote()?
+            .change_ref(id, change)
+            .await?
+            .ok_or_else(|| {
+                Error(
+                    "there is no such image ref: only an image's title, url and source change; \
+                     list_refs gives the org's"
+                        .to_string(),
+                )
+            })?;
+        (self.notify)();
+        Ok(changed)
     }
 
     /// The refs among the posts a page shows, by their URNs, in the page's order; none for posts
@@ -199,7 +308,8 @@ impl AppState {
         Ok(tagged)
     }
 
-    /// Forgets a ref, by its id, a link's page with it; false when there was none.
+    /// Forgets a ref, by its id, a link's page with it; false when there was none. An image's
+    /// stays in the library.
     pub async fn remove_ref(&self, id: &str) -> Result<bool, Error> {
         let removed = self.account.remote()?.remove_ref(id).await?;
         if removed {
@@ -207,12 +317,89 @@ impl AppState {
         }
         Ok(removed)
     }
+
+    /// `image` as the API saves it: by its asset in the library, an image sent in a chat added
+    /// to it first ([`Self::keep_sent_image`]). Refused for both ids given, or neither.
+    async fn library_image(&self, image: ImageToAdd) -> Result<NewImage, Error> {
+        let asset_id = match (image.asset_id, image.image_id) {
+            (Some(asset_id), None) => asset_id,
+            (None, Some(image_id)) => {
+                self.keep_sent_image(&image_id, image.title.as_deref())
+                    .await?
+            }
+            _ => {
+                return Err(Error(
+                    "give each image one id: its assetId in the library, or the imageId of one \
+                     sent in the chat"
+                        .to_string(),
+                ));
+            }
+        };
+        Ok(NewImage {
+            asset_id,
+            title: image.title,
+            url: image.url,
+            source: image.source,
+            note: image.note,
+        })
+    }
+
+    /// Adds the image the user sent with a chat message, by its id, to the library as someone
+    /// else's (its purpose `reference`), named after `title` when given; the asset's id. Refused
+    /// for an id no message has.
+    async fn keep_sent_image(&self, image_id: &str, title: Option<&str>) -> Result<String, Error> {
+        let sent = self
+            .account
+            .remote()?
+            .image(image_id)
+            .await?
+            .ok_or_else(|| {
+                Error(format!(
+                    "no image with id {image_id}: the ids are those of the images the user sent, \
+                     as their message lists them"
+                ))
+            })?;
+        let bytes = STANDARD
+            .decode(&sent.data)
+            .map_err(|_| Error(format!("image {image_id} is not valid base64")))?;
+        let pasted = Pasted {
+            name: image_name(title, &sent.media_type),
+            mime: sent.media_type,
+            bytes,
+        };
+        let asset = self.add_asset_bytes(pasted, Purpose::Reference).await?;
+        Ok(asset.id)
+    }
+}
+
+/// The name in the library of an image sent in a chat: its title (cut to [`MAX_NAMED`]
+/// characters), else "Image", and its type's extension.
+///
+/// | title                       | type         | name                          |
+/// | --------------------------- | ------------ | ----------------------------- |
+/// | "Stripe's pricing page"     | `image/png`  | "Stripe's pricing page.png"   |
+/// | none, or "  "               | `image/jpeg` | "Image.jpg"                   |
+/// | "Hiring"                    | `image/webp` | "Hiring.webp"                 |
+/// | "Hiring"                    | `image/heic` | "Hiring" (no extension known) |
+fn image_name(title: Option<&str>, media_type: &str) -> String {
+    let title = title.map(str::trim).filter(|title| !title.is_empty());
+    let named: String = title.unwrap_or("Image").chars().take(MAX_NAMED).collect();
+    let extension = match media_type {
+        "image/png" => ".png",
+        "image/jpeg" => ".jpg",
+        "image/gif" => ".gif",
+        "image/webp" => ".webp",
+        _ => "",
+    };
+    format!("{}{extension}", named.trim_end())
 }
 
 /// Fetches the page at `link`'s address and reads it into what a link ref keeps (unfurl.rs),
 /// with `link`'s note. A page that went to a sign-in is saved by its address alone; one that
 /// can't be reached, or answers an error, refuses, with why.
 async fn fetch_link(link: &LinkToAdd) -> Result<NewLink, Error> {
+    // The address as the user wrote it, made a web one: "acme.com/hiring" →
+    // "https://acme.com/hiring".
     let address = web_url(&link.url).map_err(|error| Error(error.to_string()))?;
     let unreachable = |error: reqwest::Error| Error(format!("could not open {address}: {error}"));
     let client = reqwest::Client::builder()
@@ -226,6 +413,9 @@ async fn fetch_link(link: &LinkToAdd) -> Result<NewLink, Error> {
         .await
         .map_err(unreachable)?;
     let note = filled(link.note.clone());
+
+    // A page behind a sign-in (it sent us to a login page) is kept by its address alone, as
+    // what it shows is the login, not the page.
     if signs_in(response.url()) {
         let bare = read_link(&address, "", &[]);
         return Ok(NewLink { note, ..bare });
@@ -234,6 +424,9 @@ async fn fetch_link(link: &LinkToAdd) -> Result<NewLink, Error> {
     if !status.is_success() {
         return Err(Error(format!("{address} answered {status}")));
     }
+
+    // Its body, read as far as MAX_FETCHED (10 MB): a 25 MB page is read for its first 10 MB,
+    // its type HTML when it says none.
     let content_type = response
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
@@ -261,6 +454,8 @@ async fn fetch_link(link: &LinkToAdd) -> Result<NewLink, Error> {
 fn part_of(page: &str, from: usize) -> PagePart {
     let total = page.chars().count();
     let text: String = page.chars().skip(from).take(MAX_READ).collect();
+    // Where the next part would start: 0 + 40,000 = 40,000, a next part of a 100,000-character
+    // page; 80,000 + 40,000 = 120,000, past its end, so none.
     let end = from.saturating_add(MAX_READ);
     PagePart {
         text,
@@ -279,6 +474,9 @@ mod tests {
     use xsocial_core::refs::{Author, Counts, Kind, Posted};
 
     use super::*;
+    use crate::images::Sent;
+    use crate::models::messages::Role;
+    use crate::remote::chats::Said;
     use crate::state::tests::cloud_app;
 
     #[test]
@@ -293,6 +491,19 @@ mod tests {
         assert_eq!((last.text.len(), last.next), (20_000, None));
         let past = part_of(&page, 200_000);
         assert_eq!((past.text.as_str(), past.next), ("", None));
+    }
+
+    #[test]
+    fn names_an_image_sent_in_a_chat_after_its_title_and_type() {
+        assert_eq!(
+            image_name(Some(" Stripe's pricing page "), "image/png"),
+            "Stripe's pricing page.png"
+        );
+        assert_eq!(image_name(None, "image/jpeg"), "Image.jpg");
+        assert_eq!(image_name(Some("  "), "image/webp"), "Image.webp");
+        assert_eq!(image_name(Some("Hiring"), "image/heic"), "Hiring");
+        let long = image_name(Some(&"x".repeat(300)), "image/gif");
+        assert_eq!(long.chars().count(), MAX_NAMED + ".gif".len());
     }
 
     // The user saves two posts of a company's page, the panel finds them among the page's posts
@@ -409,5 +620,100 @@ mod tests {
         assert!(app.read_ref(&quote.id, 0).await.is_err());
         assert_eq!(app.found_ref(&quote.id).await.unwrap().id, quote.id);
         assert!(app.add_refs(RefsToAdd::default()).await.is_err());
+    }
+
+    // The user drops a screenshot on Refs and writes what it is, then sends the agent an image in
+    // a chat, which saves it with its source: each is an image ref of an image in the library, as
+    // someone else's. A PDF dropped, and an image given by both ids or an unknown one, are refused.
+    #[tokio::test]
+    async fn saves_images_dropped_or_sent_in_a_chat_and_changes_what_they_say() {
+        let (app, _) = cloud_app().await;
+        let png = |name: &str, mime: &str| Pasted {
+            name: name.to_string(),
+            mime: mime.to_string(),
+            bytes: vec![137, 80, 78, 71],
+        };
+
+        let dropped = app
+            .add_image_ref(png("pricing.png", "image/png"))
+            .await
+            .unwrap();
+        assert_eq!(dropped.kind, Kind::Image);
+        assert_eq!(dropped.title, None);
+        let asset_id = dropped.asset_id.clone().unwrap();
+        let asset = app.asset(&asset_id).await.unwrap();
+        assert_eq!(asset.purpose, Purpose::Reference);
+        let titled = app
+            .update_ref(
+                &dropped.id,
+                &RefChange {
+                    title: Some("Stripe's pricing page".to_string()),
+                    url: Some("https://stripe.com/pricing".to_string()),
+                    source: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(titled.title.as_deref(), Some("Stripe's pricing page"));
+        assert_eq!(titled.url.as_deref(), Some("https://stripe.com/pricing"));
+        assert!(
+            app.add_image_ref(png("deck.pdf", "application/pdf"))
+                .await
+                .is_err()
+        );
+
+        let remote = app.account.remote().unwrap();
+        let chat = remote.start_chat().await.unwrap();
+        let said = Said {
+            role: Role::User,
+            text: "Save this as a ref, it's from Stripe's blog",
+            proposal: None,
+            page: None,
+            images: &[Sent {
+                media_type: "image/png".to_string(),
+                data: STANDARD.encode([137, 80, 78, 71]),
+            }],
+        };
+        let message = remote.say(&chat.id, &said).await.unwrap();
+        let image_id = message.images.first().unwrap().id.clone();
+        let sent = |asset_id: Option<String>, image_id: Option<String>| ImageToAdd {
+            asset_id,
+            image_id,
+            title: Some("Stripe's blog header".to_string()),
+            url: None,
+            source: Some("Stripe's blog".to_string()),
+            note: None,
+        };
+        let saved = app
+            .add_refs(RefsToAdd {
+                images: vec![sent(None, Some(image_id.clone()))],
+                ..RefsToAdd::default()
+            })
+            .await
+            .unwrap();
+        let [kept] = saved.as_slice() else {
+            panic!("one ref saved: {saved:?}");
+        };
+        assert_eq!(kept.source.as_deref(), Some("Stripe's blog"));
+        let kept_asset = app.asset(kept.asset_id.as_deref().unwrap()).await.unwrap();
+        assert_eq!(kept_asset.name, "Stripe's blog header.png");
+
+        for refused in [
+            sent(Some(asset_id), Some(image_id)),
+            sent(None, None),
+            sent(None, Some("missing".to_string())),
+        ] {
+            let images = vec![refused];
+            let asked = RefsToAdd {
+                images,
+                ..RefsToAdd::default()
+            };
+            assert!(app.add_refs(asked).await.is_err());
+        }
+        assert!(
+            app.update_ref(&chat.id, &RefChange::default())
+                .await
+                .is_err()
+        );
     }
 }

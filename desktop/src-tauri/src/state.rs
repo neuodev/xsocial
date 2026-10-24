@@ -45,6 +45,7 @@ use crate::models::engagements::{
 use crate::models::leads::{Lead, Seen, canonical_url};
 use crate::remote::analytics::LeadDay;
 // The entries of a pasted list of profiles, split as the API splits them (packages/core).
+use crate::models::images::Attached;
 use crate::models::links::Link;
 use crate::models::messages::{Message, PageRef, Role};
 use crate::models::notes::Note;
@@ -2289,9 +2290,12 @@ impl AppState {
     /// the proposal, the activity it answers and the lead's notes. With a page (the extension's
     /// panel sends the one open in Chrome), the page is kept and the agent told it can read it
     /// ([`Self::page`]). With images, they are kept with the message, for the chat to show, and
-    /// the agent sees them. Refused while the agent is still answering the message before, and
-    /// for images Claude cannot take (src/images.rs, `receive`), before anything is kept.
+    /// the agent sees them and is told their ids, to save one as a ref ([`images_named`]).
+    /// Refused while the agent is still answering the message before, and for images Claude
+    /// cannot take (src/images.rs, `receive`), before anything is kept.
     pub async fn send(&self, chat_id: &str, writing: Writing) -> Result<Message, Error> {
+        // Refused before anything is kept: a blank message, an unknown chat, or one the agent is
+        // still answering.
         if writing.text.trim().is_empty() {
             return Err(Error("write something to send".to_string()));
         }
@@ -2302,6 +2306,9 @@ impl AppState {
         if self.assistant.is_answering(chat_id) {
             return Err(Busy.into());
         }
+
+        // What the message carries for the agent: the proposal it revises in full, the images
+        // checked, and the page open in Chrome, kept for the page tools.
         let context = match writing.proposal_id.as_deref() {
             Some(id) => Some(self.proposal_context(id).await?),
             None => None,
@@ -2326,6 +2333,9 @@ impl AppState {
             }
             None => (None, None),
         };
+
+        // The message kept, then the agent asked: its text, then what it carries, each a
+        // paragraph ("Save this as a ref" + "The images I sent… 1. a1 (image/png)").
         let said = Said {
             role: Role::User,
             text: &writing.text,
@@ -2334,7 +2344,8 @@ impl AppState {
             images: &sent,
         };
         let message = remote.say(chat_id, &said).await?;
-        let prompt = [Some(message.text.clone()), context, mention]
+        let named = images_named(&message.images);
+        let prompt = [Some(message.text.clone()), context, mention, named]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
@@ -2461,6 +2472,28 @@ fn days_ago_ms(days: u32) -> i64 {
     schedule::to_epoch_ms(first.and_time(NaiveTime::MIN)).unwrap_or(0)
 }
 
+/// What the agent is told of the images sent with a message, after its text: their ids, in the
+/// order it sees them, for it to save one as a ref (add_refs, `imageId`); nothing for none.
+///
+/// | images                     | told                                                         |
+/// | -------------------------- | ------------------------------------------------------------ |
+/// | none                       | nothing                                                      |
+/// | `a1` (PNG), `b2` (JPEG)    | "The images I sent with this message, in order, by id (…): 1. a1 (image/png); 2. b2 (image/jpeg)" |
+fn images_named(images: &[Attached]) -> Option<String> {
+    if images.is_empty() {
+        return None;
+    }
+    let listed: Vec<String> = (1..)
+        .zip(images)
+        .map(|(place, image)| format!("{place}. {} ({})", image.id, image.media_type))
+        .collect();
+    Some(format!(
+        "The images I sent with this message, in order, by id (to save one as a ref: add_refs, \
+         `imageId`): {}",
+        listed.join("; ")
+    ))
+}
+
 #[cfg(test)]
 pub mod tests {
     use std::sync::Mutex;
@@ -2482,6 +2515,23 @@ pub mod tests {
     /// The same app with no one signed in.
     pub fn signed_out_app() -> AppState {
         app_of(account(None)).0
+    }
+
+    #[test]
+    fn tells_the_agent_the_ids_of_the_images_sent_in_order() {
+        let attached = |id: &str, media_type: &str| Attached {
+            id: id.to_string(),
+            media_type: media_type.to_string(),
+        };
+
+        assert_eq!(images_named(&[]), None);
+        let told =
+            images_named(&[attached("a1", "image/png"), attached("b2", "image/jpeg")]).unwrap();
+        assert!(
+            told.ends_with("1. a1 (image/png); 2. b2 (image/jpeg)"),
+            "{told}"
+        );
+        assert!(told.contains("add_refs"), "{told}");
     }
 
     /// An app signed in to the API every test shares (packages/testing) as jane, admin of an

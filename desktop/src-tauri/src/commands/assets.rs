@@ -3,7 +3,8 @@
 //! window calls them through `api.ts`, and shows an asset through `xsocial://` (src/protocol.rs).
 //!
 //! A file picked opens the system's picker from here, so its path never passes through the
-//! window; one pasted or dropped comes from the window as its bytes ([`add_asset_bytes`]).
+//! window; one pasted or dropped comes from the window as its bytes ([`add_asset_bytes`],
+//! read by [`pasted_of`], as an image dropped on Refs is).
 
 use std::sync::Arc;
 
@@ -46,6 +47,8 @@ pub async fn pick_assets(
     purpose: Purpose,
     media: bool,
 ) -> Result<Vec<Asset>> {
+    // The picker, kept to images and videos for a media pick, answering on a one-shot channel
+    // when the user chooses or cancels.
     let (chosen, picked) = tokio::sync::oneshot::channel();
     let mut picker = app.dialog().file().set_title("Add to your library");
     if media {
@@ -64,6 +67,7 @@ pub async fn pick_assets(
     let Some(files) = picked.await.ok().flatten() else {
         return Ok(Vec::new());
     };
+    // Each file added in the order chosen; the first that can't be read stops the rest.
     let mut added = Vec::with_capacity(files.len());
     for file in files {
         let path = file
@@ -87,33 +91,45 @@ pub async fn add_asset_bytes(
     state: State<'_, Arc<AppState>>,
     request: Request<'_>,
 ) -> Result<Asset> {
+    let pasted = pasted_of(&request)?;
+    let purpose: Purpose =
+        serde_json::from_value(serde_json::Value::String(header_of(&request, "x-purpose")?))
+            .map_err(|_| Error("its purpose is content, design-system or reference".to_string()))?;
+    state.add_asset_bytes(pasted, purpose).await
+}
+
+/// The file a call sends as its raw body, named and typed by its `x-name` (URI-encoded) and
+/// `x-mime` headers, as the window sends one pasted or dropped (here, and on Refs:
+/// commands/refs.rs). Refused for a body that isn't raw bytes, or no name.
+///
+/// `x-name: team%20photo.png`, `x-mime: ""` → "team photo.png", image/png (by its extension)
+pub(super) fn pasted_of(request: &Request<'_>) -> Result<Pasted> {
     let InvokeBody::Raw(bytes) = request.body() else {
         return Err(Error(
             "send the file's bytes as the call's body".to_string(),
         ));
     };
-    let header = |name: &str| {
-        request
-            .headers()
-            .get(name)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_string)
-            .ok_or_else(|| Error(format!("say the file's {name}")))
-    };
-    let purpose: Purpose = serde_json::from_value(serde_json::Value::String(header("x-purpose")?))
-        .map_err(|_| Error("its purpose is content, design-system or reference".to_string()))?;
-    let name = percent_decoded(&header("x-name")?);
+    let name = percent_decoded(&header_of(request, "x-name")?);
     // A file the system knows no type for comes with an empty one: its name's extension says.
-    let mime = header("x-mime")
+    let mime = header_of(request, "x-mime")
         .ok()
         .filter(|mime| !mime.is_empty())
         .unwrap_or_else(|| mime_of(&name).to_string());
-    let pasted = Pasted {
+    Ok(Pasted {
         name,
         mime,
         bytes: bytes.clone(),
-    };
-    state.add_asset_bytes(pasted, purpose).await
+    })
+}
+
+/// The header `name` of a call, as text; refused, naming it, when it isn't there.
+fn header_of(request: &Request<'_>, name: &str) -> Result<String> {
+    request
+        .headers()
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string)
+        .ok_or_else(|| Error(format!("say the file's {name}")))
 }
 
 /// Fetches the file at the web address `url` and adds it to the library for `purpose`.

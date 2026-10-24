@@ -5,8 +5,11 @@
 use std::sync::Arc;
 
 use tauri::State;
+use tauri::ipc::Request;
+use xsocial_core::refs::RefChange;
 
 use super::Result;
+use super::assets::pasted_of;
 use crate::models::refs::{Ref, RefPage};
 use crate::remote::refs::RefFilter;
 use crate::state::AppState;
@@ -25,10 +28,32 @@ pub async fn refs(
     state.refs(&filter, from.as_deref(), REFS_PAGE).await
 }
 
-/// Saves activities, web addresses (read natively) and texts as refs, with their tags.
+/// Saves activities, web addresses (read natively), texts and images as refs, with their tags.
 #[tauri::command]
 pub async fn add_refs(state: State<'_, Arc<AppState>>, refs: RefsToAdd) -> Result<Vec<Ref>> {
     state.add_refs(refs).await
+}
+
+/// Saves an image dropped or pasted on Refs as an image ref, kept in the library as someone
+/// else's: its bytes as the call's raw body, its name (URI-encoded) and type as headers:
+///
+/// ```text
+/// invoke("add_image_ref", bytes, { headers: { "x-name": "pricing.png", "x-mime": "image/png" } })
+/// ```
+#[tauri::command]
+pub async fn add_image_ref(state: State<'_, Arc<AppState>>, request: Request<'_>) -> Result<Ref> {
+    state.add_image_ref(pasted_of(&request)?).await
+}
+
+/// Changes an image ref's title, address or source: each given replaces it, an empty one
+/// takes it off.
+#[tauri::command]
+pub async fn update_ref(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+    change: RefChange,
+) -> Result<Ref> {
+    state.update_ref(&id, &change).await
 }
 
 /// The part of a link's page from character `from` on, to read it in the window.

@@ -112,7 +112,7 @@ pub(crate) const WINDOW_STATE: StateFlags = StateFlags::SIZE
     .union(StateFlags::MAXIMIZED)
     .union(StateFlags::FULLSCREEN);
 
-// The app's entry point, shared by the desktop binary (main.rs) and the mobile targets.
+/// The app's entry point, shared by the desktop binary (main.rs) and the mobile targets.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -162,6 +162,8 @@ pub fn run() {
             }
             _ => {}
         })
+        // Every command the window may call (src/commands.rs, src/commands/), each a thin
+        // wrapper over an `AppState` action; one left out here answers the window "not found".
         .invoke_handler(tauri::generate_handler![
             commands::leads,
             commands::list_leads,
@@ -197,6 +199,8 @@ pub fn run() {
             commands::assets::remove_asset,
             commands::refs::refs,
             commands::refs::add_refs,
+            commands::refs::add_image_ref,
+            commands::refs::update_ref,
             commands::refs::read_ref,
             commands::refs::set_ref_note,
             commands::refs::tag_ref,
@@ -307,6 +311,7 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
+    // Runs until the app exits, answering what the system tells it of the app as a whole.
     app.run(|app, event| match event {
         // The app is exiting, everything shut down in order, on the main thread: if it exits to
         // finish an update, start the new version (src/updates.rs). Any other exit just ends.

@@ -83,9 +83,9 @@ so every script is a `turbo.json` task, and a new workspace needs a root `packag
   `//` block directly above it (in Rust too: `///` can't sit on a statement), saying what it is,
   with an example in real values for every calculation (`4 steps → (1200 − 2 × 80 − 3 × 60) / 4 =
   215 px`). A body too long to document this way is split into small named functions.
-- Migrate as you go: much of the code predates this way of documenting. A change that touches a
-  file brings the whole file up to it (its docs, its examples, and its bodies documented group by
-  group) in the same change, ahead of the change itself.
+- Migrate as you go: much of the code predates this way of documenting. A change brings each file
+  it touches up to it (docs, examples, bodies documented group by group; in a file over 500 lines,
+  only the functions it changes) in the same change, ahead of the change itself.
 - Enum values are lower kebab-case everywhere: TypeScript unions, Rust enums' serialized values
   (`#[serde(rename_all = "kebab-case")]`), SQL `CHECK`s, JSON payloads and API parameters
   (`full-time`, `awaiting-approval`, `in-progress`; never `full_time` or `InProgress`).
