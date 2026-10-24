@@ -19,6 +19,7 @@ pub mod knowledge;
 pub mod leads;
 pub mod notes;
 pub mod proposals;
+pub mod publications;
 pub mod refs;
 pub mod review;
 pub mod schedules;

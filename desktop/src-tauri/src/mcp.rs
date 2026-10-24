@@ -11,6 +11,7 @@
 
 mod assets;
 mod content;
+mod publications;
 mod refs;
 
 use std::sync::Arc;
@@ -147,6 +148,7 @@ const BACK_UP_FIRST: &str = "Xsocial is moving this computer's data to the cloud
 /// | `content_router()` | the content's: ideas, their groups, content tags (mcp/content.rs) |
 /// | `assets_router()`  | the library's images, videos and files (mcp/assets.rs)      |
 /// | `refs_router()`    | the refs: posts, links and texts saved to learn from (mcp/refs.rs) |
+/// | `publications_router()` | the org's posts in Publora, drafted and checked (mcp/publications.rs) |
 /// | `page_router()`    | reading the page the user shared from Chrome (src/page.rs)  |
 /// | `chat_router()`    | chatting with the Xsocial agent (src/assistant.rs)          |
 ///
@@ -944,11 +946,13 @@ impl Server {
                 + Self::content_router()
                 + Self::assets_router()
                 + Self::refs_router()
+                + Self::publications_router()
                 + Self::page_router(),
             extension_router: Self::tool_router()
                 + Self::content_router()
                 + Self::assets_router()
                 + Self::refs_router()
+                + Self::publications_router()
                 + Self::page_router()
                 + Self::chat_router(),
         }
@@ -2795,7 +2799,8 @@ mod tests {
         let names: Vec<String> = (Server::tool_router()
             + Server::content_router()
             + Server::assets_router()
-            + Server::refs_router())
+            + Server::refs_router()
+            + Server::publications_router())
         .list_all()
         .into_iter()
         .map(|tool| tool.name.to_string())
@@ -2898,6 +2903,14 @@ mod tests {
             "add_refs",
             "update_ref",
             "download_asset",
+            "list_publications",
+            "get_publication",
+            "draft_publication",
+            "update_publication",
+            "add_publication_medium",
+            "remove_publication_medium",
+            "check_publication",
+            "delete_publication",
             "refs_among",
             "set_ref_note",
             "tag_ref",

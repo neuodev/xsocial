@@ -6,6 +6,7 @@
 
 pub mod assets;
 pub mod content;
+pub mod publications;
 pub mod refs;
 
 use std::fmt;
