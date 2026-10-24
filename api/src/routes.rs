@@ -120,11 +120,11 @@
 //! GET    /v1/orgs/<org>/profile-views         the leads who viewed one's profile (?since=)
 //! GET    /v1/orgs/<org>/refs                  a page of its refs (?kind=&tag=&search=)
 //! POST   /v1/orgs/<org>/refs                  save a post a page shows as a ref
-//! POST   /v1/orgs/<org>/refs/add              save activities, links, texts and images as refs
+//! POST   /v1/orgs/<org>/refs/add              save activities, links, texts and files as refs
 //! POST   /v1/orgs/<org>/refs/among            the refs among a page's posts
 //! GET    /v1/orgs/<org>/refs/<id>             one ref
 //! GET    /v1/orgs/<org>/refs/<id>/page        a link's page, as text
-//! PUT    /v1/orgs/<org>/refs/<id>             an image's title, address and source
+//! PUT    /v1/orgs/<org>/refs/<id>             a file's title, address and source
 //! PUT    /v1/orgs/<org>/refs/<id>/note        note a ref
 //! PUT    /v1/orgs/<org>/refs/<id>/tags        tag a ref
 //! DELETE /v1/orgs/<org>/refs/<id>             forget a ref

@@ -25,6 +25,7 @@ pub fn serve<R: Runtime>(
     request: Request<Vec<u8>>,
     responder: UriSchemeResponder,
 ) {
+    // Answered in a task of the app's runtime, the protocol's own thread let go at once.
     let app = context.app_handle().clone();
     tauri::async_runtime::spawn(async move {
         responder.respond(answer(&app, &request).await);
@@ -40,6 +41,7 @@ async fn answer<R: Runtime>(app: &AppHandle<R>, request: &Request<Vec<u8>>) -> R
     let Some(state) = app.try_state::<Arc<AppState>>() else {
         return refusal(StatusCode::SERVICE_UNAVAILABLE, "Xsocial is still opening");
     };
+    // The part a player asks ("bytes=0-1023"), passed on as it is; none for the whole file.
     let range = request
         .headers()
         .get(header::RANGE)
@@ -59,10 +61,13 @@ fn asset_id(path: &str) -> Option<String> {
 }
 
 /// The webview's answer for `fetched`: its status, type and part, with the bytes; kept as long
-/// as wanted, as an asset's bytes never change.
+/// as wanted, as an asset's bytes never change. Readable by the window's own scripts too (a text
+/// file previewed as text), whose page is another origin (`tauri://localhost`, or the dev
+/// server's): only the app's webview reaches this scheme, so any origin asking is the app.
 fn response(fetched: Fetched) -> Response<Vec<u8>> {
     let mut built = Response::builder()
         .status(fetched.status)
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
         .header(header::ACCEPT_RANGES, "bytes")
         .header(
             header::CACHE_CONTROL,
@@ -111,5 +116,6 @@ mod tests {
         assert_eq!(answer.headers()[header::CONTENT_TYPE], "video/mp4");
         assert_eq!(answer.headers()[header::CONTENT_RANGE], "bytes 0-9/100");
         assert_eq!(answer.headers()[header::CONTENT_LENGTH], "10");
+        assert_eq!(answer.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
     }
 }

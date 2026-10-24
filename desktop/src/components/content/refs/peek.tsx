@@ -1,27 +1,31 @@
 import { Clamped, IconButton, MarkdownEditor, PostCard, SidePeek } from "@xsocial/ui";
-import { ExternalLink, Trash2 } from "lucide-react";
+import { ExternalLink, Maximize2, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { api, attempt, type ContentTag, type Ref } from "@/api";
+import { FileShown } from "@/components/content/refs/file";
+import { DownloadButton, FilePreview } from "@/components/content/refs/preview";
 import { fromOf, hostOf, titleOf } from "@/components/content/refs/row";
 import { TagLabel, TagMenu } from "@/components/content/tags";
 import { useAutosave } from "@/hooks/autosave";
 import { useFrame } from "@/hooks/frame";
 
-// A ref opened in its side peek, as an idea opens: in its bar, its tags, Open and Remove; below,
-// all of it, by its kind, and its note.
+// A ref opened in its side peek, as an idea opens: in its bar, its tags, Open and Remove (and a
+// file's Preview and Download); below, all of it, by its kind, and its note.
 //
 //   ┌──────────────────────────────────────────────────┐
-//   │ (Hiring) 🏷                         [↗] [🗑] [×]  │
+//   │ (Hiring) 🏷                 [⤢] [⤓] [↗] [🗑] [×]  │
 //   ├──────────────────────────────────────────────────┤
 //   │ a post as LinkedIn showed it, a link's preview,  │
-//   │ or a quote                                       │
+//   │ a quote, or a file (an image, a video, a PDF)    │
+//   │ with its title, link and source to write         │
 //   │ ──────────────────────────────────────────────── │
 //   │ Open with a question, like this.   ← the note,   │
 //   │                                      written freely │
 //   └──────────────────────────────────────────────────┘
 //
-// It shows the ref as the list last loaded it, so a change (a tag, a note) shows as the list
+// A file opens whole over the window (`FilePreview`) from Preview, or a click on it. It shows the
+// ref as the list last loaded it, so a change (a tag, a note, a file's title) shows as the list
 // reloads.
 export function RefPeek({
 	saved,
@@ -33,6 +37,8 @@ export function RefPeek({
 	onClose: () => void;
 }) {
 	const { panel } = useFrame();
+	const [previewing, setPreviewing] = useState(false);
+	const preview = () => setPreviewing(true);
 	return (
 		<SidePeek
 			open
@@ -41,12 +47,13 @@ export function RefPeek({
 			}}
 			title={titleOf(saved)}
 			container={panel}
-			actions={<Bar saved={saved} tags={tags} onClose={onClose} />}
+			actions={<Bar saved={saved} tags={tags} onPreview={preview} onClose={onClose} />}
 		>
 			<div className="flex flex-1 flex-col gap-6">
-				<Shown saved={saved} />
+				<Shown saved={saved} onPreview={preview} />
 				<Note saved={saved} />
 			</div>
+			<FilePreview saved={saved} open={previewing} onOpenChange={setPreviewing} />
 		</SidePeek>
 	);
 }
@@ -84,7 +91,17 @@ function textOf(note: string | null): string {
 	return note;
 }
 
-function Bar({ saved, tags, onClose }: { saved: Ref; tags: ContentTag[]; onClose: () => void }) {
+function Bar({
+	saved,
+	tags,
+	onPreview,
+	onClose,
+}: {
+	saved: Ref;
+	tags: ContentTag[];
+	onPreview: () => void;
+	onClose: () => void;
+}) {
 	return (
 		<>
 			{saved.tags.map((tag) => (
@@ -96,6 +113,7 @@ function Bar({ saved, tags, onClose }: { saved: Ref; tags: ContentTag[]; onClose
 				onTag={(tagIds) => api.tagRef({ id: saved.id, tagIds })}
 			/>
 			<span className="ms-auto" />
+			<FileActions saved={saved} onPreview={onPreview} />
 			<Open saved={saved} />
 			<IconButton
 				label="Remove this ref"
@@ -109,14 +127,40 @@ function Bar({ saved, tags, onClose }: { saved: Ref; tags: ContentTag[]; onClose
 	);
 }
 
-// What removing a ref forgets: a link's kept page too.
-function removing(saved: Ref): string {
-	const kept = saved.kind === "link" ? ", the page it kept" : "";
-	return `Xsocial forgets it${kept}, its note and tags, for everyone in your org.`;
+// A file ref's Preview (over the window) and Download (to the Downloads folder); nothing for any
+// other kind, or a file gone from the library.
+function FileActions({ saved, onPreview }: { saved: Ref; onPreview: () => void }) {
+	if (saved.kind !== "file" || saved.assetId === null) return null;
+	return (
+		<>
+			<IconButton
+				label="Preview"
+				hint="Look at it whole, over the window"
+				icon={<Maximize2 aria-hidden="true" className="size-4" />}
+				onClick={onPreview}
+			/>
+			<DownloadButton assetId={saved.assetId} />
+		</>
+	);
+}
+
+// What removing a ref forgets: a link's kept page too; a file stays in the library.
+//
+// | kind  | hint                                                                     |
+// | ----- | ------------------------------------------------------------------------ |
+// | link  | Xsocial forgets it, the page it kept, its note and tags, for everyone…   |
+// | file  | Xsocial forgets it, its note and tags, for everyone… The file stays…     |
+export function removing(saved: Ref): string {
+	const forgets = "its note and tags, for everyone in your org.";
+	if (saved.kind === "link") return `Xsocial forgets it, the page it kept, ${forgets}`;
+	if (saved.kind === "file") {
+		return `Xsocial forgets it, ${forgets} The file stays in your library.`;
+	}
+	return `Xsocial forgets it, ${forgets}`;
 }
 
 // Opens a ref where it lives, in the browser: a post on LinkedIn, a link's page, a text's
-// source; nothing for a text with none.
+// source, the page a file goes with; nothing for one with no address.
 function Open({ saved }: { saved: Ref }) {
 	const { url } = saved;
 	if (url === null) return null;
@@ -136,12 +180,13 @@ function OpenButton({ label, open }: { label: string; open: () => Promise<unknow
 	);
 }
 
-// All of a ref, by its kind.
-function Shown({ saved }: { saved: Ref }) {
+// All of a ref, by its kind; a file opening whole (`onPreview`) when clicked.
+function Shown({ saved, onPreview }: { saved: Ref; onPreview: () => void }) {
 	if (saved.kind === "linkedin-post") {
 		return <PostCard post={saved} now={Date.now()} action={null} />;
 	}
 	if (saved.kind === "link") return <Link saved={saved} />;
+	if (saved.kind === "file") return <FileShown saved={saved} onPreview={onPreview} />;
 	return <Text saved={saved} />;
 }
 
@@ -157,7 +202,7 @@ function Shown({ saved }: { saved: Ref }) {
 function Link({ saved }: { saved: Ref }) {
 	return (
 		<article className="flex flex-col gap-2">
-			<Picture url={saved.imageUrl} />
+			<Picture url={saved.imageUrl} alt={`The picture of ${titleOf(saved)}`} />
 			<p className="font-mono text-eyebrow text-mute uppercase">{siteLine(saved)}</p>
 			<h2 dir="auto" className="text-heading-md text-ink">
 				{titleOf(saved)}
@@ -179,15 +224,15 @@ function Described({ text }: { text: string | null }) {
 	return <Clamped text={text} lines={6} className="text-body-md text-body" />;
 }
 
-// A link's picture, as its page names it; nothing when it names none or it can't be loaded (an
-// old link's picture may be gone).
-function Picture({ url }: { url: string | null }) {
+// A link's picture, as its page names it, described as the page's ("The picture of Hiring at
+// Acme"); nothing when it names none or it can't be loaded (an old link's picture may be gone).
+function Picture({ url, alt }: { url: string | null; alt: string }) {
 	const [broken, setBroken] = useState(false);
 	if (url === null || broken) return null;
 	return (
 		<img
 			src={url}
-			alt=""
+			alt={alt}
 			onError={() => setBroken(true)}
 			className="aspect-[1.91/1] w-full rounded-md border border-hairline object-cover"
 		/>

@@ -369,12 +369,12 @@ fn refuses_refs_that_cannot_be_saved(test: &Test) {
     assert_eq!(theirs.status, StatusCode::BAD_REQUEST, "Acme's activity");
 }
 
-/// A member drops a screenshot into the library and saves it as an image ref, with what it is,
-/// an address and where it comes from; saved again, it is the same ref, brought up to date.
-/// They change what it says (taking the address off), find it by its source, and remove it,
-/// leaving the image in the library. A video, another org's image, an address that isn't one,
-/// and a post's title are refused.
-fn saves_images_and_changes_what_they_say(test: &Test) {
+/// A member drops a screenshot into the library and saves it as a file ref, with what it is, an
+/// address and where it comes from; saved again, it is the same ref, brought up to date. A PDF
+/// is a file ref too, its file named. They change what one says (taking the address off), find it
+/// by its source, and remove it, leaving the file in the library. Another org's file, one that
+/// isn't there, an address that isn't one, and a text's title are refused.
+fn saves_files_and_changes_what_they_say(test: &Test) {
     let jane = test.person("jane");
     let org = test.by(&jane).org("Acme");
     let refs = format!("/v1/orgs/{org}/refs");
@@ -389,28 +389,36 @@ fn saves_images_and_changes_what_they_say(test: &Test) {
         text(&answer.body["id"])
     };
     let shot = upload("pricing.png", "image/png");
-    let video = upload("demo.mp4", "video/mp4");
+    let deck = upload("deck.pdf", "application/pdf");
 
     let saved = test.by(&jane).post(
         &format!("{refs}/add"),
-        json!({ "images": [{ "assetId": shot, "title": " Stripe's pricing page ",
-                              "url": "https://stripe.com/pricing", "note": "Three tiers" }] }),
+        json!({ "files": [{ "assetId": shot, "title": " Stripe's pricing page ",
+                             "url": "https://stripe.com/pricing", "note": "Three tiers" },
+                           { "assetId": deck }] }),
     );
     assert_eq!(saved.status, StatusCode::OK, "{saved:?}");
     let image = &saved.body["refs"][0];
-    assert_eq!(image["kind"], "image");
+    assert_eq!(image["kind"], "file");
     assert_eq!(image["assetId"], json!(shot));
+    assert_eq!(
+        image["file"],
+        json!({ "name": "pricing.png", "kind": "image", "mime": "image/png", "bytes": 3 })
+    );
     assert_eq!(image["title"], "Stripe's pricing page");
     assert_eq!(image["url"], "https://stripe.com/pricing");
     assert_eq!(image["source"], Value::Null);
+    let pdf = &saved.body["refs"][1];
+    assert_eq!(pdf["file"]["kind"], "file");
+    assert_eq!(pdf["file"]["name"], "deck.pdf");
     let id = text(&image["id"]);
 
     let again = test.by(&jane).post(
         &format!("{refs}/add"),
-        json!({ "images": [{ "assetId": shot, "source": "Stripe's blog" }] }),
+        json!({ "files": [{ "assetId": shot, "source": "Stripe's blog" }] }),
     );
     let again = &again.body["refs"][0];
-    assert_eq!(again["id"], json!(id), "one image is one ref");
+    assert_eq!(again["id"], json!(id), "one file is one ref");
     assert_eq!(
         (&again["title"], &again["source"], &again["note"]),
         (
@@ -428,9 +436,7 @@ fn saves_images_and_changes_what_they_say(test: &Test) {
     assert_eq!(changed.body["title"], "Stripe pricing");
     assert_eq!(changed.body["url"], Value::Null);
     assert_eq!(changed.body["source"], "Stripe's blog", "left out, kept");
-    let found = test
-        .by(&jane)
-        .get(&format!("{refs}?kind=image&search=blog"));
+    let found = test.by(&jane).get(&format!("{refs}?kind=file&search=blog"));
     let found: Vec<String> = found.body["refs"]
         .as_array()
         .unwrap()
@@ -440,9 +446,9 @@ fn saves_images_and_changes_what_they_say(test: &Test) {
     assert_eq!(found, std::slice::from_ref(&id), "found by its source");
 
     for refused in [
-        json!({ "images": [{ "assetId": video }] }),
-        json!({ "images": [{ "assetId": "missing" }] }),
-        json!({ "images": [{ "assetId": shot, "url": "stripe.com" }] }),
+        json!({ "files": [{ "assetId": "missing" }] }),
+        json!({ "files": [{ "assetId": shot, "url": "stripe.com" }] }),
+        json!({ "images": [{ "assetId": shot }] }),
     ] {
         let answer = test.by(&jane).post(&format!("{refs}/add"), refused.clone());
         assert_eq!(
@@ -467,15 +473,15 @@ fn saves_images_and_changes_what_they_say(test: &Test) {
             .put(&format!("{refs}/{text_id}"), json!({ "title": "A title" }))
             .status,
         StatusCode::NOT_FOUND,
-        "only an image's are the user's to write"
+        "only a file's are the user's to write"
     );
     let lina = test.person("lina");
     let other = test.by(&lina).org("Globex");
     let theirs = test.by(&lina).post(
         &format!("/v1/orgs/{other}/refs/add"),
-        json!({ "images": [{ "assetId": shot }] }),
+        json!({ "files": [{ "assetId": shot }] }),
     );
-    assert_eq!(theirs.status, StatusCode::BAD_REQUEST, "Acme's image");
+    assert_eq!(theirs.status, StatusCode::BAD_REQUEST, "Acme's file");
 
     assert_eq!(
         test.by(&jane).delete(&format!("{refs}/{id}")).status,
@@ -484,7 +490,7 @@ fn saves_images_and_changes_what_they_say(test: &Test) {
     assert_eq!(
         test.by(&jane).get(&format!("{assets}/{shot}")).status,
         StatusCode::OK,
-        "the image stays in the library"
+        "the file stays in the library"
     );
 }
 
@@ -523,7 +529,7 @@ fn main() {
             refuses_what_is_no_post,
             saves_activities_links_and_texts_at_once,
             refuses_refs_that_cannot_be_saved,
-            saves_images_and_changes_what_they_say,
+            saves_files_and_changes_what_they_say,
             finds_activities_in_the_feed_by_their_words,
         ],
     );

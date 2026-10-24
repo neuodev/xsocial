@@ -53,10 +53,22 @@ export const PostSchema = z.strictObject({
 });
 export type Post = z.infer<typeof PostSchema>;
 
-// What a ref is: anyone's LinkedIn post, a web page, a quote or a thought, or an image of the
-// library (a screenshot of a post, a blog page's picture).
-export const REF_KINDS = ["linkedin-post", "link", "text", "image"] as const;
+// What a ref is: anyone's LinkedIn post, a web page, a quote or a thought, or a file of the
+// library of any kind (a screenshot of a post, a video, a PDF).
+export const REF_KINDS = ["linkedin-post", "link", "text", "file"] as const;
 export type RefKind = (typeof REF_KINDS)[number];
+
+// A file ref's file, as the library holds it (`RefFile` in packages/core/src/refs.rs): its name,
+// what it is by its type (an image, a video, any other file), its type, and its size in bytes.
+//
+//   { name: "pricing.png", kind: "image", mime: "image/png", bytes: 48213 }
+export const RefFileSchema = z.strictObject({
+	name: z.string(),
+	kind: z.enum(["image", "video", "file"]),
+	mime: z.string(),
+	bytes: z.int(),
+});
+export type RefFile = z.infer<typeof RefFileSchema>;
 
 // One of the org's content tags, on its ideas, refs and assets (`ContentTag` in
 // packages/core/src/ideas.rs).
@@ -79,9 +91,10 @@ export type ContentTag = z.infer<typeof ContentTagSchema>;
 //                description), title: "Hiring at Acme", site: "Acme", imageUrl: "…",
 //                pageLength: 12400 (characters of its page kept, to read again), … }
 //   a text's:  { kind: "text", text: "Hire slowly, fire fast.", url: null (or its source), … }
-//   an image's: { kind: "image", assetId: "…" (in the library), title: "Stripe's pricing page",
-//                url: "https://stripe.com/pricing" (an address it goes with), source:
-//                "Stripe's blog" (where it comes from), each but the asset as the user says it }
+//   a file's:  { kind: "file", assetId: "…" (in the library), file: { name: "pricing.png",
+//                kind: "image", … }, title: "Stripe's pricing page", url:
+//                "https://stripe.com/pricing" (an address it goes with), source: "Stripe's blog"
+//                (where it comes from), these three as the user says them }
 //
 // and each: its note (why it was saved, what to take from it), its tags, who saved it first,
 // and when it was saved and last brought up to date.
@@ -91,6 +104,7 @@ export const RefSchema = z.strictObject({
 	urn: z.string().nullable(),
 	url: z.string().nullable(),
 	assetId: z.string().nullable(),
+	file: RefFileSchema.nullable(),
 	source: z.string().nullable(),
 	author: PostSchema.shape.author,
 	context: z.string().nullable(),

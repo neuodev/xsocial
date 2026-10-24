@@ -1,22 +1,15 @@
-import { Avatar, Notice, Skeleton } from "@xsocial/ui";
+import { Avatar, Button, IconButton, LinkedinIcon, Skeleton } from "@xsocial/ui";
+import { ExternalLink, RadioTower, TriangleAlert } from "lucide-react";
 
-import { api, type Channel, type Platform } from "@/api";
+import { api, attempt, type Channel, type Platform } from "@/api";
 import { connectionName } from "@/components/common/connection";
 import { Unavailable } from "@/components/common/unavailable";
+import { BarActions } from "@/components/frame";
+import { count } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 
-// Content's Channels section: the accounts connected to the org's Publora, which its posts go
-// out on, read from Publora each time it opens (docs/content.md, §4.4). Connecting one is done
-// on app.publora.com. Claude reads the same (list_channels). Without the org's Publora key,
-// the toast says so and the list is unavailable.
-//
-//   (J)  Jane Doe                     LinkedIn · @jane
-//   (J)  jane                         X · @jane
-//        Reconnect it on app.publora.com to post on it.
-export function Channels() {
-	const [channels] = useCommand(api.channels);
-	return <ChannelList channels={channels} />;
-}
+// Where the org's channels are connected, reconnected and removed: its Publora account.
+const PUBLORA = "https://app.publora.com";
 
 const PLATFORM_NAMES: Record<Platform, string> = {
 	linkedin: "LinkedIn",
@@ -32,79 +25,198 @@ const PLATFORM_NAMES: Record<Platform, string> = {
 	telegram: "Telegram",
 };
 
+// Content's Channels (docs/content.md, §4.4), as a Linear list view across the panel: the
+// accounts connected to the org's Publora, which its posts go out on, read from Publora each time
+// it opens, grouped by platform under a sticky header. A row names the account and its handle;
+// one Publora lost the connection to says so, with the way to reconnect it; any opens its
+// profile from the icon shown as it is hovered. Connecting one is done on app.publora.com, which
+// the bar opens. Claude reads the same (list_channels). Without the org's Publora key, the toast
+// says so and the list is unavailable.
+//
+//                                                                    (↗ Publora)  ← the bar
+//   in LinkedIn  2
+//   (JM)  Jane Mock   @jane-mock                                               ↗
+//   (AM)  Acme Mock   @acme-mock
+//   X  1
+//   (JM)  Jane Mock   @janemock
+//   Bluesky  1
+//   (JM)  Jane Mock   @janemock.bsky.social                     ⚠ Reconnect on Publora
+export function Channels() {
+	const [channels] = useCommand(api.channels);
+	return (
+		<div className="flex flex-col">
+			<BarActions>
+				<IconButton
+					label="Manage on Publora"
+					hint="Connect, reconnect or remove accounts on app.publora.com"
+					icon={<ExternalLink aria-hidden="true" className="size-4" />}
+					onClick={() => attempt(() => api.openLink(PUBLORA))}
+				/>
+			</BarActions>
+			<ChannelList channels={channels} />
+		</div>
+	);
+}
+
 function ChannelList({ channels }: { channels: Loaded<Channel[]> }) {
 	if (channels.state === "loading") return <Loading />;
 	if (channels.state === "failed") return <Unavailable what="the channels" />;
 	if (channels.data.length === 0) return <Empty />;
 	return (
-		<ul className="divide-y divide-hairline rounded-md border border-hairline bg-canvas-elevated">
-			{channels.data.map((channel) => (
-				<ChannelItem key={channel.platformId} channel={channel} />
+		<>
+			{byPlatform(channels.data).map((group) => (
+				<PlatformGroup key={group.platform} group={group} />
 			))}
-		</ul>
+		</>
 	);
 }
 
-// One channel: its picture, its name, its platform and handle, and whether to reconnect it.
-function ChannelItem({ channel }: { channel: Channel }) {
+// A platform's channels, in the order Publora gave them.
+type Group = { platform: Platform; channels: Channel[] };
+
+// The channels grouped by platform, the platforms in the order their first channel came, each
+// once: LinkedIn (Jane), X (Jane), LinkedIn (Acme) → LinkedIn (Jane, Acme), X (Jane).
+export function byPlatform(channels: Channel[]): Group[] {
+	const groups: Group[] = [];
+	for (const channel of channels) {
+		const group = groups.find((each) => each.platform === channel.platform);
+		if (group === undefined) groups.push({ platform: channel.platform, channels: [channel] });
+		else group.channels.push(channel);
+	}
+	return groups;
+}
+
+// One platform's channels under their header, Linear's group row, which stays at the top as they
+// scroll under it: the platform, and how many accounts are on it.
+//
+//   in LinkedIn  2
+function PlatformGroup({ group }: { group: Group }) {
+	const name = PLATFORM_NAMES[group.platform];
+	return (
+		<section aria-label={name}>
+			<h2 className="sticky top-0 z-10 flex h-9 items-center gap-2 border-hairline border-b bg-hairline-soft px-6">
+				<PlatformIcon platform={group.platform} />
+				<span className="text-label-sm text-ink">{name}</span>
+				<span className="text-body-sm text-mute tabular-nums">{count(group.channels.length)}</span>
+			</h2>
+			<ul className="divide-y divide-hairline border-hairline border-b">
+				{group.channels.map((channel) => (
+					<ChannelRow key={channel.platformId} channel={channel} />
+				))}
+			</ul>
+		</section>
+	);
+}
+
+// LinkedIn's mark before its name; the other platforms go by their name alone.
+function PlatformIcon({ platform }: { platform: Platform }) {
+	if (platform !== "linkedin") return null;
+	return <LinkedinIcon className="size-3.5 shrink-0 text-mute" />;
+}
+
+// One channel, one dense line: its picture, its name, its handle in grey; at the end, a channel
+// to reconnect says so, and the profile opens from the icon shown as the row is hovered.
+//
+//   (JM)  Jane Mock   @jane-mock                               ⚠ Reconnect on Publora   ↗
+function ChannelRow({ channel }: { channel: Channel }) {
 	const name = connectionName(channel);
 	return (
-		<li className="flex items-center gap-3 px-4 py-3">
-			<Avatar label={name} url={channel.profileImageUrl} size="md" />
-			<div className="min-w-0 flex-1">
-				<p className="truncate text-label-sm text-ink">
-					<bdi>{name}</bdi>
-				</p>
-				<Reconnect channel={channel} />
-			</div>
-			<p className="shrink-0 text-body-sm text-mute">
-				{PLATFORM_NAMES[channel.platform]}
+		<li className="group flex h-11 items-center gap-3 px-6 text-body-md hover:bg-hairline-soft">
+			<Avatar label={name} url={channel.profileImageUrl} size="sm" />
+			<span className="flex min-w-0 flex-1 items-baseline gap-2">
+				<bdi className="max-w-[50%] shrink-0 truncate text-ink">{name}</bdi>
 				<Handle username={channel.username} />
-			</p>
+			</span>
+			<Reconnect channel={channel} />
+			<OpenProfile channel={channel} />
 		</li>
 	);
 }
 
-// " · @jane" after the platform's name; nothing for an account Publora gives no username.
+// "@jane" in grey after the name; nothing for an account Publora gives no username.
 function Handle({ username }: { username: string | null }) {
 	if (username === null) return null;
-	return <bdi> · @{username}</bdi>;
+	return <bdi className="min-w-0 truncate text-mute">@{username}</bdi>;
 }
 
+// A channel Publora lost the connection to, which can't be posted on until it is reconnected
+// there: the warning, as a button that opens app.publora.com.
 function Reconnect({ channel }: { channel: Channel }) {
 	if (channel.connectionStatus !== "reconnect_required") return null;
 	return (
-		<p className="text-body-sm text-warning-deep">Reconnect it on app.publora.com to post on it.</p>
+		<button
+			type="button"
+			onClick={() => attempt(() => api.openLink(PUBLORA))}
+			className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-sm px-2 py-1 text-body-sm text-warning-deep hover:bg-warning-soft"
+		>
+			<TriangleAlert aria-hidden="true" className="size-3.5" />
+			Reconnect on Publora
+		</button>
 	);
 }
 
-// No channel yet: where they come from.
+// Opens the account's profile on its platform, shown as the row is hovered or focused; nothing
+// for one Publora gives no profile link.
+function OpenProfile({ channel }: { channel: Channel }) {
+	const url = channel.profileUrl;
+	if (url === null) return <span aria-hidden="true" className="size-8 shrink-0" />;
+	return (
+		<span className="shrink-0 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+			<IconButton
+				label="Open the profile"
+				icon={<ExternalLink aria-hidden="true" className="size-4" />}
+				onClick={() => attempt(() => api.openLink(url))}
+			/>
+		</span>
+	);
+}
+
+// No channel yet: where they come from, and the way there.
+//
+//              📡
+//         No channels yet
+//   Connect your LinkedIn, X and other accounts…
+//          (Open Publora)
 function Empty() {
 	return (
-		<Notice tone="info" title="No channels yet">
-			Connect your LinkedIn, X and other accounts on app.publora.com, in the org's Publora account.
-			They show here, ready for your posts.
-		</Notice>
+		<div className="flex flex-col items-center gap-1 px-6 py-14 text-center">
+			<RadioTower aria-hidden="true" className="mb-2 size-5 text-faint" />
+			<p className="text-label-sm text-ink">No channels yet</p>
+			<p className="max-w-sm text-body-sm text-mute">
+				Connect your LinkedIn, X and other accounts in your org's Publora account. They show here,
+				ready for your posts.
+			</p>
+			<div className="mt-3">
+				<Button variant="ghost" onClick={() => attempt(() => api.openLink(PUBLORA))}>
+					Open Publora
+				</Button>
+			</div>
+		</div>
 	);
 }
 
-// Two channels' shape while Publora answers: a picture, a name, a platform.
+// A group's shape while Publora answers: its header, then two channels.
 function Loading() {
 	return (
-		<div className="flex flex-col divide-y divide-hairline rounded-md border border-hairline bg-canvas-elevated">
+		<div className="flex flex-col">
 			<span className="sr-only">Loading the channels</span>
-			<ChannelSkeleton />
-			<ChannelSkeleton />
+			<div className="flex h-9 items-center border-hairline border-b bg-hairline-soft px-6">
+				<Skeleton className="h-3.5 w-20" />
+			</div>
+			<div className="divide-y divide-hairline">
+				<ChannelSkeleton />
+				<ChannelSkeleton />
+			</div>
 		</div>
 	);
 }
 
 function ChannelSkeleton() {
 	return (
-		<div className="flex items-center gap-3 px-4 py-3">
-			<Skeleton className="size-9 rounded-full" />
+		<div className="flex h-11 items-center gap-3 px-6">
+			<Skeleton className="size-6 rounded-full" />
 			<Skeleton className="h-4 w-40" />
-			<Skeleton className="ms-auto h-4 w-24" />
+			<Skeleton className="h-4 w-24" />
 		</div>
 	);
 }

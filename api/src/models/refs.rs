@@ -1,20 +1,20 @@
 //! What the org saves to learn from (`refs`, with their `ref_tags`), one [`Ref`] each, of four
-//! kinds (docs/content.md, §4.2; migrations/0018_refs.sql, 0020_image_refs.sql):
+//! kinds (docs/content.md, §4.2; migrations/0018_refs.sql, 0021_file_refs.sql):
 //!
 //! - a LinkedIn post, once per org by its URN: as the Chrome extension's panel showed it beside
 //!   a page that lists posts, or as a lead's activity holds it; saved again, brought up to date;
 //! - a link, once per org by its address, its page's text kept in R2 (src/refs.rs); saved again,
 //!   brought up to date;
 //! - a text, as often as it is saved;
-//! - an image of the org's library, once per image, with its title, an address and its source
-//!   as the user says them; saved again, brought up to date.
+//! - a file of the org's library (an image, a video, a PDF), once per file, with its title, an
+//!   address and its source as the user says them; saved again, brought up to date.
 //!
 //! The shapes are packages/core's (`refs`), as on the desktop.
 
 use serde::Deserialize;
 use worker::D1Type;
 use xsocial_core::ideas::ContentTag;
-use xsocial_core::refs::{Author, Counts, Media, NewImage, NewLink, NewText, Post, Posted};
+use xsocial_core::refs::{Author, Counts, Media, NewFile, NewLink, NewText, Post, Posted, RefFile};
 pub use xsocial_core::refs::{Kind, Ref, RefPage as Page};
 
 use super::{Db, changes, json, ms, optional};
@@ -59,7 +59,7 @@ impl From<Post> for NewPost {
     }
 }
 
-/// What to change of an image ref, each part checked by the caller: `None` keeps it, `Some(None)`
+/// What to change of a file ref, each part checked by the caller: `None` keeps it, `Some(None)`
 /// takes it off, `Some(Some(…))` writes it.
 pub struct Change<'a> {
     pub title: Option<Option<&'a str>>,
@@ -72,12 +72,12 @@ pub struct Filter<'a> {
     pub kind: Option<Kind>,
     /// With this content tag.
     pub tag: Option<&'a str>,
-    /// Holding every one of these words (lower-cased) in its text, title, site, author, note or
-    /// address.
+    /// Holding every one of these words (lower-cased) in its text, title, site, author, note,
+    /// address or source.
     pub words: &'a [String],
 }
 
-/// A ref as D1 answers it: flat, its media and tags as JSON.
+/// A ref as D1 answers it: flat, its media, tags and file as JSON.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Row {
@@ -104,6 +104,7 @@ struct Row {
     page_url: Option<String>,
     activity_id: Option<String>,
     asset_id: Option<String>,
+    file: Option<String>,
     source: Option<String>,
     note: Option<String>,
     tags: String,
@@ -121,12 +122,20 @@ impl Row {
             serde_json::from_str(&self.media).map_err(|error| read("media", error))?;
         let tags: Vec<ContentTag> =
             serde_json::from_str(&self.tags).map_err(|error| read("tags", error))?;
+        // A file ref's file, as the library holds it; none for any other kind.
+        let file: Option<RefFile> = self
+            .file
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|error| read("file", error))?;
         Ok(Ref {
             id: self.id,
             kind: self.kind,
             urn: self.urn,
             url: self.url,
             asset_id: self.asset_id,
+            file,
             source: self.source,
             author: Author {
                 name: self.author_name,
@@ -167,13 +176,17 @@ struct Id {
     id: String,
 }
 
-/// A ref's columns, as `r`, with its tags by name as a JSON array.
+/// A ref's columns, as `r`, with a file's file (its name, kind, type and size, from the library)
+/// as a JSON object and its tags by name as a JSON array.
 const REF: &str = "r.id, r.kind, r.urn, r.url, r.author_name AS authorName,
     r.author_url AS authorUrl, r.author_picture_url AS authorPictureUrl,
     r.author_headline AS authorHeadline, r.context, r.text, r.media, r.reactions, r.comments,
     r.reposts, r.posted_at AS postedAt, r.precision, r.title, r.site, r.image_url AS imageUrl,
     r.page_length AS pageLength, r.page_url AS pageUrl, r.activity_id AS activityId,
-    r.asset_id AS assetId, r.source, r.note, r.saved_by AS savedBy, r.created_at AS createdAt, r.updated_at AS updatedAt,
+    r.asset_id AS assetId, r.source, r.note, r.saved_by AS savedBy, r.created_at AS createdAt,
+    r.updated_at AS updatedAt,
+    (SELECT json_object('name', a.name, 'kind', a.kind, 'mime', a.mime, 'bytes', a.bytes)
+     FROM assets AS a WHERE a.org_id = r.org_id AND a.id = r.asset_id) AS file,
     (SELECT json_group_array(json_object('id', t.id, 'name', t.name, 'createdAt', t.created_at))
      FROM (SELECT t.id, t.name, t.created_at FROM ref_tags AS rt
            JOIN content_tags AS t ON t.id = rt.tag_id
@@ -345,15 +358,15 @@ impl Refs<'_> {
         Ok(id.to_string())
     }
 
-    /// Saves `image` (an image of the org's library, checked by the caller) in `org` as a ref,
-    /// by `member` at `now`, or, saved already (by its asset), brings it up to date as for a
-    /// link: what `image` says replaces what was kept, what it leaves out keeps it; the ref's id.
-    pub async fn save_image(
+    /// Saves `file` (a file of the org's library, checked by the caller) in `org` as a ref, by
+    /// `member` at `now`, or, saved already (by its asset), brings it up to date as for a link:
+    /// what `file` says replaces what was kept, what it leaves out keeps it; the ref's id.
+    pub async fn save_file(
         &self,
         org: &str,
         id: &str,
         member: &str,
-        image: &NewImage,
+        file: &NewFile,
         now: i64,
     ) -> worker::Result<String> {
         let row: Option<Id> = self
@@ -362,8 +375,8 @@ impl Refs<'_> {
                 "INSERT INTO refs
                      (id, org_id, saved_by, kind, asset_id, title, url, source, note, created_at,
                       updated_at)
-                 VALUES (?1, ?2, ?3, 'image', ?4, ?5, ?6, ?7, ?8, ?9, ?9)
-                 ON CONFLICT (org_id, asset_id) WHERE kind = 'image' DO UPDATE SET
+                 VALUES (?1, ?2, ?3, 'file', ?4, ?5, ?6, ?7, ?8, ?9, ?9)
+                 ON CONFLICT (org_id, asset_id) WHERE kind = 'file' DO UPDATE SET
                      title = coalesce(excluded.title, title),
                      url = coalesce(excluded.url, url),
                      source = coalesce(excluded.source, source),
@@ -374,11 +387,11 @@ impl Refs<'_> {
                     D1Type::Text(id),
                     D1Type::Text(org),
                     D1Type::Text(member),
-                    D1Type::Text(&image.asset_id),
-                    optional(image.title.as_deref()),
-                    optional(image.url.as_deref()),
-                    optional(image.source.as_deref()),
-                    optional(image.note.as_deref()),
+                    D1Type::Text(&file.asset_id),
+                    optional(file.title.as_deref()),
+                    optional(file.url.as_deref()),
+                    optional(file.source.as_deref()),
+                    optional(file.note.as_deref()),
                     ms(now),
                 ],
             )?
@@ -387,8 +400,8 @@ impl Refs<'_> {
         saved_id(row)
     }
 
-    /// Changes what `change` gives of `org`'s image ref `id`, at `now`; the ref, or `None` for
-    /// no such image ref (none of that id, or one of another kind).
+    /// Changes what `change` gives of `org`'s file ref `id`, at `now`; the ref, or `None` for
+    /// no such file ref (none of that id, or one of another kind).
     pub async fn change(
         &self,
         org: &str,
@@ -407,7 +420,7 @@ impl Refs<'_> {
                      url = CASE WHEN ?5 THEN ?6 ELSE url END,
                      source = CASE WHEN ?7 THEN ?8 ELSE source END,
                      updated_at = ?9
-                 WHERE org_id = ?1 AND id = ?2 AND kind = 'image'",
+                 WHERE org_id = ?1 AND id = ?2 AND kind = 'file'",
                 &[
                     D1Type::Text(org),
                     D1Type::Text(id),

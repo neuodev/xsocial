@@ -1980,55 +1980,97 @@ fn keeps_an_assets_kind_in_step_with_its_type_and_its_size_within_100_mb() {
     assert_eq!(count(&db, "assets"), 0);
 }
 
-// --- image refs ----------------------------------------------------------------------------
+// --- file refs -----------------------------------------------------------------------------
 
 #[test]
-fn saves_an_image_once_per_asset_with_what_the_user_says_and_drops_it_with_the_asset() {
+fn saves_a_file_once_per_asset_with_what_the_user_says_and_drops_it_with_the_asset() {
     let db = with_jane_at_acme();
     assert!(add_asset(&db, "a", "image", "image/png", 10));
-    assert!(add_asset(&db, "b", "image", "image/png", 10));
+    assert!(add_asset(&db, "b", "file", "application/pdf", 10));
 
     assert!(add_kind(
         &db,
-        "i",
-        "image",
+        "f",
+        "file",
         ", asset_id, title, url, source",
         ", 'a', 'Stripe''s pricing page', 'https://stripe.com/pricing', 'Stripe''s blog'"
     ));
     assert!(
-        add_kind(&db, "i2", "image", ", asset_id", ", 'b'"),
-        "all it says is optional"
+        add_kind(&db, "f2", "file", ", asset_id", ", 'b'"),
+        "a PDF, all it says optional"
     );
     assert!(
-        !add_kind(&db, "i3", "image", ", asset_id", ", 'a'"),
+        !add_kind(&db, "f3", "file", ", asset_id", ", 'a'"),
         "an asset is one ref"
     );
-    assert!(!add_kind(&db, "i4", "image", "", ""), "no asset");
+    assert!(!add_kind(&db, "f4", "file", "", ""), "no asset");
     assert!(
-        !add_kind(&db, "i5", "image", ", asset_id", ", 'nope'"),
+        !add_kind(&db, "f5", "file", ", asset_id", ", 'nope'"),
         "not the org's asset"
     );
     assert!(
-        !add_kind(&db, "i6", "image", ", asset_id, text", ", 'b', 'Words'"),
+        !add_kind(&db, "f6", "file", ", asset_id, text", ", 'b', 'Words'"),
         "words of its own"
     );
     assert!(
-        !add_kind(&db, "i7", "image", ", asset_id, site", ", 'b', 'Stripe'"),
+        !add_kind(&db, "f7", "file", ", asset_id, site", ", 'b', 'Stripe'"),
         "a link's site"
     );
     assert!(
+        !add_kind(&db, "i", "image", ", asset_id", ", 'b'"),
+        "images are files now"
+    );
+    assert!(
         !add_kind(&db, "t", "text", ", text, source", ", 'Words', 'A book'"),
-        "a source is an image's"
+        "a source is a file's"
     );
     assert!(
         !add_kind(&db, "t2", "text", ", text, asset_id", ", 'Words', 'a'"),
-        "an asset is an image's"
+        "an asset is a file's"
     );
 
-    db.execute("DELETE FROM refs WHERE id = 'i'", []).unwrap();
-    assert_eq!(count(&db, "assets"), 2, "removing the ref keeps the image");
+    db.execute("DELETE FROM refs WHERE id = 'f'", []).unwrap();
+    assert_eq!(count(&db, "assets"), 2, "removing the ref keeps the file");
     db.execute("DELETE FROM assets WHERE id = 'b'", []).unwrap();
-    assert_eq!(count(&db, "refs"), 0, "the ref goes with its image");
+    assert_eq!(count(&db, "refs"), 0, "the ref goes with its file");
+}
+
+#[test]
+fn makes_image_refs_file_refs_keeping_what_they_said_their_tags_and_ideas() {
+    let db = empty();
+    migrate(&db, |name| name < "0021");
+    add_user(&db, "jane", "jane@example.com").unwrap();
+    add_org(&db, "acme", "Acme").unwrap();
+    assert!(add_asset(&db, "a", "image", "image/png", 10));
+    db.execute_batch(
+        "INSERT INTO refs (id, org_id, saved_by, kind, asset_id, title, source, created_at,
+                           updated_at)
+         VALUES ('i', 'acme', 'jane', 'image', 'a', 'Pricing', 'Stripe''s blog', 1, 2);
+         INSERT INTO content_tags (id, org_id, name, created_at, updated_at)
+         VALUES ('t', 'acme', 'Pricing', 1, 1);
+         INSERT INTO ref_tags (org_id, ref_id, tag_id) VALUES ('acme', 'i', 't');",
+    )
+    .unwrap();
+
+    migrate(&db, |name| name >= "0021");
+
+    let kept: (String, String, String, String) = db
+        .query_row(
+            "SELECT kind, asset_id, title, source FROM refs WHERE id = 'i'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        kept,
+        (
+            "file".to_string(),
+            "a".to_string(),
+            "Pricing".to_string(),
+            "Stripe's blog".to_string()
+        )
+    );
+    assert_eq!(count(&db, "ref_tags"), 1, "the ref keeps its tag");
 }
 
 #[test]
@@ -2055,6 +2097,7 @@ fn rebuilds_refs_for_images_keeping_their_tags_and_ideas() {
 
     migrate(&db, |name| name >= "0020");
 
+    // A link through both rebuilds, 0020's and 0021's, as it was.
     let kept: (String, String, i64) = db
         .query_row(
             "SELECT kind, title, page_length FROM refs WHERE id = 'r'",

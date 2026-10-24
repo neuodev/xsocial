@@ -80,6 +80,7 @@ describe("byUrn", () => {
 			urn,
 			url: null,
 			assetId: null,
+			file: null,
 			source: null,
 			author: { name: null, url: null, pictureUrl: null, headline: null },
 			context: null,

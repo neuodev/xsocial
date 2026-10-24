@@ -66,6 +66,7 @@ export {
 	REF_KINDS,
 	type Reaction,
 	type Ref,
+	type RefFile,
 	type RefKind,
 	type Response,
 	SCHEDULE_STATUSES,
@@ -546,6 +547,12 @@ export type RefsToAdd = {
 	texts: { text: string; url: string | null; note: string | null }[];
 	tagIds: string[];
 };
+
+// What to change of a file ref (`RefChange` in packages/core/src/refs.rs): each part given
+// replaces what it said, "" takes it off, and one left out keeps it.
+//
+//   { title: "Stripe's pricing page", url: "" } → that title, no address, its source kept
+export type RefChange = { title?: string; url?: string; source?: string };
 
 // A part of a link's page, as text: from character `from` on, of `total`, and where the next
 // part starts (null after the last).
@@ -1184,6 +1191,9 @@ export const api = {
 	updateAsset: (update: { id: string; change: AssetChange }) =>
 		call(AssetSchema, "update_asset", update),
 	removeAsset: (id: string) => call(z.boolean(), "remove_asset", { id }),
+	// Saves the asset `id` into the user's Downloads folder, under a name of its own there
+	// ("deck (1).pdf" when "deck.pdf" is taken); the path it was saved to.
+	downloadAsset: (id: string) => call(z.string(), "download_asset", { id }),
 	// A page of the org's refs, the latest saved first, for `usePages`.
 	refs: async (filter: RefFilter, from: string | null) => {
 		const page = await call(RefPageSchema, "refs", { filter, from });
@@ -1191,6 +1201,15 @@ export const api = {
 	},
 	// Saves activities, web addresses (read natively) and texts as refs, with their tags.
 	addRefs: (refs: RefsToAdd) => call(z.array(RefSchema), "add_refs", { refs }),
+	// Saves a file of any kind dropped or pasted on Refs as a file ref, its bytes sent as they are
+	// and kept in the library as someone else's; it says nothing yet, for the user to write.
+	addFileRef: async (file: File) =>
+		send(RefSchema, "add_file_ref", {
+			bytes: new Uint8Array(await file.arrayBuffer()),
+			headers: { "x-name": encodeURIComponent(file.name), "x-mime": file.type },
+		}),
+	// Changes a file ref's title, address or source: each given replaces it, "" takes it off.
+	updateRef: (update: { id: string; change: RefChange }) => call(RefSchema, "update_ref", update),
 	// The part of a link's page from character `from` on.
 	readRef: (request: { id: string; from: number }) => call(PagePartSchema, "read_ref", request),
 	// A blank note, or null, takes it off.

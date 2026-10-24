@@ -66,7 +66,14 @@ impl Extension {
         }
     }
 
-    /// The bundled and installed versions, as known now.
+    /// The user's Downloads folder, where the extension is copied to; the library's files are
+    /// saved there too (state/assets.rs, `download_asset`).
+    pub fn downloads(&self) -> &Path {
+        &self.downloads
+    }
+
+    /// The bundled and installed versions, as known now: current only when Chrome reported one,
+    /// and it is the bundled one.
     pub fn versions(&self) -> Versions {
         let installed = self
             .installed
@@ -85,6 +92,8 @@ impl Extension {
     /// Records the version the extension in Chrome reports, and compares it with the bundled
     /// one. True in `changed` when it differs from the last report, so the window refreshes.
     pub fn report(&self, version: &str) -> (Versions, bool) {
+        // Kept under the lock, which is let go before the versions are read again: "1.1.0" after
+        // "1.1.0" is no change; "1.2.0" after it, or after none, is.
         let changed = {
             let mut installed = self
                 .installed
@@ -107,6 +116,8 @@ impl Extension {
                 "this build of Xsocial has no Chrome extension in it",
             ));
         }
+        // An earlier copy of ours is replaced in place, so Chrome's "reload" finds the new
+        // version; a folder of that name holding anything else is left alone, and refused.
         let target = self.downloads.join(FOLDER);
         if target.exists() {
             if !is_xsocial_extension(&target) {
@@ -150,6 +161,7 @@ fn manifest(folder: &Path) -> Option<serde_json::Value> {
 // files only.
 fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
     fs::create_dir_all(to)?;
+    // Each entry in turn: a folder copied whole, into one of its name; a file, as it is.
     for entry in fs::read_dir(from)? {
         let entry = entry?;
         let destination = to.join(entry.file_name());

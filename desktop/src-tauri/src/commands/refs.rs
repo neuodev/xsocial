@@ -28,25 +28,25 @@ pub async fn refs(
     state.refs(&filter, from.as_deref(), REFS_PAGE).await
 }
 
-/// Saves activities, web addresses (read natively), texts and images as refs, with their tags.
+/// Saves activities, web addresses (read natively), texts and files as refs, with their tags.
 #[tauri::command]
 pub async fn add_refs(state: State<'_, Arc<AppState>>, refs: RefsToAdd) -> Result<Vec<Ref>> {
     state.add_refs(refs).await
 }
 
-/// Saves an image dropped or pasted on Refs as an image ref, kept in the library as someone
-/// else's: its bytes as the call's raw body, its name (URI-encoded) and type as headers:
+/// Saves a file of any kind dropped or pasted on Refs as a file ref, kept in the library as
+/// someone else's: its bytes as the call's raw body, its name (URI-encoded) and type as headers:
 ///
 /// ```text
-/// invoke("add_image_ref", bytes, { headers: { "x-name": "pricing.png", "x-mime": "image/png" } })
+/// invoke("add_file_ref", bytes, { headers: { "x-name": "deck.pdf", "x-mime": "application/pdf" } })
 /// ```
 #[tauri::command]
-pub async fn add_image_ref(state: State<'_, Arc<AppState>>, request: Request<'_>) -> Result<Ref> {
-    state.add_image_ref(pasted_of(&request)?).await
+pub async fn add_file_ref(state: State<'_, Arc<AppState>>, request: Request<'_>) -> Result<Ref> {
+    state.add_file_ref(pasted_of(&request)?).await
 }
 
-/// Changes an image ref's title, address or source: each given replaces it, an empty one
-/// takes it off.
+/// Changes a file ref's title, address or source: each given replaces it, an empty one takes
+/// it off.
 #[tauri::command]
 pub async fn update_ref(
     state: State<'_, Arc<AppState>>,

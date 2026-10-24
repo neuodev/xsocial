@@ -1,45 +1,73 @@
-import { GrowingText, Menu, More, Skeleton } from "@xsocial/ui";
+import { safeAsync } from "@xsocial/common";
+import { Chip, GrowingText, Menu, More, Skeleton } from "@xsocial/ui";
 import { Bookmark, Link2, Plus, Quote, Search } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useCallback, useState } from "react";
+import { z } from "zod";
 
-import { api, attempt, type ContentTag, type Ref, type RefFilter, type RefKind } from "@/api";
+import {
+	api,
+	attempt,
+	type ContentTag,
+	REF_KINDS,
+	type Ref,
+	type RefFilter,
+	type RefKind,
+} from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { adding } from "@/components/content/refs/adding";
+import { FileDrop } from "@/components/content/refs/drop";
+import { type Group, groupsOf } from "@/components/content/refs/groups";
 import { RefPeek } from "@/components/content/refs/peek";
-import { RefRow } from "@/components/content/refs/row";
+import { FileKindIcon, RefRow } from "@/components/content/refs/row";
+import { count } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { type Pages, usePages } from "@/hooks/pages";
+import { useRemembered } from "@/hooks/remembered";
 import { useSettled } from "@/hooks/settled";
+import { toast } from "@/toasts";
 
 // How long typing must pause before the search is asked of the native side.
 const SETTLE_MS = 300;
 
-// The kind menu's options: every kind, or one.
-const KINDS = [
-	{ value: "all", label: "All refs" },
-	{ value: "linkedin-post", label: "Posts" },
-	{ value: "link", label: "Links" },
-	{ value: "text", label: "Texts" },
-] as const;
+// The kind tabs, in their order: every kind (null), or one.
+const KINDS: { kind: RefKind | null; label: string }[] = [
+	{ kind: null, label: "All" },
+	{ kind: "linkedin-post", label: "Posts" },
+	{ kind: "link", label: "Links" },
+	{ kind: "text", label: "Texts" },
+	{ kind: "file", label: "Files" },
+];
 
-// Content's Refs section (docs/content.md, §4.2), as a Linear list view: what the org saved to
-// learn from for its own posts, the latest saved first, one dense row each, a page at a time as
-// it scrolls; a row opens the whole ref in a side peek, to tag it, note it, open or remove it.
-// Its first row adds one: a web address (the app reads its page) or a quote. Posts also come
-// from the leads' activities ("Save as ref") and the extension's panel beside LinkedIn. Claude
-// works the same refs (list_refs, add_refs…).
+// The kind tab kept across launches: a kind, or null for all of them; one no longer a kind
+// (0020's "image") opens on all of them.
+const KindSchema = z.enum(REF_KINDS).nullable();
+
+// Content's Refs (docs/content.md, §4.2), as a Linear list view across the panel: what the org
+// saved to learn from for its own posts. Under the bar, the kinds as small tabs (remembered, so
+// the app reopens on the one left), a tag filter and a search; then a row to add a link or a
+// quote, and the refs, the latest saved first, one dense row each under a sticky header for
+// the day they were saved, a page at a time as it scrolls. A row opens the whole ref in a side
+// peek, to tag it, note it, open or remove it. A file of any kind (an image, a video, a PDF)
+// dropped or pasted anywhere on it is saved as a file ref, which opens for its title, link and
+// source to be written. Posts also come from the leads' activities ("Save as ref") and the
+// extension's panel beside LinkedIn. Claude works the same refs (list_refs, add_refs…).
 //
-//   (All refs ▾) (Any tag ▾)                         [🔍 Search refs ]
-//   ─────────────────────────────────────────────────────────────────
-//   +   Add a link or a quote…
-//   in  Jane Doe  One thing product marketing…  (Hiring)  LinkedIn  2 days ago
-//   🔗  Hiring at Acme  How we hire, and why…             acme.com  5 days ago
+//   (All) (Posts) (Links) (Texts) (Files)                   (Any tag ▾) [🔍 Search refs ]
+//   ──────────────────────────────────────────────────────────────────────────────────────
+//   +   Add a link or a quote, or drop a file…
+//   📄  deck.pdf                                                             Uploading…
+//   Today  2
+//   ▣   Stripe's pricing page                                    Stripe's blog    Oct 24
+//   ❝   AI is dead                                                                Oct 24
+//   Last 7 days  1
+//   🔗  Ahmed Ghait — AI Workflow Engineer  I build the produ…  ahmedghait.com   Oct 20
 export function Refs() {
 	const [typed, setTyped] = useState("");
 	const search = useSettled(typed.trim(), SETTLE_MS);
-	const [kind, setKind] = useState<RefKind | null>(null);
+	const [kind, setKind] = useRemembered<RefKind | null>("refs-kind", KindSchema, null);
 	const [tag, setTag] = useState<string | null>(null);
 	const [opened, setOpened] = useState<string | null>(null);
+	const [uploading, setUploading] = useState<Upload[]>([]);
 	const [tags] = useCommand(api.contentTags);
 	const filter: RefFilter = { kind, tag, search: wordsOf(search) };
 	const [refs, more] = usePages(
@@ -48,40 +76,51 @@ export function Refs() {
 		(saved) => saved.id,
 	);
 	const known = loadedTags(tags);
+
+	// Each file dropped or pasted saved in turn, a pending row until the app has it; each saved
+	// opens in the peek as it comes, the last staying open, for the user to write what it is.
+	// One refused (over 100 MB) only goes, its toast saying why.
+	const saveFiles = useCallback(async (files: File[]) => {
+		const uploads = files.map((file) => ({ id: crypto.randomUUID(), file }));
+		setUploading((pending) => [...pending, ...uploads]);
+		for (const upload of uploads) {
+			const saved = await safeAsync(() => api.addFileRef(upload.file));
+			setUploading((pending) => pending.filter((each) => each.id !== upload.id));
+			if (saved.errored()) toast(saved.error().message);
+			else setOpened(saved.unwrap().id);
+		}
+	}, []);
+
 	return (
-		<div className="flex flex-col gap-3">
-			<div className="flex items-center gap-2">
-				<Menu
-					aria-label="Kind of refs"
-					value={chosen(kind, "all")}
-					options={KINDS}
-					onChange={(value) => setKind(kindOf(value))}
-				/>
-				<TagFilter tags={known} tag={tag} onTag={setTag} />
-				<SearchBox text={typed} onChange={setTyped} />
+		<FileDrop onFiles={saveFiles}>
+			<div className="flex flex-wrap items-center gap-2 border-hairline border-b px-6 py-2.5">
+				<nav aria-label="Kinds of refs" className="flex flex-wrap items-center gap-1">
+					{KINDS.map((each) => (
+						<Chip
+							key={each.label}
+							label={each.label}
+							active={each.kind === kind}
+							onClick={() => setKind(each.kind)}
+						/>
+					))}
+				</nav>
+				<div className="ms-auto flex items-center gap-2">
+					<TagFilter tags={known} tag={tag} onTag={setTag} />
+					<SearchBox text={typed} onChange={setTyped} />
+				</div>
 			</div>
-			<div className="border-hairline border-t">
-				<AddRow />
-				<RefList refs={refs} more={more} filtered={filter} onOpen={setOpened} />
-			</div>
+			<AddRow />
+			{uploading.map((upload) => (
+				<Uploading key={upload.id} file={upload.file} />
+			))}
+			<RefList refs={refs} more={more} filtered={filter} onOpen={setOpened} />
 			<Opened refs={refs} opened={opened} tags={known} onClose={() => setOpened(null)} />
-		</div>
+		</FileDrop>
 	);
 }
 
-// A menu's value for what is chosen: its own, or the option standing for none ("All refs",
-// "Any tag").
-function chosen(value: string | null, none: string): string {
-	if (value === null) return none;
-	return value;
-}
-
-// The kind a menu's value keeps; null for every kind.
-function kindOf(value: string): RefKind | null {
-	const found = KINDS.find((each) => each.value === value);
-	if (found === undefined || found.value === "all") return null;
-	return found.value;
-}
+// A file being saved, by an id of its own, as two files of one name may be dropped at once.
+type Upload = { id: string; file: File };
 
 // The words to search for; null for none, which keeps every ref.
 function wordsOf(search: string): string | null {
@@ -95,7 +134,7 @@ function loadedTags(tags: Loaded<ContentTag[]>): ContentTag[] {
 	return tags.data;
 }
 
-// The tag menu: any tag, or one; nothing while the org has no tags.
+// The tag filter, as Linear's: any tag, or one; nothing while the org has no tags.
 function TagFilter({
 	tags,
 	tag,
@@ -113,17 +152,30 @@ function TagFilter({
 	return (
 		<Menu
 			aria-label="Tag"
-			value={chosen(tag, "")}
+			value={menuValue(tag)}
 			options={options}
-			onChange={(value) => onTag(value === "" ? null : value)}
+			onChange={(value) => onTag(tagOf(value))}
 		/>
 	);
 }
 
-// Finds refs as you type, by every word in their text, title, site, author, note or address.
+// The menu's value for the tag picked: its id, or "" for any tag.
+function menuValue(tag: string | null): string {
+	if (tag === null) return "";
+	return tag;
+}
+
+// The tag a menu's value picks: its id, or null for any tag ("").
+function tagOf(value: string): string | null {
+	if (value === "") return null;
+	return value;
+}
+
+// Finds refs as you type, by every word in their text, title, site, author, note, address or
+// source; asked of the native side once the typing pauses.
 function SearchBox({ text, onChange }: { text: string; onChange: (text: string) => void }) {
 	return (
-		<div className="relative ms-auto w-60">
+		<div className="relative w-60">
 			<Search
 				aria-hidden="true"
 				className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-mute"
@@ -141,7 +193,7 @@ function SearchBox({ text, onChange }: { text: string; onChange: (text: string) 
 	);
 }
 
-// The list's first row, quiet, as the Ideas board's "+ New group…": a web address alone saves
+// The list's first row, quiet, as Leads' "+ Add LinkedIn profiles…": a web address alone saves
 // as a link, which the app reads; anything else as a text (adding.ts). Enter saves (a pasted
 // quote's line breaks become spaces), Escape clears.
 //
@@ -153,8 +205,11 @@ function AddRow() {
 	const [pending, setPending] = useState<string | null>(null);
 
 	async function save() {
+		// Nothing to save (a blank field), or one being saved still: Enter does nothing.
 		const refs = adding(typed);
 		if (refs === null || pending !== null) return;
+
+		// The field clears at once, what was typed pending under it; refused, it comes back.
 		const words = typed;
 		setPending(words);
 		setTyped("");
@@ -165,13 +220,13 @@ function AddRow() {
 
 	return (
 		<>
-			<div className="flex h-11 items-center gap-3 border-hairline border-b px-3 text-mute focus-within:bg-hairline-soft hover:bg-hairline-soft">
+			<div className="flex h-11 items-center gap-3 border-hairline border-b px-6 text-mute focus-within:bg-hairline-soft hover:bg-hairline-soft">
 				<Plus aria-hidden="true" className="size-4 shrink-0" />
 				<GrowingText
 					value={typed}
 					onChange={setTyped}
 					label="Add a ref: a web address, or a quote"
-					placeholder="Add a link or a quote…"
+					placeholder="Add a link or a quote, or drop a file…"
 					singleLine
 					onSubmit={save}
 					onCancel={() => setTyped("")}
@@ -190,18 +245,13 @@ function AddRow() {
 function Pending({ words }: { words: string | null }) {
 	if (words === null) return null;
 	const link = adding(words)?.links.length !== 0;
-	return (
-		<div
-			role="status"
-			className="flex h-11 animate-pulse items-center gap-3 border-hairline border-b px-3 text-body-md"
-		>
-			<PendingIcon link={link} />
-			<span dir="auto" className="min-w-0 flex-1 truncate text-mute">
-				{words}
-			</span>
-			<span className="shrink-0 text-body-sm text-faint">{doing(link)}</span>
-		</div>
-	);
+	return <PendingRow icon={<PendingIcon link={link} />} name={words} doing={doingOf(link)} />;
+}
+
+// What the app does with what was typed: reads a link's page, or saves a text.
+function doingOf(link: boolean): string {
+	if (link) return "Reading the page…";
+	return "Saving…";
 }
 
 function PendingIcon({ link }: { link: boolean }) {
@@ -209,11 +259,38 @@ function PendingIcon({ link }: { link: boolean }) {
 	return <Quote aria-hidden="true" className="size-4 shrink-0 text-faint" />;
 }
 
-function doing(link: boolean): string {
-	if (link) return "Reading the page…";
-	return "Saving…";
+// A file being saved, as a row of the list, pulsing until the app has it, with the icon of its
+// kind by its type (an image, a video, any other file).
+//
+//   📄  deck.pdf                                           Uploading…
+function Uploading({ file }: { file: File }) {
+	return (
+		<PendingRow
+			icon={<FileKindIcon mime={file.type} className="size-4 shrink-0 text-faint" />}
+			name={file.name}
+			doing="Uploading…"
+		/>
+	);
 }
 
+// A row of what is being saved, pulsing: its icon, its name, what the app is doing.
+function PendingRow({ icon, name, doing }: { icon: ReactNode; name: string; doing: string }) {
+	return (
+		<div
+			role="status"
+			className="flex h-11 animate-pulse items-center gap-3 border-hairline border-b px-6 text-body-md"
+		>
+			{icon}
+			<span dir="auto" className="min-w-0 flex-1 truncate text-mute">
+				{name}
+			</span>
+			<span className="shrink-0 text-body-sm text-faint">{doing}</span>
+		</div>
+	);
+}
+
+// The refs loaded so far, under the header of the day each was saved, the next page asked for
+// as the list scrolls near its end; its shape while the first page loads, or why there is none.
 function RefList({
 	refs,
 	more,
@@ -228,18 +305,35 @@ function RefList({
 	if (refs.state === "loading") return <Loading />;
 	if (refs.state === "failed") return <Unavailable what="your refs" />;
 	if (refs.data.items.length === 0) return <Empty filtered={filtered} />;
-	const now = Date.now();
 	return (
 		<>
-			<ul className="divide-y divide-hairline">
-				{refs.data.items.map((saved) => (
-					<RefRow key={saved.id} saved={saved} now={now} onOpen={() => onOpen(saved.id)} />
-				))}
-			</ul>
+			{groupsOf(refs.data.items, new Date()).map((group) => (
+				<DayGroup key={group.label} group={group} onOpen={onOpen} />
+			))}
 			<More next={refs.data.next} onMore={more}>
 				<RowSkeleton />
 			</More>
 		</>
+	);
+}
+
+// One day's refs under their header, Linear's group row, which stays at the top as they scroll
+// under it: the day, and how many of its refs are loaded.
+//
+//   Today  2
+function DayGroup({ group, onOpen }: { group: Group<Ref>; onOpen: (id: string) => void }) {
+	return (
+		<section aria-label={group.label}>
+			<h2 className="sticky top-0 z-10 flex h-9 items-center gap-2 border-hairline border-b bg-hairline-soft px-6">
+				<span className="text-label-sm text-ink">{group.label}</span>
+				<span className="text-body-sm text-mute tabular-nums">{count(group.refs.length)}</span>
+			</h2>
+			<ul className="divide-y divide-hairline border-hairline border-b">
+				{group.refs.map((saved) => (
+					<RefRow key={saved.id} saved={saved} onOpen={() => onOpen(saved.id)} />
+				))}
+			</ul>
+		</section>
 	);
 }
 
@@ -262,11 +356,11 @@ function Opened({
 	return <RefPeek key={saved.id} saved={saved} tags={tags} onClose={onClose} />;
 }
 
-// No ref to show, quietly, in the list: where they come from, or that none matches.
+// No ref to show, quietly, under the add row: where they come from, or that none matches.
 //
 //          🔖
 //       No refs yet
-//   Add a link or a quote above, …
+//   Add a link or a quote above, drop a file here, …
 function Empty({ filtered }: { filtered: RefFilter }) {
 	const { kind, tag, search } = filtered;
 	if (kind !== null || tag !== null || search !== null) {
@@ -275,7 +369,7 @@ function Empty({ filtered }: { filtered: RefFilter }) {
 	return (
 		<Quiet
 			title="No refs yet"
-			text="Add a link or a quote above, save a lead's post from its activity, or save posts from the Xsocial extension beside LinkedIn."
+			text="Add a link or a quote above, drop a file here, save a lead's post from its activity, or save posts from the Xsocial extension beside LinkedIn."
 		/>
 	);
 }
@@ -304,7 +398,7 @@ function Loading() {
 
 function RowSkeleton() {
 	return (
-		<div className="flex h-11 items-center gap-3 px-3">
+		<div className="flex h-11 items-center gap-3 px-6">
 			<Skeleton className="size-4" />
 			<Skeleton className="h-4 w-1/3" />
 			<Skeleton className="h-4 w-1/4" />

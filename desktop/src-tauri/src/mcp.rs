@@ -2897,6 +2897,7 @@ mod tests {
             "read_ref",
             "add_refs",
             "update_ref",
+            "download_asset",
             "refs_among",
             "set_ref_note",
             "tag_ref",

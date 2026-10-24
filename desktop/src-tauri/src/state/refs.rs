@@ -1,10 +1,10 @@
 //! The actions on the org's refs (docs/content.md, §4.2): what its members save to learn from
 //! for their own posts, of four kinds: LinkedIn posts (from a page the extension's panel lists,
 //! or a lead's activity), links (their page fetched here and read, its text kept to read again),
-//! texts, and images (one of the library's, one dropped on the window's Refs, or one the user
-//! sent the agent in a chat), with a title, an address and a source the user writes and changes.
-//! Each lives once, here, on `AppState`; the window's commands (commands/refs.rs) and the MCP
-//! tools (mcp/refs.rs) are thin wrappers over them.
+//! texts, and files of any kind, an image, a video, a PDF (one of the library's, one dropped on
+//! the window's Refs, or an image the user sent the agent in a chat), with a title, an address
+//! and a source the user writes and changes. Each lives once, here, on `AppState`; the window's
+//! commands (commands/refs.rs) and the MCP tools (mcp/refs.rs) are thin wrappers over them.
 
 use std::time::Duration;
 
@@ -12,8 +12,8 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use xsocial_core::assets::{Kind as AssetKind, Purpose};
-use xsocial_core::refs::{NewImage, RefChange, filled};
+use xsocial_core::assets::Purpose;
+use xsocial_core::refs::{NewFile, RefChange, filled};
 
 use super::assets::Pasted;
 use super::{AppState, Error};
@@ -42,14 +42,15 @@ pub const MAX_READ: usize = 40_000;
 /// library's 200 for a name, with room for its extension.
 const MAX_NAMED: usize = 190;
 
-/// Refs to save at once: leads' activities, web addresses to read, texts and images, with the
+/// Refs to save at once: leads' activities, web addresses to read, texts and files, with the
 /// content tags to put on them all. In JSON:
 ///
 /// ```json
 /// { "activities": [{ "id": "…", "note": "How she opens" }],
 ///   "links": [{ "url": "https://acme.com/hiring", "note": null }],
 ///   "texts": [{ "text": "Hire slowly, fire fast.", "url": null, "note": null }],
-///   "images": [{ "imageId": "…", "title": "Stripe's pricing page", "source": "Stripe's blog" }],
+///   "files": [{ "imageId": "…", "title": "Stripe's pricing page", "source": "Stripe's blog" },
+///             { "assetId": "…", "title": "Acme's hiring deck" }],
 ///   "tagIds": ["…"] }
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -65,9 +66,10 @@ pub struct RefsToAdd {
     /// Quotes or thoughts, with where they come from if said.
     #[serde(default)]
     pub texts: Vec<NewText>,
-    /// Images: the library's, or ones the user sent in a chat, with what the user says of them.
+    /// Files: the library's (an image, a video, a PDF…), or images the user sent in a chat, with
+    /// what the user says of them.
     #[serde(default)]
-    pub images: Vec<ImageToAdd>,
+    pub files: Vec<FileToAdd>,
     /// The org's content tags to put on every ref saved, by id (from list_content_tags).
     #[serde(default)]
     pub tag_ids: Vec<String>,
@@ -84,15 +86,15 @@ pub struct LinkToAdd {
     pub note: Option<String>,
 }
 
-/// An image to save as a ref, by one of two ids (exactly one): an image of the library
-/// (`assetId`), or one the user sent with a chat message (`imageId`, as the message names it),
-/// which is added to the library first, as someone else's (its purpose `reference`). With what
-/// the user says of it, each part optional. One of the library's saved again is the same ref,
-/// brought up to date.
+/// A file to save as a ref, by one of two ids (exactly one): a file of the library, of any kind
+/// (`assetId`), or an image the user sent with a chat message (`imageId`, as the message names
+/// it), which is added to the library first, as someone else's (its purpose `reference`). With
+/// what the user says of it, each part optional. One of the library's saved again is the same
+/// ref, brought up to date.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ImageToAdd {
-    /// An image of the library, by its id (from list_assets).
+pub struct FileToAdd {
+    /// A file of the library, by its id (from list_assets).
     #[serde(default)]
     pub asset_id: Option<String>,
     /// An image the user sent with a chat message, by its id (the message lists them).
@@ -177,15 +179,15 @@ impl AppState {
     /// Saves `refs` at once: each link's page fetched and read first (one that can't be
     /// reached refuses them all, with why), each image sent in a chat added to the library,
     /// then all of them, with their tags. The refs saved, in the order given; one saved already
-    /// (a post by its URN, a link by its address, an image by its asset) is brought up to date,
+    /// (a post by its URN, a link by its address, a file by its asset) is brought up to date,
     /// and keeps its tags.
     pub async fn add_refs(&self, refs: RefsToAdd) -> Result<Vec<Ref>, Error> {
         // Nothing to save, or more than the API takes at once, is refused before anything is
         // fetched or kept: 30 texts and 21 links → "save at most 50 refs at once".
-        let asked = refs.activities.len() + refs.links.len() + refs.texts.len() + refs.images.len();
+        let asked = refs.activities.len() + refs.links.len() + refs.texts.len() + refs.files.len();
         if asked == 0 {
             return Err(Error(
-                "give the activities, links, texts or images to save".to_string(),
+                "give the activities, links, texts or files to save".to_string(),
             ));
         }
         if asked > MAX_ADDED {
@@ -193,14 +195,14 @@ impl AppState {
         }
 
         // The links are read first, as the likeliest to fail (a site down, an error page), so a
-        // refusal comes before any image is added to the library.
+        // refusal comes before any image sent in a chat is added to the library.
         let mut links = Vec::with_capacity(refs.links.len());
         for link in &refs.links {
             links.push(fetch_link(link).await?);
         }
-        let mut images = Vec::with_capacity(refs.images.len());
-        for image in refs.images {
-            images.push(self.library_image(image).await?);
+        let mut files = Vec::with_capacity(refs.files.len());
+        for file in refs.files {
+            files.push(self.library_file(file).await?);
         }
 
         let saved = self
@@ -210,7 +212,7 @@ impl AppState {
                 activities: refs.activities,
                 links,
                 texts: refs.texts,
-                images,
+                files,
                 tag_ids: refs.tag_ids,
             })
             .await?;
@@ -218,18 +220,15 @@ impl AppState {
         Ok(saved)
     }
 
-    /// Saves a file dropped or pasted on the window's Refs as an image ref: the file added to
-    /// the library as someone else's (its purpose `reference`), then its ref, which says nothing
-    /// yet; the user writes its title, address and source next ([`Self::update_ref`]). Refused,
-    /// before anything is kept, for a file that isn't an image.
+    /// Saves a file dropped or pasted on the window's Refs, of any kind (an image, a video, a
+    /// PDF), as a file ref: the file added to the library as someone else's (its purpose
+    /// `reference`), then its ref, which says nothing yet; the user writes its title, address and
+    /// source next ([`Self::update_ref`]).
     ///
-    /// `pricing.png` (image/png) → an image ref; `deck.pdf` → "deck.pdf isn't an image"
-    pub async fn add_image_ref(&self, pasted: Pasted) -> Result<Ref, Error> {
-        if AssetKind::of(&pasted.mime) != AssetKind::Image {
-            return Err(Error(format!("{} isn't an image", pasted.name)));
-        }
+    /// `pricing.png` → a file ref of an image; `deck.pdf` → a file ref of a PDF
+    pub async fn add_file_ref(&self, pasted: Pasted) -> Result<Ref, Error> {
         let asset = self.add_asset_bytes(pasted, Purpose::Reference).await?;
-        let image = ImageToAdd {
+        let file = FileToAdd {
             asset_id: Some(asset.id),
             image_id: None,
             title: None,
@@ -239,20 +238,20 @@ impl AppState {
         };
         let saved = self
             .add_refs(RefsToAdd {
-                images: vec![image],
+                files: vec![file],
                 ..RefsToAdd::default()
             })
             .await?;
         saved
             .into_iter()
             .next()
-            .ok_or_else(|| Error("the image was kept, but no ref was saved for it".to_string()))
+            .ok_or_else(|| Error("the file was kept, but no ref was saved for it".to_string()))
     }
 
-    /// Changes what `change` gives of the image ref `id`: its title, the address it goes with,
+    /// Changes what `change` gives of the file ref `id`: its title, the address it goes with,
     /// where it comes from. Each part given replaces what it had, an empty one takes it off, and
     /// one left out keeps it; the API trims them. Refused, with why, for no such ref, or one
-    /// that isn't an image's: a post, a link and a text are as they were saved.
+    /// that isn't a file's: a post, a link and a text are as they were saved.
     ///
     /// `{ "title": "Stripe pricing", "url": "" }` → that title, no address, its source kept
     pub async fn update_ref(&self, id: &str, change: &RefChange) -> Result<Ref, Error> {
@@ -263,7 +262,7 @@ impl AppState {
             .await?
             .ok_or_else(|| {
                 Error(
-                    "there is no such image ref: only an image's title, url and source change; \
+                    "there is no such file ref: only a file's title, url and source change; \
                      list_refs gives the org's"
                         .to_string(),
                 )
@@ -308,7 +307,7 @@ impl AppState {
         Ok(tagged)
     }
 
-    /// Forgets a ref, by its id, a link's page with it; false when there was none. An image's
+    /// Forgets a ref, by its id, a link's page with it; false when there was none. A file's file
     /// stays in the library.
     pub async fn remove_ref(&self, id: &str) -> Result<bool, Error> {
         let removed = self.account.remote()?.remove_ref(id).await?;
@@ -318,29 +317,29 @@ impl AppState {
         Ok(removed)
     }
 
-    /// `image` as the API saves it: by its asset in the library, an image sent in a chat added
-    /// to it first ([`Self::keep_sent_image`]). Refused for both ids given, or neither.
-    async fn library_image(&self, image: ImageToAdd) -> Result<NewImage, Error> {
-        let asset_id = match (image.asset_id, image.image_id) {
+    /// `file` as the API saves it: by its asset in the library, an image sent in a chat added to
+    /// it first ([`Self::keep_sent_image`]). Refused for both ids given, or neither.
+    async fn library_file(&self, file: FileToAdd) -> Result<NewFile, Error> {
+        let asset_id = match (file.asset_id, file.image_id) {
             (Some(asset_id), None) => asset_id,
             (None, Some(image_id)) => {
-                self.keep_sent_image(&image_id, image.title.as_deref())
+                self.keep_sent_image(&image_id, file.title.as_deref())
                     .await?
             }
             _ => {
                 return Err(Error(
-                    "give each image one id: its assetId in the library, or the imageId of one \
-                     sent in the chat"
+                    "give each file one id: its assetId in the library, or the imageId of an \
+                     image sent in the chat"
                         .to_string(),
                 ));
             }
         };
-        Ok(NewImage {
+        Ok(NewFile {
             asset_id,
-            title: image.title,
-            url: image.url,
-            source: image.source,
-            note: image.note,
+            title: file.title,
+            url: file.url,
+            source: file.source,
+            note: file.note,
         })
     }
 
@@ -471,6 +470,7 @@ fn no_such_ref() -> Error {
 
 #[cfg(test)]
 mod tests {
+    use xsocial_core::assets::Kind as AssetKind;
     use xsocial_core::refs::{Author, Counts, Kind, Posted};
 
     use super::*;
@@ -622,30 +622,44 @@ mod tests {
         assert!(app.add_refs(RefsToAdd::default()).await.is_err());
     }
 
-    // The user drops a screenshot on Refs and writes what it is, then sends the agent an image in
-    // a chat, which saves it with its source: each is an image ref of an image in the library, as
-    // someone else's. A PDF dropped, and an image given by both ids or an unknown one, are refused.
+    // The user drops a screenshot and a PDF on Refs and writes what one is, then sends the agent
+    // an image in a chat, which saves it with its source: each is a file ref of a file in the
+    // library, as someone else's. A file given by both ids, neither, or an unknown one is refused.
     #[tokio::test]
-    async fn saves_images_dropped_or_sent_in_a_chat_and_changes_what_they_say() {
+    async fn saves_files_dropped_or_sent_in_a_chat_and_changes_what_they_say() {
         let (app, _) = cloud_app().await;
-        let png = |name: &str, mime: &str| Pasted {
+        let dropped = |name: &str, mime: &str| Pasted {
             name: name.to_string(),
             mime: mime.to_string(),
             bytes: vec![137, 80, 78, 71],
         };
 
-        let dropped = app
-            .add_image_ref(png("pricing.png", "image/png"))
+        let shot = app
+            .add_file_ref(dropped("pricing.png", "image/png"))
             .await
             .unwrap();
-        assert_eq!(dropped.kind, Kind::Image);
-        assert_eq!(dropped.title, None);
-        let asset_id = dropped.asset_id.clone().unwrap();
+        assert_eq!(shot.kind, Kind::File);
+        assert_eq!(shot.title, None);
+        assert_eq!(
+            shot.file
+                .as_ref()
+                .map(|file| (file.name.as_str(), file.kind)),
+            Some(("pricing.png", AssetKind::Image))
+        );
+        let deck = app
+            .add_file_ref(dropped("deck.pdf", "application/pdf"))
+            .await
+            .unwrap();
+        assert_eq!(
+            deck.file.as_ref().map(|file| file.kind),
+            Some(AssetKind::File)
+        );
+        let asset_id = shot.asset_id.clone().unwrap();
         let asset = app.asset(&asset_id).await.unwrap();
         assert_eq!(asset.purpose, Purpose::Reference);
         let titled = app
             .update_ref(
-                &dropped.id,
+                &shot.id,
                 &RefChange {
                     title: Some("Stripe's pricing page".to_string()),
                     url: Some("https://stripe.com/pricing".to_string()),
@@ -656,11 +670,6 @@ mod tests {
             .unwrap();
         assert_eq!(titled.title.as_deref(), Some("Stripe's pricing page"));
         assert_eq!(titled.url.as_deref(), Some("https://stripe.com/pricing"));
-        assert!(
-            app.add_image_ref(png("deck.pdf", "application/pdf"))
-                .await
-                .is_err()
-        );
 
         let remote = app.account.remote().unwrap();
         let chat = remote.start_chat().await.unwrap();
@@ -676,7 +685,7 @@ mod tests {
         };
         let message = remote.say(&chat.id, &said).await.unwrap();
         let image_id = message.images.first().unwrap().id.clone();
-        let sent = |asset_id: Option<String>, image_id: Option<String>| ImageToAdd {
+        let sent = |asset_id: Option<String>, image_id: Option<String>| FileToAdd {
             asset_id,
             image_id,
             title: Some("Stripe's blog header".to_string()),
@@ -686,7 +695,7 @@ mod tests {
         };
         let saved = app
             .add_refs(RefsToAdd {
-                images: vec![sent(None, Some(image_id.clone()))],
+                files: vec![sent(None, Some(image_id.clone()))],
                 ..RefsToAdd::default()
             })
             .await
@@ -703,9 +712,9 @@ mod tests {
             sent(None, None),
             sent(None, Some("missing".to_string())),
         ] {
-            let images = vec![refused];
+            let files = vec![refused];
             let asked = RefsToAdd {
-                images,
+                files,
                 ..RefsToAdd::default()
             };
             assert!(app.add_refs(asked).await.is_err());

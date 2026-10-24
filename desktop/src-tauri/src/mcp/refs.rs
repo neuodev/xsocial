@@ -1,6 +1,7 @@
 //! The MCP tools on the org's refs (docs/content.md, §4.2 and §5): one tool per `AppState`
 //! action (state/refs.rs), as the window's commands are (commands/refs.rs), so Claude can do with
-//! the refs whatever the user can, read a link's page, and save the images the user sends it.
+//! the refs whatever the user can, read a link's page, and save the library's files and the
+//! images the user sends it.
 //! `save_ref` and `refs_among` are the Chrome extension's, beside a LinkedIn page of posts. A
 //! table of tools of its own, `refs_router()`, which mcp.rs joins to the app's.
 
@@ -21,7 +22,7 @@ const REFS_PAGE: u32 = 50;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RefsArgs {
-    /// Only LinkedIn posts (`linkedin-post`), links (`link`), texts (`text`) or images (`image`).
+    /// Only LinkedIn posts (`linkedin-post`), links (`link`), texts (`text`) or files (`file`).
     #[serde(default)]
     pub kind: Option<Kind>,
     /// Only those with this content tag (an id from list_content_tags).
@@ -69,7 +70,7 @@ pub struct RefNoteArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateRefArgs {
-    /// The image ref's id, from list_refs or add_refs.
+    /// The file ref's id, from list_refs or add_refs.
     pub ref_id: String,
     /// What it is, replacing what it said: "Stripe's pricing page"; "" takes it off, left out
     /// keeps it.
@@ -109,7 +110,7 @@ pub struct Refs {
 #[tool_router(router = refs_router, vis = "pub(super)")]
 impl Server {
     #[tool(
-        description = "A page of the org's refs, what its members saved to learn from for their own posts, the latest saved first. Each has a `kind`: `linkedin-post` (anyone's post, saved from a LinkedIn page through the Chrome extension or from a lead's activity: author, text, media, counts, when posted, and `activityId` when it came from one), `link` (a web page: its `title`, `site`, `imageUrl`, `text` its description, and `pageLength`, how much of its page was kept to read with read_ref), `text` (a quote or a thought, `url` where it comes from if said) or `image` (an image of the library, `assetId`, to look at with view_asset: its `title`, what it is; `url`, an address it goes with; and `source`, where it comes from, each as the user said it). Each has one `note` (why it was saved, what to take from it) and its content `tags`. Keep to a kind, a tag, or words; page with `cursor` set to the previous page's `next`. Refs are not activities: they are references, never answered."
+        description = "A page of the org's refs, what its members saved to learn from for their own posts, the latest saved first. Each has a `kind`: `linkedin-post` (anyone's post, saved from a LinkedIn page through the Chrome extension or from a lead's activity: author, text, media, counts, when posted, and `activityId` when it came from one), `link` (a web page: its `title`, `site`, `imageUrl`, `text` its description, and `pageLength`, how much of its page was kept to read with read_ref), `text` (a quote or a thought, `url` where it comes from if said) or `file` (a file of the library, `assetId`, of any kind: `file` says its `name`, `kind` (image, video or file), type and size, and an image is looked at with view_asset; its `title`, what it is; `url`, an address it goes with; and `source`, where it comes from, each as the user said it). Each has one `note` (why it was saved, what to take from it) and its content `tags`. Keep to a kind, a tag, or words; page with `cursor` set to the previous page's `next`. Refs are not activities: they are references, never answered."
     )]
     async fn list_refs(
         &self,
@@ -138,7 +139,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Reads the page a link ref was saved with, as text (Markdown), 40,000 characters at a time: `text` from character `from` on, of `total`, and `next`, where the next part starts (null after the last); call again with `from` set to it to read on. Only a link with `pageLength` has a page kept; a post's or a text's words are in list_refs, and an image is looked at with view_asset."
+        description = "Reads the page a link ref was saved with, as text (Markdown), 40,000 characters at a time: `text` from character `from` on, of `total`, and `next`, where the next part starts (null after the last); call again with `from` set to it to read on. Only a link with `pageLength` has a page kept; a post's or a text's words are in list_refs, and a file's image is looked at with view_asset."
     )]
     async fn read_ref(
         &self,
@@ -153,7 +154,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Saves refs for the org, up to 50 at once, of any kind: leads' activities by id (from get_activity: a post saved as itself, a comment or reaction as the post it was on, a comment its note when none is given), web pages by address (the app fetches and reads each: its title, site, picture, description and text, kept to read again; one that can't be reached refuses them all, with why), texts (a quote or a thought, with where it comes from if said), and images: one the user sent you in this chat by its `imageId` (each message lists the ids of the images sent with it; the app adds it to the library as someone else's, a `reference`), or one of the library by its `assetId`, each with what the user says of it: `title` (what it is), `url` (an address it goes with) and `source` (where it comes from). Each may have a `note`: why it is saved, what to take from it. `tagIds` puts content tags on all of them. One saved already (a post, a link by its address, an image by its asset) is brought up to date and keeps its tags. Returns the refs saved, in the order given. Only what the user asks to keep."
+        description = "Saves refs for the org, up to 50 at once, of any kind: leads' activities by id (from get_activity: a post saved as itself, a comment or reaction as the post it was on, a comment its note when none is given), web pages by address (the app fetches and reads each: its title, site, picture, description and text, kept to read again; one that can't be reached refuses them all, with why), texts (a quote or a thought, with where it comes from if said), and files: an image the user sent you in this chat by its `imageId` (each message lists the ids of the images sent with it; the app adds it to the library as someone else's, a `reference`), or a file of the library of any kind (an image, a video, a PDF) by its `assetId`, each with what the user says of it: `title` (what it is), `url` (an address it goes with) and `source` (where it comes from). Each may have a `note`: why it is saved, what to take from it. `tagIds` puts content tags on all of them. One saved already (a post, a link by its address, a file by its asset) is brought up to date and keeps its tags. Returns the refs saved, in the order given. Only what the user asks to keep."
     )]
     async fn add_refs(
         &self,
@@ -164,7 +165,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Changes what an image ref (by its id from list_refs or add_refs) says: its `title` (what it is), `url` (an address it goes with) and `source` (where it comes from). Each given replaces what it had, \"\" takes it off, and one left out keeps it. A post, a link and a text are as they were saved: only an image's change. Returns the ref. Only what the user asks you to write."
+        description = "Changes what a file ref (by its id from list_refs or add_refs) says: its `title` (what it is), `url` (an address it goes with) and `source` (where it comes from). Each given replaces what it had, \"\" takes it off, and one left out keeps it. A post, a link and a text are as they were saved: only a file's change. Returns the ref. Only what the user asks you to write."
     )]
     async fn update_ref(
         &self,
@@ -230,7 +231,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Removes a ref (by its id from list_refs) for every member, a link's page with it (an image stays in the library); removed is false when there was none. Only when the user asks."
+        description = "Removes a ref (by its id from list_refs) for every member, a link's page with it (a file's file stays in the library); removed is false when there was none. Only when the user asks."
     )]
     async fn remove_ref(
         &self,

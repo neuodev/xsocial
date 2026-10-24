@@ -142,6 +142,14 @@ pub async fn add_asset_url(
     state.add_asset_url(&url, purpose, None, None).await
 }
 
+/// Saves the asset `id` into the user's Downloads folder, under a name of its own there
+/// ("deck (1).pdf" when "deck.pdf" is taken); the path it was saved to, for the window to say.
+#[tauri::command]
+pub async fn download_asset(state: State<'_, Arc<AppState>>, id: String) -> Result<String> {
+    let path = state.download_asset(&id).await?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 /// Changes what `change` gives of the asset `id`: its name, purpose, shipped or not, note, alt
 /// text or tags.
 #[tauri::command]

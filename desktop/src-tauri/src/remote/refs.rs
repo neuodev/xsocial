@@ -1,5 +1,5 @@
 //! The org's refs on the API (api/src/refs.rs): what its members save to learn from for their
-//! own posts, LinkedIn posts, links, texts and images, each with one note and its content tags.
+//! own posts, LinkedIn posts, links, texts and files, each with one note and its content tags.
 //! The answers are packages/core's (`refs`), as the API writes them; what the app asks with is
 //! here ([`RefFilter`]), the shape the window's commands and the MCP tools take too.
 
@@ -20,7 +20,7 @@ pub const MAX_ASKED: usize = 100;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RefFilter {
-    /// Only LinkedIn posts (`linkedin-post`), links (`link`), texts (`text`) or images (`image`).
+    /// Only LinkedIn posts (`linkedin-post`), links (`link`), texts (`text`) or files (`file`).
     #[serde(default)]
     pub kind: Option<Kind>,
     /// Only those with this content tag (an id from list_content_tags).
@@ -83,7 +83,7 @@ impl Remote {
         self.post("/refs", body).await
     }
 
-    /// Saves `refs` (activities, links read, texts, images of the library) at once, with their
+    /// Saves `refs` (activities, links read, texts, files of the library) at once, with their
     /// tags; the refs saved, in the order given.
     pub async fn add_refs(&self, refs: &NewRefs) -> Result<Vec<Ref>, Error> {
         let body = serde_json::to_value(refs)
@@ -92,8 +92,8 @@ impl Remote {
         Ok(answer.refs)
     }
 
-    /// Changes what `change` gives of the image ref `id` (its title, address, source); `None` for
-    /// no such ref, or one that isn't an image's.
+    /// Changes what `change` gives of the file ref `id` (its title, address, source); `None` for
+    /// no such ref, or one that isn't a file's.
     pub async fn change_ref(&self, id: &str, change: &RefChange) -> Result<Option<Ref>, Error> {
         let body = serde_json::to_value(change)
             .map_err(|error| Error(format!("the change can't be sent ({error})")))?;

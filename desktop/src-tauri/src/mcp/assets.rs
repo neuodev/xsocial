@@ -1,7 +1,8 @@
 //! The MCP tools on the org's library of images, videos and files (docs/content.md, §4.3 and
 //! §5): one tool per `AppState` action (state/assets.rs), as the window's commands are
-//! (commands/assets.rs), so Claude can do with the library whatever the user can, and look at
-//! its images. A table of tools of its own, `assets_router()`, which mcp.rs joins to the app's.
+//! (commands/assets.rs), so Claude can do with the library whatever the user can, look at its
+//! images, and save a file to the user's Downloads. A table of tools of its own,
+//! `assets_router()`, which mcp.rs joins to the app's.
 //!
 //! What each asset is for is the first thing the tools say, so Claude never guesses: the org's
 //! `content` (to post), its `design-system` (to follow) or someone else's `reference` (to learn
@@ -11,7 +12,7 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::{Json, tool, tool_router};
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use xsocial_core::assets::{Asset, AssetChange, AssetPage, Kind, Purpose};
 
 use super::{Removed, Server, message};
@@ -173,4 +174,23 @@ impl Server {
         let removed = self.state.remove_asset(&args.id).await.map_err(message)?;
         Ok(Json(Removed { removed }))
     }
+
+    #[tool(
+        description = "Saves one file of the org's library (an image, a video, a PDF…) into the user's Downloads folder on this computer, under its name, or numbered when a file of that name is there already (\"deck (1).pdf\"). Returns the path it was saved to. Only when the user asks for the file itself."
+    )]
+    async fn download_asset(
+        &self,
+        Parameters(args): Parameters<AssetArgs>,
+    ) -> Result<Json<Downloaded>, String> {
+        let path = self.state.download_asset(&args.id).await.map_err(message)?;
+        Ok(Json(Downloaded {
+            path: path.to_string_lossy().into_owned(),
+        }))
+    }
+}
+
+/// Where download_asset saved a file: `{ "path": "/Users/jane/Downloads/deck (1).pdf" }`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Downloaded {
+    pub path: String,
 }

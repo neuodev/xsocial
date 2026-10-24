@@ -1,15 +1,16 @@
 //! Refs (routes.rs): what the org's members save to learn from for their own posts
 //! (docs/content.md, §4.2), of four kinds: LinkedIn posts, from a page the Chrome extension's
 //! panel lists or from the leads' activities; links, whose pages' text is kept in R2
-//! ([`page_key`]) to read again; texts; and images of the library, with what the user says of
-//! them (a title, an address, a source), which they change. The org's: any member saves one,
-//! brings it up to date, notes it, tags it or removes it. Every route enters the org first (orgs.rs, `enter`): a 404
-//! for anyone outside it. The shapes are packages/core's (`refs`), as on the desktop.
+//! ([`page_key`]) to read again; texts; and files of the library (an image, a video, a PDF),
+//! with what the user says of them (a title, an address, a source), which they change. The
+//! org's: any member saves one, brings it up to date, notes it, tags it or removes it. Every
+//! route enters the org first (orgs.rs, `enter`): a 404 for anyone outside it. The shapes are
+//! packages/core's (`refs`), as on the desktop.
 //!
 //! ```text
 //! GET    /v1/orgs/<org>/refs?kind=&tag=&search=&from=&limit=   a page, the latest saved first
 //! POST   /v1/orgs/<org>/refs              { "urn": "urn:li:activity:…", "url": "…", "author": { … }, … }
-//! POST   /v1/orgs/<org>/refs/add          { "activities": [{ "id": "…" }], "links": [ … ], "texts": [ … ], "images": [ … ], "tagIds": [ … ] }
+//! POST   /v1/orgs/<org>/refs/add          { "activities": [{ "id": "…" }], "links": [ … ], "texts": [ … ], "files": [ … ], "tagIds": [ … ] }
 //! POST   /v1/orgs/<org>/refs/among        { "urns": ["urn:li:activity:…", …] }
 //! GET    /v1/orgs/<org>/refs/<id>
 //! GET    /v1/orgs/<org>/refs/<id>/page    a link's page, as text
@@ -22,9 +23,8 @@
 use serde::{Deserialize, Serialize};
 use worker::{Request, Response};
 use xsocial_core::activities::Kind as ActivityKind;
-use xsocial_core::assets::Kind as AssetKind;
 use xsocial_core::refs::{
-    Author, Counts, NewActivityRef, NewImage, NewLink, NewRefs, NewText, Post, Posted, RefChange,
+    Author, Counts, NewActivityRef, NewFile, NewLink, NewRefs, NewText, Post, Posted, RefChange,
     filled, media_of, post_urn_in,
 };
 
@@ -182,19 +182,22 @@ pub async fn page(
 
 /// `POST /v1/orgs/<org>/refs/add`: saves many refs at once, by the member: leads' activities
 /// (a post as itself; a comment or reaction as the post it was on, a comment as its note when
-/// none is given), links whose pages were read (their text kept in R2), texts, and images of the
-/// library, with the content tags given on each. One saved already (a post by its URN, a link by
-/// its address, an image by its asset) is brought up to date, and keeps its tags. The refs
-/// saved, in the order given (once each).
+/// none is given), links whose pages were read (their text kept in R2), texts, and files of the
+/// library (an image, a video, a PDF), with the content tags given on each. One saved already (a
+/// post by its URN, a link by its address, a file by its asset) is brought up to date, and keeps
+/// its tags. The refs saved, in the order given (once each).
 ///
 /// A 400, saving none, for more than 50 at once, an activity, an asset, or a tag, that isn't
-/// the org's, an activity whose post isn't known, an asset that isn't an image, a link or an
-/// image's address that isn't http(s), a blank text, or anything too long (a text over 20,000
-/// characters, a note over 2,000, a page over 500,000, an image's title or source over 2,048).
+/// the org's, an activity whose post isn't known, a link or a file's address that isn't
+/// http(s), a blank text, or anything too long (a text over 20,000 characters, a note over
+/// 2,000, a page over 500,000, a file's title or source over 2,048).
 pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
     let body: NewRefs = http::body(request).await?;
-    let asked = body.activities.len() + body.links.len() + body.texts.len() + body.images.len();
+
+    // Refused before anything is saved: more than 50 at once (30 texts and 21 links are 51), or
+    // a tag given twice, past 20, or not the org's.
+    let asked = body.activities.len() + body.links.len() + body.texts.len() + body.files.len();
     if asked > MAX_ADDED {
         return Err(Refusal::bad_request(format!(
             "Save at most {MAX_ADDED} refs at once."
@@ -212,6 +215,9 @@ pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Re
     {
         return Err(Refusal::bad_request(format!("No such tag: {tag}.")));
     }
+
+    // Each kind read and checked, the first refusal refusing them all: the posts the activities
+    // are or were on, the links' and texts' words trimmed, and the files, each the org's.
     let posts = posts(call, org, &body.activities).await?;
     let links = body
         .links
@@ -225,19 +231,23 @@ pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Re
         .map(text)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|problem| Refusal::bad_request(sentence(&problem)))?;
-    let images = body
-        .images
+    let files = body
+        .files
         .into_iter()
-        .map(image)
+        .map(file)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|problem| Refusal::bad_request(sentence(&problem)))?;
-    for image in &images {
-        let asset = call.db.assets().find(org, &image.asset_id).await?;
-        if let Some(problem) = picture_problem(&image.asset_id, asset.map(|asset| asset.kind)) {
-            return Err(Refusal::bad_request(sentence(&problem)));
+    for file in &files {
+        if call.db.assets().find(org, &file.asset_id).await?.is_none() {
+            return Err(Refusal::bad_request(format!(
+                "No such file in the library: {}.",
+                file.asset_id
+            )));
         }
     }
 
+    // Each saved, kind by kind, its id kept in order: a link's page put in R2 under its ref's id,
+    // once that is known (a link saved before keeps its id).
     let refs = call.db.refs();
     let mut ids: Vec<String> = Vec::with_capacity(asked);
     for post in &posts {
@@ -268,13 +278,16 @@ pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Re
                 .await?,
         );
     }
-    for image in &images {
+    for file in &files {
         let id = random::id()?;
         ids.push(
-            refs.save_image(org, &id, &entered.user, image, call.now)
+            refs.save_file(org, &id, &entered.user, file, call.now)
                 .await?,
         );
     }
+
+    // Each ref once, in the order first given (a post given twice is one ref), tagged, and
+    // answered in that order: [a, b, a] → [a, b].
     let mut once: Vec<String> = Vec::with_capacity(ids.len());
     for id in ids {
         if !once.contains(&id) {
@@ -570,43 +583,27 @@ fn text(text: NewText) -> Result<NewText, String> {
     })
 }
 
-/// An image to save, what the user says of it trimmed (a blank part none); why it can't be: an
+/// A file to save, what the user says of it trimmed (a blank part none); why it can't be: an
 /// address that isn't http(s), or a part over 2,048 characters (a note, 2,000).
 ///
-/// | image                                      | result                                       |
+/// | file                                       | result                                       |
 /// | ------------------------------------------ | -------------------------------------------- |
 /// | title " Stripe's pricing ", source "  "    | saved, title "Stripe's pricing", no source   |
 /// | url "stripe.com/pricing"                   | "stripe.com/pricing isn't a web page's address" |
-fn image(image: NewImage) -> Result<NewImage, String> {
-    Ok(NewImage {
-        asset_id: image.asset_id,
-        title: lined(image.title, "an image's title")?,
-        url: addressed(image.url)?,
-        source: lined(image.source, "an image's source")?,
-        note: noted(image.note)?,
+fn file(file: NewFile) -> Result<NewFile, String> {
+    Ok(NewFile {
+        asset_id: file.asset_id,
+        title: lined(file.title, "a file's title")?,
+        url: addressed(file.url)?,
+        source: lined(file.source, "a file's source")?,
+        note: noted(file.note)?,
     })
 }
 
-/// Why the library's `asset` (its kind; `None` when the org has no such asset) can't be saved as
-/// an image ref: none of that id, or not an image.
-///
-/// | asset            | problem                         |
-/// | ---------------- | ------------------------------- |
-/// | an image         | none                            |
-/// | a video, a file  | "<id> is a video, not an image" |
-/// | none             | "no such asset: <id>"           |
-fn picture_problem(id: &str, asset: Option<AssetKind>) -> Option<String> {
-    match asset {
-        Some(AssetKind::Image) => None,
-        Some(kind) => Some(format!("{id} is a {}, not an image", kind.as_str())),
-        None => Some(format!("no such asset: {id}")),
-    }
-}
-
-/// `PUT /v1/orgs/<org>/refs/<id>`: changes what the user says of an image ref: its title (what
-/// it is), an address it goes with and where it comes from (`RefChange`), each part given
+/// `PUT /v1/orgs/<org>/refs/<id>`: changes what the user says of a file ref: its title (what it
+/// is), an address it goes with and where it comes from (`RefChange`), each part given
 /// replacing what it had, an empty one taking it off. A 404 for no such ref, or one that isn't
-/// an image's (a post, a link and a text are as they were saved); a 400 as for saving one.
+/// a file's (a post, a link and a text are as they were saved); a 400 as for saving one.
 pub async fn change(
     org: &str,
     id: &str,
@@ -615,10 +612,13 @@ pub async fn change(
 ) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
     let body: RefChange = http::body(request).await?;
+
+    // Each part given, trimmed and checked as when saving ("" stays "": taken off); one left out
+    // stays out, kept.
     let refused = |problem: String| Refusal::bad_request(sentence(&problem));
     let title = body
         .title
-        .map(|title| lined(Some(title), "an image's title"))
+        .map(|title| lined(Some(title), "a file's title"))
         .transpose()
         .map_err(refused)?;
     let url = body
@@ -628,9 +628,11 @@ pub async fn change(
         .map_err(refused)?;
     let source = body
         .source
-        .map(|source| lined(Some(source), "an image's source"))
+        .map(|source| lined(Some(source), "a file's source"))
         .transpose()
         .map_err(refused)?;
+
+    // Written at once; a 404 for no such file ref.
     let change = Change {
         title: title.as_ref().map(Option::as_deref),
         url: url.as_ref().map(Option::as_deref),
@@ -839,9 +841,9 @@ mod tests {
     }
 
     #[test]
-    fn takes_what_the_user_says_of_an_image_trimmed_and_only_an_image() {
-        let image_of = |title: &str, url: Option<&str>, source: &str| {
-            image(NewImage {
+    fn takes_what_the_user_says_of_a_file_trimmed() {
+        let file_of = |title: &str, url: Option<&str>, source: &str| {
+            file(NewFile {
                 asset_id: "a".to_string(),
                 title: Some(title.to_string()),
                 url: url.map(str::to_string),
@@ -850,26 +852,16 @@ mod tests {
             })
         };
 
-        let saved = image_of(" Stripe's pricing ", None, "  ").unwrap();
+        let saved = file_of(" Stripe's pricing ", None, "  ").unwrap();
         assert_eq!(
             (saved.title.as_deref(), saved.source),
             (Some("Stripe's pricing"), None)
         );
-        assert!(image_of("Pricing", Some("https://stripe.com/pricing"), "Stripe").is_ok());
+        assert!(file_of("Pricing", Some("https://stripe.com/pricing"), "Stripe").is_ok());
         assert_eq!(
-            image_of("Pricing", Some("stripe.com/pricing"), "Stripe").map(|image| image.url),
+            file_of("Pricing", Some("stripe.com/pricing"), "Stripe").map(|file| file.url),
             Err("stripe.com/pricing isn't a web page's address".to_string())
         );
-        assert!(image_of(&"x".repeat(MAX_LINE + 1), None, "Stripe").is_err());
-
-        assert_eq!(picture_problem("a", Some(AssetKind::Image)), None);
-        assert_eq!(
-            picture_problem("a", Some(AssetKind::Video)).as_deref(),
-            Some("a is a video, not an image")
-        );
-        assert_eq!(
-            picture_problem("a", None).as_deref(),
-            Some("no such asset: a")
-        );
+        assert!(file_of(&"x".repeat(MAX_LINE + 1), None, "Stripe").is_err());
     }
 }

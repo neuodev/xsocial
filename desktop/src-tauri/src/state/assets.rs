@@ -5,9 +5,11 @@
 //! over them, and the window reads an asset's bytes through `xsocial://` (src/protocol.rs).
 //!
 //! A file comes from disk (picked or dropped: read here, natively), from the window as bytes
-//! (pasted), or from a web address (fetched here). Each goes to the API as it is, up to 100 MB.
+//! (pasted), or from a web address (fetched here). Each goes to the API as it is, up to 100 MB,
+//! and comes back the same way: shown in the window through `xsocial://`, or saved into the
+//! user's Downloads folder ([`AppState::download_asset`]).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use base64::Engine;
@@ -70,6 +72,7 @@ impl AppState {
         purpose: Purpose,
         note: Option<String>,
     ) -> Result<Asset, Error> {
+        // Its name, then its size, refused past 100 MB before a byte is read.
         let name = path
             .file_name()
             .and_then(|name| name.to_str())
@@ -80,6 +83,8 @@ impl AppState {
             .map_err(|error| Error(format!("{name} can't be read: {error}")))?
             .len();
         within_limit(&name, size)?;
+
+        // Its bytes, sent as they are, typed by its extension ("team.png" → image/png).
         let bytes = tokio::fs::read(path)
             .await
             .map_err(|error| Error(format!("{name} can't be read: {error}")))?;
@@ -118,6 +123,8 @@ impl AppState {
         name: Option<String>,
         note: Option<String>,
     ) -> Result<Asset, Error> {
+        // A web address only, and the name to keep it by: the one given, else its address's
+        // last part ("…/team%20photo.png" → "team photo.png").
         let address = url::Url::parse(url.trim())
             .ok()
             .filter(|address| matches!(address.scheme(), "http" | "https"))
@@ -126,6 +133,9 @@ impl AppState {
             .map(|name| name.trim().to_string())
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| named_after(&address));
+
+        // Fetched, refused past 100 MB as soon as the site says its size, and again once read
+        // (a site may say none).
         let client = reqwest::Client::builder()
             .timeout(FETCH_TIMEOUT)
             .build()
@@ -139,6 +149,8 @@ impl AppState {
         if let Some(size) = response.content_length() {
             within_limit(&name, size)?;
         }
+        // Its type as the site says it, without its parameters ("text/html; charset=utf-8" →
+        // "text/html"), else by its name.
         let mime = response
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
@@ -188,9 +200,38 @@ impl AppState {
         self.account.remote()?.asset_file(id, range).await
     }
 
+    /// Saves the asset `id` into the user's Downloads folder under its name or, when a file of
+    /// that name is there already, the first free one after it ("deck (1).pdf"); the path it
+    /// was saved to. Refused for an unknown id, or a folder that can't be written.
+    pub async fn download_asset(&self, id: &str) -> Result<PathBuf, Error> {
+        // What it is, then its bytes, whole.
+        let asset = self.asset(id).await?;
+        let fetched = self.asset_file(id, None).await?;
+
+        // Its place in Downloads (made, should it be missing), by a name no file there has yet,
+        // written at once.
+        let folder = self.extension.downloads();
+        let unsaved = |error: std::io::Error| {
+            Error(format!(
+                "could not save {} to {}: {error}",
+                asset.name,
+                folder.display()
+            ))
+        };
+        tokio::fs::create_dir_all(folder).await.map_err(unsaved)?;
+        let name = free_name(&saveable(&asset.name), |name| folder.join(name).exists());
+        let path = folder.join(name);
+        tokio::fs::write(&path, &fetched.bytes)
+            .await
+            .map_err(unsaved)?;
+        Ok(path)
+    }
+
     /// The asset `id`, and its picture for Claude to look at: an image of a type Claude reads,
     /// up to 5 MB. A video or a file has none to show; its name, note and alt text say what it is.
     pub async fn view_asset(&self, id: &str) -> Result<(Asset, Picture), Error> {
+        // Refused before its bytes are fetched: not an image, a type Claude can't read, or over
+        // 5 MB (a 6 MB photo is "6 MB", rounded up).
         let asset = self.asset(id).await?;
         if asset.kind != Kind::Image {
             return Err(Error(format!(
@@ -213,6 +254,7 @@ impl AppState {
                 (asset.bytes as usize).div_ceil(1024 * 1024)
             )));
         }
+        // Its bytes, in base64, as the Anthropic API takes an image.
         let fetched = self.asset_file(id, None).await?;
         let picture = Picture {
             media_type,
@@ -225,6 +267,7 @@ impl AppState {
     async fn add_asset(&self, asset: NewAsset, note: Option<String>) -> Result<Asset, Error> {
         let remote = self.account.remote()?;
         let added = remote.add_asset(asset).await?;
+        // The note written after, as the upload carries the bytes alone; a blank one is none.
         let added = match note.filter(|note| !note.trim().is_empty()) {
             None => added,
             Some(note) => {
@@ -254,6 +297,55 @@ fn within_limit(name: &str, size: u64) -> Result<(), Error> {
     Ok(())
 }
 
+/// An asset's name as a file's in one folder: each character that would name another folder or
+/// a drive (`/`, `\`, `:`) a dash, and "download" for a name left with nothing.
+///
+/// | name               | saved as          |
+/// | ------------------ | ----------------- |
+/// | `deck.pdf`         | `deck.pdf`        |
+/// | `../notes.txt`     | `..-notes.txt`    |
+/// | `Q3: plan.pdf`     | `Q3- plan.pdf`    |
+/// | `  `               | `download`        |
+fn saveable(name: &str) -> String {
+    let safe: String = name
+        .trim()
+        .chars()
+        .map(|character| match character {
+            '/' | '\\' | ':' => '-',
+            other => other,
+        })
+        .collect();
+    if safe.is_empty() || safe == "." || safe == ".." {
+        return "download".to_string();
+    }
+    safe
+}
+
+/// `name`, or, when `taken` says a file has it, the first `stem (n).extension` none has, counting
+/// from 1; a name without an extension (or one starting with a dot) is numbered at its end.
+///
+/// | name          | taken                         | free             |
+/// | ------------- | ----------------------------- | ---------------- |
+/// | `deck.pdf`    | none                          | `deck.pdf`       |
+/// | `deck.pdf`    | `deck.pdf`                    | `deck (1).pdf`   |
+/// | `deck.pdf`    | `deck.pdf`, `deck (1).pdf`    | `deck (2).pdf`   |
+/// | `notes`       | `notes`                       | `notes (1)`      |
+/// | `.env`        | `.env`                        | `.env (1)`       |
+fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    if !taken(name) {
+        return name.to_string();
+    }
+    // Where the extension starts: at the last dot, unless it is the first character (".env").
+    let (stem, extension) = match name.rfind('.') {
+        Some(at) if at > 0 => name.split_at(at),
+        _ => (name, ""),
+    };
+    (1..)
+        .map(|n| format!("{stem} ({n}){extension}"))
+        .find(|numbered| !taken(numbered))
+        .unwrap_or_else(|| name.to_string())
+}
+
 /// A file's name from the address it was fetched at: its last part, decoded, or else its site.
 ///
 /// | address                                   | name                 |
@@ -276,6 +368,8 @@ pub(crate) fn percent_decoded(text: &str) -> String {
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut at = 0;
     while at < bytes.len() {
+        // A "%" and two hex digits are one byte ("%20" → 0x20, a space); anything else, itself
+        // ("%zz" stays "%zz").
         let escaped = bytes
             .get(at + 1..at + 3)
             .filter(|_| bytes[at] == b'%')
@@ -312,6 +406,46 @@ mod tests {
         );
         assert_eq!(named("https://acme.com/"), "acme.com");
         assert_eq!(named("https://acme.com/a%zz.png"), "a%zz.png");
+    }
+
+    #[test]
+    fn saves_a_download_under_a_name_of_its_own_in_the_folder() {
+        assert_eq!(saveable("deck.pdf"), "deck.pdf");
+        assert_eq!(saveable("../notes.txt"), "..-notes.txt");
+        assert_eq!(saveable("Q3: plan.pdf"), "Q3- plan.pdf");
+        assert_eq!(saveable("  "), "download");
+        assert_eq!(saveable(".."), "download");
+
+        let held = ["deck.pdf", "deck (1).pdf", "notes", ".env"];
+        let taken = |name: &str| held.contains(&name);
+        assert_eq!(free_name("pitch.pdf", taken), "pitch.pdf");
+        assert_eq!(free_name("deck.pdf", taken), "deck (2).pdf");
+        assert_eq!(free_name("notes", taken), "notes (1)");
+        assert_eq!(free_name(".env", taken), ".env (1)");
+    }
+
+    // The user downloads a PDF of the library twice: the first keeps its name, the second is
+    // numbered beside it, each holding the file's bytes; an unknown asset is refused.
+    #[tokio::test]
+    async fn downloads_a_file_of_the_library_beside_any_of_its_name() {
+        let (app, _) = crate::state::tests::cloud_app().await;
+        let pasted = Pasted {
+            name: "deck.pdf".to_string(),
+            mime: "application/pdf".to_string(),
+            bytes: b"%PDF-1.7".to_vec(),
+        };
+        let asset = app
+            .add_asset_bytes(pasted, Purpose::Reference)
+            .await
+            .unwrap();
+
+        let first = app.download_asset(&asset.id).await.unwrap();
+        let second = app.download_asset(&asset.id).await.unwrap();
+
+        assert_eq!(first.file_name().unwrap(), "deck.pdf");
+        assert_eq!(second.file_name().unwrap(), "deck (1).pdf");
+        assert_eq!(std::fs::read(&second).unwrap(), b"%PDF-1.7");
+        assert!(app.download_asset("nope").await.is_err());
     }
 
     #[test]

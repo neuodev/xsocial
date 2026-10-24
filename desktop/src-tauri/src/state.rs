@@ -2473,7 +2473,8 @@ fn days_ago_ms(days: u32) -> i64 {
 }
 
 /// What the agent is told of the images sent with a message, after its text: their ids, in the
-/// order it sees them, for it to save one as a ref (add_refs, `imageId`); nothing for none.
+/// order it sees them, for it to save one as a ref (add_refs, a file's `imageId`); nothing for
+/// none.
 ///
 /// | images                     | told                                                         |
 /// | -------------------------- | ------------------------------------------------------------ |
@@ -2489,7 +2490,7 @@ fn images_named(images: &[Attached]) -> Option<String> {
         .collect();
     Some(format!(
         "The images I sent with this message, in order, by id (to save one as a ref: add_refs, \
-         `imageId`): {}",
+         a file's `imageId`): {}",
         listed.join("; ")
     ))
 }
