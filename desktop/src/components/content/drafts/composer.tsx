@@ -1,6 +1,6 @@
-import { GrowingText, IconButton, ModeButton, Skeleton, Tooltip } from "@xsocial/ui";
+import { GrowingText, IconButton, ModeButton, Skeleton, Tooltip, useLatest } from "@xsocial/ui";
 import { Check, Eye, LoaderCircle, PenLine, Trash2, TriangleAlert } from "lucide-react";
-import { type ReactElement, useState } from "react";
+import { type ReactElement, useEffect, useState } from "react";
 
 import {
 	api,
@@ -13,6 +13,7 @@ import {
 } from "@/api";
 import { connectionName } from "@/components/common/connection";
 import { Unavailable } from "@/components/common/unavailable";
+import { AskAgent } from "@/components/content/ask";
 import { byPlatform, PLATFORM_NAMES } from "@/components/content/channels";
 import { type Checking, useChecking } from "@/components/content/drafts/checking";
 import { askedOf, EMPTY_SEED, type Seed, titleOf } from "@/components/content/drafts/draft";
@@ -114,6 +115,7 @@ function Writer({
 	onBack: () => void;
 }) {
 	const draft = useDraft({ start, seed });
+	useFollowed(draft);
 	const [channels] = useCommand(api.channels);
 	const [tags] = useCommand(api.contentTags);
 	const [mode, setMode] = useState<Mode>("write");
@@ -149,6 +151,10 @@ function Writer({
 						onClick={() => setMode("preview")}
 					/>
 				</span>
+				<AskAgent
+					hint="Revise it, shorten it, add a hook: it changes the draft here as you watch."
+					draft={askOf(saved)}
+				/>
 				<Delete draft={draft} onBack={onBack} />
 				<SendActions draft={draft} onBack={onBack} />
 			</BarActions>
@@ -172,6 +178,42 @@ function Writer({
 			</FileDrop>
 		</>
 	);
+}
+
+// Publora's post, read again whenever something changed once the draft is made, each read handed
+// to the draft to take in (saving.ts, `takeIn`): what the agent changes shows here as it goes,
+// unless the user is mid-edit. Quiet: a read that fails keeps what is shown.
+function useFollowed(draft: Draft) {
+	const id = idOf(draft.saved);
+	const [read] = useCommand(() => readOf(id), keyOf(id), { quiet: true });
+	const takeIn = useLatest(draft.takeIn);
+	useEffect(() => {
+		if (read.state === "ready" && read.data !== null) takeIn.current(read.data);
+	}, [read, takeIn]);
+}
+
+function idOf(saved: Publication | null): string | null {
+	if (saved === null) return null;
+	return saved.id;
+}
+
+// The post `id` as Publora has it now; nothing before it is made.
+function readOf(id: string | null): Promise<Publication | null> {
+	if (id === null) return Promise.resolve(null);
+	return api.publication(id);
+}
+
+function keyOf(id: string | null): string {
+	if (id === null) return "unmade";
+	return id;
+}
+
+// What the agent's chat starts with for this draft, naming it by its id, which the agent reads it
+// by (get_publication): nothing quoted from it, as a quote in another script scrambles the line.
+// None before it is made.
+function askOf(saved: Publication | null): string | null {
+	if (saved === null) return null;
+	return `Let's work on the draft I have open (publication ${saved.id}). `;
 }
 
 // Files dropped on the draft: each added to the library, then all put in the draft, in the

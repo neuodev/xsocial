@@ -173,6 +173,23 @@ export function changeOf(saved: Publication, written: Written): PublicationChang
 	return change;
 }
 
+// What the page takes in when Publora's post changed elsewhere (the agent's update_publication,
+// another member's edit): `latest`'s text, when it differs from what the page last `saved` and
+// nothing `written` here waits to be saved; null to keep what is here, as the user's typing wins
+// and saves over it.
+//
+// | written, against saved | latest, against saved | takes in        |
+// | ---------------------- | --------------------- | --------------- |
+// | the same               | the same              | null            |
+// | the same               | changed               | latest's text   |
+// | changed (typing)       | changed               | null            |
+export function takenIn(saved: Publication, written: Written, latest: Publication): Written | null {
+	if (changeOf(saved, written) !== null) return null;
+	const theirs = writtenOf(latest, EMPTY_SEED);
+	if (changeOf(saved, theirs) === null) return null;
+	return theirs;
+}
+
 // Whether two lists hold the same ids, whatever their order.
 function same(a: string[], b: string[]): boolean {
 	return a.length === b.length && a.every((id) => b.includes(id));

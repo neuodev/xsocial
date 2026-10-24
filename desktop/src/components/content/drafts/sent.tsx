@@ -1,8 +1,10 @@
 import { FileText, Film, Image } from "lucide-react";
 
 import { api, type Medium, type Publication } from "@/api";
+import { AskAgent } from "@/components/content/ask";
 import { titleOf } from "@/components/content/drafts/draft";
 import { SentProperties } from "@/components/content/drafts/properties";
+import { BarActions } from "@/components/frame";
 import { useCommand } from "@/hooks/command";
 import { useDetail } from "@/hooks/frame";
 
@@ -25,6 +27,12 @@ export function Sent({ publication, onBack }: { publication: Publication; onBack
 	// to its foot however short the post.
 	return (
 		<div className="flex min-h-full flex-col">
+			<BarActions>
+				<AskAgent
+					hint="Ask how it did and why, or what to post next in its line."
+					draft={`Let's look at how the post I have open did (publication ${publication.id}). `}
+				/>
+			</BarActions>
 			<div className="flex flex-1">
 				<article className="min-w-0 flex-1 px-10 py-12">
 					<div className="mx-auto flex w-full max-w-2xl flex-col gap-6">

@@ -11,6 +11,7 @@ import {
 	overflowOf,
 	postOf,
 	seedOfIdea,
+	takenIn,
 	toggled,
 	writtenOf,
 } from "@/components/content/drafts/draft";
@@ -194,5 +195,14 @@ describe("a draft", () => {
 		);
 		expect(days.map((day) => day.label).slice(0, 2)).toEqual(["Today", "Yesterday"]);
 		expect(days.at(2)?.label).not.toBe("Yesterday");
+	});
+
+	it("takes in Publora's newer text unless the user is mid-edit", () => {
+		const before = saved();
+		const theirs = saved({ content: "Hi there" });
+		const untouched = { content: "Hi", channels: ["linkedin-A"], firstComment: "" };
+		expect(takenIn(before, untouched, before)).toBeNull();
+		expect(takenIn(before, untouched, theirs)?.content).toBe("Hi there");
+		expect(takenIn(before, { ...untouched, content: "Hi!" }, theirs)).toBeNull();
 	});
 });

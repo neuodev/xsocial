@@ -14,6 +14,7 @@ import {
 import { Section } from "@/components/analytics/section";
 import { Unavailable } from "@/components/common/unavailable";
 import { TileArt } from "@/components/content/art";
+import { AskAgent } from "@/components/content/ask";
 import { loadedChannels } from "@/components/content/drafts/channels";
 import { Composer, type Opening, openSaved } from "@/components/content/drafts/composer";
 import { nameOf, pictureOf } from "@/components/content/drafts/results";
@@ -63,6 +64,10 @@ export function Insights() {
 	return (
 		<>
 			<BarActions>
+				<AskAgent
+					hint="Ask what the figures say, and what to post next, and when."
+					draft={`Looking at our posts' insights for the last ${period} days: `}
+				/>
 				<nav aria-label="Period" className="flex items-center gap-1">
 					{PERIODS.map((days) => (
 						<Chip

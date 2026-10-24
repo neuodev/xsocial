@@ -7,6 +7,7 @@ import {
 	changeOf,
 	newOf,
 	type Seed,
+	takenIn,
 	type Written,
 	writtenOf,
 } from "@/components/content/drafts/draft";
@@ -27,6 +28,10 @@ import { useAutosave } from "@/hooks/autosave";
 // Before there is some text and a channel nothing is made: files added wait (`waiting`), and go
 // in with the draft when it is made. Sending it (`send`: scheduled, out now, back to a draft)
 // waits its turn too, after what is written is saved. A failure is a toast; the queue goes on.
+//
+// What Publora has of it now, read again whenever something changed (the agent's
+// update_publication as the user watches), is taken in by `takeIn` once nothing is on its way,
+// when nothing written here waits to be saved (`takenIn`): the user's typing wins.
 export function useDraft({ start, seed }: { start: Publication | null; seed: Seed }) {
 	const [saved, setSaved] = useState(start);
 	const [written, setWritten] = useState(() => writtenOf(start, seed));
@@ -89,6 +94,21 @@ export function useDraft({ start, seed }: { start: Publication | null; seed: See
 	}
 
 	const save = useAutosave((text: Written) => run(() => persist(text)), "draft");
+
+	// Publora's newer post (`latest`) taken in, in the queue's turn so no save of ours is under
+	// way (and without showing as one), only for this draft once made; what is written here,
+	// unsaved, keeps it out.
+	function takeIn(latest: Publication) {
+		queue.current = queue.current.then(() => {
+			const now = current.current.saved;
+			if (gone.current || now === null || now.id !== latest.id) return;
+			const theirs = takenIn(now, current.current.written, latest);
+			if (theirs === null) return;
+			keep(latest);
+			current.current.written = theirs;
+			setWritten(theirs);
+		});
+	}
 
 	// A change to what is written: shown at once, saved after the pause.
 	function write(change: Partial<Written>) {
@@ -188,6 +208,7 @@ export function useDraft({ start, seed }: { start: Publication | null; seed: See
 		tag,
 		remove,
 		send,
+		takeIn,
 	};
 }
 

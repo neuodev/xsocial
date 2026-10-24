@@ -4,6 +4,7 @@ import { type RefObject, useRef } from "react";
 
 import { api, attempt, type ContentTag, type Idea, type IdeaGroup } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
+import { AskAgent } from "@/components/content/ask";
 import { summary } from "@/components/content/board";
 import { library } from "@/components/content/library";
 import { TagLabel, TagMenu } from "@/components/content/tags";
@@ -15,11 +16,11 @@ import { useFrame } from "@/hooks/frame";
 // it will (headings, lists, to-dos, quotes, code, images, videos, files), typed as markdown or
 // through "/", saved a moment after each pause and when the peek closes. A file pasted, dropped
 // or picked in goes to the org's library as its content (library.ts). Above it, the group it is
-// in, its tags, "Draft a post" (a draft's page, in the board's place, from its text and files), and
-// remove.
+// in, its tags, the agent (to draft from it, components/content/ask.tsx), "Draft a post" (a
+// draft's page, in the board's place, from its text and files), and remove.
 //
 //   ┌──────────────────────────────────────────────────────────┐
-//   │ (Drafting ▾) (Hiring) 🏷          (✎ Draft a post) 🗑  [×] │
+//   │ (Drafting ▾) (Hiring) 🏷       ➤ (✎ Draft a post) 🗑  [×] │
 //   │                                                          │
 //   │ Why we hire slowly                                       │
 //   │ • one bad hire costs a year                              │
@@ -109,6 +110,10 @@ function Bar({
 				onTag={(tagIds) => api.updateIdea({ id: shown.id, change: { tagIds } })}
 			/>
 			<span className="ms-auto" />
+			<AskAgent
+				hint="Have it draft a post from this idea, from the strategy, for the channel you name."
+				draft={`Let's draft a post from the idea I have open (idea ${shown.id}). `}
+			/>
 			<Button
 				variant="ghost"
 				onClick={() => onDraft(asWritten(shown, written.current))}
