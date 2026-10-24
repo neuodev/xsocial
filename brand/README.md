@@ -60,6 +60,8 @@ done
   Windows gets white on a dark taskbar and black on a light one (`desktop/src-tauri/src/lib.rs`).
   Both channels share it; the dev app's menu says "Xsocial Dev".
 - **In the window**: the black mark beside "Xsocial" (`Logo` in `packages/ui/src/logo.tsx`, shared with the extension's panel).
+- **Behind the agent's box** on a new chat: `ghost.svg`, the mark as a hairline outline fading
+  out downward (`GhostMark`, same file), drawn in the panel's hairline grey in either theme.
 
 ## Rules
 

@@ -9,6 +9,7 @@ import { cut, type Typed, typing } from "@/agent/mentions";
 import { type AgentSource, attempt, type Mention, useLoad, useSource } from "@/agent/source";
 import { ToolCall } from "@/agent/tool";
 import { Unavailable } from "@/agent/unavailable";
+import { GhostMark } from "@/logo";
 import { Markdown } from "@/markdown";
 import { Skeleton } from "@/skeleton";
 
@@ -110,7 +111,7 @@ function NewChat({
 	if (layout === "page") {
 		return (
 			<PageStart proposalId={proposalId} onPick={pick}>
-				<Composer draft={draft} answering={sending} layout={layout} onSend={send} />
+				<Composer draft={draft} answering={sending} layout={layout} fresh onSend={send} />
 			</PageStart>
 		);
 	}
@@ -119,7 +120,7 @@ function NewChat({
 			<div className="flex flex-1 flex-col justify-end gap-2 overflow-y-auto p-4">
 				<ColumnOpening proposalId={proposalId} onPick={pick} />
 			</div>
-			<Composer draft={draft} answering={sending} layout={layout} onSend={send} />
+			<Composer draft={draft} answering={sending} layout={layout} fresh onSend={send} />
 		</>
 	);
 }
@@ -182,14 +183,16 @@ function Suggestions({ onPick }: { onPick: (text: string) => void }) {
 	);
 }
 
-// A new chat on a page, Linear-style: in the middle of the page, at the reading width, a heading
-// (or the proposal to revise), the box to write in (`children`), and examples to start from as
-// cards under it, three side by side where the page is wide enough (36rem), else one over another.
+// A new chat on a page, Linear-style: in the middle of the page, at the reading width, the mark as
+// a ghost (or the proposal to revise), the box to write in (`children`) over the ghost's foot,
+// and examples to start from as cards under it, three side by side where the page is wide enough
+// (36rem), else one over another. The box sits on the panel's own fill, so the ghost's lines stop
+// at its edge rather than show through its lighter wash.
 //
-//                 What should we get done?
-//          Ask anything about your leads, their …
+//               ╲╲    ╱╱
+//                ╲╲  ╱╱
 //          ┌──────────────────────────────────┐
-//          │ Reply…                         ↑ │
+//          │ Ask Xsocial…                   ↑ │
 //          └──────────────────────────────────┘
 //          Get started with an example
 //          ┌──────────┐ ┌──────────┐ ┌──────────┐
@@ -208,23 +211,21 @@ function PageStart({
 	return (
 		<div className="flex flex-1 flex-col overflow-y-auto">
 			<div className="m-auto flex w-full max-w-2xl flex-col gap-6 px-6 py-10">
-				<Greeting proposalId={proposalId} />
-				{children}
+				<h1 className="sr-only">Ask the Xsocial agent</h1>
+				<Over proposalId={proposalId} />
+				<div className="relative rounded-md bg-canvas-elevated">{children}</div>
 				<Examples proposalId={proposalId} onPick={onPick} />
 			</div>
 		</div>
 	);
 }
 
-// Over the box: the proposal to revise, as its card; or what to ask, as a heading.
-function Greeting({ proposalId }: { proposalId: string | null }) {
+// Over the box: the proposal to revise, as its card; or the mark as a ghost, 320px wide (276px
+// tall, by its 348 × 300 box), at most the column's width, pulled 104px down under the box, which
+// so covers its last 104 − 24 (the column's gap) = 80px.
+function Over({ proposalId }: { proposalId: string | null }) {
 	if (proposalId !== null) return <Carried proposalId={proposalId} />;
-	return (
-		<div className="flex flex-col items-center gap-2 text-center">
-			<h1 className="text-heading-lg text-ink">What should we get done?</h1>
-			<p className="max-w-lg text-body-md text-mute">{ABOUT}</p>
-		</div>
-	);
+	return <GhostMark className="mx-auto -mb-26 h-auto w-80 max-w-full" />;
 }
 
 // The examples under the box, as cards; none on a chat about a proposal, which has its own
@@ -300,7 +301,13 @@ function Existing({
 		<>
 			<Messages view={view.data} layout={layout} />
 			<Dock layout={layout}>
-				<Composer draft={draft} answering={view.data.answering} layout={layout} onSend={send} />
+				<Composer
+					draft={draft}
+					answering={view.data.answering}
+					layout={layout}
+					fresh={false}
+					onSend={send}
+				/>
 			</Dock>
 		</>
 	);
@@ -489,11 +496,14 @@ function Composer({
 	draft,
 	answering,
 	layout,
+	fresh,
 	onSend,
 }: {
 	draft: string;
 	answering: boolean;
 	layout: AgentLayout;
+	// Whether it writes a new chat's first message, which its hint asks for ("Ask Xsocial…").
+	fresh: boolean;
 	onSend: (text: string, mentions: string[], images: MessageImage[]) => Promise<boolean>;
 }) {
 	const source = useSource();
@@ -647,7 +657,7 @@ function Composer({
 				dir="auto"
 				rows={2}
 				value={text}
-				placeholder={placeholder(offered)}
+				placeholder={placeholder(offered, fresh)}
 				onChange={(event) => {
 					const area = event.currentTarget;
 					write(area.value, area.selectionStart);
@@ -799,11 +809,18 @@ function AttachButton({ full, onPick }: { full: boolean; onPick: (files: File[])
 	);
 }
 
-// The box's hint: that "@" mentions, where the app offers mentions.
-//   [] → "Reply…"; [page] → "Reply… type @ to mention"
-function placeholder(offered: Mention[]): string {
-	if (offered.length === 0) return "Reply…";
-	return "Reply… type @ to mention";
+// The box's hint: asking the agent on a new chat, replying in one started; and that "@" mentions,
+// where the app offers mentions.
+//
+// | chat    | offered | hint                                  |
+// | ------- | ------- | ------------------------------------- |
+// | new     | none    | Ask Xsocial…                          |
+// | started | none    | Reply…                                |
+// | started | page    | Reply… type @ to mention              |
+function placeholder(offered: Mention[], fresh: boolean): string {
+	const start = fresh ? "Ask Xsocial…" : "Reply…";
+	if (offered.length === 0) return start;
+	return `${start} type @ to mention`;
 }
 
 // The mentions the menu offers for the one being typed: those not attached yet whose name starts

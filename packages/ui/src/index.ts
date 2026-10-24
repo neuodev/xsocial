@@ -45,7 +45,7 @@ export { Json } from "@/json";
 export { IMPORTANCE_NAMES, type Importance, Labels } from "@/labels";
 export { useLatest } from "@/latest";
 export { LinkedinIcon } from "@/linkedin";
-export { Logo, Mark } from "@/logo";
+export { GhostMark, Logo, Mark } from "@/logo";
 export { Markdown } from "@/markdown";
 export { Menu, type MenuAction } from "@/menu";
 export {
