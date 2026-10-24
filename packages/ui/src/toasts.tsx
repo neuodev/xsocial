@@ -47,13 +47,14 @@ export function useToasts(): Toast[] {
 	return useSyncExternalStore(subscribe, () => toasts);
 }
 
-// The toasts, stacked at the bottom right over every screen.
+// The toasts, stacked at the bottom right over every screen, above the agent's round button
+// (`AgentPanel`, 48px at 24px from the bottom), their right edge on its: 24 + 48 + 16 = 88px up.
 export function Toasts() {
 	const toasts = useToasts();
 	return (
 		<div
 			aria-live="assertive"
-			className="pointer-events-none fixed end-4 bottom-4 z-50 flex w-96 max-w-[calc(100%-2rem)] flex-col gap-2"
+			className="pointer-events-none fixed end-6 bottom-22 z-50 flex w-96 max-w-[calc(100%-3rem)] flex-col gap-2"
 		>
 			{toasts.map((item) => (
 				<ToastCard key={item.id} toast={item} />
@@ -68,24 +69,35 @@ export function Toasts() {
 //
 //   (!)  Could not reach Publora                           (×)
 //        error sending request for url (https://api.publora.com/…)
+//
+// The title is cut to two lines and the cause to three, each breaking anywhere, so no message (a
+// long address in it) runs out of the card. Its icon, title and close button each sit in a 20px
+// line, the title's own height, so a title
+// alone is one centred row and a cause under it leaves the three on the title's line: 12px
+// above and below, 16px to the icon's side, 12px to the close button's (a 24px circle, whose
+// own 2px of room around the icon ends it at 14px).
 function ToastCard({ toast }: { toast: Toast }) {
 	const { title, detail } = parts(toast.message);
 	return (
 		<div
 			role="alert"
-			className="pointer-events-auto flex items-start gap-3 rounded-md border border-hairline bg-canvas-elevated py-3 ps-4 pe-2 shadow-[0_2px_2px_rgba(0,0,0,0.04),0_8px_16px_-4px_rgba(0,0,0,0.08)]"
+			className="pointer-events-auto flex items-start gap-3 rounded-md border border-hairline bg-canvas-elevated py-3 ps-4 pe-3 shadow-[0_2px_2px_rgba(0,0,0,0.04),0_8px_16px_-4px_rgba(0,0,0,0.08)]"
 		>
-			<CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-error" />
+			<span className="flex h-5 shrink-0 items-center">
+				<CircleAlert aria-hidden="true" className="size-4 text-error" />
+			</span>
 			<div className="flex min-w-0 flex-1 flex-col gap-0.5">
-				<p className="text-label-sm text-ink">{title}</p>
+				<p className="line-clamp-2 text-label-sm text-ink leading-5 wrap-anywhere">{title}</p>
 				<Detail detail={detail} />
 			</div>
-			<IconButton
-				label="Dismiss"
-				icon={<X aria-hidden="true" />}
-				className="-mt-1.5"
-				onClick={() => dismiss(toast.id)}
-			/>
+			<span className="-my-0.5 flex h-6 shrink-0 items-center">
+				<IconButton
+					label="Dismiss"
+					size="sm"
+					icon={<X aria-hidden="true" />}
+					onClick={() => dismiss(toast.id)}
+				/>
+			</span>
 		</div>
 	);
 }

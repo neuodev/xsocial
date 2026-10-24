@@ -567,11 +567,7 @@ impl Cloud {
             .bearer_auth(token)
             .header(reqwest::header::CONTENT_TYPE, mime)
             .body(bytes);
-        let response = request.send().await.map_err(|error| {
-            unavailable(format!(
-                "Xsocial couldn't reach its server ({error}). Check your connection."
-            ))
-        })?;
+        let response = request.send().await.map_err(unreachable)?;
         let status = response.status();
         let text = response
             .text()
@@ -599,11 +595,7 @@ impl Cloud {
         if let Some(range) = range {
             request = request.header(reqwest::header::RANGE, range);
         }
-        let response = request.send().await.map_err(|error| {
-            unavailable(format!(
-                "Xsocial couldn't reach its server ({error}). Check your connection."
-            ))
-        })?;
+        let response = request.send().await.map_err(unreachable)?;
         let status = response.status();
         let header = |name: reqwest::header::HeaderName| {
             response
@@ -684,25 +676,17 @@ impl Cloud {
             .header(UPGRADE, "websocket")
             .header("Sec-WebSocket-Version", "13")
             .header("Sec-WebSocket-Key", key);
-        let unreachable = |error: String| {
-            unavailable(format!(
-                "Xsocial couldn't reach its server ({error}). Check your connection."
-            ))
-        };
         // Only the handshake is timed: the connection it upgrades stays open as long as needed.
         let response = tokio::time::timeout(TIMEOUT, request.send())
             .await
-            .map_err(|_| unreachable("it took too long".to_string()))?
-            .map_err(|error| unreachable(error.to_string()))?;
+            .map_err(|_| unreachable("it took too long"))?
+            .map_err(unreachable)?;
         let status = response.status();
         if status != StatusCode::SWITCHING_PROTOCOLS {
             let text = response.text().await.unwrap_or_default();
             return Err(refused(status, &text));
         }
-        response
-            .upgrade()
-            .await
-            .map_err(|error| unreachable(error.to_string()))
+        response.upgrade().await.map_err(unreachable)
     }
 
     /// The status and body of `method path`, given up on after `timeout`; a refusal for a 4xx or
@@ -725,11 +709,7 @@ impl Cloud {
         if let Some(body) = body {
             request = request.json(&body);
         }
-        let response = request.send().await.map_err(|error| {
-            unavailable(format!(
-                "Xsocial couldn't reach its server ({error}). Check your connection."
-            ))
-        })?;
+        let response = request.send().await.map_err(unreachable)?;
         let status = response.status();
         let text = response
             .text()
@@ -780,6 +760,15 @@ fn refused(status: StatusCode, text: &str) -> Refused {
 
 fn unavailable(message: String) -> Refused {
     Refused::Unavailable(message)
+}
+
+/// The server could not be reached at all, for `error`: what went wrong first, then the cause
+/// after a colon, as a toast shows them apart (its title, then the cause, quieter, below):
+/// "Xsocial couldn't reach its server, check your connection: error sending request for url (…)".
+fn unreachable(error: impl std::fmt::Display) -> Refused {
+    unavailable(format!(
+        "Xsocial couldn't reach its server, check your connection: {error}"
+    ))
 }
 
 /// An id as one segment of a path: anything but letters, digits, "-" and "_" escaped, so an id

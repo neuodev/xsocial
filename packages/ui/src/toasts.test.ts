@@ -14,6 +14,17 @@ describe("parts", () => {
 		});
 	});
 
+	it("puts the address the server could not be reached at in the detail", () => {
+		expect(
+			parts(
+				"Xsocial couldn't reach its server, check your connection: error sending request for url (http://127.0.0.1:8797/v1/orgs/o/publications)",
+			),
+		).toEqual({
+			title: "Xsocial couldn't reach its server, check your connection",
+			detail: "error sending request for url (http://127.0.0.1:8797/v1/orgs/o/publications)",
+		});
+	});
+
 	it("splits at the first colon only", () => {
 		expect(parts("the database failed: no such table: leads")).toEqual({
 			title: "The database failed",
