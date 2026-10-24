@@ -13,32 +13,14 @@ import {
 import { useState } from "react";
 
 import { type AccountStanding, api, attempt, type Status } from "@/api";
+import { isPaged, type Pages, pagesOf, TAB_LABELS, TABS, type Tab } from "@/components/navigation";
 import { OrgSwitcher } from "@/components/org/switcher";
 import type { Loaded } from "@/hooks/command";
 
-export const TABS = [
-	"activity",
-	"schedules",
-	"leads",
-	"content",
-	"runs",
-	"analytics",
-	"settings",
-] as const;
-export type Tab = (typeof TABS)[number];
+export { TAB_LABELS, TABS, type Tab };
 
 // The screens listed at the sidebar's top, in order; Settings sits apart, at its foot.
 const SCREENS = TABS.filter((tab) => tab !== "settings");
-
-export const TAB_LABELS: Record<Tab, string> = {
-	activity: "Activity",
-	schedules: "Schedules",
-	leads: "Leads",
-	content: "Content",
-	runs: "Runs",
-	analytics: "Analytics",
-	settings: "Settings",
-};
 
 const TAB_ICONS: Record<Tab, LucideIcon> = {
 	activity: Inbox,
@@ -52,11 +34,15 @@ const TAB_ICONS: Record<Tab, LucideIcon> = {
 
 // The window's sidebar, Linear-style, flat on the canvas beside the screen's panel (frame.tsx):
 // the wordmark, the screens with their counts, and at its foot Settings, an update waiting to
-// install, and the org this device works in. Where the monitor stands, and Run now, are on the
-// Runs screen.
+// install, and the org this device works in. A screen made of pages (navigation.ts) shows them
+// nested under it while it is open, each with its count, the screen's own count moving to them.
+// Where the monitor stands, and Run now, are on the Runs screen.
 //
 //   ✕ Xsocial
-//   ▢ Activity        3
+//   ▢ Activity
+//       To review     3
+//       Writing       1
+//       Feed
 //   ▢ Schedules       1
 //   ▢ Leads          12
 //   ▢ Content
@@ -66,40 +52,133 @@ const TAB_ICONS: Record<Tab, LucideIcon> = {
 //   ▢ Settings
 //   (↻ Update to 1.7.0)
 //   (Acme ▾)
+//
+// A screen opens on its first page (Activity on To review); a page, the page.
 export function Sidebar({
-	tab,
-	onTab,
+	screen,
+	pages,
+	onGo,
 	status,
 	account,
 }: {
-	tab: Tab;
-	onTab: (tab: Tab) => void;
+	screen: Tab;
+	pages: Pages;
+	onGo: (screen: Tab, page: string | null) => void;
 	status: Loaded<Status>;
 	account: AccountStanding;
 }) {
 	return (
-		<aside className="flex w-56 shrink-0 flex-col gap-4 px-3 pt-2 pb-3">
-			<div className="flex h-12 items-center px-2">
+		<aside className="flex w-56 shrink-0 flex-col gap-4 overflow-y-auto px-3 pt-2 pb-3">
+			<div className="flex h-12 shrink-0 items-center px-2">
 				<Logo />
 			</div>
 			<nav aria-label="Screens" className="flex flex-col gap-px">
 				{SCREENS.map((item) => (
-					<TabLink
-						key={item}
-						tab={item}
-						active={item === tab}
-						count={tabCount(item, status)}
-						onTab={onTab}
-					/>
+					<Screen key={item} tab={item} open={screen} pages={pages} status={status} onGo={onGo} />
 				))}
 			</nav>
 			<div className="mt-auto flex flex-col gap-2">
-				<TabLink tab="settings" active={tab === "settings"} count={null} onTab={onTab} />
+				<nav aria-label="Settings" className="flex flex-col gap-px">
+					<Screen tab="settings" open={screen} pages={pages} status={status} onGo={onGo} />
+				</nav>
 				<UpdateNow status={status} />
 				<OrgSwitcher account={account} />
 			</div>
 		</aside>
 	);
+}
+
+// A screen's row, and while it is open, its pages under it.
+function Screen({
+	tab,
+	open,
+	pages,
+	status,
+	onGo,
+}: {
+	tab: Tab;
+	open: Tab;
+	pages: Pages;
+	status: Loaded<Status>;
+	onGo: (screen: Tab, page: string | null) => void;
+}) {
+	const active = tab === open;
+	const listed = active ? pagesOf(tab) : [];
+	const count = listed.length > 0 ? null : tabCount(tab, status);
+	return (
+		<>
+			<TabLink
+				tab={tab}
+				active={active && listed.length === 0}
+				count={count}
+				onTab={() => onGo(tab, null)}
+			/>
+			{listed.map((each) => (
+				<PageLink
+					key={each.page}
+					label={each.label}
+					active={isPaged(tab) && pages[tab] === each.page}
+					count={pageCount(tab, each.page, status)}
+					onOpen={() => onGo(tab, each.page)}
+				/>
+			))}
+		</>
+	);
+}
+
+// One page's row, under its screen's, its name in line with the screen's name.
+function PageLink({
+	label,
+	active,
+	count,
+	onOpen,
+}: {
+	label: string;
+	active: boolean;
+	count: TabCount | null;
+	onOpen: () => void;
+}) {
+	const color = active ? "bg-hairline text-ink" : "text-body hover:bg-hairline-soft hover:text-ink";
+	const current = active ? "page" : undefined;
+	return (
+		<button
+			type="button"
+			aria-current={current}
+			className={`flex h-7 cursor-pointer items-center gap-2 rounded-sm ps-8 pe-2 text-label-sm transition-colors ${color}`}
+			onClick={onOpen}
+		>
+			<span className="min-w-0 flex-1 truncate text-start">{label}</span>
+			<Count count={count} />
+		</button>
+	);
+}
+
+// The number a page shows: To review's activities waiting, Writing's suggestions on their way
+// (or failed), the Queue's schedules waiting, and what Failed, which asks for the user; none for
+// the other pages, or while the status loads.
+//
+// | page                 | app status                         | count               |
+// | -------------------- | ---------------------------------- | ------------------- |
+// | Activity › To review | `{ toReview: { total: 4, … } }`    | 4, to review (blue) |
+// | Activity › Writing   | `{ writing: 1, failedWriting: 2 }` | 3, being written    |
+// | Schedules › Failed   | `{ failed: 1 }`                    | 1, failed (blue)    |
+// | Schedules › Failed   | `{ failed: 0 }`                    | none                |
+function pageCount(tab: Tab, page: string, status: Loaded<Status>): TabCount | null {
+	if (status.state !== "ready") return null;
+	const { toReview, writing, failedWriting, queued, failed } = status.data;
+	if (tab === "activity" && page === "review") {
+		return { value: toReview.total, means: "to review", calls: true };
+	}
+	if (tab === "activity" && page === "writing") {
+		return { value: writing + failedWriting, means: "being written", calls: false };
+	}
+	if (tab === "schedules" && page === "queue") {
+		return { value: queued, means: "queued", calls: false };
+	}
+	if (tab === "schedules" && page === "failed" && failed > 0) {
+		return { value: failed, means: "failed", calls: true };
+	}
+	return null;
 }
 
 // "↻ Update to 1.7.0" at the sidebar's foot while a newer version is downloaded and waiting: it

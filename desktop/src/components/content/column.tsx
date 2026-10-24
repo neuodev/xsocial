@@ -1,7 +1,7 @@
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Button, Editable, GrowingText, IconButton, More, Skeleton } from "@xsocial/ui";
-import { Trash2 } from "lucide-react";
+import { Editable, GrowingText, IconButton, More, Skeleton } from "@xsocial/ui";
+import { Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { api, attempt, type ContentTag, type Idea, type IdeaGroup } from "@/api";
@@ -9,39 +9,55 @@ import { Unavailable } from "@/components/common/unavailable";
 import { arranged, type Moving } from "@/components/content/board";
 import type { Dragged } from "@/components/content/drag";
 import { IdeaCard } from "@/components/content/idea";
+import type { Kept } from "@/components/content/ideas";
+import { Ring } from "@/components/content/ring";
 import type { Loaded } from "@/hooks/command";
 import { type Pages, usePages } from "@/hooks/pages";
 
-// One group of the Ideas board, as a column, Linear-style:
+// One group of the Ideas board, as a lane of Linear's board view: a soft grey ground, a step
+// darker than the panel, holding its cards, as tall as the panel at most, its cards scrolling
+// within it.
 //
-// - its header: its name, renamed where it shows (click it and type), and its count, and remove
-//   while the pointer is over it; dragged, it moves the column along the board (ideas.tsx);
-// - a quiet field to add an idea on top;
+// - its header: the lane's ring (how far along the board it stands, ring.tsx), its name, renamed
+//   where it shows (click it and type), its count, and on hover "+" (a new idea on top) and
+//   remove; dragged, it moves the lane along the board (ideas.tsx);
+// - "+ New idea", quiet, on top, where a new idea goes: a field once pressed (or "+", or the
+//   bar's "+ New idea" for the first lane), Enter adding it, Escape closing it;
 // - its ideas, top to bottom, a page at a time, each card opened in its side peek with a click,
 //   and dragged anywhere on the board, shown in its new place at once while the app saves it
-//   (`moving`).
+//   (`moving`); kept to the board's tag and words (`filter`).
 //
-//   New                     🗑 3   ← 🗑 on hover; drag the header to move the column
-//   New idea…                      ← click, type, ⌘↵ to add
+//   ◔ Drafting  3          + 🗑   ← + and 🗑 on hover; drag the header to move the lane
+//   + New idea
 //   [idea] [idea] [idea]
 export function Column({
 	group,
+	place,
 	tags,
+	filter,
+	adding,
+	onAdding,
 	moving,
 	over,
 	onOpen,
 }: {
 	group: IdeaGroup;
+	// Where the lane stands along the board: its place, from 0, of how many.
+	place: { at: number; of: number };
 	tags: ContentTag[];
+	filter: Kept;
+	// Whether its field for a new idea is open.
+	adding: boolean;
+	onAdding: (open: boolean) => void;
 	moving: Moving | null;
-	// Whether a card being dragged is over this column.
+	// Whether a card being dragged is over this lane.
 	over: boolean;
 	// Opens an idea in its side peek.
 	onOpen: (id: string) => void;
 }) {
 	const [ideas, more] = usePages(
-		(from) => api.ideas({ group: group.id, tag: null, search: null }, from),
-		group.id,
+		(from) => api.ideas({ group: group.id, ...filter }, from),
+		`${group.id}:${filter.tag}:${filter.search}`,
 		(idea) => idea.id,
 	);
 	const shown = shownIdeas(ideas, group.id, moving);
@@ -52,6 +68,7 @@ export function Column({
 		count: shown.length,
 	};
 	const sortable = useSortable({ id: group.id, data: carried });
+	const narrowed = filter.tag !== null || filter.search !== null;
 	return (
 		<section
 			ref={sortable.setNodeRef}
@@ -60,42 +77,62 @@ export function Column({
 				transition: sortable.transition,
 			}}
 			aria-label={group.name}
-			className={`flex w-72 shrink-0 flex-col gap-3 rounded-md p-2 transition-colors ${ground(over, sortable.isDragging)}`}
+			className={`flex max-h-full w-75 shrink-0 flex-col rounded-md transition-colors ${ground(over, sortable.isDragging)}`}
 		>
-			<Header group={group} handle={sortable} />
-			<AddIdea group={group} />
-			<IdeaList ideas={ideas} shown={shown} more={more} tags={tags} onOpen={onOpen} />
+			<Header
+				group={group}
+				place={place}
+				count={narrowed ? shown.length : group.ideas}
+				handle={sortable}
+				onAdd={() => onAdding(true)}
+			/>
+			<div className="flex min-h-0 flex-col gap-2 overflow-y-auto px-2 pb-2">
+				<AddIdea group={group} open={adding} onOpen={onAdding} />
+				<IdeaList ideas={ideas} shown={shown} more={more} tags={tags} onOpen={onOpen} />
+			</div>
 		</section>
 	);
 }
 
-// The column's ideas as shown: as loaded, arranged around a card on its way (board.ts); none
+// The lane's ideas as shown: as loaded, arranged around a card on its way (board.ts); none
 // while they load.
 function shownIdeas(ideas: Loaded<Pages<Idea>>, group: string, moving: Moving | null): Idea[] {
 	if (ideas.state !== "ready") return [];
 	return arranged(ideas.data.items, group, moving);
 }
 
-// The column's ground: none, so its cards lift straight off the canvas (DESIGN.md: cards lift a
-// step off it, never sink into a well); the soft grey while a card is over it, to drop there;
-// faint while it is itself dragged (its copy follows the pointer).
+// The lane's ground: the soft grey, its cards lifting off it; a step darker while a card is over
+// it, to drop there; faint while it is itself dragged (its copy follows the pointer).
 function ground(over: boolean, dragging: boolean): string {
-	if (dragging) return "opacity-40";
-	if (over) return "bg-hairline-soft";
-	return "";
+	if (dragging) return "bg-hairline-soft opacity-40";
+	if (over) return "bg-hairline";
+	return "bg-hairline-soft";
 }
 
-// The header is the column's handle: dragged, it moves the column; a key starts a drag only on
-// the header itself, never in its name.
-function Header({ group, handle }: { group: IdeaGroup; handle: ReturnType<typeof useSortable> }) {
+// The header is the lane's handle: dragged, it moves the lane; a key starts a drag only on the
+// header itself, never in its name.
+function Header({
+	group,
+	place,
+	count,
+	handle,
+	onAdd,
+}: {
+	group: IdeaGroup;
+	place: { at: number; of: number };
+	count: number;
+	handle: ReturnType<typeof useSortable>;
+	onAdd: () => void;
+}) {
 	return (
 		<header
 			ref={handle.setActivatorNodeRef}
 			{...handle.attributes}
 			{...handle.listeners}
-			className="group/header flex cursor-grab items-center gap-1 rounded-sm focus-visible:outline-2 focus-visible:outline-link"
+			className="group/header flex h-10 shrink-0 cursor-grab items-center gap-2 rounded-t-md px-3 focus-visible:outline-2 focus-visible:outline-link"
 		>
-			<div className="min-w-0 flex-1">
+			<Ring at={place.at} of={place.of} />
+			<div className="min-w-0">
 				<Editable
 					value={group.name}
 					label="The group's name"
@@ -104,22 +141,54 @@ function Header({ group, handle }: { group: IdeaGroup; handle: ReturnType<typeof
 					save={(name) => attempt(() => api.renameIdeaGroup({ id: group.id, name }))}
 				/>
 			</div>
-			<div className="opacity-0 transition-opacity group-focus-within/header:opacity-100 group-hover/header:opacity-100">
+			<span className="shrink-0 text-label-sm text-faint tabular-nums">{count}</span>
+			<div className="ms-auto flex items-center opacity-0 transition-opacity group-focus-within/header:opacity-100 group-hover/header:opacity-100">
+				<IconButton
+					label={`A new idea in ${group.name}`}
+					size="sm"
+					icon={<Plus aria-hidden="true" className="size-4" />}
+					onClick={onAdd}
+				/>
 				<IconButton
 					label={`Remove ${group.name}`}
 					hint="Its ideas go to the bottom of the first group left. The board keeps at least one group."
+					size="sm"
 					icon={<Trash2 aria-hidden="true" className="size-4" />}
 					onClick={() => attempt(() => api.removeIdeaGroup(group.id))}
 				/>
 			</div>
-			<span className="text-label-sm text-mute">{group.ideas}</span>
 		</header>
 	);
 }
 
-// A quiet field for a new idea, on top of the group: ⌘↵ (or Add, once something is written) adds
-// it, Escape clears it; emptied once added.
-function AddIdea({ group }: { group: IdeaGroup }) {
+// "+ New idea", quiet, on top of the lane, where a new idea goes; once open, a field taking the
+// caret: Enter adds what was written (staying open for the next), Escape, or leaving it empty,
+// closes it.
+function AddIdea({
+	group,
+	open,
+	onOpen,
+}: {
+	group: IdeaGroup;
+	open: boolean;
+	onOpen: (open: boolean) => void;
+}) {
+	if (!open) {
+		return (
+			<button
+				type="button"
+				onClick={() => onOpen(true)}
+				className="flex h-8 cursor-pointer items-center gap-2 rounded-sm px-1 text-body-md text-mute transition-colors hover:text-ink"
+			>
+				<Plus aria-hidden="true" className="size-4" />
+				New idea
+			</button>
+		);
+	}
+	return <IdeaField group={group} onClose={() => onOpen(false)} />;
+}
+
+function IdeaField({ group, onClose }: { group: IdeaGroup; onClose: () => void }) {
 	const [body, setBody] = useState("");
 	const [adding, setAdding] = useState(false);
 
@@ -132,34 +201,26 @@ function AddIdea({ group }: { group: IdeaGroup }) {
 	}
 
 	return (
-		<div className="flex flex-col gap-2">
+		<div className="rounded-md border border-hairline bg-canvas-elevated p-3 shadow-whisper">
 			<GrowingText
 				value={body}
 				onChange={setBody}
 				label={`A new idea in ${group.name}`}
-				placeholder="New idea…"
+				placeholder="What's the idea? Enter adds it"
+				singleLine
+				focusOnMount
 				onSubmit={add}
-				onCancel={() => setBody("")}
+				onCancel={onClose}
+				onBlur={() => {
+					if (body.trim() === "") onClose();
+				}}
+				className="text-label-sm text-ink"
 			/>
-			<AddButton adding={adding} body={body} onAdd={add} />
 		</div>
 	);
 }
 
-// Add, shown once something is written, with the key that does the same.
-function AddButton({ adding, body, onAdd }: { adding: boolean; body: string; onAdd: () => void }) {
-	if (body.trim() === "") return null;
-	return (
-		<div className="flex items-center gap-2">
-			<Button variant="primary" busy={adding} onClick={onAdd}>
-				Add
-			</Button>
-			<span className="text-body-sm text-mute">or ⌘↵</span>
-		</div>
-	);
-}
-
-// The column's cards, sortable among themselves, and a skeleton asking for the next page as it
+// The lane's cards, sortable among themselves, and a skeleton asking for the next page as it
 // scrolls near.
 function IdeaList({
 	ideas,
@@ -186,7 +247,7 @@ function IdeaList({
 	);
 }
 
-// The cards; nothing for an empty column, which is its name and its "New idea…" line alone.
+// The cards; nothing for an empty lane, which is its header and "+ New idea" alone.
 function Cards({
 	shown,
 	tags,
@@ -219,7 +280,7 @@ function Loading() {
 
 function IdeaSkeleton() {
 	return (
-		<div className="flex flex-col gap-2 rounded-sm border border-hairline bg-canvas-elevated p-3">
+		<div className="flex flex-col gap-2 rounded-md border border-hairline bg-canvas-elevated p-3">
 			<Skeleton className="h-4 w-full" />
 			<Skeleton className="h-4 w-2/3" />
 		</div>

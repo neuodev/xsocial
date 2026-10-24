@@ -2,14 +2,14 @@ import { Editable, GrowingText, IconButton, Popover } from "@xsocial/ui";
 import { Check, Pencil, Plus, Tag, Trash2 } from "lucide-react";
 import { useState } from "react";
 
-import { api, attempt, type ContentTag, type Idea } from "@/api";
+import { api, attempt, type ContentTag } from "@/api";
 import { creatable, matching, toggled } from "@/components/content/board";
 
-// The org's content tags, shared by its ideas (and in time its refs, assets and posts), apart
+// The org's content tags, shared by its ideas and refs (and in time its assets and posts), apart
 // from the activity tags of Settings: shown on a card (`TagLabel`), and picked, created, renamed
 // and removed from the card's tag button (`TagMenu`), Linear-style.
 
-// An idea's tag, small, on the hairline grey: "Hiring". A step darker than a hovered card's soft
+// A tag, small, on the hairline grey: "Hiring". A step darker than a hovered card's soft
 // grey, so it shows on the card at rest and hovered alike.
 export function TagLabel({ tag }: { tag: ContentTag }) {
 	return (
@@ -26,14 +26,20 @@ export function TagLabel({ tag }: { tag: ContentTag }) {
 //     Pricing
 //   + Create “Founders”        ← once what is typed names no tag
 //
-// Each click saves at once; Escape or a click outside closes it.
+// Each click saves at once (`onTag`, with all the tags it has from then on); Escape or a click
+// outside closes it. For anything the org tags: an idea, a ref.
 export function TagMenu({
-	idea,
+	has,
 	tags,
+	onTag,
 	size = "md",
 }: {
-	idea: Idea;
+	// The tags it has.
+	has: ContentTag[];
+	// The org's tags.
 	tags: ContentTag[];
+	// Saves the tags it has from now on, by id.
+	onTag: (tagIds: string[]) => Promise<unknown>;
 	// Its button's size: `sm` on a card, `md` in the side peek's bar.
 	size?: "sm" | "md";
 }) {
@@ -46,24 +52,31 @@ export function TagMenu({
 			open={open}
 			onOpenChange={setOpen}
 		>
-			<TagSearch idea={idea} tags={tags} />
+			<TagSearch has={has} tags={tags} onTag={onTag} />
 		</Popover>
 	);
 }
 
-function TagSearch({ idea, tags }: { idea: Idea; tags: ContentTag[] }) {
+function TagSearch({
+	has,
+	tags,
+	onTag,
+}: {
+	has: ContentTag[];
+	tags: ContentTag[];
+	onTag: (tagIds: string[]) => Promise<unknown>;
+}) {
 	const [query, setQuery] = useState("");
-	const chosen = idea.tags.map((tag) => tag.id);
+	const chosen = has.map((tag) => tag.id);
 	const found = matching(tags, query);
 	const name = creatable(tags, query);
 
-	const toggle = (id: string) =>
-		attempt(() => api.updateIdea({ id: idea.id, change: { tagIds: toggled(chosen, id) } }));
+	const toggle = (id: string) => attempt(() => onTag(toggled(chosen, id)));
 
 	async function create(name: string) {
 		const result = await attempt(async () => {
 			const tag = await api.addContentTag(name);
-			await api.updateIdea({ id: idea.id, change: { tagIds: [...chosen, tag.id] } });
+			await onTag([...chosen, tag.id]);
 		});
 		if (result) setQuery("");
 	}
@@ -153,7 +166,7 @@ function TagRow({
 				/>
 				<IconButton
 					label={`Remove ${tag.name}`}
-					hint="It comes off every idea that has it."
+					hint="It comes off every idea and ref that has it."
 					icon={<Trash2 aria-hidden="true" className="size-4" />}
 					onClick={() => attempt(() => api.removeContentTag(tag.id))}
 				/>

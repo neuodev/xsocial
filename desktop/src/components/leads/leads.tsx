@@ -1,6 +1,6 @@
-import { Avatar, Button, IconButton, More, Page, Pill, Skeleton } from "@xsocial/ui";
-import { ExternalLink, NotebookPen, Search, Trash2 } from "lucide-react";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { Avatar, Button, Chip, GrowingText, IconButton, More, Skeleton } from "@xsocial/ui";
+import { ExternalLink, NotebookPen, Plus, Search, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 import {
 	type Added,
@@ -23,14 +23,16 @@ import {
 	sameTab,
 	type Tab,
 	type TabData,
+	TabSchema,
 	tabDetail,
 	tierTabs,
 } from "@/components/leads/tabs";
 import { LeadProfile } from "@/components/profile/profile";
-import { count, date, leadLabel, plural } from "@/format";
+import { bareUrl, count, date, leadLabel, plural, shortDate } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useFrame } from "@/hooks/frame";
 import { type Pages, usePages } from "@/hooks/pages";
+import { useRemembered } from "@/hooks/remembered";
 import { useSettled } from "@/hooks/settled";
 
 // How many leads a page holds: about a screen and a half of rows.
@@ -39,24 +41,33 @@ const PAGE = 50;
 // How long typing must pause before the search is asked of the native side.
 const SETTLE_MS = 300;
 
-// The Leads screen: paste LinkedIn profiles to monitor, find someone among the monitored, open
-// a tier (and a band of importance within it) as a tab, pick one or several to remove at once.
-// The list shows the leads in the order a run checks them, a page at a time as it scrolls, paged
-// by cursor (hooks/pages.ts), and loaded again, with the tabs' counts, whenever the app says
-// something changed, as it does once leads are added or removed. The tabs' counts follow the
-// search.
+// The Leads screen, as a Linear list view across the panel: under the bar, the tier tabs (and a
+// band of importance within Active and Quiet) as small chips, with a search at the right; then
+// one dense row per lead, under a header saying how many the tab holds and what it is, which
+// picks them all. The list shows the leads in the order a run checks them, a page at a time as it
+// scrolls, paged by cursor (hooks/pages.ts), and loaded again, with the tabs' counts, whenever
+// the app says something changed. Its first row adds leads: LinkedIn profiles, pasted.
 //
-// A lead's name opens their profile (profile/profile.tsx) in the screen's place. The list stays
-// mounted beneath it, only hidden, so Back finds it as it was left: the same search, tab, pages
-// loaded and selection, scrolled back to where it was.
+//   (All 1,332) (Fresh 1,165) (Active 162) (Quiet 5) (Dormant 0)        [🔍 Search leads ]
+//   ──────────────────────────────────────────────────────────────────────────────────────
+//   +   Add LinkedIn profiles…
+//   ☐  1,332 leads   Every lead. In the order a run checks them.
+//   ☐  (AS) Ahmed Salah   Senior Technical Recruiter · Giza       (M)   Oct 11
+//   ☐  (KD) karim-dimitry  https://www.linkedin.com/in/karim-dimitry (M)   Oct 11
 //
-// Each lead shows who owns them (owner.tsx); an admin gives the picked leads to a member at once.
+// A row opens the lead's profile (profile/profile.tsx) in the screen's place; its box, shown on
+// hover or once any is picked, picks it, to remove several at once, or for an admin to give to a
+// member. The list stays mounted beneath a profile, only hidden, so Back finds it as it was
+// left: the same search, tab, pages loaded and selection, scrolled back to where it was. The tab
+// is remembered, so the app reopens on it (hooks/remembered.ts); a profile is not: Leads, from the
+// sidebar or as the app reopens, always opens on the list.
+//
 // `org` is null while the server is out of reach and the org unknown: no owners show then.
 export function Leads({ org }: { org: Org | null }) {
 	const [members] = useCommand(() => membersOf(org), org === null ? "" : org.id);
 	const team: Team = { org, members };
 	const [text, setText] = useState("");
-	const [tab, setTab] = useState<Tab>(ALL);
+	const [tab, setTab] = useRemembered("leads", TabSchema, ALL);
 	const [opened, setOpened] = useState<string | null>(null);
 	const returnTo = useRef(0);
 	const search = useSettled(text.trim(), SETTLE_MS);
@@ -86,22 +97,13 @@ export function Leads({ org }: { org: Org | null }) {
 
 	return (
 		<>
-			<div hidden={opened !== null}>
-				<Page title="Leads">
-					<AddForm />
-					<div className="flex flex-col gap-3">
-						<SearchBox text={text} onChange={setText} />
-						<Tabs counts={counts} open={tab} onOpen={setTab} />
-						<LeadList
-							key={key}
-							leads={leads}
-							query={query}
-							team={team}
-							onOpen={open}
-							onMore={more}
-						/>
-					</div>
-				</Page>
+			<div hidden={opened !== null} className="flex flex-col">
+				<div className="flex flex-wrap items-center gap-2 border-hairline border-b px-6 py-2.5">
+					<Tabs counts={counts} open={tab} onOpen={setTab} />
+					<SearchBox text={text} onChange={setText} />
+				</div>
+				<AddRow />
+				<LeadList key={key} leads={leads} query={query} team={team} onOpen={open} onMore={more} />
 			</div>
 			<Opened leadId={opened} onBack={() => setOpened(null)} />
 		</>
@@ -114,13 +116,10 @@ function Opened({ leadId, onBack }: { leadId: string | null; onBack: () => void 
 	return <LeadProfile leadId={leadId} onBack={onBack} />;
 }
 
-// The tier tabs, the band tabs of the tier open (Active and Quiet only), and what the tab open
-// holds (tabs.ts). The tabs show while their counts load, without them.
+// The tier tabs, then the band tabs of the tier open (Active and Quiet only), as one row of
+// chips (tabs.ts), shown while their counts load, without them.
 //
-//   (All 1,332) (Fresh 1,165) (Active 167) (Quiet 0) (Dormant 0)
-//   (All 167) (High 10) (Medium 49) (Other 108)
-//   Posted in the last 14 days, with a post of high importance in the last 60 days. In the order
-//   a run checks them.
+//   (All 1,332) (Fresh 1,165) (Active 167) (Quiet 0) (Dormant 0) │ (All 167) (High 10) …
 function Tabs({
 	counts,
 	open,
@@ -132,11 +131,21 @@ function Tabs({
 }) {
 	const counted = countsOf(counts);
 	return (
-		<div className="flex flex-col gap-2">
-			<TabRow tabs={tierTabs(counted)} open={{ ...open, importance: null }} onOpen={onOpen} />
-			<TabRow tabs={bandTabs(counted, open.tier)} open={open} onOpen={onOpen} />
-			<p className="text-body-sm text-mute">{tabDetail(open)} In the order a run checks them.</p>
-		</div>
+		<nav aria-label="Tiers" className="flex flex-wrap items-center gap-1">
+			<Chips tabs={tierTabs(counted)} open={{ ...open, importance: null }} onOpen={onOpen} />
+			<Bands tabs={bandTabs(counted, open.tier)} open={open} onOpen={onOpen} />
+		</nav>
+	);
+}
+
+// The bands of the tier open, after a hairline; nothing for a tier without them.
+function Bands({ tabs, open, onOpen }: { tabs: TabData[]; open: Tab; onOpen: (tab: Tab) => void }) {
+	if (tabs.length === 0) return null;
+	return (
+		<>
+			<span aria-hidden="true" className="mx-1.5 h-4 w-px bg-hairline" />
+			<Chips tabs={tabs} open={open} onOpen={onOpen} />
+		</>
 	);
 }
 
@@ -146,51 +155,54 @@ function countsOf(counts: Loaded<LeadCounts>): LeadCounts | null {
 	return counts.data;
 }
 
-// One row of tabs; nothing for none.
-function TabRow({
-	tabs,
-	open,
-	onOpen,
-}: {
-	tabs: TabData[];
-	open: Tab;
-	onOpen: (tab: Tab) => void;
-}) {
-	if (tabs.length === 0) return null;
+function Chips({ tabs, open, onOpen }: { tabs: TabData[]; open: Tab; onOpen: (tab: Tab) => void }) {
 	return (
-		<div className="flex flex-wrap gap-2">
+		<>
 			{tabs.map((tab) => (
-				<TabPill key={tab.label} tab={tab} open={open} onOpen={onOpen} />
+				<Chip
+					key={tab.label}
+					label={tab.label}
+					count={tab.count}
+					active={sameTab(tab.tab, open)}
+					onClick={() => onOpen(tab.tab)}
+				/>
 			))}
+		</>
+	);
+}
+
+// Finds leads as you type, by every word in their name, headline, location or profile address;
+// asked of the native side once the typing pauses.
+function SearchBox({ text, onChange }: { text: string; onChange: (text: string) => void }) {
+	return (
+		<div className="relative ms-auto w-60">
+			<Search
+				aria-hidden="true"
+				className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-mute"
+			/>
+			<input
+				type="search"
+				aria-label="Search leads"
+				autoComplete="off"
+				value={text}
+				onChange={(event) => onChange(event.currentTarget.value)}
+				placeholder="Search leads"
+				className="h-8 w-full rounded-sm border border-hairline bg-transparent ps-8 pe-2 text-body-md text-ink placeholder:text-faint focus:border-mute focus:outline-none"
+			/>
 		</div>
 	);
 }
 
-function TabPill({ tab, open, onOpen }: { tab: TabData; open: Tab; onOpen: (tab: Tab) => void }) {
-	return (
-		<Pill
-			label={tab.label}
-			count={pillCount(tab.count)}
-			active={sameTab(tab.tab, open)}
-			onClick={() => onOpen(tab.tab)}
-		/>
-	);
-}
-
-// A pill's count, none while not counted: Pill takes undefined for none.
-function pillCount(value: number | null): number | undefined {
-	if (value === null) return undefined;
-	return value;
-}
-
-// Takes a profile link, added with Enter or the button. Several pasted at once, separated by
-// spaces or commas, are all added: the native side splits them.
-function AddForm() {
+// The list's first row, quiet, as Refs' "+ Add a link or a quote…": LinkedIn profiles to
+// monitor, added with Enter. Several pasted at once, separated by spaces or commas, are all
+// added: the native side splits them. What came of it shows under it, about what was just typed:
+// "Added 3 leads.", and which lines were not profiles or are on the blocklist.
+function AddRow() {
 	const [text, setText] = useState("");
 	const [result, setResult] = useState<Added | null>(null);
 
-	async function submit(event: FormEvent) {
-		event.preventDefault();
+	async function add() {
+		if (text.trim() === "") return;
 		await attempt(async () => {
 			setResult(await api.addLeads(text));
 			setText("");
@@ -198,43 +210,37 @@ function AddForm() {
 	}
 
 	return (
-		<form
-			onSubmit={submit}
-			className="flex flex-col gap-3 rounded-md border border-hairline bg-canvas-elevated p-5"
-		>
-			<label htmlFor="profile" className="text-label-sm text-ink">
-				LinkedIn profile
-			</label>
-			<div className="flex gap-3">
-				<input
-					id="profile"
-					type="text"
-					inputMode="url"
-					autoComplete="off"
+		<div className="border-hairline border-b">
+			<div className="flex h-11 items-center gap-3 px-6 text-mute focus-within:bg-hairline-soft hover:bg-hairline-soft">
+				<Plus aria-hidden="true" className="size-4 shrink-0" />
+				<GrowingText
 					value={text}
-					onChange={(event) => setText(event.currentTarget.value)}
-					placeholder="https://www.linkedin.com/in/jane-doe"
-					className="h-8 flex-1 rounded-sm border border-hairline bg-canvas-elevated px-3 font-mono text-body-md text-ink placeholder:text-faint"
+					onChange={(next) => {
+						setText(next);
+						setResult(null);
+					}}
+					label="Add LinkedIn profiles"
+					placeholder="Add LinkedIn profiles… (paste one or several, and press Enter)"
+					singleLine
+					onSubmit={add}
+					onCancel={() => setText("")}
+					className="text-body-md text-ink"
 				/>
-				<Button variant="primary" type="submit" disabled={text.trim() === ""}>
-					Add
-				</Button>
 			</div>
 			<AddResult result={result} />
-		</form>
+		</div>
 	);
 }
 
-// "Added 3 leads." and, when some lines were not profiles or are on the blocklist, which ones:
-// about what was just typed, so shown by the form rather than as a toast.
+// "Added 3 leads." and, when some lines were not profiles or are on the blocklist, which ones.
 function AddResult({ result }: { result: Added | null }) {
 	if (result === null) return null;
 	return (
-		<span className="text-body-sm text-body">
+		<p className="px-6 pb-2.5 ps-13 text-body-sm text-body">
 			Added {plural(result.leads.length, "lead", "leads")}.
 			<Rejected rejected={result.rejected} />
 			<Blocked blocked={result.blocked} />
-		</span>
+		</p>
 	);
 }
 
@@ -284,11 +290,11 @@ type MonitoredProps = {
 	onMore: (cursor: string) => void;
 };
 
-// The leads matching the search and tab, loaded so far, with a selection to remove several at
-// once, or for an admin to give to a member, and the next page's skeleton at the end, which asks
-// for it as it scrolls near (More).
+// The leads matching the search and tab, loaded so far, under their header, with a selection to
+// remove several at once, or for an admin to give to a member, and the next page's skeleton at
+// the end, which asks for it as it scrolls near (More).
 //
-// The selection holds ids; the toolbar counts, removes and assigns only the picked leads loaded
+// The selection holds ids; the header counts, removes and assigns only the picked leads loaded
 // (filter.ts), so a lead never changes out of sight. Once removed or assigned, the app says so
 // and the list loads again; the leads assigned stay picked, the removed do not.
 function Monitored({ leads, query, team, onOpen, onMore }: MonitoredProps) {
@@ -307,10 +313,11 @@ function Monitored({ leads, query, team, onOpen, onMore }: MonitoredProps) {
 	}
 
 	return (
-		<div className="rounded-md border border-hairline bg-canvas-elevated">
-			<Toolbar
+		<div className="flex flex-col">
+			<Header
 				shown={shown}
 				total={leads.total}
+				query={query}
 				picked={picked}
 				team={team}
 				onToggleAll={() => setSelected(allToggled(shown, selected))}
@@ -327,40 +334,16 @@ function Monitored({ leads, query, team, onOpen, onMore }: MonitoredProps) {
 				onRemove={(id) => remove([id])}
 			/>
 			<More next={leads.next} onMore={onMore}>
-				<div className="flex flex-col gap-2 border-t border-hairline px-5 py-3">
-					<Skeleton className="h-14 w-full" label="Loading more leads" />
-					<Skeleton className="h-14 w-full" />
-				</div>
+				<RowSkeleton />
 			</More>
 		</div>
 	);
 }
 
-// Finds leads as you type, by every word in their name, headline, location or profile address;
-// asked of the native side once the typing pauses.
-function SearchBox({ text, onChange }: { text: string; onChange: (text: string) => void }) {
-	return (
-		<div className="relative">
-			<Search
-				aria-hidden="true"
-				className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-mute"
-			/>
-			<input
-				type="search"
-				aria-label="Search leads"
-				autoComplete="off"
-				value={text}
-				onChange={(event) => onChange(event.currentTarget.value)}
-				placeholder="Search by name, headline, location or profile"
-				className="h-8 w-full rounded-sm border border-hairline bg-canvas-elevated ps-9 pe-3 text-body-md text-ink placeholder:text-faint"
-			/>
-		</div>
-	);
-}
-
-type ToolbarProps = {
+type HeaderProps = {
 	shown: Lead[];
 	total: number | null;
+	query: LeadsQuery;
 	picked: Lead[];
 	team: Team;
 	onToggleAll: () => void;
@@ -368,22 +351,34 @@ type ToolbarProps = {
 	onAssign: (owner: string) => void;
 };
 
-// Above the rows: a box picking every lead loaded so far (or none), how many leads match the
-// search, or how many are picked, and, once some are picked, the button that removes them
-// together and, for an admin, the menu that gives them to a member.
-function Toolbar({ shown, total, picked, team, onToggleAll, onRemove, onAssign }: ToolbarProps) {
+// The list's header, Linear's group row: a box picking every lead loaded so far (or none), how
+// many leads match, and what the tab holds, in grey; once some are picked, how many, and the
+// button that removes them together and, for an admin, the menu that gives them to a member.
+//
+//   ☐  1,332 leads   Every lead. In the order a run checks them.
+//   ☑  3 selected                                         (Assign to… ▾) (🗑 Remove 3)
+function Header({
+	shown,
+	total,
+	query,
+	picked,
+	team,
+	onToggleAll,
+	onRemove,
+	onAssign,
+}: HeaderProps) {
 	const all = shown.length > 0 && picked.length === shown.length;
 	return (
-		<div className="flex h-12 items-center gap-3 border-b border-hairline px-5">
+		<div className="sticky top-0 z-10 flex h-10 items-center gap-3 border-hairline border-b bg-hairline-soft px-6">
 			<input
 				type="checkbox"
 				aria-label="Select all leads loaded"
 				checked={all}
 				disabled={shown.length === 0}
 				onChange={onToggleAll}
-				className="size-4 accent-primary"
+				className="size-3.5 shrink-0 accent-primary"
 			/>
-			<Count total={total} picked={picked.length} />
+			<Counted total={total} picked={picked.length} query={query} />
 			<div className="ms-auto flex items-center gap-2">
 				<AssignTo
 					org={team.org}
@@ -397,14 +392,31 @@ function Toolbar({ shown, total, picked, team, onToggleAll, onRemove, onAssign }
 	);
 }
 
-// "1,332 leads", every lead matching the search however many are loaded, or "50 selected" once
-// some are picked. The list always counts its leads; without a count, nothing.
-function Count({ total, picked }: { total: number | null; picked: number }) {
-	if (picked === 0) {
-		if (total === null) return null;
-		return <span className="text-body-sm text-mute">{leadsText(total)}</span>;
-	}
-	return <span className="text-label-sm text-ink">{count(picked)} selected</span>;
+// "1,332 leads" and what the tab holds, or "3 selected" once some are picked. Without a count,
+// only what the tab holds.
+function Counted({
+	total,
+	picked,
+	query,
+}: {
+	total: number | null;
+	picked: number;
+	query: LeadsQuery;
+}) {
+	if (picked > 0) return <span className="text-label-sm text-ink">{count(picked)} selected</span>;
+	return (
+		<span className="flex min-w-0 items-baseline gap-2">
+			<Total total={total} />
+			<span className="truncate text-body-sm text-mute">
+				{tabDetail(query)} In the order a run checks them.
+			</span>
+		</span>
+	);
+}
+
+function Total({ total }: { total: number | null }) {
+	if (total === null) return null;
+	return <span className="shrink-0 text-label-sm text-ink">{leadsText(total)}</span>;
 }
 
 // "1 lead", "1,332 leads".
@@ -443,6 +455,7 @@ function Rows({ shown, none, selected, members, onOpen, onToggle, onRemove }: Ro
 					key={lead.id}
 					lead={lead}
 					picked={selected.has(lead.id)}
+					picking={selected.size > 0}
 					members={members}
 					onOpen={() => onOpen(lead.id)}
 					onToggle={() => onToggle(lead.id)}
@@ -454,101 +467,141 @@ function Rows({ shown, none, selected, members, onOpen, onToggle, onRemove }: Ro
 }
 
 function None({ text }: { text: string }) {
-	return <p className="px-5 py-8 text-center text-body-md text-mute">{text}</p>;
+	return <p className="px-6 py-14 text-center text-body-md text-mute">{text}</p>;
 }
 
 type LeadRowProps = {
 	lead: Lead;
 	picked: boolean;
+	// Whether any lead is picked: every box shows then, not only the hovered one's.
+	picking: boolean;
 	members: Loaded<Member[]>;
 	onOpen: () => void;
 	onToggle: () => void;
 	onRemove: () => void;
 };
 
-// A lead with a box to pick them, their name, which opens their profile page, who owns them
-// (owner.tsx), and three icon buttons: their LinkedIn profile, their notes (what the user taught
-// Claude about engaging with them, notes.tsx) and removing them alone. Removing keeps their
-// history, so adding them back later does not show old activity as new.
-function LeadRow({ lead, picked, members, onOpen, onToggle, onRemove }: LeadRowProps) {
+// A lead, as one dense line: a box to pick them (on hover, or once any is picked), their picture
+// and name, then what they do in grey, which open their profile page; on hover, their LinkedIn
+// profile, their notes (what the user taught Claude about engaging with them, notes.tsx) and
+// removing them alone; who owns them (owner.tsx); and the day they were added. Removing keeps
+// their history, so adding them back later does not show old activity as new.
+function LeadRow({ lead, picked, picking, members, onOpen, onToggle, onRemove }: LeadRowProps) {
 	const [notes, setNotes] = useState(false);
 	const name = leadLabel(lead);
 
 	return (
-		<li className="px-5 py-3">
-			<div className="flex items-center gap-3">
+		<li className={`group ${picked ? "bg-hairline-soft" : ""}`}>
+			<div className="flex h-11 items-center gap-3 px-6 hover:bg-hairline-soft">
 				<input
 					type="checkbox"
 					aria-label={`Select ${name}`}
 					checked={picked}
 					onChange={onToggle}
-					className="size-4 shrink-0 accent-primary"
+					className={`size-3.5 shrink-0 accent-primary transition-opacity focus-visible:opacity-100 group-hover:opacity-100 ${boxShown(picked || picking)}`}
 				/>
-				<Avatar label={name} url={lead.pictureUrl} size="md" />
-				<div className="min-w-0">
-					<button
-						type="button"
-						className="cursor-pointer text-label-sm text-ink hover:text-link hover:underline"
-						onClick={onOpen}
-					>
+				<button
+					type="button"
+					onClick={onOpen}
+					className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-start"
+				>
+					<Avatar label={name} url={lead.pictureUrl} size="sm" />
+					<span dir="auto" className="max-w-[45%] shrink-0 truncate text-body-md text-ink">
 						<bdi>{name}</bdi>
-					</button>
+					</span>
 					<About lead={lead} />
+				</button>
+				<div className="flex shrink-0 items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+					<IconButton
+						label={`${name} on LinkedIn`}
+						size="sm"
+						icon={<ExternalLink aria-hidden="true" className="size-4" />}
+						onClick={() => attempt(() => api.openLinkedin(lead.linkedinUrl))}
+					/>
+					<IconButton
+						label={`Notes about ${name}`}
+						size="sm"
+						icon={<NotebookPen aria-hidden="true" className="size-4" />}
+						aria-expanded={notes}
+						onClick={() => setNotes(!notes)}
+					/>
+					<IconButton
+						label={`Remove ${name}`}
+						size="sm"
+						icon={<Trash2 aria-hidden="true" className="size-4" />}
+						onClick={onRemove}
+					/>
 				</div>
-				<span className="ms-auto shrink-0 text-body-sm text-mute">
-					Added {date(lead.createdAt)}
-				</span>
 				<Owner ownerId={lead.ownerId} members={members} />
-				<IconButton
-					label={`${name} on LinkedIn`}
-					icon={<ExternalLink aria-hidden="true" className="size-4" />}
-					onClick={() => attempt(() => api.openLinkedin(lead.linkedinUrl))}
-				/>
-				<IconButton
-					label={`Notes about ${name}`}
-					icon={<NotebookPen aria-hidden="true" className="size-4" />}
-					aria-expanded={notes}
-					onClick={() => setNotes(!notes)}
-				/>
-				<IconButton
-					label={`Remove ${name}`}
-					icon={<Trash2 aria-hidden="true" className="size-4" />}
-					onClick={onRemove}
-				/>
+				<time
+					dateTime={new Date(lead.createdAt).toISOString()}
+					title={`Added ${date(lead.createdAt)}`}
+					className="w-14 shrink-0 text-end text-body-sm text-mute tabular-nums"
+				>
+					{shortDate(lead.createdAt)}
+				</time>
 			</div>
 			<Notes open={notes} lead={lead} />
 		</li>
 	);
 }
 
-// The line under a lead's name: what they do and where, as the page they were added from showed
+// A row's box: shown once any lead is picked; otherwise only while the row is hovered.
+function boxShown(picking: boolean): string {
+	if (picking) return "opacity-100";
+	return "opacity-0";
+}
+
+// What a lead does and where, in grey after their name, as the page they were added from showed
 // it, else their profile's address.
 //
 //   headline "SR HR at Estarta Solutions", location "Egypt" → "SR HR at Estarta Solutions · Egypt"
 //   headline only                                           → "SR HR at Estarta Solutions"
-//   neither                                                 → "https://www.linkedin.com/in/nada"
+//   neither                                                 → "linkedin.com/in/nada"
 function About({ lead }: { lead: Lead }) {
 	const known = [lead.headline, lead.location].filter((part) => part !== null);
 	if (known.length === 0) {
-		return <p className="truncate font-mono text-body-sm text-mute">{lead.linkedinUrl}</p>;
+		return (
+			<span className="min-w-0 truncate text-body-sm text-faint">{bareUrl(lead.linkedinUrl)}</span>
+		);
 	}
 	return (
-		<p dir="auto" className="truncate text-body-sm text-mute">
+		<span dir="auto" className="min-w-0 truncate text-body-sm text-mute">
 			{known.join(" · ")}
-		</p>
+		</span>
 	);
 }
 
 function Notes({ open, lead }: { open: boolean; lead: Lead }) {
 	if (!open) return null;
-	return <LeadNotes lead={lead} />;
+	return (
+		<div className="px-6 pb-3 ps-13">
+			<div className="max-w-xl rounded-sm bg-hairline-soft px-3 py-2.5">
+				<LeadNotes lead={lead} />
+			</div>
+		</div>
+	);
 }
 
+// A few rows' shape while they load.
 function ListSkeleton() {
 	return (
-		<div className="flex flex-col gap-2">
-			<Skeleton className="h-14 w-full" label="Loading leads" />
-			<Skeleton className="h-14 w-full" />
+		<div className="divide-y divide-hairline">
+			<span className="sr-only">Loading leads</span>
+			<RowSkeleton />
+			<RowSkeleton />
+			<RowSkeleton />
+		</div>
+	);
+}
+
+function RowSkeleton() {
+	return (
+		<div className="flex h-11 items-center gap-3 px-6">
+			<Skeleton className="size-6 rounded-full" />
+			<Skeleton className="h-4 w-40" />
+			<Skeleton className="h-4 w-1/3" />
+			<Skeleton className="ms-auto h-4 w-12" />
 		</div>
 	);
 }

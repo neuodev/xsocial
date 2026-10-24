@@ -18,7 +18,7 @@ const DAYS = 30;
 export function Analytics() {
 	const [analytics] = useCommand(() => api.analytics(DAYS));
 	return (
-		<Page eyebrow="How your leads and engagement are doing" title="Analytics">
+		<Page>
 			<Body analytics={analytics} />
 		</Page>
 	);

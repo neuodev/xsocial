@@ -1,17 +1,14 @@
 import { IconButton, MarkdownEditor, Menu, SidePeek, Skeleton } from "@xsocial/ui";
 import { Trash2 } from "lucide-react";
-import { useCallback, useEffect, useRef } from "react";
 
 import { api, attempt, type ContentTag, type Idea, type IdeaGroup } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { summary } from "@/components/content/board";
 import { library } from "@/components/content/library";
 import { TagLabel, TagMenu } from "@/components/content/tags";
+import { useAutosave } from "@/hooks/autosave";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useFrame } from "@/hooks/frame";
-
-// How long after the last keystroke an idea's text is saved.
-const SAVE_MS = 600;
 
 // An idea opened in its side peek (Notion-style), to write it out: a rich editor that reads as
 // it will (headings, lists, to-dos, quotes, code, images, videos, files), typed as markdown or
@@ -85,7 +82,11 @@ function Bar({
 			{shown.tags.map((tag) => (
 				<TagLabel key={tag.id} tag={tag} />
 			))}
-			<TagMenu idea={shown} tags={tags} />
+			<TagMenu
+				has={shown.tags}
+				tags={tags}
+				onTag={(tagIds) => api.updateIdea({ id: shown.id, change: { tagIds } })}
+			/>
 			<span className="ms-auto" />
 			<IconButton
 				label="Remove this idea"
@@ -104,8 +105,12 @@ function Body({ idea }: { idea: Loaded<Idea> }) {
 	return <Writer idea={idea.data} />;
 }
 
+// A text left empty is not saved (an idea keeps some words): the last one saved stays.
 function Writer({ idea }: { idea: Idea }) {
-	const save = useAutosave(idea.id);
+	const save = useAutosave(async (body) => {
+		if (body.trim() === "") return;
+		await api.updateIdea({ id: idea.id, change: { body } });
+	}, idea.id);
 	return (
 		<MarkdownEditor
 			value={idea.body}
@@ -114,35 +119,6 @@ function Writer({ idea }: { idea: Idea }) {
 			placeholder="Write it out, or type / for headings, lists, images…"
 			library={library}
 		/>
-	);
-}
-
-// Saves an idea's text `SAVE_MS` after the last change, and at once when the peek closes or
-// opens another idea. A text left empty is not saved (an idea keeps some words): the last one
-// saved stays.
-function useAutosave(id: string): (body: string) => void {
-	const pending = useRef<string | null>(null);
-	const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-	const flush = useCallback(() => {
-		if (timer.current !== null) clearTimeout(timer.current);
-		timer.current = null;
-		const body = pending.current;
-		pending.current = null;
-		if (body === null || body.trim() === "") return;
-		attempt(() => api.updateIdea({ id, change: { body } }));
-	}, [id]);
-
-	// What is still waiting is saved as the peek goes.
-	useEffect(() => flush, [flush]);
-
-	return useCallback(
-		(body: string) => {
-			pending.current = body;
-			if (timer.current !== null) clearTimeout(timer.current);
-			timer.current = setTimeout(flush, SAVE_MS);
-		},
-		[flush],
 	);
 }
 

@@ -7,6 +7,7 @@ import { api, attempt, type ContentTag, type Idea } from "@/api";
 import { preview } from "@/components/content/board";
 import type { Dragged } from "@/components/content/drag";
 import { TagLabel, TagMenu } from "@/components/content/tags";
+import { date, shortDate } from "@/format";
 
 // An idea on the board, as a card, Notion- and Linear-style:
 //
@@ -22,8 +23,8 @@ import { TagLabel, TagMenu } from "@/components/content/tags";
 //
 //   ┌──────────────────────(🏷 🗑)┐   ← on hover, over the corner
 //   │ Why we hire slowly           │   ← its title
-//   │ one bad hire costs a year    │   ← a few lines after it
-//   │ (Hiring)                     │
+//   │ one bad hire costs a year    │   ← two lines after it, in grey
+//   │ (Hiring)              Oct 20 │   ← its tags; when it was last edited
 //   └──────────────────────────────┘
 export function IdeaCard({
 	idea,
@@ -48,7 +49,7 @@ export function IdeaCard({
 				transition: sortable.transition,
 			}}
 			{...sortable.listeners}
-			className={`group relative flex cursor-grab flex-col gap-2 rounded-md border border-hairline bg-canvas-elevated p-3 transition-colors hover:bg-hairline-soft ${lifted(sortable.isDragging)}`}
+			className={`group relative flex cursor-grab flex-col gap-2.5 rounded-md border border-hairline bg-canvas-elevated p-3 shadow-whisper transition-colors hover:border-mute ${lifted(sortable.isDragging)}`}
 		>
 			<button
 				type="button"
@@ -62,17 +63,26 @@ export function IdeaCard({
 				</span>
 				<Rest rest={shown.rest} />
 			</button>
-			<Tags tags={idea.tags} />
+			<div className="flex items-end gap-2">
+				<Tags tags={idea.tags} />
+				<time
+					dateTime={new Date(idea.updatedAt).toISOString()}
+					title={`Last edited ${date(idea.updatedAt)}`}
+					className="ms-auto shrink-0 text-body-sm text-faint tabular-nums"
+				>
+					{shortDate(idea.updatedAt)}
+				</time>
+			</div>
 			<Actions idea={idea} tags={tags} />
 		</li>
 	);
 }
 
-// The lines after the title, clamped to three; nothing for an idea of one line.
+// The lines after the title, in grey, clamped to two; nothing for an idea of one line.
 function Rest({ rest }: { rest: string }) {
 	if (rest === "") return null;
 	return (
-		<span dir="auto" className="line-clamp-3 whitespace-pre-line text-body-sm text-body">
+		<span dir="auto" className="line-clamp-2 whitespace-pre-line text-body-sm text-mute">
 			{rest}
 		</span>
 	);
@@ -87,7 +97,7 @@ function lifted(dragging: boolean): string {
 function Tags({ tags }: { tags: ContentTag[] }) {
 	if (tags.length === 0) return null;
 	return (
-		<div className="flex flex-wrap gap-1">
+		<div className="flex min-w-0 flex-wrap gap-1">
 			{tags.map((tag) => (
 				<TagLabel key={tag.id} tag={tag} />
 			))}
@@ -101,7 +111,12 @@ function Tags({ tags }: { tags: ContentTag[] }) {
 function Actions({ idea, tags }: { idea: Idea; tags: ContentTag[] }) {
 	return (
 		<div className="pointer-events-none absolute end-1.5 top-1.5 z-10 flex items-center rounded-full border border-hairline bg-canvas-elevated p-px opacity-0 shadow-whisper transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 has-data-popup-open:pointer-events-auto has-data-popup-open:opacity-100">
-			<TagMenu idea={idea} tags={tags} size="sm" />
+			<TagMenu
+				has={idea.tags}
+				tags={tags}
+				onTag={(tagIds) => api.updateIdea({ id: idea.id, change: { tagIds } })}
+				size="sm"
+			/>
 			<IconButton
 				label="Remove this idea"
 				size="sm"

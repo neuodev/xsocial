@@ -14,8 +14,8 @@ import {
 	SortableContext,
 	sortableKeyboardCoordinates,
 } from "@dnd-kit/sortable";
-import { GrowingText, Skeleton } from "@xsocial/ui";
-import { Plus } from "lucide-react";
+import { Button, GrowingText, Menu, Skeleton } from "@xsocial/ui";
+import { Plus, Search } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { api, attempt, type ContentTag, type IdeaGroup } from "@/api";
@@ -31,7 +31,9 @@ import {
 } from "@/components/content/drag";
 import { IdeaGhost } from "@/components/content/idea";
 import { IdeaPeek } from "@/components/content/peek";
+import { BarActions } from "@/components/frame";
 import { type Loaded, useCommand } from "@/hooks/command";
+import { useSettled } from "@/hooks/settled";
 
 // How long a move shows its new place after the app saved it, covering the refresh it triggers:
 // the board shows the same with or without it (board.ts, `arranged`, `ordered`), so it only
@@ -42,18 +44,116 @@ const SETTLE_MS = 1500;
 // card. Enough that a click that slips a little on a trackpad still opens it.
 const DRAG_DISTANCE = 8;
 
-// Content's Ideas section (docs/content.md, §4.1): the org's Ideas board, Buffer-style, worked
-// Linear-style: its groups as columns, left to right, scrolling sideways past the page's width,
-// and a last, quiet column to add a group. Cards are dragged anywhere, columns by their headers;
-// a card's tags are picked, created, renamed and removed from its tag button. Claude works the
-// same board (list_ideas, add_idea, move_idea…), and it reloads as anyone changes it.
+// Content's Ideas section (docs/content.md, §4.1): the org's Ideas board, Buffer-style, as
+// Linear's board view: filling the panel from its left edge, its groups as soft grey lanes,
+// left to right, scrolling sideways past the panel's width, and a last, quiet lane to add a
+// group. Cards are dragged anywhere, lanes by their headers; a card's tags are picked, created,
+// renamed and removed from its tag button. At the bar's right: a search, a tag to keep to, and
+// "+ New idea", which opens the first lane's field. Claude works the same board (list_ideas,
+// add_idea, move_idea…), and it reloads as anyone changes it.
 //
-//   ┌ New ─────┐ ┌ Drafting ┐ ┌ Ready ───┐  + New group…
-//   │ …        │ │ …        │ │ …        │
+//   Content › Ideas                                  [🔍 Search] (Any tag ▾) (+ New idea)
+//   ◌ New  1        + │ ◔ Drafting  1     + │ ● Published  0  + │  + New group…
+//   ┌ card ┐          │ ┌ card ┐           │                   │
 export function Ideas() {
 	const [groups] = useCommand(api.ideaGroups);
 	const [tags] = useCommand(api.contentTags);
-	return <Board groups={groups} tags={tags} />;
+	const [typed, setTyped] = useState("");
+	const search = useSettled(typed.trim(), SEARCH_MS);
+	const [tag, setTag] = useState<string | null>(null);
+	// The lane whose field is open for a new idea, if any.
+	const [adding, setAdding] = useState<string | null>(null);
+	const known = loadedTags(tags);
+	const filter: Kept = { tag, search: wordsOf(search) };
+	return (
+		<>
+			<BarActions>
+				<SearchBox text={typed} onChange={setTyped} />
+				<TagFilter tags={known} tag={tag} onTag={setTag} />
+				<Button
+					variant="ghost"
+					onClick={() => setAdding(firstOf(groups))}
+					className="flex items-center gap-1.5"
+				>
+					<Plus aria-hidden="true" className="size-4" />
+					New idea
+				</Button>
+			</BarActions>
+			<Board groups={groups} tags={known} filter={filter} adding={adding} onAdding={setAdding} />
+		</>
+	);
+}
+
+// How long typing must pause before the search is asked of the native side.
+const SEARCH_MS = 300;
+
+// What the board's lanes keep to: a tag, words; null for any.
+export type Kept = { tag: string | null; search: string | null };
+
+// The words to search for; null for none.
+function wordsOf(search: string): string | null {
+	if (search === "") return null;
+	return search;
+}
+
+// The first lane, for "+ New idea"; none while the groups load.
+function firstOf(groups: Loaded<IdeaGroup[]>): string | null {
+	if (groups.state !== "ready") return null;
+	const first = groups.data.at(0);
+	if (first === undefined) return null;
+	return first.id;
+}
+
+// Finds ideas as you type, by every word, in every lane.
+function SearchBox({ text, onChange }: { text: string; onChange: (text: string) => void }) {
+	return (
+		<div className="relative w-52">
+			<Search
+				aria-hidden="true"
+				className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-mute"
+			/>
+			<input
+				type="search"
+				aria-label="Search ideas"
+				autoComplete="off"
+				value={text}
+				onChange={(event) => onChange(event.currentTarget.value)}
+				placeholder="Search ideas"
+				className="h-8 w-full rounded-sm border border-hairline bg-transparent ps-8 pe-2 text-body-md text-ink placeholder:text-faint focus:border-mute focus:outline-none"
+			/>
+		</div>
+	);
+}
+
+// The tag every lane keeps to: any, or one; nothing while the org has no tags.
+function TagFilter({
+	tags,
+	tag,
+	onTag,
+}: {
+	tags: ContentTag[];
+	tag: string | null;
+	onTag: (tag: string | null) => void;
+}) {
+	if (tags.length === 0) return null;
+	const options = [
+		{ value: "", label: "Any tag" },
+		...tags.map((each) => ({ value: each.id, label: each.name })),
+	];
+	return (
+		<Menu
+			aria-label="Tag"
+			value={chosenTag(tag)}
+			options={options}
+			onChange={(value) => onTag(value === "" ? null : value)}
+		/>
+	);
+}
+
+// The menu's value for the tag kept to: its id, or "" for Any tag.
+function chosenTag(tag: string | null): string {
+	if (tag === null) return "";
+	return tag;
 }
 
 // The board's last column, quiet: "+ New group…", where Enter adds the group on the right and
@@ -67,7 +167,7 @@ function AddGroup() {
 	}
 
 	return (
-		<div className="flex w-72 shrink-0 items-center gap-2 rounded-md p-2 text-mute transition-colors focus-within:bg-hairline-soft hover:bg-hairline-soft">
+		<div className="flex w-75 shrink-0 items-center gap-2 rounded-md px-3 py-2.5 text-mute transition-colors focus-within:bg-hairline-soft hover:bg-hairline-soft">
 			<Plus aria-hidden="true" className="size-4 shrink-0" />
 			<GrowingText
 				value={name}
@@ -83,10 +183,17 @@ function AddGroup() {
 	);
 }
 
-function Board({ groups, tags }: { groups: Loaded<IdeaGroup[]>; tags: Loaded<ContentTag[]> }) {
+type Lanes = {
+	tags: ContentTag[];
+	filter: Kept;
+	adding: string | null;
+	onAdding: (group: string | null) => void;
+};
+
+function Board({ groups, ...lanes }: Lanes & { groups: Loaded<IdeaGroup[]> }) {
 	if (groups.state === "loading") return <Loading />;
 	if (groups.state === "failed") return <Unavailable what="the ideas" />;
-	return <Columns groups={groups.data} tags={loadedTags(tags)} />;
+	return <Columns groups={groups.data} {...lanes} />;
 }
 
 // The tags to pick from on a card: none until they load, or if they failed (their toast says
@@ -105,7 +212,7 @@ function loadedTags(tags: Loaded<ContentTag[]>): ContentTag[] {
 //
 // Each shows in its new place at once (`moving`, `order`), and stays so while the app saves it
 // and refreshes; a save that fails puts it back, its toast saying why.
-function Columns({ groups, tags }: { groups: IdeaGroup[]; tags: ContentTag[] }) {
+function Columns({ groups, tags, filter, adding, onAdding }: Lanes & { groups: IdeaGroup[] }) {
 	const [moving, setMoving] = useState<Moving | null>(null);
 	const [order, setOrder] = useState<string[] | null>(null);
 	const [active, setActive] = useState<Dragged | null>(null);
@@ -185,7 +292,11 @@ function Columns({ groups, tags }: { groups: IdeaGroup[]; tags: ContentTag[] }) 
 						<Column
 							key={group.id}
 							group={group}
+							place={{ at: shown.indexOf(group), of: shown.length }}
 							tags={tags}
+							filter={filter}
+							adding={adding === group.id}
+							onAdding={(open) => onAdding(open ? group.id : null)}
 							moving={moving}
 							over={overGroup === group.id && active?.type === "idea"}
 							onOpen={setOpened}
@@ -202,16 +313,10 @@ function Columns({ groups, tags }: { groups: IdeaGroup[]; tags: ContentTag[] }) 
 	);
 }
 
-// The columns' row: it starts in line with the page's title (the columns' own 8px padding taken
-// back), and runs to the screen panel's right edge, past the page's reading width, scrolling
-// sideways from there. (100cqw - 100%) / 2 is the room between the page's content and that edge:
-// 100cqw is the panel's scroller's width (an `@container`, frame.tsx), 100% the page's content's.
+// The lanes' row, filling the panel from its left edge to its foot, scrolling sideways past its
+// right edge; each lane as tall as the panel at most, its cards scrolling within it.
 function Row({ children }: { children: ReactNode }) {
-	return (
-		<div className="-ms-2 -me-[calc((100cqw-100%)/2)] flex items-start gap-2 overflow-x-auto pe-6 pb-2">
-			{children}
-		</div>
-	);
+	return <div className="flex h-full items-start gap-3 overflow-x-auto px-6 py-4">{children}</div>;
 }
 
 // The idea open in its side peek; nothing while none is. Keyed by it, so another opens afresh.
@@ -260,7 +365,7 @@ function Ghost({ active }: { active: Dragged | null }) {
 	if (active === null) return null;
 	if (active.type === "idea") return <IdeaGhost idea={active.idea} />;
 	return (
-		<div className="w-72 cursor-grabbing rounded-md border border-hairline bg-canvas-elevated p-3 shadow-whisper">
+		<div className="w-75 cursor-grabbing rounded-md bg-hairline-soft px-3 py-2.5 shadow-whisper">
 			<p dir="auto" className="truncate text-label-sm text-ink">
 				{active.name}
 			</p>
@@ -271,7 +376,7 @@ function Ghost({ active }: { active: Dragged | null }) {
 // Three columns' shape while the board loads.
 function Loading() {
 	return (
-		<div className="flex gap-3">
+		<div className="flex gap-3 px-6 py-4">
 			<span className="sr-only">Loading the ideas</span>
 			<ColumnSkeleton />
 			<ColumnSkeleton />
@@ -282,8 +387,8 @@ function Loading() {
 
 function ColumnSkeleton() {
 	return (
-		<div className="flex w-72 shrink-0 flex-col gap-3 p-2">
-			<Skeleton className="h-5 w-24" />
+		<div className="flex w-75 shrink-0 flex-col gap-2 rounded-md bg-hairline-soft p-2">
+			<Skeleton className="m-1 h-5 w-24" />
 			<Skeleton className="h-16 w-full" />
 			<Skeleton className="h-24 w-full" />
 		</div>

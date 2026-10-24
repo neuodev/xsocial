@@ -10,13 +10,24 @@ import { Content } from "@/components/content/content";
 import { Activity } from "@/components/feed/feed";
 import { Frame } from "@/components/frame";
 import { Leads } from "@/components/leads/leads";
+import {
+	FIRST_PAGES,
+	isPaged,
+	opening,
+	type Pages,
+	PagesSchema,
+	ScreenSchema,
+	type Tab,
+	trailOf,
+} from "@/components/navigation";
 import { current, orgOf } from "@/components/org/org";
 import { Runs } from "@/components/runs/runs";
 import { Schedules } from "@/components/schedules/schedules";
 import { Settings } from "@/components/settings/settings";
-import { Sidebar, TAB_LABELS, type Tab } from "@/components/sidebar";
+import { Sidebar } from "@/components/sidebar";
 import { AdvancedContext } from "@/hooks/advanced";
 import { type Loaded, useCommand } from "@/hooks/command";
+import { useRemembered } from "@/hooks/remembered";
 
 // The window: the app itself once the user may use it, or what they must do first (`Door`), with
 // the toasts over either. The account loads quietly, and again with every change: signing in or
@@ -73,7 +84,9 @@ function BackedUp({
 // The app, Linear-style: the sidebar, and beside it the screen picked in it, in its panel
 // (frame.tsx); and the Xsocial agent's panel, which any screen can open (`useAgent`,
 // @xsocial/ui). The window itself never scrolls; the screen does, in its panel. Where the monitor
-// stands is loaded once here, since the sidebar and several screens show it.
+// stands is loaded once here, since the sidebar and several screens show it. Where the window is
+// (the screen, and the page open in each screen made of pages, navigation.ts) is remembered, so
+// the app reopens on it (hooks/remembered.ts).
 function Workspace({
 	account,
 	onAccountRetry,
@@ -81,22 +94,32 @@ function Workspace({
 	account: AccountStanding;
 	onAccountRetry: () => void;
 }) {
-	const [tab, setTab] = useState<Tab>("activity");
+	const [tab, setTab] = useRemembered("screen", ScreenSchema, "activity");
+	const [pages, setPages] = useRemembered("pages", PagesSchema, FIRST_PAGES);
 	const [status, reloadStatus] = useCommand(api.status);
 	const [agent, setAgent] = useState<AgentState>(CLOSED);
 	const ask = useAsk(setAgent);
+
+	// Opens a screen on `page`, or, pressed in the sidebar itself (no page), on its first page:
+	// Activity on To review, Content on Ideas. Reopening the app still opens on the page last open.
+	function go(screen: Tab, page: string | null) {
+		setTab(screen);
+		if (!isPaged(screen)) return;
+		setPages(opening(pages, screen, page === null ? FIRST_PAGES[screen] : page));
+	}
 
 	return (
 		<AgentContext.Provider value={ask}>
 			<AdvancedContext.Provider value={advanced(status)}>
 				<div className="flex h-screen overflow-hidden bg-canvas">
-					<Sidebar tab={tab} onTab={setTab} status={status} account={account} />
-					<Frame title={TAB_LABELS[tab]} screen={tab}>
+					<Sidebar screen={tab} pages={pages} onGo={go} status={status} account={account} />
+					<Frame trail={trailOf(tab, pages, null)} screen={placeOf(tab, pages)}>
 						<Screen
 							tab={tab}
+							pages={pages}
 							status={status}
 							account={account}
-							onTab={setTab}
+							onTab={go}
 							onSettingsChanged={reloadStatus}
 							onAccountRetry={onAccountRetry}
 						/>
@@ -114,8 +137,15 @@ function advanced(status: Loaded<Status>): boolean {
 	return status.data.advanced;
 }
 
+// Which screen and page show, as one key: "content:refs", "leads".
+function placeOf(tab: Tab, pages: Pages): string {
+	if (!isPaged(tab)) return tab;
+	return `${tab}:${pages[tab]}`;
+}
+
 function Screen({
 	tab,
+	pages,
 	status,
 	account,
 	onTab,
@@ -123,20 +153,22 @@ function Screen({
 	onAccountRetry,
 }: {
 	tab: Tab;
+	pages: Pages;
 	status: Loaded<Status>;
 	account: AccountStanding;
-	onTab: (tab: Tab) => void;
+	onTab: (tab: Tab, page: string | null) => void;
 	onSettingsChanged: () => void;
 	onAccountRetry: () => void;
 }) {
-	if (tab === "schedules") return <Schedules status={status} />;
+	if (tab === "schedules") return <Schedules page={pages.schedules} />;
 	if (tab === "leads") return <Leads org={orgOf(account)} />;
-	if (tab === "content") return <Content />;
+	if (tab === "content") return <Content page={pages.content} />;
 	if (tab === "runs") return <Runs status={status} />;
 	if (tab === "analytics") return <Analytics />;
 	if (tab === "settings") {
 		return (
 			<Settings
+				page={pages.settings}
 				status={status}
 				onChanged={onSettingsChanged}
 				account={account}
@@ -144,5 +176,5 @@ function Screen({
 			/>
 		);
 	}
-	return <Activity status={status} onTab={onTab} />;
+	return <Activity page={pages.activity} status={status} onTab={onTab} />;
 }

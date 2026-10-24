@@ -11,19 +11,24 @@ import { count } from "@/format";
 //   Active leads (i)
 //   Of the 1,332 leads on your list today, 167 posted or commented in the last 30 days.
 //   [the chart]
+//
+// `look` is `card` on a screen of sections (Analytics), or `open` on a page about one thing (a
+// lead's), Linear-style: no box, each section after the first under a hairline.
 export function Section({
 	title,
 	help,
 	notes,
+	look = "card",
 	children,
 }: {
 	title: string;
 	help: string;
 	notes?: readonly string[];
+	look?: "card" | "open";
 	children: ReactNode;
 }) {
 	return (
-		<section className="flex flex-col gap-4 rounded-md border border-hairline bg-canvas-elevated p-5">
+		<section className={`flex flex-col gap-4 ${LOOKS[look]}`}>
 			<div>
 				<div className="flex items-center gap-1.5">
 					<h2 className="text-label-sm text-ink">{title}</h2>
@@ -36,9 +41,14 @@ export function Section({
 	);
 }
 
+const LOOKS = {
+	card: "rounded-md border border-hairline bg-canvas-elevated p-5",
+	open: "border-hairline py-8 not-first:border-t",
+};
+
 // The (i) beside a title, and on it the fine print: what counts and what is left out. A button,
 // so the keyboard reaches it too; it does nothing when pressed.
-function Notes({ notes }: { notes: readonly string[] | undefined }) {
+export function Notes({ notes }: { notes: readonly string[] | undefined }) {
 	if (notes === undefined) return null;
 	return (
 		<Tooltip label="How it's counted" points={notes}>

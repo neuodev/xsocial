@@ -1,36 +1,42 @@
-import { Button, IconButton, Skeleton, useAgent } from "@xsocial/ui";
-import { Pencil, Sparkles, Trash2 } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { GrowingText, IconButton, Skeleton, useAgent } from "@xsocial/ui";
+import { Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
+import { useState } from "react";
 
 import { api, attempt, type Lead, type Note } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { leadLabel } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 
-// What the user taught Claude about engaging with a lead, under their row: every proposal for
-// them is written to follow all of it. Each note can be edited or deleted by hand, a new one
-// added, or the whole set talked over with the Xsocial agent, which can rewrite them itself.
+// What the user taught Claude about engaging with a lead: every proposal for them is written to
+// follow all of it. Compact, for a narrow place (a lead's properties panel, under their row on
+// Leads), with no frame of its own, Linear-style: a header with ✦ to talk the notes over with
+// the Xsocial agent, which can rewrite them itself; the notes as lines, edited or deleted from
+// the buttons their hover shows; and a quiet line adding one. Editing and adding are inline:
+// Enter saves, Escape lets go.
+//
+//   Notes                                           ✦
+//   Reply in Egyptian Arabic                     ✎ 🗑   ← on hover
+//   + Add a note…
 export function LeadNotes({ lead }: { lead: Lead }) {
 	const [notes] = useCommand(() => api.leadNotes(lead.id), lead.id);
 	const ask = useAgent();
 	const name = leadLabel(lead);
 
 	return (
-		<div className="mt-3 ms-12 flex flex-col gap-3 rounded-sm bg-hairline-soft p-3">
+		<div className="flex flex-col gap-2">
 			<div className="flex items-center gap-2">
-				<p className="text-label-sm text-ink">
-					What Xsocial follows for <bdi>{name}</bdi>
-				</p>
-				<Button
-					variant="ghost"
-					className="ms-auto flex items-center gap-1.5"
-					onClick={() =>
-						ask({ draft: `Help me improve my notes about ${name}.`, proposalId: null })
-					}
-				>
-					<Sparkles aria-hidden="true" className="size-4" />
-					Improve with Xsocial
-				</Button>
+				<h3 className="text-label-sm text-ink">Notes</h3>
+				<span className="ms-auto">
+					<IconButton
+						label="Improve with Xsocial"
+						hint={`Talk your notes about ${name} over with the Xsocial agent, which can rewrite them.`}
+						size="sm"
+						icon={<Sparkles aria-hidden="true" className="size-4" />}
+						onClick={() =>
+							ask({ draft: `Help me improve my notes about ${name}.`, proposalId: null })
+						}
+					/>
+				</span>
 			</div>
 			<NoteList notes={notes} />
 			<AddNote leadId={lead.id} />
@@ -39,17 +45,17 @@ export function LeadNotes({ lead }: { lead: Lead }) {
 }
 
 function NoteList({ notes }: { notes: Loaded<Note[]> }) {
-	if (notes.state === "loading") return <Skeleton className="h-8 w-full" label="Loading notes" />;
+	if (notes.state === "loading") return <Skeleton className="h-5 w-full" label="Loading notes" />;
 	if (notes.state === "failed") return <Unavailable what="the notes" />;
 	if (notes.data.length === 0) {
 		return (
 			<p className="text-body-sm text-mute">
-				No notes yet. Add how you want to engage with them, e.g. "Reply in Egyptian Arabic".
+				How Xsocial should engage with them, e.g. "Reply in Egyptian Arabic".
 			</p>
 		);
 	}
 	return (
-		<ul className="flex flex-col gap-1">
+		<ul className="flex flex-col">
 			{notes.data.map((note) => (
 				<NoteItem key={note.id} note={note} />
 			))}
@@ -57,90 +63,82 @@ function NoteList({ notes }: { notes: Loaded<Note[]> }) {
 	);
 }
 
-// A note as text with edit and delete buttons, or, while editing, a field to rewrite it.
+// A note as a line, with edit and delete on hover, or, while editing, the line as a field.
 function NoteItem({ note }: { note: Note }) {
 	const [editing, setEditing] = useState(false);
 	if (editing) return <EditNote note={note} onDone={() => setEditing(false)} />;
 	return (
-		<li className="flex items-center gap-2">
-			<p dir="auto" className="min-w-0 flex-1 text-body-md text-ink">
+		<li className="group flex min-h-7 items-start gap-1 py-0.5">
+			<p dir="auto" className="min-w-0 flex-1 py-0.5 text-body-sm text-ink">
 				{note.text}
 			</p>
-			<IconButton
-				label="Edit this note"
-				icon={<Pencil aria-hidden="true" className="size-4" />}
-				onClick={() => setEditing(true)}
-			/>
-			<IconButton
-				label="Delete this note"
-				icon={<Trash2 aria-hidden="true" className="size-4" />}
-				onClick={() => attempt(() => api.removeNote(note.id))}
-			/>
+			<span className="flex shrink-0 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+				<IconButton
+					label="Edit this note"
+					size="sm"
+					icon={<Pencil aria-hidden="true" className="size-4" />}
+					onClick={() => setEditing(true)}
+				/>
+				<IconButton
+					label="Delete this note"
+					size="sm"
+					icon={<Trash2 aria-hidden="true" className="size-4" />}
+					onClick={() => attempt(() => api.removeNote(note.id))}
+				/>
+			</span>
 		</li>
 	);
 }
 
+// The note as a field, taking the caret: Enter saves it, Escape leaves it as it was.
 function EditNote({ note, onDone }: { note: Note; onDone: () => void }) {
 	const [text, setText] = useState(note.text);
 
-	async function save(event: FormEvent) {
-		event.preventDefault();
+	async function save() {
+		if (text.trim() === "") return;
 		if (await attempt(() => api.updateNote({ id: note.id, text }))) onDone();
 	}
 
 	return (
-		<li>
-			<form onSubmit={save} className="flex items-center gap-2">
-				<NoteField label="Edit the note" value={text} onChange={setText} />
-				<Button variant="primary" type="submit" disabled={text.trim() === ""}>
-					Save
-				</Button>
-				<Button variant="ghost" onClick={onDone}>
-					Cancel
-				</Button>
-			</form>
+		<li className="py-0.5">
+			<div className="rounded-sm border border-mute px-2 py-1">
+				<GrowingText
+					value={text}
+					onChange={setText}
+					label="Edit the note"
+					singleLine
+					focusOnMount
+					onSubmit={save}
+					onCancel={onDone}
+					className="text-body-sm text-ink"
+				/>
+			</div>
 		</li>
 	);
 }
 
+// "+ Add a note…", quiet: Enter adds what was written, Escape clears it.
 function AddNote({ leadId }: { leadId: string }) {
 	const [text, setText] = useState("");
 
-	async function add(event: FormEvent) {
-		event.preventDefault();
+	async function add() {
+		if (text.trim() === "") return;
 		if (await attempt(() => api.addNote({ leadId, text }))) setText("");
 	}
 
 	return (
-		<form onSubmit={add} className="flex items-center gap-2">
-			<NoteField label="A new note" value={text} onChange={setText} placeholder="Add a note…" />
-			<Button variant="ghost" type="submit" disabled={text.trim() === ""}>
-				Add
-			</Button>
-		</form>
-	);
-}
-
-function NoteField({
-	label,
-	value,
-	onChange,
-	placeholder,
-}: {
-	label: string;
-	value: string;
-	onChange: (value: string) => void;
-	placeholder?: string;
-}) {
-	return (
-		<input
-			aria-label={label}
-			dir="auto"
-			type="text"
-			value={value}
-			placeholder={placeholder}
-			onChange={(event) => onChange(event.currentTarget.value)}
-			className="h-8 min-w-0 flex-1 rounded-sm border border-hairline bg-canvas-elevated px-3 text-body-md text-ink placeholder:text-faint"
-		/>
+		<div className="flex items-center gap-2 text-mute">
+			<Plus aria-hidden="true" className="size-3.5 shrink-0" />
+			<GrowingText
+				value={text}
+				onChange={setText}
+				label="A new note"
+				placeholder="Add a note…"
+				singleLine
+				onSubmit={add}
+				onCancel={() => setText("")}
+				className="text-body-sm text-ink"
+			/>
+		</div>
 	);
 }

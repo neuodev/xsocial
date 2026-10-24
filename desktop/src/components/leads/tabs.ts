@@ -1,4 +1,6 @@
-import type { Band, LeadCounts, Tier } from "@/api";
+import { z } from "zod";
+
+import { BANDS, type Band, type LeadCounts, TIERS, type Tier } from "@/api";
 import { TIER_LABELS } from "@/components/runs/tiers";
 
 // The rules behind the Leads screen's tabs, kept apart from React so they are tested on their
@@ -14,13 +16,15 @@ export type Tab = { tier: Tier | null; importance: Band | null };
 
 export const ALL: Tab = { tier: null, importance: null };
 
+// The tab open, as remembered across launches (hooks/remembered.ts).
+export const TabSchema: z.ZodType<Tab> = z.strictObject({
+	tier: z.enum(TIERS).nullable(),
+	importance: z.enum(BANDS).nullable(),
+});
+
 // One tab as its pill shows it: its name, how many leads it holds (null while not counted), and
 // what opening it shows.
 export type TabData = { label: string; count: number | null; tab: Tab };
-
-const TIERS: readonly Tier[] = ["fresh", "active", "quiet", "dormant"];
-
-const BANDS: readonly Band[] = ["high", "medium", "other"];
 
 // The tiers that split into bands: their leads have posts in the last 60 days to judge. Fresh
 // and dormant leads have none, so they would all be Other.

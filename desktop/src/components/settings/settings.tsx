@@ -1,10 +1,11 @@
 import { Button, Page, Skeleton, Switch } from "@xsocial/ui";
-import { type ReactNode, useState } from "react";
+import type { ReactNode } from "react";
 
 import { type AccountStanding, api, attempt, type Connection, type Status } from "@/api";
 import { Account } from "@/components/account/account";
 import { Snippet } from "@/components/common/snippet";
 import { Unavailable } from "@/components/common/unavailable";
+import type { SettingsPage } from "@/components/navigation";
 import { Org } from "@/components/org/org";
 import { Advanced } from "@/components/settings/advanced";
 import { ClaudeCode } from "@/components/settings/agent";
@@ -18,12 +19,13 @@ import { Knowledge } from "@/components/settings/knowledge";
 import { Priority } from "@/components/settings/priority";
 import { Publishing } from "@/components/settings/publishing";
 import { Secret } from "@/components/settings/secret";
-import { Section, type Section as SectionName, SectionTabs } from "@/components/settings/sections";
+import { Section } from "@/components/settings/sections";
 import { Tags } from "@/components/settings/tags";
 import { Updates } from "@/components/settings/updates";
 import { type Loaded, useCommand } from "@/hooks/command";
 
-// The Settings screen, in tabs (sections.tsx), opening on Account:
+// The Settings screen, its pages nested under it in the sidebar (navigation.ts), opening on
+// Account the first time:
 //
 //   Account     the user's account: who is signed in, their password, their sessions
 //   Org         the org: its members, who its new leads go to, its invitations
@@ -34,21 +36,21 @@ import { type Loaded, useCommand } from "@/hooks/command";
 //   App         the window's theme, starting at login, connecting Claude Desktop, the Chrome
 //               extension, the advanced views, and the app's version and its updates
 export function Settings({
+	page: open,
 	status,
 	onChanged,
 	account,
 	onAccountRetry,
 }: {
+	page: SettingsPage;
 	status: Loaded<Status>;
 	onChanged: () => void;
 	account: AccountStanding;
 	onAccountRetry: () => void;
 }) {
 	const [knowledge] = useCommand(api.knowledge);
-	const [open, setOpen] = useState<SectionName>("account");
 	return (
-		<Page eyebrow="Preferences" title="Settings">
-			<SectionTabs open={open} onOpen={setOpen} />
+		<Page>
 			<div className="flex flex-col gap-4">
 				<Section section="account" open={open}>
 					<Account account={account} onRetry={onAccountRetry} />

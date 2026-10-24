@@ -18,6 +18,7 @@ export function Year({ calendar }: { calendar: Profile["calendar"] }) {
 	return (
 		<Section
 			title="Their year"
+			look="open"
 			help={`${activitiesText(total)} in the last year.`}
 			notes={[
 				"Each square is a day, Sunday at the top, in your time zone. The deeper the blue, the more activities they had that day, against their busiest day.",
@@ -57,6 +58,7 @@ export function Weight({ importance }: { importance: Profile["importance"] }) {
 	return (
 		<Section
 			title="How important their activities are"
+			look="open"
 			help={weightHelp(total)}
 			notes={[
 				"Claude judges each activity as it writes its suggestion, by what you described for each level in Settings.",

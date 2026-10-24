@@ -1,39 +1,33 @@
-import { Avatar, Clamped, More, Page, Pill, Skeleton } from "@xsocial/ui";
-import { useState } from "react";
+import { Avatar, Clamped, More, Page, Skeleton } from "@xsocial/ui";
 
-import { type Activity, api, type ScheduleCard, type ScheduleStatus, type Status } from "@/api";
+import { type Activity, api, type ScheduleCard, type ScheduleStatus } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
+import type { SchedulePage } from "@/components/navigation";
 import { ScheduleLine } from "@/components/schedules/line";
 import { leadLabel } from "@/format";
 import type { Loaded } from "@/hooks/command";
 import { type Pages, usePages } from "@/hooks/pages";
 
-// The views of the screen, and which schedules each lists. A cancelled schedule is in none: it
+// The pages of the screen, and which schedules each lists. A cancelled schedule is in none: it
 // never went out, and never will.
-type View = "queue" | "published" | "failed";
-
-const VIEWS: Record<View, { label: string; statuses: ScheduleStatus[]; empty: string }> = {
+const VIEWS: Record<SchedulePage, { statuses: ScheduleStatus[]; empty: string }> = {
 	queue: {
-		label: "Queue",
 		statuses: ["scheduled", "sending"],
 		empty: "Nothing waits to go out. What you approve is queued here, paced through the day.",
 	},
 	published: {
-		label: "Published",
 		statuses: ["done"],
 		empty: "Nothing published through Xsocial yet.",
 	},
-	failed: { label: "Failed", statuses: ["failed"], empty: "Nothing failed." },
+	failed: { statuses: ["failed"], empty: "Nothing failed." },
 };
 
-const ORDER: View[] = ["queue", "published", "failed"];
-
 // The Schedules screen: what Xsocial sends on LinkedIn through Publora for the user, one
-// reaction, repost or comment at a time, each with the activity it engages with. The Queue, soonest
-// due first, what was Published and what Failed, latest first, picked with pills; Queue and
-// Failed say how many they hold. Each loads a page at a time as it scrolls (hooks/pages.ts).
-export function Schedules({ status }: { status: Loaded<Status> }) {
-	const [view, setView] = useState<View>("queue");
+// reaction, repost or comment at a time, each with the activity it engages with. Its pages,
+// nested under it in the sidebar with their counts (navigation.ts): the Queue, soonest due first,
+// what was Published and what Failed, latest first. Each loads a page at a time as it scrolls
+// (hooks/pages.ts).
+export function Schedules({ page: view }: { page: SchedulePage }) {
 	const [cards, more] = usePages(
 		async (from) => {
 			const page = await api.schedules(VIEWS[view].statuses, from);
@@ -43,35 +37,10 @@ export function Schedules({ status }: { status: Loaded<Status> }) {
 		(card) => card.schedule.id,
 	);
 	return (
-		<Page eyebrow="Sent through Publora, paced" title="Schedules">
-			<div className="flex flex-wrap gap-2">
-				{ORDER.map((item) => (
-					<Pill
-						key={item}
-						label={VIEWS[item].label}
-						active={item === view}
-						count={countOf(item, status)}
-						onClick={() => setView(item)}
-					/>
-				))}
-			</div>
+		<Page>
 			<List cards={cards} empty={VIEWS[view].empty} onMore={more} />
 		</Page>
 	);
-}
-
-// How many schedules a pill holds, for the ones the app's status counts; none while it loads.
-//
-// | view        | app status                  | count     |
-// | ----------- | --------------------------- | --------- |
-// | `queue`     | `{ queued: 3, failed: 1 }`  | 3         |
-// | `failed`    | `{ queued: 3, failed: 1 }`  | 1         |
-// | `published` | any                         | undefined |
-function countOf(view: View, status: Loaded<Status>): number | undefined {
-	if (status.state !== "ready") return undefined;
-	if (view === "queue") return status.data.queued;
-	if (view === "failed") return status.data.failed;
-	return undefined;
 }
 
 function List({

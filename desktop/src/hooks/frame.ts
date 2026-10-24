@@ -1,14 +1,48 @@
-import { createContext, useContext } from "react";
+import { useLatest } from "@xsocial/ui";
+import { createContext, useContext, useEffect } from "react";
+
+// What a screen names as open in it, at the end of the panel's path, and how to go back from it
+// to the screen, which the steps before it in the path do when pressed: a lead's page, "Leads ›
+// Jane Doe", back to the list.
+export type Detail = { name: string; onBack: () => void };
 
 // The window's panel, where each screen shows (components/frame.tsx), for what lives in it:
 // `panel`, which a side peek opens in, over the screen and within its rounded edges; `scroller`,
-// which scrolls the screen (the window itself never scrolls). Each null until it mounts.
-export type Frame = { panel: HTMLElement | null; scroller: HTMLElement | null };
+// which scrolls the screen (the window itself never scrolls), each null until it mounts;
+// `actions`, the bar's right end, where a screen puts what it does (Runs' Run now), through
+// `BarActions` (components/frame.tsx); and `name`, which names what is open on the screen at the
+// end of the path (`useDetail`), null for nothing.
+export type Frame = {
+	panel: HTMLElement | null;
+	scroller: HTMLElement | null;
+	actions: HTMLElement | null;
+	name: (detail: Detail | null) => void;
+};
 
-export const FrameContext = createContext<Frame>({ panel: null, scroller: null });
+export const FrameContext = createContext<Frame>({
+	panel: null,
+	scroller: null,
+	actions: null,
+	name: () => undefined,
+});
 
 // The panel, for any component on a screen, however deep: an idea's side peek, the leads list
 // coming back to where it was scrolled.
 export function useFrame(): Frame {
 	return useContext(FrameContext);
+}
+
+// Names `detail` at the end of the panel's path while the component calling it shows, the steps
+// before it going back with `onBack`: a lead's page, by the lead's name. Taken off as it goes.
+//
+//   useDetail(profile.name, onBack);   // the bar: Leads › Jane Doe, "Leads" going back
+export function useDetail(detail: string | null, onBack: () => void) {
+	const { name } = useFrame();
+	// The latest `onBack`, so a new one each render doesn't name the detail again, forever.
+	const back = useLatest(onBack);
+	useEffect(() => {
+		if (detail === null) name(null);
+		else name({ name: detail, onBack: () => back.current() });
+		return () => name(null);
+	}, [name, detail, back]);
 }

@@ -35,6 +35,7 @@ export function BudgetCoverage() {
 	return (
 		<Section
 			title="Budget coverage"
+			look="open"
 			help="How far each run's budget got through your leads, tier by tier, and the budget per run that would check each tier in full."
 			notes={[
 				"A run checks the tiers in this order: fresh (never checked), active (posted in the last 14 days), quiet (15 to 60 days ago), dormant (longer, or never). A budget covers a tier only once it covers every tier before it.",

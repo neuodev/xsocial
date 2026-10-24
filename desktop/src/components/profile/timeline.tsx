@@ -26,6 +26,7 @@ export function Timeline({ leadId }: { leadId: string }) {
 	return (
 		<Section
 			title="Activities"
+			look="open"
 			help="The latest first, each with your engagements and the responses to them."
 		>
 			<Cards cards={cards} onMore={more} />
