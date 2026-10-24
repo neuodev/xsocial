@@ -113,13 +113,15 @@ function OpenPost({ post }: { post: PostMetrics }) {
 }
 
 // The channel's name as the org's channels give it; its id for one since removed from Publora.
-function nameOf(id: string, channels: Channel[]): string {
+// Insights names its best times' channels by it too.
+export function nameOf(id: string, channels: Channel[]): string {
 	const channel = channels.find((each) => each.platformId === id);
 	if (channel === undefined) return id;
 	return connectionName(channel);
 }
 
-function pictureOf(id: string, channels: Channel[]): string | null {
+// The channel's picture; none for one since removed, or without one.
+export function pictureOf(id: string, channels: Channel[]): string | null {
 	const channel = channels.find((each) => each.platformId === id);
 	if (channel === undefined) return null;
 	return channel.profileImageUrl;

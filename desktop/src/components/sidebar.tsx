@@ -26,6 +26,7 @@ import {
 	Settings,
 	Sparkles,
 	SquarePen,
+	TrendingUp,
 	UserRound,
 	Users,
 } from "lucide-react";
@@ -126,6 +127,7 @@ const PAGE_ICONS: Record<ActivityPage | SchedulePage | ContentPage | SettingsPag
 	feed: Rss,
 	queue: ListOrdered,
 	published: CircleCheck,
+	insights: TrendingUp,
 	failed: CircleAlert,
 	ideas: Lightbulb,
 	drafts: FilePen,
