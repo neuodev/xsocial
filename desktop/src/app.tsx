@@ -91,15 +91,17 @@ function BackedUp({
 }
 
 // The app, Linear-style: the sidebar, and beside it the screen picked in it, in its panel
-// (frame.tsx), over a 40px strip at the window's foot; and the Xsocial agent's panel, which any
-// screen but the Agent screen can open (`useAgent`, @xsocial/ui), showing the same chat as that
-// screen, its button ("↖ Agent") at the strip's right end.
+// (frame.tsx), over a 36px strip at the window's foot (its 28px button 4px under the panel); and the Xsocial agent's panel, which any
+// screen can open (`useAgent`, @xsocial/ui), showing the same chat as the Agent screen, its badge
+// ("↖ Agent") at the strip's right end on every screen, its edge in line with the panel's.
 //
 //   ┌ sidebar ┐ ┌──────────────────────────────┐
 //   │         │ │ the screen                   │
 //   │         │ └──────────────────────────────┘
-//   └─────────┘                        ↖ Agent The window itself never scrolls; the screen does, in its panel. Where the monitor
-// stands is loaded once here, since the sidebar and several screens show it. Where the window is
+//   └─────────┘                      (↖ Agent)
+//
+// The window itself never scrolls; the screen does, in its panel. Where the monitor stands is
+// loaded once here, since the sidebar and several screens show it. Where the window is
 // (the screen, and the page open in each screen made of pages, navigation.ts) is remembered, so
 // the app reopens on it (hooks/remembered.ts).
 function Workspace({
@@ -148,8 +150,8 @@ function Workspace({
 								onAccountRetry={onAccountRetry}
 							/>
 						</Frame>
-						<footer className="flex h-10 shrink-0 items-center justify-end pe-2">
-							<Floating tab={tab} state={agent} onChange={setAgent} />
+						<footer className="flex h-9 shrink-0 items-center justify-end pe-2">
+							<AgentPanel source={SOURCE} state={agent} onChange={setAgent} />
 						</footer>
 					</div>
 				</div>
@@ -168,20 +170,6 @@ function advanced(status: Loaded<Status>): boolean {
 function placeOf(tab: Tab, pages: Pages): string {
 	if (!isPaged(tab)) return tab;
 	return `${tab}:${pages[tab]}`;
-}
-
-// The agent's panel, floating over every screen but the Agent screen, which is the agent already.
-function Floating({
-	tab,
-	state,
-	onChange,
-}: {
-	tab: Tab;
-	state: AgentState;
-	onChange: (state: AgentState) => void;
-}) {
-	if (tab === "agent") return null;
-	return <AgentPanel source={SOURCE} state={state} onChange={onChange} />;
 }
 
 function Screen({

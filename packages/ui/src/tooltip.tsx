@@ -29,6 +29,14 @@ const card = cva(
 //          └──────────────────┬──────────────────┘
 //                            (i)
 //
+// With `keys`, the shortcut that does the same follows the label on its line, Linear-style, a
+// keycap each:
+//
+//          ┌──────────────────────────┐
+//          │ Ask Xsocial   [⌘] [J]    │
+//          └────────────┬─────────────┘
+//                   (↖ Agent)
+//
 // Base UI runs the behaviour: the delay, the position (flipped when there is no room above),
 // and the `aria-describedby` that reads it to screen readers. `children` is the one element it
 // describes, such as a button, which receives the trigger's props.
@@ -36,11 +44,13 @@ export function Tooltip({
 	label,
 	hint,
 	points,
+	keys,
 	children,
 }: {
 	label: string;
 	hint?: string;
 	points?: readonly string[];
+	keys?: readonly string[];
 	children: ReactElement;
 }) {
 	return (
@@ -49,13 +59,34 @@ export function Tooltip({
 			<Base.Portal>
 				<Base.Positioner sideOffset={8} className="z-50">
 					<Base.Popup className={card({ list: points !== undefined })}>
-						<p className="text-label-sm">{label}</p>
+						<p className="flex items-center gap-3 text-label-sm">
+							{label}
+							<Keys keys={keys} />
+						</p>
 						<Hint hint={hint} />
 						<Points points={points} />
 					</Base.Popup>
 				</Base.Positioner>
 			</Base.Portal>
 		</Base.Root>
+	);
+}
+
+// A shortcut's keys, each a keycap: a hairline box round it, in the muted grey, at least as wide
+// as it is tall (20px), so "J" and "⌘" are square and "Ctrl" grows. Nothing without a shortcut.
+function Keys({ keys }: { keys: readonly string[] | undefined }) {
+	if (keys === undefined) return null;
+	return (
+		<span className="flex items-center gap-1">
+			{keys.map((key) => (
+				<kbd
+					key={key}
+					className="flex h-5 min-w-5 items-center justify-center rounded-sm border border-hairline px-1 font-sans text-body-sm text-mute"
+				>
+					{key}
+				</kbd>
+			))}
+		</span>
 	);
 }
 

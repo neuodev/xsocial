@@ -48,13 +48,13 @@ export function useToasts(): Toast[] {
 }
 
 // The toasts, stacked at the bottom right over every screen, above the strip at the app's foot
-// that holds the agent's button (`AgentPanel`, 40px tall): 40 + 16 = 56px up.
+// that holds the agent's button (`AgentPanel`, 36px tall): 36 + 16 = 52px up.
 export function Toasts() {
 	const toasts = useToasts();
 	return (
 		<div
 			aria-live="assertive"
-			className="pointer-events-none fixed end-6 bottom-14 z-50 flex w-96 max-w-[calc(100%-3rem)] flex-col gap-2"
+			className="pointer-events-none fixed end-6 bottom-13 z-50 flex w-96 max-w-[calc(100%-3rem)] flex-col gap-2"
 		>
 			{toasts.map((item) => (
 				<ToastCard key={item.id} toast={item} />

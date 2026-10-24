@@ -1,4 +1,4 @@
-import { Button, Logo, Tooltip } from "@xsocial/ui";
+import { AgentIcon, Button, Logo, Tooltip } from "@xsocial/ui";
 import {
 	AppWindow,
 	Bookmark,
@@ -16,7 +16,6 @@ import {
 	ListOrdered,
 	ListTodo,
 	type LucideIcon,
-	MousePointer2,
 	PenLine,
 	Radar,
 	RadioTower,
@@ -53,9 +52,8 @@ export { TAB_LABELS, TABS, type Tab };
 // The screens listed at the sidebar's top, in order, Settings last among them.
 const SCREENS = TABS;
 
-// Agent's is the agent's mark (`AgentIcon`, @xsocial/ui): a pointer, as in Xhire's sidebar.
-const TAB_ICONS: Record<Tab, LucideIcon> = {
-	agent: MousePointer2,
+// Each screen's icon but Agent's, which is the agent's own mark (`TabIcon`).
+const TAB_ICONS: Record<Exclude<Tab, "agent">, LucideIcon> = {
 	activity: Inbox,
 	schedules: CalendarClock,
 	leads: Users,
@@ -366,7 +364,6 @@ function TabLink({
 	// Selected one grey step darker than hovered, so the two never look alike.
 	const color = active ? "bg-hairline text-ink" : "text-body hover:bg-hairline-soft hover:text-ink";
 	const current = active ? "page" : undefined;
-	const Icon = TAB_ICONS[tab];
 	return (
 		<button
 			type="button"
@@ -374,11 +371,19 @@ function TabLink({
 			className={`flex h-8 cursor-pointer items-center gap-2 rounded-sm px-2 text-label-sm transition-colors ${color}`}
 			onClick={() => onTab(tab)}
 		>
-			<Icon aria-hidden="true" className="size-4 shrink-0" />
+			<TabIcon tab={tab} />
 			<span className="min-w-0 flex-1 truncate text-start">{TAB_LABELS[tab]}</span>
 			<Count count={count} />
 		</button>
 	);
+}
+
+// A screen's icon, 16px: Agent's the agent's own mark (@xsocial/ui), the same pointer as on its
+// button, the others lucide's.
+function TabIcon({ tab }: { tab: Tab }) {
+	if (tab === "agent") return <AgentIcon className="size-4" />;
+	const Icon = TAB_ICONS[tab];
+	return <Icon aria-hidden="true" className="size-4 shrink-0" />;
 }
 
 // "12", or "99+" past 99, read to screen readers as "12 new". On the accent blue DESIGN.md keeps
