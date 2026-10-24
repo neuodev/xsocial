@@ -3,37 +3,57 @@ import { ArrowDown, ArrowUp, X } from "lucide-react";
 
 import { api, attempt, type Tag } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
-import { Card } from "@/components/settings/card";
+import { Block, Group } from "@/components/settings/card";
 import { type Loaded, useCommand } from "@/hooks/command";
 
 // The tags ranked by how much the user cares about the posts that carry them. Runs check first
 // the leads whose recent posts carry the highest-ranked tag, after how active a lead is, whose
 // turn it is and its posts' importance (src-tauri/src/priority.rs). The ranked tags are listed in
 // order, each movable up and down or taken out; the others below, each added at the bottom with
-// a click.
+// a click. The ranking is one block of the group, the tags not ranked another.
 //
 //   Priority tags
-//   1  Funding                 ↑ ↓ ✕
-//   2  Hiring                  ↑ ↓ ✕
-//   Not ranked: (Event) (Job post)
+//   Runs check first the leads whose recent posts carry the tag at the top, …
+//   ┌──────────────────────────────────────────────────────────────┐
+//   │ 1  Funding                                          ↑ ↓ ✕    │
+//   │ 2  Hiring                                           ↑ ↓ ✕    │
+//   ├──────────────────────────────────────────────────────────────┤
+//   │ Not ranked                                                    │
+//   │ (Event) (Job post)                                            │
+//   └──────────────────────────────────────────────────────────────┘
 export function Priority() {
 	const [tags] = useCommand(api.tags);
 	return (
-		<Card
+		<Group
 			title="Priority tags"
 			help="Runs check first the leads whose recent posts carry the tag at the top, then the next. It sorts leads equally active, equally due and with equally important posts, so it decides who is checked when the budget runs short."
 		>
 			<Body tags={tags} />
-		</Card>
+		</Group>
 	);
 }
 
 function Body({ tags }: { tags: Loaded<Tag[]> }) {
-	if (tags.state === "loading")
-		return <Skeleton className="h-16 w-full" label="Loading the tags" />;
-	if (tags.state === "failed") return <Unavailable what="the tags" />;
+	if (tags.state === "loading") {
+		return (
+			<Block>
+				<Skeleton className="h-16 w-full" label="Loading the tags" />
+			</Block>
+		);
+	}
+	if (tags.state === "failed") {
+		return (
+			<Block>
+				<Unavailable what="the tags" />
+			</Block>
+		);
+	}
 	if (tags.data.length === 0) {
-		return <p className="text-body-sm text-mute">Add a tag above to rank it here.</p>;
+		return (
+			<Block>
+				<p className="text-body-sm text-mute">Add a tag above to rank it here.</p>
+			</Block>
+		);
 	}
 	const order = ranked(tags.data).map((tag) => tag.id);
 	return (
@@ -44,21 +64,25 @@ function Body({ tags }: { tags: Loaded<Tag[]> }) {
 	);
 }
 
-// The ranked tags, the highest first; nothing to say when none is ranked.
+// The ranked tags, the highest first; a line saying so when none is ranked.
 function Ranked({ tags, order }: { tags: Tag[]; order: string[] }) {
 	if (tags.length === 0) {
 		return (
-			<p className="text-body-sm text-mute">
-				No tag ranked yet: runs order leads without them. Rank one below.
-			</p>
+			<Block>
+				<p className="text-body-sm text-mute">
+					No tag ranked yet: runs order leads without them. Rank one below.
+				</p>
+			</Block>
 		);
 	}
 	return (
-		<ol className="flex flex-col gap-2">
-			{tags.map((tag, place) => (
-				<RankedTag key={tag.id} tag={tag} place={place} order={order} />
-			))}
-		</ol>
+		<Block>
+			<ol className="flex flex-col gap-2">
+				{tags.map((tag, place) => (
+					<RankedTag key={tag.id} tag={tag} place={place} order={order} />
+				))}
+			</ol>
+		</Block>
 	);
 }
 
@@ -95,17 +119,18 @@ function RankedTag({ tag, place, order }: { tag: Tag; place: number; order: stri
 function Unranked({ tags, order }: { tags: Tag[]; order: string[] }) {
 	if (tags.length === 0) return null;
 	return (
-		<div className="flex flex-wrap items-center gap-2 border-hairline-soft border-t pt-3">
-			<span className="text-body-sm text-mute">Not ranked:</span>
-			{tags.map((tag) => (
-				<Pill
-					key={tag.id}
-					label={tag.name}
-					active={false}
-					onClick={() => rank([...order, tag.id])}
-				/>
-			))}
-		</div>
+		<Block label="Not ranked" help="Press one to rank it at the bottom.">
+			<div className="flex flex-wrap items-center gap-2">
+				{tags.map((tag) => (
+					<Pill
+						key={tag.id}
+						label={tag.name}
+						active={false}
+						onClick={() => rank([...order, tag.id])}
+					/>
+				))}
+			</div>
+		</Block>
 	);
 }
 

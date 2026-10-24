@@ -11,40 +11,63 @@ import {
 	type Link,
 } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
-import { Card } from "@/components/settings/card";
+import { Block, Group } from "@/components/settings/card";
 import { ago, fileSize, plural } from "@/format";
 import type { Loaded } from "@/hooks/command";
 
 // What the AI engine searches and reads about the user while it writes for them: their own
 // folders, read where they are and never changed; files uploaded into Xsocial; and links, each
-// page saved once. Text files and PDFs.
+// page saved once. Text files and PDFs. One group, each kind a block of it, its button beside its
+// name.
+//
+//   What Xsocial knows about you
+//   Your bio, talks, articles and notes, which Xsocial searches while it writes for you, …
+//   ┌──────────────────────────────────────────────────────────────┐
+//   │ Your folders                                   (Add folder)  │
+//   │ ┌ 📁 About me · /Users/jane/Notes/About me · 12 files    × ┐  │
+//   ├──────────────────────────────────────────────────────────────┤
+//   │ Uploaded files                               (Upload files)  │
+//   ├──────────────────────────────────────────────────────────────┤
+//   │ Links                                                         │
+//   │ [https://jane.example/about                    ] (Add link)   │
+//   └──────────────────────────────────────────────────────────────┘
 export function Knowledge({ knowledge }: { knowledge: Loaded<KnowledgeData> }) {
 	return (
-		<Card
+		<Group
 			title="What Xsocial knows about you"
 			help="Your bio, talks, articles and notes, which Xsocial searches while it writes for you, to sound like you and mention what you have really done. It reads text files and PDFs. Your folders are only read, never changed."
 		>
 			<KnowledgeBody knowledge={knowledge} />
-		</Card>
+		</Group>
 	);
 }
 
 function KnowledgeBody({ knowledge }: { knowledge: Loaded<KnowledgeData> }) {
 	if (knowledge.state === "loading") {
-		return <Skeleton className="h-48 w-full" label="Loading what Xsocial knows about you" />;
+		return (
+			<Block>
+				<Skeleton className="h-48 w-full" label="Loading what Xsocial knows about you" />
+			</Block>
+		);
 	}
-	if (knowledge.state === "failed") return <Unavailable what="what Xsocial knows about you" />;
+	if (knowledge.state === "failed") {
+		return (
+			<Block>
+				<Unavailable what="what Xsocial knows about you" />
+			</Block>
+		);
+	}
 	return (
-		<div className="flex flex-col gap-5">
+		<>
 			<Folders folders={knowledge.data.folders} />
 			<Files files={knowledge.data.files} />
 			<Links links={knowledge.data.links} />
-		</div>
+		</>
 	);
 }
 
-// A part of the card: its name with its action beside it, then its list.
-function Group({
+// One kind of knowledge, a block of the group: its name with its action beside it, then its list.
+function Part({
 	title,
 	action,
 	children,
@@ -54,7 +77,7 @@ function Group({
 	children: ReactNode;
 }) {
 	return (
-		<div className="flex flex-col gap-2">
+		<div className="flex flex-col gap-3 px-4 py-3">
 			<div className="flex items-center justify-between gap-3">
 				<h3 className="text-label-sm text-ink">{title}</h3>
 				{action}
@@ -100,7 +123,7 @@ const ICON = "size-4";
 
 function Folders({ folders }: { folders: Folder[] }) {
 	return (
-		<Group
+		<Part
 			title="Your folders"
 			action={
 				<Button variant="ghost" onClick={() => attempt(api.chooseFolder)}>
@@ -113,7 +136,7 @@ function Folders({ folders }: { folders: Folder[] }) {
 					<FolderRow key={folder.id} folder={folder} />
 				))}
 			</Rows>
-		</Group>
+		</Part>
 	);
 }
 
@@ -158,7 +181,7 @@ function FolderDetail({ folder }: { folder: Folder }) {
 
 function Files({ files }: { files: KnowledgeFile[] }) {
 	return (
-		<Group
+		<Part
 			title="Uploaded files"
 			action={
 				<Button variant="ghost" onClick={() => attempt(api.chooseFiles)}>
@@ -171,7 +194,7 @@ function Files({ files }: { files: KnowledgeFile[] }) {
 					<FileRow key={file.name} file={file} />
 				))}
 			</Rows>
-		</Group>
+		</Part>
 	);
 }
 
@@ -194,14 +217,14 @@ function FileRow({ file }: { file: KnowledgeFile }) {
 
 function Links({ links }: { links: Link[] }) {
 	return (
-		<Group title="Links" action={null}>
+		<Part title="Links" action={null}>
 			<Rows empty="No link yet: add your website, an interview or a talk's page.">
 				{links.map((link) => (
 					<LinkRow key={link.id} link={link} />
 				))}
 			</Rows>
 			<AddLink />
-		</Group>
+		</Part>
 	);
 }
 

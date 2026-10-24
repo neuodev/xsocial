@@ -1,7 +1,7 @@
 import { Pill } from "@xsocial/ui";
 import { useState } from "react";
 
-import { Card } from "@/components/settings/card";
+import { Group, Row } from "@/components/settings/card";
 import { MAX, MIN, PRESETS, setSize, useSize } from "@/size";
 import { setTheme, THEMES, type Theme, useTheme } from "@/theme";
 
@@ -11,17 +11,26 @@ const LABELS: Record<Theme, string> = {
 	dark: "Dark",
 };
 
-// How the window looks: its theme, and the size of its text. Each choice applies at once and
-// holds for the next launch.
+// How the window looks, as the Interface group: its theme, and the size of its text, each a row
+// with its pills on the right. Each choice applies at once and holds for the next launch.
+//
+//   Interface
+//   ┌──────────────────────────────────────────────────────────────┐
+//   │ Theme                               (System) (Light) (Dark)  │
+//   │ Light, dark, or the same as your computer.                    │
+//   ├──────────────────────────────────────────────────────────────┤
+//   │ Text size                          (14) (16) (18) (Custom)   │
+//   └──────────────────────────────────────────────────────────────┘
 export function Appearance() {
 	return (
-		<Card
-			title="Appearance"
-			help="Light, dark, or the same as your computer; and how big the text is."
-		>
-			<Themes />
-			<TextSize />
-		</Card>
+		<Group title="Interface">
+			<Row label="Theme" help="Light, dark, or the same as your computer.">
+				<Themes />
+			</Row>
+			<Row label="Text size" help="How big the window's text is, in pixels.">
+				<TextSize />
+			</Row>
+		</Group>
 	);
 }
 
@@ -56,8 +65,8 @@ function TextSize() {
 	}
 
 	return (
-		<fieldset className="flex flex-wrap items-center gap-2">
-			<legend className="mb-2 text-body-sm text-mute">Text size</legend>
+		<fieldset className="flex flex-wrap items-center justify-end gap-2">
+			<legend className="sr-only">Text size</legend>
 			{PRESETS.map((preset) => (
 				<Pill
 					key={preset}

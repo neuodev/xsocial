@@ -3,6 +3,7 @@ import { UserMinus } from "lucide-react";
 
 import { api, attempt, type Member, ORG_ROLES, type Org, type OrgRole } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
+import { Block, Group } from "@/components/settings/card";
 import { date } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 
@@ -10,21 +11,25 @@ export const ROLE_LABELS: Record<OrgRole, string> = { admin: "Admin", member: "M
 
 export const ROLE_OPTIONS = ORG_ROLES.map((role) => ({ value: role, label: ROLE_LABELS[role] }));
 
-// The org's members, each with their role. An admin can change anyone's role and remove anyone
-// but themselves; anyone can leave. The server refuses whatever would leave the org without an
-// admin, with a toast saying so.
+// The org's members, a group of their own, each with their role. An admin can change anyone's
+// role and remove anyone but themselves; anyone can leave. The server refuses whatever would
+// leave the org without an admin, with a toast saying so.
 //
-//   (JA) jane@acme.com  You              (Admin ▾)  (Leave)
-//        Joined Oct 10, 2026, 8:00 AM
-//   (OM) omar@acme.com                   (Member ▾)   ⊖
-//        Joined Oct 12, 2026, 9:30 AM
+//   Members
+//   ┌──────────────────────────────────────────────────────────┐
+//   │ (JA) jane@acme.com  You              (Admin ▾)  (Leave)  │
+//   │      Joined Oct 10, 2026, 8:00 AM                        │
+//   │ (OM) omar@acme.com                   (Member ▾)   ⊖      │
+//   │      Joined Oct 12, 2026, 9:30 AM                        │
+//   └──────────────────────────────────────────────────────────┘
 export function Members({ org, userId }: { org: Org; userId: string }) {
 	const [members] = useCommand(() => api.orgMembers(org.id), org.id);
 	return (
-		<div className="flex flex-col gap-2 border-hairline-soft border-t pt-3">
-			<p className="text-label-sm text-ink">Members</p>
-			<MemberList members={members} org={org} userId={userId} />
-		</div>
+		<Group title="Members" help="Who works in the org, and what each may do.">
+			<Block>
+				<MemberList members={members} org={org} userId={userId} />
+			</Block>
+		</Group>
 	);
 }
 

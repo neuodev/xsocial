@@ -48,8 +48,8 @@ import type { Loaded } from "@/hooks/command";
 
 export { TAB_LABELS, TABS, type Tab };
 
-// The screens listed at the sidebar's top, in order; Settings sits apart, at its foot.
-const SCREENS = TABS.filter((tab) => tab !== "settings");
+// The screens listed at the sidebar's top, in order, Settings last among them.
+const SCREENS = TABS;
 
 const TAB_ICONS: Record<Tab, LucideIcon> = {
 	activity: Inbox,
@@ -78,8 +78,8 @@ const TAB_ICONS: Record<Tab, LucideIcon> = {
 //   ▢ Content
 //   ▢ Runs
 //   ▢ Analytics
-//
 //   ▢ Settings
+//
 //   (↻ Update to 1.7.0)
 //   (Acme ▾)
 //
@@ -108,9 +108,6 @@ export function Sidebar({
 				))}
 			</nav>
 			<div className="mt-auto flex flex-col gap-2">
-				<nav aria-label="Settings" className="flex flex-col gap-px">
-					<Screen tab="settings" open={screen} pages={pages} status={status} onGo={onGo} />
-				</nav>
 				<UpdateNow status={status} />
 				<OrgSwitcher account={account} />
 			</div>

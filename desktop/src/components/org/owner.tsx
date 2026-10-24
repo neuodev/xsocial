@@ -1,6 +1,7 @@
 import { Menu, Skeleton } from "@xsocial/ui";
 
 import { api, attempt, type Member, type Org, type Status } from "@/api";
+import { Row } from "@/components/settings/card";
 import { type Loaded, useCommand } from "@/hooks/command";
 
 // The option that gives each new lead to whoever adds it, as no member is named.
@@ -13,11 +14,12 @@ function optionOf(owner: string | null): string {
 }
 
 // Who the org's new leads go to, whoever adds them (the Chrome extension's auto-add too): one
-// member, or each to whoever adds it. An admin picks; a member sees it. Leads already on the list
-// keep their owner; an admin gives them to another on the Leads screen.
+// member, or each to whoever adds it, a row of the Org group (org.tsx). An admin picks; a member
+// sees it. Leads already on the list keep their owner; an admin gives them to another on the
+// Leads screen.
 //
-//   New leads go to                                     (omar@acme.com ▾)
-//   Whoever adds a lead owns it, unless a member is named here.
+//   │ New leads go to                          (omar@acme.com ▾) │
+//   │ Whoever adds a lead owns it, unless a member is named here.  │
 export function DefaultOwner({
 	org,
 	status,
@@ -29,16 +31,12 @@ export function DefaultOwner({
 }) {
 	const [members] = useCommand(() => api.orgMembers(org.id), org.id);
 	return (
-		<div className="flex flex-col gap-2 border-hairline-soft border-t pt-3">
-			<div className="flex items-center justify-between gap-3">
-				<p className="text-label-sm text-ink">New leads go to</p>
-				<Choice org={org} status={status} members={members} onChanged={onChanged} />
-			</div>
-			<p className="text-body-sm text-mute">
-				Whoever adds a lead owns it, unless a member is named here. A lead's owner reviews its
-				activity, and their Claude writes its proposals.
-			</p>
-		</div>
+		<Row
+			label="New leads go to"
+			help="Whoever adds a lead owns it, unless a member is named here. A lead's owner reviews its activity, and their Claude writes its proposals."
+		>
+			<Choice org={org} status={status} members={members} onChanged={onChanged} />
+		</Row>
 	);
 }
 
