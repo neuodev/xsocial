@@ -69,7 +69,7 @@ const WALKED: usize = 10_000;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Some sites turn away anything that does not say it is a browser.
-const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 \
+pub(crate) const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 \
                           (KHTML, like Gecko) Version/18.0 Safari/605.1.15 Xsocial";
 
 /// Why something about the knowledge could not be done, in words for the user.
@@ -840,7 +840,7 @@ async fn fetch(url: &str) -> Result<Page, Error> {
 /// | `https://www.linkedin.com/authwall?trk=…`         | yes      |
 /// | `https://site.example/login?next=/about`          | yes      |
 /// | `https://site.example/about`                      | no       |
-fn signs_in(url: &url::Url) -> bool {
+pub(crate) fn signs_in(url: &url::Url) -> bool {
     let path = url.path().to_ascii_lowercase();
     ["authwall", "login", "signin", "sign-in"]
         .iter()
@@ -911,7 +911,7 @@ pub fn read_page(url: &str, content_type: &str, body: Vec<u8>) -> Result<Page, E
 }
 
 // A page's text as Markdown, leaving out what is not its content.
-fn markdown(html: &str) -> Result<String, Error> {
+pub(crate) fn markdown(html: &str) -> Result<String, Error> {
     htmd::HtmlToMarkdown::builder()
         .skip_tags(vec![
             "head", "script", "style", "noscript", "svg", "iframe", "nav", "footer", "form",

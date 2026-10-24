@@ -44,7 +44,7 @@ export { type CursorPage, type Pages, usePages } from "@/pages";
 export { SidePeek } from "@/peek";
 export { Pill } from "@/pill";
 export { Popover } from "@/popover";
-export { countsLine, PostCard } from "@/post";
+export { countsLine, PostCard, type ShownPost } from "@/post";
 export { REACTION_LOOKS } from "@/reaction";
 export { type Option, Select } from "@/select";
 export { Sentinel } from "@/sentinel";

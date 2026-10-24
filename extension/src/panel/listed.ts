@@ -83,6 +83,15 @@ function fresher(kept: Post, read: Post): Post {
 	};
 }
 
+// Refs by the URN of the post each is: those the panel asks about and saves are all posts; a ref
+// with none (a link, a text) is no post on a page, and left out.
+export function byUrn(refs: Ref[]): [string, Ref][] {
+	return refs.flatMap((ref): [string, Ref][] => {
+		if (ref.urn === null) return [];
+		return [[ref.urn, ref]];
+	});
+}
+
 // The page of posts in tab `tabId`: read now and every REREAD_MS after, its posts gathered as the
 // user scrolls (`gathered`), and the app asked which of them are refs each time new ones show.
 // Asks nothing of an app that does not work with this extension's version. `save` saves one as
@@ -96,7 +105,7 @@ export function useListed(tabId: number) {
 
 	// Keeps these refs, each replacing what was known of it.
 	const keep = useCallback((refs: Ref[]) => {
-		setSaved((before) => new Map([...before, ...refs.map((ref): [string, Ref] => [ref.urn, ref])]));
+		setSaved((before) => new Map([...before, ...byUrn(refs)]));
 	}, []);
 
 	const retry = useCallback(() => {

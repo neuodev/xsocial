@@ -46,6 +46,7 @@ mod search;
 mod sources;
 mod state;
 mod transcript;
+mod unfurl;
 mod updates;
 mod vault;
 mod writer;
@@ -194,9 +195,12 @@ pub fn run() {
             commands::assets::add_asset_url,
             commands::assets::update_asset,
             commands::assets::remove_asset,
-            commands::refs,
-            commands::set_ref_note,
-            commands::remove_ref,
+            commands::refs::refs,
+            commands::refs::add_refs,
+            commands::refs::read_ref,
+            commands::refs::set_ref_note,
+            commands::refs::tag_ref,
+            commands::refs::remove_ref,
             commands::feed,
             commands::count_feed,
             commands::status,

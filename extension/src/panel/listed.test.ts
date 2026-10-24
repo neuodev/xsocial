@@ -1,7 +1,7 @@
-import type { Post } from "@xsocial/common";
+import type { Post, Ref } from "@xsocial/common";
 import { describe, expect, it } from "vitest";
 
-import { gathered, tally } from "@/panel/listed";
+import { byUrn, gathered, tally } from "@/panel/listed";
 
 function post(urn: string, changes: Partial<Post> = {}): Post {
 	return {
@@ -69,5 +69,35 @@ describe("gathered", () => {
 		expect(now?.media).toEqual(kept.media);
 		expect(now?.counts).toEqual({ reactions: 9, comments: 2, reposts: 1 });
 		expect(now?.posted).toEqual(kept.posted);
+	});
+});
+
+describe("byUrn", () => {
+	it("keys the refs that are posts by their URN, and leaves out any that isn't", () => {
+		const saved = (id: string, urn: string | null): Ref => ({
+			id,
+			kind: urn === null ? "text" : "linkedin-post",
+			urn,
+			url: null,
+			author: { name: null, url: null, pictureUrl: null, headline: null },
+			context: null,
+			text: "Hire slowly.",
+			media: [],
+			counts: { reactions: null, comments: null, reposts: null },
+			posted: null,
+			title: null,
+			site: null,
+			imageUrl: null,
+			pageLength: null,
+			pageUrl: null,
+			activityId: null,
+			note: null,
+			tags: [],
+			savedBy: "jane",
+			createdAt: 1,
+			updatedAt: 1,
+		});
+		const post = saved("a", "urn:li:activity:1");
+		expect(byUrn([post, saved("b", null)])).toEqual([["urn:li:activity:1", post]]);
 	});
 });

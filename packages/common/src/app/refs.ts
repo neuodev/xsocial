@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 // What a post shows besides its text, as the page showed it, by its kind; mirrors `Media` in
-// src-tauri/src/models/refs.rs (not an activity's `Media`, read from Apify in another shape).
+// packages/core/src/refs.rs (not an activity's `Media`, read from Apify in another shape).
 // LinkedIn's image links stop working after a few weeks, so an old ref's images may no longer
 // load.
 //
@@ -16,7 +16,7 @@ export const RefMediaSchema = z.discriminatedUnion("kind", [
 export type RefMedia = z.infer<typeof RefMediaSchema>;
 
 // A LinkedIn post as a page shows it, to save as a ref; mirrors `Post` in
-// src-tauri/src/models/refs.rs. Counts are null where the page showed none (LinkedIn hides a
+// packages/core/src/refs.rs. Counts are null where the page showed none (LinkedIn hides a
 // zero); `posted` is about when, as precise as the page said it ("2d": a day).
 //
 //   { urn: "urn:li:activity:7517177661505503232",
@@ -53,14 +53,54 @@ export const PostSchema = z.strictObject({
 });
 export type Post = z.infer<typeof PostSchema>;
 
-// A post the user saved as a reference for their own, as the page last showed it, with their
-// note on it; mirrors `Ref` in src-tauri/src/models/refs.rs, which the window and the
-// extension's panel both read.
-export const RefSchema = PostSchema.extend({
+// What a ref is: anyone's LinkedIn post, a web page, or a quote or a thought.
+export const REF_KINDS = ["linkedin-post", "link", "text"] as const;
+export type RefKind = (typeof REF_KINDS)[number];
+
+// One of the org's content tags, on its ideas, refs and assets (`ContentTag` in
+// packages/core/src/ideas.rs).
+export const ContentTagSchema = z.strictObject({
 	id: z.string(),
-	// Why they saved it, what to take from it; null until they write one.
+	name: z.string(),
+	createdAt: z.int(),
+});
+export type ContentTag = z.infer<typeof ContentTagSchema>;
+
+// What the org saved to learn from for its own posts, of any kind; mirrors `Ref` in
+// packages/core/src/refs.rs, which the window, the extension's panel and Claude all read. What
+// only a post has is empty for a link or a text, and what only a link has, for the others:
+//
+//   a post's:  { kind: "linkedin-post", urn: "urn:li:activity:…", url: "…", author: { … },
+//                context: "Jane Doe commented on this", text: "…", media: […], counts: { … },
+//                posted: { … }, pageUrl: "…" (where the extension saved it), activityId: "…"
+//                (the lead's activity it was saved from), … }
+//   a link's:  { kind: "link", url: "https://acme.com/hiring", text: "How we hire" (its
+//                description), title: "Hiring at Acme", site: "Acme", imageUrl: "…",
+//                pageLength: 12400 (characters of its page kept, to read again), … }
+//   a text's:  { kind: "text", text: "Hire slowly, fire fast.", url: null (or its source), … }
+//
+// and each: its note (why it was saved, what to take from it), its tags, who saved it first,
+// and when it was saved and last brought up to date.
+export const RefSchema = z.strictObject({
+	id: z.string(),
+	kind: z.enum(REF_KINDS),
+	urn: z.string().nullable(),
+	url: z.string().nullable(),
+	author: PostSchema.shape.author,
+	context: z.string().nullable(),
+	text: z.string().nullable(),
+	media: z.array(RefMediaSchema),
+	counts: PostSchema.shape.counts,
+	posted: PostSchema.shape.posted,
+	title: z.string().nullable(),
+	site: z.string().nullable(),
+	imageUrl: z.string().nullable(),
+	pageLength: z.int().nullable(),
+	pageUrl: z.string().nullable(),
+	activityId: z.string().nullable(),
 	note: z.string().nullable(),
-	// When the user first saved it, and when a page last showed it to them, saved again.
+	tags: z.array(ContentTagSchema),
+	savedBy: z.string(),
 	createdAt: z.int(),
 	updatedAt: z.int(),
 });

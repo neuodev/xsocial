@@ -6,6 +6,7 @@
 
 pub mod assets;
 pub mod content;
+pub mod refs;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -48,7 +49,6 @@ use crate::models::links::Link;
 use crate::models::messages::{Message, PageRef, Role};
 use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Status as ProposalStatus, Suggestion};
-use crate::models::refs::{Post, Ref};
 use crate::models::researches::Research;
 use crate::models::responses::{Content as ResponseContent, Person, Response};
 use crate::models::runs::{Run, Status as RunStatus};
@@ -2033,61 +2033,6 @@ impl AppState {
         self.account.remote()?.views(since).await
     }
 
-    /// Saves a post a LinkedIn page shows as one of the org's refs, a reference for the members'
-    /// own posts, from any author; one saved already is brought up to date with what the page
-    /// shows now. Its words are trimmed, and a blank one is none. Refused, with why, for a URN
-    /// that is not a LinkedIn post's and a time not rounded to a positive unit.
-    ///
-    /// `urn:li:activity:7517177661505503232` → saved; `7517177661505503232` → refused
-    pub async fn save_ref(&self, post: Post) -> Result<Ref, Error> {
-        if let Some(problem) = post.problem() {
-            return Err(Error(problem));
-        }
-        let saved = self.account.remote()?.save_ref(&post.tidy()).await?;
-        (self.notify)();
-        Ok(saved)
-    }
-
-    /// Every ref, the latest saved first.
-    pub async fn refs(&self) -> Result<Vec<Ref>, Error> {
-        self.account.remote()?.refs().await
-    }
-
-    /// The refs among the posts a page shows, by their URNs, in the page's order; none for posts
-    /// never saved. What the extension's panel marks "Saved".
-    pub async fn refs_among(&self, urns: &[String]) -> Result<Vec<Ref>, Error> {
-        let mut found = self.account.remote()?.refs_among(urns).await?;
-        found.sort_by_key(|saved| urns.iter().position(|urn| *urn == saved.post.urn));
-        Ok(found)
-    }
-
-    /// Writes the user's note on a ref, by its id: why they saved it, what to take from it. The
-    /// note is trimmed; a blank one, or none, takes it off. Refused, with why, for an unknown id.
-    ///
-    /// `" Open with a question. "` → "Open with a question."; `"  "` → no note
-    pub async fn set_ref_note(&self, id: &str, note: Option<String>) -> Result<Ref, Error> {
-        let note = xsocial_core::refs::filled(note);
-        let Some(noted) = self
-            .account
-            .remote()?
-            .set_ref_note(id, note.as_deref())
-            .await?
-        else {
-            return Err(Error("no such ref".to_string()));
-        };
-        (self.notify)();
-        Ok(noted)
-    }
-
-    /// Forgets a ref, by its id; false when there was none.
-    pub async fn remove_ref(&self, id: &str) -> Result<bool, Error> {
-        let removed = self.account.remote()?.remove_ref(id).await?;
-        if removed {
-            (self.notify)();
-        }
-        Ok(removed)
-    }
-
     /// Deletes an engagement recorded by mistake, e.g. one the user says they never made; its
     /// proposal reads what is left, and keeps its status. Refused, with why, for an unknown id,
     /// and for one the app made through Publora, which is on LinkedIn for sure.
@@ -3504,77 +3449,6 @@ pub mod tests {
         let mut unrounded = viewer("linkedin.com/in/jane", read);
         unrounded.precision = 0;
         assert!(app.record_profile_views(&[unrounded]).await.is_err());
-    }
-
-    // The user saves two posts of a company's page, the panel finds them among the page's posts
-    // in its order, the user notes one, clears the note, and removes it: the window is told of
-    // each change, the words come trimmed, and a URN that is no post's (an ad's) is refused.
-    #[tokio::test]
-    async fn saves_finds_and_removes_refs() {
-        use xsocial_core::refs::{Author, Counts, Posted};
-        let (app, refreshed) = cloud_app().await;
-        let post = |urn: &str| Post {
-            urn: urn.to_string(),
-            url: format!("https://www.linkedin.com/feed/update/{urn}/"),
-            author: Author {
-                name: Some(" Recruitera\n".to_string()),
-                url: None,
-                picture_url: None,
-                headline: Some("  ".to_string()),
-            },
-            context: None,
-            text: Some("Explore Recruitera today!".to_string()),
-            media: Vec::new(),
-            counts: Counts::default(),
-            posted: Some(Posted {
-                at: 1_792_000_000_000,
-                precision: 86_400_000,
-            }),
-            page_url: "https://www.linkedin.com/company/recruitera-ai/posts/".to_string(),
-        };
-        let before = *refreshed.lock().unwrap();
-
-        let first = app.save_ref(post("urn:li:activity:1")).await.unwrap();
-        let second = app.save_ref(post("urn:li:ugcPost:2")).await.unwrap();
-
-        assert_eq!(first.post.author.name.as_deref(), Some("Recruitera"));
-        assert_eq!(first.post.author.headline, None);
-        assert_eq!(app.refs().await.unwrap(), [second.clone(), first.clone()]);
-        let shown =
-            ["urn:li:activity:1", "urn:li:activity:9", "urn:li:ugcPost:2"].map(str::to_string);
-        assert_eq!(
-            app.refs_among(&shown).await.unwrap(),
-            [first.clone(), second]
-        );
-        let noted = app
-            .set_ref_note(&first.id, Some(" Open with a question. ".to_string()))
-            .await
-            .unwrap();
-        assert_eq!(noted.note.as_deref(), Some("Open with a question."));
-        let cleared = app
-            .set_ref_note(&first.id, Some("  ".to_string()))
-            .await
-            .unwrap();
-        assert_eq!(cleared.note, None);
-        assert!(
-            app.set_ref_note("nope", Some("Hi".to_string()))
-                .await
-                .is_err()
-        );
-        assert!(app.remove_ref(&first.id).await.unwrap());
-        assert!(!app.remove_ref(&first.id).await.unwrap());
-        assert_eq!(*refreshed.lock().unwrap(), before + 5);
-        assert!(
-            app.save_ref(post("urn:li:inAppPromotion:16342"))
-                .await
-                .is_err()
-        );
-        let mut unrounded = post("urn:li:activity:3");
-        unrounded.posted = Some(Posted {
-            at: 1,
-            precision: 0,
-        });
-        assert!(app.save_ref(unrounded).await.is_err());
     }
 
     /// A comment of jane's on Acme's post, as Apify's comments actor returns it.

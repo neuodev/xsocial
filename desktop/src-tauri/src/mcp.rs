@@ -11,6 +11,7 @@
 
 mod assets;
 mod content;
+mod refs;
 
 use std::sync::Arc;
 
@@ -43,7 +44,6 @@ use crate::models::links::Link;
 use crate::models::messages::Message;
 use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Status as ProposalStatus, Suggestion};
-use crate::models::refs::{Post, Ref};
 use crate::models::responses::Response;
 use crate::models::schedules::Status as ScheduleStatus;
 use crate::models::settings::{Effort, ImportanceLevels, Model};
@@ -98,9 +98,9 @@ get_knowledge. With each proposal, the app also ranks the post or comment high, 
 and tags it, by what the user said each level and each tag means (get_importance_levels, \
 list_tags); the user can change both for one activity (set_activity_importance, \
 set_activity_tags). research_profile looks a LinkedIn profile up live (its details, recent posts \
-and comments), billed to the user's Apify account, so only when they ask. Refs are posts by \
-anyone that the user saved from LinkedIn through the Chrome extension, as references for \
-writing their own posts (list_refs); they are not activities.";
+and comments), billed to the user's Apify account, so only when they ask. Refs are what the \
+org saved to learn from for its own posts: anyone's LinkedIn posts (from the Chrome extension, \
+or a lead's activity), web pages and quotes (list_refs, add_refs); they are not activities.";
 
 /// The most activities one get_activity call returns.
 const MAX_PAGE: u32 = 100;
@@ -138,7 +138,7 @@ const BACK_UP_FIRST: &str = "Xsocial is moving this computer's data to the cloud
 ///
 /// A "router" (rmcp's `ToolRouter`) is a table from each tool's name to the function that answers
 /// it: a client calls `list_leads`, and the router finds `Server::list_leads`. The tools come in
-/// four groups, each an `impl Server` block marked `#[tool_router]`, which generates a function
+/// groups, each an `impl Server` block marked `#[tool_router]`, which generates a function
 /// returning that block's table:
 ///
 /// | table              | tools                                                       |
@@ -146,6 +146,7 @@ const BACK_UP_FIRST: &str = "Xsocial is moving this computer's data to the cloud
 /// | `tool_router()`    | the app's: leads, runs, proposals, settings, …              |
 /// | `content_router()` | the content's: ideas, their groups, content tags (mcp/content.rs) |
 /// | `assets_router()`  | the library's images, videos and files (mcp/assets.rs)      |
+/// | `refs_router()`    | the refs: posts, links and texts saved to learn from (mcp/refs.rs) |
 /// | `page_router()`    | reading the page the user shared from Chrome (src/page.rs)  |
 /// | `chat_router()`    | chatting with the Xsocial agent (src/assistant.rs)          |
 ///
@@ -567,29 +568,6 @@ pub struct ProfilesArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct UrnsArgs {
-    /// LinkedIn posts, by their URNs, in a page's order: "urn:li:activity:7517177661505503232".
-    pub urns: Vec<String>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RefArgs {
-    /// The ref's id, from list_refs.
-    pub ref_id: String,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RefNoteArgs {
-    /// The ref's id, from list_refs.
-    pub ref_id: String,
-    /// The note, replacing any before it; null or blank takes it off.
-    pub note: Option<String>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProfileViewsArgs {
     /// How many days back to look; 90 when left out, as far as LinkedIn shows views.
     pub days: Option<u32>,
@@ -788,13 +766,6 @@ pub struct Viewers {
     pub leads: Vec<LeadViews>,
 }
 
-/// Refs, posts the user saved as references for their own, as list_refs and refs_among return
-/// them.
-#[derive(Debug, Serialize, JsonSchema)]
-pub struct Refs {
-    pub refs: Vec<Ref>,
-}
-
 /// The org's channels, as list_channels returns them.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Channels {
@@ -972,10 +943,12 @@ impl Server {
             tool_router: Self::tool_router()
                 + Self::content_router()
                 + Self::assets_router()
+                + Self::refs_router()
                 + Self::page_router(),
             extension_router: Self::tool_router()
                 + Self::content_router()
                 + Self::assets_router()
+                + Self::refs_router()
                 + Self::page_router()
                 + Self::chat_router(),
         }
@@ -2024,64 +1997,11 @@ impl Server {
     }
 
     #[tool(
-        description = "Saves a LinkedIn post as a ref, a reference the user keeps for writing their own posts, from any author (a lead, a company, anyone), as a page shows it: its URN, link, author, the line above it (\"Recruitera reposted this\"), text, media, counts, about when it was posted, and the page it was saved from. A post saved already is brought up to date: what the page shows replaces what was kept, what it leaves out is kept. Returns the ref. For the Chrome extension's panel; only when the user asks."
-    )]
-    async fn save_ref(&self, Parameters(post): Parameters<Post>) -> Result<Json<Ref>, String> {
-        let saved = self.state.save_ref(post).await.map_err(message)?;
-        Ok(Json(saved))
-    }
-
-    #[tool(
         description = "Lists the org's channels: the social accounts connected to its Publora account (LinkedIn profiles and pages, X, Threads, Bluesky, …), which its own posts go out on, read from Publora now. Each has its `platform`, its Publora `platformId` (\"linkedin-Tz9W5i6ZYG\"), its name, username, picture and profile link, and `connectionStatus` as Publora gives it (`reconnect_required` when the user must connect it again on app.publora.com). Needs the org's Publora key saved."
     )]
     async fn list_channels(&self) -> Result<Json<Channels>, String> {
         let channels = self.state.channels().await.map_err(message)?;
         Ok(Json(Channels { channels }))
-    }
-
-    #[tool(
-        description = "Lists the refs, the LinkedIn posts the user saved as references for writing their own posts, the latest saved first, each as the page they were saved from showed it: author, text, media (images by link, a video's cover, a document's title), counts of reactions, comments and reposts (null where the page showed none), about when it was posted (`posted.at`, as precise as `posted.precision`), the user's note on it (why they saved it, what to take from it; null when none), and when the user saved it (createdAt)."
-    )]
-    async fn list_refs(&self) -> Result<Json<Refs>, String> {
-        let refs = self.state.refs().await.map_err(message)?;
-        Ok(Json(Refs { refs }))
-    }
-
-    #[tool(
-        description = "The refs among these LinkedIn posts, by their URNs, in their order; none for posts never saved. For the Chrome extension's panel beside a page of posts; Claude uses list_refs."
-    )]
-    async fn refs_among(
-        &self,
-        Parameters(args): Parameters<UrnsArgs>,
-    ) -> Result<Json<Refs>, String> {
-        let refs = self.state.refs_among(&args.urns).await.map_err(message)?;
-        Ok(Json(Refs { refs }))
-    }
-
-    #[tool(
-        description = "Writes the user's note on a ref (by its id from list_refs): why they saved it, what to take from it for their own posts. Replaces any note before it; null or blank takes it off. Returns the ref. Only what the user asks you to write."
-    )]
-    async fn set_ref_note(
-        &self,
-        Parameters(args): Parameters<RefNoteArgs>,
-    ) -> Result<Json<Ref>, String> {
-        let noted = self
-            .state
-            .set_ref_note(&args.ref_id, args.note)
-            .await
-            .map_err(message)?;
-        Ok(Json(noted))
-    }
-
-    #[tool(
-        description = "Removes a ref (by its id from list_refs); removed is false when there was none. Only when the user asks."
-    )]
-    async fn remove_ref(
-        &self,
-        Parameters(args): Parameters<RefArgs>,
-    ) -> Result<Json<Removed>, String> {
-        let removed = self.state.remove_ref(&args.ref_id).await.map_err(message)?;
-        Ok(Json(Removed { removed }))
     }
 
     #[tool(
@@ -2871,12 +2791,14 @@ mod tests {
 
     #[test]
     fn lists_every_tool() {
-        let names: Vec<String> =
-            (Server::tool_router() + Server::content_router() + Server::assets_router())
-                .list_all()
-                .into_iter()
-                .map(|tool| tool.name.to_string())
-                .collect();
+        let names: Vec<String> = (Server::tool_router()
+            + Server::content_router()
+            + Server::assets_router()
+            + Server::refs_router())
+        .list_all()
+        .into_iter()
+        .map(|tool| tool.name.to_string())
+        .collect();
 
         for expected in [
             "get_status",
@@ -2969,8 +2891,12 @@ mod tests {
             "list_profile_views",
             "save_ref",
             "list_refs",
+            "get_ref",
+            "read_ref",
+            "add_refs",
             "refs_among",
             "set_ref_note",
+            "tag_ref",
             "remove_ref",
             "review",
             "count_to_review",

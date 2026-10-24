@@ -13,6 +13,7 @@
 
 pub mod assets;
 pub mod content;
+pub mod refs;
 
 use std::sync::Arc;
 
@@ -38,7 +39,6 @@ use crate::models::links::Link;
 use crate::models::messages::Message;
 use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Status as ProposalStatus};
-use crate::models::refs::Ref;
 // Publora's LinkedIn connection, renamed apart from MCP's `Connection` above.
 use crate::analytics::costs::Costs;
 use crate::coverage::BudgetCoverage;
@@ -294,28 +294,6 @@ pub async fn assign_leads(
 #[tauri::command]
 pub async fn channels(state: State<'_, Arc<AppState>>) -> Result<Vec<Channel>> {
     state.channels().await
-}
-
-/// The refs, the latest saved first, for the Refs screen. The window saves none: the extension's
-/// panel does, beside the page that shows the post.
-#[tauri::command]
-pub async fn refs(state: State<'_, Arc<AppState>>) -> Result<Vec<Ref>> {
-    state.refs().await
-}
-
-/// Writes the user's note on a ref from the Refs screen; a blank one, or none, takes it off.
-#[tauri::command]
-pub async fn set_ref_note(
-    state: State<'_, Arc<AppState>>,
-    id: String,
-    note: Option<String>,
-) -> Result<Ref> {
-    state.set_ref_note(&id, note).await
-}
-
-#[tauri::command]
-pub async fn remove_ref(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
-    state.remove_ref(&id).await
 }
 
 #[tauri::command]

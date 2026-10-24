@@ -6,6 +6,7 @@ import {
 	CardPageSchema,
 	ChatSchema,
 	ChatViewSchema,
+	ContentTagSchema,
 	EngagementSchema,
 	type Importance,
 	ImportanceCountsSchema,
@@ -17,6 +18,7 @@ import {
 	ProposalSchema,
 	type ProposalStatus,
 	type Reaction,
+	type RefKind,
 	RefSchema,
 	SchedulePageSchema,
 	type ScheduleStatus,
@@ -42,6 +44,7 @@ export {
 	type Chat,
 	type ChatView,
 	type Choice,
+	type ContentTag,
 	type Engagement,
 	type EngagementCounts,
 	EngagementSchema,
@@ -60,8 +63,10 @@ export {
 	type ProposalCard,
 	type ProposalStatus,
 	REACTIONS,
+	REF_KINDS,
 	type Reaction,
 	type Ref,
+	type RefKind,
 	type Response,
 	SCHEDULE_STATUSES,
 	type Schedule,
@@ -524,14 +529,32 @@ const ChannelSchema = z.strictObject({
 
 export type Channel = z.infer<typeof ChannelSchema>;
 
-// One of the org's content tags, for its ideas (`ContentTag` in packages/core/src/ideas.rs).
-const ContentTagSchema = z.strictObject({
-	id: z.string(),
-	name: z.string(),
-	createdAt: z.number(),
+const RefPageSchema = z.strictObject({
+	refs: z.array(RefSchema),
+	next: z.string().nullable(),
 });
 
-export type ContentTag = z.infer<typeof ContentTagSchema>;
+// Which refs a page keeps (`RefFilter` in src-tauri/src/remote/refs.rs): those holding every one
+// given.
+export type RefFilter = { kind: RefKind | null; tag: string | null; search: string | null };
+
+// Refs to save at once (`RefsToAdd` in src-tauri/src/state/refs.rs): leads' activities by id,
+// web addresses for the app to read, and texts, with the tags to put on them all.
+export type RefsToAdd = {
+	activities: { id: string; note: string | null }[];
+	links: { url: string; note: string | null }[];
+	texts: { text: string; url: string | null; note: string | null }[];
+	tagIds: string[];
+};
+
+// A part of a link's page, as text: from character `from` on, of `total`, and where the next
+// part starts (null after the last).
+const PagePartSchema = z.strictObject({
+	text: z.string(),
+	from: z.int(),
+	total: z.int(),
+	next: z.int().nullable(),
+});
 
 // A group of the Ideas board, with how many ideas it holds (`IdeaGroup` in
 // packages/core/src/ideas.rs).
@@ -1161,9 +1184,19 @@ export const api = {
 	updateAsset: (update: { id: string; change: AssetChange }) =>
 		call(AssetSchema, "update_asset", update),
 	removeAsset: (id: string) => call(z.boolean(), "remove_asset", { id }),
-	refs: () => call(z.array(RefSchema), "refs"),
+	// A page of the org's refs, the latest saved first, for `usePages`.
+	refs: async (filter: RefFilter, from: string | null) => {
+		const page = await call(RefPageSchema, "refs", { filter, from });
+		return { items: page.refs, next: page.next, total: null };
+	},
+	// Saves activities, web addresses (read natively) and texts as refs, with their tags.
+	addRefs: (refs: RefsToAdd) => call(z.array(RefSchema), "add_refs", { refs }),
+	// The part of a link's page from character `from` on.
+	readRef: (request: { id: string; from: number }) => call(PagePartSchema, "read_ref", request),
 	// A blank note, or null, takes it off.
 	setRefNote: (ref: { id: string; note: string | null }) => call(RefSchema, "set_ref_note", ref),
+	// All its tags from now on.
+	tagRef: (ref: { id: string; tagIds: string[] }) => call(RefSchema, "tag_ref", ref),
 	removeRef: (id: string) => call(z.boolean(), "remove_ref", { id }),
 	feed: (query: FeedQuery) => call(FeedPageSchema, "feed", { query }),
 	// How many activities the feed holds at each importance, for a kind (every kind when null) and

@@ -1,29 +1,43 @@
-import { IconButton, Notice, PostCard, RefNote, Skeleton } from "@xsocial/ui";
+import { IconButton, More, Notice, PostCard, RefNote, Skeleton } from "@xsocial/ui";
 import { ExternalLink, Trash2 } from "lucide-react";
 
 import { api, attempt, type Ref } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
-import { type Loaded, useCommand } from "@/hooks/command";
+import type { Loaded } from "@/hooks/command";
+import { type Pages, usePages } from "@/hooks/pages";
 
-// Content's Refs section: the posts the user saved as refs, references for writing their own,
-// from the extension's panel beside LinkedIn (a company's posts), the latest saved first, each
-// as the page showed it with the user's note on it. Claude reads the same (list_refs).
+// Content's Refs section: what the org saved to learn from for its own posts, the latest saved
+// first, a page at a time as it scrolls, each with its note. Posts show as the page showed them;
+// links and texts, for now, in the same card (their own come next). Claude reads the same
+// (list_refs).
 export function Refs() {
-	const [refs] = useCommand(api.refs);
-	return <RefList refs={refs} />;
+	const [refs, more] = usePages(
+		(from) => api.refs(EVERY, from),
+		"refs",
+		(saved) => saved.id,
+	);
+	return <RefList refs={refs} more={more} />;
 }
 
-function RefList({ refs }: { refs: Loaded<Ref[]> }) {
+// Every ref, of any kind, tag or words.
+const EVERY = { kind: null, tag: null, search: null };
+
+function RefList({ refs, more }: { refs: Loaded<Pages<Ref>>; more: (from: string) => void }) {
 	if (refs.state === "loading") return <Loading />;
 	if (refs.state === "failed") return <Unavailable what="your refs" />;
-	if (refs.data.length === 0) return <Empty />;
+	if (refs.data.items.length === 0) return <Empty />;
 	const now = Date.now();
 	return (
-		<ul className="flex flex-col gap-4">
-			{refs.data.map((saved) => (
-				<RefItem key={saved.id} saved={saved} now={now} />
-			))}
-		</ul>
+		<>
+			<ul className="flex flex-col gap-4">
+				{refs.data.items.map((saved) => (
+					<RefItem key={saved.id} saved={saved} now={now} />
+				))}
+			</ul>
+			<More next={refs.data.next} onMore={more}>
+				<RefSkeleton />
+			</More>
+		</>
 	);
 }
 
@@ -44,11 +58,7 @@ function RefItem({ saved, now }: { saved: Ref; now: number }) {
 function Actions({ saved }: { saved: Ref }) {
 	return (
 		<div className="flex shrink-0 gap-2">
-			<IconButton
-				label="Open on LinkedIn"
-				icon={<ExternalLink aria-hidden="true" className="size-4" />}
-				onClick={() => attempt(() => api.openLinkedin(saved.url))}
-			/>
+			<Open saved={saved} />
 			<IconButton
 				label="Remove this ref"
 				hint="Xsocial forgets it and your note. Saving it again from LinkedIn brings the post back, without the note."
@@ -56,6 +66,19 @@ function Actions({ saved }: { saved: Ref }) {
 				onClick={() => attempt(() => api.removeRef(saved.id))}
 			/>
 		</div>
+	);
+}
+
+// Opens a post on LinkedIn; nothing for a link or a text, which the window opens nowhere yet.
+function Open({ saved }: { saved: Ref }) {
+	const { url } = saved;
+	if (saved.kind !== "linkedin-post" || url === null) return null;
+	return (
+		<IconButton
+			label="Open on LinkedIn"
+			icon={<ExternalLink aria-hidden="true" className="size-4" />}
+			onClick={() => attempt(() => api.openLinkedin(url))}
+		/>
 	);
 }
 

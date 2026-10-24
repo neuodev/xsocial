@@ -20,13 +20,16 @@ import { ago } from "@/time";
 //   [photo]
 //   26 reactions · 2 comments · 2 reposts
 //   [children]
+//
+// It reads only how a post shows (`ShownPost`), so a post on a page and a saved ref are drawn
+// alike.
 export function PostCard({
 	post,
 	now,
 	action,
 	children,
 }: {
-	post: Post;
+	post: ShownPost;
 	now: number;
 	action: ReactNode;
 	children?: ReactNode;
@@ -52,7 +55,11 @@ function Context({ context }: { context: string | null }) {
 	return <p className="font-mono text-eyebrow text-mute uppercase">{context}</p>;
 }
 
-function Author({ post, now }: { post: Post; now: number }) {
+// What a post card shows of a post: who wrote it, why the page showed it, its words, media and
+// counts, and when.
+export type ShownPost = Pick<Post, "author" | "context" | "text" | "media" | "counts" | "posted">;
+
+function Author({ post, now }: { post: ShownPost; now: number }) {
 	const name = post.author.name ?? "Someone on LinkedIn";
 	return (
 		<div className="flex min-w-0 flex-1 items-center gap-3">
