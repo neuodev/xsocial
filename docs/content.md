@@ -90,18 +90,18 @@ paged by cursor. What is Publora's has routes and tools too, but no tables.
 | `linkedin-post` | the extension's panel (as today), or a lead's activity | the post, and its activity |
 | `link` | a URL | title, site, picture, and the page as text in R2, fetched by the desktop |
 | `text` | a quote or thought, typed or said to the agent | its words, and its source if given |
+| `image` | an image dropped on Refs, or sent the agent in a chat | its asset; a title, `url`, `source` |
 
-- **From the leads' activities**, in the window ("Save as ref" on an activity, in the feed and
-  on a lead's page) or by the agent. The agent finds them with the tools it has, the feed
-  (`get_activity`), a lead's (`list_lead_activities`) and `review`, plus a new filter by words on
-  the feed ("Jane's post about hiring", "my leads' posts on AI this week"), then saves them with
-  `add_refs`, many at once. A post becomes a `linkedin-post` ref linked to its activity; a lead's
-  comment, a ref of the post it is on, with the comment as its note. Saved twice, it is updated.
-- **From a URL or a text** through `add_refs` too (a page's text kept for `read_ref`), and from
-  the extension: lists of posts as today, and "Save this page" on any site (as for `@page`).
-- Each ref has a note and tags; the list is paged and searchable by kind, tag and words.
-- `refs` is rebuilt (0018, `idea_refs` kept aside meanwhile): a `kind`, a `CHECK` per kind,
-  an `activity_id` (null once it is gone), `ref_tags`; today's rows become `linkedin-post`s.
+- **From the leads' activities**, in the window ("Save as ref" in the feed and on a lead's page)
+  or by the agent, which finds them (`get_activity`, by words: "Jane's post about hiring";
+  `list_lead_activities`, `review`) and saves many at once with `add_refs`. A post becomes a
+  `linkedin-post` ref linked to its activity; a comment, a ref of its post, the comment its note.
+- **From a URL or a text**, by `add_refs` (a page's text kept for `read_ref`).
+- **From an image**: kept in the library (a `reference` asset), once per image; its title (what it
+  is), a related `url` and its `source` ("Stripe's blog") are the user's to write and change.
+- Each has a note and tags, is updated when saved twice, and is listed by kind, tag and words.
+- `refs` is rebuilt (0018, and 0020 for images; `idea_refs`, `ref_tags` kept aside): a `kind`, a
+  `CHECK` per kind, an `activity_id` (null once it is gone), an `asset_id` (dropped with it).
 
 ### 4.3 Assets
 
@@ -175,7 +175,7 @@ Computed on request in pure code from a period's publications and metrics, as Re
 | --- | --- |
 | activities | `get_activity` gains a filter by words; with `list_lead_activities` and `review` they find what to save |
 | ideas | `list_ideas`, `get_idea`, `add_idea`, `update_idea`, `move_idea`, `remove_idea`, and the groups' |
-| refs | `list_refs`, `get_ref`, `read_ref`, `add_refs` (activities, URLs, texts), `save_ref`, `set_ref_note`, `tag_ref`, `remove_ref` |
+| refs | `list_refs`, `get_ref`, `read_ref`, `add_refs` (activities, URLs, texts, images), `update_ref`, `save_ref`, `set_ref_note`, `tag_ref`, `remove_ref` |
 | assets | `list_assets`, `view_asset`, `add_asset`, `update_asset` (name, alt, tags), `remove_asset` |
 | tags, channels | `list_content_tags`, `add_content_tag`, `rename_content_tag`, `remove_content_tag`; `list_channels` |
 | publications | `list_publications`, `get_publication`, `draft_publication`, `update_publication`, `check_publication`, `delete_publication` |

@@ -10,6 +10,8 @@ function ref(kind: Ref["kind"], changes: Partial<Ref> = {}): Ref {
 		kind,
 		urn: null,
 		url: null,
+		assetId: null,
+		source: null,
 		author: { name: null, url: null, pictureUrl: null, headline: null },
 		context: null,
 		text: null,

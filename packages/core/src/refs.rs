@@ -169,12 +169,16 @@ pub enum Kind {
     Link,
     /// A quote or a thought, with where it comes from if said.
     Text,
+    /// An image in the org's library (a screenshot of a post, a blog page's picture), with what
+    /// it is, a related address and where it comes from, as the user says.
+    Image,
 }
 
 text_enum!(Kind {
     LinkedinPost => "linkedin-post",
     Link => "link",
     Text => "text",
+    Image => "image",
 });
 
 /// A ref, of any kind, as the API answers it: what only a post has is empty for a link or a
@@ -195,16 +199,24 @@ text_enum!(Kind {
 /// a link's: `"kind": "link", "urn": null, "url": "https://acme.com/hiring", "text": "How we
 /// hire" (its description), "title": "Hiring at Acme", "site": "Acme", "imageUrl": "…",
 /// "pageLength": 12400`; a text's: `"kind": "text", "url": null` (or its source), `"text": "Hire
-/// slowly, fire fast."`.
+/// slowly, fire fast."`; an image's: `"kind": "image", "assetId": "…", "title": "Stripe's
+/// pricing page", "url": "https://stripe.com/pricing"` (a related address, if said), `"source":
+/// "Stripe's blog"` (where it comes from, if said).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Ref {
     pub id: String,
     pub kind: Kind,
-    /// A post's URN; `None` for a link or a text.
+    /// A post's URN; `None` for a link, a text or an image.
     pub urn: Option<String>,
-    /// A post's own page, a link's page, or where a text comes from (`None` if not said).
+    /// A post's own page, a link's page, where a text comes from, or an address an image goes
+    /// with (`None` if not said).
     pub url: Option<String>,
+    /// An image's, in the org's library (its purpose `reference`); `None` for any other kind.
+    pub asset_id: Option<String>,
+    /// Where an image comes from, as the user says it: "Stripe's blog", "Jane Doe on LinkedIn";
+    /// `None` if not said, and for any other kind.
+    pub source: Option<String>,
     /// A post's author; all `None` for a link or a text.
     pub author: Author,
     /// Why a page showed a post ("Recruitera reposted this"), or which lead did what with it
@@ -215,7 +227,8 @@ pub struct Ref {
     pub media: Vec<Media>,
     pub counts: Counts,
     pub posted: Option<Posted>,
-    /// A link's page as it names itself: its title, its site, its picture.
+    /// A link's page as it names itself: its title, its site, its picture; an image's title is
+    /// what it is, as the user says it.
     pub title: Option<String>,
     pub site: Option<String>,
     pub image_url: Option<String>,
@@ -248,6 +261,8 @@ pub struct Ref {
 ///               "imageUrl": null, "description": null, "page": "Hiring at Acme\n\nWe…",
 ///               "note": null }],
 ///   "texts": [{ "text": "Hire slowly, fire fast.", "url": null, "note": null }],
+///   "images": [{ "assetId": "…", "title": "Stripe's pricing page",
+///                "url": "https://stripe.com/pricing", "source": "Stripe's blog", "note": null }],
 ///   "tagIds": ["…"] }
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -259,6 +274,8 @@ pub struct NewRefs {
     pub links: Vec<NewLink>,
     #[serde(default)]
     pub texts: Vec<NewText>,
+    #[serde(default)]
+    pub images: Vec<NewImage>,
     /// The org's content tags to put on every ref saved, by id.
     #[serde(default)]
     pub tag_ids: Vec<String>,
@@ -308,6 +325,47 @@ pub struct NewText {
     pub url: Option<String>,
     #[serde(default)]
     pub note: Option<String>,
+}
+
+/// An image of the org's library to save as a ref, with what the user says of it, each part
+/// optional. One image is one ref: saved again, it is brought up to date (what is given
+/// replaces what was kept; what is left out keeps it).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NewImage {
+    /// The image, by its id in the library.
+    pub asset_id: String,
+    /// What it is: "Stripe's pricing page", "Jane's post on hiring".
+    #[serde(default)]
+    pub title: Option<String>,
+    /// An address it goes with: the post, the blog page, "https://…".
+    #[serde(default)]
+    pub url: Option<String>,
+    /// Where it comes from: "Stripe's blog", "Jane Doe on LinkedIn".
+    #[serde(default)]
+    pub source: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// What to change of an image ref (`PUT /v1/orgs/<org>/refs/<id>`): each part given replaces
+/// what it had, an empty one takes it off, and one left out keeps it. In JSON:
+///
+/// ```json
+/// { "title": "Stripe's pricing page", "url": "", "source": "Stripe's blog" }
+/// ```
+///
+/// gives it that title and source and takes its address off. A post, a link and a text are as
+/// they were saved: only an image's are the user's to write.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RefChange {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub source: Option<String>,
 }
 
 /// A ref's media, from what a lead's activity holds of its post (`crate::media`): each photo, each
@@ -518,7 +576,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(added.activities.len(), 1);
-        assert!(added.links.is_empty() && added.tag_ids.is_empty());
+        assert!(added.links.is_empty() && added.images.is_empty() && added.tag_ids.is_empty());
+        let image: NewRefs = serde_json::from_str(
+            r#"{ "images": [{ "assetId": "a", "source": "Stripe's blog" }] }"#,
+        )
+        .unwrap();
+        let image = image.images.first().cloned();
+        assert_eq!(
+            image.as_ref().map(|image| image.asset_id.as_str()),
+            Some("a")
+        );
+        assert_eq!(image.and_then(|image| image.title), None);
+        assert!(serde_json::from_str::<RefChange>(r#"{ "alt": "x" }"#).is_err());
         assert_eq!(added.texts.first().map(|text| text.url.clone()), Some(None));
         assert!(serde_json::from_str::<NewRefs>(r#"{ "urls": [] }"#).is_err());
     }

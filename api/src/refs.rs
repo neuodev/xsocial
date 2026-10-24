@@ -1,17 +1,19 @@
 //! Refs (routes.rs): what the org's members save to learn from for their own posts
-//! (docs/content.md, §4.2), of three kinds: LinkedIn posts, from a page the Chrome extension's
+//! (docs/content.md, §4.2), of four kinds: LinkedIn posts, from a page the Chrome extension's
 //! panel lists or from the leads' activities; links, whose pages' text is kept in R2
-//! ([`page_key`]) to read again; and texts. The org's: any member saves one, brings it up to date,
-//! notes it, tags it or removes it. Every route enters the org first (orgs.rs, `enter`): a 404
+//! ([`page_key`]) to read again; texts; and images of the library, with what the user says of
+//! them (a title, an address, a source), which they change. The org's: any member saves one,
+//! brings it up to date, notes it, tags it or removes it. Every route enters the org first (orgs.rs, `enter`): a 404
 //! for anyone outside it. The shapes are packages/core's (`refs`), as on the desktop.
 //!
 //! ```text
 //! GET    /v1/orgs/<org>/refs?kind=&tag=&search=&from=&limit=   a page, the latest saved first
 //! POST   /v1/orgs/<org>/refs              { "urn": "urn:li:activity:…", "url": "…", "author": { … }, … }
-//! POST   /v1/orgs/<org>/refs/add          { "activities": [{ "id": "…" }], "links": [ … ], "texts": [ … ], "tagIds": [ … ] }
+//! POST   /v1/orgs/<org>/refs/add          { "activities": [{ "id": "…" }], "links": [ … ], "texts": [ … ], "images": [ … ], "tagIds": [ … ] }
 //! POST   /v1/orgs/<org>/refs/among        { "urns": ["urn:li:activity:…", …] }
 //! GET    /v1/orgs/<org>/refs/<id>
 //! GET    /v1/orgs/<org>/refs/<id>/page    a link's page, as text
+//! PUT    /v1/orgs/<org>/refs/<id>         { "title": "Stripe's pricing page", "url": "", "source": "Stripe's blog" }
 //! PUT    /v1/orgs/<org>/refs/<id>/note    { "note": "Open with a question, like this." }
 //! PUT    /v1/orgs/<org>/refs/<id>/tags    { "tagIds": ["…"] }
 //! DELETE /v1/orgs/<org>/refs/<id>
@@ -20,16 +22,17 @@
 use serde::{Deserialize, Serialize};
 use worker::{Request, Response};
 use xsocial_core::activities::Kind as ActivityKind;
+use xsocial_core::assets::Kind as AssetKind;
 use xsocial_core::refs::{
-    Author, Counts, NewActivityRef, NewLink, NewRefs, NewText, Post, Posted, filled, media_of,
-    post_urn_in,
+    Author, Counts, NewActivityRef, NewImage, NewLink, NewRefs, NewText, Post, Posted, RefChange,
+    filled, media_of, post_urn_in,
 };
 
 use crate::Call;
 use crate::content::ids_problem;
 use crate::http::{self, Refusal, sentence};
 use crate::models::activities::Activity;
-use crate::models::refs::{Filter, Kind, NewPost, Ref};
+use crate::models::refs::{Change, Filter, Kind, NewPost, Ref};
 use crate::orgs;
 use crate::random;
 
@@ -179,17 +182,19 @@ pub async fn page(
 
 /// `POST /v1/orgs/<org>/refs/add`: saves many refs at once, by the member: leads' activities
 /// (a post as itself; a comment or reaction as the post it was on, a comment as its note when
-/// none is given), links whose pages were read (their text kept in R2), and texts, with the
-/// content tags given on each. One saved already (a post by its URN, a link by its address) is
-/// brought up to date, and keeps its tags. The refs saved, in the order given (once each).
+/// none is given), links whose pages were read (their text kept in R2), texts, and images of the
+/// library, with the content tags given on each. One saved already (a post by its URN, a link by
+/// its address, an image by its asset) is brought up to date, and keeps its tags. The refs
+/// saved, in the order given (once each).
 ///
-/// A 400, saving none, for more than 50 at once, an activity, or a tag, that isn't the org's, an
-/// activity whose post isn't known, a link that isn't http(s), a blank text, or anything too
-/// long (a text over 20,000 characters, a note over 2,000, a page over 500,000).
+/// A 400, saving none, for more than 50 at once, an activity, an asset, or a tag, that isn't
+/// the org's, an activity whose post isn't known, an asset that isn't an image, a link or an
+/// image's address that isn't http(s), a blank text, or anything too long (a text over 20,000
+/// characters, a note over 2,000, a page over 500,000, an image's title or source over 2,048).
 pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
     let body: NewRefs = http::body(request).await?;
-    let asked = body.activities.len() + body.links.len() + body.texts.len();
+    let asked = body.activities.len() + body.links.len() + body.texts.len() + body.images.len();
     if asked > MAX_ADDED {
         return Err(Refusal::bad_request(format!(
             "Save at most {MAX_ADDED} refs at once."
@@ -220,6 +225,18 @@ pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Re
         .map(text)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|problem| Refusal::bad_request(sentence(&problem)))?;
+    let images = body
+        .images
+        .into_iter()
+        .map(image)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|problem| Refusal::bad_request(sentence(&problem)))?;
+    for image in &images {
+        let asset = call.db.assets().find(org, &image.asset_id).await?;
+        if let Some(problem) = picture_problem(&image.asset_id, asset.map(|asset| asset.kind)) {
+            return Err(Refusal::bad_request(sentence(&problem)));
+        }
+    }
 
     let refs = call.db.refs();
     let mut ids: Vec<String> = Vec::with_capacity(asked);
@@ -248,6 +265,13 @@ pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Re
         let id = random::id()?;
         ids.push(
             refs.save_text(org, &id, &entered.user, text, call.now)
+                .await?,
+        );
+    }
+    for image in &images {
+        let id = random::id()?;
+        ids.push(
+            refs.save_image(org, &id, &entered.user, image, call.now)
                 .await?,
         );
     }
@@ -546,6 +570,107 @@ fn text(text: NewText) -> Result<NewText, String> {
     })
 }
 
+/// An image to save, what the user says of it trimmed (a blank part none); why it can't be: an
+/// address that isn't http(s), or a part over 2,048 characters (a note, 2,000).
+///
+/// | image                                      | result                                       |
+/// | ------------------------------------------ | -------------------------------------------- |
+/// | title " Stripe's pricing ", source "  "    | saved, title "Stripe's pricing", no source   |
+/// | url "stripe.com/pricing"                   | "stripe.com/pricing isn't a web page's address" |
+fn image(image: NewImage) -> Result<NewImage, String> {
+    Ok(NewImage {
+        asset_id: image.asset_id,
+        title: lined(image.title, "an image's title")?,
+        url: addressed(image.url)?,
+        source: lined(image.source, "an image's source")?,
+        note: noted(image.note)?,
+    })
+}
+
+/// Why the library's `asset` (its kind; `None` when the org has no such asset) can't be saved as
+/// an image ref: none of that id, or not an image.
+///
+/// | asset            | problem                         |
+/// | ---------------- | ------------------------------- |
+/// | an image         | none                            |
+/// | a video, a file  | "<id> is a video, not an image" |
+/// | none             | "no such asset: <id>"           |
+fn picture_problem(id: &str, asset: Option<AssetKind>) -> Option<String> {
+    match asset {
+        Some(AssetKind::Image) => None,
+        Some(kind) => Some(format!("{id} is a {}, not an image", kind.as_str())),
+        None => Some(format!("no such asset: {id}")),
+    }
+}
+
+/// `PUT /v1/orgs/<org>/refs/<id>`: changes what the user says of an image ref: its title (what
+/// it is), an address it goes with and where it comes from (`RefChange`), each part given
+/// replacing what it had, an empty one taking it off. A 404 for no such ref, or one that isn't
+/// an image's (a post, a link and a text are as they were saved); a 400 as for saving one.
+pub async fn change(
+    org: &str,
+    id: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    orgs::enter(request, call, org).await?;
+    let body: RefChange = http::body(request).await?;
+    let refused = |problem: String| Refusal::bad_request(sentence(&problem));
+    let title = body
+        .title
+        .map(|title| lined(Some(title), "an image's title"))
+        .transpose()
+        .map_err(refused)?;
+    let url = body
+        .url
+        .map(|url| addressed(Some(url)))
+        .transpose()
+        .map_err(refused)?;
+    let source = body
+        .source
+        .map(|source| lined(Some(source), "an image's source"))
+        .transpose()
+        .map_err(refused)?;
+    let change = Change {
+        title: title.as_ref().map(Option::as_deref),
+        url: url.as_ref().map(Option::as_deref),
+        source: source.as_ref().map(Option::as_deref),
+    };
+    let changed = call
+        .db
+        .refs()
+        .change(org, id, &change, call.now)
+        .await?
+        .ok_or_else(Refusal::not_found)?;
+    Ok(http::json(200, &changed)?)
+}
+
+/// A line the user wrote (`what` it is, for the refusal), trimmed, none when blank; why it can't
+/// be: over 2,048 characters.
+fn lined(words: Option<String>, what: &str) -> Result<Option<String>, String> {
+    let words = filled(words);
+    if words
+        .as_ref()
+        .is_some_and(|words| words.chars().count() > MAX_LINE)
+    {
+        return Err(format!("{what} is at most {MAX_LINE} characters"));
+    }
+    Ok(words)
+}
+
+/// An address the user gave, trimmed, none when blank; why it can't be: not http(s), or over
+/// 2,048 characters.
+fn addressed(url: Option<String>) -> Result<Option<String>, String> {
+    let url = lined(url, "an address")?;
+    if let Some(url) = &url
+        && (!(url.starts_with("https://") || url.starts_with("http://"))
+            || url.contains(char::is_whitespace))
+    {
+        return Err(format!("{url} isn't a web page's address"));
+    }
+    Ok(url)
+}
+
 /// A note as kept: trimmed, none when blank; why it can't be: over 2,000 characters.
 fn noted(note: Option<String>) -> Result<Option<String>, String> {
     let note = filled(note);
@@ -711,5 +836,40 @@ mod tests {
         assert!(text_of("  ", None).is_err());
         assert!(text_of("Hire slowly", Some("a book")).is_err());
         assert!(text_of(&"x".repeat(MAX_TEXT + 1), None).is_err());
+    }
+
+    #[test]
+    fn takes_what_the_user_says_of_an_image_trimmed_and_only_an_image() {
+        let image_of = |title: &str, url: Option<&str>, source: &str| {
+            image(NewImage {
+                asset_id: "a".to_string(),
+                title: Some(title.to_string()),
+                url: url.map(str::to_string),
+                source: Some(source.to_string()),
+                note: None,
+            })
+        };
+
+        let saved = image_of(" Stripe's pricing ", None, "  ").unwrap();
+        assert_eq!(
+            (saved.title.as_deref(), saved.source),
+            (Some("Stripe's pricing"), None)
+        );
+        assert!(image_of("Pricing", Some("https://stripe.com/pricing"), "Stripe").is_ok());
+        assert_eq!(
+            image_of("Pricing", Some("stripe.com/pricing"), "Stripe").map(|image| image.url),
+            Err("stripe.com/pricing isn't a web page's address".to_string())
+        );
+        assert!(image_of(&"x".repeat(MAX_LINE + 1), None, "Stripe").is_err());
+
+        assert_eq!(picture_problem("a", Some(AssetKind::Image)), None);
+        assert_eq!(
+            picture_problem("a", Some(AssetKind::Video)).as_deref(),
+            Some("a is a video, not an image")
+        );
+        assert_eq!(
+            picture_problem("a", None).as_deref(),
+            Some("no such asset: a")
+        );
     }
 }

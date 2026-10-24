@@ -369,6 +369,125 @@ fn refuses_refs_that_cannot_be_saved(test: &Test) {
     assert_eq!(theirs.status, StatusCode::BAD_REQUEST, "Acme's activity");
 }
 
+/// A member drops a screenshot into the library and saves it as an image ref, with what it is,
+/// an address and where it comes from; saved again, it is the same ref, brought up to date.
+/// They change what it says (taking the address off), find it by its source, and remove it,
+/// leaving the image in the library. A video, another org's image, an address that isn't one,
+/// and a post's title are refused.
+fn saves_images_and_changes_what_they_say(test: &Test) {
+    let jane = test.person("jane");
+    let org = test.by(&jane).org("Acme");
+    let refs = format!("/v1/orgs/{org}/refs");
+    let assets = format!("/v1/orgs/{org}/assets");
+    let upload = |name: &str, mime: &str| {
+        let answer = test.by(&jane).upload(
+            &format!("{assets}?name={name}&purpose=reference"),
+            mime,
+            vec![1, 2, 3],
+        );
+        assert_eq!(answer.status, StatusCode::CREATED, "{answer:?}");
+        text(&answer.body["id"])
+    };
+    let shot = upload("pricing.png", "image/png");
+    let video = upload("demo.mp4", "video/mp4");
+
+    let saved = test.by(&jane).post(
+        &format!("{refs}/add"),
+        json!({ "images": [{ "assetId": shot, "title": " Stripe's pricing page ",
+                              "url": "https://stripe.com/pricing", "note": "Three tiers" }] }),
+    );
+    assert_eq!(saved.status, StatusCode::OK, "{saved:?}");
+    let image = &saved.body["refs"][0];
+    assert_eq!(image["kind"], "image");
+    assert_eq!(image["assetId"], json!(shot));
+    assert_eq!(image["title"], "Stripe's pricing page");
+    assert_eq!(image["url"], "https://stripe.com/pricing");
+    assert_eq!(image["source"], Value::Null);
+    let id = text(&image["id"]);
+
+    let again = test.by(&jane).post(
+        &format!("{refs}/add"),
+        json!({ "images": [{ "assetId": shot, "source": "Stripe's blog" }] }),
+    );
+    let again = &again.body["refs"][0];
+    assert_eq!(again["id"], json!(id), "one image is one ref");
+    assert_eq!(
+        (&again["title"], &again["source"], &again["note"]),
+        (
+            &json!("Stripe's pricing page"),
+            &json!("Stripe's blog"),
+            &json!("Three tiers")
+        )
+    );
+
+    let changed = test.by(&jane).put(
+        &format!("{refs}/{id}"),
+        json!({ "title": "Stripe pricing", "url": "" }),
+    );
+    assert_eq!(changed.status, StatusCode::OK, "{changed:?}");
+    assert_eq!(changed.body["title"], "Stripe pricing");
+    assert_eq!(changed.body["url"], Value::Null);
+    assert_eq!(changed.body["source"], "Stripe's blog", "left out, kept");
+    let found = test
+        .by(&jane)
+        .get(&format!("{refs}?kind=image&search=blog"));
+    let found: Vec<String> = found.body["refs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|saved| text(&saved["id"]))
+        .collect();
+    assert_eq!(found, std::slice::from_ref(&id), "found by its source");
+
+    for refused in [
+        json!({ "images": [{ "assetId": video }] }),
+        json!({ "images": [{ "assetId": "missing" }] }),
+        json!({ "images": [{ "assetId": shot, "url": "stripe.com" }] }),
+    ] {
+        let answer = test.by(&jane).post(&format!("{refs}/add"), refused.clone());
+        assert_eq!(
+            answer.status,
+            StatusCode::BAD_REQUEST,
+            "{refused}: {answer:?}"
+        );
+    }
+    assert_eq!(
+        test.by(&jane)
+            .put(&format!("{refs}/{id}"), json!({ "url": "stripe.com" }))
+            .status,
+        StatusCode::BAD_REQUEST
+    );
+    let text_ref = test.by(&jane).post(
+        &format!("{refs}/add"),
+        json!({ "texts": [{ "text": "Hire slowly" }] }),
+    );
+    let text_id = text(&text_ref.body["refs"][0]["id"]);
+    assert_eq!(
+        test.by(&jane)
+            .put(&format!("{refs}/{text_id}"), json!({ "title": "A title" }))
+            .status,
+        StatusCode::NOT_FOUND,
+        "only an image's are the user's to write"
+    );
+    let lina = test.person("lina");
+    let other = test.by(&lina).org("Globex");
+    let theirs = test.by(&lina).post(
+        &format!("/v1/orgs/{other}/refs/add"),
+        json!({ "images": [{ "assetId": shot }] }),
+    );
+    assert_eq!(theirs.status, StatusCode::BAD_REQUEST, "Acme's image");
+
+    assert_eq!(
+        test.by(&jane).delete(&format!("{refs}/{id}")).status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        test.by(&jane).get(&format!("{assets}/{shot}")).status,
+        StatusCode::OK,
+        "the image stays in the library"
+    );
+}
+
 /// The feed finds activities by their words: in what they say, the post they were on, and its
 /// author; its counts too.
 fn finds_activities_in_the_feed_by_their_words(test: &Test) {
@@ -404,6 +523,7 @@ fn main() {
             refuses_what_is_no_post,
             saves_activities_links_and_texts_at_once,
             refuses_refs_that_cannot_be_saved,
+            saves_images_and_changes_what_they_say,
             finds_activities_in_the_feed_by_their_words,
         ],
     );

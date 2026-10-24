@@ -309,6 +309,7 @@ async fn answer(
         Route::RefsAmong(org) => refs::among(org, request, call).await,
         Route::Ref { org, saved } => refs::get(org, saved, request, call).await,
         Route::RefPage { org, saved } => refs::page(org, saved, request, call).await,
+        Route::ChangeRef { org, saved } => refs::change(org, saved, request, call).await,
         Route::NoteRef { org, saved } => refs::note(org, saved, request, call).await,
         Route::TagRef { org, saved } => refs::tags(org, saved, request, call).await,
         Route::Assets(org) => assets::list(org, request, call).await,

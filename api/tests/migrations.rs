@@ -1979,3 +1979,92 @@ fn keeps_an_assets_kind_in_step_with_its_type_and_its_size_within_100_mb() {
         .unwrap();
     assert_eq!(count(&db, "assets"), 0);
 }
+
+// --- image refs ----------------------------------------------------------------------------
+
+#[test]
+fn saves_an_image_once_per_asset_with_what_the_user_says_and_drops_it_with_the_asset() {
+    let db = with_jane_at_acme();
+    assert!(add_asset(&db, "a", "image", "image/png", 10));
+    assert!(add_asset(&db, "b", "image", "image/png", 10));
+
+    assert!(add_kind(
+        &db,
+        "i",
+        "image",
+        ", asset_id, title, url, source",
+        ", 'a', 'Stripe''s pricing page', 'https://stripe.com/pricing', 'Stripe''s blog'"
+    ));
+    assert!(
+        add_kind(&db, "i2", "image", ", asset_id", ", 'b'"),
+        "all it says is optional"
+    );
+    assert!(
+        !add_kind(&db, "i3", "image", ", asset_id", ", 'a'"),
+        "an asset is one ref"
+    );
+    assert!(!add_kind(&db, "i4", "image", "", ""), "no asset");
+    assert!(
+        !add_kind(&db, "i5", "image", ", asset_id", ", 'nope'"),
+        "not the org's asset"
+    );
+    assert!(
+        !add_kind(&db, "i6", "image", ", asset_id, text", ", 'b', 'Words'"),
+        "words of its own"
+    );
+    assert!(
+        !add_kind(&db, "i7", "image", ", asset_id, site", ", 'b', 'Stripe'"),
+        "a link's site"
+    );
+    assert!(
+        !add_kind(&db, "t", "text", ", text, source", ", 'Words', 'A book'"),
+        "a source is an image's"
+    );
+    assert!(
+        !add_kind(&db, "t2", "text", ", text, asset_id", ", 'Words', 'a'"),
+        "an asset is an image's"
+    );
+
+    db.execute("DELETE FROM refs WHERE id = 'i'", []).unwrap();
+    assert_eq!(count(&db, "assets"), 2, "removing the ref keeps the image");
+    db.execute("DELETE FROM assets WHERE id = 'b'", []).unwrap();
+    assert_eq!(count(&db, "refs"), 0, "the ref goes with its image");
+}
+
+#[test]
+fn rebuilds_refs_for_images_keeping_their_tags_and_ideas() {
+    let db = empty();
+    migrate(&db, |name| name < "0020");
+    add_user(&db, "jane", "jane@example.com").unwrap();
+    add_org(&db, "acme", "Acme").unwrap();
+    db.execute_batch(
+        "INSERT INTO refs (id, org_id, saved_by, kind, url, title, page_length, created_at,
+                           updated_at)
+         VALUES ('r', 'acme', 'jane', 'link', 'https://acme.com/a', 'Hiring', 1200, 1, 2);
+         INSERT INTO content_tags (id, org_id, name, created_at, updated_at)
+         VALUES ('t', 'acme', 'Hiring', 1, 1);
+         INSERT INTO ref_tags (org_id, ref_id, tag_id) VALUES ('acme', 'r', 't');
+         INSERT INTO idea_groups (id, org_id, name, position, created_at, updated_at)
+         VALUES ('new', 'acme', 'New', 0, 1, 1);
+         INSERT INTO ideas (id, org_id, group_id, position, created_by, body, created_at,
+                            updated_at)
+         VALUES ('a', 'acme', 'new', 0, 'jane', 'Hiring', 1, 1);
+         INSERT INTO idea_refs (org_id, idea_id, ref_id) VALUES ('acme', 'a', 'r');",
+    )
+    .unwrap();
+
+    migrate(&db, |name| name >= "0020");
+
+    let kept: (String, String, i64) = db
+        .query_row(
+            "SELECT kind, title, page_length FROM refs WHERE id = 'r'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(kept, ("link".to_string(), "Hiring".to_string(), 1200));
+    assert_eq!(count(&db, "ref_tags"), 1, "the ref keeps its tag");
+    assert_eq!(count(&db, "idea_refs"), 1, "the idea keeps its ref");
+    db.execute("DELETE FROM refs WHERE id = 'r'", []).unwrap();
+    assert_eq!(count(&db, "ref_tags") + count(&db, "idea_refs"), 0);
+}

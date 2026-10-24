@@ -4,6 +4,8 @@ import { RefSchema } from "@/app/refs";
 
 // What every ref has besides what its kind does, as the API writes it (packages/core/src/refs.rs).
 const common = {
+	assetId: null,
+	source: null,
 	author: { name: null, url: null, pictureUrl: null, headline: null },
 	context: null,
 	media: [],

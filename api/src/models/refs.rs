@@ -1,18 +1,20 @@
-//! What the org saves to learn from (`refs`, with their `ref_tags`), one [`Ref`] each, of three
-//! kinds (docs/content.md, §4.2; migrations/0018_refs.sql):
+//! What the org saves to learn from (`refs`, with their `ref_tags`), one [`Ref`] each, of four
+//! kinds (docs/content.md, §4.2; migrations/0018_refs.sql, 0020_image_refs.sql):
 //!
 //! - a LinkedIn post, once per org by its URN: as the Chrome extension's panel showed it beside
 //!   a page that lists posts, or as a lead's activity holds it; saved again, brought up to date;
 //! - a link, once per org by its address, its page's text kept in R2 (src/refs.rs); saved again,
 //!   brought up to date;
-//! - a text, as often as it is saved.
+//! - a text, as often as it is saved;
+//! - an image of the org's library, once per image, with its title, an address and its source
+//!   as the user says them; saved again, brought up to date.
 //!
 //! The shapes are packages/core's (`refs`), as on the desktop.
 
 use serde::Deserialize;
 use worker::D1Type;
 use xsocial_core::ideas::ContentTag;
-use xsocial_core::refs::{Author, Counts, Media, NewLink, NewText, Post, Posted};
+use xsocial_core::refs::{Author, Counts, Media, NewImage, NewLink, NewText, Post, Posted};
 pub use xsocial_core::refs::{Kind, Ref, RefPage as Page};
 
 use super::{Db, changes, json, ms, optional};
@@ -57,6 +59,14 @@ impl From<Post> for NewPost {
     }
 }
 
+/// What to change of an image ref, each part checked by the caller: `None` keeps it, `Some(None)`
+/// takes it off, `Some(Some(…))` writes it.
+pub struct Change<'a> {
+    pub title: Option<Option<&'a str>>,
+    pub url: Option<Option<&'a str>>,
+    pub source: Option<Option<&'a str>>,
+}
+
 /// Which refs a page keeps: all that hold, each when given.
 pub struct Filter<'a> {
     pub kind: Option<Kind>,
@@ -93,6 +103,8 @@ struct Row {
     page_length: Option<i64>,
     page_url: Option<String>,
     activity_id: Option<String>,
+    asset_id: Option<String>,
+    source: Option<String>,
     note: Option<String>,
     tags: String,
     saved_by: String,
@@ -114,6 +126,8 @@ impl Row {
             kind: self.kind,
             urn: self.urn,
             url: self.url,
+            asset_id: self.asset_id,
+            source: self.source,
             author: Author {
                 name: self.author_name,
                 url: self.author_url,
@@ -158,8 +172,8 @@ const REF: &str = "r.id, r.kind, r.urn, r.url, r.author_name AS authorName,
     r.author_url AS authorUrl, r.author_picture_url AS authorPictureUrl,
     r.author_headline AS authorHeadline, r.context, r.text, r.media, r.reactions, r.comments,
     r.reposts, r.posted_at AS postedAt, r.precision, r.title, r.site, r.image_url AS imageUrl,
-    r.page_length AS pageLength, r.page_url AS pageUrl, r.activity_id AS activityId, r.note,
-    r.saved_by AS savedBy, r.created_at AS createdAt, r.updated_at AS updatedAt,
+    r.page_length AS pageLength, r.page_url AS pageUrl, r.activity_id AS activityId,
+    r.asset_id AS assetId, r.source, r.note, r.saved_by AS savedBy, r.created_at AS createdAt, r.updated_at AS updatedAt,
     (SELECT json_group_array(json_object('id', t.id, 'name', t.name, 'createdAt', t.created_at))
      FROM (SELECT t.id, t.name, t.created_at FROM ref_tags AS rt
            JOIN content_tags AS t ON t.id = rt.tag_id
@@ -168,7 +182,7 @@ const REF: &str = "r.id, r.kind, r.urn, r.url, r.author_name AS authorName,
 /// What the words of a search are looked for in, lower-cased, as one text.
 const SEARCHED: &str = "lower(coalesce(r.text, '') || ' ' || coalesce(r.title, '') || ' ' ||
     coalesce(r.site, '') || ' ' || coalesce(r.author_name, '') || ' ' || coalesce(r.note, '') ||
-    ' ' || coalesce(r.url, ''))";
+    ' ' || coalesce(r.url, '') || ' ' || coalesce(r.source, ''))";
 
 impl Refs<'_> {
     /// Saves `post` in `org` as a ref, by `member` at `now`, or, saved already (by its URN),
@@ -329,6 +343,89 @@ impl Refs<'_> {
             .run()
             .await?;
         Ok(id.to_string())
+    }
+
+    /// Saves `image` (an image of the org's library, checked by the caller) in `org` as a ref,
+    /// by `member` at `now`, or, saved already (by its asset), brings it up to date as for a
+    /// link: what `image` says replaces what was kept, what it leaves out keeps it; the ref's id.
+    pub async fn save_image(
+        &self,
+        org: &str,
+        id: &str,
+        member: &str,
+        image: &NewImage,
+        now: i64,
+    ) -> worker::Result<String> {
+        let row: Option<Id> = self
+            .db
+            .statement(
+                "INSERT INTO refs
+                     (id, org_id, saved_by, kind, asset_id, title, url, source, note, created_at,
+                      updated_at)
+                 VALUES (?1, ?2, ?3, 'image', ?4, ?5, ?6, ?7, ?8, ?9, ?9)
+                 ON CONFLICT (org_id, asset_id) WHERE kind = 'image' DO UPDATE SET
+                     title = coalesce(excluded.title, title),
+                     url = coalesce(excluded.url, url),
+                     source = coalesce(excluded.source, source),
+                     note = coalesce(excluded.note, note),
+                     updated_at = excluded.updated_at
+                 RETURNING id",
+                &[
+                    D1Type::Text(id),
+                    D1Type::Text(org),
+                    D1Type::Text(member),
+                    D1Type::Text(&image.asset_id),
+                    optional(image.title.as_deref()),
+                    optional(image.url.as_deref()),
+                    optional(image.source.as_deref()),
+                    optional(image.note.as_deref()),
+                    ms(now),
+                ],
+            )?
+            .first(None)
+            .await?;
+        saved_id(row)
+    }
+
+    /// Changes what `change` gives of `org`'s image ref `id`, at `now`; the ref, or `None` for
+    /// no such image ref (none of that id, or one of another kind).
+    pub async fn change(
+        &self,
+        org: &str,
+        id: &str,
+        change: &Change<'_>,
+        now: i64,
+    ) -> worker::Result<Option<Ref>> {
+        let (title_changed, title) = part(change.title);
+        let (url_changed, url) = part(change.url);
+        let (source_changed, source) = part(change.source);
+        let result = self
+            .db
+            .statement(
+                "UPDATE refs SET
+                     title = CASE WHEN ?3 THEN ?4 ELSE title END,
+                     url = CASE WHEN ?5 THEN ?6 ELSE url END,
+                     source = CASE WHEN ?7 THEN ?8 ELSE source END,
+                     updated_at = ?9
+                 WHERE org_id = ?1 AND id = ?2 AND kind = 'image'",
+                &[
+                    D1Type::Text(org),
+                    D1Type::Text(id),
+                    title_changed,
+                    title,
+                    url_changed,
+                    url,
+                    source_changed,
+                    source,
+                    ms(now),
+                ],
+            )?
+            .run()
+            .await?;
+        if changes(&result)? == 0 {
+            return Ok(None);
+        }
+        self.find(org, id).await
     }
 
     /// Puts the content tags `tags` (the org's, checked by the caller) on `org`'s refs `refs`,
@@ -527,6 +624,12 @@ impl Refs<'_> {
             .await?;
         Ok(changes(&result)? > 0)
     }
+}
+
+/// A part of a [`Change`] as two values: whether it is changed, and what to (null to take it
+/// off): `None` → (false, null); `Some(None)` → (true, null); `Some(Some("x"))` → (true, "x").
+fn part(part: Option<Option<&str>>) -> (D1Type<'_>, D1Type<'_>) {
+    (D1Type::Boolean(part.is_some()), optional(part.flatten()))
 }
 
 /// The id an upsert's `RETURNING id` answered: the new ref's, or the one saved before's.

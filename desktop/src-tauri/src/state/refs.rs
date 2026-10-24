@@ -155,6 +155,7 @@ impl AppState {
                 activities: refs.activities,
                 links,
                 texts: refs.texts,
+                images: Vec::new(),
                 tag_ids: refs.tag_ids,
             })
             .await?;

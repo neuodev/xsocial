@@ -53,8 +53,9 @@ export const PostSchema = z.strictObject({
 });
 export type Post = z.infer<typeof PostSchema>;
 
-// What a ref is: anyone's LinkedIn post, a web page, or a quote or a thought.
-export const REF_KINDS = ["linkedin-post", "link", "text"] as const;
+// What a ref is: anyone's LinkedIn post, a web page, a quote or a thought, or an image of the
+// library (a screenshot of a post, a blog page's picture).
+export const REF_KINDS = ["linkedin-post", "link", "text", "image"] as const;
 export type RefKind = (typeof REF_KINDS)[number];
 
 // One of the org's content tags, on its ideas, refs and assets (`ContentTag` in
@@ -78,6 +79,9 @@ export type ContentTag = z.infer<typeof ContentTagSchema>;
 //                description), title: "Hiring at Acme", site: "Acme", imageUrl: "…",
 //                pageLength: 12400 (characters of its page kept, to read again), … }
 //   a text's:  { kind: "text", text: "Hire slowly, fire fast.", url: null (or its source), … }
+//   an image's: { kind: "image", assetId: "…" (in the library), title: "Stripe's pricing page",
+//                url: "https://stripe.com/pricing" (an address it goes with), source:
+//                "Stripe's blog" (where it comes from), each but the asset as the user says it }
 //
 // and each: its note (why it was saved, what to take from it), its tags, who saved it first,
 // and when it was saved and last brought up to date.
@@ -86,6 +90,8 @@ export const RefSchema = z.strictObject({
 	kind: z.enum(REF_KINDS),
 	urn: z.string().nullable(),
 	url: z.string().nullable(),
+	assetId: z.string().nullable(),
+	source: z.string().nullable(),
 	author: PostSchema.shape.author,
 	context: z.string().nullable(),
 	text: z.string().nullable(),

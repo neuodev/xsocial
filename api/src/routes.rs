@@ -120,10 +120,11 @@
 //! GET    /v1/orgs/<org>/profile-views         the leads who viewed one's profile (?since=)
 //! GET    /v1/orgs/<org>/refs                  a page of its refs (?kind=&tag=&search=)
 //! POST   /v1/orgs/<org>/refs                  save a post a page shows as a ref
-//! POST   /v1/orgs/<org>/refs/add              save activities, links and texts as refs
+//! POST   /v1/orgs/<org>/refs/add              save activities, links, texts and images as refs
 //! POST   /v1/orgs/<org>/refs/among            the refs among a page's posts
 //! GET    /v1/orgs/<org>/refs/<id>             one ref
 //! GET    /v1/orgs/<org>/refs/<id>/page        a link's page, as text
+//! PUT    /v1/orgs/<org>/refs/<id>             an image's title, address and source
 //! PUT    /v1/orgs/<org>/refs/<id>/note        note a ref
 //! PUT    /v1/orgs/<org>/refs/<id>/tags        tag a ref
 //! DELETE /v1/orgs/<org>/refs/<id>             forget a ref
@@ -317,6 +318,7 @@ pub enum Route<'a> {
     RefsAmong(&'a str),
     Ref { org: &'a str, saved: &'a str },
     RefPage { org: &'a str, saved: &'a str },
+    ChangeRef { org: &'a str, saved: &'a str },
     NoteRef { org: &'a str, saved: &'a str },
     TagRef { org: &'a str, saved: &'a str },
     RemoveRef { org: &'a str, saved: &'a str },
@@ -647,6 +649,7 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "refs", "add"] => to(&[(Method::Post, Route::AddRefs(org))]),
         ["v1", "orgs", org, "refs", saved] => to(&[
             (Method::Get, Route::Ref { org, saved }),
+            (Method::Put, Route::ChangeRef { org, saved }),
             (Method::Delete, Route::RemoveRef { org, saved }),
         ]),
         ["v1", "orgs", org, "refs", saved, "page"] => {
@@ -1301,6 +1304,14 @@ mod tests {
                 Method::Get,
                 "/v1/orgs/o/refs/r/page",
                 Route::RefPage {
+                    org: "o",
+                    saved: "r",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/refs/r",
+                Route::ChangeRef {
                     org: "o",
                     saved: "r",
                 },

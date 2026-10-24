@@ -79,6 +79,8 @@ describe("byUrn", () => {
 			kind: urn === null ? "text" : "linkedin-post",
 			urn,
 			url: null,
+			assetId: null,
+			source: null,
 			author: { name: null, url: null, pictureUrl: null, headline: null },
 			context: null,
 			text: "Hire slowly.",
