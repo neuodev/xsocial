@@ -16,6 +16,7 @@ mod channels;
 mod chats;
 mod cipher;
 mod collection;
+mod content;
 mod email;
 mod engagements;
 mod http;
@@ -274,6 +275,29 @@ async fn answer(
         Route::PubloraConnections(org) => schedules::connections(org, request, call).await,
 
         Route::Channels(org) => channels::list(org, request, call).await,
+        Route::ContentTags(org) => content::tags::list(org, request, call).await,
+        Route::AddContentTag(org) => content::tags::add(org, request, call).await,
+        Route::RenameContentTag { org, tag } => {
+            content::tags::rename(org, tag, request, call).await
+        }
+        Route::RemoveContentTag { org, tag } => {
+            content::tags::remove(org, tag, request, call).await
+        }
+        Route::IdeaGroups(org) => content::groups::list(org, request, call).await,
+        Route::AddIdeaGroup(org) => content::groups::add(org, request, call).await,
+        Route::OrderIdeaGroups(org) => content::groups::order(org, request, call).await,
+        Route::RenameIdeaGroup { org, group } => {
+            content::groups::rename(org, group, request, call).await
+        }
+        Route::RemoveIdeaGroup { org, group } => {
+            content::groups::remove(org, group, request, call).await
+        }
+        Route::Ideas(org) => content::ideas::list(org, request, call).await,
+        Route::AddIdea(org) => content::ideas::add(org, request, call).await,
+        Route::Idea { org, idea } => content::ideas::get(org, idea, request, call).await,
+        Route::UpdateIdea { org, idea } => content::ideas::update(org, idea, request, call).await,
+        Route::PlaceIdea { org, idea } => content::ideas::place(org, idea, request, call).await,
+        Route::RemoveIdea { org, idea } => content::ideas::remove(org, idea, request, call).await,
 
         Route::RecordViews(org) => views::record(org, request, call).await,
         Route::Viewers(org) => views::viewers(org, request, call).await,

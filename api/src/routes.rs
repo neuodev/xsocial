@@ -99,6 +99,21 @@
 //! GET    /v1/orgs/<org>/publora/connections   the LinkedIn accounts to send as
 //!
 //! GET    /v1/orgs/<org>/channels              its channels, read from Publora
+//! GET    /v1/orgs/<org>/content-tags          its content tags
+//! POST   /v1/orgs/<org>/content-tags          add one
+//! PUT    /v1/orgs/<org>/content-tags/<id>     rename one
+//! DELETE /v1/orgs/<org>/content-tags/<id>     remove one
+//! GET    /v1/orgs/<org>/idea-groups           the Ideas board's groups
+//! POST   /v1/orgs/<org>/idea-groups           add one
+//! PUT    /v1/orgs/<org>/idea-groups/order     order them
+//! PUT    /v1/orgs/<org>/idea-groups/<id>      rename one
+//! DELETE /v1/orgs/<org>/idea-groups/<id>      remove one, its ideas moved
+//! GET    /v1/orgs/<org>/ideas                 a page of its ideas (?group=&tag=&search=)
+//! POST   /v1/orgs/<org>/ideas                 add one
+//! GET    /v1/orgs/<org>/ideas/<id>            one idea
+//! PUT    /v1/orgs/<org>/ideas/<id>            change one
+//! PUT    /v1/orgs/<org>/ideas/<id>/place      move one on the board
+//! DELETE /v1/orgs/<org>/ideas/<id>            remove one
 //!
 //! POST   /v1/orgs/<org>/profile-views         record the views of one's profile a page shows
 //! POST   /v1/orgs/<org>/profile-views/viewers the leads among a page's viewers, with views
@@ -266,6 +281,21 @@ pub enum Route<'a> {
     PubloraConnections(&'a str),
 
     Channels(&'a str),
+    ContentTags(&'a str),
+    AddContentTag(&'a str),
+    RenameContentTag { org: &'a str, tag: &'a str },
+    RemoveContentTag { org: &'a str, tag: &'a str },
+    IdeaGroups(&'a str),
+    AddIdeaGroup(&'a str),
+    OrderIdeaGroups(&'a str),
+    RenameIdeaGroup { org: &'a str, group: &'a str },
+    RemoveIdeaGroup { org: &'a str, group: &'a str },
+    Ideas(&'a str),
+    AddIdea(&'a str),
+    Idea { org: &'a str, idea: &'a str },
+    UpdateIdea { org: &'a str, idea: &'a str },
+    PlaceIdea { org: &'a str, idea: &'a str },
+    RemoveIdea { org: &'a str, idea: &'a str },
 
     RecordViews(&'a str),
     Viewers(&'a str),
@@ -547,6 +577,38 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         }
 
         ["v1", "orgs", org, "channels"] => to(&[(Method::Get, Route::Channels(org))]),
+        ["v1", "orgs", org, "content-tags"] => to(&[
+            (Method::Get, Route::ContentTags(org)),
+            (Method::Post, Route::AddContentTag(org)),
+        ]),
+        ["v1", "orgs", org, "content-tags", tag] => to(&[
+            (Method::Put, Route::RenameContentTag { org, tag }),
+            (Method::Delete, Route::RemoveContentTag { org, tag }),
+        ]),
+        ["v1", "orgs", org, "idea-groups"] => to(&[
+            (Method::Get, Route::IdeaGroups(org)),
+            (Method::Post, Route::AddIdeaGroup(org)),
+        ]),
+        // Before `idea-groups/<id>`: no group's id is "order".
+        ["v1", "orgs", org, "idea-groups", "order"] => {
+            to(&[(Method::Put, Route::OrderIdeaGroups(org))])
+        }
+        ["v1", "orgs", org, "idea-groups", group] => to(&[
+            (Method::Put, Route::RenameIdeaGroup { org, group }),
+            (Method::Delete, Route::RemoveIdeaGroup { org, group }),
+        ]),
+        ["v1", "orgs", org, "ideas"] => to(&[
+            (Method::Get, Route::Ideas(org)),
+            (Method::Post, Route::AddIdea(org)),
+        ]),
+        ["v1", "orgs", org, "ideas", idea] => to(&[
+            (Method::Get, Route::Idea { org, idea }),
+            (Method::Put, Route::UpdateIdea { org, idea }),
+            (Method::Delete, Route::RemoveIdea { org, idea }),
+        ]),
+        ["v1", "orgs", org, "ideas", idea, "place"] => {
+            to(&[(Method::Put, Route::PlaceIdea { org, idea })])
+        }
 
         ["v1", "orgs", org, "profile-views"] => to(&[
             (Method::Post, Route::RecordViews(org)),
@@ -1284,6 +1346,51 @@ mod tests {
                 Route::PubloraConnections("o"),
             ),
             (Method::Get, "/v1/orgs/o/channels", Route::Channels("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/content-tags",
+                Route::ContentTags("o"),
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/content-tags/t",
+                Route::RemoveContentTag { org: "o", tag: "t" },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/idea-groups",
+                Route::AddIdeaGroup("o"),
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/idea-groups/order",
+                Route::OrderIdeaGroups("o"),
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/idea-groups/g",
+                Route::RenameIdeaGroup {
+                    org: "o",
+                    group: "g",
+                },
+            ),
+            (Method::Get, "/v1/orgs/o/ideas", Route::Ideas("o")),
+            (
+                Method::Put,
+                "/v1/orgs/o/ideas/i",
+                Route::UpdateIdea {
+                    org: "o",
+                    idea: "i",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/ideas/i/place",
+                Route::PlaceIdea {
+                    org: "o",
+                    idea: "i",
+                },
+            ),
             (Method::Post, "/v1/orgs/o/imports", Route::StartImport("o")),
             (
                 Method::Get,

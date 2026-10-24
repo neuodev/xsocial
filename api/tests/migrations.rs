@@ -139,6 +139,11 @@ fn applies_every_migration_to_an_empty_database() {
         "message_images",
         "links",
         "knowledge_files",
+        "content_tags",
+        "idea_groups",
+        "ideas",
+        "idea_tags",
+        "idea_refs",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -1535,4 +1540,119 @@ fn keeps_a_members_chats_links_and_files_with_their_membership() {
     assert_eq!(count(&db, "chats"), 0);
     assert_eq!(count(&db, "links"), 0);
     assert_eq!(count(&db, "knowledge_files"), 0);
+}
+
+// --- ideas and content tags ------------------------------------------------------------------
+
+/// Jane at Acme with a group, "New", and an idea in it, "a"; and Globex, another org, with a
+/// group of its own.
+fn with_an_idea() -> Connection {
+    let db = with_jane_at_acme();
+    add_org(&db, "globex", "Globex").unwrap();
+    db.execute_batch(
+        "INSERT INTO idea_groups (id, org_id, name, position, created_at, updated_at)
+         VALUES ('new', 'acme', 'New', 0, 1, 1), ('other', 'globex', 'New', 0, 1, 1);
+         INSERT INTO ideas (id, org_id, group_id, position, created_by, body, created_at,
+                            updated_at)
+         VALUES ('a', 'acme', 'new', 0, 'jane', 'Why we hire slowly', 1, 1);",
+    )
+    .unwrap();
+    db
+}
+
+fn add_idea(db: &Connection, id: &str, group: &str, body: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO ideas (id, org_id, group_id, position, created_by, body, created_at,
+                            updated_at)
+         VALUES (?1, 'acme', ?2, 1, 'jane', ?3, 1, 1)",
+        params![id, group, body],
+    )
+}
+
+#[test]
+fn names_a_tag_or_group_once_per_org_whatever_its_case() {
+    let db = with_an_idea();
+    let tag = |id: &str, org: &str, name: &str| {
+        db.execute(
+            "INSERT INTO content_tags (id, org_id, name, created_at, updated_at)
+             VALUES (?1, ?2, ?3, 1, 1)",
+            params![id, org, name],
+        )
+    };
+    let group = |id: &str, name: &str| {
+        db.execute(
+            "INSERT INTO idea_groups (id, org_id, name, position, created_at, updated_at)
+             VALUES (?1, 'acme', ?2, 1, 1, 1)",
+            params![id, name],
+        )
+    };
+
+    assert!(tag("t1", "acme", "Hiring").is_ok());
+    assert!(
+        tag("t2", "acme", "hiring").is_err(),
+        "the same, whatever its case"
+    );
+    assert!(tag("t3", "globex", "Hiring").is_ok(), "another org's");
+    assert!(tag("t4", "acme", " Founders").is_err(), "untrimmed");
+    assert!(tag("t5", "acme", "").is_err());
+    assert!(tag("t6", "acme", &"x".repeat(41)).is_err());
+    assert!(group("g1", "Drafting").is_ok());
+    assert!(group("g2", "NEW").is_err(), "Acme has New");
+    assert!(group("g3", "").is_err());
+}
+
+#[test]
+fn keeps_an_idea_in_a_group_of_its_own_org_until_it_moves() {
+    let db = with_an_idea();
+
+    assert!(add_idea(&db, "b", "new", "An outline\n\n- one\n- two").is_ok());
+    assert!(add_idea(&db, "c", "other", "Globex's group").is_err());
+    assert!(add_idea(&db, "d", "new", " untrimmed").is_err());
+    assert!(add_idea(&db, "e", "new", "").is_err());
+    assert!(add_idea(&db, "f", "new", &"x".repeat(20_001)).is_err());
+    assert!(
+        db.execute("DELETE FROM idea_groups WHERE id = 'new'", [])
+            .is_err(),
+        "its ideas move first"
+    );
+}
+
+#[test]
+fn links_an_idea_to_its_own_orgs_tags_and_refs_and_drops_them_with_it() {
+    let db = with_an_idea();
+    add_ref(&db, "r", "urn:li:activity:1").unwrap();
+    db.execute_batch(
+        "INSERT INTO content_tags (id, org_id, name, created_at, updated_at)
+         VALUES ('t', 'acme', 'Hiring', 1, 1), ('g', 'globex', 'Hiring', 1, 1);",
+    )
+    .unwrap();
+    let tag = |tag: &str| {
+        db.execute(
+            "INSERT INTO idea_tags (org_id, idea_id, tag_id) VALUES ('acme', 'a', ?1)",
+            [tag],
+        )
+    };
+    let link = |org: &str| {
+        db.execute(
+            "INSERT INTO idea_refs (org_id, idea_id, ref_id) VALUES (?1, 'a', 'r')",
+            [org],
+        )
+    };
+
+    assert!(tag("t").is_ok());
+    assert!(tag("t").is_err(), "once");
+    assert!(tag("g").is_err(), "Globex's tag");
+    assert!(link("globex").is_err(), "as another org");
+    assert!(link("acme").is_ok());
+
+    db.execute("DELETE FROM refs WHERE id = 'r'", []).unwrap();
+    assert_eq!(count(&db, "idea_refs"), 0, "a removed ref leaves the idea");
+    assert_eq!(count(&db, "ideas"), 1);
+    db.execute("DELETE FROM ideas WHERE id = 'a'", []).unwrap();
+    assert_eq!(count(&db, "idea_tags"), 0);
+
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+    assert_eq!(count(&db, "content_tags"), 1, "Globex's stays");
+    assert_eq!(count(&db, "idea_groups"), 1);
 }

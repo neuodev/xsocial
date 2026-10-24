@@ -11,6 +11,7 @@
 pub mod activities;
 pub mod blacklist;
 pub mod chats;
+pub mod content;
 pub mod engagements;
 pub mod imports;
 pub mod invitations;
@@ -51,6 +52,18 @@ impl Db {
 
     pub fn chats(&self) -> chats::Chats<'_> {
         chats::Chats { db: self }
+    }
+
+    pub fn content_tags(&self) -> content::tags::ContentTags<'_> {
+        content::tags::ContentTags { db: self }
+    }
+
+    pub fn idea_groups(&self) -> content::groups::IdeaGroups<'_> {
+        content::groups::IdeaGroups { db: self }
+    }
+
+    pub fn ideas(&self) -> content::ideas::Ideas<'_> {
+        content::ideas::Ideas { db: self }
     }
 
     pub fn knowledge(&self) -> knowledge::Knowledge<'_> {
@@ -177,6 +190,12 @@ pub fn changes(result: &D1Result) -> worker::Result<usize> {
 
 /// A timestamp, in milliseconds, as D1 takes a number.
 fn ms(value: i64) -> D1Type<'static> {
+    D1Type::Real(value as f64)
+}
+
+/// A whole number that may be large or negative (a place on the Ideas board), as D1 takes one:
+/// exact, as [`ms`], up to 2^53.
+fn number(value: i64) -> D1Type<'static> {
     D1Type::Real(value as f64)
 }
 
