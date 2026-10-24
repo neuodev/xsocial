@@ -19,7 +19,7 @@
 //! | POST /api/v1/create-post               | a draft `g<n>`, kept: `{ "postGroupId": "g1", "scheduledTime": null }` |
 //! | GET /api/v1/get-post/<id>              | the group, one post per channel; 404 for none             |
 //! | GET /api/v1/list-posts?page=&limit=&status= | the key's groups, the latest first, with `pagination` |
-//! | PUT /api/v1/update-post/<id>           | the parts given replaced; 400 `POST_NOT_EDITABLE` for one published |
+//! | PUT /api/v1/update-post/<id>           | the parts given replaced, `status`/`scheduledTime` too; `publishNow` publishes it; 400 `POST_NOT_EDITABLE` for one published |
 //! | DELETE /api/v1/delete-post/<id>        | `{ "success": true }`; 404 for none                       |
 //! | POST /api/v1/get-upload-url            | a medium `m<n>` uploading, and where to put its bytes (here) |
 //! | PUT /upload/<media>                    | its bytes taken                                           |
@@ -341,7 +341,9 @@ fn list(
     )
 }
 
-/// The parts `body` gives replaced in `group`; refused, as Publora refuses, for one published.
+/// The parts `body` gives replaced in `group`, and it sent as asked: `status` and
+/// `scheduledTime` as given ("scheduled" at a time, "draft"), `publishNow` out at once
+/// (`published`). Refused, as Publora refuses, for one published.
 fn update(group: &mut Value, body: &Value) -> (u16, Value) {
     if group["status"] == "published" {
         return (
@@ -349,10 +351,19 @@ fn update(group: &mut Value, body: &Value) -> (u16, Value) {
             json!({ "error": "Post is not editable", "code": "POST_NOT_EDITABLE" }),
         );
     }
-    for part in ["content", "platforms", "firstComments"] {
+    for part in [
+        "content",
+        "platforms",
+        "firstComments",
+        "status",
+        "scheduledTime",
+    ] {
         if let Some(given) = body.get(part) {
             group[part] = given.clone();
         }
+    }
+    if body["publishNow"] == true {
+        group["status"] = json!("published");
     }
     (200, json!({ "success": true }))
 }

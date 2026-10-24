@@ -13,6 +13,7 @@ use xsocial_core::publications::{
 };
 
 use super::{Db, changes, json, ms, optional};
+use crate::publora::Sending;
 
 pub struct Publications<'a> {
     pub(super) db: &'a Db,
@@ -493,8 +494,66 @@ impl MockPublications<'_> {
         Ok(changes(&result)? > 0)
     }
 
+    /// Sends `org`'s pretend post group `id` as `sending` says, at `now`; false for none.
+    ///
+    /// | sending                        | status    | scheduled_time               |
+    /// | ------------------------------ | --------- | ---------------------------- |
+    /// | `At("2026-03-01T14:00:00.000Z")` | scheduled | 2026-03-01T14:00:00.000Z   |
+    /// | `Now`                          | published | now                          |
+    /// | `Draft`                        | draft     | kept, as Publora keeps it    |
+    pub async fn send(
+        &self,
+        org: &str,
+        id: &str,
+        sending: &Sending,
+        now: i64,
+    ) -> worker::Result<bool> {
+        let at_now = iso_of(now).ok_or_else(|| worker::Error::RustError(format!("time {now}")))?;
+        let (status, time) = match sending {
+            Sending::At(time) => ("scheduled", Some(time.as_str())),
+            Sending::Now => ("published", Some(at_now.as_str())),
+            Sending::Draft => ("draft", None),
+        };
+        let result = self
+            .db
+            .statement(
+                "UPDATE mock_publications SET status = ?3,
+                                              scheduled_time = coalesce(?4, scheduled_time),
+                                              updated_at = ?5
+                 WHERE org_id = ?1 AND id = ?2",
+                &[
+                    D1Type::Text(org),
+                    D1Type::Text(id),
+                    D1Type::Text(status),
+                    optional(time),
+                    ms(now),
+                ],
+            )?
+            .run()
+            .await?;
+        Ok(changes(&result)? > 0)
+    }
+
+    /// Publishes `org`'s pretend post groups whose time has come by `now`, as Publora's
+    /// scheduler would: one scheduled at 14:00 reads as published from 14:00 on. Times are
+    /// compared as written, each in one fixed form ("2026-03-01T14:00:00.000Z"), whose order is
+    /// time's.
+    pub async fn publish_due(&self, org: &str, now: i64) -> worker::Result<()> {
+        let at_now = iso_of(now).ok_or_else(|| worker::Error::RustError(format!("time {now}")))?;
+        self.db
+            .statement(
+                "UPDATE mock_publications SET status = 'published', updated_at = ?3
+                 WHERE org_id = ?1 AND status = 'scheduled' AND scheduled_time <= ?2",
+                &[D1Type::Text(org), D1Type::Text(&at_now), ms(now)],
+            )?
+            .run()
+            .await?;
+        Ok(())
+    }
+
     /// Attaches the pretend `file` to `org`'s pretend post group `id` as the medium `media_id`,
-    /// ready at once, at `now`; false for none.
+    /// ready at once, at `now`; false for none. One scheduled goes back to draft, as Publora
+    /// demotes it.
     pub async fn attach(
         &self,
         org: &str,
@@ -514,6 +573,8 @@ impl MockPublications<'_> {
             .db
             .statement(
                 "UPDATE mock_publications SET media = json_insert(media, '$[#]', json(?3)),
+                                              status = CASE status WHEN 'scheduled' THEN 'draft'
+                                                                   ELSE status END,
                                               updated_at = ?4
                  WHERE org_id = ?1 AND id = ?2",
                 &[

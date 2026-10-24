@@ -262,6 +262,68 @@ pub struct PublicationChange {
     pub tag_ids: Option<Vec<String>>,
 }
 
+/// When to send a publication (`POST /v1/orgs/<org>/publications/<id>/schedule`): a moment, in
+/// milliseconds since 1970, UTC. In JSON: `{ "at": 1772373600000 }` (1 March 2026, 14:00 UTC).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Schedule {
+    pub at: i64,
+}
+
+/// How far ahead a publication must be scheduled at the least: a minute, so Publora never takes
+/// its time for one already past (it clamps such a time to its own clock).
+pub const SOONEST_MS: i64 = 60_000;
+
+/// How far ahead a publication can be scheduled at most: a year.
+pub const LATEST_MS: i64 = 365 * 24 * 60 * 60 * 1000;
+
+/// Why a publication can't be scheduled `at`, when it is `now`: a time past, or too soon to send
+/// at, or over a year ahead; `None` for one it can be.
+///
+/// | at, from now  | problem                                   |
+/// | ------------- | ----------------------------------------- |
+/// | −5 minutes    | "That time has passed: pick one ahead"    |
+/// | +30 seconds   | "Pick a time at least a minute ahead"     |
+/// | +2 days       | none                                      |
+/// | +400 days     | "Pick a time within a year"               |
+pub fn when_problem(at: i64, now: i64) -> Option<&'static str> {
+    if at <= now {
+        return Some("That time has passed: pick one ahead");
+    }
+    if at < now + SOONEST_MS {
+        return Some("Pick a time at least a minute ahead");
+    }
+    (at > now + LATEST_MS).then_some("Pick a time within a year")
+}
+
+/// Why `publication` can't go out as it is: the limits it breaks on its channels' platforms,
+/// all of them, in words (core's [`problems`]); `None` when it fits them all. A channel on a
+/// platform we don't publish to is left out, and its media are counted by the kind Publora gave.
+///
+/// | publication                      | unsendable                                              |
+/// | -------------------------------- | ------------------------------------------------------- |
+/// | 312 characters on LinkedIn and X | "It can't go out yet: X takes 280 characters; this is 312" |
+/// | "Hi" on Instagram, no file       | "It can't go out yet: Instagram needs an image or a video" |
+/// | "Hi" on LinkedIn                 | none                                                    |
+pub fn unsendable(publication: &Publication) -> Option<String> {
+    let platforms: Vec<Platform> = publication
+        .channels
+        .iter()
+        .filter_map(|channel| Platform::of(channel))
+        .collect();
+    let media: Vec<MediumKind> = publication
+        .media
+        .iter()
+        .filter_map(|medium| medium.kind)
+        .collect();
+    let found = problems(&publication.content, &platforms, &media);
+    if found.is_empty() {
+        return None;
+    }
+    let says: Vec<String> = found.into_iter().map(|problem| problem.says).collect();
+    Some(format!("It can't go out yet: {}", says.join("; ")))
+}
+
 /// What a platform takes in one post: its most characters, and its most images, videos and
 /// documents, one kind at a time; and whether it takes a post without media at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -472,6 +534,9 @@ fn thousands(count: usize) -> String {
 /// | 409  | `POST_PUBLISH_IN_PROGRESS`  | it is going out now: try again in a moment                  |
 /// | 400  | `PLATFORM_AUTH_EXPIRED`     | a channel must be reconnected on app.publora.com            |
 /// | 400  | `MEDIA_REQUIRED`            | a channel needs an image or a video                         |
+/// | 400  | `SCHEDULED_TIME_IN_PAST`    | the time passed by Publora's clock: pick one ahead          |
+/// | 400  | `PLATFORMS_REQUIRED`        | choose a channel to post on                                 |
+/// | 403  | any, "error": "Limit…"      | "Publora's plan doesn't allow it: Limit…"                   |
 /// | 400  | other, "error": "Too long"  | "Publora refused (400): Too long"                           |
 pub fn refusal(code: u16, body: &str) -> String {
     let said: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
@@ -494,6 +559,12 @@ pub fn refusal(code: u16, body: &str) -> String {
             "a channel must be reconnected on app.publora.com before it can post".to_string()
         }
         (_, "MEDIA_REQUIRED") => "a channel needs an image or a video to post".to_string(),
+        (_, "SCHEDULED_TIME_IN_PAST") => {
+            "that time has passed by Publora's clock: pick one ahead".to_string()
+        }
+        (_, "PLATFORMS_REQUIRED") => "choose a channel to post on".to_string(),
+        // Its plan's limits: the platforms it allows, how many posts a day, how far ahead.
+        (403, _) => format!("Publora's plan doesn't allow it: {message}"),
         (code, _) => format!("Publora refused ({code}): {message}"),
     }
 }
@@ -937,7 +1008,84 @@ mod tests {
     }
 
     #[test]
+    fn says_when_a_publication_can_be_scheduled() {
+        let now = 1_772_373_600_000;
+        let minute = 60_000;
+        assert_eq!(
+            when_problem(now - 5 * minute, now),
+            Some("That time has passed: pick one ahead")
+        );
+        assert_eq!(
+            when_problem(now, now),
+            Some("That time has passed: pick one ahead")
+        );
+        assert_eq!(
+            when_problem(now + 30_000, now),
+            Some("Pick a time at least a minute ahead")
+        );
+        assert_eq!(when_problem(now + minute, now), None);
+        assert_eq!(when_problem(now + 2 * 24 * 60 * minute, now), None);
+        assert_eq!(
+            when_problem(now + LATEST_MS + 1, now),
+            Some("Pick a time within a year")
+        );
+    }
+
+    #[test]
+    fn says_why_a_publication_cant_go_out() {
+        let publication = |content: &str, channels: &[&str], media: Vec<Medium>| Publication {
+            id: "g1".to_string(),
+            status: Status::Draft,
+            content: content.to_string(),
+            channels: channels.iter().map(|each| each.to_string()).collect(),
+            scheduled_at: None,
+            first_comment: None,
+            media,
+            posts: Vec::new(),
+            idea_id: None,
+            ref_ids: Vec::new(),
+            tags: Vec::new(),
+            created_by: None,
+        };
+        let photo = Medium {
+            id: "m1".to_string(),
+            asset_id: None,
+            name: None,
+            kind: Some(MediumKind::Image),
+            mime: None,
+            ready: true,
+        };
+
+        assert_eq!(
+            unsendable(&publication(
+                &"x".repeat(312),
+                &["linkedin-A", "twitter-B"],
+                vec![]
+            )),
+            Some("It can't go out yet: X takes 280 characters; this is 312".to_string())
+        );
+        assert_eq!(
+            unsendable(&publication("Hi", &["instagram-C"], vec![])),
+            Some("It can't go out yet: Instagram needs an image or a video".to_string())
+        );
+        assert_eq!(
+            unsendable(&publication("Hi", &["instagram-C"], vec![photo])),
+            None
+        );
+        assert_eq!(
+            unsendable(&publication("Hi", &["linkedin-A", "myspace-D"], vec![])),
+            None
+        );
+    }
+
+    #[test]
     fn says_why_publora_refused_and_what_to_do() {
+        let past = r#"{"error":"Scheduled time is in the past.","code":"SCHEDULED_TIME_IN_PAST"}"#;
+        assert!(refusal(400, past).contains("pick one ahead"));
+        assert_eq!(
+            refusal(403, r#"{"error":"Daily post limit reached"}"#),
+            "Publora's plan doesn't allow it: Daily post limit reached"
+        );
         assert!(refusal(401, "").contains("check it in Settings"));
         assert!(refusal(404, "").contains("no such publication"));
         let not_editable = r#"{"error":"Post is not editable","code":"POST_NOT_EDITABLE"}"#;

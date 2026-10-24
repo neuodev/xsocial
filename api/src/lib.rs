@@ -340,6 +340,15 @@ async fn answer(
             publication,
             medium,
         } => publications::remove_medium(org, publication, medium, request, call).await,
+        Route::SchedulePublication { org, publication } => {
+            publications::schedule(org, publication, request, call).await
+        }
+        Route::PublishPublication { org, publication } => {
+            publications::publish(org, publication, request, call).await
+        }
+        Route::UnschedulePublication { org, publication } => {
+            publications::unschedule(org, publication, request, call).await
+        }
         Route::RemoveRef { org, saved } => refs::remove(org, saved, request, call).await,
 
         Route::OrgSettings(org) => settings::org(org, request, call).await,

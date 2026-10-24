@@ -96,12 +96,32 @@ pub struct NewPost<'a> {
 }
 
 /// What to change of a publication in Publora, as `update-post` takes it: each part given
-/// replaces what it had (`Some(None)` takes the first comment off), one left out keeps it.
+/// replaces what it had (`Some(None)` takes the first comment off), one left out keeps it; and
+/// how to send it, if at all.
 #[derive(Default)]
 pub struct PostChange<'a> {
     pub content: Option<&'a str>,
     pub platforms: Option<&'a [String]>,
     pub first_comment: Option<Option<&'a str>>,
+    pub sending: Option<Sending>,
+}
+
+/// How to send a publication, as `update-post` takes it:
+///
+/// | sending           | body                                                          |
+/// | ----------------- | ------------------------------------------------------------- |
+/// | `At(…)`           | `{ "status": "scheduled", "scheduledTime": "2026-03-01T14:00:00.000Z" }` |
+/// | `Now`             | `{ "publishNow": true }`                                      |
+/// | `Draft`           | `{ "status": "draft" }` (its time kept, as Publora keeps it)  |
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Sending {
+    /// Scheduled, or rescheduled, at this moment, as Publora writes one (core's `iso_of`):
+    /// "2026-03-01T14:00:00.000Z".
+    At(String),
+    /// Out at once, at Publora's time.
+    Now,
+    /// Back to a draft, waiting for no time.
+    Draft,
 }
 
 /// A file to put into a publication: its name, type and bytes.
@@ -291,6 +311,16 @@ impl Publora {
                 Some(text) => json!([{ "text": text }]),
                 None => json!([]),
             };
+        }
+        // How it goes out, in Publora's words.
+        match &change.sending {
+            Some(Sending::At(time)) => {
+                body["status"] = json!("scheduled");
+                body["scheduledTime"] = json!(time);
+            }
+            Some(Sending::Now) => body["publishNow"] = json!(true),
+            Some(Sending::Draft) => body["status"] = json!("draft"),
+            None => {}
         }
         if body.as_object().is_some_and(serde_json::Map::is_empty) {
             return Ok(());

@@ -1,8 +1,8 @@
 //! The publication routes (src/publications.rs), over HTTP on the real build (packages/testing),
 //! against a stand-in of Publora (packages/testing/src/publora.rs), never Publora: drafts kept in
 //! Publora with what it has no place for kept here, the library's files put into them, changed,
-//! listed a page at a time and deleted; and the same on the pretend Publora, which the API keeps
-//! itself.
+//! listed a page at a time, scheduled, published, unscheduled and deleted; and the same on the
+//! pretend Publora, which the API keeps itself.
 //!
 //! Each test makes its own people and orgs (packages/testing/src/people.rs), and gives its org a
 //! Publora key of its own, so the tests run at once without meeting, and each reads back only
@@ -82,6 +82,9 @@ fn drafts_changes_and_deletes_a_publication(test: &Test) {
     assert_eq!(draft["media"][0]["kind"], "image");
     assert_eq!(draft["media"][0]["ready"], true);
     assert_eq!(draft["posts"].as_array().unwrap().len(), 2);
+    // The stand-in numbers groups and media across every test running beside this one, so its
+    // ids are read from what it answered, not assumed ("g1", "m2").
+    let medium = text(&draft["media"][0]["id"]);
     let asked: Vec<String> = test
         .api
         .publora
@@ -92,10 +95,10 @@ fn drafts_changes_and_deletes_a_publication(test: &Test) {
     assert_eq!(
         asked[..4],
         [
-            "POST create-post",
-            "POST get-upload-url",
-            "POST complete-media/m2",
-            "GET get-post/g1"
+            "POST create-post".to_string(),
+            "POST get-upload-url".to_string(),
+            format!("POST complete-media/{medium}"),
+            format!("GET get-post/{id}")
         ]
     );
     let put: Vec<usize> = test
@@ -103,7 +106,7 @@ fn drafts_changes_and_deletes_a_publication(test: &Test) {
         .publora
         .sent_with("")
         .iter()
-        .filter(|sent| sent.path == "/upload/m2")
+        .filter(|sent| sent.path == format!("/upload/{medium}"))
         .map(|sent| sent.bytes)
         .collect();
     assert_eq!(put, [3], "the photo's bytes, from R2");
@@ -283,13 +286,175 @@ fn keeps_the_pretend_publoras_drafts(test: &Test) {
     );
 }
 
+/// Now, in milliseconds since 1970, as the API's clock reads it (the same machine's).
+fn now() -> i64 {
+    let since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("the clock is past 1970");
+    i64::try_from(since.as_millis()).expect("now fits in an i64")
+}
+
+const MINUTE: i64 = 60_000;
+const DAY: i64 = 24 * 60 * MINUTE;
+
+/// A member schedules a draft for a time ahead (not one past, nor under a minute ahead), Publora
+/// told its time; reschedules it; takes it back to a draft, twice over. One breaking X's limit
+/// can't go out, saying why; once fixed, it goes out now, and then can't be sent again.
+fn schedules_publishes_and_unschedules_a_publication(test: &Test) {
+    let jane = test.person("jane");
+    let org = test.by(&jane).org("Acme");
+    let key = "key-sending";
+    save_key(&test.by(&jane), &org, key);
+    let publications = format!("/v1/orgs/{org}/publications");
+    let drafted = test.by(&jane).post(
+        &publications,
+        json!({ "content": "Hiring is a team sport.", "channels": ["linkedin-jane"] }),
+    );
+    let id = text(&drafted.body["id"]);
+    let schedule = format!("{publications}/{id}/schedule");
+
+    // A time past, or too soon, is refused, nothing sent.
+    let past = test
+        .by(&jane)
+        .post(&schedule, json!({ "at": now() - 5 * MINUTE }));
+    assert_eq!(past.status, StatusCode::BAD_REQUEST, "{past:?}");
+    assert_eq!(past.body["error"], "That time has passed: pick one ahead.");
+    let soon = test
+        .by(&jane)
+        .post(&schedule, json!({ "at": now() + 30_000 }));
+    assert_eq!(soon.status, StatusCode::BAD_REQUEST, "{soon:?}");
+
+    // Scheduled two days ahead: Publora told the status and the time, in its words.
+    let at = now() + 2 * DAY;
+    let scheduled = test.by(&jane).post(&schedule, json!({ "at": at }));
+    assert_eq!(scheduled.status, StatusCode::OK, "{scheduled:?}");
+    assert_eq!(scheduled.body["status"], "scheduled");
+    assert_eq!(scheduled.body["scheduledAt"], json!(at));
+    let sent = test.api.publora.sent_with(key);
+    let told = sent
+        .iter()
+        .rfind(|each| each.path == format!("update-post/{id}"))
+        .expect("the schedule was sent");
+    assert_eq!(told.body["status"], "scheduled");
+    assert!(
+        told.body["scheduledTime"]
+            .as_str()
+            .is_some_and(|time| time.ends_with('Z'))
+    );
+
+    // Rescheduled an hour later; then back to a draft, which a draft stays.
+    let later = test
+        .by(&jane)
+        .post(&schedule, json!({ "at": at + 60 * MINUTE }));
+    assert_eq!(
+        later.body["scheduledAt"],
+        json!(at + 60 * MINUTE),
+        "{later:?}"
+    );
+    for _ in 0..2 {
+        let back = test
+            .by(&jane)
+            .post(&format!("{publications}/{id}/unschedule"), json!({}));
+        assert_eq!(back.status, StatusCode::OK, "{back:?}");
+        assert_eq!(back.body["status"], "draft");
+    }
+
+    // Too long for X, it can't go out, saying why; fixed, it goes out now.
+    let long = test.by(&jane).put(
+        &format!("{publications}/{id}"),
+        json!({ "content": "x".repeat(312), "channels": ["linkedin-jane", "twitter-jane"] }),
+    );
+    assert_eq!(long.status, StatusCode::OK, "{long:?}");
+    let publish = format!("{publications}/{id}/publish");
+    let refused = test.by(&jane).post(&publish, json!({}));
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{refused:?}");
+    assert_eq!(
+        refused.body["error"],
+        "It can't go out yet: X takes 280 characters; this is 312."
+    );
+    test.by(&jane).put(
+        &format!("{publications}/{id}"),
+        json!({ "content": "Hiring is a team sport." }),
+    );
+    let published = test.by(&jane).post(&publish, json!({}));
+    assert_eq!(published.status, StatusCode::OK, "{published:?}");
+    assert_eq!(published.body["status"], "published");
+    let again = test.by(&jane).post(&schedule, json!({ "at": at }));
+    assert_eq!(again.status, StatusCode::BAD_REQUEST, "{again:?}");
+    let undone = test
+        .by(&jane)
+        .post(&format!("{publications}/{id}/unschedule"), json!({}));
+    assert_eq!(undone.status, StatusCode::BAD_REQUEST, "{undone:?}");
+
+    // None of that id, and no one outside the org.
+    let none = test
+        .by(&jane)
+        .post(&format!("{publications}/nope/publish"), json!({}));
+    assert_eq!(none.status, StatusCode::NOT_FOUND, "{none:?}");
+    let lina = test.person("lina");
+    assert_eq!(
+        test.by(&lina).post(&publish, json!({})).status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+/// With the pretend Publora on, a draft is scheduled, put back to a draft by a file going in (as
+/// Publora demotes it), and published now, nothing sent anywhere.
+fn sends_on_the_pretend_publora(test: &Test) {
+    let jane = test.person("jane");
+    let org = test.by(&jane).org("Acme");
+    let on = test.by(&jane).put(
+        &format!("/v1/orgs/{org}/settings"),
+        json!({ "mockPublora": true }),
+    );
+    assert_eq!(on.status, StatusCode::OK, "{on:?}");
+    let publications = format!("/v1/orgs/{org}/publications");
+    let drafted = test.by(&jane).post(
+        &publications,
+        json!({ "content": "Hiring", "channels": ["linkedin-mock-jane"] }),
+    );
+    let id = text(&drafted.body["id"]);
+
+    let at = now() + DAY;
+    let scheduled = test.by(&jane).post(
+        &format!("{publications}/{id}/schedule"),
+        json!({ "at": at }),
+    );
+    assert_eq!(scheduled.status, StatusCode::OK, "{scheduled:?}");
+    assert_eq!(scheduled.body["status"], "scheduled");
+    assert_eq!(scheduled.body["scheduledAt"], json!(at));
+
+    let photo = upload(&test.by(&jane), &org, "team.png", "image/png");
+    let demoted = test.by(&jane).post(
+        &format!("{publications}/{id}/media"),
+        json!({ "assetId": photo }),
+    );
+    assert_eq!(demoted.body["status"], "draft", "{demoted:?}");
+
+    let published = test
+        .by(&jane)
+        .post(&format!("{publications}/{id}/publish"), json!({}));
+    assert_eq!(published.status, StatusCode::OK, "{published:?}");
+    assert_eq!(published.body["status"], "published");
+    let listed = test
+        .by(&jane)
+        .get(&format!("{publications}?status=published"));
+    assert_eq!(
+        listed.body["publications"][0]["id"],
+        json!(id),
+        "{listed:?}"
+    );
+}
+
 fn main() {
     support::people::run(
         19,
         &tests![
             drafts_changes_and_deletes_a_publication,
             refuses_what_cant_be_drafted,
-            keeps_the_pretend_publoras_drafts
+            keeps_the_pretend_publoras_drafts,
+            schedules_publishes_and_unschedules_a_publication,
+            sends_on_the_pretend_publora
         ],
     );
 }

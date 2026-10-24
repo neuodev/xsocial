@@ -1,9 +1,10 @@
 //! Publications (routes.rs; docs/content.md, §4.5): the org's posts, kept by its Publora (or, for
 //! an org developing with it, the pretend one: src/posts.rs), with what Publora has no place for
 //! kept here (models/publications.rs): who drafted each, its idea, refs and tags, and which file
-//! of the library each of its media is. The org's: any member drafts, reads, changes, attaches to
-//! and deletes them. Sending (scheduling, publishing) is stage 7's. Every route enters the org
-//! first (orgs.rs, `enter`): a 404 for anyone outside it.
+//! of the library each of its media is. The org's: any member drafts, reads, changes, attaches to,
+//! sends and deletes them. Publora sends them; nothing here holds one waiting (unlike the
+//! engagements, which our publisher paces). Every route enters the org first (orgs.rs, `enter`):
+//! a 404 for anyone outside it.
 //!
 //! ```text
 //! GET    /v1/orgs/<org>/publications?status=&from=      a page, the latest made first
@@ -13,13 +14,17 @@
 //! DELETE /v1/orgs/<org>/publications/<id>
 //! POST   /v1/orgs/<org>/publications/<id>/media         { "assetId": "…" }
 //! DELETE /v1/orgs/<org>/publications/<id>/media/<media>
+//! POST   /v1/orgs/<org>/publications/<id>/schedule      { "at": 1772373600000 }, or again to reschedule
+//! POST   /v1/orgs/<org>/publications/<id>/publish       now
+//! POST   /v1/orgs/<org>/publications/<id>/unschedule    back to a draft
 //! ```
 
 use serde::Deserialize;
 use worker::{Request, Response};
 use xsocial_core::channels::Platform;
 use xsocial_core::publications::{
-    MediumKind, NewPublication, Publication, PublicationChange, PublicationPage, Status,
+    MediumKind, NewPublication, Publication, PublicationChange, PublicationPage, Schedule, Status,
+    iso_of, unsendable, when_problem,
 };
 use xsocial_core::refs::filled;
 
@@ -29,7 +34,7 @@ use crate::content::ids_problem;
 use crate::http::{self, Refusal, sentence};
 use crate::orgs;
 use crate::posts::{Posts, posts_of};
-use crate::publora::{NewPost, PostChange, Upload};
+use crate::publora::{NewPost, PostChange, Sending, Upload};
 
 /// The longest text a publication holds, in characters: Facebook's, the most any platform takes;
 /// each platform's own is checked as it is written (core's `problems`).
@@ -211,6 +216,7 @@ pub async fn change(
         content: content.as_deref(),
         platforms: body.channels.as_deref(),
         first_comment: first_comment.as_ref().map(Option::as_deref),
+        sending: None,
     };
     posts.update(id, &change).await?;
     call.db
@@ -276,7 +282,90 @@ pub async fn remove_medium(
     Ok(http::json(200, &whole(call, org, &posts, id).await?)?)
 }
 
+/// `POST /v1/orgs/<org>/publications/<id>/schedule`: schedules a publication still being written
+/// at a time (`{ "at": 1772373600000 }`), or reschedules one waiting for its time; Publora sends
+/// it then. The publication, whole. A 400 for a time past, under a minute ahead or over a year
+/// (core's `when_problem`), for one that went out, and for one that breaks a limit on any of its
+/// platforms (core's `unsendable`), saying which; a 404 for none of that id.
+pub async fn schedule(
+    org: &str,
+    id: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    orgs::enter(request, call, org).await?;
+    let body: Schedule = http::body(request).await?;
+
+    // A time it can be sent at, written as Publora takes one.
+    if let Some(problem) = when_problem(body.at, call.now) {
+        return Err(Refusal::bad_request(sentence(problem)));
+    }
+    let time = iso_of(body.at).ok_or_else(|| Refusal::bad_request("That isn't a time."))?;
+
+    // A publication still being written, fitting every platform it goes out on; then sent.
+    let posts = posts_of(call, org).await?;
+    sendable(call, org, &posts, id).await?;
+    posts.send(id, Sending::At(time)).await?;
+    Ok(http::json(200, &whole(call, org, &posts, id).await?)?)
+}
+
+/// `POST /v1/orgs/<org>/publications/<id>/publish`: sends a publication still being written now,
+/// at Publora's time. The publication, whole, as Publora has it then (going out, or out). A 400
+/// for one that went out, or breaks a limit on any of its platforms; a 404 for none of that id.
+pub async fn publish(
+    org: &str,
+    id: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    orgs::enter(request, call, org).await?;
+    let posts = posts_of(call, org).await?;
+    sendable(call, org, &posts, id).await?;
+    posts.send(id, Sending::Now).await?;
+    Ok(http::json(200, &whole(call, org, &posts, id).await?)?)
+}
+
+/// `POST /v1/orgs/<org>/publications/<id>/unschedule`: takes a scheduled publication back to a
+/// draft, so it waits for no time. The publication, whole; a draft already stays one. A 400 for
+/// one that went out, is going out or failed; a 404 for none of that id.
+pub async fn unschedule(
+    org: &str,
+    id: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    orgs::enter(request, call, org).await?;
+    let posts = posts_of(call, org).await?;
+    let publication = whole(call, org, &posts, id).await?;
+    match publication.status {
+        Status::Draft => Ok(http::json(200, &publication)?),
+        Status::Scheduled => {
+            posts.send(id, Sending::Draft).await?;
+            Ok(http::json(200, &whole(call, org, &posts, id).await?)?)
+        }
+        _ => Err(Refusal::bad_request(
+            "This publication went out, or is going out: it can't go back to a draft.",
+        )),
+    }
+}
+
 // --- What the routes share -----------------------------------------------------------------
+
+/// Refuses to send the publication `id` unless it is still being written and fits every one of
+/// its platforms: a 404 for none of that id, a 400 for one that went out, or one breaking a
+/// limit, saying which ("It can't go out yet: X takes 280 characters; this is 312.").
+async fn sendable(call: &Call<'_>, org: &str, posts: &Posts<'_>, id: &str) -> Result<(), Refusal> {
+    let publication = whole(call, org, posts, id).await?;
+    if !publication.status.editable() {
+        return Err(Refusal::bad_request(
+            "This publication went out, or failed: it can't be sent again.",
+        ));
+    }
+    if let Some(problem) = unsendable(&publication) {
+        return Err(Refusal::bad_request(sentence(&problem)));
+    }
+    Ok(())
+}
 
 /// The publication `id`, whole: Publora's group with what we know of it. A 404 for none of that
 /// id; a 502 for one in a status Publora has added since, which we can't read.

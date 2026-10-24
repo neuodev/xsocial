@@ -12,7 +12,7 @@ use crate::Call;
 use crate::http::{Refusal, sentence};
 use crate::models::Db;
 use crate::models::publications::MockFile;
-use crate::publora::{self, NewPost, PostChange, Publora, Upload};
+use crate::publora::{self, NewPost, PostChange, Publora, Sending, Upload};
 use crate::random;
 
 /// The org's publications: in its Publora, or the pretend Publora's, kept by the API.
@@ -46,12 +46,15 @@ pub async fn posts_of<'a>(call: &'a Call<'a>, org: &'a str) -> Result<Posts<'a>,
 /// | Publora answered          | we answer |
 /// | ------------------------- | --------- |
 /// | 400 `POST_NOT_EDITABLE`   | 400       |
+/// | 403 its plan's limits     | 400       |
 /// | 409 publishing            | 409       |
 /// | 401 the key               | 502       |
 /// | no answer                 | 502       |
 fn refused(error: publora::Error) -> Refusal {
     let status = match &error {
-        publora::Error::Status { code: 400, .. } => 400,
+        publora::Error::Status {
+            code: 400 | 403, ..
+        } => 400,
         publora::Error::Status { code: 409, .. } => 409,
         _ => 502,
     };
@@ -84,7 +87,12 @@ impl Posts<'_> {
     pub async fn get(&self, id: &str) -> Result<Option<PostGroup>, Refusal> {
         match self {
             Posts::Publora(publora) => publora.get_post(id).await.map_err(refused),
-            Posts::Pretend { db, org, .. } => Ok(db.mock_publications().get(org, id).await?),
+            // What came due goes out first, as Publora's scheduler would have sent it.
+            Posts::Pretend { db, org, now } => {
+                let pretend = db.mock_publications();
+                pretend.publish_due(org, *now).await?;
+                Ok(pretend.get(org, id).await?)
+            }
         }
     }
 
@@ -101,11 +109,11 @@ impl Posts<'_> {
                 .list_posts(status, page, limit)
                 .await
                 .map_err(refused),
-            Posts::Pretend { db, org, .. } => {
-                let (posts, pagination): (_, Pagination) = db
-                    .mock_publications()
-                    .list(org, status, page, limit)
-                    .await?;
+            Posts::Pretend { db, org, now } => {
+                let pretend = db.mock_publications();
+                pretend.publish_due(org, *now).await?;
+                let (posts, pagination): (_, Pagination) =
+                    pretend.list(org, status, page, limit).await?;
                 Ok(ListedPosts { posts, pagination })
             }
         }
@@ -133,6 +141,27 @@ impl Posts<'_> {
                     )
                     .await?;
                 if !found {
+                    return Err(Refusal::not_found());
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Sends the publication `id` as `sending` says: scheduled at a time, out now, or back to a
+    /// draft; a 404 for none of that id. The pretend Publora publishes at once for `Now`, and
+    /// when the time comes for `At` (models/publications.rs, `publish_due`).
+    pub async fn send(&self, id: &str, sending: Sending) -> Result<(), Refusal> {
+        match self {
+            Posts::Publora(_) => {
+                let change = PostChange {
+                    sending: Some(sending),
+                    ..PostChange::default()
+                };
+                self.update(id, &change).await
+            }
+            Posts::Pretend { db, org, now } => {
+                if !db.mock_publications().send(org, id, &sending, *now).await? {
                     return Err(Refusal::not_found());
                 }
                 Ok(())

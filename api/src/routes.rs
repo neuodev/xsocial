@@ -143,6 +143,9 @@
 //! DELETE /v1/orgs/<org>/publications/<id>     delete one
 //! POST   /v1/orgs/<org>/publications/<id>/media       put a file of the library in it
 //! DELETE /v1/orgs/<org>/publications/<id>/media/<id>  take a file off it
+//! POST   /v1/orgs/<org>/publications/<id>/schedule    send it at a time, or another
+//! POST   /v1/orgs/<org>/publications/<id>/publish     send it now
+//! POST   /v1/orgs/<org>/publications/<id>/unschedule  back to a draft
 //!
 //! GET    /v1/orgs/<org>/chats                 one's chats
 //! POST   /v1/orgs/<org>/chats                 start one
@@ -571,6 +574,18 @@ pub enum Route<'a> {
         publication: &'a str,
         medium: &'a str,
     },
+    SchedulePublication {
+        org: &'a str,
+        publication: &'a str,
+    },
+    PublishPublication {
+        org: &'a str,
+        publication: &'a str,
+    },
+    UnschedulePublication {
+        org: &'a str,
+        publication: &'a str,
+    },
 
     OrgSettings(&'a str),
     SetOrgSettings(&'a str),
@@ -969,6 +984,17 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "publications", publication, "media"] => {
             to(&[(Method::Post, Route::AddMedium { org, publication })])
         }
+        ["v1", "orgs", org, "publications", publication, "schedule"] => to(&[(
+            Method::Post,
+            Route::SchedulePublication { org, publication },
+        )]),
+        ["v1", "orgs", org, "publications", publication, "publish"] => {
+            to(&[(Method::Post, Route::PublishPublication { org, publication })])
+        }
+        ["v1", "orgs", org, "publications", publication, "unschedule"] => to(&[(
+            Method::Post,
+            Route::UnschedulePublication { org, publication },
+        )]),
         [
             "v1",
             "orgs",
@@ -1647,6 +1673,30 @@ mod tests {
                     org: "o",
                     publication: "p",
                     medium: "m",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/publications/p/schedule",
+                Route::SchedulePublication {
+                    org: "o",
+                    publication: "p",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/publications/p/publish",
+                Route::PublishPublication {
+                    org: "o",
+                    publication: "p",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/publications/p/unschedule",
+                Route::UnschedulePublication {
+                    org: "o",
+                    publication: "p",
                 },
             ),
             (
