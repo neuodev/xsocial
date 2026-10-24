@@ -1,13 +1,5 @@
-import { Button, IconButton, Tooltip, useAgent } from "@xsocial/ui";
-import {
-	Check,
-	HistoryIcon,
-	LoaderCircle,
-	ScrollText,
-	Sparkles,
-	Undo2,
-	Upload,
-} from "lucide-react";
+import { AgentIcon, Button, IconButton, Tooltip, useAgent } from "@xsocial/ui";
+import { Check, HistoryIcon, LoaderCircle, ScrollText, Undo2, Upload } from "lucide-react";
 import { type ReactElement, useState } from "react";
 
 import { attempt } from "@/api";
@@ -90,7 +82,7 @@ function SetUp({ draft }: { draft: string | null }) {
 		<IconButton
 			label="Set up with Xsocial"
 			hint="The agent reads what Xsocial knows, then goes through it with you a part at a time"
-			icon={<Sparkles aria-hidden="true" />}
+			icon={<AgentIcon />}
 			onClick={() => ask({ draft, proposalId: null })}
 		/>
 	);

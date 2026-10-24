@@ -1,9 +1,18 @@
-import { AgentContext, AgentPanel, type AgentState, CLOSED, Toasts, useAsk } from "@xsocial/ui";
+import {
+	AgentContext,
+	AgentPanel,
+	type AgentState,
+	type AgentView,
+	CLOSED,
+	Toasts,
+	useAsk,
+} from "@xsocial/ui";
 import { useState } from "react";
 
 import { type AccountStanding, api, type Status } from "@/api";
 import { BackUpFirst } from "@/components/account/backup";
 import { CouldNotOpen, Opening, OrgFirst, SignInFirst } from "@/components/account/door";
+import { AgentScreen } from "@/components/agent/screen";
 import { SOURCE } from "@/components/agent/source";
 import { Analytics } from "@/components/analytics/analytics";
 import { Content } from "@/components/content/content";
@@ -82,8 +91,14 @@ function BackedUp({
 }
 
 // The app, Linear-style: the sidebar, and beside it the screen picked in it, in its panel
-// (frame.tsx); and the Xsocial agent's panel, which any screen can open (`useAgent`,
-// @xsocial/ui). The window itself never scrolls; the screen does, in its panel. Where the monitor
+// (frame.tsx), over a 40px strip at the window's foot; and the Xsocial agent's panel, which any
+// screen but the Agent screen can open (`useAgent`, @xsocial/ui), showing the same chat as that
+// screen, its button ("↖ Agent") at the strip's right end.
+//
+//   ┌ sidebar ┐ ┌──────────────────────────────┐
+//   │         │ │ the screen                   │
+//   │         │ └──────────────────────────────┘
+//   └─────────┘                        ↖ Agent The window itself never scrolls; the screen does, in its panel. Where the monitor
 // stands is loaded once here, since the sidebar and several screens show it. Where the window is
 // (the screen, and the page open in each screen made of pages, navigation.ts) is remembered, so
 // the app reopens on it (hooks/remembered.ts).
@@ -100,6 +115,12 @@ function Workspace({
 	const [agent, setAgent] = useState<AgentState>(CLOSED);
 	const ask = useAsk(setAgent);
 
+	// The chat the Agent screen shows is the agent's panel's, the panel staying as open or shut as
+	// it was.
+	function showChat(view: AgentView) {
+		setAgent({ ...view, open: agent.open });
+	}
+
 	// Opens a screen on `page`, or, pressed in the sidebar itself (no page), on its first page:
 	// Activity on To review, Content on Ideas. Reopening the app still opens on the page last open.
 	function go(screen: Tab, page: string | null) {
@@ -113,18 +134,24 @@ function Workspace({
 			<AdvancedContext.Provider value={advanced(status)}>
 				<div className="flex h-screen overflow-hidden bg-canvas">
 					<Sidebar screen={tab} pages={pages} onGo={go} status={status} account={account} />
-					<Frame trail={trailOf(tab, pages, null)} screen={placeOf(tab, pages)}>
-						<Screen
-							tab={tab}
-							pages={pages}
-							status={status}
-							account={account}
-							onTab={go}
-							onSettingsChanged={reloadStatus}
-							onAccountRetry={onAccountRetry}
-						/>
-					</Frame>
-					<AgentPanel source={SOURCE} state={agent} onChange={setAgent} />
+					<div className="flex min-w-0 flex-1 flex-col">
+						<Frame trail={trailOf(tab, pages, null)} screen={placeOf(tab, pages)}>
+							<Screen
+								tab={tab}
+								pages={pages}
+								status={status}
+								account={account}
+								agent={agent}
+								onTab={go}
+								onChat={showChat}
+								onSettingsChanged={reloadStatus}
+								onAccountRetry={onAccountRetry}
+							/>
+						</Frame>
+						<footer className="flex h-10 shrink-0 items-center justify-end pe-2">
+							<Floating tab={tab} state={agent} onChange={setAgent} />
+						</footer>
+					</div>
 				</div>
 			</AdvancedContext.Provider>
 		</AgentContext.Provider>
@@ -143,12 +170,28 @@ function placeOf(tab: Tab, pages: Pages): string {
 	return `${tab}:${pages[tab]}`;
 }
 
+// The agent's panel, floating over every screen but the Agent screen, which is the agent already.
+function Floating({
+	tab,
+	state,
+	onChange,
+}: {
+	tab: Tab;
+	state: AgentState;
+	onChange: (state: AgentState) => void;
+}) {
+	if (tab === "agent") return null;
+	return <AgentPanel source={SOURCE} state={state} onChange={onChange} />;
+}
+
 function Screen({
 	tab,
 	pages,
 	status,
 	account,
+	agent,
 	onTab,
+	onChat,
 	onSettingsChanged,
 	onAccountRetry,
 }: {
@@ -156,10 +199,13 @@ function Screen({
 	pages: Pages;
 	status: Loaded<Status>;
 	account: AccountStanding;
+	agent: AgentView;
 	onTab: (tab: Tab, page: string | null) => void;
+	onChat: (view: AgentView) => void;
 	onSettingsChanged: () => void;
 	onAccountRetry: () => void;
 }) {
+	if (tab === "agent") return <AgentScreen view={agent} onChange={onChat} />;
 	if (tab === "schedules") return <Schedules page={pages.schedules} />;
 	if (tab === "leads") return <Leads org={orgOf(account)} />;
 	if (tab === "content") return <Content page={pages.content} />;

@@ -1,8 +1,9 @@
-import type { ChatView, Message, MessageImage } from "@xsocial/common";
+import { type ChatView, type Message, type MessageImage, safeAsync } from "@xsocial/common";
 import { cva, cx } from "class-variance-authority";
-import { ArrowUp, ImagePlus, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ArrowUp, ImagePlus, Inbox, ListTodo, type LucideIcon, NotebookPen, X } from "lucide-react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import type { AgentLayout } from "@/agent/agent";
 import { isImage, MAX_IMAGES, type Picked, shrink } from "@/agent/images";
 import { cut, type Typed, typing } from "@/agent/mentions";
 import { type AgentSource, attempt, type Mention, useLoad, useSource } from "@/agent/source";
@@ -11,67 +12,143 @@ import { Unavailable } from "@/agent/unavailable";
 import { Markdown } from "@/markdown";
 import { Skeleton } from "@/skeleton";
 
-// What a new chat offers to ask, to show what the agent can do.
-const SUGGESTIONS = [
-	"What did my leads post today?",
-	"Which proposals are waiting for me?",
-	"Help me write notes about how to engage with a lead.",
+// What a new chat offers to ask, to show what the agent can do: in a column, each `prompt` as a
+// pill; on a page, each as a card, Linear-style, its icon, `title` and `text` saying what it does.
+type Example = { icon: LucideIcon; title: string; text: string; prompt: string };
+
+const EXAMPLES: Example[] = [
+	{
+		icon: Inbox,
+		title: "Catch up on your leads",
+		text: "What they posted, commented and reacted to today",
+		prompt: "What did my leads post today?",
+	},
+	{
+		icon: ListTodo,
+		title: "Review proposals",
+		text: "The suggested engagement waiting for you",
+		prompt: "Which proposals are waiting for me?",
+	},
+	{
+		icon: NotebookPen,
+		title: "Write notes on a lead",
+		text: "How to engage with them, for the next proposals",
+		prompt: "Help me write notes about how to engage with a lead.",
+	},
 ];
 
 // One chat: its messages, then the box to write the next one. A new chat (`chatId` null) is only
 // created when its first message is sent, so opening the panel leaves no empty chats behind.
 // `proposalId` is attached to a new chat's first message: the proposal the user asked to revise.
+// `layout` (agent.tsx) holds it edge to edge in a column, or to a centred column on a page.
 export function Conversation({
 	chatId,
 	draft,
 	proposalId,
+	layout,
 	onStarted,
 }: {
 	chatId: string | null;
 	draft: string;
 	proposalId: string | null;
+	layout: AgentLayout;
 	onStarted: (chatId: string) => void;
 }) {
 	if (chatId === null) {
-		return <NewChat draft={draft} proposalId={proposalId} onStarted={onStarted} />;
+		return <NewChat draft={draft} proposalId={proposalId} layout={layout} onStarted={onStarted} />;
 	}
-	return <Existing chatId={chatId} draft={draft} />;
+	return <Existing chatId={chatId} draft={draft} layout={layout} />;
 }
 
+// Where what a chat shows sits across the agent's box, which scrolls edge to edge: room round it
+// in a column; on a page, the reading width (42rem) in the middle, as the window's other reading
+// columns are (a draft, the settings), with more room above and below.
+const column = cva("flex flex-col gap-3", {
+	variants: {
+		layout: { column: "p-4", page: "mx-auto w-full max-w-2xl px-6 py-8" },
+	},
+});
+
+// A chat not started yet: what the agent can do, or the proposal to revise, and the box to write
+// the first message in. In a column, they sit at the foot, the box under them; on a page, in the
+// middle of it, Linear-style (`PageStart`).
 function NewChat({
 	draft,
 	proposalId,
+	layout,
 	onStarted,
 }: {
 	draft: string;
 	proposalId: string | null;
+	layout: AgentLayout;
 	onStarted: (chatId: string) => void;
 }) {
 	const source = useSource();
+	// Whether the first message is on its way: the send button held meanwhile. `starting` is read
+	// at once, so a second Enter in the same moment (before `sending` renders) is turned away too.
+	const [sending, setSending] = useState(false);
+	const starting = useRef(false);
 
-	// The chat is made with its first message, which then goes in it; refused, neither is kept
-	// open, and the box keeps what was written.
+	// The chat is made with its first message, one at a time (`startWith`); refused, neither is
+	// kept, and the box keeps what was written. A second send while one is on its way is ignored,
+	// so a slow first message never starts two chats.
 	async function send(text: string, mentions: string[], images: MessageImage[]) {
-		return attempt(source, async () => {
-			const chat = await source.startChat();
-			await source.sendMessage({ chatId: chat.id, text, proposalId, mentions, images });
-			onStarted(chat.id);
+		if (starting.current) return false;
+		starting.current = true;
+		setSending(true);
+		let chatId: string | null = null;
+		const sent = await attempt(source, async () => {
+			chatId = await startWith(source, { text, proposalId, mentions, images });
 		});
+		starting.current = false;
+		setSending(false);
+		if (chatId !== null) onStarted(chatId);
+		return sent;
 	}
 
+	const pick = (text: string) => send(text, [], []);
+	if (layout === "page") {
+		return (
+			<PageStart proposalId={proposalId} onPick={pick}>
+				<Composer draft={draft} answering={sending} layout={layout} onSend={send} />
+			</PageStart>
+		);
+	}
 	return (
 		<>
 			<div className="flex flex-1 flex-col justify-end gap-2 overflow-y-auto p-4">
-				<Opening proposalId={proposalId} onPick={(text) => send(text, [], [])} />
+				<ColumnOpening proposalId={proposalId} onPick={pick} />
 			</div>
-			<Composer draft={draft} answering={false} onSend={send} />
+			<Composer draft={draft} answering={sending} layout={layout} onSend={send} />
 		</>
 	);
 }
 
-// A new chat about a proposal opens on its card, to revise together; any other on what the agent
-// can do, with a few questions to start from.
-function Opening({
+// Starts a chat with its first message, and answers with its id. A chat exists only with its
+// first message: should the message be refused (the network, an image the app won't take), the
+// chat just made is deleted again, and the refusal goes on to the caller. Its deletion failing
+// too only leaves the chat, as before; the refusal is still what is reported.
+//
+//   startChat → c1; sendMessage(c1) ok      → "c1"
+//   startChat → c1; sendMessage(c1) refused → deleteChat(c1), throws why it was refused
+export async function startWith(
+	source: AgentSource,
+	message: { text: string; proposalId: string | null; mentions: string[]; images: MessageImage[] },
+): Promise<string> {
+	const chat = await source.startChat();
+	const sent = await safeAsync(() => source.sendMessage({ chatId: chat.id, ...message }));
+	if (!sent.errored()) return chat.id;
+	await safeAsync(() => source.deleteChat(chat.id));
+	throw sent.error();
+}
+
+// What the agent can do, said once: under the page's heading, or alone in a column.
+const ABOUT =
+	"Ask anything about your leads, their activity and the suggested engagement, or ask for something to be done.";
+
+// A new chat in a column: about a proposal, its card, to revise together; any other, what the
+// agent can do, with a few questions to start from as pills.
+function ColumnOpening({
 	proposalId,
 	onPick,
 }: {
@@ -81,10 +158,7 @@ function Opening({
 	if (proposalId !== null) return <Carried proposalId={proposalId} />;
 	return (
 		<>
-			<p className="text-body-md text-ink">
-				Ask anything about your leads, their activity and the suggested engagement, or ask for
-				something to be done.
-			</p>
+			<p className="text-body-md text-ink">{ABOUT}</p>
 			<Suggestions onPick={onPick} />
 		</>
 	);
@@ -93,14 +167,14 @@ function Opening({
 function Suggestions({ onPick }: { onPick: (text: string) => void }) {
 	return (
 		<ul className="flex flex-col gap-2">
-			{SUGGESTIONS.map((text) => (
-				<li key={text}>
+			{EXAMPLES.map((example) => (
+				<li key={example.prompt}>
 					<button
 						type="button"
 						className="cursor-pointer rounded-full border border-hairline px-4 py-2 text-start text-body-sm text-body hover:bg-hairline-soft hover:text-ink"
-						onClick={() => onPick(text)}
+						onClick={() => onPick(example.prompt)}
 					>
-						{text}
+						{example.prompt}
 					</button>
 				</li>
 			))}
@@ -108,9 +182,107 @@ function Suggestions({ onPick }: { onPick: (text: string) => void }) {
 	);
 }
 
+// A new chat on a page, Linear-style: in the middle of the page, at the reading width, a heading
+// (or the proposal to revise), the box to write in (`children`), and examples to start from as
+// cards under it, three side by side where the page is wide enough (36rem), else one over another.
+//
+//                 What should we get done?
+//          Ask anything about your leads, their …
+//          ┌──────────────────────────────────┐
+//          │ Reply…                         ↑ │
+//          └──────────────────────────────────┘
+//          Get started with an example
+//          ┌──────────┐ ┌──────────┐ ┌──────────┐
+//          │ ▢        │ │ ☑        │ │ ✎        │
+//          │ Catch up │ │ Review   │ │ Write    │
+//          └──────────┘ └──────────┘ └──────────┘
+function PageStart({
+	proposalId,
+	onPick,
+	children,
+}: {
+	proposalId: string | null;
+	onPick: (text: string) => void;
+	children: ReactNode;
+}) {
+	return (
+		<div className="flex flex-1 flex-col overflow-y-auto">
+			<div className="m-auto flex w-full max-w-2xl flex-col gap-6 px-6 py-10">
+				<Greeting proposalId={proposalId} />
+				{children}
+				<Examples proposalId={proposalId} onPick={onPick} />
+			</div>
+		</div>
+	);
+}
+
+// Over the box: the proposal to revise, as its card; or what to ask, as a heading.
+function Greeting({ proposalId }: { proposalId: string | null }) {
+	if (proposalId !== null) return <Carried proposalId={proposalId} />;
+	return (
+		<div className="flex flex-col items-center gap-2 text-center">
+			<h1 className="text-heading-lg text-ink">What should we get done?</h1>
+			<p className="max-w-lg text-body-md text-mute">{ABOUT}</p>
+		</div>
+	);
+}
+
+// The examples under the box, as cards; none on a chat about a proposal, which has its own
+// subject.
+function Examples({
+	proposalId,
+	onPick,
+}: {
+	proposalId: string | null;
+	onPick: (text: string) => void;
+}) {
+	if (proposalId !== null) return null;
+	return (
+		<section aria-labelledby="agent-examples" className="flex flex-col gap-3">
+			<h2 id="agent-examples" className="px-1 text-body-sm text-mute">
+				Get started with an example
+			</h2>
+			<ul className="grid grid-cols-1 gap-2 @xl:grid-cols-3">
+				{EXAMPLES.map((example) => (
+					<ExampleCard key={example.prompt} example={example} onPick={onPick} />
+				))}
+			</ul>
+		</section>
+	);
+}
+
+// One example: its icon, then what it does, asked when pressed.
+function ExampleCard({ example, onPick }: { example: Example; onPick: (text: string) => void }) {
+	const Icon = example.icon;
+	return (
+		<li className="flex">
+			<button
+				type="button"
+				title={example.prompt}
+				className="flex w-full cursor-pointer flex-col items-start gap-6 rounded-md border border-hairline p-4 text-start transition-colors hover:bg-hairline-soft"
+				onClick={() => onPick(example.prompt)}
+			>
+				<Icon aria-hidden="true" className="size-4 text-mute" />
+				<span className="flex flex-col gap-1">
+					<span className="text-label-sm text-ink">{example.title}</span>
+					<span className="text-body-sm text-mute">{example.text}</span>
+				</span>
+			</button>
+		</li>
+	);
+}
+
 // A chat already started, read again whenever the source says something changed (Claude's answer
 // arriving, or a tool it used changing something).
-function Existing({ chatId, draft }: { chatId: string; draft: string }) {
+function Existing({
+	chatId,
+	draft,
+	layout,
+}: {
+	chatId: string;
+	draft: string;
+	layout: AgentLayout;
+}) {
 	const source = useSource();
 	const view = useLoad(() => source.chat(chatId), chatId);
 
@@ -120,20 +292,23 @@ function Existing({ chatId, draft }: { chatId: string; draft: string }) {
 		);
 	}
 
-	if (view.state === "loading") return <ChatSkeleton />;
+	if (view.state === "loading") return <ChatSkeleton layout={layout} />;
 	if (view.state === "failed") return <Unavailable what="the chat" />;
 	if (view.data === null)
 		return <p className="p-4 text-body-md text-mute">This chat was deleted.</p>;
 	return (
 		<>
-			<Messages view={view.data} />
-			<Composer draft={draft} answering={view.data.answering} onSend={send} />
+			<Messages view={view.data} layout={layout} />
+			<Dock layout={layout}>
+				<Composer draft={draft} answering={view.data.answering} layout={layout} onSend={send} />
+			</Dock>
 		</>
 	);
 }
 
-// The messages, oldest first, kept scrolled to the latest as new ones arrive.
-function Messages({ view }: { view: ChatView }) {
+// The messages, oldest first, kept scrolled to the latest as new ones arrive. The box scrolls
+// edge to edge, its scrollbar at the agent's edge; the messages sit in it by `layout`.
+function Messages({ view, layout }: { view: ChatView; layout: AgentLayout }) {
 	const end = useRef<HTMLDivElement>(null);
 	const count = view.messages.length;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: scrolls when a message or the typing line is added.
@@ -142,12 +317,14 @@ function Messages({ view }: { view: ChatView }) {
 	}, [count, view.answering]);
 
 	return (
-		<div className="flex flex-1 flex-col gap-3 overflow-y-auto p-4">
-			{view.messages.map((message) => (
-				<Bubble key={message.id} message={message} />
-			))}
-			<Typing answering={view.answering} />
-			<div ref={end} />
+		<div className="flex flex-1 flex-col overflow-y-auto">
+			<div className={column({ layout })}>
+				{view.messages.map((message) => (
+					<Bubble key={message.id} message={message} />
+				))}
+				<Typing answering={view.answering} />
+				<div ref={end} />
+			</div>
 		</div>
 	);
 }
@@ -306,13 +483,17 @@ function Typing({ answering }: { answering: boolean }) {
 // image button beside Send. Each is shrunk to send (images.ts) and shows as a thumbnail above the
 // text, with a cross to take it off; Send waits until every one is ready, and they clear once
 // the message is sent. What isn't an image is refused, saying so.
+//
+// In a column it spans the agent's width; on a page, the reading column the messages sit in.
 function Composer({
 	draft,
 	answering,
+	layout,
 	onSend,
 }: {
 	draft: string;
 	answering: boolean;
+	layout: AgentLayout;
 	onSend: (text: string, mentions: string[], images: MessageImage[]) => Promise<boolean>;
 }) {
 	const source = useSource();
@@ -430,7 +611,7 @@ function Composer({
 	// around it (Refs, which takes dropped files too) never hears of it.
 	return (
 		<form
-			className={box({ over })}
+			className={box({ over, layout })}
 			onMouseDown={focusInput}
 			onSubmit={(event) => {
 				event.preventDefault();
@@ -494,11 +675,28 @@ function Composer({
 	);
 }
 
-// The box: its hairline edge, darker while files are dragged over it, to say it takes them.
+// The box, Linear-style: lifted barely a step off the panel, the soft grey at half strength over
+// it (dark: #1f1f1f at 50% over #111111 → about #181818; light: #f2f2f2 over white → #f9f9f9),
+// its corners 12px; its hairline edge, darker while files are dragged over it, to say it takes
+// them. 12px round it in a column; on a page none, what holds it placing it (`PageStart` on a new
+// chat, `Dock` on a chat started).
 const box = cva(
-	"relative m-3 flex cursor-text flex-col gap-2 rounded-lg border bg-hairline-soft p-3",
-	{ variants: { over: { true: "border-mute", false: "border-hairline" } } },
+	"relative flex cursor-text flex-col gap-2 rounded-md border bg-hairline-soft/50 p-3",
+	{
+		variants: {
+			over: { true: "border-mute", false: "border-hairline" },
+			layout: { column: "m-3", page: "" },
+		},
+	},
 );
+
+// Where the box sits under a chat's messages: as it is in a column; on a page, in the middle, as
+// wide as the messages' reading column (42rem, less its 24px each side: 624px of box), 24px over
+// the page's foot.
+function Dock({ layout, children }: { layout: AgentLayout; children: ReactNode }) {
+	if (layout === "column") return children;
+	return <div className="mx-auto w-full max-w-2xl px-6 pb-6">{children}</div>;
+}
 
 // An image attached in the box: the file, and what it is sent as once shrunk (null meanwhile).
 type Attaching = { id: string; file: File; picked: Picked | null };
@@ -818,11 +1016,14 @@ function SendButton({ disabled }: { disabled: boolean }) {
 	);
 }
 
-function ChatSkeleton() {
+// A chat on its way: the user's message and an answer, in their shape, where `layout` puts them.
+function ChatSkeleton({ layout }: { layout: AgentLayout }) {
 	return (
-		<div className="flex flex-1 flex-col gap-3 p-4">
-			<Skeleton className="h-10 w-2/3 self-end" label="Loading the chat" />
-			<Skeleton className="h-16 w-full" />
+		<div className="flex flex-1 flex-col">
+			<div className={column({ layout })}>
+				<Skeleton className="h-10 w-2/3 self-end" label="Loading the chat" />
+				<Skeleton className="h-16 w-full" />
+			</div>
 		</div>
 	);
 }

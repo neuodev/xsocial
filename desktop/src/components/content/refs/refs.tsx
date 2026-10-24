@@ -1,6 +1,6 @@
 import { safeAsync } from "@xsocial/common";
 import { Chip, EmptyState, GrowingText, Menu, More, Skeleton } from "@xsocial/ui";
-import { Bookmark, Link2, Plus, Quote, Search } from "lucide-react";
+import { Link2, Plus, Quote, Search } from "lucide-react";
 import { type ReactNode, useCallback, useState } from "react";
 import { z } from "zod";
 
@@ -390,40 +390,52 @@ function Opened({
 	);
 }
 
-// No ref to show, under the add row. None saved yet: Linear's empty screen, the pinboard and
-// where refs come from, in the middle of the rest of the panel (the add row above is the way to
-// start; files drop anywhere). None matching what is asked: a quiet word, as the refs are
-// there, only filtered out.
+// No ref to show, under the add row: Linear's empty screen, the pinboard and what to do, in the
+// middle of the rest of the panel, whatever the tab (the add row above is the way to start; files
+// drop anywhere). What it says follows what is asked (`emptyOf`).
 //
 //   ┌──────────┐
 //   │ ▭•  ▭•   │
 //   │   ▭•     │
 //   └──────────┘
-//   No refs yet
-//   Save what you learn from for your posts: …
+//   No links yet
+//   Paste a link in the row above to save it.
 function Empty({ filtered }: { filtered: RefFilter }) {
-	const { kind, tag, search } = filtered;
-	if (kind !== null || tag !== null || search !== null) {
-		return <Quiet title="No refs match" text="Try other words, or another kind or tag." />;
-	}
-	return (
-		<EmptyState
-			art={<PinboardArt />}
-			title="No refs yet"
-			text="Save what you learn from for your posts: add a link or a quote above, drop a file anywhere here, save a lead's post from its activity, or save posts from the Xsocial extension beside LinkedIn."
-		/>
-	);
+	const { title, text } = emptyOf(filtered);
+	return <EmptyState art={<PinboardArt />} title={title} text={text} />;
 }
 
-function Quiet({ title, text }: { title: string; text: string }) {
-	return (
-		<div className="flex flex-col items-center gap-1 px-6 py-14 text-center">
-			<Bookmark aria-hidden="true" className="mb-2 size-5 text-faint" />
-			<p className="text-label-sm text-ink">{title}</p>
-			<p className="max-w-sm text-body-sm text-mute">{text}</p>
-		</div>
-	);
+// What an empty list says, by what is asked:
+//
+// | kind  | tag or search | says                                              |
+// | ----- | ------------- | ------------------------------------------------- |
+// | any   | either        | No refs match · Try other words, or another …     |
+// | all   | neither       | No refs yet · Save what you learn from …          |
+// | Links | neither       | No links yet · Paste a link in the row above …    |
+function emptyOf({ kind, tag, search }: RefFilter): { title: string; text: string } {
+	if (tag !== null || search !== null) {
+		return { title: "No refs match", text: "Try other words, or another kind or tag." };
+	}
+	if (kind !== null) return NONE_OF_KIND[kind];
+	return {
+		title: "No refs yet",
+		text: "Save what you learn from for your posts: add a link or a quote above, drop a file anywhere here, save a lead's post from its activity, or save posts from the Xsocial extension beside LinkedIn.",
+	};
 }
+
+// What a kind's tab says with none of that kind saved: where such refs come from.
+const NONE_OF_KIND: Record<RefKind, { title: string; text: string }> = {
+	"linkedin-post": {
+		title: "No posts yet",
+		text: "Save a lead's post from its activity, or posts from the Xsocial extension beside LinkedIn.",
+	},
+	link: { title: "No links yet", text: "Paste a link in the row above to save it." },
+	text: { title: "No texts yet", text: "Write or paste a quote in the row above to save it." },
+	file: {
+		title: "No files yet",
+		text: "Drop an image, a video or a PDF anywhere here to save it.",
+	},
+};
 
 // A few rows' shape while they load.
 function Loading() {

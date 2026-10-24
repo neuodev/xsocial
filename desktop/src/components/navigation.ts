@@ -3,8 +3,9 @@ import { z } from "zod";
 import { SECTIONS as CONTENT_PAGES } from "@/components/content/sections";
 import { SECTIONS as SETTINGS_PAGES } from "@/components/settings/sections";
 
-// The sidebar's screens.
+// The sidebar's screens, the agent's first.
 export const TABS = [
+	"agent",
 	"activity",
 	"schedules",
 	"leads",
@@ -16,6 +17,7 @@ export const TABS = [
 export type Tab = (typeof TABS)[number];
 
 export const TAB_LABELS: Record<Tab, string> = {
+	agent: "Agent",
 	activity: "Activity",
 	schedules: "Schedules",
 	leads: "Leads",
@@ -39,7 +41,7 @@ export const TAB_LABELS: Record<Tab, string> = {
 //       Channels
 //       Strategy
 //
-// The other screens (Leads, Runs, Analytics) are one page each. A screen pressed in the sidebar
+// The other screens (Agent, Leads, Runs, Analytics) are one page each. A screen pressed in the sidebar
 // opens on its first page (Activity on To review); the screen and page open are remembered, so
 // the app reopens on them.
 

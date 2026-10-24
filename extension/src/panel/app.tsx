@@ -39,10 +39,10 @@ const PILLS: { view: View; label: string }[] = [
 
 // The side panel: the Xsocial header, the nav, then the view picked. It opens on the page beside
 // it, as it always did; the gear opens the settings and closes them again. The Xsocial agent is
-// within reach over every view, as in the desktop window: the round button in the bottom corner
-// opens the same chats, and any view can open it on a draft (`useAgent`), as a review card's
-// "Revise with Xsocial" does. The view keeps room under it (`pb-20`) for that button, so it never
-// hides the end of the view.
+// within reach over every view, as in the desktop window: "↖ Agent", in a 40px strip pinned to
+// the panel's foot under the view, opens the same chats, and any view can open it on a draft
+// (`useAgent`), as a review card's "Revise with Xsocial" does. The strip takes its own room, so
+// it never hides the end of the view.
 export function App() {
 	const [view, setView] = useState<View>("page");
 	const [agent, setAgent] = useState<AgentState>(CLOSED);
@@ -72,10 +72,12 @@ export function App() {
 						))}
 					</nav>
 				</header>
-				<main className="flex-1 p-4 pb-20">
+				<main className="flex-1 p-4">
 					<Body view={view} closeSettings={() => setView("page")} />
 				</main>
-				<AgentPanel source={SOURCE} state={agent} onChange={setAgent} />
+				<footer className="sticky bottom-0 flex h-10 shrink-0 items-center justify-end border-hairline border-t bg-canvas px-2">
+					<AgentPanel source={SOURCE} state={agent} onChange={setAgent} />
+				</footer>
 				<Toasts />
 			</div>
 		</AgentContext.Provider>

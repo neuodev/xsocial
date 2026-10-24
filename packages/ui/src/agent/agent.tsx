@@ -1,8 +1,10 @@
-import { History, Plus, Sparkles } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { History, SquarePen } from "lucide-react";
+import { type ComponentType, type ReactNode, useState } from "react";
 
 import { Chats } from "@/agent/chats";
 import { Conversation } from "@/agent/conversation";
+import { AgentIcon } from "@/agent/icon";
+import { ChatPicker } from "@/agent/picker";
 import { type AgentSource, SourceProvider, useLoad, useSource } from "@/agent/source";
 import { IconButton } from "@/button";
 
@@ -19,23 +21,71 @@ export type AgentView = {
 
 export const NEW_CHAT: AgentView = { chatId: null, draft: "", proposalId: null, draftKey: 0 };
 
+// How the agent is laid out in the box it is given:
+// - "column": narrow, everything edge to edge, the box to write in under the messages, the
+//   earlier chats a list in its place (the extension's side panel);
+// - "page": a whole screen, Linear-style: a new chat opens on a heading, the box and examples in
+//   the middle; a chat's messages sit in a centred column of reading width over the box; the
+//   earlier chats drop down from the chat's name (the window's Agent screen).
+export type AgentLayout = "column" | "page";
+
+// The agent's header, as the app draws it:
+// - `title`: what is open (the chat's title, "Chats" over the list of them, null for a new chat
+//   or one without a title yet), for a column's header;
+// - `picker`: the open chat's name dropping down the earlier chats (picker.tsx), for a page's;
+// - `actions`: the agent's buttons (New chat, and in a column Earlier chats), the app's after;
+// - `onNew`: opens a new chat, for anything else in the app's header to do so (the window's
+//   "Agent", at the start of its bar's path).
+export type AgentBarProps = {
+	title: string | null;
+	picker: ReactNode;
+	actions: ReactNode;
+	onNew: () => void;
+};
+
 // The Xsocial agent: Claude with every action and all the data the desktop app has
 // (src-tauri/src/assistant.rs), the same chats in the desktop window and the extension's panel.
-// A header (the chat's title, a new chat, the earlier chats, then the app's own `actions`), then
-// one chat, or the list of chats to pick one from. It fills the box it is put in, which each app
-// sizes: a floating column in the window, the whole side panel in Chrome.
+// A header (`Bar`), then one chat, or in a column the list of chats to pick one from. It fills the
+// box it is put in, which each app sizes, laid out for it by `layout`: the whole side panel in
+// Chrome, a whole screen in the window, whose header is the window's own bar.
 export function Agent({
 	source,
 	view,
 	onChange,
 	actions,
+	layout = "column",
+	Bar = ColumnBar,
 }: {
 	source: AgentSource;
 	view: AgentView;
 	onChange: (view: AgentView) => void;
 	actions?: ReactNode;
+	layout?: AgentLayout;
+	Bar?: ComponentType<AgentBarProps>;
+}) {
+	return (
+		<SourceProvider value={source}>
+			<Shell view={view} onChange={onChange} actions={actions} layout={layout} Bar={Bar} />
+		</SourceProvider>
+	);
+}
+
+// The agent inside its source (`Agent`): the header, and the chat or the list under it.
+function Shell({
+	view,
+	onChange,
+	actions,
+	layout,
+	Bar,
+}: {
+	view: AgentView;
+	onChange: (view: AgentView) => void;
+	actions: ReactNode;
+	layout: AgentLayout;
+	Bar: ComponentType<AgentBarProps>;
 }) {
 	const [listing, setListing] = useState(false);
+	const title = useTitle(view.chatId);
 
 	function open(chatId: string | null) {
 		setListing(false);
@@ -43,69 +93,95 @@ export function Agent({
 	}
 
 	return (
-		<SourceProvider value={source}>
-			<header className="flex items-center gap-2 border-hairline border-b px-4 py-3">
-				<Sparkles aria-hidden="true" className="size-4 shrink-0 text-ink" />
-				<ChatTitle chatId={view.chatId} listing={listing} />
-				<div className="ms-auto flex shrink-0 items-center gap-1">
-					<IconButton
-						label="New chat"
-						icon={<Plus aria-hidden="true" className="size-4" />}
-						onClick={() => open(null)}
-					/>
-					<IconButton
-						label="Earlier chats"
-						icon={<History aria-hidden="true" className="size-4" />}
-						onClick={() => setListing(!listing)}
-					/>
-					{actions}
-				</div>
-			</header>
+		<>
+			<Bar
+				title={listing ? "Chats" : title}
+				picker={<ChatPicker title={title} current={view.chatId} onOpen={open} />}
+				onNew={() => open(null)}
+				actions={
+					<>
+						<NewChat fresh={view.chatId === null && !listing} onNew={() => open(null)} />
+						<EarlierChats layout={layout} onToggle={() => setListing(!listing)} />
+						{actions}
+					</>
+				}
+			/>
 			<Body
 				listing={listing}
 				view={view}
+				layout={layout}
 				onOpen={open}
 				// The draft and the attached proposal belonged to the first message, now sent: the
 				// chat it started opens with an empty box.
 				onStarted={(chatId) => onChange({ ...view, chatId, draft: "", proposalId: null })}
 			/>
-		</SourceProvider>
+		</>
 	);
 }
 
-// The header's title: the open chat's (the start of its first message), "New chat" before its
-// first message, or "Chats" over the list of them.
-function ChatTitle({ chatId, listing }: { chatId: string | null; listing: boolean }) {
-	if (listing) return <Title text="Chats" />;
-	if (chatId === null) return <Title text="New chat" />;
-	return <SavedTitle chatId={chatId} />;
-}
-
-function SavedTitle({ chatId }: { chatId: string }) {
+// The open chat's title (the start of its first message) once it loads; null for a new chat, or
+// one without a title yet.
+function useTitle(chatId: string | null): string | null {
 	const source = useSource();
-	const view = useLoad(() => source.chat(chatId), chatId);
-	if (view.state !== "ready" || view.data === null || view.data.chat.title === null) {
-		return <Title text="New chat" />;
-	}
-	return <Title text={view.data.chat.title} />;
+	const chat = useLoad(
+		() => (chatId === null ? Promise.resolve(null) : source.chat(chatId)),
+		chatId ?? "",
+	);
+	if (chat.state !== "ready" || chat.data === null) return null;
+	return chat.data.chat.title;
 }
 
-function Title({ text }: { text: string }) {
+// Starts a new chat; not shown on a new chat already, where it would change nothing.
+function NewChat({ fresh, onNew }: { fresh: boolean; onNew: () => void }) {
+	if (fresh) return null;
 	return (
-		<h2 dir="auto" title={text} className="min-w-0 truncate text-label-sm text-ink">
-			{text}
-		</h2>
+		<IconButton
+			label="New chat"
+			icon={<SquarePen aria-hidden="true" className="size-4" />}
+			onClick={onNew}
+		/>
+	);
+}
+
+// Shows the earlier chats in place of the open one, in a column; a page has its picker instead.
+function EarlierChats({ layout, onToggle }: { layout: AgentLayout; onToggle: () => void }) {
+	if (layout === "page") return null;
+	return (
+		<IconButton
+			label="Earlier chats"
+			icon={<History aria-hidden="true" className="size-4" />}
+			onClick={onToggle}
+		/>
+	);
+}
+
+// The header of the agent in a column: its mark, what is open ("New chat" until it has a title),
+// and the buttons at the end.
+//
+//   ↖ Which leads posted today?              ✎ ⟲ ✕
+function ColumnBar({ title, actions }: AgentBarProps) {
+	const text = title === null ? "New chat" : title;
+	return (
+		<header className="flex items-center gap-2 border-hairline border-b px-4 py-3">
+			<AgentIcon className="size-4 shrink-0 text-ink" />
+			<h2 dir="auto" title={text} className="min-w-0 truncate text-label-sm text-ink">
+				{text}
+			</h2>
+			<div className="ms-auto flex shrink-0 items-center gap-1">{actions}</div>
+		</header>
 	);
 }
 
 function Body({
 	listing,
 	view,
+	layout,
 	onOpen,
 	onStarted,
 }: {
 	listing: boolean;
 	view: AgentView;
+	layout: AgentLayout;
 	onOpen: (chatId: string | null) => void;
 	onStarted: (chatId: string) => void;
 }) {
@@ -116,6 +192,7 @@ function Body({
 			chatId={view.chatId}
 			draft={view.draft}
 			proposalId={view.proposalId}
+			layout={layout}
 			onStarted={onStarted}
 		/>
 	);

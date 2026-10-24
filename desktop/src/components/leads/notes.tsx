@@ -1,5 +1,5 @@
-import { GrowingText, IconButton, Skeleton, useAgent } from "@xsocial/ui";
-import { Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
+import { AgentIcon, GrowingText, IconButton, Skeleton, useAgent } from "@xsocial/ui";
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { api, attempt, type Lead, type Note } from "@/api";
@@ -31,7 +31,7 @@ export function LeadNotes({ lead }: { lead: Lead }) {
 						label="Improve with Xsocial"
 						hint={`Talk your notes about ${name} over with the Xsocial agent, which can rewrite them.`}
 						size="sm"
-						icon={<Sparkles aria-hidden="true" className="size-4" />}
+						icon={<AgentIcon className="size-4" />}
 						onClick={() =>
 							ask({ draft: `Help me improve my notes about ${name}.`, proposalId: null })
 						}

@@ -4,7 +4,8 @@ import { createPortal } from "react-dom";
 
 import { type Detail, FrameContext, useFrame } from "@/hooks/frame";
 
-// The screen's panel, Linear-style: inset from the window's edges beside the sidebar, a step
+// The screen's panel, Linear-style: inset from the window's top and right edges beside the
+// sidebar, the strip under it holding the agent's button (app.tsx), a step
 // lighter than the canvas (DESIGN.md: cards lift a step off it), with a hairline round its
 // rounded edges; a bar on top with the path to what shows, and below it the screen, scrolling on
 // its own.
@@ -18,7 +19,9 @@ import { type Detail, FrameContext, useFrame } from "@/hooks/frame";
 // The path is the screen and its page (`trail`, navigation.ts), and whatever the screen names
 // as open in it (a lead's page: "Leads › Jane Doe", `useDetail`); the last in ink, the rest in
 // grey. With something open, the steps before it go back to the screen when pressed ("Leads"
-// back to the list), lit on hover. What opens over the screen (an idea's side peek) opens in it
+// back to the list), lit on hover. A screen may put a control right after the path (`BarLead`),
+// pulled 10px back so it follows the path at the path's own 6px (the bar's 16px gap less 10px).
+// What opens over the screen (an idea's side peek) opens in it
 // (`useFrame`), clipped to its rounded edges. The screen's scroller is keyed by `screen`, so
 // each screen and page opens at its top.
 export function Frame({
@@ -36,11 +39,12 @@ export function Frame({
 	const [scroller, setScroller] = useState<HTMLElement | null>(null);
 	const [detail, setDetail] = useState<Detail | null>(null);
 	const [actions, setActions] = useState<HTMLElement | null>(null);
-	const path = detail === null ? trail : [...trail, detail.name];
+	const [lead, setLead] = useState<HTMLElement | null>(null);
+	const path = pathOf(trail, detail);
 	return (
 		<main
 			ref={setPanel}
-			className="relative my-2 me-2 flex min-w-0 flex-1 flex-col overflow-hidden rounded-md border border-hairline bg-canvas-elevated shadow-whisper"
+			className="relative mt-2 me-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-md border border-hairline bg-canvas-elevated shadow-whisper"
 		>
 			<div className="flex h-12 shrink-0 items-center gap-4 border-hairline border-b ps-6 pe-3">
 				<nav aria-label="Where you are" className="flex min-w-0 items-center gap-1.5">
@@ -54,10 +58,11 @@ export function Frame({
 						/>
 					))}
 				</nav>
+				<div ref={setLead} className="-ms-2.5 flex min-w-0 items-center gap-1.5 empty:hidden" />
 				<div ref={setActions} className="ms-auto flex shrink-0 items-center gap-3" />
 			</div>
 			<div key={screen} ref={setScroller} className="@container flex-1 overflow-y-auto">
-				<FrameContext.Provider value={{ panel, scroller, actions, name: setDetail }}>
+				<FrameContext.Provider value={{ panel, scroller, actions, lead, name: setDetail }}>
 					{children}
 				</FrameContext.Provider>
 			</div>
@@ -75,10 +80,47 @@ export function BarActions({ children }: { children: ReactNode }) {
 	return createPortal(children, actions);
 }
 
-// What pressing a step does: going back from what is open, for a step before it; nothing for the
-// last step, or with nothing open.
+// A control right after the path, naming what the screen shows and switching it, while the
+// screen shows: the Agent screen's chat picker, after a chevron as a step of the path would be.
+//
+//   Agent › (New chat ▾)
+export function BarLead({ children }: { children: ReactNode }) {
+	const { lead } = useFrame();
+	if (lead === null) return null;
+	return createPortal(
+		<>
+			<Separator first={false} />
+			{children}
+		</>,
+		lead,
+	);
+}
+
+// The path the bar shows: the screen's trail, and what is open in it named at its end.
+//
+// | trail     | detail                     | path                |
+// | --------- | -------------------------- | ------------------- |
+// | Leads     | none                       | Leads               |
+// | Leads     | Jane Doe, back to the list | Leads › Jane Doe    |
+// | Agent     | no name, to a new chat     | Agent               |
+function pathOf(trail: string[], detail: Detail | null): string[] {
+	if (detail === null || detail.name === null) return trail;
+	return [...trail, detail.name];
+}
+
+// What pressing a step does: going back from what is open, for a step before it, and for every
+// step when what is open has no name of its own (the Agent screen's "Agent", to a new chat);
+// nothing for the last step of a named one, or with nothing open.
+//
+// | detail                     | step     | pressing         |
+// | -------------------------- | -------- | ---------------- |
+// | none                       | any      | nothing          |
+// | Jane Doe, back to the list | Leads    | back to the list |
+// | Jane Doe, back to the list | Jane Doe | nothing          |
+// | no name, to a new chat     | Agent    | a new chat       |
 function backOf(detail: Detail | null, last: boolean): (() => void) | null {
-	if (detail === null || last) return null;
+	if (detail === null) return null;
+	if (last && detail.name !== null) return null;
 	return detail.onBack;
 }
 

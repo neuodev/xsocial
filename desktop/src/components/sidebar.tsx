@@ -16,6 +16,7 @@ import {
 	ListOrdered,
 	ListTodo,
 	type LucideIcon,
+	MousePointer2,
 	PenLine,
 	Radar,
 	RadioTower,
@@ -51,7 +52,9 @@ export { TAB_LABELS, TABS, type Tab };
 // The screens listed at the sidebar's top, in order, Settings last among them.
 const SCREENS = TABS;
 
+// Agent's is the agent's mark (`AgentIcon`, @xsocial/ui): a pointer, as in Xhire's sidebar.
 const TAB_ICONS: Record<Tab, LucideIcon> = {
+	agent: MousePointer2,
 	activity: Inbox,
 	schedules: CalendarClock,
 	leads: Users,
@@ -69,6 +72,7 @@ const TAB_ICONS: Record<Tab, LucideIcon> = {
 // Where the monitor stands, and Run now, are on the Runs screen.
 //
 //   ✕ Xsocial
+//   ▢ Agent
 //   ▣ Activity                ← highlighted
 //   │ ☑ To review     3       ← ink
 //   │ ✎ Writing       1
@@ -137,14 +141,20 @@ const PAGE_ICONS: Record<ActivityPage | SchedulePage | ContentPage | SettingsPag
 	app: AppWindow,
 };
 
-// A screen's row, and while it is open, its pages under it. The open screen is the one row
-// highlighted; its pages hang under it from a guide line, the open one in ink with its stretch of
-// the line drawn in ink too, never a second highlighted row.
+// A screen's row, and while it is open, its pages under it; Content's always, unfolded
+// (`UNFOLDED`). The open screen is the one row highlighted; its pages hang under it from a guide
+// line, the open one in ink with its stretch of the line drawn in ink too, never a second
+// highlighted row. Under a screen not open, no page is in ink.
 //
 //   ▣ Content            ← highlighted
 //   │ 💡 Ideas            ← ink, the line beside it ink
 //   │ 🔖 Refs
 //   │ 📡 Channels
+//
+//   ▣ Leads              ← highlighted
+//   ▢ Content
+//   │ 💡 Ideas            ← grey, as every page here
+//   │ 🔖 Refs
 function Screen({
 	tab,
 	open,
@@ -159,7 +169,8 @@ function Screen({
 	onGo: (screen: Tab, page: string | null) => void;
 }) {
 	const active = tab === open;
-	const listed = active ? pagesOf(tab) : [];
+	// Its pages show while it is open, and always for a screen kept unfolded (Content).
+	const listed = active || UNFOLDED.includes(tab) ? pagesOf(tab) : [];
 	// The screen's own count moves down to its pages while they show (Activity's to review, onto
 	// To review).
 	const count = listed.length > 0 ? null : tabCount(tab, status);
@@ -172,7 +183,7 @@ function Screen({
 						key={each.page}
 						page={each.page}
 						label={each.label}
-						active={isPaged(tab) && pages[tab] === each.page}
+						active={active && isPaged(tab) && pages[tab] === each.page}
 						count={pageCount(tab, each.page, status)}
 						onOpen={() => onGo(tab, each.page)}
 					/>
@@ -182,8 +193,11 @@ function Screen({
 	);
 }
 
-// The open screen's pages, hanging from a hairline guide under its icon; nothing for a screen
-// without pages, or one not open.
+// The screens whose pages always show under them, open or not.
+const UNFOLDED: Tab[] = ["content"];
+
+// A screen's pages, hanging from a hairline guide under its icon; nothing for a screen without
+// pages, or one not open nor unfolded.
 function PageList({ listed, children }: { listed: number; children: ReactNode }) {
 	if (listed === 0) return null;
 	return (
@@ -317,8 +331,8 @@ type TabCount = { value: number; means: string; calls: boolean };
 
 // The number a tab shows: on Activity, the activities waiting for the user's review; on
 // Schedules, what failed, which asks for them, or else what waits in the queue, which does not;
-// on Leads, how many are monitored. None on Content, Runs, Analytics and Settings, or while the
-// status loads.
+// on Leads, how many are monitored. None on Agent, Content, Runs, Analytics and Settings, or while
+// the status loads.
 //
 // | tab       | app status                                  | count                  |
 // | --------- | ------------------------------------------- | ---------------------- |

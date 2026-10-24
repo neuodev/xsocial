@@ -8,7 +8,8 @@ import { IconButton } from "@/button";
 import { Skeleton } from "@/skeleton";
 import { ago } from "@/time";
 
-// The chats with the agent, the latest written in first: one to pick, or to delete.
+// The chats with the agent in a column (the extension's side panel), the latest written in
+// first: one to pick, or to delete. On a page, the chat picker holds them instead (picker.tsx).
 export function Chats({
 	current,
 	onOpen,

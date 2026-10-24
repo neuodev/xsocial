@@ -5,6 +5,13 @@
 // The styles come separately, once, from the app's entry: `import "@xsocial/ui/styles.css"`.
 
 export {
+	Agent,
+	type AgentBarProps,
+	type AgentLayout,
+	type AgentView,
+	NEW_CHAT,
+} from "@/agent/agent";
+export {
 	AgentContext,
 	type Ask,
 	type AskRequest,
@@ -12,7 +19,8 @@ export {
 	useAgent,
 	useAsk,
 } from "@/agent/ask";
-export { AgentIcon, AgentPanel, type AgentState, CLOSED } from "@/agent/panel";
+export { AgentIcon } from "@/agent/icon";
+export { AgentPanel, type AgentState, CLOSED } from "@/agent/panel";
 export { type AgentSource, type Loaded, type Mention, useLoad } from "@/agent/source";
 export { Avatar } from "@/avatar";
 export { Bars, type Column } from "@/bars";
