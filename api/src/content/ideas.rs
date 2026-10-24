@@ -237,8 +237,8 @@ async fn linked(
     tags: &[String],
     refs: &[String],
 ) -> Result<(), Refusal> {
-    let problem =
-        ids_problem(tags, "tags", MAX_TAGS).or_else(|| ids_problem(refs, "refs", MAX_REFS));
+    let problem = ids_problem(tags, "tags", MAX_TAGS, "an idea")
+        .or_else(|| ids_problem(refs, "refs", MAX_REFS, "an idea"));
     if let Some(problem) = problem {
         return Err(Refusal::bad_request(sentence(&problem)));
     }

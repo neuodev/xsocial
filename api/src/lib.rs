@@ -11,6 +11,7 @@ use crate::routes::{Route, Routed, View};
 
 mod accounts;
 mod analytics;
+mod assets;
 mod auth;
 mod channels;
 mod chats;
@@ -304,8 +305,18 @@ async fn answer(
         Route::Views(org) => views::list(org, request, call).await,
         Route::Refs(org) => refs::list(org, request, call).await,
         Route::SaveRef(org) => refs::save(org, request, call).await,
+        Route::AddRefs(org) => refs::add(org, request, call).await,
         Route::RefsAmong(org) => refs::among(org, request, call).await,
+        Route::Ref { org, saved } => refs::get(org, saved, request, call).await,
+        Route::RefPage { org, saved } => refs::page(org, saved, request, call).await,
         Route::NoteRef { org, saved } => refs::note(org, saved, request, call).await,
+        Route::TagRef { org, saved } => refs::tags(org, saved, request, call).await,
+        Route::Assets(org) => assets::list(org, request, call).await,
+        Route::AddAsset(org) => assets::add(org, request, call).await,
+        Route::Asset { org, asset } => assets::get(org, asset, request, call).await,
+        Route::AssetFile { org, asset } => assets::file(org, asset, request, call).await,
+        Route::UpdateAsset { org, asset } => assets::update(org, asset, request, call).await,
+        Route::RemoveAsset { org, asset } => assets::remove(org, asset, request, call).await,
         Route::RemoveRef { org, saved } => refs::remove(org, saved, request, call).await,
 
         Route::OrgSettings(org) => settings::org(org, request, call).await,

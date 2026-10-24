@@ -28,17 +28,17 @@ pub fn name_problem(name: &str, what: &str) -> Option<String> {
     None
 }
 
-/// Why `ids` can't be a list of `what` ("tags", "refs") of at most `max`, or `None` when they
-/// can: none twice, and no more than `max`.
+/// Why `ids` can't be `whose` ("an idea", "a ref") list of `what` ("tags", "refs") of at most
+/// `max`, or `None` when they can: none twice, and no more than `max`.
 ///
-/// | ids        | max | result                              |
-/// | ---------- | --- | ----------------------------------- |
-/// | `[a, b]`   | 20  | `None`                              |
-/// | `[a, a]`   | 20  | "a is in the tags twice"            |
-/// | 21 ids     | 20  | "an idea has at most 20 tags"       |
-pub fn ids_problem(ids: &[String], what: &str, max: usize) -> Option<String> {
+/// | ids        | max | whose     | result                              |
+/// | ---------- | --- | --------- | ----------------------------------- |
+/// | `[a, b]`   | 20  | an idea   | `None`                              |
+/// | `[a, a]`   | 20  | an idea   | "a is in the tags twice"            |
+/// | 21 ids     | 20  | a ref     | "a ref has at most 20 tags"         |
+pub fn ids_problem(ids: &[String], what: &str, max: usize, whose: &str) -> Option<String> {
     if ids.len() > max {
-        return Some(format!("an idea has at most {max} {what}"));
+        return Some(format!("{whose} has at most {max} {what}"));
     }
     ids.iter()
         .enumerate()
@@ -70,15 +70,19 @@ mod tests {
 
     #[test]
     fn takes_each_id_once_and_no_more_than_the_most() {
-        assert_eq!(ids_problem(&ids("a b"), "tags", 20), None);
-        assert_eq!(ids_problem(&[], "refs", 50), None);
+        assert_eq!(ids_problem(&ids("a b"), "tags", 20, "an idea"), None);
+        assert_eq!(ids_problem(&[], "refs", 50, "an idea"), None);
         assert_eq!(
-            ids_problem(&ids("a b a"), "tags", 20),
+            ids_problem(&ids("a b a"), "tags", 20, "an idea"),
             Some("a is in the tags twice".to_string())
         );
         assert_eq!(
-            ids_problem(&ids("a b c"), "refs", 2),
+            ids_problem(&ids("a b c"), "refs", 2, "an idea"),
             Some("an idea has at most 2 refs".to_string())
+        );
+        assert_eq!(
+            ids_problem(&ids("a b c"), "tags", 2, "a ref"),
+            Some("a ref has at most 2 tags".to_string())
         );
     }
 }

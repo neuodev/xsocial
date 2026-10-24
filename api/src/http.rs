@@ -137,6 +137,19 @@ pub fn done() -> worker::Result<Response> {
     Ok(Response::empty()?.with_status(204))
 }
 
+/// The words of the search in the query parameter `name`, lower-cased, at most
+/// [`MAX_WORDS`](crate::models::leads::MAX_WORDS): `?search=%20Hiring%20%20AI` → ["hiring",
+/// "ai"]; none when it isn't there or is blank.
+pub fn words(request: &Request, name: &str) -> Result<Vec<String>, Refusal> {
+    Ok(query(request, name)?
+        .unwrap_or_default()
+        .to_lowercase()
+        .split_whitespace()
+        .take(crate::models::leads::MAX_WORDS)
+        .map(str::to_string)
+        .collect())
+}
+
 /// The query parameter `name` of the request's URL, decoded: `?search=jane%20doe` →
 /// `Some("jane doe")`; `None` when it isn't there.
 pub fn query(request: &Request, name: &str) -> Result<Option<String>, Refusal> {

@@ -9,6 +9,7 @@
 //! so a timestamp in milliseconds is bound as [`ms`], exact up to 2^53 (the year 287,396).
 
 pub mod activities;
+pub mod assets;
 pub mod blacklist;
 pub mod chats;
 pub mod content;
@@ -48,6 +49,10 @@ impl Db {
 
     pub fn activities(&self) -> activities::Activities<'_> {
         activities::Activities { db: self }
+    }
+
+    pub fn assets(&self) -> assets::Assets<'_> {
+        assets::Assets { db: self }
     }
 
     pub fn chats(&self) -> chats::Chats<'_> {

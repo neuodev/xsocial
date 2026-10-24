@@ -10,7 +10,7 @@ use libtest_mimic::{Arguments, Trial};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use super::{Answer, Api, sha256};
+use super::{Answer, Api, Bytes, sha256};
 
 pub const PASSWORD: &str = "correct horse battery";
 
@@ -132,6 +132,38 @@ impl As<'_> {
     pub fn delete(&self, path: &str) -> Answer {
         self.test
             .call(Method::DELETE, path, Some(&self.person.token), None)
+    }
+
+    /// Posts `bytes` of type `mime` to `path`, as a file's upload is: its answer, as JSON (an
+    /// empty body as `Value::Null`).
+    pub fn upload(&self, path: &str, mime: &str, bytes: Vec<u8>) -> Answer {
+        let answer = self.test.api.call_bytes(
+            Method::POST,
+            path,
+            &self.test.ip(),
+            &self.person.token,
+            &[("Content-Type", mime)],
+            Some(bytes),
+        );
+        let text = String::from_utf8(answer.body).expect("the answer is text");
+        Answer {
+            status: answer.status,
+            body: serde_json::from_str(&text).unwrap_or(Value::Null),
+            retry_after: None,
+        }
+    }
+
+    /// Gets the bytes at `path`, those of `range` (`"bytes=0-9"`) if given.
+    pub fn download(&self, path: &str, range: Option<&str>) -> Bytes {
+        let headers: Vec<(&str, &str)> = range.map(|range| ("Range", range)).into_iter().collect();
+        self.test.api.call_bytes(
+            Method::GET,
+            path,
+            &self.test.ip(),
+            &self.person.token,
+            &headers,
+            None,
+        )
     }
 
     /// Creates the org `name`, and its id.

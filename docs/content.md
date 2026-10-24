@@ -100,18 +100,18 @@ paged by cursor. What is Publora's has routes and tools too, but no tables.
 - **From a URL or a text** through `add_refs` too (a page's text kept for `read_ref`), and from
   the extension: lists of posts as today, and "Save this page" on any site (as for `@page`).
 - Each ref has a note and tags; the list is paged and searchable by kind, tag and words.
-- `refs` is rebuilt (under `PRAGMA defer_foreign_keys = on`): `urn` nullable, a `kind`, an
-  `activity_id`, a `CHECK` per kind; today's rows become `linkedin-post`s.
+- `refs` is rebuilt (0018, `idea_refs` kept aside meanwhile): a `kind`, a `CHECK` per kind,
+  an `activity_id` (null once it is gone), `ref_tags`; today's rows become `linkedin-post`s.
 
 ### 4.3 Assets
 
 Publora keeps media only inside a publication, so the library is ours.
 
-- `assets`: org, `created_by`, `kind` (`image`, `video`, `document`), `name`, `mime`, `bytes`,
-  size and duration, `alt` text, `source` (`upload`, `url`, `ref`, `activity`), tags. Bytes in R2
-  at `orgs/<org>/assets/<id>`, with a preview the desktop makes (a Worker has no codecs to spare).
-- Added from the file picker or a drop, a chat's file, a URL, or a ref's or activity's image
-  (copied while LinkedIn's signed link works). Up to 100 MB through the API (§8, question 5).
+- `assets` (0019): `kind` (image, video, file, by type), name, mime, bytes, note, alt, source,
+  tags; bytes in R2, served in ranges, up to 100 MB; ideas embed them as `![name](asset:<id>)`.
+- Each says its **purpose**, never guessed: `content` (ours, to post), `design-system` (our
+  brand, to follow) or `reference` (someone else's, never posted); and `shippedAt`, when it first
+  went out in a published post (Publora's word from stage 7; by hand for older ones).
 - `view_asset` answers an image as MCP image content, so the agent can describe it, write its
   alt text and choose what to attach.
 

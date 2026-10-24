@@ -118,11 +118,22 @@
 //! POST   /v1/orgs/<org>/profile-views         record the views of one's profile a page shows
 //! POST   /v1/orgs/<org>/profile-views/viewers the leads among a page's viewers, with views
 //! GET    /v1/orgs/<org>/profile-views         the leads who viewed one's profile (?since=)
-//! GET    /v1/orgs/<org>/refs                  its refs
-//! POST   /v1/orgs/<org>/refs                  save a post as a ref
+//! GET    /v1/orgs/<org>/refs                  a page of its refs (?kind=&tag=&search=)
+//! POST   /v1/orgs/<org>/refs                  save a post a page shows as a ref
+//! POST   /v1/orgs/<org>/refs/add              save activities, links and texts as refs
 //! POST   /v1/orgs/<org>/refs/among            the refs among a page's posts
+//! GET    /v1/orgs/<org>/refs/<id>             one ref
+//! GET    /v1/orgs/<org>/refs/<id>/page        a link's page, as text
 //! PUT    /v1/orgs/<org>/refs/<id>/note        note a ref
+//! PUT    /v1/orgs/<org>/refs/<id>/tags        tag a ref
 //! DELETE /v1/orgs/<org>/refs/<id>             forget a ref
+//!
+//! GET    /v1/orgs/<org>/assets                a page of its library (?kind=&tag=&search=)
+//! POST   /v1/orgs/<org>/assets                add a file (?name=), its bytes as the body
+//! GET    /v1/orgs/<org>/assets/<id>           one asset
+//! GET    /v1/orgs/<org>/assets/<id>/file      its bytes, a range of them with `Range`
+//! PUT    /v1/orgs/<org>/assets/<id>           rename it, write its alt text, tag it
+//! DELETE /v1/orgs/<org>/assets/<id>           forget it
 //!
 //! GET    /v1/orgs/<org>/chats                 one's chats
 //! POST   /v1/orgs/<org>/chats                 start one
@@ -302,9 +313,19 @@ pub enum Route<'a> {
     Views(&'a str),
     Refs(&'a str),
     SaveRef(&'a str),
+    AddRefs(&'a str),
     RefsAmong(&'a str),
+    Ref { org: &'a str, saved: &'a str },
+    RefPage { org: &'a str, saved: &'a str },
     NoteRef { org: &'a str, saved: &'a str },
+    TagRef { org: &'a str, saved: &'a str },
     RemoveRef { org: &'a str, saved: &'a str },
+    Assets(&'a str),
+    AddAsset(&'a str),
+    Asset { org: &'a str, asset: &'a str },
+    AssetFile { org: &'a str, asset: &'a str },
+    UpdateAsset { org: &'a str, asset: &'a str },
+    RemoveAsset { org: &'a str, asset: &'a str },
 
     OrgSettings(&'a str),
     SetOrgSettings(&'a str),
@@ -621,13 +642,33 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             (Method::Get, Route::Refs(org)),
             (Method::Post, Route::SaveRef(org)),
         ]),
-        // Before `refs/<id>`: no ref's id is "among".
+        // Before `refs/<id>`: no ref's id is "among" or "add".
         ["v1", "orgs", org, "refs", "among"] => to(&[(Method::Post, Route::RefsAmong(org))]),
-        ["v1", "orgs", org, "refs", saved] => {
-            to(&[(Method::Delete, Route::RemoveRef { org, saved })])
+        ["v1", "orgs", org, "refs", "add"] => to(&[(Method::Post, Route::AddRefs(org))]),
+        ["v1", "orgs", org, "refs", saved] => to(&[
+            (Method::Get, Route::Ref { org, saved }),
+            (Method::Delete, Route::RemoveRef { org, saved }),
+        ]),
+        ["v1", "orgs", org, "refs", saved, "page"] => {
+            to(&[(Method::Get, Route::RefPage { org, saved })])
         }
         ["v1", "orgs", org, "refs", saved, "note"] => {
             to(&[(Method::Put, Route::NoteRef { org, saved })])
+        }
+        ["v1", "orgs", org, "refs", saved, "tags"] => {
+            to(&[(Method::Put, Route::TagRef { org, saved })])
+        }
+        ["v1", "orgs", org, "assets"] => to(&[
+            (Method::Get, Route::Assets(org)),
+            (Method::Post, Route::AddAsset(org)),
+        ]),
+        ["v1", "orgs", org, "assets", asset] => to(&[
+            (Method::Get, Route::Asset { org, asset }),
+            (Method::Put, Route::UpdateAsset { org, asset }),
+            (Method::Delete, Route::RemoveAsset { org, asset }),
+        ]),
+        ["v1", "orgs", org, "assets", asset, "file"] => {
+            to(&[(Method::Get, Route::AssetFile { org, asset })])
         }
 
         ["v1", "orgs", org, "settings"] => to(&[
@@ -1213,6 +1254,65 @@ mod tests {
             (Method::Get, "/v1/orgs/o/refs", Route::Refs("o")),
             (Method::Post, "/v1/orgs/o/refs", Route::SaveRef("o")),
             (Method::Post, "/v1/orgs/o/refs/among", Route::RefsAmong("o")),
+            (Method::Post, "/v1/orgs/o/refs/add", Route::AddRefs("o")),
+            (Method::Get, "/v1/orgs/o/assets", Route::Assets("o")),
+            (Method::Post, "/v1/orgs/o/assets", Route::AddAsset("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/assets/a",
+                Route::Asset {
+                    org: "o",
+                    asset: "a",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/assets/a/file",
+                Route::AssetFile {
+                    org: "o",
+                    asset: "a",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/assets/a",
+                Route::UpdateAsset {
+                    org: "o",
+                    asset: "a",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/assets/a",
+                Route::RemoveAsset {
+                    org: "o",
+                    asset: "a",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/refs/r",
+                Route::Ref {
+                    org: "o",
+                    saved: "r",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/refs/r/page",
+                Route::RefPage {
+                    org: "o",
+                    saved: "r",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/refs/r/tags",
+                Route::TagRef {
+                    org: "o",
+                    saved: "r",
+                },
+            ),
             (
                 Method::Put,
                 "/v1/orgs/o/refs/r/note",
