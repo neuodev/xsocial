@@ -1,20 +1,16 @@
-import { IconButton, Notice, Page, PostCard, RefNote, Skeleton } from "@xsocial/ui";
+import { IconButton, Notice, PostCard, RefNote, Skeleton } from "@xsocial/ui";
 import { ExternalLink, Trash2 } from "lucide-react";
 
 import { api, attempt, type Ref } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { type Loaded, useCommand } from "@/hooks/command";
 
-// The posts the user saved as refs, references for writing their own, from the extension's
-// panel beside LinkedIn (a company's posts), the latest saved first, each as the page showed it
-// with the user's note on it. Claude reads the same (list_refs).
+// Content's Refs section: the posts the user saved as refs, references for writing their own,
+// from the extension's panel beside LinkedIn (a company's posts), the latest saved first, each
+// as the page showed it with the user's note on it. Claude reads the same (list_refs).
 export function Refs() {
 	const [refs] = useCommand(api.refs);
-	return (
-		<Page eyebrow="Saved from LinkedIn for your own posts" title="Refs">
-			<RefList refs={refs} />
-		</Page>
-	);
+	return <RefList refs={refs} />;
 }
 
 function RefList({ refs }: { refs: Loaded<Ref[]> }) {

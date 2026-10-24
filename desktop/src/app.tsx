@@ -6,11 +6,11 @@ import { BackUpFirst } from "@/components/account/backup";
 import { CouldNotOpen, Opening, OrgFirst, SignInFirst } from "@/components/account/door";
 import { SOURCE } from "@/components/agent/source";
 import { Analytics } from "@/components/analytics/analytics";
+import { Content } from "@/components/content/content";
 import { Activity } from "@/components/feed/feed";
 import { Header, type Tab } from "@/components/header";
 import { Leads } from "@/components/leads/leads";
 import { current, orgOf } from "@/components/org/org";
-import { Refs } from "@/components/refs/refs";
 import { Runs } from "@/components/runs/runs";
 import { Schedules } from "@/components/schedules/schedules";
 import { Settings } from "@/components/settings/settings";
@@ -127,7 +127,7 @@ function Screen({
 }) {
 	if (tab === "schedules") return <Schedules status={status} />;
 	if (tab === "leads") return <Leads org={orgOf(account)} />;
-	if (tab === "refs") return <Refs />;
+	if (tab === "content") return <Content />;
 	if (tab === "runs") return <Runs status={status} />;
 	if (tab === "analytics") return <Analytics />;
 	if (tab === "settings") {
