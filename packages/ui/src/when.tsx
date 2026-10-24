@@ -73,7 +73,7 @@ export function WhenPicker({
 		<Base.Root open={open} onOpenChange={(next) => setOpen(next)}>
 			<Trigger label={label} hint={hint} icon={icon} disabled={disabled} />
 			<Base.Portal>
-				<Base.Positioner align="end" sideOffset={6} className="z-50 outline-none">
+				<Base.Positioner align="end" sideOffset={6} className="z-[70] outline-none">
 					<Base.Popup
 						onPointerDown={(event) => event.stopPropagation()}
 						className="flex w-72 flex-col rounded-md border border-hairline bg-canvas-elevated text-body-md text-ink shadow-[0_2px_2px_rgba(0,0,0,0.04),0_16px_32px_-8px_rgba(0,0,0,0.24)] outline-none"

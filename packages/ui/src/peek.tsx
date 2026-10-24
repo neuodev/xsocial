@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { iconButton } from "@/button";
+import { fromAgent } from "@/layer";
 
 // A page about one thing, opened beside where it was opened from: Notion's side peek. A panel
 // along the right edge of `container`, top to bottom, over the screen it holds: an app's screen
@@ -47,7 +48,15 @@ export function SidePeek({
 	children: ReactNode;
 }) {
 	return (
-		<Base.Root open={open} onOpenChange={(next) => onOpenChange(next)} modal={false}>
+		<Base.Root
+			open={open}
+			onOpenChange={(next, details) => {
+				// Working in the agent, which floats above it, never closes it (layer.ts).
+				if (!next && fromAgent(details)) return details.cancel();
+				onOpenChange(next);
+			}}
+			modal={false}
+		>
 			<Base.Portal container={container}>
 				<div
 					aria-hidden="true"

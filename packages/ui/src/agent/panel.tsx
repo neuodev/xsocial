@@ -8,6 +8,7 @@ import { isMac, isShortcut, keysOf } from "@/agent/shortcut";
 import type { AgentSource } from "@/agent/source";
 import { IconButton } from "@/button";
 import { useLatest } from "@/latest";
+import { AGENT_LAYER } from "@/layer";
 import { Tooltip } from "@/tooltip";
 
 // Where the panel stands: open or not, and the chat it shows.
@@ -65,7 +66,9 @@ function useShortcut(onPress: () => void) {
 	}, [latest]);
 }
 
-// The agent open, floating over the screen, its edges on the window's panel's: 8px in from the
+// The agent open, floating over the screen and above every other overlay (a side peek, a dialog:
+// `z-[60]`, over their `z-50`; working in it closes none of them, layer.ts), its edges on the
+// window's panel's: 8px in from the
 // right edge and 36px up, on the top of the 36px strip that holds its button, as the panel's
 // foot is; 26rem wide and 40rem tall, less where the window is smaller (its height less the 36px
 // under it and 8px over it, the panel's own top: 44px = 2.75rem). Nothing while it is closed.
@@ -81,8 +84,9 @@ function Column({
 	if (!state.open) return null;
 	return (
 		<aside
+			{...AGENT_LAYER}
 			aria-label="Xsocial agent"
-			className="fixed end-2 bottom-9 z-40 flex h-[min(40rem,calc(100vh-2.75rem))] w-[min(26rem,calc(100vw-1rem))] flex-col overflow-hidden rounded-lg border border-hairline bg-canvas-elevated shadow-[0_2px_2px_rgba(0,0,0,0.04),0_16px_32px_-8px_rgba(0,0,0,0.16)]"
+			className="fixed end-2 bottom-9 z-[60] flex h-[min(40rem,calc(100vh-2.75rem))] w-[min(26rem,calc(100vw-1rem))] flex-col overflow-hidden rounded-lg border border-hairline bg-canvas-elevated shadow-[0_2px_2px_rgba(0,0,0,0.04),0_16px_32px_-8px_rgba(0,0,0,0.16)]"
 		>
 			<Agent
 				source={source}
@@ -117,7 +121,13 @@ const launcher = cva(
 function Launcher({ open, onToggle }: { open: boolean; onToggle: () => void }) {
 	return (
 		<Tooltip label={open ? "Close Xsocial" : "Ask Xsocial"} keys={keysOf(MAC)}>
-			<button type="button" aria-expanded={open} className={launcher({ open })} onClick={onToggle}>
+			<button
+				{...AGENT_LAYER}
+				type="button"
+				aria-expanded={open}
+				className={launcher({ open })}
+				onClick={onToggle}
+			>
 				<AgentIcon className="size-3.5" />
 				Agent
 			</button>

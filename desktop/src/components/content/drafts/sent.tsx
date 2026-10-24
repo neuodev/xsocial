@@ -1,7 +1,7 @@
 import { FileText, Film, Image } from "lucide-react";
 
 import { api, type Medium, type Publication } from "@/api";
-import { AskAgent } from "@/components/content/ask";
+import { AskAgent, postReference } from "@/components/content/ask";
 import { titleOf } from "@/components/content/drafts/draft";
 import { SentProperties } from "@/components/content/drafts/properties";
 import { BarActions } from "@/components/frame";
@@ -30,7 +30,8 @@ export function Sent({ publication, onBack }: { publication: Publication; onBack
 			<BarActions>
 				<AskAgent
 					hint="Ask how it did and why, or what to post next in its line."
-					draft={`Let's look at how the post I have open did (publication ${publication.id}). `}
+					draft="How did this post do, and why? "
+					about={postReference(publication)}
 				/>
 			</BarActions>
 			<div className="flex flex-1">

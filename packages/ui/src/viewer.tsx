@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { iconButton } from "@/button";
+import { fromAgent } from "@/layer";
 
 // A file looked at whole, over the window: Linear's preview. Most of the window, the scrim at full
 // strength around it (AGENTS.md, Design), so it never blends into what is under it, in dark mode
@@ -19,7 +20,8 @@ import { iconButton } from "@/button";
 //
 // Controlled, as `Dialog` is: the caller holds `open` and hears `onOpenChange(false)` when the user
 // closes it (×, Escape, or a click on the scrim). `children` mount only while it is open, so a
-// file is loaded only when looked at.
+// file is loaded only when looked at. Like `Dialog`, not modal to Base UI, so the Xsocial agent,
+// floating above it, stays reachable, and working in it never closes it (layer.ts).
 export function Viewer({
 	open,
 	onOpenChange,
@@ -39,7 +41,14 @@ export function Viewer({
 	children: ReactNode;
 }) {
 	return (
-		<Base.Root open={open} onOpenChange={(next) => onOpenChange(next)}>
+		<Base.Root
+			open={open}
+			onOpenChange={(next, details) => {
+				if (!next && fromAgent(details)) return details.cancel();
+				onOpenChange(next);
+			}}
+			modal={false}
+		>
 			<Base.Portal>
 				<Base.Backdrop className="fixed inset-0 z-40 bg-scrim" />
 				<Base.Popup className="fixed inset-6 z-50 flex flex-col overflow-hidden rounded-md border border-hairline bg-canvas-elevated shadow-whisper outline-none">

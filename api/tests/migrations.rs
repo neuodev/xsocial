@@ -155,6 +155,7 @@ fn applies_every_migration_to_an_empty_database() {
         "strategies",
         "strategy_drafts",
         "publora_webhooks",
+        "channel_owners",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -1518,6 +1519,27 @@ fn keeps_a_tool_calls_fields_to_tool_messages_and_a_page_whole() {
         message("6", "user", None, None, (Some("Jane"), None)).is_err(),
         "half a page"
     );
+
+    // What a message references: snapshots as a JSON array, none ("[]") by default.
+    let attached = |id: &str, attachments: &str| {
+        db.execute(
+            "INSERT INTO messages (id, org_id, chat_id, role, text, attachments, created_at)
+             VALUES (?1, 'acme', 'c', 'user', 'Hi', ?2, 1)",
+            params![id, attachments],
+        )
+    };
+    assert!(attached("7", r#"[{"kind":"idea","id":"i1","body":"Hi"}]"#).is_ok());
+    assert!(attached("8", "[]").is_ok());
+    assert!(attached("9", "not json").is_err(), "JSON");
+    assert!(attached("10", r#"{"kind":"idea"}"#).is_err(), "an array");
+    let none: String = db
+        .query_row(
+            "SELECT attachments FROM messages WHERE id = '1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(none, "[]");
 }
 
 #[test]
@@ -2388,6 +2410,43 @@ fn keeps_one_draft_a_strategy_and_lets_its_version_go() {
     db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
         .unwrap();
     assert_eq!(count(&db, "strategy_drafts"), 0);
+}
+
+// --- channel_owners ----------------------------------------------------------------------
+
+#[test]
+fn keeps_one_owner_a_channel_the_org_or_a_member_of_it() {
+    let db = with_jane_at_acme();
+    add_user(&db, "omar", "omar@example.com").unwrap();
+    add_member(&db, "acme", "omar", "member").unwrap();
+    add_user(&db, "lina", "lina@example.com").unwrap();
+    let own = |channel: &str, member: Option<&str>| {
+        db.execute(
+            "INSERT INTO channel_owners (org_id, channel, member_id, set_by, set_at)
+             VALUES ('acme', ?1, ?2, 'jane', 1)",
+            params![channel, member],
+        )
+    };
+
+    assert!(own("", None).is_err(), "a channel");
+    assert!(
+        own("linkedin-lina", Some("lina")).is_err(),
+        "a member of the org's"
+    );
+    own("linkedin-acme", None).unwrap();
+    own("linkedin-omar", Some("omar")).unwrap();
+    assert!(own("linkedin-omar", None).is_err(), "one owner a channel");
+
+    // Omar leaving takes his channel's owner with him; the org's own stays.
+    db.execute(
+        "DELETE FROM members WHERE org_id = 'acme' AND user_id = 'omar'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(count(&db, "channel_owners"), 1);
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+    assert_eq!(count(&db, "channel_owners"), 0);
 }
 
 // --- publora_webhooks --------------------------------------------------------------------

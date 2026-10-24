@@ -8,6 +8,7 @@ pub mod assets;
 pub mod content;
 pub mod metrics;
 pub mod publications;
+pub mod references;
 pub mod refs;
 pub mod strategy;
 
@@ -50,7 +51,7 @@ use crate::remote::analytics::LeadDay;
 // The entries of a pasted list of profiles, split as the API splits them (packages/core).
 use crate::models::images::Attached;
 use crate::models::links::Link;
-use crate::models::messages::{Message, PageRef, Role};
+use crate::models::messages::{Attachment, AttachmentRef, Message, PageRef, Role};
 use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Status as ProposalStatus, Suggestion};
 use crate::models::researches::Research;
@@ -75,6 +76,7 @@ use crate::writer::Writer;
 use crate::{channel, schedule};
 use crate::{priority, profile};
 use xsocial_core::channels::Channel;
+use xsocial_core::messages::{AttachmentKind, MAX_ATTACHMENTS};
 use xsocial_core::publora::Connection;
 
 /// Tells the window to fetch again, after anything it shows has changed.
@@ -112,6 +114,10 @@ pub struct AppState {
     moving: Option<Moving>,
     /// The leads on the list as `list_leads` and `count_leads` last read them from the API.
     listing: Mutex<Option<Arc<Listing>>>,
+    /// The org's latest posts as "@" last read them, to find posts in as one types
+    /// (state/references.rs). An async lock, held while they are read, so searches typed in
+    /// quick succession wait for one read rather than each making its own.
+    recent_posts: tokio::sync::Mutex<Option<Arc<references::RecentPosts>>>,
 }
 
 /// The leads on the org's list, and their places in the order a run checks them, as read from
@@ -370,6 +376,10 @@ pub struct Writing {
     pub text: String,
     /// The proposal they asked to revise, given to the agent in full.
     pub proposal_id: Option<String>,
+    /// The ideas and publications they referenced (`@[Why we hire slowly](idea:i1)` in the
+    /// text), each read as it stands now and kept with the message as its snapshot, given to the
+    /// agent in full; at most [`MAX_ATTACHMENTS`].
+    pub attachments: Vec<AttachmentRef>,
     /// The page open in Chrome, sent by the extension's panel for "@page" (src/page.rs).
     pub page: Option<Page>,
     /// The images they sent, as they arrived (src/images.rs, `receive`).
@@ -637,6 +647,7 @@ impl AppState {
             account,
             moving: None,
             listing: Mutex::new(None),
+            recent_posts: tokio::sync::Mutex::new(None),
         }
     }
 
@@ -2309,13 +2320,21 @@ impl AppState {
         if self.assistant.is_answering(chat_id) {
             return Err(Busy.into());
         }
+        if writing.attachments.len() > MAX_ATTACHMENTS {
+            return Err(Error(format!(
+                "a message references at most {MAX_ATTACHMENTS} things"
+            )));
+        }
 
-        // What the message carries for the agent: the proposal it revises in full, the images
-        // checked, and the page open in Chrome, kept for the page tools.
+        // What the message carries for the agent: the proposal it revises in full, each idea or
+        // publication it references as it stands now (kept with it), the images checked, and
+        // the page open in Chrome, kept for the page tools.
         let context = match writing.proposal_id.as_deref() {
             Some(id) => Some(self.proposal_context(id).await?),
             None => None,
         };
+        let attachments = self.snapshots(&writing.attachments).await?;
+        let about = attachments_context(&attachments)?;
         let pictures: Vec<Picture> = images::receive(writing.images).map_err(Error)?;
         // As the API keeps them: each in its type's usual name ("image/jpeg").
         let sent: Vec<Sent> = pictures
@@ -2345,10 +2364,11 @@ impl AppState {
             proposal: writing.proposal_id.as_deref(),
             page: page.as_ref(),
             images: &sent,
+            attachments: &attachments,
         };
         let message = remote.say(chat_id, &said).await?;
         let named = images_named(&message.images);
-        let prompt = [Some(message.text.clone()), context, mention, named]
+        let prompt = [Some(message.text.clone()), context, about, mention, named]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
@@ -2400,6 +2420,40 @@ impl AppState {
             "The proposal I mean (id {proposal_id}), with the activity it answers and my notes \
              about the lead:\n```json\n{json}\n```"
         ))
+    }
+
+    // Each idea or publication `wanted` as it stands now, in order, once each: the snapshots kept
+    // with the message. Referenced twice ("@Draft A … then @Draft A again") is read once.
+    // Refused, saying so, when any is gone.
+    async fn snapshots(&self, wanted: &[AttachmentRef]) -> Result<Vec<Attachment>, Error> {
+        let mut taken: Vec<Attachment> = Vec::with_capacity(wanted.len());
+        for (index, one) in wanted.iter().enumerate() {
+            if wanted[..index].contains(one) {
+                continue;
+            }
+            taken.push(self.snapshot(one).await?);
+        }
+        Ok(taken)
+    }
+
+    // The idea or publication `wanted` as it stands now: refused, saying so, for one that is gone.
+    async fn snapshot(&self, wanted: &AttachmentRef) -> Result<Attachment, Error> {
+        let remote = self.account.remote()?;
+        let now = db::now();
+        match wanted.kind {
+            AttachmentKind::Idea => {
+                let idea = remote.idea(&wanted.id).await?.ok_or_else(|| {
+                    Error("that idea is gone: open another, or write without it".to_string())
+                })?;
+                Ok(Attachment::idea(&idea, now))
+            }
+            AttachmentKind::Publication => {
+                let publication = remote.publication(&wanted.id).await?.ok_or_else(|| {
+                    Error("that post is gone: open another, or write without it".to_string())
+                })?;
+                Ok(Attachment::publication(&publication, now))
+            }
+        }
     }
 
     /// A page sent with a chat message, by the id the agent was told; refused when there is none,
@@ -2473,6 +2527,45 @@ fn days_ago_ms(days: u32) -> i64 {
         .checked_sub_days(Days::new(u64::from(days.saturating_sub(1))))
         .unwrap_or(today);
     schedule::to_epoch_ms(first.and_time(NaiveTime::MIN)).unwrap_or(0)
+}
+
+/// What the agent is told of the ideas and publications a message references, after its text:
+/// one paragraph each, in order; nothing for none.
+fn attachments_context(attachments: &[Attachment]) -> Result<Option<String>, Error> {
+    if attachments.is_empty() {
+        return Ok(None);
+    }
+    let told = attachments
+        .iter()
+        .map(attachment_context)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Some(told.join("\n\n")))
+}
+
+/// What the agent is told of one thing a message references: a line naming it as the text does
+/// (`idea:i1`, in `@[Why we hire slowly](idea:i1)`), by the id it acts on it with
+/// (update_publication on a draft), and its snapshot as JSON, as it stood when sent.
+///
+/// | attachment          | told                                                                 |
+/// | ------------------- | -------------------------------------------------------------------- |
+/// | idea `i1`           | "The idea I referenced as idea:i1, as it stands now:" and its JSON   |
+/// | publication `g7`    | "The post I referenced as publication:g7, as it stands now:" and its JSON |
+fn attachment_context(attachment: &Attachment) -> Result<String, Error> {
+    let line = match attachment {
+        Attachment::Idea(idea) => {
+            format!(
+                "The idea I referenced as idea:{}, as it stands now:",
+                idea.id
+            )
+        }
+        Attachment::Publication(post) => format!(
+            "The post I referenced as publication:{}, as it stands now:",
+            post.id
+        ),
+    };
+    let json = serde_json::to_string_pretty(attachment)
+        .map_err(|error| Error(format!("could not describe what you referenced: {error}")))?;
+    Ok(format!("{line}\n```json\n{json}\n```"))
 }
 
 /// What the agent is told of the images sent with a message, after its text: their ids, in the
@@ -3690,6 +3783,29 @@ pub mod tests {
         assert!(app.update_note(&note.id, "   ").await.is_err());
     }
 
+    // The agent is told of each thing a message references, named as its text does, with its
+    // snapshot as JSON, a paragraph each; of nothing when it references nothing.
+    #[test]
+    fn tells_the_agent_what_a_message_references() {
+        let idea = |id: &str| {
+            Attachment::Idea(xsocial_core::messages::IdeaSnapshot {
+                id: id.to_string(),
+                body: "# Why we hire slowly".to_string(),
+                tags: vec!["Hiring".to_string()],
+                taken_at: 1,
+            })
+        };
+
+        let told = attachments_context(&[idea("i1"), idea("i2")])
+            .unwrap()
+            .unwrap();
+
+        assert!(told.starts_with("The idea I referenced as idea:i1, as it stands now:\n```json\n"));
+        assert!(told.contains("\"body\": \"# Why we hire slowly\""));
+        assert!(told.contains("```\n\nThe idea I referenced as idea:i2,"));
+        assert_eq!(attachments_context(&[]).unwrap(), None);
+    }
+
     #[tokio::test]
     async fn opens_an_empty_chat_and_refuses_what_cannot_be_sent() {
         let (app, _) = cloud_app().await;
@@ -3714,6 +3830,31 @@ pub mod tests {
             ..writing("Revise it")
         };
         assert!(app.send(&chat.id, revise).await.is_err());
+        // An idea that is gone can't be referenced, nor more than 10 things at once: refused
+        // before the message is kept.
+        let idea = |id: &str| AttachmentRef {
+            kind: AttachmentKind::Idea,
+            id: id.to_string(),
+        };
+        let about = Writing {
+            attachments: vec![idea("gone")],
+            ..writing("Draft from this")
+        };
+        assert!(
+            app.send(&chat.id, about)
+                .await
+                .unwrap_err()
+                .0
+                .starts_with("that idea is gone")
+        );
+        let many = Writing {
+            attachments: (0..11).map(|n| idea(&n.to_string())).collect(),
+            ..writing("Compare them")
+        };
+        assert_eq!(
+            app.send(&chat.id, many).await.unwrap_err().0,
+            "a message references at most 10 things"
+        );
         // An image Claude cannot read is refused before the message is kept.
         let drawing = Writing {
             images: vec![Sent {

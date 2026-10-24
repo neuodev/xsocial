@@ -338,6 +338,7 @@ pub fn run() {
             commands::send_message,
             commands::message_image,
             commands::delete_chat,
+            commands::search_references,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

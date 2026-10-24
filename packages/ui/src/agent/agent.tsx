@@ -9,9 +9,9 @@ import { type AgentSource, SourceProvider, useLoad, useSource } from "@/agent/so
 import { IconButton } from "@/button";
 
 // Which chat the agent shows (null: a new one, created when the user first sends), the draft its
-// message box starts with, and the proposal attached to that first message (when the user asked to
-// revise one). `draftKey` changes with every new draft, so asking twice with the same words still
-// resets the box.
+// message box starts with (what it references in it, as markers: reference.ts), and the proposal
+// attached to that first message (when the user asked to revise one). `draftKey` changes with
+// every new draft, so asking twice with the same words still resets the box.
 export type AgentView = {
 	chatId: string | null;
 	draft: string;
@@ -19,7 +19,12 @@ export type AgentView = {
 	draftKey: number;
 };
 
-export const NEW_CHAT: AgentView = { chatId: null, draft: "", proposalId: null, draftKey: 0 };
+export const NEW_CHAT: AgentView = {
+	chatId: null,
+	draft: "",
+	proposalId: null,
+	draftKey: 0,
+};
 
 // How the agent is laid out in the box it is given:
 // - "column": narrow, everything edge to edge, the box to write in under the messages, the
@@ -89,7 +94,12 @@ function Shell({
 
 	function open(chatId: string | null) {
 		setListing(false);
-		onChange({ chatId, draft: "", proposalId: null, draftKey: view.draftKey + 1 });
+		onChange({
+			chatId,
+			draft: "",
+			proposalId: null,
+			draftKey: view.draftKey + 1,
+		});
 	}
 
 	return (
@@ -100,6 +110,7 @@ function Shell({
 				onNew={() => open(null)}
 				actions={
 					<>
+						<OpenChatActions chatId={view.chatId} listing={listing} />
 						<NewChat fresh={view.chatId === null && !listing} onNew={() => open(null)} />
 						<EarlierChats layout={layout} onToggle={() => setListing(!listing)} />
 						{actions}
@@ -111,8 +122,8 @@ function Shell({
 				view={view}
 				layout={layout}
 				onOpen={open}
-				// The draft and the attached proposal belonged to the first message, now sent: the
-				// chat it started opens with an empty box.
+				// The draft and what it was about (a proposal, an idea, a post) belonged to the first
+				// message, now sent: the chat it started opens with an empty box.
 				onStarted={(chatId) => onChange({ ...view, chatId, draft: "", proposalId: null })}
 			/>
 		</>
@@ -129,6 +140,14 @@ function useTitle(chatId: string | null): string | null {
 	);
 	if (chat.state !== "ready" || chat.data === null) return null;
 	return chat.data.chat.title;
+}
+
+// The app's own buttons on the chat open (the source's `ChatActions`); none on a new chat, which
+// has nothing yet, or over the list of chats.
+function OpenChatActions({ chatId, listing }: { chatId: string | null; listing: boolean }) {
+	const { ChatActions } = useSource();
+	if (chatId === null || listing) return null;
+	return <ChatActions chatId={chatId} />;
 }
 
 // Starts a new chat; not shown on a new chat already, where it would change nothing.

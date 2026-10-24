@@ -101,6 +101,7 @@
 //!
 //! GET    /v1/orgs/<org>/channels              its channels, read from Publora
 //! GET    /v1/orgs/<org>/channels/<id>/stats   one's followers and totals, read from Publora
+//! PUT    /v1/orgs/<org>/channels/<id>/owner   whose it is: the org's, a member's, or nobody's
 //! GET    /v1/orgs/<org>/content-tags          its content tags
 //! POST   /v1/orgs/<org>/content-tags          add one
 //! PUT    /v1/orgs/<org>/content-tags/<id>     rename one
@@ -474,6 +475,10 @@ pub enum Route<'a> {
 
     Channels(&'a str),
     ChannelStats {
+        org: &'a str,
+        channel: &'a str,
+    },
+    SetChannelOwner {
         org: &'a str,
         channel: &'a str,
     },
@@ -925,6 +930,9 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "channels"] => to(&[(Method::Get, Route::Channels(org))]),
         ["v1", "orgs", org, "channels", channel, "stats"] => {
             to(&[(Method::Get, Route::ChannelStats { org, channel })])
+        }
+        ["v1", "orgs", org, "channels", channel, "owner"] => {
+            to(&[(Method::Put, Route::SetChannelOwner { org, channel })])
         }
         ["v1", "orgs", org, "content-tags"] => to(&[
             (Method::Get, Route::ContentTags(org)),
@@ -1929,6 +1937,14 @@ mod tests {
                 Method::Get,
                 "/v1/orgs/o/channels/linkedin-Tz9/stats",
                 Route::ChannelStats {
+                    org: "o",
+                    channel: "linkedin-Tz9",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/channels/linkedin-Tz9/owner",
+                Route::SetChannelOwner {
                     org: "o",
                     channel: "linkedin-Tz9",
                 },

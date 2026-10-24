@@ -22,6 +22,7 @@ pub mod leads;
 pub mod members;
 pub mod notes;
 pub mod orgs;
+pub mod owners;
 pub mod proposals;
 pub mod publications;
 pub mod refs;
@@ -181,6 +182,10 @@ impl Db {
 
     pub fn webhooks(&self) -> webhooks::Webhooks<'_> {
         webhooks::Webhooks { db: self }
+    }
+
+    pub fn owners(&self) -> owners::Owners<'_> {
+        owners::Owners { db: self }
     }
 
     /// `sql` with its `?1`, `?2`, … bound to `values`, in order.

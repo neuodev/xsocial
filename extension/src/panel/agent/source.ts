@@ -74,12 +74,13 @@ export const SOURCE: AgentSource = {
 	chats: async () => (await app()).chats(),
 	startChat: async () => (await app()).startChat(),
 	chat: async (chatId) => (await app()).chat(chatId),
-	sendMessage: async ({ chatId, text, proposalId, mentions, images }) => {
+	sendMessage: async ({ chatId, text, proposalId, attachments, mentions, images }) => {
 		const page = await attached(mentions);
-		return (await app()).sendMessage({ chatId, text, proposalId, page, images });
+		return (await app()).sendMessage({ chatId, text, proposalId, attachments, page, images });
 	},
 	messageImage: async (id) => (await app()).messageImage(id),
 	deleteChat: async (chatId) => (await app()).deleteChat(chatId),
+	searchReferences: async (query) => (await app()).searchReferences(query),
 	openLink,
 	onChange: (listener) => {
 		const timer = setInterval(listener, REFRESH_EVERY);
@@ -87,5 +88,7 @@ export const SOURCE: AgentSource = {
 	},
 	report: toast,
 	Proposal: ProposalInChat,
+	// The panel has no advanced views: nothing more on a chat.
+	ChatActions: () => null,
 	useMentions,
 };

@@ -277,7 +277,7 @@ function renderList() {
 			renderer = new ReactRenderer(SlashList, {
 				editor: props.editor,
 				props: propsOf(props),
-				className: "z-50",
+				className: "z-[70]",
 			});
 			props.editor.view.dom.parentElement?.append(renderer.element);
 			unmount = props.mount(renderer.element);

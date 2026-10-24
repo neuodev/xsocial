@@ -26,6 +26,7 @@ import {
 	ProposalSchema,
 	type ProposalStatus,
 	type Reaction,
+	ReferableSchema,
 	type RefKind,
 	RefSchema,
 	SchedulePageSchema,
@@ -39,6 +40,7 @@ import {
 	VersionedMemberStrategySchema,
 	VersionedStrategySchema,
 } from "@xsocial/common";
+import type { AttachmentRef } from "@xsocial/ui";
 import { z } from "zod";
 
 import { toast } from "@/toasts";
@@ -535,11 +537,22 @@ const LinkedinSchema = z.strictObject({
 
 export type Linkedin = z.infer<typeof LinkedinSchema>;
 
+// Whose a channel is (`Owner` in packages/core/src/channels.rs): the org's own (its page, as
+// "we"), or one member's (their account, as "I": employee advocacy).
+const OwnerSchema = z.discriminatedUnion("kind", [
+	z.strictObject({ kind: z.literal("org") }),
+	z.strictObject({ kind: z.literal("member"), memberId: z.string() }),
+]);
+
+export type Owner = z.infer<typeof OwnerSchema>;
+
 // One of the org's channels: an account connected to its Publora on a platform we publish to,
-// Publora's fields beside its platform (`Channel` in packages/core/src/channels.rs).
+// Publora's fields beside its platform, and whose it is, null until someone says (`Channel` in
+// packages/core/src/channels.rs).
 const ChannelSchema = z.strictObject({
 	platform: z.enum(PLATFORMS),
 	...LinkedinSchema.shape,
+	owner: OwnerSchema.nullable(),
 });
 
 export type Channel = z.infer<typeof ChannelSchema>;
@@ -1745,16 +1758,23 @@ export const api = {
 	chat: (id: string) => call(ChatViewSchema.nullable(), "chat", { id }),
 	// The agent's answer arrives later, with the `monitor-changed` event.
 	// With `proposalId`, the message carries that proposal and the agent is given all of it; with
-	// `images` (shrunk by the composer), the agent sees them and is told their ids.
+	// `attachments`, the ideas and posts its text references, each read and kept with it as it
+	// stands now, which the agent is given; with `images` (shrunk by the composer), the agent sees
+	// them and is told their ids.
 	sendMessage: (message: {
 		chatId: string;
 		text: string;
 		proposalId: string | null;
+		attachments: AttachmentRef[];
 		images: MessageImage[];
 	}) => call(MessageSchema, "send_message", message),
 	// An image sent with a message, by the id its message lists, for the chat to show.
 	messageImage: (id: string) => call(MessageImageSchema, "message_image", { id }),
 	deleteChat: (id: string) => call(z.boolean(), "delete_chat", { id }),
+	// What "@" offers in the message box for what was typed after it: the ideas and posts holding
+	// its words, at most 5 of each, ideas first.
+	searchReferences: (query: string) =>
+		call(z.array(ReferableSchema), "search_references", { query }),
 	// The account with Xsocial's server (src-tauri/src/account.rs). Each but `account` asks the
 	// server, so fails while it can't be reached. Passwords and codes go from here to the server and
 	// are never kept; the session stays on the native side.

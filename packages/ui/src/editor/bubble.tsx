@@ -38,7 +38,7 @@ export function Bubble({ editor }: { editor: Editor }) {
 				if (selection instanceof NodeSelection || shown.isActive("codeBlock")) return false;
 				return view.hasFocus() || element.contains(document.activeElement);
 			}}
-			className="z-50"
+			className="z-[70]"
 		>
 			<Bar editor={editor} linking={linking} onLinking={setLinking} />
 		</BubbleMenu>

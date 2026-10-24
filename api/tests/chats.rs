@@ -50,6 +50,8 @@ fn keeps_a_chat_with_its_messages_tools_and_images(test: &Test) {
             "text": "  Which leads posted today?\nAnd yesterday  ",
             "page": { "title": "Jane Doe | LinkedIn", "url": "https://www.linkedin.com/in/jane-doe/" },
             "images": [{ "mediaType": "image/png", "data": PIXEL }],
+            "attachments": [{ "kind": "idea", "id": "i1", "body": "# Why we hire slowly",
+                              "tags": ["Hiring"], "takenAt": 1 }],
         }),
     );
     let tool = test.by(&jane).post(
@@ -59,7 +61,11 @@ fn keeps_a_chat_with_its_messages_tools_and_images(test: &Test) {
     let tool_id = text(&tool.body["id"]);
     let ended = test.by(&jane).put(
         &format!("/v1/orgs/{org}/messages/{tool_id}/tool"),
-        json!({ "status": "done", "output": "{\"leads\":[]}" }),
+        json!({ "status": "done", "output": "{\"leads\":[]}",
+                "attachments": [{ "kind": "publication", "id": "g1", "status": "draft",
+                                  "content": "Hiring is a team sport.", "channels": [],
+                                  "scheduledAt": null, "firstComment": null, "files": [],
+                                  "tags": [], "takenAt": 1 }] }),
     );
     test.by(&jane).say(
         &org,
@@ -73,6 +79,9 @@ fn keeps_a_chat_with_its_messages_tools_and_images(test: &Test) {
 
     assert_eq!(asked["text"], "Which leads posted today?\nAnd yesterday");
     assert_eq!(asked["page"]["title"], "Jane Doe | LinkedIn");
+    // The idea it referenced, kept as it stood when sent.
+    assert_eq!(asked["attachments"][0]["kind"], "idea");
+    assert_eq!(asked["attachments"][0]["body"], "# Why we hire slowly");
     assert_eq!(tool.body["toolStatus"], "running");
     assert_eq!(ended.status, StatusCode::NO_CONTENT);
     assert_eq!(session.status, StatusCode::NO_CONTENT);
@@ -93,6 +102,12 @@ fn keeps_a_chat_with_its_messages_tools_and_images(test: &Test) {
         .collect();
     assert_eq!(roles, [&json!("user"), &json!("tool"), &json!("claude")]);
     assert_eq!(shown["messages"][1]["toolOutput"], "{\"leads\":[]}");
+    // What the tool made, kept as it stood; nothing on the agent's answer.
+    assert_eq!(
+        shown["messages"][1]["attachments"][0]["content"],
+        "Hiring is a team sport."
+    );
+    assert_eq!(shown["messages"][2]["attachments"], json!([]));
     assert_eq!(
         shown["messages"][1]["toolInput"],
         json!({ "search": "jane" })

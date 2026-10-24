@@ -1,7 +1,7 @@
 import type { Message } from "@xsocial/common";
 import { describe, expect, it } from "vitest";
 
-import { startWith, takenOf } from "@/agent/conversation";
+import { carriedBy, startWith, takenOf } from "@/agent/conversation";
 import type { AgentSource } from "@/agent/source";
 
 // A source whose chat "c1" starts, and whose first message is kept or refused by `refuse`,
@@ -16,7 +16,10 @@ function sourceOf(refuse: boolean): { source: AgentSource; calls: string[] } {
 		proposalId: null,
 		page: null,
 		images: [],
+		attachments: [],
+		toolInput: null,
 		toolStatus: null,
+		toolOutput: null,
 		createdAt: 0,
 	};
 	const source: AgentSource = {
@@ -36,17 +39,25 @@ function sourceOf(refuse: boolean): { source: AgentSource; calls: string[] } {
 			calls.push(`deleteChat ${id}`);
 			return true;
 		},
+		searchReferences: async () => [],
 		openLink: async () => undefined,
 		onChange: () => () => undefined,
 		report: () => undefined,
 		Proposal: () => null,
+		ChatActions: () => null,
 		useMentions: () => [],
 	};
 	return { source, calls };
 }
 
 describe("startWith", () => {
-	const first = { text: "Who is this?", proposalId: null, mentions: [], images: [] };
+	const first = {
+		text: "Who is this?",
+		proposalId: null,
+		attachments: [],
+		mentions: [],
+		images: [],
+	};
 
 	it("starts the chat with its first message", async () => {
 		const { source, calls } = sourceOf(false);
@@ -60,6 +71,16 @@ describe("startWith", () => {
 
 		await expect(startWith(source, first)).rejects.toThrow("The API could not be reached.");
 		expect(calls).toEqual(["startChat", "sendMessage c1", "deleteChat c1"]);
+	});
+});
+
+describe("carriedBy", () => {
+	it("sends the ideas and posts a message references, and its mentions", () => {
+		expect(carriedBy("@[A](idea:i1) on @[Jane Doe | LinkedIn](page:page)")).toEqual({
+			attachments: [{ kind: "idea", id: "i1" }],
+			mentions: ["page"],
+		});
+		expect(carriedBy("Hi")).toEqual({ attachments: [], mentions: [] });
 	});
 });
 

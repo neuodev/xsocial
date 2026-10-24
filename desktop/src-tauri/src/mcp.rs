@@ -43,7 +43,7 @@ use crate::models::chats::Chat;
 use crate::models::engagements::{ByHand, Engagement, Source as EngagementSource};
 use crate::models::leads::{Lead, Seen};
 use crate::models::links::Link;
-use crate::models::messages::Message;
+use crate::models::messages::{AttachmentRef, Message};
 use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Status as ProposalStatus, Suggestion};
 use crate::models::responses::Response;
@@ -54,6 +54,7 @@ use crate::page::{self, Page, Within};
 use crate::profile::Profile;
 use crate::research::{Plan, Researched, Within as Period};
 use crate::search;
+use crate::state::references::Found as Referable;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, BlockedAdded, CardPage, ChatView, CheckPage, Engage,
     Error, LeadViews, MessageImage, Notified, ProposalCard, ProposalPage, RunDetails, RunPage,
@@ -832,6 +833,11 @@ pub struct SendArgs {
     /// The proposal the message carries, when the user asked to revise it; the agent is given
     /// all of it.
     pub proposal_id: Option<String>,
+    /// The ideas and publications the message references (`@[Why we hire slowly](idea:i1)` in
+    /// its text), at most 10, each kept with it as it stands now; the agent is given all of
+    /// them. None when left out.
+    #[serde(default)]
+    pub attachments: Vec<AttachmentRef>,
     /// The page open in Chrome as the user wrote, for the agent to read with the page tools.
     pub page: Option<Page>,
     /// The images the user sent with it, at most 10, each at most 700 KB; none when left out.
@@ -936,6 +942,19 @@ pub struct Opened {
 pub struct Deleted {
     /// False for an unknown id.
     pub deleted: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SearchReferencesArgs {
+    /// The words to find, as typed after "@"; empty for the first of each.
+    pub query: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct FoundReferences {
+    /// At most 5 ideas, then at most 5 posts.
+    pub found: Vec<Referable>,
 }
 
 fn done(message: &str) -> Json<Done> {
@@ -2479,6 +2498,7 @@ impl Server {
                 Writing {
                     text: args.text,
                     proposal_id: args.proposal_id,
+                    attachments: args.attachments,
                     page: args.page,
                     images: args.images,
                 },
@@ -2486,6 +2506,21 @@ impl Server {
             .await
             .map(Json)
             .map_err(message)
+    }
+
+    #[tool(
+        description = "What a chat message can reference, for the message box's \"@\": the org's ideas (by the API's search) and its posts (of the 60 latest) holding every word of `query`, at most 5 of each, ideas first, each its `kind`, `id`, `title` (its first line) and `detail` (an idea's tags, a post's status). A message references one as `@[title](kind:id)` in its text, with { kind, id } in its `attachments`."
+    )]
+    async fn search_references(
+        &self,
+        Parameters(args): Parameters<SearchReferencesArgs>,
+    ) -> Result<Json<FoundReferences>, String> {
+        let found = self
+            .state
+            .search_references(&args.query)
+            .await
+            .map_err(message)?;
+        Ok(Json(FoundReferences { found }))
     }
 
     #[tool(description = "Deletes a chat and its messages.")]
@@ -2750,13 +2785,14 @@ mod tests {
         (names, started)
     }
 
-    const CHAT_TOOLS: [&str; 6] = [
+    const CHAT_TOOLS: [&str; 7] = [
         "list_chats",
         "start_chat",
         "get_chat",
         "send_message",
         "get_message_image",
         "delete_chat",
+        "search_references",
     ];
 
     #[tokio::test]

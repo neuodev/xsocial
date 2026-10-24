@@ -1,4 +1,12 @@
-import { GrowingText, IconButton, ModeButton, Skeleton, Tooltip, useLatest } from "@xsocial/ui";
+import {
+	GrowingText,
+	IconButton,
+	ModeButton,
+	type Reference,
+	Skeleton,
+	Tooltip,
+	useLatest,
+} from "@xsocial/ui";
 import { Check, Eye, LoaderCircle, PenLine, Trash2, TriangleAlert } from "lucide-react";
 import { type ReactElement, useEffect, useState } from "react";
 
@@ -13,7 +21,7 @@ import {
 } from "@/api";
 import { connectionName } from "@/components/common/connection";
 import { Unavailable } from "@/components/common/unavailable";
-import { AskAgent } from "@/components/content/ask";
+import { AskAgent, postReference } from "@/components/content/ask";
 import { byPlatform, PLATFORM_NAMES } from "@/components/content/channels";
 import { type Checking, useChecking } from "@/components/content/drafts/checking";
 import { askedOf, EMPTY_SEED, type Seed, titleOf } from "@/components/content/drafts/draft";
@@ -154,6 +162,7 @@ function Writer({
 				<AskAgent
 					hint="Revise it, shorten it, add a hook: it changes the draft here as you watch."
 					draft={askOf(saved)}
+					about={aboutOf(saved)}
 				/>
 				<Delete draft={draft} onBack={onBack} />
 				<SendActions draft={draft} onBack={onBack} />
@@ -208,12 +217,18 @@ function keyOf(id: string | null): string {
 	return id;
 }
 
-// What the agent's chat starts with for this draft, naming it by its id, which the agent reads it
-// by (get_publication): nothing quoted from it, as a quote in another script scrambles the line.
+// What the agent's chat starts with for this draft, the draft itself attached as its card above
+// it (`attachedOf`): nothing quoted from it, as a quote in another script scrambles the line.
 // None before it is made.
 function askOf(saved: Publication | null): string | null {
 	if (saved === null) return null;
-	return `Let's work on the draft I have open (publication ${saved.id}). `;
+	return "Let's work on this draft. ";
+}
+
+// The draft as its chip names it; none before it is made.
+function aboutOf(saved: Publication | null): Reference | null {
+	if (saved === null) return null;
+	return postReference(saved);
 }
 
 // Files dropped on the draft: each added to the library, then all put in the draft, in the

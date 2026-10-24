@@ -10,9 +10,11 @@
 //! GET    /v1/orgs/<org>/chats/<id>              { "chat", "messages", "session" }
 //! DELETE /v1/orgs/<org>/chats/<id>
 //! PUT    /v1/orgs/<org>/chats/<id>/session      { "id": "…", "device": "Jane's Mac" }
-//! POST   /v1/orgs/<org>/chats/<id>/messages     { "role": "user", "text": "Hi", "images": […] }
+//! POST   /v1/orgs/<org>/chats/<id>/messages     { "role": "user", "text": "Hi", "images": […],
+//!                                                 "attachments": [{ "kind": "idea", … }] }
 //! POST   /v1/orgs/<org>/chats/<id>/tools        { "name": "list_leads", "input": {…} }
-//! PUT    /v1/orgs/<org>/messages/<id>/tool      { "status": "done", "output": "…" }
+//! PUT    /v1/orgs/<org>/messages/<id>/tool      { "status": "done", "output": "…",
+//!                                                 "attachments": [{ "kind": "publication", … }] }
 //! GET    /v1/orgs/<org>/images/<id>             { "mediaType": "image/png", "data": "iVBO…" }
 //! ```
 
@@ -21,7 +23,7 @@ use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use worker::{Request, Response};
-use xsocial_core::messages::{IMAGE_TYPES, Role, ToolStatus};
+use xsocial_core::messages::{Attachment, IMAGE_TYPES, MAX_ATTACHMENTS, Role, ToolStatus};
 
 use crate::Call;
 use crate::http::{self, Refusal};
@@ -63,6 +65,10 @@ struct Written {
     page: Option<PageRef>,
     #[serde(default)]
     images: Vec<Image>,
+    /// What it references, as each stood when sent (core's `Attachment`): snapshots, at most 10,
+    /// which its text names inline (`@[Why we hire slowly](idea:530e…)`).
+    #[serde(default)]
+    attachments: Vec<Attachment>,
 }
 
 /// An image sent with a message: its type and its bytes in base64.
@@ -89,6 +95,10 @@ struct Ended {
     output: String,
     #[serde(default)]
     proposal_id: Option<String>,
+    /// What the tool made or read, as each stood then (a post the agent drafted), shown as its
+    /// card; none for most.
+    #[serde(default)]
+    attachments: Vec<Attachment>,
 }
 
 /// `GET /v1/orgs/<org>/chats`: the member's chats, the latest written in first.
@@ -188,6 +198,11 @@ pub async fn add(
         return Err(Refusal::bad_request("A page has a title and an address."));
     }
     let images = decoded(&body.images)?;
+    if body.attachments.len() > MAX_ATTACHMENTS {
+        return Err(Refusal::bad_request(format!(
+            "A message references at most {MAX_ATTACHMENTS} things."
+        )));
+    }
 
     let message_id = random::id()?;
     let mut keyed = Vec::with_capacity(images.len());
@@ -208,6 +223,7 @@ pub async fn add(
         proposal: body.proposal_id.as_deref(),
         page: body.page.as_ref(),
         tool_input: None,
+        attachments: &body.attachments,
     };
     let titled = (body.role == Role::User).then_some(text);
     let mut statements = vec![
@@ -249,6 +265,7 @@ pub async fn call_tool(
         proposal: body.input["proposalId"].as_str(),
         page: None,
         tool_input: Some(&body.input),
+        attachments: &[],
     };
     let chats = call.db.chats();
     chats.add_message(org, &new, call.now)?.run().await?;
@@ -274,10 +291,16 @@ pub async fn end_tool(
         return Err(Refusal::bad_request("A tool call ends done or failed."));
     }
     let output: String = body.output.chars().take(MAX_TEXT).collect();
+    if body.attachments.len() > MAX_ATTACHMENTS {
+        return Err(Refusal::bad_request(format!(
+            "A tool call keeps at most {MAX_ATTACHMENTS} things it made or read."
+        )));
+    }
     let finished = Finished {
         status: body.status,
         output: &output,
         proposal: body.proposal_id.as_deref(),
+        attachments: &body.attachments,
     };
     if !call
         .db

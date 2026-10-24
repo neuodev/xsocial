@@ -1,12 +1,15 @@
 import { type ChatView, type Message, type MessageImage, safeAsync } from "@xsocial/common";
-import { cva, cx } from "class-variance-authority";
+import { cva } from "class-variance-authority";
 import { ArrowUp, ImagePlus, Inbox, ListTodo, type LucideIcon, NotebookPen, X } from "lucide-react";
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import type { AgentLayout } from "@/agent/agent";
+import { MessageBox } from "@/agent/box";
+import { ReferenceChip } from "@/agent/chip";
+import { choicesFor } from "@/agent/choices";
 import { isImage, MAX_IMAGES, type Picked, shrink } from "@/agent/images";
-import { cut, type Typed, typing } from "@/agent/mentions";
-import { type AgentSource, attempt, type Mention, useLoad, useSource } from "@/agent/source";
+import { attachmentsOf, mentionsOf, type Part, partsOf } from "@/agent/reference";
+import { type AgentSource, type AttachmentRef, attempt, useLoad, useSource } from "@/agent/source";
 import { ToolCall } from "@/agent/tool";
 import { Unavailable } from "@/agent/unavailable";
 import { GhostMark } from "@/logo";
@@ -15,7 +18,12 @@ import { Skeleton } from "@/skeleton";
 
 // What a new chat offers to ask, to show what the agent can do: in a column, each `prompt` as a
 // pill; on a page, each as a card, Linear-style, its icon, `title` and `text` saying what it does.
-type Example = { icon: LucideIcon; title: string; text: string; prompt: string };
+type Example = {
+	icon: LucideIcon;
+	title: string;
+	text: string;
+	prompt: string;
+};
 
 const EXAMPLES: Example[] = [
 	{
@@ -41,6 +49,7 @@ const EXAMPLES: Example[] = [
 // One chat: its messages, then the box to write the next one. A new chat (`chatId` null) is only
 // created when its first message is sent, so opening the panel leaves no empty chats behind.
 // `proposalId` is attached to a new chat's first message: the proposal the user asked to revise.
+// The idea or post they asked about is in the draft itself, as a reference (reference.ts).
 // `layout` (agent.tsx) holds it edge to edge in a column, or to a centred column on a page.
 export function Conversation({
 	chatId,
@@ -84,6 +93,10 @@ function NewChat({
 	layout: AgentLayout;
 	onStarted: (chatId: string) => void;
 }) {
+	const subject: Subject = {
+		proposalId,
+		referenced: partsOf(draft).some(isReference),
+	};
 	const source = useSource();
 	// Whether the first message is on its way: the send button held meanwhile. `starting` is read
 	// at once, so a second Enter in the same moment (before `sending` renders) is turned away too.
@@ -93,13 +106,18 @@ function NewChat({
 	// The chat is made with its first message, one at a time (`startWith`); refused, neither is
 	// kept, and the box keeps what was written. A second send while one is on its way is ignored,
 	// so a slow first message never starts two chats.
-	async function send(text: string, mentions: string[], images: MessageImage[]) {
+	async function send(text: string, images: MessageImage[]) {
 		if (starting.current) return false;
 		starting.current = true;
 		setSending(true);
 		let chatId: string | null = null;
 		const sent = await attempt(source, async () => {
-			chatId = await startWith(source, { text, proposalId, mentions, images });
+			chatId = await startWith(source, {
+				text,
+				proposalId,
+				...carriedBy(text),
+				images,
+			});
 		});
 		starting.current = false;
 		setSending(false);
@@ -107,10 +125,10 @@ function NewChat({
 		return sent;
 	}
 
-	const pick = (text: string) => send(text, [], []);
+	const pick = (text: string) => send(text, []);
 	if (layout === "page") {
 		return (
-			<PageStart proposalId={proposalId} onPick={pick}>
+			<PageStart subject={subject} onPick={pick}>
 				<Composer draft={draft} answering={sending} layout={layout} fresh onSend={send} />
 			</PageStart>
 		);
@@ -118,11 +136,27 @@ function NewChat({
 	return (
 		<>
 			<div className="flex flex-1 flex-col justify-end gap-2 overflow-y-auto p-4">
-				<ColumnOpening proposalId={proposalId} onPick={pick} />
+				<ColumnOpening subject={subject} onPick={pick} />
 			</div>
 			<Composer draft={draft} answering={sending} layout={layout} fresh onSend={send} />
 		</>
 	);
+}
+
+// What a message carries for the app to read, from the references in its text: the ideas and
+// posts, kept with it as they stand then, and the mentions, whose source sends what they refer
+// to (the page beside the extension's panel).
+//
+//   "@[A](idea:i1) and @[Jane Doe](page:page)" → attachments [idea i1], mentions ["page"]
+export function carriedBy(text: string): {
+	attachments: AttachmentRef[];
+	mentions: string[];
+} {
+	return { attachments: attachmentsOf(text), mentions: mentionsOf(text) };
+}
+
+function isReference(part: Part): boolean {
+	return part.type === "reference";
 }
 
 // Starts a chat with its first message, and answers with its id. A chat exists only with its
@@ -134,7 +168,13 @@ function NewChat({
 //   startChat → c1; sendMessage(c1) refused → deleteChat(c1), throws why it was refused
 export async function startWith(
 	source: AgentSource,
-	message: { text: string; proposalId: string | null; mentions: string[]; images: MessageImage[] },
+	message: {
+		text: string;
+		proposalId: string | null;
+		attachments: AttachmentRef[];
+		mentions: string[];
+		images: MessageImage[];
+	},
 ): Promise<string> {
 	const chat = await source.startChat();
 	const sent = await safeAsync(() => source.sendMessage({ chatId: chat.id, ...message }));
@@ -147,16 +187,27 @@ export async function startWith(
 const ABOUT =
 	"Ask anything about your leads, their activity and the suggested engagement, or ask for something to be done.";
 
-// A new chat in a column: about a proposal, its card, to revise together; any other, what the
-// agent can do, with a few questions to start from as pills.
-function ColumnOpening({
-	proposalId,
-	onPick,
-}: {
-	proposalId: string | null;
-	onPick: (text: string) => void;
-}) {
-	if (proposalId !== null) return <Carried proposalId={proposalId} />;
+// What a new chat is about, given when it was opened from something: the proposal to revise, or
+// whether its draft references something (an idea or a post asked about, in its text); neither
+// for a chat opened on its own.
+type Subject = { proposalId: string | null; referenced: boolean };
+
+// What a new chat is about, above its box: a proposal's card; an idea or a post sits in the
+// draft's text, as its chip, so nothing here.
+function SubjectCard({ subject }: { subject: Subject }) {
+	if (subject.proposalId !== null) return <Carried proposalId={subject.proposalId} />;
+	return null;
+}
+
+// Whether a new chat is about something: then it shows that, rather than what the agent can do.
+function hasSubject(subject: Subject): boolean {
+	return subject.proposalId !== null || subject.referenced;
+}
+
+// A new chat in a column: about a proposal, its card; about an idea or a post, nothing over its
+// box, whose text holds it; any other, what the agent can do, with a few questions as pills.
+function ColumnOpening({ subject, onPick }: { subject: Subject; onPick: (text: string) => void }) {
+	if (hasSubject(subject)) return <SubjectCard subject={subject} />;
 	return (
 		<>
 			<p className="text-body-md text-ink">{ABOUT}</p>
@@ -200,11 +251,11 @@ function Suggestions({ onPick }: { onPick: (text: string) => void }) {
 //          │ Catch up │ │ Review   │ │ Write    │
 //          └──────────┘ └──────────┘ └──────────┘
 function PageStart({
-	proposalId,
+	subject,
 	onPick,
 	children,
 }: {
-	proposalId: string | null;
+	subject: Subject;
 	onPick: (text: string) => void;
 	children: ReactNode;
 }) {
@@ -212,32 +263,27 @@ function PageStart({
 		<div className="flex flex-1 flex-col overflow-y-auto">
 			<div className="m-auto flex w-full max-w-2xl flex-col gap-6 px-6 py-10">
 				<h1 className="sr-only">Ask the Xsocial agent</h1>
-				<Over proposalId={proposalId} />
+				<Over subject={subject} />
 				<div className="relative rounded-md bg-canvas-elevated">{children}</div>
-				<Examples proposalId={proposalId} onPick={onPick} />
+				<Examples subject={subject} onPick={onPick} />
 			</div>
 		</div>
 	);
 }
 
-// Over the box: the proposal to revise, as its card; or the mark as a ghost, 320px wide (276px
-// tall, by its 348 × 300 box), at most the column's width, pulled 104px down under the box, which
-// so covers its last 104 − 24 (the column's gap) = 80px.
-function Over({ proposalId }: { proposalId: string | null }) {
-	if (proposalId !== null) return <Carried proposalId={proposalId} />;
+// Over the box: a proposal to revise, as its card; or the mark as a ghost (an idea or a post
+// sits in the box itself), 320px wide (276px tall, by its 348 × 300 box), at most the column's
+// width, pulled 104px down under the box, which so covers its last 104 − 24 (the column's gap) =
+// 80px.
+function Over({ subject }: { subject: Subject }) {
+	if (subject.proposalId !== null) return <SubjectCard subject={subject} />;
 	return <GhostMark className="mx-auto -mb-26 h-auto w-80 max-w-full" />;
 }
 
-// The examples under the box, as cards; none on a chat about a proposal, which has its own
+// The examples under the box, as cards; none on a chat about something, which has its own
 // subject.
-function Examples({
-	proposalId,
-	onPick,
-}: {
-	proposalId: string | null;
-	onPick: (text: string) => void;
-}) {
-	if (proposalId !== null) return null;
+function Examples({ subject, onPick }: { subject: Subject; onPick: (text: string) => void }) {
+	if (hasSubject(subject)) return null;
 	return (
 		<section aria-labelledby="agent-examples" className="flex flex-col gap-3">
 			<h2 id="agent-examples" className="px-1 text-body-sm text-mute">
@@ -287,9 +333,15 @@ function Existing({
 	const source = useSource();
 	const view = useLoad(() => source.chat(chatId), chatId);
 
-	async function send(text: string, mentions: string[], images: MessageImage[]) {
+	async function send(text: string, images: MessageImage[]) {
 		return attempt(source, () =>
-			source.sendMessage({ chatId, text, proposalId: null, mentions, images }),
+			source.sendMessage({
+				chatId,
+				text,
+				proposalId: null,
+				...carriedBy(text),
+				images,
+			}),
 		);
 	}
 
@@ -346,14 +398,9 @@ function Bubble({ message }: { message: Message }) {
 		return (
 			<div className="flex flex-col gap-2">
 				<Carried proposalId={message.proposalId} />
-				<SentPage page={message.page} />
+				<SentPage message={message} />
 				<SentImages images={message.images} />
-				<p
-					dir="auto"
-					className="max-w-[85%] self-end whitespace-pre-wrap rounded-md bg-hairline-soft px-3 py-2 text-body-md text-ink"
-				>
-					{message.text}
-				</p>
+				<Written text={message.text} />
 			</div>
 		);
 	}
@@ -371,12 +418,43 @@ function Bubble({ message }: { message: Message }) {
 	return <Answer text={message.text} />;
 }
 
-// The page a message carried, as the chip it had in the box: its title, at the end of the line.
-function SentPage({ page }: { page: Message["page"] }) {
-	if (page === null) return null;
+// What the user wrote, on a soft grey block at the end of the line, each reference in it as the
+// chip it was in the box, where it was put.
+//
+//                  ┌──────────────────────────────────────────────┐
+//                  │ [💡 Why we hire slowly] draft a post from it. │
+//                  └──────────────────────────────────────────────┘
+function Written({ text }: { text: string }) {
+	return (
+		<p
+			dir="auto"
+			className="max-w-[85%] self-end whitespace-pre-wrap rounded-md bg-hairline-soft px-3 py-2 text-body-md text-ink"
+		>
+			{partsOf(text).map((part, at) => (
+				<WrittenPart key={keyOf(part, at)} part={part} />
+			))}
+		</p>
+	);
+}
+
+function WrittenPart({ part }: { part: Part }) {
+	if (part.type === "text") return part.text;
+	return <ReferenceChip reference={part.reference} />;
+}
+
+// A part's key: where it is in the text, which never reorders once sent.
+function keyOf(part: Part, at: number): string {
+	return `${part.type}-${at}`;
+}
+
+// The page a message carried, as a chip over it, at the end of the line: only for one sent before
+// references were inline, whose text doesn't name the page itself.
+function SentPage({ message }: { message: Message }) {
+	if (message.page === null) return null;
+	if (mentionsOf(message.text).includes("page")) return null;
 	return (
 		<div className="flex max-w-[85%] self-end">
-			<Chip label={page.title} />
+			<Chip label={message.page.title} />
 		</div>
 	);
 }
@@ -477,14 +555,15 @@ function Typing({ answering }: { answering: boolean }) {
 	);
 }
 
-// The box to write in: Enter sends, Shift+Enter starts a new line. Held while Claude answers, as a
-// chat takes one message at a time. Starts with the draft the panel was opened with, if any.
+// The box to write in (box.tsx): Enter sends, Shift+Enter starts a new line. Held while Claude
+// answers, as a chat takes one message at a time. Starts with the draft the panel was opened
+// with, if any, and what it references inline as chips: "Ask the agent" on an idea opens it on
+// "[💡 Why we hire slowly] Let's draft a post from this idea."
 //
-// Where the app offers mentions (the source's `useMentions`), "@" opens a menu of them above the
-// box, narrowed as the name is typed: Enter or Tab attaches the one highlighted, the arrows move
-// between them, Escape closes it. An attached mention leaves the text, which keeps only what the
-// user wrote, and shows as a chip above it, naming what it refers to ("Jane Doe | LinkedIn"), with
-// a cross to take it off; it goes with the message, and the chips clear once it is sent.
+// "@" opens a menu over the box of what can be referenced (choices.ts): the org's ideas and
+// posts, searched as one types, and the app's mentions (the page beside the extension's panel);
+// the one picked goes in the text as a chip ("Why we hire slowly", "Jane Doe | LinkedIn"), and
+// the message sends what it refers to (`carriedBy`).
 //
 // Images go with a message too, up to 10: pasted in the box, dropped on it, or picked with the
 // image button beside Send. Each is shrunk to send (images.ts) and shows as a thumbnail above the
@@ -504,40 +583,29 @@ function Composer({
 	layout: AgentLayout;
 	// Whether it writes a new chat's first message, which its hint asks for ("Ask Xsocial…").
 	fresh: boolean;
-	onSend: (text: string, mentions: string[], images: MessageImage[]) => Promise<boolean>;
+	onSend: (text: string, images: MessageImage[]) => Promise<boolean>;
 }) {
 	const source = useSource();
 	const offered = source.useMentions();
+	// What is written, each reference as its marker (reference.ts).
 	const [text, setText] = useState(draft);
-	const [caret, setCaret] = useState(draft.length);
-	// The names of the mentions attached, in the order picked.
-	const [attached, setAttached] = useState<string[]>([]);
+	// Which box this is: a new one, empty, once a message is sent.
+	const [round, setRound] = useState(0);
 	// The images attached, in the order added, each ready once shrunk.
 	const [images, setImages] = useState<Attaching[]>([]);
 	// Whether files are dragged over the box, which then says it takes them.
 	const [over, setOver] = useState(false);
-	// The "@" whose menu Escape closed, by where it is, so it stays closed until another is typed.
-	const [dismissed, setDismissed] = useState<number | null>(null);
-	const [highlighted, setHighlighted] = useState(0);
-	const input = useRef<HTMLTextAreaElement>(null);
 	const empty = text.trim() === "";
 	const shrinking = images.some((image) => image.picked === null);
-	useGrow(input, text);
-	useFocusOnOpen(input);
-	const moveCaret = useCaret(input, text);
-
-	const at = typing(text, caret);
-	const choices = choicesFor({ offered, attached, at, dismissed });
-	const choice = choices.at(Math.min(highlighted, choices.length - 1));
 
 	async function send() {
 		// Nothing written, the agent still answering, or an image still being shrunk: not yet.
 		if (empty || answering || shrinking) return;
 		const ready = images.flatMap((image) => (image.picked === null ? [] : [image.picked]));
-		if (!(await onSend(text, attached, ready.map(sent)))) return;
+		if (!(await onSend(text, ready.map(sent)))) return;
 		setText("");
-		setAttached([]);
 		setImages([]);
+		setRound(round + 1);
 	}
 
 	// Adds the images among `files`, as many as fit under 10, each shown as it is shrunk; a file
@@ -545,7 +613,11 @@ function Composer({
 	function attach(files: File[]) {
 		const { taken, refused } = takenOf(files, MAX_IMAGES - images.length);
 		for (const why of refused) source.report(why);
-		const added = taken.map((file) => ({ id: crypto.randomUUID(), file, picked: null }));
+		const added = taken.map((file) => ({
+			id: crypto.randomUUID(),
+			file,
+			picked: null,
+		}));
 		setImages((now) => [...now, ...added]);
 		for (const image of added) {
 			shrink(image.file).then(
@@ -563,66 +635,17 @@ function Composer({
 
 	function unattach(id: string) {
 		setImages(images.filter((image) => image.id !== id));
-		input.current?.focus();
-	}
-
-	function write(next: string, nextCaret: number) {
-		setText(next);
-		setCaret(nextCaret);
-		setHighlighted(0);
-	}
-
-	function pick(mention: Mention) {
-		if (at === null) return;
-		const left = cut({ text, at, caret });
-		write(left.text, left.caret);
-		moveCaret(left.caret);
-		setAttached([...attached, mention.name]);
-	}
-
-	function detach(name: string) {
-		setAttached(attached.filter((other) => other !== name));
-		input.current?.focus();
-	}
-
-	// The menu's keys while it is open; false for a key it leaves to the text area.
-	function steer(event: React.KeyboardEvent): boolean {
-		if (choice === undefined || at === null) return false;
-		if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-			const step = event.key === "ArrowDown" ? 1 : choices.length - 1;
-			setHighlighted((highlighted + step) % choices.length);
-			return true;
-		}
-		if (event.key === "Escape") {
-			setDismissed(at.start);
-			return true;
-		}
-		if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
-			pick(choice);
-			return true;
-		}
-		return false;
-	}
-
-	// A press anywhere in the box but the send button writes in it, as if the box were the text
-	// area: the empty space under the text and around the button included. Pressing in the text
-	// area itself is left to the browser, to place the caret.
-	function focusInput(event: React.MouseEvent) {
-		if (!(event.target instanceof Element)) return;
-		if (event.target.closest("textarea, button")) return;
-		event.preventDefault();
-		input.current?.focus();
 	}
 
 	// One soft box with a hairline edge, the same focused or not (a darker edge while files are
-	// dragged over it), the text area borderless and outline-free inside it, the image button and
-	// the send button along its bottom. The text area grows with its lines up to `max-h-48`
-	// (12rem, about eight lines), then scrolls. A drop of files here is the box's alone: what is
-	// around it (Refs, which takes dropped files too) never hears of it.
+	// dragged over it), the text borderless and outline-free inside it, the image button and the
+	// send button along its bottom. The text grows with its lines up to 12rem (about eight
+	// lines), then scrolls. A drop of files here is the box's alone: what is around it (Refs,
+	// which takes dropped files too) never hears of it.
 	return (
 		<form
 			className={box({ over, layout })}
-			onMouseDown={focusInput}
+			onMouseDown={focusText}
 			onSubmit={(event) => {
 				event.preventDefault();
 				send();
@@ -648,34 +671,17 @@ function Composer({
 				attach(Array.from(event.dataTransfer.files));
 			}}
 		>
-			<MentionMenu choices={choices} highlighted={choice} onPick={pick} />
-			<Attached offered={offered} attached={attached} onDetach={detach} />
 			<Thumbnails images={images} onRemove={unattach} />
-			<textarea
-				ref={input}
-				aria-label="Message the Xsocial agent"
-				dir="auto"
-				rows={2}
-				value={text}
-				placeholder={placeholder(offered, fresh)}
-				onChange={(event) => {
-					const area = event.currentTarget;
-					write(area.value, area.selectionStart);
-				}}
-				onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
-				onKeyDown={(event) => {
-					if (steer(event)) return event.preventDefault();
-					if (event.key !== "Enter" || event.shiftKey) return;
-					event.preventDefault();
-					send();
-				}}
-				onPaste={(event) => {
-					const files = Array.from(event.clipboardData.files);
-					if (files.length === 0) return;
-					event.preventDefault();
-					attach(files);
-				}}
-				className="max-h-48 min-w-0 resize-none overflow-y-auto bg-transparent text-body-md text-ink outline-none placeholder:text-faint"
+			<MessageBox
+				key={round}
+				draft={round === 0 ? draft : ""}
+				placeholder={placeholder(fresh)}
+				find={(query) =>
+					choicesFor({ offered, query, search: source.searchReferences, report: source.report })
+				}
+				onChange={setText}
+				onSubmit={send}
+				onFiles={attach}
 			/>
 			<div className="flex items-center justify-between">
 				<AttachButton full={images.length >= MAX_IMAGES} onPick={attach} />
@@ -699,6 +705,16 @@ const box = cva(
 		},
 	},
 );
+
+// A press anywhere in the box but its buttons writes in it, as if the box were the text: the
+// empty space under the text and around the buttons included, the caret going back where it was.
+// Pressing in the text itself is left to the editor, to place the caret.
+function focusText(event: React.MouseEvent<HTMLFormElement>) {
+	if (!(event.target instanceof Element)) return;
+	if (event.target.closest(".message-box, button")) return;
+	event.preventDefault();
+	event.currentTarget.querySelector<HTMLElement>(".message-box")?.focus();
+}
 
 // Where the box sits under a chat's messages: as it is in a column; on a page, in the middle, as
 // wide as the messages' reading column (42rem, less its 24px each side: 624px of box), 24px over
@@ -809,204 +825,25 @@ function AttachButton({ full, onPick }: { full: boolean; onPick: (files: File[])
 	);
 }
 
-// The box's hint: asking the agent on a new chat, replying in one started; and that "@" mentions,
-// where the app offers mentions.
+// The box's hint: asking the agent on a new chat, replying in one started; and that "@"
+// references an idea, a post or the page beside the panel.
 //
-// | chat    | offered | hint                                  |
-// | ------- | ------- | ------------------------------------- |
-// | new     | none    | Ask Xsocial…                          |
-// | started | none    | Reply…                                |
-// | started | page    | Reply… type @ to mention              |
-function placeholder(offered: Mention[], fresh: boolean): string {
-	const start = fresh ? "Ask Xsocial…" : "Reply…";
-	if (offered.length === 0) return start;
-	return `${start} type @ to mention`;
+//   new chat → "Ask Xsocial… type @ to reference"; started → "Reply… type @ to reference"
+function placeholder(fresh: boolean): string {
+	if (fresh) return "Ask Xsocial… type @ to reference";
+	return "Reply… type @ to reference";
 }
 
-// The mentions the menu offers for the one being typed: those not attached yet whose name starts
-// with what follows the "@" so far; none when no mention is being typed, or Escape closed its menu.
-//   "@" → all; "@pa" → page; "@pa" with page attached → none; "@x" → none
-function choicesFor({
-	offered,
-	attached,
-	at,
-	dismissed,
-}: {
-	offered: Mention[];
-	attached: string[];
-	at: Typed | null;
-	dismissed: number | null;
-}): Mention[] {
-	if (at === null || at.start === dismissed) return [];
-	return offered.filter(
-		(mention) => !attached.includes(mention.name) && mention.name.startsWith(at.query),
-	);
-}
-
-// Puts the user in the box to write in as it opens, so they can type at once: when the panel
-// opens on a chat, when they open another or start a new one (each mounts its own box). The
-// caret goes at the end of any draft it opened with, and the panel does not scroll to it.
-function useFocusOnOpen(input: React.RefObject<HTMLTextAreaElement | null>) {
-	useEffect(() => {
-		const area = input.current;
-		if (area === null) return;
-		area.focus({ preventScroll: true });
-		area.setSelectionRange(area.value.length, area.value.length);
-	}, [input]);
-}
-
-// Puts the caret where it is asked once the text it goes in has rendered: a mention picked from
-// the menu leaves it where the "@" was, rather than at the end of the text.
-function useCaret(input: React.RefObject<HTMLTextAreaElement | null>, text: string) {
-	const pending = useRef<number | null>(null);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: places the caret once the new text is in.
-	useLayoutEffect(() => {
-		const area = input.current;
-		if (area === null || pending.current === null) return;
-		area.setSelectionRange(pending.current, pending.current);
-		area.focus();
-		pending.current = null;
-	}, [input, text]);
-	return (caret: number) => {
-		pending.current = caret;
-	};
-}
-
-// The menu of mentions over the box while one is being typed: each its "@name" and what it refers
-// to now, the one Enter picks marked. Pressing keeps the focus in the text area.
-function MentionMenu({
-	choices,
-	highlighted,
-	onPick,
-}: {
-	choices: Mention[];
-	highlighted: Mention | undefined;
-	onPick: (mention: Mention) => void;
-}) {
-	if (choices.length === 0) return null;
+// A page a message carried, as a small accent-blue pill: its title on one line, cut short with an
+// ellipsis.
+function Chip({ label }: { label: string }) {
 	return (
-		<ul
-			aria-label="Mentions"
-			className="absolute inset-x-0 bottom-full mb-2 flex flex-col overflow-hidden rounded-md border border-hairline bg-canvas-elevated p-1 shadow-[0_2px_2px_rgba(0,0,0,0.04),0_8px_16px_-4px_rgba(0,0,0,0.16)]"
-		>
-			{choices.map((mention) => (
-				<MentionChoice
-					key={mention.name}
-					mention={mention}
-					picked={mention === highlighted}
-					onPick={onPick}
-				/>
-			))}
-		</ul>
-	);
-}
-
-function MentionChoice({
-	mention,
-	picked,
-	onPick,
-}: {
-	mention: Mention;
-	picked: boolean;
-	onPick: (mention: Mention) => void;
-}) {
-	return (
-		<li>
-			<button
-				type="button"
-				aria-current={picked}
-				className={cx(
-					"flex w-full cursor-pointer items-baseline gap-2 rounded-sm px-2 py-1.5 text-start hover:bg-hairline-soft",
-					{ "bg-hairline-soft": picked },
-				)}
-				onMouseDown={(event) => event.preventDefault()}
-				onClick={() => onPick(mention)}
-			>
-				<span className="text-body-md font-medium text-link">@{mention.name}</span>
-				<Detail detail={mention.detail} />
-			</button>
-		</li>
-	);
-}
-
-// What a mention refers to, on one line, cut short with an ellipsis.
-function Detail({ detail }: { detail: string | null }) {
-	if (detail === null) return null;
-	return <span className="min-w-0 truncate text-body-sm text-mute">{detail}</span>;
-}
-
-// The chips of the mentions attached, in the order picked, each naming what it refers to now (the
-// tab's title, as the user moves between tabs), with a cross to take it off.
-function Attached({
-	offered,
-	attached,
-	onDetach,
-}: {
-	offered: Mention[];
-	attached: string[];
-	onDetach: (name: string) => void;
-}) {
-	const chips = offered.filter((mention) => attached.includes(mention.name));
-	if (chips.length === 0) return null;
-	return (
-		<ul aria-label="Sent with the message" className="flex flex-wrap gap-1.5">
-			{chips.map((mention) => (
-				<li key={mention.name} className="flex max-w-full">
-					<Chip label={chipLabel(mention)} onRemove={() => onDetach(mention.name)} />
-				</li>
-			))}
-		</ul>
-	);
-}
-
-// What a mention's chip says: what it refers to; its "@name" while that is not known.
-//   { name: "page", detail: "Jane Doe | LinkedIn" } → "Jane Doe | LinkedIn"
-//   { name: "page", detail: null }                  → "@page"
-function chipLabel(mention: Mention): string {
-	if (mention.detail === null) return `@${mention.name}`;
-	return mention.detail;
-}
-
-// What goes with a message, as a small accent-blue pill: its label on one line, cut short with an
-// ellipsis, and, in the box, a cross to take it off.
-function Chip({ label, onRemove }: { label: string; onRemove?: () => void }) {
-	return (
-		<span className="flex min-w-0 items-center gap-1 rounded-full bg-link-soft py-0.5 ps-2.5 pe-1.5 text-body-sm text-link-deep">
+		<span className="flex min-w-0 items-center rounded-full bg-link-soft px-2.5 py-0.5 text-body-sm text-link-deep">
 			<span className="min-w-0 truncate" title={label}>
 				{label}
 			</span>
-			<RemoveChip label={label} onRemove={onRemove} />
 		</span>
 	);
-}
-
-function RemoveChip({ label, onRemove }: { label: string; onRemove?: () => void }) {
-	if (onRemove === undefined) return null;
-	return (
-		<button
-			type="button"
-			aria-label={`Remove ${label}`}
-			className="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-link/15"
-			onClick={onRemove}
-		>
-			<X aria-hidden="true" className="size-3" />
-		</button>
-	);
-}
-
-// Sizes a text area to its text on every change, so it grows a line at a time as the user writes
-// and shrinks back once the text is sent; its CSS `max-height` caps it, and past that it scrolls.
-// The height is reset first, as `scrollHeight` never reports less than the current height.
-// E.g. two lines of text: `auto` → 48px of content → height 48px; twenty lines: 480px → capped at
-// 192px (`max-h-48`), scrolling.
-function useGrow(input: React.RefObject<HTMLTextAreaElement | null>, text: string) {
-	// biome-ignore lint/correctness/useExhaustiveDependencies: resizes whenever the text changes.
-	useLayoutEffect(() => {
-		const area = input.current;
-		if (area === null) return;
-		area.style.height = "auto";
-		area.style.height = `${area.scrollHeight}px`;
-	}, [input, text]);
 }
 
 // The round arrow that sends: ink when there is something to send, a faint circle otherwise.

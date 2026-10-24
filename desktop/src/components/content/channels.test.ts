@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Channel, Platform } from "@/api";
 import { byPlatform } from "@/components/content/channels";
 
-// A channel of `platform`, by its id; empty otherwise.
+// A channel of `platform`, by its id, nobody's; empty otherwise.
 function channel(platform: Platform, platformId: string): Channel {
 	return {
 		platform,
@@ -13,6 +13,7 @@ function channel(platform: Platform, platformId: string): Channel {
 		profileImageUrl: null,
 		profileUrl: null,
 		connectionStatus: "active",
+		owner: null,
 	};
 }
 

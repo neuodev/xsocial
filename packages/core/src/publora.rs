@@ -52,7 +52,8 @@ impl Connections {
     }
 
     /// Its accounts on every platform we publish to, each with its platform: the org's
-    /// channels. One on a platform we don't know yet is left out (`Platform::of`).
+    /// channels, nobody's until the API reads whose each is. One on a platform we don't know yet
+    /// is left out (`Platform::of`).
     pub fn channels(self) -> Vec<Channel> {
         self.connections
             .into_iter()
@@ -60,6 +61,7 @@ impl Connections {
                 Platform::of(&connection.platform_id).map(|platform| Channel {
                     platform,
                     connection,
+                    owner: None,
                 })
             })
             .collect()

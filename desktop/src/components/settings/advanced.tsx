@@ -11,6 +11,10 @@ const FEATURES = [
 		name: "Transcripts",
 		what: "a button on each proposal opens what the AI engine was given and did while writing it, as JSON: the prompts, the tools it used and every message.",
 	},
+	{
+		name: "Raw chat messages",
+		what: "a button in the agent's header opens the open chat's messages as the app keeps them, as JSON: what you wrote and referenced, each tool the agent called with what it was given and returned, and its answers.",
+	},
 ];
 
 // One switch for every advanced feature, off until turned on: views for looking under the hood,

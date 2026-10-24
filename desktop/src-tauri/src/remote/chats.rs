@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::cloud::segment;
 use crate::images::Sent;
 use crate::models::chats::Chat;
-use crate::models::messages::{Message, PageRef, Role, ToolStatus};
+use crate::models::messages::{Attachment, Message, PageRef, Role, ToolStatus};
 use crate::remote::Remote;
 use crate::state::Error;
 
@@ -40,6 +40,19 @@ pub struct Said<'a> {
     pub page: Option<&'a PageRef>,
     /// The images sent with it, each its type and bytes in base64.
     pub images: &'a [Sent],
+    /// What it references, each as it stands now, kept with it.
+    pub attachments: &'a [Attachment],
+}
+
+/// How a tool call ended.
+pub struct Ended<'a> {
+    pub status: ToolStatus,
+    /// What it returned, as text: its JSON, or why it failed.
+    pub output: &'a str,
+    /// The proposal it was about, shown as its card.
+    pub proposal: Option<&'a str>,
+    /// What it made or read (the post `create_publication` drafted), each as it stands now.
+    pub attachments: &'a [Attachment],
 }
 
 /// An image sent with a message, its bytes in base64.
@@ -92,6 +105,7 @@ impl Remote {
             "proposalId": said.proposal,
             "page": said.page,
             "images": said.images,
+            "attachments": said.attachments,
         });
         self.post(&format!("/chats/{}/messages", segment(id)), body)
             .await
@@ -104,15 +118,15 @@ impl Remote {
             .await
     }
 
-    /// Ends the tool call `id`: `status`, what it returned, the proposal it was about.
-    pub async fn end_tool(
-        &self,
-        id: &str,
-        status: ToolStatus,
-        output: &str,
-        proposal: Option<&str>,
-    ) -> Result<(), Error> {
-        let body = json!({ "status": status, "output": output, "proposalId": proposal });
+    /// Ends the tool call `id` with how it ended: its status, what it returned, the proposal it
+    /// was about and what it made or read, kept as it stood (`Ended`).
+    pub async fn end_tool(&self, id: &str, ended: &Ended<'_>) -> Result<(), Error> {
+        let body = json!({
+            "status": ended.status,
+            "output": ended.output,
+            "proposalId": ended.proposal,
+            "attachments": ended.attachments,
+        });
         self.done(
             reqwest::Method::PUT,
             &format!("/messages/{}/tool", segment(id)),

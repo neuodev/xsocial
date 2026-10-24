@@ -10,12 +10,13 @@ use crate::publora::Connection;
 use crate::text_enum;
 
 /// One of the org's channels, as the API answers it and the desktop reads it: Publora's
-/// connection, its fields as Publora names them, beside its platform. In JSON:
+/// connection, its fields as Publora names them, beside its platform, and whose it is, which the
+/// API keeps (Publora knows no owner). In JSON:
 ///
 /// ```json
 /// { "platform": "linkedin", "platformId": "linkedin-Tz9W5i6ZYG", "displayName": "Jane Doe",
 ///   "username": "jane", "profileImageUrl": null, "profileUrl": "https://linkedin.com/in/jane",
-///   "connectionStatus": "active" }
+///   "connectionStatus": "active", "owner": { "kind": "member", "memberId": "<user>" } }
 /// ```
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -23,6 +24,23 @@ pub struct Channel {
     pub platform: Platform,
     #[serde(flatten)]
     pub connection: Connection,
+    /// Whose it is; none until someone in the org says.
+    #[serde(default)]
+    pub owner: Option<Owner>,
+}
+
+/// Whose a channel is, and so whose voice is written in on it (docs/strategy.md, §6): the org's
+/// own (its page, as "we"), or one member's (their own account, as "I": employee advocacy). In
+/// JSON: `{ "kind": "org" }`, or `{ "kind": "member", "memberId": "<user>" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Owner {
+    Org,
+    Member {
+        /// The member's user id, from the org's members.
+        #[serde(rename = "memberId")]
+        member_id: String,
+    },
 }
 
 /// A platform Publora publishes to, by the name Publora's ids start with: X is `twitter`, as
@@ -97,6 +115,22 @@ impl Platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // An owner reads and writes as its kind: the org's own, or a member's by their id.
+    #[test]
+    fn writes_whose_a_channel_is() {
+        assert_eq!(
+            serde_json::to_value(Owner::Org).unwrap(),
+            serde_json::json!({ "kind": "org" })
+        );
+        let member = Owner::Member {
+            member_id: "u1".to_string(),
+        };
+        let json = serde_json::json!({ "kind": "member", "memberId": "u1" });
+        assert_eq!(serde_json::to_value(&member).unwrap(), json);
+        assert_eq!(serde_json::from_value::<Owner>(json).unwrap(), member);
+        assert!(serde_json::from_value::<Owner>(serde_json::json!({ "kind": "team" })).is_err());
+    }
 
     #[test]
     fn reads_the_platform_before_the_dash() {

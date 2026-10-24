@@ -15,13 +15,21 @@ export {
 	AgentContext,
 	type Ask,
 	type AskRequest,
+	referencing,
 	revisionDraft,
 	useAgent,
 	useAsk,
 } from "@/agent/ask";
 export { AgentIcon } from "@/agent/icon";
 export { AgentPanel, type AgentState, CLOSED } from "@/agent/panel";
-export { type AgentSource, type Loaded, type Mention, useLoad } from "@/agent/source";
+export { plainOf, type Reference, titleOf } from "@/agent/reference";
+export {
+	type AgentSource,
+	type AttachmentRef,
+	type Loaded,
+	type Mention,
+	useLoad,
+} from "@/agent/source";
 export { Avatar } from "@/avatar";
 export { Bars, type Column } from "@/bars";
 export { Button, IconButton, ModeButton } from "@/button";

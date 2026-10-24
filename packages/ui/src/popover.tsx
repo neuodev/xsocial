@@ -43,7 +43,7 @@ export function Popover({
 				{icon}
 			</Base.Trigger>
 			<Base.Portal>
-				<Base.Positioner align="end" sideOffset={4} className="z-50 outline-none">
+				<Base.Positioner align="end" sideOffset={4} className="z-[70] outline-none">
 					<Base.Popup
 						onPointerDown={(event) => event.stopPropagation()}
 						className="flex w-64 flex-col rounded-md border border-hairline bg-canvas-elevated p-1 text-body-md text-ink shadow-[0_2px_2px_rgba(0,0,0,0.04),0_8px_16px_-4px_rgba(0,0,0,0.08)] outline-none"

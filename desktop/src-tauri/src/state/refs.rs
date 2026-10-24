@@ -682,6 +682,7 @@ mod tests {
                 media_type: "image/png".to_string(),
                 data: STANDARD.encode([137, 80, 78, 71]),
             }],
+            attachments: &[],
         };
         let message = remote.say(&chat.id, &said).await.unwrap();
         let image_id = message.images.first().unwrap().id.clone();

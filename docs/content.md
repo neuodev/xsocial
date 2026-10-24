@@ -117,11 +117,11 @@ Publora keeps media only inside a publication, so the library is ours.
 
 ### 4.4 Channels
 
-- Read from Publora each time (`GET /v1/orgs/<org>/channels`): Publora id
-  ("linkedin-Tz9W5i6ZYG"), platform, name, picture, `reconnect_required`. Nothing is stored;
-  connecting stays on app.publora.com. `core::channels::Platform` reads the platform from the
-  id; one we don't publish to yet is left out. The LinkedIn connection a member chose for
-  engagements (`publora-platform`) is one of them, unchanged.
+- Read from Publora each time (`GET /v1/orgs/<org>/channels`): Publora id, platform, name,
+  picture, `reconnect_required`; connecting stays on app.publora.com, one on a platform we don't
+  publish to is left out. Only its **owner** is stored (`channel_owners`): the org (its page,
+  "we") or a member (their account, "I": employee advocacy), whose strategy is written in on it.
+  Admins set any; a member takes a free one as theirs or lets theirs go.
 - `core::publications` holds each platform's rules, checked against Publora's docs then; the
   composer shows each one's room left and the broken ones as you type (`room`, `problems`), the
   tools return them, and the API refuses to schedule past them:
@@ -238,7 +238,7 @@ Publora stand-in, `packages/testing/src/publora.rs`), core's rules, the desktop'
 ## 8. Open questions
 
 1. **A text per platform:** none (checked in stage 6): one publication per channel to word apart.
-2. **Who publishes where:** connections have no owner. Any member, any channel, until approvals.
+2. **Who publishes where:** a channel has an owner (§4.4), but any member may post on any, until approvals.
 3. **Comments on publications:** Publora only counts them; listing them is a billed Apify
    collection of the user's posts. Counts only, until stage 11.
 4. **Making images:** Claude makes none; it picks, describes and writes alt text for assets.

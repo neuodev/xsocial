@@ -284,6 +284,9 @@ async fn answer(
 
         Route::Channels(org) => channels::list(org, request, call).await,
         Route::ChannelStats { org, channel } => metrics::channel(org, channel, request, call).await,
+        Route::SetChannelOwner { org, channel } => {
+            channels::set_owner(org, channel, request, call).await
+        }
         Route::ContentTags(org) => content::tags::list(org, request, call).await,
         Route::AddContentTag(org) => content::tags::add(org, request, call).await,
         Route::RenameContentTag { org, tag } => {

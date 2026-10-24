@@ -19,8 +19,9 @@ import { type Pages, usePages } from "@/hooks/pages";
 // within it.
 //
 // - its header: the lane's ring (how far along the board it stands, ring.tsx), its name, renamed
-//   where it shows (click it and type), its count, and on hover "+" (a new idea on top) and
-//   remove; dragged, it moves the lane along the board (ideas.tsx);
+//   where it shows (click it and type), its count right after it (the name as wide as its text),
+//   and at the end, on hover, "+" (a new idea on top) and remove; dragged, it moves the lane
+//   along the board (ideas.tsx);
 // - "+ New idea", quiet, on top, where a new idea goes: a field once pressed (or "+", or the
 //   bar's "+ New idea" for the first lane), Enter adding it, Escape closing it;
 // - its ideas, top to bottom, a page at a time, each card opened in its side peek with a click,
@@ -132,15 +133,14 @@ function Header({
 			className="group/header flex h-10 shrink-0 cursor-grab items-center gap-2 rounded-t-md px-3 focus-visible:outline-2 focus-visible:outline-link"
 		>
 			<Ring at={place.at} of={place.of} />
-			<div className="min-w-0">
-				<Editable
-					value={group.name}
-					label="The group's name"
-					singleLine
-					className="text-label-sm text-ink"
-					save={(name) => attempt(() => api.renameIdeaGroup({ id: group.id, name }))}
-				/>
-			</div>
+			<Editable
+				value={group.name}
+				label="The group's name"
+				singleLine
+				fit
+				className="text-label-sm text-ink"
+				save={(name) => attempt(() => api.renameIdeaGroup({ id: group.id, name }))}
+			/>
 			<span className="shrink-0 text-label-sm text-faint tabular-nums">{count}</span>
 			<div className="ms-auto flex items-center opacity-0 transition-opacity group-focus-within/header:opacity-100 group-hover/header:opacity-100">
 				<IconButton

@@ -14,15 +14,17 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::Value;
+use xsocial_core::ideas::Idea;
+use xsocial_core::publications::Publication;
 
 use crate::account::Account;
 use crate::agent::{self, Event, Reading, Session, Turn};
 use crate::images::Picture;
 use crate::knowledge::Knowledge;
-use crate::models::messages::{Role, ToolStatus};
+use crate::models::messages::{Attachment, Role, ToolStatus};
 use crate::prompt::{Section, compose, section};
 use crate::remote::Remote;
-use crate::remote::chats::Said;
+use crate::remote::chats::{Ended, Said};
 use crate::state::Notify;
 
 section! {
@@ -330,6 +332,7 @@ impl Assistant {
                     proposal: None,
                     page: None,
                     images: &[],
+                    attachments: &[],
                 };
                 let _ = remote.say(&chat_id, &said).await;
             }
@@ -417,8 +420,8 @@ impl Assistant {
 
     // Runs one turn, each tool call showing in the chat as it starts and ends. Claude Code tells
     // of them as it streams, which `record` keeps on the API in their order, as they come, while
-    // the turn goes on. Claude Code names a call by its own id; `calls` holds the app's message
-    // for each, and what it was given.
+    // the turn goes on. Claude Code names a call by its own id; `calls` holds what the app keeps
+    // of each meanwhile (`Call`).
     async fn turn(
         &self,
         remote: &Remote,
@@ -433,7 +436,7 @@ impl Assistant {
             .await
         };
         let recording = async {
-            let mut calls: HashMap<String, (String, Value)> = HashMap::new();
+            let mut calls: HashMap<String, Call> = HashMap::new();
             while let Some(event) = events.recv().await {
                 self.record(remote, chat_id, &mut calls, event).await;
                 (self.changed)();
@@ -444,18 +447,25 @@ impl Assistant {
     }
 
     // Records a tool call starting, as a running tool message, or ending, as done or failed with
-    // the proposal it read or rewrote. A failure to record is skipped: the answer still comes.
+    // the proposal it read or rewrote and the post or idea it made or read, kept as it stands
+    // (the draft create_publication wrote, shown as its card). A failure to record is skipped:
+    // the answer still comes.
     async fn record(
         &self,
         remote: &Remote,
         chat_id: &str,
-        calls: &mut HashMap<String, (String, Value)>,
+        calls: &mut HashMap<String, Call>,
         event: Event,
     ) {
         match event {
             Event::ToolStarted { call, name, input } => {
                 if let Ok(message) = remote.call_tool(chat_id, &name, &input).await {
-                    calls.insert(call, (message.id, input));
+                    let kept = Call {
+                        message_id: message.id,
+                        name,
+                        input,
+                    };
+                    calls.insert(call, kept);
                 }
             }
             Event::ToolFinished {
@@ -463,18 +473,24 @@ impl Assistant {
                 failed,
                 output,
             } => {
-                let Some((message_id, input)) = calls.remove(&call) else {
+                let Some(call) = calls.remove(&call) else {
                     return;
                 };
-                let status = if failed {
-                    ToolStatus::Failed
+                // A failed call made nothing: its output is why it failed.
+                let (status, attachments) = if failed {
+                    (ToolStatus::Failed, Vec::new())
                 } else {
-                    ToolStatus::Done
+                    let made = attachment_of(&call.name, &output, crate::db::now());
+                    (ToolStatus::Done, made.into_iter().collect())
                 };
-                let proposal = proposal_of(&input, &output);
-                let _ = remote
-                    .end_tool(&message_id, status, &output, proposal.as_deref())
-                    .await;
+                let proposal = proposal_of(&call.input, &output);
+                let ended = Ended {
+                    status,
+                    output: &output,
+                    proposal: proposal.as_deref(),
+                    attachments: &attachments,
+                };
+                let _ = remote.end_tool(&call.message_id, &ended).await;
             }
             Event::Answered(_) => {}
         }
@@ -486,6 +502,50 @@ impl Assistant {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// A tool call while it runs: the app's message for it (to end it), the tool's name (without
+/// the server's `mcp__xsocial__`) and what it was given.
+struct Call {
+    message_id: String,
+    name: String,
+    input: Value,
+}
+
+/// The tools that answer with one post (a `Publication`), and those that answer with one idea:
+/// what each made or read, shown as its card under the call.
+const POST_TOOLS: [&str; 8] = [
+    "get_publication",
+    "draft_publication",
+    "update_publication",
+    "add_publication_medium",
+    "remove_publication_medium",
+    "schedule_publication",
+    "publish_now",
+    "unschedule_publication",
+];
+const IDEA_TOOLS: [&str; 4] = ["get_idea", "add_idea", "update_idea", "move_idea"];
+
+/// The post or idea a tool call made or read, as it stands at `now`, for the chat to show as its
+/// card: read from what the tool returned, by the tool. `None` for any other tool, and for an
+/// output that is not the one it answers with.
+///
+/// | tool                | output                              | attachment          |
+/// | ------------------- | ----------------------------------- | ------------------- |
+/// | `draft_publication` | `{"id": "g1", "status": "draft", …}` | publication `g1`    |
+/// | `add_idea`          | `{"id": "i1", "body": "…", …}`      | idea `i1`           |
+/// | `list_publications` | `{"publications": […], "next": …}`  | none: one card each would drown the chat |
+/// | `draft_publication` | "Not a channel of the org's"       | none: not a post    |
+pub fn attachment_of(name: &str, output: &str, now: i64) -> Option<Attachment> {
+    if POST_TOOLS.contains(&name) {
+        let post: Publication = serde_json::from_str(output).ok()?;
+        return Some(Attachment::publication(&post, now));
+    }
+    if IDEA_TOOLS.contains(&name) {
+        let idea: Idea = serde_json::from_str(output).ok()?;
+        return Some(Attachment::idea(&idea, now));
+    }
+    None
 }
 
 /// The one proposal a tool call was about, for the chat to show as its card: the proposal it was
@@ -582,6 +642,34 @@ mod tests {
         );
         assert_eq!(proposal_of(&listed, r#"{"proposals":[]}"#), None);
         assert_eq!(proposal_of(&serde_json::json!({}), "no proposal"), None);
+    }
+
+    // The idea add_idea made is kept as it stands, for its card; a list, or an error in place of
+    // the idea, is not.
+    #[test]
+    fn keeps_the_one_post_or_idea_a_tool_made_or_read() {
+        let idea = Idea {
+            id: "i1".to_string(),
+            group_id: "g".to_string(),
+            position: 0,
+            body: "# Why we hire slowly".to_string(),
+            created_by: "jane".to_string(),
+            tags: Vec::new(),
+            ref_ids: Vec::new(),
+            created_at: 0,
+            updated_at: 0,
+        };
+        let added = serde_json::to_string(&idea).unwrap();
+
+        assert_eq!(
+            attachment_of("add_idea", &added, 7),
+            Some(Attachment::idea(&idea, 7))
+        );
+        assert_eq!(
+            attachment_of("list_ideas", r#"{"ideas":[],"next":null}"#, 7),
+            None
+        );
+        assert_eq!(attachment_of("draft_publication", "Not a channel", 7), None);
     }
 
     #[test]

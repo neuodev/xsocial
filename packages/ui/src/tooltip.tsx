@@ -57,7 +57,7 @@ export function Tooltip({
 		<Base.Root>
 			<Base.Trigger render={children} delay={300} />
 			<Base.Portal>
-				<Base.Positioner sideOffset={8} className="z-50">
+				<Base.Positioner sideOffset={8} className="z-[70]">
 					<Base.Popup className={card({ list: points !== undefined })}>
 						<p className="flex items-center gap-3 text-label-sm">
 							{label}

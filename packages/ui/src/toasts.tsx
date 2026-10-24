@@ -54,7 +54,7 @@ export function Toasts() {
 	return (
 		<div
 			aria-live="assertive"
-			className="pointer-events-none fixed end-6 bottom-13 z-50 flex w-96 max-w-[calc(100%-3rem)] flex-col gap-2"
+			className="pointer-events-none fixed end-6 bottom-13 z-[70] flex w-96 max-w-[calc(100%-3rem)] flex-col gap-2"
 		>
 			{toasts.map((item) => (
 				<ToastCard key={item.id} toast={item} />

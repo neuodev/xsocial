@@ -39,7 +39,7 @@ use crate::models::chats::Chat;
 use crate::models::engagements::{ByHand, Engagement, Source as EngagementSource};
 use crate::models::leads::Lead;
 use crate::models::links::Link;
-use crate::models::messages::Message;
+use crate::models::messages::{AttachmentRef, Message};
 use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Status as ProposalStatus};
 // Publora's LinkedIn connection, renamed apart from MCP's `Connection` above.
@@ -50,6 +50,7 @@ use crate::models::schedules::Status as ScheduleStatus;
 use crate::models::settings::{Effort, ImportanceLevels, Model};
 use crate::models::tags::Tag;
 use crate::profile::Profile;
+use crate::state::references::Found;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, BackupView, CardPage, ChatView, CheckPage, Engage,
     Error, MessageImage, ProposalCard, ProposalPage, RunDetails, RunPage, SchedulePage, Status,
@@ -146,19 +147,22 @@ pub async fn chat(state: State<'_, Arc<AppState>>, id: String) -> Result<Option<
     state.chat(&id).await
 }
 
-/// Writes in a chat, with the images the user sent, if any; the agent's answer arrives later,
-/// with a `monitor-changed` event.
+/// Writes in a chat, with the images the user sent, if any, and the ideas and publications it
+/// references (each kept as it stands now); the agent's answer arrives later, with a
+/// `monitor-changed` event.
 #[tauri::command]
 pub async fn send_message(
     state: State<'_, Arc<AppState>>,
     chat_id: String,
     text: String,
     proposal_id: Option<String>,
+    attachments: Vec<AttachmentRef>,
     images: Vec<Sent>,
 ) -> Result<Message> {
     let writing = Writing {
         text,
         proposal_id,
+        attachments,
         // The window has no page open; only the extension's panel sends one.
         page: None,
         images,
@@ -175,6 +179,16 @@ pub async fn message_image(state: State<'_, Arc<AppState>>, id: String) -> Resul
 #[tauri::command]
 pub async fn delete_chat(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
     state.delete_chat(&id).await
+}
+
+/// What "@" offers in the message box for `query`: the ideas and posts holding its words
+/// (state/references.rs).
+#[tauri::command]
+pub async fn search_references(
+    state: State<'_, Arc<AppState>>,
+    query: String,
+) -> Result<Vec<Found>> {
+    state.search_references(&query).await
 }
 
 /// Whether Claude Code is installed and signed in, for Settings to say whether proposals can be

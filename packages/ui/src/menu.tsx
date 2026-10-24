@@ -73,7 +73,7 @@ export function Menu({
 				<ChevronDown className="size-4 shrink-0 text-mute" aria-hidden />
 			</Base.Trigger>
 			<Base.Portal>
-				<Base.Positioner align={ALIGNS[look]} sideOffset={4} className="z-50 outline-none">
+				<Base.Positioner align={ALIGNS[look]} sideOffset={4} className="z-[70] outline-none">
 					<Base.Popup className={`${popup} ${POPUPS[look]}`}>
 						<Base.RadioGroup value={value} onValueChange={pick}>
 							{options.map((option) => (

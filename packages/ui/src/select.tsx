@@ -54,7 +54,7 @@ export function Select({
 				<Clear show={clearable === true && chosen.length > 0} />
 			</div>
 			<Combobox.Portal>
-				<Combobox.Positioner align="end" sideOffset={4} className="z-50">
+				<Combobox.Positioner align="end" sideOffset={4} className="z-[70]">
 					<Combobox.Popup className={popup}>
 						<SearchBox />
 						<Combobox.Empty className="px-3 py-2 text-body-sm text-mute empty:hidden">

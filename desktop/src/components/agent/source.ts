@@ -3,6 +3,7 @@ import type { AgentSource, Mention } from "@xsocial/ui";
 
 import { api } from "@/api";
 import { ProposalInChat } from "@/components/agent/proposal";
+import { RawMessages } from "@/components/agent/raw";
 import { CHANGED } from "@/hooks/command";
 import { toast } from "@/toasts";
 
@@ -13,11 +14,13 @@ export const SOURCE: AgentSource = {
 	chats: api.chats,
 	startChat: api.startChat,
 	chat: api.chat,
-	// The window offers no mentions, so there are none to send; the images go as they are.
-	sendMessage: ({ chatId, text, proposalId, images }) =>
-		api.sendMessage({ chatId, text, proposalId, images }),
+	// The window offers no mentions, so there are none to send; the ideas and posts referenced and
+	// the images go as they are.
+	sendMessage: ({ chatId, text, proposalId, attachments, images }) =>
+		api.sendMessage({ chatId, text, proposalId, attachments, images }),
 	messageImage: api.messageImage,
 	deleteChat: api.deleteChat,
+	searchReferences: api.searchReferences,
 	openLink: async (url) => {
 		await api.openLink(url);
 	},
@@ -29,6 +32,8 @@ export const SOURCE: AgentSource = {
 	},
 	report: toast,
 	Proposal: ProposalInChat,
+	// A chat's raw messages, with the advanced setting on.
+	ChatActions: RawMessages,
 	// The window has no page beside it to mention.
 	useMentions: () => NONE,
 };

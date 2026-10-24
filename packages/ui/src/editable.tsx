@@ -1,4 +1,11 @@
-import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+	type KeyboardEvent,
+	type ReactNode,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 
 // Text edited where it shows, Linear-style: no edit button, no box, no resize grip. Click it and
 // type; it grows with what is typed.
@@ -119,6 +126,7 @@ export function Editable({
 	placeholder,
 	singleLine = false,
 	focusOnMount = false,
+	fit = false,
 	onDone,
 	className,
 }: {
@@ -128,6 +136,9 @@ export function Editable({
 	placeholder?: string;
 	singleLine?: boolean;
 	focusOnMount?: boolean;
+	// As wide as its text (a lane's name, with its count right after it), rather than all the
+	// room it is given; still no wider than that room.
+	fit?: boolean;
 	// Once it is left: saved, put back, or failed to save.
 	onDone?: () => void;
 	className?: string;
@@ -158,7 +169,7 @@ export function Editable({
 		onDone?.();
 	}
 
-	return (
+	const field = (
 		<GrowingText
 			value={draft ?? value}
 			onChange={setDraft}
@@ -175,6 +186,40 @@ export function Editable({
 			focusOnMount={focusOnMount}
 			className={className}
 		/>
+	);
+	if (!fit) return field;
+	return (
+		<Fitted text={draft ?? value} className={className}>
+			{field}
+		</Fitted>
+	);
+}
+
+// A field as wide as `text`: a textarea takes a fixed width whatever it holds, so the text, laid
+// out unseen in the same style in the same grid cell, gives the cell its width, which the field
+// fills; as the text is typed longer, the cell grows with it, up to the room there is.
+//
+//   Ready 0            ← "Ready" sized, the count right after it
+//   Drafting ideas 4
+function Fitted({
+	text,
+	className,
+	children,
+}: {
+	text: string;
+	className: string | undefined;
+	children: ReactNode;
+}) {
+	return (
+		<span className="inline-grid min-w-0 max-w-full">
+			<span
+				aria-hidden="true"
+				className={`invisible col-start-1 row-start-1 truncate whitespace-pre ${className}`}
+			>
+				{`${text} `}
+			</span>
+			<span className="col-start-1 row-start-1 min-w-0">{children}</span>
+		</span>
 	);
 }
 

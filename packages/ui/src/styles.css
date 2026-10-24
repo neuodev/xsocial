@@ -230,3 +230,14 @@ body {
 		@apply pointer-events-none float-start h-0 text-faint content-[attr(data-placeholder)];
 	}
 }
+
+/* The agent's message box (agent/box.tsx): plain text in the body's type, two lines tall when
+   empty, growing with its lines up to 12rem (about eight), then scrolling; its references sit
+   in the line as chips. No outline: the box round it is the edge. */
+.message-box {
+	@apply max-h-48 min-h-11 overflow-y-auto text-body-md text-ink outline-none;
+
+	& p.is-editor-empty:first-child::before {
+		@apply pointer-events-none float-start h-0 text-faint content-[attr(data-placeholder)];
+	}
+}
