@@ -42,6 +42,7 @@ mod routes;
 mod schedules;
 mod secrets;
 mod settings;
+mod strategy;
 mod tags;
 mod throttle;
 mod views;
@@ -350,6 +351,14 @@ async fn answer(
         Route::RevealSecret { org, secret } => settings::reveal(org, secret, request, call).await,
         Route::MemberSettings(org) => settings::member(org, request, call).await,
         Route::SetMemberSettings(org) => settings::set_member(org, request, call).await,
+
+        Route::OrgStrategy(org) => strategy::org(org, request, call).await,
+        Route::SetOrgStrategy(org) => strategy::set_org(org, request, call).await,
+        Route::OrgStrategyVersions(org) => strategy::org_versions(org, request, call).await,
+        Route::OwnStrategy(org) => strategy::own(org, request, call).await,
+        Route::SetOwnStrategy(org) => strategy::set_own(org, request, call).await,
+        Route::OwnStrategyVersions(org) => strategy::own_versions(org, request, call).await,
+        Route::MemberStrategy { org, member } => strategy::member(org, member, request, call).await,
 
         Route::Analytics { org, view } => match view {
             View::Engagement => analytics::engagement(org, request, call).await,

@@ -152,6 +152,7 @@ fn applies_every_migration_to_an_empty_database() {
         "publication_tags",
         "publication_assets",
         "mock_publications",
+        "strategies",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -2190,4 +2191,130 @@ fn keeps_the_pretend_publoras_posts_as_publora_would() {
     db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
         .unwrap();
     assert_eq!(count(&db, "mock_publications"), 0);
+}
+
+// --- strategies ----------------------------------------------------------------------------
+
+/// Keeps a version `number` of `member`'s strategy in `acme` (the org's when `None`), as `id`.
+fn add_strategy(
+    db: &Connection,
+    id: &str,
+    member: Option<&str>,
+    number: i64,
+    body: &str,
+) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO strategies (id, org_id, member_id, number, body, created_by, created_at)
+         VALUES (?1, 'acme', ?2, ?3, ?4, 'jane', 1)",
+        params![id, member, number, body],
+    )
+}
+
+#[test]
+fn numbers_each_strategys_versions_once_the_orgs_and_each_members_apart() {
+    let db = with_jane_at_acme();
+
+    assert!(add_strategy(&db, "o1", None, 1, "{}").is_ok());
+    assert!(
+        add_strategy(&db, "o1-again", None, 1, "{}").is_err(),
+        "the org's 1 once"
+    );
+    assert!(add_strategy(&db, "o2", None, 2, "{}").is_ok());
+    assert!(
+        add_strategy(&db, "j1", Some("jane"), 1, "{}").is_ok(),
+        "jane's apart"
+    );
+    assert!(
+        add_strategy(&db, "j0", Some("jane"), 0, "{}").is_err(),
+        "from 1"
+    );
+}
+
+#[test]
+fn keeps_a_strategy_as_a_json_object() {
+    let db = with_jane_at_acme();
+
+    assert!(add_strategy(&db, "a", None, 1, r#"{"voice":{"tone":{"serious":1}}}"#).is_ok());
+    assert!(add_strategy(&db, "b", None, 2, "[]").is_err(), "an object");
+    assert!(add_strategy(&db, "c", None, 3, "{voice").is_err(), "JSON");
+}
+
+#[test]
+fn keeps_a_members_strategy_with_their_membership_and_the_orgs_with_it() {
+    let db = with_jane_at_acme();
+    add_strategy(&db, "o1", None, 1, "{}").unwrap();
+    add_strategy(&db, "j1", Some("jane"), 1, "{}").unwrap();
+    assert!(
+        add_strategy(&db, "x1", Some("omar"), 1, "{}").is_err(),
+        "a member's only"
+    );
+
+    db.execute("DELETE FROM members WHERE user_id = 'jane'", [])
+        .unwrap();
+    assert_eq!(count(&db, "strategies"), 1, "the org's stays");
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+    assert_eq!(count(&db, "strategies"), 0);
+}
+
+#[test]
+fn moves_a_members_instructions_into_their_strategy_through_0023() {
+    let db = empty();
+    migrate(&db, |name| name < "0023");
+    add_user(&db, "jane", "jane@example.com").unwrap();
+    add_user(&db, "omar", "omar@example.com").unwrap();
+    add_org(&db, "acme", "Acme").unwrap();
+    add_member(&db, "acme", "jane", "admin").unwrap();
+    add_member(&db, "acme", "omar", "member").unwrap();
+    db.execute_batch(
+        "INSERT INTO member_settings (org_id, member_id, instructions, auto_react, auto_repost,
+                                      scheduling, advanced, updated_at)
+         VALUES ('acme', 'jane', 'Write as me.', 0, 0, 1, 0, 42),
+                ('acme', 'omar', NULL, 0, 0, 1, 0, 43);",
+    )
+    .unwrap();
+
+    migrate(&db, |name| name >= "0023");
+
+    let moved: Vec<(String, String, i64, String, i64)> = db
+        .prepare("SELECT id, member_id, number, body, created_at FROM strategies")
+        .unwrap()
+        .query_map([], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let [(id, member, number, body, at)] = moved.as_slice() else {
+        panic!("jane's instructions alone move: {moved:?}");
+    };
+    assert_eq!(
+        (member.as_str(), *number, body.as_str(), *at),
+        ("jane", 1, r#"{"instructions":"Write as me."}"#, 42)
+    );
+    // A version 4 UUID: 8-4-4-4-12 lower-case hex digits, "4" first in the third group, one of
+    // 8, 9, a, b first in the fourth.
+    let groups: Vec<&str> = id.split('-').collect();
+    assert_eq!(
+        groups.iter().map(|group| group.len()).collect::<Vec<_>>(),
+        [8, 4, 4, 4, 12],
+        "{id}"
+    );
+    assert!(
+        id.chars()
+            .all(|c| c == '-' || c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    );
+    assert!(
+        groups[2].starts_with('4') && groups[3].starts_with(['8', '9', 'a', 'b']),
+        "{id}"
+    );
+
+    let column = db.prepare("SELECT instructions FROM member_settings");
+    assert!(column.is_err(), "kept in the strategy alone");
 }

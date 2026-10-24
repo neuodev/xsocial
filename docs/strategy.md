@@ -179,15 +179,16 @@ with, so the agent can find and rewrite what an older strategy produced.
 
 ## 9. Storage and routes
 
-`strategies`: `id`, `org_id`, `member_id` (null for the org's), `version`, `body` (JSON,
-`json_valid`), `created_by`, `created_at`; each save adds a version. JSON, not a table per list:
+`strategies` (0023): `id`, `org_id`, `member_id` (null for the org's), `number` (from 1), `body`
+(a JSON object), `created_by`, `created_at`; each save adds a version, an unchanged one none,
+and members' instructions moved in as their first. JSON, not a table per list:
 a strategy is read, saved and versioned whole, never queried by field. Its schema is core's
 strict serde types (`text_enum!` enums, limits as rules), checked by the API on every save.
 
 ```text
 GET|PUT /v1/orgs/<org>/strategy                  the org's (admins write)
 GET     /v1/orgs/<org>/strategy/versions         paged by cursor
-GET|PUT /v1/orgs/<org>/me/strategy               the member's own
+GET|PUT /v1/orgs/<org>/me/strategy               the member's own (+ /versions)
 GET     /v1/orgs/<org>/members/<id>/strategy     another member's, to read
 ```
 

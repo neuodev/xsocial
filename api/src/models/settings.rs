@@ -49,11 +49,11 @@ impl Default for OrgSettings {
     }
 }
 
-/// A member's settings in an org, as they read them.
+/// A member's settings in an org, as they read them. Their instructions are their strategy's
+/// (models/strategies.rs), answered beside these by src/settings.rs.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MemberSettings {
-    pub instructions: Option<String>,
     pub model: Model,
     pub effort: Effort,
     /// The most proposals of one lead that go out a day; `None` for no limit.
@@ -81,7 +81,6 @@ impl Default for MemberSettings {
     /// A new member's: Sonnet at high effort, no limit, scheduling on, nothing on its own, in UTC.
     fn default() -> Self {
         Self {
-            instructions: None,
             model: Model::default(),
             effort: Effort::default(),
             daily_limit: None,
@@ -138,7 +137,6 @@ struct OrgRow {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct MemberRow {
-    instructions: Option<String>,
     model: Option<Model>,
     effort: Option<Effort>,
     daily_limit: Option<u32>,
@@ -260,7 +258,7 @@ impl Settings<'_> {
         let row: Option<MemberRow> = self
             .db
             .statement(
-                "SELECT instructions, model, effort, daily_limit AS dailyLimit,
+                "SELECT model, effort, daily_limit AS dailyLimit,
                         auto_react AS autoReact, auto_repost AS autoRepost, scheduling, advanced,
                         publora_platform AS publoraPlatform, time_zone AS timeZone
                  FROM member_settings WHERE org_id = ?1 AND member_id = ?2",
@@ -270,7 +268,6 @@ impl Settings<'_> {
             .await?;
         Ok(
             row.map_or_else(MemberSettings::default, |row| MemberSettings {
-                instructions: row.instructions,
                 model: row.model.unwrap_or_default(),
                 effort: row.effort.unwrap_or_default(),
                 daily_limit: row.daily_limit,
@@ -292,14 +289,26 @@ impl Settings<'_> {
         settings: &MemberSettings,
         now: i64,
     ) -> worker::Result<()> {
-        self.db
-            .statement(
-                "INSERT INTO member_settings (org_id, member_id, instructions, model, effort,
+        self.set_member_statement(org, member, settings, now)?
+            .run()
+            .await?;
+        Ok(())
+    }
+
+    /// Saves `member`'s settings in `org`, as [`Settings::set_member`]; for the caller's batch.
+    pub fn set_member_statement(
+        &self,
+        org: &str,
+        member: &str,
+        settings: &MemberSettings,
+        now: i64,
+    ) -> worker::Result<D1PreparedStatement> {
+        self.db.statement(
+            "INSERT INTO member_settings (org_id, member_id, model, effort,
                                               daily_limit, auto_react, auto_repost, scheduling,
                                               advanced, publora_platform, time_zone, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
                  ON CONFLICT (org_id, member_id) DO UPDATE SET
-                     instructions = excluded.instructions,
                      model = excluded.model,
                      effort = excluded.effort,
                      daily_limit = excluded.daily_limit,
@@ -310,27 +319,23 @@ impl Settings<'_> {
                      publora_platform = excluded.publora_platform,
                      time_zone = excluded.time_zone,
                      updated_at = excluded.updated_at",
-                &[
-                    D1Type::Text(org),
-                    D1Type::Text(member),
-                    optional(settings.instructions.as_deref()),
-                    D1Type::Text(settings.model.as_str()),
-                    D1Type::Text(settings.effort.as_str()),
-                    settings
-                        .daily_limit
-                        .map_or(D1Type::Null, |limit| D1Type::Integer(limit as i32)),
-                    flag(settings.auto_react),
-                    flag(settings.auto_repost),
-                    flag(settings.scheduling),
-                    flag(settings.advanced),
-                    optional(settings.publora_platform.as_deref()),
-                    D1Type::Text(&settings.time_zone),
-                    ms(now),
-                ],
-            )?
-            .run()
-            .await?;
-        Ok(())
+            &[
+                D1Type::Text(org),
+                D1Type::Text(member),
+                D1Type::Text(settings.model.as_str()),
+                D1Type::Text(settings.effort.as_str()),
+                settings
+                    .daily_limit
+                    .map_or(D1Type::Null, |limit| D1Type::Integer(limit as i32)),
+                flag(settings.auto_react),
+                flag(settings.auto_repost),
+                flag(settings.scheduling),
+                flag(settings.advanced),
+                optional(settings.publora_platform.as_deref()),
+                D1Type::Text(&settings.time_zone),
+                ms(now),
+            ],
+        )
     }
 
     /// `org`'s secret `secret`, sealed, with its hint; `None` until an admin sets it.

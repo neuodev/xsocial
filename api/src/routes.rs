@@ -169,6 +169,14 @@
 //! GET    /v1/orgs/<org>/me/settings           one's own settings in it
 //! PUT    /v1/orgs/<org>/me/settings           change them
 //!
+//! GET    /v1/orgs/<org>/strategy              its strategy
+//! PUT    /v1/orgs/<org>/strategy              save it, whole                     (admins)
+//! GET    /v1/orgs/<org>/strategy/versions     a page of its versions (?from=&limit=)
+//! GET    /v1/orgs/<org>/me/strategy           one's own strategy in it
+//! PUT    /v1/orgs/<org>/me/strategy           save it, whole
+//! GET    /v1/orgs/<org>/me/strategy/versions  a page of its versions (?from=&limit=)
+//! GET    /v1/orgs/<org>/members/<id>/strategy another member's
+//!
 //! GET    /v1/orgs/<org>/analytics/engagement  one's own leads' (?since=)
 //! GET    /v1/orgs/<org>/analytics/costs       its charges and returns by day (?since=&offset=)
 //! GET    /v1/orgs/<org>/analytics/coverage    its runs and checks by tier (?since=)
@@ -581,6 +589,17 @@ pub enum Route<'a> {
     MemberSettings(&'a str),
     SetMemberSettings(&'a str),
 
+    OrgStrategy(&'a str),
+    SetOrgStrategy(&'a str),
+    OrgStrategyVersions(&'a str),
+    OwnStrategy(&'a str),
+    SetOwnStrategy(&'a str),
+    OwnStrategyVersions(&'a str),
+    MemberStrategy {
+        org: &'a str,
+        member: &'a str,
+    },
+
     Analytics {
         org: &'a str,
         view: View,
@@ -980,6 +999,24 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             (Method::Get, Route::MemberSettings(org)),
             (Method::Put, Route::SetMemberSettings(org)),
         ]),
+
+        ["v1", "orgs", org, "strategy"] => to(&[
+            (Method::Get, Route::OrgStrategy(org)),
+            (Method::Put, Route::SetOrgStrategy(org)),
+        ]),
+        ["v1", "orgs", org, "strategy", "versions"] => {
+            to(&[(Method::Get, Route::OrgStrategyVersions(org))])
+        }
+        ["v1", "orgs", org, "me", "strategy"] => to(&[
+            (Method::Get, Route::OwnStrategy(org)),
+            (Method::Put, Route::SetOwnStrategy(org)),
+        ]),
+        ["v1", "orgs", org, "me", "strategy", "versions"] => {
+            to(&[(Method::Get, Route::OwnStrategyVersions(org))])
+        }
+        ["v1", "orgs", org, "members", member, "strategy"] => {
+            to(&[(Method::Get, Route::MemberStrategy { org, member })])
+        }
 
         ["v1", "orgs", org, "analytics", view] => {
             let view = match *view {
@@ -1871,6 +1908,40 @@ mod tests {
                     import: "i",
                 },
             ),
+            (Method::Get, "/v1/orgs/o/strategy", Route::OrgStrategy("o")),
+            (
+                Method::Put,
+                "/v1/orgs/o/strategy",
+                Route::SetOrgStrategy("o"),
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/strategy/versions",
+                Route::OrgStrategyVersions("o"),
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/me/strategy",
+                Route::OwnStrategy("o"),
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/me/strategy",
+                Route::SetOwnStrategy("o"),
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/me/strategy/versions",
+                Route::OwnStrategyVersions("o"),
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/members/u/strategy",
+                Route::MemberStrategy {
+                    org: "o",
+                    member: "u",
+                },
+            ),
         ];
 
         for (method, path, expected) in cases {
@@ -1915,6 +1986,11 @@ mod tests {
         let changes = |method: Method, path| super::changes(&method, path);
 
         assert_eq!(changes(Method::Post, "/v1/orgs/acme/leads"), Some("acme"));
+        assert_eq!(changes(Method::Put, "/v1/orgs/acme/strategy"), Some("acme"));
+        assert_eq!(
+            changes(Method::Get, "/v1/orgs/acme/strategy/versions"),
+            None
+        );
         assert_eq!(
             changes(Method::Delete, "/v1/orgs/acme/members/u"),
             Some("acme")

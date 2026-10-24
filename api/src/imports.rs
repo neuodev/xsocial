@@ -53,6 +53,8 @@ use xsocial_core::imports::{
 use xsocial_core::media;
 use xsocial_core::refs::filled;
 use xsocial_core::settings::{check_apify_token, check_daily_limit, check_run_budget, hint};
+use xsocial_core::strategy::check::check_member_strategy;
+use xsocial_core::strategy::member::MemberStrategy;
 
 use crate::Call;
 use crate::chats::image_key;
@@ -61,10 +63,12 @@ use crate::http::{self, Refusal};
 use crate::knowledge::{file_key, link_key};
 use crate::models::imports::{Import, Landed, api_table};
 use crate::models::settings::{MemberSettings, OrgSettings, Secret};
+use crate::models::strategies::Whose;
 use crate::orgs::{self, Entered};
 use crate::proposals::transcript_key;
 use crate::random;
 use crate::settings::{cipher, place};
+use crate::strategy;
 
 /// The most rows a chunk holds; fewer for activities, transcripts, images, links and files,
 /// whose items and bytes go to R2 one by one.
@@ -376,7 +380,6 @@ pub async fn settings(
     if fill_member {
         let own_key = filled_secrets.contains(&Secret::PubloraKey.as_str());
         let member_settings = MemberSettings {
-            instructions: filled(local.instructions),
             model: local.model,
             effort: local.effort,
             daily_limit: local
@@ -392,6 +395,19 @@ pub async fn settings(
         settings
             .set_member(org, &entered.user, &member_settings, call.now)
             .await?;
+
+        // Their instructions become their strategy's (src/strategy.rs), while it has no version
+        // yet; instructions past the strategy's limits stay behind, as settings out of bounds do.
+        let whose = Whose::Member(&entered.user);
+        let own = MemberStrategy {
+            instructions: filled(local.instructions),
+            ..MemberStrategy::default()
+        };
+        let fresh = db.strategies().latest(org, whose).await?.is_none();
+        if fresh && own.instructions.is_some() && check_member_strategy(&own).is_none() {
+            let saved = strategy::next_version(call, org, whose, &own, &entered.user).await?;
+            db.batch(saved.into_iter().collect()).await?;
+        }
     }
     let filled = Filled {
         org: fill_org,

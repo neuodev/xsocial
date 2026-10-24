@@ -27,17 +27,17 @@ use worker::{Request, Response};
 use xsocial_core::settings::{
     Effort, ImportanceLevels, Model, check_apify_token, check_daily_limit, check_run_budget, hint,
 };
+use xsocial_core::strategy::check::check_member_strategy;
+use xsocial_core::strategy::member::MemberStrategy;
 
 use crate::Call;
 use crate::cipher::Cipher;
 use crate::http::{self, Refusal, sentence};
 use crate::models::members::Role;
-use crate::models::settings::{OrgSettings, Secret};
+use crate::models::settings::{MemberSettings, OrgSettings, Secret};
+use crate::models::strategies::Whose;
 use crate::orgs::{self, Entered};
-
-/// The longest instructions, in characters: a page or two, as many as Claude reads in every
-/// proposal.
-const MAX_INSTRUCTIONS: usize = 10_000;
+use crate::strategy;
 
 /// The longest description of a level of importance, in characters.
 const MAX_IMPORTANCE: usize = 1_000;
@@ -136,6 +136,17 @@ struct Hints {
 #[derive(Serialize)]
 struct Hint {
     hint: String,
+}
+
+/// A member's settings as their routes answer them: their instructions, kept in their strategy
+/// (src/strategy.rs), beside the rest. In JSON:
+/// `{ "instructions": "Write as me.", "model": "claude-sonnet-5-5", … }`.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MemberView {
+    instructions: Option<String>,
+    #[serde(flatten)]
+    settings: MemberSettings,
 }
 
 #[derive(Serialize)]
@@ -328,7 +339,8 @@ pub async fn reveal(
     Ok(http::json(200, &Token { token })?)
 }
 
-/// `GET /v1/orgs/<org>/me/settings`: the user's settings in the org.
+/// `GET /v1/orgs/<org>/me/settings`: the user's settings in the org, with the instructions of
+/// their strategy.
 pub async fn member(
     org: &str,
     request: &mut Request,
@@ -336,12 +348,20 @@ pub async fn member(
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
     let settings = call.db.settings().member(org, &entered.user).await?;
-    Ok(http::json(200, &settings)?)
+    let own: MemberStrategy = strategy::current(call, org, Whose::Member(&entered.user))
+        .await?
+        .strategy;
+    let view = MemberView {
+        instructions: own.instructions,
+        settings,
+    };
+    Ok(http::json(200, &view)?)
 }
 
-/// `PUT /v1/orgs/<org>/me/settings`: changes the user's settings in the org. A 400 for a daily
-/// limit out of 1 to 50, instructions over 10,000 characters, or a time zone the IANA database
-/// does not name.
+/// `PUT /v1/orgs/<org>/me/settings`: changes the user's settings in the org; their instructions
+/// are saved as their strategy's next version, the rest of it as it was. A 400 for a daily limit
+/// out of 1 to 50, instructions over 10,000 characters, or a time zone the IANA database does
+/// not name.
 pub async fn set_member(
     org: &str,
     request: &mut Request,
@@ -350,17 +370,18 @@ pub async fn set_member(
     let entered = orgs::enter(request, call, org).await?;
     let change: MemberChange = http::body(request).await?;
     let mut settings = call.db.settings().member(org, &entered.user).await?;
+    let whose = Whose::Member(&entered.user);
+    let mut own: MemberStrategy = strategy::current(call, org, whose).await?.strategy;
+    let mut statements = Vec::new();
+
+    // The instructions, into the strategy: trimmed, blank or `null` clearing them, checked as
+    // the strategy's are ("the instructions' text is at most 10,000 characters").
     if let Some(instructions) = change.instructions {
-        let instructions = filled(instructions);
-        if instructions
-            .as_deref()
-            .is_some_and(|text| text.chars().count() > MAX_INSTRUCTIONS)
-        {
-            return Err(Refusal::bad_request(format!(
-                "Write your instructions in at most {MAX_INSTRUCTIONS} characters."
-            )));
+        own.instructions = filled(instructions);
+        if let Some(problem) = check_member_strategy(&own) {
+            return Err(Refusal::bad_request(sentence(&problem)));
         }
-        settings.instructions = instructions;
+        statements.extend(strategy::next_version(call, org, whose, &own, &entered.user).await?);
     }
     if let Some(model) = change.model {
         settings.model = model;
@@ -398,11 +419,20 @@ pub async fn set_member(
         };
         settings.time_zone = zone.name().to_string();
     }
-    call.db
-        .settings()
-        .set_member(org, &entered.user, &settings, call.now)
-        .await?;
-    Ok(http::json(200, &settings)?)
+
+    // The settings and the strategy's new version, if any, land together or not at all.
+    statements.push(call.db.settings().set_member_statement(
+        org,
+        &entered.user,
+        &settings,
+        call.now,
+    )?);
+    call.db.batch(statements).await?;
+    let view = MemberView {
+        instructions: own.instructions,
+        settings,
+    };
+    Ok(http::json(200, &view)?)
 }
 
 // --- What the actions share -----------------------------------------------------------------
@@ -426,8 +456,8 @@ async fn org_view(call: &Call<'_>, org: &str) -> Result<Response, Refusal> {
     Ok(http::json(200, &view)?)
 }
 
-/// Nothing, for one of the org's admins; a 403 for a member.
-fn admin(entered: &Entered) -> Result<(), Refusal> {
+/// Nothing, for one of the org's admins; a 403 for a member. Strategies' too (src/strategy.rs).
+pub fn admin(entered: &Entered) -> Result<(), Refusal> {
     if entered.role != Role::Admin {
         return Err(Refusal::new(403, "Only an org's admins can do this."));
     }

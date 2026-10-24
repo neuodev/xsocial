@@ -9,7 +9,8 @@
 //! - [`brief`]: the org's and a member's merged for one writing task, the org's above, which
 //!   every writer's prompt is made from;
 //! - [`lint`]: what a text misses of its brief that a program can tell, the same in the API, on
-//!   the desktop and in the composer.
+//!   the desktop and in the composer;
+//! - [`versions`]: a strategy as the API answers it, with the version it is, and its history.
 //!
 //! Guardrails and latitude are planned for later (docs/strategy.md, §12).
 
@@ -21,6 +22,7 @@ pub mod member;
 pub mod org;
 pub mod pillars;
 pub mod style;
+pub mod versions;
 pub mod voice;
 
 #[cfg(test)]
