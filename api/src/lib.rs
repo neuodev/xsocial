@@ -22,6 +22,7 @@ mod http;
 mod imports;
 mod knowledge;
 mod leads;
+mod mock;
 mod models;
 mod notes;
 mod object;
@@ -56,6 +57,9 @@ pub struct Call<'a> {
     pub secrets_key: Option<String>,
     /// Where Publora's API is (`publora_url`).
     pub publora_url: String,
+    /// Whether an org may turn the mocked Publora on: only on a local API, as the request's host
+    /// says (`mock::allowed_at`).
+    pub mocks_allowed: bool,
 }
 
 impl Call<'_> {
@@ -101,6 +105,7 @@ async fn fetch(mut request: Request, env: Env, context: Context) -> Result<Respo
         ip: request.headers().get("CF-Connecting-IP")?,
         secrets_key: env.secret("SECRETS_KEY").ok().map(|key| key.to_string()),
         publora_url: publora_url(&env),
+        mocks_allowed: mock::allowed_at(request.url()?.host_str()),
     };
     match answer(route, &mut request, &call).await {
         Ok(response) => {

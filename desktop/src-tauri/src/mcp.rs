@@ -476,6 +476,12 @@ pub struct CommentsArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MockArgs {
+    pub enabled: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ModelArgs {
     /// The Claude model: "claude-sonnet-5-5" (the default), "claude-opus-5-5",
     /// "claude-fable-5-1" or "claude-haiku-5-5".
@@ -1698,6 +1704,20 @@ impl Server {
     }
 
     #[tool(
+        description = "Turns the mocked Publora on or off for the org, for developing (the dev build, on a local API, for the org's admins): on, Xsocial answers in Publora's place with pretend channels and LinkedIn accounts, and records the reactions, reposts and comments it would have sent, while nothing reaches Publora or LinkedIn. A switch forgets each member's chosen LinkedIn account. get_status shows it as `mockPublora` (null where it isn't offered). Only when the user asks."
+    )]
+    async fn set_mock_publora(
+        &self,
+        Parameters(args): Parameters<MockArgs>,
+    ) -> Result<Json<Done>, String> {
+        self.state
+            .set_mock_publora(args.enabled)
+            .await
+            .map_err(message)?;
+        Ok(done("Saved."))
+    }
+
+    #[tool(
         description = "Names the member the org's new leads go to, whoever adds them (`owner`, a user id from list_org_members), or null for each to go to whoever adds it; for the org's admins only. get_status shows it as `defaultOwnerId`. Only when the user asks."
     )]
     async fn set_default_owner(
@@ -2874,6 +2894,8 @@ mod tests {
             "get_analytics",
             "get_costs",
             "set_collect_comments",
+            "set_mock_publora",
+            "list_channels",
             "set_auto_react",
             "set_auto_repost",
             "set_model",

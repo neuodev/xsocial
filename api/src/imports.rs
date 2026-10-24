@@ -368,6 +368,7 @@ pub async fn settings(
             auto_run_since: local.auto_run_since,
             importance: local.importance.clone().trimmed(),
             default_owner_id: None,
+            mock_publora: false,
         };
         settings.set_org(org, &org_settings, call.now).await?;
     }

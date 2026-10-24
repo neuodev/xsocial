@@ -1,6 +1,7 @@
 //! Channels (routes.rs; docs/content.md, §4.4): the accounts connected to the org's Publora, on
 //! every platform we publish to, which its publications go out on. Publora keeps them, and the
-//! API stores nothing of them: each listing asks Publora. Any member lists them; the route
+//! API stores nothing of them: each listing asks Publora, or, for an org developing with it, the
+//! pretend one (src/mock.rs). Any member lists them; the route
 //! enters the org first (orgs.rs, `enter`): a 404 for anyone outside it.
 //!
 //! ```text
@@ -15,7 +16,6 @@ use xsocial_core::channels::Channel;
 use crate::Call;
 use crate::http::{self, Refusal, sentence};
 use crate::orgs;
-use crate::publora::Publora;
 
 #[derive(Serialize)]
 struct Channels {
@@ -27,13 +27,13 @@ struct Channels {
 /// key; a 502 saying why when Publora refuses (a rejected key, Publora down).
 pub async fn list(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
-    let Some(key) = call.publisher().key(org).await? else {
+    let Some(publora) = call.publisher().client(org, call.now).await? else {
         return Err(Refusal::new(
             409,
             "The org has no Publora key yet: an admin saves it in Settings.",
         ));
     };
-    let channels = Publora::new(&call.publora_url, key)
+    let channels = publora
         .channels()
         .await
         .map_err(|error| Refusal::new(502, sentence(&error.to_string())))?;

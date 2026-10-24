@@ -7,6 +7,7 @@
 //! GET /v1/orgs/<org>/settings                  { "runBudgetCents": 100, …, "secrets": { "apifyToken": "apify_api_4b…NoP6", … } }
 //! PUT /v1/orgs/<org>/settings                  { "collectComments": true }              (admins)
 //! PUT /v1/orgs/<org>/settings                  { "defaultOwnerId": "<user>" }  new leads go to them (admins)
+//! PUT /v1/orgs/<org>/settings                  { "mockPublora": true }  develop with a pretend Publora (admins, a local API only)
 //! PUT /v1/orgs/<org>/secrets/apify-token       { "value": "apify_api_…" }               (admins)
 //! GET /v1/orgs/<org>/secrets/apify-token       the whole token, for a desktop to run a collection
 //! GET /v1/orgs/<org>/me/settings
@@ -73,6 +74,9 @@ struct OrgChange {
     /// The member the org's new leads go to; `null` for whoever adds them.
     #[serde(default, deserialize_with = "change")]
     default_owner_id: Change<String>,
+    /// Whether the API answers for Publora itself, for developing (src/mock.rs).
+    #[serde(default)]
+    mock_publora: Option<bool>,
 }
 
 /// `PUT /v1/orgs/<org>/me/settings`.
@@ -196,8 +200,41 @@ pub async fn set_org(
         }
         settings.default_owner_id = owner;
     }
-    call.db.settings().set_org(org, &settings, call.now).await?;
+    let switched = match change.mock_publora {
+        Some(mock) => {
+            if let Some(problem) = mock_problem(mock, call.mocks_allowed) {
+                return Err(Refusal::bad_request(problem));
+            }
+            let switched = mock != settings.mock_publora;
+            settings.mock_publora = mock;
+            switched
+        }
+        None => false,
+    };
+    let store = call.db.settings();
+    let mut statements = vec![store.set_org_statement(org, &settings, call.now)?];
+    // Each member's chosen LinkedIn account was the other Publora's, as with a new key.
+    if switched {
+        statements.push(store.forget_platforms(org)?);
+    }
+    call.db.batch(statements).await?;
     org_view(call, org).await
+}
+
+/// Why the org can't turn the mocked Publora `on` (src/mock.rs), on an API that `allowed` it or
+/// not (a local one, `mock::allowed_at`), or `None` when it can. Turning it off is always
+/// allowed.
+///
+/// | on    | allowed (a local API) | result                     |
+/// | ----- | --------------------- | -------------------------- |
+/// | true  | true                  | `None`                     |
+/// | true  | false (deployed)      | "A mocked Publora is …"    |
+/// | false | any                   | `None`                     |
+fn mock_problem(on: bool, allowed: bool) -> Option<&'static str> {
+    (on && !allowed).then_some(
+        "A mocked Publora is for developing only: the dev app turns it on, on the API \
+         `pnpm api dev` serves.",
+    )
 }
 
 /// `PUT /v1/orgs/<org>/secrets/<name>`: sets one of the org's secrets, `apify-token` or
@@ -436,6 +473,14 @@ mod tests {
         assert_eq!(read(serde_json::json!({})), None);
         assert_eq!(read(serde_json::json!({ "dailyLimit": null })), Some(None));
         assert_eq!(read(serde_json::json!({ "dailyLimit": 3 })), Some(Some(3)));
+    }
+
+    #[test]
+    fn mocks_publora_only_on_an_api_that_allows_it() {
+        assert_eq!(mock_problem(true, true), None);
+        assert!(mock_problem(true, false).is_some_and(|problem| problem.contains("developing")));
+        assert_eq!(mock_problem(false, false), None, "always back to Publora");
+        assert_eq!(mock_problem(false, true), None);
     }
 
     #[test]

@@ -79,7 +79,7 @@ impl Publisher<'_> {
         let schedules = self.db.schedules();
         let schedule = schedules.find(org, id).await?.ok_or(NotSent::Taken)?;
         let (publora, platform) = self
-            .account(org, &schedule.member_id)
+            .account(org, &schedule.member_id, now)
             .await?
             .ok_or(NotSent::NotSetUp)?;
         if !schedules.claim(org, id, now).await? {
@@ -168,14 +168,32 @@ impl Publisher<'_> {
         &self,
         org: &str,
         member: &str,
+        now: i64,
     ) -> worker::Result<Option<(Publora, String)>> {
-        let Some(key) = self.key(org).await? else {
+        let Some(publora) = self.client(org, now).await? else {
             return Ok(None);
         };
         let settings = self.db.settings().member(org, member).await?;
         Ok(settings
             .publora_platform
-            .map(|platform| (Publora::new(self.publora_url, key), platform)))
+            .map(|platform| (publora, platform)))
+    }
+
+    /// The org's Publora account, at `now`: the pretend one when the org mocks it (src/mock.rs;
+    /// only a local API lets it, `mock::allowed_at`), else the real one with the org's key; `None`
+    /// until an admin saves the key.
+    ///
+    /// | org mocks it | key saved | client   |
+    /// | ------------ | --------- | -------- |
+    /// | yes          | any       | the mock |
+    /// | no           | yes       | Publora  |
+    /// | no           | no        | none     |
+    pub async fn client(&self, org: &str, now: i64) -> worker::Result<Option<Publora>> {
+        if self.db.settings().org(org).await?.mock_publora {
+            return Ok(Some(Publora::mock(now)));
+        }
+        let key = self.key(org).await?;
+        Ok(key.map(|key| Publora::new(self.publora_url, key)))
     }
 
     /// The org's Publora key, unsealed; `None` until an admin sets it.

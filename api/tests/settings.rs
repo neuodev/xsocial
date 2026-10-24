@@ -36,7 +36,7 @@ fn changes_an_orgs_settings_by_its_admins(test: &Test) {
         json!({
             "runBudgetCents": 100, "collectComments": false, "autoRunSince": 0,
             "importance": { "high": null, "medium": null, "low": null },
-            "defaultOwnerId": null,
+            "defaultOwnerId": null, "mockPublora": false,
             "secrets": { "apifyToken": null, "publoraKey": null },
         })
     );

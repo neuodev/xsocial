@@ -187,6 +187,7 @@ pub fn run() {
             commands::analytics,
             commands::costs,
             commands::set_collect_comments,
+            commands::set_mock_publora,
             commands::set_default_owner,
             commands::set_auto_react,
             commands::set_auto_repost,

@@ -29,6 +29,9 @@ pub struct OrgSettings {
     pub importance: ImportanceLevels,
     /// The member the org's new leads go to, whoever adds them; `None` for whoever adds them.
     pub default_owner_id: Option<String>,
+    /// Whether the API answers for Publora itself (src/mock.rs), for developing; only a local
+    /// API honours it (lib.rs, `mocks_allowed`).
+    pub mock_publora: bool,
 }
 
 impl Default for OrgSettings {
@@ -41,6 +44,7 @@ impl Default for OrgSettings {
             auto_run_since: Some(0),
             importance: ImportanceLevels::default(),
             default_owner_id: None,
+            mock_publora: false,
         }
     }
 }
@@ -128,6 +132,7 @@ struct OrgRow {
     importance_medium: Option<String>,
     importance_low: Option<String>,
     default_owner_id: Option<String>,
+    mock_publora: i64,
 }
 
 #[derive(Deserialize)]
@@ -159,7 +164,7 @@ impl Settings<'_> {
                 "SELECT run_budget_cents AS runBudgetCents, collect_comments AS collectComments,
                         auto_run_since AS autoRunSince, importance_high AS importanceHigh,
                         importance_medium AS importanceMedium, importance_low AS importanceLow,
-                        default_owner_id AS defaultOwnerId
+                        default_owner_id AS defaultOwnerId, mock_publora AS mockPublora
                  FROM org_settings WHERE org_id = ?1",
                 &[D1Type::Text(org)],
             )?
@@ -175,19 +180,31 @@ impl Settings<'_> {
                 low: row.importance_low,
             },
             default_owner_id: row.default_owner_id,
+            mock_publora: row.mock_publora == 1,
         }))
     }
 
     /// Saves `org`'s settings as `settings`, whole, at `now`.
     pub async fn set_org(&self, org: &str, settings: &OrgSettings, now: i64) -> worker::Result<()> {
+        self.set_org_statement(org, settings, now)?.run().await?;
+        Ok(())
+    }
+
+    /// [`Settings::set_org`] as a statement, for the caller's batch.
+    pub fn set_org_statement(
+        &self,
+        org: &str,
+        settings: &OrgSettings,
+        now: i64,
+    ) -> worker::Result<D1PreparedStatement> {
         let since = settings.auto_run_since.map_or(D1Type::Null, ms);
         let importance = &settings.importance;
-        self.db
-            .statement(
-                "INSERT INTO org_settings (org_id, run_budget_cents, collect_comments,
+        self.db.statement(
+            "INSERT INTO org_settings (org_id, run_budget_cents, collect_comments,
                                            auto_run_since, importance_high, importance_medium,
-                                           importance_low, default_owner_id, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                                           importance_low, default_owner_id, mock_publora,
+                                           updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
                  ON CONFLICT (org_id) DO UPDATE SET
                      run_budget_cents = excluded.run_budget_cents,
                      collect_comments = excluded.collect_comments,
@@ -196,22 +213,21 @@ impl Settings<'_> {
                      importance_medium = excluded.importance_medium,
                      importance_low = excluded.importance_low,
                      default_owner_id = excluded.default_owner_id,
+                     mock_publora = excluded.mock_publora,
                      updated_at = excluded.updated_at",
-                &[
-                    D1Type::Text(org),
-                    D1Type::Integer(settings.run_budget_cents as i32),
-                    flag(settings.collect_comments),
-                    since,
-                    optional(importance.high.as_deref()),
-                    optional(importance.medium.as_deref()),
-                    optional(importance.low.as_deref()),
-                    optional(settings.default_owner_id.as_deref()),
-                    ms(now),
-                ],
-            )?
-            .run()
-            .await?;
-        Ok(())
+            &[
+                D1Type::Text(org),
+                D1Type::Integer(settings.run_budget_cents as i32),
+                flag(settings.collect_comments),
+                since,
+                optional(importance.high.as_deref()),
+                optional(importance.medium.as_deref()),
+                optional(importance.low.as_deref()),
+                optional(settings.default_owner_id.as_deref()),
+                flag(settings.mock_publora),
+                ms(now),
+            ],
+        )
     }
 
     /// Whether `org`'s settings were ever changed, so an import fills them only while they are

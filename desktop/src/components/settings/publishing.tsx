@@ -12,17 +12,19 @@ import { plural } from "@/format";
 import type { Loaded } from "@/hooks/command";
 import { toast } from "@/toasts";
 
-// Publishing approved comments on LinkedIn through Publora: the API key, then which connected
-// LinkedIn account comments. Until both are set, approved comments wait in the queue. Then
-// whether it schedules at all (off, the user engages by hand), and only while it does, the
-// reactions and reposts the app may make on its own, each with its own switch, and last the most
-// of one person's posts and comments engaged with a day.
+// Publishing approved comments on LinkedIn through Publora: in the dev build, whether a mocked
+// Publora answers instead; the API key, then which connected LinkedIn account comments. Until
+// both are set, approved comments wait in the queue. Then whether it schedules at all (off, the
+// user engages by hand), and only while it does, the reactions and reposts the app may make on
+// its own, each with its own switch, and last the most of one person's posts and comments
+// engaged with a day.
 export function Publishing({ status, onChanged }: { status: Status; onChanged: () => void }) {
 	return (
 		<Card
 			title="Publishing on LinkedIn"
 			help="Approved comments are posted through Publora, one at a time, 10 to 20 minutes apart, from 9am to 9pm; Post now posts at once. Get the API key on app.publora.com, under Settings, then API."
 		>
+			<Mock status={status} onChanged={onChanged} />
 			<Secret
 				label="Publora API key"
 				hint={status.publoraKeyHint}
@@ -69,6 +71,21 @@ function OnItsOwn({ status, onChanged }: { status: Status; onChanged: () => void
 	);
 }
 
+// The mocked Publora's switch, in the dev build only (the status says null elsewhere): on, the
+// local API answers in Publora's place, for developing without a key or touching LinkedIn.
+function Mock({ status, onChanged }: { status: Status; onChanged: () => void }) {
+	if (status.mockPublora === null) return null;
+	return (
+		<Auto
+			title="Use a mocked Publora"
+			help="For developing: the local API answers in Publora's place, with pretend channels and LinkedIn accounts, and what you schedule is recorded as done without reaching Publora or LinkedIn. Switching forgets the LinkedIn account you chose."
+			enabled={status.mockPublora}
+			change={api.setMockPublora}
+			onChanged={onChanged}
+		/>
+	);
+}
+
 // One action the app may take on its own, as a switch with what it does: applies at once, to
 // the posts written for from then on. Comments always wait for the user's approval.
 function Auto({
@@ -101,10 +118,11 @@ function Auto({
 }
 
 // The LinkedIn accounts on the Publora account, to choose the one that comments. Shown once a
-// key is saved.
+// key is saved, or the mocked Publora is on.
 function Accounts({ status, onChanged }: { status: Status; onChanged: () => void }) {
-	const accounts = useAccounts(status.publoraKeyHint);
-	if (status.publoraKeyHint === null) return null;
+	const source = publoraSource(status);
+	const accounts = useAccounts(source);
+	if (source === null) return null;
 	if (accounts.state === "loading")
 		return <Skeleton className="h-12 w-full" label="Loading accounts" />;
 	if (accounts.state === "failed") return <Unavailable what="your LinkedIn accounts on Publora" />;
@@ -129,23 +147,38 @@ function Accounts({ status, onChanged }: { status: Status; onChanged: () => void
 	);
 }
 
-// Loads the accounts once per saved key (its hint stands for it), not on every change the app
-// announces: each load asks Publora over the network.
-function useAccounts(keyHint: string | null): Loaded<Linkedin[]> {
-	const [loaded, setLoaded] = useState<{ key: string; accounts: Loaded<Linkedin[]> } | null>(null);
+// Which Publora the accounts come from: the mocked one while it is on, else the one of the saved
+// key (its hint stands for it); null with neither.
+//
+// | mockPublora | publoraKeyHint | source       |
+// | ----------- | -------------- | ------------ |
+// | true        | any            | "mock"       |
+// | false, null | "sk_…4bWn"     | "sk_…4bWn"   |
+// | false, null | null           | null         |
+function publoraSource(status: Status): string | null {
+	if (status.mockPublora === true) return "mock";
+	return status.publoraKeyHint;
+}
+
+// Loads the accounts once per source, not on every change the app announces: each load asks
+// Publora over the network.
+function useAccounts(source: string | null): Loaded<Linkedin[]> {
+	const [loaded, setLoaded] = useState<{ source: string; accounts: Loaded<Linkedin[]> } | null>(
+		null,
+	);
 
 	useEffect(() => {
-		if (keyHint === null) return;
+		if (source === null) return;
 		let current = true;
 		loadAccounts().then((accounts) => {
-			if (current) setLoaded({ key: keyHint, accounts });
+			if (current) setLoaded({ source, accounts });
 		});
 		return () => {
 			current = false;
 		};
-	}, [keyHint]);
+	}, [source]);
 
-	if (loaded === null || loaded.key !== keyHint) return { state: "loading" };
+	if (loaded === null || loaded.source !== source) return { state: "loading" };
 	return loaded.accounts;
 }
 

@@ -354,6 +354,9 @@ const StatusSchema = z.strictObject({
 	// The LinkedIn connection comments are published as, "linkedin-Tz9W5i6ZYG"; null until one
 	// is chosen.
 	publoraPlatform: z.string().nullable(),
+	// Whether the org develops with the mocked Publora (api/src/mock.rs); null in a copy that
+	// doesn't offer it, the installed app.
+	mockPublora: z.boolean().nullable(),
 	// How many proposals Claude is writing right now, and how many it failed to write: the
 	// Writing pill's count is their sum.
 	writing: z.int(),
@@ -1012,6 +1015,7 @@ export const api = {
 	coverage: (days: number) => call(CoverageSchema, "coverage", { days }),
 	analytics: (days: number) => call(AnalyticsSchema, "analytics", { days }),
 	setCollectComments: (enabled: boolean) => call(z.null(), "set_collect_comments", { enabled }),
+	setMockPublora: (enabled: boolean) => call(z.null(), "set_mock_publora", { enabled }),
 	// The member new leads go to (admins only); null for whoever adds them.
 	setDefaultOwner: (owner: string | null) => call(z.null(), "set_default_owner", { owner }),
 	// Turning one off also drops what it planned and has not done yet.

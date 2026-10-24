@@ -272,6 +272,9 @@ pub struct Status {
     /// The LinkedIn connection comments are published as, its id in Publora
     /// ("linkedin-Tz9W5i6ZYG"); null until the user chooses one, comments waiting until then.
     pub publora_platform: Option<String>,
+    /// Whether the org develops with the mocked Publora (api/src/mock.rs), which answers in
+    /// Publora's place; null in a copy that doesn't offer it (channel.rs, `offers_mocks`).
+    pub mock_publora: Option<bool>,
     /// Whether the app makes things on LinkedIn through Publora (the queue, "Post now"); off,
     /// the user reacts, reposts and comments by hand, and scheduling is refused.
     pub scheduling: bool,
@@ -1170,6 +1173,7 @@ impl AppState {
             default_owner_id: org.default_owner_id,
             publora_key_hint: org.secrets.publora_key,
             publora_platform: member.publora_platform,
+            mock_publora: channel::CURRENT.offers_mocks().then_some(org.mock_publora),
             writing: remote.count_proposals(ProposalStatus::Writing).await?,
             failed_writing: remote.count_proposals(ProposalStatus::Failed).await?,
             queued: remote
@@ -1375,6 +1379,20 @@ impl AppState {
     /// Turns collecting the leads' comments on or off, from the next run on.
     pub async fn set_collect_comments(&self, enabled: bool) -> Result<(), Error> {
         self.change_org_settings(json!({ "collectComments": enabled }))
+            .await
+    }
+
+    /// Turns the mocked Publora on or off for the org (admins only), for developing: on, the API
+    /// answers in Publora's place, and nothing reaches Publora or LinkedIn. A switch forgets each
+    /// member's chosen LinkedIn account, which was the other Publora's. Refused by a copy that
+    /// doesn't offer it, and by an API that doesn't allow it (the deployed one).
+    pub async fn set_mock_publora(&self, enabled: bool) -> Result<(), Error> {
+        if !channel::CURRENT.offers_mocks() {
+            return Err(Error(
+                "A mocked Publora is for the dev build only.".to_string(),
+            ));
+        }
+        self.change_org_settings(json!({ "mockPublora": enabled }))
             .await
     }
 

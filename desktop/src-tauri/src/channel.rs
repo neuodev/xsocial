@@ -16,6 +16,7 @@
 //! | updates itself to each GitHub release  | yes                                | never                                   |
 //! | the API it talks to                    | https://api.xsocial.ahmedghait.com | http://127.0.0.1:8787 (`pnpm api dev`)  |
 //! | where its session token is kept        | Keychain / Credential Manager      | a file only the user reads, in its data folder |
+//! | offers a mocked Publora in Settings    | no                                 | yes (the local API allows it)           |
 //!
 //! The build decides: a debug build (`pnpm dev`, which runs `tauri dev`) is dev, a
 //! release build (`pnpm desktop bundle`) is prod. Tauri's own copy of the name and identifier
@@ -137,6 +138,15 @@ impl Channel {
         match self {
             Channel::Prod => SessionStore::Keychain,
             Channel::Dev => SessionStore::File,
+        }
+    }
+
+    /// Whether this copy offers the mocked Publora (api/src/mock.rs) in Settings. Only the dev
+    /// build: its API is the local one, which allows it; the deployed one would refuse it.
+    pub const fn offers_mocks(self) -> bool {
+        match self {
+            Channel::Prod => false,
+            Channel::Dev => true,
         }
     }
 

@@ -446,6 +446,12 @@ pub async fn set_collect_comments(state: State<'_, Arc<AppState>>, enabled: bool
     state.set_collect_comments(enabled).await
 }
 
+/// Turns the mocked Publora on or off for the org, in the dev build's Settings.
+#[tauri::command]
+pub async fn set_mock_publora(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<()> {
+    state.set_mock_publora(enabled).await
+}
+
 /// Names the member the org's new leads go to (admins only); none gives each to whoever adds it.
 #[tauri::command]
 pub async fn set_default_owner(

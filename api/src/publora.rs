@@ -1,11 +1,13 @@
 //! Publora's API (https://docs.publora.com), as the API sends through it: list the org's channels
-//! (and the LinkedIn ones engagements go out as), and react, repost or comment as one of them. The desktop's
-//! publora.rs, with the Worker's `fetch` for HTTP; what is pure (targets, reaction names, answers
-//! and refusals) is packages/core's (`publora`). The org's key is unsealed only here, never sent
+//! (and the LinkedIn ones engagements go out as), and react, repost or comment as one of them.
+//! The Worker's `fetch` does the HTTP; what is pure (targets, reaction names, answers and
+//! refusals) is packages/core's (`publora`). The org's key is unsealed only here, never sent
 //! anywhere but to Publora.
 //!
 //! Publora is at `PUBLORA_URL` (wrangler.jsonc's vars): its real address, and the tests' own
-//! stand-in when they run (packages/testing/src/publora.rs).
+//! stand-in when they run (packages/testing/src/publora.rs). A client can also be the pretend
+//! Publora of src/mock.rs, for an org developing with it ([`Publora::mock`]): then nothing is
+//! sent anywhere.
 
 use std::fmt;
 
@@ -19,9 +21,23 @@ use xsocial_core::publora::{
     Connection, Connections, Created, KEY_HEADER, Reshared, Target, reaction_type, refusal,
 };
 
-/// A client for one org's Publora account.
+use crate::mock;
+
+/// A client for one org's Publora account: the real one, or the pretend one.
 pub struct Publora {
-    /// Where its API is: "https://api.publora.com/api/v1".
+    backend: Backend,
+}
+
+enum Backend {
+    /// Publora itself.
+    Live(Live),
+    /// The pretend Publora (src/mock.rs), numbering what it makes by `now`, the moment the
+    /// client was made.
+    Mock { now: i64 },
+}
+
+/// Publora's API at `url` ("https://api.publora.com/api/v1"), with the org's `key`.
+struct Live {
     url: String,
     key: String,
 }
@@ -52,24 +68,41 @@ impl From<worker::Error> for Error {
 }
 
 impl Publora {
+    /// The org's Publora account, at `url`, with its `key`.
     pub fn new(url: &str, key: String) -> Self {
-        Self {
+        let live = Live {
             url: url.trim_end_matches('/').to_string(),
             key,
+        };
+        Self {
+            backend: Backend::Live(live),
+        }
+    }
+
+    /// The pretend Publora, made at `now`.
+    pub fn mock(now: i64) -> Self {
+        Self {
+            backend: Backend::Mock { now },
         }
     }
 
     /// The LinkedIn accounts connected to the org's Publora account.
     pub async fn linkedin_connections(&self) -> Result<Vec<Connection>, Error> {
-        let answer: Connections = self.send(Method::Get, "platform-connections", None).await?;
-        Ok(answer.linkedin())
+        Ok(self.connections().await?.linkedin())
     }
 
     /// The org's channels: the accounts connected to its Publora account on every platform we
     /// publish to.
     pub async fn channels(&self) -> Result<Vec<Channel>, Error> {
-        let answer: Connections = self.send(Method::Get, "platform-connections", None).await?;
-        Ok(answer.channels())
+        Ok(self.connections().await?.channels())
+    }
+
+    /// Every account connected, as `GET /platform-connections` answers.
+    async fn connections(&self) -> Result<Connections, Error> {
+        match &self.backend {
+            Backend::Live(live) => live.send(Method::Get, "platform-connections", None).await,
+            Backend::Mock { .. } => Ok(mock::connections()),
+        }
     }
 
     /// Publishes `message` at `target` as the LinkedIn connection `platform_id`, and returns
@@ -80,6 +113,10 @@ impl Publora {
         target: &Target,
         message: &str,
     ) -> Result<String, Error> {
+        let live = match &self.backend {
+            Backend::Live(live) => live,
+            Backend::Mock { now } => return Ok(mock::comment(target, *now)),
+        };
         let mut body = json!({
             "postedId": target.posted_id,
             "message": message,
@@ -88,7 +125,7 @@ impl Publora {
         if let Some(parent) = &target.parent_comment {
             body["parentComment"] = json!(parent);
         }
-        let created: Created = self
+        let created: Created = live
             .send(Method::Post, "linkedin-comments", Some(&body))
             .await?;
         Ok(created.comment.comment_urn)
@@ -103,20 +140,24 @@ impl Publora {
         posted_id: &str,
         reaction: Reaction,
     ) -> Result<(), Error> {
+        let live = match &self.backend {
+            Backend::Live(live) => live,
+            Backend::Mock { .. } => return Ok(()),
+        };
         let body = json!({
             "postedId": posted_id,
             "platformId": platform_id,
             "reactionType": reaction_type(reaction),
         });
-        let given = self
+        let given = live
             .send::<Value>(Method::Post, "linkedin-reactions", Some(&body))
             .await;
         match given {
             Err(Error::Status { code: 409, .. }) => {
                 let taken_back = json!({ "postedId": posted_id, "platformId": platform_id });
-                self.send::<Value>(Method::Delete, "linkedin-reactions", Some(&taken_back))
+                live.send::<Value>(Method::Delete, "linkedin-reactions", Some(&taken_back))
                     .await?;
-                self.send::<Value>(Method::Post, "linkedin-reactions", Some(&body))
+                live.send::<Value>(Method::Post, "linkedin-reactions", Some(&body))
                     .await
                     .map(|_| ())
             }
@@ -127,13 +168,19 @@ impl Publora {
     /// Reposts the post `parent` as the LinkedIn connection `platform_id`, with no text of its
     /// own, and returns the repost's URN.
     pub async fn repost(&self, platform_id: &str, parent: &str) -> Result<String, Error> {
+        let live = match &self.backend {
+            Backend::Live(live) => live,
+            Backend::Mock { now } => return Ok(mock::repost(*now)),
+        };
         let body = json!({ "platformId": platform_id, "parent": parent });
-        let reshared: Reshared = self
+        let reshared: Reshared = live
             .send(Method::Post, "linkedin-reshare", Some(&body))
             .await?;
         Ok(reshared.reshare.id)
     }
+}
 
+impl Live {
     /// Sends `method` to `path` of the API with the account's key, `body` as JSON if given, and
     /// reads a JSON answer, turning an error status into `Error::Status`.
     async fn send<T: DeserializeOwned>(

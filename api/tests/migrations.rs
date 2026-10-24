@@ -1192,6 +1192,27 @@ fn gives_new_leads_only_to_someone_who_has_an_account() {
 }
 
 #[test]
+fn mocks_publora_only_when_turned_on() {
+    let db = with_jane_at_acme();
+    db.execute(
+        "INSERT INTO org_settings (org_id, run_budget_cents, collect_comments, updated_at)
+         VALUES ('acme', 100, 0, 1)",
+        [],
+    )
+    .unwrap();
+    let mocked: i64 = db
+        .query_row("SELECT mock_publora FROM org_settings", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    let set = |on: i64| db.execute("UPDATE org_settings SET mock_publora = ?1", [on]);
+
+    assert_eq!(mocked, 0, "off by default");
+    assert!(set(1).is_ok());
+    assert!(set(2).is_err());
+}
+
+#[test]
 fn keeps_only_the_two_secrets_of_an_org() {
     let db = with_jane_at_acme();
     let set = |name: &str| {
