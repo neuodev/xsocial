@@ -8,6 +8,7 @@
 //!
 //! ```text
 //! GET    /v1/orgs/<org>/publications?status=&from=      a page, the latest made first (scheduled: soonest)
+//! GET    /v1/orgs/<org>/publications?after=&before=     those timed within, a calendar's weeks
 //! POST   /v1/orgs/<org>/publications                    { "content": "…", "channels": ["linkedin-…"], … }
 //! GET    /v1/orgs/<org>/publications/<id>
 //! PUT    /v1/orgs/<org>/publications/<id>               { "content": "…", "refIds": [], … }
@@ -34,7 +35,7 @@ use crate::content::ids_problem;
 use crate::http::{self, Refusal, sentence};
 use crate::orgs;
 use crate::posts::{Posts, posts_of};
-use crate::publora::{NewPost, PostChange, Sending, Upload};
+use crate::publora::{NewPost, PostChange, Sending, Span, Upload};
 
 /// The longest text a publication holds, in characters: Facebook's, the most any platform takes;
 /// each platform's own is checked as it is written (core's `problems`).
@@ -49,8 +50,13 @@ const MAX_CHANNELS: usize = 20;
 /// The most refs, tags and files a publication is drafted with.
 const MAX_LINKED: usize = 20;
 
-/// How many publications a page holds.
+/// How many publications a page holds; and a page of a span's (a calendar's weeks), which
+/// comes whole in one as a rule.
 const PAGE: u32 = 20;
+const SPAN_PAGE: u32 = 100;
+
+/// The longest span a list keeps to: a month's view and the days around it, 62 days.
+const LONGEST_SPAN_MS: i64 = 62 * 24 * 60 * 60 * 1000;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -59,11 +65,14 @@ struct Attaching {
 }
 
 /// `GET /v1/orgs/<org>/publications`: a page of the org's publications, the latest made first
-/// (the scheduled, soonest first: the order they go out in), of a `status` when given, from the
-/// page `from` names (the previous page's `next`).
+/// (the scheduled, soonest first: the order they go out in), of a `status` when given, timed
+/// between `after` and `before` when given (milliseconds, both ends in: a calendar's weeks, a
+/// page of 100), from the page `from` names (the previous page's `next`). A 400 for one end of
+/// a span without the other, one backwards, or one over 62 days.
 pub async fn list(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
     let status: Option<Status> = http::query_as(request, "status")?;
+    let span = span_of(request)?;
     // The page asked for: Publora numbers them, so our cursor is that number ("2"), opaque to
     // the caller.
     let page = match http::query(request, "from")? {
@@ -77,7 +86,11 @@ pub async fn list(org: &str, request: &mut Request, call: &Call<'_>) -> Result<R
     let posts = posts_of(call, org).await?;
     // Publora's word for the status: ours with an underscore ("partially_published").
     let word = status.map(|status| status.as_str().replace('-', "_"));
-    let listed = posts.list(word.as_deref(), page, PAGE).await?;
+    // A span's list comes whole in one page as a rule (a calendar's weeks); any other, 20 at a time.
+    let limit = if span.is_some() { SPAN_PAGE } else { PAGE };
+    let listed = posts
+        .list(word.as_deref(), (page, limit), span.as_ref())
+        .await?;
 
     // Each with what D1 knows of it (its idea and tags); one in a status Publora added since is
     // left out.
@@ -351,6 +364,48 @@ pub async fn unschedule(
 }
 
 // --- What the routes share -----------------------------------------------------------------
+
+/// The span a list keeps to, from `?after=&before=` (milliseconds, both ends in), as Publora
+/// takes one; none when neither is given. A 400 for one without the other, one that isn't a
+/// moment, one backwards, or one over 62 days.
+///
+/// | after         | before        | span                                                      |
+/// | ------------- | ------------- | --------------------------------------------------------- |
+/// | none          | none          | none                                                      |
+/// | 1772323200000 | 1772928000000 | 2026-03-01T00:00:00.000Z to 2026-03-08T00:00:00.000Z      |
+/// | 1772323200000 | none          | 400: "Give `after` and `before` together."                |
+/// | 1772928000000 | 1772323200000 | 400: "`before` must come after `after`."                  |
+fn span_of(request: &Request) -> Result<Option<Span>, Refusal> {
+    let moment = |name: &str| -> Result<Option<i64>, Refusal> {
+        http::query(request, name)?
+            .map(|text| {
+                text.parse::<i64>()
+                    .map_err(|_| Refusal::bad_request(format!("`{name}` isn't a moment.")))
+            })
+            .transpose()
+    };
+    let (after, before) = match (moment("after")?, moment("before")?) {
+        (None, None) => return Ok(None),
+        (Some(after), Some(before)) => (after, before),
+        _ => return Err(Refusal::bad_request("Give `after` and `before` together.")),
+    };
+
+    // Forward, and no longer than a month's view and the days around it.
+    if before <= after {
+        return Err(Refusal::bad_request("`before` must come after `after`."));
+    }
+    if before - after > LONGEST_SPAN_MS {
+        return Err(Refusal::bad_request("A span covers 62 days at most."));
+    }
+
+    // In Publora's words; a moment it can't write is no moment.
+    let written =
+        |at: i64| iso_of(at).ok_or_else(|| Refusal::bad_request(format!("{at} isn't a moment.")));
+    Ok(Some(Span {
+        from: written(after)?,
+        to: written(before)?,
+    }))
+}
 
 /// Refuses to send the publication `id` unless it is still being written and fits every one of
 /// its platforms: a 404 for none of that id, a 400 for one that went out, or one breaking a

@@ -124,6 +124,13 @@ pub enum Sending {
     Draft,
 }
 
+/// The moments a list keeps to, both ends in, as Publora writes them (core's `iso_of`): a
+/// calendar's weeks, "2026-10-26T00:00:00.000Z" to "2026-11-02T00:00:00.000Z".
+pub struct Span {
+    pub from: String,
+    pub to: String,
+}
+
 /// A file to put into a publication: its name, type and bytes.
 pub struct Upload<'a> {
     pub name: &'a str,
@@ -283,12 +290,13 @@ impl Publora {
     }
 
     /// A page of the org's post groups: `limit` from the `page`th (1 the first), of `status`
-    /// (Publora's word) when given; the scheduled soonest first, any other the latest made first.
+    /// (Publora's word) when given, timed within `span` when given; the scheduled soonest first,
+    /// any other the latest made first.
     pub async fn list_posts(
         &self,
         status: Option<&str>,
-        page: u32,
-        limit: u32,
+        (page, limit): (u32, u32),
+        span: Option<&Span>,
     ) -> Result<ListedPosts, Error> {
         // What is scheduled reads in the order it goes out; any other list, the latest made first.
         let sort = match status {
@@ -298,6 +306,11 @@ impl Publora {
         let mut path = format!("list-posts?page={page}&limit={limit}&{sort}");
         if let Some(status) = status {
             path.push_str(&format!("&status={status}"));
+        }
+        // Only those timed within the span, both ends in: "&fromDate=2026-10-26T00:00:00.000Z
+        // &toDate=2026-11-02T00:00:00.000Z" (Publora leaves out what has no time).
+        if let Some(span) = span {
+            path.push_str(&format!("&fromDate={}&toDate={}", span.from, span.to));
         }
         self.live()?.send(Method::Get, &path, None).await
     }

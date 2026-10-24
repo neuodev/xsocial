@@ -12,7 +12,7 @@ use crate::Call;
 use crate::http::{Refusal, sentence};
 use crate::models::Db;
 use crate::models::publications::MockFile;
-use crate::publora::{self, NewPost, PostChange, Publora, Sending, Upload};
+use crate::publora::{self, NewPost, PostChange, Publora, Sending, Span, Upload};
 use crate::random;
 
 /// The org's publications: in its Publora, or the pretend Publora's, kept by the API.
@@ -96,24 +96,25 @@ impl Posts<'_> {
         }
     }
 
-    /// A page of publications, `limit` from the `page`th (1 the first), the latest made first,
-    /// of `status` (Publora's word) when given.
+    /// A page of publications, `limit` from the `page`th (1 the first), of `status` (Publora's
+    /// word) when given, timed within `span` when given; the scheduled soonest first, any other
+    /// the latest made first.
     pub async fn list(
         &self,
         status: Option<&str>,
-        page: u32,
-        limit: u32,
+        (page, limit): (u32, u32),
+        span: Option<&Span>,
     ) -> Result<ListedPosts, Refusal> {
         match self {
             Posts::Publora(publora) => publora
-                .list_posts(status, page, limit)
+                .list_posts(status, (page, limit), span)
                 .await
                 .map_err(refused),
             Posts::Pretend { db, org, now } => {
                 let pretend = db.mock_publications();
                 pretend.publish_due(org, *now).await?;
                 let (posts, pagination): (_, Pagination) =
-                    pretend.list(org, status, page, limit).await?;
+                    pretend.list(org, status, (page, limit), span).await?;
                 Ok(ListedPosts { posts, pagination })
             }
         }

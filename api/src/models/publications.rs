@@ -13,7 +13,7 @@ use xsocial_core::publications::{
 };
 
 use super::{Db, changes, json, ms, optional};
-use crate::publora::Sending;
+use crate::publora::{Sending, Span};
 
 pub struct Publications<'a> {
     pub(super) db: &'a Db,
@@ -416,13 +416,14 @@ impl MockPublications<'_> {
     }
 
     /// A page of `org`'s pretend post groups, `limit` of them from the `page`th (1 the first),
-    /// the latest made first, of `status` when given (Publora's word), as list-posts answers.
+    /// of `status` when given (Publora's word), timed within `span` when given (both ends in;
+    /// one with no time left out, as Publora leaves it), as list-posts answers.
     pub async fn list(
         &self,
         org: &str,
         status: Option<&str>,
-        page: u32,
-        limit: u32,
+        (page, limit): (u32, u32),
+        span: Option<&Span>,
     ) -> worker::Result<(Vec<ListedPost>, Pagination)> {
         // One more than asked, to know whether another page follows; the scheduled soonest first
         // (their times, one fixed form, sort as text), as Publora lists them, any other the latest
@@ -437,6 +438,7 @@ impl MockPublications<'_> {
                 &format!(
                     "SELECT {MOCK} FROM mock_publications
                      WHERE org_id = ?1 AND (?2 IS NULL OR status = ?2)
+                       AND (?5 IS NULL OR scheduled_time BETWEEN ?5 AND ?6)
                      ORDER BY {order} LIMIT ?3 OFFSET ?4"
                 ),
                 &[
@@ -444,6 +446,8 @@ impl MockPublications<'_> {
                     optional(status),
                     D1Type::Integer((limit + 1) as i32),
                     D1Type::Integer(((page.max(1) - 1) * limit) as i32),
+                    optional(span.map(|span| span.from.as_str())),
+                    optional(span.map(|span| span.to.as_str())),
                 ],
             )?
             .all()

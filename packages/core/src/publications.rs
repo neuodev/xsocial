@@ -270,6 +270,16 @@ pub struct Schedule {
     pub at: i64,
 }
 
+/// The moments a list of publications keeps to, both ends in, in milliseconds since 1970, UTC:
+/// a calendar's weeks. In JSON: `{ "after": 1772323200000, "before": 1772928000000 }` (1 to 8
+/// March 2026).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Span {
+    pub after: i64,
+    pub before: i64,
+}
+
 /// How far ahead a publication must be scheduled at the least: a minute, so Publora never takes
 /// its time for one already past (it clamps such a time to its own clock).
 pub const SOONEST_MS: i64 = 60_000;

@@ -10,7 +10,7 @@ use rmcp::{Json, tool, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use xsocial_core::publications::{
-    NewPublication, Publication, PublicationChange, PublicationPage, Status, ms_of,
+    NewPublication, Publication, PublicationChange, PublicationPage, Span, Status, ms_of,
 };
 
 use super::{Removed, Server, message};
@@ -23,9 +23,43 @@ pub struct PublicationsArgs {
     /// `failed`.
     #[serde(default)]
     pub status: Option<Status>,
+    /// Only those going out (or gone out) on or after this moment, ISO 8601 with its offset:
+    /// "2026-10-26T00:00:00+03:00". Given with `before`, 62 days apart at most.
+    #[serde(default)]
+    pub after: Option<String>,
+    /// Only those going out (or gone out) on or before this moment, ISO 8601 with its offset.
+    #[serde(default)]
+    pub before: Option<String>,
     /// The previous page's `next`, for the page after it.
     #[serde(default)]
     pub cursor: Option<String>,
+}
+
+/// The span `after` and `before` give, read as moments; none when neither is given. Refused,
+/// with the form a moment takes, for one that isn't one, or one without the other.
+///
+/// | after                       | before                      | span                     |
+/// | --------------------------- | --------------------------- | ------------------------ |
+/// | none                        | none                        | none                     |
+/// | "2026-10-26T00:00:00+03:00" | "2026-11-02T00:00:00+03:00" | that week, as ms         |
+/// | "2026-10-26T00:00:00+03:00" | none                        | refused: give both       |
+/// | "next week"                 | "2026-11-02T00:00:00+03:00" | refused: not a time      |
+fn span_of(after: Option<&str>, before: Option<&str>) -> Result<Option<Span>, String> {
+    let moment = |written: &str| {
+        ms_of(written).ok_or_else(|| {
+            format!(
+                "{written} isn't a time: write it in ISO 8601 with its offset, like 2026-10-26T00:00:00+03:00"
+            )
+        })
+    };
+    match (after, before) {
+        (None, None) => Ok(None),
+        (Some(after), Some(before)) => Ok(Some(Span {
+            after: moment(after)?,
+            before: moment(before)?,
+        })),
+        _ => Err("give `after` and `before` together".to_string()),
+    }
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -75,15 +109,16 @@ pub struct ScheduleArgs {
 #[tool_router(router = publications_router, vis = "pub(super)")]
 impl Server {
     #[tool(
-        description = "A page of the org's publications (its posts in Publora: drafts, scheduled, published, failed), the latest made first: each its `id`, `status`, `content`, `channels` (as list_channels names them), `scheduledAt`, how many files it carries (`media`), and the `ideaId` and content `tags` it was drafted with. Keep to a `status`; page with `cursor` set to the previous page's `next`. get_publication reads one whole."
+        description = "A page of the org's publications (its posts in Publora: drafts, scheduled, published, failed), the latest made first (the scheduled, soonest first): each its `id`, `status`, `content`, `channels` (as list_channels names them), `scheduledAt`, how many files it carries (`media`), and the `ideaId` and content `tags` it was drafted with. Keep to a `status`, and to those timed between `after` and `before` (ISO 8601 with its offset, both given, 62 days apart at most: \"what goes out next week\"); page with `cursor` set to the previous page's `next`. get_publication reads one whole."
     )]
     async fn list_publications(
         &self,
         Parameters(args): Parameters<PublicationsArgs>,
     ) -> Result<Json<PublicationPage>, String> {
+        let span = span_of(args.after.as_deref(), args.before.as_deref())?;
         let page = self
             .state
-            .publications(args.status, args.cursor.as_deref())
+            .publications(args.status, span, args.cursor.as_deref())
             .await
             .map_err(message)?;
         Ok(Json(page))
@@ -240,5 +275,32 @@ impl Server {
             .await
             .map_err(message)?;
         Ok(Json(Removed { removed }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_a_span_of_moments_with_their_offsets() {
+        assert_eq!(span_of(None, None), Ok(None));
+        // 1 March 2026, 03:00 in UTC+3 is midnight UTC; a week on.
+        assert_eq!(
+            span_of(
+                Some("2026-03-01T03:00:00+03:00"),
+                Some("2026-03-08T00:00:00Z")
+            ),
+            Ok(Some(Span {
+                after: 1_772_323_200_000,
+                before: 1_772_928_000_000,
+            }))
+        );
+        assert!(span_of(Some("2026-03-01T00:00:00Z"), None).is_err());
+        assert!(
+            span_of(Some("next week"), Some("2026-03-08T00:00:00Z"))
+                .unwrap_err()
+                .contains("ISO 8601")
+        );
     }
 }

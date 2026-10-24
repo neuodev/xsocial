@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use xsocial_core::channels::Platform;
 use xsocial_core::publications::{
     MediumKind, NewPublication, Problem, Publication, PublicationChange, PublicationPage, Room,
-    Status, problems, room, when_problem,
+    Span, Status, problems, room, when_problem,
 };
 
 use super::{AppState, Error};
@@ -56,14 +56,19 @@ pub struct Checked {
 }
 
 impl AppState {
-    /// A page of the org's publications, the latest made first, of `status` when given, from the
-    /// page `from` names (the previous page's `next`).
+    /// A page of the org's publications, the latest made first (the scheduled, soonest first),
+    /// of `status` when given, timed within `span` when given (a calendar's weeks, 62 days at
+    /// most), from the page `from` names (the previous page's `next`).
     pub async fn publications(
         &self,
         status: Option<Status>,
+        span: Option<Span>,
         from: Option<&str>,
     ) -> Result<PublicationPage, Error> {
-        self.account.remote()?.publications(status, from).await
+        self.account
+            .remote()?
+            .publications(status, span, from)
+            .await
     }
 
     /// The org's publication `id`, whole: its text, channels, media, posts and what we know of
@@ -326,7 +331,7 @@ mod tests {
             .await
             .unwrap();
         assert!(without.media.is_empty());
-        let listed = app.publications(None, None).await.unwrap();
+        let listed = app.publications(None, None, None).await.unwrap();
         assert_eq!(listed.publications[0].id, draft.id);
 
         assert!(app.delete_publication(&draft.id).await.unwrap());

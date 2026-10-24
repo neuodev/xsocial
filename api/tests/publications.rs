@@ -446,7 +446,9 @@ fn sends_on_the_pretend_publora(test: &Test) {
     );
 }
 
-/// What is scheduled lists in the order it goes out, whatever order it was drafted in.
+/// What is scheduled lists in the order it goes out, whatever order it was drafted in; a span
+/// (a calendar's days) keeps to what goes out within it, and a span half given, backwards or
+/// too long is refused.
 fn lists_what_is_scheduled_soonest_first(test: &Test) {
     let jane = test.person("jane");
     let org = test.by(&jane).org("Acme");
@@ -468,19 +470,44 @@ fn lists_what_is_scheduled_soonest_first(test: &Test) {
     let later = draft("Friday's", now() + 3 * DAY);
     let sooner = draft("Tuesday's", now() + DAY);
 
-    let listed = test
-        .by(&jane)
-        .get(&format!("{publications}?status=scheduled"));
-    assert_eq!(
+    let ids = |path: &str| {
+        let listed = test.by(&jane).get(path);
+        assert_eq!(listed.status, StatusCode::OK, "{listed:?}");
         listed.body["publications"]
             .as_array()
             .unwrap()
             .iter()
             .map(|each| text(&each["id"]))
-            .collect::<Vec<_>>(),
-        [sooner, later],
-        "{listed:?}"
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        ids(&format!("{publications}?status=scheduled")),
+        [sooner.clone(), later.clone()]
     );
+
+    // A calendar's two days keep to what goes out within them.
+    let start = now();
+    assert_eq!(
+        ids(&format!(
+            "{publications}?status=scheduled&after={start}&before={}",
+            start + 2 * DAY
+        )),
+        [sooner]
+    );
+
+    // One end without the other, a span backwards, or one over 62 days: refused.
+    for asked in [
+        format!("after={start}"),
+        format!("after={}&before={start}", start + DAY),
+        format!("after={start}&before={}", start + 63 * DAY),
+    ] {
+        let refused = test.by(&jane).get(&format!("{publications}?{asked}"));
+        assert_eq!(
+            refused.status,
+            StatusCode::BAD_REQUEST,
+            "{asked}: {refused:?}"
+        );
+    }
 }
 
 fn main() {

@@ -6,7 +6,7 @@
 use reqwest::Method;
 use serde_json::{json, to_value};
 use xsocial_core::publications::{
-    NewPublication, Publication, PublicationChange, PublicationPage, Status,
+    NewPublication, Publication, PublicationChange, PublicationPage, Span, Status,
 };
 
 use crate::cloud::segment;
@@ -14,17 +14,21 @@ use crate::remote::{Remote, query};
 use crate::state::Error;
 
 impl Remote {
-    /// A page of the org's publications, the latest made first, of `status` when given, from
-    /// the page `from` names (the previous page's `next`).
+    /// A page of the org's publications, the latest made first (the scheduled, soonest first),
+    /// of `status` when given, timed within `span` when given (milliseconds, both ends in: a
+    /// calendar's weeks), from the page `from` names (the previous page's `next`).
     pub async fn publications(
         &self,
         status: Option<Status>,
+        span: Option<Span>,
         from: Option<&str>,
     ) -> Result<PublicationPage, Error> {
         self.get(&query(
             "/publications",
             &[
                 ("status", status.map(|status| status.as_str().to_string())),
+                ("after", span.map(|span| span.after.to_string())),
+                ("before", span.map(|span| span.before.to_string())),
                 ("from", from.map(str::to_string)),
             ],
         ))

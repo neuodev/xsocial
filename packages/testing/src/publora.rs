@@ -18,7 +18,7 @@
 //! | POST /api/v1/linkedin-comments         | `{ "comment": { "commentUrn": "urn:li:comment:(<post>,9002)" } }` |
 //! | POST /api/v1/create-post               | a draft `g<n>`, kept: `{ "postGroupId": "g1", "scheduledTime": null }` |
 //! | GET /api/v1/get-post/<id>              | the group, one post per channel; 404 for none             |
-//! | GET /api/v1/list-posts?page=&limit=&status=&sortBy= | the key's groups, the latest first (soonest first by `sortBy=scheduledTime`), with `pagination` |
+//! | GET /api/v1/list-posts?page=&limit=&status=&sortBy=&fromDate=&toDate= | the key's groups, the latest first (soonest first by `sortBy=scheduledTime`), timed within the dates when given, with `pagination` |
 //! | PUT /api/v1/update-post/<id>           | the parts given replaced, `status`/`scheduledTime` too; `publishNow` publishes it; 400 `POST_NOT_EDITABLE` for one published |
 //! | DELETE /api/v1/delete-post/<id>        | `{ "success": true }`; 404 for none                       |
 //! | POST /api/v1/get-upload-url            | a medium `m<n>` uploading, and where to put its bytes (here) |
@@ -220,6 +220,7 @@ fn reply(state: &State, method: &str, path: &str, key: &str, body: &Value) -> (u
             asked("status"),
             (asked("page"), asked("limit")),
             asked("sortBy").as_deref() == Some("scheduledTime"),
+            (asked("fromDate"), asked("toDate")),
         ),
         ("PUT", ["update-post", id]) => with_group(state, key, id, |group| update(group, body)),
         ("DELETE", ["delete-post", id]) => delete(state, key, id),
@@ -289,22 +290,36 @@ fn shown(group: &Value) -> Value {
     answer
 }
 
-/// The key's groups as list-posts answers: of `status` when asked, the latest made first (or
-/// soonest scheduled first, `by_time`), a page of `limit` (20 when not asked) from the `page`th.
+/// The key's groups as list-posts answers: of `status` when asked, timed between `from` and `to`
+/// when asked, the latest made first (or soonest scheduled first, `by_time`), a page of `limit`
+/// (20 when not asked) from the `page`th.
 fn list(
     state: &State,
     key: &str,
     status: Option<String>,
     (page, limit): (Option<String>, Option<String>),
     by_time: bool,
+    (from, to): (Option<String>, Option<String>),
 ) -> (u16, Value) {
     let page: usize = page.and_then(|page| page.parse().ok()).unwrap_or(1).max(1);
     let limit: usize = limit.and_then(|limit| limit.parse().ok()).unwrap_or(20);
     let groups = state.groups.lock().expect("the groups are readable");
+    // Within `fromDate` and `toDate` when asked, both ends in, compared as written (ISO 8601 in
+    // one form sorts as time does); a group with no time left out, as Publora leaves it.
+    let within = |group: &Value| {
+        if from.is_none() && to.is_none() {
+            return true;
+        }
+        let Some(time) = group["scheduledTime"].as_str() else {
+            return false;
+        };
+        from.as_deref().is_none_or(|from| time >= from) && to.as_deref().is_none_or(|to| time <= to)
+    };
     let mut kept: Vec<&Value> = groups
         .iter()
         .filter(|(with, group)| {
             with == key
+                && within(group)
                 && status
                     .as_ref()
                     .is_none_or(|status| group["status"] == *status)

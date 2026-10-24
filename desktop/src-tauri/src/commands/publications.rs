@@ -6,22 +6,24 @@ use std::sync::Arc;
 
 use tauri::State;
 use xsocial_core::publications::{
-    NewPublication, Publication, PublicationChange, PublicationPage, Status,
+    NewPublication, Publication, PublicationChange, PublicationPage, Span, Status,
 };
 
 use super::Result;
 use crate::state::AppState;
 use crate::state::publications::{Checked, ToCheck};
 
-/// A page of the org's publications, the latest made first, of `status` when given, from the
-/// page `from` names.
+/// A page of the org's publications, the latest made first (the scheduled, soonest first), of
+/// `status` when given, timed within `span` when given (a calendar's weeks), from the page
+/// `from` names.
 #[tauri::command]
 pub async fn publications(
     state: State<'_, Arc<AppState>>,
     status: Option<Status>,
+    span: Option<Span>,
     from: Option<String>,
 ) -> Result<PublicationPage> {
-    state.publications(status, from.as_deref()).await
+    state.publications(status, span, from.as_deref()).await
 }
 
 /// One publication, whole.
