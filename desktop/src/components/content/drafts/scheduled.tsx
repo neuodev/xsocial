@@ -1,4 +1,5 @@
-import { Chip, EmptyState, More, Skeleton } from "@xsocial/ui";
+import { EmptyState, ModeButton, More, Skeleton } from "@xsocial/ui";
+import { CalendarDays, List as ListIcon } from "lucide-react";
 import { useState } from "react";
 import { z } from "zod";
 
@@ -28,8 +29,8 @@ import { useRemembered } from "@/hooks/remembered";
 //
 // It opens on the post's page in the list's place, "Scheduled" in the bar going back.
 //
-// It shows as a list or as a calendar (calendar.tsx), as the bar's switch says, kept across
-// launches.
+// It shows as a list or as a calendar (calendar.tsx), as the bar's two icons say, (☰) (🗓), the
+// one shown filled, kept across launches.
 export function Scheduled() {
 	const [opened, setOpened] = useState<Opening | null>(null);
 	const [shape, setShape] = useRemembered<Shape>("scheduled-shape", ShapeSchema, "list");
@@ -41,9 +42,17 @@ export function Scheduled() {
 		<>
 			<BarActions>
 				<nav aria-label="Show as" className="flex items-center gap-1">
-					<Chip label="List" active={shape === "list"} onClick={() => setShape("list")} />
-					<Chip
+					<ModeButton
+						label="List"
+						hint="By day, soonest first"
+						icon={<ListIcon aria-hidden="true" />}
+						active={shape === "list"}
+						onClick={() => setShape("list")}
+					/>
+					<ModeButton
 						label="Calendar"
+						hint="By week or month, dragged to another day to reschedule"
+						icon={<CalendarDays aria-hidden="true" />}
 						active={shape === "calendar"}
 						onClick={() => setShape("calendar")}
 					/>

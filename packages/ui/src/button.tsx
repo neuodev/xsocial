@@ -151,3 +151,20 @@ export function IconButton({
 		</Tooltip>
 	);
 }
+
+// One of a few icon buttons switching between views of the same thing (Write and Preview, List
+// and Calendar), filled while its view is the one shown; each named in its tooltip.
+//
+//   (✎) (👁)        ← Write shown
+export function ModeButton({
+	active,
+	...props
+}: Omit<IconProps, "aria-pressed" | "className"> & { active: boolean }) {
+	return (
+		<IconButton
+			aria-pressed={active}
+			className="aria-pressed:bg-hairline aria-pressed:text-ink"
+			{...props}
+		/>
+	);
+}

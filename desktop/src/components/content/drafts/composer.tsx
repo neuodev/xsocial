@@ -1,4 +1,4 @@
-import { GrowingText, IconButton, Skeleton, Tooltip } from "@xsocial/ui";
+import { GrowingText, IconButton, ModeButton, Skeleton, Tooltip } from "@xsocial/ui";
 import { Check, Eye, LoaderCircle, PenLine, Trash2, TriangleAlert } from "lucide-react";
 import { type ReactElement, useState } from "react";
 
@@ -358,32 +358,6 @@ function StandingIcon({ says, icon }: { says: string; icon: ReactElement }) {
 				<span className="sr-only">{says}</span>
 			</span>
 		</Tooltip>
-	);
-}
-
-// Write or Preview, as an icon in the bar, filled while it is what the page shows.
-function ModeButton({
-	label,
-	hint,
-	icon,
-	active,
-	onClick,
-}: {
-	label: string;
-	hint?: string;
-	icon: ReactElement;
-	active: boolean;
-	onClick: () => void;
-}) {
-	return (
-		<IconButton
-			label={label}
-			hint={hint}
-			icon={icon}
-			aria-pressed={active}
-			onClick={onClick}
-			className="aria-pressed:bg-hairline aria-pressed:text-ink"
-		/>
 	);
 }
 

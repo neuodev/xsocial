@@ -1,4 +1,4 @@
-import { GrowingText } from "@xsocial/ui";
+import { GrowingText, Tooltip } from "@xsocial/ui";
 import type { ReactNode } from "react";
 
 import type { Channel, ContentTag, Publication, PublicationStatus } from "@/api";
@@ -6,12 +6,14 @@ import { ChannelPicker } from "@/components/content/drafts/channels";
 import { Files } from "@/components/content/drafts/files";
 import type { Draft } from "@/components/content/drafts/saving";
 import { TagLabel, TagMenu } from "@/components/content/tags";
+import { ahead, date } from "@/format";
 import type { Loaded } from "@/hooks/command";
 
 // A draft's properties, in a column along the page's right edge, as a blog editor lays out a
 // post's: each under its name, small and grey, written where it shows and saved with the draft.
 //
 //   Status          ● Draft      (● Scheduled, ● Published, as it goes)
+//   Goes out        tomorrow     ← while scheduled; the date and time in its tooltip
 //
 //   Channels
 //   (JM) Jane Mock   LinkedIn  ✓
@@ -42,9 +44,11 @@ export function Properties({
 	return (
 		<aside aria-label="Its properties" className="w-80 shrink-0 border-hairline border-s">
 			<div className="sticky top-0 flex flex-col gap-7 px-4 py-6">
-				<div className="flex h-8 items-center gap-2 px-2">
-					<span className="w-24 shrink-0 text-body-sm text-mute">Status</span>
-					<StatusOf draft={draft} />
+				<div className="flex flex-col gap-1">
+					<Row name="Status">
+						<StatusOf draft={draft} />
+					</Row>
+					<GoesOut saved={draft.saved} />
 				</div>
 				<Section name="Channels">
 					<ChannelPicker
@@ -91,6 +95,34 @@ function StatusOf({ draft }: { draft: Draft }) {
 			<span aria-hidden="true" className={`size-2 rounded-full ${STATUS_DOTS[status]}`} />
 			{STATUS_NAMES[status]}
 		</span>
+	);
+}
+
+// When a scheduled post goes out, under its status, from now (format.ts, `ahead`), the exact
+// date and time in its tooltip; nothing for one that isn't scheduled.
+//
+//   Goes out        tomorrow      ← hovered: Oct 25, 2026, 9:00 AM
+function GoesOut({ saved }: { saved: Publication | null }) {
+	if (saved === null || saved.status !== "scheduled" || saved.scheduledAt === null) return null;
+	const at = saved.scheduledAt;
+	return (
+		<Row name="Goes out">
+			<Tooltip label={date(at)}>
+				<time dateTime={new Date(at).toISOString()} className="text-body-md text-ink">
+					{ahead(at, Date.now())}
+				</time>
+			</Tooltip>
+		</Row>
+	);
+}
+
+// A one-line property: its name in a fixed column, its value beside it.
+function Row({ name, children }: { name: string; children: ReactNode }) {
+	return (
+		<div className="flex h-8 items-center gap-2 px-2">
+			<span className="w-24 shrink-0 text-body-sm text-mute">{name}</span>
+			{children}
+		</div>
 	);
 }
 

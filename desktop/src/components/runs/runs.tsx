@@ -87,8 +87,8 @@ function openRun(runs: Loaded<Pages<Run>>, open: string | null): Run | null {
 	return found;
 }
 
-// Starts a run now, billed to the Apify account; a toast says why when it cannot (no token, no
-// leads). During a run, a pulsing blue dot that can't be pressed, saying since when.
+// Starts a run now, billed to the Apify account, the page's one main action, so the primary
+// circle; a toast says why when it cannot (no token, no leads). During a run, a pulsing blue dot that can't be pressed, saying since when.
 function RunNow({ status }: { status: Loaded<Status> }) {
 	const running = runningSince(status);
 	if (running !== null) {
@@ -105,6 +105,7 @@ function RunNow({ status }: { status: Loaded<Status> }) {
 		<IconButton
 			label="Run now"
 			hint={standing(status)}
+			tone="primary"
 			icon={<Play aria-hidden="true" />}
 			onClick={() => attempt(api.runNow)}
 		/>

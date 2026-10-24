@@ -1,8 +1,9 @@
-import { More, Skeleton } from "@xsocial/ui";
+import { EmptyState, More, Skeleton } from "@xsocial/ui";
 import type { ReactNode } from "react";
 
 import { api, type FeedQuery, type Importance, type Lead, type Status } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
+import { CoffeeArt } from "@/components/content/art";
 import { ActivityCard } from "@/components/feed/activity";
 import {
 	FIRST_KEPT,
@@ -83,11 +84,14 @@ function Body({ narrowed }: { narrowed: Narrowed }) {
 
 // A page of cards, scrolling on its own under the filters, at the width a post reads well at:
 // 42rem (672px), the inbox's activity open's, narrower than a screen's page (56rem), whose lines
-// of text grow too long to follow.
+// of text grow too long to follow. At least as tall as what it scrolls in, so an empty state
+// stands in its middle.
 function Scrolling({ children }: { children: ReactNode }) {
 	return (
 		<div className="min-h-0 flex-1 overflow-y-auto">
-			<div className="mx-auto flex w-full max-w-2xl flex-col gap-4 px-6 py-8">{children}</div>
+			<div className="mx-auto flex min-h-full w-full max-w-2xl flex-col gap-4 px-6 py-8">
+				{children}
+			</div>
 		</div>
 	);
 }
@@ -190,19 +194,24 @@ function Feed({ query }: { query: FeedQuery }) {
 	);
 }
 
-// Nothing in the feed, at any level or at the one open.
+// Nothing in the feed, at any level or at the one open: the coffee on its tile, in the middle of
+// the rest of the panel.
 function Empty({ importance }: { importance: Importance | null }) {
 	if (importance !== null) {
 		return (
-			<p className="py-12 text-center text-body-md text-mute">
-				Nothing of {importance} importance here.
-			</p>
+			<EmptyState
+				art={<CoffeeArt />}
+				title="Nothing here"
+				text={`Nothing of ${importance} importance in the feed.`}
+			/>
 		);
 	}
 	return (
-		<p className="py-12 text-center text-body-md text-mute">
-			Nothing yet. Activity shows up here after the next run.
-		</p>
+		<EmptyState
+			art={<CoffeeArt />}
+			title="Nothing yet"
+			text="Your leads' posts, comments and reactions show up here after the next run."
+		/>
 	);
 }
 

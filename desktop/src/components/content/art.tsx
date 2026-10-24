@@ -1,17 +1,18 @@
 import type { ReactNode } from "react";
 
 // Empty states' art drawn on an app's tile, a dashed tile behind it as where the next one will
-// go: Channels' broadcast glyph, the scheduled's clock. Drawn in the panel's own colours (DESIGN.md's
-// tokens, never hex), so it reads in light and dark alike, every line standing clear of the
-// panel, brighter toward the glyph's middle, where the eye lands:
+// go: Channels' broadcast glyph, the scheduled's clock, Activity's coffee. Drawn in the panel's
+// own colours (DESIGN.md's tokens, never hex), so it reads in light and dark alike, every line
+// standing clear of the panel, brighter toward the glyph's middle, where the eye lands:
 //
 // | part                          | token                | dark on #111111   | light on #ffffff  |
 // | ----------------------------- | -------------------- | ----------------- | ----------------- |
 // | dashed back tile              | faint                | #6e6e6e           | #a1a1a1           |
 // | front tile                    | mute edge, soft fill | #8f8f8f, #1f1f1f  | #8f8f8f, #f2f2f2  |
 // | outer waves; the clock's face | body                 | #a1a1a1           | #4d4d4d           |
-// | the clock's hour ticks        | mute                 | #8f8f8f           | #8f8f8f           |
-// | inner waves, dot; the hands   | ink                  | #ededed           | #171717           |
+// | the clock's hour ticks; steam | mute                 | #8f8f8f           | #8f8f8f           |
+// | inner waves, dot; the hands;  | ink                  | #ededed           | #171717           |
+// | the cup and its handle        |                      |                   |                   |
 //
 // Never the hairline: #2e2e2e on #111111 all but disappears.
 
@@ -35,6 +36,18 @@ export function ClockArt() {
 			<circle cx="70" cy="60" r="17" className="stroke-body" />
 			<path d="M70,47 L70,49 M83,60 L81,60 M70,73 L70,71 M57,60 L59,60" className="stroke-mute" />
 			<path d="M70,51 L70,60 L77,64" strokeWidth="2" className="stroke-ink" />
+		</Tile>
+	);
+}
+
+// The empty states' art of Activity (To review, Snoozed, Writing, the Feed: nothing to do, a
+// break): the tile with a cup of coffee, its handle on the right, steam rising from it.
+export function CoffeeArt() {
+	return (
+		<Tile>
+			<path d="M55,54 L81,54 L79,73 Q78,78 73,78 L63,78 Q58,78 57,73 Z" className="stroke-ink" />
+			<path d="M81,58 Q89,58 88,65 Q87,70 80,70" className="stroke-ink" />
+			<path d="M63,47 Q60,43 64,39 M72,47 Q69,43 73,39" className="stroke-mute" />
 		</Tile>
 	);
 }

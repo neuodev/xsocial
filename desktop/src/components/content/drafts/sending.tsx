@@ -1,8 +1,7 @@
-import { Button, WhenPicker } from "@xsocial/ui";
-import { Send } from "lucide-react";
+import { IconButton, WhenPicker } from "@xsocial/ui";
+import { CalendarClock, CalendarOff, Send } from "lucide-react";
 
 import type { Draft, Sending } from "@/components/content/drafts/saving";
-import { date } from "@/format";
 
 // The draft page's one primary action, at the bar's end, by where the post stands:
 //
@@ -10,8 +9,12 @@ import { date } from "@/format";
 // | ---------------------- | ------------------------------------------------------------- |
 // | a draft                | (Schedule ▾): a moment to send it at, or Publish now           |
 // | not made yet           | the same, pressed once it has text and a channel              |
-// | scheduled              | Goes out Oct 27, 2026, 9:00 AM  (Back to draft) (Reschedule ▾) |
+// | scheduled              | (⊘) (🗓▾)                                                      |
 // | out, going out, failed | nothing: it can't be sent again                               |
+//
+// Scheduled, its two are icons, as the bar's others (Write, Preview, Delete), each named in its
+// tooltip: Back to draft (a calendar struck out), and Reschedule (a calendar with a clock), the
+// primary circle, opening the picker. When it goes out is a property (properties.tsx).
 //
 // Publish now goes back to where the page came from once Publora has it: the post is out.
 export function SendActions({ draft, onBack }: { draft: Draft; onBack: () => void }) {
@@ -26,12 +29,16 @@ export function SendActions({ draft, onBack }: { draft: Draft; onBack: () => voi
 	if (saved !== null && saved.status === "scheduled" && saved.scheduledAt !== null) {
 		return (
 			<>
-				<span className="text-body-sm text-faint">Goes out {date(saved.scheduledAt)}</span>
-				<Button variant="ghost" onClick={() => send("draft")}>
-					Back to draft
-				</Button>
+				<IconButton
+					label="Back to draft"
+					hint="Takes it off the schedule; it stays here as a draft."
+					icon={<CalendarOff aria-hidden="true" />}
+					onClick={() => send("draft")}
+				/>
 				<WhenPicker
 					label="Reschedule"
+					hint="Pick another moment, or publish it now."
+					icon={<CalendarClock aria-hidden="true" />}
 					at={saved.scheduledAt}
 					now={Date.now()}
 					onPick={(at) => send({ at })}

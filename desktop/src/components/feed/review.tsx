@@ -1,4 +1,4 @@
-import { CircleCheck } from "lucide-react";
+import { EmptyState } from "@xsocial/ui";
 import type { ReactNode } from "react";
 
 import {
@@ -9,6 +9,7 @@ import {
 	type Schedule,
 } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
+import { CoffeeArt } from "@/components/content/art";
 import { ActivityBody } from "@/components/feed/activity";
 import { Composer } from "@/components/feed/composer";
 import { Engaged } from "@/components/feed/engaged";
@@ -91,15 +92,10 @@ function Empty({ importance }: { importance: Importance | null }) {
 	);
 }
 
-// A quiet empty page, Linear's inbox zero: a check, a title, a line.
+// An empty page, Linear's inbox zero: the coffee on its tile, a title, a line, in the middle of
+// the rest of the panel.
 function Quiet({ title, text }: { title: string; text: string }) {
-	return (
-		<div className="flex flex-1 flex-col items-center justify-center gap-1 px-6 pb-16 text-center">
-			<CircleCheck aria-hidden="true" className="mb-2 size-6 text-faint" />
-			<p className="text-label-sm text-ink">{title}</p>
-			<p className="max-w-sm text-body-sm text-mute">{text}</p>
-		</div>
-	);
+	return <EmptyState art={<CoffeeArt />} title={title} text={text} />;
 }
 
 // The activity open, read top to bottom, each part separated by a hairline:

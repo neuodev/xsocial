@@ -16,7 +16,7 @@ export { AgentIcon, AgentPanel, type AgentState, CLOSED } from "@/agent/panel";
 export { type AgentSource, type Loaded, type Mention, useLoad } from "@/agent/source";
 export { Avatar } from "@/avatar";
 export { Bars, type Column } from "@/bars";
-export { Button, IconButton } from "@/button";
+export { Button, IconButton, ModeButton } from "@/button";
 export { Calendar, type CalendarDay } from "@/calendar";
 export { Chart, type Series } from "@/chart";
 export { Chip } from "@/chip";

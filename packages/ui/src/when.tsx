@@ -2,8 +2,9 @@ import { Popover as Base } from "@base-ui/react/popover";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
-import { Button } from "@/button";
+import { Button, iconButton } from "@/button";
 import { dayOf, momentOf, monthOf, type Quick, quickOf, shifted, timeOf, weeksOf } from "@/moments";
+import { Tooltip } from "@/tooltip";
 
 // How soon a moment may be picked at the least: a minute ahead, as Xsocial schedules no sooner.
 const SOONEST_MS = 60_000;
@@ -37,8 +38,13 @@ const quickWhen = new Intl.DateTimeFormat(undefined, {
 //   │ ──────────────────────────────── │
 //   │ children                         │
 //   └──────────────────────────────────┘
+//
+// Given an `icon`, the button is the primary icon button instead, its label and `hint` in its
+// tooltip: (🗓) for Reschedule, in a bar of icons.
 export function WhenPicker({
 	label,
+	hint,
+	icon,
 	at,
 	now,
 	onPick,
@@ -47,6 +53,9 @@ export function WhenPicker({
 }: {
 	// The button's and the pick's words: "Schedule", "Reschedule".
 	label: string;
+	// What it does, under the label in an icon's tooltip: "Pick another moment, or publish now."
+	hint?: string;
+	icon?: ReactNode;
 	// The moment already picked, the picker opening on it; null for none, opening on tomorrow.
 	at: number | null;
 	// The time now, which no pick may come before.
@@ -62,9 +71,7 @@ export function WhenPicker({
 	};
 	return (
 		<Base.Root open={open} onOpenChange={(next) => setOpen(next)}>
-			<Base.Trigger disabled={disabled} render={<Button variant="primary" disabled={disabled} />}>
-				{label}
-			</Base.Trigger>
+			<Trigger label={label} hint={hint} icon={icon} disabled={disabled} />
 			<Base.Portal>
 				<Base.Positioner align="end" sideOffset={6} className="z-50 outline-none">
 					<Base.Popup
@@ -78,6 +85,40 @@ export function WhenPicker({
 				</Base.Positioner>
 			</Base.Portal>
 		</Base.Root>
+	);
+}
+
+// The button opening the picker: the primary pill with its label, or the primary icon button
+// with the label in its tooltip. The tooltip's trigger renders the popover's, so one button
+// both shows the tooltip on hover and opens the picker on a press.
+function Trigger({
+	label,
+	hint,
+	icon,
+	disabled,
+}: {
+	label: string;
+	hint: string | undefined;
+	icon: ReactNode;
+	disabled: boolean;
+}) {
+	if (icon === undefined) {
+		return (
+			<Base.Trigger disabled={disabled} render={<Button variant="primary" disabled={disabled} />}>
+				{label}
+			</Base.Trigger>
+		);
+	}
+	return (
+		<Tooltip label={label} hint={hint}>
+			<Base.Trigger
+				aria-label={label}
+				disabled={disabled}
+				className={iconButton({ tone: "primary" })}
+			>
+				{icon}
+			</Base.Trigger>
+		</Tooltip>
 	);
 }
 
