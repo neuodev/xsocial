@@ -28,6 +28,7 @@ pub mod runs;
 pub mod schedules;
 pub mod scrapes;
 pub mod settings;
+pub mod strategy;
 pub mod tags;
 
 /// The crates `text_enum!` writes its impls with, reached through this crate

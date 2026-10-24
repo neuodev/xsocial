@@ -86,10 +86,10 @@ its pillar (§8), so Insights can compare the real mix with the shares.
 
 ### 4.4 Voice
 
-- `traits` (2–4): each a `trait`, its `notThat` and an `example`. "Plain-spoken, not blunt":
+- `traits` (up to 4): each what it `is`, `isNot`, and an `example`. "Plain-spoken, not blunt":
   "The fine is EGP 10,000. Here's how to avoid it." rather than "You're doing payroll wrong."
-- `tone`: four scales from −2 to +2 (NN/g): serious ↔ funny, formal ↔ casual, respectful ↔
-  irreverent, matter-of-fact ↔ enthusiastic. Ledgerly: +1, 0, +1, +1. `pointOfView`: `we`.
+- `tone`: four scales from −2 to +2 (NN/g): `serious` (− funny), `formal` (− casual),
+  `respectful` (− irreverent), `matterOfFact` (− enthusiastic). Ledgerly: +1, 0, +1, +1.
 - `situations`: how the tone shifts. "On an outage: own it first; no jokes."
 
 ### 4.5 Style
@@ -98,9 +98,10 @@ its pillar (§8), so Insights can compare the real mix with the shares.
   Egyptian names of payroll items." Comments still answer in the post's language.
 - `prefer` (a term, and what it replaces: "customers", not "users"); `avoid` (words and
   phrases: "game-changer", "revolutionize", "delve").
-- `emoji` (`never`, `sparing`: 2 at most, `free`); `hashtags` (how many at most, the org's own
-  first); `links` (`in-post`, `first-comment`, `never`); `mentions` (allowed or not).
-- `length` per task (a comment 400 characters, today's `isShort`; a post 1,300); `spelling`
+- `emoji` (`never`, `mirror`: only where what it answers has some, `sparing`: 2 at most,
+  `free`); `mentions` (allowed or not); a post's `hashtags` (how many at most, `ownHashtags`
+  first) and `links` (`in-post`, `first-comment`, `never`): a comment never has either.
+- `length` (a `comment`, 400 characters by default, today's `isShort`; a `post`); `spelling`
   (`us`, `uk`); `formatting` (short paragraphs, lists, no Unicode bold).
 
 ### 4.6 Examples, goals, channels
@@ -118,8 +119,8 @@ its pillar (§8), so Insights can compare the real mix with the shares.
 | `role`, `expertise` (up to 5) | "Head of Payroll Compliance"; "Egyptian labour law", "social insurance" |
 | `facts` | What may be said about them, with its source in their knowledge: "12 years at PwC Cairo" |
 | `goals` | Why they post: `thought-leadership`, `hiring`, `sales`, `community` |
-| `pillars` | The org's pillars they speak to, and their own ("Running payroll with twins at home"), with their shares |
-| `voice` | Their own traits (up to 3, as in §4.4), their tone, `pointOfView` `i` |
+| `orgPillars`, `pillars` | The org's pillars they speak to, and their own ("Running payroll with twins at home"), with their shares |
+| `voice` | Their own traits (up to 3, as in §4.4), their tone |
 | `style` | Words they prefer and avoid, added to the org's; their emoji, hashtags and links where the org's leave them open; their dialect |
 | `examples` | Their best posts and comments, as refs, each saying why |
 | `instructions` | Anything else, in free text, like today's field (10,000 characters) |
@@ -143,7 +144,8 @@ set. Its merge rules, each tested:
   their own → Ledgerly's +1, 0, +1, +1).
 - **Pillars,** on `member-post`: the member's (the org's they chose, and their own); none chosen
   → the org's.
-- **Anything empty on both sides** is left out, and the app's defaults hold.
+- **Anything empty on both sides** is left out, and the task's defaults hold (`defaults`:
+  today's rules for comments).
 
 The desktop's `strategy.rs` renders it as prompt sections (`section!`) in precedence order, in
 place of `knowledge::Instructions` in `engagement.rs`, `assistant.rs` and the composer (content
@@ -163,9 +165,10 @@ API too, so a draft from any agent shows what it misses. Refusing to send one is
 
 ## 8. Checks and provenance
 
-`xsocial_core::strategy::lint(text, brief, platform)` is pure and runs the same in the API, on
-the desktop and in the composer as you type. Each finding has a kind (`avoided-word`,
-`too-long`, `too-many-hashtags`, `emoji`, `link`, `mention`) and where it is in the text.
+`xsocial_core::strategy::lint(text, brief)` is pure and runs the same in the API, on the
+desktop and in the composer as you type; the platforms' limits stay `publications::problems`'.
+Each finding has a kind (`avoided-word`, `preferred-term`, `too-long`, `too-many-hashtags`,
+`emoji`, `link`, `mention`) and where it is in the text, in characters.
 Checked against Ledgerly's, "Ledgerly is a game-changer 🚀 #payroll #hr #egypt #startups"
 gives `avoided-word` "game-changer" at characters 14–26 and `too-many-hashtags`, 4 > 3; its one
 emoji passes under `sparing`. Matching ignores case and works on whole words. Arabic is
