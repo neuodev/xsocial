@@ -2,6 +2,7 @@
    the Geist fonts, Tailwind, DESIGN.md's tokens and dark theme, and the base styles. */
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
+@import "@fontsource-variable/noto-sans-arabic";
 @import "tailwindcss";
 
 /* Tailwind writes only the classes it finds in the files it scans. An app's own sources are
@@ -36,8 +37,13 @@
 	   ink-based veil turns near-white in dark mode and washes the window out instead). */
 	--color-scrim: rgba(10, 10, 10, 0.35);
 
-	--font-sans: "Geist Variable", Arial, sans-serif;
-	--font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+	/* Geist has no Arabic: the browser takes each letter from the first font that has it, so
+	   Arabic comes from Noto Sans Arabic, a sans of Geist's plain shapes and weights, and never
+	   from the system's serif naskh. Its file loads only once a page shows Arabic. */
+	--font-sans: "Geist Variable", "Noto Sans Arabic Variable", Arial, sans-serif;
+	--font-mono:
+		"Geist Mono Variable", "Noto Sans Arabic Variable", ui-monospace, SFMono-Regular, Menlo,
+		monospace;
 
 	--radius-*: initial;
 	--radius-sm: 6px;
