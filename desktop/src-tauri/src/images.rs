@@ -129,7 +129,7 @@ async fn download(client: &reqwest::Client, url: &str) -> Option<Picture> {
 /// | `image/jpeg`                | `image/jpeg` |
 /// | `image/PNG; charset=binary` | `image/png`  |
 /// | `image/svg+xml`, `text/html`| none         |
-fn media_type(content_type: &str) -> Option<&'static str> {
+pub fn media_type(content_type: &str) -> Option<&'static str> {
     let essence = content_type.split(';').next()?.trim().to_ascii_lowercase();
     ["image/jpeg", "image/png", "image/gif", "image/webp"]
         .into_iter()

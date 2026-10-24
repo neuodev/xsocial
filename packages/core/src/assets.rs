@@ -186,6 +186,50 @@ fn given<'de, D: serde::Deserializer<'de>>(
     Option::<String>::deserialize(deserializer).map(Some)
 }
 
+/// The MIME type of a file named `name`, by its extension, whatever its case: what a file picked
+/// or dropped from disk is sent as. One this doesn't know is `application/octet-stream`, a file.
+///
+/// | name               | type                         |
+/// | ------------------ | ---------------------------- |
+/// | `team.PNG`         | `image/png`                  |
+/// | `demo.mov`         | `video/quicktime`            |
+/// | `deck.pdf`         | `application/pdf`            |
+/// | `notes`, `a.xyz`   | `application/octet-stream`   |
+pub fn mime_of(name: &str) -> &'static str {
+    let extension = name
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase())
+        .unwrap_or_default();
+    match extension.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "heic" => "image/heic",
+        "svg" => "image/svg+xml",
+        "mp4" | "m4v" => "video/mp4",
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "pdf" => "application/pdf",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "ppt" => "application/vnd.ms-powerpoint",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "xls" => "application/vnd.ms-excel",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "key" => "application/vnd.apple.keynote",
+        "csv" => "text/csv",
+        "txt" => "text/plain",
+        "md" => "text/markdown",
+        "json" => "application/json",
+        "zip" => "application/zip",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        _ => "application/octet-stream",
+    }
+}
+
 /// The id of the asset an idea's markdown embeds, from its `asset:<id>` address; `None` for any
 /// other address.
 ///
@@ -208,6 +252,16 @@ mod tests {
         assert_eq!(Kind::of("Video/MP4"), Kind::Video);
         assert_eq!(Kind::of("application/pdf"), Kind::File);
         assert_eq!(Kind::of(""), Kind::File);
+    }
+
+    #[test]
+    fn knows_a_files_type_by_its_extension() {
+        assert_eq!(mime_of("team.PNG"), "image/png");
+        assert_eq!(mime_of("demo.mov"), "video/quicktime");
+        assert_eq!(mime_of("deck.pdf"), "application/pdf");
+        assert_eq!(mime_of("notes"), "application/octet-stream");
+        assert_eq!(mime_of("a.xyz"), "application/octet-stream");
+        assert_eq!(Kind::of(mime_of("clip.webm")), Kind::Video);
     }
 
     #[test]

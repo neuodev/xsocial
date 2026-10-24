@@ -27,6 +27,19 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 /// connection.
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(180);
 
+/// How long a file's upload or download may take: up to 100 MB over a slow connection.
+const FILE_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// A file as the API gave it ([`Cloud::file`]): whole (200), or the part asked (206, its
+/// `Content-Range` saying which: "bytes 0-1023/48213").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fetched {
+    pub status: u16,
+    pub mime: Option<String>,
+    pub content_range: Option<String>,
+    pub bytes: Vec<u8>,
+}
+
 /// The API.
 pub struct Cloud {
     http: reqwest::Client,
@@ -535,6 +548,85 @@ impl Cloud {
         body: Option<Value>,
     ) -> Result<(), Refused> {
         self.done(method, path, token, body).await
+    }
+
+    /// Posts a file's `bytes` of type `mime` to `path`, signed in with `token`, and reads the
+    /// answer's JSON as `T`: an asset's upload (`POST /v1/orgs/<org>/assets?…`). Given up on
+    /// after [`FILE_TIMEOUT`], room for 100 MB over a slow connection.
+    pub async fn upload<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        token: &str,
+        mime: &str,
+        bytes: Vec<u8>,
+    ) -> Result<T, Refused> {
+        let request = self
+            .http
+            .post(format!("{}{path}", self.base))
+            .timeout(FILE_TIMEOUT)
+            .bearer_auth(token)
+            .header(reqwest::header::CONTENT_TYPE, mime)
+            .body(bytes);
+        let response = request.send().await.map_err(|error| {
+            unavailable(format!(
+                "Xsocial couldn't reach its server ({error}). Check your connection."
+            ))
+        })?;
+        let status = response.status();
+        let text = response
+            .text()
+            .await
+            .map_err(|error| unavailable(format!("the server's answer was cut short ({error})")))?;
+        if status.is_client_error() || status.is_server_error() {
+            return Err(refused(status, &text));
+        }
+        read(status, &text)
+    }
+
+    /// Gets the file at `path`, signed in with `token`: whole, or only the bytes `range` asks
+    /// (`"bytes=0-1023"`, as a video player asks), given up on after [`FILE_TIMEOUT`].
+    pub async fn file(
+        &self,
+        path: &str,
+        token: &str,
+        range: Option<&str>,
+    ) -> Result<Fetched, Refused> {
+        let mut request = self
+            .http
+            .get(format!("{}{path}", self.base))
+            .timeout(FILE_TIMEOUT)
+            .bearer_auth(token);
+        if let Some(range) = range {
+            request = request.header(reqwest::header::RANGE, range);
+        }
+        let response = request.send().await.map_err(|error| {
+            unavailable(format!(
+                "Xsocial couldn't reach its server ({error}). Check your connection."
+            ))
+        })?;
+        let status = response.status();
+        let header = |name: reqwest::header::HeaderName| {
+            response
+                .headers()
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_string)
+        };
+        let mime = header(reqwest::header::CONTENT_TYPE);
+        let content_range = header(reqwest::header::CONTENT_RANGE);
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|error| unavailable(format!("the file was cut short ({error})")))?;
+        if status.is_client_error() || status.is_server_error() {
+            return Err(refused(status, &String::from_utf8_lossy(&bytes)));
+        }
+        Ok(Fetched {
+            status: status.as_u16(),
+            mime,
+            content_range,
+            bytes: bytes.to_vec(),
+        })
     }
 
     /// Calls `method path`, signed in with `token` if given, with `body` as JSON if given, and

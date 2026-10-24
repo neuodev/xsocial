@@ -9,6 +9,7 @@
 //! window then shows the user signed out.
 
 pub mod analytics;
+pub mod assets;
 pub mod channels;
 pub mod chats;
 pub mod collection;

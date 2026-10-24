@@ -7,8 +7,9 @@
 //!
 //! The tools are thin wrappers over `AppState` (src/state.rs), shared with the window, so what
 //! Claude changes shows in the window at once. The content's tools (ideas, their groups, content
-//! tags) are in mcp/content.rs.
+//! tags) are in mcp/content.rs, the library's (assets) in mcp/assets.rs.
 
+mod assets;
 mod content;
 
 use std::sync::Arc;
@@ -144,6 +145,7 @@ const BACK_UP_FIRST: &str = "Xsocial is moving this computer's data to the cloud
 /// | ------------------ | ----------------------------------------------------------- |
 /// | `tool_router()`    | the app's: leads, runs, proposals, settings, …              |
 /// | `content_router()` | the content's: ideas, their groups, content tags (mcp/content.rs) |
+/// | `assets_router()`  | the library's images, videos and files (mcp/assets.rs)      |
 /// | `page_router()`    | reading the page the user shared from Chrome (src/page.rs)  |
 /// | `chat_router()`    | chatting with the Xsocial agent (src/assistant.rs)          |
 ///
@@ -967,9 +969,13 @@ impl Server {
             // `+` joins two tables of tools into one holding the tools of both. Claude gets no
             // chat tools: the agent is Claude itself, which must never start a chat that runs
             // Claude again.
-            tool_router: Self::tool_router() + Self::content_router() + Self::page_router(),
+            tool_router: Self::tool_router()
+                + Self::content_router()
+                + Self::assets_router()
+                + Self::page_router(),
             extension_router: Self::tool_router()
                 + Self::content_router()
+                + Self::assets_router()
                 + Self::page_router()
                 + Self::chat_router(),
         }
@@ -2865,11 +2871,12 @@ mod tests {
 
     #[test]
     fn lists_every_tool() {
-        let names: Vec<String> = (Server::tool_router() + Server::content_router())
-            .list_all()
-            .into_iter()
-            .map(|tool| tool.name.to_string())
-            .collect();
+        let names: Vec<String> =
+            (Server::tool_router() + Server::content_router() + Server::assets_router())
+                .list_all()
+                .into_iter()
+                .map(|tool| tool.name.to_string())
+                .collect();
 
         for expected in [
             "get_status",
@@ -2918,6 +2925,12 @@ mod tests {
             "add_content_tag",
             "rename_content_tag",
             "remove_content_tag",
+            "list_assets",
+            "get_asset",
+            "view_asset",
+            "add_asset",
+            "update_asset",
+            "remove_asset",
             "set_auto_react",
             "set_auto_repost",
             "set_model",

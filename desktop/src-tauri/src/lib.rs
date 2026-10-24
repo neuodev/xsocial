@@ -35,6 +35,7 @@ mod page;
 mod priority;
 mod profile;
 mod prompt;
+mod protocol;
 mod ranking;
 mod remote;
 mod report;
@@ -141,6 +142,9 @@ pub fn run() {
                 .with_state_flags(WINDOW_STATE)
                 .build(),
         )
+        // The org's assets, as the window shows them: `xsocial://localhost/<id>`, fetched from
+        // the API with the session, which stays here (src/protocol.rs).
+        .register_asynchronous_uri_scheme_protocol(protocol::SCHEME, protocol::serve)
         .setup(setup)
         .on_window_event(|window, event| match event {
             // Closing hides the window; the app keeps running for the schedule.
@@ -183,6 +187,13 @@ pub fn run() {
             commands::content::add_content_tag,
             commands::content::rename_content_tag,
             commands::content::remove_content_tag,
+            commands::assets::assets,
+            commands::assets::asset,
+            commands::assets::pick_assets,
+            commands::assets::add_asset_bytes,
+            commands::assets::add_asset_url,
+            commands::assets::update_asset,
+            commands::assets::remove_asset,
             commands::refs,
             commands::set_ref_note,
             commands::remove_ref,
