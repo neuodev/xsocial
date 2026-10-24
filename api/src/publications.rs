@@ -7,7 +7,7 @@
 //! a 404 for anyone outside it.
 //!
 //! ```text
-//! GET    /v1/orgs/<org>/publications?status=&from=      a page, the latest made first
+//! GET    /v1/orgs/<org>/publications?status=&from=      a page, the latest made first (scheduled: soonest)
 //! POST   /v1/orgs/<org>/publications                    { "content": "…", "channels": ["linkedin-…"], … }
 //! GET    /v1/orgs/<org>/publications/<id>
 //! PUT    /v1/orgs/<org>/publications/<id>               { "content": "…", "refIds": [], … }
@@ -58,8 +58,9 @@ struct Attaching {
     asset_id: String,
 }
 
-/// `GET /v1/orgs/<org>/publications`: a page of the org's publications, the latest made first,
-/// of a `status` when given, from the page `from` names (the previous page's `next`).
+/// `GET /v1/orgs/<org>/publications`: a page of the org's publications, the latest made first
+/// (the scheduled, soonest first: the order they go out in), of a `status` when given, from the
+/// page `from` names (the previous page's `next`).
 pub async fn list(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
     let status: Option<Status> = http::query_as(request, "status")?;

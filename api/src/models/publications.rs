@@ -424,14 +424,20 @@ impl MockPublications<'_> {
         page: u32,
         limit: u32,
     ) -> worker::Result<(Vec<ListedPost>, Pagination)> {
-        // One more than asked, to know whether another page follows.
+        // One more than asked, to know whether another page follows; the scheduled soonest first
+        // (their times, one fixed form, sort as text), as Publora lists them, any other the latest
+        // made first.
+        let order = match status {
+            Some("scheduled") => "scheduled_time ASC, id ASC",
+            _ => "created_at DESC, id DESC",
+        };
         let rows: Vec<MockRow> = self
             .db
             .statement(
                 &format!(
                     "SELECT {MOCK} FROM mock_publications
                      WHERE org_id = ?1 AND (?2 IS NULL OR status = ?2)
-                     ORDER BY created_at DESC, id DESC LIMIT ?3 OFFSET ?4"
+                     ORDER BY {order} LIMIT ?3 OFFSET ?4"
                 ),
                 &[
                     D1Type::Text(org),

@@ -18,7 +18,7 @@
 //! | POST /api/v1/linkedin-comments         | `{ "comment": { "commentUrn": "urn:li:comment:(<post>,9002)" } }` |
 //! | POST /api/v1/create-post               | a draft `g<n>`, kept: `{ "postGroupId": "g1", "scheduledTime": null }` |
 //! | GET /api/v1/get-post/<id>              | the group, one post per channel; 404 for none             |
-//! | GET /api/v1/list-posts?page=&limit=&status= | the key's groups, the latest first, with `pagination` |
+//! | GET /api/v1/list-posts?page=&limit=&status=&sortBy= | the key's groups, the latest first (soonest first by `sortBy=scheduledTime`), with `pagination` |
 //! | PUT /api/v1/update-post/<id>           | the parts given replaced, `status`/`scheduledTime` too; `publishNow` publishes it; 400 `POST_NOT_EDITABLE` for one published |
 //! | DELETE /api/v1/delete-post/<id>        | `{ "success": true }`; 404 for none                       |
 //! | POST /api/v1/get-upload-url            | a medium `m<n>` uploading, and where to put its bytes (here) |
@@ -214,7 +214,13 @@ fn reply(state: &State, method: &str, path: &str, key: &str, body: &Value) -> (u
         }
         ("POST", ["create-post"]) => create(state, key, body),
         ("GET", ["get-post", id]) => with_group(state, key, id, |group| (200, shown(group))),
-        ("GET", ["list-posts"]) => list(state, key, asked("status"), asked("page"), asked("limit")),
+        ("GET", ["list-posts"]) => list(
+            state,
+            key,
+            asked("status"),
+            (asked("page"), asked("limit")),
+            asked("sortBy").as_deref() == Some("scheduledTime"),
+        ),
         ("PUT", ["update-post", id]) => with_group(state, key, id, |group| update(group, body)),
         ("DELETE", ["delete-post", id]) => delete(state, key, id),
         ("POST", ["get-upload-url"]) => upload_url(state, key, body),
@@ -283,14 +289,14 @@ fn shown(group: &Value) -> Value {
     answer
 }
 
-/// The key's groups as list-posts answers: of `status` when asked, the latest made first, a page
-/// of `limit` (20 when not asked) from the `page`th.
+/// The key's groups as list-posts answers: of `status` when asked, the latest made first (or
+/// soonest scheduled first, `by_time`), a page of `limit` (20 when not asked) from the `page`th.
 fn list(
     state: &State,
     key: &str,
     status: Option<String>,
-    page: Option<String>,
-    limit: Option<String>,
+    (page, limit): (Option<String>, Option<String>),
+    by_time: bool,
 ) -> (u16, Value) {
     let page: usize = page.and_then(|page| page.parse().ok()).unwrap_or(1).max(1);
     let limit: usize = limit.and_then(|limit| limit.parse().ok()).unwrap_or(20);
@@ -305,7 +311,13 @@ fn list(
         })
         .map(|(_, group)| group)
         .collect();
-    kept.sort_by_key(|group| std::cmp::Reverse(group["order"].as_u64()));
+    // Soonest first by their times (ISO 8601 in one form, which sorts as text) when asked
+    // (`sortBy=scheduledTime&sortOrder=asc`); else the latest made first.
+    if by_time {
+        kept.sort_by_key(|group| group["scheduledTime"].as_str().map(str::to_string));
+    } else {
+        kept.sort_by_key(|group| std::cmp::Reverse(group["order"].as_u64()));
+    }
     let total = kept.len();
     let posts: Vec<Value> = kept
         .into_iter()

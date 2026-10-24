@@ -282,15 +282,20 @@ impl Publora {
         }
     }
 
-    /// A page of the org's post groups, the latest made first: `limit` from the `page`th (1 the
-    /// first), of `status` (Publora's word) when given.
+    /// A page of the org's post groups: `limit` from the `page`th (1 the first), of `status`
+    /// (Publora's word) when given; the scheduled soonest first, any other the latest made first.
     pub async fn list_posts(
         &self,
         status: Option<&str>,
         page: u32,
         limit: u32,
     ) -> Result<ListedPosts, Error> {
-        let mut path = format!("list-posts?page={page}&limit={limit}&sortBy=createdAt");
+        // What is scheduled reads in the order it goes out; any other list, the latest made first.
+        let sort = match status {
+            Some("scheduled") => "sortBy=scheduledTime&sortOrder=asc",
+            _ => "sortBy=createdAt&sortOrder=desc",
+        };
+        let mut path = format!("list-posts?page={page}&limit={limit}&{sort}");
         if let Some(status) = status {
             path.push_str(&format!("&status={status}"));
         }

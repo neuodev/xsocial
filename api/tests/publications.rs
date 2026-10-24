@@ -446,6 +446,43 @@ fn sends_on_the_pretend_publora(test: &Test) {
     );
 }
 
+/// What is scheduled lists in the order it goes out, whatever order it was drafted in.
+fn lists_what_is_scheduled_soonest_first(test: &Test) {
+    let jane = test.person("jane");
+    let org = test.by(&jane).org("Acme");
+    save_key(&test.by(&jane), &org, "key-soonest");
+    let publications = format!("/v1/orgs/{org}/publications");
+    let draft = |content: &str, at: i64| {
+        let drafted = test.by(&jane).post(
+            &publications,
+            json!({ "content": content, "channels": ["linkedin-jane"] }),
+        );
+        let id = text(&drafted.body["id"]);
+        let scheduled = test.by(&jane).post(
+            &format!("{publications}/{id}/schedule"),
+            json!({ "at": at }),
+        );
+        assert_eq!(scheduled.status, StatusCode::OK, "{scheduled:?}");
+        id
+    };
+    let later = draft("Friday's", now() + 3 * DAY);
+    let sooner = draft("Tuesday's", now() + DAY);
+
+    let listed = test
+        .by(&jane)
+        .get(&format!("{publications}?status=scheduled"));
+    assert_eq!(
+        listed.body["publications"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|each| text(&each["id"]))
+            .collect::<Vec<_>>(),
+        [sooner, later],
+        "{listed:?}"
+    );
+}
+
 fn main() {
     support::people::run(
         19,
@@ -454,7 +491,8 @@ fn main() {
             refuses_what_cant_be_drafted,
             keeps_the_pretend_publoras_drafts,
             schedules_publishes_and_unschedules_a_publication,
-            sends_on_the_pretend_publora
+            sends_on_the_pretend_publora,
+            lists_what_is_scheduled_soonest_first
         ],
     );
 }
