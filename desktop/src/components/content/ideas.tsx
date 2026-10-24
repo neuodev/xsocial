@@ -49,7 +49,7 @@ const DRAG_DISTANCE = 8;
 // left to right, scrolling sideways past the panel's width, and a last, quiet lane to add a
 // group. Cards are dragged anywhere, lanes by their headers; a card's tags are picked, created,
 // renamed and removed from its tag button. At the bar's right: a search, a tag to keep to, and
-// "+ New idea", which opens the first lane's field. Claude works the same board (list_ideas,
+// "+ New idea", the screen's one primary action, which opens the first lane's field. Claude works the same board (list_ideas,
 // add_idea, move_idea…), and it reloads as anyone changes it.
 //
 //   Content › Ideas                                  [🔍 Search] (Any tag ▾) (+ New idea)
@@ -71,7 +71,7 @@ export function Ideas() {
 				<SearchBox text={typed} onChange={setTyped} />
 				<TagFilter tags={known} tag={tag} onTag={setTag} />
 				<Button
-					variant="ghost"
+					variant="primary"
 					onClick={() => setAdding(firstOf(groups))}
 					className="flex items-center gap-1.5"
 				>
