@@ -13,6 +13,7 @@ pub mod assets;
 pub mod blacklist;
 pub mod chats;
 pub mod content;
+pub mod drafts;
 pub mod engagements;
 pub mod imports;
 pub mod invitations;
@@ -76,6 +77,10 @@ impl Db {
 
     pub fn knowledge(&self) -> knowledge::Knowledge<'_> {
         knowledge::Knowledge { db: self }
+    }
+
+    pub fn drafts(&self) -> drafts::Drafts<'_> {
+        drafts::Drafts { db: self }
     }
 
     pub fn engagements(&self) -> engagements::Engagements<'_> {

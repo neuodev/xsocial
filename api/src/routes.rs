@@ -176,11 +176,17 @@
 //! PUT    /v1/orgs/<org>/me/settings           change them
 //!
 //! GET    /v1/orgs/<org>/strategy              its strategy
-//! PUT    /v1/orgs/<org>/strategy              save it, whole                     (admins)
+//! PUT    /v1/orgs/<org>/strategy              publish it, whole, dropping its draft (admins)
 //! GET    /v1/orgs/<org>/strategy/versions     a page of its versions (?from=&limit=)
+//! GET    /v1/orgs/<org>/strategy/draft        what is being edited of it, or null (admins)
+//! PUT    /v1/orgs/<org>/strategy/draft        save that, whole                   (admins)
+//! DELETE /v1/orgs/<org>/strategy/draft        drop it                            (admins)
 //! GET    /v1/orgs/<org>/me/strategy           one's own strategy in it
-//! PUT    /v1/orgs/<org>/me/strategy           save it, whole
+//! PUT    /v1/orgs/<org>/me/strategy           publish it, whole, dropping its draft
 //! GET    /v1/orgs/<org>/me/strategy/versions  a page of its versions (?from=&limit=)
+//! GET    /v1/orgs/<org>/me/strategy/draft     what one is editing of it, or null
+//! PUT    /v1/orgs/<org>/me/strategy/draft     save that, whole
+//! DELETE /v1/orgs/<org>/me/strategy/draft     drop it
 //! GET    /v1/orgs/<org>/members/<id>/strategy another member's
 //!
 //! GET    /v1/orgs/<org>/analytics/engagement  one's own leads' (?since=)
@@ -619,9 +625,15 @@ pub enum Route<'a> {
     OrgStrategy(&'a str),
     SetOrgStrategy(&'a str),
     OrgStrategyVersions(&'a str),
+    OrgStrategyDraft(&'a str),
+    SetOrgStrategyDraft(&'a str),
+    DiscardOrgStrategyDraft(&'a str),
     OwnStrategy(&'a str),
     SetOwnStrategy(&'a str),
     OwnStrategyVersions(&'a str),
+    OwnStrategyDraft(&'a str),
+    SetOwnStrategyDraft(&'a str),
+    DiscardOwnStrategyDraft(&'a str),
     MemberStrategy {
         org: &'a str,
         member: &'a str,
@@ -1052,6 +1064,11 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "strategy", "versions"] => {
             to(&[(Method::Get, Route::OrgStrategyVersions(org))])
         }
+        ["v1", "orgs", org, "strategy", "draft"] => to(&[
+            (Method::Get, Route::OrgStrategyDraft(org)),
+            (Method::Put, Route::SetOrgStrategyDraft(org)),
+            (Method::Delete, Route::DiscardOrgStrategyDraft(org)),
+        ]),
         ["v1", "orgs", org, "me", "strategy"] => to(&[
             (Method::Get, Route::OwnStrategy(org)),
             (Method::Put, Route::SetOwnStrategy(org)),
@@ -1059,6 +1076,11 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "me", "strategy", "versions"] => {
             to(&[(Method::Get, Route::OwnStrategyVersions(org))])
         }
+        ["v1", "orgs", org, "me", "strategy", "draft"] => to(&[
+            (Method::Get, Route::OwnStrategyDraft(org)),
+            (Method::Put, Route::SetOwnStrategyDraft(org)),
+            (Method::Delete, Route::DiscardOwnStrategyDraft(org)),
+        ]),
         ["v1", "orgs", org, "members", member, "strategy"] => {
             to(&[(Method::Get, Route::MemberStrategy { org, member })])
         }
@@ -2027,6 +2049,16 @@ mod tests {
                 Method::Get,
                 "/v1/orgs/o/me/strategy/versions",
                 Route::OwnStrategyVersions("o"),
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/strategy/draft",
+                Route::SetOrgStrategyDraft("o"),
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/me/strategy/draft",
+                Route::DiscardOwnStrategyDraft("o"),
             ),
             (
                 Method::Get,

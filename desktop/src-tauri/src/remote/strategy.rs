@@ -6,7 +6,7 @@
 use serde_json::json;
 use xsocial_core::strategy::member::MemberStrategy;
 use xsocial_core::strategy::org::Strategy;
-use xsocial_core::strategy::versions::{History, Versioned};
+use xsocial_core::strategy::versions::{Draft, History, Versioned};
 
 use crate::cloud::segment;
 use crate::remote::{Remote, query};
@@ -54,6 +54,43 @@ impl Remote {
     ) -> Result<History<MemberStrategy>, Error> {
         self.get(&versions("/me/strategy/versions", from, limit))
             .await
+    }
+
+    /// What the admins are editing of the org's strategy (admins only); `None` when nothing is.
+    pub async fn strategy_draft(&self) -> Result<Option<Draft<Strategy>>, Error> {
+        self.get("/strategy/draft").await
+    }
+
+    /// Saves `strategy` as what the admins are editing of the org's, whole, not held to its
+    /// limits (admins only); answers the draft as saved.
+    pub async fn save_strategy_draft(
+        &self,
+        strategy: &Strategy,
+    ) -> Result<Option<Draft<Strategy>>, Error> {
+        self.put("/strategy/draft", json!(strategy)).await
+    }
+
+    /// Drops what the admins were editing of the org's strategy (admins only).
+    pub async fn discard_strategy_draft(&self) -> Result<(), Error> {
+        self.removed("/strategy/draft").await.map(drop)
+    }
+
+    /// What the member is editing of their own strategy; `None` when nothing is.
+    pub async fn own_strategy_draft(&self) -> Result<Option<Draft<MemberStrategy>>, Error> {
+        self.get("/me/strategy/draft").await
+    }
+
+    /// Saves `strategy` as what the member is editing of their own, whole, not held to its limits.
+    pub async fn save_own_strategy_draft(
+        &self,
+        strategy: &MemberStrategy,
+    ) -> Result<Option<Draft<MemberStrategy>>, Error> {
+        self.put("/me/strategy/draft", json!(strategy)).await
+    }
+
+    /// Drops what the member was editing of their own strategy.
+    pub async fn discard_own_strategy_draft(&self) -> Result<(), Error> {
+        self.removed("/me/strategy/draft").await.map(drop)
     }
 
     /// The strategy of the org's member `member` (a user id); `None` for someone not in it.
@@ -147,5 +184,39 @@ mod tests {
             1
         );
         assert!(as_jane.member_strategy("no-one").await.unwrap().is_none());
+    }
+
+    // What is edited is drafted, saved over and over, until it is published as the next version
+    // or discarded; the org's is its admins' alone.
+    #[tokio::test]
+    async fn drafts_a_strategy_until_it_is_published_or_discarded() {
+        let test = Test::new();
+        let jane = test.admin("jane").await;
+        let omar = test.member(&jane, "omar", Role::Member).await;
+        let as_jane = jane.remote().unwrap();
+        let as_omar = omar.remote().unwrap();
+
+        assert_eq!(as_jane.strategy_draft().await.unwrap(), None);
+        let mut strategy = Strategy::default();
+        strategy.positioning.category = Some("payroll software".to_string());
+        let drafted = as_jane.save_strategy_draft(&strategy).await.unwrap();
+        assert_eq!(
+            drafted.map(|draft| draft.based_on),
+            Some(None),
+            "never published"
+        );
+        assert!(as_omar.strategy_draft().await.is_err(), "admins only");
+        as_jane.save_strategy(&strategy).await.unwrap();
+        assert_eq!(as_jane.strategy_draft().await.unwrap(), None, "published");
+
+        let own = MemberStrategy {
+            role: Some("Sales".to_string()),
+            ..MemberStrategy::default()
+        };
+        as_omar.save_own_strategy_draft(&own).await.unwrap();
+        let read = as_omar.own_strategy_draft().await.unwrap();
+        assert_eq!(read.map(|draft| draft.strategy), Some(own));
+        as_omar.discard_own_strategy_draft().await.unwrap();
+        assert_eq!(as_omar.own_strategy_draft().await.unwrap(), None);
     }
 }

@@ -9,7 +9,7 @@ use xsocial_core::strategy::brief::{Brief, Task};
 use xsocial_core::strategy::lint::Finding;
 use xsocial_core::strategy::member::MemberStrategy;
 use xsocial_core::strategy::org::Strategy;
-use xsocial_core::strategy::versions::{History, Versioned};
+use xsocial_core::strategy::versions::{Draft, History, Versioned};
 
 use super::Result;
 use crate::state::AppState;
@@ -65,6 +65,50 @@ pub async fn own_strategy_versions(
     state
         .own_strategy_versions(from.as_deref(), VERSIONS_PAGE)
         .await
+}
+
+/// What the admins are editing of the org's strategy, or none, for the form to start from.
+#[tauri::command]
+pub async fn strategy_draft(state: State<'_, Arc<AppState>>) -> Result<Option<Draft<Strategy>>> {
+    state.strategy_draft().await
+}
+
+/// Saves the org's strategy as edited, whole, as the form autosaves it (admins only).
+#[tauri::command]
+pub async fn save_strategy_draft(
+    state: State<'_, Arc<AppState>>,
+    strategy: Strategy,
+) -> Result<Option<Draft<Strategy>>> {
+    state.save_strategy_draft(&strategy).await
+}
+
+/// Drops what was being edited of the org's strategy (admins only).
+#[tauri::command]
+pub async fn discard_strategy_draft(state: State<'_, Arc<AppState>>) -> Result<()> {
+    state.discard_strategy_draft().await
+}
+
+/// What the member is editing of their own strategy, or none.
+#[tauri::command]
+pub async fn own_strategy_draft(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Option<Draft<MemberStrategy>>> {
+    state.own_strategy_draft().await
+}
+
+/// Saves the member's own strategy as edited, whole, as the form autosaves it.
+#[tauri::command]
+pub async fn save_own_strategy_draft(
+    state: State<'_, Arc<AppState>>,
+    strategy: MemberStrategy,
+) -> Result<Option<Draft<MemberStrategy>>> {
+    state.save_own_strategy_draft(&strategy).await
+}
+
+/// Drops what the member was editing of their own strategy.
+#[tauri::command]
+pub async fn discard_own_strategy_draft(state: State<'_, Arc<AppState>>) -> Result<()> {
+    state.discard_own_strategy_draft().await
 }
 
 /// Another member's strategy, by their user id, to read.

@@ -7,17 +7,19 @@ import type {
 	VersionedMemberStrategy,
 	VersionedStrategy,
 } from "@xsocial/common";
-import { Avatar, Button, IconButton, Skeleton } from "@xsocial/ui";
-import { Building2, HistoryIcon, ScrollText } from "lucide-react";
+import { Avatar, Skeleton } from "@xsocial/ui";
+import { Building2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
-import { type AccountStanding, api, attempt, type Member, type Org } from "@/api";
+import { type AccountStanding, api, type Member, type Org } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { AboutCard, InstructionsCard, PicksCard } from "@/components/content/strategy/about";
+import { Bar, type BarDrafting, type Peek } from "@/components/content/strategy/bar";
 import { BriefPeek } from "@/components/content/strategy/brief";
+import { startOf, useDrafting } from "@/components/content/strategy/drafting";
 import { ExamplesCard } from "@/components/content/strategy/examples";
 import { Editing, Section } from "@/components/content/strategy/fields";
-import { changed } from "@/components/content/strategy/form";
+import { withoutBlankMemberRows, withoutBlankRows } from "@/components/content/strategy/form";
 import { GoalsCard } from "@/components/content/strategy/goals";
 import { History } from "@/components/content/strategy/history";
 import { MessagingCard } from "@/components/content/strategy/messaging";
@@ -25,7 +27,6 @@ import { Pillars } from "@/components/content/strategy/pillars";
 import { AudiencesCard, PositioningCard } from "@/components/content/strategy/positioning";
 import { StyleCard } from "@/components/content/strategy/style";
 import { VoiceCard } from "@/components/content/strategy/voice";
-import { BarActions } from "@/components/frame";
 import { ROLE_LABELS } from "@/components/org/members";
 import { current } from "@/components/org/org";
 import { type Loaded, useCommand } from "@/hooks/command";
@@ -232,10 +233,12 @@ function Opened({
 	return <TheirsOpened member={whose.member} nameOf={nameOf} />;
 }
 
-// The org's strategy, editable for an admin.
+// The org's strategy, editable for an admin, from what they are editing of it if anything.
 function OrgOpened({ org, nameOf }: { org: Org; nameOf: (userId: string) => string }) {
+	const admin = org.role === "admin";
 	const [loaded] = useCommand(api.strategy);
-	if (loaded.state === "loading") return <PaneLoading />;
+	const [draft] = useCommand(draftOf(admin, api.strategyDraft), String(admin));
+	if (loaded.state === "loading" || draft.state === "loading") return <PaneLoading />;
 	if (loaded.state === "failed")
 		return (
 			<Pane>
@@ -247,17 +250,20 @@ function OrgOpened({ org, nameOf }: { org: Org; nameOf: (userId: string) => stri
 			key={versionKey(loaded.data.version)}
 			org={org}
 			saved={loaded.data}
-			admin={org.role === "admin"}
+			draft={startOf(readyOrNull(draft), loaded.data.version)}
+			admin={admin}
 			nameOf={nameOf}
 		/>
 	);
 }
 
-// The user's own strategy, theirs to edit, with the org's pillars to pick from.
+// The user's own strategy, theirs to edit, from what they are editing of it if anything, with
+// the org's pillars to pick from.
 function OwnOpened({ member, nameOf }: { member: Member; nameOf: (userId: string) => string }) {
 	const [loaded] = useCommand(api.ownStrategy);
+	const [draft] = useCommand(api.ownStrategyDraft);
 	const [org] = useCommand(api.strategy);
-	if (loaded.state === "loading") return <PaneLoading />;
+	if (loaded.state === "loading" || draft.state === "loading") return <PaneLoading />;
 	if (loaded.state === "failed")
 		return (
 			<Pane>
@@ -269,11 +275,25 @@ function OwnOpened({ member, nameOf }: { member: Member; nameOf: (userId: string
 			key={versionKey(loaded.data.version)}
 			member={member}
 			saved={loaded.data}
+			draft={startOf(readyOrNull(draft), loaded.data.version)}
 			orgPillars={pillarsOf(org)}
 			mine
 			nameOf={nameOf}
 		/>
 	);
+}
+
+// What loads the draft: the org's for its admins, who alone edit it; none for anyone else.
+function draftOf<T>(editing: boolean, load: () => Promise<T | null>): () => Promise<T | null> {
+	if (!editing) return async () => null;
+	return load;
+}
+
+// A draft as loaded: none while it could not be (its toast says why), so the form starts from
+// what is published.
+function readyOrNull<T>(loaded: Loaded<T | null>): T | null {
+	if (loaded.state !== "ready") return null;
+	return loaded.data;
 }
 
 // Another member's strategy, to read: only they save it.
@@ -292,6 +312,7 @@ function TheirsOpened({ member, nameOf }: { member: Member; nameOf: (userId: str
 			key={`${member.userId}:${versionKey(loaded.data.version)}`}
 			member={member}
 			saved={loaded.data}
+			draft={null}
 			orgPillars={pillarsOf(org)}
 			mine={false}
 			nameOf={nameOf}
@@ -315,23 +336,32 @@ function pillarsOf(org: Loaded<VersionedStrategy>): Pillar[] {
 function OrgEditor({
 	org,
 	saved,
+	draft,
 	admin,
 	nameOf,
 }: {
 	org: Org;
 	saved: VersionedStrategy;
+	draft: Strategy | null;
 	admin: boolean;
 	nameOf: (userId: string) => string;
 }) {
-	const [edited, setEdited] = useState<Strategy>(saved.strategy);
+	const drafting = useDrafting({
+		published: saved.strategy,
+		draft,
+		saveDraft: api.saveStrategyDraft,
+		discardDraft: api.discardStrategyDraft,
+		publish: (strategy: Strategy) => api.saveStrategy(withoutBlankRows(strategy)),
+	});
+	const { edited } = drafting;
 	const [peek, setPeek] = useState<Peek>("none");
-	const set = (part: Partial<Strategy>) => setEdited({ ...edited, ...part });
+	const set = (part: Partial<Strategy>) => drafting.edit({ ...edited, ...part });
 	return (
 		<Pane>
 			<Bar
-				dirty={admin && changed(saved.strategy, edited)}
-				onSave={() => api.saveStrategy(edited)}
+				drafting={draftingIf(admin, drafting)}
 				onPeek={setPeek}
+				setup={setupIf(admin, ORG_SETUP)}
 			/>
 			<BriefPeek open={peek === "brief"} onClose={() => setPeek("none")} tasks={ORG_TASKS} />
 			<History
@@ -340,9 +370,9 @@ function OrgEditor({
 				load={api.strategyVersions}
 				listKey="org"
 				nameOf={nameOf}
-				onRestore={restoreIf(admin, setEdited)}
+				onRestore={restoreIf(admin, drafting.edit)}
 			/>
-			<Title name={org.name} about={orgAbout(saved.version, admin)} />
+			<Title name={org.name} about={orgAbout(saved.version, admin, drafting.dirty)} />
 			<Editing.Provider value={admin}>
 				<PositioningCard
 					positioning={edited.positioning}
@@ -389,27 +419,38 @@ function OrgEditor({
 	);
 }
 
+// A member's strategy: the user's own, which they edit (`mine`), drafted as the org's is; or
+// another's, to read, whose draft and actions are never reached.
 function MemberEditor({
 	member,
 	saved,
+	draft,
 	orgPillars,
 	mine,
 	nameOf,
 }: {
 	member: Member;
 	saved: VersionedMemberStrategy;
+	draft: MemberStrategy | null;
 	orgPillars: Pillar[];
 	mine: boolean;
 	nameOf: (userId: string) => string;
 }) {
-	const [edited, setEdited] = useState<MemberStrategy>(saved.strategy);
+	const drafting = useDrafting({
+		published: saved.strategy,
+		draft,
+		saveDraft: api.saveOwnStrategyDraft,
+		discardDraft: api.discardOwnStrategyDraft,
+		publish: (strategy: MemberStrategy) => api.saveOwnStrategy(withoutBlankMemberRows(strategy)),
+	});
+	const { edited, edit: setEdited } = drafting;
 	const [peek, setPeek] = useState<Peek>("none");
 	return (
 		<Pane>
 			<Bar
-				dirty={mine && changed(saved.strategy, edited)}
-				onSave={() => api.saveOwnStrategy(edited)}
+				drafting={draftingIf(mine, drafting)}
 				onPeek={peeksIf(mine, setPeek)}
+				setup={setupIf(mine, OWN_SETUP)}
 			/>
 			<BriefPeek open={peek === "brief"} onClose={() => setPeek("none")} tasks={OWN_TASKS} />
 			<History
@@ -420,7 +461,7 @@ function MemberEditor({
 				nameOf={nameOf}
 				onRestore={restoreIf(mine, setEdited)}
 			/>
-			<Title name={member.email} about={memberAbout(saved.version, mine)} />
+			<Title name={member.email} about={memberAbout(saved.version, mine, drafting.dirty)} />
 			<Editing.Provider value={mine}>
 				<AboutCard strategy={edited} onChange={setEdited} />
 				<PicksCard strategy={edited} onChange={setEdited} orgPillars={orgPillars} />
@@ -452,6 +493,18 @@ function MemberEditor({
 const ORG_TASKS: Task[] = ["org-post"];
 const OWN_TASKS: Task[] = ["member-post", "comment", "reply"];
 
+// What "Set up with Xsocial" opens the agent with, for the user to send or add to: the agent then
+// reads what the app holds and interviews them a part at a time (assistant.rs, Setup).
+const ORG_SETUP = "Let's set up our org's strategy together.";
+const OWN_SETUP = "Let's set up my strategy together.";
+
+// The draft to set the strategy up with, where the user can edit it; null elsewhere (the org's
+// for a member who is not its admin, another member's).
+function setupIf(editing: boolean, draft: string): string | null {
+	if (!editing) return null;
+	return draft;
+}
+
 // Restore, from the history, where the strategy can be edited: loads a version into the form.
 function restoreIf<T>(
 	editing: boolean,
@@ -478,32 +531,47 @@ function namesOf(members: Loaded<Member[]>): (userId: string) => string {
 	};
 }
 
-// The line under the org's name: what it is, its version, and why it is read only for a member.
+// The bar's draft and its actions, where the strategy is edited; none where it is only read.
+function draftingIf(editing: boolean, drafting: BarDrafting): BarDrafting | null {
+	if (!editing) return null;
+	return drafting;
+}
+
+// The line under the org's name: what it is, its version, whether what shows is not published
+// yet, and why it is read only for a member.
 //
-// | version | admin | about                                                        |
-// | ------- | ----- | ------------------------------------------------------------ |
-// | 3       | yes   | The org's strategy, above every member's · Version 3        |
-// | none    | yes   | The org's strategy, above every member's · Not saved yet    |
-// | 3       | no    | … · Version 3 · Its admins edit it                           |
-function orgAbout(version: Version | null, admin: boolean): string {
+// | version | admin | dirty | about                                                          |
+// | ------- | ----- | ----- | -------------------------------------------------------------- |
+// | 3       | yes   | no    | The org's strategy, above every member's · Version 3          |
+// | 3       | yes   | yes   | … · Version 3 · Unpublished changes                            |
+// | none    | yes   | yes   | … · Not published yet · Unpublished changes                    |
+// | 3       | no    | no    | … · Version 3 · Its admins edit it                             |
+function orgAbout(version: Version | null, admin: boolean, dirty: boolean): string {
 	const parts = ["The org's strategy, above every member's", versionText(version)];
+	if (dirty) parts.push("Unpublished changes");
 	if (!admin) parts.push("Its admins edit it");
 	return parts.join(" · ");
 }
 
-// The line under a member's email: whose it is, its version, and that only they edit it.
+// The line under a member's email: whose it is, its version, whether what shows is not
+// published yet, and that only they edit it.
 //
-// | mine | about                                                   |
-// | ---- | ------------------------------------------------------- |
-// | yes  | Yours, on top of the org's · Version 2                  |
-// | no   | Theirs, on top of the org's · Version 2 · Only they edit it |
-function memberAbout(version: Version | null, mine: boolean): string {
-	if (mine) return ["Yours, on top of the org's", versionText(version)].join(" · ");
-	return ["Theirs, on top of the org's", versionText(version), "Only they edit it"].join(" · ");
+// | mine | dirty | about                                                       |
+// | ---- | ----- | ----------------------------------------------------------- |
+// | yes  | no    | Yours, on top of the org's · Version 2                      |
+// | yes  | yes   | Yours, on top of the org's · Version 2 · Unpublished changes |
+// | no   | no    | Theirs, on top of the org's · Version 2 · Only they edit it |
+function memberAbout(version: Version | null, mine: boolean, dirty: boolean): string {
+	if (!mine) {
+		return ["Theirs, on top of the org's", versionText(version), "Only they edit it"].join(" · ");
+	}
+	const parts = ["Yours, on top of the org's", versionText(version)];
+	if (dirty) parts.push("Unpublished changes");
+	return parts.join(" · ");
 }
 
 function versionText(version: Version | null): string {
-	if (version === null) return "Not saved yet";
+	if (version === null) return "Not published yet";
 	return `Version ${version.number}`;
 }
 
@@ -516,70 +584,6 @@ function Title({ name, about }: { name: string; about: string }) {
 			</h2>
 			<p className="text-body-sm text-mute">{about}</p>
 		</header>
-	);
-}
-
-// Which side peek is open over the pane: none, the brief, or the history.
-type Peek = "none" | "brief" | "history";
-
-// The bar: the brief and the history, as icons, where the strategy has them (another member's
-// has neither: the brief is the user's, and only its member pages its history); then Save, while
-// something changed.
-//
-//   📜 🕘 (Save)
-function Bar({
-	dirty,
-	onSave,
-	onPeek,
-}: {
-	dirty: boolean;
-	onSave: () => Promise<unknown>;
-	onPeek: ((peek: Peek) => void) | null;
-}) {
-	return (
-		<BarActions>
-			<Peeks onPeek={onPeek} />
-			<Save dirty={dirty} onSave={onSave} />
-		</BarActions>
-	);
-}
-
-function Peeks({ onPeek }: { onPeek: ((peek: Peek) => void) | null }) {
-	if (onPeek === null) return null;
-	return (
-		<span className="flex items-center gap-1">
-			<IconButton
-				label="See the brief"
-				hint="What a writer reads for a post or a comment"
-				icon={<ScrollText aria-hidden="true" />}
-				onClick={() => onPeek("brief")}
-			/>
-			<IconButton
-				label="History"
-				hint="Every saved version"
-				icon={<HistoryIcon aria-hidden="true" />}
-				onClick={() => onPeek("history")}
-			/>
-		</span>
-	);
-}
-
-// Save, while something changed, busy as it saves.
-function Save({ dirty, onSave }: { dirty: boolean; onSave: () => Promise<unknown> }) {
-	const [saving, setSaving] = useState(false);
-	if (!dirty) return null;
-	return (
-		<Button
-			variant="primary"
-			busy={saving}
-			onClick={async () => {
-				setSaving(true);
-				await attempt(onSave);
-				setSaving(false);
-			}}
-		>
-			Save
-		</Button>
 	);
 }
 

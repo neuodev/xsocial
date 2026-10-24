@@ -228,6 +228,59 @@ fn keeps_a_members_instructions_in_their_strategy(test: &Test) {
     );
 }
 
+/// What an admin edits of the org's strategy is kept as its draft, saved again and again over
+/// the one it has, past the strategy's limits too, from the version it was started on; publishing
+/// checks it, keeps it as the next version and drops it; discarding drops it. A member neither
+/// reads nor writes the org's draft, and edits their own apart.
+fn drafts_a_strategy_until_it_is_published(test: &Test) {
+    let (jane, omar, org) = jane_and_omar(test);
+    let path = format!("/v1/orgs/{org}/strategy");
+    let draft = format!("{path}/draft");
+    let first = test
+        .by(&jane)
+        .put(&path, ledgerly("Payroll in an afternoon."));
+    let version = first.body["version"]["id"].clone();
+
+    assert_eq!(test.by(&jane).get(&draft).body, Value::Null, "none yet");
+    let unfinished = json!({ "pillars": [{ "id": "a", "name": "", "share": 70 },
+                                         { "id": "b", "name": "B", "share": 40 }] });
+    let saved = test.by(&jane).put(&draft, unfinished);
+    assert_eq!(saved.status, StatusCode::OK, "{saved:?}");
+    assert_eq!(saved.body["basedOn"], version);
+    assert_eq!(saved.body["updatedBy"], json!(jane.id));
+    let edited = test.by(&jane).put(&draft, ledgerly("Payroll, done right."));
+    assert_eq!(edited.body["basedOn"], version, "where it started");
+    assert_eq!(
+        test.by(&jane).get(&draft).body["strategy"]["positioning"]["oneLiner"],
+        "Payroll, done right."
+    );
+    assert_eq!(
+        test.by(&jane).get(&path).body["version"]["number"],
+        1,
+        "a draft is no version"
+    );
+    assert_eq!(test.by(&omar).get(&draft).status, StatusCode::FORBIDDEN);
+    let omars = test.by(&omar).put(
+        &format!("/v1/orgs/{org}/me/strategy/draft"),
+        json!({ "role": "Sales" }),
+    );
+    assert_eq!(omars.status, StatusCode::OK, "{omars:?}");
+
+    let published = test.by(&jane).put(&path, ledgerly("Payroll, done right."));
+    assert_eq!(published.body["version"]["number"], 2);
+    assert_eq!(test.by(&jane).get(&draft).body, Value::Null, "published");
+    test.by(&jane).put(&draft, ledgerly("Payroll, or else."));
+    assert_eq!(test.by(&jane).delete(&draft).status, StatusCode::OK);
+    assert_eq!(test.by(&jane).get(&draft).body, Value::Null, "discarded");
+    assert_eq!(
+        test.by(&omar)
+            .get(&format!("/v1/orgs/{org}/me/strategy/draft"))
+            .body["strategy"]["role"],
+        "Sales",
+        "a member's own, apart"
+    );
+}
+
 fn main() {
     support::people::run(
         30,
@@ -237,6 +290,7 @@ fn main() {
             pages_through_the_versions,
             keeps_each_members_own_for_every_member_to_read,
             keeps_a_members_instructions_in_their_strategy,
+            drafts_a_strategy_until_it_is_published,
         ],
     );
 }

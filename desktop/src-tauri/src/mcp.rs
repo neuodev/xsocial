@@ -107,7 +107,10 @@ Everything written for the org or the user, posts, comments and replies alike, f
 strategy, and the user's own on top of it (get_strategy, get_member_strategy): before writing \
 one, read get_brief for its task and follow it, stating no fact it does not give; check the \
 text with check_text and fix what it finds before calling it done. Change a strategy only when \
-the user asks (update_strategy, admins only; update_member_strategy).";
+the user asks (update_strategy, admins only; update_member_strategy). Asked to set one up, \
+interview them for it a part at a time: read what the app holds first (the strategy, \
+get_knowledge, list_refs, list_publications), propose each part from it, ask for what you cannot \
+tell rather than make it up, and save each part alone once they confirm it.";
 
 /// The most activities one get_activity call returns.
 const MAX_PAGE: u32 = 100;
@@ -2630,6 +2633,10 @@ mod tests {
         assert!(
             INSTRUCTIONS.contains("get_brief") && INSTRUCTIONS.contains("check_text"),
             "every client reads the brief before writing"
+        );
+        assert!(
+            INSTRUCTIONS.contains("save each part alone once they confirm it"),
+            "every client sets a strategy up the agent's way"
         );
         let info = info("1.1.0");
         assert_eq!(info.server_info.name, "xsocial");

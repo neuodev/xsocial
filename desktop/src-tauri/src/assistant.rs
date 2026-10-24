@@ -114,6 +114,39 @@ section! {
     }
 }
 
+// How the agent sets a strategy up with the user (docs/strategy.md, §10): an interview, one part
+// at a time, from what the app already holds, each part saved only once the user confirms it, so
+// stopping halfway keeps what was agreed and nothing they did not see.
+section! {
+    struct Setup {
+        title: "Setting up a strategy",
+        body: "
+            When the user asks to set up a strategy or fill one in (\"set up our strategy\",
+            \"help me with my voice\"), interview them for it, one part at a time:
+            - First read what there is: the strategy (get_strategy, or get_member_strategy for
+              their own), what the app knows about them (get_knowledge, and their folders), the
+              org's refs (list_refs, read_ref) and its published posts (list_publications). With
+              no website among them, ask for the org's, save it as a ref (add_refs) once they
+              agree, and read it. Their LinkedIn profile only through research_profile, billed
+              to them, so only if they say so.
+            - Then go through its parts in order. The org's: positioning, audiences, messaging,
+              pillars, voice, style, examples, goals and channels. The user's own: role and
+              expertise, facts, goals, the org's pillars they post about and their own, voice,
+              style, examples, instructions. Pass over a part already filled unless they want
+              to change it.
+            - For each part, propose it from what you read, saying where each thing came from,
+              and ask one or two short questions about what you cannot tell (a proof point, a
+              pillar's share, a word they never use). Never make up a fact, a number or a
+              proof: ask for it.
+            - Save the part once they confirm it, alone (update_strategy for the org's, admins
+              only; update_member_strategy for their own), say it is saved, and go on to the
+              next. They may stop at any part: what was saved stays.
+            - At the end, show what a writer now reads (get_brief, for one task) and name the
+              parts still empty.
+        ",
+    }
+}
+
 section! {
     struct Knowing {
         title: "What the app knows about the user",
@@ -160,12 +193,13 @@ section! {
 /// The agent's system prompt, then what it knows about the user (src/knowledge.rs: their
 /// instructions and their material).
 pub fn system(user: &[Box<dyn Section + '_>]) -> String {
-    let own: [&dyn Section; 8] = [
+    let own: [&dyn Section; 9] = [
         &Identity {},
         &Work {},
         &Notes {},
         &Revising {},
         &Writing {},
+        &Setup {},
         &Knowing {},
         &Browsing {},
         &Output {},
@@ -453,6 +487,17 @@ mod tests {
 
         assert!(text.contains("\n\n# Writing for the org or the user\n\n"));
         assert!(text.contains("read get_brief") && text.contains("check_text"));
+    }
+
+    // Asked to set a strategy up, the agent interviews the user a part at a time, saving each
+    // part only once they confirm it.
+    #[test]
+    fn the_system_prompt_sets_a_strategy_up_one_confirmed_part_at_a_time() {
+        let text = system(&[]);
+
+        assert!(text.contains("\n\n# Setting up a strategy\n\n"));
+        assert!(text.contains("one part at a time"));
+        assert!(text.contains("Save the part once they confirm it"));
     }
 
     #[test]

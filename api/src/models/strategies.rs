@@ -20,8 +20,8 @@ pub enum Whose<'a> {
 }
 
 impl<'a> Whose<'a> {
-    /// The `member_id` it is kept under: none for the org's.
-    fn member(self) -> Option<&'a str> {
+    /// The `member_id` it is kept under: none for the org's. Its draft's too (models/drafts.rs).
+    pub(super) fn member(self) -> Option<&'a str> {
         match self {
             Whose::Org => None,
             Whose::Member(member) => Some(member),

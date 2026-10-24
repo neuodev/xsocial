@@ -153,6 +153,7 @@ fn applies_every_migration_to_an_empty_database() {
         "publication_assets",
         "mock_publications",
         "strategies",
+        "strategy_drafts",
         "publora_webhooks",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
@@ -2349,6 +2350,44 @@ fn keeps_the_strategies_a_proposal_was_written_to_while_they_last() {
         (None, Some("j1".to_string())),
         "a version gone, the proposal stays"
     );
+}
+
+// --- strategy_drafts ---------------------------------------------------------------------
+
+#[test]
+fn keeps_one_draft_a_strategy_and_lets_its_version_go() {
+    let db = with_jane_at_acme();
+    add_strategy(&db, "o1", None, 1, "{}").unwrap();
+    let draft = |member: Option<&str>, body: &str, based_on: Option<&str>| {
+        db.execute(
+            "INSERT INTO strategy_drafts (org_id, member_id, body, based_on, updated_by, updated_at)
+             VALUES ('acme', ?1, ?2, ?3, 'jane', 1)",
+            params![member, body, based_on],
+        )
+    };
+
+    assert!(draft(None, "[]", None).is_err(), "a JSON object");
+    assert!(
+        draft(Some("omar"), "{}", None).is_err(),
+        "a member of the org's"
+    );
+    draft(None, "{}", Some("o1")).unwrap();
+    assert!(draft(None, "{}", None).is_err(), "one for the org's");
+    draft(Some("jane"), "{}", None).unwrap();
+
+    db.execute("DELETE FROM strategies WHERE id = 'o1'", [])
+        .unwrap();
+    let based_on: Option<String> = db
+        .query_row(
+            "SELECT based_on FROM strategy_drafts WHERE member_id IS NULL",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(based_on, None, "its version gone, the draft stays");
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+    assert_eq!(count(&db, "strategy_drafts"), 0);
 }
 
 // --- publora_webhooks --------------------------------------------------------------------

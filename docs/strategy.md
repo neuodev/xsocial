@@ -180,21 +180,22 @@ with, so the agent can find and rewrite what an older strategy produced.
 ## 9. Storage and routes
 
 `strategies` (0023): `id`, `org_id`, `member_id` (null for the org's), `number` (from 1), `body`
-(a JSON object), `created_by`, `created_at`; each save adds a version, an unchanged one none,
-and members' instructions moved in as their first. JSON, not a table per list:
-a strategy is read, saved and versioned whole, never queried by field. Its schema is core's
-strict serde types (`text_enum!` enums, limits as rules), checked by the API on every save.
+(a JSON object), `created_by`, `created_at`; each publish adds a version, an unchanged one none,
+and members' instructions moved in as their first. JSON, not a table per list: read, saved and
+versioned whole, never queried by field. Its schema is core's strict serde types (`text_enum!`
+enums, limits as rules), checked by the API on every publish. What is edited autosaves as its
+one draft (`strategy_drafts`, 0026), never checked, until published (which drops it) or discarded.
 
 ```text
-GET|PUT /v1/orgs/<org>/strategy                  the org's (admins write)
+GET|PUT /v1/orgs/<org>/strategy                  the org's (admins publish)
 GET     /v1/orgs/<org>/strategy/versions         paged by cursor
-GET|PUT /v1/orgs/<org>/me/strategy               the member's own (+ /versions)
+GET|PUT|DELETE /v1/orgs/<org>/strategy/draft     what its admins are editing
+GET|PUT /v1/orgs/<org>/me/strategy               the member's own (+ /versions, /draft)
 GET     /v1/orgs/<org>/members/<id>/strategy     another member's, to read
 ```
 
-Every member reads every member's strategy (for coaching and openness); each writes only theirs.
-
-`member_settings.instructions` moves into each member's strategy (and `imports.rs` with it).
+Every member reads every member's strategy (coaching, openness); each writes only theirs, into
+which their `member_settings.instructions` moved (and `imports.rs` with it).
 
 ## 10. Screens and tools
 
@@ -228,9 +229,7 @@ saved only once accepted.
   most how much of them promote the org, and which proof points members may state. The brief
   then clamps the member's voice instead of taking it whole.
 
-## 13. Stages
-
-Each stage builds, passes its checks and is reviewed on its own.
+## 13. Stages (each building, checked and reviewed on its own)
 
 1. **This plan.**
 2. **Core:** the types, their limits, `brief` and `lint`, tested on Ledgerly.

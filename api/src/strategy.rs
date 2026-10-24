@@ -13,7 +13,14 @@
 //! PUT /v1/orgs/<org>/me/strategy            { "role": "Head of Payroll Compliance", … }
 //! GET /v1/orgs/<org>/me/strategy/versions
 //! GET /v1/orgs/<org>/members/<id>/strategy  another member's, to read
+//! GET|PUT|DELETE /v1/orgs/<org>/strategy/draft     what the admins are editing of the org's
+//! GET|PUT|DELETE /v1/orgs/<org>/me/strategy/draft  what the member is editing of their own
 //! ```
+//!
+//! What is edited is saved as it is typed into the strategy's draft (models/drafts.rs), one a
+//! strategy, never held to its limits; a PUT of the strategy publishes it, checked, as the next
+//! version and drops the draft: `GET …/draft` → `{ "strategy": {…}, "basedOn": "<version>",
+//! "updatedBy", "updatedAt" }`, or `null` when nothing is being edited.
 //!
 //! Before its first save a strategy is empty, its version `null`: `{ "strategy": {…}, "version":
 //! null }`, every part of it empty.
@@ -24,7 +31,7 @@ use worker::{D1PreparedStatement, Request, Response};
 use xsocial_core::strategy::check::{check_member_strategy, check_strategy};
 use xsocial_core::strategy::member::MemberStrategy;
 use xsocial_core::strategy::org::Strategy;
-use xsocial_core::strategy::versions::{History, Versioned};
+use xsocial_core::strategy::versions::{Draft, History, Versioned};
 
 use crate::Call;
 use crate::http::{self, Refusal, sentence};
@@ -123,6 +130,129 @@ pub async fn member(
     Ok(http::json(200, &current)?)
 }
 
+// --- Drafts: what is being edited, before it is published -------------------------------------
+
+/// `GET /v1/orgs/<org>/strategy/draft`: the org's strategy as its admins are editing it, or
+/// `null` when none is; for its admins, who alone edit it.
+pub async fn org_draft(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    settings::admin(&entered)?;
+    let draft: Option<Draft<Strategy>> = draft(call, org, Whose::Org).await?;
+    Ok(http::json(200, &draft)?)
+}
+
+/// `PUT /v1/orgs/<org>/strategy/draft`: saves the org's strategy as an admin is editing it,
+/// whole, in the shape of a strategy but not held to its limits. Answers the draft as saved.
+pub async fn set_org_draft(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    settings::admin(&entered)?;
+    let strategy: Strategy = http::body(request).await?;
+    let saved = save_draft(call, org, Whose::Org, &strategy, &entered.user).await?;
+    Ok(http::json(200, &saved)?)
+}
+
+/// `DELETE /v1/orgs/<org>/strategy/draft`: drops what the admins were editing of the org's
+/// strategy, back to its latest version. Answers `null`, the draft there now.
+pub async fn discard_org_draft(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    settings::admin(&entered)?;
+    call.db
+        .batch(vec![call.db.drafts().discard(org, Whose::Org)?])
+        .await?;
+    Ok(http::json(200, &serde_json::Value::Null)?)
+}
+
+/// `GET /v1/orgs/<org>/me/strategy/draft`: the user's own strategy as they are editing it, or
+/// `null` when they are not.
+pub async fn own_draft(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    let whose = Whose::Member(&entered.user);
+    let draft: Option<Draft<MemberStrategy>> = draft(call, org, whose).await?;
+    Ok(http::json(200, &draft)?)
+}
+
+/// `PUT /v1/orgs/<org>/me/strategy/draft`: saves the user's own strategy as they are editing it,
+/// whole, not held to its limits. Answers the draft as saved.
+pub async fn set_own_draft(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    let strategy: MemberStrategy = http::body(request).await?;
+    let whose = Whose::Member(&entered.user);
+    let saved = save_draft(call, org, whose, &strategy, &entered.user).await?;
+    Ok(http::json(200, &saved)?)
+}
+
+/// `DELETE /v1/orgs/<org>/me/strategy/draft`: drops what the user was editing of their own
+/// strategy. Answers `null`.
+pub async fn discard_own_draft(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    let whose = Whose::Member(&entered.user);
+    call.db
+        .batch(vec![call.db.drafts().discard(org, whose)?])
+        .await?;
+    Ok(http::json(200, &serde_json::Value::Null)?)
+}
+
+/// `whose` strategy's draft in `org`, read as `T`; `None` when nothing is being edited.
+async fn draft<T: DeserializeOwned>(
+    call: &Call<'_>,
+    org: &str,
+    whose: Whose<'_>,
+) -> Result<Option<Draft<T>>, Refusal> {
+    let Some(kept) = call.db.drafts().get(org, whose).await? else {
+        return Ok(None);
+    };
+    let strategy = serde_json::from_str(&kept.body).map_err(Refusal::internal)?;
+    Ok(Some(Draft {
+        strategy,
+        based_on: kept.based_on,
+        updated_by: kept.updated_by,
+        updated_at: kept.updated_at,
+    }))
+}
+
+/// Saves `strategy` as `whose` draft in `org`, by `by`: started from the latest version on its
+/// first save. Answers it as it now is.
+async fn save_draft<T: Serialize + DeserializeOwned>(
+    call: &Call<'_>,
+    org: &str,
+    whose: Whose<'_>,
+    strategy: &T,
+    by: &str,
+) -> Result<Option<Draft<T>>, Refusal> {
+    let body = serde_json::to_string(strategy).map_err(Refusal::internal)?;
+    let latest = call.db.strategies().latest(org, whose).await?;
+    let based_on = latest.map(|kept| kept.version.id);
+    call.db
+        .drafts()
+        .save(org, whose, &body, based_on.as_deref(), by, call.now)
+        .await?;
+    draft(call, org, whose).await
+}
+
 // --- What the actions share, with src/settings.rs and src/imports.rs ------------------------------
 
 /// `whose` strategy in `org` as last saved, read as `T`; an empty one, of no version, before its
@@ -141,8 +271,9 @@ pub async fn current<T: DeserializeOwned + Default>(
     }
 }
 
-/// Saves `strategy` as `whose` next version in `org`, by `by`, unless it is the latest already;
-/// answers it as it now is.
+/// Publishes `strategy` as `whose` next version in `org`, by `by`, unless it is the latest
+/// already, and drops its draft either way, at once: what was being edited is now the strategy.
+/// Answers it as it now is.
 async fn save<T: Serialize + DeserializeOwned + Default>(
     call: &Call<'_>,
     org: &str,
@@ -150,9 +281,13 @@ async fn save<T: Serialize + DeserializeOwned + Default>(
     strategy: &T,
     by: &str,
 ) -> Result<Versioned<T>, Refusal> {
-    if let Some(statement) = next_version(call, org, whose, strategy, by).await? {
-        call.db.batch(vec![statement]).await?;
-    }
+    // The version, when there is a new one, then the draft's drop, in one atomic batch.
+    let version = next_version(call, org, whose, strategy, by).await?;
+    let statements = version
+        .into_iter()
+        .chain([call.db.drafts().discard(org, whose)?])
+        .collect();
+    call.db.batch(statements).await?;
     current(call, org, whose).await
 }
 

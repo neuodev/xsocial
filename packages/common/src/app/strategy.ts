@@ -209,6 +209,23 @@ export function historySchema<T extends z.ZodType>(strategy: T) {
 	});
 }
 
+// What is being edited of a strategy, saved as it is typed until it is published as its next
+// version: the version it was started from (null for one never published), and who saved it
+// last, when. Not held to the strategy's limits.
+export function draftSchema<T extends z.ZodType>(strategy: T) {
+	return z.strictObject({
+		strategy,
+		basedOn: z.string().nullable(),
+		updatedBy: z.string(),
+		updatedAt: z.int(),
+	});
+}
+
+export const StrategyDraftSchema = draftSchema(StrategySchema);
+export type StrategyDraft = z.infer<typeof StrategyDraftSchema>;
+export const MemberStrategyDraftSchema = draftSchema(MemberStrategySchema);
+export type MemberStrategyDraft = z.infer<typeof MemberStrategyDraftSchema>;
+
 export const VersionedStrategySchema = versionedSchema(StrategySchema);
 export type VersionedStrategy = z.infer<typeof VersionedStrategySchema>;
 export const VersionedMemberStrategySchema = versionedSchema(MemberStrategySchema);

@@ -15,6 +15,7 @@ import {
 	ImportanceCountsSchema,
 	type Kind,
 	type MemberStrategy,
+	MemberStrategyDraftSchema,
 	MemberStrategySchema,
 	type MessageImage,
 	MessageImageSchema,
@@ -30,6 +31,7 @@ import {
 	SchedulePageSchema,
 	type ScheduleStatus,
 	type Strategy,
+	StrategyDraftSchema,
 	StrategySchema,
 	safeAsync,
 	type Task,
@@ -1338,6 +1340,17 @@ export const api = {
 	ownStrategy: () => call(VersionedMemberStrategySchema, "own_strategy"),
 	saveOwnStrategy: (strategy: MemberStrategy) =>
 		call(VersionedMemberStrategySchema, "save_own_strategy", { strategy }),
+	// What is being edited of the org's strategy (its admins') and of the member's own, null when
+	// nothing is: saved whole as the form autosaves it, not held to the limits, until published
+	// (saveStrategy, saveOwnStrategy) or discarded.
+	strategyDraft: () => call(StrategyDraftSchema.nullable(), "strategy_draft"),
+	saveStrategyDraft: (strategy: Strategy) =>
+		call(StrategyDraftSchema.nullable(), "save_strategy_draft", { strategy }),
+	discardStrategyDraft: () => call(z.null(), "discard_strategy_draft"),
+	ownStrategyDraft: () => call(MemberStrategyDraftSchema.nullable(), "own_strategy_draft"),
+	saveOwnStrategyDraft: (strategy: MemberStrategy) =>
+		call(MemberStrategyDraftSchema.nullable(), "save_own_strategy_draft", { strategy }),
+	discardOwnStrategyDraft: () => call(z.null(), "discard_own_strategy_draft"),
 	// Another member's strategy, by their user id, to read.
 	memberStrategy: (memberId: string) =>
 		call(VersionedMemberStrategySchema, "member_strategy", { memberId }),

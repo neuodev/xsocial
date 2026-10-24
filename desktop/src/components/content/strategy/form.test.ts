@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import {
 	changed,
+	EMPTY_MEMBER_STRATEGY,
 	EMPTY_STRATEGY,
+	newPillar,
 	numberText,
 	removed,
 	replaced,
@@ -10,6 +12,8 @@ import {
 	toggled,
 	typed,
 	wholeOf,
+	withoutBlankMemberRows,
+	withoutBlankRows,
 	withWord,
 } from "@/components/content/strategy/form";
 
@@ -51,5 +55,41 @@ describe("the strategy's form", () => {
 
 		expect(changed(EMPTY_STRATEGY, { ...EMPTY_STRATEGY })).toBe(false);
 		expect(changed(EMPTY_STRATEGY, edited)).toBe(true);
+	});
+
+	it("drops the rows left blank before saving, and keeps the half filled ones", () => {
+		const edited = {
+			...EMPTY_STRATEGY,
+			positioning: {
+				...EMPTY_STRATEGY.positioning,
+				differentiators: [
+					{ attribute: "files itself", value: "no month-end trip" },
+					{ attribute: "", value: " " },
+					{ attribute: "runs in Arabic", value: "" },
+				],
+			},
+			pillars: [newPillar(), { ...newPillar(), share: 40 }],
+		};
+
+		const saved = withoutBlankRows(edited);
+
+		expect(saved.positioning.differentiators).toEqual([
+			{ attribute: "files itself", value: "no month-end trip" },
+			{ attribute: "runs in Arabic", value: "" },
+		]);
+		expect(saved.pillars.map((pillar) => pillar.share)).toEqual([40]);
+	});
+
+	it("keeps a member's picks of the org's pillars, with or without a share", () => {
+		const edited = {
+			...EMPTY_MEMBER_STRATEGY,
+			expertise: ["payroll", "  "],
+			orgPillars: [{ id: "fear", share: null }],
+		};
+
+		const saved = withoutBlankMemberRows(edited);
+
+		expect(saved.expertise).toEqual(["payroll"]);
+		expect(saved.orgPillars).toEqual([{ id: "fear", share: null }]);
 	});
 });

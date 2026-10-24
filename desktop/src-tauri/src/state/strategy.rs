@@ -17,7 +17,7 @@ use xsocial_core::strategy::member::{Aim, Fact, MemberStrategy, Pick};
 use xsocial_core::strategy::org::{Audience, ChannelNote, Goal, Messaging, Positioning, Strategy};
 use xsocial_core::strategy::pillars::Pillar;
 use xsocial_core::strategy::style::Style;
-use xsocial_core::strategy::versions::{History, Versioned};
+use xsocial_core::strategy::versions::{Draft, History, Versioned};
 use xsocial_core::strategy::voice::Voice;
 
 use super::{AppState, Error};
@@ -194,6 +194,56 @@ impl AppState {
             .remote()?
             .own_strategy_versions(from, limit)
             .await
+    }
+
+    /// What the admins are editing of the org's strategy (admins only); `None` when nothing is.
+    pub async fn strategy_draft(&self) -> Result<Option<Draft<Strategy>>, Error> {
+        self.account.remote()?.strategy_draft().await
+    }
+
+    /// Saves `strategy` as what is being edited of the org's, whole, as the form autosaves it
+    /// (admins only). Publishing it is [`AppState::save_strategy`].
+    pub async fn save_strategy_draft(
+        &self,
+        strategy: &Strategy,
+    ) -> Result<Option<Draft<Strategy>>, Error> {
+        let saved = self.account.remote()?.save_strategy_draft(strategy).await?;
+        (self.notify)();
+        Ok(saved)
+    }
+
+    /// Drops what was being edited of the org's strategy, back to its latest version.
+    pub async fn discard_strategy_draft(&self) -> Result<(), Error> {
+        self.account.remote()?.discard_strategy_draft().await?;
+        (self.notify)();
+        Ok(())
+    }
+
+    /// What the member is editing of their own strategy; `None` when nothing is.
+    pub async fn own_strategy_draft(&self) -> Result<Option<Draft<MemberStrategy>>, Error> {
+        self.account.remote()?.own_strategy_draft().await
+    }
+
+    /// Saves `strategy` as what the member is editing of their own, whole, as the form
+    /// autosaves it. Publishing it is [`AppState::save_own_strategy`].
+    pub async fn save_own_strategy_draft(
+        &self,
+        strategy: &MemberStrategy,
+    ) -> Result<Option<Draft<MemberStrategy>>, Error> {
+        let saved = self
+            .account
+            .remote()?
+            .save_own_strategy_draft(strategy)
+            .await?;
+        (self.notify)();
+        Ok(saved)
+    }
+
+    /// Drops what the member was editing of their own strategy, back to its latest version.
+    pub async fn discard_own_strategy_draft(&self) -> Result<(), Error> {
+        self.account.remote()?.discard_own_strategy_draft().await?;
+        (self.notify)();
+        Ok(())
     }
 
     /// The strategy of the org's member `member` (a user id, from the org's members).

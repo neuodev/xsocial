@@ -371,7 +371,17 @@ async fn answer(
         Route::OrgStrategy(org) => strategy::org(org, request, call).await,
         Route::SetOrgStrategy(org) => strategy::set_org(org, request, call).await,
         Route::OrgStrategyVersions(org) => strategy::org_versions(org, request, call).await,
+        Route::OrgStrategyDraft(org) => strategy::org_draft(org, request, call).await,
+        Route::SetOrgStrategyDraft(org) => strategy::set_org_draft(org, request, call).await,
+        Route::DiscardOrgStrategyDraft(org) => {
+            strategy::discard_org_draft(org, request, call).await
+        }
         Route::OwnStrategy(org) => strategy::own(org, request, call).await,
+        Route::OwnStrategyDraft(org) => strategy::own_draft(org, request, call).await,
+        Route::SetOwnStrategyDraft(org) => strategy::set_own_draft(org, request, call).await,
+        Route::DiscardOwnStrategyDraft(org) => {
+            strategy::discard_own_draft(org, request, call).await
+        }
         Route::SetOwnStrategy(org) => strategy::set_own(org, request, call).await,
         Route::OwnStrategyVersions(org) => strategy::own_versions(org, request, call).await,
         Route::MemberStrategy { org, member } => strategy::member(org, member, request, call).await,
