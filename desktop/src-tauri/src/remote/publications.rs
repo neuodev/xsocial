@@ -71,6 +71,26 @@ impl Remote {
         self.post(&path, json!({ "assetId": asset_id })).await
     }
 
+    /// Schedules the publication `id` at `at` (milliseconds since 1970), or reschedules it; the
+    /// publication, whole. Refused, with why, for a time past or too soon, or a post breaking a
+    /// limit on one of its platforms.
+    pub async fn schedule_publication(&self, id: &str, at: i64) -> Result<Publication, Error> {
+        let path = format!("/publications/{}/schedule", segment(id));
+        self.post(&path, json!({ "at": at })).await
+    }
+
+    /// Sends the publication `id` now; the publication, whole, as Publora has it then.
+    pub async fn publish_now(&self, id: &str) -> Result<Publication, Error> {
+        let path = format!("/publications/{}/publish", segment(id));
+        self.post(&path, json!({})).await
+    }
+
+    /// Takes the scheduled publication `id` back to a draft; the publication, whole.
+    pub async fn unschedule_publication(&self, id: &str) -> Result<Publication, Error> {
+        let path = format!("/publications/{}/unschedule", segment(id));
+        self.post(&path, json!({})).await
+    }
+
     /// Takes the medium `media_id` off the publication `id`; the publication, whole.
     pub async fn remove_publication_medium(
         &self,

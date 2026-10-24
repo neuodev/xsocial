@@ -9,10 +9,11 @@ use serde::{Deserialize, Serialize};
 use xsocial_core::channels::Platform;
 use xsocial_core::publications::{
     MediumKind, NewPublication, Problem, Publication, PublicationChange, PublicationPage, Room,
-    Status, problems, room,
+    Status, problems, room, when_problem,
 };
 
 use super::{AppState, Error};
+use crate::db::now;
 
 /// What to check against the platforms' limits: a publication of the org's (`publicationId`),
 /// and any of its parts as they are being written (`content`, `channels`, `assetIds`), which
@@ -138,6 +139,36 @@ impl AppState {
             .await?;
         (self.notify)();
         Ok(removed)
+    }
+
+    /// Schedules the publication `id` at `at` (milliseconds since 1970), or reschedules one
+    /// already scheduled; Publora sends it then. The publication, whole. Refused, with why, for a
+    /// time past, under a minute ahead or over a year (core's `when_problem`, checked here first
+    /// so nothing is asked of the API), for one that went out, or for a post breaking a limit on
+    /// one of its platforms.
+    pub async fn schedule_publication(&self, id: &str, at: i64) -> Result<Publication, Error> {
+        if let Some(problem) = when_problem(at, now()) {
+            return Err(Error(problem.to_string()));
+        }
+        let scheduled = self.account.remote()?.schedule_publication(id, at).await?;
+        (self.notify)();
+        Ok(scheduled)
+    }
+
+    /// Sends the publication `id` now, at Publora's time; the publication, whole, as Publora has
+    /// it then. Refused for one that went out, or a post breaking a limit.
+    pub async fn publish_now(&self, id: &str) -> Result<Publication, Error> {
+        let published = self.account.remote()?.publish_now(id).await?;
+        (self.notify)();
+        Ok(published)
+    }
+
+    /// Takes the scheduled publication `id` back to a draft, waiting for no time; a draft stays
+    /// one. The publication, whole. Refused for one that went out.
+    pub async fn unschedule_publication(&self, id: &str) -> Result<Publication, Error> {
+        let unscheduled = self.account.remote()?.unschedule_publication(id).await?;
+        (self.notify)();
+        Ok(unscheduled)
     }
 
     /// The platforms' limits `asked` breaks (core's `problems`), platform by platform; none when
@@ -311,5 +342,40 @@ mod tests {
             .await
             .is_err()
         );
+    }
+
+    // On the pretend Publora, a time past is refused before the API is asked; a draft is
+    // scheduled a day ahead, taken back to a draft, then published now: the window is told of
+    // each.
+    #[tokio::test]
+    async fn schedules_unschedules_and_publishes_a_publication() {
+        let (app, refreshed) = cloud_app().await;
+        app.set_mock_publora(true).await.unwrap();
+        let draft = app
+            .draft_publication(&NewPublication {
+                content: "Hiring is a team sport.".to_string(),
+                channels: vec!["linkedin-mock-jane".to_string()],
+                first_comment: None,
+                idea_id: None,
+                ref_ids: Vec::new(),
+                tag_ids: Vec::new(),
+                asset_ids: Vec::new(),
+            })
+            .await
+            .unwrap();
+        let before = *refreshed.lock().unwrap();
+        let day = 24 * 60 * 60 * 1000;
+
+        let past = app.schedule_publication(&draft.id, now() - 60_000).await;
+        assert_eq!(past.unwrap_err().0, "That time has passed: pick one ahead");
+        let at = now() + day;
+        let scheduled = app.schedule_publication(&draft.id, at).await.unwrap();
+        assert_eq!(scheduled.status, Status::Scheduled);
+        assert_eq!(scheduled.scheduled_at, Some(at));
+        let back = app.unschedule_publication(&draft.id).await.unwrap();
+        assert_eq!(back.status, Status::Draft);
+        let published = app.publish_now(&draft.id).await.unwrap();
+        assert_eq!(published.status, Status::Published);
+        assert_eq!(*refreshed.lock().unwrap(), before + 3);
     }
 }

@@ -1,16 +1,16 @@
 //! The MCP tools on the org's publications (docs/content.md, §4.5 and §5): one tool per
 //! `AppState` action (state/publications.rs), as the window's commands are
-//! (commands/publications.rs), so Claude can draft, read, change, check and delete the org's
-//! posts in Publora as the user can. Unasked, it only drafts: deleting, like sending (stage 7), is
-//! only ever on the user's word, as each tool's description says. A table of tools of its own,
-//! `publications_router()`, which mcp.rs joins to the app's.
+//! (commands/publications.rs), so Claude can draft, read, change, check, schedule, publish,
+//! unschedule and delete the org's posts in Publora as the user can. Unasked, it only drafts:
+//! sending and deleting are only ever on the user's word, as each tool's description says. A
+//! table of tools of its own, `publications_router()`, which mcp.rs joins to the app's.
 
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{Json, tool, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use xsocial_core::publications::{
-    NewPublication, Publication, PublicationChange, PublicationPage, Status,
+    NewPublication, Publication, PublicationChange, PublicationPage, Status, ms_of,
 };
 
 use super::{Removed, Server, message};
@@ -60,6 +60,16 @@ pub struct RemoveMediumArgs {
     pub publication_id: String,
     /// The medium's id, from the publication's `media`.
     pub media_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScheduleArgs {
+    /// The publication's id, from list_publications.
+    pub publication_id: String,
+    /// When it goes out, in ISO 8601 with its offset, in the user's time zone unless they say
+    /// otherwise: "2026-10-27T09:00:00+03:00".
+    pub at: String,
 }
 
 #[tool_router(router = publications_router, vis = "pub(super)")]
@@ -163,6 +173,58 @@ impl Server {
     ) -> Result<Json<Checked>, String> {
         let checked = self.state.check_publication(asked).await.map_err(message)?;
         Ok(Json(checked))
+    }
+
+    #[tool(
+        description = "Schedules a publication still being written (a draft, or one already scheduled, to reschedule it) to go out at `at`, ISO 8601 with its offset (\"2026-10-27T09:00:00+03:00\"); Publora sends it then, on every channel it has. Refused, saying why, for a time past, under a minute ahead or over a year, for one that went out, or for a post breaking a limit on one of its platforms (fix it with update_publication; check_publication says what). Returns the publication, whole. Only when the user asks, in so many words, for that time: suggesting one is fine, scheduling unasked is not."
+    )]
+    async fn schedule_publication(
+        &self,
+        Parameters(args): Parameters<ScheduleArgs>,
+    ) -> Result<Json<Publication>, String> {
+        // The moment written, as milliseconds; one that isn't a moment is refused with its form.
+        let at = ms_of(&args.at).ok_or_else(|| {
+            format!(
+                "{} isn't a time: write it in ISO 8601 with its offset, like 2026-10-27T09:00:00+03:00",
+                args.at
+            )
+        })?;
+        let scheduled = self
+            .state
+            .schedule_publication(&args.publication_id, at)
+            .await
+            .map_err(message)?;
+        Ok(Json(scheduled))
+    }
+
+    #[tool(
+        description = "Sends a publication still being written out now, on every channel it has, at Publora's time. Refused, saying why, for one that went out or a post breaking a limit on one of its platforms. Returns the publication, whole, as Publora has it then (going out, or out). Only when the user asks, in so many words, to publish it now."
+    )]
+    async fn publish_now(
+        &self,
+        Parameters(args): Parameters<PublicationArgs>,
+    ) -> Result<Json<Publication>, String> {
+        let published = self
+            .state
+            .publish_now(&args.publication_id)
+            .await
+            .map_err(message)?;
+        Ok(Json(published))
+    }
+
+    #[tool(
+        description = "Takes a scheduled publication back to a draft, so it waits for no time (a draft stays one). Refused for one that went out. Returns the publication, whole. Only when the user asks, in so many words."
+    )]
+    async fn unschedule_publication(
+        &self,
+        Parameters(args): Parameters<PublicationArgs>,
+    ) -> Result<Json<Publication>, String> {
+        let unscheduled = self
+            .state
+            .unschedule_publication(&args.publication_id)
+            .await
+            .map_err(message)?;
+        Ok(Json(unscheduled))
     }
 
     #[tool(

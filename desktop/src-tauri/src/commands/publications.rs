@@ -75,6 +75,31 @@ pub async fn remove_publication_medium(
     state.remove_publication_medium(&id, &media_id).await
 }
 
+/// Schedules a publication at `at` (milliseconds since 1970), or reschedules it.
+#[tauri::command]
+pub async fn schedule_publication(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+    at: i64,
+) -> Result<Publication> {
+    state.schedule_publication(&id, at).await
+}
+
+/// Sends a publication now.
+#[tauri::command]
+pub async fn publish_now(state: State<'_, Arc<AppState>>, id: String) -> Result<Publication> {
+    state.publish_now(&id).await
+}
+
+/// Takes a scheduled publication back to a draft.
+#[tauri::command]
+pub async fn unschedule_publication(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+) -> Result<Publication> {
+    state.unschedule_publication(&id).await
+}
+
 /// The platforms' limits a publication, or one being written, breaks; none when it fits them.
 #[tauri::command]
 pub async fn check_publication(state: State<'_, Arc<AppState>>, asked: ToCheck) -> Result<Checked> {
