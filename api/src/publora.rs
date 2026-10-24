@@ -12,6 +12,7 @@
 
 use std::fmt;
 
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use wasm_bindgen::JsValue;
@@ -129,6 +130,27 @@ pub enum Sending {
 pub struct Span {
     pub from: String,
     pub to: String,
+}
+
+/// A webhook Publora registered: its id, and the secret each event it sends is signed with,
+/// which Publora shows only as it registers it.
+pub struct NewWebhook {
+    pub id: String,
+    pub secret: String,
+}
+
+/// What `POST /webhooks` answers (201): `{ "success": true, "webhook": { "_id": "65f8…",
+/// "secret": "a1b2…", … } }`, read loosely.
+#[derive(Deserialize)]
+struct CreatedWebhook {
+    webhook: WebhookCreated,
+}
+
+#[derive(Deserialize)]
+struct WebhookCreated {
+    #[serde(rename = "_id")]
+    id: String,
+    secret: String,
 }
 
 /// A file to put into a publication: its name, type and bytes.
@@ -390,6 +412,33 @@ impl Publora {
         )
         .await?;
         Ok(url.media_id)
+    }
+
+    /// Registers a webhook sending `events` to `url` (`POST /webhooks`); its id and signing
+    /// secret, which Publora shows only now. Refused (400) for an address it won't call: a local
+    /// one, in development.
+    pub async fn create_webhook(&self, url: &str, events: &[&str]) -> Result<NewWebhook, Error> {
+        let body = json!({ "name": "Xsocial", "url": url, "events": events });
+        let created: CreatedWebhook = self
+            .live()?
+            .send(Method::Post, "webhooks", Some(&body))
+            .await?;
+        Ok(NewWebhook {
+            id: created.webhook.id,
+            secret: created.webhook.secret,
+        })
+    }
+
+    /// Deletes the webhook `id`; false when Publora had none of that id (deleted on its app).
+    pub async fn delete_webhook(&self, id: &str) -> Result<bool, Error> {
+        let deleted = self
+            .live()?
+            .send::<Value>(Method::Delete, &format!("webhooks/{}", segment(id)), None)
+            .await;
+        match deleted {
+            Err(error) if error.is_missing() => Ok(false),
+            other => other.map(|_| true),
+        }
     }
 
     /// Takes the medium `media_id` off its post group; false when Publora had none of that id.

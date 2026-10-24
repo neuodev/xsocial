@@ -36,6 +36,7 @@ pub mod tags;
 pub mod throttles;
 pub mod users;
 pub mod views;
+pub mod webhooks;
 
 use worker::{D1Database, D1PreparedStatement, D1Result, D1Type};
 
@@ -171,6 +172,10 @@ impl Db {
 
     pub fn users(&self) -> users::Users<'_> {
         users::Users { db: self }
+    }
+
+    pub fn webhooks(&self) -> webhooks::Webhooks<'_> {
+        webhooks::Webhooks { db: self }
     }
 
     /// `sql` with its `?1`, `?2`, … bound to `values`, in order.

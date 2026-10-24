@@ -32,6 +32,7 @@ use xsocial_core::strategy::member::MemberStrategy;
 
 use crate::Call;
 use crate::cipher::Cipher;
+use crate::events;
 use crate::http::{self, Refusal, sentence};
 use crate::models::members::Role;
 use crate::models::settings::{MemberSettings, OrgSettings, Secret};
@@ -252,7 +253,8 @@ fn mock_problem(on: bool, allowed: bool) -> Option<&'static str> {
 /// `publora-key`, for its admins, sealed; answers its hint. Trimmed; a 400 for an empty one (it
 /// is cleared with DELETE), one over 500 characters, or an Apify token that is plainly something
 /// else (a link). A new Publora key forgets each member's Publora connection, which may be
-/// another account's.
+/// another account's, and registers the org's webhook with it (events.rs), best effort, once the
+/// key is kept.
 pub async fn set_secret(
     org: &str,
     name: &str,
@@ -283,6 +285,11 @@ pub async fn set_secret(
         .seal(value, &place(org, secret))
         .map_err(Refusal::internal)?;
     let shown = hint(value);
+    // The key it replaces, which the org's webhook was registered with, to delete it under.
+    let old = match secret {
+        Secret::PubloraKey => call.publisher().key(org).await?,
+        Secret::ApifyToken => None,
+    };
     let settings = call.db.settings();
     let mut statements =
         vec![settings.set_secret(org, secret, &sealed, &shown, &entered.user, call.now)?];
@@ -290,11 +297,18 @@ pub async fn set_secret(
         statements.push(settings.forget_platforms(org)?);
     }
     call.db.batch(statements).await?;
+
+    // The key kept, Publora is asked to send its news to where the API was reached.
+    if secret == Secret::PubloraKey {
+        let origin = request.url()?.origin().ascii_serialization();
+        events::register(call, org, old, value, &origin).await;
+    }
     Ok(http::json(200, &Hint { hint: shown })?)
 }
 
 /// `DELETE /v1/orgs/<org>/secrets/<name>`: clears one of the org's secrets, for its admins.
-/// Clearing the Publora key forgets each member's Publora connection too.
+/// Clearing the Publora key forgets each member's Publora connection too, and the org's webhook,
+/// deleted in Publora under the key it was registered with.
 pub async fn clear_secret(
     org: &str,
     name: &str,
@@ -304,6 +318,10 @@ pub async fn clear_secret(
     let entered = orgs::enter(request, call, org).await?;
     admin(&entered)?;
     let secret = secret(name)?;
+    if secret == Secret::PubloraKey {
+        let key = call.publisher().key(org).await?;
+        events::unregister(call, org, key).await;
+    }
     let settings = call.db.settings();
     let mut statements = vec![settings.clear_secret(org, secret)?];
     if secret == Secret::PubloraKey {

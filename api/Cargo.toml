@@ -60,6 +60,10 @@ getrandom = "0.4.3"
 # clock: the time comes from the request (`Call::now`).
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 chrono-tz = "0.10.4"
+# HMAC-SHA256, checking each Publora webhook event's `X-Publora-Signature` (src/events.rs), in
+# constant time (`verify_slice`). RustCrypto's, on the sha2 above (0.12 is the one on its
+# digest 0.10; 0.13 needs sha2 0.11); WebCrypto has HMAC, but only through promises.
+hmac = "0.12.1"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.4.3", features = ["wasm_js"] }
@@ -164,6 +168,10 @@ harness = false
 
 [[test]]
 name = "publications"
+harness = false
+
+[[test]]
+name = "events"
 harness = false
 
 [[test]]

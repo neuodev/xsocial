@@ -20,6 +20,7 @@ mod collection;
 mod content;
 mod email;
 mod engagements;
+mod events;
 mod http;
 mod imports;
 mod knowledge;
@@ -136,6 +137,7 @@ async fn answer(
         Route::LookUpInvitation => accounts::lookup(request, call).await,
         Route::CreateAccount => accounts::create(request, call).await,
         Route::SignIn => accounts::sign_in(request, call).await,
+        Route::PubloraEvents(org) => events::receive(org, request, call).await,
         Route::Sessions => accounts::sessions(request, call).await,
         Route::SignOut => accounts::sign_out(request, call).await,
         Route::EndSession(id) => accounts::end_session(id, request, call).await,

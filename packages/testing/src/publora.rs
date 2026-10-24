@@ -6,7 +6,7 @@
 //! what was sent.
 //!
 //! Each test gives its org a key of its own, and reads back only what was sent with it
-//! ([`Publora::sent_with`]). A key `refuse-<code>` is refused with that status, as Publora
+//! ([`Publora::sent_with`]), the webhooks apart ([`Publora::webhooks_with`]). A key `refuse-<code>` is refused with that status, as Publora
 //! refuses: `refuse-429` is LinkedIn limiting the account.
 //!
 //! | request                                | answer                                                    |
@@ -25,6 +25,8 @@
 //! | PUT /upload/<media>                    | its bytes taken                                           |
 //! | POST /api/v1/complete-media/<media>    | the medium ready                                          |
 //! | DELETE /api/v1/media/<media>           | the medium taken off; 404 for none                        |
+//! | POST /api/v1/webhooks                  | a webhook `w<n>` (201), its secret `secret-w<n>`, kept: [`Publora::webhooks_with`] |
+//! | DELETE /api/v1/webhooks/<id>           | `{ "success": true }`; 404 for none                       |
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -47,12 +49,22 @@ pub struct Sent {
     pub bytes: usize,
 }
 
+/// A webhook registered with the stand-in: its id, where its events go, and the secret they are
+/// signed with, which a test signs its events with as Publora would.
+#[derive(Debug, Clone)]
+pub struct Webhook {
+    pub id: String,
+    pub url: String,
+    pub secret: String,
+}
+
 /// What the stand-in keeps while it serves: every request with its key, the post groups drafted
-/// with each key, and the counter their ids and their media's are numbered by.
+/// and the webhooks registered with each key, and the counter their ids are numbered by.
 struct State {
     port: u16,
     sent: Mutex<Vec<(String, Sent)>>,
     groups: Mutex<Vec<(String, Value)>>,
+    webhooks: Mutex<Vec<(String, Webhook)>>,
     counter: AtomicU64,
 }
 
@@ -70,6 +82,7 @@ impl Publora {
             port,
             sent: Mutex::new(Vec::new()),
             groups: Mutex::new(Vec::new()),
+            webhooks: Mutex::new(Vec::new()),
             counter: AtomicU64::new(0),
         });
         let serving = Arc::clone(&state);
@@ -87,15 +100,30 @@ impl Publora {
         format!("http://127.0.0.1:{}/api/v1", self.state.port)
     }
 
-    /// What was sent with `key`, in the order it came.
+    /// What was sent with `key`, in the order it came: the posts, media and engagements, without
+    /// the webhook the API registers (or deletes) whenever a key is saved (src/events.rs), which
+    /// no test of what was posted asked for, and [`Publora::webhooks_with`] shows instead. Saving
+    /// a key, then reacting: `["POST linkedin-reactions"]`, not `["POST webhooks", …]`.
     pub fn sent_with(&self, key: &str) -> Vec<Sent> {
         self.state
             .sent
             .lock()
             .expect("the requests are readable")
             .iter()
-            .filter(|(with, _)| with == key)
+            .filter(|(with, sent)| with == key && !sent.path.starts_with("webhooks"))
             .map(|(_, sent)| sent.clone())
+            .collect()
+    }
+
+    /// The webhooks registered with `key` and not deleted, in the order they came.
+    pub fn webhooks_with(&self, key: &str) -> Vec<Webhook> {
+        self.state
+            .webhooks
+            .lock()
+            .expect("the webhooks are readable")
+            .iter()
+            .filter(|(with, _)| with == key)
+            .map(|(_, webhook)| webhook.clone())
             .collect()
     }
 
@@ -231,8 +259,47 @@ fn reply(state: &State, method: &str, path: &str, key: &str, body: &Value) -> (u
             (200, json!({ "success": true, "status": "ready" }))
         }),
         ("DELETE", ["media", media]) => remove_medium(state, key, media),
+        ("POST", ["webhooks"]) => create_webhook(state, key, body),
+        ("DELETE", ["webhooks", id]) => delete_webhook(state, key, id),
         _ => (404, json!({ "error": "no such endpoint" })),
     }
+}
+
+/// Registers a webhook of `body` for `key` (201), numbered by the stand-in's counter: "w1", its
+/// secret "secret-w1"; refused, as Publora refuses, without a URL.
+fn create_webhook(state: &State, key: &str, body: &Value) -> (u16, Value) {
+    let Some(url) = body["url"].as_str() else {
+        return (
+            400,
+            json!({ "error": "Name, URL, and at least one event are required" }),
+        );
+    };
+    let id = format!("w{}", state.counter.fetch_add(1, Ordering::SeqCst) + 1);
+    let webhook = Webhook {
+        id: id.clone(),
+        url: url.to_string(),
+        secret: format!("secret-{id}"),
+    };
+    let answer = json!({ "success": true, "webhook": { "_id": id, "name": body["name"],
+                         "url": url, "events": body["events"], "secret": webhook.secret,
+                         "isActive": true } });
+    state
+        .webhooks
+        .lock()
+        .expect("the webhooks are writable")
+        .push((key.to_string(), webhook));
+    (201, answer)
+}
+
+/// Deletes the key's webhook `id`; 404 for none.
+fn delete_webhook(state: &State, key: &str, id: &str) -> (u16, Value) {
+    let mut webhooks = state.webhooks.lock().expect("the webhooks are writable");
+    let before = webhooks.len();
+    webhooks.retain(|(with, webhook)| !(with == key && webhook.id == id));
+    if webhooks.len() == before {
+        return (404, json!({ "error": "Webhook not found" }));
+    }
+    (200, json!({ "success": true }))
 }
 
 /// Drafts a group of `body` for `key`, numbered by the stand-in's counter: "g1", "g2"…

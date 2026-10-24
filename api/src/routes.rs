@@ -6,6 +6,7 @@
 //! POST   /v1/invitations/lookup               what a code is for                 (no session)
 //! POST   /v1/accounts                         create an account with a code      (no session)
 //! POST   /v1/sessions                         sign in                            (no session)
+//! POST   /v1/publora/<org>/events             Publora's news of the org's posts  (signed, no session)
 //! GET    /v1/sessions                         the user's sessions
 //! DELETE /v1/sessions/current                 sign out
 //! DELETE /v1/sessions/<id>                    end one of the user's sessions
@@ -202,6 +203,7 @@ pub enum Route<'a> {
     LookUpInvitation,
     CreateAccount,
     SignIn,
+    PubloraEvents(&'a str),
     Sessions,
     SignOut,
     EndSession(&'a str),
@@ -677,6 +679,7 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
     match segments.as_slice() {
         ["v1", "invitations", "lookup"] => to(&[(Method::Post, Route::LookUpInvitation)]),
         ["v1", "accounts"] => to(&[(Method::Post, Route::CreateAccount)]),
+        ["v1", "publora", org, "events"] => to(&[(Method::Post, Route::PubloraEvents(org))]),
         ["v1", "sessions"] => to(&[
             (Method::Post, Route::SignIn),
             (Method::Get, Route::Sessions),
@@ -1090,6 +1093,9 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
 /// | POST   | /v1/orgs/acme/activities/cards     | none     |
 /// | POST   | /v1/orgs                           | none     |
 /// | POST   | /v1/sessions                       | none     |
+/// | POST   | /v1/publora/acme/events            | `acme`   |
+///
+/// The last is Publora's news of the org's publications (events.rs), which it sends itself.
 pub fn changes<'a>(method: &Method, path: &'a str) -> Option<&'a str> {
     if *method == Method::Get || *method == Method::Head {
         return None;
@@ -1097,6 +1103,7 @@ pub fn changes<'a>(method: &Method, path: &'a str) -> Option<&'a str> {
     match path.split('/').skip(1).collect::<Vec<_>>().as_slice() {
         ["v1", "orgs", _, rest @ ..] if READ_ONLY.iter().any(|read| reads(read, rest)) => None,
         ["v1", "orgs", org, _, ..] if !org.is_empty() => Some(org),
+        ["v1", "publora", org, "events"] if !org.is_empty() => Some(org),
         _ => None,
     }
 }
@@ -1146,6 +1153,11 @@ mod tests {
             ),
             (Method::Post, "/v1/accounts", Route::CreateAccount),
             (Method::Post, "/v1/sessions", Route::SignIn),
+            (
+                Method::Post,
+                "/v1/publora/o/events",
+                Route::PubloraEvents("o"),
+            ),
             (Method::Get, "/v1/sessions", Route::Sessions),
             (Method::Delete, "/v1/sessions/current", Route::SignOut),
             (Method::Delete, "/v1/sessions/abc", Route::EndSession("abc")),
@@ -2064,6 +2076,11 @@ mod tests {
         assert_eq!(changes(Method::Post, "/v1/orgs/acme"), None);
         assert_eq!(changes(Method::Post, "/v1/orgs//leads"), None);
         assert_eq!(changes(Method::Post, "/v1/sessions"), None);
+        assert_eq!(
+            changes(Method::Post, "/v1/publora/acme/events"),
+            Some("acme")
+        );
+        assert_eq!(changes(Method::Post, "/v1/publora//events"), None);
     }
 
     #[test]

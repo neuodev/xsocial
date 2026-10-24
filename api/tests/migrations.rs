@@ -153,6 +153,7 @@ fn applies_every_migration_to_an_empty_database() {
         "publication_assets",
         "mock_publications",
         "strategies",
+        "publora_webhooks",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -2348,4 +2349,27 @@ fn keeps_the_strategies_a_proposal_was_written_to_while_they_last() {
         (None, Some("j1".to_string())),
         "a version gone, the proposal stays"
     );
+}
+
+// --- publora_webhooks --------------------------------------------------------------------
+
+#[test]
+fn keeps_one_webhook_an_org_and_drops_it_with_the_org() {
+    let db = with_jane_at_acme();
+    let keep = |webhook: &str, sealed: &str| {
+        db.execute(
+            "INSERT INTO publora_webhooks (org_id, webhook_id, sealed, created_at)
+             VALUES ('acme', ?1, ?2, 1)",
+            params![webhook, sealed],
+        )
+    };
+
+    assert!(keep("", "c2VhbGVk").is_err(), "Publora's id");
+    assert!(keep("w1", "").is_err(), "its sealed secret");
+    keep("w1", "c2VhbGVk").unwrap();
+    assert!(keep("w2", "c2VhbGVk").is_err(), "one an org");
+
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+    assert_eq!(count(&db, "publora_webhooks"), 0);
 }

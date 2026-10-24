@@ -254,6 +254,26 @@ impl Publications<'_> {
 
 // --- the pretend Publora's posts -----------------------------------------------------------
 
+impl Publications<'_> {
+    /// Marks the library's files that went out in `org`'s publication `id` as shipped at `now`,
+    /// each the first time only (a file posted twice keeps its first day); how many were marked.
+    /// Someone else's file (a `reference`) never ships, and is left as it is.
+    pub async fn ship(&self, org: &str, id: &str, now: i64) -> worker::Result<usize> {
+        let result = self
+            .db
+            .statement(
+                "UPDATE assets SET shipped_at = ?3
+                 WHERE org_id = ?1 AND shipped_at IS NULL AND purpose <> 'reference'
+                   AND id IN (SELECT asset_id FROM publication_assets
+                              WHERE org_id = ?1 AND publication_id = ?2)",
+                &[D1Type::Text(org), D1Type::Text(id), ms(now)],
+            )?
+            .run()
+            .await?;
+        changes(&result)
+    }
+}
+
 pub struct MockPublications<'a> {
     pub(super) db: &'a Db,
 }
