@@ -101,7 +101,7 @@ function Asset({ embed }: { embed: Embed }) {
 }
 
 function Picture({ url, alt }: { url: string; alt: string }) {
-	return <img src={url} alt={alt} draggable={false} className="max-h-[36rem] rounded-md" />;
+	return <img src={url} alt={alt} draggable={false} className="max-h-144 rounded-md" />;
 }
 
 // A video, playable where it is, its first frame shown until played.
@@ -113,7 +113,7 @@ function Video({ embed }: { embed: Embed }) {
 			controls
 			preload="metadata"
 			aria-label={altOf(embed)}
-			className="max-h-[36rem] w-full rounded-md bg-ink"
+			className="max-h-144 w-full rounded-md bg-ink"
 		/>
 	);
 }

@@ -326,7 +326,7 @@ type ListProps = {
 function SlashList({ blocks, highlighted, onPick, onHighlight }: ListProps) {
 	if (blocks.length === 0) return <NoBlock />;
 	return (
-		<div role="listbox" aria-label="Blocks" className={cx(list, "max-h-[22rem] overflow-y-auto")}>
+		<div role="listbox" aria-label="Blocks" className={cx(list, "max-h-88 overflow-y-auto")}>
 			{sections(blocks).map((section) => (
 				<SectionRows
 					key={section.group}

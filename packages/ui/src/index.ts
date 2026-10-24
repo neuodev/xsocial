@@ -54,3 +54,4 @@ export { Switch } from "@/switch";
 export { ago } from "@/time";
 export { Toasts, toast } from "@/toasts";
 export { Tooltip } from "@/tooltip";
+export { Viewer } from "@/viewer";
