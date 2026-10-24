@@ -78,6 +78,7 @@ type IconProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "typ
 	hint?: string;
 	icon: ReactNode;
 	tone?: NonNullable<VariantProps<typeof iconButton>["tone"]>;
+	size?: NonNullable<VariantProps<typeof iconButton>["size"]>;
 };
 
 // The icon button's classes (see `IconButton`). How it stands out is its tone. Every tone draws
@@ -92,10 +93,17 @@ type IconProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "typ
 // | `accent`  | ringed in the accent blue               | what is suggested or already done     |
 //
 // DESIGN.md keeps the accent blue for what is active.
-const iconButton = cva(
-	"flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border transition-colors [&_svg]:size-4 aria-disabled:cursor-default aria-disabled:opacity-50",
+//
+// Its size is `md`, a 32px circle around a 16px icon, beside buttons and pills; or `sm`, a 24px
+// circle around a 14px icon, beside small text, such as on a card.
+export const iconButton = cva(
+	"flex shrink-0 cursor-pointer items-center justify-center rounded-full border transition-colors aria-disabled:cursor-default aria-disabled:opacity-50",
 	{
 		variants: {
+			size: {
+				md: "size-8 [&_svg]:size-4",
+				sm: "size-6 [&_svg]:size-3.5",
+			},
 			tone: {
 				ghost:
 					"border-transparent text-mute hover:not-aria-disabled:bg-hairline-soft hover:not-aria-disabled:text-ink",
@@ -105,13 +113,13 @@ const iconButton = cva(
 				accent: "border-link text-link hover:not-aria-disabled:bg-link-soft",
 			},
 		},
-		defaultVariants: { tone: "ghost" },
+		defaultVariants: { size: "md", tone: "ghost" },
 	},
 );
 
-// DESIGN.md's circular icon button: a 32px circle around a 16px icon, whatever size the icon
-// was drawn at, for an action that an icon names clearly, such as opening a post on LinkedIn.
-// Hovering or focusing it shows a tooltip with its label and hint.
+// DESIGN.md's circular icon button: a 32px circle around a 16px icon (24px around 14px at `sm`),
+// whatever size the icon was drawn at, for an action that an icon names clearly, such as opening
+// a post on LinkedIn. Hovering or focusing it shows a tooltip with its label and hint.
 //
 // A disabled one fades and ignores clicks, but is marked `aria-disabled` rather than `disabled`:
 // a disabled button gets no hover, and its tooltip ("Reposted 2 hr ago") is still worth reading.
@@ -120,6 +128,7 @@ export function IconButton({
 	hint,
 	icon,
 	tone,
+	size,
 	disabled = false,
 	onClick,
 	className,
@@ -131,7 +140,7 @@ export function IconButton({
 				type="button"
 				aria-label={label}
 				aria-disabled={disabled}
-				className={iconButton({ tone, className })}
+				className={iconButton({ tone, size, className })}
 				onClick={(event) => {
 					if (!disabled) onClick?.(event);
 				}}

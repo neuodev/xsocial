@@ -1,23 +1,14 @@
 //! The org's content tags (`content_tags`): names its members give their ideas (and, in later
 //! stages, refs, assets and publications), apart from the activity tags (models/tags.rs).
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use worker::D1Type;
+pub use xsocial_core::ideas::ContentTag;
 
 use crate::models::{Db, changes, json, ms};
 
 pub struct ContentTags<'a> {
     pub(in crate::models) db: &'a Db,
-}
-
-/// A content tag. In JSON: `{ "id": "…", "name": "Hiring", "createdAt": 1792000000000 }`.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ContentTag {
-    pub id: String,
-    /// Unique in its org whatever its case.
-    pub name: String,
-    pub created_at: i64,
 }
 
 const TAG: &str = "id, name, created_at AS createdAt";

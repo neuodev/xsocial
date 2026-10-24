@@ -8,6 +8,10 @@
 //! Every command is `async`, even with nothing to await: Tauri runs a plain `fn` command on the
 //! main thread, where anything slow (a query waiting on the database lock) freezes the window.
 //! An `async` one runs on Tauri's worker threads instead.
+//!
+//! The content's commands (ideas, their groups, content tags) are in commands/content.rs.
+
+pub mod content;
 
 use std::sync::Arc;
 

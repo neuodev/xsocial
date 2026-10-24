@@ -524,6 +524,56 @@ const ChannelSchema = z.strictObject({
 
 export type Channel = z.infer<typeof ChannelSchema>;
 
+// One of the org's content tags, for its ideas (`ContentTag` in packages/core/src/ideas.rs).
+const ContentTagSchema = z.strictObject({
+	id: z.string(),
+	name: z.string(),
+	createdAt: z.number(),
+});
+
+export type ContentTag = z.infer<typeof ContentTagSchema>;
+
+// A group of the Ideas board, with how many ideas it holds (`IdeaGroup` in
+// packages/core/src/ideas.rs).
+const IdeaGroupSchema = z.strictObject({
+	id: z.string(),
+	name: z.string(),
+	position: z.number(),
+	ideas: z.number(),
+	createdAt: z.number(),
+});
+
+export type IdeaGroup = z.infer<typeof IdeaGroupSchema>;
+
+// An idea on the board: its markdown, its group and place in it, who wrote it, its tags and the
+// refs that go with it (`Idea` in packages/core/src/ideas.rs). Exported for the board's drags,
+// which carry one (components/content/drag.ts).
+export const IdeaSchema = z.strictObject({
+	id: z.string(),
+	groupId: z.string(),
+	position: z.number(),
+	body: z.string(),
+	createdBy: z.string(),
+	tags: z.array(ContentTagSchema),
+	refIds: z.array(z.string()),
+	createdAt: z.number(),
+	updatedAt: z.number(),
+});
+
+export type Idea = z.infer<typeof IdeaSchema>;
+
+const IdeaPageSchema = z.strictObject({
+	ideas: z.array(IdeaSchema),
+	next: z.string().nullable(),
+});
+
+// Which ideas a page keeps (`IdeaFilter` in src-tauri/src/remote/ideas.rs): one group's, for a
+// board's column.
+export type IdeaFilter = { group: string | null; tag: string | null; search: string | null };
+
+// What changes of an idea: each part given replaces what it had.
+export type IdeaChange = { body?: string; tagIds?: string[]; refIds?: string[] };
+
 // A folder of the user's the AI engine reads, where it is (src-tauri/src/knowledge.rs).
 const FolderSchema = z.strictObject({
 	id: z.string(),
@@ -982,6 +1032,30 @@ export const api = {
 	assignLeads: (leads: { ids: string[]; owner: string }) => call(z.int(), "assign_leads", leads),
 	// The posts saved as refs from the extension's panel, the latest saved first.
 	channels: () => call(z.array(ChannelSchema), "channels"),
+	// A page of ideas in a board's order, for `usePages`.
+	ideas: async (filter: IdeaFilter, from: string | null) => {
+		const page = await call(IdeaPageSchema, "ideas", { filter, from });
+		return { items: page.ideas, next: page.next, total: null };
+	},
+	idea: (id: string) => call(IdeaSchema, "idea", { id }),
+	addIdea: (idea: { body: string; groupId: string; tagIds: string[] }) =>
+		call(IdeaSchema, "add_idea", { idea: { ...idea, refIds: [] } }),
+	updateIdea: (update: { id: string; change: IdeaChange }) =>
+		call(IdeaSchema, "update_idea", update),
+	moveIdea: (move: { id: string; groupId: string; index: number }) =>
+		call(IdeaSchema, "move_idea", move),
+	removeIdea: (id: string) => call(z.boolean(), "remove_idea", { id }),
+	ideaGroups: () => call(z.array(IdeaGroupSchema), "idea_groups"),
+	addIdeaGroup: (name: string) => call(IdeaGroupSchema, "add_idea_group", { name }),
+	renameIdeaGroup: (group: { id: string; name: string }) =>
+		call(IdeaGroupSchema, "rename_idea_group", group),
+	orderIdeaGroups: (ids: string[]) => call(z.array(IdeaGroupSchema), "order_idea_groups", { ids }),
+	removeIdeaGroup: (id: string) => call(z.boolean(), "remove_idea_group", { id }),
+	contentTags: () => call(z.array(ContentTagSchema), "content_tags"),
+	addContentTag: (name: string) => call(ContentTagSchema, "add_content_tag", { name }),
+	renameContentTag: (tag: { id: string; name: string }) =>
+		call(ContentTagSchema, "rename_content_tag", tag),
+	removeContentTag: (id: string) => call(z.boolean(), "remove_content_tag", { id }),
 	refs: () => call(z.array(RefSchema), "refs"),
 	// A blank note, or null, takes it off.
 	setRefNote: (ref: { id: string; note: string | null }) => call(RefSchema, "set_ref_note", ref),

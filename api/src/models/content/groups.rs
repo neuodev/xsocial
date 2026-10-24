@@ -2,8 +2,9 @@
 //! orders them. An org gets [`STARTING`] the first time its groups are read, and always keeps
 //! one: removing a group moves its ideas to the first of the others.
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use worker::D1Type;
+pub use xsocial_core::ideas::IdeaGroup;
 
 use crate::models::{Db, json, ms, number};
 
@@ -13,18 +14,6 @@ pub struct IdeaGroups<'a> {
 
 /// The groups an org starts with, left to right.
 pub const STARTING: [&str; 3] = ["New", "Drafting", "Ready"];
-
-/// A group, with how many ideas it holds. In JSON:
-/// `{ "id": "…", "name": "Drafting", "position": 1, "ideas": 4, "createdAt": 1792000000000 }`.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct IdeaGroup {
-    pub id: String,
-    pub name: String,
-    pub position: i64,
-    pub ideas: i64,
-    pub created_at: i64,
-}
 
 const GROUP: &str = "id, name, position, created_at AS createdAt,
     (SELECT count(*) FROM ideas WHERE ideas.org_id = idea_groups.org_id

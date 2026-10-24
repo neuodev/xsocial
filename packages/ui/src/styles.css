@@ -142,3 +142,55 @@ body {
 		cursor: not-allowed;
 	}
 }
+
+/* The markdown editor's text (editor.tsx), in DESIGN.md's type, as `Markdown` draws Claude's
+   answers (markdown.tsx): Tailwind's reset leaves headings, lists and quotes as plain text, so
+   each gets its look back here. No box and no outline: the caret shows where one types. */
+.markdown-editor {
+	@apply flex min-h-64 flex-col gap-3 text-body-md text-ink outline-none;
+
+	& h1 {
+		@apply text-heading-lg;
+	}
+	& h2 {
+		@apply text-heading-md;
+	}
+	& h3 {
+		@apply text-label-sm;
+	}
+	& ul {
+		@apply list-disc space-y-1 ps-5;
+	}
+	& ol {
+		@apply list-decimal space-y-1 ps-5;
+	}
+	& li > p {
+		@apply m-0;
+	}
+	& strong {
+		@apply font-semibold;
+	}
+	& em {
+		@apply italic;
+	}
+	& a {
+		@apply text-link underline;
+	}
+	& blockquote {
+		@apply border-hairline border-s-2 ps-3 text-body;
+	}
+	/* Inline code, on the soft grey; a code block's own code takes the block's look instead. */
+	& :not(pre) > code {
+		@apply rounded-sm bg-hairline-soft px-1 font-mono text-body-sm;
+	}
+	& pre {
+		@apply overflow-x-auto rounded-sm bg-hairline-soft p-3 font-mono text-body-sm;
+	}
+	& hr {
+		@apply border-hairline;
+	}
+	/* The placeholder, on the empty first line (Tiptap's Placeholder marks it). */
+	& p.is-editor-empty:first-child::before {
+		@apply pointer-events-none float-start h-0 text-faint content-[attr(data-placeholder)];
+	}
+}

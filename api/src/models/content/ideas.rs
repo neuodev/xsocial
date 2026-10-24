@@ -4,44 +4,14 @@
 //! An idea added goes on top of its group, at one less than the top's position (positions may
 //! be negative). Moving one renumbers its group 0, 1, 2… in the new order ([`placed`]).
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use worker::D1Type;
+pub use xsocial_core::ideas::{Idea, IdeaPage as Page};
 
-use super::tags::ContentTag;
 use crate::models::{Db, changes, json, ms, optional};
 
 pub struct Ideas<'a> {
     pub(in crate::models) db: &'a Db,
-}
-
-/// An idea, with its tags (by name) and the refs that go with it (by id). In JSON:
-///
-/// ```json
-/// { "id": "…", "groupId": "…", "position": 0, "body": "Why we hire slowly\n\n- …",
-///   "createdBy": "<user>", "tags": [{ "id": "…", "name": "Hiring", "createdAt": 1792000000000 }],
-///   "refIds": ["…"], "createdAt": 1792000000000, "updatedAt": 1792000000000 }
-/// ```
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Idea {
-    pub id: String,
-    pub group_id: String,
-    pub position: i64,
-    /// Markdown, trimmed, 1 to 20,000 characters.
-    pub body: String,
-    /// The member who wrote it.
-    pub created_by: String,
-    pub tags: Vec<ContentTag>,
-    pub ref_ids: Vec<String>,
-    pub created_at: i64,
-    pub updated_at: i64,
-}
-
-/// A page of ideas, and the id of the next page's first; `None` after the last.
-#[derive(Debug, Serialize)]
-pub struct Page {
-    pub ideas: Vec<Idea>,
-    pub next: Option<String>,
 }
 
 /// Which ideas a page keeps: all that hold, each when given.

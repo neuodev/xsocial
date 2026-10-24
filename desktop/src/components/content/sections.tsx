@@ -2,20 +2,21 @@ import { Pill } from "@xsocial/ui";
 import type { ReactNode } from "react";
 
 // The Content screen's tabs, in order, each one of its parts (content.tsx). A part's tab comes
-// with the stage that builds it (docs/content.md, §7): ideas, assets, drafts, what is scheduled,
-// what was published and the insights join these as they are built.
-export const SECTIONS = ["refs", "channels"] as const;
+// with the stage that builds it (docs/content.md, §7): assets, drafts, what is scheduled, what
+// was published and the insights join these as they are built.
+export const SECTIONS = ["ideas", "refs", "channels"] as const;
 
 export type Section = (typeof SECTIONS)[number];
 
 const LABELS: Record<Section, string> = {
+	ideas: "Ideas",
 	refs: "Refs",
 	channels: "Channels",
 };
 
 // The tabs, one pill each, the open one filled.
 //
-//   (Refs) (Channels)
+//   (Ideas) (Refs) (Channels)
 export function SectionTabs({
 	open,
 	onOpen,

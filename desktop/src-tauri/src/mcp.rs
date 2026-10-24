@@ -6,7 +6,10 @@
 //! that channel, so the config needs no token and nothing listens on the network.
 //!
 //! The tools are thin wrappers over `AppState` (src/state.rs), shared with the window, so what
-//! Claude changes shows in the window at once.
+//! Claude changes shows in the window at once. The content's tools (ideas, their groups, content
+//! tags) are in mcp/content.rs.
+
+mod content;
 
 use std::sync::Arc;
 
@@ -134,14 +137,15 @@ const BACK_UP_FIRST: &str = "Xsocial is moving this computer's data to the cloud
 ///
 /// A "router" (rmcp's `ToolRouter`) is a table from each tool's name to the function that answers
 /// it: a client calls `list_leads`, and the router finds `Server::list_leads`. The tools come in
-/// three groups, each an `impl Server` block below marked `#[tool_router]`, which generates a
-/// function returning that block's table:
+/// four groups, each an `impl Server` block marked `#[tool_router]`, which generates a function
+/// returning that block's table:
 ///
-/// | table           | tools                                                       |
-/// | --------------- | ----------------------------------------------------------- |
-/// | `tool_router()` | the app's: leads, runs, proposals, settings, …              |
-/// | `page_router()` | reading the page the user shared from Chrome (src/page.rs)  |
-/// | `chat_router()` | chatting with the Xsocial agent (src/assistant.rs)          |
+/// | table              | tools                                                       |
+/// | ------------------ | ----------------------------------------------------------- |
+/// | `tool_router()`    | the app's: leads, runs, proposals, settings, …              |
+/// | `content_router()` | the content's: ideas, their groups, content tags (mcp/content.rs) |
+/// | `page_router()`    | reading the page the user shared from Chrome (src/page.rs)  |
+/// | `chat_router()`    | chatting with the Xsocial agent (src/assistant.rs)          |
 ///
 /// Each connection is answered from one of two tables made of them ([`Server::new`]), chosen by
 /// who connected ([`Server::router_for`]).
@@ -963,8 +967,11 @@ impl Server {
             // `+` joins two tables of tools into one holding the tools of both. Claude gets no
             // chat tools: the agent is Claude itself, which must never start a chat that runs
             // Claude again.
-            tool_router: Self::tool_router() + Self::page_router(),
-            extension_router: Self::tool_router() + Self::page_router() + Self::chat_router(),
+            tool_router: Self::tool_router() + Self::content_router() + Self::page_router(),
+            extension_router: Self::tool_router()
+                + Self::content_router()
+                + Self::page_router()
+                + Self::chat_router(),
         }
     }
 
@@ -2858,7 +2865,7 @@ mod tests {
 
     #[test]
     fn lists_every_tool() {
-        let names: Vec<String> = Server::tool_router()
+        let names: Vec<String> = (Server::tool_router() + Server::content_router())
             .list_all()
             .into_iter()
             .map(|tool| tool.name.to_string())
@@ -2896,6 +2903,21 @@ mod tests {
             "set_collect_comments",
             "set_mock_publora",
             "list_channels",
+            "list_ideas",
+            "get_idea",
+            "add_idea",
+            "update_idea",
+            "move_idea",
+            "remove_idea",
+            "list_idea_groups",
+            "add_idea_group",
+            "rename_idea_group",
+            "reorder_idea_groups",
+            "remove_idea_group",
+            "list_content_tags",
+            "add_content_tag",
+            "rename_content_tag",
+            "remove_content_tag",
             "set_auto_react",
             "set_auto_repost",
             "set_model",

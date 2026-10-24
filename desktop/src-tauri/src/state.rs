@@ -1,7 +1,10 @@
 //! Everything the app can be asked to do, in one place: the window's commands (`commands.rs`)
 //! and the MCP server's tools (`mcp.rs`) are both thin wrappers over these methods, so a lead
 //! added from Claude and one added in the window go through the same code, and either way the
-//! window is told to refresh.
+//! window is told to refresh. The content's actions (ideas, their groups, content tags) are on
+//! `AppState` too, in a module of their own (state/content.rs).
+
+pub mod content;
 
 use std::fmt;
 use std::path::PathBuf;
