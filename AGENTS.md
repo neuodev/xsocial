@@ -37,18 +37,16 @@ so every script is a `turbo.json` task, and a new workspace needs a root `packag
     (`src/seen.ts`) on their leads' posts (`src/record.ts`), and logs only through `log()`
     (`src/log.ts`), never `console.*`: kept in IndexedDB a week, exported from the settings.
   - `pnpm extension build` writes `extension/dist` (prod) and `extension/dist-dev` (dev), loaded
-    once from chrome://extensions → "Load unpacked". `pnpm extension dev` (in `pnpm dev`)
-    rebuilds the dev copy, which the dev app reads its version from and which reloads itself
-    (`src/reload.ts`, `reloader` in `vite.config.ts`). Each copy's manifest `key` fixes its ID,
-    allowed by the app of its channel (see Channels).
+    once from chrome://extensions → "Load unpacked". `pnpm extension dev` (in `pnpm dev`) rebuilds
+    the dev copy, which the dev app reads its version from, and which reloads itself (`reloader`
+    in `vite.config.ts`, `src/reload.ts`); each copy's manifest `key` fixes the ID its app allows.
 - `api`: our backend, Rust (`workers-rs`) on a Cloudflare Worker, built to WebAssembly by
   worker-build: the data (D1), files (R2), rules and orgs, the desktop keeping only what a
   desktop app is for (docs/cloud.md).
   - Its own identity provider (`src/accounts.rs`): invite-only accounts, Argon2id passwords,
     opaque sessions, throttled sign-ins; `scripts/invite.sh <email>` makes an invitation (5
     digits, made out to that email). Orgs (`src/orgs.rs`): every `/v1/orgs/<org>/…` route checks
-    membership first (404 outside it, 403 for a member asking an admin's action); an org always
-    keeps an admin.
+    membership first (404 outside, 403 to a member asking an admin's action); an org keeps an admin.
   - Routing (`src/routes.rs`) and rules (`password.rs`, `throttle.rs`, …) are pure, tested
     natively; `src/lib.rs` runs each route, turning an answer or refusal (`src/http.rs`) into a
     `Response`. Every query lives in `src/models/`, one module per table; the D1 `xsocial`'s
@@ -81,6 +79,13 @@ so every script is a `turbo.json` task, and a new workspace needs a root `packag
 - Write clean, readable, maintainable code, documented so that someone new to the codebase can
   understand what it does and decide what to change, with examples for every edge case and
   calculation. Prefer declarative code to imperative code.
+- Document inside bodies too: each group of lines that computes or decides something gets a
+  `//` block directly above it (in Rust too: `///` can't sit on a statement), saying what it is,
+  with an example in real values for every calculation (`4 steps → (1200 − 2 × 80 − 3 × 60) / 4 =
+  215 px`). A body too long to document this way is split into small named functions.
+- Migrate as you go: much of the code predates this way of documenting. A change that touches a
+  file brings the whole file up to it (its docs, its examples, and its bodies documented group by
+  group) in the same change, ahead of the change itself.
 - Enum values are lower kebab-case everywhere: TypeScript unions, Rust enums' serialized values
   (`#[serde(rename_all = "kebab-case")]`), SQL `CHECK`s, JSON payloads and API parameters
   (`full-time`, `awaiting-approval`, `in-progress`; never `full_time` or `InProgress`).
@@ -97,12 +102,10 @@ on this project are not experienced Rust programmers. When writing or changing R
 
 - Make one focused edit at a time. Do not batch unrelated Rust changes into a single step.
 - After each edit, explain it in the conversation:
-  - **Syntax**: what a TypeScript developer would not recognise (ownership and borrowing, `&`
-    and `&mut`, lifetimes, `Result`/`Option` and `?`, `match`, traits and `impl`, derives and
-    attribute macros like `#[tauri::command]`, `async` and `Send`, `Arc`/`Mutex`, `let mut`,
-    shadowing).
-  - **Methodology**: what the code does, and how it fits its module and the Tauri app
-    (commands, state, plugins, capabilities).
+  - **Syntax**: what a TypeScript developer would not recognise (ownership and borrowing, `&` and
+    `&mut`, lifetimes, `Result`/`Option` and `?`, `match`, traits and `impl`, derives and macros
+    like `#[tauri::command]`, `async` and `Send`, `Arc`/`Mutex`, `let mut`, shadowing).
+  - **Methodology**: what the code does, and how it fits its module and the Tauri app.
   - **Why this way**: the trade-off, and what the obvious alternative would have cost.
   - **Idiomatic Rust**: how an experienced Rust developer would write it, and why (errors as
     `Result` values, no `unwrap` outside tests, small traits, borrowing over cloning, modules
@@ -112,18 +115,16 @@ on this project are not experienced Rust programmers. When writing or changing R
 - Code must pass, from the root, `cargo fmt --all`, `cargo clippy --workspace --all-targets --
   -D warnings` and `cargo test --workspace` (`pnpm typecheck` runs `cargo check`); for `api` and
   `core`, also, in their folder, `cargo clippy --lib --target wasm32-unknown-unknown -- -D
-  warnings` (only the library is built for wasm; tests run natively). The tests of what goes
-  through the API run on its real build in `wrangler dev` (on the desktop, one per test binary,
-  `xsocial_testing::shared`, each test with its own people and orgs, `remote::tests::Test`), so
-  they need `pnpm install` first.
+  warnings` (only the library is built for wasm; tests run natively). Tests through the API run
+  on its real build in `wrangler dev` (the desktop's, one per test binary, `xsocial_testing::
+  shared`, each with its own people and orgs, `remote::tests::Test`): `pnpm install` first.
 
 ## Editing files
 
 - Author files with the Write and Edit tools, never Bash heredocs, `sed -i` or `echo >`.
   Bash is for running things: builds, tests, git, searches.
-- A doc file (`*.md`) never grows beyond 250 lines, whatever it costs. When one grows, don't
-  append to it: reframe it, and rewrite and reword it tighter, so it says everything it must
-  within the limit.
+- A doc file (`*.md`) never grows beyond 250 lines, whatever it costs: when one grows, don't
+  append to it; reframe it and reword it tighter, so it says everything it must within the limit.
 
 ## TypeScript
 
@@ -192,8 +193,7 @@ on this project are not experienced Rust programmers. When writing or changing R
   `useCommand` and `attempt` raise them for you.
 - The app bundles its channel's built extension (`bundle.resources` in `tauri.conf.json` and
   `tauri.dev.conf.json`), so `extension/dist` and `extension/dist-dev` must exist before any
-  `cargo` command: turbo builds them first for every `pnpm desktop …` task; run
-  `pnpm extension build` once before calling `cargo` directly.
+  `cargo` command: turbo builds them for `pnpm desktop …`; else run `pnpm extension build`.
 - The app's version is `desktop/package.json`'s, written there only (`tauri.conf.json` points to
   it; `src-tauri/Cargo.toml` repeats it, and a test fails if they differ: bump both). Releases are
   tagged with it (`scripts/release.sh`), so bump it in a PR first (see the README). The installed
