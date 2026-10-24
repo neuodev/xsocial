@@ -18,7 +18,7 @@ import { Welcome } from "@/components/account/welcome";
 // shows where it is, and what was left out. A backup cut short resumes where it stopped. Once
 // done, the app opens as before.
 //
-//              ✕ Xsocial
+//               xsocial
 //   ┌──────────────────────────────────────┐
 //   │ Moving your data to the cloud        │
 //   │ Xsocial now keeps your work in …     │
