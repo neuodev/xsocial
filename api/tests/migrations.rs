@@ -147,6 +147,11 @@ fn applies_every_migration_to_an_empty_database() {
         "ref_tags",
         "assets",
         "asset_tags",
+        "publication_sources",
+        "publication_refs",
+        "publication_tags",
+        "publication_assets",
+        "mock_publications",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -2110,4 +2115,79 @@ fn rebuilds_refs_for_images_keeping_their_tags_and_ideas() {
     assert_eq!(count(&db, "idea_refs"), 1, "the idea keeps its ref");
     db.execute("DELETE FROM refs WHERE id = 'r'", []).unwrap();
     assert_eq!(count(&db, "ref_tags") + count(&db, "idea_refs"), 0);
+}
+
+// --- publications --------------------------------------------------------------------------
+
+#[test]
+fn keeps_what_publora_has_no_place_for_and_drops_it_with_the_publication() {
+    let db = with_jane_at_acme();
+    assert!(add_asset(&db, "a", "image", "image/png", 10));
+    db.execute_batch(
+        "INSERT INTO idea_groups (id, org_id, name, position, created_at, updated_at)
+         VALUES ('new', 'acme', 'New', 0, 1, 1);
+         INSERT INTO ideas (id, org_id, group_id, position, created_by, body, created_at,
+                            updated_at)
+         VALUES ('i', 'acme', 'new', 0, 'jane', 'Hiring', 1, 1);
+         INSERT INTO content_tags (id, org_id, name, created_at, updated_at)
+         VALUES ('t', 'acme', 'Hiring', 1, 1);
+         INSERT INTO refs (id, org_id, saved_by, kind, text, created_at, updated_at)
+         VALUES ('r', 'acme', 'jane', 'text', 'Hire slowly', 1, 1);
+         INSERT INTO publication_sources (org_id, publication_id, created_by, idea_id, created_at)
+         VALUES ('acme', 'g1', 'jane', 'i', 1);
+         INSERT INTO publication_refs (org_id, publication_id, ref_id) VALUES ('acme', 'g1', 'r');
+         INSERT INTO publication_tags (org_id, publication_id, tag_id) VALUES ('acme', 'g1', 't');
+         INSERT INTO publication_assets (org_id, publication_id, media_id, asset_id)
+         VALUES ('acme', 'g1', 'm1', 'a');",
+    )
+    .unwrap();
+
+    assert!(
+        db.execute(
+            "INSERT INTO publication_refs (org_id, publication_id, ref_id)
+             VALUES ('acme', 'g2', 'r')",
+            [],
+        )
+        .is_err(),
+        "a publication we know nothing of"
+    );
+    db.execute("DELETE FROM ideas WHERE id = 'i'", []).unwrap();
+    let idea: Option<String> = db
+        .query_row(
+            "SELECT idea_id FROM publication_sources WHERE publication_id = 'g1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(idea, None, "the idea gone, the publication stays");
+
+    db.execute(
+        "DELETE FROM publication_sources WHERE publication_id = 'g1'",
+        [],
+    )
+    .unwrap();
+    let left = count(&db, "publication_refs")
+        + count(&db, "publication_tags")
+        + count(&db, "publication_assets");
+    assert_eq!(left, 0, "its links go with it");
+}
+
+#[test]
+fn keeps_the_pretend_publoras_posts_as_publora_would() {
+    let db = with_jane_at_acme();
+    let add = |id: &str, platforms: &str, media: &str| {
+        db.execute(
+            "INSERT INTO mock_publications (org_id, id, content, platforms, status, media,
+                                            created_at, updated_at)
+             VALUES ('acme', ?1, 'Hiring', ?2, 'draft', ?3, 1, 1)",
+            params![id, platforms, media],
+        )
+        .is_ok()
+    };
+    assert!(add("g1", r#"["linkedin-mock-jane"]"#, "[]"));
+    assert!(!add("g2", "linkedin-mock-jane", "[]"), "channels as a list");
+    assert!(!add("g3", "[]", "{}"), "media as a list");
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+    assert_eq!(count(&db, "mock_publications"), 0);
 }

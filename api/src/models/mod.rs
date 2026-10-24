@@ -22,6 +22,7 @@ pub mod members;
 pub mod notes;
 pub mod orgs;
 pub mod proposals;
+pub mod publications;
 pub mod refs;
 pub mod researches;
 pub mod responses;
@@ -101,6 +102,14 @@ impl Db {
 
     pub fn proposals(&self) -> proposals::Proposals<'_> {
         proposals::Proposals { db: self }
+    }
+
+    pub fn publications(&self) -> publications::Publications<'_> {
+        publications::Publications { db: self }
+    }
+
+    pub fn mock_publications(&self) -> publications::MockPublications<'_> {
+        publications::MockPublications { db: self }
     }
 
     pub fn runs(&self) -> runs::Runs<'_> {

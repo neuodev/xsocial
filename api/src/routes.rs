@@ -136,6 +136,14 @@
 //! PUT    /v1/orgs/<org>/assets/<id>           rename it, write its alt text, tag it
 //! DELETE /v1/orgs/<org>/assets/<id>           forget it
 //!
+//! GET    /v1/orgs/<org>/publications          a page of its posts in Publora (?status=)
+//! POST   /v1/orgs/<org>/publications          draft one
+//! GET    /v1/orgs/<org>/publications/<id>     one, whole
+//! PUT    /v1/orgs/<org>/publications/<id>     change one being written
+//! DELETE /v1/orgs/<org>/publications/<id>     delete one
+//! POST   /v1/orgs/<org>/publications/<id>/media       put a file of the library in it
+//! DELETE /v1/orgs/<org>/publications/<id>/media/<id>  take a file off it
+//!
 //! GET    /v1/orgs/<org>/chats                 one's chats
 //! POST   /v1/orgs/<org>/chats                 start one
 //! GET    /v1/orgs/<org>/chats/<id>            one, with its messages             (its member)
@@ -195,28 +203,64 @@ pub enum Route<'a> {
     Org(&'a str),
     Changes(&'a str),
     Members(&'a str),
-    SetRole { org: &'a str, user: &'a str },
-    RemoveMember { org: &'a str, user: &'a str },
+    SetRole {
+        org: &'a str,
+        user: &'a str,
+    },
+    RemoveMember {
+        org: &'a str,
+        user: &'a str,
+    },
     Invite(&'a str),
     Invitations(&'a str),
-    Revoke { org: &'a str, invitation: &'a str },
+    Revoke {
+        org: &'a str,
+        invitation: &'a str,
+    },
 
     Chats(&'a str),
     StartChat(&'a str),
-    Chat { org: &'a str, chat: &'a str },
-    DeleteChat { org: &'a str, chat: &'a str },
-    ChatSession { org: &'a str, chat: &'a str },
-    AddMessage { org: &'a str, chat: &'a str },
-    CallTool { org: &'a str, chat: &'a str },
-    EndTool { org: &'a str, message: &'a str },
-    Image { org: &'a str, image: &'a str },
+    Chat {
+        org: &'a str,
+        chat: &'a str,
+    },
+    DeleteChat {
+        org: &'a str,
+        chat: &'a str,
+    },
+    ChatSession {
+        org: &'a str,
+        chat: &'a str,
+    },
+    AddMessage {
+        org: &'a str,
+        chat: &'a str,
+    },
+    CallTool {
+        org: &'a str,
+        chat: &'a str,
+    },
+    EndTool {
+        org: &'a str,
+        message: &'a str,
+    },
+    Image {
+        org: &'a str,
+        image: &'a str,
+    },
     Knowledge(&'a str),
     PutFile(&'a str),
     File(&'a str),
     RemoveFile(&'a str),
     SaveLink(&'a str),
-    LinkBody { org: &'a str, link: &'a str },
-    RemoveLink { org: &'a str, link: &'a str },
+    LinkBody {
+        org: &'a str,
+        link: &'a str,
+    },
+    RemoveLink {
+        org: &'a str,
+        link: &'a str,
+    },
 
     Leads(&'a str),
     AllLeads(&'a str),
@@ -224,40 +268,106 @@ pub enum Route<'a> {
     FindLead(&'a str),
     RemoveLeads(&'a str),
     AssignLeads(&'a str),
-    Lead { org: &'a str, lead: &'a str },
-    Notes { org: &'a str, lead: &'a str },
-    AddNote { org: &'a str, lead: &'a str },
-    UpdateNote { org: &'a str, note: &'a str },
-    RemoveNote { org: &'a str, note: &'a str },
+    Lead {
+        org: &'a str,
+        lead: &'a str,
+    },
+    Notes {
+        org: &'a str,
+        lead: &'a str,
+    },
+    AddNote {
+        org: &'a str,
+        lead: &'a str,
+    },
+    UpdateNote {
+        org: &'a str,
+        note: &'a str,
+    },
+    RemoveNote {
+        org: &'a str,
+        note: &'a str,
+    },
     Blacklist(&'a str),
     AddToBlacklist(&'a str),
     RemoveFromBlacklist(&'a str),
     Tags(&'a str),
     AddTag(&'a str),
     RankTags(&'a str),
-    UpdateTag { org: &'a str, tag: &'a str },
-    RemoveTag { org: &'a str, tag: &'a str },
+    UpdateTag {
+        org: &'a str,
+        tag: &'a str,
+    },
+    RemoveTag {
+        org: &'a str,
+        tag: &'a str,
+    },
 
     Runs(&'a str),
     StartRun(&'a str),
     Candidates(&'a str),
-    Run { org: &'a str, run: &'a str },
-    FinishRun { org: &'a str, run: &'a str },
-    Scrapes { org: &'a str, run: &'a str },
-    StartScrape { org: &'a str, run: &'a str },
-    OnApify { org: &'a str, scrape: &'a str },
-    FailScrape { org: &'a str, scrape: &'a str },
-    ScrapeResults { org: &'a str, scrape: &'a str },
-    LeadActivities { org: &'a str, lead: &'a str },
+    Run {
+        org: &'a str,
+        run: &'a str,
+    },
+    FinishRun {
+        org: &'a str,
+        run: &'a str,
+    },
+    Scrapes {
+        org: &'a str,
+        run: &'a str,
+    },
+    StartScrape {
+        org: &'a str,
+        run: &'a str,
+    },
+    OnApify {
+        org: &'a str,
+        scrape: &'a str,
+    },
+    FailScrape {
+        org: &'a str,
+        scrape: &'a str,
+    },
+    ScrapeResults {
+        org: &'a str,
+        scrape: &'a str,
+    },
+    LeadActivities {
+        org: &'a str,
+        lead: &'a str,
+    },
 
     LeaseProposal(&'a str),
-    Proposal { org: &'a str, proposal: &'a str },
-    AnswerProposal { org: &'a str, proposal: &'a str },
-    FailProposal { org: &'a str, proposal: &'a str },
-    RetryProposal { org: &'a str, proposal: &'a str },
-    ReviseProposal { org: &'a str, proposal: &'a str },
-    SuggestProposal { org: &'a str, proposal: &'a str },
-    Transcript { org: &'a str, proposal: &'a str },
+    Proposal {
+        org: &'a str,
+        proposal: &'a str,
+    },
+    AnswerProposal {
+        org: &'a str,
+        proposal: &'a str,
+    },
+    FailProposal {
+        org: &'a str,
+        proposal: &'a str,
+    },
+    RetryProposal {
+        org: &'a str,
+        proposal: &'a str,
+    },
+    ReviseProposal {
+        org: &'a str,
+        proposal: &'a str,
+    },
+    SuggestProposal {
+        org: &'a str,
+        proposal: &'a str,
+    },
+    Transcript {
+        org: &'a str,
+        proposal: &'a str,
+    },
     Proposals(&'a str),
     ProposalCount(&'a str),
 
@@ -265,49 +375,121 @@ pub enum Route<'a> {
     ReviewCounts(&'a str),
     Feed(&'a str),
     FeedCounts(&'a str),
-    Activity { org: &'a str, activity: &'a str },
+    Activity {
+        org: &'a str,
+        activity: &'a str,
+    },
     Cards(&'a str),
-    SetImportance { org: &'a str, activity: &'a str },
-    SetTags { org: &'a str, activity: &'a str },
-    Raw { org: &'a str, activity: &'a str },
-    Settle { org: &'a str, activity: &'a str },
-    Snooze { org: &'a str, activity: &'a str },
-    Wake { org: &'a str, activity: &'a str },
+    SetImportance {
+        org: &'a str,
+        activity: &'a str,
+    },
+    SetTags {
+        org: &'a str,
+        activity: &'a str,
+    },
+    Raw {
+        org: &'a str,
+        activity: &'a str,
+    },
+    Settle {
+        org: &'a str,
+        activity: &'a str,
+    },
+    Snooze {
+        org: &'a str,
+        activity: &'a str,
+    },
+    Wake {
+        org: &'a str,
+        activity: &'a str,
+    },
 
-    Engagements { org: &'a str, activity: &'a str },
-    RecordEngagement { org: &'a str, activity: &'a str },
-    Responses { org: &'a str, activity: &'a str },
+    Engagements {
+        org: &'a str,
+        activity: &'a str,
+    },
+    RecordEngagement {
+        org: &'a str,
+        activity: &'a str,
+    },
+    Responses {
+        org: &'a str,
+        activity: &'a str,
+    },
     Engaged(&'a str),
     EngagedComments(&'a str),
-    DeleteEngagement { org: &'a str, engagement: &'a str },
+    DeleteEngagement {
+        org: &'a str,
+        engagement: &'a str,
+    },
     Respond(&'a str),
     ShownReplies(&'a str),
-    Past { org: &'a str, lead: &'a str },
+    Past {
+        org: &'a str,
+        lead: &'a str,
+    },
 
-    ScheduleEngagement { org: &'a str, activity: &'a str },
-    ActivitySchedules { org: &'a str, activity: &'a str },
+    ScheduleEngagement {
+        org: &'a str,
+        activity: &'a str,
+    },
+    ActivitySchedules {
+        org: &'a str,
+        activity: &'a str,
+    },
     Schedules(&'a str),
     ScheduleCount(&'a str),
-    RetrySchedule { org: &'a str, schedule: &'a str },
-    CancelSchedule { org: &'a str, schedule: &'a str },
+    RetrySchedule {
+        org: &'a str,
+        schedule: &'a str,
+    },
+    CancelSchedule {
+        org: &'a str,
+        schedule: &'a str,
+    },
     PubloraConnections(&'a str),
 
     Channels(&'a str),
     ContentTags(&'a str),
     AddContentTag(&'a str),
-    RenameContentTag { org: &'a str, tag: &'a str },
-    RemoveContentTag { org: &'a str, tag: &'a str },
+    RenameContentTag {
+        org: &'a str,
+        tag: &'a str,
+    },
+    RemoveContentTag {
+        org: &'a str,
+        tag: &'a str,
+    },
     IdeaGroups(&'a str),
     AddIdeaGroup(&'a str),
     OrderIdeaGroups(&'a str),
-    RenameIdeaGroup { org: &'a str, group: &'a str },
-    RemoveIdeaGroup { org: &'a str, group: &'a str },
+    RenameIdeaGroup {
+        org: &'a str,
+        group: &'a str,
+    },
+    RemoveIdeaGroup {
+        org: &'a str,
+        group: &'a str,
+    },
     Ideas(&'a str),
     AddIdea(&'a str),
-    Idea { org: &'a str, idea: &'a str },
-    UpdateIdea { org: &'a str, idea: &'a str },
-    PlaceIdea { org: &'a str, idea: &'a str },
-    RemoveIdea { org: &'a str, idea: &'a str },
+    Idea {
+        org: &'a str,
+        idea: &'a str,
+    },
+    UpdateIdea {
+        org: &'a str,
+        idea: &'a str,
+    },
+    PlaceIdea {
+        org: &'a str,
+        idea: &'a str,
+    },
+    RemoveIdea {
+        org: &'a str,
+        idea: &'a str,
+    },
 
     RecordViews(&'a str),
     Viewers(&'a str),
@@ -316,36 +498,116 @@ pub enum Route<'a> {
     SaveRef(&'a str),
     AddRefs(&'a str),
     RefsAmong(&'a str),
-    Ref { org: &'a str, saved: &'a str },
-    RefPage { org: &'a str, saved: &'a str },
-    ChangeRef { org: &'a str, saved: &'a str },
-    NoteRef { org: &'a str, saved: &'a str },
-    TagRef { org: &'a str, saved: &'a str },
-    RemoveRef { org: &'a str, saved: &'a str },
+    Ref {
+        org: &'a str,
+        saved: &'a str,
+    },
+    RefPage {
+        org: &'a str,
+        saved: &'a str,
+    },
+    ChangeRef {
+        org: &'a str,
+        saved: &'a str,
+    },
+    NoteRef {
+        org: &'a str,
+        saved: &'a str,
+    },
+    TagRef {
+        org: &'a str,
+        saved: &'a str,
+    },
+    RemoveRef {
+        org: &'a str,
+        saved: &'a str,
+    },
     Assets(&'a str),
     AddAsset(&'a str),
-    Asset { org: &'a str, asset: &'a str },
-    AssetFile { org: &'a str, asset: &'a str },
-    UpdateAsset { org: &'a str, asset: &'a str },
-    RemoveAsset { org: &'a str, asset: &'a str },
+    Asset {
+        org: &'a str,
+        asset: &'a str,
+    },
+    AssetFile {
+        org: &'a str,
+        asset: &'a str,
+    },
+    UpdateAsset {
+        org: &'a str,
+        asset: &'a str,
+    },
+    RemoveAsset {
+        org: &'a str,
+        asset: &'a str,
+    },
+    Publications(&'a str),
+    DraftPublication(&'a str),
+    Publication {
+        org: &'a str,
+        publication: &'a str,
+    },
+    ChangePublication {
+        org: &'a str,
+        publication: &'a str,
+    },
+    RemovePublication {
+        org: &'a str,
+        publication: &'a str,
+    },
+    AddMedium {
+        org: &'a str,
+        publication: &'a str,
+    },
+    RemoveMedium {
+        org: &'a str,
+        publication: &'a str,
+        medium: &'a str,
+    },
 
     OrgSettings(&'a str),
     SetOrgSettings(&'a str),
-    SetSecret { org: &'a str, secret: &'a str },
-    ClearSecret { org: &'a str, secret: &'a str },
-    RevealSecret { org: &'a str, secret: &'a str },
+    SetSecret {
+        org: &'a str,
+        secret: &'a str,
+    },
+    ClearSecret {
+        org: &'a str,
+        secret: &'a str,
+    },
+    RevealSecret {
+        org: &'a str,
+        secret: &'a str,
+    },
     MemberSettings(&'a str),
     SetMemberSettings(&'a str),
 
-    Analytics { org: &'a str, view: View },
+    Analytics {
+        org: &'a str,
+        view: View,
+    },
     Research(&'a str),
 
     StartImport(&'a str),
-    Import { org: &'a str, import: &'a str },
-    ImportRows { org: &'a str, import: &'a str },
-    CheckImport { org: &'a str, import: &'a str },
-    ImportSettings { org: &'a str, import: &'a str },
-    FinishImport { org: &'a str, import: &'a str },
+    Import {
+        org: &'a str,
+        import: &'a str,
+    },
+    ImportRows {
+        org: &'a str,
+        import: &'a str,
+    },
+    CheckImport {
+        org: &'a str,
+        import: &'a str,
+    },
+    ImportSettings {
+        org: &'a str,
+        import: &'a str,
+    },
+    FinishImport {
+        org: &'a str,
+        import: &'a str,
+    },
 }
 
 /// Which facts an analytics route serves.
@@ -673,6 +935,37 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "assets", asset, "file"] => {
             to(&[(Method::Get, Route::AssetFile { org, asset })])
         }
+        ["v1", "orgs", org, "publications"] => to(&[
+            (Method::Get, Route::Publications(org)),
+            (Method::Post, Route::DraftPublication(org)),
+        ]),
+        ["v1", "orgs", org, "publications", publication] => to(&[
+            (Method::Get, Route::Publication { org, publication }),
+            (Method::Put, Route::ChangePublication { org, publication }),
+            (
+                Method::Delete,
+                Route::RemovePublication { org, publication },
+            ),
+        ]),
+        ["v1", "orgs", org, "publications", publication, "media"] => {
+            to(&[(Method::Post, Route::AddMedium { org, publication })])
+        }
+        [
+            "v1",
+            "orgs",
+            org,
+            "publications",
+            publication,
+            "media",
+            medium,
+        ] => to(&[(
+            Method::Delete,
+            Route::RemoveMedium {
+                org,
+                publication,
+                medium,
+            },
+        )]),
 
         ["v1", "orgs", org, "settings"] => to(&[
             (Method::Get, Route::OrgSettings(org)),
@@ -1282,6 +1575,41 @@ mod tests {
                 Route::UpdateAsset {
                     org: "o",
                     asset: "a",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/publications",
+                Route::Publications("o"),
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/publications",
+                Route::DraftPublication("o"),
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/publications/p",
+                Route::ChangePublication {
+                    org: "o",
+                    publication: "p",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/publications/p/media",
+                Route::AddMedium {
+                    org: "o",
+                    publication: "p",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/publications/p/media/m",
+                Route::RemoveMedium {
+                    org: "o",
+                    publication: "p",
+                    medium: "m",
                 },
             ),
             (

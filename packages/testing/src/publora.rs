@@ -1,22 +1,34 @@
-//! A stand-in for Publora's API, for the publisher's tests (tests/publisher.rs): a small HTTP
-//! server on a free port of this machine, which the tests' API sends to instead of Publora
-//! (`PUBLORA_URL`), so nothing reaches Publora or LinkedIn. It answers as Publora does
-//! (https://docs.publora.com), and keeps every request, for a test to check what was sent.
+//! A stand-in for Publora's API, for the publisher's and the publications' tests
+//! (tests/publisher.rs, tests/publications.rs): a small HTTP server on a free port of this
+//! machine, which the tests' API sends to instead of Publora (`PUBLORA_URL`), so nothing reaches
+//! Publora or LinkedIn. It answers as Publora does (https://docs.publora.com), keeps the post
+//! groups drafted with each key as Publora would, and keeps every request, for a test to check
+//! what was sent.
 //!
 //! Each test gives its org a key of its own, and reads back only what was sent with it
 //! ([`Publora::sent_with`]). A key `refuse-<code>` is refused with that status, as Publora
 //! refuses: `refuse-429` is LinkedIn limiting the account.
 //!
-//! | request                            | answer                                                    |
-//! | ---------------------------------- | --------------------------------------------------------- |
-//! | GET /api/v1/platform-connections   | `linkedin-jane`, `twitter-jane`, and `myspace-jane`, on a platform we don't publish to |
-//! | POST /api/v1/linkedin-reactions    | `{ "success": true }`                                     |
-//! | DELETE /api/v1/linkedin-reactions  | `{ "success": true }`                                     |
-//! | POST /api/v1/linkedin-reshare      | `{ "reshare": { "id": "urn:li:share:9001" } }`            |
-//! | POST /api/v1/linkedin-comments     | `{ "comment": { "commentUrn": "urn:li:comment:(<post>,9002)" } }` |
+//! | request                                | answer                                                    |
+//! | -------------------------------------- | --------------------------------------------------------- |
+//! | GET /api/v1/platform-connections       | `linkedin-jane`, `twitter-jane`, and `myspace-jane`, on a platform we don't publish to |
+//! | POST /api/v1/linkedin-reactions        | `{ "success": true }`                                     |
+//! | DELETE /api/v1/linkedin-reactions      | `{ "success": true }`                                     |
+//! | POST /api/v1/linkedin-reshare          | `{ "reshare": { "id": "urn:li:share:9001" } }`            |
+//! | POST /api/v1/linkedin-comments         | `{ "comment": { "commentUrn": "urn:li:comment:(<post>,9002)" } }` |
+//! | POST /api/v1/create-post               | a draft `g<n>`, kept: `{ "postGroupId": "g1", "scheduledTime": null }` |
+//! | GET /api/v1/get-post/<id>              | the group, one post per channel; 404 for none             |
+//! | GET /api/v1/list-posts?page=&limit=&status= | the key's groups, the latest first, with `pagination` |
+//! | PUT /api/v1/update-post/<id>           | the parts given replaced; 400 `POST_NOT_EDITABLE` for one published |
+//! | DELETE /api/v1/delete-post/<id>        | `{ "success": true }`; 404 for none                       |
+//! | POST /api/v1/get-upload-url            | a medium `m<n>` uploading, and where to put its bytes (here) |
+//! | PUT /upload/<media>                    | its bytes taken                                           |
+//! | POST /api/v1/complete-media/<media>    | the medium ready                                          |
+//! | DELETE /api/v1/media/<media>           | the medium taken off; 404 for none                        |
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -26,15 +38,27 @@ use serde_json::{Value, json};
 #[derive(Debug, Clone)]
 pub struct Sent {
     pub method: String,
-    /// After `/api/v1/`: "linkedin-comments".
+    /// After `/api/v1/`: "linkedin-comments", "get-post/g1"; an upload's whole path,
+    /// "/upload/m1".
     pub path: String,
+    /// Its JSON body; `null` for none, or bytes (an upload's).
     pub body: Value,
+    /// How many bytes its body held.
+    pub bytes: usize,
+}
+
+/// What the stand-in keeps while it serves: every request with its key, the post groups drafted
+/// with each key, and the counter their ids and their media's are numbered by.
+struct State {
+    port: u16,
+    sent: Mutex<Vec<(String, Sent)>>,
+    groups: Mutex<Vec<(String, Value)>>,
+    counter: AtomicU64,
 }
 
 /// The stand-in, serving until the tests end.
 pub struct Publora {
-    port: u16,
-    sent: Arc<Mutex<Vec<(String, Sent)>>>,
+    state: Arc<State>,
 }
 
 impl Publora {
@@ -42,25 +66,31 @@ impl Publora {
     pub fn start() -> Publora {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a port for the stand-in");
         let port = listener.local_addr().expect("its address").port();
-        let sent = Arc::new(Mutex::new(Vec::new()));
-        let kept = Arc::clone(&sent);
+        let state = Arc::new(State {
+            port,
+            sent: Mutex::new(Vec::new()),
+            groups: Mutex::new(Vec::new()),
+            counter: AtomicU64::new(0),
+        });
+        let serving = Arc::clone(&state);
         thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let kept = Arc::clone(&kept);
-                thread::spawn(move || answer(stream, &kept));
+                let serving = Arc::clone(&serving);
+                thread::spawn(move || answer(stream, &serving));
             }
         });
-        Publora { port, sent }
+        Publora { state }
     }
 
     /// Where the API sends to: `http://127.0.0.1:<port>/api/v1`, as Publora's own address ends.
     pub fn url(&self) -> String {
-        format!("http://127.0.0.1:{}/api/v1", self.port)
+        format!("http://127.0.0.1:{}/api/v1", self.state.port)
     }
 
     /// What was sent with `key`, in the order it came.
     pub fn sent_with(&self, key: &str) -> Vec<Sent> {
-        self.sent
+        self.state
+            .sent
             .lock()
             .expect("the requests are readable")
             .iter()
@@ -68,23 +98,35 @@ impl Publora {
             .map(|(_, sent)| sent.clone())
             .collect()
     }
+
+    /// Marks the post group `id` drafted with `key` as Publora would once it went out
+    /// (`published`), so a test can see what can't be changed after.
+    pub fn publish(&self, key: &str, id: &str) {
+        let mut groups = self.state.groups.lock().expect("the groups are writable");
+        if let Some((_, group)) = groups
+            .iter_mut()
+            .find(|(with, group)| with == key && group["postGroupId"] == id)
+        {
+            group["status"] = json!("published");
+        }
+    }
 }
 
 /// Reads one request from `stream`, keeps it with its key, and answers it.
-fn answer(stream: TcpStream, kept: &Mutex<Vec<(String, Sent)>>) {
+fn answer(stream: TcpStream, state: &State) {
     let mut reader = BufReader::new(&stream);
     let mut line = String::new();
     if reader.read_line(&mut line).is_err() {
         return;
     }
-    // "POST /api/v1/linkedin-comments HTTP/1.1"
+    // "POST /api/v1/linkedin-comments HTTP/1.1": its method, then its path after the API's
+    // prefix (an upload's, outside the API, kept whole).
     let mut words = line.split_whitespace();
     let method = words.next().unwrap_or_default().to_string();
-    let path = words
-        .next()
-        .unwrap_or_default()
-        .trim_start_matches("/api/v1/")
-        .to_string();
+    let whole = words.next().unwrap_or_default();
+    let path = whole.strip_prefix("/api/v1/").unwrap_or(whole).to_string();
+
+    // Its headers: the key it came with, and how long its body is.
     let (mut key, mut length) = (String::new(), 0);
     loop {
         let mut header = String::new();
@@ -104,11 +146,20 @@ fn answer(stream: TcpStream, kept: &Mutex<Vec<(String, Sent)>>) {
     if reader.read_exact(&mut body).is_err() {
         return;
     }
-    let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    let (status, answer) = reply(&method, &path, &key, &body);
-    kept.lock()
+    let json: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+
+    let (status, answer) = reply(state, &method, &path, &key, &json);
+    let sent = Sent {
+        method,
+        path,
+        body: json,
+        bytes: body.len(),
+    };
+    state
+        .sent
+        .lock()
         .expect("the requests are writable")
-        .push((key, Sent { method, path, body }));
+        .push((key, sent));
     let answer = answer.to_string();
     let response = format!(
         "HTTP/1.1 {status} Stand-in\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
@@ -119,15 +170,26 @@ fn answer(stream: TcpStream, kept: &Mutex<Vec<(String, Sent)>>) {
 }
 
 /// What Publora answers `method path` with `key` and `body`, as the table above says.
-fn reply(method: &str, path: &str, key: &str, body: &Value) -> (u16, Value) {
+fn reply(state: &State, method: &str, path: &str, key: &str, body: &Value) -> (u16, Value) {
     if let Some(code) = key.strip_prefix("refuse-") {
         return (
             code.parse().unwrap_or(500),
             json!({ "error": "refused by the stand-in" }),
         );
     }
-    match (method, path) {
-        ("GET", "platform-connections") => (
+    // The path without its query, and the query's pairs: "list-posts?page=2" → "list-posts",
+    // [("page", "2")].
+    let (route, query) = path.split_once('?').unwrap_or((path, ""));
+    let asked = |name: &str| {
+        query
+            .split('&')
+            .filter_map(|pair| pair.split_once('='))
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value.to_string())
+    };
+    let parts: Vec<&str> = route.split('/').collect();
+    match (method, parts.as_slice()) {
+        ("GET", ["platform-connections"]) => (
             200,
             json!({ "success": true, "connections": [
                 { "platformId": "linkedin-jane", "displayName": "Jane Doe", "username": "jane",
@@ -137,12 +199,12 @@ fn reply(method: &str, path: &str, key: &str, body: &Value) -> (u16, Value) {
                 { "platformId": "myspace-jane", "username": "jane" },
             ] }),
         ),
-        ("POST" | "DELETE", "linkedin-reactions") => (200, json!({ "success": true })),
-        ("POST", "linkedin-reshare") => (
+        ("POST" | "DELETE", ["linkedin-reactions"]) => (200, json!({ "success": true })),
+        ("POST", ["linkedin-reshare"]) => (
             200,
             json!({ "success": true, "reshare": { "id": "urn:li:share:9001" } }),
         ),
-        ("POST", "linkedin-comments") => {
+        ("POST", ["linkedin-comments"]) => {
             let post = body["postedId"].as_str().unwrap_or("urn:li:activity:0");
             (
                 200,
@@ -150,6 +212,245 @@ fn reply(method: &str, path: &str, key: &str, body: &Value) -> (u16, Value) {
                         "comment": { "commentUrn": format!("urn:li:comment:({post},9002)") } }),
             )
         }
+        ("POST", ["create-post"]) => create(state, key, body),
+        ("GET", ["get-post", id]) => with_group(state, key, id, |group| (200, shown(group))),
+        ("GET", ["list-posts"]) => list(state, key, asked("status"), asked("page"), asked("limit")),
+        ("PUT", ["update-post", id]) => with_group(state, key, id, |group| update(group, body)),
+        ("DELETE", ["delete-post", id]) => delete(state, key, id),
+        ("POST", ["get-upload-url"]) => upload_url(state, key, body),
+        ("PUT", ["", "upload", _]) => (200, json!({})),
+        ("POST", ["complete-media", media]) => with_medium(state, key, media, |medium| {
+            medium["status"] = json!("ready");
+            (200, json!({ "success": true, "status": "ready" }))
+        }),
+        ("DELETE", ["media", media]) => remove_medium(state, key, media),
         _ => (404, json!({ "error": "no such endpoint" })),
+    }
+}
+
+/// Drafts a group of `body` for `key`, numbered by the stand-in's counter: "g1", "g2"…
+fn create(state: &State, key: &str, body: &Value) -> (u16, Value) {
+    let content = body["content"].as_str().unwrap_or_default();
+    if content.trim().is_empty() {
+        return (
+            400,
+            json!({ "error": "content is required", "code": "VALIDATION" }),
+        );
+    }
+    let n = state.counter.fetch_add(1, Ordering::SeqCst) + 1;
+    let id = format!("g{n}");
+    // Its times, as Publora writes them, ordered by the counter so the latest is the last made.
+    let at = format!("2026-03-01T14:00:{:02}.000Z", n % 60);
+    let group = json!({
+        "postGroupId": id,
+        "status": "draft",
+        "content": content,
+        "platforms": body["platforms"],
+        "firstComments": body.get("firstComments").cloned().unwrap_or(json!([])),
+        "scheduledTime": null,
+        "media": [],
+        "createdAt": at,
+        "updatedAt": at,
+        "order": n,
+    });
+    state
+        .groups
+        .lock()
+        .expect("the groups are writable")
+        .push((key.to_string(), group));
+    (
+        200,
+        json!({ "success": true, "postGroupId": id, "scheduledTime": null }),
+    )
+}
+
+/// The group as get-post answers it: its parts, and one post per channel, as it stands.
+fn shown(group: &Value) -> Value {
+    let posts: Vec<Value> = group["platforms"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|platform| platform.as_str()?.split_once('-'))
+        .map(|(platform, id)| {
+            json!({ "platform": platform, "platformId": id, "content": group["content"],
+                    "status": group["status"], "postedId": null })
+        })
+        .collect();
+    let mut answer = group.clone();
+    answer["success"] = json!(true);
+    answer["posts"] = json!(posts);
+    answer
+}
+
+/// The key's groups as list-posts answers: of `status` when asked, the latest made first, a page
+/// of `limit` (20 when not asked) from the `page`th.
+fn list(
+    state: &State,
+    key: &str,
+    status: Option<String>,
+    page: Option<String>,
+    limit: Option<String>,
+) -> (u16, Value) {
+    let page: usize = page.and_then(|page| page.parse().ok()).unwrap_or(1).max(1);
+    let limit: usize = limit.and_then(|limit| limit.parse().ok()).unwrap_or(20);
+    let groups = state.groups.lock().expect("the groups are readable");
+    let mut kept: Vec<&Value> = groups
+        .iter()
+        .filter(|(with, group)| {
+            with == key
+                && status
+                    .as_ref()
+                    .is_none_or(|status| group["status"] == *status)
+        })
+        .map(|(_, group)| group)
+        .collect();
+    kept.sort_by_key(|group| std::cmp::Reverse(group["order"].as_u64()));
+    let total = kept.len();
+    let posts: Vec<Value> = kept
+        .into_iter()
+        .skip((page - 1) * limit)
+        .take(limit)
+        .map(|group| {
+            let platforms: Vec<Value> = group["platforms"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|platform| json!({ "platformId": platform, "status": group["status"] }))
+                .collect();
+            let media: Vec<Value> = group["media"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .iter()
+                .map(|medium| medium["mediaId"].clone())
+                .collect();
+            json!({ "postGroupId": group["postGroupId"], "content": group["content"],
+                    "status": group["status"], "scheduledTime": group["scheduledTime"],
+                    "createdAt": group["createdAt"], "updatedAt": group["updatedAt"],
+                    "platforms": platforms, "mediaUrls": media })
+        })
+        .collect();
+    (
+        200,
+        json!({ "success": true, "posts": posts,
+                "pagination": { "page": page, "limit": limit, "totalItems": total,
+                                "hasNextPage": page * limit < total,
+                                "hasPrevPage": page > 1 } }),
+    )
+}
+
+/// The parts `body` gives replaced in `group`; refused, as Publora refuses, for one published.
+fn update(group: &mut Value, body: &Value) -> (u16, Value) {
+    if group["status"] == "published" {
+        return (
+            400,
+            json!({ "error": "Post is not editable", "code": "POST_NOT_EDITABLE" }),
+        );
+    }
+    for part in ["content", "platforms", "firstComments"] {
+        if let Some(given) = body.get(part) {
+            group[part] = given.clone();
+        }
+    }
+    (200, json!({ "success": true }))
+}
+
+/// Deletes the key's group `id`; 404 for none.
+fn delete(state: &State, key: &str, id: &str) -> (u16, Value) {
+    let mut groups = state.groups.lock().expect("the groups are writable");
+    let before = groups.len();
+    groups.retain(|(with, group)| !(with == key && group["postGroupId"] == id));
+    if groups.len() == before {
+        return (404, json!({ "error": "Post group not found" }));
+    }
+    (200, json!({ "success": true }))
+}
+
+/// A medium `m<n>` for the group `body` names, uploading, and where its bytes go: here.
+fn upload_url(state: &State, key: &str, body: &Value) -> (u16, Value) {
+    let id = body["postGroupId"].as_str().unwrap_or_default().to_string();
+    let n = state.counter.fetch_add(1, Ordering::SeqCst) + 1;
+    let media = format!("m{n}");
+    let port = state.port;
+    with_group(state, key, &id, |group| {
+        let medium = json!({ "mediaId": media, "sourceFileName": body["fileName"],
+                             "type": kind_of(body["contentType"].as_str().unwrap_or_default()),
+                             "mimeType": body["contentType"], "status": "uploading" });
+        if let Some(media) = group["media"].as_array_mut() {
+            media.push(medium);
+        }
+        group["status"] = json!("draft");
+        (
+            200,
+            json!({ "success": true, "mediaId": media,
+                    "uploadUrl": format!("http://127.0.0.1:{port}/upload/{media}"),
+                    "fileUrl": format!("https://media.example/{media}") }),
+        )
+    })
+}
+
+/// Publora's kind for a file of type `mime`.
+fn kind_of(mime: &str) -> &'static str {
+    if mime.starts_with("video/") {
+        return "video";
+    }
+    if mime == "application/pdf" {
+        return "document";
+    }
+    "image"
+}
+
+/// Takes the medium `media` off the key's group holding it; 404 for none.
+fn remove_medium(state: &State, key: &str, media: &str) -> (u16, Value) {
+    let mut groups = state.groups.lock().expect("the groups are writable");
+    for (with, group) in groups.iter_mut() {
+        let Some(list) = group["media"].as_array_mut() else {
+            continue;
+        };
+        let before = list.len();
+        list.retain(|medium| medium["mediaId"] != media);
+        if with == key && list.len() < before {
+            return (200, json!({ "success": true }));
+        }
+    }
+    (404, json!({ "error": "Media not found" }))
+}
+
+/// `answer` for the key's group `id`, changed in place; 404 for none.
+fn with_group(
+    state: &State,
+    key: &str,
+    id: &str,
+    answer: impl FnOnce(&mut Value) -> (u16, Value),
+) -> (u16, Value) {
+    let mut groups = state.groups.lock().expect("the groups are writable");
+    match groups
+        .iter_mut()
+        .find(|(with, group)| with == key && group["postGroupId"] == id)
+    {
+        Some((_, group)) => answer(group),
+        None => (404, json!({ "error": "Post group not found" })),
+    }
+}
+
+/// `answer` for the key's medium `media`, changed in place; 404 for none.
+fn with_medium(
+    state: &State,
+    key: &str,
+    media: &str,
+    answer: impl FnOnce(&mut Value) -> (u16, Value),
+) -> (u16, Value) {
+    let mut groups = state.groups.lock().expect("the groups are writable");
+    let found = groups
+        .iter_mut()
+        .filter(|(with, _)| with == key)
+        .filter_map(|(_, group)| group["media"].as_array_mut())
+        .flat_map(|list| list.iter_mut())
+        .find(|medium| medium["mediaId"] == media);
+    match found {
+        Some(medium) => answer(medium),
+        None => (404, json!({ "error": "Media not found" })),
     }
 }

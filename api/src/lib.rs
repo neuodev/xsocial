@@ -30,7 +30,9 @@ mod notes;
 mod object;
 mod orgs;
 mod password;
+mod posts;
 mod proposals;
+mod publications;
 mod publisher;
 mod publora;
 mod random;
@@ -318,6 +320,25 @@ async fn answer(
         Route::AssetFile { org, asset } => assets::file(org, asset, request, call).await,
         Route::UpdateAsset { org, asset } => assets::update(org, asset, request, call).await,
         Route::RemoveAsset { org, asset } => assets::remove(org, asset, request, call).await,
+        Route::Publications(org) => publications::list(org, request, call).await,
+        Route::DraftPublication(org) => publications::create(org, request, call).await,
+        Route::Publication { org, publication } => {
+            publications::get(org, publication, request, call).await
+        }
+        Route::ChangePublication { org, publication } => {
+            publications::change(org, publication, request, call).await
+        }
+        Route::RemovePublication { org, publication } => {
+            publications::remove(org, publication, request, call).await
+        }
+        Route::AddMedium { org, publication } => {
+            publications::add_medium(org, publication, request, call).await
+        }
+        Route::RemoveMedium {
+            org,
+            publication,
+            medium,
+        } => publications::remove_medium(org, publication, medium, request, call).await,
         Route::RemoveRef { org, saved } => refs::remove(org, saved, request, call).await,
 
         Route::OrgSettings(org) => settings::org(org, request, call).await,

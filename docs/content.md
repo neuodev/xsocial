@@ -48,7 +48,7 @@ others do on one is its metrics, never "engagements", which are the user's own o
 | --- | --- |
 | `GET /platform-connections` | The channels, of every platform. |
 | `POST /create-post` | A new publication: text, channels, time; with no time, a draft. |
-| `POST /get-upload-url`, `PUT <url>`, `POST /complete-media/:id` | An asset's file, sent from R2. |
+| `POST /get-upload-url`, `PUT <url>`, `POST /complete-media/:id`; `DELETE /media/:id` | An asset's file, sent from R2; taken off. |
 | `PUT /update-post/:group`, `DELETE /delete-post/:group` | Edit, (re)schedule, back to draft, delete. |
 | `GET /get-post/:group`, `GET /list-posts` | One publication per channel; the lists, by status, platform, period. |
 | `POST /linkedin-post-statistics`, `POST /post-statistics` | Metrics (50 publications a call off LinkedIn). |
@@ -140,10 +140,10 @@ Publora keeps media only inside a publication, so the library is ours.
 - Drafting creates it in Publora with no time, so Publora holds it from the first word; editing
   is `update-post`. LinkedIn's first comment goes in `firstComments`, a platform's own settings
   (a YouTube title) in `platformSettings`.
-- One text for its channels, as `create-post` documents: to word X apart from LinkedIn, draft
-  one publication per channel, unless Publora takes a text per platform (§8, question 1).
-- Ours: `publication_sources` (org, Publora's id, `created_by`, `idea_id`), `publication_refs`,
-  `publication_tags`, made and deleted with it; one Publora no longer has is ignored.
+- One text for its channels (Publora has no text per platform): to word X apart from
+  LinkedIn, draft one publication per channel.
+- Ours (0022): `publication_sources` (org, Publora id, `created_by`, `idea_id`), its `_refs`,
+  `_tags`, `_assets` (each medium's library file), dropped with it; the mock's: `mock_publications`.
 
 ### 4.6 Scheduling, publishing and metrics
 
@@ -237,7 +237,7 @@ Publora stand-in, `packages/testing/src/publora.rs`), core's rules, the desktop'
 
 ## 8. Open questions
 
-1. **A text per platform:** `create-post` documents one. Check in stage 6; else one per channel.
+1. **A text per platform:** none (checked in stage 6): one publication per channel to word apart.
 2. **Who publishes where:** connections have no owner. Any member, any channel, until approvals.
 3. **Comments on publications:** Publora only counts them; listing them is a billed Apify
    collection of the user's posts. Counts only, until stage 11.
