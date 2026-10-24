@@ -14,6 +14,8 @@ import {
 	type RefKind,
 } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
+import { Composer, type Opening, openNew } from "@/components/content/drafts/composer";
+import { seedOfRef } from "@/components/content/drafts/draft";
 import { adding } from "@/components/content/refs/adding";
 import { FileDrop } from "@/components/content/refs/drop";
 import { type Group, groupsOf } from "@/components/content/refs/groups";
@@ -47,10 +49,11 @@ const KindSchema = z.enum(REF_KINDS).nullable();
 // the app reopens on the one left), a tag filter and a search; then a row to add a link or a
 // quote, and the refs, the latest saved first, one dense row each under a sticky header for
 // the day they were saved, a page at a time as it scrolls. A row opens the whole ref in a side
-// peek, to tag it, note it, open or remove it. A file of any kind (an image, a video, a PDF)
-// dropped or pasted anywhere on it is saved as a file ref, which opens for its title, link and
-// source to be written. Posts also come from the leads' activities ("Save as ref") and the
-// extension's panel beside LinkedIn. Claude works the same refs (list_refs, add_refs…).
+// peek, to tag it, note it, open or remove it, or draft a post from it (the composer, in its
+// place). A file of any kind (an image, a video, a PDF) dropped or pasted anywhere on it is
+// saved as a file ref, which opens for its title, link and source to be written. Posts also
+// come from the leads' activities ("Save as ref") and the extension's panel beside LinkedIn.
+// Claude works the same refs (list_refs, add_refs…).
 //
 //   (All) (Posts) (Links) (Texts) (Files)                   (Any tag ▾) [🔍 Search refs ]
 //   ──────────────────────────────────────────────────────────────────────────────────────
@@ -67,6 +70,8 @@ export function Refs() {
 	const [kind, setKind] = useRemembered<RefKind | null>("refs-kind", KindSchema, null);
 	const [tag, setTag] = useState<string | null>(null);
 	const [opened, setOpened] = useState<string | null>(null);
+	// A post being drafted from a ref, in the composer in its peek's place.
+	const [drafting, setDrafting] = useState<Opening | null>(null);
 	const [uploading, setUploading] = useState<Upload[]>([]);
 	const [tags] = useCommand(api.contentTags);
 	const filter: RefFilter = { kind, tag, search: wordsOf(search) };
@@ -114,7 +119,17 @@ export function Refs() {
 				<Uploading key={upload.id} file={upload.file} />
 			))}
 			<RefList refs={refs} more={more} filtered={filter} onOpen={setOpened} />
-			<Opened refs={refs} opened={opened} tags={known} onClose={() => setOpened(null)} />
+			<Opened
+				refs={refs}
+				opened={opened}
+				tags={known}
+				onClose={() => setOpened(null)}
+				onDraft={(saved) => {
+					setOpened(null);
+					setDrafting(openNew(seedOfRef(saved)));
+				}}
+			/>
+			<Drafting opening={drafting} onClose={() => setDrafting(null)} />
 		</FileDrop>
 	);
 }
@@ -344,16 +359,32 @@ function Opened({
 	opened,
 	tags,
 	onClose,
+	onDraft,
 }: {
 	refs: Loaded<Pages<Ref>>;
 	opened: string | null;
 	tags: ContentTag[];
 	onClose: () => void;
+	onDraft: (saved: Ref) => void;
 }) {
 	if (opened === null || refs.state !== "ready") return null;
 	const saved = refs.data.items.find((each) => each.id === opened);
 	if (saved === undefined) return null;
-	return <RefPeek key={saved.id} saved={saved} tags={tags} onClose={onClose} />;
+	return (
+		<RefPeek
+			key={saved.id}
+			saved={saved}
+			tags={tags}
+			onClose={onClose}
+			onDraft={() => onDraft(saved)}
+		/>
+	);
+}
+
+// The composer, while a post is being drafted from a ref; the draft is in Drafts from then on.
+function Drafting({ opening, onClose }: { opening: Opening | null; onClose: () => void }) {
+	if (opening === null) return null;
+	return <Composer key={opening.key} opening={opening} onClose={onClose} />;
 }
 
 // No ref to show, quietly, under the add row: where they come from, or that none matches.

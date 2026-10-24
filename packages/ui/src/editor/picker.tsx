@@ -31,7 +31,8 @@ const FILTERS: { label: string; kind: Kind | null }[] = [
 ];
 
 // The org's library, to embed one of its assets in the text: what "/" → "Image or video" (or
-// "File") opens. A search over it (each word in the name, note or alt text), a filter by kind,
+// "File") opens; the desktop's post composer opens it too, from its "Add files", under that
+// button (`anchor`), to put files in a post. A search over it (each word in the name, note or alt text), a filter by kind,
 // the latest added first, as a grid of what each shows (an image, a video's first frame, a
 // file's type), loaded a page at a time as it scrolls; at its foot, a file from the computer
 // instead, added to the library and embedded at once.
@@ -66,7 +67,8 @@ export function Picker({
 	library: Library;
 	// The kind it opens on: any (null) for "Image or video", a file for "File".
 	kind: Kind | null;
-	// Where the slash was, on the screen: its line's box, read again as the page scrolls.
+	// Where it opens under, on the screen: the slash's line's box, read again as the page scrolls;
+	// or the button that opened it.
 	anchor: () => DOMRect;
 	onPick: (embeds: Embed[]) => void;
 	onClose: () => void;

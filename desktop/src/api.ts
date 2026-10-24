@@ -669,6 +669,137 @@ export function assetUrl(id: string): string {
 	return convertFileSrc(id, "xsocial");
 }
 
+// Where a publication, or its post on one channel, stands, as Publora says it (`Status` in
+// packages/core/src/publications.rs): being written, waiting for its time, going out, out on
+// every channel or some, or failed.
+export const PUBLICATION_STATUSES = [
+	"draft",
+	"scheduled",
+	"pending",
+	"processing",
+	"published",
+	"partially-published",
+	"failed",
+] as const;
+export type PublicationStatus = (typeof PUBLICATION_STATUSES)[number];
+
+// What a file in a publication is, as Publora sorts it: a PDF is a document.
+export const MEDIUM_KINDS = ["image", "video", "document"] as const;
+export type MediumKind = (typeof MEDIUM_KINDS)[number];
+
+// A file in a publication, and which file of the library it is (`assetId`; null for one put in
+// on Publora's app); `ready` once Publora has it (`Medium` in core's publications.rs).
+const MediumSchema = z.strictObject({
+	id: z.string(),
+	assetId: z.string().nullable(),
+	name: z.string().nullable(),
+	kind: z.enum(MEDIUM_KINDS).nullable(),
+	mime: z.string().nullable(),
+	ready: z.boolean(),
+});
+
+export type Medium = z.infer<typeof MediumSchema>;
+
+// A publication's post on one channel, once made: how it stands, the platform's id for it, and
+// why it failed (`ChannelPost`).
+const ChannelPostSchema = z.strictObject({
+	platformId: z.string(),
+	status: z.enum(PUBLICATION_STATUSES),
+	postedId: z.string().nullable(),
+	error: z.string().nullable(),
+});
+
+// A publication of the org's, whole: one text for every channel (each a channel's `platformId`),
+// its time, first comment and files, its post on each channel, and what Xsocial knows of it
+// (`Publication`).
+const PublicationSchema = z.strictObject({
+	id: z.string(),
+	status: z.enum(PUBLICATION_STATUSES),
+	content: z.string(),
+	channels: z.array(z.string()),
+	scheduledAt: z.number().nullable(),
+	firstComment: z.string().nullable(),
+	media: z.array(MediumSchema),
+	posts: z.array(ChannelPostSchema),
+	ideaId: z.string().nullable(),
+	refIds: z.array(z.string()),
+	tags: z.array(ContentTagSchema),
+	createdBy: z.string().nullable(),
+});
+
+export type Publication = z.infer<typeof PublicationSchema>;
+
+// A publication as the lists show it, its files counted (`Listed`).
+const ListedSchema = z.strictObject({
+	id: z.string(),
+	status: z.enum(PUBLICATION_STATUSES),
+	content: z.string(),
+	channels: z.array(z.string()),
+	scheduledAt: z.number().nullable(),
+	media: z.number(),
+	createdAt: z.number(),
+	updatedAt: z.number(),
+	ideaId: z.string().nullable(),
+	tags: z.array(ContentTagSchema),
+});
+
+export type Listed = z.infer<typeof ListedSchema>;
+
+const PublicationPageSchema = z.strictObject({
+	publications: z.array(ListedSchema),
+	next: z.string().nullable(),
+});
+
+// A new draft (`NewPublication`): its text, its channels, the idea and refs it comes from, its
+// tags and the library's files to put in.
+export type NewPublication = {
+	content: string;
+	channels: string[];
+	firstComment: string | null;
+	ideaId: string | null;
+	refIds: string[];
+	tagIds: string[];
+	assetIds: string[];
+};
+
+// What changes of a publication (`PublicationChange`): each part given replaces it, a
+// `firstComment` of "" takes it off, and one left out stays.
+export type PublicationChange = {
+	content?: string;
+	channels?: string[];
+	firstComment?: string;
+	refIds?: string[];
+	tagIds?: string[];
+};
+
+// What to check against the platforms' limits (`ToCheck` in src-tauri/src/state/publications.rs):
+// a publication by id, with any parts as they are being written; or a draft not made yet.
+export type ToCheck = {
+	publicationId: string | null;
+	content: string | null;
+	channels: string[] | null;
+	assetIds: string[] | null;
+};
+
+// A limit broken on one platform, in words: "X takes 280 characters; this is 312".
+const ProblemSchema = z.strictObject({ platform: z.enum(PLATFORMS), says: z.string() });
+
+// How many characters a platform takes, and how many are left of them (below zero past it).
+const RoomSchema = z.strictObject({
+	platform: z.enum(PLATFORMS),
+	takes: z.int(),
+	left: z.int(),
+});
+
+const CheckedSchema = z.strictObject({
+	problems: z.array(ProblemSchema),
+	room: z.array(RoomSchema),
+});
+
+export type Problem = z.infer<typeof ProblemSchema>;
+export type Room = z.infer<typeof RoomSchema>;
+export type Checked = z.infer<typeof CheckedSchema>;
+
 // A folder of the user's the AI engine reads, where it is (src-tauri/src/knowledge.rs).
 const FolderSchema = z.strictObject({
 	id: z.string(),
@@ -1196,6 +1327,25 @@ export const api = {
 	// Saves the asset `id` into the user's Downloads folder, under a name of its own there
 	// ("deck (1).pdf" when "deck.pdf" is taken); the path it was saved to.
 	downloadAsset: (id: string) => call(z.string(), "download_asset", { id }),
+	// A page of the org's publications in a status (every one when null), the latest made first,
+	// for `usePages`.
+	publications: async (status: PublicationStatus | null, from: string | null) => {
+		const page = await call(PublicationPageSchema, "publications", { status, from });
+		return { items: page.publications, next: page.next, total: null };
+	},
+	publication: (id: string) => call(PublicationSchema, "publication", { id }),
+	// Drafts a publication in Publora, the library's files it names put in.
+	draftPublication: (draft: NewPublication) =>
+		call(PublicationSchema, "draft_publication", { draft }),
+	updatePublication: (update: { id: string; change: PublicationChange }) =>
+		call(PublicationSchema, "update_publication", update),
+	// False when there was none.
+	deletePublication: (id: string) => call(z.boolean(), "delete_publication", { id }),
+	addPublicationMedium: (medium: { id: string; assetId: string }) =>
+		call(PublicationSchema, "add_publication_medium", medium),
+	removePublicationMedium: (medium: { id: string; mediaId: string }) =>
+		call(PublicationSchema, "remove_publication_medium", medium),
+	checkPublication: (asked: ToCheck) => call(CheckedSchema, "check_publication", { asked }),
 	// A page of the org's refs, the latest saved first, for `usePages`.
 	refs: async (filter: RefFilter, from: string | null) => {
 		const page = await call(RefPageSchema, "refs", { filter, from });

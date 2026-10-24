@@ -34,6 +34,7 @@ export const TAB_LABELS: Record<Tab, string> = {
 //       Feed
 //   ▢ Content                       Content › Refs
 //       Ideas
+//       Drafts
 //       Refs
 //       Channels
 //
@@ -92,6 +93,7 @@ export const PAGE_LABELS: { [S in Paged]: { page: Pages[S]; label: string }[] } 
 	],
 	content: [
 		{ page: "ideas", label: "Ideas" },
+		{ page: "drafts", label: "Drafts" },
 		{ page: "refs", label: "Refs" },
 		{ page: "channels", label: "Channels" },
 	],
@@ -140,7 +142,7 @@ export function trailOf(screen: Tab, pages: Pages, detail: string | null): strin
 // | screen  | page     | pages              |
 // | ------- | -------- | ------------------ |
 // | content | refs     | content: refs      |
-// | content | drafts   | as they were       |
+// | content | insights | as they were       |
 // | leads   | anything | as they were       |
 export function opening(pages: Pages, screen: Tab, page: string): Pages {
 	if (!isPaged(screen)) return pages;

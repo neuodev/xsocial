@@ -5,11 +5,12 @@ import { type Asset, api, assetUrl, type Purpose } from "@/api";
 import { onChanged } from "@/hooks/pages";
 import { toast } from "@/toasts";
 
-// What an idea adds to the library, as it is written: the org's own, made to be posted. Changed
-// in the library afterwards, for a brand's file or someone else's.
+// What an idea or a draft adds to the library, as it is written: the org's own, made to be
+// posted. Changed in the library afterwards, for a brand's file or someone else's.
 const WRITTEN: Purpose = "content";
 
-// The org's library as an idea's editor reaches it (`MarkdownEditor`'s `library`): its assets
+// The org's library as an idea's editor (`MarkdownEditor`'s `library`) and a draft's files
+// (the composer's `Picker`) reach it: its assets
 // found by id or browsed a page at a time (every purpose, the editor's picker), a file pasted or
 // dropped added, the system's picker opened. A failure shows as a toast, and the editor is told
 // nothing came of it.

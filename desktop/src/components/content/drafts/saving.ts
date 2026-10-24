@@ -1,0 +1,163 @@
+import { safeAsync } from "@xsocial/common";
+import type { Embed } from "@xsocial/ui";
+import { useRef, useState } from "react";
+
+import { api, attempt, type Publication } from "@/api";
+import {
+	changeOf,
+	newOf,
+	type Seed,
+	type Written,
+	writtenOf,
+} from "@/components/content/drafts/draft";
+import { useAutosave } from "@/hooks/autosave";
+
+// A draft as the composer writes it (composer.tsx): what is saved in Publora (`saved`, null until
+// it is made), what is written (`written`, saved a moment after each pause and as the composer
+// closes), the library's files waiting to go in until it is made (`waiting`, by id), and whether
+// a save is on its way.
+//
+// Every save goes through one queue, in turn, so the draft is made once however fast it is
+// written, and a file added while it is being made goes in after:
+//
+//   "Hi" on LinkedIn written    → draft_publication, the draft made (saved: p1)
+//   team.png added meanwhile    → waits for it, then add_publication_medium on p1
+//   "Hi!" written               → update_publication on p1: { content: "Hi!" }
+//
+// Before there is some text and a channel nothing is made: files added wait (`waiting`), and go
+// in with the draft when it is made. A failure is a toast; the queue goes on.
+export function useDraft({ start, seed }: { start: Publication | null; seed: Seed }) {
+	const [saved, setSaved] = useState(start);
+	const [written, setWritten] = useState(() => writtenOf(start, seed));
+	const [waiting, setWaiting] = useState(seed.assetIds);
+	const [busy, setBusy] = useState(0);
+
+	// The same, as the queue's tasks read them when their turn comes, not when they were queued.
+	const current = useRef({ saved: start, written: writtenOf(start, seed), waiting: seed.assetIds });
+	// The tasks queued, each starting once the last one is done; a draft deleted takes no more.
+	const queue = useRef<Promise<unknown>>(Promise.resolve());
+	const gone = useRef(false);
+
+	function keep(publication: Publication) {
+		current.current.saved = publication;
+		setSaved(publication);
+	}
+
+	function wait(assetIds: string[]) {
+		current.current.waiting = assetIds;
+		setWaiting(assetIds);
+	}
+
+	// Runs `task` in its turn, keeping the draft it answers (null for none); its failure rejects
+	// what it returns, for the caller's toast, and the queue goes on to the next.
+	function run(task: () => Promise<Publication | null>): Promise<void> {
+		const next = queue.current.then(async () => {
+			if (gone.current) return;
+			setBusy((count) => count + 1);
+			const done = await safeAsync(task);
+			setBusy((count) => count - 1);
+			if (done.errored()) throw done.error();
+			const answer = done.unwrap();
+			if (answer !== null) keep(answer);
+		});
+		queue.current = next.catch(() => undefined);
+		return next;
+	}
+
+	// Saves what is written: makes the draft once it has text and a channel, the files waiting
+	// in it; changes it after, only in what differs.
+	async function persist(text: Written): Promise<Publication | null> {
+		const now = current.current.saved;
+		if (now !== null) {
+			const change = changeOf(now, text);
+			if (change === null) return null;
+			return api.updatePublication({ id: now.id, change });
+		}
+		const draft = newOf(text, seed, current.current.waiting);
+		if (draft === null) return null;
+		const made = await api.draftPublication(draft);
+		wait([]);
+		return made;
+	}
+
+	const save = useAutosave((text: Written) => run(() => persist(text)), "draft");
+
+	// A change to what is written: shown at once, saved after the pause.
+	function write(change: Partial<Written>) {
+		const next = { ...current.current.written, ...change };
+		current.current.written = next;
+		setWritten(next);
+		save(next);
+	}
+
+	// Files of the library put in: into the draft, one by one; waiting, before it is made (each
+	// once).
+	function addFiles(embeds: Embed[]) {
+		attempt(() =>
+			run(async () => {
+				const now = current.current.saved;
+				const ids = embeds.map((embed) => embed.id);
+				if (now === null) {
+					const before = current.current.waiting;
+					wait([...before, ...ids.filter((id) => !before.includes(id))]);
+					return null;
+				}
+				let added: Publication | null = null;
+				for (const assetId of ids) {
+					added = await api.addPublicationMedium({ id: now.id, assetId });
+				}
+				return added;
+			}),
+		);
+	}
+
+	// A file taken off: out of the draft, by its medium's id; or out of those waiting, by its
+	// library id.
+	function removeMedium(mediaId: string) {
+		const now = current.current.saved;
+		if (now === null) return;
+		attempt(() => run(() => api.removePublicationMedium({ id: now.id, mediaId })));
+	}
+
+	function removeWaiting(assetId: string) {
+		attempt(() =>
+			run(async () => {
+				wait(current.current.waiting.filter((id) => id !== assetId));
+				return null;
+			}),
+		);
+	}
+
+	// All its tags from now on (TagMenu raises the toast).
+	function tag(tagIds: string[]) {
+		const now = current.current.saved;
+		if (now === null) return Promise.resolve();
+		return run(() => api.updatePublication({ id: now.id, change: { tagIds } }));
+	}
+
+	// Deletes it in Publora once what is queued is done, and saves nothing more of it; whether it
+	// went.
+	async function remove(): Promise<boolean> {
+		const now = current.current.saved;
+		if (now === null) return true;
+		await queue.current;
+		const deleted = await attempt(() => api.deletePublication(now.id));
+		if (deleted) gone.current = true;
+		return deleted;
+	}
+
+	return {
+		saved,
+		written,
+		waiting,
+		saving: busy > 0,
+		write,
+		addFiles,
+		removeMedium,
+		removeWaiting,
+		tag,
+		remove,
+	};
+}
+
+export type Draft = ReturnType<typeof useDraft>;

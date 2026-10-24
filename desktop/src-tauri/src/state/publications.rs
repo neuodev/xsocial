@@ -8,8 +8,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use xsocial_core::channels::Platform;
 use xsocial_core::publications::{
-    MediumKind, NewPublication, Problem, Publication, PublicationChange, PublicationPage, Status,
-    problems,
+    MediumKind, NewPublication, Problem, Publication, PublicationChange, PublicationPage, Room,
+    Status, problems, room,
 };
 
 use super::{AppState, Error};
@@ -40,11 +40,18 @@ pub struct ToCheck {
     pub asset_ids: Option<Vec<String>>,
 }
 
-/// A publication's broken limits, platform by platform; none when it fits them all. In JSON:
-/// `{ "problems": [{ "platform": "twitter", "says": "X takes 280 characters; this is 312" }] }`.
+/// A publication's broken limits, platform by platform (none when it fits them all), and how much
+/// more text each platform takes. In JSON:
+///
+/// ```json
+/// { "problems": [{ "platform": "twitter", "says": "X takes 280 characters; this is 312" }],
+///   "room": [{ "platform": "linkedin", "takes": 3000, "left": 2688 },
+///            { "platform": "twitter", "takes": 280, "left": -32 }] }
+/// ```
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct Checked {
     pub problems: Vec<Problem>,
+    pub room: Vec<Room>,
 }
 
 impl AppState {
@@ -175,8 +182,10 @@ impl AppState {
                 })
                 .unwrap_or_default(),
         };
+        // What breaks, and what room is left for text, on each platform.
         Ok(Checked {
             problems: problems(&content, &platforms, &media),
+            room: room(&content, &platforms),
         })
     }
 
@@ -266,6 +275,9 @@ mod tests {
             .unwrap();
         assert_eq!(long.problems.len(), 1);
         assert_eq!(long.problems[0].platform, Platform::Twitter);
+        // LinkedIn first, as the channels are: 3,000 − 312 left; X 280 − 312, past it.
+        assert_eq!(long.room[0].left, 2_688);
+        assert_eq!(long.room[1].left, -32);
 
         let changed = app
             .update_publication(

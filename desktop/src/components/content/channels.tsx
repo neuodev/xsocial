@@ -11,7 +11,8 @@ import { type Loaded, useCommand } from "@/hooks/command";
 // Where the org's channels are connected, reconnected and removed: its Publora account.
 const PUBLORA = "https://app.publora.com";
 
-const PLATFORM_NAMES: Record<Platform, string> = {
+// Each platform's name as its users know it: X for `twitter`.
+export const PLATFORM_NAMES: Record<Platform, string> = {
 	linkedin: "LinkedIn",
 	twitter: "X",
 	threads: "Threads",

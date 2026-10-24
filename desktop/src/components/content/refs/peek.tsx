@@ -1,5 +1,5 @@
-import { Clamped, IconButton, MarkdownEditor, PostCard, SidePeek } from "@xsocial/ui";
-import { ExternalLink, Maximize2, Trash2 } from "lucide-react";
+import { Button, Clamped, IconButton, MarkdownEditor, PostCard, SidePeek } from "@xsocial/ui";
+import { ExternalLink, FilePen, Maximize2, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { api, attempt, type ContentTag, type Ref } from "@/api";
@@ -10,19 +10,20 @@ import { TagLabel, TagMenu } from "@/components/content/tags";
 import { useAutosave } from "@/hooks/autosave";
 import { useFrame } from "@/hooks/frame";
 
-// A ref opened in its side peek, as an idea opens: in its bar, its tags, Open and Remove (and a
-// file's Preview and Download); below, all of it, by its kind, and its note.
+// A ref opened in its side peek, as an idea opens: in its bar, its tags, "Draft a post" (drawn
+// from it, in the composer), Open and Remove (and a file's Preview and Download); below, all of
+// it, by its kind, and its note.
 //
-//   ┌──────────────────────────────────────────────────┐
-//   │ (Hiring) 🏷                 [⤢] [⤓] [↗] [🗑] [×]  │
-//   ├──────────────────────────────────────────────────┤
-//   │ a post as LinkedIn showed it, a link's preview,  │
-//   │ a quote, or a file (an image, a video, a PDF)    │
-//   │ with its title, link and source to write         │
-//   │ ──────────────────────────────────────────────── │
-//   │ Open with a question, like this.   ← the note,   │
-//   │                                      written freely │
-//   └──────────────────────────────────────────────────┘
+//   ┌──────────────────────────────────────────────────────────┐
+//   │ (Hiring) 🏷    (✎ Draft a post) [⤢] [⤓] [↗] [🗑] [×]      │
+//   ├──────────────────────────────────────────────────────────┤
+//   │ a post as LinkedIn showed it, a link's preview,          │
+//   │ a quote, or a file (an image, a video, a PDF)            │
+//   │ with its title, link and source to write                 │
+//   │ ──────────────────────────────────────────────────────── │
+//   │ Open with a question, like this.   ← the note, written   │
+//   │                                      freely              │
+//   └──────────────────────────────────────────────────────────┘
 //
 // A file opens whole over the window (`FilePreview`) from Preview, or a click on it. It shows the
 // ref as the list last loaded it, so a change (a tag, a note, a file's title) shows as the list
@@ -31,10 +32,13 @@ export function RefPeek({
 	saved,
 	tags,
 	onClose,
+	onDraft,
 }: {
 	saved: Ref;
 	tags: ContentTag[];
 	onClose: () => void;
+	// Drafts a post drawn from the ref, in the composer, in the peek's place.
+	onDraft: () => void;
 }) {
 	const { panel } = useFrame();
 	const [previewing, setPreviewing] = useState(false);
@@ -47,7 +51,9 @@ export function RefPeek({
 			}}
 			title={titleOf(saved)}
 			container={panel}
-			actions={<Bar saved={saved} tags={tags} onPreview={preview} onClose={onClose} />}
+			actions={
+				<Bar saved={saved} tags={tags} onPreview={preview} onClose={onClose} onDraft={onDraft} />
+			}
 		>
 			<div className="flex flex-1 flex-col gap-6">
 				<Shown saved={saved} onPreview={preview} />
@@ -63,7 +69,7 @@ export function RefPeek({
 // the rest of the peek, so a click under the ref starts writing.
 function Note({ saved }: { saved: Ref }) {
 	const write = useAutosave(
-		(note) => api.setRefNote({ id: saved.id, note: noteOf(note) }),
+		(note: string) => api.setRefNote({ id: saved.id, note: noteOf(note) }),
 		saved.id,
 	);
 	return (
@@ -96,11 +102,13 @@ function Bar({
 	tags,
 	onPreview,
 	onClose,
+	onDraft,
 }: {
 	saved: Ref;
 	tags: ContentTag[];
 	onPreview: () => void;
 	onClose: () => void;
+	onDraft: () => void;
 }) {
 	return (
 		<>
@@ -113,6 +121,10 @@ function Bar({
 				onTag={(tagIds) => api.tagRef({ id: saved.id, tagIds })}
 			/>
 			<span className="ms-auto" />
+			<Button variant="ghost" onClick={onDraft} className="flex items-center gap-1.5">
+				<FilePen aria-hidden="true" className="size-4" />
+				Draft a post
+			</Button>
 			<FileActions saved={saved} onPreview={onPreview} />
 			<Open saved={saved} />
 			<IconButton

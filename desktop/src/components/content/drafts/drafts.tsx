@@ -1,0 +1,143 @@
+import { Button, More, Skeleton } from "@xsocial/ui";
+import { FilePen, Plus } from "lucide-react";
+import { useState } from "react";
+
+import { api, type Channel, type Listed } from "@/api";
+import { Unavailable } from "@/components/common/unavailable";
+import { Composer, type Opening, openNew, openSaved } from "@/components/content/drafts/composer";
+import { EMPTY_SEED } from "@/components/content/drafts/draft";
+import { DraftRow } from "@/components/content/drafts/row";
+import { BarActions } from "@/components/frame";
+import { type Loaded, useCommand } from "@/hooks/command";
+import { type Pages, usePages } from "@/hooks/pages";
+
+// Content's Drafts (docs/content.md, §4.5), as a Linear list view across the panel: the org's
+// posts being written, drafts in its Publora, the latest made first, a page at a time as it
+// scrolls. A row opens the draft in the composer, beside the list; "+ New draft", the screen's
+// one primary action, opens it empty. Drafts come from ideas too ("Draft a post" on one), from
+// refs, and from Claude (draft_publication). One made in Publora's app shows like any other.
+// Once scheduled (stage 7), a draft leaves this list.
+//
+//   Content › Drafts                                                       (+ New draft)
+//   ───────────────────────────────────────────────────────────────────────────────────
+//   (J)(J)  Hiring is a team sport.  And most teams play it alone…  💡 📎 2   Oct 24
+//   (J)     Three things we learned shipping Xsocial                          Oct 22
+export function Drafts() {
+	const [opened, setOpened] = useState<Opening | null>(null);
+	const [channels] = useCommand(api.channels);
+	const [drafts, more] = usePages(
+		(from) => api.publications("draft", from),
+		"drafts",
+		(draft) => draft.id,
+	);
+	return (
+		<>
+			<BarActions>
+				<Button
+					variant="primary"
+					onClick={() => setOpened(openNew(EMPTY_SEED))}
+					className="flex items-center gap-1.5"
+				>
+					<Plus aria-hidden="true" className="size-4" />
+					New draft
+				</Button>
+			</BarActions>
+			<DraftList
+				drafts={drafts}
+				more={more}
+				channels={loadedChannels(channels)}
+				onOpen={(id) => setOpened(openSaved(id))}
+			/>
+			<Open opened={opened} onClose={() => setOpened(null)} />
+		</>
+	);
+}
+
+// The channels to show the drafts by: none until they load, or if they failed (their toast says
+// why).
+function loadedChannels(channels: Loaded<Channel[]>): Channel[] {
+	if (channels.state !== "ready") return [];
+	return channels.data;
+}
+
+// The composer, while a draft is open in it.
+function Open({ opened, onClose }: { opened: Opening | null; onClose: () => void }) {
+	if (opened === null) return null;
+	return <Composer key={opened.key} opening={opened} onClose={onClose} />;
+}
+
+// The drafts loaded so far, the next page asked for as the list scrolls near its end; its shape
+// while the first page loads, or why there is none.
+function DraftList({
+	drafts,
+	more,
+	channels,
+	onOpen,
+}: {
+	drafts: Loaded<Pages<Listed>>;
+	more: (from: string) => void;
+	channels: Channel[];
+	onOpen: (id: string) => void;
+}) {
+	if (drafts.state === "loading") return <Loading />;
+	if (drafts.state === "failed") return <Unavailable what="your drafts" />;
+	if (drafts.data.items.length === 0) return <Empty />;
+	return (
+		<>
+			<ul className="divide-y divide-hairline border-hairline border-b">
+				{drafts.data.items.map((draft) => (
+					<DraftRow
+						key={draft.id}
+						draft={draft}
+						channels={channels}
+						onOpen={() => onOpen(draft.id)}
+					/>
+				))}
+			</ul>
+			<More next={drafts.data.next} onMore={more}>
+				<RowSkeleton />
+			</More>
+		</>
+	);
+}
+
+// No draft yet, quietly: where they come from.
+//
+//          ✎
+//     No drafts yet
+//   Write one with New draft, …
+function Empty() {
+	return (
+		<div className="flex flex-col items-center gap-1 px-6 py-14 text-center">
+			<FilePen aria-hidden="true" className="mb-2 size-5 text-faint" />
+			<p className="text-label-sm text-ink">No drafts yet</p>
+			<p className="max-w-sm text-body-sm text-mute">
+				Write one with New draft, draft a post from an idea or a ref, or ask the agent to write one
+				in your voice.
+			</p>
+		</div>
+	);
+}
+
+// A few rows' shape while they load.
+function Loading() {
+	return (
+		<div className="divide-y divide-hairline">
+			<span className="sr-only">Loading your drafts</span>
+			<RowSkeleton />
+			<RowSkeleton />
+			<RowSkeleton />
+		</div>
+	);
+}
+
+function RowSkeleton() {
+	return (
+		<div className="flex h-11 items-center gap-3 px-6">
+			<Skeleton className="size-6 rounded-full" />
+			<Skeleton className="h-4 w-1/3" />
+			<Skeleton className="h-4 w-1/4" />
+			<Skeleton className="ms-auto h-4 w-14" />
+		</div>
+	);
+}

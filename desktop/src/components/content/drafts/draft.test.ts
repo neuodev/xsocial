@@ -1,0 +1,156 @@
+import { describe, expect, it } from "vitest";
+
+import type { Idea, Publication } from "@/api";
+import {
+	askedOf,
+	changeOf,
+	EMPTY_SEED,
+	linesOf,
+	newOf,
+	postOf,
+	roomOf,
+	seedOfIdea,
+	toggled,
+	writtenOf,
+} from "@/components/content/drafts/draft";
+
+// A saved draft, "Hi" on LinkedIn, with `changes`.
+function saved(changes: Partial<Publication> = {}): Publication {
+	return {
+		id: "p",
+		status: "draft",
+		content: "Hi",
+		channels: ["linkedin-A"],
+		scheduledAt: null,
+		firstComment: null,
+		media: [],
+		posts: [],
+		ideaId: null,
+		refIds: [],
+		tags: [],
+		createdBy: "jane",
+		...changes,
+	};
+}
+
+const HIRING = { id: "t", name: "Hiring", createdAt: 0 };
+
+describe("a draft", () => {
+	it("reads an idea's markdown as a post's plain text", () => {
+		expect(postOf("## Why we hire")).toBe("Why we hire");
+		expect(postOf("- one **bad** hire")).toBe("• one bad hire");
+		expect(postOf("- [x] ship it")).toBe("• ship it");
+		expect(postOf("1. `ship` it")).toBe("1. ship it");
+		expect(postOf("> see [the post](https://a.co)")).toBe("see the post (https://a.co)");
+		expect(postOf("[https://a.co](https://a.co)")).toBe("https://a.co");
+		expect(postOf("an *italic* word, and https://a.co/my_page_1")).toBe(
+			"an italic word, and https://a.co/my_page_1",
+		);
+		expect(postOf("a\n\n![team.png](asset:a1)\n\n\nb")).toBe("a\n\nb");
+		expect(postOf("a&nbsp;b")).toBe("a b");
+	});
+
+	it("starts from an idea: its text, refs, tags and the files it embeds, each once", () => {
+		const idea: Idea = {
+			id: "i",
+			groupId: "g",
+			position: 0,
+			body: "# Why we hire\n\n![t.png](asset:a1)\n- **slow**\n![t.png](asset:a1)\n![v](asset:a2)",
+			createdBy: "jane",
+			tags: [HIRING],
+			refIds: ["r"],
+			createdAt: 0,
+			updatedAt: 0,
+		};
+		expect(seedOfIdea(idea)).toEqual({
+			content: "Why we hire\n\n• slow",
+			ideaId: "i",
+			refIds: ["r"],
+			tagIds: ["t"],
+			assetIds: ["a1", "a2"],
+		});
+	});
+
+	it("is made once it has text and a channel", () => {
+		const written = { content: "Hi", channels: ["linkedin-A"], firstComment: "  " };
+		expect(newOf(written, EMPTY_SEED, ["a1"])).toEqual({
+			content: "Hi",
+			channels: ["linkedin-A"],
+			firstComment: null,
+			ideaId: null,
+			refIds: [],
+			tagIds: [],
+			assetIds: ["a1"],
+		});
+		expect(newOf({ ...written, content: "  " }, EMPTY_SEED, [])).toBeNull();
+		expect(newOf({ ...written, channels: [] }, EMPTY_SEED, [])).toBeNull();
+	});
+
+	it("saves only what changed, keeping some text and a channel", () => {
+		const hi = { content: "Hi", channels: ["linkedin-A"], firstComment: "" };
+		expect(changeOf(saved(), { ...hi, content: "Hi!" })).toEqual({ content: "Hi!" });
+		expect(changeOf(saved(), { ...hi, channels: ["linkedin-A", "twitter-B"] })).toEqual({
+			channels: ["linkedin-A", "twitter-B"],
+		});
+		expect(changeOf(saved({ firstComment: "Link below" }), hi)).toEqual({ firstComment: "" });
+		expect(changeOf(saved(), { content: "", channels: [], firstComment: "" })).toBeNull();
+		expect(changeOf(saved({ channels: ["b", "a"] }), { ...hi, channels: ["a", "b"] })).toBeNull();
+	});
+
+	it("starts the composer from what is saved, or from its seed", () => {
+		expect(writtenOf(saved({ firstComment: "Link below" }), EMPTY_SEED)).toEqual({
+			content: "Hi",
+			channels: ["linkedin-A"],
+			firstComment: "Link below",
+		});
+		expect(writtenOf(null, { ...EMPTY_SEED, content: "From the idea" })).toEqual({
+			content: "From the idea",
+			channels: [],
+			firstComment: "",
+		});
+	});
+
+	it("checks a saved draft by its id, and a new one by all its parts", () => {
+		const written = { content: "Hi", channels: ["twitter-B"], firstComment: "" };
+		expect(askedOf({ saved: saved(), written, waiting: [] })).toEqual({
+			publicationId: "p",
+			content: "Hi",
+			channels: ["twitter-B"],
+			assetIds: null,
+		});
+		expect(askedOf({ saved: null, written, waiting: ["a1"] })).toEqual({
+			publicationId: null,
+			content: "Hi",
+			channels: ["twitter-B"],
+			assetIds: ["a1"],
+		});
+	});
+
+	it("toggles a channel", () => {
+		expect(toggled(["A", "B"], "B")).toEqual(["A"]);
+		expect(toggled(["A"], "B")).toEqual(["A", "B"]);
+	});
+
+	it("says each platform's room for text, and how near its limit it is", () => {
+		expect(roomOf({ platform: "linkedin", takes: 3000, left: 2688 })).toEqual({
+			says: "2,688",
+			standing: "room",
+		});
+		expect(roomOf({ platform: "twitter", takes: 280, left: 20 })).toEqual({
+			says: "20",
+			standing: "near",
+		});
+		expect(roomOf({ platform: "twitter", takes: 280, left: -32 })).toEqual({
+			says: "32 over",
+			standing: "past",
+		});
+	});
+
+	it("names a draft by its first line", () => {
+		expect(linesOf("Hiring is a team sport.\n\nAnd a long one.\nReally.")).toEqual({
+			title: "Hiring is a team sport.",
+			rest: "And a long one. Really.",
+		});
+		expect(linesOf("   ")).toEqual({ title: "", rest: "" });
+	});
+});

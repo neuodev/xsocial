@@ -18,10 +18,12 @@ import { Button, GrowingText, Menu, Skeleton } from "@xsocial/ui";
 import { Plus, Search } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
-import { api, attempt, type ContentTag, type IdeaGroup } from "@/api";
+import { api, attempt, type ContentTag, type Idea, type IdeaGroup } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { landing, type Moving, ordered } from "@/components/content/board";
 import { Column } from "@/components/content/column";
+import { Composer, type Opening, openNew } from "@/components/content/drafts/composer";
+import { seedOfIdea } from "@/components/content/drafts/draft";
 import {
 	announcements,
 	BoardPointer,
@@ -217,8 +219,10 @@ function Columns({ groups, tags, filter, adding, onAdding }: Lanes & { groups: I
 	const [order, setOrder] = useState<string[] | null>(null);
 	const [active, setActive] = useState<Dragged | null>(null);
 	const [overGroup, setOverGroup] = useState<string | null>(null);
-	// The idea open in its side peek, if any.
+	// The idea open in its side peek, if any; and a post being drafted from one, in the composer
+	// in its place.
 	const [opened, setOpened] = useState<string | null>(null);
+	const [drafting, setDrafting] = useState<Opening | null>(null);
 	const sensors = useSensors(
 		useSensor(BoardPointer, { activationConstraint: { distance: DRAG_DISTANCE } }),
 		// Space picks a card up and drops it; Enter is left to the card, which opens it.
@@ -308,9 +312,25 @@ function Columns({ groups, tags, filter, adding, onAdding }: Lanes & { groups: I
 			<DragOverlay dropAnimation={null}>
 				<Ghost active={active} />
 			</DragOverlay>
-			<Opened id={opened} groups={shown} tags={tags} onClose={() => setOpened(null)} />
+			<Opened
+				id={opened}
+				groups={shown}
+				tags={tags}
+				onClose={() => setOpened(null)}
+				onDraft={(idea) => {
+					setOpened(null);
+					setDrafting(openNew(seedOfIdea(idea)));
+				}}
+			/>
+			<Drafting opening={drafting} onClose={() => setDrafting(null)} />
 		</DndContext>
 	);
+}
+
+// The composer, while a post is being drafted from an idea; the draft is in Drafts from then on.
+function Drafting({ opening, onClose }: { opening: Opening | null; onClose: () => void }) {
+	if (opening === null) return null;
+	return <Composer key={opening.key} opening={opening} onClose={onClose} />;
 }
 
 // The lanes' row, filling the panel from its left edge to its foot, scrolling sideways past its
@@ -325,14 +345,18 @@ function Opened({
 	groups,
 	tags,
 	onClose,
+	onDraft,
 }: {
 	id: string | null;
 	groups: IdeaGroup[];
 	tags: ContentTag[];
 	onClose: () => void;
+	onDraft: (idea: Idea) => void;
 }) {
 	if (id === null) return null;
-	return <IdeaPeek key={id} id={id} groups={groups} tags={tags} onClose={onClose} />;
+	return (
+		<IdeaPeek key={id} id={id} groups={groups} tags={tags} onClose={onClose} onDraft={onDraft} />
+	);
 }
 
 // The group a drag is over: the column's, or the card's column; none outside the board.

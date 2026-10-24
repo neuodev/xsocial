@@ -122,9 +122,9 @@ Publora keeps media only inside a publication, so the library is ours.
   connecting stays on app.publora.com. `core::channels::Platform` reads the platform from the
   id; one we don't publish to yet is left out. The LinkedIn connection a member chose for
   engagements (`publora-platform`) is one of them, unchanged.
-- `core::content::limits` (stage 6) holds each platform's rules, checked against Publora's docs
-  then; the composer shows the broken ones as you type, the tools return them, and the API
-  refuses to schedule past them:
+- `core::publications` holds each platform's rules, checked against Publora's docs then; the
+  composer shows each one's room left and the broken ones as you type (`room`, `problems`), the
+  tools return them, and the API refuses to schedule past them:
 
   | platform | text | media |
   | --- | --- | --- |

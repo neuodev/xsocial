@@ -155,7 +155,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Checks a post against each platform's limits (characters, how many images, videos or documents, one kind at a time, and whether it needs a file): a publication of the org's (`publicationId`), with any of its parts as you mean to change them (`content`, `channels`, `assetIds`), or a draft not made yet, all its parts given. Returns the `problems`, each its `platform` and what it `says` (\"X takes 280 characters; this is 312\"); none when it fits. Run it before drafting or changing, and fix what it says."
+        description = "Checks a post against each platform's limits (characters, how many images, videos or documents, one kind at a time, and whether it needs a file): a publication of the org's (`publicationId`), with any of its parts as you mean to change them (`content`, `channels`, `assetIds`), or a draft not made yet, all its parts given. Returns the `problems`, each its `platform` and what it `says` (\"X takes 280 characters; this is 312\"), none when it fits; and the `room` for text on each platform (`takes` characters, `left` of them, below zero past it). Run it before drafting or changing, and fix what it says."
     )]
     async fn check_publication(
         &self,

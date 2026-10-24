@@ -28,6 +28,7 @@ export { startDrops } from "@/drops";
 export { Editable, endless, GrowingText } from "@/editable";
 export { MarkdownEditor, tidy } from "@/editor/editor";
 export { type Embed, type Library, sizeOf } from "@/editor/embed";
+export { Picker } from "@/editor/picker";
 export { Flow, type FlowLink, type FlowNode } from "@/flow";
 export { type ImportanceCounts, ImportanceTabs, type SnoozedTab } from "@/importance";
 export { initials } from "@/initials";

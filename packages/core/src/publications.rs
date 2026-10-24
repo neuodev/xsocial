@@ -394,6 +394,42 @@ pub fn problems(content: &str, platforms: &[Platform], media: &[MediumKind]) -> 
     found
 }
 
+/// How much more text one platform takes: its most characters, and how many are left of them
+/// (below zero when past it). In JSON: `{ "platform": "twitter", "takes": 280, "left": -32 }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Room {
+    pub platform: Platform,
+    pub takes: usize,
+    pub left: i64,
+}
+
+/// How much more text `content` has room for on each of `platforms`, each platform once, in
+/// their order: the composer's counts, beside each channel. Characters are counted as
+/// [`problems`] counts them (an emoji is one).
+///
+/// | content        | platforms   | room                                           |
+/// | -------------- | ----------- | ---------------------------------------------- |
+/// | 312 characters | LinkedIn, X | LinkedIn 3,000 − 312 = 2,688; X 280 − 312 = −32 |
+/// | ""             | X, X        | X 280                                          |
+pub fn room(content: &str, platforms: &[Platform]) -> Vec<Room> {
+    let characters = content.chars().count() as i64;
+    let mut found: Vec<Room> = Vec::new();
+    for platform in platforms.iter().copied() {
+        // A platform twice (two LinkedIn channels) is said once.
+        if found.iter().any(|each| each.platform == platform) {
+            continue;
+        }
+        let takes = limits(platform).characters;
+        found.push(Room {
+            platform,
+            takes,
+            left: takes as i64 - characters,
+        });
+    }
+    found
+}
+
 /// A platform's name as the user knows it: "X" for `twitter`.
 pub fn name_of(platform: Platform) -> &'static str {
     match platform {
@@ -869,6 +905,34 @@ mod tests {
                 Platform::Facebook,
                 "Facebook takes 63,206 characters; this is 63207".to_string()
             )]
+        );
+    }
+
+    #[test]
+    fn says_how_much_more_text_each_platform_takes() {
+        let text = "é".repeat(312);
+        assert_eq!(
+            room(&text, &[Platform::Linkedin, Platform::Twitter]),
+            vec![
+                Room {
+                    platform: Platform::Linkedin,
+                    takes: 3_000,
+                    left: 2_688
+                },
+                Room {
+                    platform: Platform::Twitter,
+                    takes: 280,
+                    left: -32
+                },
+            ]
+        );
+        assert_eq!(
+            room("", &[Platform::Twitter, Platform::Twitter]),
+            vec![Room {
+                platform: Platform::Twitter,
+                takes: 280,
+                left: 280
+            }]
         );
     }
 
