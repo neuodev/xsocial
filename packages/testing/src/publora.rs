@@ -6,8 +6,9 @@
 //! what was sent.
 //!
 //! Each test gives its org a key of its own, and reads back only what was sent with it
-//! ([`Publora::sent_with`]), the webhooks apart ([`Publora::webhooks_with`]). A key `refuse-<code>` is refused with that status, as Publora
-//! refuses: `refuse-429` is LinkedIn limiting the account.
+//! ([`Publora::sent_with`]), the webhooks apart ([`Publora::webhooks_with`]). A key
+//! `refuse-<code>` is refused with that status, as Publora refuses: `refuse-429` is LinkedIn
+//! limiting the account.
 //!
 //! | request                                | answer                                                    |
 //! | -------------------------------------- | --------------------------------------------------------- |
@@ -27,6 +28,10 @@
 //! | DELETE /api/v1/media/<media>           | the medium taken off; 404 for none                        |
 //! | POST /api/v1/webhooks                  | a webhook `w<n>` (201), its secret `secret-w<n>`, kept: [`Publora::webhooks_with`] |
 //! | DELETE /api/v1/webhooks/<id>           | `{ "success": true }`; 404 for none                       |
+//! | POST /api/v1/linkedin-post-statistics, post-statistics, linkedin-account-statistics, linkedin-followers, profile-statistics | the same figures each time ([`statistics`]); 403 `ANALYTICS_PLAN_REQUIRED` for a key `starter-…` |
+//!
+//! A group published (`publishNow`, [`Publora::publish`]) has an id on each platform, in its
+//! form ([`posted_id`]), as get-post answers it.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -247,7 +252,10 @@ fn reply(state: &State, method: &str, path: &str, key: &str, body: &Value) -> (u
             key,
             asked("status"),
             (asked("page"), asked("limit")),
-            asked("sortBy").as_deref() == Some("scheduledTime"),
+            (
+                asked("sortBy").as_deref() == Some("scheduledTime"),
+                asked("sortOrder").as_deref() == Some("desc"),
+            ),
             (asked("fromDate"), asked("toDate")),
         ),
         ("PUT", ["update-post", id]) => with_group(state, key, id, |group| update(group, body)),
@@ -261,6 +269,16 @@ fn reply(state: &State, method: &str, path: &str, key: &str, body: &Value) -> (u
         ("DELETE", ["media", media]) => remove_medium(state, key, media),
         ("POST", ["webhooks"]) => create_webhook(state, key, body),
         ("DELETE", ["webhooks", id]) => delete_webhook(state, key, id),
+        (
+            "POST",
+            [
+                route @ ("linkedin-post-statistics"
+                | "post-statistics"
+                | "linkedin-account-statistics"
+                | "linkedin-followers"
+                | "profile-statistics"),
+            ],
+        ) => statistics(key, route, body),
         _ => (404, json!({ "error": "no such endpoint" })),
     }
 }
@@ -338,8 +356,10 @@ fn create(state: &State, key: &str, body: &Value) -> (u16, Value) {
     )
 }
 
-/// The group as get-post answers it: its parts, and one post per channel, as it stands.
+/// The group as get-post answers it: its parts, and one post per channel, as it stands, with
+/// its id on the platform once published ([`posted_id`]).
 fn shown(group: &Value) -> Value {
+    let published = group["status"] == "published";
     let posts: Vec<Value> = group["platforms"]
         .as_array()
         .cloned()
@@ -347,8 +367,9 @@ fn shown(group: &Value) -> Value {
         .iter()
         .filter_map(|platform| platform.as_str()?.split_once('-'))
         .map(|(platform, id)| {
+            let posted = published.then(|| posted_id(platform, group));
             json!({ "platform": platform, "platformId": id, "content": group["content"],
-                    "status": group["status"], "postedId": null })
+                    "status": group["status"], "postedId": posted })
         })
         .collect();
     let mut answer = group.clone();
@@ -357,15 +378,96 @@ fn shown(group: &Value) -> Value {
     answer
 }
 
+/// The id the platform gave the group's post once out, in its own form, numbered by the group:
+///
+/// | platform   | group `g7`'s posted id                  |
+/// | ---------- | --------------------------------------- |
+/// | `linkedin` | `urn:li:share:7007`                     |
+/// | `twitter`  | `1790000000000000007`                   |
+/// | `bluesky`  | `at://did:plc:jane/app.bsky.feed.post/g7` |
+/// | `mastodon` | `117232239423110007`                    |
+fn posted_id(platform: &str, group: &Value) -> String {
+    let n = group["order"].as_u64().unwrap_or_default();
+    let id = group["postGroupId"].as_str().unwrap_or_default();
+    match platform {
+        "linkedin" => format!("urn:li:share:{}", 7000 + n),
+        "twitter" => format!("{}", 1_790_000_000_000_000_000_u64 + n),
+        "bluesky" => format!("at://did:plc:jane/app.bsky.feed.post/{id}"),
+        _ => format!("{}", 117_232_239_423_110_000_u64 + n),
+    }
+}
+
+/// Publora's statistics, as the stand-in reports them for any post or channel of the key's: the
+/// same figures each time, a key `starter-…` refused as a Starter plan is (403
+/// `ANALYTICS_PLAN_REQUIRED`), and an account other than Jane's not found.
+///
+/// | request                          | answer                                                      |
+/// | -------------------------------- | ----------------------------------------------------------- |
+/// | linkedin-post-statistics         | IMPRESSION 1200, MEMBERS_REACHED 800, RESHARE 4, REACTION 36, COMMENT null |
+/// | post-statistics                  | a Bluesky post: reactions 42, comments 3, reposts 7, quotes 1, saves 2; a Mastodon one: `null` |
+/// | linkedin-account-statistics      | IMPRESSION 45230, MEMBERS_REACHED 22150, RESHARE 89, REACTION 1234, COMMENT 256 |
+/// | linkedin-followers               | followersCount 1234                                         |
+/// | profile-statistics               | followers 321                                               |
+fn statistics(key: &str, route: &str, body: &Value) -> (u16, Value) {
+    if key.starts_with("starter-") {
+        return (
+            403,
+            json!({ "error": "Analytics require the Pro plan", "code": "ANALYTICS_PLAN_REQUIRED" }),
+        );
+    }
+    let account = body["platformId"].as_str().unwrap_or_default();
+    let janes = account.ends_with("-jane");
+    match route {
+        "linkedin-post-statistics" => (
+            200,
+            json!({ "success": false, "cached": false,
+                    "metrics": { "IMPRESSION": 1200, "MEMBERS_REACHED": 800, "RESHARE": 4,
+                                 "REACTION": 36, "COMMENT": null } }),
+        ),
+        "post-statistics" => {
+            let stats: serde_json::Map<String, Value> = body["posts"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .iter()
+                .map(|post| {
+                    let figures = (post["platform"] == "bluesky").then(|| {
+                        json!({ "reactions": 42, "comments": 3, "reposts": 7, "quotes": 1,
+                                "saves": 2, "impressions": null, "reach": null, "clicks": null })
+                    });
+                    let id = post["postedId"].as_str().unwrap_or_default().to_string();
+                    (id, json!(figures))
+                })
+                .collect();
+            (200, json!({ "success": true, "stats": stats }))
+        }
+        _ if !janes => (404, json!({ "error": "LinkedIn connection not found" })),
+        "linkedin-account-statistics" => (
+            200,
+            json!({ "success": true, "aggregation": "TOTAL", "cached": false,
+                    "metrics": { "IMPRESSION": 45230, "MEMBERS_REACHED": 22150, "RESHARE": 89,
+                                 "REACTION": 1234, "COMMENT": 256 } }),
+        ),
+        "linkedin-followers" => (
+            200,
+            json!({ "success": true, "followersCount": 1234, "cached": false }),
+        ),
+        _ => (
+            200,
+            json!({ "success": true, "profile": { "followers": 321, "following": 12, "posts": 40 } }),
+        ),
+    }
+}
+
 /// The key's groups as list-posts answers: of `status` when asked, timed between `from` and `to`
-/// when asked, the latest made first (or soonest scheduled first, `by_time`), a page of `limit`
-/// (20 when not asked) from the `page`th.
+/// when asked, the latest made first (or by their times, `by_time`: the soonest first, the latest
+/// first when `sortOrder=desc`), a page of `limit` (20 when not asked) from the `page`th.
 fn list(
     state: &State,
     key: &str,
     status: Option<String>,
     (page, limit): (Option<String>, Option<String>),
-    by_time: bool,
+    (by_time, descending): (bool, bool),
     (from, to): (Option<String>, Option<String>),
 ) -> (u16, Value) {
     let page: usize = page.and_then(|page| page.parse().ok()).unwrap_or(1).max(1);
@@ -393,10 +495,14 @@ fn list(
         })
         .map(|(_, group)| group)
         .collect();
-    // Soonest first by their times (ISO 8601 in one form, which sorts as text) when asked
-    // (`sortBy=scheduledTime&sortOrder=asc`); else the latest made first.
+    // By their times (ISO 8601 in one form, which sorts as text) when asked
+    // (`sortBy=scheduledTime`), soonest first, or the latest first (`sortOrder=desc`); else the
+    // latest made first.
     if by_time {
         kept.sort_by_key(|group| group["scheduledTime"].as_str().map(str::to_string));
+        if descending {
+            kept.reverse();
+        }
     } else {
         kept.sort_by_key(|group| std::cmp::Reverse(group["order"].as_u64()));
     }

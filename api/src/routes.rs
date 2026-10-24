@@ -100,6 +100,7 @@
 //! GET    /v1/orgs/<org>/publora/connections   the LinkedIn accounts to send as
 //!
 //! GET    /v1/orgs/<org>/channels              its channels, read from Publora
+//! GET    /v1/orgs/<org>/channels/<id>/stats   one's followers and totals, read from Publora
 //! GET    /v1/orgs/<org>/content-tags          its content tags
 //! POST   /v1/orgs/<org>/content-tags          add one
 //! PUT    /v1/orgs/<org>/content-tags/<id>     rename one
@@ -147,6 +148,7 @@
 //! POST   /v1/orgs/<org>/publications/<id>/schedule    send it at a time, or another
 //! POST   /v1/orgs/<org>/publications/<id>/publish     send it now
 //! POST   /v1/orgs/<org>/publications/<id>/unschedule  back to a draft
+//! GET    /v1/orgs/<org>/publications/<id>/metrics     how it did on each channel
 //!
 //! GET    /v1/orgs/<org>/chats                 one's chats
 //! POST   /v1/orgs/<org>/chats                 start one
@@ -464,6 +466,10 @@ pub enum Route<'a> {
     PubloraConnections(&'a str),
 
     Channels(&'a str),
+    ChannelStats {
+        org: &'a str,
+        channel: &'a str,
+    },
     ContentTags(&'a str),
     AddContentTag(&'a str),
     RenameContentTag {
@@ -585,6 +591,10 @@ pub enum Route<'a> {
         publication: &'a str,
     },
     UnschedulePublication {
+        org: &'a str,
+        publication: &'a str,
+    },
+    PublicationMetrics {
         org: &'a str,
         publication: &'a str,
     },
@@ -899,6 +909,9 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         }
 
         ["v1", "orgs", org, "channels"] => to(&[(Method::Get, Route::Channels(org))]),
+        ["v1", "orgs", org, "channels", channel, "stats"] => {
+            to(&[(Method::Get, Route::ChannelStats { org, channel })])
+        }
         ["v1", "orgs", org, "content-tags"] => to(&[
             (Method::Get, Route::ContentTags(org)),
             (Method::Post, Route::AddContentTag(org)),
@@ -998,6 +1011,9 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             Method::Post,
             Route::UnschedulePublication { org, publication },
         )]),
+        ["v1", "orgs", org, "publications", publication, "metrics"] => {
+            to(&[(Method::Get, Route::PublicationMetrics { org, publication })])
+        }
         [
             "v1",
             "orgs",
@@ -1884,6 +1900,22 @@ mod tests {
                 Route::PubloraConnections("o"),
             ),
             (Method::Get, "/v1/orgs/o/channels", Route::Channels("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/channels/linkedin-Tz9/stats",
+                Route::ChannelStats {
+                    org: "o",
+                    channel: "linkedin-Tz9",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/publications/g1/metrics",
+                Route::PublicationMetrics {
+                    org: "o",
+                    publication: "g1",
+                },
+            ),
             (
                 Method::Get,
                 "/v1/orgs/o/content-tags",

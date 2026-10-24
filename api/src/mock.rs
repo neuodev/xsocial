@@ -11,6 +11,8 @@
 //! | a reaction           | done                                                                |
 //! | a repost             | `urn:li:share:<now>`                                                |
 
+use xsocial_core::channels::Platform;
+use xsocial_core::metrics::Metrics;
 use xsocial_core::publora::{Connection, Connections, Target};
 
 /// Whether an API reached at `host` lets an org turn the mock on: only a local one, which
@@ -72,10 +74,81 @@ pub fn repost(now: i64) -> String {
     format!("urn:li:share:{now}")
 }
 
+/// How the pretend post `posted_id` did on `platform`, the same each time it is asked, as
+/// Publora would report it: LinkedIn's five figures, Mastodon's and Bluesky's counters without
+/// impressions or reach; none on a platform Publora reports nothing for (X).
+///
+/// Its impressions are 300 to 2,999, by the post's id (`seed`); the rest follow from them:
+///
+/// | figure      | of                                        | seed 1,234 → impressions 1,534 |
+/// | ----------- | ----------------------------------------- | ------------------------------ |
+/// | reach       | 60% of impressions                        | 920                            |
+/// | reactions   | 1% to 4% of impressions, by the seed      | 1,534 × 3 / 100 = 46           |
+/// | comments    | a sixth of the reactions                  | 7                              |
+/// | reposts     | a twelfth of the reactions                | 3                              |
+pub fn metrics(platform: Platform, posted_id: &str) -> Option<Metrics> {
+    let seed = seed(posted_id);
+    let impressions = 300 + seed % 2_700;
+    let reactions = impressions * (1 + seed % 4) / 100;
+    let counted = Metrics {
+        impressions: Some(impressions),
+        reach: Some(impressions * 6 / 10),
+        reactions: Some(reactions),
+        comments: Some(reactions / 6),
+        reposts: Some(reactions / 12),
+        quotes: None,
+        saves: None,
+    };
+    match platform {
+        Platform::Linkedin => Some(counted),
+        Platform::Mastodon | Platform::Bluesky => Some(Metrics {
+            impressions: None,
+            reach: None,
+            quotes: Some(0),
+            ..counted
+        }),
+        _ => None,
+    }
+}
+
+/// How many follow the pretend channel `channel`, by its id as [`metrics`] goes by a post's:
+/// 100 to 4,999; `None` for a channel the pretend Publora hasn't.
+pub fn followers(channel: &str) -> Option<u64> {
+    CONNECTIONS
+        .iter()
+        .any(|(platform_id, ..)| *platform_id == channel)
+        .then(|| 100 + seed(channel) % 4_900)
+}
+
+/// A number from `text`, the same for the same text (FNV-1a): what the pretend figures are
+/// picked by.
+fn seed(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use xsocial_core::channels::Platform;
+
+    // A pretend post's figures are the same each time, in range, and none on X.
+    #[test]
+    fn reports_the_same_pretend_figures_each_time() {
+        let once = metrics(Platform::Linkedin, "mock-g1").unwrap();
+        assert_eq!(metrics(Platform::Linkedin, "mock-g1"), Some(once));
+        let impressions = once.impressions.unwrap();
+        assert!((300..3_000).contains(&impressions));
+        assert_eq!(once.reach, Some(impressions * 6 / 10));
+        assert!(once.reactions.unwrap() >= impressions / 100);
+        assert_eq!(
+            metrics(Platform::Bluesky, "mock-g1").unwrap().impressions,
+            None
+        );
+        assert_eq!(metrics(Platform::Twitter, "mock-g1"), None);
+        assert!(followers("linkedin-mock-jane").is_some_and(|count| count >= 100));
+        assert_eq!(followers("linkedin-elsewhere"), None);
+    }
 
     #[test]
     fn is_allowed_only_on_this_machine() {

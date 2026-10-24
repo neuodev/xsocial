@@ -18,6 +18,7 @@ pub mod imports;
 pub mod leads;
 pub mod media;
 pub mod messages;
+pub mod metrics;
 pub mod pacing;
 pub mod priority;
 pub mod proposals;

@@ -17,7 +17,10 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use wasm_bindgen::JsValue;
 use worker::{Fetch, Headers, Method, Request, RequestInit};
-use xsocial_core::channels::Channel;
+use xsocial_core::channels::{Channel, Platform};
+use xsocial_core::metrics::{
+    LinkedinFollowers, LinkedinStatistics, PlatformStatistics, ProfileStatistics,
+};
 use xsocial_core::proposals::Reaction;
 use xsocial_core::publications::{
     CreatedPost, ListedPosts, PostGroup, UploadUrl, refusal as posts_refusal,
@@ -86,6 +89,18 @@ impl Error {
     /// Whether Publora answered that it has no such thing (404).
     pub fn is_missing(&self) -> bool {
         matches!(self, Self::Status { code: 404, .. })
+    }
+
+    /// Whether Publora refused because the org's plan has no analytics: a Starter key, answered
+    /// 403 `ANALYTICS_PLAN_REQUIRED` for any statistics.
+    pub fn is_plan_without_analytics(&self) -> bool {
+        matches!(self, Self::Status { code: 403, body } if body.contains("ANALYTICS_PLAN_REQUIRED"))
+    }
+
+    /// Whether Publora refused the org's key itself (401): nothing about one post, to say as
+    /// such rather than as a post with no metrics.
+    pub fn is_key_refused(&self) -> bool {
+        matches!(self, Self::Status { code: 401, .. })
     }
 }
 
@@ -320,9 +335,11 @@ impl Publora {
         (page, limit): (u32, u32),
         span: Option<&Span>,
     ) -> Result<ListedPosts, Error> {
-        // What is scheduled reads in the order it goes out; any other list, the latest made first.
+        // What is scheduled reads in the order it goes out; what went out, the latest out first;
+        // any other list, the latest made first.
         let sort = match status {
             Some("scheduled") => "sortBy=scheduledTime&sortOrder=asc",
+            Some("published" | "partially_published") => "sortBy=scheduledTime&sortOrder=desc",
             _ => "sortBy=createdAt&sortOrder=desc",
         };
         let mut path = format!("list-posts?page={page}&limit={limit}&{sort}");
@@ -439,6 +456,72 @@ impl Publora {
             Err(error) if error.is_missing() => Ok(false),
             other => other.map(|_| true),
         }
+    }
+
+    /// How the LinkedIn post `posted_id` did, out on the channel `channel` (`POST
+    /// /linkedin-post-statistics`, all five metrics): one post a call, cached by Publora 2 hours.
+    pub async fn linkedin_post_statistics(
+        &self,
+        channel: &str,
+        posted_id: &str,
+    ) -> Result<LinkedinStatistics, Error> {
+        let body = json!({ "platformId": channel, "postedId": posted_id, "queryTypes": "ALL" });
+        self.live()?
+            .send(Method::Post, "linkedin-post-statistics", Some(&body))
+            .await
+    }
+
+    /// How Mastodon and Bluesky posts did (`POST /post-statistics`): each `(platform, channel,
+    /// posted id)`, up to 50 a call (core's `PLATFORM_BATCH`), answered by posted id.
+    pub async fn post_statistics(
+        &self,
+        posts: &[(Platform, &str, &str)],
+    ) -> Result<PlatformStatistics, Error> {
+        let posts: Vec<Value> = posts
+            .iter()
+            .map(|(platform, channel, posted_id)| {
+                json!({ "platform": platform.as_str(), "platformId": channel, "postedId": posted_id })
+            })
+            .collect();
+        self.live()?
+            .send(
+                Method::Post,
+                "post-statistics",
+                Some(&json!({ "posts": posts })),
+            )
+            .await
+    }
+
+    /// How all of the LinkedIn channel `channel`'s posts did together, over its life (`POST
+    /// /linkedin-account-statistics`, all five metrics as a `TOTAL`).
+    pub async fn linkedin_account_statistics(
+        &self,
+        channel: &str,
+    ) -> Result<LinkedinStatistics, Error> {
+        let body = json!({ "platformId": channel, "queryTypes": "ALL", "aggregation": "TOTAL" });
+        self.live()?
+            .send(Method::Post, "linkedin-account-statistics", Some(&body))
+            .await
+    }
+
+    /// How many follow the LinkedIn channel `channel` (`POST /linkedin-followers`, its lifetime).
+    pub async fn linkedin_followers(&self, channel: &str) -> Result<LinkedinFollowers, Error> {
+        let body = json!({ "platformId": channel, "period": "lifetime" });
+        self.live()?
+            .send(Method::Post, "linkedin-followers", Some(&body))
+            .await
+    }
+
+    /// How many follow the Mastodon or Bluesky channel `channel` (`POST /profile-statistics`).
+    pub async fn profile_statistics(
+        &self,
+        platform: Platform,
+        channel: &str,
+    ) -> Result<ProfileStatistics, Error> {
+        let body = json!({ "platform": platform.as_str(), "platformId": channel });
+        self.live()?
+            .send(Method::Post, "profile-statistics", Some(&body))
+            .await
     }
 
     /// Takes the medium `media_id` off its post group; false when Publora had none of that id.

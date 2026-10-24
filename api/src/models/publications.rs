@@ -317,10 +317,12 @@ impl MockRow {
     }
 
     /// The row in Publora's words, as get-post answers: one post per channel, each as its group
-    /// stands.
+    /// stands, with an id on the platform once out, the group's own: "mock-<group>", which links
+    /// nowhere (core's `metrics::link`) and the pretend metrics are read from.
     fn group(self) -> worker::Result<PostGroup> {
         let platforms = self.platforms()?;
         let media = self.media()?;
+        let posted_id = (self.status == "published").then(|| format!("mock-{}", self.id));
         let posts = platforms
             .iter()
             .filter_map(|platform_id| platform_id.split_once('-'))
@@ -329,7 +331,7 @@ impl MockRow {
                 platform_id: id.to_string(),
                 content: Some(self.content.clone()),
                 status: self.status.clone(),
-                posted_id: None,
+                posted_id: posted_id.clone(),
                 error: None,
             })
             .collect();
@@ -446,10 +448,11 @@ impl MockPublications<'_> {
         span: Option<&Span>,
     ) -> worker::Result<(Vec<ListedPost>, Pagination)> {
         // One more than asked, to know whether another page follows; the scheduled soonest first
-        // (their times, one fixed form, sort as text), as Publora lists them, any other the latest
-        // made first.
+        // (their times, one fixed form, sort as text), as Publora lists them, what went out the
+        // latest out first, any other the latest made first.
         let order = match status {
             Some("scheduled") => "scheduled_time ASC, id ASC",
+            Some("published" | "partially_published") => "scheduled_time DESC, id DESC",
             _ => "created_at DESC, id DESC",
         };
         let rows: Vec<MockRow> = self

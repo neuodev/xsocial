@@ -51,8 +51,8 @@ others do on one is its metrics, never "engagements", which are the user's own o
 | `POST /get-upload-url`, `PUT <url>`, `POST /complete-media/:id`; `DELETE /media/:id` | An asset's file, sent from R2; taken off. |
 | `PUT /update-post/:group`, `DELETE /delete-post/:group` | Edit, (re)schedule, back to draft, delete. |
 | `GET /get-post/:group`, `GET /list-posts` | One publication per channel; the lists, by status, platform, period. |
-| `POST /linkedin-post-statistics`, `POST /post-statistics` | Metrics (50 publications a call off LinkedIn). |
-| `POST /linkedin-account-statistics` | A LinkedIn channel's totals. |
+| `POST /linkedin-post-statistics` (a post a call), `POST /post-statistics` (50) | Metrics, on Pro: LinkedIn's; Mastodon's, Bluesky's. None for X and the rest. |
+| `POST /linkedin-account-statistics`, `/linkedin-followers`, `/profile-statistics` | A channel's totals and followers. |
 | Webhooks `post.published`, `post.failed`, `post.demoted` | Hearing at once that one changed. |
 
 - **Assets** are attached to a draft, then the draft is scheduled: attaching media to a

@@ -25,6 +25,7 @@ mod http;
 mod imports;
 mod knowledge;
 mod leads;
+mod metrics;
 mod mock;
 mod models;
 mod notes;
@@ -281,6 +282,7 @@ async fn answer(
         Route::PubloraConnections(org) => schedules::connections(org, request, call).await,
 
         Route::Channels(org) => channels::list(org, request, call).await,
+        Route::ChannelStats { org, channel } => metrics::channel(org, channel, request, call).await,
         Route::ContentTags(org) => content::tags::list(org, request, call).await,
         Route::AddContentTag(org) => content::tags::add(org, request, call).await,
         Route::RenameContentTag { org, tag } => {
@@ -350,6 +352,9 @@ async fn answer(
         }
         Route::UnschedulePublication { org, publication } => {
             publications::unschedule(org, publication, request, call).await
+        }
+        Route::PublicationMetrics { org, publication } => {
+            metrics::publication(org, publication, request, call).await
         }
         Route::RemoveRef { org, saved } => refs::remove(org, saved, request, call).await,
 

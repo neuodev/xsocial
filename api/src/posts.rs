@@ -50,7 +50,7 @@ pub async fn posts_of<'a>(call: &'a Call<'a>, org: &'a str) -> Result<Posts<'a>,
 /// | 409 publishing            | 409       |
 /// | 401 the key               | 502       |
 /// | no answer                 | 502       |
-fn refused(error: publora::Error) -> Refusal {
+pub(crate) fn refused(error: publora::Error) -> Refusal {
     let status = match &error {
         publora::Error::Status {
             code: 400 | 403, ..
