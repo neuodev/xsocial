@@ -5,6 +5,7 @@
 
 use reqwest::Method;
 use serde_json::{json, to_value};
+use xsocial_core::metrics::PublicationMetrics;
 use xsocial_core::publications::{
     NewPublication, Publication, PublicationChange, PublicationPage, Span, Status,
 };
@@ -93,6 +94,13 @@ impl Remote {
     pub async fn unschedule_publication(&self, id: &str) -> Result<Publication, Error> {
         let path = format!("/publications/{}/unschedule", segment(id));
         self.post(&path, json!({})).await
+    }
+
+    /// How the publication `id` did on each of its channels, each post linked, read from Publora
+    /// now (api/src/metrics.rs); `None` when Publora has none of that id.
+    pub async fn publication_metrics(&self, id: &str) -> Result<Option<PublicationMetrics>, Error> {
+        self.maybe(&format!("/publications/{}/metrics", segment(id)))
+            .await
     }
 
     /// Takes the medium `media_id` off the publication `id`; the publication, whole.

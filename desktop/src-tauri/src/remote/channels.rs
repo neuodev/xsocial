@@ -4,7 +4,9 @@
 
 use serde::Deserialize;
 use xsocial_core::channels::Channel;
+use xsocial_core::metrics::ChannelStats;
 
+use crate::cloud::segment;
 use crate::remote::Remote;
 use crate::state::Error;
 
@@ -19,6 +21,13 @@ impl Remote {
     pub async fn channels(&self) -> Result<Vec<Channel>, Error> {
         let list: Channels = self.get("/channels").await?;
         Ok(list.channels)
+    }
+
+    /// The channel `channel`'s followers, and on LinkedIn how all its posts did together, read
+    /// from Publora now (api/src/metrics.rs); `None` for a channel the org's Publora hasn't.
+    pub async fn channel_stats(&self, channel: &str) -> Result<Option<ChannelStats>, Error> {
+        self.maybe(&format!("/channels/{}/stats", segment(channel)))
+            .await
     }
 }
 

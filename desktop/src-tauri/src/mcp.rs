@@ -2934,6 +2934,8 @@ mod tests {
             "schedule_publication",
             "publish_now",
             "unschedule_publication",
+            "get_publication_metrics",
+            "get_channel_stats",
             "get_strategy",
             "update_strategy",
             "get_member_strategy",

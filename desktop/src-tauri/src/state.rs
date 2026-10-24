@@ -6,6 +6,7 @@
 
 pub mod assets;
 pub mod content;
+pub mod metrics;
 pub mod publications;
 pub mod refs;
 pub mod strategy;

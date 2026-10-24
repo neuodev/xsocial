@@ -1,7 +1,8 @@
 //! The MCP tools on the org's publications (docs/content.md, §4.5 and §5): one tool per
 //! `AppState` action (state/publications.rs), as the window's commands are
 //! (commands/publications.rs), so Claude can draft, read, change, check, schedule, publish,
-//! unschedule and delete the org's posts in Publora as the user can. Unasked, it only drafts:
+//! unschedule and delete the org's posts in Publora as the user can, and read how they did and
+//! the channels' totals (state/metrics.rs, commands/metrics.rs). Unasked, it only drafts:
 //! sending and deleting are only ever on the user's word, as each tool's description says. A
 //! table of tools of its own, `publications_router()`, which mcp.rs joins to the app's.
 
@@ -9,6 +10,7 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{Json, tool, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
+use xsocial_core::metrics::{ChannelStats, PublicationMetrics};
 use xsocial_core::publications::{
     NewPublication, Publication, PublicationChange, PublicationPage, Span, Status, ms_of,
 };
@@ -67,6 +69,13 @@ fn span_of(after: Option<&str>, before: Option<&str>) -> Result<Option<Span>, St
 pub struct PublicationArgs {
     /// The publication's id, from list_publications.
     pub publication_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChannelArgs {
+    /// The channel, as list_channels names it: "linkedin-Tz9W5i6ZYG".
+    pub channel: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -260,6 +269,36 @@ impl Server {
             .await
             .map_err(message)?;
         Ok(Json(unscheduled))
+    }
+
+    #[tool(
+        description = "How a publication did on each of its channels, read from Publora now (lifetime figures, never stored): per channel its `platform`, `link` to the post on the platform once out (none where the platform's id can't say, as on Mastodon), and `metrics`: `impressions`, `reach`, `reactions`, `comments`, `reposts`, `quotes`, `saves`, each null where the platform doesn't count it. Publora measures LinkedIn, Mastodon and Bluesky only; a post with no metrics says why in `unmeasured`: `not-out` (not published there yet), `unreported` (X and other platforms), `unavailable` (none just now: ask again later), `plan` (the org's Publora plan has no analytics; Pro does). Never invent a figure that isn't here."
+    )]
+    async fn get_publication_metrics(
+        &self,
+        Parameters(args): Parameters<PublicationArgs>,
+    ) -> Result<Json<PublicationMetrics>, String> {
+        let metrics = self
+            .state
+            .publication_metrics(&args.publication_id)
+            .await
+            .map_err(message)?;
+        Ok(Json(metrics))
+    }
+
+    #[tool(
+        description = "A channel's totals, read from Publora now: its `followers` (LinkedIn, Mastodon, Bluesky), and on LinkedIn `totals`, how all its posts did together over its life (`impressions`, `reach`, `reactions`, `comments`, `reposts`). On other platforms neither, and `unmeasured` says why (`unreported`, `unavailable`, `plan`). Refused for a channel the org's Publora hasn't (list_channels gives them)."
+    )]
+    async fn get_channel_stats(
+        &self,
+        Parameters(args): Parameters<ChannelArgs>,
+    ) -> Result<Json<ChannelStats>, String> {
+        let stats = self
+            .state
+            .channel_stats(&args.channel)
+            .await
+            .map_err(message)?;
+        Ok(Json(stats))
     }
 
     #[tool(

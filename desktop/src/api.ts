@@ -762,6 +762,56 @@ const PublicationPageSchema = z.strictObject({
 	next: z.string().nullable(),
 });
 
+// How a post did, or a channel's posts together (`Metrics` in packages/core/src/metrics.rs):
+// each figure as the platform counts it, null where it counts none (Mastodon has no
+// impressions), never 0 in its place.
+const MetricsSchema = z.strictObject({
+	impressions: z.number().nullable(),
+	reach: z.number().nullable(),
+	reactions: z.number().nullable(),
+	comments: z.number().nullable(),
+	reposts: z.number().nullable(),
+	quotes: z.number().nullable(),
+	saves: z.number().nullable(),
+});
+
+export type Metrics = z.infer<typeof MetricsSchema>;
+
+// Why a post, or a channel, has no metrics: not out yet; a platform Publora measures nothing on
+// (X); none just now; a Publora plan without analytics.
+export const UNMEASURED = ["not-out", "unreported", "unavailable", "plan"] as const;
+
+export type Unmeasured = (typeof UNMEASURED)[number];
+
+// A publication's post on one channel: where it is once out, and how it did, or why not.
+const PostMetricsSchema = z.strictObject({
+	channel: z.string(),
+	platform: z.enum(PLATFORMS),
+	link: z.string().nullable(),
+	metrics: MetricsSchema.nullable(),
+	unmeasured: z.enum(UNMEASURED).nullable(),
+});
+
+export type PostMetrics = z.infer<typeof PostMetricsSchema>;
+
+const PublicationMetricsSchema = z.strictObject({
+	id: z.string(),
+	posts: z.array(PostMetricsSchema),
+});
+
+export type PublicationMetrics = z.infer<typeof PublicationMetricsSchema>;
+
+// A channel's followers, and on LinkedIn how all its posts did together (`ChannelStats`).
+const ChannelStatsSchema = z.strictObject({
+	channel: z.string(),
+	platform: z.enum(PLATFORMS),
+	followers: z.number().nullable(),
+	totals: MetricsSchema.nullable(),
+	unmeasured: z.enum(UNMEASURED).nullable(),
+});
+
+export type ChannelStats = z.infer<typeof ChannelStatsSchema>;
+
 // A new draft (`NewPublication`): its text, its channels, the idea and refs it comes from, its
 // tags and the library's files to put in.
 export type NewPublication = {
@@ -1429,6 +1479,10 @@ export const api = {
 	publishNow: (id: string) => call(PublicationSchema, "publish_now", { id }),
 	// Takes a scheduled publication back to a draft.
 	unschedulePublication: (id: string) => call(PublicationSchema, "unschedule_publication", { id }),
+	// How a publication did on each of its channels, read from Publora now.
+	publicationMetrics: (id: string) => call(PublicationMetricsSchema, "publication_metrics", { id }),
+	// A channel's followers, and on LinkedIn its posts' totals, read from Publora now.
+	channelStats: (channel: string) => call(ChannelStatsSchema, "channel_stats", { channel }),
 	// A page of the org's refs, the latest saved first, for `usePages`.
 	refs: async (filter: RefFilter, from: string | null) => {
 		const page = await call(RefPageSchema, "refs", { filter, from });

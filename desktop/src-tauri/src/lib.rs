@@ -210,6 +210,8 @@ pub fn run() {
             commands::publications::schedule_publication,
             commands::publications::publish_now,
             commands::publications::unschedule_publication,
+            commands::metrics::publication_metrics,
+            commands::metrics::channel_stats,
             commands::refs::refs,
             commands::refs::add_refs,
             commands::refs::add_file_ref,
