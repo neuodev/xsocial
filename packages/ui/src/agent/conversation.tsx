@@ -1,10 +1,11 @@
-import type { ChatView, Message } from "@xsocial/common";
+import type { ChatView, Message, MessageImage } from "@xsocial/common";
 import { cva, cx } from "class-variance-authority";
-import { ArrowUp, X } from "lucide-react";
+import { ArrowUp, ImagePlus, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { isImage, MAX_IMAGES, type Picked, shrink } from "@/agent/images";
 import { cut, type Typed, typing } from "@/agent/mentions";
-import { attempt, type Mention, useLoad, useSource } from "@/agent/source";
+import { type AgentSource, attempt, type Mention, useLoad, useSource } from "@/agent/source";
 import { ToolCall } from "@/agent/tool";
 import { Unavailable } from "@/agent/unavailable";
 import { Markdown } from "@/markdown";
@@ -48,10 +49,12 @@ function NewChat({
 }) {
 	const source = useSource();
 
-	async function send(text: string, mentions: string[]) {
+	// The chat is made with its first message, which then goes in it; refused, neither is kept
+	// open, and the box keeps what was written.
+	async function send(text: string, mentions: string[], images: MessageImage[]) {
 		return attempt(source, async () => {
 			const chat = await source.startChat();
-			await source.sendMessage({ chatId: chat.id, text, proposalId, mentions });
+			await source.sendMessage({ chatId: chat.id, text, proposalId, mentions, images });
 			onStarted(chat.id);
 		});
 	}
@@ -59,7 +62,7 @@ function NewChat({
 	return (
 		<>
 			<div className="flex flex-1 flex-col justify-end gap-2 overflow-y-auto p-4">
-				<Opening proposalId={proposalId} onPick={(text) => send(text, [])} />
+				<Opening proposalId={proposalId} onPick={(text) => send(text, [], [])} />
 			</div>
 			<Composer draft={draft} answering={false} onSend={send} />
 		</>
@@ -111,8 +114,10 @@ function Existing({ chatId, draft }: { chatId: string; draft: string }) {
 	const source = useSource();
 	const view = useLoad(() => source.chat(chatId), chatId);
 
-	async function send(text: string, mentions: string[]) {
-		return attempt(source, () => source.sendMessage({ chatId, text, proposalId: null, mentions }));
+	async function send(text: string, mentions: string[], images: MessageImage[]) {
+		return attempt(source, () =>
+			source.sendMessage({ chatId, text, proposalId: null, mentions, images }),
+		);
 	}
 
 	if (view.state === "loading") return <ChatSkeleton />;
@@ -148,16 +153,17 @@ function Messages({ view }: { view: ChatView }) {
 }
 
 // One message, by who it is from: the user's on a soft grey block at the end of the line, under
-// the card of the proposal it carries and the chip of the page it carried; a tool the agent called
-// as a line with its status, which opens to what it was given, and the card of the proposal it
-// read or rewrote; the agent's answer as formatted Markdown; why it could not answer in the error
-// red. Text in any language lays itself out.
+// the card of the proposal it carries, the chip of the page it carried and the images sent with
+// it; a tool the agent called as a line with its status, which opens to what it was given, and the
+// card of the proposal it read or rewrote; the agent's answer as formatted Markdown; why it could
+// not answer in the error red. Text in any language lays itself out.
 function Bubble({ message }: { message: Message }) {
 	if (message.role === "user") {
 		return (
 			<div className="flex flex-col gap-2">
 				<Carried proposalId={message.proposalId} />
 				<SentPage page={message.page} />
+				<SentImages images={message.images} />
 				<p
 					dir="auto"
 					className="max-w-[85%] self-end whitespace-pre-wrap rounded-md bg-hairline-soft px-3 py-2 text-body-md text-ink"
@@ -189,6 +195,78 @@ function SentPage({ page }: { page: Message["page"] }) {
 			<Chip label={page.title} />
 		</div>
 	);
+}
+
+// The images a message was sent with, small, at the end of the line, in the order sent.
+//
+//                                              [▣] [▣]
+//                                   Save this as a ref, it's Stripe's
+function SentImages({ images }: { images: Message["images"] }) {
+	if (images.length === 0) return null;
+	return (
+		<ul
+			aria-label="Images sent"
+			className="flex max-w-[85%] flex-wrap justify-end gap-1.5 self-end"
+		>
+			{images.map((image) => (
+				<SentImage key={image.id} id={image.id} />
+			))}
+		</ul>
+	);
+}
+
+// One image sent with a message, read from the app once (`shownImage`) and kept for the chat; its
+// shape while it loads, and nothing should it be gone.
+function SentImage({ id }: { id: string }) {
+	const source = useSource();
+	const [shown, setShown] = useState<string | null>(null);
+	const [gone, setGone] = useState(false);
+
+	useEffect(() => {
+		let current = true;
+		shownImage(id, source).then(
+			(url) => current && setShown(url),
+			() => current && setGone(true),
+		);
+		return () => {
+			current = false;
+		};
+	}, [id, source]);
+
+	if (gone) return null;
+	if (shown === null) {
+		return (
+			<li>
+				<Skeleton className="size-20 rounded-md" label="Loading an image" />
+			</li>
+		);
+	}
+	return (
+		<li>
+			<img
+				src={shown}
+				alt="Sent with the message"
+				className="size-20 rounded-md border border-hairline object-cover"
+			/>
+		</li>
+	);
+}
+
+// The images read so far, by id, as `data:` addresses: an image sent never changes, so it is read
+// once while the panel is open, not on every refresh of the chat (the extension's, every 1.5 s).
+const SHOWN = new Map<string, Promise<string>>();
+
+// The image `id` as a `data:` address, read from the app the first time; one that failed is
+// read again the next time it is asked for.
+function shownImage(id: string, source: AgentSource): Promise<string> {
+	const known = SHOWN.get(id);
+	if (known !== undefined) return known;
+	const reading = source
+		.messageImage(id)
+		.then((image) => `data:${image.mediaType};base64,${image.data}`);
+	SHOWN.set(id, reading);
+	reading.catch(() => SHOWN.delete(id));
+	return reading;
 }
 
 // The agent's answer, its links opened by the app.
@@ -223,6 +301,11 @@ function Typing({ answering }: { answering: boolean }) {
 // between them, Escape closes it. An attached mention leaves the text, which keeps only what the
 // user wrote, and shows as a chip above it, naming what it refers to ("Jane Doe | LinkedIn"), with
 // a cross to take it off; it goes with the message, and the chips clear once it is sent.
+//
+// Images go with a message too, up to 10: pasted in the box, dropped on it, or picked with the
+// image button beside Send. Each is shrunk to send (images.ts) and shows as a thumbnail above the
+// text, with a cross to take it off; Send waits until every one is ready, and they clear once
+// the message is sent. What isn't an image is refused, saying so.
 function Composer({
 	draft,
 	answering,
@@ -230,18 +313,24 @@ function Composer({
 }: {
 	draft: string;
 	answering: boolean;
-	onSend: (text: string, mentions: string[]) => Promise<boolean>;
+	onSend: (text: string, mentions: string[], images: MessageImage[]) => Promise<boolean>;
 }) {
-	const offered = useSource().useMentions();
+	const source = useSource();
+	const offered = source.useMentions();
 	const [text, setText] = useState(draft);
 	const [caret, setCaret] = useState(draft.length);
 	// The names of the mentions attached, in the order picked.
 	const [attached, setAttached] = useState<string[]>([]);
+	// The images attached, in the order added, each ready once shrunk.
+	const [images, setImages] = useState<Attaching[]>([]);
+	// Whether files are dragged over the box, which then says it takes them.
+	const [over, setOver] = useState(false);
 	// The "@" whose menu Escape closed, by where it is, so it stays closed until another is typed.
 	const [dismissed, setDismissed] = useState<number | null>(null);
 	const [highlighted, setHighlighted] = useState(0);
 	const input = useRef<HTMLTextAreaElement>(null);
 	const empty = text.trim() === "";
+	const shrinking = images.some((image) => image.picked === null);
 	useGrow(input, text);
 	useFocusOnOpen(input);
 	const moveCaret = useCaret(input, text);
@@ -251,10 +340,39 @@ function Composer({
 	const choice = choices.at(Math.min(highlighted, choices.length - 1));
 
 	async function send() {
-		if (empty || answering) return;
-		if (!(await onSend(text, attached))) return;
+		// Nothing written, the agent still answering, or an image still being shrunk: not yet.
+		if (empty || answering || shrinking) return;
+		const ready = images.flatMap((image) => (image.picked === null ? [] : [image.picked]));
+		if (!(await onSend(text, attached, ready.map(sent)))) return;
 		setText("");
 		setAttached([]);
+		setImages([]);
+	}
+
+	// Adds the images among `files`, as many as fit under 10, each shown as it is shrunk; a file
+	// that isn't an image, one past the 10th, or one that can't be read is left out, saying why.
+	function attach(files: File[]) {
+		const { taken, refused } = takenOf(files, MAX_IMAGES - images.length);
+		for (const why of refused) source.report(why);
+		const added = taken.map((file) => ({ id: crypto.randomUUID(), file, picked: null }));
+		setImages((now) => [...now, ...added]);
+		for (const image of added) {
+			shrink(image.file).then(
+				(picked) =>
+					setImages((now) =>
+						now.map((each) => (each.id === image.id ? { ...each, picked } : each)),
+					),
+				(error: Error) => {
+					source.report(error.message);
+					setImages((now) => now.filter((each) => each.id !== image.id));
+				},
+			);
+		}
+	}
+
+	function unattach(id: string) {
+		setImages(images.filter((image) => image.id !== id));
+		input.current?.focus();
 	}
 
 	function write(next: string, nextCaret: number) {
@@ -305,20 +423,43 @@ function Composer({
 		input.current?.focus();
 	}
 
-	// One soft box with a hairline edge, the same focused or not, the text area borderless and
-	// outline-free inside it and the send button in its bottom corner. The text area grows with
-	// its lines up to `max-h-48` (12rem, about eight lines), then scrolls.
+	// One soft box with a hairline edge, the same focused or not (a darker edge while files are
+	// dragged over it), the text area borderless and outline-free inside it, the image button and
+	// the send button along its bottom. The text area grows with its lines up to `max-h-48`
+	// (12rem, about eight lines), then scrolls. A drop of files here is the box's alone: what is
+	// around it (Refs, which takes dropped files too) never hears of it.
 	return (
 		<form
-			className="relative m-3 flex cursor-text flex-col gap-2 rounded-lg border border-hairline bg-hairline-soft p-3"
+			className={box({ over })}
 			onMouseDown={focusInput}
 			onSubmit={(event) => {
 				event.preventDefault();
 				send();
 			}}
+			onDragOver={(event) => {
+				if (!event.dataTransfer.types.includes("Files")) return;
+				event.preventDefault();
+				event.stopPropagation();
+				event.dataTransfer.dropEffect = "copy";
+				setOver(true);
+			}}
+			onDragLeave={(event) => {
+				// Moving onto the text area or a thumbnail inside the box isn't leaving it.
+				const into = event.relatedTarget;
+				if (into instanceof Node && event.currentTarget.contains(into)) return;
+				setOver(false);
+			}}
+			onDrop={(event) => {
+				if (!event.dataTransfer.types.includes("Files")) return;
+				event.preventDefault();
+				event.stopPropagation();
+				setOver(false);
+				attach(Array.from(event.dataTransfer.files));
+			}}
 		>
 			<MentionMenu choices={choices} highlighted={choice} onPick={pick} />
 			<Attached offered={offered} attached={attached} onDetach={detach} />
+			<Thumbnails images={images} onRemove={unattach} />
 			<textarea
 				ref={input}
 				aria-label="Message the Xsocial agent"
@@ -337,12 +478,126 @@ function Composer({
 					event.preventDefault();
 					send();
 				}}
+				onPaste={(event) => {
+					const files = Array.from(event.clipboardData.files);
+					if (files.length === 0) return;
+					event.preventDefault();
+					attach(files);
+				}}
 				className="max-h-48 min-w-0 resize-none overflow-y-auto bg-transparent text-body-md text-ink outline-none placeholder:text-faint"
 			/>
-			<div className="flex items-center justify-end">
-				<SendButton disabled={empty || answering} />
+			<div className="flex items-center justify-between">
+				<AttachButton full={images.length >= MAX_IMAGES} onPick={attach} />
+				<SendButton disabled={empty || answering || shrinking} />
 			</div>
 		</form>
+	);
+}
+
+// The box: its hairline edge, darker while files are dragged over it, to say it takes them.
+const box = cva(
+	"relative m-3 flex cursor-text flex-col gap-2 rounded-lg border bg-hairline-soft p-3",
+	{ variants: { over: { true: "border-mute", false: "border-hairline" } } },
+);
+
+// An image attached in the box: the file, and what it is sent as once shrunk (null meanwhile).
+type Attaching = { id: string; file: File; picked: Picked | null };
+
+// An image as the app takes it, without what only the box shows.
+function sent(picked: Picked): MessageImage {
+	return { mediaType: picked.mediaType, data: picked.data };
+}
+
+// Which of `files` are taken, as many images as `room` leaves, in order, and why each other is
+// refused: not an image, or past the 10th.
+//
+// | files                          | room | taken        | refused                              |
+// | ------------------------------ | ---- | ------------ | ------------------------------------ |
+// | a.png, b.pdf                   | 10   | a.png        | "b.pdf isn't an image…"              |
+// | a.png, c.png, d.png            | 2    | a.png, c.png | "A message carries at most 10 images…" |
+export function takenOf(files: File[], room: number): { taken: File[]; refused: string[] } {
+	const pictures = files.filter(isImage);
+	const others = files.filter((file) => !isImage(file));
+	const refused = others.map(
+		(file) => `${file.name} isn't an image: only images go with a message.`,
+	);
+	if (pictures.length > room) {
+		refused.push(`A message carries at most ${MAX_IMAGES} images; the rest were left out.`);
+	}
+	return { taken: pictures.slice(0, Math.max(0, room)), refused };
+}
+
+// The images attached, as small thumbnails above the text, each with a cross to take it off; its
+// shape while it is shrunk.
+function Thumbnails({ images, onRemove }: { images: Attaching[]; onRemove: (id: string) => void }) {
+	if (images.length === 0) return null;
+	return (
+		<ul aria-label="Images to send" className="flex flex-wrap gap-2">
+			{images.map((image) => (
+				<Thumbnail key={image.id} image={image} onRemove={() => onRemove(image.id)} />
+			))}
+		</ul>
+	);
+}
+
+function Thumbnail({ image, onRemove }: { image: Attaching; onRemove: () => void }) {
+	return (
+		<li className="relative">
+			<ThumbnailPicture image={image} />
+			<button
+				type="button"
+				aria-label={`Remove ${image.file.name}`}
+				onClick={onRemove}
+				className="absolute -end-1.5 -top-1.5 flex size-5 cursor-pointer items-center justify-center rounded-full border border-hairline bg-canvas-elevated text-mute hover:text-ink"
+			>
+				<X aria-hidden="true" className="size-3" />
+			</button>
+		</li>
+	);
+}
+
+function ThumbnailPicture({ image }: { image: Attaching }) {
+	if (image.picked === null) {
+		return <Skeleton className="size-14 rounded-md" label={`Preparing ${image.file.name}`} />;
+	}
+	return (
+		<img
+			src={image.picked.shown}
+			alt={image.file.name}
+			className="size-14 rounded-md border border-hairline object-cover"
+		/>
+	);
+}
+
+// The image button beside Send: opens the system's picker for images, several at once; held once
+// 10 are attached.
+function AttachButton({ full, onPick }: { full: boolean; onPick: (files: File[]) => void }) {
+	const picker = useRef<HTMLInputElement>(null);
+	return (
+		<>
+			<input
+				ref={picker}
+				type="file"
+				accept="image/*"
+				multiple
+				hidden
+				onChange={(event) => {
+					const files = event.currentTarget.files;
+					if (files !== null) onPick(Array.from(files));
+					event.currentTarget.value = "";
+				}}
+			/>
+			<button
+				type="button"
+				aria-label="Attach images"
+				title="Attach images (or paste or drop them)"
+				disabled={full}
+				onClick={() => picker.current?.click()}
+				className="flex size-8 cursor-pointer items-center justify-center rounded-full text-mute hover:bg-hairline hover:text-ink disabled:cursor-default disabled:opacity-40"
+			>
+				<ImagePlus aria-hidden="true" className="size-4" />
+			</button>
+		</>
 	);
 }
 

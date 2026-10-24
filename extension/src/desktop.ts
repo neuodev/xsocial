@@ -9,6 +9,8 @@ import {
 	ChatViewSchema,
 	type Importance,
 	type Message,
+	type MessageImage,
+	MessageImageSchema,
 	MessageSchema,
 	type Post,
 	type ProposalCard,
@@ -304,13 +306,18 @@ export type Desktop = {
 	// A chat with its messages, and whether the agent is answering in it; null for an unknown id.
 	chat: (chatId: string) => Promise<ChatView | null>;
 	// Writes in a chat; the agent answers in the background, its answer arriving in `chat`. With
-	// `page`, the page open beside the panel (page.ts), which the agent can read.
+	// `page`, the page open beside the panel (page.ts), which the agent can read; with `images`
+	// (shrunk by the composer), the agent sees them.
 	sendMessage: (message: {
 		chatId: string;
 		text: string;
 		proposalId: string | null;
 		page: Page | null;
+		images: MessageImage[];
 	}) => Promise<Message>;
+	// An image sent with a message, by the id its message lists, for the chat to show: under the
+	// 1 MB Chrome takes from the app in one message, as the app keeps each under 700 KB.
+	messageImage: (imageId: string) => Promise<MessageImage>;
 	deleteChat: (chatId: string) => Promise<boolean>;
 };
 
@@ -425,6 +432,8 @@ export function connect(): Desktop {
 		startChat: async () => ChatSchema.parse(await call("start_chat", {})),
 		chat: async (chatId) => OpenedSchema.parse(await call("get_chat", { chatId })).chat,
 		sendMessage: async (message) => MessageSchema.parse(await call("send_message", message)),
+		messageImage: async (imageId) =>
+			MessageImageSchema.parse(await call("get_message_image", { imageId })),
 		deleteChat: async (chatId) =>
 			DeletedSchema.parse(await call("delete_chat", { chatId })).deleted,
 	};

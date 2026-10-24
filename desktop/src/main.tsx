@@ -1,10 +1,10 @@
 import "@xsocial/ui/styles.css";
 
+import { startDrops } from "@xsocial/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "@/app";
-import { startDrops } from "@/drops";
 import { startSize } from "@/size";
 import { startTheme } from "@/theme";
 

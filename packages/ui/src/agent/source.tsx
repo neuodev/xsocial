@@ -1,4 +1,10 @@
-import { type Chat, type ChatView, type Message, safeAsync } from "@xsocial/common";
+import {
+	type Chat,
+	type ChatView,
+	type Message,
+	type MessageImage,
+	safeAsync,
+} from "@xsocial/common";
 import {
 	type ComponentType,
 	createContext,
@@ -22,14 +28,18 @@ export type AgentSource = {
 	// A chat with its messages; null for an unknown id (deleted, perhaps from the other app).
 	chat: (id: string) => Promise<ChatView | null>;
 	// Writes in a chat, with the names of the mentions the user attached (`useMentions`), for the
-	// source to send what they refer to: ["page"] sends the page beside the extension's panel. The
-	// agent's answer arrives later, which `onChange` tells of.
+	// source to send what they refer to: ["page"] sends the page beside the extension's panel; and
+	// the images the user attached, shrunk to send (images.ts), which the agent sees. The agent's
+	// answer arrives later, which `onChange` tells of.
 	sendMessage: (message: {
 		chatId: string;
 		text: string;
 		proposalId: string | null;
 		mentions: string[];
+		images: MessageImage[];
 	}) => Promise<Message>;
+	// An image sent with a message, by the id its message lists: its type and bytes, to show it.
+	messageImage: (id: string) => Promise<MessageImage>;
 	deleteChat: (id: string) => Promise<boolean>;
 	// Opens a link from an answer in the browser.
 	openLink: (url: string) => Promise<void>;

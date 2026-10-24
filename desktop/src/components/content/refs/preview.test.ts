@@ -1,33 +1,41 @@
 import { describe, expect, it } from "vitest";
 
 import type { RefFile } from "@/api";
-import { detailOf, fileName, lookOf } from "@/components/content/refs/preview";
+import { fileName, lookOf, metaOf } from "@/components/content/refs/preview";
 
 describe("lookOf", () => {
-	it("shows images, videos, PDFs and text in the window, and leaves the rest to download", () => {
-		expect(lookOf("image/png")).toBe("image");
-		expect(lookOf("image/svg+xml")).toBe("image");
-		expect(lookOf("video/quicktime")).toBe("video");
-		expect(lookOf("application/pdf")).toBe("pdf");
-		expect(lookOf("text/csv")).toBe("text");
-		expect(lookOf("text/markdown")).toBe("text");
-		expect(lookOf("application/json")).toBe("text");
-		expect(lookOf("application/ld+json")).toBe("text");
-		expect(lookOf("Application/PDF")).toBe("pdf");
-		expect(lookOf("application/vnd.ms-powerpoint")).toBe(null);
-		expect(lookOf("application/zip")).toBe(null);
+	it("shows images, videos, sounds, PDFs and text in the window, by type", () => {
+		expect(lookOf("image/png", "a.png")).toBe("image");
+		expect(lookOf("image/svg+xml", "a.svg")).toBe("image");
+		expect(lookOf("video/quicktime", "a.mov")).toBe("video");
+		expect(lookOf("audio/mpeg", "a.mp3")).toBe("audio");
+		expect(lookOf("Application/PDF", "a.pdf")).toBe("pdf");
+		expect(lookOf("text/calendar", "invite.ics")).toBe("text");
+		expect(lookOf("application/ld+json", "a.jsonld")).toBe("text");
+	});
+
+	it("reads a file the library typed as nothing as text by its extension", () => {
+		const unknown = "application/octet-stream";
+		expect(lookOf(unknown, "fail_canary.app-1792572997826.log")).toBe("text");
+		expect(lookOf(unknown, "build.YML")).toBe("text");
+		expect(lookOf(unknown, ".env")).toBe(null);
+		expect(lookOf("application/zip", "site.zip")).toBe(null);
+		expect(lookOf("application/vnd.ms-powerpoint", "deck.ppt")).toBe(null);
 	});
 });
 
-describe("detailOf", () => {
-	it("says a file's size and type", () => {
-		const file: RefFile = {
-			name: "deck.pdf",
+describe("metaOf", () => {
+	it("says a file's size and its extension's type", () => {
+		const file = (name: string, bytes: number): RefFile => ({
+			name,
 			kind: "file",
-			mime: "application/pdf",
-			bytes: 2516582,
-		};
-		expect(detailOf(file)).toBe("2.4 MB · application/pdf");
+			mime: "application/octet-stream",
+			bytes,
+		});
+		expect(metaOf(file("invite.ics", 512))).toBe("1 KB · ICS");
+		expect(metaOf(file("Q3 deck.final.pdf", 2516582))).toBe("2.4 MB · PDF");
+		expect(metaOf(file("README", 2048))).toBe("2 KB");
+		expect(metaOf(file(".env", 2048))).toBe("2 KB");
 	});
 });
 

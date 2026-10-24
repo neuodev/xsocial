@@ -11,6 +11,8 @@ import {
 	type Importance,
 	ImportanceCountsSchema,
 	type Kind,
+	type MessageImage,
+	MessageImageSchema,
 	MessageSchema,
 	PLATFORMS,
 	ProposalCardSchema,
@@ -1367,10 +1369,16 @@ export const api = {
 	startChat: () => call(ChatSchema, "start_chat"),
 	chat: (id: string) => call(ChatViewSchema.nullable(), "chat", { id }),
 	// The agent's answer arrives later, with the `monitor-changed` event.
-	// With `proposalId`, the message carries that proposal and the agent is given all of it.
-	// The composer sends no images yet: none.
-	sendMessage: (message: { chatId: string; text: string; proposalId: string | null }) =>
-		call(MessageSchema, "send_message", { ...message, images: [] }),
+	// With `proposalId`, the message carries that proposal and the agent is given all of it; with
+	// `images` (shrunk by the composer), the agent sees them and is told their ids.
+	sendMessage: (message: {
+		chatId: string;
+		text: string;
+		proposalId: string | null;
+		images: MessageImage[];
+	}) => call(MessageSchema, "send_message", message),
+	// An image sent with a message, by the id its message lists, for the chat to show.
+	messageImage: (id: string) => call(MessageImageSchema, "message_image", { id }),
 	deleteChat: (id: string) => call(z.boolean(), "delete_chat", { id }),
 	// The account with Xsocial's server (src-tauri/src/account.rs). Each but `account` asks the
 	// server, so fails while it can't be reached. Passwords and codes go from here to the server and

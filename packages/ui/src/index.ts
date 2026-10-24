@@ -24,6 +24,7 @@ export { Clamped } from "@/clamped";
 export { type Arm, Cross } from "@/cross";
 export { Dialog } from "@/dialog";
 export { Donut, type Slice } from "@/donut";
+export { startDrops } from "@/drops";
 export { Editable, endless, GrowingText } from "@/editable";
 export { MarkdownEditor, tidy } from "@/editor/editor";
 export { type Embed, type Library, sizeOf } from "@/editor/embed";

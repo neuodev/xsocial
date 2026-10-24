@@ -68,15 +68,17 @@ function named(tab: Tab | null): string | null {
 
 // The agent's chats as the panel reaches them: the desktop app's chat tools, read again every
 // REFRESH_EVERY while the agent is open, with what goes wrong in a toast, as in the window. A
-// message the user attached @page to carries the page beside the panel.
+// message the user attached @page to carries the page beside the panel, and any images they
+// attached.
 export const SOURCE: AgentSource = {
 	chats: async () => (await app()).chats(),
 	startChat: async () => (await app()).startChat(),
 	chat: async (chatId) => (await app()).chat(chatId),
-	sendMessage: async ({ chatId, text, proposalId, mentions }) => {
+	sendMessage: async ({ chatId, text, proposalId, mentions, images }) => {
 		const page = await attached(mentions);
-		return (await app()).sendMessage({ chatId, text, proposalId, page });
+		return (await app()).sendMessage({ chatId, text, proposalId, page, images });
 	},
+	messageImage: async (id) => (await app()).messageImage(id),
 	deleteChat: async (chatId) => (await app()).deleteChat(chatId),
 	openLink,
 	onChange: (listener) => {

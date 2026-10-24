@@ -1,19 +1,45 @@
 import { Button, Logo, Tooltip } from "@xsocial/ui";
 import {
+	AppWindow,
+	Bookmark,
+	Building2,
 	CalendarClock,
 	ChartNoAxesColumn,
+	CircleAlert,
+	CircleCheck,
 	History,
 	Inbox,
+	Lightbulb,
+	ListOrdered,
+	ListTodo,
 	type LucideIcon,
+	PenLine,
+	Radar,
+	RadioTower,
 	RefreshCw,
+	Rss,
+	Send,
 	Settings,
+	Sparkles,
 	SquarePen,
+	UserRound,
 	Users,
 } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { type AccountStanding, api, attempt, type Status } from "@/api";
-import { isPaged, type Pages, pagesOf, TAB_LABELS, TABS, type Tab } from "@/components/navigation";
+import {
+	type ActivityPage,
+	type ContentPage,
+	isPaged,
+	type Pages,
+	pagesOf,
+	type SchedulePage,
+	type SettingsPage,
+	TAB_LABELS,
+	TABS,
+	type Tab,
+} from "@/components/navigation";
 import { OrgSwitcher } from "@/components/org/switcher";
 import type { Loaded } from "@/hooks/command";
 
@@ -34,15 +60,16 @@ const TAB_ICONS: Record<Tab, LucideIcon> = {
 
 // The window's sidebar, Linear-style, flat on the canvas beside the screen's panel (frame.tsx):
 // the wordmark, the screens with their counts, and at its foot Settings, an update waiting to
-// install, and the org this device works in. A screen made of pages (navigation.ts) shows them
-// nested under it while it is open, each with its count, the screen's own count moving to them.
+// install, and the org this device works in. The open screen is the one row highlighted; one
+// made of pages (navigation.ts) shows them under it while it is open, hanging from a guide line,
+// each with its icon and count (the screen's own count moving to them), the open page in ink.
 // Where the monitor stands, and Run now, are on the Runs screen.
 //
 //   ✕ Xsocial
-//   ▢ Activity
-//       To review     3
-//       Writing       1
-//       Feed
+//   ▣ Activity                ← highlighted
+//   │ ☑ To review     3       ← ink
+//   │ ✎ Writing       1
+//   │ ⌁ Feed
 //   ▢ Schedules       1
 //   ▢ Leads          12
 //   ▢ Content
@@ -88,7 +115,33 @@ export function Sidebar({
 	);
 }
 
-// A screen's row, and while it is open, its pages under it.
+// The icon of each page, beside its name under its screen.
+const PAGE_ICONS: Record<ActivityPage | SchedulePage | ContentPage | SettingsPage, LucideIcon> = {
+	review: ListTodo,
+	writing: PenLine,
+	feed: Rss,
+	queue: ListOrdered,
+	published: CircleCheck,
+	failed: CircleAlert,
+	ideas: Lightbulb,
+	refs: Bookmark,
+	channels: RadioTower,
+	account: UserRound,
+	org: Building2,
+	collection: Radar,
+	publishing: Send,
+	ai: Sparkles,
+	app: AppWindow,
+};
+
+// A screen's row, and while it is open, its pages under it. The open screen is the one row
+// highlighted; its pages hang under it from a guide line, the open one in ink with its stretch of
+// the line drawn in ink too, never a second highlighted row.
+//
+//   ▣ Content            ← highlighted
+//   │ 💡 Ideas            ← ink, the line beside it ink
+//   │ 🔖 Refs
+//   │ 📡 Channels
 function Screen({
 	tab,
 	open,
@@ -104,53 +157,90 @@ function Screen({
 }) {
 	const active = tab === open;
 	const listed = active ? pagesOf(tab) : [];
+	// The screen's own count moves down to its pages while they show (Activity's to review, onto
+	// To review).
 	const count = listed.length > 0 ? null : tabCount(tab, status);
 	return (
 		<>
-			<TabLink
-				tab={tab}
-				active={active && listed.length === 0}
-				count={count}
-				onTab={() => onGo(tab, null)}
-			/>
-			{listed.map((each) => (
-				<PageLink
-					key={each.page}
-					label={each.label}
-					active={isPaged(tab) && pages[tab] === each.page}
-					count={pageCount(tab, each.page, status)}
-					onOpen={() => onGo(tab, each.page)}
-				/>
-			))}
+			<TabLink tab={tab} active={active} count={count} onTab={() => onGo(tab, null)} />
+			<PageList listed={listed.length}>
+				{listed.map((each) => (
+					<PageLink
+						key={each.page}
+						page={each.page}
+						label={each.label}
+						active={isPaged(tab) && pages[tab] === each.page}
+						count={pageCount(tab, each.page, status)}
+						onOpen={() => onGo(tab, each.page)}
+					/>
+				))}
+			</PageList>
 		</>
 	);
 }
 
-// One page's row, under its screen's, its name in line with the screen's name.
+// The open screen's pages, hanging from a hairline guide under its icon; nothing for a screen
+// without pages, or one not open.
+function PageList({ listed, children }: { listed: number; children: ReactNode }) {
+	if (listed === 0) return null;
+	return (
+		<div className="my-0.5 ms-4 flex flex-col gap-px border-hairline border-s ps-1.5">
+			{children}
+		</div>
+	);
+}
+
+// One page's row under its screen's: its icon and name, in the body grey; the open one in ink,
+// its stretch of the guide line in ink beside it.
 function PageLink({
+	page,
 	label,
 	active,
 	count,
 	onOpen,
 }: {
+	page: string;
 	label: string;
 	active: boolean;
 	count: TabCount | null;
 	onOpen: () => void;
 }) {
-	const color = active ? "bg-hairline text-ink" : "text-body hover:bg-hairline-soft hover:text-ink";
+	const color = active ? "text-ink" : "text-body hover:text-ink";
 	const current = active ? "page" : undefined;
 	return (
 		<button
 			type="button"
 			aria-current={current}
-			className={`flex h-7 cursor-pointer items-center gap-2 rounded-sm ps-8 pe-2 text-label-sm transition-colors ${color}`}
+			className={`relative flex h-7 cursor-pointer items-center gap-2 rounded-sm px-2 text-label-sm transition-colors hover:bg-hairline-soft ${color}`}
 			onClick={onOpen}
 		>
+			<OpenMark active={active} />
+			<PageIcon page={page} />
 			<span className="min-w-0 flex-1 truncate text-start">{label}</span>
 			<Count count={count} />
 		</button>
 	);
+}
+
+// The open page's stretch of the guide line, drawn over it in ink: 1px wide, as tall as the row
+// but its rounding, 7px to the left of the row (its 6px gap and the line's own 1px).
+function OpenMark({ active }: { active: boolean }) {
+	if (!active) return null;
+	return <span aria-hidden="true" className="absolute inset-y-1 -start-[7px] w-px bg-ink" />;
+}
+
+function PageIcon({ page }: { page: string }) {
+	const Icon = pageIconOf(page);
+	if (Icon === null) return null;
+	return <Icon aria-hidden="true" className="size-4 shrink-0" />;
+}
+
+// The icon of the page `page`; none for a page the sidebar has no icon for.
+//   "refs" → Bookmark; "drafts" (no such page) → none
+function pageIconOf(page: string): LucideIcon | null {
+	const found = Object.entries(PAGE_ICONS).find(([name]) => name === page);
+	if (found === undefined) return null;
+	return found[1];
 }
 
 // The number a page shows: To review's activities waiting, Writing's suggestions on their way

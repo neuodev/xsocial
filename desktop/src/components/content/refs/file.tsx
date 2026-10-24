@@ -1,32 +1,35 @@
+import { IconButton } from "@xsocial/ui";
+import { Eye, Globe, Link2, type LucideIcon, Type } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { api, assetUrl, attempt, type Ref, type RefChange, type RefFile } from "@/api";
-import { detailOf } from "@/components/content/refs/preview";
+import { DownloadButton, metaOf } from "@/components/content/refs/preview";
 import { altOf, FileKindIcon } from "@/components/content/refs/row";
 
-// What a file ref says, each a property the user writes in place, Linear-style.
-const PROPERTIES = [
-	{ field: "title", label: "Title", placeholder: "What it is" },
-	{ field: "url", label: "Link", placeholder: "The post or page it goes with" },
-	{ field: "source", label: "Source", placeholder: "Where it comes from" },
-] as const;
+// What a file ref says, each a property the user writes in place, Linear-style: its icon, its
+// name, and what an empty one invites.
+const PROPERTIES: { field: Field; label: string; icon: LucideIcon; placeholder: string }[] = [
+	{ field: "title", label: "Title", icon: Type, placeholder: "Add a title" },
+	{ field: "url", label: "Link", icon: Link2, placeholder: "Add a link" },
+	{ field: "source", label: "Source", icon: Globe, placeholder: "Add a source" },
+];
 
-type Field = (typeof PROPERTIES)[number]["field"];
+type Field = "title" | "url" | "source";
 
 // A file ref in its peek: the file, as its kind shows (an image whole, a video playing in place,
-// any other file as a card), opening whole over the window (`onPreview`) when the image or the
-// card is clicked; then what the user says of it, each property written where it shows and
-// saved as they leave it.
+// any other file as one attachment row), opening whole over the window (`onPreview`) when the
+// image or the row is clicked; then what the user says of it, each property written where it
+// shows and saved as they leave it.
 //
-//   ┌──────────────────────────────────────────┐
-//   │      (the image, the video, or 📄 deck.pdf · 2.4 MB · application/pdf)
-//   └──────────────────────────────────────────┘
-//   Title    Stripe's pricing page
-//   Link     https://stripe.com/pricing
-//   Source   Where it comes from        ← grey, until written
+//   ┌──────────────────────────────────────────────────┐
+//   │ [▤]  invite.ics  1 KB · ICS              [👁][⤓] │  ← the actions on hover
+//   └──────────────────────────────────────────────────┘
+//   T  Title       ICS file
+//   🔗 Link        Add a link            ← faint, until written
+//   🌐 Source      Add a source
 export function FileShown({ saved, onPreview }: { saved: Ref; onPreview: () => void }) {
 	return (
-		<article className="flex flex-col gap-5">
+		<article className="flex flex-col gap-4">
 			<Shown saved={saved} onPreview={onPreview} />
 			<dl className="flex flex-col">
 				{PROPERTIES.map((property) => (
@@ -35,6 +38,7 @@ export function FileShown({ saved, onPreview }: { saved: Ref; onPreview: () => v
 						saved={saved}
 						field={property.field}
 						label={property.label}
+						icon={property.icon}
 						placeholder={property.placeholder}
 					/>
 				))}
@@ -51,7 +55,7 @@ function Shown({ saved, onPreview }: { saved: Ref; onPreview: () => void }) {
 		return <Picture saved={saved} url={assetUrl(assetId)} onPreview={onPreview} />;
 	}
 	if (file.kind === "video") return <Video file={file} url={assetUrl(assetId)} />;
-	return <FileCard file={file} onPreview={onPreview} />;
+	return <Attachment file={file} assetId={assetId} onPreview={onPreview} />;
 }
 
 // The image, whole, as tall as it fits, described as its row's is (`altOf`), opening over the
@@ -90,43 +94,65 @@ function Video({ file, url }: { file: RefFile; url: string }) {
 	);
 }
 
-// Any other file (a PDF, a deck), as a card: its kind's icon, its name, its size and type,
-// opening over the window when clicked.
+// Any other file (a PDF, a calendar invite, a deck), as Linear shows an attachment: one compact
+// row, its kind's icon in a small tile, its name, its size and type in faint, and Preview and
+// Download as icons on hover. A click on the row previews it.
 //
-//   📄  deck.pdf                                               Preview
-//       2.4 MB · application/pdf
-function FileCard({ file, onPreview }: { file: RefFile; onPreview: () => void }) {
+//   [▤]  invite.ics  1 KB · ICS                                   [👁] [⤓]
+function Attachment({
+	file,
+	assetId,
+	onPreview,
+}: {
+	file: RefFile;
+	assetId: string;
+	onPreview: () => void;
+}) {
 	return (
-		<button
-			type="button"
-			onClick={onPreview}
-			className="group flex cursor-pointer items-center gap-3 rounded-md border border-hairline bg-canvas p-4 text-start transition-colors hover:bg-hairline-soft focus-visible:outline-2 focus-visible:outline-primary"
-		>
-			<FileKindIcon mime={file.mime} className="size-6 shrink-0 text-mute" />
-			<span className="flex min-w-0 flex-1 flex-col">
-				<span dir="auto" className="truncate text-label-sm text-ink">
-					{file.name}
-				</span>
-				<span className="truncate text-body-sm text-mute">{detailOf(file)}</span>
+		<div className="group flex h-12 items-center gap-3 rounded-md border border-hairline px-2 transition-colors hover:bg-hairline-soft">
+			<span className="flex size-8 shrink-0 items-center justify-center rounded-sm border border-hairline bg-canvas">
+				<FileKindIcon mime={file.mime} className="size-4 text-mute" />
 			</span>
-			<span className="shrink-0 text-body-sm text-mute group-hover:text-ink">Preview</span>
-		</button>
+			<button
+				type="button"
+				onClick={onPreview}
+				className="flex min-w-0 flex-1 cursor-pointer items-baseline gap-2 self-stretch text-start focus-visible:outline-none"
+			>
+				<span className="flex min-w-0 items-baseline gap-2 self-center">
+					<span dir="auto" className="truncate text-body-md text-ink">
+						{file.name}
+					</span>
+					<span className="shrink-0 text-body-sm text-faint">{metaOf(file)}</span>
+				</span>
+			</button>
+			<span className="flex shrink-0 items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+				<IconButton
+					size="sm"
+					label="Preview"
+					icon={<Eye aria-hidden="true" className="size-3.5" />}
+					onClick={onPreview}
+				/>
+				<DownloadButton assetId={assetId} size="sm" />
+			</span>
+		</div>
 	);
 }
 
-// One property: its name, and a field holding what it says, quiet until hovered or written in.
-// Enter or leaving it saves what changed (trimmed; emptied, it is taken off); Escape puts back
-// what it said and leaves, saving nothing. A change refused (an address that isn't one) goes
-// back, its toast saying why.
+// One property, as a row of Linear's properties: its icon and name in grey, and a field holding
+// what it says, the same size, quiet until hovered or written in. Enter or leaving it saves what
+// changed (trimmed; emptied, it is taken off); Escape puts back what it said and leaves, saving
+// nothing. A change refused (an address that isn't one) goes back, its toast saying why.
 function Property({
 	saved,
 	field,
 	label,
+	icon: Icon,
 	placeholder,
 }: {
 	saved: Ref;
 	field: Field;
 	label: string;
+	icon: LucideIcon;
 	placeholder: string;
 }) {
 	const kept = saying(saved, field);
@@ -152,8 +178,11 @@ function Property({
 	}
 
 	return (
-		<div className="flex min-h-9 items-center gap-4">
-			<dt className="w-16 shrink-0 text-body-sm text-mute">{label}</dt>
+		<div className="flex h-8 items-center gap-2">
+			<dt className="flex w-24 shrink-0 items-center gap-2 text-body-md text-mute">
+				<Icon aria-hidden="true" className="size-3.5 shrink-0" />
+				{label}
+			</dt>
 			<dd className="min-w-0 flex-1">
 				<input
 					type="text"
@@ -171,7 +200,7 @@ function Property({
 							event.currentTarget.blur();
 						}
 					}}
-					className="-mx-2 h-8 w-full rounded-sm bg-transparent px-2 text-body-md text-ink placeholder:text-faint hover:bg-hairline-soft focus:bg-hairline-soft focus:outline-none"
+					className="h-7 w-full truncate rounded-sm bg-transparent px-2 text-body-md text-ink placeholder:text-faint hover:bg-hairline-soft focus:bg-hairline-soft focus:outline-none"
 				/>
 			</dd>
 		</div>
