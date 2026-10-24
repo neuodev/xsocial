@@ -1,10 +1,13 @@
-//! The actions reading how the org's content did (docs/content.md, §4.6): a publication's
-//! metrics on each of its channels, and a channel's followers and totals, read from Publora
+//! The actions reading how the org's content did (docs/content.md, §4.6, §4.7): a publication's
+//! metrics on each of its channels, a channel's followers and totals, and a period's insights,
+//! read from Publora
 //! through the API each time they are asked for (api/src/metrics.rs), never kept. Each lives once,
 //! here, on `AppState`; the window's commands (commands/metrics.rs) and the MCP tools (among the
 //! publications', mcp/publications.rs) are thin wrappers over them.
 
+use xsocial_core::insights::answer::Insights;
 use xsocial_core::metrics::{ChannelStats, PublicationMetrics};
+use xsocial_core::publications::Span;
 
 use super::{AppState, Error};
 
@@ -21,6 +24,14 @@ impl AppState {
             .ok_or_else(|| {
                 Error("there is no such publication: list_publications gives the org's".to_string())
             })
+    }
+
+    /// What the org's posts that went out within `span` say (core's `insights`): impressions,
+    /// interactions and their rate by week, each channel's best weekday and hour, the median rate
+    /// by format, tag, length and source, and the best publications, in the user's time zone.
+    /// Refused for a span over 92 days.
+    pub async fn content_insights(&self, span: Span) -> Result<Insights, Error> {
+        self.account.remote()?.insights(span).await
     }
 
     /// The channel `channel`'s followers ("linkedin-Tz9W5i6ZYG"), and on LinkedIn how all its
@@ -41,8 +52,9 @@ impl AppState {
 mod tests {
     use xsocial_core::channels::Platform;
     use xsocial_core::metrics::Unmeasured;
-    use xsocial_core::publications::NewPublication;
+    use xsocial_core::publications::{NewPublication, Span};
 
+    use crate::db::now;
     use crate::state::tests::cloud_app;
 
     // On the pretend Publora (the dev build's), a post published on LinkedIn and X: LinkedIn's
@@ -88,5 +100,20 @@ mod tests {
         assert!(stats.followers.is_some_and(|count| count >= 100));
         assert!(stats.totals.is_some());
         assert!(app.channel_stats("linkedin-elsewhere").await.is_err());
+
+        // The last day's insights hold it, its LinkedIn post measured (X's isn't); a span over
+        // 92 days is refused.
+        let day = 24 * 60 * 60 * 1000;
+        let span = Span {
+            after: now() - day,
+            before: now() + 60_000,
+        };
+        let insights = app.content_insights(span).await.unwrap();
+        assert_eq!((insights.publications, insights.posts), (1, 1));
+        let long = Span {
+            after: now() - 100 * day,
+            before: now(),
+        };
+        assert!(app.content_insights(long).await.is_err());
     }
 }

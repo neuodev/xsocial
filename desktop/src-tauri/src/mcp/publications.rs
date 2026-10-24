@@ -10,12 +10,14 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{Json, tool, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
+use xsocial_core::insights::answer::Insights;
 use xsocial_core::metrics::{ChannelStats, PublicationMetrics};
 use xsocial_core::publications::{
     NewPublication, Publication, PublicationChange, PublicationPage, Span, Status, ms_of,
 };
 
 use super::{Removed, Server, message};
+use crate::db::now;
 use crate::state::publications::{Checked, ToCheck};
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -69,6 +71,29 @@ fn span_of(after: Option<&str>, before: Option<&str>) -> Result<Option<Span>, St
 pub struct PublicationArgs {
     /// The publication's id, from list_publications.
     pub publication_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InsightsArgs {
+    /// The period's start, ISO 8601 with its offset: "2026-09-01T00:00:00+03:00". Given with
+    /// `before`; both left out for the last 30 days.
+    #[serde(default)]
+    pub after: Option<String>,
+    /// The period's end, ISO 8601 with its offset, 92 days after `after` at most.
+    #[serde(default)]
+    pub before: Option<String>,
+}
+
+/// The 30 days up to `now`, in milliseconds: the period insights read when none is given.
+///
+/// now 1,792,886,400,000 (25 Oct 2026, 00:00 UTC) → 1,790,294,400,000 (25 Sep) to then.
+fn last_month(now: i64) -> Span {
+    const DAYS_30: i64 = 30 * 24 * 60 * 60 * 1000;
+    Span {
+        after: now - DAYS_30,
+        before: now,
+    }
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -287,6 +312,19 @@ impl Server {
     }
 
     #[tool(
+        description = "What the org's posts that went out in a period say, read from Publora now (lifetime figures) and computed, in the user's time zone; the last 30 days unless `after` and `before` are given (ISO 8601 with its offset, both, 92 days apart at most). `publications` and `posts` (one per channel Publora measured: LinkedIn, Mastodon, Bluesky) went out in it. `weeks`: by the Monday of the week posts went out, their `posts`, `impressions`, `interactions` (reactions, comments, reposts, quotes) and `rate` (interactions over impressions, of the posts whose impressions are counted: LinkedIn's; a fraction, 0.041 is 4.1%). `bestTimes`: per channel, how many posts `counted` (a week old or more, with a rate) and its `best` weekday and hour (0-23) with the highest median rate among times of 3 posts or more, with that `rate` and its `posts`; null under 10 counted posts: say it isn't known yet. `whatWorks`: the median rate by `formats` (text, image, video, document), content `tags`, `lengths` (short under 300 characters, medium, long from 1,300) and `sources` (ref: drafted from a ref; own), each group's `key`, `posts` and `rate`, the best first; few posts make a weak sign, so say how many. `top`: the 5 best publications `byInteractions` and `byRate` (each `id` for get_publication, `title`, `at`, `interactions`, `impressions`, `rate`). Use it to explain how the content does and to suggest what and when to post; never state a figure that isn't here."
+    )]
+    async fn get_content_insights(
+        &self,
+        Parameters(args): Parameters<InsightsArgs>,
+    ) -> Result<Json<Insights>, String> {
+        let span = span_of(args.after.as_deref(), args.before.as_deref())?
+            .unwrap_or_else(|| last_month(now()));
+        let insights = self.state.content_insights(span).await.map_err(message)?;
+        Ok(Json(insights))
+    }
+
+    #[tool(
         description = "A channel's totals, read from Publora now: its `followers` (LinkedIn, Mastodon, Bluesky), and on LinkedIn `totals`, how all its posts did together over its life (`impressions`, `reach`, `reactions`, `comments`, `reposts`). On other platforms neither, and `unmeasured` says why (`unreported`, `unavailable`, `plan`). Refused for a channel the org's Publora hasn't (list_channels gives them)."
     )]
     async fn get_channel_stats(
@@ -320,6 +358,19 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // With no period given, insights read the 30 days up to now.
+    #[test]
+    fn reads_the_last_month_by_default() {
+        let october_25 = 1_792_886_400_000;
+        assert_eq!(
+            last_month(october_25),
+            Span {
+                after: 1_790_294_400_000,
+                before: october_25,
+            }
+        );
+    }
 
     #[test]
     fn reads_a_span_of_moments_with_their_offsets() {

@@ -5,7 +5,9 @@
 use std::sync::Arc;
 
 use tauri::State;
+use xsocial_core::insights::answer::Insights;
 use xsocial_core::metrics::{ChannelStats, PublicationMetrics};
+use xsocial_core::publications::Span;
 
 use super::Result;
 use crate::state::AppState;
@@ -17,6 +19,12 @@ pub async fn publication_metrics(
     id: String,
 ) -> Result<PublicationMetrics> {
     state.publication_metrics(&id).await
+}
+
+/// What the org's posts that went out within a span say.
+#[tauri::command]
+pub async fn content_insights(state: State<'_, Arc<AppState>>, span: Span) -> Result<Insights> {
+    state.content_insights(span).await
 }
 
 /// A channel's followers, and on LinkedIn its posts' totals.

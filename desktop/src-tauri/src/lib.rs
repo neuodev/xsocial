@@ -212,6 +212,7 @@ pub fn run() {
             commands::publications::unschedule_publication,
             commands::metrics::publication_metrics,
             commands::metrics::channel_stats,
+            commands::metrics::content_insights,
             commands::refs::refs,
             commands::refs::add_refs,
             commands::refs::add_file_ref,

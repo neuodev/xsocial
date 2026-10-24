@@ -5,6 +5,7 @@
 
 use reqwest::Method;
 use serde_json::{json, to_value};
+use xsocial_core::insights::answer::Insights;
 use xsocial_core::metrics::PublicationMetrics;
 use xsocial_core::publications::{
     NewPublication, Publication, PublicationChange, PublicationPage, Span, Status,
@@ -94,6 +95,20 @@ impl Remote {
     pub async fn unschedule_publication(&self, id: &str) -> Result<Publication, Error> {
         let path = format!("/publications/{}/unschedule", segment(id));
         self.post(&path, json!({})).await
+    }
+
+    /// What the org's posts that went out within `span` say (api/src/insights.rs): by week, best
+    /// time, what works and the best of them, in the user's time zone, read from Publora now.
+    /// Refused (400) for a span over 92 days.
+    pub async fn insights(&self, span: Span) -> Result<Insights, Error> {
+        self.get(&query(
+            "/insights",
+            &[
+                ("after", Some(span.after.to_string())),
+                ("before", Some(span.before.to_string())),
+            ],
+        ))
+        .await
     }
 
     /// How the publication `id` did on each of its channels, each post linked, read from Publora

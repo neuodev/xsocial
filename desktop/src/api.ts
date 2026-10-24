@@ -812,6 +812,92 @@ const ChannelStatsSchema = z.strictObject({
 
 export type ChannelStats = z.infer<typeof ChannelStatsSchema>;
 
+// A week's figures, from its Monday ("2026-10-19"), in the user's time zone (`Week` in
+// packages/core/src/insights/weeks.rs); `rate` a fraction (0.041 is 4.1%), null without
+// impressions counted.
+const WeekSchema = z.strictObject({
+	start: z.string(),
+	posts: z.number(),
+	impressions: z.number(),
+	interactions: z.number(),
+	rate: z.number().nullable(),
+});
+
+export type Week = z.infer<typeof WeekSchema>;
+
+export const WEEKDAYS = [
+	"monday",
+	"tuesday",
+	"wednesday",
+	"thursday",
+	"friday",
+	"saturday",
+	"sunday",
+] as const;
+
+export type Weekday = (typeof WEEKDAYS)[number];
+
+// A channel's best weekday and hour (0 to 23) to post at, with its median rate and how many
+// posts made it; null until it has 10 posts a week old or more (`BestTime`).
+const BestTimeSchema = z.strictObject({
+	channel: z.string(),
+	counted: z.number(),
+	best: z
+		.strictObject({
+			weekday: z.enum(WEEKDAYS),
+			hour: z.number(),
+			rate: z.number(),
+			posts: z.number(),
+		})
+		.nullable(),
+});
+
+export type BestTime = z.infer<typeof BestTimeSchema>;
+
+// One group of posts in what works: what they share ("document", "Hiring", "short", "ref"), how
+// many, and their median rate.
+const GroupSchema = z.strictObject({
+	key: z.string(),
+	posts: z.number(),
+	rate: z.number(),
+});
+
+export type Group = z.infer<typeof GroupSchema>;
+
+// A publication among the best, its channels' figures together (`Ranked`).
+const RankedSchema = z.strictObject({
+	id: z.string(),
+	title: z.string(),
+	at: z.number(),
+	interactions: z.number(),
+	impressions: z.number().nullable(),
+	rate: z.number().nullable(),
+});
+
+export type Ranked = z.infer<typeof RankedSchema>;
+
+// What the posts that went out in a period say (`Insights` in packages/core/src/insights).
+const InsightsSchema = z.strictObject({
+	after: z.number(),
+	before: z.number(),
+	publications: z.number(),
+	posts: z.number(),
+	weeks: z.array(WeekSchema),
+	bestTimes: z.array(BestTimeSchema),
+	whatWorks: z.strictObject({
+		formats: z.array(GroupSchema),
+		tags: z.array(GroupSchema),
+		lengths: z.array(GroupSchema),
+		sources: z.array(GroupSchema),
+	}),
+	top: z.strictObject({
+		byInteractions: z.array(RankedSchema),
+		byRate: z.array(RankedSchema),
+	}),
+});
+
+export type Insights = z.infer<typeof InsightsSchema>;
+
 // A new draft (`NewPublication`): its text, its channels, the idea and refs it comes from, its
 // tags and the library's files to put in.
 export type NewPublication = {
@@ -1483,6 +1569,8 @@ export const api = {
 	publicationMetrics: (id: string) => call(PublicationMetricsSchema, "publication_metrics", { id }),
 	// A channel's followers, and on LinkedIn its posts' totals, read from Publora now.
 	channelStats: (channel: string) => call(ChannelStatsSchema, "channel_stats", { channel }),
+	// What the posts that went out within `span` say, read from Publora now; 92 days at most.
+	contentInsights: (span: Span) => call(InsightsSchema, "content_insights", { span }),
 	// A page of the org's refs, the latest saved first, for `usePages`.
 	refs: async (filter: RefFilter, from: string | null) => {
 		const page = await call(RefPageSchema, "refs", { filter, from });

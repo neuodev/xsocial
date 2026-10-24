@@ -2936,6 +2936,7 @@ mod tests {
             "unschedule_publication",
             "get_publication_metrics",
             "get_channel_stats",
+            "get_content_insights",
             "get_strategy",
             "update_strategy",
             "get_member_strategy",
