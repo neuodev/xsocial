@@ -1,4 +1,4 @@
-import { IconButton, More, Skeleton } from "@xsocial/ui";
+import { Button, More, Skeleton, Tooltip } from "@xsocial/ui";
 import { CircleAlert, CircleCheck, CircleX, Play } from "lucide-react";
 import { useEffect, useRef } from "react";
 
@@ -87,28 +87,35 @@ function openRun(runs: Loaded<Pages<Run>>, open: string | null): Run | null {
 	return found;
 }
 
-// Starts a run now, billed to the Apify account, the page's one main action, so the primary
-// circle; a toast says why when it cannot (no token, no leads). During a run, a pulsing blue dot that can't be pressed, saying since when.
+// Starts a run now, billed to the Apify account: the page's primary action, so the labelled
+// primary pill, what it stands on in its tooltip; a toast says why when it cannot (no token, no
+// leads). During a run, the same pill, disabled, a pulsing blue dot for its icon, saying since
+// when.
+//
+//   (▶ Run now)        (● Running since 13:02)
 function RunNow({ status }: { status: Loaded<Status> }) {
 	const running = runningSince(status);
 	if (running !== null) {
 		return (
-			<IconButton
-				label={`Running since ${clock(running)}`}
-				hint="A run is collecting the leads' activity; this page follows it."
-				icon={<span className="size-2 animate-pulse rounded-full bg-link" />}
+			<Button
+				variant="primary"
+				icon={<span className="m-1 size-2 animate-pulse rounded-full bg-link" />}
 				disabled
-			/>
+			>
+				Running since {clock(running)}
+			</Button>
 		);
 	}
 	return (
-		<IconButton
-			label="Run now"
-			hint={standing(status)}
-			tone="primary"
-			icon={<Play aria-hidden="true" />}
-			onClick={() => attempt(api.runNow)}
-		/>
+		<Tooltip label="Run now" hint={standing(status)}>
+			<Button
+				variant="primary"
+				icon={<Play aria-hidden="true" />}
+				onClick={() => attempt(api.runNow)}
+			>
+				Run now
+			</Button>
+		</Tooltip>
 	);
 }
 

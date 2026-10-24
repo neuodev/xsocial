@@ -1,5 +1,5 @@
 import { IconButton, WhenPicker } from "@xsocial/ui";
-import { CalendarClock, CalendarOff, Send } from "lucide-react";
+import { CalendarClock, CalendarOff, CalendarPlus, Send } from "lucide-react";
 
 import type { Draft, Sending } from "@/components/content/drafts/saving";
 
@@ -7,14 +7,15 @@ import type { Draft, Sending } from "@/components/content/drafts/saving";
 //
 // | stands                 | the bar                                                       |
 // | ---------------------- | ------------------------------------------------------------- |
-// | a draft                | (Schedule ▾): a moment to send it at, or Publish now           |
+// | a draft                | (🗓 Schedule ▾): a moment to send it at, or Publish now        |
 // | not made yet           | the same, pressed once it has text and a channel              |
-// | scheduled              | (⊘) (🗓▾)                                                      |
+// | scheduled              | (⊘) (🗓 Reschedule ▾)                                          |
 // | out, going out, failed | nothing: it can't be sent again                               |
 //
-// Scheduled, its two are icons, as the bar's others (Write, Preview, Delete), each named in its
-// tooltip: Back to draft (a calendar struck out), and Reschedule (a calendar with a clock), the
-// primary circle, opening the picker. When it goes out is a property (properties.tsx).
+// Schedule (a calendar with a plus) and Reschedule (a calendar with a clock), the page's primary
+// action, are the labelled primary pill, opening the picker; Back to draft (a calendar struck
+// out) is an icon, as the bar's others (Write, Preview, Delete), named in its tooltip. When it
+// goes out is a property (properties.tsx).
 //
 // Publish now goes back to where the page came from once Publora has it: the post is out.
 export function SendActions({ draft, onBack }: { draft: Draft; onBack: () => void }) {
@@ -52,6 +53,8 @@ export function SendActions({ draft, onBack }: { draft: Draft; onBack: () => voi
 	return (
 		<WhenPicker
 			label="Schedule"
+			hint={scheduleHint(ready)}
+			icon={<CalendarPlus aria-hidden="true" />}
 			at={null}
 			now={Date.now()}
 			disabled={!ready}
@@ -60,6 +63,12 @@ export function SendActions({ draft, onBack }: { draft: Draft; onBack: () => voi
 			<PublishNow onPress={now} />
 		</WhenPicker>
 	);
+}
+
+// What Schedule's tooltip says under its name: what it opens, or what it waits for.
+function scheduleHint(ready: boolean): string {
+	if (!ready) return "Write something and pick a channel first.";
+	return "Pick a moment to send it at, or publish it now.";
 }
 
 // The picker's foot: out now, at Publora's time, instead of at a moment.

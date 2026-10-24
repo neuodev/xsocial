@@ -1,4 +1,12 @@
-import { AgentIcon, IconButton, REACTION_LOOKS, revisionDraft, useAgent } from "@xsocial/ui";
+import {
+	AgentIcon,
+	Button,
+	IconButton,
+	REACTION_LOOKS,
+	revisionDraft,
+	Tooltip,
+	useAgent,
+} from "@xsocial/ui";
 import { CalendarClock, Repeat2, Send } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
@@ -176,7 +184,11 @@ function Editor({
 
 // Schedule paces the engagement in the queue, each part 10 to 20 minutes after the one before,
 // from 9am to 9pm; Post now sends it at once. Revise opens the agent, its draft naming this
-// suggestion. The buttons hold still while it goes, and ask for something to send first.
+// suggestion. Schedule, the primary action, is the one labelled, the primary pill, spinning as it
+// goes; the rest are icons, named in their tooltips. They hold still while it goes, and ask for
+// something to send first.
+//
+//   (🗓 Schedule) (➤) (✨)                                    ⋯
 function Actions({
 	proposal,
 	activity,
@@ -201,14 +213,20 @@ function Actions({
 	}
 	return (
 		<div className={`flex flex-wrap items-center gap-2 ${actionsPlace(pinned)}`}>
-			<IconButton
+			<Tooltip
 				label="Schedule"
 				hint="Queues it to go out later, each part 10 to 20 minutes after the one before, between 9am and 9pm."
-				icon={<CalendarClock className={ICON} aria-hidden="true" />}
-				tone="primary"
-				disabled={blocked}
-				onClick={() => schedule(false)}
-			/>
+			>
+				<Button
+					variant="primary"
+					icon={<CalendarClock aria-hidden="true" />}
+					busy={busy}
+					disabled={blocked}
+					onClick={() => schedule(false)}
+				>
+					Schedule
+				</Button>
+			</Tooltip>
 			<IconButton
 				label="Post now"
 				hint="Sends it on LinkedIn at once, skipping the queue and the hours."

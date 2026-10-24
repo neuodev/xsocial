@@ -2,7 +2,7 @@ import { Popover as Base } from "@base-ui/react/popover";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
-import { Button, iconButton } from "@/button";
+import { Button } from "@/button";
 import { dayOf, momentOf, monthOf, type Quick, quickOf, shifted, timeOf, weeksOf } from "@/moments";
 import { Tooltip } from "@/tooltip";
 
@@ -39,8 +39,8 @@ const quickWhen = new Intl.DateTimeFormat(undefined, {
 //   │ children                         │
 //   └──────────────────────────────────┘
 //
-// Given an `icon`, the button is the primary icon button instead, its label and `hint` in its
-// tooltip: (🗓) for Reschedule, in a bar of icons.
+// Its button is the primary pill, labelled, an `icon` before the label and a `hint` in its
+// tooltip when given: (🗓 Reschedule).
 export function WhenPicker({
 	label,
 	hint,
@@ -88,9 +88,11 @@ export function WhenPicker({
 	);
 }
 
-// The button opening the picker: the primary pill with its label, or the primary icon button
-// with the label in its tooltip. The tooltip's trigger renders the popover's, so one button
-// both shows the tooltip on hover and opens the picker on a press.
+// The button opening the picker: the primary pill, as a screen's primary action always is, its
+// icon (if given) before its label, and its `hint` in a tooltip. The tooltip's trigger renders
+// the popover's, so one button both shows the tooltip on hover and opens the picker on a press.
+//
+//   (🗓 Schedule)        (🗓 Reschedule)
 function Trigger({
 	label,
 	hint,
@@ -102,22 +104,18 @@ function Trigger({
 	icon: ReactNode;
 	disabled: boolean;
 }) {
-	if (icon === undefined) {
-		return (
-			<Base.Trigger disabled={disabled} render={<Button variant="primary" disabled={disabled} />}>
-				{label}
-			</Base.Trigger>
-		);
-	}
+	const pill = (
+		<Base.Trigger
+			disabled={disabled}
+			render={<Button variant="primary" icon={icon} disabled={disabled} />}
+		>
+			{label}
+		</Base.Trigger>
+	);
+	if (hint === undefined) return pill;
 	return (
 		<Tooltip label={label} hint={hint}>
-			<Base.Trigger
-				aria-label={label}
-				disabled={disabled}
-				className={iconButton({ tone: "primary" })}
-			>
-				{icon}
-			</Base.Trigger>
+			{pill}
 		</Tooltip>
 	);
 }

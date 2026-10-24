@@ -82,7 +82,7 @@ function Failed({ proposal, activity }: { proposal: ProposalData; activity: Acti
 					label="Retry"
 					hint="Writes the suggestion again."
 					icon={<RotateCcw className="size-4" aria-hidden="true" />}
-					tone="primary"
+					tone="outline"
 					onClick={() => attempt(() => api.retryProposal(proposal.id))}
 				/>
 				<GiveUp activity={activity} />

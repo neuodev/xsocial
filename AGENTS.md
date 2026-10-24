@@ -76,9 +76,8 @@ so every script is a `turbo.json` task, and a new workspace needs a root `packag
 
 ## Code style
 
-- Write clean, readable, maintainable code, documented so that someone new to the codebase can
-  understand what it does and decide what to change, with examples for every edge case and
-  calculation. Prefer declarative code to imperative code.
+- Write clean, declarative code, documented so someone new to it understands what it does and
+  what to change, with examples for every edge case and calculation.
 - Document inside bodies too: each group of lines that computes or decides something gets a
   `//` block directly above it (in Rust too: `///` can't sit on a statement), saying what it is,
   with an example in real values for every calculation (`4 steps → (1200 − 2 × 80 − 3 × 60) / 4 =
@@ -110,19 +109,19 @@ on this project are not experienced Rust programmers. When writing or changing R
   - **Idiomatic Rust**: how an experienced Rust developer would write it, and why (errors as
     `Result` values, no `unwrap` outside tests, small traits, borrowing over cloning, modules
     over giant files, `#[cfg(test)]` unit tests).
-- Prefer the standard library and Tauri's (in the API, `workers-rs`'s) own APIs; add a crate
-  only when they clearly fall short, and say why.
-- Code must pass, from the root, `cargo fmt --all`, `cargo clippy --workspace --all-targets --
-  -D warnings` and `cargo test --workspace` (`pnpm typecheck` runs `cargo check`); for `api` and
-  `core`, also, in their folder, `cargo clippy --lib --target wasm32-unknown-unknown -- -D
-  warnings` (only the library is built for wasm; tests run natively). Tests through the API run
-  on its real build in `wrangler dev` (the desktop's, one per test binary, `xsocial_testing::
-  shared`, each with its own people and orgs, `remote::tests::Test`): `pnpm install` first.
+- Prefer std's and Tauri's (`workers-rs`'s) own APIs; add a crate only where they fall short.
+- Code must pass `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and `cargo test`; for
+  `api` and `core`, also `cargo clippy --lib --target wasm32-unknown-unknown -- -D warnings` in
+  their folder (only the library is built for wasm). Tests through the API run on its real build
+  in `wrangler dev` (`xsocial_testing::shared`, `remote::tests::Test`): `pnpm install` first.
+- Check only what you changed, never the whole workspace (it takes minutes): the tests you wrote
+  or touched by name (`cargo test -p xsocial --lib remote::strategy::tests::drafts_…`, `cargo
+  test -p xsocial-api --test strategy`), clippy on the crate changed (`-p xsocial-api`), and
+  Biome, `tsc` and vitest on the files you touched. Workspace-wide runs are CI's or the user's.
 
 ## Editing files
 
-- Author files with the Write and Edit tools, never Bash heredocs, `sed -i` or `echo >`.
-  Bash is for running things: builds, tests, git, searches.
+- Author files with Write and Edit, never heredocs, `sed -i` or `echo >`: Bash only runs things.
 - A doc file (`*.md`) never grows beyond 250 lines, whatever it costs: when one grows, don't
   append to it; reframe it and reword it tighter, so it says everything it must within the limit.
 
@@ -226,8 +225,9 @@ on this project are not experienced Rust programmers. When writing or changing R
 - Anything that narrows step by step (a funnel, leads or activities moving between stages) is a
   flow chart, `Flow` (Recharts' Sankey); never stacked bars, a list of bars or a row of tiles.
 - Charts are Recharts' own: configure and style them, drawing by hand only what it can't.
-- An overlay that takes the user's focus (a dialog, a picker) dims what is behind it with the
-  `scrim` at full strength, so it never blends into the surface under it, in dark mode too.
+- An overlay taking focus (a dialog, a picker) dims what is behind it with the full `scrim`.
+- A page's one primary action is the labelled primary `Button`, its `icon` before its label
+  (`⇪ Publish`), shown disabled rather than hidden; every other action is an `IconButton`.
 
 ## Dependencies
 
