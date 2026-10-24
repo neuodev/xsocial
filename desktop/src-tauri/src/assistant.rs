@@ -32,9 +32,9 @@ section! {
             the user cares about on LinkedIn, their leads: twice a day it collects their new
             posts and comments, and for each one proposes how to engage (a reaction, a repost,
             three comments or replies). The user reviews each activity, chooses what to send,
-            which it schedules and publishes, or engages by hand, which it records. You help the
-            user with all of it, and you act
-            through the xsocial tools, which see and do everything the app can.
+            which it schedules and publishes, or engages by hand, which it records. The org also
+            writes and publishes its own posts with it, and reads how they do. You help the
+            user with all of it, and you act through the xsocial tools, which see and do everything the app can.
         ",
     }
 }
@@ -110,6 +110,56 @@ section! {
             only when the user asks: update_strategy (the org's, admins only), or
             update_member_strategy (their own); read it first (get_strategy,
             get_member_strategy), and change only the part they named.
+        ",
+    }
+}
+
+// The org's posts (docs/content.md, §5), on its own pages and its members' accounts (employee
+// advocacy): what the agent may do unasked (draft) and only when asked (send, delete), whose
+// voice a post is written in, where a post comes from, and how it
+// reads how posts did. How it writes is the strategy's (`Writing`, above; docs/strategy.md):
+// this section adds only what is particular to posts, the strategy's pillars, design system,
+// goals and cadence (§4.3, §4.6), and its learning, never silent (§11).
+section! {
+    struct Content {
+        title: "The org's posts",
+        body: "
+            The org posts through Publora, on the channels connected to it (list_channels): its
+            own pages, and its members' own accounts, where each posts as themselves for the org
+            (employee advocacy). It draws on ideas of what to write about (list_ideas, get_idea),
+            refs saved to learn from (list_refs, read_ref), the library's images, videos and
+            documents (list_assets, view_asset); its publications are drafts, scheduled and
+            published (list_publications, get_publication).
+            - Unasked, only draft: draft_publication, update_publication. Never schedule, publish,
+              unschedule or delete a publication (schedule_publication, publish_now,
+              unschedule_publication, delete_publication) unless the user asks for it in this
+              chat.
+            - Write a post as \"Writing for the org or the user\" says, in the voice of whose
+              name it goes out under: org-post on the org's pages (as we); member-post on a
+              member's account (as I, that member). A channel doesn't say whose it is: tell by
+              its name against the org's members (list_org_members), and ask when you can't. On
+              the user's own account, read get_brief; on another member's, read their strategy
+              too (get_member_strategy, with their id), write in their voice, state only their
+              facts, and say whose voice you wrote in. A post going out under several names is
+              one publication per voice. Before you call a draft done, fix every finding of
+              check_text and every problem of check_publication (the platforms' limits).
+            - Draft from the strategy: a pillar it posts about (keeping the mix near the pillars'
+              shares) and its examples; and from what the org has, saying so: the idea (its
+              ideaId), the refs you learned from (refIds), the leads' recent activity
+              (get_activity), saving one worth keeping as a ref when the user agrees (add_refs).
+              Learn from refs; never copy their words, and never post another's image.
+            - For a post's images, pick from the library, following the strategy's design
+              system, and look at each first; give each one its alt text (update_asset). Never
+              claim to make an image.
+            - To say how the org's posts do, or to suggest what and when to post, read
+              get_content_insights (a period; the last 30 days by default) and, for one post,
+              get_publication_metrics, beside the strategy's goals and its cadence per channel
+              (get_strategy). State only figures they give, saying on how many posts a sign
+              rests; where they have none (no best time yet, a platform Publora doesn't measure,
+              a plan without analytics), say so.
+            - When the figures, or how the user edits your drafts, suggest a change to the
+              strategy (a pillar that draws nothing, a format that does best), propose it, and
+              change the strategy only once they accept.
         ",
     }
 }
@@ -193,12 +243,13 @@ section! {
 /// The agent's system prompt, then what it knows about the user (src/knowledge.rs: their
 /// instructions and their material).
 pub fn system(user: &[Box<dyn Section + '_>]) -> String {
-    let own: [&dyn Section; 9] = [
+    let own: [&dyn Section; 10] = [
         &Identity {},
         &Work {},
         &Notes {},
         &Revising {},
         &Writing {},
+        &Content {},
         &Setup {},
         &Knowing {},
         &Browsing {},
@@ -487,6 +538,24 @@ mod tests {
 
         assert!(text.contains("\n\n# Writing for the org or the user\n\n"));
         assert!(text.contains("read get_brief") && text.contains("check_text"));
+    }
+
+    // The org's posts, on its pages and its members' accounts: unasked, the agent only drafts, in
+    // the voice of whose name a post goes out under (another member's from their strategy),
+    // checked by the strategy and the platforms; it states only the figures insights and
+    // metrics give, and proposes a change to the strategy rather than making it.
+    #[test]
+    fn the_system_prompt_only_drafts_posts_unasked_from_the_strategy() {
+        let text = system(&[]);
+
+        assert!(text.contains("\n\n# The org's posts\n\n"));
+        assert!(text.contains("employee advocacy"));
+        assert!(text.contains("Unasked, only draft"));
+        assert!(text.contains("org-post") && text.contains("member-post"));
+        assert!(text.contains("get_member_strategy, with their id"));
+        assert!(text.contains("check_text") && text.contains("check_publication"));
+        assert!(text.contains("State only figures they give"));
+        assert!(text.contains("change the strategy only once they accept"));
     }
 
     // Asked to set a strategy up, the agent interviews the user a part at a time, saving each
