@@ -1,5 +1,6 @@
 import { Avatar } from "@xsocial/ui";
 import { Lightbulb, Paperclip } from "lucide-react";
+import type { ReactNode } from "react";
 
 import type { Channel, Listed } from "@/api";
 import { connectionName } from "@/components/common/connection";
@@ -16,13 +17,15 @@ const SHOWN_CHANNELS = 3;
 //   (J)(J)  Hiring is a team sport.  And most teams play it alone…  💡 📎 2  (Hiring)   Oct 24
 //
 // Where it goes (its channels' pictures, overlapping, "+2" past three), its first line then the
-// rest in grey, a bulb when it was drafted from an idea, how many files it carries, its tags, and
-// its moment: for a draft, the day it was last changed ("Oct 24"); for one scheduled, the time
-// it goes out ("9:00 AM"), under its day's header.
+// rest in grey, a bulb when it was drafted from an idea, how many files it carries, its tags,
+// what a list adds (`figures`: how a published one did), and its moment: for a draft, the day it
+// was last changed ("Oct 24"); for one scheduled or out, the time it goes or went out
+// ("9:00 AM"), under its day's header.
 export function DraftRow({
 	draft,
 	channels,
 	moment,
+	figures,
 	onOpen,
 }: {
 	draft: Listed;
@@ -30,6 +33,8 @@ export function DraftRow({
 	channels: Channel[];
 	// The moment at its end: when, what it shows, and what it is, on hover.
 	moment: Moment;
+	// What shows before the moment, for the list it is in; nothing when not given.
+	figures?: ReactNode;
 	onOpen: () => void;
 }) {
 	const { title, rest } = linesOf(draft.content);
@@ -54,6 +59,7 @@ export function DraftRow({
 						<TagLabel key={tag.id} tag={tag} />
 					))}
 				</span>
+				{figures}
 				<time
 					dateTime={new Date(moment.at).toISOString()}
 					title={moment.title}
@@ -87,6 +93,17 @@ export function goesOutOf(draft: Listed): Moment {
 		at: draft.scheduledAt,
 		says: clock(draft.scheduledAt),
 		title: `Goes out ${date(draft.scheduledAt)}`,
+	};
+}
+
+// A published post's moment: the time it went out, "9:00 AM"; on hover, "Went out Oct 24, 2026,
+// 9:00 AM". One Publora gave no time shows when it last changed instead.
+export function wentOutOf(post: Listed): Moment {
+	if (post.scheduledAt === null) return changedOf(post);
+	return {
+		at: post.scheduledAt,
+		says: clock(post.scheduledAt),
+		title: `Went out ${date(post.scheduledAt)}`,
 	};
 }
 

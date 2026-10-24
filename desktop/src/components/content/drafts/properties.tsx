@@ -2,11 +2,12 @@ import { GrowingText, Tooltip } from "@xsocial/ui";
 import type { ReactNode } from "react";
 
 import type { Channel, ContentTag, Publication, PublicationStatus } from "@/api";
-import { ChannelPicker } from "@/components/content/drafts/channels";
+import { ChannelPicker, loadedChannels } from "@/components/content/drafts/channels";
 import { Files } from "@/components/content/drafts/files";
+import { ChannelResults } from "@/components/content/drafts/results";
 import type { Draft } from "@/components/content/drafts/saving";
 import { TagLabel, TagMenu } from "@/components/content/tags";
-import { ahead, date } from "@/format";
+import { ago, ahead, date } from "@/format";
 import type { Loaded } from "@/hooks/command";
 
 // A draft's properties, in a column along the page's right edge, as a blog editor lays out a
@@ -46,7 +47,7 @@ export function Properties({
 			<div className="sticky top-0 flex flex-col gap-7 px-4 py-6">
 				<div className="flex flex-col gap-1">
 					<Row name="Status">
-						<StatusOf draft={draft} />
+						<StatusOf saved={draft.saved} />
 					</Row>
 					<GoesOut saved={draft.saved} />
 				</div>
@@ -84,12 +85,94 @@ export function Properties({
 	);
 }
 
+// A sent post's properties, the same column read-only: it went out (or is going out, or
+// failed), and Publora takes no change to it. Where it stands and when it went out, how it did on
+// each channel, its first comment and its tags.
+//
+//   Status          ● Published
+//   Went out        2 days ago   ← hovered: Oct 22, 2026, 9:00 AM
+//
+//   Results
+//   (JM) Jane Mock  LinkedIn                       ↗
+//        1,240 impressions · 800 reached · 36 reactions
+//
+//   First comment
+//   The guide: https://acme.com
+//
+//   Tags
+//   (Hiring)
+export function SentProperties({
+	publication,
+	channels,
+}: {
+	publication: Publication;
+	channels: Loaded<Channel[]>;
+}) {
+	return (
+		<aside aria-label="Its properties" className="w-80 shrink-0 border-hairline border-s">
+			<div className="sticky top-0 flex flex-col gap-7 px-4 py-6">
+				<div className="flex flex-col gap-1">
+					<Row name="Status">
+						<StatusOf saved={publication} />
+					</Row>
+					<WentOut publication={publication} />
+				</div>
+				<Results publication={publication} channels={channels} />
+				<FirstComment text={publication.firstComment} />
+				<SentTags tags={publication.tags} />
+			</div>
+		</aside>
+	);
+}
+
+// When a sent post went out, from now ("2 days ago"), the exact date and time in its tooltip;
+// nothing for one Publora gave no time.
+function WentOut({ publication }: { publication: Publication }) {
+	const at = publication.scheduledAt;
+	if (at === null) return null;
+	return (
+		<Row name="Went out">
+			<Tooltip label={date(at)}>
+				<time dateTime={new Date(at).toISOString()} className="text-body-md text-ink">
+					{ago(at, Date.now())}
+				</time>
+			</Tooltip>
+		</Row>
+	);
+}
+
+// A sent post's first comment, as written; nothing for none.
+function FirstComment({ text }: { text: string | null }) {
+	if (text === null) return null;
+	return (
+		<Section name="First comment">
+			<p dir="auto" className="whitespace-pre-wrap px-2 text-body-md text-ink">
+				{text}
+			</p>
+		</Section>
+	);
+}
+
+// A sent post's tags; nothing for none.
+function SentTags({ tags }: { tags: ContentTag[] }) {
+	if (tags.length === 0) return null;
+	return (
+		<Section name="Tags">
+			<div className="flex flex-wrap items-center gap-1.5 px-2">
+				{tags.map((tag) => (
+					<TagLabel key={tag.id} tag={tag} />
+				))}
+			</div>
+		</Section>
+	);
+}
+
 // Where the post stands, Publora's word in ours, its dot coloured by it: grey while it is
 // written, blue while it waits for its time, ink once out, red once failed.
 //
 //   ● Draft    ● Scheduled    ● Published    ● Failed
-function StatusOf({ draft }: { draft: Draft }) {
-	const status = statusOf(draft.saved);
+function StatusOf({ saved }: { saved: Publication | null }) {
+	const status = statusOf(saved);
 	return (
 		<span className="flex items-center gap-2 text-body-md text-ink">
 			<span aria-hidden="true" className={`size-2 rounded-full ${STATUS_DOTS[status]}`} />
@@ -115,6 +198,26 @@ function GoesOut({ saved }: { saved: Publication | null }) {
 		</Row>
 	);
 }
+
+// How a post that went out did, channel by channel, each linked (results.tsx); nothing before
+// it is out on any (going out, or failed).
+function Results({
+	publication,
+	channels,
+}: {
+	publication: Publication;
+	channels: Loaded<Channel[]>;
+}) {
+	if (!OUT.includes(publication.status)) return null;
+	return (
+		<Section name="Results">
+			<ChannelResults id={publication.id} channels={loadedChannels(channels)} />
+		</Section>
+	);
+}
+
+// Where a post stands once it is out on at least one channel.
+const OUT: PublicationStatus[] = ["published", "partially-published"];
 
 // A one-line property: its name in a fixed column, its value beside it.
 function Row({ name, children }: { name: string; children: ReactNode }) {

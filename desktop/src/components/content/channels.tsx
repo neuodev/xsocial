@@ -1,12 +1,13 @@
 import { Avatar, Button, EmptyState, IconButton, LinkedinIcon, Skeleton } from "@xsocial/ui";
 import { ExternalLink, TriangleAlert } from "lucide-react";
 
-import { api, attempt, type Channel, type Platform } from "@/api";
+import { api, attempt, type Channel, type Metrics, type Platform } from "@/api";
 import { connectionName } from "@/components/common/connection";
 import { Unavailable } from "@/components/common/unavailable";
 import { TileArt } from "@/components/content/art";
+import { followersOf, wordsOf } from "@/components/content/drafts/figures";
 import { BarActions } from "@/components/frame";
-import { count } from "@/format";
+import { compact, count } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 
 // Where the org's channels are connected, reconnected and removed: its Publora account.
@@ -116,10 +117,11 @@ function PlatformIcon({ platform }: { platform: Platform }) {
 	return <LinkedinIcon className="size-3.5 shrink-0 text-mute" />;
 }
 
-// One channel, one dense line: its picture, its name, its handle in grey; at the end, a channel
-// to reconnect says so, and the profile opens from the icon shown as the row is hovered.
+// One channel, one dense line: its picture, its name, its handle in grey; at the end, how many
+// follow it (and on LinkedIn, how many times its posts were shown), a channel to reconnect says
+// so, and the profile opens from the icon shown as the row is hovered.
 //
-//   (JM)  Jane Mock   @jane-mock                               ⚠ Reconnect on Publora   ↗
+//   (JM)  Jane Mock   @jane-mock          1,234 followers · 45.2K impressions   ⚠ Reconnect   ↗
 function ChannelRow({ channel }: { channel: Channel }) {
 	const name = connectionName(channel);
 	return (
@@ -129,10 +131,48 @@ function ChannelRow({ channel }: { channel: Channel }) {
 				<bdi className="max-w-[50%] shrink-0 truncate text-ink">{name}</bdi>
 				<Handle username={channel.username} />
 			</span>
+			<Followers channel={channel} />
 			<Reconnect channel={channel} />
 			<OpenProfile channel={channel} />
 		</li>
 	);
+}
+
+// The platforms Publora counts followers on; the others' rows ask for nothing.
+const MEASURED: Platform[] = ["linkedin", "mastodon", "bluesky"];
+
+// How many follow the channel, and on LinkedIn how many times its posts were shown in all, read
+// from Publora as the row shows (api/src/metrics.rs), quietly: nothing while it loads, or when
+// Publora can't say; every total LinkedIn gives, on hover.
+//
+//   1,234 followers · 45.2K impressions
+function Followers({ channel }: { channel: Channel }) {
+	if (!MEASURED.includes(channel.platform)) return null;
+	return <Counted channel={channel.platformId} />;
+}
+
+function Counted({ channel }: { channel: string }) {
+	const [stats] = useCommand(() => api.channelStats(channel), channel, { quiet: true });
+	if (stats.state !== "ready" || stats.data.followers === null) return null;
+	const { followers, totals } = stats.data;
+	return (
+		<span title={totalsTitle(totals)} className="shrink-0 text-body-sm text-faint tabular-nums">
+			{followersOf(followers)}
+			<Impressions totals={totals} />
+		</span>
+	);
+}
+
+// " · 45.2K impressions", after the followers; nothing where none were counted.
+function Impressions({ totals }: { totals: Metrics | null }) {
+	if (totals === null || totals.impressions === null) return null;
+	return <> · {compact(totals.impressions)} impressions</>;
+}
+
+// Every total of the channel's posts, in words, for the hover; none without totals.
+function totalsTitle(totals: Metrics | null): string | undefined {
+	if (totals === null) return undefined;
+	return `All its posts: ${wordsOf(totals).join(" · ")}`;
 }
 
 // "@jane" in grey after the name; nothing for an account Publora gives no username.

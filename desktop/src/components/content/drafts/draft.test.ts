@@ -15,6 +15,27 @@ import {
 	writtenOf,
 } from "@/components/content/drafts/draft";
 
+// A moment in October 2026, in the computer's time zone, as the lists read them.
+function at(day: number, hour: number): number {
+	return new Date(2026, 9, day, hour).getTime();
+}
+
+// A post as the lists show it, going (or gone) out at `scheduledAt`.
+function listed(id: string, scheduledAt: number | null): Listed {
+	return {
+		id,
+		status: "scheduled",
+		content: id,
+		channels: [],
+		scheduledAt,
+		media: 0,
+		createdAt: 0,
+		updatedAt: 0,
+		ideaId: null,
+		tags: [],
+	};
+}
+
 // A saved draft, "Hi" on LinkedIn, with `changes`.
 function saved(changes: Partial<Publication> = {}): Publication {
 	return {
@@ -147,19 +168,6 @@ describe("a draft", () => {
 	});
 
 	it("groups what is scheduled by the day it goes out", () => {
-		const at = (day: number, hour: number) => new Date(2026, 9, day, hour).getTime();
-		const listed = (id: string, scheduledAt: number | null): Listed => ({
-			id,
-			status: "scheduled",
-			content: id,
-			channels: [],
-			scheduledAt,
-			media: 0,
-			createdAt: 0,
-			updatedAt: 0,
-			ideaId: null,
-			tags: [],
-		});
 		const days = byDay(
 			[
 				listed("a", at(24, 18)),
@@ -177,5 +185,14 @@ describe("a draft", () => {
 			["No time", ["e"]],
 		]);
 		expect(days.at(2)?.label).not.toBe("Tomorrow");
+	});
+
+	it("names the day before as yesterday, the latest first as Published lists them", () => {
+		const days = byDay(
+			[listed("a", at(24, 9)), listed("b", at(23, 13)), listed("c", at(20, 9))],
+			at(24, 15),
+		);
+		expect(days.map((day) => day.label).slice(0, 2)).toEqual(["Today", "Yesterday"]);
+		expect(days.at(2)?.label).not.toBe("Yesterday");
 	});
 });

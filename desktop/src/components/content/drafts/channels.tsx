@@ -10,6 +10,12 @@ import type { Loaded } from "@/hooks/command";
 // Where the org's channels are connected: its Publora account.
 const PUBLORA = "https://app.publora.com";
 
+// The channels to show posts by: none until they load, or if they failed (their toast says why).
+export function loadedChannels(channels: Loaded<Channel[]>): Channel[] {
+	if (channels.state !== "ready") return [];
+	return channels.data;
+}
+
 // Where a draft goes, in the draft's properties, as Linear lists a label picker: each of the
 // org's channels one row, its picture, name and platform, pressed to pick it or leave it out, a
 // check at its end once picked. One left out stays quiet (its picture greyed) until hovered. One

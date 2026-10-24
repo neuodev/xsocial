@@ -5,6 +5,7 @@ import { useState } from "react";
 import { api, type Channel, type Listed } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { CardsArt } from "@/components/content/drafts/art";
+import { loadedChannels } from "@/components/content/drafts/channels";
 import { Composer, type Opening, openNew, openSaved } from "@/components/content/drafts/composer";
 import { EMPTY_SEED } from "@/components/content/drafts/draft";
 import { changedOf, DraftRow } from "@/components/content/drafts/row";
@@ -68,13 +69,6 @@ function NewDraft({ onNew }: { onNew: () => void }) {
 			New draft
 		</Button>
 	);
-}
-
-// The channels to show the drafts by: none until they load, or if they failed (their toast says
-// why).
-function loadedChannels(channels: Loaded<Channel[]>): Channel[] {
-	if (channels.state !== "ready") return [];
-	return channels.data;
 }
 
 // The drafts loaded so far, the next page asked for as the list scrolls near its end; its shape

@@ -90,6 +90,17 @@ export function count(value: number): string {
 	return countFormat.format(value);
 }
 
+const compactFormat = new Intl.NumberFormat(undefined, {
+	notation: "compact",
+	maximumFractionDigits: 1,
+});
+
+// A count short enough for a row, Linear's: 36 -> "36", 1240 -> "1.2K", 45230 -> "45.2K",
+// 2100000 -> "2.1M".
+export function compact(value: number): string {
+	return compactFormat.format(value);
+}
+
 // US dollars to the cent: 2.481 -> "$2.48", 0 -> "$0.00".
 export function dollars(value: number): string {
 	return `$${value.toFixed(2)}`;

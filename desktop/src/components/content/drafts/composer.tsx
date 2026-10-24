@@ -9,16 +9,18 @@ import {
 	type Platform,
 	type Problem,
 	type Publication,
+	type PublicationStatus,
 } from "@/api";
 import { connectionName } from "@/components/common/connection";
 import { Unavailable } from "@/components/common/unavailable";
 import { byPlatform, PLATFORM_NAMES } from "@/components/content/channels";
 import { type Checking, useChecking } from "@/components/content/drafts/checking";
-import { askedOf, EMPTY_SEED, linesOf, type Seed } from "@/components/content/drafts/draft";
+import { askedOf, EMPTY_SEED, type Seed, titleOf } from "@/components/content/drafts/draft";
 import { Preview, type Previewed } from "@/components/content/drafts/preview";
 import { Properties } from "@/components/content/drafts/properties";
 import { type Draft, useDraft } from "@/components/content/drafts/saving";
 import { SendActions } from "@/components/content/drafts/sending";
+import { Sent } from "@/components/content/drafts/sent";
 import { useShown } from "@/components/content/drafts/shown";
 import { library } from "@/components/content/library";
 import { FileDrop } from "@/components/content/refs/drop";
@@ -80,15 +82,26 @@ function Saved({ id, onBack }: { id: string; onBack: () => void }) {
 	const [publication] = useCommand(() => api.publication(id), id);
 	const [first, setFirst] = useState<Publication | null>(null);
 
-	// The first answer kept, and the writer shown from it from then on.
+	// The first answer kept, and the page shown from it from then on.
 	if (first === null && publication.state === "ready") {
 		setFirst(publication.data);
-		return <Writer start={publication.data} seed={EMPTY_SEED} onBack={onBack} />;
+		return <Opened publication={publication.data} onBack={onBack} />;
 	}
-	if (first !== null) return <Writer start={first} seed={EMPTY_SEED} onBack={onBack} />;
+	if (first !== null) return <Opened publication={first} onBack={onBack} />;
 	if (publication.state === "failed") return <Missing onBack={onBack} />;
 	return <Loading onBack={onBack} />;
 }
+
+// A saved post's page by where it stands: the writer while it can change (a draft, or one
+// waiting for its time); else, out, going out or failed, read-only (sent.tsx).
+function Opened({ publication, onBack }: { publication: Publication; onBack: () => void }) {
+	if (!EDITABLE.includes(publication.status))
+		return <Sent publication={publication} onBack={onBack} />;
+	return <Writer start={publication} seed={EMPTY_SEED} onBack={onBack} />;
+}
+
+// Where a post stands while Publora takes changes to it.
+const EDITABLE: PublicationStatus[] = ["draft", "scheduled"];
 
 // The draft being written, from what is saved (`start`; null for a new one) or its seed.
 function Writer({
@@ -310,13 +323,6 @@ function Delete({ draft, onBack }: { draft: Draft; onBack: () => void }) {
 function mediaOf(saved: Publication | null): string[] {
 	if (saved === null) return [];
 	return saved.media.map((medium) => medium.id);
-}
-
-// The draft's name in the bar: its first line, or "Untitled" before any.
-function titleOf(content: string): string {
-	const { title } = linesOf(content);
-	if (title === "") return "Untitled";
-	return title;
 }
 
 // The tags to pick from: none until they load, or if they failed (their toast says why).

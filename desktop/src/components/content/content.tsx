@@ -1,5 +1,6 @@
 import { Channels } from "@/components/content/channels";
 import { Drafts } from "@/components/content/drafts/drafts";
+import { Published } from "@/components/content/drafts/published";
 import { Scheduled } from "@/components/content/drafts/scheduled";
 import { Ideas } from "@/components/content/ideas";
 import { Refs } from "@/components/content/refs/refs";
@@ -13,6 +14,7 @@ import type { ContentPage } from "@/components/navigation";
 //   Drafts    its posts being written, drafts in its Publora, a list across the panel, each
 //             written on a page of its own
 //   Scheduled what waits to go out, soonest first, by day, each opening on its page
+//   Published what went out, the latest first, by day, with how each did
 //   Refs      the posts, links, quotes and images saved to learn from for one's own, a list
 //             across the panel (a list view)
 //   Channels  the accounts connected to the org's Publora, which its posts go out on, a list
@@ -22,6 +24,7 @@ export function Content({ page }: { page: ContentPage }) {
 	if (page === "ideas") return <Ideas />;
 	if (page === "drafts") return <Drafts />;
 	if (page === "scheduled") return <Scheduled />;
+	if (page === "published") return <Published />;
 	if (page === "refs") return <Refs />;
 	if (page === "strategy") return <StrategyPage />;
 	return <Channels />;

@@ -247,12 +247,20 @@ export function linesOf(content: string): { title: string; rest: string } {
 	return { title, rest: lines.slice(1).join(" ") };
 }
 
-// The days posts go out on, in the order given (soonest first, as Scheduled lists them), each
-// with its posts: "Today", "Tomorrow", else the day ("Tue, Oct 27"); a post with no time under
-// "No time".
+// A post's name in the bar: its first line, or "Untitled" before any.
+export function titleOf(content: string): string {
+	const { title } = linesOf(content);
+	if (title === "") return "Untitled";
+	return title;
+}
+
+// The days posts go (or went) out on, in the order given (soonest first, as Scheduled lists
+// them; the latest first, as Published does), each with its posts: "Today", "Tomorrow",
+// "Yesterday", else the day ("Tue, Oct 27"); a post with no time under "No time".
 //
 //   now Sat 24 Oct, 15:00; posts at 24 Oct 18:00, 25 Oct 9:00, 25 Oct 13:00, 27 Oct 9:00 →
 //   Today (1) · Tomorrow (2) · Tue, Oct 27 (1)
+//   posts out at 24 Oct 9:00, 23 Oct 13:00, 20 Oct 9:00 → Today (1) · Yesterday (1) · Tue, Oct 20 (1)
 export type Day = { key: string; label: string; items: Listed[] };
 
 const dayName = new Intl.DateTimeFormat(undefined, {
@@ -279,12 +287,15 @@ function dayKey(at: number | null): string {
 	return `${moment.getFullYear()}-${moment.getMonth() + 1}-${moment.getDate()}`;
 }
 
-// A day's name from `now`: "Today", "Tomorrow", else "Tue, Oct 27"; "No time" for none.
+// A day's name from `now`: "Today", "Tomorrow", "Yesterday", else "Tue, Oct 27"; "No time" for
+// none.
 function dayLabel(at: number | null, now: number): string {
 	if (at === null) return "No time";
 	const today = new Date(now);
 	const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+	const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
 	if (dayKey(at) === dayKey(now)) return "Today";
 	if (dayKey(at) === dayKey(tomorrow.getTime())) return "Tomorrow";
+	if (dayKey(at) === dayKey(yesterday.getTime())) return "Yesterday";
 	return dayName.format(at);
 }
