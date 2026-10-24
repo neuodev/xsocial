@@ -8,12 +8,13 @@ import { SOURCE } from "@/components/agent/source";
 import { Analytics } from "@/components/analytics/analytics";
 import { Content } from "@/components/content/content";
 import { Activity } from "@/components/feed/feed";
-import { Header, type Tab } from "@/components/header";
+import { Frame } from "@/components/frame";
 import { Leads } from "@/components/leads/leads";
 import { current, orgOf } from "@/components/org/org";
 import { Runs } from "@/components/runs/runs";
 import { Schedules } from "@/components/schedules/schedules";
 import { Settings } from "@/components/settings/settings";
+import { Sidebar, TAB_LABELS, type Tab } from "@/components/sidebar";
 import { AdvancedContext } from "@/hooks/advanced";
 import { type Loaded, useCommand } from "@/hooks/command";
 
@@ -69,9 +70,10 @@ function BackedUp({
 	return <Workspace account={account} onAccountRetry={onAccountRetry} />;
 }
 
-// The app: the header over the screen picked in it, and the Xsocial agent's panel, which any
-// screen can open (`useAgent`, @xsocial/ui). Where the monitor stands is loaded once here, since
-// the header and several screens show it.
+// The app, Linear-style: the sidebar, and beside it the screen picked in it, in its panel
+// (frame.tsx); and the Xsocial agent's panel, which any screen can open (`useAgent`,
+// @xsocial/ui). The window itself never scrolls; the screen does, in its panel. Where the monitor
+// stands is loaded once here, since the sidebar and several screens show it.
 function Workspace({
 	account,
 	onAccountRetry,
@@ -87,16 +89,18 @@ function Workspace({
 	return (
 		<AgentContext.Provider value={ask}>
 			<AdvancedContext.Provider value={advanced(status)}>
-				<div className="min-h-screen">
-					<Header tab={tab} onTab={setTab} status={status} account={account} />
-					<Screen
-						tab={tab}
-						status={status}
-						account={account}
-						onTab={setTab}
-						onSettingsChanged={reloadStatus}
-						onAccountRetry={onAccountRetry}
-					/>
+				<div className="flex h-screen overflow-hidden bg-canvas">
+					<Sidebar tab={tab} onTab={setTab} status={status} account={account} />
+					<Frame title={TAB_LABELS[tab]} screen={tab}>
+						<Screen
+							tab={tab}
+							status={status}
+							account={account}
+							onTab={setTab}
+							onSettingsChanged={reloadStatus}
+							onAccountRetry={onAccountRetry}
+						/>
+					</Frame>
 					<AgentPanel source={SOURCE} state={agent} onChange={setAgent} />
 				</div>
 			</AdvancedContext.Provider>

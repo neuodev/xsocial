@@ -1,5 +1,6 @@
 import { Menu as Base } from "@base-ui/react/menu";
 import { Check, ChevronDown } from "lucide-react";
+import type { ReactNode } from "react";
 
 import type { Option } from "@/select";
 
@@ -18,7 +19,18 @@ type Props = {
 	// What the pill says while no option is chosen, e.g. "Assign to…" for a menu that does
 	// something with what is picked rather than show a setting.
 	placeholder?: string;
+	// How its trigger looks: a `pill`, as wide as what it names, its list opening under its end;
+	// or a `row`, as wide as where it sits, like a sidebar's rows (its hover filling it), the
+	// chevron right after the name, Linear-style, and its list as wide as it, above or below.
+	//
+	//   pill  (Acme ▾)
+	//   row   [A] Acme ▾
+	look?: Look;
+	// What shows before the name, in a row: an org's mark, in line with the sidebar's icons.
+	icon?: ReactNode;
 };
+
+type Look = "pill" | "row";
 
 // A ghost pill naming the chosen option that opens a floating list to pick one other, with a
 // check on the chosen one, and any `actions` below a hairline:
@@ -42,6 +54,8 @@ export function Menu({
 	actions = [],
 	disabled = false,
 	placeholder,
+	look = "pill",
+	icon,
 }: Props) {
 	const chosen = options.find((option) => option.value === value);
 	// Base UI hands back the picked value untyped; it is always one of the options' own.
@@ -51,15 +65,16 @@ export function Menu({
 	}
 	return (
 		<Base.Root>
-			<Base.Trigger aria-label={label} disabled={disabled} className={trigger}>
-				<span dir="auto" className="truncate">
+			<Base.Trigger aria-label={label} disabled={disabled} className={TRIGGERS[look]}>
+				{icon}
+				<span dir="auto" className="min-w-0 truncate text-start">
 					{chosen?.label ?? placeholder}
 				</span>
 				<ChevronDown className="size-4 shrink-0 text-mute" aria-hidden />
 			</Base.Trigger>
 			<Base.Portal>
-				<Base.Positioner align="end" sideOffset={4} className="z-50 outline-none">
-					<Base.Popup className={popup}>
+				<Base.Positioner align={ALIGNS[look]} sideOffset={4} className="z-50 outline-none">
+					<Base.Popup className={`${popup} ${POPUPS[look]}`}>
 						<Base.RadioGroup value={value} onValueChange={pick}>
 							{options.map((option) => (
 								<OptionItem key={option.value} option={option} />
@@ -74,10 +89,23 @@ export function Menu({
 }
 
 const trigger =
-	"flex h-8 max-w-56 cursor-pointer items-center gap-1.5 rounded-full border border-hairline bg-canvas-elevated ps-4 pe-3 text-button-md text-ink transition-colors enabled:hover:bg-hairline-soft disabled:cursor-default disabled:text-faint data-popup-open:bg-hairline-soft focus-visible:outline-2 focus-visible:outline-link";
+	"flex h-8 cursor-pointer items-center transition-colors enabled:hover:bg-hairline-soft disabled:cursor-default disabled:text-faint data-popup-open:bg-hairline-soft focus-visible:outline-2 focus-visible:outline-link";
+
+const TRIGGERS: Record<Look, string> = {
+	pill: `${trigger} max-w-56 gap-1.5 rounded-full border border-hairline bg-canvas-elevated ps-4 pe-3 text-button-md text-ink`,
+	row: `${trigger} w-full gap-2 rounded-sm px-2 text-label-sm text-ink`,
+};
+
+const ALIGNS: Record<Look, "start" | "end"> = { pill: "end", row: "start" };
 
 const popup =
-	"flex min-w-48 flex-col rounded-md border border-hairline bg-canvas-elevated p-1 text-body-md text-ink shadow-[0_2px_2px_rgba(0,0,0,0.04),0_8px_16px_-4px_rgba(0,0,0,0.08)] outline-none";
+	"flex flex-col rounded-md border border-hairline bg-canvas-elevated p-1 text-body-md text-ink shadow-[0_2px_2px_rgba(0,0,0,0.04),0_8px_16px_-4px_rgba(0,0,0,0.08)] outline-none";
+
+// The list's width: at least 12rem under a pill; a row's own width (Base UI's `--anchor-width`).
+const POPUPS: Record<Look, string> = {
+	pill: "min-w-48",
+	row: "w-(--anchor-width)",
+};
 
 // A fixed first column for the check mark, so labels line up whether or not it shows.
 const item =

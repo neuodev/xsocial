@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
 
-// A screen's frame: a tight heading, under a Geist Mono eyebrow when given, over its content,
-// centred at a readable width.
+// A screen's page: a tight heading, under a Geist Mono eyebrow when given, over its content,
+// centred at a readable width: 56rem (896px), wide enough that a chart or a list of rows uses a
+// wide panel, narrow enough that a line of text stays easy to read. Not the window's `main`: the
+// app's panel that holds it is.
 export function Page({
 	eyebrow,
 	title,
@@ -12,11 +14,11 @@ export function Page({
 	children: ReactNode;
 }) {
 	return (
-		<main className="mx-auto w-full max-w-3xl px-6 py-10">
+		<div className="mx-auto w-full max-w-4xl px-6 py-10">
 			<Eyebrow eyebrow={eyebrow} />
 			<h1 className="text-heading-lg text-ink">{title}</h1>
 			<div className="mt-8 flex flex-col gap-4">{children}</div>
-		</main>
+		</div>
 	);
 }
 

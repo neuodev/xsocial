@@ -1,5 +1,15 @@
 import { Button, Logo, Tooltip } from "@xsocial/ui";
-import { RefreshCw } from "lucide-react";
+import {
+	CalendarClock,
+	ChartNoAxesColumn,
+	History,
+	Inbox,
+	type LucideIcon,
+	RefreshCw,
+	Settings,
+	SquarePen,
+	Users,
+} from "lucide-react";
 import { useState } from "react";
 
 import { type AccountStanding, api, attempt, type Status } from "@/api";
@@ -17,7 +27,10 @@ export const TABS = [
 ] as const;
 export type Tab = (typeof TABS)[number];
 
-const TAB_LABELS: Record<Tab, string> = {
+// The screens listed at the sidebar's top, in order; Settings sits apart, at its foot.
+const SCREENS = TABS.filter((tab) => tab !== "settings");
+
+export const TAB_LABELS: Record<Tab, string> = {
 	activity: "Activity",
 	schedules: "Schedules",
 	leads: "Leads",
@@ -27,10 +40,33 @@ const TAB_LABELS: Record<Tab, string> = {
 	settings: "Settings",
 };
 
-// The nav bar: the wordmark, the screens with their counts, and at its end the org this device
-// works in and an update waiting to install. Where the monitor stands, and Run now, are on the
+const TAB_ICONS: Record<Tab, LucideIcon> = {
+	activity: Inbox,
+	schedules: CalendarClock,
+	leads: Users,
+	content: SquarePen,
+	runs: History,
+	analytics: ChartNoAxesColumn,
+	settings: Settings,
+};
+
+// The window's sidebar, Linear-style, flat on the canvas beside the screen's panel (frame.tsx):
+// the wordmark, the screens with their counts, and at its foot Settings, an update waiting to
+// install, and the org this device works in. Where the monitor stands, and Run now, are on the
 // Runs screen.
-export function Header({
+//
+//   ✕ Xsocial
+//   ▢ Activity        3
+//   ▢ Schedules       1
+//   ▢ Leads          12
+//   ▢ Content
+//   ▢ Runs
+//   ▢ Analytics
+//
+//   ▢ Settings
+//   (↻ Update to 1.7.0)
+//   (Acme ▾)
+export function Sidebar({
 	tab,
 	onTab,
 	status,
@@ -42,10 +78,12 @@ export function Header({
 	account: AccountStanding;
 }) {
 	return (
-		<header className="sticky top-0 z-10 flex items-center gap-6 border-hairline border-b bg-canvas px-6 py-3">
-			<Logo />
-			<nav className="flex gap-1">
-				{TABS.map((item) => (
+		<aside className="flex w-56 shrink-0 flex-col gap-4 px-3 pt-2 pb-3">
+			<div className="flex h-12 items-center px-2">
+				<Logo />
+			</div>
+			<nav aria-label="Screens" className="flex flex-col gap-px">
+				{SCREENS.map((item) => (
 					<TabLink
 						key={item}
 						tab={item}
@@ -55,16 +93,17 @@ export function Header({
 					/>
 				))}
 			</nav>
-			<div className="ms-auto flex items-center gap-2">
-				<OrgSwitcher account={account} />
+			<div className="mt-auto flex flex-col gap-2">
+				<TabLink tab="settings" active={tab === "settings"} count={null} onTab={onTab} />
 				<UpdateNow status={status} />
+				<OrgSwitcher account={account} />
 			</div>
-		</header>
+		</aside>
 	);
 }
 
-// "↻ Update to 1.7.0" at the end of the bar while a newer version is downloaded and waiting:
-// it installs itself when Xsocial is idle (src-tauri/src/updates.rs), and this restarts into it
+// "↻ Update to 1.7.0" at the sidebar's foot while a newer version is downloaded and waiting: it
+// installs itself when Xsocial is idle (src-tauri/src/updates.rs), and this restarts into it
 // now. "Updating…" while it installs. Nothing otherwise.
 function UpdateNow({ status }: { status: Loaded<Status> }) {
 	const [asked, setAsked] = useState(false);
@@ -86,7 +125,7 @@ function UpdateNow({ status }: { status: Loaded<Status> }) {
 				variant="primary"
 				disabled={installing}
 				onClick={install}
-				className="ms-auto flex items-center gap-1.5"
+				className="flex items-center justify-center gap-1.5"
 			>
 				<RefreshCw aria-hidden="true" className="size-4" />
 				<UpdateLabel installing={installing} version={update.version} />
@@ -124,6 +163,7 @@ function tabCount(tab: Tab, status: Loaded<Status>): TabCount | null {
 	return null;
 }
 
+// One screen's row: its icon, its name, and its count at the end.
 function TabLink({
 	tab,
 	active,
@@ -138,14 +178,16 @@ function TabLink({
 	// Selected one grey step darker than hovered, so the two never look alike.
 	const color = active ? "bg-hairline text-ink" : "text-body hover:bg-hairline-soft hover:text-ink";
 	const current = active ? "page" : undefined;
+	const Icon = TAB_ICONS[tab];
 	return (
 		<button
 			type="button"
 			aria-current={current}
-			className={`flex cursor-pointer items-center gap-2 rounded-full px-3 py-2 text-body-md transition-colors ${color}`}
+			className={`flex h-8 cursor-pointer items-center gap-2 rounded-sm px-2 text-label-sm transition-colors ${color}`}
 			onClick={() => onTab(tab)}
 		>
-			{TAB_LABELS[tab]}
+			<Icon aria-hidden="true" className="size-4 shrink-0" />
+			<span className="min-w-0 flex-1 truncate text-start">{TAB_LABELS[tab]}</span>
 			<Count count={count} />
 		</button>
 	);
@@ -153,7 +195,7 @@ function TabLink({
 
 // "12", or "99+" past 99, read to screen readers as "12 new". On the accent blue DESIGN.md keeps
 // for what is active when it calls for the user (something new, something to review); otherwise
-// on the soft grey, as a plain total or a zero.
+// plain, in the muted grey, as a total or a zero, Linear-style.
 //
 // | tab       | value | looks |
 // | --------- | ----- | ----- |
@@ -163,8 +205,7 @@ function TabLink({
 function Count({ count }: { count: TabCount | null }) {
 	if (count === null) return null;
 	const shown = count.value > 99 ? "99+" : String(count.value);
-	const colors =
-		count.calls && count.value > 0 ? "bg-link text-white" : "bg-hairline-soft text-mute";
+	const colors = count.calls && count.value > 0 ? "bg-link text-white" : "text-mute";
 	return (
 		<span className={`min-w-5 rounded-full px-1.5 text-center text-eyebrow ${colors}`}>
 			{shown}

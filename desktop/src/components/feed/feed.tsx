@@ -7,8 +7,8 @@ import { ActivityCard } from "@/components/feed/activity";
 import { Filters, feedKind, type Narrowed } from "@/components/feed/filters";
 import { Review, Snoozed } from "@/components/feed/review";
 import { Writing } from "@/components/feed/writing";
-import type { Tab } from "@/components/header";
 import { Answer } from "@/components/proposals/answer";
+import type { Tab } from "@/components/sidebar";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { usePages } from "@/hooks/pages";
 

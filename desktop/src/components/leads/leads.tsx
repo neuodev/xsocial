@@ -29,6 +29,7 @@ import {
 import { LeadProfile } from "@/components/profile/profile";
 import { count, date, leadLabel, plural } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
+import { useFrame } from "@/hooks/frame";
 import { type Pages, usePages } from "@/hooks/pages";
 import { useSettled } from "@/hooks/settled";
 
@@ -70,14 +71,16 @@ export function Leads({ org }: { org: Org | null }) {
 		(lead) => lead.id,
 	);
 	const [counts] = useCommand(() => api.countLeads(search), search);
+	const { scroller } = useFrame();
 
-	// A profile opens at its top; the list comes back where it was left.
+	// A profile opens at its top; the list comes back where it was left. The screen scrolls in
+	// its panel, not the window (frame.tsx).
 	useEffect(() => {
-		window.scrollTo(0, opened === null ? returnTo.current : 0);
-	}, [opened]);
+		scroller?.scrollTo(0, opened === null ? returnTo.current : 0);
+	}, [opened, scroller]);
 
 	function open(leadId: string) {
-		returnTo.current = window.scrollY;
+		if (scroller !== null) returnTo.current = scroller.scrollTop;
 		setOpened(leadId);
 	}
 

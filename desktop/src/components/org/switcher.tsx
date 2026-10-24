@@ -5,10 +5,10 @@ import { type AccountStanding, api, attempt } from "@/api";
 import { JoinOrCreate } from "@/components/org/join";
 import { current } from "@/components/org/org";
 
-// The org this device works in, at the end of the top bar, opening the user's orgs to switch to
+// The org this device works in, a row at the sidebar's foot, opening the user's orgs to switch to
 // another, and a dialog to join or create one (join.tsx):
 //
-//   (Acme ▾)
+//   [A] Acme ▾
 //   ✓ Acme
 //     Neuodev
 //   ──────────
@@ -25,6 +25,8 @@ export function OrgSwitcher({ account }: { account: AccountStanding }) {
 		<>
 			<Menu
 				aria-label="Org"
+				look="row"
+				icon={<OrgMark name={org.name} />}
 				value={org.id}
 				options={options}
 				onChange={(id) => attempt(() => api.switchOrg(id))}
@@ -40,5 +42,21 @@ export function OrgSwitcher({ account }: { account: AccountStanding }) {
 				<JoinOrCreate onDone={() => setJoining(false)} />
 			</Dialog>
 		</>
+	);
+}
+
+// The org's mark, Linear-style: its first letter on a small ink square, "[A]" for Acme, centred
+// on the sidebar's icon column (a step bigger than its 16px icons, so the letter reads).
+// Decorative: the org's name follows it.
+function OrgMark({ name }: { name: string }) {
+	const letter = Array.from(name.trim()).at(0);
+	if (letter === undefined) return null;
+	return (
+		<span
+			aria-hidden="true"
+			className="-ms-0.5 flex size-5 shrink-0 items-center justify-center rounded-sm bg-primary text-eyebrow text-on-primary"
+		>
+			{letter.toUpperCase()}
+		</span>
 	);
 }
