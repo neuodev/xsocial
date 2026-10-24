@@ -1383,6 +1383,13 @@ export const api = {
 	removePublicationMedium: (medium: { id: string; mediaId: string }) =>
 		call(PublicationSchema, "remove_publication_medium", medium),
 	checkPublication: (asked: ToCheck) => call(CheckedSchema, "check_publication", { asked }),
+	// Schedules a publication at `at` (milliseconds), or reschedules it; refused for a time past.
+	schedulePublication: (scheduling: { id: string; at: number }) =>
+		call(PublicationSchema, "schedule_publication", scheduling),
+	// Sends a publication now; it answers as Publora has it then, going out or out.
+	publishNow: (id: string) => call(PublicationSchema, "publish_now", { id }),
+	// Takes a scheduled publication back to a draft.
+	unschedulePublication: (id: string) => call(PublicationSchema, "unschedule_publication", { id }),
 	// A page of the org's refs, the latest saved first, for `usePages`.
 	refs: async (filter: RefFilter, from: string | null) => {
 		const page = await call(RefPageSchema, "refs", { filter, from });

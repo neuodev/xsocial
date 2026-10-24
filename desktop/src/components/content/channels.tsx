@@ -1,9 +1,10 @@
-import { Avatar, Button, IconButton, LinkedinIcon, Skeleton } from "@xsocial/ui";
-import { ExternalLink, RadioTower, TriangleAlert } from "lucide-react";
+import { Avatar, Button, EmptyState, IconButton, LinkedinIcon, Skeleton } from "@xsocial/ui";
+import { ExternalLink, TriangleAlert } from "lucide-react";
 
 import { api, attempt, type Channel, type Platform } from "@/api";
 import { connectionName } from "@/components/common/connection";
 import { Unavailable } from "@/components/common/unavailable";
+import { TileArt } from "@/components/content/art";
 import { BarActions } from "@/components/frame";
 import { count } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
@@ -45,7 +46,7 @@ export const PLATFORM_NAMES: Record<Platform, string> = {
 export function Channels() {
 	const [channels] = useCommand(api.channels);
 	return (
-		<div className="flex flex-col">
+		<div className="flex min-h-full flex-col">
 			<BarActions>
 				<IconButton
 					label="Manage on Publora"
@@ -172,27 +173,32 @@ function OpenProfile({ channel }: { channel: Channel }) {
 	);
 }
 
-// No channel yet: where they come from, and the way there.
+// No channel yet, as Linear shows an empty screen: the app tile, where channels come from, and
+// the way there.
 //
-//              📡
-//         No channels yet
-//   Connect your LinkedIn, X and other accounts…
-//          (Open Publora)
+//   ╭──╮
+//   │◉ │┐
+//   ╰──╯
+//   No channels yet
+//   Connect your LinkedIn, X and other accounts in your org's Publora account…
+//   (↗ Connect on Publora)
 function Empty() {
 	return (
-		<div className="flex flex-col items-center gap-1 px-6 py-14 text-center">
-			<RadioTower aria-hidden="true" className="mb-2 size-5 text-faint" />
-			<p className="text-label-sm text-ink">No channels yet</p>
-			<p className="max-w-sm text-body-sm text-mute">
-				Connect your LinkedIn, X and other accounts in your org's Publora account. They show here,
-				ready for your posts.
-			</p>
-			<div className="mt-3">
-				<Button variant="ghost" onClick={() => attempt(() => api.openLink(PUBLORA))}>
-					Open Publora
+		<EmptyState
+			art={<TileArt />}
+			title="No channels yet"
+			text="Connect your LinkedIn, X and other accounts in your org's Publora account. They show here, ready for your posts."
+			action={
+				<Button
+					variant="primary"
+					onClick={() => attempt(() => api.openLink(PUBLORA))}
+					className="flex items-center gap-1.5"
+				>
+					<ExternalLink aria-hidden="true" className="size-4" />
+					Connect on Publora
 				</Button>
-			</div>
-		</div>
+			}
+		/>
 	);
 }
 

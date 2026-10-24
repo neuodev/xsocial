@@ -1,7 +1,7 @@
 import { GrowingText } from "@xsocial/ui";
 import type { ReactNode } from "react";
 
-import type { Channel, ContentTag } from "@/api";
+import type { Channel, ContentTag, Publication, PublicationStatus } from "@/api";
 import { ChannelPicker } from "@/components/content/drafts/channels";
 import { Files } from "@/components/content/drafts/files";
 import type { Draft } from "@/components/content/drafts/saving";
@@ -11,7 +11,7 @@ import type { Loaded } from "@/hooks/command";
 // A draft's properties, in a column along the page's right edge, as a blog editor lays out a
 // post's: each under its name, small and grey, written where it shows and saved with the draft.
 //
-//   Status          ● Draft
+//   Status          ● Draft      (● Scheduled, ● Published, as it goes)
 //
 //   Channels
 //   (JM) Jane Mock   LinkedIn  ✓
@@ -44,10 +44,7 @@ export function Properties({
 			<div className="sticky top-0 flex flex-col gap-7 px-4 py-6">
 				<div className="flex h-8 items-center gap-2 px-2">
 					<span className="w-24 shrink-0 text-body-sm text-mute">Status</span>
-					<span className="flex items-center gap-2 text-body-md text-ink">
-						<span aria-hidden="true" className="size-2 rounded-full bg-mute" />
-						Draft
-					</span>
+					<StatusOf draft={draft} />
 				</div>
 				<Section name="Channels">
 					<ChannelPicker
@@ -82,6 +79,46 @@ export function Properties({
 		</aside>
 	);
 }
+
+// Where the post stands, Publora's word in ours, its dot coloured by it: grey while it is
+// written, blue while it waits for its time, ink once out, red once failed.
+//
+//   ● Draft    ● Scheduled    ● Published    ● Failed
+function StatusOf({ draft }: { draft: Draft }) {
+	const status = statusOf(draft.saved);
+	return (
+		<span className="flex items-center gap-2 text-body-md text-ink">
+			<span aria-hidden="true" className={`size-2 rounded-full ${STATUS_DOTS[status]}`} />
+			{STATUS_NAMES[status]}
+		</span>
+	);
+}
+
+// A post not made yet is a draft too.
+function statusOf(saved: Publication | null): PublicationStatus {
+	if (saved === null) return "draft";
+	return saved.status;
+}
+
+const STATUS_NAMES: Record<PublicationStatus, string> = {
+	draft: "Draft",
+	scheduled: "Scheduled",
+	pending: "Going out",
+	processing: "Going out",
+	published: "Published",
+	"partially-published": "Partly published",
+	failed: "Failed",
+};
+
+const STATUS_DOTS: Record<PublicationStatus, string> = {
+	draft: "bg-mute",
+	scheduled: "bg-link",
+	pending: "bg-link",
+	processing: "bg-link",
+	published: "bg-ink",
+	"partially-published": "bg-warning",
+	failed: "bg-error",
+};
 
 // One property under its name.
 function Section({ name, children }: { name: string; children: ReactNode }) {

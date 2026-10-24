@@ -5,7 +5,7 @@ import type { Channel, Listed } from "@/api";
 import { connectionName } from "@/components/common/connection";
 import { linesOf } from "@/components/content/drafts/draft";
 import { TagLabel } from "@/components/content/tags";
-import { date, shortDate } from "@/format";
+import { clock, date, shortDate } from "@/format";
 
 // How many channels' pictures a row shows before "+2".
 const SHOWN_CHANNELS = 3;
@@ -17,15 +17,19 @@ const SHOWN_CHANNELS = 3;
 //
 // Where it goes (its channels' pictures, overlapping, "+2" past three), its first line then the
 // rest in grey, a bulb when it was drafted from an idea, how many files it carries, its tags, and
-// the day it was last changed.
+// its moment: for a draft, the day it was last changed ("Oct 24"); for one scheduled, the time
+// it goes out ("9:00 AM"), under its day's header.
 export function DraftRow({
 	draft,
 	channels,
+	moment,
 	onOpen,
 }: {
 	draft: Listed;
 	// The org's channels, to show the draft's by; none while they load.
 	channels: Channel[];
+	// The moment at its end: when, what it shows, and what it is, on hover.
+	moment: Moment;
 	onOpen: () => void;
 }) {
 	const { title, rest } = linesOf(draft.content);
@@ -51,15 +55,39 @@ export function DraftRow({
 					))}
 				</span>
 				<time
-					dateTime={new Date(draft.updatedAt).toISOString()}
-					title={`Last changed ${date(draft.updatedAt)}`}
-					className="w-14 shrink-0 text-end text-body-sm text-faint tabular-nums"
+					dateTime={new Date(moment.at).toISOString()}
+					title={moment.title}
+					className="w-16 shrink-0 text-end text-body-sm text-faint tabular-nums"
 				>
-					{shortDate(draft.updatedAt)}
+					{moment.says}
 				</time>
 			</button>
 		</li>
 	);
+}
+
+// A row's moment: when, what the row shows of it, and what it is, in full, on hover.
+export type Moment = { at: number; says: string; title: string };
+
+// A draft's moment: the day it was last changed. "Oct 24"; on hover, "Last changed Oct 24, 2026,
+// 3:20 PM".
+export function changedOf(draft: Listed): Moment {
+	return {
+		at: draft.updatedAt,
+		says: shortDate(draft.updatedAt),
+		title: `Last changed ${date(draft.updatedAt)}`,
+	};
+}
+
+// A scheduled post's moment: the time it goes out, "9:00 AM"; on hover, "Goes out Oct 27, 2026,
+// 9:00 AM". A draft with no time shows when it last changed instead.
+export function goesOutOf(draft: Listed): Moment {
+	if (draft.scheduledAt === null) return changedOf(draft);
+	return {
+		at: draft.scheduledAt,
+		says: clock(draft.scheduledAt),
+		title: `Goes out ${date(draft.scheduledAt)}`,
+	};
 }
 
 // Its first line, in ink; "Empty draft", faint, for one with no words yet.

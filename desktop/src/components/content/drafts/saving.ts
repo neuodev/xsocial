@@ -25,7 +25,8 @@ import { useAutosave } from "@/hooks/autosave";
 //   "Hi!" written               → update_publication on p1: { content: "Hi!" }
 //
 // Before there is some text and a channel nothing is made: files added wait (`waiting`), and go
-// in with the draft when it is made. A failure is a toast; the queue goes on.
+// in with the draft when it is made. Sending it (`send`: scheduled, out now, back to a draft)
+// waits its turn too, after what is written is saved. A failure is a toast; the queue goes on.
 export function useDraft({ start, seed }: { start: Publication | null; seed: Seed }) {
 	const [saved, setSaved] = useState(start);
 	const [written, setWritten] = useState(() => writtenOf(start, seed));
@@ -158,6 +159,22 @@ export function useDraft({ start, seed }: { start: Publication | null; seed: See
 		return deleted;
 	}
 
+	// Sends it as `sending` says: scheduled at a moment, out now, or back to a draft. What is
+	// written goes first, in its turn, so what goes out is what the page shows, not what was
+	// saved before the last pause. Whether it went (a refusal is a toast: a time passed, a limit
+	// broken).
+	function send(sending: Sending): Promise<boolean> {
+		return attempt(() =>
+			run(async () => {
+				const made = await persist(current.current.written);
+				if (made !== null) keep(made);
+				const now = current.current.saved;
+				if (now === null) throw new Error("Write something and pick a channel first.");
+				return sent(now.id, sending);
+			}),
+		);
+	}
+
 	return {
 		saved,
 		written,
@@ -170,7 +187,18 @@ export function useDraft({ start, seed }: { start: Publication | null; seed: See
 		removeWaiting,
 		tag,
 		remove,
+		send,
 	};
 }
 
 export type Draft = ReturnType<typeof useDraft>;
+
+// How a draft is sent: scheduled at a moment (milliseconds), out now, or back to a draft.
+export type Sending = { at: number } | "now" | "draft";
+
+// Sends the publication `id` as `sending` says; the publication, as the app answers it.
+function sent(id: string, sending: Sending): Promise<Publication> {
+	if (sending === "now") return api.publishNow(id);
+	if (sending === "draft") return api.unschedulePublication(id);
+	return api.schedulePublication({ id, at: sending.at });
+}

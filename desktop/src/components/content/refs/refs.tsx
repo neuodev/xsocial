@@ -1,5 +1,5 @@
 import { safeAsync } from "@xsocial/common";
-import { Chip, GrowingText, Menu, More, Skeleton } from "@xsocial/ui";
+import { Chip, EmptyState, GrowingText, Menu, More, Skeleton } from "@xsocial/ui";
 import { Bookmark, Link2, Plus, Quote, Search } from "lucide-react";
 import { type ReactNode, useCallback, useState } from "react";
 import { z } from "zod";
@@ -17,6 +17,7 @@ import { Unavailable } from "@/components/common/unavailable";
 import { Composer, type Opening, openNew } from "@/components/content/drafts/composer";
 import { seedOfRef } from "@/components/content/drafts/draft";
 import { adding } from "@/components/content/refs/adding";
+import { PinboardArt } from "@/components/content/refs/art";
 import { FileDrop } from "@/components/content/refs/drop";
 import { type Group, groupsOf } from "@/components/content/refs/groups";
 import { RefPeek } from "@/components/content/refs/peek";
@@ -389,20 +390,27 @@ function Opened({
 	);
 }
 
-// No ref to show, quietly, under the add row: where they come from, or that none matches.
+// No ref to show, under the add row. None saved yet: Linear's empty screen, the pinboard and
+// where refs come from, in the middle of the rest of the panel (the add row above is the way to
+// start; files drop anywhere). None matching what is asked: a quiet word, as the refs are
+// there, only filtered out.
 //
-//          🔖
-//       No refs yet
-//   Add a link or a quote above, drop a file here, …
+//   ┌──────────┐
+//   │ ▭•  ▭•   │
+//   │   ▭•     │
+//   └──────────┘
+//   No refs yet
+//   Save what you learn from for your posts: …
 function Empty({ filtered }: { filtered: RefFilter }) {
 	const { kind, tag, search } = filtered;
 	if (kind !== null || tag !== null || search !== null) {
 		return <Quiet title="No refs match" text="Try other words, or another kind or tag." />;
 	}
 	return (
-		<Quiet
+		<EmptyState
+			art={<PinboardArt />}
 			title="No refs yet"
-			text="Add a link or a quote above, drop a file here, save a lead's post from its activity, or save posts from the Xsocial extension beside LinkedIn."
+			text="Save what you learn from for your posts: add a link or a quote above, drop a file anywhere here, save a lead's post from its activity, or save posts from the Xsocial extension beside LinkedIn."
 		/>
 	);
 }

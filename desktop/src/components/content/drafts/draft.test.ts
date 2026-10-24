@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import type { Idea, Publication } from "@/api";
+import type { Idea, Listed, Publication } from "@/api";
 import {
 	askedOf,
+	byDay,
 	changeOf,
 	EMPTY_SEED,
 	linesOf,
@@ -143,5 +144,38 @@ describe("a draft", () => {
 			rest: "And a long one. Really.",
 		});
 		expect(linesOf("   ")).toEqual({ title: "", rest: "" });
+	});
+
+	it("groups what is scheduled by the day it goes out", () => {
+		const at = (day: number, hour: number) => new Date(2026, 9, day, hour).getTime();
+		const listed = (id: string, scheduledAt: number | null): Listed => ({
+			id,
+			status: "scheduled",
+			content: id,
+			channels: [],
+			scheduledAt,
+			media: 0,
+			createdAt: 0,
+			updatedAt: 0,
+			ideaId: null,
+			tags: [],
+		});
+		const days = byDay(
+			[
+				listed("a", at(24, 18)),
+				listed("b", at(25, 9)),
+				listed("c", at(25, 13)),
+				listed("d", at(27, 9)),
+				listed("e", null),
+			],
+			at(24, 15),
+		);
+		expect(days.map((day) => [day.label, day.items.map((item) => item.id)])).toEqual([
+			["Today", ["a"]],
+			["Tomorrow", ["b", "c"]],
+			[days.at(2)?.label, ["d"]],
+			["No time", ["e"]],
+		]);
+		expect(days.at(2)?.label).not.toBe("Tomorrow");
 	});
 });

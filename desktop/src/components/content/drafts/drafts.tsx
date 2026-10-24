@@ -1,12 +1,13 @@
-import { Button, More, Skeleton } from "@xsocial/ui";
-import { FilePen, Plus } from "lucide-react";
+import { Button, EmptyState, More, Skeleton } from "@xsocial/ui";
+import { Plus } from "lucide-react";
 import { useState } from "react";
 
 import { api, type Channel, type Listed } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
+import { CardsArt } from "@/components/content/drafts/art";
 import { Composer, type Opening, openNew, openSaved } from "@/components/content/drafts/composer";
 import { EMPTY_SEED } from "@/components/content/drafts/draft";
-import { DraftRow } from "@/components/content/drafts/row";
+import { changedOf, DraftRow } from "@/components/content/drafts/row";
 import { BarActions } from "@/components/frame";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { type Pages, usePages } from "@/hooks/pages";
@@ -16,7 +17,7 @@ import { type Pages, usePages } from "@/hooks/pages";
 // scrolls. A row opens the draft in the composer; "+ New draft", the screen's one primary
 // action, opens it empty. Drafts come from ideas too ("Draft a post" on one), from
 // refs, and from Claude (draft_publication). One made in Publora's app shows like any other.
-// Once scheduled (stage 7), a draft leaves this list.
+// Once scheduled, a draft leaves this list for Scheduled (scheduled.tsx).
 //
 //   Content › Drafts                                                       (+ New draft)
 //   ───────────────────────────────────────────────────────────────────────────────────
@@ -33,7 +34,8 @@ export function Drafts() {
 	return <List onOpen={setOpened} />;
 }
 
-// The list, and "+ New draft" in the bar, the screen's one primary action.
+// The list, and "+ New draft", the screen's action, in the bar (and in the empty state too,
+// without any draft).
 function List({ onOpen }: { onOpen: (opening: Opening) => void }) {
 	const [channels] = useCommand(api.channels);
 	const [drafts, more] = usePages(
@@ -41,25 +43,30 @@ function List({ onOpen }: { onOpen: (opening: Opening) => void }) {
 		"drafts",
 		(draft) => draft.id,
 	);
+	const onNew = () => onOpen(openNew(EMPTY_SEED));
 	return (
 		<>
 			<BarActions>
-				<Button
-					variant="primary"
-					onClick={() => onOpen(openNew(EMPTY_SEED))}
-					className="flex items-center gap-1.5"
-				>
-					<Plus aria-hidden="true" className="size-4" />
-					New draft
-				</Button>
+				<NewDraft onNew={onNew} />
 			</BarActions>
 			<DraftList
 				drafts={drafts}
 				more={more}
 				channels={loadedChannels(channels)}
 				onOpen={(id) => onOpen(openSaved(id))}
+				onNew={onNew}
 			/>
 		</>
+	);
+}
+
+// "+ New draft": a draft's page, empty.
+function NewDraft({ onNew }: { onNew: () => void }) {
+	return (
+		<Button variant="primary" onClick={onNew} className="flex items-center gap-1.5">
+			<Plus aria-hidden="true" className="size-4" />
+			New draft
+		</Button>
 	);
 }
 
@@ -77,15 +84,17 @@ function DraftList({
 	more,
 	channels,
 	onOpen,
+	onNew,
 }: {
 	drafts: Loaded<Pages<Listed>>;
 	more: (from: string) => void;
 	channels: Channel[];
 	onOpen: (id: string) => void;
+	onNew: () => void;
 }) {
 	if (drafts.state === "loading") return <Loading />;
 	if (drafts.state === "failed") return <Unavailable what="your drafts" />;
-	if (drafts.data.items.length === 0) return <Empty />;
+	if (drafts.data.items.length === 0) return <Empty onNew={onNew} />;
 	return (
 		<>
 			<ul className="divide-y divide-hairline border-hairline border-b">
@@ -94,6 +103,7 @@ function DraftList({
 						key={draft.id}
 						draft={draft}
 						channels={channels}
+						moment={changedOf(draft)}
 						onOpen={() => onOpen(draft.id)}
 					/>
 				))}
@@ -105,21 +115,23 @@ function DraftList({
 	);
 }
 
-// No draft yet, quietly: where they come from.
+// No draft yet, as Linear shows an empty screen: the fanned cards, what a draft is and where they
+// come from, and "+ New draft".
 //
-//          ✎
-//     No drafts yet
-//   Write one with New draft, …
-function Empty() {
+//   ┌──┐
+//   │▤ │╮
+//   └──┘
+//   No drafts yet
+//   Write a post for your channels, draft one from an idea or a ref, or ask the agent…
+//   (+ New draft)
+function Empty({ onNew }: { onNew: () => void }) {
 	return (
-		<div className="flex flex-col items-center gap-1 px-6 py-14 text-center">
-			<FilePen aria-hidden="true" className="mb-2 size-5 text-faint" />
-			<p className="text-label-sm text-ink">No drafts yet</p>
-			<p className="max-w-sm text-body-sm text-mute">
-				Write one with New draft, draft a post from an idea or a ref, or ask the agent to write one
-				in your voice.
-			</p>
-		</div>
+		<EmptyState
+			art={<CardsArt />}
+			title="No drafts yet"
+			text="Write a post for your channels, draft one from an idea or a ref, or ask the agent to write one in your voice. Each is a draft in your Publora until you schedule it."
+			action={<NewDraft onNew={onNew} />}
+		/>
 	);
 }
 

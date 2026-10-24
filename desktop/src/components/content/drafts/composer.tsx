@@ -18,6 +18,7 @@ import { askedOf, EMPTY_SEED, linesOf, type Seed } from "@/components/content/dr
 import { Preview, type Previewed } from "@/components/content/drafts/preview";
 import { Properties } from "@/components/content/drafts/properties";
 import { type Draft, useDraft } from "@/components/content/drafts/saving";
+import { SendActions } from "@/components/content/drafts/sending";
 import { useShown } from "@/components/content/drafts/shown";
 import { library } from "@/components/content/library";
 import { FileDrop } from "@/components/content/refs/drop";
@@ -48,9 +49,11 @@ type Mode = "write" | "preview";
 // writing pauses; the draft's properties (where it goes, its files, a first comment, its tags)
 // fill a column on the right. Files dropped anywhere on the page go into the library and the
 // draft. In the bar, as icons: whether it is saved (a check), Write (a pen) and Preview (an eye:
-// the post as each of its platforms would show it, one under the other), and Delete.
+// the post as each of its platforms would show it, one under the other), and Delete; then its
+// one primary action, Schedule (or Reschedule, with Back to draft), Publish now at its picker's
+// foot (sending.tsx).
 //
-//   Content › Drafts › Hiring is a team sport.                      ✓  (✎) 👁  🗑
+//   Content › Drafts › Hiring is a team sport.          ✓  (✎) 👁  🗑  (Schedule)
 //   ┌──────────────────────────────────────────────────┬───────────────────────────┐
 //   │                                                  │ Status    ● Draft         │
 //   │   Hiring is a team sport, and most teams play    │ Channels                  │
@@ -62,7 +65,7 @@ type Mode = "write" | "preview";
 //   └──────────────────────────────────────────────────┴───────────────────────────┘
 //
 // It is a draft in Publora from its first saved word: made once it has some text and a channel,
-// then saved a moment after each pause and as the page closes. Scheduling it is stage 7's.
+// then saved a moment after each pause and as the page closes.
 export function Composer({ opening, onBack }: { opening: Opening; onBack: () => void }) {
 	if (opening.id === null) {
 		return <Writer key={opening.key} start={null} seed={opening.seed} onBack={onBack} />;
@@ -134,6 +137,7 @@ function Writer({
 					/>
 				</span>
 				<Delete draft={draft} onBack={onBack} />
+				<SendActions draft={draft} onBack={onBack} />
 			</BarActions>
 			<FileDrop
 				onFiles={(files) => addDropped(draft, files)}

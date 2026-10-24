@@ -1,4 +1,12 @@
-import type { Idea, NewPublication, Publication, PublicationChange, Ref, ToCheck } from "@/api";
+import type {
+	Idea,
+	Listed,
+	NewPublication,
+	Publication,
+	PublicationChange,
+	Ref,
+	ToCheck,
+} from "@/api";
 
 // A draft's rules, apart from its screens (drafts.tsx, composer.tsx), so they are tested on their
 // own: what a draft starts from, what it saves, and how its room for text reads.
@@ -237,4 +245,46 @@ export function linesOf(content: string): { title: string; rest: string } {
 	const title = lines.at(0);
 	if (title === undefined) return { title: "", rest: "" };
 	return { title, rest: lines.slice(1).join(" ") };
+}
+
+// The days posts go out on, in the order given (soonest first, as Scheduled lists them), each
+// with its posts: "Today", "Tomorrow", else the day ("Tue, Oct 27"); a post with no time under
+// "No time".
+//
+//   now Sat 24 Oct, 15:00; posts at 24 Oct 18:00, 25 Oct 9:00, 25 Oct 13:00, 27 Oct 9:00 →
+//   Today (1) · Tomorrow (2) · Tue, Oct 27 (1)
+export type Day = { key: string; label: string; items: Listed[] };
+
+const dayName = new Intl.DateTimeFormat(undefined, {
+	weekday: "short",
+	month: "short",
+	day: "numeric",
+});
+
+export function byDay(items: Listed[], now: number): Day[] {
+	const days: Day[] = [];
+	for (const item of items) {
+		const key = dayKey(item.scheduledAt);
+		const found = days.find((day) => day.key === key);
+		if (found !== undefined) found.items.push(item);
+		else days.push({ key, label: dayLabel(item.scheduledAt, now), items: [item] });
+	}
+	return days;
+}
+
+// A moment's day as a key, "2026-10-27", in the computer's time zone; "none" for no time.
+function dayKey(at: number | null): string {
+	if (at === null) return "none";
+	const moment = new Date(at);
+	return `${moment.getFullYear()}-${moment.getMonth() + 1}-${moment.getDate()}`;
+}
+
+// A day's name from `now`: "Today", "Tomorrow", else "Tue, Oct 27"; "No time" for none.
+function dayLabel(at: number | null, now: number): string {
+	if (at === null) return "No time";
+	const today = new Date(now);
+	const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+	if (dayKey(at) === dayKey(now)) return "Today";
+	if (dayKey(at) === dayKey(tomorrow.getTime())) return "Tomorrow";
+	return dayName.format(at);
 }
