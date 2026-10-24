@@ -14,7 +14,7 @@
 //! | started by Claude or the extension     | yes, hidden in the menu bar        | never: start it with `pnpm dev`         |
 //! | extension it works with                | the copy it bundles                | the repo's extension/dist-dev, live     |
 //! | updates itself to each GitHub release  | yes                                | never                                   |
-//! | the API it talks to                    | https://api.xsocial.ahmedghait.com | http://127.0.0.1:8787 (`pnpm api dev`)  |
+//! | the API it talks to                    | https://api.xsocial.ahmedghait.com | http://127.0.0.1:8797 (`pnpm api dev`)  |
 //! | where its session token is kept        | Keychain / Credential Manager      | a file only the user reads, in its data folder |
 //! | offers a mocked Publora in Settings    | no                                 | yes (the local API allows it)           |
 //!
@@ -125,7 +125,7 @@ impl Channel {
     pub const fn api_url(self) -> &'static str {
         match self {
             Channel::Prod => "https://api.xsocial.ahmedghait.com",
-            Channel::Dev => "http://127.0.0.1:8787",
+            Channel::Dev => "http://127.0.0.1:8797",
         }
     }
 

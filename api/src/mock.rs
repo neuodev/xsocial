@@ -86,9 +86,9 @@ mod tests {
                 .map(str::to_string)
         };
         for local in [
-            "http://127.0.0.1:8787/v1/orgs",
-            "http://localhost:8787/v1/orgs",
-            "http://[::1]:8787/v1/orgs",
+            "http://127.0.0.1:8797/v1/orgs",
+            "http://localhost:8797/v1/orgs",
+            "http://[::1]:8797/v1/orgs",
         ] {
             assert!(allowed_at(host(local).as_deref()), "{local}");
         }
