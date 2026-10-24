@@ -12,6 +12,7 @@ mod apify;
 mod assistant;
 mod backup;
 mod bridge;
+mod brief;
 mod budget;
 mod changes;
 mod channel;

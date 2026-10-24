@@ -93,6 +93,27 @@ section! {
     }
 }
 
+// How the agent writes anything for the org or the user (docs/strategy.md, §7): from the brief
+// of its task, checked before it is called done. The brief is read through the tools rather than
+// put in this prompt, as one chat writes for several tasks.
+section! {
+    struct Writing {
+        title: "Writing for the org or the user",
+        body: "
+            Everything you write for the org or the user (a post, a comment, a reply, a revised
+            proposal's choices) follows the org's strategy, and the user's own on top of it.
+            Before writing one, read get_brief for its task (org-post, member-post, comment,
+            reply) and follow it: state no fact about the org or the user it does not give, or
+            their material does not show. Check the text with check_text and fix every finding
+            before you call it done. Where the user asks for something the strategy rules out,
+            write it within the strategy and say what you kept to and why. Change a strategy
+            only when the user asks: update_strategy (the org's, admins only), or
+            update_member_strategy (their own); read it first (get_strategy,
+            get_member_strategy), and change only the part they named.
+        ",
+    }
+}
+
 section! {
     struct Knowing {
         title: "What the app knows about the user",
@@ -139,11 +160,12 @@ section! {
 /// The agent's system prompt, then what it knows about the user (src/knowledge.rs: their
 /// instructions and their material).
 pub fn system(user: &[Box<dyn Section + '_>]) -> String {
-    let own: [&dyn Section; 7] = [
+    let own: [&dyn Section; 8] = [
         &Identity {},
         &Work {},
         &Notes {},
         &Revising {},
+        &Writing {},
         &Knowing {},
         &Browsing {},
         &Output {},
@@ -422,6 +444,15 @@ mod tests {
         assert!(text.starts_with("You are the Xsocial agent"));
         assert!(text.contains("\n\n# Revising a proposal\n\n"));
         assert!(text.contains("Never schedule or publish an engagement"));
+    }
+
+    // Whatever it writes, the agent reads its task's brief first and checks the text after.
+    #[test]
+    fn the_system_prompt_writes_from_the_brief() {
+        let text = system(&[]);
+
+        assert!(text.contains("\n\n# Writing for the org or the user\n\n"));
+        assert!(text.contains("read get_brief") && text.contains("check_text"));
     }
 
     #[test]

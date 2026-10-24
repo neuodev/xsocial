@@ -52,8 +52,8 @@ agent writes the draft without the word and says that the org's strategy rules i
 
 Today a member's instructions win over every rule (`knowledge::Instructions`); they become the
 member strategy's "anything else" (§5), at rank 3. The style rules of `RULES` (`isShort`,
-`emojiOnlyIfTheyUseThem`, `noHashtagsLinksOrMentions`, `soundsHuman`) become the strategy's
-defaults, for the org to change; the rest stay the app's.
+`emojiOnlyIfTheyUseThem`, `noHashtagsLinksOrMentions`) become the strategy's defaults, for the
+org to change (`brief::defaults`); the rest stay the app's.
 
 ## 4. The org's strategy
 

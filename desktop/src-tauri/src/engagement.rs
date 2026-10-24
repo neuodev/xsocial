@@ -24,9 +24,15 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use xsocial_core::proposals::{self, MAX_SUMMARY_CHARS, Proposed};
+use xsocial_core::strategy::{
+    self,
+    brief::{Brief, Task},
+    lint::lint,
+};
 // What the app makes on its own of a post just written for; shared with the API.
 
 use crate::agent::{self, Reading, Request};
+use crate::brief;
 use crate::images;
 use crate::knowledge::{self, Knowledge};
 use crate::media::{Card, CardKind, ImageKind, Media};
@@ -75,8 +81,11 @@ pub struct Rule {
     pub rule: &'static str,
 }
 
-/// The rules, in the order Claude reads and checks them.
-pub const RULES: [Rule; 10] = [
+/// The app's own rules, in the order Claude reads and checks them: those no strategy changes.
+/// How long a choice is, its emoji, hashtags, links and mentions are the strategy's, with
+/// today's rules as its defaults (`xsocial_core::strategy::brief::defaults`), each checked as
+/// the brief says (src/brief.rs, `checks`).
+pub const RULES: [Rule; 7] = [
     Rule {
         key: "readyToPost",
         rule: "It is ready to post as it is, in plain text, with nothing to fill in.",
@@ -87,21 +96,9 @@ pub const RULES: [Rule; 10] = [
                the user writes in that language, not in the lead's dialect (see Language).",
     },
     Rule {
-        key: "isShort",
-        rule: "It is one to three sentences, under 400 characters.",
-    },
-    Rule {
         key: "soundsHuman",
         rule: "It sounds like a person, not a brand: no empty praise such as \"Great post!\", \
                \"Thanks for sharing\" or \"This resonates\".",
-    },
-    Rule {
-        key: "noHashtagsLinksOrMentions",
-        rule: "It has no hashtags, links or @-mentions.",
-    },
-    Rule {
-        key: "emojiOnlyIfTheyUseThem",
-        rule: "It has no emoji, unless the lead uses them in their activity.",
     },
     Rule {
         key: "noInventedFacts",
@@ -174,14 +171,16 @@ section! {
     }
 }
 
-// How the user's notes about a lead rank: above the rules. The notes themselves are in the
-// question ([`Notes`]), each also a selfCheck of its own.
+// How the user's notes about a lead rank: below the strategy (docs/strategy.md, §3), whose
+// rules are in each choice's selfCheck. The notes themselves are in the question ([`Notes`]),
+// each also a selfCheck of its own.
 section! {
     struct NotesRule {
         title: "The user's notes",
         body: "
             The user's notes about a lead come from reviewing your earlier proposals. Follow
-            every one; where one conflicts with a rule in a choice's selfCheck, the note wins.
+            every one, within the strategy: where one conflicts with another check in a
+            choice's selfCheck, that check wins.
         ",
     }
 }
@@ -1065,6 +1064,7 @@ pub async fn write(remote: &Remote, knowledge: &Knowledge, leased: &Leased) -> R
     let notes = remote.notes(&activity.lead_id).await?;
     let past = remote.past(&activity.lead_id, &activity.id, PAST).await?;
     let member = remote.member_settings().await?;
+    let brief = brief_of(remote, proposal.kind).await?;
     knowledge.sync(remote).await.map_err(Error::Knowledge)?;
     let criteria = Criteria {
         levels: remote.org_settings().await?.importance,
@@ -1078,7 +1078,7 @@ pub async fn write(remote: &Remote, knowledge: &Knowledge, leased: &Leased) -> R
         history: &history,
         notes: &notes,
         past: &past,
-        instructions: member.instructions.as_deref(),
+        brief: &brief,
         engine: member.engine(),
         criteria: &criteria,
     })
@@ -1118,8 +1118,23 @@ pub async fn write(remote: &Remote, knowledge: &Knowledge, leased: &Leased) -> R
     Ok(())
 }
 
+/// The brief a proposal of `kind` is written to (docs/strategy.md, §6): the org's strategy and
+/// the member's, their instructions among it, merged for a comment on a post or a reply to a
+/// comment. Without the examples that are refs, which this writer has no tool to read.
+async fn brief_of(remote: &Remote, kind: Kind) -> Result<Brief, Error> {
+    let task = match kind {
+        Kind::Comment => Task::Comment,
+        Kind::Reply => Task::Reply,
+    };
+    let org = remote.strategy().await?.strategy;
+    let own = remote.own_strategy().await?.strategy;
+    let mut brief = strategy::brief::brief(&org, &own, task);
+    brief.examples.retain(|example| example.text.is_some());
+    Ok(brief)
+}
+
 /// What a proposal is written from: the user's knowledge, what it answers and its lead's
-/// context, the member's instructions and engine, and what their org's levels and tags mean.
+/// context, the brief, the member's engine, and what their org's levels and tags mean.
 struct Asked<'a> {
     knowledge: &'a Knowledge,
     kind: Kind,
@@ -1127,7 +1142,7 @@ struct Asked<'a> {
     history: &'a [Activity],
     notes: &'a [Note],
     past: &'a [Past],
-    instructions: Option<&'a str>,
+    brief: &'a Brief,
     engine: Engine,
     criteria: &'a Criteria,
 }
@@ -1153,7 +1168,16 @@ async fn ask(asked: Asked<'_>) -> Answered {
             };
         }
     };
-    let system = system(&summary.sections(asked.instructions));
+    // The brief's sections, the instructions among them, then the user's material: made and
+    // dropped in this block, as a section is not `Send` and the writer's task awaits below.
+    let system = {
+        let user: Vec<Box<dyn Section + '_>> = brief::sections(asked.brief)
+            .into_iter()
+            .map(|section| section as Box<dyn Section + '_>)
+            .chain(summary.sections(None))
+            .collect();
+        system(&user)
+    };
     let prompt = question(&Context {
         kind: asked.kind,
         activity: asked.activity,
@@ -1161,7 +1185,16 @@ async fn ask(asked: Asked<'_>) -> Answered {
         notes: asked.notes,
         past: asked.past,
     });
-    let checks = checks(asked.notes, asked.instructions.is_some());
+    // The app's rules, the instructions and notes, then the brief's: its traits and style.
+    let instructed = asked
+        .brief
+        .author
+        .as_ref()
+        .is_some_and(|author| author.instructions.is_some());
+    let checks: Vec<Check> = checks(asked.notes, instructed)
+        .into_iter()
+        .chain(brief::checks(asked.brief))
+        .collect();
     // Only posts, reposts included, are summarized: a comment is short enough to read as it is.
     let summarize = asked.kind == Kind::Comment;
     let schema = schema(&checks, summarize, ranking::properties(asked.criteria));
@@ -1180,7 +1213,8 @@ async fn ask(asked: Asked<'_>) -> Answered {
             tools: !summary.is_empty(),
         },
     };
-    let (read, attempts) = ask_until_read(&request, &checks, summarize, asked.criteria).await;
+    let (read, attempts) =
+        ask_until_read(&request, &checks, summarize, asked.criteria, asked.brief).await;
     Answered {
         read,
         transcript: Some(transcript(&request, &urls, attempts)),
@@ -1191,15 +1225,16 @@ async fn ask(asked: Asked<'_>) -> Answered {
 /// usually passes, and more would spend the user's plan on a proposal that keeps breaking a rule.
 const ATTEMPTS: usize = 2;
 
-// Asks Claude until [`accept`] takes its answer, at most ATTEMPTS times. Claude not answering at
-// all (not installed, not signed in, too slow) fails at once: asking again would not change it.
-// Returns the outcome with every attempt made, each with all Claude streamed ([`attempt`]),
-// whatever the outcome.
+// Asks Claude until [`accept`] takes its answer and [`lint_choices`] finds nothing in it against
+// `brief`, at most ATTEMPTS times. Claude not answering at all (not installed, not signed in, too
+// slow) fails at once: asking again would not change it. Returns the outcome with every attempt
+// made, each with all Claude streamed ([`attempt`]), whatever the outcome.
 async fn ask_until_read(
     request: &Request<'_>,
     checks: &[Check],
     summarize: bool,
     criteria: &Criteria,
+    brief: &Brief,
 ) -> (Result<(Read, Ranked), Error>, Vec<Value>) {
     let mut attempts = Vec::new();
     let mut refused = String::new();
@@ -1212,7 +1247,9 @@ async fn ask_until_read(
                 return (Err(Error::Agent(error)), attempts);
             }
         };
-        match accept(answer, checks, summarize, criteria) {
+        let accepted = accept(answer, checks, summarize, criteria)
+            .and_then(|(read, ranked)| lint_choices(&read, brief).map(|()| (read, ranked)));
+        match accepted {
             Ok(read) => {
                 attempts.push(attempt(asked.messages, "accepted", None));
                 return (Ok(read), attempts);
@@ -1224,6 +1261,23 @@ async fn ask_until_read(
         }
     }
     (Err(Error::Unreadable(refused)), attempts)
+}
+
+/// What a program can tell the brief rules out in the choices Claude wrote (avoided words and
+/// replaced terms, length, emoji, hashtags, links, mentions: `xsocial_core::strategy::lint`),
+/// each choice's first finding refusing the answer as a broken selfCheck does, so it is asked
+/// again: "choice 2 breaks avoided-word: \"game-changer\" is avoided".
+fn lint_choices(read: &Read, brief: &Brief) -> Result<(), String> {
+    for (number, (text, _)) in (1..).zip(&read.choices) {
+        if let Some(finding) = lint(text, brief).into_iter().next() {
+            return Err(format!(
+                "choice {number} breaks {}: {}",
+                finding.kind.as_str(),
+                finding.says
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Reads a whole answer: how Claude ranked and tagged the activity (src/ranking.rs, which takes
@@ -1661,6 +1715,36 @@ mod tests {
             "pickRationale": "It asks.",
             "pick": pick,
         })
+    }
+
+    // A choice the brief rules out (an avoided word, a hashtag in a reply) refuses the answer,
+    // naming the choice and why; with no strategy at all, today's rules for replies still hold.
+    #[test]
+    fn refuses_a_choice_the_brief_rules_out() {
+        use xsocial_core::strategy::member::MemberStrategy;
+        use xsocial_core::strategy::org::Strategy;
+
+        let checks = checks(&[], false);
+        let read_of = |texts: [&str; 3]| {
+            let choices = texts.iter().map(|text| choice(text, &checks)).collect();
+            read_answer(answer(choices, 1), &checks, false).unwrap()
+        };
+        let mut org = Strategy::default();
+        org.style.avoid = vec!["game-changer".to_string()];
+        let brief = strategy::brief::brief(&org, &MemberStrategy::default(), Task::Reply);
+
+        let fine = read_of(["Agreed.", "Which roles?", "Congrats!"]);
+        assert_eq!(lint_choices(&fine, &brief), Ok(()));
+        let avoided = read_of(["Agreed.", "A game-changer!", "Congrats!"]);
+        assert_eq!(
+            lint_choices(&avoided, &brief),
+            Err("choice 2 breaks avoided-word: \"game-changer\" is avoided".to_string())
+        );
+        let tagged = read_of(["Agreed. #hiring", "Which roles?", "Congrats!"]);
+        assert_eq!(
+            lint_choices(&tagged, &brief),
+            Err("choice 1 breaks too-many-hashtags: no hashtags here".to_string())
+        );
     }
 
     #[test]
