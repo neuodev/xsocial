@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { tidy } from "@/editor";
+import { tidy } from "@/editor/editor";
 
 describe("tidy", () => {
 	it("drops the lines Tiptap writes as &nbsp; for blank lines", () => {

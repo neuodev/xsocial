@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import {
 	ActivityCardSchema,
 	ActivitySchema,
@@ -574,6 +574,69 @@ export type IdeaFilter = { group: string | null; tag: string | null; search: str
 // What changes of an idea: each part given replaces what it had.
 export type IdeaChange = { body?: string; tagIds?: string[]; refIds?: string[] };
 
+// What an asset is for (`Purpose` in packages/core/src/assets.rs): the org's own, to post; its
+// brand, to follow; or someone else's, to learn from, never posted.
+export const PURPOSES = ["content", "design-system", "reference"] as const;
+export type Purpose = (typeof PURPOSES)[number];
+
+// What an asset is, by its type.
+export const ASSET_KINDS = ["image", "video", "file"] as const;
+export type AssetKind = (typeof ASSET_KINDS)[number];
+
+// An image, a video or a file of the org's library (`Asset` in packages/core/src/assets.rs),
+// shown through `assetUrl`. `shippedAt` is when it first went out in a published post.
+const AssetSchema = z.strictObject({
+	id: z.string(),
+	kind: z.enum(ASSET_KINDS),
+	name: z.string(),
+	mime: z.string(),
+	bytes: z.number(),
+	purpose: z.enum(PURPOSES),
+	shippedAt: z.number().nullable(),
+	note: z.string().nullable(),
+	alt: z.string().nullable(),
+	source: z.enum(["upload", "url", "ref", "activity"]),
+	sourceUrl: z.string().nullable(),
+	tags: z.array(ContentTagSchema),
+	createdBy: z.string(),
+	createdAt: z.number(),
+	updatedAt: z.number(),
+});
+
+export type Asset = z.infer<typeof AssetSchema>;
+
+const AssetPageSchema = z.strictObject({
+	assets: z.array(AssetSchema),
+	next: z.string().nullable(),
+});
+
+// Which assets a page keeps (`AssetFilter` in src-tauri/src/remote/assets.rs): those holding
+// every one given.
+export type AssetFilter = {
+	kind: AssetKind | null;
+	purpose: Purpose | null;
+	shipped: boolean | null;
+	tag: string | null;
+	search: string | null;
+};
+
+// What changes of an asset: each part given replaces what it had; a null note or alt takes it
+// off; `shipped` marks it gone out in a post, or takes that off.
+export type AssetChange = {
+	name?: string;
+	purpose?: Purpose;
+	shipped?: boolean;
+	note?: string | null;
+	alt?: string | null;
+	tagIds?: string[];
+};
+
+// Where the window reads an asset's bytes: the app's own `xsocial://` address for it, served
+// natively with the session (src-tauri/src/protocol.rs), as an `<img>` or a `<video>` takes it.
+export function assetUrl(id: string): string {
+	return convertFileSrc(id, "xsocial");
+}
+
 // A folder of the user's the AI engine reads, where it is (src-tauri/src/knowledge.rs).
 const FolderSchema = z.strictObject({
 	id: z.string(),
@@ -1002,7 +1065,22 @@ export type Invited = z.infer<typeof InvitedSchema>;
 // update reached one before the other): that rejects with a sentence the user can act on, and the
 // details go to the console for whoever debugs it.
 async function call<T>(schema: z.ZodType<T>, command: string, args?: Record<string, unknown>) {
-	const parsed = schema.safeParse(await invoke(command, args));
+	return answered(schema, command, await invoke(command, args));
+}
+
+// Calls a command with `bytes` as its body, as they are (not as JSON, which would make a 100 MB
+// video a 400 MB list of numbers), saying what they are in `headers`; its answer parsed as
+// `call`'s.
+async function send<T>(
+	schema: z.ZodType<T>,
+	command: string,
+	{ bytes, headers }: { bytes: Uint8Array; headers: Record<string, string> },
+) {
+	return answered(schema, command, await invoke(command, bytes, { headers }));
+}
+
+function answered<T>(schema: z.ZodType<T>, command: string, answer: unknown): T {
+	const parsed = schema.safeParse(answer);
 	if (parsed.success) return parsed.data;
 	console.error(`"${command}" answered in an unexpected shape`, parsed.error.issues);
 	throw new Error("This window is out of date with the app. Restart Xsocial to finish updating.");
@@ -1056,6 +1134,33 @@ export const api = {
 	renameContentTag: (tag: { id: string; name: string }) =>
 		call(ContentTagSchema, "rename_content_tag", tag),
 	removeContentTag: (id: string) => call(z.boolean(), "remove_content_tag", { id }),
+	// A page of the org's library, the latest added first, for `usePages`.
+	assets: async (filter: AssetFilter, from: string | null) => {
+		const page = await call(AssetPageSchema, "assets", { filter, from });
+		return { items: page.assets, next: page.next, total: null };
+	},
+	// The asset `id`; null once removed.
+	asset: (id: string) => call(AssetSchema.nullable(), "asset", { id }),
+	// Opens the system's file picker, for images and videos (`media`) or any file, and adds what
+	// is chosen for `purpose`; none when cancelled.
+	pickAssets: (request: { purpose: Purpose; media: boolean }) =>
+		call(z.array(AssetSchema), "pick_assets", request),
+	// Adds a file pasted or dropped in, its bytes sent as they are.
+	addAssetBytes: async ({ file, purpose }: { file: File; purpose: Purpose }) =>
+		send(AssetSchema, "add_asset_bytes", {
+			bytes: new Uint8Array(await file.arrayBuffer()),
+			headers: {
+				"x-name": encodeURIComponent(file.name),
+				"x-mime": file.type,
+				"x-purpose": purpose,
+			},
+		}),
+	// Fetches the file at a web address, natively, and adds it for `purpose`.
+	addAssetUrl: (request: { url: string; purpose: Purpose }) =>
+		call(AssetSchema, "add_asset_url", request),
+	updateAsset: (update: { id: string; change: AssetChange }) =>
+		call(AssetSchema, "update_asset", update),
+	removeAsset: (id: string) => call(z.boolean(), "remove_asset", { id }),
 	refs: () => call(z.array(RefSchema), "refs"),
 	// A blank note, or null, takes it off.
 	setRefNote: (ref: { id: string; note: string | null }) => call(RefSchema, "set_ref_note", ref),

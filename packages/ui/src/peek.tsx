@@ -25,7 +25,9 @@ import { iconButton } from "@/button";
 //   │                     │ children                  │
 //   └─────────────────────┴───────────────────────────┘
 //
-// Base UI runs it as a non-modal dialog, named by `title` for screen readers.
+// Its body is a column, so what it holds can fill its height (an editor, whose empty space under
+// the text then takes a click). Base UI runs it as a non-modal dialog, named by `title` for
+// screen readers.
 export function SidePeek({
 	open,
 	onOpenChange,
@@ -59,7 +61,7 @@ export function SidePeek({
 							<X aria-hidden="true" className="size-4" />
 						</Base.Close>
 					</div>
-					<div className="flex-1 overflow-y-auto px-8 pt-6 pb-10">{children}</div>
+					<div className="flex flex-1 flex-col overflow-y-auto px-8 pt-6 pb-10">{children}</div>
 				</Base.Popup>
 			</Base.Portal>
 		</Base.Root>

@@ -223,11 +223,11 @@ on this project are not experienced Rust programmers. When writing or changing R
   `Select`, `Page`, `Clamped`) live in `@xsocial/ui` for the window and the panel; a new
   primitive goes there, not in one app. Components that know an app (its API, toasts) stay in it.
 - The X mark lives in [brand/](brand/README.md): use `Logo` and `Mark`, never a hand-drawn copy.
-- Anything that narrows or splits step by step (a funnel, leads or activities moving stage to
-  stage) is a flow chart, `Flow` (Recharts' Sankey): blocks for each stage's outcomes, bands as
-  wide as how many went each way; never stacked bars, a list of bars or a row of tiles.
-- Charts are Recharts' own wherever it has the chart: configure and style it, drawing by hand
-  only what it can't (a block's colour and label).
+- Anything that narrows step by step (a funnel, leads or activities moving between stages) is a
+  flow chart, `Flow` (Recharts' Sankey); never stacked bars, a list of bars or a row of tiles.
+- Charts are Recharts' own: configure and style them, drawing by hand only what it can't.
+- An overlay that takes the user's focus (a dialog, a picker) dims what is behind it with the
+  `scrim` at full strength, so it never blends into the surface under it, in dark mode too.
 
 ## Dependencies
 

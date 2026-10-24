@@ -22,7 +22,7 @@ export function usePages<T>(
 
 // Calls `changed` each time the native side says something changed, until the returned function
 // stops it.
-function onChanged(changed: () => void): () => void {
+export function onChanged(changed: () => void): () => void {
 	const unlisten = listen(CHANGED, () => changed());
 	return () => {
 		unlisten.then((stop) => stop());

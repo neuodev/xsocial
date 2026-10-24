@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { api, attempt, type ContentTag, type Idea, type IdeaGroup } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { summary } from "@/components/content/board";
+import { library } from "@/components/content/library";
 import { TagLabel, TagMenu } from "@/components/content/tags";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useFrame } from "@/hooks/frame";
@@ -12,9 +13,11 @@ import { useFrame } from "@/hooks/frame";
 // How long after the last keystroke an idea's text is saved.
 const SAVE_MS = 600;
 
-// An idea opened in its side peek (Notion-style), to write it out: a free editor that reads as
-// it will (headings, lists, quotes, code), typed as markdown, saved a moment after each pause
-// and when the peek closes. Above it, the group it is in, its tags, and remove.
+// An idea opened in its side peek (Notion-style), to write it out: a rich editor that reads as
+// it will (headings, lists, to-dos, quotes, code, images, videos, files), typed as markdown or
+// through "/", saved a moment after each pause and when the peek closes. A file pasted, dropped
+// or picked in goes to the org's library as its content (library.ts). Above it, the group it is
+// in, its tags, and remove.
 //
 //   ┌──────────────────────────────────────────┐
 //   │ (Drafting ▾) (Hiring) 🏷        🗑   [×]   │
@@ -108,7 +111,8 @@ function Writer({ idea }: { idea: Idea }) {
 			value={idea.body}
 			onChange={save}
 			label="The idea"
-			placeholder="Write it out…"
+			placeholder="Write it out, or type / for headings, lists, images…"
+			library={library}
 		/>
 	);
 }

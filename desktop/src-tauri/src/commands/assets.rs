@@ -10,7 +10,7 @@ use std::sync::Arc;
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
-use xsocial_core::assets::{Asset, AssetChange, AssetPage, Purpose};
+use xsocial_core::assets::{Asset, AssetChange, AssetPage, Purpose, mime_of};
 
 use super::Result;
 use crate::remote::assets::AssetFilter;
@@ -30,10 +30,11 @@ pub async fn assets(
     state.assets(&filter, from.as_deref(), ASSETS_PAGE).await
 }
 
-/// One asset: what an idea's embed shows of it (its kind, name, type and size).
+/// One asset: what an idea's embed shows of it (its kind, name, type and size); `None` once
+/// it is removed.
 #[tauri::command]
-pub async fn asset(state: State<'_, Arc<AppState>>, id: String) -> Result<Asset> {
-    state.asset(&id).await
+pub async fn asset(state: State<'_, Arc<AppState>>, id: String) -> Result<Option<Asset>> {
+    state.find_asset(&id).await
 }
 
 /// Opens the system's file picker, for images and videos (`media`) or any file, and adds the
@@ -74,7 +75,8 @@ pub async fn pick_assets(
 }
 
 /// Adds a file the window pasted or dropped to the library: its bytes as the call's raw body,
-/// its name (URI-encoded, as a header holds only ASCII), type and purpose as headers:
+/// its name (URI-encoded, as a header holds only ASCII), type (empty when the system knows
+/// none) and purpose as headers:
 ///
 /// ```text
 /// invoke("add_asset_bytes", bytes, { headers: { "x-name": "team%20photo.png",
@@ -100,9 +102,15 @@ pub async fn add_asset_bytes(
     };
     let purpose: Purpose = serde_json::from_value(serde_json::Value::String(header("x-purpose")?))
         .map_err(|_| Error("its purpose is content, design-system or reference".to_string()))?;
+    let name = percent_decoded(&header("x-name")?);
+    // A file the system knows no type for comes with an empty one: its name's extension says.
+    let mime = header("x-mime")
+        .ok()
+        .filter(|mime| !mime.is_empty())
+        .unwrap_or_else(|| mime_of(&name).to_string());
     let pasted = Pasted {
-        name: percent_decoded(&header("x-name")?),
-        mime: header("x-mime")?,
+        name,
+        mime,
         bytes: bytes.clone(),
     };
     state.add_asset_bytes(pasted, purpose).await

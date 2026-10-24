@@ -53,11 +53,13 @@ impl AppState {
 
     /// The org's asset `id`.
     pub async fn asset(&self, id: &str) -> Result<Asset, Error> {
-        self.account
-            .remote()?
-            .asset(id)
-            .await?
-            .ok_or_else(no_such_asset)
+        self.find_asset(id).await?.ok_or_else(no_such_asset)
+    }
+
+    /// The org's asset `id`; `None` when it has none (removed): what an idea's embed shows as
+    /// gone, rather than as a failure.
+    pub async fn find_asset(&self, id: &str) -> Result<Option<Asset>, Error> {
+        self.account.remote()?.asset(id).await
     }
 
     /// Adds the file at `path` (picked or dropped) to the library for `purpose`, its type by its

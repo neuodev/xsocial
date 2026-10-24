@@ -176,7 +176,7 @@ mod tests {
             ..AssetFilter::default()
         };
         let page = as_jane.assets(&brand, None, 50).await.unwrap();
-        assert_eq!(page.assets, [logo.clone()]);
+        assert_eq!(page.assets, std::slice::from_ref(&logo));
 
         let part = as_jane
             .asset_file(&photo.id, Some("bytes=10-19"))

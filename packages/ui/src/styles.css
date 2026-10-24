@@ -195,6 +195,30 @@ body {
 	& hr {
 		@apply border-hairline;
 	}
+	/* A to-do list: each item its checkbox, then its text, which a tick strikes through. */
+	& ul[data-type="taskList"] {
+		@apply list-none ps-0;
+	}
+	& li[data-type="taskItem"] {
+		@apply flex items-start gap-2;
+
+		& > label {
+			@apply mt-1 flex shrink-0;
+		}
+		& > label input {
+			@apply size-4 cursor-pointer accent-ink;
+		}
+		& > div {
+			@apply min-w-0 flex-1;
+		}
+		&[data-checked="true"] > div {
+			@apply text-mute line-through;
+		}
+	}
+	/* An image within a sentence (editor/asset.ts), as a chip naming it. */
+	& .inline-image {
+		@apply rounded-sm bg-hairline-soft px-1 text-body-sm text-mute;
+	}
 	/* The placeholder, on the empty first line (Tiptap's Placeholder marks it). */
 	& p.is-editor-empty:first-child::before {
 		@apply pointer-events-none float-start h-0 text-faint content-[attr(data-placeholder)];
