@@ -37,6 +37,7 @@ export const TAB_LABELS: Record<Tab, string> = {
 //       Drafts
 //       Refs
 //       Channels
+//       Strategy
 //
 // The other screens (Leads, Runs, Analytics) are one page each. A screen pressed in the sidebar
 // opens on its first page (Activity on To review); the screen and page open are remembered, so
@@ -96,6 +97,7 @@ export const PAGE_LABELS: { [S in Paged]: { page: Pages[S]; label: string }[] } 
 		{ page: "drafts", label: "Drafts" },
 		{ page: "refs", label: "Refs" },
 		{ page: "channels", label: "Channels" },
+		{ page: "strategy", label: "Strategy" },
 	],
 	settings: [
 		{ page: "account", label: "Account" },

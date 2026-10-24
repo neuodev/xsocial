@@ -2,15 +2,20 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import {
 	ActivityCardSchema,
 	ActivitySchema,
+	BriefSchema,
 	type ByHand,
 	CardPageSchema,
 	ChatSchema,
 	ChatViewSchema,
 	ContentTagSchema,
 	EngagementSchema,
+	FindingSchema,
+	historySchema,
 	type Importance,
 	ImportanceCountsSchema,
 	type Kind,
+	type MemberStrategy,
+	MemberStrategySchema,
 	type MessageImage,
 	MessageImageSchema,
 	MessageSchema,
@@ -24,8 +29,13 @@ import {
 	RefSchema,
 	SchedulePageSchema,
 	type ScheduleStatus,
+	type Strategy,
+	StrategySchema,
 	safeAsync,
+	type Task,
 	ToReviewSchema,
+	VersionedMemberStrategySchema,
+	VersionedStrategySchema,
 } from "@xsocial/common";
 import { z } from "zod";
 
@@ -1297,6 +1307,33 @@ export const api = {
 	renameContentTag: (tag: { id: string; name: string }) =>
 		call(ContentTagSchema, "rename_content_tag", tag),
 	removeContentTag: (id: string) => call(z.boolean(), "remove_content_tag", { id }),
+	// The org's strategy and the member's own (docs/strategy.md), each as last saved; saved whole
+	// from the form (the org's by its admins only), a save of one unchanged keeping no version.
+	strategy: () => call(VersionedStrategySchema, "strategy"),
+	saveStrategy: (strategy: Strategy) =>
+		call(VersionedStrategySchema, "save_strategy", { strategy }),
+	ownStrategy: () => call(VersionedMemberStrategySchema, "own_strategy"),
+	saveOwnStrategy: (strategy: MemberStrategy) =>
+		call(VersionedMemberStrategySchema, "save_own_strategy", { strategy }),
+	// Another member's strategy, by their user id, to read.
+	memberStrategy: (memberId: string) =>
+		call(VersionedMemberStrategySchema, "member_strategy", { memberId }),
+	// A page of the org's strategy's versions, or the member's own, the latest first, for
+	// `usePages`.
+	strategyVersions: async (from: string | null) => {
+		const page = await call(historySchema(StrategySchema), "strategy_versions", { from });
+		return { items: page.versions, next: page.next, total: null };
+	},
+	ownStrategyVersions: async (from: string | null) => {
+		const page = await call(historySchema(MemberStrategySchema), "own_strategy_versions", {
+			from,
+		});
+		return { items: page.versions, next: page.next, total: null };
+	},
+	// What writing `task` reads, and what a text written for it misses of that.
+	brief: (task: Task) => call(BriefSchema, "brief", { task }),
+	checkText: (check: { text: string; task: Task }) =>
+		call(z.array(FindingSchema), "check_text", check),
 	// A page of the org's library, the latest added first, for `usePages`.
 	assets: async (filter: AssetFilter, from: string | null) => {
 		const page = await call(AssetPageSchema, "assets", { filter, from });

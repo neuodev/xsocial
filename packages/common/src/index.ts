@@ -7,4 +7,5 @@ export * from "@/app/proposals";
 export * from "@/app/refs";
 export * from "@/app/responses";
 export * from "@/app/schedules";
+export * from "@/app/strategy";
 export * from "@/safe";

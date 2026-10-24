@@ -2,6 +2,7 @@ import { Channels } from "@/components/content/channels";
 import { Drafts } from "@/components/content/drafts/drafts";
 import { Ideas } from "@/components/content/ideas";
 import { Refs } from "@/components/content/refs/refs";
+import { StrategyPage } from "@/components/content/strategy/strategy";
 import type { ContentPage } from "@/components/navigation";
 
 // The Content screen: what the org posts itself (docs/content.md), its pages nested under it in
@@ -14,9 +15,11 @@ import type { ContentPage } from "@/components/navigation";
 //             across the panel (a list view)
 //   Channels  the accounts connected to the org's Publora, which its posts go out on, a list
 //             across the panel, by platform
+//   Strategy  the org's strategy and the user's own, everything is written to, a column of cards
 export function Content({ page }: { page: ContentPage }) {
 	if (page === "ideas") return <Ideas />;
 	if (page === "drafts") return <Drafts />;
 	if (page === "refs") return <Refs />;
+	if (page === "strategy") return <StrategyPage />;
 	return <Channels />;
 }
