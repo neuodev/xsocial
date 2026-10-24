@@ -2318,3 +2318,34 @@ fn moves_a_members_instructions_into_their_strategy_through_0023() {
     let column = db.prepare("SELECT instructions FROM member_settings");
     assert!(column.is_err(), "kept in the strategy alone");
 }
+
+#[test]
+fn keeps_the_strategies_a_proposal_was_written_to_while_they_last() {
+    let db = with_a_proposal();
+    add_strategy(&db, "o1", None, 1, "{}").unwrap();
+    add_strategy(&db, "j1", Some("jane"), 1, "{}").unwrap();
+    let written_to = |strategy: &str, member: &str| {
+        db.execute(
+            "UPDATE proposals SET strategy_id = ?1, member_strategy_id = ?2 WHERE id = 'p'",
+            params![strategy, member],
+        )
+    };
+
+    assert!(written_to("o1", "nowhere").is_err(), "a version that is");
+    written_to("o1", "j1").unwrap();
+    db.execute("DELETE FROM strategies WHERE id = 'o1'", [])
+        .unwrap();
+
+    let kept: (Option<String>, Option<String>) = db
+        .query_row(
+            "SELECT strategy_id, member_strategy_id FROM proposals WHERE id = 'p'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        kept,
+        (None, Some("j1".to_string())),
+        "a version gone, the proposal stays"
+    );
+}

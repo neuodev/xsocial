@@ -46,6 +46,10 @@ pub struct Answer<'a> {
     pub importance: Option<Importance>,
     pub tag_ids: &'a [String],
     pub transcript: &'a Value,
+    /// The versions of the org's strategy and the member's own it was written to (provenance,
+    /// docs/strategy.md, §8); `None` for one not saved yet.
+    pub strategy_id: Option<&'a str>,
+    pub member_strategy_id: Option<&'a str>,
 }
 
 /// One choice as Claude wrote it.

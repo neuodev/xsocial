@@ -33,7 +33,7 @@ use crate::Call;
 use crate::http::{self, Refusal};
 use crate::models::activities::Activity;
 use crate::models::changes;
-use crate::models::proposals::{Holding, LEASE_MS, NewChoice, Proposal};
+use crate::models::proposals::{Holding, LEASE_MS, NewChoice, Proposal, Provenance};
 use crate::orgs::{self, Entered};
 use crate::random;
 use crate::schedules;
@@ -81,6 +81,12 @@ struct Answer {
     /// engagement.rs, `transcript`).
     #[serde(default)]
     transcript: Option<Value>,
+    /// The version of the org's strategy it was written to (src/strategy.rs); none before one.
+    #[serde(default)]
+    strategy_id: Option<String>,
+    /// The version of the writer's own strategy it was written to; none before one.
+    #[serde(default)]
+    member_strategy_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -185,6 +191,11 @@ pub async fn answer(
             "An activity takes at most {MAX_TAGS} tags."
         )));
     }
+    let provenance = Provenance {
+        strategy_id: body.strategy_id.as_deref(),
+        member_strategy_id: body.member_strategy_id.as_deref(),
+    };
+    check_provenance(call, org, &entered.user, &provenance).await?;
     if let Some(transcript) = &body.transcript {
         keep_transcript(call, org, id, transcript).await?;
     }
@@ -234,10 +245,38 @@ pub async fn answer(
         id,
         &body.lease,
         proposed.suggestion.as_ref(),
+        &provenance,
         call.now,
     )?);
     landed(db.batch_results(statements).await?, NOT_HELD)?;
     respond(call, org, id).await
+}
+
+/// Nothing, when the strategies' versions an answer names are the org's own and its writer's
+/// own (docs/strategy.md, §8); a 400 for any other: a version of another org's, of the org's
+/// given as the writer's, or of another member's.
+async fn check_provenance(
+    call: &Call<'_>,
+    org: &str,
+    writer: &str,
+    provenance: &Provenance<'_>,
+) -> Result<(), Refusal> {
+    let strategies = call.db.strategies();
+    // The org's, its member none.
+    if let Some(id) = provenance.strategy_id
+        && strategies.owner_of(org, id).await? != Some(None)
+    {
+        return Err(Refusal::bad_request(
+            "That is no version of the org's strategy.",
+        ));
+    }
+    // The writer's own.
+    if let Some(id) = provenance.member_strategy_id
+        && strategies.owner_of(org, id).await? != Some(Some(writer.to_string()))
+    {
+        return Err(Refusal::bad_request("That is no version of your strategy."));
+    }
+    Ok(())
 }
 
 /// `POST /v1/orgs/<org>/proposals/<id>/fail`: why a proposal could not be written, from the

@@ -1064,7 +1064,7 @@ pub async fn write(remote: &Remote, knowledge: &Knowledge, leased: &Leased) -> R
     let notes = remote.notes(&activity.lead_id).await?;
     let past = remote.past(&activity.lead_id, &activity.id, PAST).await?;
     let member = remote.member_settings().await?;
-    let brief = brief_of(remote, proposal.kind).await?;
+    let briefed = brief_of(remote, proposal.kind).await?;
     knowledge.sync(remote).await.map_err(Error::Knowledge)?;
     let criteria = Criteria {
         levels: remote.org_settings().await?.importance,
@@ -1078,7 +1078,7 @@ pub async fn write(remote: &Remote, knowledge: &Knowledge, leased: &Leased) -> R
         history: &history,
         notes: &notes,
         past: &past,
-        brief: &brief,
+        brief: &briefed.brief,
         engine: member.engine(),
         criteria: &criteria,
     })
@@ -1112,25 +1112,39 @@ pub async fn write(remote: &Remote, knowledge: &Knowledge, leased: &Leased) -> R
         importance: ranked.importance,
         tag_ids: &ranked.tag_ids,
         transcript: &transcript,
+        strategy_id: briefed.strategy_id.as_deref(),
+        member_strategy_id: briefed.member_strategy_id.as_deref(),
     };
     // Refused for a lost lease: whoever holds the proposal now writes it.
     let _ = remote.answer_proposal(&proposal.id, &answer).await?;
     Ok(())
 }
 
+/// The brief a proposal is written to, and the strategies' versions it was made from, kept with
+/// the proposal as its provenance (docs/strategy.md, §8); `None` for one not saved yet.
+struct Briefed {
+    brief: Brief,
+    strategy_id: Option<String>,
+    member_strategy_id: Option<String>,
+}
+
 /// The brief a proposal of `kind` is written to (docs/strategy.md, §6): the org's strategy and
 /// the member's, their instructions among it, merged for a comment on a post or a reply to a
 /// comment. Without the examples that are refs, which this writer has no tool to read.
-async fn brief_of(remote: &Remote, kind: Kind) -> Result<Brief, Error> {
+async fn brief_of(remote: &Remote, kind: Kind) -> Result<Briefed, Error> {
     let task = match kind {
         Kind::Comment => Task::Comment,
         Kind::Reply => Task::Reply,
     };
-    let org = remote.strategy().await?.strategy;
-    let own = remote.own_strategy().await?.strategy;
-    let mut brief = strategy::brief::brief(&org, &own, task);
+    let org = remote.strategy().await?;
+    let own = remote.own_strategy().await?;
+    let mut brief = strategy::brief::brief(&org.strategy, &own.strategy, task);
     brief.examples.retain(|example| example.text.is_some());
-    Ok(brief)
+    Ok(Briefed {
+        brief,
+        strategy_id: org.version.map(|version| version.id),
+        member_strategy_id: own.version.map(|version| version.id),
+    })
 }
 
 /// What a proposal is written from: the user's knowledge, what it answers and its lead's

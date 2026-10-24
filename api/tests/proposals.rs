@@ -387,6 +387,50 @@ fn keeps_a_proposal_to_its_leads_owner(test: &Test) {
     assert_eq!(answered.status, StatusCode::OK, "{answered:?}");
 }
 
+/// A proposal keeps the versions of the strategies it was written to, the org's and its writer's
+/// own (docs/strategy.md, §8); a version given in the other's place is refused.
+fn keeps_the_strategies_a_proposal_was_written_to(test: &Test) {
+    let (jane, org, _) = jane_collected(test);
+    let saved = |path: &str, body: Value| {
+        let answer = test.by(&jane).put(&format!("/v1/orgs/{org}/{path}"), body);
+        assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
+        text(&answer.body["version"]["id"])
+    };
+    let theirs = saved(
+        "strategy",
+        json!({ "positioning": { "category": "payroll software" } }),
+    );
+    let own = saved(
+        "me/strategy",
+        json!({ "role": "Head of Payroll Compliance" }),
+    );
+    let (post, reply) = test.by(&jane).lease_both(&org);
+
+    let mut swapped = written(&post);
+    swapped["strategyId"] = json!(own);
+    let refused = test.by(&jane).answer(&org, &post, swapped);
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{refused:?}");
+    let mut foreign = written(&post);
+    foreign["memberStrategyId"] = json!(theirs);
+    let refused = test.by(&jane).answer(&org, &post, foreign);
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{refused:?}");
+
+    let mut body = written(&reply);
+    body["strategyId"] = json!(theirs);
+    body["memberStrategyId"] = json!(own);
+    let answered = test.by(&jane).answer(&org, &reply, body);
+    assert_eq!(answered.status, StatusCode::OK, "{answered:?}");
+    assert_eq!(
+        (
+            &answered.body["strategyId"],
+            &answered.body["memberStrategyId"]
+        ),
+        (&json!(theirs), &json!(own))
+    );
+    let unbriefed = test.by(&jane).answer(&org, &post, written(&post));
+    assert_eq!(unbriefed.body["strategyId"], Value::Null, "{unbriefed:?}");
+}
+
 fn main() {
     support::people::run(
         4,
@@ -398,6 +442,7 @@ fn main() {
             fails_and_retries_a_proposal,
             revises_a_written_proposal,
             keeps_a_proposal_to_its_leads_owner,
+            keeps_the_strategies_a_proposal_was_written_to,
         ],
     );
 }

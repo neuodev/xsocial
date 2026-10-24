@@ -3574,6 +3574,8 @@ pub mod tests {
                 importance: None,
                 tag_ids: &[],
                 transcript: &serde_json::Value::Null,
+                strategy_id: None,
+                member_strategy_id: None,
             };
             remote
                 .answer_proposal(&leased.proposal.id, &answer)

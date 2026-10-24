@@ -66,6 +66,13 @@ impl Row {
     }
 }
 
+/// Whose strategy a version is: its member's id, none for the org's.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Owner {
+    member_id: Option<String>,
+}
+
 /// The columns a version is read with, as [`Row`] names them.
 const VERSION: &str = "id, number, body, created_by AS savedBy, created_at AS savedAt";
 
@@ -85,6 +92,20 @@ impl Strategies<'_> {
             .first(None)
             .await?;
         Ok(row.map(Row::kept))
+    }
+
+    /// Whose strategy the version `id` is in `org`: `Some(None)` for the org's, `Some(Some(member))`
+    /// for a member's; `None` for no version of the org's.
+    pub async fn owner_of(&self, org: &str, id: &str) -> worker::Result<Option<Option<String>>> {
+        let row: Option<Owner> = self
+            .db
+            .statement(
+                "SELECT member_id AS memberId FROM strategies WHERE org_id = ?1 AND id = ?2",
+                &[D1Type::Text(org), D1Type::Text(id)],
+            )?
+            .first(None)
+            .await?;
+        Ok(row.map(|row| row.member_id))
     }
 
     /// A page of `whose` strategy's versions in `org`, the latest first, from the version `from`
