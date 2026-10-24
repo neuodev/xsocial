@@ -1,3 +1,4 @@
+import { Chip } from "@/chip";
 import { IMPORTANCE_NAMES, type Importance } from "@/labels";
 import { Pill } from "@/pill";
 
@@ -20,23 +21,29 @@ const TABS: readonly (Importance | null)[] = [null, "high", "medium", "low"];
 //
 //   counts { high: 21, medium: 530, low: 967 }, snoozed 3
 //     → (All 1,518) (High 21) (Medium 530) (Low 967) (Snoozed 3)
+//
+// `look` is `pills` in the extension's narrow panel, and `chips` over the window's list views,
+// Linear-style (chip.tsx).
 export function ImportanceTabs({
 	importance,
 	counts,
 	onChange,
 	snoozed,
+	look = "pills",
 }: {
 	importance: Importance | null;
 	counts: ImportanceCounts | null;
 	onChange: (importance: Importance | null) => void;
 	snoozed?: SnoozedTab;
+	look?: "pills" | "chips";
 }) {
 	const levelOpen = snoozed === undefined || !snoozed.open;
+	const Tab = TAB_LOOKS[look];
 	return (
-		<fieldset className="flex flex-wrap gap-2">
+		<fieldset className={FIELDS[look]}>
 			<legend className="sr-only">Importance</legend>
 			{TABS.map((tab) => (
-				<Pill
+				<Tab
 					key={labelOf(tab)}
 					label={labelOf(tab)}
 					count={countOf(counts, tab)}
@@ -44,16 +51,27 @@ export function ImportanceTabs({
 					onClick={() => onChange(tab)}
 				/>
 			))}
-			<Snoozed snoozed={snoozed} />
+			<Snoozed snoozed={snoozed} Tab={Tab} />
 		</fieldset>
 	);
 }
 
+// What draws a tab, by look.
+const TAB_LOOKS = { pills: Pill, chips: Chip };
+
+const FIELDS = { pills: "flex flex-wrap gap-2", chips: "flex flex-wrap items-center gap-1" };
+
 // The Snoozed tab, for a list that has one; nothing for others.
-function Snoozed({ snoozed }: { snoozed: SnoozedTab | undefined }) {
+function Snoozed({
+	snoozed,
+	Tab,
+}: {
+	snoozed: SnoozedTab | undefined;
+	Tab: (typeof TAB_LOOKS)["pills" | "chips"];
+}) {
 	if (snoozed === undefined) return null;
 	return (
-		<Pill
+		<Tab
 			label="Snoozed"
 			count={snoozedCount(snoozed.count)}
 			active={snoozed.open}

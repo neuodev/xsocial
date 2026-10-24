@@ -151,9 +151,15 @@ body {
 
 /* The markdown editor's text (editor.tsx), in DESIGN.md's type, as `Markdown` draws Claude's
    answers (markdown.tsx): Tailwind's reset leaves headings, lists and quotes as plain text, so
-   each gets its look back here. No box and no outline: the caret shows where one types. */
+   each gets its look back here. No box and no outline: the caret shows where one types.
+   Blocks sit close, as in Notion: each line ended with Enter is a paragraph of its own, so a
+   wide gap between them would read as spaced-out lines; a heading takes more room above it. */
 .markdown-editor {
-	@apply flex min-h-64 flex-col gap-3 text-body-md text-ink outline-none;
+	@apply flex min-h-64 flex-col gap-1 text-body-md text-ink outline-none;
+
+	& > :is(h1, h2, h3):not(:first-child) {
+		@apply mt-3;
+	}
 
 	& h1 {
 		@apply text-heading-lg;
