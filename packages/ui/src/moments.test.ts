@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { dayOf, momentOf, monthOf, quickOf, shifted, timeOf, weeksOf } from "@/moments";
+import {
+	dayOf,
+	daysOn,
+	momentOf,
+	monthOf,
+	quickOf,
+	shifted,
+	timeOf,
+	weekOf,
+	weeksOf,
+} from "@/moments";
 
 // A moment here, in the computer's time zone, as the picker reads them.
 function at(year: number, month: number, day: number, hour = 0, minute = 0): number {
@@ -38,6 +48,21 @@ describe("moments", () => {
 			"2026-10-31",
 			null,
 		]);
+	});
+
+	it("moves a day across months, and finds its week", () => {
+		expect(daysOn("2026-10-31", 1)).toBe("2026-11-01");
+		expect(daysOn("2026-01-01", -1)).toBe("2025-12-31");
+		expect(weekOf("2026-10-28")).toEqual([
+			"2026-10-26",
+			"2026-10-27",
+			"2026-10-28",
+			"2026-10-29",
+			"2026-10-30",
+			"2026-10-31",
+			"2026-11-01",
+		]);
+		expect(weekOf("2026-11-01").at(0)).toBe("2026-10-26");
 	});
 
 	it("moves a month across years", () => {

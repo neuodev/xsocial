@@ -231,7 +231,7 @@ function Days({
 					<tr key={week.join()}>
 						{week.map((cell, at) => (
 							<Cell
-								key={cell === null ? `${month}:${at}` : cell}
+								key={cellKey(cell, `${month}:${at}`)}
 								cell={cell}
 								picked={cell === day}
 								today={cell === today}
@@ -244,6 +244,12 @@ function Days({
 			</tbody>
 		</table>
 	);
+}
+
+// A cell's key: its day; for an empty one (another month's day), its place in the grid.
+function cellKey(cell: string | null, place: string): string {
+	if (cell === null) return place;
+	return cell;
 }
 
 // A day's look: picked, filled in ink; today, ringed; passed, faint; any other, plain.

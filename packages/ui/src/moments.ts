@@ -69,6 +69,25 @@ export function shifted(month: string, by: number): string {
 	return `${moved.getFullYear()}-${pad(moved.getMonth() + 1)}`;
 }
 
+// The day `by` days from `day`, across months and years: "2026-10-31" and 1 → "2026-11-01";
+// "2026-01-01" and −1 → "2025-12-31".
+export function daysOn(day: string, by: number): string {
+	const [year, month, date] = day.split("-").map(Number);
+	if (year === undefined || month === undefined || date === undefined) return day;
+	return dayOf(new Date(year, month - 1, date + by).getTime());
+}
+
+// The week holding `day`, Monday first: "2026-10-28" (a Wednesday) → "2026-10-26", …
+// "2026-11-01".
+export function weekOf(day: string): string[] {
+	const [year, month, date] = day.split("-").map(Number);
+	if (year === undefined || month === undefined || date === undefined) return [];
+	// Days since the Monday: Monday 0, … Sunday 6.
+	const since = (new Date(year, month - 1, date).getDay() + 6) % 7;
+	const monday = daysOn(day, -since);
+	return Array.from({ length: 7 }, (_, at) => daysOn(monday, at));
+}
+
 // The month a day is in: "2026-10-27" → "2026-10".
 export function monthOf(day: string): string {
 	return day.slice(0, 7);

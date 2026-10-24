@@ -1,13 +1,15 @@
 import type { Version } from "@xsocial/common";
-import { ago, Button, type CursorPage, More, SidePeek, Skeleton } from "@xsocial/ui";
+import { ago, Button, type CursorPage, EmptyState, More, SidePeek, Skeleton } from "@xsocial/ui";
 
 import { Unavailable } from "@/components/common/unavailable";
+import { SnapshotsArt } from "@/components/content/strategy/art";
 import { useFrame } from "@/hooks/frame";
 import { type Pages, usePages } from "@/hooks/pages";
 
 // A strategy's history (docs/strategy.md, §10): its versions in a side peek, the latest first,
 // a page at a time as it scrolls, each with who saved it and when. Restore loads an older one
-// into the form, to look at and save as the next version; nothing changes until Save.
+// into the form, to look at and save as the next version; nothing changes until Save. With no
+// version yet, Linear's empty state, the snapshots on their line, in the middle of the peek.
 //
 //   ┌ History                                                         [×] ┐
 //   │ Version 3   jane@acme.com · 2 hours ago                      Current │
@@ -75,7 +77,13 @@ function Versions<T>({
 	if (pages.state === "loading") return <VersionsLoading />;
 	if (pages.state === "failed") return <Unavailable what="the history" />;
 	if (pages.data.items.length === 0) {
-		return <p className="px-8 py-14 text-center text-body-md text-mute">Not saved yet.</p>;
+		return (
+			<EmptyState
+				art={<SnapshotsArt />}
+				title="Not saved yet"
+				text="Each time this strategy is saved, it keeps a version here, with who saved it and when, to look back at and restore."
+			/>
+		);
 	}
 	return (
 		<VersionList

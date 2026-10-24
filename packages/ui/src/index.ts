@@ -40,6 +40,16 @@ export { LinkedinIcon } from "@/linkedin";
 export { Logo, Mark } from "@/logo";
 export { Markdown } from "@/markdown";
 export { Menu, type MenuAction } from "@/menu";
+export {
+	dayOf,
+	daysOn,
+	momentOf,
+	monthOf,
+	shifted,
+	timeOf,
+	weekOf,
+	weeksOf,
+} from "@/moments";
 export { More } from "@/more";
 export { RefNote } from "@/note";
 export { Notice } from "@/notice";

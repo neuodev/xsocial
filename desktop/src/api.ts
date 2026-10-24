@@ -784,6 +784,10 @@ export type PublicationChange = {
 
 // What to check against the platforms' limits (`ToCheck` in src-tauri/src/state/publications.rs):
 // a publication by id, with any parts as they are being written; or a draft not made yet.
+// The moments a list keeps to, both ends in, in milliseconds (`Span` in core's
+// publications.rs): a calendar's weeks.
+export type Span = { after: number; before: number };
+
 export type ToCheck = {
 	publicationId: string | null;
 	content: string | null;
@@ -1259,6 +1263,25 @@ function answered<T>(schema: z.ZodType<T>, command: string, answer: unknown): T 
 	throw new Error("This window is out of date with the app. Restart Xsocial to finish updating.");
 }
 
+// The publications in `status` timed within `span`, from the page `from` on, after those read
+// `before`: this page, then the next, until the last (a calendar's weeks come in one, as a rule).
+async function allWithin({
+	status,
+	span,
+	from,
+	before,
+}: {
+	status: PublicationStatus;
+	span: Span;
+	from: string | null;
+	before: Listed[];
+}): Promise<Listed[]> {
+	const page = await call(PublicationPageSchema, "publications", { status, span, from });
+	const all = [...before, ...page.publications];
+	if (page.next === null) return all;
+	return allWithin({ status, span, from: page.next, before: all });
+}
+
 export const api = {
 	leads: () => call(z.array(LeadSchema), "leads"),
 	// A page of the leads matching `search` (every word, in the name, headline, location or
@@ -1364,12 +1387,15 @@ export const api = {
 	// Saves the asset `id` into the user's Downloads folder, under a name of its own there
 	// ("deck (1).pdf" when "deck.pdf" is taken); the path it was saved to.
 	downloadAsset: (id: string) => call(z.string(), "download_asset", { id }),
-	// A page of the org's publications in a status (every one when null), the latest made first,
-	// for `usePages`.
+	// A page of the org's publications in a status (every one when null), the latest made first
+	// (the scheduled, soonest first), for `usePages`.
 	publications: async (status: PublicationStatus | null, from: string | null) => {
-		const page = await call(PublicationPageSchema, "publications", { status, from });
+		const page = await call(PublicationPageSchema, "publications", { status, span: null, from });
 		return { items: page.publications, next: page.next, total: null };
 	},
+	// Every publication in a status timed within `span` (a calendar's weeks), soonest first.
+	publicationsWithin: (status: PublicationStatus, span: Span) =>
+		allWithin({ status, span, from: null, before: [] }),
 	publication: (id: string) => call(PublicationSchema, "publication", { id }),
 	// Drafts a publication in Publora, the library's files it names put in.
 	draftPublication: (draft: NewPublication) =>

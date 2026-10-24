@@ -1,15 +1,19 @@
-import { More, Skeleton } from "@xsocial/ui";
-import { Clock } from "lucide-react";
+import { Chip, EmptyState, More, Skeleton } from "@xsocial/ui";
 import { useState } from "react";
+import { z } from "zod";
 
 import { api, type Channel, type Listed } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
+import { ClockArt } from "@/components/content/art";
+import { Calendar } from "@/components/content/drafts/calendar";
 import { Composer, type Opening, openSaved } from "@/components/content/drafts/composer";
 import { byDay, type Day } from "@/components/content/drafts/draft";
 import { DraftRow, goesOutOf } from "@/components/content/drafts/row";
+import { BarActions } from "@/components/frame";
 import { count } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { type Pages, usePages } from "@/hooks/pages";
+import { useRemembered } from "@/hooks/remembered";
 
 // Content's Scheduled (docs/content.md, §4.6), as a Linear list view across the panel: what
 // waits in the org's Publora to go out, soonest first, under a sticky header for each day, a
@@ -23,12 +27,41 @@ import { type Pages, usePages } from "@/hooks/pages";
 //   (J)(J) Three things we learned shipping Xsocial                            9:00 AM
 //
 // It opens on the post's page in the list's place, "Scheduled" in the bar going back.
+//
+// It shows as a list or as a calendar (calendar.tsx), as the bar's switch says, kept across
+// launches.
 export function Scheduled() {
 	const [opened, setOpened] = useState<Opening | null>(null);
+	const [shape, setShape] = useRemembered<Shape>("scheduled-shape", ShapeSchema, "list");
 	if (opened !== null) {
 		return <Composer key={opened.key} opening={opened} onBack={() => setOpened(null)} />;
 	}
-	return <List onOpen={(id) => setOpened(openSaved(id))} />;
+	const open = (id: string) => setOpened(openSaved(id));
+	return (
+		<>
+			<BarActions>
+				<nav aria-label="Show as" className="flex items-center gap-1">
+					<Chip label="List" active={shape === "list"} onClick={() => setShape("list")} />
+					<Chip
+						label="Calendar"
+						active={shape === "calendar"}
+						onClick={() => setShape("calendar")}
+					/>
+				</nav>
+			</BarActions>
+			<Shown shape={shape} onOpen={open} />
+		</>
+	);
+}
+
+// What is scheduled shows as: a list by day, or a calendar.
+type Shape = "list" | "calendar";
+
+const ShapeSchema = z.enum(["list", "calendar"]);
+
+function Shown({ shape, onOpen }: { shape: Shape; onOpen: (id: string) => void }) {
+	if (shape === "calendar") return <Calendar onOpen={onOpen} />;
+	return <List onOpen={onOpen} />;
 }
 
 function List({ onOpen }: { onOpen: (id: string) => void }) {
@@ -110,20 +143,21 @@ function DayGroup({
 	);
 }
 
-// Nothing scheduled, quietly: how something gets here.
+// Nothing scheduled, as Linear shows an empty screen: the clock on its tile, and how something
+// gets here.
 //
-//          🕒
-//     Nothing scheduled
-//   Schedule a draft from its page…
+//   ╭──╮
+//   │◷ │┐
+//   ╰──╯
+//   Nothing scheduled
+//   Schedule a draft from its page, or ask the agent to…
 function Empty() {
 	return (
-		<div className="flex flex-col items-center gap-1 px-6 py-14 text-center">
-			<Clock aria-hidden="true" className="mb-2 size-5 text-faint" />
-			<p className="text-label-sm text-ink">Nothing scheduled</p>
-			<p className="max-w-sm text-body-sm text-mute">
-				Schedule a draft from its page, or ask the agent to, and it waits here until it goes out.
-			</p>
-		</div>
+		<EmptyState
+			art={<ClockArt />}
+			title="Nothing scheduled"
+			text="Schedule a draft from its page, or ask the agent to, and it waits here until it goes out."
+		/>
 	);
 }
 

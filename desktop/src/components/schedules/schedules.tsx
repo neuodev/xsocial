@@ -1,32 +1,49 @@
-import { Avatar, Clamped, More, Page, Skeleton } from "@xsocial/ui";
+import { Avatar, Clamped, EmptyState, More, Page, Skeleton } from "@xsocial/ui";
 
 import { type Activity, api, type ScheduleCard, type ScheduleStatus } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
+import { ClockArt } from "@/components/content/art";
 import type { SchedulePage } from "@/components/navigation";
 import { ScheduleLine } from "@/components/schedules/line";
 import { leadLabel } from "@/format";
 import type { Loaded } from "@/hooks/command";
 import { type Pages, usePages } from "@/hooks/pages";
 
-// The pages of the screen, and which schedules each lists. A cancelled schedule is in none: it
-// never went out, and never will.
-const VIEWS: Record<SchedulePage, { statuses: ScheduleStatus[]; empty: string }> = {
+// The pages of the screen, which schedules each lists, and what each says with none, under the
+// clock on its tile. A cancelled schedule is in none: it never went out, and never will.
+const VIEWS: Record<
+	SchedulePage,
+	{ statuses: ScheduleStatus[]; empty: { title: string; text: string } }
+> = {
 	queue: {
 		statuses: ["scheduled", "sending"],
-		empty: "Nothing waits to go out. What you approve is queued here, paced through the day.",
+		empty: {
+			title: "Nothing in the queue",
+			text: "What you approve is queued here, paced through the day, and sent on LinkedIn through Publora.",
+		},
 	},
 	published: {
 		statuses: ["done"],
-		empty: "Nothing published through Xsocial yet.",
+		empty: {
+			title: "Nothing published yet",
+			text: "The reactions, reposts and comments Xsocial sent on LinkedIn for you show here once they are out.",
+		},
 	},
-	failed: { statuses: ["failed"], empty: "Nothing failed." },
+	failed: {
+		statuses: ["failed"],
+		empty: {
+			title: "Nothing failed",
+			text: "A reaction, repost or comment that couldn't go out shows here, with why, to retry.",
+		},
+	},
 };
 
 // The Schedules screen: what Xsocial sends on LinkedIn through Publora for the user, one
 // reaction, repost or comment at a time, each with the activity it engages with. Its pages,
 // nested under it in the sidebar with their counts (navigation.ts): the Queue, soonest due first,
 // what was Published and what Failed, latest first. Each loads a page at a time as it scrolls
-// (hooks/pages.ts).
+// (hooks/pages.ts). A page with none shows Linear's empty state, the clock on its tile, in the
+// middle of the panel.
 export function Schedules({ page: view }: { page: SchedulePage }) {
 	const [cards, more] = usePages(
 		async (from) => {
@@ -36,27 +53,26 @@ export function Schedules({ page: view }: { page: SchedulePage }) {
 		view,
 		(card) => card.schedule.id,
 	);
+	const { empty } = VIEWS[view];
+	if (cards.state === "ready" && cards.data.items.length === 0) {
+		return <EmptyState art={<ClockArt />} title={empty.title} text={empty.text} />;
+	}
 	return (
 		<Page>
-			<List cards={cards} empty={VIEWS[view].empty} onMore={more} />
+			<List cards={cards} onMore={more} />
 		</Page>
 	);
 }
 
 function List({
 	cards,
-	empty,
 	onMore,
 }: {
 	cards: Loaded<Pages<ScheduleCard>>;
-	empty: string;
 	onMore: (from: string) => void;
 }) {
 	if (cards.state === "loading") return <ListSkeleton />;
 	if (cards.state === "failed") return <Unavailable what="the schedules" />;
-	if (cards.data.items.length === 0) {
-		return <p className="py-8 text-center text-body-md text-mute">{empty}</p>;
-	}
 	return (
 		<div className="flex flex-col gap-3">
 			<ul className="flex flex-col gap-3">
