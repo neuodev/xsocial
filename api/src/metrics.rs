@@ -52,10 +52,7 @@ pub async fn publication(
     let publication = group
         .publication(Ours::default())
         .ok_or_else(|| Refusal::new(502, "Publora answered a status Xsocial doesn't know yet."))?;
-    let measured = match &posts {
-        Posts::Publora(publora) => measure(publora, &publication.posts).await?,
-        Posts::Pretend { .. } => publication.posts.iter().filter_map(pretend).collect(),
-    };
+    let measured = measured(&posts, &publication.posts).await?;
     Ok(http::json(
         200,
         &PublicationMetrics {
@@ -63,6 +60,19 @@ pub async fn publication(
             posts: measured,
         },
     )?)
+}
+
+/// How each of a publication's `channel_posts` did, from where the org's posts live: its Publora,
+/// or the pretend one's made-up figures. What the metrics route answers, and Insights reads
+/// (src/insights.rs).
+pub(crate) async fn measured(
+    posts: &Posts<'_>,
+    channel_posts: &[ChannelPost],
+) -> Result<Vec<PostMetrics>, Refusal> {
+    match posts {
+        Posts::Publora(publora) => measure(publora, channel_posts).await,
+        Posts::Pretend { .. } => Ok(channel_posts.iter().filter_map(pretend).collect()),
+    }
 }
 
 /// `GET /v1/orgs/<org>/channels/<channel>/stats`: the channel's followers, and on LinkedIn how

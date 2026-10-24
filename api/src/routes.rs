@@ -149,6 +149,7 @@
 //! POST   /v1/orgs/<org>/publications/<id>/publish     send it now
 //! POST   /v1/orgs/<org>/publications/<id>/unschedule  back to a draft
 //! GET    /v1/orgs/<org>/publications/<id>/metrics     how it did on each channel
+//! GET    /v1/orgs/<org>/insights              what went out in a period says (?after=&before=)
 //!
 //! GET    /v1/orgs/<org>/chats                 one's chats
 //! POST   /v1/orgs/<org>/chats                 start one
@@ -604,6 +605,7 @@ pub enum Route<'a> {
         org: &'a str,
         publication: &'a str,
     },
+    Insights(&'a str),
 
     OrgSettings(&'a str),
     SetOrgSettings(&'a str),
@@ -1026,6 +1028,7 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "publications", publication, "metrics"] => {
             to(&[(Method::Get, Route::PublicationMetrics { org, publication })])
         }
+        ["v1", "orgs", org, "insights"] => to(&[(Method::Get, Route::Insights(org))]),
         [
             "v1",
             "orgs",
@@ -1938,6 +1941,7 @@ mod tests {
                     publication: "g1",
                 },
             ),
+            (Method::Get, "/v1/orgs/o/insights", Route::Insights("o")),
             (
                 Method::Get,
                 "/v1/orgs/o/content-tags",

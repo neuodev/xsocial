@@ -15,6 +15,7 @@ pub mod channels;
 pub mod engagements;
 pub mod ideas;
 pub mod imports;
+pub mod insights;
 pub mod leads;
 pub mod media;
 pub mod messages;

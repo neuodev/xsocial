@@ -23,6 +23,7 @@ mod engagements;
 mod events;
 mod http;
 mod imports;
+mod insights;
 mod knowledge;
 mod leads;
 mod metrics;
@@ -356,6 +357,7 @@ async fn answer(
         Route::PublicationMetrics { org, publication } => {
             metrics::publication(org, publication, request, call).await
         }
+        Route::Insights(org) => insights::get(org, request, call).await,
         Route::RemoveRef { org, saved } => refs::remove(org, saved, request, call).await,
 
         Route::OrgSettings(org) => settings::org(org, request, call).await,

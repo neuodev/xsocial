@@ -132,6 +132,19 @@ impl Publora {
             .collect()
     }
 
+    /// Marks the post group `id` drafted with `key` as gone out at `at` (as Publora writes a
+    /// time: "2026-10-19T09:00:00.000Z"), so a test can read a period's posts as Insights does.
+    pub fn publish_at(&self, key: &str, id: &str, at: &str) {
+        let mut groups = self.state.groups.lock().expect("the groups are writable");
+        if let Some((_, group)) = groups
+            .iter_mut()
+            .find(|(with, group)| with == key && group["postGroupId"] == id)
+        {
+            group["status"] = json!("published");
+            group["scheduledTime"] = json!(at);
+        }
+    }
+
     /// Marks the post group `id` drafted with `key` as Publora would once it went out
     /// (`published`), so a test can see what can't be changed after.
     pub fn publish(&self, key: &str, id: &str) {
