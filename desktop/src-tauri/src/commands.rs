@@ -15,6 +15,7 @@ pub mod assets;
 pub mod content;
 pub mod publications;
 pub mod refs;
+pub mod strategy;
 
 use std::sync::Arc;
 

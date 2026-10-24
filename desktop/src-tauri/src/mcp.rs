@@ -13,6 +13,7 @@ mod assets;
 mod content;
 mod publications;
 mod refs;
+mod strategy;
 
 use std::sync::Arc;
 
@@ -101,7 +102,12 @@ list_tags); the user can change both for one activity (set_activity_importance, 
 set_activity_tags). research_profile looks a LinkedIn profile up live (its details, recent posts \
 and comments), billed to the user's Apify account, so only when they ask. Refs are what the \
 org saved to learn from for its own posts: anyone's LinkedIn posts (from the Chrome extension, \
-or a lead's activity), web pages and quotes (list_refs, add_refs); they are not activities.";
+or a lead's activity), web pages and quotes (list_refs, add_refs); they are not activities. \
+Everything written for the org or the user, posts, comments and replies alike, follows the org's \
+strategy, and the user's own on top of it (get_strategy, get_member_strategy): before writing \
+one, read get_brief for its task and follow it, stating no fact it does not give; check the \
+text with check_text and fix what it finds before calling it done. Change a strategy only when \
+the user asks (update_strategy, admins only; update_member_strategy).";
 
 /// The most activities one get_activity call returns.
 const MAX_PAGE: u32 = 100;
@@ -149,6 +155,7 @@ const BACK_UP_FIRST: &str = "Xsocial is moving this computer's data to the cloud
 /// | `assets_router()`  | the library's images, videos and files (mcp/assets.rs)      |
 /// | `refs_router()`    | the refs: posts, links and texts saved to learn from (mcp/refs.rs) |
 /// | `publications_router()` | the org's posts in Publora, drafted and checked (mcp/publications.rs) |
+/// | `strategy_router()` | the org's strategy and each member's, the brief, checking a text (mcp/strategy.rs) |
 /// | `page_router()`    | reading the page the user shared from Chrome (src/page.rs)  |
 /// | `chat_router()`    | chatting with the Xsocial agent (src/assistant.rs)          |
 ///
@@ -947,12 +954,14 @@ impl Server {
                 + Self::assets_router()
                 + Self::refs_router()
                 + Self::publications_router()
+                + Self::strategy_router()
                 + Self::page_router(),
             extension_router: Self::tool_router()
                 + Self::content_router()
                 + Self::assets_router()
                 + Self::refs_router()
                 + Self::publications_router()
+                + Self::strategy_router()
                 + Self::page_router()
                 + Self::chat_router(),
         }
@@ -2618,6 +2627,10 @@ mod tests {
     #[test]
     fn instructions_name_the_tool_to_start_with() {
         assert!(INSTRUCTIONS.contains("get_status"));
+        assert!(
+            INSTRUCTIONS.contains("get_brief") && INSTRUCTIONS.contains("check_text"),
+            "every client reads the brief before writing"
+        );
         let info = info("1.1.0");
         assert_eq!(info.server_info.name, "xsocial");
         assert_eq!(info.server_info.version, "1.1.0");
@@ -2800,7 +2813,8 @@ mod tests {
             + Server::content_router()
             + Server::assets_router()
             + Server::refs_router()
-            + Server::publications_router())
+            + Server::publications_router()
+            + Server::strategy_router())
         .list_all()
         .into_iter()
         .map(|tool| tool.name.to_string())
@@ -2910,6 +2924,14 @@ mod tests {
             "add_publication_medium",
             "remove_publication_medium",
             "check_publication",
+            "get_strategy",
+            "update_strategy",
+            "get_member_strategy",
+            "update_member_strategy",
+            "get_strategy_versions",
+            "get_member_strategy_versions",
+            "get_brief",
+            "check_text",
             "delete_publication",
             "refs_among",
             "set_ref_note",
