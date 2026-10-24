@@ -122,16 +122,23 @@ body {
 }
 
 /* Tailwind v4 leaves buttons with the default arrow; anything clickable shows the pointer
-   instead, and a disabled control says it is not available. */
+   instead, and a disabled control says it is not available. That includes what Base UI draws
+   as another element with a button's role: its `Switch` is a `role="switch"`, disabled by
+   `data-disabled`, not by `disabled`. */
 @layer base {
 	button:not(:disabled),
 	select:not(:disabled),
 	input[type="checkbox"]:not(:disabled),
+	[role="switch"]:not([data-disabled], [aria-disabled="true"]),
+	[role="button"]:not([data-disabled], [aria-disabled="true"]),
+	summary,
 	label[for] {
 		cursor: pointer;
 	}
 
-	button:disabled {
+	button:disabled,
+	[role="switch"]:is([data-disabled], [aria-disabled="true"]),
+	[role="button"]:is([data-disabled], [aria-disabled="true"]) {
 		cursor: not-allowed;
 	}
 }
