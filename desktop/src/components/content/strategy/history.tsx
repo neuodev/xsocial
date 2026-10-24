@@ -2,8 +2,8 @@ import type { Version } from "@xsocial/common";
 import { ago, Button, type CursorPage, More, SidePeek, Skeleton } from "@xsocial/ui";
 
 import { Unavailable } from "@/components/common/unavailable";
-import { type Pages, usePages } from "@/hooks/pages";
 import { useFrame } from "@/hooks/frame";
+import { type Pages, usePages } from "@/hooks/pages";
 
 // A strategy's history (docs/strategy.md, §10): its versions in a side peek, the latest first,
 // a page at a time as it scrolls, each with who saved it and when. Restore loads an older one
@@ -45,7 +45,13 @@ export function History<T>({
 			container={panel}
 			actions={<span className="text-label-sm text-ink">History</span>}
 		>
-			<Versions load={load} listKey={listKey} nameOf={nameOf} onRestore={onRestore} onClose={onClose} />
+			<Versions
+				load={load}
+				listKey={listKey}
+				nameOf={nameOf}
+				onRestore={onRestore}
+				onClose={onClose}
+			/>
 		</SidePeek>
 	);
 }

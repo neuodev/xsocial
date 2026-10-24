@@ -75,7 +75,7 @@ export function Settings({
 					</WithStatus>
 				</Section>
 				<Section section="ai" open={open}>
-					<Instructions knowledge={knowledge} />
+					<Instructions />
 					<Importance />
 					<Tags />
 					<Priority />

@@ -2,21 +2,24 @@ import type {
 	MemberStrategy,
 	Pillar,
 	Strategy,
+	Task,
 	Version,
 	VersionedMemberStrategy,
 	VersionedStrategy,
 } from "@xsocial/common";
-import { Avatar, Button, Skeleton } from "@xsocial/ui";
-import { Building2 } from "lucide-react";
+import { Avatar, Button, IconButton, Skeleton } from "@xsocial/ui";
+import { Building2, HistoryIcon, ScrollText } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { type AccountStanding, api, attempt, type Member, type Org } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { AboutCard, InstructionsCard, PicksCard } from "@/components/content/strategy/about";
+import { BriefPeek } from "@/components/content/strategy/brief";
 import { ExamplesCard } from "@/components/content/strategy/examples";
 import { Editing, Section } from "@/components/content/strategy/fields";
 import { changed } from "@/components/content/strategy/form";
 import { GoalsCard } from "@/components/content/strategy/goals";
+import { History } from "@/components/content/strategy/history";
 import { MessagingCard } from "@/components/content/strategy/messaging";
 import { Pillars } from "@/components/content/strategy/pillars";
 import { AudiencesCard, PositioningCard } from "@/components/content/strategy/positioning";
@@ -79,7 +82,7 @@ function Panes({ org, userId }: { org: Org; userId: string }) {
 					onOpen={(member) => setWhose({ kind: "member", member })}
 				/>
 			</aside>
-			<Opened whose={whose} org={org} userId={userId} />
+			<Opened whose={whose} org={org} userId={userId} nameOf={namesOf(members)} />
 		</div>
 	);
 }
@@ -213,14 +216,24 @@ function RowSkeleton() {
 }
 
 // The right pane: the strategy of whoever is open.
-function Opened({ whose, org, userId }: { whose: Whose; org: Org; userId: string }) {
-	if (whose.kind === "org") return <OrgOpened org={org} />;
-	if (whose.member.userId === userId) return <OwnOpened member={whose.member} />;
-	return <TheirsOpened member={whose.member} />;
+function Opened({
+	whose,
+	org,
+	userId,
+	nameOf,
+}: {
+	whose: Whose;
+	org: Org;
+	userId: string;
+	nameOf: (userId: string) => string;
+}) {
+	if (whose.kind === "org") return <OrgOpened org={org} nameOf={nameOf} />;
+	if (whose.member.userId === userId) return <OwnOpened member={whose.member} nameOf={nameOf} />;
+	return <TheirsOpened member={whose.member} nameOf={nameOf} />;
 }
 
 // The org's strategy, editable for an admin.
-function OrgOpened({ org }: { org: Org }) {
+function OrgOpened({ org, nameOf }: { org: Org; nameOf: (userId: string) => string }) {
 	const [loaded] = useCommand(api.strategy);
 	if (loaded.state === "loading") return <PaneLoading />;
 	if (loaded.state === "failed")
@@ -235,12 +248,13 @@ function OrgOpened({ org }: { org: Org }) {
 			org={org}
 			saved={loaded.data}
 			admin={org.role === "admin"}
+			nameOf={nameOf}
 		/>
 	);
 }
 
 // The user's own strategy, theirs to edit, with the org's pillars to pick from.
-function OwnOpened({ member }: { member: Member }) {
+function OwnOpened({ member, nameOf }: { member: Member; nameOf: (userId: string) => string }) {
 	const [loaded] = useCommand(api.ownStrategy);
 	const [org] = useCommand(api.strategy);
 	if (loaded.state === "loading") return <PaneLoading />;
@@ -257,12 +271,13 @@ function OwnOpened({ member }: { member: Member }) {
 			saved={loaded.data}
 			orgPillars={pillarsOf(org)}
 			mine
+			nameOf={nameOf}
 		/>
 	);
 }
 
 // Another member's strategy, to read: only they save it.
-function TheirsOpened({ member }: { member: Member }) {
+function TheirsOpened({ member, nameOf }: { member: Member; nameOf: (userId: string) => string }) {
 	const [loaded] = useCommand(() => api.memberStrategy(member.userId), member.userId);
 	const [org] = useCommand(api.strategy);
 	if (loaded.state === "loading") return <PaneLoading />;
@@ -279,6 +294,7 @@ function TheirsOpened({ member }: { member: Member }) {
 			saved={loaded.data}
 			orgPillars={pillarsOf(org)}
 			mine={false}
+			nameOf={nameOf}
 		/>
 	);
 }
@@ -296,14 +312,35 @@ function pillarsOf(org: Loaded<VersionedStrategy>): Pillar[] {
 	return org.data.strategy.pillars;
 }
 
-function OrgEditor({ org, saved, admin }: { org: Org; saved: VersionedStrategy; admin: boolean }) {
+function OrgEditor({
+	org,
+	saved,
+	admin,
+	nameOf,
+}: {
+	org: Org;
+	saved: VersionedStrategy;
+	admin: boolean;
+	nameOf: (userId: string) => string;
+}) {
 	const [edited, setEdited] = useState<Strategy>(saved.strategy);
+	const [peek, setPeek] = useState<Peek>("none");
 	const set = (part: Partial<Strategy>) => setEdited({ ...edited, ...part });
 	return (
 		<Pane>
-			<SaveBar
+			<Bar
 				dirty={admin && changed(saved.strategy, edited)}
 				onSave={() => api.saveStrategy(edited)}
+				onPeek={setPeek}
+			/>
+			<BriefPeek open={peek === "brief"} onClose={() => setPeek("none")} tasks={ORG_TASKS} />
+			<History
+				open={peek === "history"}
+				onClose={() => setPeek("none")}
+				load={api.strategyVersions}
+				listKey="org"
+				nameOf={nameOf}
+				onRestore={restoreIf(admin, setEdited)}
 			/>
 			<Title name={org.name} about={orgAbout(saved.version, admin)} />
 			<Editing.Provider value={admin}>
@@ -357,18 +394,31 @@ function MemberEditor({
 	saved,
 	orgPillars,
 	mine,
+	nameOf,
 }: {
 	member: Member;
 	saved: VersionedMemberStrategy;
 	orgPillars: Pillar[];
 	mine: boolean;
+	nameOf: (userId: string) => string;
 }) {
 	const [edited, setEdited] = useState<MemberStrategy>(saved.strategy);
+	const [peek, setPeek] = useState<Peek>("none");
 	return (
 		<Pane>
-			<SaveBar
+			<Bar
 				dirty={mine && changed(saved.strategy, edited)}
 				onSave={() => api.saveOwnStrategy(edited)}
+				onPeek={peeksIf(mine, setPeek)}
+			/>
+			<BriefPeek open={peek === "brief"} onClose={() => setPeek("none")} tasks={OWN_TASKS} />
+			<History
+				open={peek === "history"}
+				onClose={() => setPeek("none")}
+				load={api.ownStrategyVersions}
+				listKey="own"
+				nameOf={nameOf}
+				onRestore={restoreIf(mine, setEdited)}
 			/>
 			<Title name={member.email} about={memberAbout(saved.version, mine)} />
 			<Editing.Provider value={mine}>
@@ -395,6 +445,37 @@ function MemberEditor({
 			</Editing.Provider>
 		</Pane>
 	);
+}
+
+// The tasks a brief is shown for: the org's posts on its strategy; the user's posts, comments
+// and replies on their own.
+const ORG_TASKS: Task[] = ["org-post"];
+const OWN_TASKS: Task[] = ["member-post", "comment", "reply"];
+
+// Restore, from the history, where the strategy can be edited: loads a version into the form.
+function restoreIf<T>(
+	editing: boolean,
+	load: (strategy: T) => void,
+): ((strategy: T) => void) | null {
+	if (!editing) return null;
+	return load;
+}
+
+// The brief and the history, for the user's own strategy; neither for another member's.
+function peeksIf(mine: boolean, open: (peek: Peek) => void): ((peek: Peek) => void) | null {
+	if (!mine) return null;
+	return open;
+}
+
+// Who a user id is, among the org's members: their email; "Someone no longer in the org" for an
+// id none has, or while they load.
+function namesOf(members: Loaded<Member[]>): (userId: string) => string {
+	return (userId) => {
+		if (members.state !== "ready") return "A member";
+		const found = members.data.find((member) => member.userId === userId);
+		if (found === undefined) return "Someone no longer in the org";
+		return found.email;
+	};
 }
 
 // The line under the org's name: what it is, its version, and why it is read only for a member.
@@ -438,24 +519,67 @@ function Title({ name, about }: { name: string; about: string }) {
 	);
 }
 
-// Save, in the bar while something changed, busy as it saves.
-function SaveBar({ dirty, onSave }: { dirty: boolean; onSave: () => Promise<unknown> }) {
+// Which side peek is open over the pane: none, the brief, or the history.
+type Peek = "none" | "brief" | "history";
+
+// The bar: the brief and the history, as icons, where the strategy has them (another member's
+// has neither: the brief is the user's, and only its member pages its history); then Save, while
+// something changed.
+//
+//   📜 🕘 (Save)
+function Bar({
+	dirty,
+	onSave,
+	onPeek,
+}: {
+	dirty: boolean;
+	onSave: () => Promise<unknown>;
+	onPeek: ((peek: Peek) => void) | null;
+}) {
+	return (
+		<BarActions>
+			<Peeks onPeek={onPeek} />
+			<Save dirty={dirty} onSave={onSave} />
+		</BarActions>
+	);
+}
+
+function Peeks({ onPeek }: { onPeek: ((peek: Peek) => void) | null }) {
+	if (onPeek === null) return null;
+	return (
+		<span className="flex items-center gap-1">
+			<IconButton
+				label="See the brief"
+				hint="What a writer reads for a post or a comment"
+				icon={<ScrollText aria-hidden="true" />}
+				onClick={() => onPeek("brief")}
+			/>
+			<IconButton
+				label="History"
+				hint="Every saved version"
+				icon={<HistoryIcon aria-hidden="true" />}
+				onClick={() => onPeek("history")}
+			/>
+		</span>
+	);
+}
+
+// Save, while something changed, busy as it saves.
+function Save({ dirty, onSave }: { dirty: boolean; onSave: () => Promise<unknown> }) {
 	const [saving, setSaving] = useState(false);
 	if (!dirty) return null;
 	return (
-		<BarActions>
-			<Button
-				variant="primary"
-				busy={saving}
-				onClick={async () => {
-					setSaving(true);
-					await attempt(onSave);
-					setSaving(false);
-				}}
-			>
-				Save
-			</Button>
-		</BarActions>
+		<Button
+			variant="primary"
+			busy={saving}
+			onClick={async () => {
+				setSaving(true);
+				await attempt(onSave);
+				setSaving(false);
+			}}
+		>
+			Save
+		</Button>
 	);
 }
 
