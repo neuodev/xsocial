@@ -13,7 +13,7 @@ import { CoffeeArt } from "@/components/content/art";
 import { ActivityBody } from "@/components/feed/activity";
 import { Composer } from "@/components/feed/composer";
 import { Engaged } from "@/components/feed/engaged";
-import { Inbox, InboxSkeleton } from "@/components/feed/inbox";
+import { ActivityRow, Inbox, InboxSkeleton } from "@/components/feed/inbox";
 import { Settle } from "@/components/feed/settle";
 import { Snooze, Wake } from "@/components/feed/snooze";
 import { Transcript } from "@/components/proposals/transcript";
@@ -41,8 +41,11 @@ export function Review({ importance }: { importance: Importance | null }) {
 	if (cards.data.items.length === 0) return <Empty importance={importance} />;
 	return (
 		<Inbox
+			label="Activities"
 			pages={cards.data}
 			onMore={more}
+			idOf={idOf}
+			row={(card) => <ActivityRow activity={card.activity} />}
 			detail={(card) => <ReviewDetail card={card} snoozed={false} />}
 		/>
 	);
@@ -72,11 +75,19 @@ export function Snoozed() {
 	}
 	return (
 		<Inbox
+			label="Activities"
 			pages={cards.data}
 			onMore={more}
+			idOf={idOf}
+			row={(card) => <ActivityRow activity={card.activity} />}
 			detail={(card) => <ReviewDetail card={card} snoozed={true} />}
 		/>
 	);
+}
+
+// A card's id in the inbox: its activity's, as each activity has one card.
+function idOf(card: ActivityCardData): string {
+	return card.activity.id;
 }
 
 // Nothing waits for review, at any level or at the one open: inbox zero.
