@@ -97,6 +97,11 @@ iana-time-zone = "0.1.65"
 # compressions.
 zip = { version = "4.6.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 quick-xml = "0.42.0"
+# A folder of the user's resolved to its real path (src/knowledge.rs) in the form other programs
+# read: on Windows, std's `canonicalize` answers `\\?\C:\Users\jane\Notes`, which Claude Code
+# takes for another folder than `C:\Users\jane\Notes` and so refuses to read in. This strips the
+# `\\?\` when the plain path means the same; std has no way to. Already in the build: Tauri's.
+dunce = "1.0.5"
 
 # Its release profile (the smallest, fastest binary) is in the workspace's Cargo.toml at the
 # root, where cargo reads profiles from.

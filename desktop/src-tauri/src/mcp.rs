@@ -1633,7 +1633,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Stops the app's AI engine reading one of the user's folders; nothing in it is touched."
+        description = "Stops the app's AI engine reading one of the user's folders, by its path as get_knowledge lists it; nothing in it is touched."
     )]
     async fn remove_knowledge_folder(
         &self,
@@ -1641,7 +1641,8 @@ impl Server {
     ) -> Result<Json<Changed>, String> {
         let changed = self
             .state
-            .remove_knowledge_folder(&args.id)
+            .remove_knowledge_folder(&args.path)
+            .await
             .map_err(message)?;
         Ok(Json(Changed { changed }))
     }
@@ -1661,6 +1662,7 @@ impl Server {
     }
 
     #[tool(description = "Deletes a file the user uploaded to the app's own knowledge.")]
+            .await
     async fn remove_knowledge_file(
         &self,
         Parameters(args): Parameters<FileNameArgs>,
@@ -1689,7 +1691,7 @@ impl Server {
     )]
     async fn refresh_link(
         &self,
-        Parameters(args): Parameters<IdArgs>,
+        Parameters(args): Parameters<FolderArgs>,
     ) -> Result<Json<Link>, String> {
         self.state
             .refresh_link(&args.id)

@@ -16,8 +16,11 @@
 //!
 //! The uploads and the saved pages are the member's on the API (remote/knowledge.rs), for each
 //! of their desktops: the app's own folder mirrors them ([`Knowledge::sync`], before the AI
-//! engine reads it), and an upload or a link goes to the API as it is written here. The user's
-//! folders are this device's alone.
+//! engine reads it), and an upload or a link goes to the API as it is written here. The paths of
+//! the user's folders are the member's settings on the API too (remote/settings.rs), kept here
+//! as of the last sync; their files never leave the device, each folder read only where it is
+//! (one chosen on another of their devices is listed as not found here). The folders this device
+//! kept itself before move to the API on its first sync ([`Knowledge::sync_folders`]).
 //!
 //! Files rather than a search index: the AI engine searches them itself (Grep, Glob) and reads
 //! what fits (Read, which also reads PDFs), so there is nothing to embed or keep in sync, and a
@@ -34,6 +37,8 @@ use std::time::Duration;
 
 use schemars::JsonSchema;
 use serde::Serialize;
+use serde_json::json;
+use xsocial_core::settings::{MAX_FOLDERS, check_folders};
 
 use crate::db::Database;
 use crate::models::links::Link;
@@ -120,15 +125,15 @@ pub struct File {
     pub size: u64,
 }
 
-/// One of the user's own folders.
+/// One of the user's own folders, known by its path: the API keeps their list of paths, each a
+/// path on one of their devices.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Folder {
-    pub id: String,
-    /// Where it is, "/Users/jane/Notes/About me".
+    /// Where it is, "/Users/jane/Notes/About me"; what removing it names it by.
     pub path: String,
-    /// Whether it is still there: false once it was moved or deleted, until the user chooses
-    /// it again.
+    /// Whether it is on this device: false once it was moved or deleted, until the user chooses
+    /// it again, and for one chosen on another of their devices.
     pub found: bool,
     /// How many files in it the AI engine reads well (see [`READABLE`]), counting at most the
     /// first 10,000 entries.
@@ -185,10 +190,15 @@ impl From<crate::state::Error> for Error {
 
 /// The app's knowledge folder and what the user keeps in it.
 pub struct Knowledge {
+    /// Only for the folders this device kept before the API did, moved there once
+    /// ([`Knowledge::sync`]).
     db: Arc<Database>,
     root: PathBuf,
     /// The member's links, as the API last listed them ([`Knowledge::sync`]).
     links: Mutex<Vec<Link>>,
+    /// The paths of the member's folders, as the API last listed them, those on other devices
+    /// among them: `["/Users/jane/Notes", "C:\\Users\\jane\\Bio"]`.
+    folders: Mutex<Vec<String>>,
 }
 
 impl Knowledge {
@@ -200,6 +210,7 @@ impl Knowledge {
             db,
             root,
             links: Mutex::new(Vec::new()),
+            folders: Mutex::new(Vec::new()),
         })
     }
 
@@ -216,26 +227,21 @@ impl Knowledge {
         self.root.join(LINKS)
     }
 
-    /// Everything the AI engine knows about the user.
+    /// Everything the AI engine knows about the user, as of the last [`Knowledge::sync`].
     pub fn view(&self) -> Result<View, Error> {
+        // Each folder as this device finds it: one not here (moved, or another device's) is
+        // listed as not found, with no files.
         let folders = self
-            .db
-            .folders()
-            .list()?
+            .kept_folders()
             .into_iter()
-            .map(|row| {
-                let found = Path::new(&row.path).is_dir();
+            .map(|path| {
+                let found = Path::new(&path).is_dir();
                 let files = if found {
-                    walk(Path::new(&row.path)).total
+                    walk(Path::new(&path)).total
                 } else {
                     0
                 };
-                Folder {
-                    id: row.id,
-                    path: row.path,
-                    found,
-                    files,
-                }
+                Folder { path, found, files }
             })
             .collect();
         Ok(View {
@@ -246,10 +252,10 @@ impl Knowledge {
         })
     }
 
-    /// What the prompt lists of the material.
+    /// What the prompt lists of the material, as of the last [`Knowledge::sync`].
     pub fn summary(&self) -> Result<Summary, Error> {
         let folders = self
-            .folders()?
+            .folders()
             .into_iter()
             .map(|path| {
                 let walked = walk(&path);
@@ -267,30 +273,59 @@ impl Knowledge {
         })
     }
 
-    /// The user's folders that are there, for the AI engine to read besides the app's own; one
-    /// moved or deleted since is left out until it is back.
-    pub fn folders(&self) -> Result<Vec<PathBuf>, Error> {
-        Ok(self
-            .db
-            .folders()
-            .list()?
+    /// The user's folders on this device, for the AI engine to read besides the app's own, as of
+    /// the last [`Knowledge::sync`]: one moved or deleted since, or on another of their devices,
+    /// is left out.
+    pub fn folders(&self) -> Vec<PathBuf> {
+        self.kept_folders()
             .into_iter()
-            .map(|row| PathBuf::from(row.path))
+            .map(PathBuf::from)
             .filter(|path| path.is_dir())
-            .collect())
+            .collect()
     }
 
-    /// Lets the AI engine read a folder of the user's, where it is; one added before comes back
-    /// as it is. Refused unless it is a folder, and when it is the whole disk or home folder,
-    /// which hold far more than material about the user, or the app's own data.
-    pub fn add_folder(&self, path: &str) -> Result<Folder, Error> {
+    // The paths the API last listed, on this device or not.
+    fn kept_folders(&self) -> Vec<String> {
+        self.folders
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    // Keeps `folders` as the API now lists them.
+    fn keep_folders(&self, folders: Vec<String>) {
+        *self
+            .folders
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = folders;
+    }
+
+    /// The path to keep for a folder the user chose: its real path, refused unless it is a
+    /// folder, and when it is the whole disk or home folder, which hold far more than material
+    /// about the user, or the app's own data.
+    ///
+    /// In the form other programs read: `C:\Users\jane\Notes`, never std's
+    /// `\\?\C:\Users\jane\Notes` on Windows, which Claude Code takes for another folder than the
+    /// files it reads in it (`C:\Users\jane\Notes\cv.md`), and so refuses them all.
+    pub fn check_folder(&self, path: &str) -> Result<String, Error> {
+        // Only an absolute path to a folder that exists: "relative/path" or a file is refused.
         let path = Path::new(path.trim());
         if !path.is_absolute() || !path.is_dir() {
             return Err(refused(format!("{} is not a folder", path.display())));
         }
-        let path = path.canonicalize()?;
-        let home = std::env::home_dir().and_then(|home| home.canonicalize().ok());
-        let app = self.root.parent().and_then(|app| app.canonicalize().ok());
+
+        // The folder, its home and the app's data folder, each as its real path (links followed,
+        // "/Users/jane/./Notes" → "/Users/jane/Notes"), so they compare whatever way each was
+        // written; through dunce, so none starts with `\\?\` on Windows.
+        let path = dunce::canonicalize(path)?;
+        let home = std::env::home_dir().and_then(|home| dunce::canonicalize(home).ok());
+        let app = self
+            .root
+            .parent()
+            .and_then(|app| dunce::canonicalize(app).ok());
+
+        // Too wide to read: the whole disk ("/", "C:\"), the home folder itself, or any folder
+        // holding the app's data or inside it.
         let too_wide = path.parent().is_none()
             || Some(&path) == home.as_ref()
             || app.is_some_and(|app| app.starts_with(&path) || path.starts_with(&app));
@@ -299,21 +334,56 @@ impl Knowledge {
                 "choose a folder that holds only what the AI engine may read about you, not your whole disk, your home folder or Xsocial's own data",
             ));
         }
-        let text = path.to_str().ok_or_else(|| {
+
+        // Kept as text in the API, which a name that isn't valid Unicode can't be.
+        path.to_str().map(str::to_string).ok_or_else(|| {
             refused("that folder's name has characters Xsocial cannot store; rename it first")
-        })?;
-        let row = self.db.folders().add(text)?;
+        })
+    }
+
+    /// Lets the AI engine read a folder of the user's, where it is, as [`Self::check_folder`]
+    /// lets in: added to their folders on the API, after those there; one added before stays
+    /// where it was. The API refuses a 21st.
+    pub async fn add_folder(&self, remote: &Remote, path: &str) -> Result<Folder, Error> {
+        let path = self.check_folder(path)?;
+
+        // Their folders as the API has them now, another device's change included, with this
+        // one at the end: ["/Users/jane/Notes"] + "/Users/jane/Bio" → both, in that order.
+        let mut folders = remote.member_settings().await?.folders;
+        if !folders.contains(&path) {
+            folders.push(path.clone());
+        }
+        let kept = remote
+            .change_member_settings(json!({ "folders": folders }))
+            .await?
+            .folders;
+        self.keep_folders(kept);
+
         Ok(Folder {
-            id: row.id,
-            files: walk(&path).total,
-            path: row.path,
+            files: walk(Path::new(&path)).total,
+            path,
             found: true,
         })
     }
 
-    /// Stops the AI engine reading a folder; nothing in it is touched. False for an unknown id.
-    pub fn remove_folder(&self, id: &str) -> Result<bool, Error> {
-        Ok(self.db.folders().remove(id)?)
+    /// Stops the AI engine reading a folder, on every device of the user's; nothing in it is
+    /// touched. False for a path not among their folders.
+    pub async fn remove_folder(&self, remote: &Remote, path: &str) -> Result<bool, Error> {
+        // Their folders as the API has them now, without this one; nothing to change when it
+        // isn't there.
+        let mut folders = remote.member_settings().await?.folders;
+        let before = folders.len();
+        folders.retain(|kept| kept != path);
+        if folders.len() == before {
+            return Ok(false);
+        }
+
+        let kept = remote
+            .change_member_settings(json!({ "folders": folders }))
+            .await?
+            .folders;
+        self.keep_folders(kept);
+        Ok(true)
     }
 
     /// The uploaded files, by name.
@@ -378,8 +448,9 @@ impl Knowledge {
 
     /// Mirrors the member's uploads and saved pages on the API into the app's folder: what is
     /// new or changed (by its size) is downloaded, what is no longer there deleted, and the links
-    /// kept for the prompt.
+    /// kept for the prompt; and keeps the paths of their folders ([`Self::sync_folders`]).
     pub async fn sync(&self, remote: &Remote) -> Result<(), Error> {
+        self.sync_folders(remote).await?;
         let kept = remote.knowledge().await?;
         let local = self.files()?;
         for file in &kept.files {
@@ -423,6 +494,32 @@ impl Knowledge {
             .links
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = kept.links;
+        Ok(())
+    }
+
+    /// Keeps the paths of the member's folders as the API lists them, after moving there, once,
+    /// those this device kept itself before the API did: added after the API's (see [`moved`]),
+    /// then forgotten here, so the next sync finds none to move.
+    pub async fn sync_folders(&self, remote: &Remote) -> Result<(), Error> {
+        let mut kept = remote.member_settings().await?.folders;
+
+        // This device's own, from before: none once moved.
+        let local = self.db.folders().list()?;
+        if !local.is_empty() {
+            let paths: Vec<String> = local.iter().map(|row| row.path.clone()).collect();
+            let folders = moved(&kept, &paths);
+            if folders != kept {
+                kept = remote
+                    .change_member_settings(json!({ "folders": folders }))
+                    .await?
+                    .folders;
+            }
+            for row in &local {
+                self.db.folders().remove(&row.id)?;
+            }
+        }
+
+        self.keep_folders(kept);
         Ok(())
     }
 
@@ -706,6 +803,37 @@ pub fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
         .map(|number| format!("{stem} ({number}){extension}"))
         .find(|candidate| !taken(candidate))
         .unwrap_or_else(|| name.to_string())
+}
+
+/// The member's folders once this device's own (`local`, from before the API kept them) join
+/// those the API has (`kept`): the API's first, then each local one not among them, as Claude
+/// Code reads it (on Windows, `\\?\C:\Notes` as `C:\Notes`); one the API would refuse
+/// (`check_folders`) or past the 20th is left out.
+///
+/// | kept           | local                       | moved                    |
+/// | -------------- | --------------------------- | ------------------------ |
+/// | `/Notes`       | `/Bio`                      | `/Notes`, `/Bio`         |
+/// | `/Notes`       | `/Notes`                    | `/Notes`                 |
+/// | (none)         | `\\?\C:\Notes` (Windows)    | `C:\Notes`               |
+/// | 19 folders     | `/Bio`, `/Talks`            | the 19, `/Bio`           |
+pub fn moved(kept: &[String], local: &[String]) -> Vec<String> {
+    let mut folders = kept.to_vec();
+    for path in local {
+        // As Claude Code reads it; on macOS and Linux, as it is.
+        let Some(path) = dunce::simplified(Path::new(path)).to_str() else {
+            continue;
+        };
+        let path = path.to_string();
+
+        // Only one the API keeps: new, a full path, within the 20.
+        let fits = folders.len() < MAX_FOLDERS
+            && !folders.contains(&path)
+            && check_folders(std::slice::from_ref(&path)).is_none();
+        if fits {
+            folders.push(path);
+        }
+    }
+    folders
 }
 
 /// What walking the user's folder found.
@@ -1004,43 +1132,115 @@ mod tests {
         assert!(knowledge.add_file("Notes.MD", b"# Me").is_ok());
     }
 
+    // A folder is kept as its real path, as Claude Code reads files in it: on Windows
+    // "C:\Users\jane\AppData\Local\Temp\xsocial-notes-…", never std's "\\?\C:\Users\…", which
+    // Claude Code takes for another folder and refuses every file in. Never the home folder,
+    // the whole disk, a relative path or the app's own data.
     #[test]
-    fn reads_several_folders_but_never_the_home_folder_or_its_own() {
+    fn keeps_a_folder_as_a_path_claude_code_reads_never_the_home_folder_or_its_own() {
         let knowledge = knowledge();
         let notes = scratch("notes");
-        let talks = scratch("talks");
         let home = std::env::home_dir().unwrap();
 
-        let added = knowledge.add_folder(notes.to_str().unwrap()).unwrap();
-        knowledge.add_folder(talks.to_str().unwrap()).unwrap();
+        let path = knowledge.check_folder(notes.to_str().unwrap()).unwrap();
 
-        assert_eq!(
-            knowledge.folders().unwrap(),
-            [notes.canonicalize().unwrap(), talks.canonicalize().unwrap()]
-        );
-        assert!(knowledge.add_folder(home.to_str().unwrap()).is_err());
-        assert!(knowledge.add_folder("/").is_err());
-        assert!(knowledge.add_folder("relative/path").is_err());
+        assert!(!path.starts_with(r"\\?\"), "{path}");
+        assert_eq!(Path::new(&path), dunce::canonicalize(&notes).unwrap());
+        assert!(knowledge.check_folder(home.to_str().unwrap()).is_err());
+        assert!(knowledge.check_folder("/").is_err());
+        assert!(knowledge.check_folder("relative/path").is_err());
         let own = knowledge.root().join("files");
-        assert!(knowledge.add_folder(own.to_str().unwrap()).is_err());
-
-        assert!(knowledge.remove_folder(&added.id).unwrap());
-        assert!(notes.is_dir());
-        assert_eq!(knowledge.folders().unwrap().len(), 1);
+        assert!(knowledge.check_folder(own.to_str().unwrap()).is_err());
     }
 
+    // A folder the API lists that isn't on this device (moved, deleted, or chosen on another of
+    // the user's devices) is listed as not found, and never given to the AI engine.
     #[test]
-    fn leaves_out_a_folder_that_is_gone() {
+    fn leaves_out_a_folder_not_on_this_device() {
         let knowledge = knowledge();
         let notes = scratch("notes");
-        knowledge.add_folder(notes.to_str().unwrap()).unwrap();
+        let here = notes.to_str().unwrap().to_string();
+        knowledge.keep_folders(vec![here.clone(), r"Z:\Elsewhere\Bio".to_string()]);
+
+        assert_eq!(knowledge.folders(), std::slice::from_ref(&notes));
+        let view = knowledge.view().unwrap();
+        let found: Vec<(&str, bool)> = view
+            .folders
+            .iter()
+            .map(|folder| (folder.path.as_str(), folder.found))
+            .collect();
+        assert_eq!(found, [(here.as_str(), true), (r"Z:\Elsewhere\Bio", false)]);
 
         std::fs::remove_dir(&notes).unwrap();
+        assert!(knowledge.folders().is_empty());
+    }
 
-        assert!(knowledge.folders().unwrap().is_empty());
-        let view = knowledge.view().unwrap();
-        assert!(view.folders.iter().all(|folder| !folder.found));
-        assert_eq!(view.folders.len(), 1);
+    // This device's folders from before join the API's after them, each once, only those the
+    // API keeps, up to 20.
+    #[test]
+    fn moves_this_devices_folders_after_the_apis() {
+        let paths = |paths: &[&str]| {
+            paths
+                .iter()
+                .map(|path| path.to_string())
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            moved(&paths(&["/Notes"]), &paths(&["/Bio", "/Notes", "relative"])),
+            paths(&["/Notes", "/Bio"])
+        );
+        assert_eq!(moved(&[], &paths(&["/Bio"])), paths(&["/Bio"]));
+        let nineteen: Vec<String> = (0..19).map(|n| format!("/Notes/{n}")).collect();
+        let full = moved(&nineteen, &paths(&["/Bio", "/Talks"]));
+        assert_eq!(full.len(), 20);
+        assert_eq!(full.last().map(String::as_str), Some("/Bio"));
+    }
+
+    // On Windows, a folder kept in std's long form moves as Claude Code reads it.
+    #[cfg(windows)]
+    #[test]
+    fn moves_a_windows_folder_without_its_long_form() {
+        assert_eq!(
+            moved(&[], &[r"\\?\C:\Users\jane\Notes".to_string()]),
+            [r"C:\Users\jane\Notes".to_string()]
+        );
+    }
+
+    // The folders live among the member's settings on the API: this device's own from before
+    // move there on the first sync and are forgotten here; adding and removing one changes the
+    // API's list, which the next sync reads back.
+    #[tokio::test]
+    async fn keeps_the_folders_on_the_api_moving_this_devices_once() {
+        let test = crate::remote::tests::Test::new();
+        let jane = test.admin("jane").await;
+        let remote = jane.remote().unwrap();
+        let knowledge = knowledge();
+        let (notes, talks) = (scratch("notes"), scratch("talks"));
+        let notes_path = notes.to_str().unwrap().to_string();
+        knowledge.db.folders().add(&notes_path).unwrap();
+
+        knowledge.sync_folders(&remote).await.unwrap();
+        assert_eq!(
+            remote.member_settings().await.unwrap().folders,
+            std::slice::from_ref(&notes_path)
+        );
+        assert!(
+            knowledge.db.folders().list().unwrap().is_empty(),
+            "moved once"
+        );
+        assert_eq!(knowledge.folders(), std::slice::from_ref(&notes));
+
+        let added = knowledge
+            .add_folder(&remote, talks.to_str().unwrap())
+            .await
+            .unwrap();
+        assert!(added.found);
+        assert!(knowledge.remove_folder(&remote, &notes_path).await.unwrap());
+        assert!(!knowledge.remove_folder(&remote, &notes_path).await.unwrap());
+        assert!(notes.is_dir(), "never touched");
+        knowledge.sync_folders(&remote).await.unwrap();
+        assert_eq!(knowledge.kept_folders(), [added.path]);
     }
 
     #[test]

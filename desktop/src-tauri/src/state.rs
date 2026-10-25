@@ -1762,16 +1762,20 @@ impl AppState {
         remote.card(activity_id).await
     }
 
-    /// Lets the AI engine read a folder of the user's, where it is: never written to.
-    pub fn add_knowledge_folder(&self, path: &str) -> Result<knowledge::Folder, Error> {
-        let folder = self.knowledge.add_folder(path)?;
+    /// Lets the AI engine read a folder of the user's, where it is: never written to. Its path
+    /// is kept among the member's settings on the API, its files only ever read here.
+    pub async fn add_knowledge_folder(&self, path: &str) -> Result<knowledge::Folder, Error> {
+        let remote = self.knowledge_remote()?;
+        let folder = self.knowledge.add_folder(&remote, path).await?;
         (self.notify)();
         Ok(folder)
     }
 
-    /// Stops the AI engine reading a folder; nothing in it is touched. False for an unknown id.
-    pub fn remove_knowledge_folder(&self, id: &str) -> Result<bool, Error> {
-        let removed = self.knowledge.remove_folder(id)?;
+    /// Stops the AI engine reading a folder, by its path; nothing in it is touched. False for a
+    /// path not among the user's folders.
+    pub async fn remove_knowledge_folder(&self, path: &str) -> Result<bool, Error> {
+        let remote = self.knowledge_remote()?;
+        let removed = self.knowledge.remove_folder(&remote, path).await?;
         (self.notify)();
         Ok(removed)
     }

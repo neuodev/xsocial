@@ -427,10 +427,7 @@ impl Assistant {
             .knowledge
             .summary()
             .map_err(|error| error.to_string())?;
-        let mut folders = self
-            .knowledge
-            .folders()
-            .map_err(|error| error.to_string())?;
+        let mut folders = self.knowledge.folders();
         // The org's skills turned on, unpacked here, whose folder Claude may read beside the
         // user's, and whose scripts it may run in the sandbox when this computer has one.
         self.skills.sync(&remote).await.map_err(|error| error.0)?;

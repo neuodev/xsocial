@@ -133,7 +133,7 @@ function Folders({ folders }: { folders: Folder[] }) {
 		>
 			<Rows empty="No folder yet: add one that holds what Xsocial may read about you.">
 				{folders.map((folder) => (
-					<FolderRow key={folder.id} folder={folder} />
+					<FolderRow key={folder.path} folder={folder} />
 				))}
 			</Rows>
 		</Part>
@@ -151,7 +151,7 @@ function FolderRow({ folder }: { folder: Folder }) {
 				<IconButton
 					label="Stop reading this folder"
 					icon={<X className={ICON} aria-hidden="true" />}
-					onClick={() => attempt(() => api.removeFolder(folder.id))}
+					onClick={() => attempt(() => api.removeFolder(folder.path))}
 				/>
 			}
 		/>
@@ -170,7 +170,11 @@ function folderName(path: string): string {
 
 function FolderDetail({ folder }: { folder: Folder }) {
 	if (!folder.found) {
-		return <span className="text-warning-deep">Not found: it was moved or deleted</span>;
+		return (
+			<span className="text-warning-deep">
+				Not found on this computer: moved, deleted or on another one
+			</span>
+		);
 	}
 	return (
 		<span title={folder.path}>

@@ -764,12 +764,17 @@ pub async fn choose_knowledge_folder(
         .map_err(|error| Error(format!("could not use that folder: {error}")))?;
     state
         .add_knowledge_folder(&path.to_string_lossy())
+        .await
         .map(Some)
 }
 
+/// Stops the AI engine reading the folder at `path`, as Settings lists it.
 #[tauri::command]
-pub async fn remove_knowledge_folder(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
-    state.remove_knowledge_folder(&id)
+pub async fn remove_knowledge_folder(
+    state: State<'_, Arc<AppState>>,
+    path: String,
+) -> Result<bool> {
+    state.remove_knowledge_folder(&path).await
 }
 
 /// Opens the system's file picker, for text files and PDFs, and copies the files chosen into the

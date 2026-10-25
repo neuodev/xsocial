@@ -6635,6 +6635,7 @@ version = "2.1.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
+ "dunce",
  "futures-util",
  "gethostname",
  "htmd",

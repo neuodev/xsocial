@@ -164,7 +164,7 @@ on this project are not experienced Rust programmers. When writing or changing R
   reading answers into the app's types (`models/`), so the window and MCP get the same JSON. The
   API's "changed" (a WebSocket, `changes.rs`) is re-emitted as `monitor-changed`.
 - The local database keeps only what the device's one import to the cloud reads (backup.rs)
-  and what means something on the device alone (launch at login, the knowledge folders). Its
+  and launch at login; knowledge folders are member settings on the API, read from disk. Its
   model style: `migrations/` is the only schema (STRICT tables, millisecond timestamps, UUIDs,
   kebab-case enums with `CHECK`s), `db.rs` opens and migrates it, `models/` has one module per
   table (`db.settings().launch_at_login()`) and every query; enums use `text_enum!`. A view's

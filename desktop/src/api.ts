@@ -981,11 +981,12 @@ export type Problem = z.infer<typeof ProblemSchema>;
 export type Room = z.infer<typeof RoomSchema>;
 export type Checked = z.infer<typeof CheckedSchema>;
 
-// A folder of the user's the AI engine reads, where it is (src-tauri/src/knowledge.rs).
+// A folder of the user's the AI engine reads, where it is (src-tauri/src/knowledge.rs): its path
+// is kept in their settings on the API, and names it.
 const FolderSchema = z.strictObject({
-	id: z.string(),
 	path: z.string(),
-	// False once it was moved or deleted; the AI engine skips it until it is back.
+	// False once it was moved or deleted, or for one on another of their computers; the AI
+	// engine skips it until it is here.
 	found: z.boolean(),
 	// How many text files and PDFs are in it, counting at most its first 10,000 entries.
 	files: z.int(),
@@ -1758,7 +1759,7 @@ export const api = {
 	setPriorityTags: (ids: string[]) => call(z.array(TagSchema), "set_priority_tags", { ids }),
 	// Opens the system's folder picker; null when the user cancelled.
 	chooseFolder: () => call(FolderSchema.nullable(), "choose_knowledge_folder"),
-	removeFolder: (id: string) => call(z.boolean(), "remove_knowledge_folder", { id }),
+	removeFolder: (path: string) => call(z.boolean(), "remove_knowledge_folder", { path }),
 	// Opens the system's file picker and copies the files chosen; none when the user cancelled.
 	chooseFiles: () => call(z.array(KnowledgeFileSchema), "choose_knowledge_files"),
 	removeFile: (name: string) => call(z.boolean(), "remove_knowledge_file", { name }),
