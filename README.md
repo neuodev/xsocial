@@ -54,13 +54,12 @@ published), publishes the installers as the GitHub release `v1.2.0`, and uploads
 
 - macOS: <https://xsocial.ahmedghait.com/desktop/latest/Xsocial.dmg>
 - Windows: <https://xsocial.ahmedghait.com/desktop/latest/Xsocial-setup.exe>
-- Linux: <https://xsocial.ahmedghait.com/desktop/latest/Xsocial.AppImage>, or the
-  <https://xsocial.ahmedghait.com/desktop/latest/Xsocial.deb> package
+- Linux: <https://xsocial.ahmedghait.com/desktop/latest/Xsocial.deb>
 
 The installers are a universal macOS DMG (Apple Silicon and Intel), a Windows setup `.exe`
 (installs for the current user, no administrator rights), cross-compiled from macOS, and an x64
-Linux AppImage and `.deb`, built in Docker (`scripts/linux/build.sh`, which also runs alone to try
-the Linux build). Once, install what the script needs, sign in to GitHub and Cloudflare (the
+Linux `.deb`, built in Docker (`scripts/linux/build.sh`, which also runs alone to try the Linux
+build). Once, install what the script needs, sign in to GitHub and Cloudflare (the
 upload and the deploy use your wrangler login), and set the API's secret:
 
 ```sh
@@ -97,9 +96,9 @@ manifest cannot pass an old release off as a new one.
 
 `update.json` lists, per platform, the update file and its signature: the universal
 `Xsocial_<version>_universal.app.tar.gz` for both kinds of Mac, the setup `.exe` for
-Windows, which the app runs in its passive mode (a progress bar, no questions), and the AppImage
-for Linux, which replaces itself. An app installed from the `.deb` does not update itself:
-install the next `.deb`.
+Windows, which the app runs in its passive mode (a progress bar, no questions), and the `.deb`
+for Linux (under `linux-x86_64-deb`, signed by the release script), which the app installs with
+`pkexec dpkg -i`, asking for the user's password.
 To build the installers without releasing them, `pnpm desktop bundle -- --target
 universal-apple-darwin` builds the DMG (after `rustup target add x86_64-apple-darwin`).
 
@@ -112,9 +111,8 @@ The installers are not code signed: our users are few and allow the app once by 
   "Open Anyway" next to Xsocial, and confirm. Later launches open normally.
 - **Windows**: run the setup `.exe`. SmartScreen shows "Windows protected your PC"; click
   More info → Run anyway.
-- **Linux**: make the AppImage executable (`chmod +x Xsocial.AppImage`) and run it, or install
-  the `.deb` (`sudo apt install ./Xsocial.deb`). The session is kept in the desktop's keyring
-  (GNOME Keyring or KWallet), which must be running.
+- **Linux**: install the `.deb` (`sudo apt install ./Xsocial.deb`). The session is kept in the
+  desktop's keyring (GNOME Keyring or KWallet), which must be running.
 
 Working agreements (commits, code style, dependencies) are in [AGENTS.md](AGENTS.md); the
 design system is in [DESIGN.md](DESIGN.md).

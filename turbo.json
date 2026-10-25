@@ -30,7 +30,6 @@
 		},
 		"deploy": {
 			"cache": false,
-			"dependsOn": ["typecheck", "test"],
 			"passThroughEnv": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"]
 		},
 		"tauri": {

@@ -114,10 +114,10 @@ on this project are not experienced Rust programmers. When writing or changing R
   `api` and `core`, also `cargo clippy --lib --target wasm32-unknown-unknown -- -D warnings` in
   their folder (only the library is built for wasm). Tests through the API run on its real build
   in `wrangler dev` (`xsocial_testing::shared`, `remote::tests::Test`): `pnpm install` first.
-- Check only what you changed, never the whole workspace (it takes minutes): the tests you wrote
-  or touched by name (`cargo test -p xsocial --lib remote::strategy::tests::drafts_…`, `cargo
-  test -p xsocial-api --test strategy`), clippy on the crate changed (`-p xsocial-api`), and
-  Biome, `tsc` and vitest on the files you touched. Workspace-wide runs are CI's or the user's.
+- Check only what you changed, never the whole workspace: the desktop's tests you wrote or touched
+  by name (`cargo test -p xsocial --lib remote::strategy::tests::drafts_…`); the API's all at once,
+  `pnpm api test` (api/tests.sh, ~40 s; `-- drafts` keeps names holding it), never one `--test`
+  file after another; clippy on the crate changed, and Biome, `tsc` and vitest on files touched.
 
 ## Editing files
 
