@@ -34,6 +34,7 @@ import { useFrame } from "@/hooks/frame";
 import { type Pages, usePages } from "@/hooks/pages";
 import { useRemembered } from "@/hooks/remembered";
 import { useSettled } from "@/hooks/settled";
+import { useShowing } from "@/showing";
 
 // How many leads a page holds: about a screen and a half of rows.
 const PAGE = 50;
@@ -94,6 +95,9 @@ export function Leads({ org }: { org: Org | null }) {
 		if (scroller !== null) returnTo.current = scroller.scrollTop;
 		setOpened(leadId);
 	}
+
+	// A lead asked for from elsewhere (found in the spotlight) opens its profile (showing.ts).
+	useShowing("leads", open);
 
 	return (
 		<>

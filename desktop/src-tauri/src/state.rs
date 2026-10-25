@@ -7,6 +7,7 @@
 pub mod assets;
 pub mod bulk;
 pub mod content;
+pub mod drafting;
 pub mod metrics;
 pub mod publications;
 pub mod recent;
@@ -2406,6 +2407,7 @@ impl AppState {
             images: &sent,
             files: &writing.files,
             attachments: &attachments,
+            compacted: None,
         };
         let message = remote.say(chat_id, &said).await?;
         let named = images_named(&message.images);

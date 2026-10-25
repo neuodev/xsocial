@@ -28,6 +28,20 @@ function useEditing(): boolean {
 // Whether a property sits inside a list's item, where its name takes a narrower column.
 const Nested = createContext(false);
 
+// Whether a text heads a list's item (an audience's or a pillar's name), outside any property:
+// its words then line up with the property names under it, its 8px of padding and its hover
+// fill reaching out left of them (`-ms-2`) instead.
+//
+//   │ In-house tech recruiters      heading the item
+//   │ Roles      (CTO) (VP Eng)
+const Heading = createContext(false);
+
+// A text's start: pulled 8px left when it heads an item, so its words, not its fill, line up.
+function headingEdge(heading: boolean): string {
+	if (heading) return "-ms-2";
+	return "";
+}
+
 // A part of the strategy: its heading, a line of what it is for, and its properties, a hairline
 // above it parting it from the one before.
 export function Section({
@@ -68,7 +82,9 @@ export function Field({
 				<span className="text-body-sm text-mute">{name}</span>
 				<Help help={help} />
 			</div>
-			<div className="flex min-w-0 flex-col gap-0.5">{children}</div>
+			<Heading.Provider value={false}>
+				<div className="flex min-w-0 flex-col gap-0.5">{children}</div>
+			</Heading.Provider>
 		</div>
 	);
 }
@@ -99,9 +115,12 @@ export function Text({
 	placeholder: string;
 	lines?: "one" | "many";
 }) {
+	const edge = headingEdge(useContext(Heading));
 	if (!useEditing()) return <Shown text={value} />;
 	return (
-		<div className="min-w-0 rounded-sm px-2 py-1.5 transition-colors focus-within:bg-hairline-soft hover:bg-hairline-soft">
+		<div
+			className={`min-w-0 rounded-sm px-2 py-1.5 transition-colors focus-within:bg-hairline-soft hover:bg-hairline-soft ${edge}`}
+		>
 			<GrowingText
 				value={textOf(value)}
 				onChange={(text) => onChange(typed(text))}
@@ -137,11 +156,12 @@ export function RequiredText({
 
 // A read-only text: itself, or "Empty" in grey.
 function Shown({ text }: { text: string | null }) {
+	const edge = headingEdge(useContext(Heading));
 	if (text === null || text.trim() === "") {
-		return <p className="px-2 py-1.5 text-body-md text-faint">Empty</p>;
+		return <p className={`px-2 py-1.5 text-body-md text-faint ${edge}`}>Empty</p>;
 	}
 	return (
-		<p dir="auto" className="whitespace-pre-wrap px-2 py-1.5 text-body-md text-ink">
+		<p dir="auto" className={`whitespace-pre-wrap px-2 py-1.5 text-body-md text-ink ${edge}`}>
 			{text}
 		</p>
 	);
@@ -347,23 +367,30 @@ export function Words({
 	);
 }
 
+// A word's chip, 8px either side of the word, as wide as the word needs: its × takes no room of
+// its own, showing over the chip's right end on hover or focus.
+//
+//   ( Technical Recruiter )   at rest
+//   ( Technical Recrui  × )   hovered
 function Word({ word, onRemove }: { word: string; onRemove: () => void }) {
 	return (
-		<span className="group/word flex h-6 items-center gap-0.5 rounded-sm border border-hairline bg-canvas-elevated ps-2 pe-0.5 text-body-sm text-ink">
+		<span className="group/word relative flex h-6 items-center rounded-sm border border-hairline bg-canvas-elevated px-2 text-body-sm text-ink">
 			<span dir="auto">{word}</span>
 			<RemoveWord word={word} onRemove={onRemove} />
 		</span>
 	);
 }
 
+// The ×, over the chip's last 20px on its own background (a 6px fade into the word before it),
+// so the word it covers doesn't show through.
 function RemoveWord({ word, onRemove }: { word: string; onRemove: () => void }) {
-	if (!useEditing()) return <span className="w-1.5" />;
+	if (!useEditing()) return null;
 	return (
 		<button
 			type="button"
 			aria-label={`Take off "${word}"`}
 			onClick={onRemove}
-			className="flex size-4 cursor-pointer items-center justify-center rounded-sm text-faint opacity-0 transition-opacity hover:text-ink focus-visible:opacity-100 group-hover/word:opacity-100"
+			className="absolute end-0.5 flex size-4 cursor-pointer items-center justify-center rounded-sm bg-canvas-elevated text-faint opacity-0 shadow-[-6px_0_6px_var(--color-canvas-elevated)] transition-opacity hover:text-ink focus-visible:opacity-100 group-hover/word:opacity-100"
 		>
 			<X aria-hidden="true" className="size-3" />
 		</button>
@@ -402,8 +429,9 @@ function AddWord({
 	);
 }
 
-// An item of a list: its properties one under another, a hairline down its side, × to take it
-// off showing as it is hovered.
+// An item of a list: its properties one under another, a hairline down its side 12px left of
+// them (a heading text's fill reaching 8px of it, 4px off the line), × to take it off showing as
+// it is hovered.
 //
 //   │ Payroll without fear                                                  ×
 //   │ Purpose     [Trust]
@@ -418,9 +446,11 @@ export function Item({
 	children: ReactNode;
 }) {
 	return (
-		<div className="group/item relative flex items-start gap-1 border-hairline border-s-2 py-0.5 ps-2">
+		<div className="group/item relative flex items-start gap-1 border-hairline border-s-2 py-0.5 ps-3">
 			<Nested.Provider value={true}>
-				<div className="flex min-w-0 flex-1 flex-col gap-0.5">{children}</div>
+				<Heading.Provider value={true}>
+					<div className="flex min-w-0 flex-1 flex-col gap-0.5">{children}</div>
+				</Heading.Provider>
 			</Nested.Provider>
 			<RemoveItem label={label} onRemove={onRemove} />
 		</div>

@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use worker::{D1PreparedStatement, D1Type};
-use xsocial_core::messages::{Attachment, Role, ToolStatus, title};
+use xsocial_core::messages::{Attachment, Compacted, Role, ToolStatus, title};
 
 use super::{Db, changes, ms, optional};
 
@@ -49,6 +49,8 @@ pub struct Message {
     /// What it is about, as each stood then: on a member's message, what they attached as
     /// context; on a tool call, what the tool made or read (a post drafted). None for most.
     pub attachments: Vec<Attachment>,
+    /// For a compaction, the tokens the chat held before it and its summary after (0032).
+    pub compacted: Option<Compacted>,
     pub created_at: i64,
 }
 
@@ -91,6 +93,8 @@ pub struct NewMessage<'a> {
     pub tool_input: Option<&'a Value>,
     /// What a member's message is about, as each stood when sent.
     pub attachments: &'a [Attachment],
+    /// For a compaction: the tokens before and after; for nothing else.
+    pub compacted: Option<Compacted>,
 }
 
 /// A message as read, its JSON and its images as text.
@@ -110,6 +114,8 @@ struct Row {
     attachments: String,
     images: String,
     files: String,
+    tokens_before: Option<u32>,
+    tokens_after: Option<u32>,
     created_at: i64,
 }
 
@@ -139,6 +145,11 @@ impl Row {
             page,
             // The snapshots kept as a JSON array (0028).
             attachments: serde_json::from_str(&self.attachments).map_err(unreadable)?,
+            // Both kept for a compaction alone (0032's CHECKs), so both or neither.
+            compacted: self
+                .tokens_before
+                .zip(self.tokens_after)
+                .map(|(before, after)| Compacted { before, after }),
             created_at: self.created_at,
         })
     }
@@ -151,7 +162,8 @@ const MESSAGE: &str = "messages.id, messages.chat_id AS chatId, messages.role, m
     messages.tool_input AS toolInput, messages.tool_status AS toolStatus,
     messages.tool_output AS toolOutput, messages.proposal_id AS proposalId,
     messages.page_title AS pageTitle, messages.page_url AS pageUrl,
-    messages.attachments,
+    messages.attachments, messages.tokens_before AS tokensBefore,
+    messages.tokens_after AS tokensAfter,
     (SELECT json_group_array(json_object('id', id, 'mediaType', media_type) ORDER BY position)
      FROM message_images WHERE message_images.message_id = messages.id) AS images,
     (SELECT json_group_array(json_object('id', id, 'name', name, 'mediaType', media_type,
@@ -291,10 +303,18 @@ impl Chats<'_> {
         let input = new.tool_input.map(Value::to_string);
         let status = (new.role == Role::Tool).then_some(ToolStatus::Running.as_str());
         let attachments = json_of(new.attachments)?;
+        // A compaction's token counts, as D1 takes integers (i32: up to 2,147,483,647, far past
+        // any context window); null for any other message.
+        let tokens = |count: Option<u32>| {
+            count.map_or(D1Type::Null, |count| {
+                D1Type::Integer(i32::try_from(count).unwrap_or(i32::MAX))
+            })
+        };
         self.db.statement(
             "INSERT INTO messages (id, org_id, chat_id, role, text, tool_input, tool_status,
-                                   proposal_id, page_title, page_url, attachments, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                                   proposal_id, page_title, page_url, attachments, created_at,
+                                   tokens_before, tokens_after)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             &[
                 D1Type::Text(new.id),
                 D1Type::Text(org),
@@ -308,6 +328,8 @@ impl Chats<'_> {
                 optional(new.page.map(|page| page.url.as_str())),
                 D1Type::Text(&attachments),
                 ms(now),
+                tokens(new.compacted.map(|compacted| compacted.before)),
+                tokens(new.compacted.map(|compacted| compacted.after)),
             ],
         )
     }

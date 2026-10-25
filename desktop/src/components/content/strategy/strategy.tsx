@@ -371,6 +371,7 @@ function OrgEditor({
 				listKey="org"
 				nameOf={nameOf}
 				onRestore={restoreIf(admin, drafting.edit)}
+				onDelete={deleteIf(admin, api.deleteStrategyVersion)}
 			/>
 			<Title name={org.name} about={orgAbout(saved.version, admin, drafting.dirty)} />
 			<Editing.Provider value={admin}>
@@ -460,6 +461,7 @@ function MemberEditor({
 				listKey="own"
 				nameOf={nameOf}
 				onRestore={restoreIf(mine, setEdited)}
+				onDelete={deleteIf(mine, api.deleteOwnStrategyVersion)}
 			/>
 			<Title name={member.email} about={memberAbout(saved.version, mine, drafting.dirty)} />
 			<Editing.Provider value={mine}>
@@ -512,6 +514,16 @@ function restoreIf<T>(
 ): ((strategy: T) => void) | null {
 	if (!editing) return null;
 	return load;
+}
+
+// Deleting an older version, from the history, where the strategy can be edited: the org's by
+// its admins, each member's own by them.
+function deleteIf(
+	editing: boolean,
+	remove: (id: string) => Promise<unknown>,
+): ((id: string) => Promise<unknown>) | null {
+	if (!editing) return null;
+	return remove;
 }
 
 // The brief and the history, for the user's own strategy; neither for another member's.

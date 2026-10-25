@@ -36,8 +36,9 @@ use crate::models::refs::{Change, Filter, Kind, NewPost, Ref};
 use crate::orgs;
 use crate::random;
 
-/// The longest note, in characters.
-const MAX_NOTE: usize = 2000;
+/// The longest note, in characters: 20,000, a few pages of what the user makes of a ref (what to
+/// learn from it, a draft riffing on it), well under a message's 100,000 (chats.rs, `MAX_TEXT`).
+const MAX_NOTE: usize = 20_000;
 
 /// The most refs one request saves, of every kind together.
 const MAX_ADDED: usize = 50;
@@ -656,7 +657,7 @@ fn addressed(url: Option<String>) -> Result<Option<String>, String> {
     Ok(url)
 }
 
-/// A note as kept: trimmed, none when blank; why it can't be: over 2,000 characters.
+/// A note as kept: trimmed, none when blank; why it can't be: over 20,000 characters.
 fn noted(note: Option<String>) -> Result<Option<String>, String> {
     let note = filled(note);
     if note

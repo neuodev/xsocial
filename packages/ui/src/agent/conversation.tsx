@@ -1,13 +1,22 @@
 import { type ChatView, type Message, type MessageImage, safeAsync } from "@xsocial/common";
 import { cva } from "class-variance-authority";
-import { ArrowUp, Inbox, ListTodo, type LucideIcon, NotebookPen, Paperclip, X } from "lucide-react";
+import {
+	ArrowUp,
+	Inbox,
+	ListTodo,
+	LoaderCircle,
+	type LucideIcon,
+	NotebookPen,
+	Paperclip,
+} from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import type { AgentLayout } from "@/agent/agent";
-import { clearText, insertReferences, MessageText, useMessageBox } from "@/agent/box";
+import { clearText, insertReferences, MessageText, restoreText, useMessageBox } from "@/agent/box";
 import { AttachmentCard } from "@/agent/card";
 import { ReferenceChip } from "@/agent/chip";
 import { choicesFor } from "@/agent/choices";
+import { Compaction } from "@/agent/compaction";
 import {
 	type FileToSend,
 	fileReference,
@@ -17,9 +26,15 @@ import {
 	sendingFiles,
 	sentFileOf,
 } from "@/agent/files";
-import { isImage, MAX_IMAGES, type Picked, shrink } from "@/agent/images";
 import { attachmentsOf, mentionsOf, type Part, partsOf, type Reference } from "@/agent/reference";
-import { type AgentSource, type AttachmentRef, attempt, useLoad, useSource } from "@/agent/source";
+import {
+	type AgentSource,
+	type AttachmentRef,
+	attempt,
+	type Loaded,
+	useLoad,
+	useSource,
+} from "@/agent/source";
 import { ToolCall } from "@/agent/tool";
 import { Unavailable } from "@/agent/unavailable";
 import { GhostMark } from "@/logo";
@@ -108,18 +123,19 @@ function NewChat({
 		referenced: partsOf(draft).some(isReference),
 	};
 	const source = useSource();
-	// Whether the first message is on its way: the send button held meanwhile. `starting` is read
-	// at once, so a second Enter in the same moment (before `sending` renders) is turned away too.
-	const [sending, setSending] = useState(false);
+	// The first message while it is on its way, shown at once as sent (`Pending`) where the
+	// opening was, the send button held meanwhile. `starting` is read at once, so a second Enter
+	// in the same moment (before `pending` renders) is turned away too.
+	const [pending, setPending] = useState<Outgoing | null>(null);
 	const starting = useRef(false);
 
 	// The chat is made with its first message, one at a time (`startWith`); refused, neither is
-	// kept, and the box keeps what was written. A second send while one is on its way is ignored,
-	// so a slow first message never starts two chats.
+	// kept, and the box gets back what was written. A second send while one is on its way is
+	// ignored, so a slow first message never starts two chats.
 	async function send(text: string, images: MessageImage[], files: FileToSend[]) {
 		if (starting.current) return false;
 		starting.current = true;
-		setSending(true);
+		setPending({ text, after: 0 });
 		let chatId: string | null = null;
 		const sent = await attempt(source, async () => {
 			chatId = await startWith(source, {
@@ -131,15 +147,16 @@ function NewChat({
 			});
 		});
 		starting.current = false;
-		setSending(false);
+		setPending(null);
 		if (chatId !== null) onStarted(chatId);
 		return sent;
 	}
 
 	const pick = (text: string) => send(text, [], []);
+	const sending = pending !== null;
 	if (layout === "page") {
 		return (
-			<PageStart subject={subject} onPick={pick}>
+			<PageStart subject={subject} pending={pending} onPick={pick}>
 				<Composer draft={draft} answering={sending} layout={layout} fresh onSend={send} />
 			</PageStart>
 		);
@@ -147,11 +164,26 @@ function NewChat({
 	return (
 		<>
 			<div className="flex flex-1 flex-col justify-end gap-2 overflow-y-auto p-4">
-				<ColumnOpening subject={subject} onPick={pick} />
+				<Opening subject={subject} pending={pending} onPick={pick} />
 			</div>
 			<Composer draft={draft} answering={sending} layout={layout} fresh onSend={send} />
 		</>
 	);
+}
+
+// Over a new chat's box in a column: the first message on its way (`Pending`), else what the
+// chat may be about and what to ask (`ColumnOpening`).
+function Opening({
+	subject,
+	pending,
+	onPick,
+}: {
+	subject: Subject;
+	pending: Outgoing | null;
+	onPick: (text: string) => void;
+}) {
+	if (pending !== null) return <Pending pending={pending} count={0} />;
+	return <ColumnOpening subject={subject} onPick={onPick} />;
 }
 
 // What a message carries for the app to read, from the references in its text: the ideas and
@@ -264,10 +296,12 @@ function Suggestions({ onPick }: { onPick: (text: string) => void }) {
 //          └──────────┘ └──────────┘ └──────────┘
 function PageStart({
 	subject,
+	pending,
 	onPick,
 	children,
 }: {
 	subject: Subject;
+	pending: Outgoing | null;
 	onPick: (text: string) => void;
 	children: ReactNode;
 }) {
@@ -275,7 +309,7 @@ function PageStart({
 		<div className="flex flex-1 flex-col overflow-y-auto">
 			<div className="m-auto flex w-full max-w-2xl flex-col gap-6 px-6 py-10">
 				<h1 className="sr-only">Ask the Xsocial agent</h1>
-				<Over subject={subject} />
+				<Over subject={subject} pending={pending} />
 				<div className="relative rounded-md bg-canvas-elevated">{children}</div>
 				<Examples subject={subject} onPick={onPick} />
 			</div>
@@ -283,11 +317,12 @@ function PageStart({
 	);
 }
 
-// Over the box: a proposal to revise, as its card; or the mark as a ghost (an idea or a post
-// sits in the box itself), 320px wide (276px tall, by its 348 × 300 box), at most the column's
-// width, pulled 104px down under the box, which so covers its last 104 − 24 (the column's gap) =
-// 80px.
-function Over({ subject }: { subject: Subject }) {
+// Over the box: the first message on its way (`Pending`); a proposal to revise, as its card; or
+// the mark as a ghost (an idea or a post sits in the box itself), 320px wide (276px tall, by its
+// 348 × 300 box), at most the column's width, pulled 104px down under the box, which so covers
+// its last 104 − 24 (the column's gap) = 80px.
+function Over({ subject, pending }: { subject: Subject; pending: Outgoing | null }) {
+	if (pending !== null) return <Pending pending={pending} count={0} />;
 	if (subject.proposalId !== null) return <SubjectCard subject={subject} />;
 	return <GhostMark className="mx-auto -mb-26 h-auto w-80 max-w-full" />;
 }
@@ -344,9 +379,13 @@ function Existing({
 }) {
 	const source = useSource();
 	const view = useLoad(() => source.chat(chatId), chatId);
+	// The message on its way, shown at once as sent (`Pending`) until the chat is read back with
+	// it: its text, and how many messages the chat had when it went. Refused, it goes.
+	const [pending, setPending] = useState<Outgoing | null>(null);
 
 	async function send(text: string, images: MessageImage[], files: FileToSend[]) {
-		return attempt(source, () =>
+		setPending({ text, after: countOf(view) });
+		const sent = await attempt(source, () =>
 			source.sendMessage({
 				chatId,
 				text,
@@ -356,6 +395,8 @@ function Existing({
 				files,
 			}),
 		);
+		if (!sent) setPending(null);
+		return sent;
 	}
 
 	if (view.state === "loading") return <ChatSkeleton layout={layout} />;
@@ -364,7 +405,7 @@ function Existing({
 		return <p className="p-4 text-body-md text-mute">This chat was deleted.</p>;
 	return (
 		<>
-			<Messages view={view.data} layout={layout} />
+			<Messages view={view.data} layout={layout} pending={pending} />
 			<Dock layout={layout}>
 				<Composer
 					draft={draft}
@@ -378,15 +419,35 @@ function Existing({
 	);
 }
 
-// The messages, oldest first, kept scrolled to the latest as new ones arrive. The box scrolls
-// edge to edge, its scrollbar at the agent's edge; the messages sit in it by `layout`.
-function Messages({ view, layout }: { view: ChatView; layout: AgentLayout }) {
+// A message on its way: its text, as the box held it, and how many messages its chat had when it
+// went, so it shows until the chat holds more.
+type Outgoing = { text: string; after: number };
+
+// How many messages a chat read so far holds; 0 while it loads or after it was deleted.
+function countOf(view: Loaded<ChatView | null>): number {
+	if (view.state !== "ready" || view.data === null) return 0;
+	return view.data.messages.length;
+}
+
+// The messages, oldest first, then the one on its way (`pending`), kept scrolled to the latest
+// as new ones arrive. The box scrolls edge to edge, its scrollbar at the agent's edge; the
+// messages sit in it by `layout`.
+function Messages({
+	view,
+	layout,
+	pending,
+}: {
+	view: ChatView;
+	layout: AgentLayout;
+	pending: Outgoing | null;
+}) {
 	const end = useRef<HTMLDivElement>(null);
 	const count = view.messages.length;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: scrolls when a message or the typing line is added.
+	const going = pending !== null && count <= pending.after;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: scrolls when a message, the one on its way or the typing line is added.
 	useEffect(() => {
 		end.current?.scrollIntoView({ block: "end" });
-	}, [count, view.answering]);
+	}, [count, view.answering, going]);
 
 	return (
 		<div className="flex flex-1 flex-col overflow-y-auto">
@@ -394,6 +455,7 @@ function Messages({ view, layout }: { view: ChatView; layout: AgentLayout }) {
 				{view.messages.map((message) => (
 					<Bubble key={message.id} message={message} />
 				))}
+				<Pending pending={pending} count={count} />
 				<Typing answering={view.answering} />
 				<div ref={end} />
 			</div>
@@ -401,11 +463,41 @@ function Messages({ view, layout }: { view: ChatView; layout: AgentLayout }) {
 	);
 }
 
+// The message just sent, before the chat is read back with it: where it will stand, as it was
+// written, fainter, "Sending…" under it. Gone once the chat holds more messages than it did.
+//
+//                  ┌──────────────────────────────────────────────┐
+//                  │ [📄 script.txt] here is more context          │   (60% opacity)
+//                  └──────────────────────────────────────────────┘
+//                                                         Sending…
+function Pending({ pending, count }: { pending: Outgoing | null; count: number }) {
+	if (pending === null || count > pending.after) return null;
+	return (
+		<div className="flex flex-col items-end gap-1" aria-live="polite">
+			<p
+				dir="auto"
+				className="max-w-[85%] whitespace-pre-wrap rounded-md bg-hairline-soft px-3 py-2 text-body-md text-ink opacity-60"
+			>
+				{partsOf(pending.text).map((part, at) => (
+					<PendingPart key={keyOf(part, at)} part={part} />
+				))}
+			</p>
+			<span className="text-body-sm text-mute">Sending…</span>
+		</div>
+	);
+}
+
+function PendingPart({ part }: { part: Part }) {
+	if (part.type === "text") return part.text;
+	return <ReferenceChip reference={part.reference} />;
+}
+
 // One message, by who it is from: the user's on a soft grey block at the end of the line, under
 // the card of the proposal it carries, the chip of the page it carried and the images sent with
 // it; a tool the agent called as a line with its status, which opens to what it was given, and the
 // card of the proposal it read or rewrote; the agent's answer as formatted Markdown; why it could
-// not answer in the error red. Text in any language lays itself out.
+// not answer in the error red; the chat compacted as a divider opening to its summary
+// (compaction.tsx). Text in any language lays itself out.
 function Bubble({ message }: { message: Message }) {
 	if (message.role === "user") {
 		return (
@@ -429,6 +521,7 @@ function Bubble({ message }: { message: Message }) {
 	if (message.role === "error") {
 		return <p className="text-body-sm text-error">{message.text}</p>;
 	}
+	if (message.role === "compaction") return <Compaction message={message} />;
 	return <Answer text={message.text} />;
 }
 
@@ -618,12 +711,12 @@ function Typing({ answering }: { answering: boolean }) {
 // the one picked goes in the text as a chip ("Why we hire slowly", "Jane Doe | LinkedIn"), and
 // the message sends what it refers to (`carriedBy`).
 //
-// Images go with a message too, up to 10: pasted in the box, dropped on it, or picked with the
-// attach button beside Send. Each is shrunk to send (images.ts) and shows as a thumbnail above
-// the text, with a cross to take it off. Any other file (a PDF, a deck, a spreadsheet, a text, up
-// to 10 of them, each up to 10 MB) goes in the text as a chip named after it, where the caret is
-// (files.ts), and goes with the message while its chip is there: Backspace takes it off. Send
-// waits until every image is shrunk and every file read, and they clear once it is sent.
+// Files go with a message too (an image, a PDF, a deck, a spreadsheet, a text, up to 10 of them,
+// each up to 10 MB): pasted in the box, dropped on it, or picked with the attach button beside
+// Send. Each goes in the text as a chip named after it, where the caret is (files.ts), and goes
+// with the message while its chip is there: Backspace takes it off. An image goes as a file too,
+// which the agent opens as it opens a PDF (desktop/src-tauri/src/uploads.rs). Send waits until
+// every file is read, and they clear once it is sent.
 //
 // In a column it spans the agent's width; on a page, the reading column the messages sit in.
 function Composer({
@@ -644,15 +737,17 @@ function Composer({
 	const offered = source.useMentions();
 	// What is written, each reference as its marker (reference.ts).
 	const [text, setText] = useState(draft);
-	// The images attached, in the order added, each ready once shrunk.
-	const [images, setImages] = useState<Attaching[]>([]);
 	// The files whose chips were put in the text, each ready once read.
 	const [held, setHeld] = useState<Held[]>([]);
 	// Whether files are dragged over the box, which then says it takes them.
 	const [over, setOver] = useState(false);
+	// Whether a message is on its way: the send button spins and holds meanwhile. `inFlight` is
+	// read at once, so a second Enter in the same moment (before `sending` renders) is turned
+	// away too: one message goes, however many times Enter is pressed.
+	const [sending, setSending] = useState(false);
+	const inFlight = useRef(false);
 	const empty = text.trim() === "";
-	const preparing =
-		images.some((image) => image.picked === null) || held.some((file) => file.sent === null);
+	const preparing = held.some((file) => file.sent === null);
 	const editor = useMessageBox({
 		draft,
 		placeholder: placeholder(fresh),
@@ -663,27 +758,33 @@ function Composer({
 		onFiles: attach,
 	});
 
+	// Sends the text and the files whose chips are in it. No images apart: an image is a file.
+	// The box empties at once, Linear-style, the message showing as on its way where it is sent
+	// (`onSend`'s, `Pending`), and the box free to write the next; refused, what was written comes
+	// back, chips and all. Files put in while it goes stay for the next message.
 	async function send() {
-		// Nothing written, the agent still answering, or a file not ready yet: not yet.
-		if (empty || answering || preparing) return;
-		const ready = images.flatMap((image) => (image.picked === null ? [] : [image.picked]));
-		const sending = sendingFiles(text, readFiles(held));
-		if (!(await onSend(sending.text, ready.map(sent), sending.files))) return;
+		// Nothing written, the agent still answering, a file not ready, or one on its way: not yet.
+		if (empty || answering || preparing || inFlight.current) return;
+		inFlight.current = true;
+		setSending(true);
+		const written = text;
+		const going = held.map((file) => file.id);
+		const outgoing = sendingFiles(text, readFiles(held));
 		clearText(editor);
 		setText("");
-		setImages([]);
-		setHeld([]);
-	}
-
-	// Takes what was attached: images above the text, any other file as a chip in it.
-	function attach(files: File[]) {
-		attachImages(files.filter(isImage));
-		attachFiles(files.filter((file) => !isImage(file)));
+		const sent = await onSend(outgoing.text, [], outgoing.files);
+		inFlight.current = false;
+		setSending(false);
+		if (sent) {
+			setHeld((now) => now.filter((file) => !going.includes(file.id)));
+			return;
+		}
+		setText(restoreText(editor, written));
 	}
 
 	// Puts each file in the text as a chip where the caret is, as many as fit under 10, each
 	// under 10 MB, read to send meanwhile; one that can't be read is taken off, saying why.
-	function attachFiles(files: File[]) {
+	function attach(files: File[]) {
 		const { taken, refused } = filesTaken(files, held.length);
 		for (const why of refused) source.report(why);
 		const added = taken.map((file) => ({ id: crypto.randomUUID(), name: file.name, file }));
@@ -704,38 +805,8 @@ function Composer({
 		}
 	}
 
-	// Adds the images among `files`, as many as fit under 10, each shown as it is shrunk; one past
-	// the 10th, or one that can't be read, is left out, saying why.
-	function attachImages(files: File[]) {
-		if (files.length === 0) return;
-		const { taken, refused } = takenOf(files, MAX_IMAGES - images.length);
-		for (const why of refused) source.report(why);
-		const added = taken.map((file) => ({
-			id: crypto.randomUUID(),
-			file,
-			picked: null,
-		}));
-		setImages((now) => [...now, ...added]);
-		for (const image of added) {
-			shrink(image.file).then(
-				(picked) =>
-					setImages((now) =>
-						now.map((each) => (each.id === image.id ? { ...each, picked } : each)),
-					),
-				(error: Error) => {
-					source.report(error.message);
-					setImages((now) => now.filter((each) => each.id !== image.id));
-				},
-			);
-		}
-	}
-
-	function unattach(id: string) {
-		setImages(images.filter((image) => image.id !== id));
-	}
-
 	// One soft box with a hairline edge, the same focused or not (a darker edge while files are
-	// dragged over it), the text borderless and outline-free inside it, the image button and the
+	// dragged over it), the text borderless and outline-free inside it, the attach button and the
 	// send button along its bottom. The text grows with its lines up to 12rem (about eight
 	// lines), then scrolls. A drop of files here is the box's alone: what is around it (Refs,
 	// which takes dropped files too) never hears of it.
@@ -755,7 +826,7 @@ function Composer({
 				setOver(true);
 			}}
 			onDragLeave={(event) => {
-				// Moving onto the text area or a thumbnail inside the box isn't leaving it.
+				// Moving onto the text area or a button inside the box isn't leaving it.
 				const into = event.relatedTarget;
 				if (into instanceof Node && event.currentTarget.contains(into)) return;
 				setOver(false);
@@ -768,11 +839,10 @@ function Composer({
 				attach(Array.from(event.dataTransfer.files));
 			}}
 		>
-			<Thumbnails images={images} onRemove={unattach} />
 			<MessageText editor={editor} />
 			<div className="flex items-center justify-between">
 				<AttachButton onPick={attach} />
-				<SendButton disabled={empty || answering || preparing} />
+				<SendButton disabled={empty || answering || preparing} busy={sending} />
 			</div>
 		</form>
 	);
@@ -811,77 +881,8 @@ function Dock({ layout, children }: { layout: AgentLayout; children: ReactNode }
 	return <div className="mx-auto w-full max-w-2xl px-6 pb-6">{children}</div>;
 }
 
-// An image attached in the box: the file, and what it is sent as once shrunk (null meanwhile).
-type Attaching = { id: string; file: File; picked: Picked | null };
-
-// An image as the app takes it, without what only the box shows.
-function sent(picked: Picked): MessageImage {
-	return { mediaType: picked.mediaType, data: picked.data };
-}
-
-// Which of `files` are taken, as many images as `room` leaves, in order, and why each other is
-// refused: not an image, or past the 10th.
-//
-// | files                          | room | taken        | refused                              |
-// | ------------------------------ | ---- | ------------ | ------------------------------------ |
-// | a.png, b.pdf                   | 10   | a.png        | "b.pdf isn't an image…"              |
-// | a.png, c.png, d.png            | 2    | a.png, c.png | "A message carries at most 10 images…" |
-export function takenOf(files: File[], room: number): { taken: File[]; refused: string[] } {
-	const pictures = files.filter(isImage);
-	const others = files.filter((file) => !isImage(file));
-	const refused = others.map(
-		(file) => `${file.name} isn't an image: only images go with a message.`,
-	);
-	if (pictures.length > room) {
-		refused.push(`A message carries at most ${MAX_IMAGES} images; the rest were left out.`);
-	}
-	return { taken: pictures.slice(0, Math.max(0, room)), refused };
-}
-
-// The images attached, as small thumbnails above the text, each with a cross to take it off; its
-// shape while it is shrunk.
-function Thumbnails({ images, onRemove }: { images: Attaching[]; onRemove: (id: string) => void }) {
-	if (images.length === 0) return null;
-	return (
-		<ul aria-label="Images to send" className="flex flex-wrap gap-2">
-			{images.map((image) => (
-				<Thumbnail key={image.id} image={image} onRemove={() => onRemove(image.id)} />
-			))}
-		</ul>
-	);
-}
-
-function Thumbnail({ image, onRemove }: { image: Attaching; onRemove: () => void }) {
-	return (
-		<li className="relative">
-			<ThumbnailPicture image={image} />
-			<button
-				type="button"
-				aria-label={`Remove ${image.file.name}`}
-				onClick={onRemove}
-				className="absolute -end-1.5 -top-1.5 flex size-5 cursor-pointer items-center justify-center rounded-full border border-hairline bg-canvas-elevated text-mute hover:text-ink"
-			>
-				<X aria-hidden="true" className="size-3" />
-			</button>
-		</li>
-	);
-}
-
-function ThumbnailPicture({ image }: { image: Attaching }) {
-	if (image.picked === null) {
-		return <Skeleton className="size-14 rounded-md" label={`Preparing ${image.file.name}`} />;
-	}
-	return (
-		<img
-			src={image.picked.shown}
-			alt={image.file.name}
-			className="size-14 rounded-md border border-hairline object-cover"
-		/>
-	);
-}
-
-// The attach button beside Send: opens the system's picker for any files, several at once;
-// images go above the text, any other file in it as a chip (`Composer`).
+// The attach button beside Send: opens the system's picker for any files, several at once, each
+// going in the text as a chip (`Composer`).
 function AttachButton({ onPick }: { onPick: (files: File[]) => void }) {
 	const picker = useRef<HTMLInputElement>(null);
 	return (
@@ -900,7 +901,7 @@ function AttachButton({ onPick }: { onPick: (files: File[]) => void }) {
 			<button
 				type="button"
 				aria-label="Attach files"
-				title="Attach images or files (or paste or drop them)"
+				title="Attach files or images (or paste or drop them)"
 				onClick={() => picker.current?.click()}
 				className="flex size-8 cursor-pointer items-center justify-center rounded-full text-mute hover:bg-hairline hover:text-ink"
 			>
@@ -946,18 +947,32 @@ const send = cva("flex size-8 items-center justify-center rounded-full transitio
 	},
 });
 
-function SendButton({ disabled }: { disabled: boolean }) {
+// The send button: the arrow, or while a message is on its way (`busy`) the spinner, held, as a
+// `Button` waiting on its submit is (DESIGN.md: the one spinner).
+function SendButton({ disabled, busy }: { disabled: boolean; busy: boolean }) {
 	return (
 		<button
 			type="submit"
-			aria-label="Send"
+			aria-label={sendLabel(busy)}
+			aria-busy={busy}
 			title="Send (Enter)"
-			disabled={disabled}
-			className={send({ disabled })}
+			disabled={disabled || busy}
+			className={send({ disabled: disabled || busy })}
 		>
-			<ArrowUp aria-hidden="true" className="size-4" />
+			<SendIcon busy={busy} />
 		</button>
 	);
+}
+
+// What a screen reader calls the button: "Send", or "Sending" while a message is on its way.
+function sendLabel(busy: boolean): string {
+	if (busy) return "Sending";
+	return "Send";
+}
+
+function SendIcon({ busy }: { busy: boolean }) {
+	if (busy) return <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />;
+	return <ArrowUp aria-hidden="true" className="size-4" />;
 }
 
 // A chat on its way: the user's message and an answer, in their shape, where `layout` puts them.

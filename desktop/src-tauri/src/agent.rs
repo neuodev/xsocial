@@ -32,6 +32,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 
 use crate::images::Picture;
+use crate::models::messages::Compacted;
 use crate::models::settings::Engine;
 
 /// How long one answer may take before it is abandoned. A few proposals take well under a
@@ -517,6 +518,21 @@ pub enum Event {
     },
     /// Its answer.
     Answered(String),
+    /// The chat compacted (`/compact`): how many tokens it held before and after.
+    Compacted(Compacted),
+    /// The summary a compaction left, which the agent goes on from in place of the chat so far.
+    Summarized(String),
+}
+
+/// What a chat message came to: the agent's answer; or, for `/compact`, the chat compacted, the
+/// summary it goes on from and the tokens before and after.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Reply {
+    Answer(String),
+    Compacted {
+        summary: String,
+        compacted: Compacted,
+    },
 }
 
 /// One line of Claude Code's `stream-json` output, read into what happened. A line can hold
@@ -530,11 +546,32 @@ pub enum Event {
 /// | `{"type":"result","is_error":false,"result":"3 leads."}`                  | `Answered("3 leads.")`      |
 /// | `{"type":"result","is_error":true,"result":"Not logged in"}`              | `Err(Failed("Not logged in"))` |
 /// | `{"type":"assistant","message":{"content":[{"type":"thinking"}]}}`, `oops` | none                       |
+///
+/// `/compact` streams the chat compacted, then its summary, then an empty result:
+///
+/// | line                                                                      | events                      |
+/// | ------------------------------------------------------------------------- | --------------------------- |
+/// | `{"type":"system","subtype":"compact_boundary","compact_metadata":{"pre_tokens":26666,"post_tokens":6760}}` | `Compacted { 26666, 6760 }` |
+/// | `{"type":"user","isSynthetic":true,"message":{"content":"This session is being continued…"}}` | `Summarized("This session…")` |
+/// | `{"type":"result","is_error":false,"result":"","local_command":"compact"}` | none                       |
 pub fn read_events(line: &str) -> Result<Vec<Event>, Error> {
     let Ok(event) = serde_json::from_str::<Value>(line) else {
         return Ok(Vec::new());
     };
     match event["type"].as_str() {
+        Some("system") if event["subtype"] == "compact_boundary" => {
+            Ok(compacted(&event["compact_metadata"])
+                .map(Event::Compacted)
+                .into_iter()
+                .collect())
+        }
+        // The summary a compaction left: a message Claude Code wrote itself (`isSynthetic`) as
+        // the user's, its content one text.
+        Some("user") if event["isSynthetic"] == true => Ok(event["message"]["content"]
+            .as_str()
+            .map(|summary| Event::Summarized(summary.trim().to_string()))
+            .into_iter()
+            .collect()),
         Some("result") => {
             let text = event["result"]
                 .as_str()
@@ -557,6 +594,11 @@ pub fn read_events(line: &str) -> Result<Vec<Event>, Error> {
                     .unwrap_or_else(|| "no reason given".to_string());
                 return Err(Error::Failed(reason));
             }
+            // `/compact` answers nothing once it compacted, its events telling what it did; and
+            // "Not enough messages to compact." when there was nothing to, an answer as any other.
+            if text.is_empty() && event["local_command"] == "compact" {
+                return Ok(Vec::new());
+            }
             if text.is_empty() {
                 return Err(Error::Unreadable("it answered nothing".to_string()));
             }
@@ -565,6 +607,18 @@ pub fn read_events(line: &str) -> Result<Vec<Event>, Error> {
         Some("assistant" | "user") => Ok(blocks(&event).filter_map(block_event).collect()),
         _ => Ok(Vec::new()),
     }
+}
+
+// A compaction's tokens, from its `compact_metadata`; none where they are missing or past what
+// a u32 holds (no context window comes near 4,294,967,295).
+//
+//   {"pre_tokens": 26666, "post_tokens": 6760} → { before: 26666, after: 6760 }
+fn compacted(metadata: &Value) -> Option<Compacted> {
+    let tokens = |key: &str| u32::try_from(metadata[key].as_u64()?).ok();
+    Some(Compacted {
+        before: tokens("pre_tokens")?,
+        after: tokens("post_tokens")?,
+    })
 }
 
 // The content blocks of a streamed message.
@@ -609,16 +663,22 @@ fn result_text(content: &Value) -> String {
     }
 }
 
-/// Has the agent answer one chat message, and returns its answer. It may call the app's tools
-/// while answering, which change the app as it goes; `on_event` hears of each call as it starts
-/// and ends, so the window can show the work as it happens.
-pub async fn reply(turn: &Turn<'_>, mut on_event: impl FnMut(Event)) -> Result<String, Error> {
-    // What the stream held: the answer, or Claude Code's own error, reported once it ends.
+/// Has the agent answer one chat message, and returns its answer, or, for `/compact`, the chat
+/// compacted. It may call the app's tools while answering, which change the app as it goes;
+/// `on_event` hears of each call as it starts and ends, so the window can show the work as it
+/// happens.
+pub async fn reply(turn: &Turn<'_>, mut on_event: impl FnMut(Event)) -> Result<Reply, Error> {
+    // What the stream held: the answer, a compaction and its summary, or Claude Code's own
+    // error, reported once it ends.
     let mut answer = None;
+    let mut compaction = None;
+    let mut summary = None;
     let mut failed = None;
     let hear = |line: &str| match read_events(line) {
         Ok(events) => events.into_iter().for_each(|event| match event {
             Event::Answered(text) => answer = Some(text),
+            Event::Compacted(compacted) => compaction = Some(compacted),
+            Event::Summarized(text) => summary = Some(text),
             event => on_event(event),
         }),
         Err(error) => failed = Some(error),
@@ -633,12 +693,33 @@ pub async fn reply(turn: &Turn<'_>, mut on_event: impl FnMut(Event)) -> Result<S
     if let Some(error) = failed {
         return Err(error);
     }
-    answer.ok_or_else(|| {
+    replied(answer, compaction, summary).ok_or_else(|| {
         with_stderr(
             Error::Unreadable("it ended without answering".to_string()),
             &stderr,
         )
     })
+}
+
+// What a turn came to, from what its stream held: its answer, when it gave one; else the chat
+// compacted, with the summary it left; else nothing to show (no answer, or a compaction without
+// its summary).
+//
+// | answer | compacted       | summary        | reply                         |
+// | ------ | --------------- | -------------- | ----------------------------- |
+// | "Hi."  | none            | none           | `Answer("Hi.")`               |
+// | none   | 26666 → 6760    | "1. Primary…"  | `Compacted { "1. Primary…" }` |
+// | none   | 26666 → 6760    | none           | none                          |
+fn replied(
+    answer: Option<String>,
+    compaction: Option<Compacted>,
+    summary: Option<String>,
+) -> Option<Reply> {
+    if let Some(text) = answer {
+        return Some(Reply::Answer(text));
+    }
+    let summary = summary.filter(|summary| !summary.is_empty())?;
+    compaction.map(|compacted| Reply::Compacted { summary, compacted })
 }
 
 // The one place `claude` is talked to, for a question ([`ask`]) and a chat reply ([`reply`])
@@ -1023,6 +1104,60 @@ mod tests {
             "The AI engine failed: No conversation found with session ID: s-1"
         );
         assert!(matches!(read_events(empty), Err(Error::Unreadable(_))));
+    }
+
+    // Lines trimmed from a real `/compact` in Claude Code 2.1.308: the chat compacted, the
+    // summary it left, the empty result, which is no failure; and the answer when there was
+    // nothing to compact.
+    #[test]
+    fn reads_a_chat_compacted_and_its_summary() {
+        let boundary = r#"{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual","pre_tokens":26666,"post_tokens":6760}}"#;
+        let summary = r#"{"type":"user","message":{"role":"user","content":"This session is being continued. Summary: the colours."},"isReplay":false,"isSynthetic":true}"#;
+        let stdout = r#"{"type":"user","message":{"role":"user","content":"<local-command-stdout>Compacted </local-command-stdout>"},"isReplay":true}"#;
+        let done = r#"{"type":"result","is_error":false,"result":"","local_command":"compact"}"#;
+        let nothing = r#"{"type":"result","is_error":false,"result":"Not enough messages to compact.","local_command":"compact"}"#;
+        let tokens = Compacted {
+            before: 26_666,
+            after: 6_760,
+        };
+
+        assert_eq!(read_events(boundary).unwrap(), [Event::Compacted(tokens)]);
+        assert_eq!(
+            read_events(summary).unwrap(),
+            [Event::Summarized(
+                "This session is being continued. Summary: the colours.".to_string()
+            )]
+        );
+        assert!(read_events(stdout).unwrap().is_empty(), "not the summary");
+        assert!(read_events(done).unwrap().is_empty(), "no failure");
+        assert_eq!(
+            read_events(nothing).unwrap(),
+            [Event::Answered(
+                "Not enough messages to compact.".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn replies_with_the_answer_else_the_chat_compacted() {
+        let tokens = Compacted {
+            before: 26_666,
+            after: 6_760,
+        };
+
+        assert_eq!(
+            replied(Some("Hi.".into()), None, None),
+            Some(Reply::Answer("Hi.".into()))
+        );
+        assert_eq!(
+            replied(None, Some(tokens), Some("1. Primary…".into())),
+            Some(Reply::Compacted {
+                summary: "1. Primary…".into(),
+                compacted: tokens
+            })
+        );
+        assert_eq!(replied(None, Some(tokens), None), None, "no summary");
+        assert_eq!(replied(None, None, None), None);
     }
 
     #[test]

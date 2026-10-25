@@ -19,7 +19,7 @@ use xsocial_core::ideas::Idea;
 use xsocial_core::publications::Publication;
 
 use crate::account::Account;
-use crate::agent::{self, Event, Reading, Session, Turn};
+use crate::agent::{self, Event, Reading, Reply, Session, Turn};
 use crate::images::Picture;
 use crate::knowledge::Knowledge;
 use crate::models::messages::{Attachment, Role, ToolStatus};
@@ -120,9 +120,16 @@ section! {
             their material does not show. Check the text with check_text and fix every finding
             before you call it done. Where the user asks for something the strategy rules out,
             write it within the strategy and say what you kept to and why. Change a strategy
-            only when the user asks: update_strategy (the org's, admins only), or
-            update_member_strategy (their own); read it first (get_strategy,
-            get_member_strategy), and change only the part they named.
+            only when the user asks, and only what they named. The org's (admins only) and
+            their own work alike: each has one draft, which every change goes on, shown in the
+            Strategy page to publish. Read it first (get_org_strategy_draft or
+            get_member_strategy_draft; the published one when there is none), then change one
+            item (the category, an audience, their role, a fact…) with set_org_strategy_item /
+            set_member_strategy_item or remove_org_strategy_item / remove_member_strategy_item,
+            or a whole part (voice, style) with update_org_strategy_draft /
+            update_member_strategy_draft. Publish a draft (publish_org_strategy,
+            publish_member_strategy) only when the user explicitly asks you to, as a step of its
+            own.
         ",
     }
 }
@@ -172,7 +179,7 @@ section! {
             - To say how the org's posts do, or to suggest what and when to post, read
               get_content_insights (a period; the last 30 days by default) and, for one post,
               get_publication_metrics, beside the strategy's goals and its cadence per channel
-              (get_strategy). State only figures they give, saying on how many posts a sign
+              (get_org_strategy). State only figures they give, saying on how many posts a sign
               rests; where they have none (no best time yet, a platform Publora doesn't measure,
               a plan without analytics), say so.
             - When the figures, or how the user edits your drafts, suggest a change to the
@@ -191,8 +198,8 @@ section! {
         body: "
             When the user asks to set up a strategy or fill one in (\"set up our strategy\",
             \"help me with my voice\"), interview them for it, one part at a time:
-            - First read what there is: the strategy (get_strategy, or get_member_strategy for
-              their own), what the app knows about them (get_knowledge, and their folders), the
+            - First read what there is: the strategy and its draft (get_org_strategy_draft, or
+              get_member_strategy_draft for their own), what the app knows about them (get_knowledge, and their folders), the
               org's refs (list_refs, read_ref) and its published posts (list_publications). With
               no website among them, ask for the org's, save it as a ref (add_refs) once they
               agree, and read it. Their LinkedIn profile only through research_profile, billed
@@ -206,9 +213,14 @@ section! {
               and ask one or two short questions about what you cannot tell (a proof point, a
               pillar's share, a word they never use). Never make up a fact, a number or a
               proof: ask for it.
-            - Save the part once they confirm it, alone (update_strategy for the org's, admins
-              only; update_member_strategy for their own), say it is saved, and go on to the
-              next. They may stop at any part: what was saved stays.
+            - Save the part once they confirm it, alone, in the strategy's one draft,
+              unpublished: its items with set_org_strategy_item (admins only) or
+              set_member_strategy_item, a part like voice with update_org_strategy_draft or
+              update_member_strategy_draft. Say it is in the draft, and go on to the next. When
+              they correct something, change that item in the draft, not the part again. They
+              may stop at any part: the draft keeps it. When the parts are done, tell them to
+              review the draft in the Strategy page and publish it there, or publish it for them
+              (publish_org_strategy, publish_member_strategy) only if they ask.
             - At the end, show what a writer now reads (get_brief, for one task) and name the
               parts still empty.
         ",
@@ -356,10 +368,14 @@ impl Assistant {
         let assistant = self.clone();
         let chat_id = chat_id.to_string();
         tauri::async_runtime::spawn(async move {
-            let reply = assistant.reply(&chat_id, &asked).await;
-            let (role, text) = match &reply {
-                Ok(text) => (Role::Claude, text.clone()),
-                Err(error) => (Role::Error, error.clone()),
+            // The answer; or, for `/compact`, the summary the chat goes on from, kept as a
+            // compaction with its tokens; or why it could not answer.
+            let (role, text, compacted) = match assistant.reply(&chat_id, &asked).await {
+                Ok(Reply::Answer(text)) => (Role::Claude, text, None),
+                Ok(Reply::Compacted { summary, compacted }) => {
+                    (Role::Compaction, summary, Some(compacted))
+                }
+                Err(error) => (Role::Error, error, None),
             };
             // Recorded even if the chat was deleted meanwhile: the API then refuses, harmlessly.
             if let Ok(remote) = assistant.account.remote() {
@@ -371,6 +387,7 @@ impl Assistant {
                     images: &[],
                     files: &[],
                     attachments: &[],
+                    compacted,
                 };
                 let _ = remote.say(&chat_id, &said).await;
             }
@@ -387,7 +404,7 @@ impl Assistant {
     // A session Claude Code no longer finds starts over in a new one, which does not remember
     // the messages before: chats begun before the app ran Claude in its knowledge folder kept
     // their sessions under the temporary folder, where Claude Code no longer looks.
-    async fn reply(&self, chat_id: &str, asked: &Asked) -> Result<String, String> {
+    async fn reply(&self, chat_id: &str, asked: &Asked) -> Result<Reply, String> {
         let remote = self.account.remote().map_err(|error| error.0)?;
         let shown = remote
             .chat(chat_id)
@@ -508,7 +525,7 @@ impl Assistant {
         remote: &Remote,
         chat_id: &str,
         turn: &Turn<'_>,
-    ) -> Result<String, agent::Error> {
+    ) -> Result<Reply, agent::Error> {
         let (told, mut events) = tokio::sync::mpsc::unbounded_channel();
         let replying = async move {
             agent::reply(turn, |event| {
@@ -573,7 +590,8 @@ impl Assistant {
                 };
                 let _ = remote.end_tool(&call.message_id, &ended).await;
             }
-            Event::Answered(_) => {}
+            // Kept by `agent::reply` for the reply itself, never heard here.
+            Event::Answered(_) | Event::Compacted(_) | Event::Summarized(_) => {}
         }
     }
 

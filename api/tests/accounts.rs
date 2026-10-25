@@ -524,6 +524,24 @@ fn answers_404_and_405_as_json(test: &Test) {
     assert_eq!(wrong_method.status, StatusCode::METHOD_NOT_ALLOWED);
 }
 
+/// `GET /health` answers with no session, and counts every migration the tests' D1 applied:
+/// each file of migrations/, 31 with 0031_paces.sql.
+fn answers_its_health_with_no_session(test: &Test) {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
+    let files = std::fs::read_dir(folder)
+        .expect("migrations/ is read")
+        .filter(|entry| {
+            let name = entry.as_ref().expect("an entry").file_name();
+            name.to_string_lossy().ends_with(".sql")
+        })
+        .count();
+
+    let health = test.call(Method::GET, "/health", None, None);
+
+    assert_eq!(health.status, StatusCode::OK, "{health:?}");
+    assert_eq!(health.body, json!({ "ok": true, "migrations": files }));
+}
+
 /// One test, run with its own [`Test`].
 type Run = fn(&Test);
 
@@ -560,6 +578,7 @@ fn main() {
         changes_the_password_and_ends_the_other_sessions,
         refuses_a_wrong_current_password_or_a_short_new_one,
         answers_404_and_405_as_json,
+        answers_its_health_with_no_session,
     ];
     let trials = tests
         .into_iter()

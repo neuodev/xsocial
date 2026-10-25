@@ -82,6 +82,39 @@
 	--text-button-md--font-weight: 500;
 
 	--shadow-whisper: 0px 1px 1px rgba(0, 0, 0, 0.04);
+
+	/* The agent's panel coming and going (agent/panel.tsx): floating, it rises 8px into place from
+	   its corner as it fades in, and sinks back as it fades out; docked, its column widens from
+	   nothing to its width, the screen beside narrowing with it, and narrows back to nothing.
+	   Each keyframe names one end only: the other is the panel as it stands. Leaving holds its
+	   end (`forwards`) until the panel is taken away, so it never flashes back. */
+	--animate-agent-rise: agent-rise 160ms cubic-bezier(0.2, 0, 0, 1);
+	--animate-agent-sink: agent-sink 120ms ease-in forwards;
+	--animate-agent-widen: agent-widen 200ms cubic-bezier(0.2, 0, 0, 1);
+	--animate-agent-narrow: agent-narrow 160ms ease-in forwards;
+
+	@keyframes agent-rise {
+		from {
+			opacity: 0;
+			transform: translateY(8px) scale(0.98);
+		}
+	}
+	@keyframes agent-sink {
+		to {
+			opacity: 0;
+			transform: translateY(8px) scale(0.98);
+		}
+	}
+	@keyframes agent-widen {
+		from {
+			width: 0;
+		}
+	}
+	@keyframes agent-narrow {
+		to {
+			width: 0;
+		}
+	}
 }
 
 /* DESIGN.md's dark theme: the same tokens, so `bg-canvas` and `text-ink` follow the theme with

@@ -93,7 +93,12 @@ fn saves_notes_and_removes_a_ref(test: &Test) {
     );
     assert_eq!(note(json!("  ")).body["note"], Value::Null);
     assert_eq!(
-        note(json!("a".repeat(2001))).status,
+        note(json!("a".repeat(20_000))).status,
+        StatusCode::OK,
+        "a few pages"
+    );
+    assert_eq!(
+        note(json!("a".repeat(20_001))).status,
         StatusCode::BAD_REQUEST
     );
 

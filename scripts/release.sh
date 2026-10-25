@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Releases Xsocial from this Mac: builds the desktop app's installers for macOS, Windows and Linux,
-# migrates and deploys the API they talk to, publishes the installers as a GitHub release, and
-# uploads them to Cloudflare R2, where users and the installed apps download them, then empties
-# the build folders. It runs here rather than on GitHub's runners, whose macOS and Windows
-# minutes cost far more than the build is worth.
+# side by side, migrates and deploys the API they talk to, publishes the installers as a GitHub
+# release, and uploads them to Cloudflare R2, where users and the installed apps download them,
+# then empties the build folders. It runs here rather than on GitHub's runners, whose macOS and
+# Windows minutes cost far more than the build is worth.
 #
 # The API goes out after every installer built, and before any is published: an app that updates
 # finds the API it expects already there.
@@ -11,9 +11,11 @@
 #   ./scripts/release.sh
 #
 # It releases the app's version, the `version` in desktop/package.json, from `main` as pushed:
-# bump the version in a PR, merge it, pull, then run it. It refuses to start from anything
-# else (uncommitted changes, another commit than origin/main, a version already released), so
-# the repo, its builds and its releases always show the same version.
+# bump the version in a PR, merge it, pull, then run it. It refuses to start from another
+# commit than origin/main or a version already released, so the repo, its builds and its
+# releases always show the same version. Uncommitted changes do not stop it: every installer
+# and the API are built from the files as they are (scripts/linux/build.sh copies the working
+# tree into its container).
 #
 # The installers are deliberately not code signed (see "Installing" in the README):
 #
@@ -23,13 +25,13 @@
 #   needed. It is cross-compiled: Rust's MSVC target, linked by `cargo-xwin` against
 #   Microsoft's SDK (which it downloads once to ~/.cache/cargo-xwin), and packed by NSIS.
 #   Tauri supports this only for unsigned installers, which ours are.
-# - Linux: an x64 AppImage, which updates itself, and a .deb, built in Docker
-#   (scripts/linux/build.sh): Tauri links the app against Linux's GTK and WebKit, so it cannot be
-#   cross-compiled from macOS as Windows is.
+# - Linux: an x64 .deb, built in Docker (scripts/linux/build.sh): Tauri links the app against
+#   Linux's GTK and WebKit, so it cannot be cross-compiled from macOS as Windows is. Signed here,
+#   it updates itself: the updater installs the next one with `pkexec dpkg -i`. No AppImage.
 #
-# The API (api/) is migrated (`pnpm api migrate:remote`) and deployed (`pnpm api deploy`, which
-# runs its checks and tests first) to https://api.xsocial.ahmedghait.com, then asked for its
-# /health.
+# The API (api/) is tested first (`pnpm api test`, before any build), then, once the installers
+# are built, migrated (`pnpm api migrate:remote`) and deployed (`pnpm api deploy`) to
+# https://api.xsocial.ahmedghait.com, and asked for its /health.
 #
 # Once, install what it needs and sign in, and set the API's secret:
 #
@@ -71,7 +73,6 @@ for tool in makensis cargo-xwin clang-cl llvm-rc lld-link gh docker; do
 done
 docker info > /dev/null 2>&1 || fail "Docker is not running; open Docker Desktop"
 
-[ -z "$(git status --porcelain)" ] || fail "uncommitted changes; release from a clean main"
 git fetch --quiet origin main
 [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] ||
 	fail "HEAD is not origin/main; merge the version bump, then \`git switch main && git pull\`"
@@ -96,30 +97,105 @@ fi
 # release hangs there.
 export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
 
+# --- The API's tests --------------------------------------------------------------------
+
+# Every test of the API, its files side by side (api/tests.sh), about a minute: first, so a
+# failing one stops the release before minutes of building, and before anything goes out.
+echo "==> Testing the API"
+pnpm api test
+
 # --- Build ------------------------------------------------------------------------------
 
-# The Rust targets of both builds, added to the toolchain pinned in rust-toolchain.toml at the
-# root, which rustup reads from any folder below it. Already added ones are skipped.
+# The Rust targets of the macOS and Windows builds, added to the toolchain pinned in
+# rust-toolchain.toml at the root, which rustup reads from any folder below it. Already added
+# ones are skipped.
 (cd desktop/src-tauri && rustup target add aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-msvc)
 
-# Release builds also make the signed update files (on macOS the app as a .tar.gz, on Windows
-# the installer itself), which tauri.conf.json leaves off so a plain `pnpm desktop bundle`
-# needs no key. A config file Tauri merges over tauri.conf.json.
-updater="$(mktemp -d)/updater.json"
-echo '{"bundle":{"createUpdaterArtifacts":true}}' > "$updater"
+# The config the macOS and Windows builds merge over tauri.conf.json:
+#
+# - they also make the signed update files (on macOS the app as a .tar.gz, on Windows the
+#   installer itself), which tauri.conf.json leaves off so a plain `pnpm desktop bundle` needs
+#   no key;
+# - they run here side by side, so the frontend they bundle is built once, beforehand, rather
+#   than by each: `beforeBuildCommand` (tauri.conf.json's `pnpm build`) set empty, which Tauri
+#   skips. (`null` would not do: Tauri's merge keeps a key set to null.)
+here="$(mktemp -d)/here.json"
+echo '{"bundle":{"createUpdaterArtifacts":true},"build":{"beforeBuildCommand":""}}' > "$here"
 
-# One after the other, not in parallel: both builds share the target folder, which cargo locks.
-# Turbo builds the extension and the shared packages first.
-echo "==> Building macOS $version (universal)"
-pnpm desktop bundle -- --target universal-apple-darwin --config "$updater"
+# What the three builds bundle, built once: the extension and the shared packages, then the
+# desktop's frontend into desktop/dist (turbo.json, `build`). The Linux build, in Docker, builds
+# its own from its own copy of the source.
+echo "==> Building the frontend"
+pnpm desktop build
 
-echo "==> Building Windows $version (x64)"
-pnpm desktop bundle -- --runner cargo-xwin --target x86_64-pc-windows-msvc --config "$updater"
-
-# In Docker, into a folder of its own: the AppImage, its .sig, and the .deb.
-echo "==> Building Linux $version (x64)"
+# The three builds, each one platform's installers. The Tauri CLI is run directly, not through
+# turbo, which would build the frontend again in each. Windows builds in a target folder of its
+# own, target/windows: cargo locks the one it builds in for the whole build (its build scripts'
+# folder, target/release, whatever the target), so sharing macOS's, the two would take turns.
+#
+# macOS builds the app alone here (`--bundles app`), with its update files, made from the app;
+# its disk image is packed once the three are done (below).
+build_macos() {
+	pnpm --dir desktop exec tauri build --target universal-apple-darwin --bundles app \
+		--config "$here"
+}
+build_windows() {
+	CARGO_TARGET_DIR="$target/windows" pnpm --dir desktop exec tauri build \
+		--runner cargo-xwin --target x86_64-pc-windows-msvc --config "$here"
+}
+# In Docker, into a folder of its own: the .deb. Without the updater config, as Tauri makes
+# update files on Linux for an AppImage only; the .deb is signed once built (below).
 linux="$target/linux/$version"
-scripts/linux/build.sh "$linux" "$updater"
+build_linux() {
+	scripts/linux/build.sh "$linux"
+}
+
+# start <name> <function>: runs the build in the background, each line of its output headed
+# by its name, so the three read apart as they interleave:
+#
+#   [macos]       Compiling xsocial v2.0.0
+#   [linux] ==> Building Linux (x64)
+#
+# Its process goes in `pids`, its name at the same place in `names`. The subshell keeps
+# `set -o pipefail`, so it fails as the build does, not as the loop heading its lines.
+pids=()
+names=()
+start() {
+	(
+		"$2" 2>&1 | while IFS= read -r line; do
+			printf '[%s] %s\n' "$1" "$line"
+		done
+	) &
+	pids+=("$!")
+	names+=("$1")
+}
+
+# A script's background jobs ignore Ctrl-C, so stopping the release would leave them building:
+# on Ctrl-C (or a kill), stop everything in the release's process group, the builds and this
+# script.
+trap 'trap - INT TERM; kill 0' INT TERM
+
+echo "==> Building macOS (universal), Windows (x64) and Linux (x64) $version, side by side"
+start macos build_macos
+start windows build_windows
+start linux build_linux
+
+# Every build is waited for, so none is left running, before saying which failed, if any:
+# "builds failed: windows linux; see their lines above".
+failed=()
+for i in "${!pids[@]}"; do
+	wait "${pids[$i]}" || failed+=("${names[$i]}")
+done
+trap - INT TERM
+[ "${#failed[@]}" -eq 0 ] || fail "builds failed: ${failed[*]}; see their lines above"
+
+# The macOS disk image, packed from the app just built, now that nothing else builds: its script
+# (bundle_dmg.sh) mounts the image, has Finder lay out its window, and unmounts it, giving up
+# after 3 tries while Finder or Spotlight still holds it. Beside two release builds, it gave up;
+# alone, it takes a few seconds. Without the updater config: the update files are the app's,
+# made above.
+echo "==> Packing the macOS disk image"
+pnpm --dir desktop exec tauri bundle --target universal-apple-darwin --bundles dmg
 
 # One flat folder of the release's files. Tauri names the macOS update file after the app
 # alone, `Xsocial.app.tar.gz`; it takes the version, as every file of a release does, so
@@ -127,19 +203,23 @@ scripts/linux/build.sh "$linux" "$updater"
 rm -rf "$out"
 mkdir -p "$out"
 mac="$target/universal-apple-darwin/release/bundle"
-windows="$target/x86_64-pc-windows-msvc/release/bundle/nsis"
+windows="$target/windows/x86_64-pc-windows-msvc/release/bundle/nsis"
 cp "$mac/dmg/Xsocial_${version}_universal.dmg" "$out/"
 cp "$mac/macos/Xsocial.app.tar.gz" "$out/Xsocial_${version}_universal.app.tar.gz"
 cp "$mac/macos/Xsocial.app.tar.gz.sig" "$out/Xsocial_${version}_universal.app.tar.gz.sig"
 cp "$windows/Xsocial_${version}_x64-setup.exe" "$windows/Xsocial_${version}_x64-setup.exe.sig" "$out/"
-cp "$linux/Xsocial_${version}_amd64.AppImage" "$linux/Xsocial_${version}_amd64.AppImage.sig" "$out/"
 cp "$linux/Xsocial_${version}_amd64.deb" "$out/"
+
+# The .deb's signature, Xsocial_<version>_amd64.deb.sig beside it, made with the updater's key
+# (TAURI_SIGNING_PRIVATE_KEY, above) as Tauri signs the others' update files: an installed .deb
+# downloads the next one and installs it only if this signature checks out.
+pnpm --dir desktop exec tauri signer sign "$out/Xsocial_${version}_amd64.deb" > /dev/null
 ls -l "$out"
 
 # --- The API ----------------------------------------------------------------------------
 
-# Its database's new migrations first, then the Worker, which reads them. A deploy runs the API's
-# checks and tests first (turbo.json, `deploy`), and stops the release if one fails.
+# Its database's new migrations first, then the Worker, which reads them. The deploy runs none
+# of the API's tests itself (turbo.json, `deploy`): the release ran them first.
 #
 # wrangler asks before applying migrations ("About to apply 3 migration(s) … continue?"), but turbo
 # gives the task no keyboard, so the release would wait there for good. Under CI=true (which
@@ -150,8 +230,10 @@ CI=true pnpm api migrate:remote
 echo "==> Deploying the API"
 pnpm api deploy
 
-# The new Worker answers within moments, a first deploy to the custom domain once Cloudflare has
-# made its certificate: asked every 5 seconds, for up to 2 minutes.
+# Its /health (api/src/health.rs) answers 200 once the new Worker runs and reads its D1
+# (`{"ok":true,"migrations":31}`), 500 when D1 fails it. It answers within moments; a first
+# deploy to the custom domain, once Cloudflare has made its certificate and DNS has the name: so
+# asked every 5 seconds, for up to 2 minutes.
 echo "==> Checking the API"
 api="https://api.xsocial.ahmedghait.com/health"
 for _ in $(seq 1 24); do
@@ -176,7 +258,6 @@ gh release create "$tag" "$out"/* --target "$(git rev-parse HEAD)" --title "$tag
 #
 #   desktop/1.2.0/Xsocial_1.2.0_universal.dmg           desktop/latest/Xsocial.dmg
 #   desktop/1.2.0/Xsocial_1.2.0_x64-setup.exe           desktop/latest/Xsocial-setup.exe
-#   desktop/1.2.0/Xsocial_1.2.0_amd64.AppImage          desktop/latest/Xsocial.AppImage
 #   desktop/1.2.0/Xsocial_1.2.0_amd64.deb               desktop/latest/Xsocial.deb
 #   desktop/1.2.0/Xsocial_1.2.0_universal.app.tar.gz    desktop/latest/update.json
 #   (and each update file's .sig)
@@ -197,7 +278,6 @@ for file in "$out"/*; do
 done
 put "$out/Xsocial_${version}_universal.dmg" latest/Xsocial.dmg application/octet-stream no-cache
 put "$out/Xsocial_${version}_x64-setup.exe" latest/Xsocial-setup.exe application/octet-stream no-cache
-put "$out/Xsocial_${version}_amd64.AppImage" latest/Xsocial.AppImage application/octet-stream no-cache
 put "$out/Xsocial_${version}_amd64.deb" latest/Xsocial.deb application/octet-stream no-cache
 
 # The manifest the installed apps read (Tauri's updater format): the version, the release's
@@ -222,7 +302,10 @@ const manifest = {
     "darwin-aarch64": mac,
     "darwin-x86_64": mac,
     "windows-x86_64": update(`Xsocial_${version}_x64-setup.exe`),
-    "linux-x86_64": update(`Xsocial_${version}_amd64.AppImage`),
+    // Under its bundle's key, which the updater looks up first: an installed .deb asks for
+    // `linux-x86_64-deb`. Not plain `linux-x86_64`, which an AppImage of 2.0.0 falls back to,
+    // and would then install a .deb as itself.
+    "linux-x86_64-deb": update(`Xsocial_${version}_amd64.deb`),
   },
 };
 console.log(JSON.stringify(manifest, null, 2));
@@ -237,17 +320,19 @@ pnpm --dir api exec wrangler r2 object put xsocial-assets/desktop/latest/update.
 
 # Reached only once everything above succeeded (`set -e`), with the release on GitHub and R2:
 #
-# - empties the workspace's target/: the release builds of both platforms (a few GB), the
-#   release's files gathered in $out, and the debug builds that pile up between releases (see
-#   `[profile.dev]` in the root Cargo.toml);
+# - empties the workspace's target/: the release builds of macOS and Windows (a few GB, Windows's
+#   in target/windows), the release's files gathered in $out, and the debug builds that pile up
+#   between releases (see `[profile.dev]` in the root Cargo.toml);
 # - empties turbo's local cache, which keeps a copy of every `bundle` task's output, the
-#   installers again, a few hundred MB a release;
-# - removes the Docker volume of the Linux build (scripts/linux/build.sh), its own target/.
+#   installers again, a few hundred MB a release.
+#
+# It keeps the Linux build's Docker volume (`xsocial-linux-target`, scripts/linux/build.sh): the
+# next release's Linux build, compiled under emulation, then compiles only what changed. Remove
+# it by hand to reclaim its few GB: `docker volume rm xsocial-linux-target`.
 #
 # The next `cargo` or `pnpm dev` builds from scratch, which takes a few minutes, once.
 echo "==> Cleaning up the build"
 cargo clean
 rm -rf "$root/.turbo/cache"
-docker volume rm --force xsocial-linux-target > /dev/null
 
 echo "==> Released $tag"

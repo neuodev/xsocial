@@ -299,11 +299,53 @@ fn keeps_what_the_agent_knows_of_each_member(test: &Test) {
     assert_eq!(left, json!({ "files": [], "links": [] }));
 }
 
+/// A chat compacted keeps the summary as a message of its own, with the tokens before and after,
+/// in its place among the others; the tokens come with a compaction, and only with one.
+fn keeps_a_compaction_with_its_tokens(test: &Test) {
+    let jane = test.person("jane");
+    let org = test.by(&jane).org("Acme");
+    let chat = test.by(&jane).chat(&org);
+    let messages = format!("/v1/orgs/{org}/chats/{chat}/messages");
+    test.by(&jane)
+        .say(&org, &chat, json!({ "role": "user", "text": "/compact" }));
+
+    let compacted = test.by(&jane).say(
+        &org,
+        &chat,
+        json!({ "role": "compaction", "text": "1. Primary request: list the leads.",
+                "compacted": { "before": 26666, "after": 6760 } }),
+    );
+
+    assert_eq!(compacted["role"], "compaction");
+    assert_eq!(
+        compacted["compacted"],
+        json!({ "before": 26666, "after": 6760 })
+    );
+    let shown = test.by(&jane).get(&format!("/v1/orgs/{org}/chats/{chat}"));
+    assert_eq!(
+        shown.body["messages"][1]["text"],
+        "1. Primary request: list the leads."
+    );
+    assert_eq!(
+        shown.body["messages"][0]["compacted"],
+        Value::Null,
+        "not a compaction"
+    );
+    for refused in [
+        json!({ "role": "compaction", "text": "The chat so far." }),
+        json!({ "role": "claude", "text": "Hi.", "compacted": { "before": 1, "after": 1 } }),
+    ] {
+        let answer = test.by(&jane).post(&messages, refused.clone());
+        assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{refused}");
+    }
+}
+
 fn main() {
     support::people::run(
         15,
         &tests![
             keeps_a_chat_with_its_messages_tools_and_images,
+            keeps_a_compaction_with_its_tokens,
             refuses_what_cannot_be_kept_and_keeps_chats_to_their_member,
             keeps_what_the_agent_knows_of_each_member,
         ],

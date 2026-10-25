@@ -27,6 +27,7 @@ mod extension;
 mod images;
 mod ipc;
 mod knowledge;
+mod logs;
 mod mcp;
 // What a post shows besides its text, read from its Apify item: shared with the API.
 use xsocial_core::media;
@@ -232,6 +233,8 @@ pub fn run() {
             commands::strategy::own_strategy,
             commands::strategy::save_own_strategy,
             commands::strategy::own_strategy_versions,
+            commands::strategy::delete_strategy_version,
+            commands::strategy::delete_own_strategy_version,
             commands::strategy::strategy_draft,
             commands::strategy::save_strategy_draft,
             commands::strategy::discard_strategy_draft,
@@ -395,6 +398,11 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // %APPDATA%\net.neuodev.xsocial on Windows; net.neuodev.xsocial.dev for the dev build.
     let dir = app.path().app_data_dir()?;
     std::fs::create_dir_all(&dir)?;
+    // The log of what went wrong (src/logs.rs), <app data>/logs.jsonl, first, so whatever fails
+    // from here on is in it. One that can't be opened leaves the app unlogged, not unstarted.
+    if let Err(error) = logs::open(&dir) {
+        eprintln!("the log can't be opened: {error}");
+    }
     let db = Arc::new(Database::open(dir.join("xsocial.db"))?);
 
     // Tells the window to fetch again; shared by the monitor and every change made through the

@@ -33,6 +33,19 @@ impl Remote {
         self.get(&versions("/strategy/versions", from, limit)).await
     }
 
+    /// Deletes the org's strategy's version `id`, an older one (admins only): false for no
+    /// version of the org's. The latest is refused, with why.
+    pub async fn delete_strategy_version(&self, id: &str) -> Result<bool, Error> {
+        self.removed(&format!("/strategy/versions/{}", segment(id)))
+            .await
+    }
+
+    /// Deletes the member's own strategy's older version `id`, as the org's above.
+    pub async fn delete_own_strategy_version(&self, id: &str) -> Result<bool, Error> {
+        self.removed(&format!("/me/strategy/versions/{}", segment(id)))
+            .await
+    }
+
     /// The member's own strategy, as last saved: empty, of no version, until they save it.
     pub async fn own_strategy(&self) -> Result<Versioned<MemberStrategy>, Error> {
         self.get("/me/strategy").await
@@ -218,5 +231,29 @@ mod tests {
         assert_eq!(read.map(|draft| draft.strategy), Some(own));
         as_omar.discard_own_strategy_draft().await.unwrap();
         assert_eq!(as_omar.own_strategy_draft().await.unwrap(), None);
+    }
+
+    // An older version is deleted, once; the current one is refused, with why.
+    #[tokio::test]
+    async fn deletes_an_older_version_never_the_current_one() {
+        let test = Test::new();
+        let jane = test.admin("jane").await;
+        let as_jane = jane.remote().unwrap();
+        let mut strategy = Strategy::default();
+        let older = as_jane.save_strategy(&strategy).await.unwrap();
+        strategy.positioning.category = Some("payroll software".to_string());
+        let current = as_jane.save_strategy(&strategy).await.unwrap();
+        let id = |versioned: &Versioned<Strategy>| versioned.version.clone().unwrap().id;
+
+        assert!(as_jane.delete_strategy_version(&id(&older)).await.unwrap());
+        assert!(
+            !as_jane.delete_strategy_version(&id(&older)).await.unwrap(),
+            "gone"
+        );
+        let refused = as_jane.delete_strategy_version(&id(&current)).await;
+        assert_eq!(
+            refused.unwrap_err().0,
+            "The current version can't be deleted: publish another one first."
+        );
     }
 }

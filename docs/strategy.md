@@ -204,10 +204,11 @@ which their `member_settings.instructions` moved (and `imports.rs` with it).
   refs. Mine shows what comes from the org's, as the brief merges it. Each card says what it
   lacks; the "Instructions" field leaves Settings for Mine.
 - **"See the brief"** shows exactly what Claude reads for a task; **History** lists every
-  version with who saved it, its diff and a restore.
-- **Tools** (MCP and the agent): `get_strategy`, `update_strategy` (one part at a time, admins
-  only, and only when asked), `get_member_strategy`, `update_member_strategy`, `get_brief`
-  (task, channel), `check_text`.
+  version with who saved it, a restore and a delete (any but the current; numbers stay).
+- **Tools** (MCP and the agent), alike for `org` (admins) and `member` (the user's own), when
+  asked: `get_<whose>_strategy` (+ `_versions`, `_draft`), `delete_<whose>_strategy_version`; in
+  the one draft, `set_<whose>_strategy_item` / `remove_…_item` (one item), `update_…_draft` (a part), `discard_…_draft`;
+  `publish_<whose>_strategy` (a step apart, only when asked); `get_brief`, `check_text`.
 - **Guided setup:** "set up our strategy" has the agent read the website, published posts, refs
   and knowledge, then interview the admin a part at a time, saving each once confirmed.
 

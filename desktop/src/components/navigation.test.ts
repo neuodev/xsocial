@@ -26,7 +26,7 @@ describe("navigation", () => {
 	it("opens a page of a screen, and nothing that isn't one", () => {
 		expect(opening(FIRST_PAGES, "content", "refs").content).toBe("refs");
 		expect(opening(FIRST_PAGES, "content", "drafts").content).toBe("drafts");
-		expect(opening(FIRST_PAGES, "content", "insights")).toEqual(FIRST_PAGES);
+		expect(opening(FIRST_PAGES, "content", "billing")).toEqual(FIRST_PAGES);
 		expect(opening(FIRST_PAGES, "leads", "refs")).toEqual(FIRST_PAGES);
 	});
 });
