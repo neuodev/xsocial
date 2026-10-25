@@ -13,13 +13,15 @@ use crate::text_enum;
 /// What a post shows besides its text, as the page showed it. In JSON, by its `kind`:
 ///
 /// ```json
-/// { "kind": "image", "url": "https://media.licdn.com/…", "alt": "graphical user interface" }
-/// { "kind": "video", "coverUrl": "https://media.licdn.com/…" }
+/// { "kind": "image", "url": "https://media.licdn.com/…", "alt": "graphical user interface",
+///   "assetId": "0192f3a1-…" }
+/// { "kind": "video", "coverUrl": "https://media.licdn.com/…", "assetId": null }
 /// { "kind": "document", "title": "Swipe" }
 /// ```
 ///
-/// LinkedIn's image links are signed and stop working after a few weeks, so an old ref's
-/// images may no longer load.
+/// LinkedIn's image links are signed and stop working after a few weeks, so a post saved as a
+/// ref keeps a copy of each picture in the org's library (`assetId`, a reference asset), which
+/// shows in its place; null for one that could not be copied, or saved before copies were kept.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(
     tag = "kind",
@@ -29,9 +31,19 @@ use crate::text_enum;
 )]
 pub enum Media {
     /// A photo; `alt` is LinkedIn's description of it, when it gives one.
-    Image { url: String, alt: Option<String> },
-    /// A video, by its cover; null when the page had not drawn it yet.
-    Video { cover_url: Option<String> },
+    Image {
+        url: String,
+        alt: Option<String>,
+        #[serde(default)]
+        asset_id: Option<String>,
+    },
+    /// A video, by its cover; null when the page had not drawn it yet. The video itself is not
+    /// kept: LinkedIn streams it, as no file to fetch.
+    Video {
+        cover_url: Option<String>,
+        #[serde(default)]
+        asset_id: Option<String>,
+    },
     /// A document (a carousel of pages), by its title; null when it shows none.
     Document { title: Option<String> },
 }
@@ -42,6 +54,9 @@ pub enum Media {
 /// { "name": "Recruitera", "url": "https://www.linkedin.com/company/recruitera-ai/posts",
 ///   "pictureUrl": "https://media.licdn.com/…", "headline": "5,818 followers" }
 /// ```
+///
+/// Their picture is kept by LinkedIn's link only, never copied into the org's library, which is
+/// the org's content: a post's own pictures are ([`Media`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Author {
@@ -120,6 +135,22 @@ impl Post {
         }
     }
 
+    /// The library's files its media's copies are, in its order; none for a post nothing was
+    /// copied of.
+    ///
+    ///   an image a2, a video cover not copied, a document → ["a2"]
+    pub fn asset_ids(&self) -> Vec<&str> {
+        self.media
+            .iter()
+            .filter_map(|media| match media {
+                Media::Image { asset_id, .. } | Media::Video { asset_id, .. } => {
+                    asset_id.as_deref()
+                }
+                Media::Document { .. } => None,
+            })
+            .collect()
+    }
+
     /// Why it can't be saved, or `None` when it can: a URN that is not a LinkedIn post's, or a
     /// time not rounded to a positive unit.
     pub fn problem(&self) -> Option<String> {
@@ -164,7 +195,7 @@ pub fn filled(words: Option<String>) -> Option<String> {
 /// What a ref is (docs/content.md, §4.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// A LinkedIn post: from a page the extension's panel lists, or a lead's activity.
+    /// A LinkedIn post: captured by the agent from a page the user sent, or a lead's activity.
     LinkedinPost,
     /// A web page, by its address, its text kept to read again.
     Link,
@@ -404,9 +435,11 @@ pub fn media_of(media: &crate::media::Media) -> Vec<Media> {
             ImageKind::Photo => Some(Media::Image {
                 url: image.url.clone(),
                 alt: None,
+                asset_id: None,
             }),
             ImageKind::Video => Some(Media::Video {
                 cover_url: Some(image.url.clone()),
+                asset_id: None,
             }),
             ImageKind::Page => None,
         })
@@ -470,6 +503,25 @@ pub struct RefPage {
 mod tests {
     use super::*;
 
+    // A post's copies in the library: its pictures in order; a picture not copied, and a
+    // document, have none.
+    #[test]
+    fn names_the_library_files_a_post_keeps() {
+        let post: Post = serde_json::from_value(serde_json::json!({
+            "urn": "urn:li:activity:1", "url": "https://www.linkedin.com/feed/update/urn:li:activity:1/",
+            "author": { "name": "Recruitera", "url": null, "pictureUrl": "p", "headline": null },
+            "context": null, "text": null,
+            "media": [{ "kind": "image", "url": "i", "alt": null, "assetId": "a2" },
+                      { "kind": "video", "coverUrl": "c" },
+                      { "kind": "document", "title": "Swipe" }],
+            "counts": { "reactions": null, "comments": null, "reposts": null },
+            "posted": null, "pageUrl": "https://www.linkedin.com/company/recruitera-ai/posts/"
+        }))
+        .unwrap();
+
+        assert_eq!(post.asset_ids(), ["a2"]);
+    }
+
     #[test]
     fn reads_media_by_its_kind_and_refuses_an_unknown_one() {
         let video: Media =
@@ -478,7 +530,8 @@ mod tests {
         assert_eq!(
             video,
             Media::Video {
-                cover_url: Some("https://media.licdn.com/c".to_string())
+                cover_url: Some("https://media.licdn.com/c".to_string()),
+                asset_id: None,
             }
         );
         assert!(serde_json::from_str::<Media>(r#"{"kind":"poll"}"#).is_err());
@@ -568,10 +621,12 @@ mod tests {
             [
                 Media::Image {
                     url: "a".to_string(),
-                    alt: None
+                    alt: None,
+                    asset_id: None
                 },
                 Media::Video {
-                    cover_url: Some("c".to_string())
+                    cover_url: Some("c".to_string()),
+                    asset_id: None,
                 },
                 Media::Document {
                     title: Some("Swipe".to_string())

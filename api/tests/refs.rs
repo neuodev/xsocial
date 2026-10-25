@@ -28,8 +28,8 @@ fn post(urn: &str) -> Value {
 }
 
 /// A member saves a post as a ref; saved again as a page shows it later, it is brought up to
-/// date, keeping what the page no longer shows; another member finds it among a page's posts,
-/// notes it, and removes it.
+/// date, keeping what the page no longer shows; another member notes it, and
+/// removes it.
 fn saves_notes_and_removes_a_ref(test: &Test) {
     let jane = test.person("jane");
     let omar = test.person("omar");
@@ -68,17 +68,18 @@ fn saves_notes_and_removes_a_ref(test: &Test) {
         StatusCode::OK
     );
 
-    let among = test.by(&omar).post(
-        &format!("/v1/orgs/{org}/refs/among"),
-        json!({ "urns": [SECOND, "urn:li:activity:1", FIRST] }),
-    );
-    let urns: Vec<String> = among.body["refs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|saved| text(&saved["urn"]))
-        .collect();
-    assert_eq!(urns, [SECOND, FIRST]);
+    // Found by its URN, to know it is saved already; a copy that isn't the org's file is refused.
+    let found = test
+        .by(&omar)
+        .get(&format!("/v1/orgs/{org}/refs?urn={FIRST}"))
+        .body;
+    assert_eq!(found["refs"].as_array().map(Vec::len), Some(1));
+    assert_eq!(found["refs"][0]["id"], json!(id));
+    let mut copied = post(FIRST);
+    copied["media"] = json!([{ "kind": "image", "url": "https://media.licdn.com/a",
+                               "alt": null, "assetId": "not-ours" }]);
+    let refused = test.by(&jane).post(&format!("/v1/orgs/{org}/refs"), copied);
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
 
     let note = |note: Value| {
         test.by(&omar).put(

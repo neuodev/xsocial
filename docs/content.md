@@ -36,8 +36,7 @@ others do on one is its metrics, never "engagements", which are the user's own o
   them from Publora when asked and changes them through it, never copying them into D1, so
   nothing needs keeping in step; one made in Publora's app or through its MCP shows like any other.
 - **D1 keeps only what Publora has no place for:** ideas, refs, the asset library, and what we
-  know of a publication, keyed by its Publora id (`publication_sources`): who made it, its idea,
-  refs and content tags.
+  know of a post, by its Publora id (`publication_sources`): its maker, idea, refs and tags.
 - **The API holds the Publora key** (docs/cloud.md, §1): all else reaches Publora through our
   routes. **The desktop** reads files for the library, fetches pages for refs (as for knowledge
   links) and runs the agent. **All of it is the org's:** any member sees and edits it.
@@ -80,14 +79,13 @@ paged by cursor. What is Publora's has routes and tools too, but no tables.
 - Tables: `ideas` (org, `created_by`, `body`, `group_id`, `position`), `idea_groups`,
   `idea_refs`, `idea_assets`. **Content tags** (`content_tags`) are shared by ideas, refs,
   assets and publications, apart from the activity tags, whose priority means nothing here.
-- Drafting from an idea makes a Publora draft of its text and assets, remembering the idea. The
-  idea stays, to be written from again.
+- Drafting from an idea makes a Publora draft of its text and assets, remembering the idea.
 
 ### 4.2 Refs
 
 | kind | made from | keeps |
 | --- | --- | --- |
-| `linkedin-post` | the extension's panel (as today), or a lead's activity | the post, and its activity |
+| `linkedin-post` | a page the user sent the agent, or a lead's activity | the post, its pictures' copies, its activity |
 | `link` | a URL | title, site, picture, and the page as text in R2, fetched by the desktop |
 | `text` | a quote or thought, typed or said to the agent | its words, and its source if given |
 | `file` | any file dropped on Refs, or an image sent the agent | its asset; a title, `url`, `source` |
@@ -96,6 +94,8 @@ paged by cursor. What is Publora's has routes and tools too, but no tables.
   or by the agent, which finds them (`get_activity`, by words: "Jane's post about hiring";
   `list_lead_activities`, `review`) and saves many at once with `add_refs`. A post becomes a
   `linkedin-post` ref linked to its activity; a comment, a ref of its post, the comment its note.
+- **From a page the user sent** (`@page`): the agent reads it and saves the post whole (`add_refs`'
+  `posts`), each picture copied into the library (a `reference` asset), the author's never.
 - **From a URL or a text**, by `add_refs` (a page's text kept for `read_ref`).
 - **From a file** (an image, a video, a PDF): kept in the library (a `reference` asset), once per
   file; its title (what it is), a related `url`, its `source` ("Stripe's blog") the user's to write.
@@ -175,7 +175,7 @@ Computed on request in pure code from a period's publications and metrics, as Re
 | --- | --- |
 | activities | `get_activity` gains a filter by words; with `list_lead_activities` and `review` they find what to save |
 | ideas | `list_ideas`, `get_idea`, `add_idea`, `update_idea`, `move_idea`, `remove_idea`, and the groups' |
-| refs | `list_refs`, `get_ref`, `read_ref`, `add_refs` (activities, URLs, texts, files), `update_ref`, `save_ref`, `set_ref_note`, `tag_ref`, `remove_ref` |
+| refs | `list_refs`, `get_ref`, `read_ref`, `add_refs` (posts captured from a page, activities, URLs, texts, files), `update_ref`, `set_ref_note`, `tag_ref`, `remove_ref` |
 | assets | `list_assets`, `view_asset`, `add_asset`, `update_asset` (name, alt, tags), `remove_asset` |
 | tags, channels | `list_content_tags`, `add_content_tag`, `rename_content_tag`, `remove_content_tag`; `list_channels` |
 | publications | `list_publications`, `get_publication`, `draft_publication`, `update_publication`, `check_publication`, `delete_publication` |

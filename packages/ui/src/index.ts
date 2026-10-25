@@ -67,7 +67,6 @@ export {
 	weeksOf,
 } from "@/moments";
 export { More } from "@/more";
-export { RefNote } from "@/note";
 export { Notice } from "@/notice";
 export { Page } from "@/page";
 export { type CursorPage, type Pages, usePages } from "@/pages";

@@ -72,6 +72,8 @@ pub struct Filter<'a> {
     pub kind: Option<Kind>,
     /// With this content tag.
     pub tag: Option<&'a str>,
+    /// The LinkedIn post of this URN: the one ref it is saved as, if it is.
+    pub urn: Option<&'a str>,
     /// Holding every one of these words (lower-cased) in its text, title, site, author, note,
     /// address or source.
     pub words: &'a [String],
@@ -513,14 +515,16 @@ impl Refs<'_> {
         from: Option<&str>,
         limit: usize,
     ) -> worker::Result<Page> {
-        // ?1 the org, ?2 the cursor, ?3 how many to read, ?4 the kind, ?5 the tag, ?6… the words.
+        // ?1 the org, ?2 the cursor, ?3 how many to read, ?4 the kind, ?5 the tag, ?6 the URN, ?7…
+        // the words.
         let mut matching = String::from(
             "r.org_id = ?1 AND (?4 IS NULL OR r.kind = ?4)
              AND (?5 IS NULL OR EXISTS (SELECT 1 FROM ref_tags
-                                        WHERE ref_id = r.id AND tag_id = ?5))",
+                                        WHERE ref_id = r.id AND tag_id = ?5))
+             AND (?6 IS NULL OR r.urn = ?6)",
         );
         for index in 0..filter.words.len() {
-            matching.push_str(&format!(" AND instr({SEARCHED}, ?{}) > 0", index + 6));
+            matching.push_str(&format!(" AND instr({SEARCHED}, ?{}) > 0", index + 7));
         }
         let mut values = vec![
             D1Type::Text(org),
@@ -529,6 +533,7 @@ impl Refs<'_> {
             D1Type::Integer((limit + 1) as i32),
             optional(filter.kind.map(Kind::as_str)),
             optional(filter.tag),
+            optional(filter.urn),
         ];
         values.extend(filter.words.iter().map(|word| D1Type::Text(word)));
         let rows: Vec<Row> = self

@@ -317,7 +317,6 @@ async fn answer(
         Route::Refs(org) => refs::list(org, request, call).await,
         Route::SaveRef(org) => refs::save(org, request, call).await,
         Route::AddRefs(org) => refs::add(org, request, call).await,
-        Route::RefsAmong(org) => refs::among(org, request, call).await,
         Route::Ref { org, saved } => refs::get(org, saved, request, call).await,
         Route::RefPage { org, saved } => refs::page(org, saved, request, call).await,
         Route::ChangeRef { org, saved } => refs::change(org, saved, request, call).await,

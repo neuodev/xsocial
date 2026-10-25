@@ -1,17 +1,17 @@
 //! Refs (routes.rs): what the org's members save to learn from for their own posts
-//! (docs/content.md, §4.2), of four kinds: LinkedIn posts, from a page the Chrome extension's
-//! panel lists or from the leads' activities; links, whose pages' text is kept in R2
-//! ([`page_key`]) to read again; texts; and files of the library (an image, a video, a PDF),
+//! (docs/content.md, §4.2), of four kinds: LinkedIn posts, captured by the agent from a page the
+//! user sent from Chrome, their pictures copied into the library, or from the leads' activities;
+//! links, whose pages' text is kept in R2 ([`page_key`]) to read again; texts; and files of the
+//! library (an image, a video, a PDF),
 //! with what the user says of them (a title, an address, a source), which they change. The
 //! org's: any member saves one, brings it up to date, notes it, tags it or removes it. Every
 //! route enters the org first (orgs.rs, `enter`): a 404 for anyone outside it. The shapes are
 //! packages/core's (`refs`), as on the desktop.
 //!
 //! ```text
-//! GET    /v1/orgs/<org>/refs?kind=&tag=&search=&from=&limit=   a page, the latest saved first
+//! GET    /v1/orgs/<org>/refs?kind=&tag=&urn=&search=&from=&limit=   a page, the latest saved first
 //! POST   /v1/orgs/<org>/refs              { "urn": "urn:li:activity:…", "url": "…", "author": { … }, … }
 //! POST   /v1/orgs/<org>/refs/add          { "activities": [{ "id": "…" }], "links": [ … ], "texts": [ … ], "files": [ … ], "tagIds": [ … ] }
-//! POST   /v1/orgs/<org>/refs/among        { "urns": ["urn:li:activity:…", …] }
 //! GET    /v1/orgs/<org>/refs/<id>
 //! GET    /v1/orgs/<org>/refs/<id>/page    a link's page, as text
 //! PUT    /v1/orgs/<org>/refs/<id>         { "title": "Stripe's pricing page", "url": "", "source": "Stripe's blog" }
@@ -36,9 +36,6 @@ use crate::models::refs::{Change, Filter, Kind, NewPost, Ref};
 use crate::orgs;
 use crate::random;
 
-/// The most posts a page is asked about at once.
-const MAX_URNS: usize = 100;
-
 /// The longest note, in characters.
 const MAX_NOTE: usize = 2000;
 
@@ -59,12 +56,6 @@ const MAX_PAGE: usize = 500_000;
 
 /// How precisely a lead's post's time is known: to the second, as the scrape gives it.
 const SECOND: i64 = 1000;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Urns {
-    urns: Vec<String>,
-}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -99,6 +90,14 @@ pub async fn save(org: &str, request: &mut Request, call: &Call<'_>) -> Result<R
     if let Some(problem) = post.problem() {
         return Err(Refusal::bad_request(problem));
     }
+    // Its copies are the org's own library's files, or none.
+    for asset in post.asset_ids() {
+        if call.db.assets().find(org, asset).await?.is_none() {
+            return Err(Refusal::bad_request(format!(
+                "{asset} isn't a file of the org's library."
+            )));
+        }
+    }
     let post = NewPost::from(post.tidy());
     let id = random::id()?;
     let id = call
@@ -110,16 +109,19 @@ pub async fn save(org: &str, request: &mut Request, call: &Call<'_>) -> Result<R
 }
 
 /// `GET /v1/orgs/<org>/refs`: a page of the org's refs, the latest saved first, kept to a
-/// `kind`, a content `tag`, and those holding every word of `search` (in their text, title,
-/// site, author, note or address), each when given.
+/// `kind`, a content `tag`, the post of a `urn` (to find whether it is saved already), and those
+/// holding every word of `search` (in their text, title, site, author, note or address), each
+/// when given.
 pub async fn list(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
     let kind: Option<Kind> = http::query_as(request, "kind")?;
     let tag = http::query(request, "tag")?;
+    let urn = http::query(request, "urn")?;
     let words = http::words(request, "search")?;
     let filter = Filter {
         kind,
         tag: tag.as_deref(),
+        urn: urn.as_deref(),
         words: &words,
     };
     let asked = http::page(request)?;
@@ -298,25 +300,6 @@ pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Re
     let mut found = refs.found(org, &once).await?;
     found.sort_by_key(|saved| once.iter().position(|id| *id == saved.id));
     Ok(http::json(200, &Refs { refs: found })?)
-}
-
-/// `POST /v1/orgs/<org>/refs/among`: the refs among the posts a page shows, by their URNs, in
-/// the page's order; none for posts never saved. What the extension's panel marks "Saved".
-pub async fn among(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
-    orgs::enter(request, call, org).await?;
-    let body: Urns = http::body(request).await?;
-    if body.urns.len() > MAX_URNS {
-        return Err(Refusal::bad_request(format!(
-            "Ask about at most {MAX_URNS} posts at once."
-        )));
-    }
-    let mut refs = call.db.refs().among(org, &body.urns).await?;
-    refs.sort_by_key(|saved| {
-        body.urns
-            .iter()
-            .position(|urn| Some(urn) == saved.urn.as_ref())
-    });
-    Ok(http::json(200, &Refs { refs })?)
 }
 
 /// `PUT /v1/orgs/<org>/refs/<id>/note`: writes the note on a ref: why it was saved, what to take

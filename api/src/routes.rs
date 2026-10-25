@@ -124,7 +124,6 @@
 //! GET    /v1/orgs/<org>/refs                  a page of its refs (?kind=&tag=&search=)
 //! POST   /v1/orgs/<org>/refs                  save a post a page shows as a ref
 //! POST   /v1/orgs/<org>/refs/add              save activities, links, texts and files as refs
-//! POST   /v1/orgs/<org>/refs/among            the refs among a page's posts
 //! GET    /v1/orgs/<org>/refs/<id>             one ref
 //! GET    /v1/orgs/<org>/refs/<id>/page        a link's page, as text
 //! PUT    /v1/orgs/<org>/refs/<id>             a file's title, address and source
@@ -528,7 +527,6 @@ pub enum Route<'a> {
     Refs(&'a str),
     SaveRef(&'a str),
     AddRefs(&'a str),
-    RefsAmong(&'a str),
     Ref {
         org: &'a str,
         saved: &'a str,
@@ -978,8 +976,7 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             (Method::Get, Route::Refs(org)),
             (Method::Post, Route::SaveRef(org)),
         ]),
-        // Before `refs/<id>`: no ref's id is "among" or "add".
-        ["v1", "orgs", org, "refs", "among"] => to(&[(Method::Post, Route::RefsAmong(org))]),
+        // Before `refs/<id>`: no ref's id is "add".
         ["v1", "orgs", org, "refs", "add"] => to(&[(Method::Post, Route::AddRefs(org))]),
         ["v1", "orgs", org, "refs", saved] => to(&[
             (Method::Get, Route::Ref { org, saved }),
@@ -1160,10 +1157,9 @@ pub fn changes<'a>(method: &Method, path: &'a str) -> Option<&'a str> {
 /// The POSTs within an org that only read, by their path after `/v1/orgs/<org>/`; `*` is any
 /// one segment (an id). Leasing a proposal to write changes nothing a window shows, and its
 /// desktop asks again until none is left, which, told, every writer would.
-const READ_ONLY: [&[&str]; 6] = [
+const READ_ONLY: [&[&str]; 5] = [
     &["activities", "cards"],
     &["proposals", "lease"],
-    &["refs", "among"],
     &["engaged", "comments"],
     &["profile-views", "viewers"],
     &["imports", "*", "check"],
@@ -1673,7 +1669,6 @@ mod tests {
             ),
             (Method::Get, "/v1/orgs/o/refs", Route::Refs("o")),
             (Method::Post, "/v1/orgs/o/refs", Route::SaveRef("o")),
-            (Method::Post, "/v1/orgs/o/refs/among", Route::RefsAmong("o")),
             (Method::Post, "/v1/orgs/o/refs/add", Route::AddRefs("o")),
             (Method::Get, "/v1/orgs/o/assets", Route::Assets("o")),
             (Method::Post, "/v1/orgs/o/assets", Route::AddAsset("o")),
@@ -2150,7 +2145,6 @@ mod tests {
             changes(Method::Post, "/v1/orgs/acme/activities/cards"),
             None
         );
-        assert_eq!(changes(Method::Post, "/v1/orgs/acme/refs/among"), None);
         assert_eq!(changes(Method::Post, "/v1/orgs/acme/imports/i/check"), None);
         assert_eq!(
             changes(Method::Post, "/v1/orgs/acme/imports/i/rows"),

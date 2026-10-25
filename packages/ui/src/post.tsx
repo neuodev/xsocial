@@ -6,10 +6,11 @@ import { Avatar } from "@/avatar";
 import { Clamped } from "@/clamped";
 import { ago } from "@/time";
 
-// A LinkedIn post as a page showed it, read top to bottom, in the extension's panel beside the
-// page (to save it as a ref) and on the window's Refs screen (once saved). `action` sits beside
-// the author: the panel's Save, the window's Open and Remove; `children`, if any, close the card:
-// the window's note on the ref.
+// A LinkedIn post saved as a ref, read top to bottom as LinkedIn shows it, on the window's Refs.
+// `action` sits beside the author (the window's Open and Remove); `children`, if any, close the
+// card: the window's note on the ref. Every picture shows, one across, or two a row for more,
+// each from its copy in the org's library when it has one (`assetSrc`, the app's address for a
+// library file), else from LinkedIn's link, which expires after a few weeks.
 //
 //   RECRUITERA REPOSTED THIS
 //   (avatar) Huda Elshwadfy                                   [action]
@@ -17,21 +18,24 @@ import { ago } from "@/time";
 //            1 week ago
 //   One thing product marketing keeps teaching me: building a great…
 //   Show more
+//   [photo] [photo]
 //   [photo]
 //   26 reactions · 2 comments · 2 reposts
 //   [children]
 //
-// It reads only how a post shows (`ShownPost`), so a post on a page and a saved ref are drawn
-// alike.
+// It reads only how a post shows (`ShownPost`), so a post from a page and one from a lead's
+// activity are drawn alike.
 export function PostCard({
 	post,
 	now,
 	action,
+	assetSrc,
 	children,
 }: {
 	post: ShownPost;
 	now: number;
 	action: ReactNode;
+	assetSrc?: (assetId: string) => string;
 	children?: ReactNode;
 }) {
 	return (
@@ -42,7 +46,7 @@ export function PostCard({
 				{action}
 			</div>
 			<Words text={post.text} />
-			<Shows media={post.media} />
+			<Shows media={post.media} assetSrc={assetSrc} />
 			<Counted counts={post.counts} />
 			{children}
 		</article>
@@ -94,33 +98,50 @@ function Words({ text }: { text: string | null }) {
 	return <Clamped text={text} lines={3} className="text-body-sm text-body" />;
 }
 
-// What the post shows besides its words: the first of them, as LinkedIn leads with it, and how
-// many more ("+ 3 more").
-function Shows({ media }: { media: RefMedia[] }) {
-	const [first, ...rest] = media;
-	if (first === undefined) return null;
+// Where a library file is read from, in the app showing the card; none where it can't be.
+type AssetSrc = ((assetId: string) => string) | undefined;
+
+// What the post shows besides its words, all of it in its order: one across the card, or two a
+// row when it shows more (5 photos → three rows, the last half full).
+function Shows({ media, assetSrc }: { media: RefMedia[]; assetSrc: AssetSrc }) {
+	if (media.length === 0) return null;
 	return (
-		<div className="flex flex-col gap-1">
-			<MediaItem media={first} />
-			<More count={rest.length} />
+		<div className={media.length === 1 ? "flex flex-col" : "grid grid-cols-2 gap-1.5"}>
+			{media.map((shown, at) => (
+				// A post's media never reorder: their place is who they are.
+				// biome-ignore lint/suspicious/noArrayIndexKey: see above.
+				<MediaItem key={at} media={shown} assetSrc={assetSrc} />
+			))}
 		</div>
 	);
 }
 
-function More({ count }: { count: number }) {
-	if (count === 0) return null;
-	return <p className="text-body-sm text-mute">+ {count} more</p>;
+// Where a picture is shown from: its copy in the library, when it has one and the app can read
+// the library, else LinkedIn's link.
+//
+//   assetId a1, the window → its xsocial:// address; no assetId → LinkedIn's link
+function srcOf(link: string, assetId: string | null, assetSrc: AssetSrc): string {
+	if (assetId === null || assetSrc === undefined) return link;
+	return assetSrc(assetId);
 }
 
-function MediaItem({ media }: { media: RefMedia }) {
-	if (media.kind === "image") return <Picture url={media.url} alt={media.alt} />;
-	if (media.kind === "video") return <Video coverUrl={media.coverUrl} />;
+function MediaItem({ media, assetSrc }: { media: RefMedia; assetSrc: AssetSrc }) {
+	if (media.kind === "image") {
+		return <Picture url={srcOf(media.url, media.assetId, assetSrc)} alt={media.alt} />;
+	}
+	if (media.kind === "video") return <Video coverUrl={coverOf(media, assetSrc)} />;
 	return (
 		<Labelled
 			icon={<FileText className="size-4" aria-hidden="true" />}
 			label={documentLabel(media.title)}
 		/>
 	);
+}
+
+// A video's cover: its copy in the library, else LinkedIn's link; none when neither is known.
+function coverOf(video: Extract<RefMedia, { kind: "video" }>, assetSrc: AssetSrc): string | null {
+	if (video.assetId !== null && assetSrc !== undefined) return assetSrc(video.assetId);
+	return video.coverUrl;
 }
 
 // "Document · Swipe", or "Document" when it shows no title.

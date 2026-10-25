@@ -14,11 +14,10 @@ import { useState } from "react";
 
 import { personId } from "@/apollo";
 import { CHANNELS, channelFor } from "@/channel";
-import { isCompanyPosts, isNotifications, isPeopleSearch, isProfileViews } from "@/linkedin";
+import { isNotifications, isPeopleSearch, isProfileViews } from "@/linkedin";
 import { SOURCE } from "@/panel/agent/source";
 import { Apollo } from "@/panel/apollo";
 import { Notifications } from "@/panel/notifications";
-import { Posts } from "@/panel/posts";
 import { Profile } from "@/panel/profile";
 import { Review } from "@/panel/review/list";
 import { Search } from "@/panel/search";
@@ -101,8 +100,8 @@ function DevLabel() {
 
 // What the panel shows for the page beside it, once the tab has been read: the people of a
 // LinkedIn people search to add in bulk, the leads' activities LinkedIn's notifications answer
-// the user's comments on, the leads among the viewers of the user's profile, a company's posts
-// to save as refs, the person of an Apollo page, else where the tab's LinkedIn profile stands.
+// the user's comments on, the leads among the viewers of the user's profile, the person of an
+// Apollo page, else where the tab's LinkedIn profile stands.
 function Current() {
 	const tab = useActiveTab();
 	if (!tab) return null;
@@ -113,8 +112,6 @@ function Current() {
 	// Keyed by tab only: each page follows its own notifications or viewers as they change.
 	if (isNotifications(tab.url)) return <Notifications key={tab.id} tabId={tab.id} />;
 	if (isProfileViews(tab.url)) return <Viewers key={tab.id} tabId={tab.id} />;
-	// Keyed by address: another company's posts are gathered afresh.
-	if (isCompanyPosts(tab.url)) return <Posts key={tab.url} tabId={tab.id} />;
 	if (personId(tab.url)) return <Apollo key={tab.url} tabId={tab.id} />;
 	return <Profile tab={tab} />;
 }

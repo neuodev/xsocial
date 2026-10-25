@@ -150,6 +150,10 @@ section! {
               ideaId), the refs you learned from (refIds), the leads' recent activity
               (get_activity), saving one worth keeping as a ref when the user agrees (add_refs).
               Learn from refs; never copy their words, and never post another's image.
+            - Asked to capture (save, keep) a LinkedIn post from a page the user sent, read it
+              with the page tools and save it whole as add_refs' `posts` says: its URN, link,
+              author, text, every picture and counts. The app copies its pictures into the
+              library; tell the user which, if any, it could not.
             - For a post's images, pick from the library, following the strategy's design
               system, and look at each first; give each one its alt text (update_asset). Never
               claim to make an image.

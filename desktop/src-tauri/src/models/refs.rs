@@ -6,4 +6,6 @@
 
 // A post as a page shows it, a ref of any kind, a page of them, and what is sent to save some,
 // shared with the API.
-pub use xsocial_core::refs::{Kind, NewActivityRef, NewLink, NewRefs, NewText, Post, Ref, RefPage};
+pub use xsocial_core::refs::{
+    Kind, Media, NewActivityRef, NewLink, NewRefs, NewText, Post, Ref, RefPage,
+};

@@ -12,13 +12,10 @@ import {
 	type MessageImage,
 	MessageImageSchema,
 	MessageSchema,
-	type Post,
 	type ProposalCard,
 	ProposalCardSchema,
-	type Ref,
 	type Referable,
 	ReferableSchema,
-	RefSchema,
 	type ToReview,
 	ToReviewSchema,
 } from "@xsocial/common";
@@ -169,7 +166,6 @@ const ViewersSchema = z.strictObject({ leads: z.array(LeadViewsSchema) });
 
 // The refs tools' result, mirroring `Refs` in src-tauri/src/mcp.rs. A ref is the very JSON the
 // window reads, so its schema is shared (@xsocial/common).
-const RefsSchema = z.strictObject({ refs: z.array(RefSchema) });
 
 // The review tools' results, mirroring `Review` (activities_for_comments) and `Recorded` in
 // src-tauri/src/mcp.rs; review itself answers a page (CardPageSchema). An
@@ -291,12 +287,6 @@ export type Desktop = {
 	recordProfileViews: (viewers: Viewer[]) => Promise<LeadViews[]>;
 	// The leads among these profiles, in their order, each once, with their views.
 	profileViewers: (profiles: string[]) => Promise<LeadViews[]>;
-	// Saves a post a page shows (posts.ts) as a ref, or brings one saved already up to date.
-	saveRef: (post: Post) => Promise<Ref>;
-	// The refs among these posts, by their URNs, in their order; none for posts never saved.
-	refsAmong: (urns: string[]) => Promise<Ref[]>;
-	// Writes the user's note on a ref, replacing any before it; blank takes it off.
-	setRefNote: (ref: { refId: string; note: string }) => Promise<Ref>;
 	// The leads' activities the user's comments are on, by the comments' URNs, in their order,
 	// each once, with their engagements and responses; none for comments the app does not have.
 	activitiesForComments: (commentUrns: string[]) => Promise<ActivityCard[]>;
@@ -429,9 +419,6 @@ export function connect(): Desktop {
 			ViewersSchema.parse(await call("profile_viewers", { profiles })).leads,
 		completeReplies: async (replies) =>
 			RecordedSchema.parse(await call("complete_replies", { replies })).activities,
-		saveRef: async (post) => RefSchema.parse(await call("save_ref", post)),
-		refsAmong: async (urns) => RefsSchema.parse(await call("refs_among", { urns })).refs,
-		setRefNote: async (ref) => RefSchema.parse(await call("set_ref_note", ref)),
 		activitiesForComments: async (commentUrns) =>
 			ReviewSchema.parse(await call("activities_for_comments", { commentUrns })).activities,
 		proposal: async (proposalId) =>

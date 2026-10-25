@@ -13,9 +13,6 @@ use crate::models::refs::{Kind, NewRefs, Post, Ref, RefPage};
 use crate::remote::{Remote, query};
 use crate::state::Error;
 
-/// The most posts one request asks about (api/src/refs.rs).
-pub const MAX_ASKED: usize = 100;
-
 /// Which refs a page keeps: those that hold every one given.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -26,6 +23,10 @@ pub struct RefFilter {
     /// Only those with this content tag (an id from list_content_tags).
     #[serde(default)]
     pub tag: Option<String>,
+    /// Only the LinkedIn post of this URN ("urn:li:activity:7517177661505503232"): whether it is
+    /// saved already.
+    #[serde(default)]
+    pub urn: Option<String>,
     /// Only those holding every one of these words in their text, title, site, author, note,
     /// address or source.
     #[serde(default)]
@@ -56,6 +57,7 @@ impl Remote {
             &[
                 ("kind", filter.kind.map(|kind| kind.as_str().to_string())),
                 ("tag", filter.tag.clone()),
+                ("urn", filter.urn.clone()),
                 ("search", filter.search.clone()),
                 ("from", from.map(str::to_string)),
                 ("limit", Some(limit.to_string())),
@@ -99,17 +101,6 @@ impl Remote {
             .map_err(|error| Error(format!("the change can't be sent ({error})")))?;
         self.put_or_missing(&format!("/refs/{}", segment(id)), body)
             .await
-    }
-
-    /// The refs among the posts `urns`, [`MAX_ASKED`] a request, in their order.
-    pub async fn refs_among(&self, urns: &[String]) -> Result<Vec<Ref>, Error> {
-        // Asked a hundred at a time: 250 URNs are three requests, of 100, 100 and 50.
-        let mut found = Vec::new();
-        for chunk in urns.chunks(MAX_ASKED) {
-            let answer: Refs = self.post("/refs/among", json!({ "urns": chunk })).await?;
-            found.extend(answer.refs);
-        }
-        Ok(found)
     }
 
     /// Writes `note` on the ref `id`, or takes it off with `None`; `None` for an unknown id.

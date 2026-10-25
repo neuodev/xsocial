@@ -2,15 +2,25 @@ import { z } from "zod";
 
 // What a post shows besides its text, as the page showed it, by its kind; mirrors `Media` in
 // packages/core/src/refs.rs (not an activity's `Media`, read from Apify in another shape).
-// LinkedIn's image links stop working after a few weeks, so an old ref's images may no longer
-// load.
+// LinkedIn's image links stop working after a few weeks, so a ref keeps each picture's copy in
+// the org's library (`assetId`), shown in its place; null for one not copied.
 //
-//   { kind: "image", url: "https://media.licdn.com/…", alt: "graphical user interface" }
-//   { kind: "video", coverUrl: "https://media.licdn.com/…" }
+//   { kind: "image", url: "https://media.licdn.com/…", alt: "graphical user interface",
+//     assetId: "0192f3a1-…" }
+//   { kind: "video", coverUrl: "https://media.licdn.com/…", assetId: null }
 //   { kind: "document", title: "Swipe" }
 export const RefMediaSchema = z.discriminatedUnion("kind", [
-	z.strictObject({ kind: z.literal("image"), url: z.string(), alt: z.string().nullable() }),
-	z.strictObject({ kind: z.literal("video"), coverUrl: z.string().nullable() }),
+	z.strictObject({
+		kind: z.literal("image"),
+		url: z.string(),
+		alt: z.string().nullable(),
+		assetId: z.string().nullable(),
+	}),
+	z.strictObject({
+		kind: z.literal("video"),
+		coverUrl: z.string().nullable(),
+		assetId: z.string().nullable(),
+	}),
 	z.strictObject({ kind: z.literal("document"), title: z.string().nullable() }),
 ]);
 export type RefMedia = z.infer<typeof RefMediaSchema>;

@@ -2,7 +2,7 @@ import { Button, Clamped, IconButton, MarkdownEditor, PostCard, SidePeek } from 
 import { ExternalLink, FilePen, Maximize2, Trash2 } from "lucide-react";
 import { useState } from "react";
 
-import { api, attempt, type ContentTag, type Ref } from "@/api";
+import { api, assetUrl, attempt, type ContentTag, type Ref } from "@/api";
 import { FileShown } from "@/components/content/refs/file";
 import { DownloadButton, FilePreview } from "@/components/content/refs/preview";
 import { fromOf, hostOf, titleOf } from "@/components/content/refs/row";
@@ -195,7 +195,7 @@ function OpenButton({ label, open }: { label: string; open: () => Promise<unknow
 // All of a ref, by its kind; a file opening whole (`onPreview`) when clicked.
 function Shown({ saved, onPreview }: { saved: Ref; onPreview: () => void }) {
 	if (saved.kind === "linkedin-post") {
-		return <PostCard post={saved} now={Date.now()} action={null} />;
+		return <PostCard post={saved} now={Date.now()} action={null} assetSrc={assetUrl} />;
 	}
 	if (saved.kind === "link") return <Link saved={saved} />;
 	if (saved.kind === "file") return <FileShown saved={saved} onPreview={onPreview} />;

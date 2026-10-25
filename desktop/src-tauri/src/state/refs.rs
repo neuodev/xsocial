@@ -1,6 +1,7 @@
 //! The actions on the org's refs (docs/content.md, §4.2): what its members save to learn from
-//! for their own posts, of four kinds: LinkedIn posts (from a page the extension's panel lists,
-//! or a lead's activity), links (their page fetched here and read, its text kept to read again),
+//! for their own posts, of four kinds: LinkedIn posts (captured by the agent from a page the user
+//! sent from Chrome, their pictures copied into the library, or a lead's activity), links (their
+//! page fetched here and read, its text kept to read again),
 //! texts, and files of any kind, an image, a video, a PDF (one of the library's, one dropped on
 //! the window's Refs, or an image the user sent the agent in a chat), with a title, an address
 //! and a source the user writes and changes. Each lives once, here, on `AppState`; the window's
@@ -18,7 +19,7 @@ use xsocial_core::refs::{NewFile, RefChange, filled};
 use super::assets::Pasted;
 use super::{AppState, Error};
 use crate::knowledge::{USER_AGENT, signs_in, web_url};
-use crate::models::refs::{NewActivityRef, NewLink, NewRefs, NewText, Post, Ref, RefPage};
+use crate::models::refs::{Media, NewActivityRef, NewLink, NewRefs, NewText, Post, Ref, RefPage};
 use crate::remote::refs::RefFilter;
 use crate::unfurl::read_link;
 
@@ -42,11 +43,14 @@ pub const MAX_READ: usize = 40_000;
 /// library's 200 for a name, with room for its extension.
 const MAX_NAMED: usize = 190;
 
-/// Refs to save at once: leads' activities, web addresses to read, texts and files, with the
-/// content tags to put on them all. In JSON:
+/// Refs to save at once: LinkedIn posts as a page shows them, leads' activities, web addresses
+/// to read, texts and files, with the content tags to put on them all. In JSON:
 ///
 /// ```json
-/// { "activities": [{ "id": "…", "note": "How she opens" }],
+/// { "posts": [{ "post": { "urn": "urn:li:activity:…", "url": "…", "author": { … },
+///                         "text": "…", "media": [{ "kind": "image", "url": "…" }], … },
+///               "note": "How they open" }],
+///   "activities": [{ "id": "…", "note": "How she opens" }],
 ///   "links": [{ "url": "https://acme.com/hiring", "note": null }],
 ///   "texts": [{ "text": "Hire slowly, fire fast.", "url": null, "note": null }],
 ///   "files": [{ "imageId": "…", "title": "Stripe's pricing page", "source": "Stripe's blog" },
@@ -56,6 +60,10 @@ const MAX_NAMED: usize = 190;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RefsToAdd {
+    /// LinkedIn posts of any author, as a page the user sent from Chrome shows them, read with
+    /// the page tools; their pictures copied into the library ([`AppState::save_ref`]).
+    #[serde(default)]
+    pub posts: Vec<PostToAdd>,
     /// Leads' activities, by id: a post saved as itself; a comment or a reaction as the post it
     /// was on (a comment its note when none is given).
     #[serde(default)]
@@ -73,6 +81,18 @@ pub struct RefsToAdd {
     /// The org's content tags to put on every ref saved, by id (from list_content_tags).
     #[serde(default)]
     pub tag_ids: Vec<String>,
+}
+
+/// A LinkedIn post to save as a ref, whole, as a page shows it, with why.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PostToAdd {
+    /// The post: its URN, link, author, the line above it, text, media, counts, when it was
+    /// posted, and the page it was read on.
+    pub post: Post,
+    /// Why it is saved, what to take from it.
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// A web page to save as a ref, by its address.
@@ -162,36 +182,105 @@ impl AppState {
     }
 
     /// Saves a post a LinkedIn page shows as one of the org's refs, a reference for the members'
-    /// own posts, from any author; one saved already is brought up to date with what the page
-    /// shows now. Its words are trimmed, and a blank one is none. Refused, with why, for a URN
-    /// that is not a LinkedIn post's and a time not rounded to a positive unit.
+    /// own posts, from any author, whole: each of its pictures (a photo, a video's cover) copied
+    /// into the org's library first, as someone else's (its purpose `reference`), so the ref
+    /// shows them once LinkedIn's links expire ([`Self::with_copies`]); its author's picture is
+    /// never copied. One saved already is brought up to date with what the page shows now, and
+    /// keeps the copies it has. Its words are trimmed, and a blank one is none. Refused, with
+    /// why, for a URN that is not a LinkedIn post's and a time not rounded to a positive unit.
     ///
     /// `urn:li:activity:7517177661505503232` → saved; `7517177661505503232` → refused
     pub async fn save_ref(&self, post: Post) -> Result<Ref, Error> {
         if let Some(problem) = post.problem() {
             return Err(Error(problem));
         }
-        let saved = self.account.remote()?.save_ref(&post.tidy()).await?;
+        let copied = self.with_copies(post.tidy()).await?;
+        let saved = self.account.remote()?.save_ref(&copied).await?;
         (self.notify)();
         Ok(saved)
     }
 
-    /// Saves `refs` at once: each link's page fetched and read first (one that can't be
-    /// reached refuses them all, with why), each image sent in a chat added to the library,
-    /// then all of them, with their tags. The refs saved, in the order given; one saved already
-    /// (a post by its URN, a link by its address, a file by its asset) is brought up to date,
-    /// and keeps its tags.
+    // The post with its pictures as the library's copies: those of the ref it is saved as
+    // already, when it has any; else each copied now. A picture that can't be fetched (its link
+    // expired) keeps LinkedIn's link alone, and the post is saved all the same.
+    async fn with_copies(&self, post: Post) -> Result<Post, Error> {
+        let filter = RefFilter {
+            urn: Some(post.urn.clone()),
+            ..RefFilter::default()
+        };
+        let kept = self.refs(&filter, None, 1).await?.refs.into_iter().next();
+        if let Some(kept) = kept.filter(|kept| has_copies(&kept.media)) {
+            return Ok(Post {
+                media: kept.media,
+                ..post
+            });
+        }
+        let author = author_of(&post);
+        let mut media = Vec::with_capacity(post.media.len());
+        for (index, shown) in post.media.iter().enumerate() {
+            let name = format!("{author}'s post, picture {}", index + 1);
+            let note = format!("From {author}'s LinkedIn post: {}", post.url);
+            media.push(self.copied(shown.clone(), name, note).await);
+        }
+        Ok(Post { media, ..post })
+    }
+
+    // One picture of a post with its copy in the library, by its link; a document, which has
+    // none to fetch, and a picture that can't be fetched, as they are.
+    async fn copied(&self, media: Media, name: String, note: String) -> Media {
+        let url = match &media {
+            Media::Image { url, .. } => Some(url.clone()),
+            Media::Video { cover_url, .. } => cover_url.clone(),
+            Media::Document { .. } => None,
+        };
+        let Some(url) = url else {
+            return media;
+        };
+        let Ok(asset) = self
+            .add_asset_url(&url, Purpose::Reference, Some(name), Some(note))
+            .await
+        else {
+            return media;
+        };
+        match media {
+            Media::Image { url, alt, .. } => Media::Image {
+                url,
+                alt,
+                asset_id: Some(asset.id),
+            },
+            Media::Video { cover_url, .. } => Media::Video {
+                cover_url,
+                asset_id: Some(asset.id),
+            },
+            document => document,
+        }
+    }
+
+    /// Saves `refs` at once: each post checked, each link's page fetched and read first (one
+    /// that can't be reached refuses them all, with why), each image sent in a chat added to
+    /// the library; then each post with its pictures copied into the library
+    /// ([`Self::save_ref`]), its note and the tags; then all the rest, with their tags. The refs
+    /// saved, the posts first, then the rest in the order given; one saved already (a post by
+    /// its URN, a link by its address, a file by its asset) is brought up to date, and keeps
+    /// its tags.
     pub async fn add_refs(&self, refs: RefsToAdd) -> Result<Vec<Ref>, Error> {
         // Nothing to save, or more than the API takes at once, is refused before anything is
         // fetched or kept: 30 texts and 21 links → "save at most 50 refs at once".
-        let asked = refs.activities.len() + refs.links.len() + refs.texts.len() + refs.files.len();
+        let asked = refs.posts.len()
+            + refs.activities.len()
+            + refs.links.len()
+            + refs.texts.len()
+            + refs.files.len();
         if asked == 0 {
             return Err(Error(
-                "give the activities, links, texts or files to save".to_string(),
+                "give the posts, activities, links, texts or files to save".to_string(),
             ));
         }
         if asked > MAX_ADDED {
             return Err(Error(format!("save at most {MAX_ADDED} refs at once")));
+        }
+        if let Some(problem) = refs.posts.iter().find_map(|added| added.post.problem()) {
+            return Err(Error(problem));
         }
 
         // The links are read first, as the likeliest to fail (a site down, an error page), so a
@@ -205,18 +294,34 @@ impl AppState {
             files.push(self.library_file(file).await?);
         }
 
-        let saved = self
-            .account
-            .remote()?
-            .add_refs(&NewRefs {
-                activities: refs.activities,
-                links,
-                texts: refs.texts,
-                files,
-                tag_ids: refs.tag_ids,
-            })
-            .await?;
+        // The posts, one at a time, each with its copies; a note and the tags put on each.
+        let mut saved = Vec::with_capacity(asked);
+        for added in refs.posts {
+            saved.push(self.saved_post(added, &refs.tag_ids).await?);
+        }
+        let rest = NewRefs {
+            activities: refs.activities,
+            links,
+            texts: refs.texts,
+            files,
+            tag_ids: refs.tag_ids,
+        };
+        if !is_empty(&rest) {
+            saved.extend(self.account.remote()?.add_refs(&rest).await?);
+        }
         (self.notify)();
+        Ok(saved)
+    }
+
+    // A post saved with its copies, then its note, then the tags, when given.
+    async fn saved_post(&self, added: PostToAdd, tag_ids: &[String]) -> Result<Ref, Error> {
+        let mut saved = self.save_ref(added.post).await?;
+        if let Some(note) = filled(added.note) {
+            saved = self.set_ref_note(&saved.id, Some(note)).await?;
+        }
+        if !tag_ids.is_empty() {
+            saved = self.tag_ref(&saved.id, tag_ids).await?;
+        }
         Ok(saved)
     }
 
@@ -269,14 +374,6 @@ impl AppState {
             })?;
         (self.notify)();
         Ok(changed)
-    }
-
-    /// The refs among the posts a page shows, by their URNs, in the page's order; none for posts
-    /// never saved. What the extension's panel marks "Saved".
-    pub async fn refs_among(&self, urns: &[String]) -> Result<Vec<Ref>, Error> {
-        let mut found = self.account.remote()?.refs_among(urns).await?;
-        found.sort_by_key(|saved| urns.iter().position(|urn| Some(urn) == saved.urn.as_ref()));
-        Ok(found)
     }
 
     /// Writes the note on a ref, by its id: why it was saved, what to take from it. The note is
@@ -468,6 +565,35 @@ fn no_such_ref() -> Error {
     Error("there is no such ref: list_refs gives the org's".to_string())
 }
 
+// Whether a post's media has any picture copied into the library already.
+//
+//   [image with assetId a1, document] → true; [image without one] → false; [] → false
+fn has_copies(media: &[Media]) -> bool {
+    media.iter().any(|media| match media {
+        Media::Image { asset_id, .. } | Media::Video { asset_id, .. } => asset_id.is_some(),
+        Media::Document { .. } => false,
+    })
+}
+
+// Who a post is by, to name its pictures' copies after: its author's name, else "a LinkedIn
+// member" for a page that named none.
+//
+//   Recruitera → "Recruitera"; none → "A LinkedIn member"
+fn author_of(post: &Post) -> String {
+    match &post.author.name {
+        Some(name) => name.clone(),
+        None => "A LinkedIn member".to_string(),
+    }
+}
+
+// Whether the refs besides the posts are none at all, so nothing more is sent.
+fn is_empty(refs: &NewRefs) -> bool {
+    refs.activities.is_empty()
+        && refs.links.is_empty()
+        && refs.texts.is_empty()
+        && refs.files.is_empty()
+}
+
 #[cfg(test)]
 mod tests {
     use xsocial_core::assets::Kind as AssetKind;
@@ -541,12 +667,6 @@ mod tests {
         assert_eq!(first.author.headline, None);
         let all = app.refs(&RefFilter::default(), None, 50).await.unwrap();
         assert_eq!(all.refs, [second.clone(), first.clone()]);
-        let shown =
-            ["urn:li:activity:1", "urn:li:activity:9", "urn:li:ugcPost:2"].map(str::to_string);
-        assert_eq!(
-            app.refs_among(&shown).await.unwrap(),
-            [first.clone(), second]
-        );
         let noted = app
             .set_ref_note(&first.id, Some(" Open with a question. ".to_string()))
             .await
@@ -576,6 +696,100 @@ mod tests {
             precision: 0,
         });
         assert!(app.save_ref(unrounded).await.is_err());
+    }
+
+    // A post captured from a page, with a note: its photo is copied into the library as a
+    // reference, a picture whose link no longer works keeps its link alone, and a document has
+    // none to copy; captured again, it keeps the copy it has rather than making another.
+    #[tokio::test]
+    async fn copies_a_captured_posts_pictures_into_the_library() {
+        let (app, _) = cloud_app().await;
+        let photo = serve_png().await;
+        let post = Post {
+            urn: "urn:li:activity:7517177661505503232".to_string(),
+            url: "https://www.linkedin.com/feed/update/urn:li:activity:7517177661505503232/"
+                .to_string(),
+            author: Author {
+                name: Some("Recruitera".to_string()),
+                url: None,
+                picture_url: Some("https://media.licdn.com/expired".to_string()),
+                headline: None,
+            },
+            context: None,
+            text: Some("Our team, hiring slowly.".to_string()),
+            media: vec![
+                Media::Image {
+                    url: photo,
+                    alt: Some("The team".to_string()),
+                    asset_id: None,
+                },
+                Media::Video {
+                    cover_url: Some("http://127.0.0.1:9/gone.jpg".to_string()),
+                    asset_id: None,
+                },
+                Media::Document {
+                    title: Some("Swipe".to_string()),
+                },
+            ],
+            counts: Counts::default(),
+            posted: None,
+            page_url: "https://www.linkedin.com/company/recruitera-ai/posts/".to_string(),
+        };
+        let captured = RefsToAdd {
+            posts: vec![PostToAdd {
+                post: post.clone(),
+                note: Some("How they show the team".to_string()),
+            }],
+            ..RefsToAdd::default()
+        };
+
+        let saved = app.add_refs(captured).await.unwrap();
+        let again = app.save_ref(post).await.unwrap();
+
+        let first = saved.first().unwrap();
+        assert_eq!(first.note.as_deref(), Some("How they show the team"));
+        let Some(Media::Image {
+            asset_id: Some(copy),
+            ..
+        }) = first.media.first()
+        else {
+            panic!("the photo has no copy: {:?}", first.media);
+        };
+        assert_eq!(app.asset(copy).await.unwrap().purpose, Purpose::Reference);
+        assert!(matches!(
+            first.media.get(1),
+            Some(Media::Video { asset_id: None, .. })
+        ));
+        assert_eq!(again.media, first.media);
+        let copies = app.assets(&Default::default(), None, 50).await.unwrap();
+        assert_eq!(
+            copies.assets.len(),
+            1,
+            "one copy, the author's picture never"
+        );
+    }
+
+    // A PNG of one pixel, served once at a local address, as LinkedIn serves a post's picture.
+    async fn serve_png() -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let png = STANDARD
+            .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+            .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0_u8; 2048];
+            let _ = stream.read(&mut request).await;
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\n\r\n",
+                png.len()
+            );
+            stream.write_all(head.as_bytes()).await.unwrap();
+            stream.write_all(&png).await.unwrap();
+        });
+        format!("http://{address}/team.png")
     }
 
     // The user saves a quote with a tag, finds it by a word and by its kind, tags it afresh, and
