@@ -54,7 +54,7 @@ use crate::page::{self, Page, Within};
 use crate::profile::Profile;
 use crate::research::{Plan, Researched, Within as Period};
 use crate::search;
-use crate::state::references::Found as Referable;
+use crate::state::references::ReferencePage;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, BlockedAdded, CardPage, ChatView, CheckPage, Engage,
     Error, LeadViews, MessageImage, Notified, ProposalCard, ProposalPage, RunDetails, RunPage,
@@ -965,15 +965,12 @@ pub struct Deleted {
 pub struct SearchReferencesArgs {
     /// The words to find, as typed after "@"; empty for the first of each.
     pub query: String,
-    /// Only this kind, at most 10 of it ("@leads jane": `lead`); omitted or null for every kind.
+    /// Only this kind, a page of 10 of it ("@leads jane": `lead`); omitted or null for every kind.
     #[serde(default)]
     pub kind: Option<AttachmentKind>,
-}
-
-#[derive(Debug, Serialize, JsonSchema)]
-pub struct FoundReferences {
-    /// At most 5 ideas, then at most 5 posts.
-    pub found: Vec<Referable>,
+    /// With `kind`, where the page starts: the `next` of the page before; omitted for the first.
+    #[serde(default)]
+    pub from: Option<String>,
 }
 
 fn done(message: &str) -> Json<Done> {
@@ -2543,18 +2540,17 @@ impl Server {
     }
 
     #[tool(
-        description = "What a chat message can reference, for the message box's \"@\", holding every word of `query`: the org's ideas (by the API's search) and its posts (of the 60 latest), at most 5 of each, then, once a word is given, its leads, library files (asset), channels, members, the user's settings and parts of the strategy, at most 3 of each; with `kind`, only that kind, at most 10. Each its `kind`, `id`, `title` and `detail` (an idea's tags, a post's status, …). A kind that could not be searched is left out. A message references one as `@[title](kind:id)` in its text, with { kind, id } in its `attachments`."
+        description = "What a chat message can reference, for the message box's \"@\", holding every word of `query`: the org's ideas (by the API's search) and its posts (of the 60 latest), at most 5 of each, then, once a word is given, its leads, library files (asset), channels, members, the user's settings and the strategies (the org's and the user's own, whole, by section or by field; each other member's, whole), at most 3 of each; with `kind`, only that kind, a page of 10, and `next` to pass back as `from` for the next page (null after the last, and always without `kind`). Each its `kind`, `id`, `title` and `detail` (an idea's tags, a post's status, …). A kind that could not be searched is left out. A message references one as `@[title](kind:id)` in its text, with { kind, id } in its `attachments`."
     )]
     async fn search_references(
         &self,
         Parameters(args): Parameters<SearchReferencesArgs>,
-    ) -> Result<Json<FoundReferences>, String> {
-        let found = self
-            .state
-            .search_references(&args.query, args.kind)
+    ) -> Result<Json<ReferencePage>, String> {
+        self.state
+            .search_references(&args.query, args.kind, args.from.as_deref())
             .await
-            .map_err(message)?;
-        Ok(Json(FoundReferences { found }))
+            .map(Json)
+            .map_err(message)
     }
 
     #[tool(description = "Deletes a chat and its messages.")]

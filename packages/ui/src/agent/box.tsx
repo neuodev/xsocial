@@ -18,9 +18,19 @@ import { cx } from "class-variance-authority";
 import { useEffect, useRef } from "react";
 
 import { iconOf, ReferenceChip } from "@/agent/chip";
-import { type Choice, keyOf, type Scope, scopeText, sectionsOf, typedOf } from "@/agent/choices";
+import {
+	type Choice,
+	keyOf,
+	type Offer,
+	type Scope,
+	scopeText,
+	sectionsOf,
+	typedOf,
+} from "@/agent/choices";
 import { docOf, type Reference, referenceOf, textOf } from "@/agent/reference";
 import { useLatest } from "@/latest";
+import { More } from "@/more";
+import { Skeleton } from "@/skeleton";
 
 // The text of a message to the agent, as it is written: plain text, its references inline as
 // chips (reference.ts), Linear-style. It is Tiptap (ProseMirror) with only paragraphs, line
@@ -58,7 +68,7 @@ export function useMessageBox({
 }: {
 	draft: string;
 	placeholder: string;
-	find: (query: string) => Promise<Choice[]>;
+	find: (query: string) => Promise<Offer>;
 	onChange: (text: string) => void;
 	onSubmit: () => void;
 	onFiles: (files: File[]) => void;
@@ -216,7 +226,18 @@ const SendOnEnter = Extension.create<{ onSubmit: () => void }>({
 });
 
 // What "@" offers for what was typed after it (choices.ts).
-type MenuOptions = { find: (query: string) => Promise<Choice[]> };
+type MenuOptions = { find: (query: string) => Promise<Offer> };
+
+// How to ask for what comes after the choices a search gave, by the list it gave (the one the
+// suggestion plugin shows): kept beside it, as the plugin keeps only the list.
+const MORE = new WeakMap<Choice[], () => Promise<Offer>>();
+
+// The choices a search gave, its way to more kept beside them (`MORE`).
+async function offered(find: MenuOptions["find"], query: string): Promise<Choice[]> {
+	const offer = await find(query);
+	if (offer.more !== null) MORE.set(offer.choices, offer.more);
+	return offer.choices;
+}
 
 // The "@" menu: what can be referenced for what follows the "@", spaces and all ("@why we
 // hire"), asked for once typing pauses (150ms); the one picked goes in as a chip, a space after
@@ -232,7 +253,7 @@ const ReferenceMenu = Extension.create<MenuOptions>({
 	priority: 1100,
 
 	addOptions() {
-		return { find: async () => [] };
+		return { find: async () => ({ choices: [], more: null }) };
 	},
 
 	addProseMirrorPlugins() {
@@ -248,7 +269,7 @@ const ReferenceMenu = Extension.create<MenuOptions>({
 				// box's scroller doesn't clip it.
 				placement: "top-start",
 				floatingUi: { strategy: "fixed" },
-				items: ({ query }) => find(query),
+				items: ({ query }) => offered(find, query),
 				command: ({ editor, range, props: choice }) => pick(editor, range, choice),
 				render: renderMenu,
 			}),
@@ -296,17 +317,29 @@ function leaveScope(shown: SuggestionProps<Choice, Choice>): boolean {
 
 // The suggestion plugin's renderer: the menu as a React component inside the editor (so a press
 // on it counts as inside whatever holds the box), which one is highlighted kept here, as ↑, ↓
-// and the pointer move it.
+// and the pointer move it; and, searching in one kind, the pages loaded after the search's first
+// as the menu scrolls near its end (`loadMore`).
 function renderMenu() {
 	let renderer: ReactRenderer<unknown, MenuProps> | null = null;
 	let unmount: (() => void) | null = null;
 	let shown: SuggestionProps<Choice, Choice> | null = null;
 	let highlighted = 0;
+	// The choices of the pages after the first, and how to ask for the one after them.
+	let added: Choice[] = [];
+	let more: (() => Promise<Offer>) | null = null;
+	let loading = false;
+
+	// Every choice the menu holds: the search's first page, then those loaded after it.
+	function all(): Choice[] {
+		if (shown === null) return [];
+		return [...shown.items, ...added];
+	}
 
 	function propsOf(suggested: SuggestionProps<Choice, Choice>): MenuProps {
 		return {
-			choices: suggested.items,
+			choices: all(),
 			scope: typedOf(suggested.query).scope,
+			next: nextKey(),
 			highlighted,
 			onPick: suggested.command,
 			onHighlight: (at) => {
@@ -314,19 +347,47 @@ function renderMenu() {
 				highlighted = at;
 				draw();
 			},
+			onMore: loadMore,
 		};
+	}
+
+	// What names the next page while there is one, for `More` to ask for each page once: how
+	// many choices come before it ("10", then "20").
+	function nextKey(): string | null {
+		if (more === null) return null;
+		return String(all().length);
 	}
 
 	function draw() {
 		if (renderer === null || shown === null) return;
+		CHOOSING.set(shown.editor, all().length > 0);
 		renderer.updateProps(propsOf(shown));
 	}
 
-	// What the menu shows now, and whether the box's Enter is the menu's.
+	// What the menu shows now, and whether the box's Enter is the menu's. A new search's choices
+	// start afresh: none added, the highlight on the first, and its own way to more.
 	function show(props: SuggestionProps<Choice, Choice>) {
+		if (shown === null || shown.items !== props.items) {
+			added = [];
+			more = moreOf(props.items);
+			highlighted = 0;
+		}
 		shown = props;
-		highlighted = 0;
-		CHOOSING.set(props.editor, props.items.length > 0);
+		CHOOSING.set(props.editor, all().length > 0);
+	}
+
+	// The next page, added under what the menu holds; dropped when a new search came meanwhile.
+	async function loadMore() {
+		const ask = more;
+		if (ask === null || loading || shown === null) return;
+		const searched = shown.items;
+		loading = true;
+		const offer = await ask();
+		loading = false;
+		if (shown === null || shown.items !== searched) return;
+		added = [...added, ...offer.choices];
+		more = offer.more;
+		draw();
 	}
 
 	// ↑ and ↓ move round the list; Enter and Tab pick; Escape closes the menu only, not what holds
@@ -339,12 +400,13 @@ function renderMenu() {
 			return true;
 		}
 		if (event.key === "Backspace") return leaveScope(shown);
-		const count = shown.items.length;
+		const choices = all();
+		const count = choices.length;
 		if (count === 0) return false;
 		if (event.key === "ArrowDown") highlighted = (highlighted + 1) % count;
 		else if (event.key === "ArrowUp") highlighted = (highlighted + count - 1) % count;
 		else if (event.key === "Enter" || event.key === "Tab") {
-			const choice = shown.items.at(highlighted);
+			const choice = choices.at(highlighted);
 			if (choice !== undefined) shown.command(choice);
 			return true;
 		} else return false;
@@ -375,17 +437,29 @@ function renderMenu() {
 			renderer = null;
 			unmount = null;
 			shown = null;
+			added = [];
+			more = null;
 		},
 	};
+}
+
+// How to ask for more after the choices a search gave (`MORE`); null when there is no more.
+function moreOf(choices: Choice[]): (() => Promise<Offer>) | null {
+	const more = MORE.get(choices);
+	if (more === undefined) return null;
+	return more;
 }
 
 type MenuProps = {
 	choices: Choice[];
 	// The kind searched in alone ("@leads jane"); null searching everywhere.
 	scope: Scope | null;
+	// What names the next page of that kind while there is one; null after the last.
+	next: string | null;
 	highlighted: number;
 	onPick: (choice: Choice) => void;
 	onHighlight: (at: number) => void;
+	onMore: () => void;
 };
 
 const MENU =
@@ -393,7 +467,8 @@ const MENU =
 
 // The menu over the caret, Linear-style: its sections (Search in, This tab, Ideas, Posts, …),
 // each a quiet heading over its rows; nothing while nothing is found. Searching in one kind, that
-// kind at its top instead, and what was found of it under it, or that nothing was.
+// kind at its top instead, and what was found of it under it, or that nothing was; while there
+// is more of it, a row's skeleton at the end, which asks for the next page as it scrolls in.
 //
 //   ┌──────────────────────────────────────┐      ┌──────────────────────────────────────┐
 //   │ Ideas                                │      │ [👤 Leads]                           │
@@ -403,7 +478,7 @@ const MENU =
 //   │ Search in                            │
 //   │ 👤 Leads                     @leads  │
 //   └──────────────────────────────────────┘
-function ChoiceMenu({ choices, scope, highlighted, onPick, onHighlight }: MenuProps) {
+function ChoiceMenu({ choices, scope, next, highlighted, onPick, onHighlight, onMore }: MenuProps) {
 	if (scope !== null) {
 		return (
 			<div role="listbox" aria-label={`Reference: ${scope.section}`} className={MENU}>
@@ -415,6 +490,9 @@ function ChoiceMenu({ choices, scope, highlighted, onPick, onHighlight }: MenuPr
 					onPick={onPick}
 					onHighlight={onHighlight}
 				/>
+				<More next={next} onMore={onMore}>
+					<RowSkeleton />
+				</More>
 			</div>
 		);
 	}
@@ -442,7 +520,12 @@ function ChoiceMenu({ choices, scope, highlighted, onPick, onHighlight }: MenuPr
 }
 
 // The rows of what was found in one kind, under its label, without section headings.
-function Rows({ choices, highlighted, onPick, onHighlight }: Omit<MenuProps, "scope">) {
+function Rows({
+	choices,
+	highlighted,
+	onPick,
+	onHighlight,
+}: Pick<MenuProps, "choices" | "highlighted" | "onPick" | "onHighlight">) {
 	return choices.map((choice, at) => (
 		<ChoiceRow
 			key={keyOf(choice)}
@@ -463,6 +546,16 @@ function ScopeLabel({ scope }: { scope: Scope }) {
 				<Icon aria-hidden="true" className="size-3.5 text-mute" />
 				{scope.section}
 			</span>
+		</div>
+	);
+}
+
+// A row on its way, in a row's shape: its icon, and its title.
+function RowSkeleton() {
+	return (
+		<div className="flex h-8 items-center gap-2.5 px-2">
+			<Skeleton className="size-4 shrink-0" label="Loading more" />
+			<Skeleton className="h-3 w-40" />
 		</div>
 	);
 }

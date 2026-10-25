@@ -1,4 +1,4 @@
-import type { Referable, ReferableKind } from "@xsocial/common";
+import type { Referable } from "@xsocial/common";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -7,6 +7,7 @@ import {
 	foundChoice,
 	keyOf,
 	pageChoices,
+	type Search,
 	scopeChoices,
 	sectionsOf,
 	typedOf,
@@ -22,13 +23,16 @@ const post: Referable = {
 };
 const lead: Referable = { kind: "lead", id: "l1", title: "Jane Doe", detail: "Founder at Acme" };
 
-// The app's search, answering ideas and posts searching everywhere, and only leads in Leads;
-// each search it was asked for kept in `asked`.
-function searching(asked: { query: string; kind: ReferableKind | null }[]) {
-	return async (search: { query: string; kind: ReferableKind | null }) => {
+type Asked = Parameters<Search>[0];
+
+// The app's search, answering ideas and posts searching everywhere, one page; and in Leads, a
+// page holding one lead, then a last page holding another; each search asked kept in `asked`.
+function searching(asked: Asked[]): Search {
+	return async (search) => {
 		asked.push(search);
-		if (search.kind === "lead") return [lead];
-		return [idea, post];
+		if (search.kind !== "lead") return { found: [idea, post], next: null };
+		if (search.from === null) return { found: [lead], next: "l2" };
+		return { found: [{ ...lead, id: "l2", title: "Jane Roe" }], next: null };
 	};
 }
 
@@ -89,47 +93,55 @@ describe("what @ offers", () => {
 	});
 
 	it("puts the page first, then what the app found, then the kinds to search in", async () => {
-		const asked: { query: string; kind: ReferableKind | null }[] = [];
-		const choices = await choicesFor({
+		const asked: Asked[] = [];
+		const offer = await choicesFor({
 			offered: [page],
 			query: "",
 			search: searching(asked),
 			report: () => undefined,
 		});
-		expect(keysOf(choices).slice(0, 4)).toEqual([
+		expect(keysOf(offer.choices).slice(0, 4)).toEqual([
 			"page:page",
 			"idea:i1",
 			"publication:g1",
 			"scope:idea",
 		]);
-		expect(asked).toEqual([{ query: "", kind: null }]);
+		expect(offer.more).toBeNull();
+		expect(asked).toEqual([{ query: "", kind: null, from: null }]);
 	});
 
 	it("puts a kind whose name was started first, so Enter searches in it", async () => {
-		const choices = await choicesFor({
+		const offer = await choicesFor({
 			offered: [page],
 			query: "lea",
 			search: searching([]),
 			report: () => undefined,
 		});
-		expect(keysOf(choices)).toEqual(["scope:lead", "idea:i1", "publication:g1"]);
+		expect(keysOf(offer.choices)).toEqual(["scope:lead", "idea:i1", "publication:g1"]);
 	});
 
-	it("searches in one kind alone, without the page or the kinds", async () => {
-		const asked: { query: string; kind: ReferableKind | null }[] = [];
-		const choices = await choicesFor({
+	it("searches in one kind alone, a page at a time, without the page or the kinds", async () => {
+		const asked: Asked[] = [];
+		const first = await choicesFor({
 			offered: [page],
 			query: "leads jane",
 			search: searching(asked),
 			report: () => undefined,
 		});
-		expect(keysOf(choices)).toEqual(["lead:l1"]);
-		expect(asked).toEqual([{ query: "jane", kind: "lead" }]);
+		const second = await first.more?.();
+
+		expect(keysOf(first.choices)).toEqual(["lead:l1"]);
+		expect(second === undefined ? null : keysOf(second.choices)).toEqual(["lead:l2"]);
+		expect(second?.more).toBeNull();
+		expect(asked).toEqual([
+			{ query: "jane", kind: "lead", from: null },
+			{ query: "jane", kind: "lead", from: "l2" },
+		]);
 	});
 
 	it("says why a search failed, and still offers the page and the kinds", async () => {
 		const reported: string[] = [];
-		const choices = await choicesFor({
+		const offer = await choicesFor({
 			offered: [page],
 			query: "",
 			search: async () => {
@@ -137,7 +149,7 @@ describe("what @ offers", () => {
 			},
 			report: (error) => reported.push(error),
 		});
-		expect(keysOf(choices).slice(0, 2)).toEqual(["page:page", "scope:idea"]);
+		expect(keysOf(offer.choices).slice(0, 2)).toEqual(["page:page", "scope:idea"]);
 		expect(reported).toEqual(["The API could not be reached."]);
 	});
 

@@ -27,7 +27,7 @@ import {
 	type ProposalStatus,
 	type Reaction,
 	type ReferableKind,
-	ReferableSchema,
+	ReferencePageSchema,
 	type RefKind,
 	RefSchema,
 	SchedulePageSchema,
@@ -1780,9 +1780,10 @@ export const api = {
 	messageImage: (id: string) => call(MessageImageSchema, "message_image", { id }),
 	deleteChat: (id: string) => call(z.boolean(), "delete_chat", { id }),
 	// What "@" offers in the message box for what was typed after it: what holds its words, of
-	// `kind` only, or of every kind for null (src-tauri/src/state/references.rs).
-	searchReferences: (search: { query: string; kind: ReferableKind | null }) =>
-		call(z.array(ReferableSchema), "search_references", search),
+	// `kind` only, a page from `from`, or of every kind for null, as one page
+	// (src-tauri/src/state/references.rs).
+	searchReferences: (search: { query: string; kind: ReferableKind | null; from: string | null }) =>
+		call(ReferencePageSchema, "search_references", search),
 	// The account with Xsocial's server (src-tauri/src/account.rs). Each but `account` asks the
 	// server, so fails while it can't be reached. Passwords and codes go from here to the server and
 	// are never kept; the session stays on the native side.

@@ -50,7 +50,7 @@ use crate::models::schedules::Status as ScheduleStatus;
 use crate::models::settings::{Effort, ImportanceLevels, Model};
 use crate::models::tags::Tag;
 use crate::profile::Profile;
-use crate::state::references::Found;
+use crate::state::references::ReferencePage;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, BackupView, CardPage, ChatView, CheckPage, Engage,
     Error, MessageImage, ProposalCard, ProposalPage, RunDetails, RunPage, SchedulePage, Status,
@@ -185,15 +185,17 @@ pub async fn delete_chat(state: State<'_, Arc<AppState>>, id: String) -> Result<
     state.delete_chat(&id).await
 }
 
-/// What "@" offers in the message box for `query`: what holds its words, of `kind` only, or of
-/// every kind for none (state/references.rs).
+/// What "@" offers in the message box for `query`: what holds its words, of `kind` only, a page
+/// from `from` (the page before's `next`), or of every kind for none, as one page
+/// (state/references.rs).
 #[tauri::command]
 pub async fn search_references(
     state: State<'_, Arc<AppState>>,
     query: String,
     kind: Option<AttachmentKind>,
-) -> Result<Vec<Found>> {
-    state.search_references(&query, kind).await
+    from: Option<String>,
+) -> Result<ReferencePage> {
+    state.search_references(&query, kind, from.as_deref()).await
 }
 
 /// Whether Claude Code is installed and signed in, for Settings to say whether proposals can be

@@ -8,10 +8,11 @@
 //! (mcp.rs, for the extension's panel) are thin wrappers over it.
 //!
 //! "@" searches everywhere, or in one kind when what was typed starts with its name
-//! (packages/ui/src/agent/choices.ts reads it): one search, and more of that kind.
+//! (packages/ui/src/agent/choices.ts reads it): one search, and more of that kind, a page at a
+//! time, the menu asking for the next as it scrolls near its end.
 //!
 //!   "@hiring"       → every kind: 5 ideas, 5 posts, 3 leads, 3 files, … holding "hiring"
-//!   "@leads jane"   → only leads: the 10 first holding "jane"
+//!   "@leads jane"   → only leads: the 10 first holding "jane", and where the next 10 start
 //!   "@settings"     → only settings: all five
 
 use futures_util::future::join_all;
@@ -26,7 +27,7 @@ use xsocial_core::publications::{Listed, Status};
 use super::recent::Recent;
 use super::referable::OTHERS_EACH;
 use super::{AppState, Error};
-use crate::cloud::Member;
+use crate::cloud::{Member, User};
 use crate::remote::Remote;
 use crate::remote::ideas::IdeaFilter;
 
@@ -34,7 +35,7 @@ use crate::remote::ideas::IdeaFilter;
 /// best first.
 pub const FOUND_EACH: usize = 5;
 
-/// The most of its kind "@" offers searching in one kind ("@leads jane").
+/// How many of its kind a page holds searching in one kind ("@leads jane").
 pub const IN_ONE_KIND: usize = 10;
 
 /// How many pages of the latest posts are read to find posts in: 3 of Publora's 20, the 60
@@ -54,13 +55,36 @@ const EVERY_KIND: [AttachmentKind; 8] = [
 ];
 
 /// What "@" searches in that is slow to read, each kept a minute once read (state/recent.rs):
-/// the org's latest posts, its channels, its members, and its strategy as JSON.
+/// the org's latest posts, its channels, its members, its strategy and the user's own as JSON,
+/// and who the user is (to tell their strategy from the other members').
 #[derive(Default)]
 pub struct Searched {
     pub(super) posts: Recent<Vec<Listed>>,
     pub(super) channels: Recent<Vec<Channel>>,
     pub(super) members: Recent<Vec<Member>>,
     pub(super) strategy: Recent<Value>,
+    pub(super) own_strategy: Recent<Value>,
+    pub(super) me: Recent<User>,
+}
+
+/// A page of what "@" found, and where the next starts (`next`, to pass back as `from`): an id
+/// of the kind searched in, or its API's cursor; null after the last, and searching everywhere,
+/// which is one page. In JSON:
+///
+/// ```json
+/// { "found": [{ "kind": "lead", "id": "l1", "title": "Jane Doe", "detail": "Founder" }], "next": "l11" }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct ReferencePage {
+    pub found: Vec<Found>,
+    pub next: Option<String>,
+}
+
+impl ReferencePage {
+    /// A page that is the last.
+    fn last(found: Vec<Found>) -> Self {
+        Self { found, next: None }
+    }
 }
 
 /// Something a message can reference, as "@" offers it: what it is, its id (to read it with as
@@ -83,18 +107,20 @@ pub struct Found {
 }
 
 impl AppState {
-    /// What holds every word of `query`, whatever their case: of `kind` only, at most
-    /// [`IN_ONE_KIND`]; or, for no kind, of every kind, in the menu's order (`found_anywhere`).
-    /// For an empty query, the first of each (the board's first ideas, the latest posts, …).
+    /// What holds every word of `query`, whatever their case: of `kind` only, a page of
+    /// [`IN_ONE_KIND`] from `from` (the `next` of the page before; the first page for none); or,
+    /// for no kind, of every kind, in the menu's order, as one page (`found_anywhere`). For an
+    /// empty query, the first of each (the board's first ideas, the latest posts, …).
     pub async fn search_references(
         &self,
         query: &str,
         kind: Option<AttachmentKind>,
-    ) -> Result<Vec<Found>, Error> {
+        from: Option<&str>,
+    ) -> Result<ReferencePage, Error> {
         let words = query.trim();
         match kind {
-            Some(kind) => self.found_of(kind, words, IN_ONE_KIND).await,
-            None => self.found_anywhere(words).await,
+            Some(kind) => self.found_of(kind, words, from, IN_ONE_KIND).await,
+            None => Ok(ReferencePage::last(self.found_anywhere(words).await?)),
         }
     }
 
@@ -112,14 +138,14 @@ impl AppState {
         };
         let searches = kinds
             .iter()
-            .map(|&kind| self.found_of(kind, words, most_anywhere(kind)));
+            .map(|&kind| self.found_of(kind, words, None, most_anywhere(kind)));
         let results = join_all(searches).await;
 
         let all_failed = results.iter().all(Result::is_err);
         let mut found = Vec::new();
         for result in results {
             match result {
-                Ok(some) => found.extend(some),
+                Ok(page) => found.extend(page.found),
                 Err(error) if all_failed => return Err(error),
                 Err(error) => eprintln!("\"@\" left out a kind it could not search: {error}"),
             }
@@ -127,37 +153,67 @@ impl AppState {
         Ok(found)
     }
 
-    /// What of `kind` holds every word of `words`, at most `most`, the best first; the first of
-    /// that kind for no words.
+    /// A page of what of `kind` holds every word of `words`, at most `most` from `from` (the
+    /// first page for none), the best first; the first of that kind for no words. Ideas, leads
+    /// and library files are paged by their own cursors; the rest, short lists read whole, by the
+    /// id of the one a page starts at (`paged`).
     pub(super) async fn found_of(
         &self,
         kind: AttachmentKind,
         words: &str,
+        from: Option<&str>,
         most: usize,
-    ) -> Result<Vec<Found>, Error> {
+    ) -> Result<ReferencePage, Error> {
         match kind {
-            AttachmentKind::Idea => found_ideas(&self.account.remote()?, words, most).await,
-            AttachmentKind::Publication => self.found_posts(words, most).await,
-            AttachmentKind::Lead => self.found_leads(words, most).await,
-            AttachmentKind::Asset => self.found_assets(words, most).await,
-            AttachmentKind::Channel => self.found_channels(words, most).await,
-            AttachmentKind::Member => self.found_members(words, most).await,
-            AttachmentKind::Setting => Ok(super::referable::settings_found(words, most)),
-            AttachmentKind::Strategy => self.found_strategy(words, most).await,
+            AttachmentKind::Idea => found_ideas(&self.account.remote()?, words, from, most).await,
+            AttachmentKind::Lead => self.found_leads(words, from, most).await,
+            AttachmentKind::Asset => self.found_assets(words, from, most).await,
+            AttachmentKind::Publication => Ok(paged(self.found_posts(words).await?, from, most)),
+            AttachmentKind::Channel => Ok(paged(self.found_channels(words).await?, from, most)),
+            AttachmentKind::Member => Ok(paged(self.found_members(words).await?, from, most)),
+            AttachmentKind::Setting => {
+                Ok(paged(super::referable::settings_found(words), from, most))
+            }
+            AttachmentKind::Strategy => Ok(paged(self.found_strategy(words).await?, from, most)),
         }
     }
 
     // The posts holding the words, the latest made first, of the 60 latest (read at most once a
     // minute: state/recent.rs).
-    async fn found_posts(&self, words: &str, most: usize) -> Result<Vec<Found>, Error> {
+    async fn found_posts(&self, words: &str) -> Result<Vec<Found>, Error> {
         let remote = self.account.remote()?;
         let recent = self.recent.posts.get(|| latest_posts(&remote)).await?;
         Ok(recent
             .iter()
             .filter(|post| holds(&post.content, words))
-            .take(most)
             .map(post_found)
             .collect())
+    }
+}
+
+/// A page of `found`, a short list found whole: at most `most` from the one whose id is `from`
+/// (from the first for none), and the id of the one after the page as `next`. A `from` no longer
+/// in the list (gone since the page before) ends the list.
+///
+/// | found          | from | most | page   | next |
+/// | -------------- | ---- | ---- | ------ | ---- |
+/// | a b c d e      | none | 2    | a b    | c    |
+/// | a b c d e      | c    | 2    | c d    | e    |
+/// | a b c d e      | e    | 2    | e      | none |
+/// | a b c d e      | x    | 2    | none   | none |
+pub fn paged(found: Vec<Found>, from: Option<&str>, most: usize) -> ReferencePage {
+    let start = match from {
+        None => 0,
+        Some(id) => found
+            .iter()
+            .position(|one| one.id == id)
+            .unwrap_or(found.len()),
+    };
+    let mut rest = found.into_iter().skip(start);
+    let page: Vec<Found> = rest.by_ref().take(most).collect();
+    ReferencePage {
+        found: page,
+        next: rest.next().map(|after| after.id),
     }
 }
 
@@ -170,14 +226,23 @@ fn most_anywhere(kind: AttachmentKind) -> usize {
     }
 }
 
-// The ideas holding every word of `words`, as the API searches them; the board's first for none.
-async fn found_ideas(remote: &Remote, words: &str, most: usize) -> Result<Vec<Found>, Error> {
+// A page of the ideas holding every word of `words`, as the API searches and pages them; the
+// board's first for none.
+async fn found_ideas(
+    remote: &Remote,
+    words: &str,
+    from: Option<&str>,
+    most: usize,
+) -> Result<ReferencePage, Error> {
     let filter = IdeaFilter {
         search: Some(words.to_string()).filter(|words| !words.is_empty()),
         ..IdeaFilter::default()
     };
-    let page = remote.ideas(&filter, None, most as u32).await?;
-    Ok(page.ideas.iter().map(idea_found).collect())
+    let page = remote.ideas(&filter, from, most as u32).await?;
+    Ok(ReferencePage {
+        found: page.ideas.iter().map(idea_found).collect(),
+        next: page.next,
+    })
 }
 
 // The org's latest posts, the latest made first: [`POST_PAGES`] pages, one after another, or
@@ -374,6 +439,40 @@ mod tests {
             plain("#hashtag, see [the site](https://x.com)"),
             "#hashtag, see [the site](https://x.com)"
         );
+    }
+
+    // A short list found whole is paged by the id of the one a page starts at; a page starting
+    // at one gone since ends the list.
+    #[test]
+    fn pages_a_short_list_by_the_id_it_starts_at() {
+        let found: Vec<Found> = ["a", "b", "c", "d", "e"]
+            .iter()
+            .map(|id| Found {
+                kind: AttachmentKind::Channel,
+                id: id.to_string(),
+                title: id.to_string(),
+                detail: None,
+            })
+            .collect();
+        let ids = |page: &ReferencePage| -> Vec<String> {
+            page.found.iter().map(|one| one.id.clone()).collect()
+        };
+
+        let first = paged(found.clone(), None, 2);
+        let middle = paged(found.clone(), Some("c"), 2);
+        let last = paged(found.clone(), Some("e"), 2);
+        let gone = paged(found, Some("x"), 2);
+
+        assert_eq!(
+            (ids(&first), first.next.as_deref()),
+            (vec!["a".into(), "b".into()], Some("c"))
+        );
+        assert_eq!(
+            (ids(&middle), middle.next.as_deref()),
+            (vec!["c".into(), "d".into()], Some("e"))
+        );
+        assert_eq!((ids(&last), last.next), (vec!["e".into()], None));
+        assert_eq!((ids(&gone), gone.next), (Vec::<String>::new(), None));
     }
 
     #[test]

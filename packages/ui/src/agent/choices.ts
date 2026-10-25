@@ -1,4 +1,4 @@
-import { type Referable, type ReferableKind, safeAsync } from "@xsocial/common";
+import { type Referable, type ReferableKind, type ReferencePage, safeAsync } from "@xsocial/common";
 
 import type { Reference } from "@/agent/reference";
 import type { Mention } from "@/agent/source";
@@ -74,8 +74,20 @@ export function typedOf(query: string): { scope: Scope | null; words: string } {
 	return { scope, words: rest.trim() };
 }
 
+// The app's search: a page of what holds `query`'s words, of `kind` only from `from`, or of
+// every kind for none (`AgentSource.searchReferences`).
+export type Search = (search: {
+	query: string;
+	kind: ReferableKind | null;
+	from: string | null;
+}) => Promise<ReferencePage>;
+
+// What "@" offers, and how to ask for what comes after it: the next page of the kind searched
+// in, as the menu scrolls near its end; null when there is no more (and searching everywhere).
+export type Offer = { choices: Choice[]; more: (() => Promise<Offer>) | null };
+
 // What "@" offers for `query`, what was typed after it (`typedOf`):
-// - in one kind ("leads jane"), only what the app finds of it;
+// - in one kind ("leads jane"), only what the app finds of it, a page at a time;
 // - else the kinds whose name starts with what was typed, to search in alone (first, so Enter
 //   picks one), the mentions the app offers whose name starts with it, what the app finds of
 //   every kind, and, with nothing typed, every kind to search in (last).
@@ -85,7 +97,7 @@ export function typedOf(query: string): { scope: Scope | null; words: string } {
 //                                                     Search in: Ideas … Strategy
 //   "hiring" in the window                          → the ideas, posts, leads, … about hiring
 //   "lea"                                           → Search in: Leads, then what holds "lea"
-//   "leads jane"                                    → the leads holding "jane"
+//   "leads jane"                                    → the 10 first leads holding "jane", and more
 export async function choicesFor({
 	offered,
 	query,
@@ -94,21 +106,83 @@ export async function choicesFor({
 }: {
 	offered: Mention[];
 	query: string;
-	search: (search: { query: string; kind: ReferableKind | null }) => Promise<Referable[]>;
+	search: Search;
 	report: (error: string) => void;
-}): Promise<Choice[]> {
+}): Promise<Offer> {
 	const { scope, words } = typedOf(query);
-	const found = await safeAsync(() => search({ query: words, kind: kindOf(scope) }));
-	if (found.errored()) report(found.error().message);
-	const references = found.errored() ? [] : found.unwrap().map(foundChoice);
-	if (scope !== null) return references;
-	if (words === "") return [...pageChoices(offered, words), ...references, ...scopeChoices(words)];
-	return [...scopeChoices(words), ...pageChoices(offered, words), ...references];
+	if (scope !== null) return pageIn({ kind: scope.kind, words, from: null, search, report });
+	const found = await searched({
+		search: () => search({ query: words, kind: null, from: null }),
+		report,
+	});
+	const references = found.found.map(foundChoice);
+	if (words === "") {
+		return {
+			choices: [...pageChoices(offered, words), ...references, ...scopeChoices(words)],
+			more: null,
+		};
+	}
+	return {
+		choices: [...scopeChoices(words), ...pageChoices(offered, words), ...references],
+		more: null,
+	};
 }
 
-function kindOf(scope: Scope | null): ReferableKind | null {
-	if (scope === null) return null;
-	return scope.kind;
+// A page of what of `kind` holds `words`, from `from` (the first for null), and how to ask for
+// the page after it.
+//
+//   leads holding "jane", from null → Jane Doe … (10), more: the 10 from the 11th
+async function pageIn({
+	kind,
+	words,
+	from,
+	search,
+	report,
+}: {
+	kind: ReferableKind;
+	words: string;
+	from: string | null;
+	search: Search;
+	report: (error: string) => void;
+}): Promise<Offer> {
+	const page = await searched({ search: () => search({ query: words, kind, from }), report });
+	return {
+		choices: page.found.map(foundChoice),
+		more: moreAfter({ kind, words, next: page.next, search, report }),
+	};
+}
+
+function moreAfter({
+	kind,
+	words,
+	next,
+	search,
+	report,
+}: {
+	kind: ReferableKind;
+	words: string;
+	next: string | null;
+	search: Search;
+	report: (error: string) => void;
+}): (() => Promise<Offer>) | null {
+	if (next === null) return null;
+	return () => pageIn({ kind, words, from: next, search, report });
+}
+
+// A search's page; an empty last one, its error reported, when it failed.
+async function searched({
+	search,
+	report,
+}: {
+	search: () => Promise<ReferencePage>;
+	report: (error: string) => void;
+}): Promise<ReferencePage> {
+	const page = await safeAsync(search);
+	if (page.errored()) {
+		report(page.error().message);
+		return { found: [], next: null };
+	}
+	return page.unwrap();
 }
 
 // The kinds to search in alone that what was typed starts the name of: every kind for nothing

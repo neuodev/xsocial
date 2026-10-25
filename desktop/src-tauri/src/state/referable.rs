@@ -1,25 +1,34 @@
 //! The rest of what a message to the agent can reference with "@" (state/references.rs finds the
 //! org's ideas and posts, and searches every kind): the leads on the list, the files of the
-//! org's library, its channels, its members, the user's settings, and the org's strategy, whole,
-//! a section or a field. Each is found by the words typed after "@" (`found_leads`, …), and, as
-//! the message is sent, read as it stands then and kept with it as its snapshot (`referenced`,
-//! core's `messages::Snapshot`), which the agent is given in full.
+//! org's library, its channels, its members, the user's settings, and the strategies: the org's
+//! and the user's own, whole, a section or a field, and each other member's, whole. Each is found
+//! by the words typed after "@" (`found_leads`, …), and, as the message is sent, read as it
+//! stands then and kept with it as its snapshot (`referenced`, core's `messages::Snapshot`),
+//! which the agent is given in full.
 //!
-//!   "@voice"          → Strategy · Voice, Strategy · Voice › Tone, …
-//!   "@jane"           → Leads · Jane Doe (Founder at Acme), Members · jane@acme.com (admin)
+//!   "@voice"          → Strategy · Voice, Strategy · Voice › Tone, My strategy › Voice, …
+//!   "@jane"           → Leads · Jane Doe (Founder at Acme), Members · jane@acme.com (admin),
+//!                       Strategy · jane@acme.com's strategy
 //!   "@settings"       → Settings · all five
 //!
-//! The channels, members and strategy searched are those read under a minute ago
+//! The channels, members and strategies searched are those read under a minute ago
 //! (state/recent.rs); a snapshot reads them afresh.
 
 use serde_json::{Value, json};
 use xsocial_core::messages::{AttachmentKind, Snapshot};
 
-use super::references::{Found, holds};
+use super::references::{Found, ReferencePage, holds};
 use super::{AppState, Error};
 use crate::cloud::Role;
 use crate::remote::assets::AssetFilter;
 use crate::search;
+
+/// The id the user's own strategy is referenced by, whole; a part of it adds "/" and the part's
+/// id: "mine/voice.tone".
+const MINE: &str = "mine";
+
+/// What a member's strategy's id starts with, their user id after it: "member:u1".
+const MEMBER: &str = "member:";
 
 /// The most of each of these kinds "@" offers searching everywhere ("@jane"); searching in one
 /// kind ("@leads jane"), state/references.rs's `IN_ONE_KIND`.
@@ -35,16 +44,22 @@ const SETTINGS: [(&str, &str); 5] = [
 ];
 
 impl AppState {
-    // The leads whose name, headline, location or profile holds the words, as the Leads list
-    // searches them (in its order, for no words).
-    pub(super) async fn found_leads(&self, words: &str, most: usize) -> Result<Vec<Found>, Error> {
+    // A page of the leads whose name, headline, location or profile holds the words, as the
+    // Leads list searches and pages them (in its order, for no words).
+    pub(super) async fn found_leads(
+        &self,
+        words: &str,
+        from: Option<&str>,
+        most: usize,
+    ) -> Result<ReferencePage, Error> {
         let query = search::Query {
             search: typed(words),
+            cursor: from.map(str::to_string),
             limit: Some(most as u32),
             ..search::Query::default()
         };
         let page = self.list_leads(&query).await?;
-        Ok(page
+        let found = page
             .leads
             .iter()
             .map(|lead| Found {
@@ -56,18 +71,27 @@ impl AppState {
                     .unwrap_or_else(|| lead.linkedin_url.clone()),
                 detail: lead.headline.clone(),
             })
-            .collect())
+            .collect();
+        Ok(ReferencePage {
+            found,
+            next: page.next,
+        })
     }
 
-    // The library's files holding the words, as the library searches them (the latest first, for
-    // no words); each by its name, and what it is for.
-    pub(super) async fn found_assets(&self, words: &str, most: usize) -> Result<Vec<Found>, Error> {
+    // A page of the library's files holding the words, as the library searches and pages them
+    // (the latest first, for no words); each by its name, and what it is for.
+    pub(super) async fn found_assets(
+        &self,
+        words: &str,
+        from: Option<&str>,
+        most: usize,
+    ) -> Result<ReferencePage, Error> {
         let filter = AssetFilter {
             search: typed(words),
             ..AssetFilter::default()
         };
-        let page = self.assets(&filter, None, most as u32).await?;
-        Ok(page
+        let page = self.assets(&filter, from, most as u32).await?;
+        let found = page
             .assets
             .iter()
             .map(|asset| Found {
@@ -76,16 +100,16 @@ impl AppState {
                 title: asset.name.clone(),
                 detail: Some(asset.purpose.as_str().to_string()),
             })
-            .collect())
+            .collect();
+        Ok(ReferencePage {
+            found,
+            next: page.next,
+        })
     }
 
-    // The org's channels whose name or account holds the words; each by its name, and its
-    // platform.
-    pub(super) async fn found_channels(
-        &self,
-        words: &str,
-        most: usize,
-    ) -> Result<Vec<Found>, Error> {
+    // The org's channels whose name or account holds the words, every one; each by its name,
+    // and its platform.
+    pub(super) async fn found_channels(&self, words: &str) -> Result<Vec<Found>, Error> {
         let channels = self.recent.channels.get(|| self.channels()).await?;
         Ok(channels
             .iter()
@@ -96,22 +120,16 @@ impl AppState {
                 detail: Some(channel.platform.as_str().to_string()),
             })
             .filter(|found| holds(&format!("{} {}", found.title, found.id), words))
-            .take(most)
             .collect())
     }
 
-    // The org's members whose email holds the words; each by their email, and their role.
-    pub(super) async fn found_members(
-        &self,
-        words: &str,
-        most: usize,
-    ) -> Result<Vec<Found>, Error> {
-        let org = self.account.remote()?.org().to_string();
-        let members = self.recent.members.get(|| self.org_members(&org)).await?;
+    // The org's members whose email holds the words, every one; each by their email, and their
+    // role.
+    pub(super) async fn found_members(&self, words: &str) -> Result<Vec<Found>, Error> {
+        let members = self.members_now().await?;
         Ok(members
             .iter()
             .filter(|member| holds(&member.email, words))
-            .take(most)
             .map(|member| Found {
                 kind: AttachmentKind::Member,
                 id: member.user_id.clone(),
@@ -121,22 +139,37 @@ impl AppState {
             .collect())
     }
 
-    // The parts of the org's strategy whose name holds the words: the whole of it, a section, a
-    // field of a section ([`parts_of`]).
-    pub(super) async fn found_strategy(
-        &self,
-        words: &str,
-        most: usize,
-    ) -> Result<Vec<Found>, Error> {
-        let strategy = self
-            .recent
-            .strategy
-            .get(|| async { value_of(&self.strategy().await?.strategy) })
-            .await?;
-        Ok(parts_of(&strategy)
+    // The org's members, as read under a minute ago (state/recent.rs).
+    async fn members_now(&self) -> Result<std::sync::Arc<Vec<crate::cloud::Member>>, Error> {
+        let org = self.account.remote()?.org().to_string();
+        self.recent.members.get(|| self.org_members(&org)).await
+    }
+
+    // The strategies' parts whose title holds the words, every one: the org's strategy whole, by
+    // section and by field ([`parts_of`]), then the user's own the same way ([`own_parts`]), then
+    // each other member's whole ([`member_whole`]).
+    //
+    //   "voice" → Voice, Voice › Tone, My strategy › Voice, My strategy › Voice › Tone
+    pub(super) async fn found_strategy(&self, words: &str) -> Result<Vec<Found>, Error> {
+        let (org, own, members, me) = tokio::try_join!(
+            self.recent
+                .strategy
+                .get(|| async { value_of(&self.strategy().await?.strategy) }),
+            self.recent
+                .own_strategy
+                .get(|| async { value_of(&self.own_strategy().await?.strategy) }),
+            self.members_now(),
+            self.recent.me.get(|| self.account.me()),
+        )?;
+        let others = members
+            .iter()
+            .filter(|member| member.user_id != me.id)
+            .map(member_whole);
+        Ok(parts_of(&org)
             .into_iter()
+            .chain(own_parts(&own))
+            .chain(others)
             .filter(|(_, title)| holds(title, words))
-            .take(most)
             .map(|(id, title)| Found {
                 kind: AttachmentKind::Strategy,
                 id,
@@ -247,12 +280,107 @@ impl AppState {
         Ok((title, data))
     }
 
-    // The org's strategy, whole or the part `id` names ([`part_of`]).
+    // A strategy, whole or the part `id` names ([`whose`]): the org's, the user's own, or another
+    // member's whole, with their email in its title.
     async fn strategy_now(&self, id: &str) -> Result<(String, Value), Error> {
-        let strategy = value_of(&self.strategy().await?.strategy)?;
-        let part = part_of(&strategy, id).ok_or_else(|| gone("that part of the strategy"))?;
-        Ok((title_of_part(id), part))
+        let missing = || gone("that part of the strategy");
+        match whose(id) {
+            Whose::Org(part) => {
+                let strategy = value_of(&self.strategy().await?.strategy)?;
+                let found = part_of(&strategy, part).ok_or_else(missing)?;
+                Ok((title_of_part(part), found))
+            }
+            Whose::Mine(part) => {
+                let strategy = value_of(&self.own_strategy().await?.strategy)?;
+                let found = part_of(&strategy, part).ok_or_else(missing)?;
+                Ok((own_title(part), found))
+            }
+            Whose::Member(member) => {
+                let org = self.account.remote()?.org().to_string();
+                let (strategy, members) =
+                    tokio::try_join!(self.member_strategy(member), self.org_members(&org))?;
+                let email = members
+                    .iter()
+                    .find(|one| one.user_id == member)
+                    .map(|one| one.email.clone())
+                    .ok_or_else(|| gone("that member"))?;
+                Ok((member_title(&email), value_of(&strategy.strategy)?))
+            }
+        }
     }
+}
+
+/// Whose strategy an id names, and which part of it (the whole being "strategy"), or which
+/// member's whole.
+///
+/// | id                | whose               |
+/// | ----------------- | ------------------- |
+/// | `voice.tone`      | the org's, `voice.tone` |
+/// | `strategy`        | the org's, whole    |
+/// | `mine`            | the user's, whole   |
+/// | `mine/voice.tone` | the user's, `voice.tone` |
+/// | `member:u1`       | member u1's, whole  |
+#[derive(Debug, PartialEq, Eq)]
+pub enum Whose<'a> {
+    Org(&'a str),
+    Mine(&'a str),
+    Member(&'a str),
+}
+
+pub fn whose(id: &str) -> Whose<'_> {
+    if let Some(member) = id.strip_prefix(MEMBER) {
+        return Whose::Member(member);
+    }
+    if id == MINE {
+        return Whose::Mine("strategy");
+    }
+    if let Some(part) = id
+        .strip_prefix(MINE)
+        .and_then(|rest| rest.strip_prefix('/'))
+    {
+        return Whose::Mine(part);
+    }
+    Whose::Org(id)
+}
+
+/// The parts of the user's own strategy "@" offers, as [`parts_of`] gives the org's, each id
+/// and title marked as theirs.
+///
+///   { voice: { tone: […] } } → mine "My strategy", mine/voice "My strategy › Voice",
+///                              mine/voice.tone "My strategy › Voice › Tone"
+pub fn own_parts(strategy: &Value) -> Vec<(String, String)> {
+    parts_of(strategy)
+        .into_iter()
+        .map(|(part, _)| {
+            let id = if part == "strategy" {
+                MINE.to_string()
+            } else {
+                format!("{MINE}/{part}")
+            };
+            (id, own_title(&part))
+        })
+        .collect()
+}
+
+/// A part of the user's own strategy's title: "strategy" → "My strategy"; "voice.tone" → "My
+/// strategy › Voice › Tone".
+fn own_title(part: &str) -> String {
+    if part == "strategy" {
+        return "My strategy".to_string();
+    }
+    format!("My strategy › {}", title_of_part(part))
+}
+
+/// Another member's strategy, whole, as "@" offers it: `member:u1`, "jane@acme.com's strategy".
+fn member_whole(member: &crate::cloud::Member) -> (String, String) {
+    (
+        format!("{MEMBER}{}", member.user_id),
+        member_title(&member.email),
+    )
+}
+
+fn member_title(email: &str) -> String {
+    format!("{email}'s strategy")
 }
 
 /// What was typed, as a search: none for no words, so a search for nothing finds the first.
@@ -262,14 +390,13 @@ fn typed(words: &str) -> Option<String> {
     Some(words.to_string()).filter(|words| !words.is_empty())
 }
 
-/// The settings whose chip title holds the words, at most `most`; all five for no words.
+/// The settings whose chip title holds the words; all five for no words.
 ///
 ///   "instr" → My instructions; "limits" → Daily limits; "" → all five; "x" → none
-pub(super) fn settings_found(words: &str, most: usize) -> Vec<Found> {
+pub(super) fn settings_found(words: &str) -> Vec<Found> {
     SETTINGS
         .iter()
         .filter(|(_, title)| holds(title, words))
-        .take(most)
         .map(|(id, title)| Found {
             kind: AttachmentKind::Setting,
             id: id.to_string(),
@@ -424,13 +551,42 @@ mod tests {
 
     #[test]
     fn finds_a_setting_by_the_words_of_its_name() {
-        let found: Vec<String> = settings_found("instr", OTHERS_EACH)
-            .into_iter()
-            .map(|f| f.id)
-            .collect();
+        let found: Vec<String> = settings_found("instr").into_iter().map(|f| f.id).collect();
         assert_eq!(found, ["instructions"]);
-        assert!(settings_found("nothing like it", OTHERS_EACH).is_empty());
-        assert_eq!(settings_found("", 10).len(), 5);
-        assert_eq!(settings_found("", 2).len(), 2);
+        assert!(settings_found("nothing like it").is_empty());
+        assert_eq!(settings_found("").len(), 5);
+    }
+
+    // An id names the org's strategy or a part of it, the user's own or a part of it, or another
+    // member's whole.
+    #[test]
+    fn reads_whose_strategy_an_id_names() {
+        assert_eq!(whose("voice.tone"), Whose::Org("voice.tone"));
+        assert_eq!(whose("strategy"), Whose::Org("strategy"));
+        assert_eq!(whose("mine"), Whose::Mine("strategy"));
+        assert_eq!(whose("mine/voice.tone"), Whose::Mine("voice.tone"));
+        assert_eq!(whose("member:u1"), Whose::Member("u1"));
+        // A section of the org's whose name starts like "mine" stays the org's.
+        assert_eq!(whose("mineral"), Whose::Org("mineral"));
+    }
+
+    #[test]
+    fn offers_the_users_own_strategy_as_theirs() {
+        let own = json!({ "voice": { "tone": ["warm"] } });
+
+        let parts = own_parts(&own);
+
+        assert_eq!(
+            parts,
+            [
+                ("mine".to_string(), "My strategy".to_string()),
+                ("mine/voice".to_string(), "My strategy › Voice".to_string()),
+                (
+                    "mine/voice.tone".to_string(),
+                    "My strategy › Voice › Tone".to_string()
+                ),
+            ]
+        );
+        assert_eq!(part_of(&own, "voice.tone"), Some(json!(["warm"])));
     }
 }
