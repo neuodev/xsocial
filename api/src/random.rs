@@ -37,7 +37,7 @@ pub fn below(bound: u32) -> Result<u32, Error> {
 }
 
 /// A random number from 0 to 1, both included: how long a gap the pacing draws
-/// (`xsocial_core::pacing::due`), 0 the shortest and 1 the longest.
+/// (`xsocial_core::pacing::Gaps::draw`), 0 the shortest and 1 the longest.
 pub fn fraction() -> Result<f64, Error> {
     Ok(u64::from_le_bytes(bytes()?) as f64 / u64::MAX as f64)
 }

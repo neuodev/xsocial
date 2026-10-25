@@ -5,6 +5,7 @@
 //! `AppState` too, in a module of their own (state/content.rs).
 
 pub mod assets;
+pub mod bulk;
 pub mod content;
 pub mod metrics;
 pub mod publications;
@@ -82,6 +83,7 @@ use crate::writer::Writer;
 use crate::{channel, office, schedule};
 use crate::{priority, profile};
 use xsocial_core::channels::{Channel, Owner};
+use xsocial_core::limits::PaceNow;
 use xsocial_core::messages::{AttachmentKind, MAX_ATTACHMENTS};
 use xsocial_core::publora::Connection;
 
@@ -305,6 +307,11 @@ pub struct Status {
     pub auto_repost: bool,
     /// The most proposals of one lead that go out a day through the queue; null for no limit.
     pub daily_limit: Option<u32>,
+    /// The user's pace, learned from LinkedIn's limits (api/src/publisher.rs): until when their
+    /// account is paused after one (null when it is not), the gaps between two parts in minutes
+    /// (10 to 20 until a limit stretches them), the most it sends in 24 hours (null before
+    /// any limit), and the limits not yet forgiven.
+    pub pace: PaceNow,
     /// Whether the window shows its advanced views, such as a proposal's transcript.
     pub advanced: bool,
     /// The Claude model the AI engine answers with, and how hard it thinks: Sonnet 5.5 and
@@ -741,8 +748,7 @@ impl AppState {
     }
 
     /// Tells the API this device's time zone, by its IANA name, as the user's in the org they
-    /// work in: what their schedules are paced in, their working hours and days counted in
-    /// (api/src/publisher.rs). Done when they start working in an org and when the app starts;
+    /// work in: the days their daily limit is counted in (api/src/publisher.rs). Done when they start working in an org and when the app starts;
     /// one the system can't name, or an API out of reach, is left as it was, to say next time.
     pub async fn tell_time_zone(&self) {
         let (Ok(zone), Ok(remote)) = (iana_time_zone::get_timezone(), self.account.remote()) else {
@@ -1201,6 +1207,7 @@ impl AppState {
             auto_react: member.auto_react,
             auto_repost: member.auto_repost,
             daily_limit: member.daily_limit,
+            pace: member.pace,
             advanced: member.advanced,
             model: engine.model,
             effort: engine.effort,
@@ -2131,11 +2138,7 @@ impl AppState {
     /// when it is back in the review on its own; snoozing it again then moves it to the day after.
     /// Returns it as the review shows it; refused for an unknown id or one settled.
     pub async fn snooze_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
-        let until = Local::now()
-            .date_naive()
-            .succ_opt()
-            .and_then(|tomorrow| schedule::to_epoch_ms(tomorrow.and_time(NaiveTime::MIN)))
-            .ok_or_else(|| Error("no tomorrow to snooze until".to_string()))?;
+        let until = tomorrow()?;
         let remote = self.account.remote()?;
         remote.snooze(activity_id, until).await?;
         (self.notify)();
@@ -2163,12 +2166,12 @@ impl AppState {
 
     /// Schedules the engagement the user chose for an activity ([`Engage`]): each part in its own
     /// slot of the user's paced queue, in the order they go out, on the first day its lead is
-    /// under their daily limit (Settings), a random gap after the one before, in their working
-    /// hours, in their time zone. The org's Durable Object sends them through Publora
+    /// under their daily limit (Settings), in their time zone, a random gap after the one before,
+    /// at any hour. The org's Durable Object sends them through Publora
     /// (api/src/publisher.rs). Nothing is written on its proposal, which stays what Claude
     /// proposed. A part already scheduled keeps its time.
     ///
-    /// With `now` ("Post now") every part skips the queue, the gap and working hours, and goes
+    /// With `now` ("Post now") every part skips the queue and the gap, and goes
     /// out on LinkedIn before this returns; that needs Publora set up. A part Publora refuses
     /// fails its schedule, and its reason is the error returned.
     ///
@@ -2670,6 +2673,17 @@ fn days_ago_ms(days: u32) -> i64 {
         .checked_sub_days(Days::new(u64::from(days.saturating_sub(1))))
         .unwrap_or(today);
     schedule::to_epoch_ms(first.and_time(NaiveTime::MIN)).unwrap_or(0)
+}
+
+/// When a snoozed activity is back in the review: the start of the next local day, in
+/// milliseconds (on Oct 21 at 15:00, Oct 22's midnight). Shared by snoozing one and many
+/// (state/bulk.rs).
+fn tomorrow() -> Result<i64, Error> {
+    Local::now()
+        .date_naive()
+        .succ_opt()
+        .and_then(|tomorrow| schedule::to_epoch_ms(tomorrow.and_time(NaiveTime::MIN)))
+        .ok_or_else(|| Error("no tomorrow to snooze until".to_string()))
 }
 
 /// What the agent is told of the ideas and publications a message references, after its text:

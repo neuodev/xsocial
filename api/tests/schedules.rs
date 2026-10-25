@@ -8,7 +8,6 @@
 
 use xsocial_testing::{self as support, tests};
 
-use chrono::{TimeZone, Timelike};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -18,6 +17,9 @@ use support::people::{As, Test, text};
 
 /// The shortest gap between two parts, as `xsocial_core::pacing::MIN_GAP`.
 const MIN_GAP: i64 = 10 * 60 * 1000;
+
+/// The longest gap between two parts, as `xsocial_core::pacing::MAX_GAP`.
+const MAX_GAP: i64 = 20 * 60 * 1000;
 
 /// What these tests ask the API, as one person (an extension of `As`, which lives in
 /// xsocial-testing).
@@ -80,12 +82,12 @@ fn parts(list: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// What the owner chose goes out one part after another, each a gap after the one before, in
-/// working hours where they are; choosing it again schedules nothing new.
-fn schedules_what_the_owner_chose_paced_in_their_time_zone(test: &Test) {
+/// What the owner chose goes out one part after another, each a gap after the one before, at
+/// any hour where they are; choosing it again schedules nothing new.
+fn schedules_what_the_owner_chose_paced_at_any_hour(test: &Test) {
     let (jane, org, _) = jane_collected(test);
     test.by(&jane).write_all(&org, |_| None);
-    // Kiritimati is 14 hours ahead of UTC, so its working hours are rarely the test's own.
+    // Kiritimati is 14 hours ahead of UTC, so it is often night there while the test runs.
     test.by(&jane)
         .settings(&org, json!({ "timeZone": "Pacific/Kiritimati" }));
     let post = test.by(&jane).activity_id(&org, "p1");
@@ -122,11 +124,9 @@ fn schedules_what_the_owner_chose_paced_in_their_time_zone(test: &Test) {
         due.windows(2).all(|pair| pair[1] - pair[0] >= MIN_GAP),
         "{due:?}"
     );
-    let kiritimati = chrono_tz::Pacific::Kiritimati;
-    for at in &due {
-        let hour = kiritimati.timestamp_millis_opt(*at).unwrap().hour();
-        assert!((9..21).contains(&hour), "{hour}:00 in Kiritimati");
-    }
+    // The first goes a gap after now, never moved to a morning: within 20 minutes of the call,
+    // give or take it.
+    assert!(due[0] <= now() + MAX_GAP, "{due:?}");
 
     let again = test.by(&jane).schedule(
         &org,
@@ -367,7 +367,7 @@ fn main() {
     support::people::run(
         11,
         &tests![
-            schedules_what_the_owner_chose_paced_in_their_time_zone,
+            schedules_what_the_owner_chose_paced_at_any_hour,
             refuses_what_cannot_be_sent,
             keeps_each_members_schedules_their_own,
             cancels_what_waits_and_what_was_made_by_hand,

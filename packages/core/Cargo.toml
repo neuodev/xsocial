@@ -25,6 +25,6 @@ rusqlite = { version = "0.40.2", optional = true }
 # both pure Rust, so they build for WebAssembly. The desktop's versions.
 url = "2.5.8"
 percent-encoding = "2.3.2"
-# Local days and working hours in a given time zone (pacing.rs). Without its `clock`: core reads
+# Local days in a given time zone (pacing.rs). Without its `clock`: core reads
 # no clock, and `Local` is the desktop's to pass in. The desktop's version.
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }

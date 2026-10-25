@@ -10,13 +10,14 @@
 use xsocial_testing::{self as support, tests};
 
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use support::Answer;
 use support::people::{As, Person, Test, text};
+use support::publora::LIMITED_FOR;
 
 /// How long a test waits for the org's object to send what fell due.
 const SENT_WITHIN: Duration = Duration::from_secs(15);
@@ -38,29 +39,9 @@ fn comment() -> Value {
             "raw": { "id": "7004" } })
 }
 
-/// A time zone where it is about 2pm now, in working hours, so what falls due goes at once:
-/// "Etc/GMT-3" (three hours east of UTC) when it is 11:00 UTC.
-fn afternoon() -> String {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    let hour = i64::try_from(now / 3600 % 24).unwrap();
-    let east = match (14 - hour).rem_euclid(24) {
-        east if east > 12 => east - 24,
-        east => east,
-    };
-    match east {
-        0 => "UTC".to_string(),
-        // The IANA's Etc zones count the other way: Etc/GMT-3 is UTC+3.
-        east if east > 0 => format!("Etc/GMT-{east}"),
-        west => format!("Etc/GMT+{}", -west),
-    }
-}
-
 /// Jane, in her org with her lead's post and comment collected and written for; the org's
-/// Publora key `key` saved, her LinkedIn connection chosen, in a time zone where it is working
-/// hours now. Her, the org, and the post's and the comment's activities.
+/// Publora key `key` saved, her LinkedIn connection chosen. Her, the org, and the post's and the
+/// comment's activities.
 fn set_up(test: &Test, key: &str) -> (Person, String, String, String) {
     let jane = test.person("jane");
     let org = test.by(&jane).org("Acme");
@@ -85,8 +66,9 @@ trait Publishing {
 
 impl Publishing for As<'_> {
     /// Sets the org up to publish: its Publora key `key` (which forgets the members' chosen
-    /// connections), then the user's connection, in a time zone where it is working hours now,
-    /// with a daily limit their leads are far from (so the publisher checks it each run).
+    /// connections), then the user's connection, in Cairo's time zone, with a daily limit their
+    /// leads are far from (so the publisher checks it each run). What falls due goes at once,
+    /// at any hour.
     fn publishing(&self, org: &str, key: &str) {
         let saved = self.put(
             &format!("/v1/orgs/{org}/secrets/publora-key"),
@@ -95,7 +77,7 @@ impl Publishing for As<'_> {
         assert_eq!(saved.status, StatusCode::OK, "{saved:?}");
         let chosen = self.put(
             &format!("/v1/orgs/{org}/me/settings"),
-            json!({ "publoraPlatform": "linkedin-jane", "timeZone": afternoon(),
+            json!({ "publoraPlatform": "linkedin-jane", "timeZone": "Africa/Cairo",
                     "dailyLimit": 10 }),
         );
         assert_eq!(chosen.status, StatusCode::OK, "{chosen:?}");
@@ -238,7 +220,7 @@ fn posts_now_as_the_members_connection(test: &Test) {
 /// What Publora refuses fails its schedule with why, in words to act on; retried once the
 /// cause is fixed, it is due at once, and the org's object sends it on its own.
 fn sends_a_retried_part_as_it_falls_due(test: &Test) {
-    let refused_key = "refuse-429";
+    let refused_key = "refuse-500";
     let (jane, org, post, _) = set_up(test, refused_key);
 
     let refused = test.by(&jane).schedule(
@@ -248,10 +230,11 @@ fn sends_a_retried_part_as_it_falls_due(test: &Test) {
         json!({ "reaction": "celebrate", "repost": false, "comment": null }),
     );
     assert_eq!(refused.status, StatusCode::BAD_GATEWAY, "{refused:?}");
-    assert_eq!(
-        refused.error(),
-        "Could not publish it: LinkedIn is limiting this account's comments, likes and reposts \
-         for now (429): retry later."
+    assert!(
+        refused
+            .error()
+            .starts_with("Could not publish it: Publora answered 500"),
+        "{refused:?}"
     );
     let schedules = test
         .by(&jane)
@@ -283,6 +266,154 @@ fn sends_a_retried_part_as_it_falls_due(test: &Test) {
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].body["reactionType"], "PRAISE");
 }
+
+/// When LinkedIn limits the account (429, asking to wait two hours), nothing fails: the part
+/// goes back in the queue, and the member's whole queue, a reply scheduled before it too, is
+/// re-timed from the end of the pause, in order, its gaps doubled (20 minutes at least). While
+/// paused, nothing more reaches Publora: "Post now" is answered with when it goes instead.
+fn queues_what_linkedin_limits_after_the_pause(test: &Test) {
+    let key = "refuse-429";
+    let (jane, org, post, comment) = set_up(test, key);
+    let before = now();
+    let pace = || {
+        test.by(&jane)
+            .get(&format!("/v1/orgs/{org}/me/settings"))
+            .body["pace"]
+            .clone()
+    };
+    assert_eq!(
+        pace(),
+        json!({ "pausedUntil": null, "minGapMinutes": 10, "maxGapMinutes": 20,
+                "mostADay": null, "strikes": 0 })
+    );
+    let replied = test.by(&jane).schedule(
+        &org,
+        &comment,
+        "",
+        json!({ "reaction": null, "repost": false, "comment": "Thanks!" }),
+    );
+    assert_eq!(replied.status, StatusCode::OK, "{replied:?}");
+
+    let limited = test.by(&jane).schedule(
+        &org,
+        &post,
+        "?now=true",
+        json!({ "reaction": "celebrate", "repost": false, "comment": null }),
+    );
+    let again = test.by(&jane).schedule(
+        &org,
+        &post,
+        "?now=true",
+        json!({ "reaction": null, "repost": true, "comment": null }),
+    );
+
+    assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS, "{limited:?}");
+    assert!(
+        limited
+            .error()
+            .starts_with("LinkedIn is limiting your account for now: it is queued, to go out from"),
+        "{limited:?}"
+    );
+    assert_eq!(again.status, StatusCode::TOO_MANY_REQUESTS, "{again:?}");
+    // The queue, soonest first, all of it waiting until after the pause: the like, the reply,
+    // and the repost asked for at once (due then, so first once the pause is over).
+    let queue = test.by(&jane).get(&format!("/v1/orgs/{org}/schedules"));
+    let due: Vec<(String, String, i64)> = queue.body["schedules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|schedule| {
+            (
+                text(&schedule["part"]),
+                text(&schedule["status"]),
+                schedule["dueAt"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    let mut parts: Vec<(&str, &str)> = due
+        .iter()
+        .map(|(part, status, _)| (part.as_str(), status.as_str()))
+        .collect();
+    parts.sort_unstable();
+    assert_eq!(
+        parts,
+        [
+            ("comment", "scheduled"),
+            ("reaction", "scheduled"),
+            ("repost", "scheduled")
+        ]
+    );
+    let times: Vec<i64> = due.iter().map(|(_, _, at)| *at).collect();
+    assert!(times[0] >= before + LIMITED_FOR * 1000, "{times:?}");
+    assert!(
+        times
+            .windows(2)
+            .all(|pair| pair[1] - pair[0] >= 20 * MINUTE),
+        "{times:?}"
+    );
+    // Only the one try reached Publora.
+    thread::sleep(Duration::from_secs(2));
+    assert_eq!(test.api.publora.sent_with(key).len(), 1);
+    // The pace the member is shown: paused two hours, gaps doubled, at most 3 a day (nothing
+    // went out in the 24 hours before, so the fewest a ceiling allows), one strike.
+    let learned = pace();
+    assert!(
+        learned["pausedUntil"].as_i64().unwrap() >= before + LIMITED_FOR * 1000,
+        "{learned}"
+    );
+    assert_eq!(
+        (
+            &learned["minGapMinutes"],
+            &learned["maxGapMinutes"],
+            &learned["mostADay"],
+            &learned["strikes"]
+        ),
+        (&json!(20), &json!(40), &json!(3), &json!(1))
+    );
+}
+
+/// The cron's backstop sets each waiting org's alarm again and sends nothing itself: a reply
+/// paced 10 to 20 minutes away is still waiting after it ran, and nothing reached Publora.
+fn rearms_waiting_orgs_on_the_cron_without_sending_early(test: &Test) {
+    let key = "key-cron";
+    let (jane, org, _, comment) = set_up(test, key);
+    let replied = test.by(&jane).schedule(
+        &org,
+        &comment,
+        "",
+        json!({ "reaction": null, "repost": false, "comment": "Thanks!" }),
+    );
+    assert_eq!(replied.status, StatusCode::OK, "{replied:?}");
+
+    // As Cloudflare runs it every 10 minutes (wrangler.jsonc's `triggers`).
+    let fired =
+        reqwest::blocking::get(format!("{}/__scheduled?cron=*/10+*+*+*+*", test.api.base()))
+            .expect("the cron fires");
+
+    assert!(fired.status().is_success(), "{fired:?}");
+    thread::sleep(Duration::from_secs(2));
+    assert_eq!(
+        test.by(&jane).parts(&org, &comment),
+        parts(&[("comment", "scheduled")])
+    );
+    assert!(
+        test.api
+            .publora
+            .sent_with(key)
+            .iter()
+            .all(|sent| sent.path == "platform-connections")
+    );
+}
+
+/// The time now, in milliseconds, as the API reads it, give or take the call.
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+}
+
+const MINUTE: i64 = 60 * 1000;
 
 /// Until the org has a Publora key and the member a connection, nothing goes out: "Post now" is
 /// refused, and what is scheduled waits. The connections to choose from are the org's
@@ -394,6 +525,8 @@ fn main() {
         &tests![
             posts_now_as_the_members_connection,
             sends_a_retried_part_as_it_falls_due,
+            queues_what_linkedin_limits_after_the_pause,
+            rearms_waiting_orgs_on_the_cron_without_sending_early,
             waits_until_publishing_is_set_up,
             posts_now_through_the_mocked_publora,
         ],

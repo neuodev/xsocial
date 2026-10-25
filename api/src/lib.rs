@@ -1,9 +1,13 @@
 //! xsocial's API, the backend the desktop app talks to (see docs/cloud.md), run as a Cloudflare
 //! Worker and compiled to WebAssembly by worker-build. The Workers runtime calls `fetch` for
 //! every request: `routes` decides which action it asks for, `accounts` or `orgs` does it, and
-//! a refusal (`http::Refusal`) becomes its JSON error.
+//! a refusal (`http::Refusal`) becomes its JSON error. It calls `scheduled` on the cron, the
+//! publisher's backstop.
 
-use worker::{Bucket, Context, Date, Env, ObjectNamespace, Request, Response, Result, event};
+use worker::{
+    Bucket, Context, Date, Env, ObjectNamespace, Request, Response, Result, ScheduleContext,
+    ScheduledEvent, console_error, event,
+};
 
 use crate::http::Refusal;
 use crate::models::Db;
@@ -128,6 +132,29 @@ async fn fetch(mut request: Request, env: Env, context: Context) -> Result<Respo
         }
         Err(refusal) => refusal.response(),
     }
+}
+
+/// The publisher's backstop, on the cron (wrangler.jsonc, `triggers`; every 10 minutes): each
+/// org with a part waiting or being sent has its object set its alarm again (object.rs, `arm`),
+/// so a queue whose alarm was lost goes on within 10 minutes. Nothing is sent from here: the
+/// alarm sends, as it always does. An org that can't be reached is logged and the next is armed.
+#[event(scheduled)]
+async fn scheduled(_event: ScheduledEvent, env: Env, _context: ScheduleContext) {
+    if let Err(error) = rearm(&env).await {
+        console_error!("the cron could not re-arm the orgs' alarms: {error}");
+    }
+}
+
+/// Re-arms every org's alarm with something waiting, as [`scheduled`] says.
+async fn rearm(env: &Env) -> Result<()> {
+    let db = Db::new(env.d1("DB")?);
+    let objects = env.durable_object("ORG")?;
+    for org in db.schedules().orgs_waiting().await? {
+        if let Err(error) = object::arm(&objects, &org).await {
+            console_error!("org {org}'s alarm could not be set again: {error}");
+        }
+    }
+    Ok(())
 }
 
 /// The answer to `route`: the action it names, done.

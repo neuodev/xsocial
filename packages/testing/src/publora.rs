@@ -8,7 +8,8 @@
 //! Each test gives its org a key of its own, and reads back only what was sent with it
 //! ([`Publora::sent_with`]), the webhooks apart ([`Publora::webhooks_with`]). A key
 //! `refuse-<code>` is refused with that status, as Publora refuses: `refuse-429` is LinkedIn
-//! limiting the account.
+//! limiting the account, `{ "error": "LINKEDIN_RATE_LIMITED", "retryAfter": 7200 }`
+//! ([`LIMITED_FOR`]).
 //!
 //! | request                                | answer                                                    |
 //! | -------------------------------------- | --------------------------------------------------------- |
@@ -40,6 +41,10 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use serde_json::{Value, json};
+
+/// How long, in seconds, a `refuse-429` key's limit asks the account to wait, as Publora's
+/// `retryAfter`: two hours.
+pub const LIMITED_FOR: i64 = 2 * 60 * 60;
 
 /// One request Publora was sent.
 #[derive(Debug, Clone)]
@@ -217,11 +222,17 @@ fn answer(stream: TcpStream, state: &State) {
 
 /// What Publora answers `method path` with `key` and `body`, as the table above says.
 fn reply(state: &State, method: &str, path: &str, key: &str, body: &Value) -> (u16, Value) {
+    // A key `refuse-<code>` is refused with that status; a 429 as Publora gives LinkedIn's limit,
+    // asking to wait two hours.
     if let Some(code) = key.strip_prefix("refuse-") {
-        return (
-            code.parse().unwrap_or(500),
-            json!({ "error": "refused by the stand-in" }),
-        );
+        let code = code.parse().unwrap_or(500);
+        if code == 429 {
+            return (
+                429,
+                json!({ "error": "LINKEDIN_RATE_LIMITED", "retryAfter": LIMITED_FOR }),
+            );
+        }
+        return (code, json!({ "error": "refused by the stand-in" }));
     }
     // The path without its query, and the query's pairs: "list-posts?page=2" → "list-posts",
     // [("page", "2")].

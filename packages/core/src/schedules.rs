@@ -83,6 +83,40 @@ impl Engage {
         }
         Ok(contents)
     }
+
+    /// What Claude suggests for an activity of `kind`, as the user would most likely send it,
+    /// from its `suggestion` (none for a reply, or a proposal written before Claude suggested)
+    /// and the text of its pick (none when it wrote no choices). The same draft the window's
+    /// composer starts from (desktop/src/components/feed/engage.ts, `suggested`), for the agent
+    /// to schedule many at once as proposed.
+    ///
+    /// | kind    | suggestion           | pick       | engage                              |
+    /// | ------- | -------------------- | ---------- | ----------------------------------- |
+    /// | comment | celebrate, `none`    | any        | celebrate, no repost, no comment    |
+    /// | comment | like, `repost`       | any        | like, repost, no comment            |
+    /// | comment | insightful, `comment`| "Agreed."  | insightful, no repost, "Agreed."    |
+    /// | comment | none                 | "Agreed."  | no reaction, no repost, "Agreed."   |
+    /// | reply   | none                 | "Thanks!"  | no reaction, no repost, "Thanks!"   |
+    pub fn suggested(kind: Kind, suggestion: Option<&Suggestion>, pick: Option<&str>) -> Self {
+        let pick = pick.map(str::to_string);
+        // A reply, or a post Claude suggested nothing for, gets its pick alone.
+        let suggestion = match (kind, suggestion) {
+            (Kind::Comment, Some(suggestion)) => suggestion,
+            _ => {
+                return Self {
+                    reaction: None,
+                    repost: false,
+                    comment: pick,
+                };
+            }
+        };
+        // A post gets the suggested reaction, then the repost or the pick its action names.
+        Self {
+            reaction: Some(suggestion.reaction),
+            repost: suggestion.action == Action::Repost,
+            comment: pick.filter(|_| suggestion.action == Action::Comment),
+        }
+    }
 }
 
 /// Which of the actions the user lets the app take on its own (Settings).
@@ -171,6 +205,51 @@ mod tests {
                 .is_err()
         );
         assert!(engage(None, false, None).contents(Kind::Comment).is_err());
+    }
+
+    #[test]
+    fn sends_as_suggested_what_claude_proposed() {
+        let suggest = |reaction, action| Suggestion {
+            reaction,
+            action,
+            reason: "Because.".to_string(),
+        };
+        let as_suggested = |kind, suggestion: Option<Suggestion>, pick| {
+            Engage::suggested(kind, suggestion.as_ref(), pick)
+        };
+
+        assert_eq!(
+            as_suggested(
+                Kind::Comment,
+                Some(suggest(Reaction::Celebrate, Action::None)),
+                Some("Agreed.")
+            ),
+            engage(Some(Reaction::Celebrate), false, None)
+        );
+        assert_eq!(
+            as_suggested(
+                Kind::Comment,
+                Some(suggest(Reaction::Like, Action::Repost)),
+                None
+            ),
+            engage(Some(Reaction::Like), true, None)
+        );
+        assert_eq!(
+            as_suggested(
+                Kind::Comment,
+                Some(suggest(Reaction::Insightful, Action::Comment)),
+                Some("Agreed.")
+            ),
+            engage(Some(Reaction::Insightful), false, Some("Agreed."))
+        );
+        assert_eq!(
+            as_suggested(Kind::Comment, None, Some("Agreed.")),
+            engage(None, false, Some("Agreed."))
+        );
+        assert_eq!(
+            as_suggested(Kind::Reply, None, Some("Thanks!")),
+            engage(None, false, Some("Thanks!"))
+        );
     }
 
     #[test]

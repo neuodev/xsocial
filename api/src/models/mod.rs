@@ -23,6 +23,7 @@ pub mod members;
 pub mod notes;
 pub mod orgs;
 pub mod owners;
+pub mod paces;
 pub mod proposals;
 pub mod publications;
 pub mod refs;
@@ -191,6 +192,10 @@ impl Db {
 
     pub fn owners(&self) -> owners::Owners<'_> {
         owners::Owners { db: self }
+    }
+
+    pub fn paces(&self) -> paces::Paces<'_> {
+        paces::Paces { db: self }
     }
 
     /// `sql` with its `?1`, `?2`, … bound to `values`, in order.

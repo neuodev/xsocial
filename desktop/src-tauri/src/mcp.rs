@@ -55,6 +55,7 @@ use crate::page::{self, Page, Within};
 use crate::profile::Profile;
 use crate::research::{Plan, Researched, Within as Period};
 use crate::search;
+use crate::state::bulk::{Activities, Bulk, Schedules};
 use crate::state::references::ReferencePage;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, BlockedAdded, CardPage, ChatView, CheckPage, Engage,
@@ -88,6 +89,8 @@ for a comment, three replies. The user reviews each activity (review): the post 
 your proposal, what is scheduled for it and what was done on LinkedIn, then settles it \
 (settle_activity). What they choose to send is scheduled (schedule_engagement) and goes out \
 later through Publora, paced in one queue (list_schedules; retry_schedule, cancel_schedule); \
+many at once, by importance or by id, with schedule_activities, settle_activities, \
+snooze_activities, cancel_schedules and retry_schedules; \
 unless they turned scheduling off (get_status, set_scheduling), in which case they react, \
 repost and comment on LinkedIn by hand and nothing can be scheduled. Everything done on \
 LinkedIn on a lead's post or comment is an engagement (list_engagements), whoever made it: the \
@@ -286,6 +289,37 @@ pub struct ScheduleEngagementArgs {
     pub engage: Engage,
     /// True to send all of it at once, skipping the queue; false to pace it.
     pub now: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScheduleActivitiesArgs {
+    /// Which activities: `{ "from": "review", "importance": "low" }` for those waiting for review
+    /// at one importance (null for all of them), or `{ "from": "ids", "activityIds": ["…"] }`.
+    pub activities: Activities,
+    /// What to send to every one of them, e.g. `{ "reaction": "like", "repost": false,
+    /// "comment": null }` to only like them all; null to send each what you suggested for it
+    /// (its suggested reaction, then the repost or your pick of a comment, as its proposal says).
+    pub engage: Option<Engage>,
+    /// True to also settle each one scheduled, so it leaves the review; false to leave them in
+    /// it.
+    pub settle: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ActivitiesArgs {
+    /// Which activities: `{ "from": "review", "importance": "low" }` for those waiting for review
+    /// at one importance (null for all of them), or `{ "from": "ids", "activityIds": ["…"] }`.
+    pub activities: Activities,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SchedulesBulkArgs {
+    /// Which schedules: `{ "from": "all" }` for every one the tool applies to, or
+    /// `{ "from": "ids", "scheduleIds": ["…"] }`.
+    pub schedules: Schedules,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1019,7 +1053,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Where the monitor stands: the run in progress, the latest runs, when the next scheduled run starts, the schedule, how many leads are monitored, whether an Apify token is saved (shown with its middle hidden) and whether the app starts at login; how many activities wait for review (`toReview`: its `total`, and `byImportance`: `high`, `medium` with those not ranked, `low`). Also the app's version, and `update`: whether a newer version is out to install (see check_for_update)."
+        description = "Where the monitor stands: the run in progress, the latest runs, when the next scheduled run starts, the schedule, how many leads are monitored, whether an Apify token is saved (shown with its middle hidden) and whether the app starts at login; how many activities wait for review (`toReview`: its `total`, and `byImportance`: `high`, `medium` with those not ranked, `low`). `pace` is how LinkedIn's limits pace the user's account: after LinkedIn limits it (a 429 through Publora), nothing goes out until `pausedUntil` (null when not paused), the gaps between two parts stretch (`minGapMinutes` to `maxGapMinutes`, 10 to 20 before any limit), at most `mostADay` go out in 24 hours (null before any), and the queue is re-timed to match; clean sends ease it back on their own. Use it to say why the queue moved or nothing went out. Also the app's version, and `update`: whether a newer version is out to install (see check_for_update)."
     )]
     async fn get_status(&self) -> Result<Json<Status>, String> {
         self.state.status(20).await.map(Json).map_err(message)
@@ -1782,7 +1816,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Turns on or off reacting on LinkedIn, on its own, to the posts you suggest reacting to, with the reaction you suggest, paced in the queue with the comments (10 to 20 minutes apart, 9am to 9pm). Applies to proposals written from then on; turning it off leaves those scheduled already in the queue, to cancel there (cancel_schedule) if the user wants. Only when the user asks."
+        description = "Turns on or off reacting on LinkedIn, on its own, to the posts you suggest reacting to, with the reaction you suggest, paced in the queue with the comments (10 to 20 minutes apart, at any hour). Applies to proposals written from then on; turning it off leaves those scheduled already in the queue, to cancel there (cancel_schedule) if the user wants. Only when the user asks."
     )]
     async fn set_auto_react(
         &self,
@@ -2216,7 +2250,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Schedules the engagement the user chose for a lead's activity (by its id from review or get_activity), for the app to send through Publora: a reaction to the post (null for none), whether to repost it, and the comment, or the reply to a lead's comment (null for none), as the user wants it worded. Each part goes in the paced queue, a random gap after the one before, in working hours; with now true, all of it goes out at once instead. Nothing is written on the proposal, which stays what you proposed. Refused while scheduling is off, for a reaction or repost on a lead's comment, and for nothing chosen. Only what the user approves."
+        description = "Schedules the engagement the user chose for a lead's activity (by its id from review or get_activity), for the app to send through Publora: a reaction to the post (null for none), whether to repost it, and the comment, or the reply to a lead's comment (null for none), as the user wants it worded. Each part goes in the paced queue, a random gap after the one before, at any hour; with now true, all of it goes out at once instead. Nothing is written on the proposal, which stays what you proposed. Refused while scheduling is off, for a reaction or repost on a lead's comment, and for nothing chosen. Only what the user approves."
     )]
     async fn schedule_engagement(
         &self,
@@ -2224,6 +2258,76 @@ impl Server {
     ) -> Result<Json<ActivityCard>, String> {
         self.state
             .schedule_engagement(&args.activity_id, &args.engage, args.now)
+            .await
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "Schedules many lead activities at once in the paced queue, as schedule_engagement does one: those waiting for review at one importance (or all of them), or those named by id. Each gets `engage` if given (e.g. only a like for all), else what you suggested for it (its suggested reaction, then the repost or your pick of a comment). With `settle` true, each one scheduled also leaves the review. Taken from the review, an activity with something scheduled or sent already is left out. Acts on at most 100 per call: `remaining` says how many more there are, to call again for. Returns the ids `done` and those `skipped` with why (Claude proposed nothing yet, scheduling off, all of it scheduled already). Use it whenever the user asks to schedule several or all of something; only what the user asks for."
+    )]
+    async fn schedule_activities(
+        &self,
+        Parameters(args): Parameters<ScheduleActivitiesArgs>,
+    ) -> Result<Json<Bulk>, String> {
+        self.state
+            .schedule_activities(&args.activities, args.engage.as_ref(), args.settle)
+            .await
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "Settles many lead activities at once, as settle_activity does one: those waiting for review at one importance (or all of them), or those named by id; each leaves the review, and what is still scheduled for it goes out all the same. At most 100 per call: `remaining` says how many more there are, to call again for. Returns the ids `done` and those `skipped` with why. Only when the user asks."
+    )]
+    async fn settle_activities(
+        &self,
+        Parameters(args): Parameters<ActivitiesArgs>,
+    ) -> Result<Json<Bulk>, String> {
+        self.state
+            .settle_activities(&args.activities)
+            .await
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "Snoozes many lead activities at once out of the review until tomorrow, as snooze_activity does one: those waiting for review at one importance (or all of them), or those named by id. At most 100 per call: `remaining` says how many more there are, to call again for. Returns the ids `done` and those `skipped` with why. Only when the user asks."
+    )]
+    async fn snooze_activities(
+        &self,
+        Parameters(args): Parameters<ActivitiesArgs>,
+    ) -> Result<Json<Bulk>, String> {
+        self.state
+            .snooze_activities(&args.activities)
+            .await
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "Cancels many schedules still waiting at once, as cancel_schedule does one: every one in the queue (`{ \"from\": \"all\" }`), or those named by id (list_schedules); none of them goes out. At most 100 per call: `remaining` says how many more there are, to call again for. Returns the ids `done` and those `skipped` with why (being sent, or finished). Only when the user asks."
+    )]
+    async fn cancel_schedules(
+        &self,
+        Parameters(args): Parameters<SchedulesBulkArgs>,
+    ) -> Result<Json<Bulk>, String> {
+        self.state
+            .cancel_schedules(&args.schedules)
+            .await
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "Sends many failed schedules again at once, as retry_schedule does one, each due now and paced as everything is: every failure worth retrying (`{ \"from\": \"all\" }`: the latest failure of each part not waiting to go out again), or those named by id (list_schedules with 'failed'). At most 100 per call: `remaining` says how many more there are, to call again for. Returns the ids `done` and those `skipped` with why. Only when the user asks."
+    )]
+    async fn retry_schedules(
+        &self,
+        Parameters(args): Parameters<SchedulesBulkArgs>,
+    ) -> Result<Json<Bulk>, String> {
+        self.state
+            .retry_schedules(&args.schedules)
             .await
             .map(Json)
             .map_err(message)
@@ -3065,6 +3169,11 @@ mod tests {
             "list_schedules",
             "retry_schedule",
             "cancel_schedule",
+            "schedule_activities",
+            "settle_activities",
+            "snooze_activities",
+            "cancel_schedules",
+            "retry_schedules",
         ] {
             assert!(names.iter().any(|name| name == expected), "{expected}");
         }

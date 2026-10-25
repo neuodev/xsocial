@@ -39,7 +39,7 @@ const SETTINGS: [(&str, &str); 5] = [
     ("importance", "Importance levels"),
     ("instructions", "My instructions"),
     ("engine", "AI engine"),
-    ("limits", "Daily limits"),
+    ("limits", "Daily limits and pace"),
     ("time-zone", "Time zone"),
 ];
 
@@ -253,7 +253,11 @@ impl AppState {
     // | importance   | what each level of importance means (the org's)             |
     // | instructions | the user's instructions to the AI engine, null for none     |
     // | engine       | `{ model, effort }`                                         |
-    // | limits       | `{ dailyLimit, autoReact, autoRepost, scheduling }`         |
+    // | limits       | `{ dailyLimit, autoReact, autoRepost, scheduling, pace }`   |
+    //
+    // `pace` is how LinkedIn's limits pace the user's account now (`PaceNow`): paused until
+    // when, the gaps in minutes, the most a day, the strikes; `{ "pausedUntil": null,
+    // "minGapMinutes": 10, "maxGapMinutes": 20, "mostADay": null, "strikes": 0 }` before any.
     // | time-zone    | `{ timeZone }`                                              |
     async fn setting_now(&self, id: &str) -> Result<(String, Value), Error> {
         let title = SETTINGS
@@ -273,6 +277,7 @@ impl AppState {
                     "autoReact": mine.auto_react,
                     "autoRepost": mine.auto_repost,
                     "scheduling": mine.scheduling,
+                    "pace": mine.pace,
                 }),
                 _ => json!({ "timeZone": mine.time_zone }),
             }
@@ -392,7 +397,8 @@ fn typed(words: &str) -> Option<String> {
 
 /// The settings whose chip title holds the words; all five for no words.
 ///
-///   "instr" → My instructions; "limits" → Daily limits; "" → all five; "x" → none
+///   "instr" → My instructions; "limits" or "pace" → Daily limits and pace;
+///   "" → all five; "x" → none
 pub(super) fn settings_found(words: &str) -> Vec<Found> {
     SETTINGS
         .iter()
@@ -553,6 +559,8 @@ mod tests {
     fn finds_a_setting_by_the_words_of_its_name() {
         let found: Vec<String> = settings_found("instr").into_iter().map(|f| f.id).collect();
         assert_eq!(found, ["instructions"]);
+        let pace: Vec<String> = settings_found("pace").into_iter().map(|f| f.id).collect();
+        assert_eq!(pace, ["limits"]);
         assert!(settings_found("nothing like it").is_empty());
         assert_eq!(settings_found("").len(), 5);
     }

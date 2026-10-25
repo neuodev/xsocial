@@ -5,6 +5,7 @@
 
 use serde::Deserialize;
 use serde_json::{Value, json};
+use xsocial_core::limits::PaceNow;
 
 use crate::cloud::segment;
 use crate::models::settings::{Effort, Engine, ImportanceLevels, Model};
@@ -54,6 +55,9 @@ pub struct MemberSettings {
     pub publora_platform: Option<String>,
     /// Their time zone's IANA name, "Africa/Cairo", as their desktop last said.
     pub time_zone: String,
+    /// Their pace as it stands, learned from LinkedIn's limits (api/src/publisher.rs): paused
+    /// until when, the gaps between two parts, the most a day; not a setting, only shown.
+    pub pace: PaceNow,
 }
 
 impl MemberSettings {

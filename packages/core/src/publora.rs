@@ -140,6 +140,35 @@ pub fn refusal(code: u16, body: &str) -> String {
     }
 }
 
+/// How long LinkedIn, through Publora, asks an account to wait after a 429, in milliseconds: the
+/// answer's `retryAfter` seconds (Publora's `LINKEDIN_RATE_LIMITED`, as a number or numeric
+/// text), else its `Retry-After` header's; `None` when neither says (a header giving a date
+/// counts as none).
+///
+/// | body                                                    | header | wait      |
+/// | ------------------------------------------------------- | ------ | --------- |
+/// | `{"error":"LINKEDIN_RATE_LIMITED","retryAfter":3600}`   | none   | 3,600,000 |
+/// | `{"retryAfter":"120"}`                                  | "30"   | 120,000   |
+/// | `{"error":"refused"}`                                   | "90"   | 90,000    |
+/// | `not json`                                              | none   | none      |
+/// | `{"retryAfter":-5}`                                     | none   | none      |
+pub fn retry_after(body: &str, header: Option<&str>) -> Option<i64> {
+    // Whole seconds, from a JSON number or text: 3600 or "3600" → 3600; none below zero.
+    let seconds = |value: &Value| match value {
+        Value::Number(number) => number.as_f64(),
+        Value::String(text) => text.trim().parse::<f64>().ok(),
+        _ => None,
+    };
+    let from_body = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|answer| answer.get("retryAfter").and_then(seconds));
+    let from_header = header.and_then(|text| text.trim().parse::<f64>().ok());
+    from_body
+        .or(from_header)
+        .filter(|seconds| *seconds >= 0.0)
+        .map(|seconds| (seconds * 1000.0).round() as i64)
+}
+
 // The start of an error body, enough to recognise it without filling the schedule's row.
 fn excerpt(body: &str) -> String {
     body.chars().take(200).collect()
@@ -362,6 +391,25 @@ mod tests {
                 "displayName": null, "username": "jd", "profileImageUrl": null,
                 "profileUrl": null, "connectionStatus": null })
         );
+    }
+
+    // As docs.publora.com/guides/error-codes gives LINKEDIN_RATE_LIMITED.
+    #[test]
+    fn reads_how_long_linkedin_asks_to_wait() {
+        let limited = r#"{"error":"LINKEDIN_RATE_LIMITED","retryAfter":3600}"#;
+
+        assert_eq!(retry_after(limited, None), Some(3_600_000));
+        assert_eq!(
+            retry_after(r#"{"retryAfter":"120"}"#, Some("30")),
+            Some(120_000)
+        );
+        assert_eq!(
+            retry_after(r#"{"error":"refused"}"#, Some("90")),
+            Some(90_000)
+        );
+        assert_eq!(retry_after("not json", None), None);
+        assert_eq!(retry_after(r#"{"retryAfter":-5}"#, None), None);
+        assert_eq!(retry_after("", Some("Wed, 21 Oct 2026 07:28:00 GMT")), None);
     }
 
     // The names docs.publora.com/endpoints/linkedin-reactions accepts.

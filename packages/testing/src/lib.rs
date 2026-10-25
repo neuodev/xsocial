@@ -148,6 +148,8 @@ impl Api {
                 &port,
             ])
             .args(["--inspector-port", &inspector, "--persist-to", persist])
+            // The cron (src/lib.rs, `scheduled`), fired by a test at `/__scheduled`.
+            .arg("--test-scheduled")
             // The key the org's secrets are sealed under (src/cipher.rs), as the deployed Worker
             // has it from `wrangler secret put`: a test's own, base64 of 32 bytes.
             .args(["--var", &format!("SECRETS_KEY:{SECRETS_KEY}")])

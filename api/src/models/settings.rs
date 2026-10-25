@@ -64,7 +64,7 @@ pub struct MemberSettings {
     pub scheduling: bool,
     pub advanced: bool,
     pub publora_platform: Option<String>,
-    /// The time zone their working hours and days are counted in, by its IANA name
+    /// The time zone their days (the daily limit's) are counted in, by its IANA name
     /// ("Africa/Cairo"); "UTC" until their desktop sets it.
     pub time_zone: String,
 }

@@ -338,6 +338,20 @@ export type Update = z.infer<typeof UpdateSchema>;
 
 export type ImportanceCounts = z.infer<typeof ImportanceCountsSchema>;
 
+// How LinkedIn's limits pace the user's account (api/src/publisher.rs, xsocial_core::limits):
+// after a limit, nothing goes out until `pausedUntil` (null when not paused), the parts go
+// `minGapMinutes` to `maxGapMinutes` apart (10 to 20 before any limit), and at most `mostADay`
+// in 24 hours (null before any). The app eases it back on its own as parts go out cleanly.
+const PaceSchema = z.strictObject({
+	pausedUntil: z.int().nullable(),
+	minGapMinutes: z.int(),
+	maxGapMinutes: z.int(),
+	mostADay: z.int().nullable(),
+	strikes: z.int(),
+});
+
+export type Pace = z.infer<typeof PaceSchema>;
+
 const StatusSchema = z.strictObject({
 	running: RunSchema.nullable(),
 	recent: z.array(RunSchema),
@@ -363,6 +377,7 @@ const StatusSchema = z.strictObject({
 	// The most proposals of one lead that go out a day through the queue, 1 to 50; null for no
 	// limit. "Post now" is not held to it.
 	dailyLimit: z.int().min(1).max(50).nullable(),
+	pace: PaceSchema,
 	// Whether the window shows its advanced views, such as a proposal's transcript.
 	advanced: z.boolean(),
 	model: z.enum(MODELS),

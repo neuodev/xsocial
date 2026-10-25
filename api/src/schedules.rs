@@ -27,6 +27,7 @@ use chrono_tz::Tz;
 use serde::Serialize;
 use worker::{Request, Response};
 use xsocial_core::engagements::Content;
+use xsocial_core::limits::{DAY, Pace};
 use xsocial_core::pacing::{self, Day};
 use xsocial_core::proposals::{Part, Suggestion};
 use xsocial_core::publora::Connection;
@@ -67,11 +68,11 @@ struct Connections {
 
 /// `POST /v1/orgs/<org>/activities/<id>/schedules`: schedules the engagement the user chose for
 /// an activity of a lead they own ([`Engage`]): each part in its own slot of their paced queue,
-/// in the order they go out, on the first day its lead is under their daily limit, a random gap
-/// after the one before, in working hours in their time zone (`xsocial_core::pacing`). A part
+/// in the order they go out, on the first day (in their time zone) its lead is under their daily
+/// limit, a random gap after the one before, at any hour (`xsocial_core::pacing`). A part
 /// already waiting keeps its time. Answers the user's schedules of the activity's proposal.
 ///
-/// With `?now=true` ("Post now"), every part skips the queue, the gap and working hours, and
+/// With `?now=true` ("Post now"), every part skips the queue and the gap, and
 /// goes out on LinkedIn before this answers, in order, which needs Publora set up (a 409 until
 /// it is). A part Publora refuses fails its schedule, and is a 502 saying why.
 ///
@@ -137,11 +138,14 @@ pub async fn schedule(
         return Err(Refusal::new(409, "All of it is scheduled already."));
     }
     if now {
-        // In order, stopping at the first Publora refuses. One the publisher took first, being
-        // due, is on its way anyway.
+        // In order, stopping at the first Publora refuses, or at a limit, which re-timed the
+        // rest into the queue. One the publisher took first, being due, is on its way anyway.
         for id in scheduled {
             match publisher.send(org, id, call.now).await {
                 Ok(()) | Err(NotSent::Taken | NotSent::NotSetUp) => {}
+                Err(NotSent::Limited { until }) => {
+                    return Err(Refusal::new(429, paused_until(until, &settings.zone())));
+                }
                 Err(NotSent::Failed(reason)) => {
                     return Err(Refusal::new(
                         502,
@@ -153,6 +157,16 @@ pub async fn schedule(
         }
     }
     of_proposal(call, org, &entered.user, &proposal.id).await
+}
+
+/// What "Post now" answers while LinkedIn has the member's account paused until `until`, said
+/// in their time zone: "LinkedIn is limiting your account for now: it is queued, to go out
+/// from Oct 25, 14:30."
+fn paused_until(until: i64, zone: &Tz) -> String {
+    let when = chrono::DateTime::from_timestamp_millis(until)
+        .map(|at| at.with_timezone(zone).format("%b %-d, %H:%M").to_string())
+        .unwrap_or_else(|| "later".to_string());
+    format!("LinkedIn is limiting your account for now: it is queued, to go out from {when}.")
 }
 
 /// `contents`, each to go out at once ("Post now"), skipping the queue: due `now`, each a
@@ -425,7 +439,8 @@ pub fn auto_statements(
 }
 
 /// When each of `contents` of `member`'s `proposal` goes out, in order, each after the one
-/// before in their paced queue, as [`slots`] says.
+/// before in their paced queue, by their pace (`xsocial_core::limits`), as [`Queue::slots`]
+/// says.
 async fn plan(
     call: &Call<'_>,
     org: &str,
@@ -434,16 +449,21 @@ async fn plan(
     settings: &MemberSettings,
     contents: Vec<Content>,
 ) -> Result<Vec<Planned>, Refusal> {
+    // The member's queue as the pacing reads it: what waits, what they made today, what the
+    // publisher sent for them in the last 24 hours, and their pace.
     let zone = settings.zone();
     let today = pacing::day_of(call.now, &zone);
     let schedules = call.db.schedules();
     let queue = Queue {
         waiting: schedules.queue(org, member).await?,
         made: schedules.made_since(org, member, today.start).await?,
+        recent: schedules.sent_since(org, member, call.now - DAY).await?,
+        pace: call.db.paces().get(org, member).await?,
         proposal: &proposal.id,
         lead: &proposal.lead_id,
         limit: settings.daily_limit,
     };
+    // One draw for each part's gap, then each part with its time.
     let mut randoms = Vec::with_capacity(contents.len());
     for _ in &contents {
         randoms.push(random::fraction()?);
@@ -463,11 +483,14 @@ async fn plan(
 }
 
 /// A member's queue as the pacing reads it, for one part after another of `proposal` of
-/// `lead`: what is waiting to go out, and what they made today, and the most proposals of one
-/// lead they let go out a day (`None` for no limit).
+/// `lead`: what is waiting to go out, what they made today, when the publisher sent for them in
+/// the last 24 hours (oldest first), their pace, and the most proposals of one lead they let go
+/// out a day (`None` for no limit).
 struct Queue<'a> {
     waiting: Vec<Queued>,
     made: Vec<Queued>,
+    recent: Vec<i64>,
+    pace: Pace,
     proposal: &'a str,
     lead: &'a str,
     limit: Option<u32>,
@@ -475,13 +498,18 @@ struct Queue<'a> {
 
 impl Queue<'_> {
     /// When each next part goes out, one per random draw (0 to 1, how long its gap is), in
-    /// order: each in the paced queue after the one before (`xsocial_core::pacing::slot`), on
-    /// the first day its lead has had fewer than the limit of its other proposals go out or due.
+    /// order: each in the paced queue after the one before (`xsocial_core::pacing::slot`), its
+    /// pace's gaps apart, from the end of any pause, on the first day its lead has had fewer
+    /// than the limit of its other proposals go out or due, and with room under its pace's
+    /// ceiling (`Pace::room_from`).
     ///
-    /// For example, at 12:00 with a like of John's due at 14:00 today and a gap of 10 minutes
-    /// (a draw of 0): 14:10, then 14:20. With a limit of 1 and another of Jane's posts liked
-    /// today, Jane's next go tomorrow from 9:00.
+    /// For example, at 12:00 with a like of John's due at 14:00 today and the base gaps (a draw
+    /// of 0, 10 minutes): 14:10, then 14:20; with the gaps doubled after a limit, 14:20, then
+    /// 14:40. With a limit of 1 and another of Jane's posts liked today, Jane's next go tomorrow
+    /// from 0:10. Paused until 18:00 with nothing queued: 18:10.
     fn slots(&self, now: i64, randoms: &[f64], zone: &Tz) -> Vec<i64> {
+        let from = self.pace.paused_until.map_or(now, |until| until.max(now));
+        let gaps = self.pace.gaps();
         let mut taken: Vec<i64> = Vec::with_capacity(randoms.len());
         for random in randoms {
             let latest_on = |day: Day| -> Result<Option<i64>, Infallible> {
@@ -505,8 +533,25 @@ impl Queue<'_> {
                     .collect();
                 Ok(u32::try_from(others.len()).unwrap_or(u32::MAX))
             };
-            let Ok(at) = pacing::slot(now, *random, zone, self.limit, latest_on, used_on);
-            taken.push(at);
+            let Ok(at) = pacing::slot(
+                from,
+                gaps.draw(*random),
+                zone,
+                self.limit,
+                latest_on,
+                used_on,
+            );
+            // Under the ceiling, counting what went out, what waits and what was just taken,
+            // oldest first: at 3 allowed with 3 sent since 10:00 yesterday, 10:00 today.
+            let mut counted: Vec<i64> = self
+                .recent
+                .iter()
+                .copied()
+                .chain(self.waiting.iter().map(|queued| queued.at))
+                .chain(taken.iter().copied())
+                .collect();
+            counted.sort_unstable();
+            taken.push(self.pace.room_from(at, &counted));
         }
         taken
     }
@@ -609,6 +654,8 @@ mod tests {
         Queue {
             waiting,
             made,
+            recent: Vec::new(),
+            pace: Pace::default(),
             proposal: "p",
             lead: "jane",
             limit,
@@ -627,6 +674,55 @@ mod tests {
     }
 
     #[test]
+    fn paces_by_the_members_pace_after_a_limit() {
+        let waiting = vec![queued("q", "john", at(10, 14, 0))];
+        let stretched = Queue {
+            pace: Pace {
+                stretch: 200,
+                ..Pace::default()
+            },
+            ..queue(waiting, Vec::new(), None)
+        };
+        let paused = Queue {
+            pace: Pace {
+                paused_until: Some(at(10, 18, 0)),
+                ..Pace::default()
+            },
+            ..queue(Vec::new(), Vec::new(), None)
+        };
+
+        assert_eq!(
+            stretched.slots(at(10, 12, 0), &[0.0, 0.0], &zone()),
+            [at(10, 14, 20), at(10, 14, 40)]
+        );
+        assert_eq!(
+            paused.slots(at(10, 12, 0), &[0.0], &zone()),
+            [at(10, 18, 10)]
+        );
+    }
+
+    #[test]
+    fn keeps_under_the_members_ceiling() {
+        // At most 3 in 24 hours, with 3 sent since 10:00 this morning.
+        let capped = Queue {
+            recent: vec![at(10, 10, 0), at(10, 11, 0), at(10, 11, 30)],
+            pace: Pace {
+                ceiling: Some(xsocial_core::limits::Ceiling {
+                    most: 3,
+                    set_at: at(10, 11, 45),
+                }),
+                ..Pace::default()
+            },
+            ..queue(Vec::new(), Vec::new(), None)
+        };
+
+        assert_eq!(
+            capped.slots(at(10, 12, 0), &[0.0], &zone()),
+            [at(11, 10, 0)]
+        );
+    }
+
+    #[test]
     fn moves_a_lead_at_their_limit_to_the_next_day() {
         // Another post of Jane's was liked this morning; John's like waits at 14:00.
         let made = vec![queued("other", "jane", at(10, 9, 30))];
@@ -638,7 +734,7 @@ mod tests {
         );
         assert_eq!(
             queue(waiting, made, Some(1)).slots(at(10, 12, 0), &[0.0], &zone()),
-            [at(11, 9, 0)]
+            [at(11, 0, 10)]
         );
     }
 

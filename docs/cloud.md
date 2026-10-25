@@ -198,8 +198,9 @@ tokens never stay in the webview.
     cached leads, re-emits `monitor-changed`, so the window refetches as it does now, and wakes
     the writer.
   - It runs the publisher: an alarm set to the next due schedule, or the end of the pacing gap,
-    sends one part through Publora and sets the next alarm. It keeps today's rules (working
-    hours, 10–20 minute gaps, the daily limit) in each member's own time zone.
+    sends one part through Publora and sets the next alarm. It paces each member at any hour by
+    a pace learned from LinkedIn's 429s (paused, gaps stretched, a 24-hour ceiling; re-timing the
+    queue), the daily limit counted in their own time zone.
 - **Leases replace the desktop's in-process locks and its "mark interrupted at startup" step.** A
   run's slot, a proposal being written and a schedule being sent are each claimed in D1 with an
   expiry. A desktop that crashes leaves an expired lease, which the next claim (or the `Org`

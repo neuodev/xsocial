@@ -7,6 +7,7 @@ import { connectionName } from "@/components/common/connection";
 import { Unavailable } from "@/components/common/unavailable";
 import { Block, Group, Row } from "@/components/settings/card";
 import { DailyLimit } from "@/components/settings/limit";
+import { PaceLine } from "@/components/settings/pace";
 import { Secret } from "@/components/settings/secret";
 import { plural } from "@/format";
 import type { Loaded } from "@/hooks/command";
@@ -14,8 +15,9 @@ import { toast } from "@/toasts";
 
 // Publishing approved comments on LinkedIn through Publora, in two groups. Publora: in the dev
 // build, whether a mocked Publora answers instead; the API key, then which connected LinkedIn
-// account comments; until both are set, approved comments wait in the queue. Scheduling:
-// whether it schedules at all (off, the user engages by hand), and only while it does, the
+// account comments; until both are set, approved comments wait in the queue. Scheduling: how
+// LinkedIn's limits pace the account, only after one (PaceLine, pace.tsx); whether it schedules
+// at all (off, the user engages by hand), and only while it does, the
 // reactions and reposts the app may make on its own, each with its own switch, and last the
 // most of one person's posts and comments engaged with a day.
 //
@@ -30,6 +32,8 @@ import { toast } from "@/toasts";
 //   └──────────────────────────────────────────────────────────────┘
 //   Scheduling
 //   ┌──────────────────────────────────────────────────────────────┐
+//   │ LinkedIn is limiting your account: nothing goes out until …   │
+//   ├──────────────────────────────────────────────────────────────┤
 //   │ Schedule through Publora                                 [ ●] │
 //   │ React on its own                                         [● ] │
 //   │ Limit per person a day                                   [ ●] │
@@ -39,7 +43,7 @@ export function Publishing({ status, onChanged }: { status: Status; onChanged: (
 		<>
 			<Group
 				title="Publora"
-				help="Approved comments are posted through Publora, one at a time, 10 to 20 minutes apart, from 9am to 9pm; Post now posts at once."
+				help="Approved comments are posted through Publora, one at a time, 10 to 20 minutes apart, at any hour; Post now posts at once. When LinkedIn limits your account, Xsocial pauses it, spaces the rest further apart and moves your queue to match, then eases back on its own."
 			>
 				<Mock status={status} onChanged={onChanged} />
 				<Block label="API key" help="On app.publora.com, under Settings, then API.">
@@ -55,6 +59,7 @@ export function Publishing({ status, onChanged }: { status: Status; onChanged: (
 				<Queue status={status} />
 			</Group>
 			<Group title="Scheduling">
+				<PaceLine pace={status.pace} />
 				<Auto
 					title="Schedule through Publora"
 					help="The reactions, reposts and comments you schedule go out on LinkedIn through Publora, paced in the queue. Turn this off to react, repost and comment on LinkedIn yourself: nothing can be scheduled, and the queue pauses until you turn it back on."
