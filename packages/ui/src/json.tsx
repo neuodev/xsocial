@@ -1,13 +1,13 @@
 import { ChevronRight, ChevronsDownUp, ChevronsUpDown } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { IconButton } from "@/button";
 
-// Any JSON value as a tree to read and fold, in Geist Mono, under two icon buttons, Expand all
-// (⇕) and Collapse all (⇳):
+// Any JSON value as a tree to read and fold, in Geist Mono, its first line ending in two small
+// icon buttons, Expand all (⇕) and Collapse all (⇳), so the tree starts at the top rather than
+// under a row of its own:
 //
-//                                                       [⇕] [⇳]
-//   ▾ {3}
+//   ▾ {3}                                                   [⇕][⇳]
 //       type: "object"
 //     ▸ properties: {6}
 //       required: [6] ▸
@@ -24,59 +24,58 @@ export function Json({ value, open = 1 }: { value: unknown; open?: number }) {
 	const [levels, setLevels] = useState({ open, drawn: 0 });
 	const show = (next: number) => setLevels(({ drawn }) => ({ open: next, drawn: drawn + 1 }));
 	return (
-		<div className="flex flex-col gap-1">
-			<FoldAll
+		<div className="overflow-x-auto font-mono text-body-sm">
+			<Node
+				key={levels.drawn}
+				label={null}
 				value={value}
-				onExpand={() => show(Number.POSITIVE_INFINITY)}
-				onCollapse={() => show(0)}
+				depth={0}
+				open={levels.open}
+				end={<FoldAll onExpand={() => show(Number.POSITIVE_INFINITY)} onCollapse={() => show(0)} />}
 			/>
-			<div className="overflow-x-auto font-mono text-body-sm">
-				<Node key={levels.drawn} label={null} value={value} depth={0} open={levels.open} />
-			</div>
 		</div>
 	);
 }
 
-// Expand all and Collapse all as two icon buttons at the end of the line above the tree, each
-// named by its tooltip: chevrons pulling apart to unfold, pushing together to fold. Nothing for a
-// value with nothing to fold.
-function FoldAll({
-	value,
-	onExpand,
-	onCollapse,
-}: {
-	value: unknown;
-	onExpand: () => void;
-	onCollapse: () => void;
-}) {
-	if (children(value) === null) return null;
+// Expand all and Collapse all as two small icon buttons at the end of the tree's first line,
+// each named by its tooltip: chevrons pulling apart to unfold, pushing together to fold. A press
+// on them is theirs alone: it doesn't fold the line they sit on (`preventDefault` on the line's
+// own toggle).
+function FoldAll({ onExpand, onCollapse }: { onExpand: () => void; onCollapse: () => void }) {
 	return (
-		<div className="flex justify-end gap-1">
+		// biome-ignore lint/a11y/noStaticElementInteractions: only stops the line folding; the buttons are what is pressed.
+		// biome-ignore lint/a11y/useKeyWithClickEvents: the buttons take the keys themselves.
+		<span className="ms-auto flex shrink-0 gap-0.5" onClick={(event) => event.preventDefault()}>
 			<IconButton
 				label="Expand all"
+				size="sm"
 				icon={<ChevronsUpDown aria-hidden="true" />}
 				onClick={onExpand}
 			/>
 			<IconButton
 				label="Collapse all"
+				size="sm"
 				icon={<ChevronsDownUp aria-hidden="true" />}
 				onClick={onCollapse}
 			/>
-		</div>
+		</span>
 	);
 }
 
-// One value under its key (or index), or alone at the root (`label` null).
+// One value under its key (or index), or alone at the root (`label` null), with `end` at the end
+// of its first line, if any: the root's fold buttons.
 function Node({
 	label,
 	value,
 	depth,
 	open,
+	end = null,
 }: {
 	label: string | null;
 	value: unknown;
 	depth: number;
 	open: number;
+	end?: ReactNode;
 }) {
 	const entries = children(value);
 	if (entries === null) {
@@ -96,6 +95,7 @@ function Node({
 				/>
 				<Label label={label} />
 				<span className="text-faint">{summary(value, entries.length)}</span>
+				{end}
 			</summary>
 			<div className="ms-2 border-hairline border-s ps-2">
 				{entries.map(([key, child]) => (
