@@ -12,7 +12,9 @@
 //! PUT    /v1/orgs/<org>/chats/<id>/session      { "id": "…", "device": "Jane's Mac" }
 //! POST   /v1/orgs/<org>/chats/<id>/messages     { "role": "user", "text": "Hi", "images": […],
 //!                                                 "attachments": [{ "kind": "idea", … }] }
-//! POST   /v1/orgs/<org>/chats/<id>/tools        { "name": "list_leads", "input": {…} }
+//!                                               or { "role": "compaction", "text": "<summary>",
+//!                                                 "compacted": { "before": 26666, "after": 6760 } }
+//! POST   /v1/orgs/<org>/chats/<id>/tools       { "name": "list_leads", "input": {…} }
 //! PUT    /v1/orgs/<org>/messages/<id>/tool      { "status": "done", "output": "…",
 //!                                                 "attachments": [{ "kind": "publication", … }] }
 //! GET    /v1/orgs/<org>/images/<id>             { "mediaType": "image/png", "data": "iVBO…" }
@@ -23,7 +25,9 @@ use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use worker::{Request, Response};
-use xsocial_core::messages::{Attachment, IMAGE_TYPES, MAX_ATTACHMENTS, Role, ToolStatus};
+use xsocial_core::messages::{
+    Attachment, Compacted, IMAGE_TYPES, MAX_ATTACHMENTS, Role, ToolStatus,
+};
 
 use crate::Call;
 use crate::http::{self, Refusal};
@@ -64,7 +68,7 @@ struct Shown {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Written {
-    /// `user`, `claude` or `error`; a tool's calls go through `/tools`.
+    /// `user`, `claude`, `error` or `compaction`; a tool's calls go through `/tools`.
     role: Role,
     text: String,
     #[serde(default)]
@@ -81,6 +85,10 @@ struct Written {
     /// which its text names inline (`@[Why we hire slowly](idea:530e…)`).
     #[serde(default)]
     attachments: Vec<Attachment>,
+    /// For a compaction (its text the summary), the tokens the chat held before and after:
+    /// `{ "before": 26666, "after": 6760 }`; for it alone.
+    #[serde(default)]
+    compacted: Option<Compacted>,
 }
 
 /// An image sent with a message: its type and its bytes in base64.
@@ -219,6 +227,12 @@ pub async fn add(
     {
         return Err(Refusal::bad_request("A page has a title and an address."));
     }
+    // A compaction's tokens come with it, and with nothing else (0032's CHECKs, said here first).
+    if (body.role == Role::Compaction) != body.compacted.is_some() {
+        return Err(Refusal::bad_request(
+            "A compaction comes with its tokens before and after, and only a compaction does.",
+        ));
+    }
     let images = decoded(&body.images)?;
     let files = decoded_files(&body.files)?;
     if body.attachments.len() > MAX_ATTACHMENTS {
@@ -262,6 +276,7 @@ pub async fn add(
         page: body.page.as_ref(),
         tool_input: None,
         attachments: &body.attachments,
+        compacted: body.compacted,
     };
     let titled = (body.role == Role::User).then_some(text);
     let mut statements = vec![
@@ -307,6 +322,7 @@ pub async fn call_tool(
         page: None,
         tool_input: Some(&body.input),
         attachments: &[],
+        compacted: None,
     };
     let chats = call.db.chats();
     chats.add_message(org, &new, call.now)?.run().await?;

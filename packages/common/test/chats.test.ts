@@ -2,50 +2,61 @@ import { describe, expect, it } from "vitest";
 
 import { ChatViewSchema } from "@/app/chats";
 
+// What every message has, none of it set: a message of the user's with no tool, nothing sent
+// with it, nothing referenced, no compaction.
+const plain = {
+	chatId: "c",
+	toolInput: null,
+	toolStatus: null,
+	toolOutput: null,
+	proposalId: null,
+	images: [],
+	files: [],
+	page: null,
+	attachments: [],
+	compacted: null,
+};
+
 // A chat with the agent as the app answers it to the window and through MCP (src-tauri/src/state.rs,
 // `ChatView`): the user's question with a screenshot and the page open in Chrome, a tool the agent
-// called, and its answer.
+// called, its answer, then the chat compacted to a summary.
 const view = {
-	chat: { id: "c", title: "Which leads posted today?", createdAt: 1, updatedAt: 3 },
+	chat: { id: "c", title: "Which leads posted today?", createdAt: 1, updatedAt: 5 },
 	messages: [
 		{
+			...plain,
 			id: "m1",
-			chatId: "c",
 			role: "user",
 			text: "Which leads posted today?",
-			toolInput: null,
-			toolStatus: null,
-			toolOutput: null,
-			proposalId: null,
 			images: [{ id: "i1", mediaType: "image/png" }],
 			page: { title: "Jane Doe | LinkedIn", url: "https://www.linkedin.com/in/jane-doe/" },
 			createdAt: 1,
 		},
 		{
+			...plain,
 			id: "m2",
-			chatId: "c",
 			role: "tool",
 			text: "get_activity",
 			toolInput: { since: 0, kinds: ["post"] },
 			toolStatus: "done",
 			toolOutput: '{"activities":[]}',
-			proposalId: null,
-			images: [],
-			page: null,
 			createdAt: 2,
 		},
 		{
+			...plain,
 			id: "m3",
-			chatId: "c",
 			role: "claude",
 			text: "None of your leads posted today.",
-			toolInput: null,
-			toolStatus: null,
-			toolOutput: null,
-			proposalId: null,
-			images: [],
-			page: null,
 			createdAt: 3,
+		},
+		{ ...plain, id: "m4", role: "user", text: "/compact", createdAt: 4 },
+		{
+			...plain,
+			id: "m5",
+			role: "compaction",
+			text: "1. Primary request: which leads posted today. None did.",
+			compacted: { before: 26666, after: 6760 },
+			createdAt: 5,
 		},
 	],
 	answering: false,

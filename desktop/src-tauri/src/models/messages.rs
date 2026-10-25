@@ -12,7 +12,7 @@ use crate::uploads::SentFile;
 
 // Who a message is from, where a tool call stands, and what a message is about, shared with the
 // API (packages/core).
-pub use xsocial_core::messages::{Attachment, AttachmentRef, Role, ToolStatus};
+pub use xsocial_core::messages::{Attachment, AttachmentRef, Compacted, Role, ToolStatus};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -46,6 +46,10 @@ pub struct Message {
     /// post it drafted), shown as its card. Empty for any other.
     #[serde(default)]
     pub attachments: Vec<Attachment>,
+    /// For a compaction (its text the summary the agent goes on from): how many tokens the chat
+    /// held before it, and the summary after. `None` for any other.
+    #[serde(default)]
+    pub compacted: Option<Compacted>,
     pub created_at: i64,
 }
 

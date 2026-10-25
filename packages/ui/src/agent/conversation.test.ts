@@ -1,7 +1,7 @@
 import type { Message } from "@xsocial/common";
 import { describe, expect, it } from "vitest";
 
-import { carriedBy, startWith, takenOf } from "@/agent/conversation";
+import { carriedBy, startWith } from "@/agent/conversation";
 import type { AgentSource } from "@/agent/source";
 
 // A source whose chat "c1" starts, and whose first message is kept or refused by `refuse`,
@@ -21,6 +21,7 @@ function sourceOf(refuse: boolean): { source: AgentSource; calls: string[] } {
 		toolInput: null,
 		toolStatus: null,
 		toolOutput: null,
+		compacted: null,
 		createdAt: 0,
 	};
 	const source: AgentSource = {
@@ -85,26 +86,5 @@ describe("carriedBy", () => {
 			mentions: ["page"],
 		});
 		expect(carriedBy("Hi")).toEqual({ attachments: [], mentions: [] });
-	});
-});
-
-// A file of `name` and `type`, as the system hands it.
-function file(name: string, type: string): File {
-	return new File(["x"], name, { type });
-}
-
-describe("takenOf", () => {
-	it("takes the images that fit, in order, and says why each other is left out", () => {
-		const some = takenOf([file("a.png", "image/png"), file("b.pdf", "application/pdf")], 10);
-		expect(some.taken.map((each) => each.name)).toEqual(["a.png"]);
-		expect(some.refused).toEqual(["b.pdf isn't an image: only images go with a message."]);
-
-		const many = takenOf(
-			[file("a.png", "image/png"), file("c.png", "image/png"), file("d.png", "image/png")],
-			2,
-		);
-		expect(many.taken.map((each) => each.name)).toEqual(["a.png", "c.png"]);
-		expect(many.refused).toEqual(["A message carries at most 10 images; the rest were left out."]);
-		expect(takenOf([file("a.png", "image/png")], 0).taken).toEqual([]);
 	});
 });

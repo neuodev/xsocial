@@ -11,6 +11,7 @@
 
 mod assets;
 mod content;
+mod fit;
 mod publications;
 mod refs;
 mod skills;
@@ -30,6 +31,7 @@ use rmcp::{ErrorData, Json, RoleServer, ServerHandler, ServiceExt, tool, tool_ro
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use self::fit::fitted;
 use crate::account::Standing;
 use crate::analytics::costs::Costs;
 use crate::cloud::Member;
@@ -111,13 +113,21 @@ and comments), billed to the user's Apify account, so only when they ask. Refs a
 org saved to learn from for its own posts: anyone's LinkedIn posts (from the Chrome extension, \
 or a lead's activity), web pages and quotes (list_refs, add_refs); they are not activities. \
 Everything written for the org or the user, posts, comments and replies alike, follows the org's \
-strategy, and the user's own on top of it (get_strategy, get_member_strategy): before writing \
-one, read get_brief for its task and follow it, stating no fact it does not give; check the \
-text with check_text and fix what it finds before calling it done. Change a strategy only when \
-the user asks (update_strategy, admins only; update_member_strategy). Asked to set one up, \
+strategy, and the user's own on top of it (get_org_strategy, get_member_strategy): before \
+writing one, read get_brief for its task and follow it, stating no fact it does not give; check \
+the text with check_text and fix what it finds before calling it done. Change a strategy only \
+when the user asks, the org's (admins only) and their own alike, in its one draft: read it \
+(get_org_strategy_draft, get_member_strategy_draft), then change only what they named, an item \
+with set_org_strategy_item / set_member_strategy_item or remove_org_strategy_item / \
+remove_member_strategy_item, a whole part with update_org_strategy_draft / \
+update_member_strategy_draft; publish a draft (publish_org_strategy, publish_member_strategy) \
+only when the user explicitly asks, as a step of its own. \
+Asked to set one up, \
 interview them for it a part at a time: read what the app holds first (the strategy, \
 get_knowledge, list_refs, list_publications), propose each part from it, ask for what you cannot \
-tell rather than make it up, and save each part alone once they confirm it.";
+tell rather than make it up, and save each part alone once they confirm it. A list's page may \
+hold fewer items than asked, to stay within what one answer can carry (mcp/fit.rs): that is not \
+its end; its `next` goes on, null only after the last.";
 
 /// The most activities one get_activity call returns.
 const MAX_PAGE: u32 = 100;
@@ -1092,7 +1102,7 @@ impl Server {
         self.state
             .runs(args.cursor.as_deref(), args.limit())
             .await
-            .map(Json)
+            .map(|page| Json(fitted(page)))
             .map_err(message)
     }
 
@@ -1135,7 +1145,7 @@ impl Server {
         self.state
             .lead_activities(&args.lead_id, args.cursor.as_deref(), limit)
             .await
-            .map(Json)
+            .map(|page| Json(fitted(page)))
             .map_err(message)
     }
 
@@ -1276,7 +1286,7 @@ impl Server {
         self.state
             .feed(&query, page_size(args.limit))
             .await
-            .map(Json)
+            .map(|page| Json(fitted(page)))
             .map_err(message)
     }
 
@@ -1372,7 +1382,7 @@ impl Server {
         self.state
             .run_checks(&args.run_id, args.cursor.as_deref(), limit)
             .await
-            .map(Json)
+            .map(|page| Json(fitted(page)))
             .map_err(message)
     }
 
@@ -1967,7 +1977,7 @@ impl Server {
         self.state
             .proposals(args.status, args.cursor.as_deref(), limit)
             .await
-            .map(Json)
+            .map(|page| Json(fitted(page)))
             .map_err(message)
     }
 
@@ -2162,7 +2172,7 @@ impl Server {
                 page_size(args.limit),
             )
             .await
-            .map(Json)
+            .map(|page| Json(fitted(page)))
             .map_err(message)
     }
 
@@ -2181,7 +2191,7 @@ impl Server {
                 page_size(args.limit),
             )
             .await
-            .map(Json)
+            .map(|page| Json(fitted(page)))
             .map_err(message)
     }
 
@@ -2344,7 +2354,7 @@ impl Server {
         self.state
             .schedules(&args.statuses, args.cursor.as_deref(), limit)
             .await
-            .map(Json)
+            .map(|page| Json(fitted(page)))
             .map_err(message)
     }
 
@@ -3144,12 +3154,24 @@ mod tests {
             "get_publication_metrics",
             "get_channel_stats",
             "get_content_insights",
-            "get_strategy",
-            "update_strategy",
+            "get_org_strategy",
+            "get_org_strategy_draft",
+            "update_org_strategy_draft",
+            "set_org_strategy_item",
+            "remove_org_strategy_item",
+            "discard_org_strategy_draft",
+            "publish_org_strategy",
+            "get_org_strategy_versions",
+            "delete_org_strategy_version",
             "get_member_strategy",
-            "update_member_strategy",
-            "get_strategy_versions",
+            "get_member_strategy_draft",
+            "update_member_strategy_draft",
+            "set_member_strategy_item",
+            "remove_member_strategy_item",
+            "discard_member_strategy_draft",
+            "publish_member_strategy",
             "get_member_strategy_versions",
+            "delete_member_strategy_version",
             "get_brief",
             "check_text",
             "delete_publication",

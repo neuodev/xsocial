@@ -1,12 +1,4 @@
-import {
-	AgentContext,
-	AgentPanel,
-	type AgentState,
-	type AgentView,
-	CLOSED,
-	Toasts,
-	useAsk,
-} from "@xsocial/ui";
+import { AgentContext, AgentPanel, type AgentView, Toasts, useAsk } from "@xsocial/ui";
 import { useCallback, useState } from "react";
 
 import { type AccountStanding, api, type Status } from "@/api";
@@ -34,7 +26,9 @@ import { Runs } from "@/components/runs/runs";
 import { Schedules } from "@/components/schedules/schedules";
 import { Settings } from "@/components/settings/settings";
 import { Sidebar } from "@/components/sidebar";
+import { setDockWidth, useDockWidth } from "@/dock";
 import { AdvancedContext } from "@/hooks/advanced";
+import { useAgentState } from "@/hooks/agent";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useRemembered } from "@/hooks/remembered";
 import { ShowingContext, type Shown, useShowRequests } from "@/showing";
@@ -91,15 +85,18 @@ function BackedUp({
 	return <Workspace account={account} onAccountRetry={onAccountRetry} />;
 }
 
-// The app, Linear-style: the sidebar, and beside it the screen picked in it, in its panel
-// (frame.tsx), over a 36px strip at the window's foot (its 28px button 4px under the panel); and the Xsocial agent's panel, which any
-// screen can open (`useAgent`, @xsocial/ui), showing the same chat as the Agent screen, its badge
-// ("↖ Agent") at the strip's right end on every screen, its edge in line with the panel's.
+// The app, Linear-style: the sidebar (collapsing to its icons, sidebar.tsx), and beside it the
+// screen picked in it, in its panel (frame.tsx), over a 36px strip at the window's foot (its
+// 28px button 4px under the panel); and the Xsocial agent's panel, which any screen can open
+// (`useAgent`, @xsocial/ui), showing the same chat as the Agent screen, its badge ("↖ Agent") at
+// the strip's right end on every screen. It opens docked, Zed-style, as a column at the window's
+// right in its slot beside the screen, which narrows to make room, as wide as its edge was last
+// dragged (dock.ts); the strip runs under both, so the button stays at the window's right end,
+// open or not:
 //
-//   ┌ sidebar ┐ ┌──────────────────────────────┐
-//   │         │ │ the screen                   │
-//   │         │ └──────────────────────────────┘
-//   └─────────┘                      (↖ Agent)
+//   ┌ sidebar ┐ ┌ the screen ──────────┐┃┌ the agent ┐
+//   └─────────┘ └──────────────────────┘┃└───────────┘
+//                                           (↖ Agent)
 //
 // The window itself never scrolls; the screen does, in its panel. Where the monitor stands is
 // loaded once here, since the sidebar and several screens show it. Where the window is
@@ -115,8 +112,11 @@ function Workspace({
 	const [tab, setTab] = useRemembered("screen", ScreenSchema, "activity");
 	const [pages, setPages] = useRemembered("pages", PagesSchema, FIRST_PAGES);
 	const [status, reloadStatus] = useCommand(api.status);
-	const [agent, setAgent] = useState<AgentState>(CLOSED);
+	const [agent, setAgent] = useAgentState();
 	const ask = useAsk(setAgent);
+	// Where the agent opens: docked in `slot`, the window's column at its right, `width` wide.
+	const width = useDockWidth();
+	const [slot, setSlot] = useState<HTMLElement | null>(null);
 	// A post or an idea to show (its card pressed in the agent's chat), held until its page in
 	// Content takes it (showing.ts).
 	const [shown, setShown] = useState<Shown | null>(null);
@@ -147,21 +147,29 @@ function Workspace({
 					<div className="flex h-screen overflow-hidden bg-canvas">
 						<Sidebar screen={tab} pages={pages} onGo={go} status={status} account={account} />
 						<div className="flex min-w-0 flex-1 flex-col">
-							<Frame trail={trailOf(tab, pages, null)} screen={placeOf(tab, pages)}>
-								<Screen
-									tab={tab}
-									pages={pages}
-									status={status}
-									account={account}
-									agent={agent}
-									onTab={go}
-									onChat={showChat}
-									onSettingsChanged={reloadStatus}
-									onAccountRetry={onAccountRetry}
-								/>
-							</Frame>
+							<div className="flex min-h-0 flex-1">
+								<Frame trail={trailOf(tab, pages, null)} screen={placeOf(tab, pages)}>
+									<Screen
+										tab={tab}
+										pages={pages}
+										status={status}
+										account={account}
+										agent={agent}
+										onTab={go}
+										onChat={showChat}
+										onSettingsChanged={reloadStatus}
+										onAccountRetry={onAccountRetry}
+									/>
+								</Frame>
+								<div ref={setSlot} className="flex shrink-0 empty:hidden" />
+							</div>
 							<footer className="flex h-9 shrink-0 items-center justify-end pe-2">
-								<AgentPanel source={SOURCE} state={agent} onChange={setAgent} />
+								<AgentPanel
+									source={SOURCE}
+									state={agent}
+									onChange={setAgent}
+									placement={{ kind: "docked", slot, width, onResize: setDockWidth }}
+								/>
 							</footer>
 						</div>
 					</div>

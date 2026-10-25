@@ -1,8 +1,10 @@
-//! Strategies: the org's and each member's, every save a version (migrations/0023_strategies.sql).
+//! Strategies: the org's and each member's, every save a version (migrations/0023_strategies.sql),
+//! any but the latest deleted on request.
 //! A version's document is kept as the JSON text core's types write (`xsocial_core::strategy`);
 //! the actions (src/strategy.rs) read and check it, and nothing here looks inside it.
 
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 use worker::{D1PreparedStatement, D1Type};
 use xsocial_core::strategy::versions::Version;
 
@@ -108,6 +110,26 @@ impl Strategies<'_> {
         Ok(row.map(|row| row.member_id))
     }
 
+    /// Whether `id` is a version of `whose` strategy in `org`: false for none, and for one of
+    /// another's (the org's, asked as a member's own; another member's).
+    pub async fn has(&self, org: &str, whose: Whose<'_>, id: &str) -> worker::Result<bool> {
+        // Whether a row comes back, not what it holds: read as anything, and dropped.
+        let row: Option<IgnoredAny> = self
+            .db
+            .statement(
+                "SELECT 1 AS found FROM strategies
+                 WHERE org_id = ?1 AND member_id IS ?2 AND id = ?3",
+                &[
+                    D1Type::Text(org),
+                    optional(whose.member()),
+                    D1Type::Text(id),
+                ],
+            )?
+            .first(None)
+            .await?;
+        Ok(row.is_some())
+    }
+
     /// A page of `whose` strategy's versions in `org`, the latest first, from the version `from`
     /// on (the previous page's `next`; the first page when `None`), `limit` at most. A `from`
     /// that is none of its versions gives an empty page.
@@ -145,6 +167,26 @@ impl Strategies<'_> {
             .then(|| versions.pop().map(|kept| kept.version.id))
             .flatten();
         Ok(Page { versions, next })
+    }
+
+    /// Deletes the version `id` of `whose` strategy in `org`, for the caller's batch; nothing for
+    /// a version of another's. The others keep their numbers (3, 1 once 2 is gone), and the next
+    /// save is one more than the latest. A draft started from it is kept, its `based_on` now none
+    /// (0026's `ON DELETE SET NULL`).
+    pub fn delete(
+        &self,
+        org: &str,
+        whose: Whose<'_>,
+        id: &str,
+    ) -> worker::Result<D1PreparedStatement> {
+        self.db.statement(
+            "DELETE FROM strategies WHERE org_id = ?1 AND member_id IS ?2 AND id = ?3",
+            &[
+                D1Type::Text(org),
+                optional(whose.member()),
+                D1Type::Text(id),
+            ],
+        )
     }
 
     /// Saves `body` as the next version of `whose` strategy in `org`, as `id`, by `by` at `now`:

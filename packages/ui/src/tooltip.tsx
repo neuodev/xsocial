@@ -37,6 +37,13 @@ const card = cva(
 //          └────────────┬─────────────┘
 //                   (↖ Agent)
 //
+// With `side` "right", it stands beside the element instead, for one in a narrow column, such
+// as the collapsed sidebar's icons:
+//
+//   [▣] ┌──────────┐
+//       │ Activity │
+//       └──────────┘
+//
 // Base UI runs the behaviour: the delay, the position (flipped when there is no room above),
 // and the `aria-describedby` that reads it to screen readers. `children` is the one element it
 // describes, such as a button, which receives the trigger's props.
@@ -45,19 +52,21 @@ export function Tooltip({
 	hint,
 	points,
 	keys,
+	side = "top",
 	children,
 }: {
 	label: string;
 	hint?: string;
 	points?: readonly string[];
 	keys?: readonly string[];
+	side?: "top" | "right";
 	children: ReactElement;
 }) {
 	return (
 		<Base.Root>
 			<Base.Trigger render={children} delay={300} />
 			<Base.Portal>
-				<Base.Positioner sideOffset={8} className="z-[70]">
+				<Base.Positioner side={side} sideOffset={8} className="z-[70]">
 					<Base.Popup className={card({ list: points !== undefined })}>
 						<p className="flex items-center gap-3 text-label-sm">
 							{label}

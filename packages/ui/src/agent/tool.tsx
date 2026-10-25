@@ -125,12 +125,30 @@ const LABELS = new Map([
 	["delete_publication", "Deleted a post"],
 	["get_publication_metrics", "Read how a post did"],
 	["get_content_insights", "Read the insights"],
-	["get_strategy", "Read the strategy"],
-	["update_strategy", "Changed the strategy"],
-	["get_strategy_versions", "Read the strategy's history"],
+	["get_org_strategy", "Read the org's strategy"],
+	["get_org_strategy_draft", "Read the org's strategy draft"],
+	["update_org_strategy_draft", "Updated the org's strategy draft"],
+	["set_org_strategy_item", "Updated an item in the org's strategy draft"],
+	["remove_org_strategy_item", "Removed an item from the org's strategy draft"],
+	["discard_org_strategy_draft", "Discarded the org's strategy draft"],
+	["publish_org_strategy", "Published the org's strategy"],
+	["get_org_strategy_versions", "Read the org's strategy history"],
+	["delete_org_strategy_version", "Deleted a version of the org's strategy"],
 	["get_member_strategy", "Read a member's strategy"],
-	["update_member_strategy", "Changed your strategy"],
+	["get_member_strategy_draft", "Read your strategy draft"],
+	["update_member_strategy_draft", "Updated your strategy draft"],
+	["set_member_strategy_item", "Updated an item in your strategy draft"],
+	["remove_member_strategy_item", "Removed an item from your strategy draft"],
+	["discard_member_strategy_draft", "Discarded your strategy draft"],
+	["publish_member_strategy", "Published your strategy"],
 	["get_member_strategy_versions", "Read your strategy's history"],
+	["delete_member_strategy_version", "Deleted a version of your strategy"],
+	// Tools the strategy had before, in the chats that called them.
+	["get_strategy", "Read the org's strategy"],
+	["update_strategy", "Changed the org's strategy"],
+	["draft_strategy", "Drafted the org's strategy"],
+	["get_strategy_versions", "Read the org's strategy history"],
+	["update_member_strategy", "Changed your strategy"],
 	["get_brief", "Read the brief"],
 	["check_text", "Checked the text against the strategy"],
 ]);
@@ -197,21 +215,31 @@ function Details({ open, message }: { open: boolean; message: Message }) {
 }
 
 // A call as one object: what the agent gave the tool, and what it returned, read as JSON when it
-// is (an error is plain text); no `output` while it runs, or for a call recorded before the app
+// is (an error is often plain text), under `output`, or under `error` when the call failed, so
+// what went wrong reads as such; neither while it runs, or for a call recorded before the app
 // kept what tools return.
 //
-// | input                  | output                | shown                                       |
-// | ---------------------- | --------------------- | ------------------------------------------- |
-// | `{status: published}`  | `{"publications":[]}` | `{ input: {…}, output: { publications: [] } }` |
-// | `{proposalId: "p1"}`   | `no such proposal`    | `{ input: {…}, output: "no such proposal" }` |
-// | `{}`                   | none yet              | `{ input: {} }`                             |
-export function callOf(message: Pick<Message, "toolInput" | "toolOutput">): {
+// | input                  | status  | returned              | shown                                         |
+// | ---------------------- | ------- | --------------------- | --------------------------------------------- |
+// | `{status: published}`  | done    | `{"publications":[]}` | `{ input: {…}, output: { publications: [] } }` |
+// | `{positioning: {…}}`   | failed  | `The category is at…` | `{ input: {…}, error: "The category is at…" }` |
+// | `{}`                   | running | none yet              | `{ input: {} }`                               |
+export function callOf(message: Pick<Message, "toolInput" | "toolOutput" | "toolStatus">): {
 	input: unknown;
 	output?: unknown;
+	error?: unknown;
 } {
 	if (message.toolOutput === null) return { input: message.toolInput };
-	const output = message.toolOutput;
-	const parsed = safe(() => JSON.parse(output));
-	if (parsed.errored()) return { input: message.toolInput, output };
-	return { input: message.toolInput, output: parsed.unwrap() };
+	const returned = readOf(message.toolOutput);
+	if (message.toolStatus === "failed") return { input: message.toolInput, error: returned };
+	return { input: message.toolInput, output: returned };
+}
+
+// What a tool returned, as JSON when it is, else as its text.
+//
+//   '{"next":null}' → { next: null }; "no such proposal" → "no such proposal"
+function readOf(returned: string): unknown {
+	const parsed = safe(() => JSON.parse(returned));
+	if (parsed.errored()) return returned;
+	return parsed.unwrap();
 }

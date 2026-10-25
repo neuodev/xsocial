@@ -20,9 +20,10 @@ export {
 	useAgent,
 	useAsk,
 } from "@/agent/ask";
+export { FIRST_WIDTH as FIRST_AGENT_WIDTH } from "@/agent/dock";
 export type { FileToSend } from "@/agent/files";
 export { AgentIcon } from "@/agent/icon";
-export { AgentPanel, type AgentState, CLOSED } from "@/agent/panel";
+export { AgentPanel, type AgentPlacement, type AgentState, CLOSED } from "@/agent/panel";
 export { plainOf, type Reference, titleOf } from "@/agent/reference";
 export {
 	type AgentSource,

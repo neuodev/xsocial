@@ -75,13 +75,14 @@ function RawMessage({ message }: { message: Message }) {
 	);
 }
 
-// Who each role is in a transcript: the agent's answer, and why it could not answer, are the
-// assistant's.
+// Who each role is in a transcript: the agent's answer, why it could not answer, and the summary
+// it compacted the chat to, are the assistant's.
 const SENDERS: Record<Message["role"], "User" | "Assistant" | "Tool"> = {
 	user: "User",
 	claude: "Assistant",
 	error: "Assistant",
 	tool: "Tool",
+	compaction: "Assistant",
 };
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });

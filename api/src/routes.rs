@@ -3,6 +3,8 @@
 //! `cargo test`.
 //!
 //! ```text
+//! GET    /health                              it answers, and how migrated D1 is (no session)
+//!
 //! POST   /v1/invitations/lookup               what a code is for                 (no session)
 //! POST   /v1/accounts                         create an account with a code      (no session)
 //! POST   /v1/sessions                         sign in                            (no session)
@@ -197,6 +199,8 @@
 //! GET    /v1/orgs/<org>/me/strategy/draft     what one is editing of it, or null
 //! PUT    /v1/orgs/<org>/me/strategy/draft     save that, whole
 //! DELETE /v1/orgs/<org>/me/strategy/draft     drop it
+//! DELETE /v1/orgs/<org>/strategy/versions/<id>    delete an older version  (admins)
+//! DELETE /v1/orgs/<org>/me/strategy/versions/<id> delete one of one's own older ones
 //! GET    /v1/orgs/<org>/members/<id>/strategy another member's
 //!
 //! GET    /v1/orgs/<org>/analytics/engagement  one's own leads' (?since=)
@@ -218,6 +222,10 @@ use worker::Method;
 /// An action of the API, with the ids its path names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Route<'a> {
+    /// `GET /health`, outside `/v1` as it is no part of the API's versioned contract: what a
+    /// release asks once it deployed (scripts/release.sh).
+    Health,
+
     LookUpInvitation,
     CreateAccount,
     SignIn,
@@ -675,6 +683,14 @@ pub enum Route<'a> {
     OwnStrategyDraft(&'a str),
     SetOwnStrategyDraft(&'a str),
     DiscardOwnStrategyDraft(&'a str),
+    DeleteOrgStrategyVersion {
+        org: &'a str,
+        version: &'a str,
+    },
+    DeleteOwnStrategyVersion {
+        org: &'a str,
+        version: &'a str,
+    },
     MemberStrategy {
         org: &'a str,
         member: &'a str,
@@ -740,6 +756,7 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
 
     let to = |routes: &[(Method, Route<'a>)]| -> Routed<'a> { pick(method, routes) };
     match segments.as_slice() {
+        ["health"] => to(&[(Method::Get, Route::Health)]),
         ["v1", "invitations", "lookup"] => to(&[(Method::Post, Route::LookUpInvitation)]),
         ["v1", "accounts"] => to(&[(Method::Post, Route::CreateAccount)]),
         ["v1", "publora", org, "events"] => to(&[(Method::Post, Route::PubloraEvents(org))]),
@@ -1131,6 +1148,10 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "strategy", "versions"] => {
             to(&[(Method::Get, Route::OrgStrategyVersions(org))])
         }
+        ["v1", "orgs", org, "strategy", "versions", version] => to(&[(
+            Method::Delete,
+            Route::DeleteOrgStrategyVersion { org, version },
+        )]),
         ["v1", "orgs", org, "strategy", "draft"] => to(&[
             (Method::Get, Route::OrgStrategyDraft(org)),
             (Method::Put, Route::SetOrgStrategyDraft(org)),
@@ -1143,6 +1164,10 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "me", "strategy", "versions"] => {
             to(&[(Method::Get, Route::OwnStrategyVersions(org))])
         }
+        ["v1", "orgs", org, "me", "strategy", "versions", version] => to(&[(
+            Method::Delete,
+            Route::DeleteOwnStrategyVersion { org, version },
+        )]),
         ["v1", "orgs", org, "me", "strategy", "draft"] => to(&[
             (Method::Get, Route::OwnStrategyDraft(org)),
             (Method::Put, Route::SetOwnStrategyDraft(org)),
@@ -1250,6 +1275,7 @@ mod tests {
     #[test]
     fn routes_each_action() {
         let cases = [
+            (Method::Get, "/health", Route::Health),
             (
                 Method::Post,
                 "/v1/invitations/lookup",
@@ -2186,6 +2212,22 @@ mod tests {
                 Route::DiscardOwnStrategyDraft("o"),
             ),
             (
+                Method::Delete,
+                "/v1/orgs/o/strategy/versions/v",
+                Route::DeleteOrgStrategyVersion {
+                    org: "o",
+                    version: "v",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/me/strategy/versions/v",
+                Route::DeleteOwnStrategyVersion {
+                    org: "o",
+                    version: "v",
+                },
+            ),
+            (
                 Method::Get,
                 "/v1/orgs/o/members/u/strategy",
                 Route::MemberStrategy {
@@ -2207,6 +2249,7 @@ mod tests {
     #[test]
     fn refuses_a_method_its_path_does_not_take() {
         for (method, path) in [
+            (Method::Post, "/health"),
             (Method::Get, "/v1/accounts"),
             (Method::Put, "/v1/sessions"),
             (Method::Get, "/v1/sessions/abc"),
@@ -2223,6 +2266,7 @@ mod tests {
             (Method::Delete, "/v1/orgs/o/proposals/p"),
             (Method::Post, "/v1/orgs/o/schedules"),
             (Method::Get, "/v1/orgs/o/schedules/s/cancel"),
+            (Method::Get, "/v1/orgs/o/strategy/versions/v"),
         ] {
             assert_eq!(
                 route(&method, path),
@@ -2286,7 +2330,8 @@ mod tests {
             "/v1/orgs/o/analytics/profit",
             "/v1/orgs/o/schedules/s",
             "/v2/me",
-            "/health",
+            "/health/",
+            "/v1/health",
         ] {
             assert_eq!(route(&Method::Get, path), Routed::NotFound, "{path}");
         }

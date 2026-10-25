@@ -1,20 +1,38 @@
 import { cva } from "class-variance-authority";
 import { X } from "lucide-react";
-import { useEffect } from "react";
+import { type AnimationEvent, type ReactNode, useEffect, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 
 import { Agent, type AgentView, NEW_CHAT } from "@/agent/agent";
+import { dragged, keyed, MAX_WIDTH, MIN_WIDTH, widthWithin } from "@/agent/dock";
 import { AgentIcon } from "@/agent/icon";
 import { isMac, isShortcut, keysOf } from "@/agent/shortcut";
 import type { AgentSource } from "@/agent/source";
 import { IconButton } from "@/button";
 import { useLatest } from "@/latest";
 import { AGENT_LAYER } from "@/layer";
+import { type Presence, usePresence } from "@/presence";
 import { Tooltip } from "@/tooltip";
 
 // Where the panel stands: open or not, and the chat it shows.
 export type AgentState = AgentView & { open: boolean };
 
 export const CLOSED: AgentState = { ...NEW_CHAT, open: false };
+
+// Where the open agent stands: floating in the bottom right corner (the extension's side panel,
+// too narrow to dock in), or docked, Zed-style (the window, always), as a column of its own at its right,
+// the height of the screen beside it, in `slot` (the window's, app.tsx), `width` pixels wide,
+// which dragging its left edge changes (`onResize`, kept within dock.ts's bounds).
+export type AgentPlacement =
+	| { kind: "floating" }
+	| {
+			kind: "docked";
+			slot: HTMLElement | null;
+			width: number;
+			onResize: (width: number) => void;
+	  };
+
+const FLOATING: AgentPlacement = { kind: "floating" };
 
 // Whether this computer is a Mac, for the shortcut and the keys its tooltip shows.
 const MAC = isMac(navigator.userAgent);
@@ -31,7 +49,72 @@ const MAC = isMac(navigator.userAgent);
 //   │ the agent    │
 //   └──────────────┘
 //        (↖ Agent)    ← filled while it is open
+//
+// Docked (`placement`), it stands instead in the window's slot at its right, beside the screen,
+// its button where it was.
 export function AgentPanel({
+	source,
+	state,
+	onChange,
+	placement = FLOATING,
+}: {
+	source: AgentSource;
+	state: AgentState;
+	onChange: (state: AgentState) => void;
+	placement?: AgentPlacement;
+}) {
+	const toggle = () => onChange({ ...state, open: !state.open });
+	useShortcut(toggle);
+	return (
+		<>
+			<Launcher open={state.open} onToggle={toggle} />
+			<Placed placement={placement} open={state.open}>
+				<Chat source={source} state={state} onChange={onChange} />
+			</Placed>
+		</>
+	);
+}
+
+// The open agent where `placement` puts it, coming in as it opens and going out as it closes
+// (presence.ts); nothing once it has gone, or docked before the window's slot is there to hold it.
+function Placed({
+	placement,
+	open,
+	children,
+}: {
+	placement: AgentPlacement;
+	open: boolean;
+	children: ReactNode;
+}) {
+	const { presence, onLeft } = usePresence(open);
+	if (presence === "gone") return null;
+	if (placement.kind === "floating") {
+		return (
+			<Column presence={presence} onLeft={onLeft}>
+				{children}
+			</Column>
+		);
+	}
+	if (placement.slot === null) return null;
+	return createPortal(
+		<Docked
+			width={placement.width}
+			onResize={placement.onResize}
+			presence={presence}
+			onLeft={onLeft}
+		>
+			{children}
+		</Docked>,
+		placement.slot,
+	);
+}
+
+// The agent on the screen: open, or leaving, playing its closing animation (out of reach of the
+// keyboard and pointer meanwhile: `inert`).
+type Shown = Exclude<Presence, "gone">;
+
+// The agent itself, its Close button closing it wherever it stands.
+function Chat({
 	source,
 	state,
 	onChange,
@@ -40,13 +123,19 @@ export function AgentPanel({
 	state: AgentState;
 	onChange: (state: AgentState) => void;
 }) {
-	const toggle = () => onChange({ ...state, open: !state.open });
-	useShortcut(toggle);
 	return (
-		<>
-			<Launcher open={state.open} onToggle={toggle} />
-			<Column source={source} state={state} onChange={onChange} />
-		</>
+		<Agent
+			source={source}
+			view={state}
+			onChange={(view) => onChange({ ...view, open: true })}
+			actions={
+				<IconButton
+					label="Close"
+					icon={<X aria-hidden="true" className="size-4" />}
+					onClick={() => onChange({ ...state, open: false })}
+				/>
+			}
+		/>
 	);
 }
 
@@ -71,36 +160,153 @@ function useShortcut(onPress: () => void) {
 // window's panel's: 8px in from the
 // right edge and 36px up, on the top of the 36px strip that holds its button, as the panel's
 // foot is; 26rem wide and 40rem tall, less where the window is smaller (its height less the 36px
-// under it and 8px over it, the panel's own top: 44px = 2.75rem). Nothing while it is closed.
+// under it and 8px over it, the panel's own top: 44px = 2.75rem). It rises into place from its
+// bottom right corner as it opens, and sinks back as it closes (styles.css); with reduced motion,
+// at once.
+const column = cva(
+	"fixed end-2 bottom-9 z-[60] flex h-[min(40rem,calc(100vh-2.75rem))] w-[min(26rem,calc(100vw-1rem))] origin-bottom-right flex-col overflow-hidden rounded-lg border border-hairline bg-canvas-elevated shadow-[0_2px_2px_rgba(0,0,0,0.04),0_16px_32px_-8px_rgba(0,0,0,0.16)] motion-reduce:[animation-duration:1ms]",
+	{ variants: { presence: { open: "animate-agent-rise", leaving: "animate-agent-sink" } } },
+);
+
 function Column({
-	source,
-	state,
-	onChange,
+	presence,
+	onLeft,
+	children,
 }: {
-	source: AgentSource;
-	state: AgentState;
-	onChange: (state: AgentState) => void;
+	presence: Shown;
+	onLeft: (event: AnimationEvent) => void;
+	children: ReactNode;
 }) {
-	if (!state.open) return null;
 	return (
 		<aside
 			{...AGENT_LAYER}
 			aria-label="Xsocial agent"
-			className="fixed end-2 bottom-9 z-[60] flex h-[min(40rem,calc(100vh-2.75rem))] w-[min(26rem,calc(100vw-1rem))] flex-col overflow-hidden rounded-lg border border-hairline bg-canvas-elevated shadow-[0_2px_2px_rgba(0,0,0,0.04),0_16px_32px_-8px_rgba(0,0,0,0.16)]"
+			inert={presence === "leaving"}
+			onAnimationEnd={onLeft}
+			className={column({ presence })}
 		>
-			<Agent
-				source={source}
-				view={state}
-				onChange={(view) => onChange({ ...view, open: true })}
-				actions={
-					<IconButton
-						label="Close"
-						icon={<X aria-hidden="true" className="size-4" />}
-						onClick={() => onChange({ ...state, open: false })}
-					/>
-				}
-			/>
+			{children}
 		</aside>
+	);
+}
+
+// The agent docked, Zed-style: a column of the window's own at its right, as the screen's panel
+// is, its top and foot on the panel's (8px from the window's top, on the strip holding the
+// agent's button, which runs under both), 8px from the window's right edge, `width` pixels wide
+// (kept within dock.ts's bounds for the window as it is), with the handle on its left edge that
+// resizes it. Not over anything: the screen beside it narrows to make room.
+//
+//   ┌ the screen ──────────┐┃┌ the agent ──┐
+//   │                      │┃│             │   ┃ the handle, dragged or keyed (← →)
+//   └──────────────────────┘┃└─────────────┘
+//                                  (↖ Agent)
+//
+// It comes in from the window's right edge as it opens: its slot widens from nothing to its
+// full width, the handle's 8px, the agent's and the 8px right of it (416 → 8 + 416 + 8 = 432px),
+// clipping the agent, held at its width against the slot's right edge, so it slides in rather
+// than squeezes; closing, the slot narrows back to nothing (styles.css). Resizing it changes
+// the width at once, with no animation.
+const slot = cva(
+	"flex shrink-0 justify-end overflow-hidden motion-reduce:[animation-duration:1ms]",
+	{ variants: { presence: { open: "animate-agent-widen", leaving: "animate-agent-narrow" } } },
+);
+
+function Docked({
+	width,
+	onResize,
+	presence,
+	onLeft,
+	children,
+}: {
+	width: number;
+	onResize: (width: number) => void;
+	presence: Shown;
+	onLeft: (event: AnimationEvent) => void;
+	children: ReactNode;
+}) {
+	const shown = widthWithin(width, useWindowWidth());
+	return (
+		<div
+			inert={presence === "leaving"}
+			onAnimationEnd={onLeft}
+			style={{ width: HANDLE + shown + GAP }}
+			className={slot({ presence })}
+		>
+			<Handle width={shown} onResize={onResize} />
+			<aside
+				{...AGENT_LAYER}
+				aria-label="Xsocial agent"
+				style={{ width: shown }}
+				className="mt-2 me-2 flex shrink-0 flex-col overflow-hidden rounded-md border border-hairline bg-canvas-elevated shadow-whisper"
+			>
+				{children}
+			</aside>
+		</div>
+	);
+}
+
+// The docked agent's handle's width (`w-2`) and the gap right of the agent (`me-2`), in pixels.
+const HANDLE = 8;
+const GAP = 8;
+
+// The window's width in pixels, read again as the window is resized, so the docked agent keeps
+// within the bounds a narrower window leaves (60% of it at most).
+function useWindowWidth(): number {
+	return useSyncExternalStore(
+		(changed) => {
+			window.addEventListener("resize", changed);
+			return () => window.removeEventListener("resize", changed);
+		},
+		() => window.innerWidth,
+	);
+}
+
+// The docked agent's left edge, to resize it: dragged, the width follows the pointer
+// (leftwards wider); focused, ← widens and → narrows it a step. 8px to grab, between the screen's
+// panel and the agent, a 1px line in the link's colour showing on hover, focus or while dragged;
+// the pointer a column-resize one throughout the drag, wherever it goes. Each width kept within
+// bounds before it is given (`onResize`).
+function Handle({ width, onResize }: { width: number; onResize: (width: number) => void }) {
+	const resize = (to: number) => onResize(widthWithin(to, window.innerWidth));
+
+	function drag(event: React.PointerEvent<HTMLDivElement>) {
+		event.preventDefault();
+		const from = event.clientX;
+		const was = width;
+		const move = (moved: PointerEvent) => resize(dragged({ was, from, to: moved.clientX }));
+		const stop = () => {
+			window.removeEventListener("pointermove", move);
+			window.removeEventListener("pointerup", stop);
+			document.body.style.removeProperty("cursor");
+		};
+		document.body.style.cursor = "col-resize";
+		window.addEventListener("pointermove", move);
+		window.addEventListener("pointerup", stop);
+	}
+
+	function key(event: React.KeyboardEvent<HTMLDivElement>) {
+		const next = keyed(width, event.key);
+		if (next === null) return;
+		event.preventDefault();
+		resize(next);
+	}
+
+	return (
+		// biome-ignore lint/a11y/useSemanticElements: a focusable separator, as ARIA's window splitter is; <hr> takes no focus.
+		<div
+			role="separator"
+			aria-orientation="vertical"
+			aria-label="Resize the agent"
+			aria-valuenow={width}
+			aria-valuemin={MIN_WIDTH}
+			aria-valuemax={MAX_WIDTH}
+			tabIndex={0}
+			onPointerDown={drag}
+			onKeyDown={key}
+			className="group flex w-2 shrink-0 cursor-col-resize justify-center outline-none"
+		>
+			<span className="mt-2 w-px bg-transparent transition-colors group-hover:bg-link group-focus-visible:bg-link group-active:bg-link" />
+		</div>
 	);
 }
 

@@ -4,9 +4,10 @@
 //! `AppState`; the window's commands (commands/strategy.rs) and the MCP tools (mcp/strategy.rs)
 //! are thin wrappers over them.
 //!
-//! The window saves a strategy whole, from its form; Claude changes one part at a time
-//! ([`StrategyChange`], [`OwnStrategyChange`]), so a tool call cannot drop the parts it did not
-//! mean to touch.
+//! The window saves a strategy whole, from its form; Claude changes one part or one item at a time
+//! ([`StrategyChange`], [`OwnStrategyChange`], drafting.rs), so a tool call cannot drop the parts
+//! it did not mean to touch. Both, the org's and a member's alike, change a strategy's one draft,
+//! publishing it only as a step of its own.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,7 @@ use xsocial_core::strategy::style::Style;
 use xsocial_core::strategy::versions::{Draft, History, Versioned};
 use xsocial_core::strategy::voice::Voice;
 
+use super::drafting::{self, MemberItem, MemberList, OrgItem, OrgList};
 use super::{AppState, Error};
 
 /// The most versions a page holds.
@@ -139,13 +141,63 @@ impl AppState {
         Ok(saved)
     }
 
-    /// Changes the parts of the org's strategy `change` gives (admins only), the rest as it was.
-    pub async fn change_strategy(
+    /// Updates the org's one draft with the parts `change` gives, whole (admins only), the rest
+    /// as it was: what the agent does for a part like voice or style. Never publishes: that is
+    /// its own step, an admin's ([`AppState::publish_strategy`], Publish in the window). The
+    /// draft as saved; `None` when it now matches the latest version, so nothing is left to
+    /// publish.
+    pub async fn update_strategy_draft(
         &self,
         change: StrategyChange,
-    ) -> Result<Versioned<Strategy>, Error> {
-        let current = self.strategy().await?.strategy;
-        self.save_strategy(&change.apply(current)).await
+    ) -> Result<Option<Draft<Strategy>>, Error> {
+        let current = self.drafting().await?;
+        self.save_strategy_draft(&change.apply(current)).await
+    }
+
+    /// Sets one item in the org's draft (admins only, drafting.rs): a text, or a list's item at
+    /// `at`, or added. Refused, with why, for an `at` past the list's end. The draft as saved.
+    pub async fn set_strategy_item(
+        &self,
+        item: OrgItem,
+        at: Option<usize>,
+    ) -> Result<Option<Draft<Strategy>>, Error> {
+        let current = self.drafting().await?;
+        let set = drafting::set_org(current, item, at).map_err(Error)?;
+        self.save_strategy_draft(&set).await
+    }
+
+    /// Removes the item at `at` in `list` from the org's draft (admins only, drafting.rs).
+    /// Refused, with why, for an `at` past the list's end. The draft as saved.
+    pub async fn remove_strategy_item(
+        &self,
+        list: OrgList,
+        at: usize,
+    ) -> Result<Option<Draft<Strategy>>, Error> {
+        let current = self.drafting().await?;
+        let removed = drafting::remove_org(current, list, at).map_err(Error)?;
+        self.save_strategy_draft(&removed).await
+    }
+
+    /// What a change to the org's strategy goes on: its one draft, an admin's or the agent's,
+    /// so every change adds to it; else, with none, the latest version, which the change then
+    /// starts the draft from.
+    async fn drafting(&self) -> Result<Strategy, Error> {
+        match self.strategy_draft().await? {
+            Some(draft) => Ok(draft.strategy),
+            None => Ok(self.strategy().await?.strategy),
+        }
+    }
+
+    /// Publishes what is being edited of the org's strategy (admins only): its next version,
+    /// held to the strategy's limits, which a draft is not, and the draft dropped. Refused when
+    /// nothing is being edited.
+    pub async fn publish_strategy(&self) -> Result<Versioned<Strategy>, Error> {
+        let Some(draft) = self.strategy_draft().await? else {
+            return Err(Error(
+                "Nothing is drafted to publish: draft the strategy first.".into(),
+            ));
+        };
+        self.save_strategy(&draft.strategy).await
     }
 
     /// Up to `limit` (at most [`MAX_VERSIONS_PAGE`]) of the org's strategy's versions, the latest
@@ -157,6 +209,32 @@ impl AppState {
     ) -> Result<History<Strategy>, Error> {
         let limit = limit.clamp(1, MAX_VERSIONS_PAGE);
         self.account.remote()?.strategy_versions(from, limit).await
+    }
+
+    /// Deletes the org's strategy's older version `id` (admins only), the others keeping their
+    /// numbers. Refused, with why, for the current one, and for no version of the org's.
+    pub async fn delete_strategy_version(&self, id: &str) -> Result<(), Error> {
+        let deleted = self.account.remote()?.delete_strategy_version(id).await?;
+        self.deleted_version(deleted)
+    }
+
+    /// Deletes the member's own strategy's older version `id`, as the org's above.
+    pub async fn delete_own_strategy_version(&self, id: &str) -> Result<(), Error> {
+        let deleted = self
+            .account
+            .remote()?
+            .delete_own_strategy_version(id)
+            .await?;
+        self.deleted_version(deleted)
+    }
+
+    /// A version's deletion told to the window; one there was none of, an error saying so.
+    fn deleted_version(&self, deleted: bool) -> Result<(), Error> {
+        if !deleted {
+            return Err(Error("No version of this strategy has that id.".into()));
+        }
+        (self.notify)();
+        Ok(())
     }
 
     /// The member's own strategy, as last saved.
@@ -174,13 +252,60 @@ impl AppState {
         Ok(saved)
     }
 
-    /// Changes the parts of the member's own strategy `change` gives, the rest as it was.
-    pub async fn change_own_strategy(
+    /// Updates the member's one draft of their own strategy with the parts `change` gives, the
+    /// rest as it was, as [`AppState::update_strategy_draft`] does the org's: never publishing
+    /// ([`AppState::publish_own_strategy`], Publish in the window). The draft as saved; `None`
+    /// when it now matches their latest version.
+    pub async fn update_own_strategy_draft(
         &self,
         change: OwnStrategyChange,
-    ) -> Result<Versioned<MemberStrategy>, Error> {
-        let current = self.own_strategy().await?.strategy;
-        self.save_own_strategy(&change.apply(current)).await
+    ) -> Result<Option<Draft<MemberStrategy>>, Error> {
+        let current = self.own_drafting().await?;
+        self.save_own_strategy_draft(&change.apply(current)).await
+    }
+
+    /// Sets one item in the member's own draft (drafting.rs): a text, or a list's item at `at`,
+    /// or added. Refused, with why, for an `at` past the list's end. The draft as saved.
+    pub async fn set_own_strategy_item(
+        &self,
+        item: MemberItem,
+        at: Option<usize>,
+    ) -> Result<Option<Draft<MemberStrategy>>, Error> {
+        let current = self.own_drafting().await?;
+        let set = drafting::set_member(current, item, at).map_err(Error)?;
+        self.save_own_strategy_draft(&set).await
+    }
+
+    /// Removes the item at `at` in `list` from the member's own draft (drafting.rs). Refused,
+    /// with why, for an `at` past the list's end. The draft as saved.
+    pub async fn remove_own_strategy_item(
+        &self,
+        list: MemberList,
+        at: usize,
+    ) -> Result<Option<Draft<MemberStrategy>>, Error> {
+        let current = self.own_drafting().await?;
+        let removed = drafting::remove_member(current, list, at).map_err(Error)?;
+        self.save_own_strategy_draft(&removed).await
+    }
+
+    /// What a change to the member's own strategy goes on: their one draft, else their latest
+    /// version, which the change then starts the draft from.
+    async fn own_drafting(&self) -> Result<MemberStrategy, Error> {
+        match self.own_strategy_draft().await? {
+            Some(draft) => Ok(draft.strategy),
+            None => Ok(self.own_strategy().await?.strategy),
+        }
+    }
+
+    /// Publishes the member's own draft: their next version, held to the strategy's limits, and
+    /// the draft dropped. Refused when nothing is drafted.
+    pub async fn publish_own_strategy(&self) -> Result<Versioned<MemberStrategy>, Error> {
+        let Some(draft) = self.own_strategy_draft().await? else {
+            return Err(Error(
+                "Nothing is drafted to publish: draft your strategy first.".into(),
+            ));
+        };
+        self.save_own_strategy(&draft.strategy).await
     }
 
     /// Up to `limit` of the member's own strategy's versions, the latest first, from `from` on.
@@ -316,7 +441,8 @@ mod tests {
         assert_eq!(changed.role.as_deref(), Some("Head of Payroll Compliance"));
     }
 
-    // The org's strategy and the member's own merge into the brief a text is checked against.
+    // The org's strategy and the member's own, each drafted and then published, merge into the
+    // brief a text is checked against.
     #[tokio::test]
     async fn checks_a_text_against_the_orgs_strategy_and_the_members() {
         let (app, refreshes) = cloud_app().await;
@@ -324,18 +450,20 @@ mod tests {
             avoid: vec![word.to_string()],
             ..Style::default()
         };
-        app.change_strategy(StrategyChange {
+        app.update_strategy_draft(StrategyChange {
             style: Some(avoiding("game-changer")),
             ..StrategyChange::default()
         })
         .await
         .unwrap();
-        app.change_own_strategy(OwnStrategyChange {
+        app.publish_strategy().await.unwrap();
+        app.update_own_strategy_draft(OwnStrategyChange {
             style: Some(avoiding("ninja")),
             ..OwnStrategyChange::default()
         })
         .await
         .unwrap();
+        app.publish_own_strategy().await.unwrap();
 
         let findings = app
             .check_text("A game-changer for every payroll ninja", Task::MemberPost)
@@ -344,7 +472,11 @@ mod tests {
 
         let kinds: Vec<Kind> = findings.iter().map(|finding| finding.kind).collect();
         assert_eq!(kinds, [Kind::AvoidedWord, Kind::AvoidedWord]);
-        assert_eq!(*refreshes.lock().unwrap(), 2, "each save tells the window");
+        assert_eq!(
+            *refreshes.lock().unwrap(),
+            4,
+            "each save tells the window: each draft, and its publishing"
+        );
         let brief = app.brief(Task::OrgPost).await.unwrap();
         assert_eq!(
             brief.style.avoid,

@@ -1,7 +1,7 @@
 //! The strategies (src/strategy.rs; docs/strategy.md), over HTTP on the real build
 //! (packages/testing): the org's, which its admins save and every member reads; each member's
-//! own, which every member reads; every save a version, paged through; the instructions a
-//! member's settings keep in their strategy; and what each refuses.
+//! own, which every member reads; every save a version, paged through, an older one deleted; the
+//! instructions a member's settings keep in their strategy; and what each refuses.
 //!
 //! Each test makes its own people and orgs (packages/testing/src/people.rs), so the tests run at
 //! once without meeting.
@@ -281,6 +281,73 @@ fn drafts_a_strategy_until_it_is_published(test: &Test) {
     );
 }
 
+/// An older version is deleted, the others keeping their numbers, and the next save one more
+/// than the latest; the current one is refused, as are a member deleting the org's and anyone
+/// deleting another's. A member deletes their own older ones.
+fn deletes_an_older_version(test: &Test) {
+    let (jane, omar, org) = jane_and_omar(test);
+    let path = format!("/v1/orgs/{org}/strategy");
+    let ids: Vec<String> = ["First.", "Second.", "Third."]
+        .into_iter()
+        .map(|one_liner| {
+            let saved = test.by(&jane).put(&path, ledgerly(one_liner));
+            saved.body["version"]["id"].as_str().unwrap().to_string()
+        })
+        .collect();
+    let version = |at: usize| format!("{path}/versions/{}", ids[at]);
+
+    assert_eq!(
+        test.by(&omar).delete(&version(1)).status,
+        StatusCode::FORBIDDEN,
+        "admins only"
+    );
+    let current = test.by(&jane).delete(&version(2));
+    assert_eq!(current.status, StatusCode::CONFLICT, "{current:?}");
+    assert_eq!(
+        current.body["error"],
+        "The current version can't be deleted: publish another one first."
+    );
+    let deleted = test.by(&jane).delete(&version(1));
+    assert_eq!(deleted.status, StatusCode::OK, "{deleted:?}");
+    assert_eq!(deleted.body, Value::Null);
+    assert_eq!(
+        test.by(&jane).delete(&version(1)).status,
+        StatusCode::NOT_FOUND,
+        "gone"
+    );
+    assert_eq!(
+        numbers(&test.by(&jane).get(&format!("{path}/versions")).body),
+        [3, 1]
+    );
+    let next = test.by(&jane).put(&path, ledgerly("Fourth."));
+    assert_eq!(next.body["version"]["number"], 4);
+
+    let own = format!("/v1/orgs/{org}/me/strategy");
+    let first = test.by(&omar).put(&own, json!({ "role": "Sales" }));
+    test.by(&omar).put(&own, json!({ "role": "Head of Sales" }));
+    let omars = format!(
+        "{own}/versions/{}",
+        first.body["version"]["id"].as_str().unwrap()
+    );
+    assert_eq!(
+        test.by(&jane).delete(&omars).status,
+        StatusCode::NOT_FOUND,
+        "not hers"
+    );
+    assert_eq!(
+        test.by(&omar)
+            .delete(&format!("{own}/versions/{}", ids[0]))
+            .status,
+        StatusCode::NOT_FOUND,
+        "the org's, through his own"
+    );
+    assert_eq!(test.by(&omar).delete(&omars).status, StatusCode::OK);
+    assert_eq!(
+        numbers(&test.by(&omar).get(&format!("{own}/versions")).body),
+        [2]
+    );
+}
+
 fn main() {
     support::people::run(
         30,
@@ -291,6 +358,7 @@ fn main() {
             keeps_each_members_own_for_every_member_to_read,
             keeps_a_members_instructions_in_their_strategy,
             drafts_a_strategy_until_it_is_published,
+            deletes_an_older_version,
         ],
     );
 }

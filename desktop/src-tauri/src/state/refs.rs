@@ -898,6 +898,7 @@ mod tests {
             }],
             files: &[],
             attachments: &[],
+            compacted: None,
         };
         let message = remote.say(&chat.id, &said).await.unwrap();
         let image_id = message.images.first().unwrap().id.clone();

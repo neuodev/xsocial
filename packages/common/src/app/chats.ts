@@ -102,8 +102,9 @@ export const MessageSchema = z.strictObject({
 	id: z.string(),
 	chatId: z.string(),
 	// `claude`: the agent's answer; `error`: why it could not answer the message before it;
-	// `tool`: a tool it called while answering, whose name is the text.
-	role: z.enum(["user", "claude", "error", "tool"]),
+	// `tool`: a tool it called while answering, whose name is the text; `compaction`: the chat so
+	// far compacted (`/compact`), the text its summary, which the agent goes on from.
+	role: z.enum(["user", "claude", "error", "tool", "compaction"]),
 	text: z.string(),
 	// What the agent gave the tool, any JSON; only for a tool. Shown as it is, never interpreted.
 	toolInput: z.json().nullable(),
@@ -134,6 +135,9 @@ export const MessageSchema = z.strictObject({
 	// posts named in its text (`@[Why we hire slowly](idea:i1)`); on a tool call, what the tool
 	// made or read (the post it drafted). None for any other.
 	attachments: z.array(AttachmentSchema),
+	// For a compaction, how many tokens the chat held before it, and its summary after:
+	// `{ before: 26666, after: 6760 }`; null for any other message.
+	compacted: z.strictObject({ before: z.int(), after: z.int() }).nullable(),
 	createdAt: z.int(),
 });
 

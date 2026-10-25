@@ -1588,6 +1588,10 @@ export const api = {
 		});
 		return { items: page.versions, next: page.next, total: null };
 	},
+	// Deletes an older version of the org's strategy (its admins), or of the member's own; the
+	// current one is refused, with why.
+	deleteStrategyVersion: (id: string) => call(z.null(), "delete_strategy_version", { id }),
+	deleteOwnStrategyVersion: (id: string) => call(z.null(), "delete_own_strategy_version", { id }),
 	// What writing `task` reads, and what a text written for it misses of that.
 	brief: (task: Task) => call(BriefSchema, "brief", { task }),
 	checkText: (check: { text: string; task: Task }) =>

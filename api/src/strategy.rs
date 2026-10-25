@@ -15,6 +15,8 @@
 //! GET /v1/orgs/<org>/members/<id>/strategy  another member's, to read
 //! GET|PUT|DELETE /v1/orgs/<org>/strategy/draft     what the admins are editing of the org's
 //! GET|PUT|DELETE /v1/orgs/<org>/me/strategy/draft  what the member is editing of their own
+//! DELETE /v1/orgs/<org>/strategy/versions/<id>     an older version of the org's (admins)
+//! DELETE /v1/orgs/<org>/me/strategy/versions/<id>  an older version of the member's own
 //! ```
 //!
 //! What is edited is saved as it is typed into the strategy's draft (models/drafts.rs), one a
@@ -112,6 +114,35 @@ pub async fn own_versions(
     let whose = Whose::Member(&entered.user);
     let history: History<MemberStrategy> = history(call, org, whose, request).await?;
     Ok(http::json(200, &history)?)
+}
+
+/// `DELETE /v1/orgs/<org>/strategy/versions/<id>`: deletes an older version of the org's
+/// strategy, for its admins. Answers `null`. A 404 for no version of the org's, a 409 for its
+/// latest (see [`delete_version`]).
+pub async fn delete_org_version(
+    org: &str,
+    version: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    settings::admin(&entered)?;
+    delete_version(call, org, Whose::Org, version).await?;
+    Ok(http::json(200, &serde_json::Value::Null)?)
+}
+
+/// `DELETE /v1/orgs/<org>/me/strategy/versions/<id>`: deletes an older version of the user's own
+/// strategy. Answers `null`. A 404 for no version of theirs, a 409 for their latest.
+pub async fn delete_own_version(
+    org: &str,
+    version: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    let whose = Whose::Member(&entered.user);
+    delete_version(call, org, whose, version).await?;
+    Ok(http::json(200, &serde_json::Value::Null)?)
 }
 
 /// `GET /v1/orgs/<org>/members/<id>/strategy`: another member's strategy, for any member to read
@@ -312,6 +343,38 @@ pub async fn next_version<T: Serialize>(
     }
     let statement = strategies.save(&random::id()?, org, whose, &body, by, call.now)?;
     Ok(Some(statement))
+}
+
+/// Deletes the version `id` of `whose` strategy in `org`, the others keeping their numbers.
+/// Refused for the latest, which is the strategy itself, everything written follows: another is
+/// published first, after which this one may go.
+///
+/// | versions | deleting | answer                    | versions after |
+/// | -------- | -------- | ------------------------- | -------------- |
+/// | 3, 2, 1  | 2        | deleted                   | 3, 1           |
+/// | 3, 2, 1  | 3        | 409, the current one      | 3, 2, 1        |
+/// | 3, 2, 1  | another's | 404                      | 3, 2, 1        |
+async fn delete_version(
+    call: &Call<'_>,
+    org: &str,
+    whose: Whose<'_>,
+    id: &str,
+) -> Result<(), Refusal> {
+    let strategies = call.db.strategies();
+    if !strategies.has(org, whose, id).await? {
+        return Err(Refusal::not_found());
+    }
+    let latest = strategies.latest(org, whose).await?;
+    if latest.is_some_and(|kept| kept.version.id == id) {
+        return Err(Refusal::new(
+            409,
+            "The current version can't be deleted: publish another one first.",
+        ));
+    }
+    call.db
+        .batch(vec![strategies.delete(org, whose, id)?])
+        .await?;
+    Ok(())
 }
 
 /// The page of `whose` strategy's versions in `org` that `request` asks for (`?from=&limit=`).

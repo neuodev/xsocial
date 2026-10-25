@@ -25,6 +25,7 @@ mod content;
 mod email;
 mod engagements;
 mod events;
+mod health;
 mod http;
 mod imports;
 mod insights;
@@ -164,6 +165,7 @@ async fn answer(
     call: &Call<'_>,
 ) -> std::result::Result<Response, Refusal> {
     match route {
+        Route::Health => health::answer(call).await,
         Route::LookUpInvitation => accounts::lookup(request, call).await,
         Route::CreateAccount => accounts::create(request, call).await,
         Route::SignIn => accounts::sign_in(request, call).await,
@@ -428,6 +430,12 @@ async fn answer(
         }
         Route::SetOwnStrategy(org) => strategy::set_own(org, request, call).await,
         Route::OwnStrategyVersions(org) => strategy::own_versions(org, request, call).await,
+        Route::DeleteOrgStrategyVersion { org, version } => {
+            strategy::delete_org_version(org, version, request, call).await
+        }
+        Route::DeleteOwnStrategyVersion { org, version } => {
+            strategy::delete_own_version(org, version, request, call).await
+        }
         Route::MemberStrategy { org, member } => strategy::member(org, member, request, call).await,
 
         Route::Analytics { org, view } => match view {

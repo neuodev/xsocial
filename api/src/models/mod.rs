@@ -20,6 +20,7 @@ pub mod invitations;
 pub mod knowledge;
 pub mod leads;
 pub mod members;
+pub mod migrations;
 pub mod notes;
 pub mod orgs;
 pub mod owners;
@@ -160,6 +161,10 @@ impl Db {
 
     pub fn members(&self) -> members::Members<'_> {
         members::Members { db: self }
+    }
+
+    pub fn migrations(&self) -> migrations::Migrations<'_> {
+        migrations::Migrations { db: self }
     }
 
     pub fn notes(&self) -> notes::Notes<'_> {

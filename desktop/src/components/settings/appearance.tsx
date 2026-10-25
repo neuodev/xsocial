@@ -11,7 +11,7 @@ const LABELS: Record<Theme, string> = {
 	dark: "Dark",
 };
 
-// How the window looks, as the Interface group: its theme, and the size of its text, each a row
+// How the window looks, as the Interface group: its theme and the size of its text, each a row
 // with its pills on the right. Each choice applies at once and holds for the next launch.
 //
 //   Interface

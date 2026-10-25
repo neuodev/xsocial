@@ -18,6 +18,10 @@ pub enum Role {
     Error,
     /// A tool the agent called while answering; its text is the tool's name.
     Tool,
+    /// The chat so far, compacted at the user's asking (`/compact`): its text is the summary the
+    /// agent goes on from, which it then remembers in place of the messages before; how many
+    /// tokens it held before and after is its [`Compacted`].
+    Compaction,
 }
 
 text_enum!(Role {
@@ -25,7 +29,18 @@ text_enum!(Role {
     Claude => "claude",
     Error => "error",
     Tool => "tool",
+    Compaction => "compaction",
 });
+
+/// How much of the agent's context a compaction freed: the tokens the chat held before it, and
+/// what its summary holds after. In JSON: `{ "before": 26666, "after": 6760 }`, shown as
+/// "26.7k → 6.8k tokens".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Compacted {
+    pub before: u32,
+    pub after: u32,
+}
 
 /// Where a tool call stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

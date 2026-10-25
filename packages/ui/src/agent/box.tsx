@@ -41,7 +41,7 @@ import { Skeleton } from "@/skeleton";
 //   │ in my voice|                                     │
 //   └──────────────────────────────────────────────────┘
 //
-// - Enter sends (`onSubmit`); Shift+Enter starts a new line.
+// - Enter or ⌘Enter (Ctrl+Enter elsewhere) sends (`onSubmit`); Shift+Enter starts a new line.
 // - "@" at the start of the text or after a space opens a menu of what can be referenced
 //   (`find`: the org's ideas, posts, leads, … and the page beside the extension's panel),
 //   searched as one types; Enter, Tab or a click puts the one highlighted in as a chip, ↑ ↓
@@ -50,8 +50,8 @@ import { Skeleton } from "@/skeleton";
 // - A kind's name first ("@leads jane", choices.ts) searches in that kind alone, shown at the
 //   menu's top; picking a kind from the menu writes its name; Backspace with nothing typed after
 //   the name takes the name out, searching everywhere again.
-// - Pasted files go to `onFiles`, which holds them (the composer: images above the text, other
-//   files as chips in it, `insertReferences`); dropped ones are left to what holds the box.
+// - Pasted files go to `onFiles`, which holds them (the composer: each, images too, a chip in
+//   the text, `insertReferences`); dropped ones are left to what holds the box.
 //
 // The editor, made once, for what holds the box to draw (`MessageText`), to put chips in at the
 // caret (`insertReferences`) and to empty once a message is sent (`clearText`). It starts with
@@ -132,6 +132,26 @@ export function clearText(editor: Editor | null) {
 	editor.commands.setContent(docOf(""));
 }
 
+// Puts `written`, a message that couldn't be sent, back in the box, its chips as they were,
+// before whatever was typed since (on a new line), the caret at the end; gives the box's text
+// now, for what holds it to keep.
+//
+//   written "Hi @[A](idea:i1)", nothing typed since → "Hi @[A](idea:i1)"
+//   written "Hi @[A](idea:i1)", typed "and more"     → "Hi @[A](idea:i1)\nand more"
+export function restoreText(editor: Editor | null, written: string): string {
+	if (editor === null) return written;
+	const typed = textOf(editor.getJSON());
+	const text = joined(written, typed);
+	editor.commands.setContent(docOf(text));
+	editor.commands.focus("end");
+	return text;
+}
+
+function joined(written: string, typed: string): string {
+	if (typed.trim() === "") return written;
+	return `${written}\n${typed}`;
+}
+
 // StarterKit with all but plain text turned off: paragraphs, line breaks (Shift+Enter), undo.
 const PLAIN = {
 	blockquote: false,
@@ -188,13 +208,15 @@ const ReferenceNode = Node.create({
 	},
 });
 
-// A reference node as its chip; nothing for one missing what it needs (none should be).
-function ReferenceView({ node }: NodeViewProps) {
+// A reference node as its chip, highlighted while the caret selects it (`selected`: arrowed onto,
+// or the first Backspace before it, which the second then takes off); nothing for one missing
+// what it needs (none should be).
+function ReferenceView({ node, selected }: NodeViewProps) {
 	const reference = referenceOf(node.attrs);
 	if (reference === null) return null;
 	return (
 		<NodeViewWrapper as="span">
-			<ReferenceChip reference={reference} />
+			<ReferenceChip reference={reference} selected={selected} />
 		</NodeViewWrapper>
 	);
 }
@@ -202,10 +224,12 @@ function ReferenceView({ node }: NodeViewProps) {
 // Which boxes' "@" menu shows something to pick now, so their Enter picks rather than sends.
 const CHOOSING = new WeakMap<Editor, boolean>();
 
-// Enter sends, unless the "@" menu shows something to pick, which Enter then picks
-// (`ReferenceMenu`); with nothing found, Enter still sends. Keys go to the extensions in
-// priority order, the highest first; 1000 puts it plainly before Tiptap's own Enter (its core
-// keymap's, at the default 100, which starts a new paragraph), whatever order they are listed in.
+// Enter sends, and so does ⌘Enter (Ctrl+Enter elsewhere), as in Slack or Linear, unless the "@"
+// menu shows something to pick, which Enter then picks (`ReferenceMenu`); with nothing found,
+// Enter still sends. Keys go to the extensions in priority order, the highest first; 1000 puts
+// it plainly before Tiptap's own (its core keymap's Enter, which starts a new paragraph, and its
+// hard break's ⌘Enter, a line break WebKit draws with a second caret below the first), whatever
+// order they are listed in. Shift+Enter is left to Tiptap: a new line.
 const SendOnEnter = Extension.create<{ onSubmit: () => void }>({
 	name: "sendOnEnter",
 	priority: 1000,
@@ -215,13 +239,12 @@ const SendOnEnter = Extension.create<{ onSubmit: () => void }>({
 	},
 
 	addKeyboardShortcuts() {
-		return {
-			Enter: () => {
-				if (CHOOSING.get(this.editor) === true) return false;
-				this.options.onSubmit();
-				return true;
-			},
+		const send = () => {
+			if (CHOOSING.get(this.editor) === true) return false;
+			this.options.onSubmit();
+			return true;
 		};
+		return { Enter: send, "Mod-Enter": send };
 	},
 });
 

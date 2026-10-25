@@ -7,8 +7,11 @@
 //! is written for the user ("The email or password is incorrect."); a 401 is
 //! [`Refused::SignedOut`], so the account (account.rs) knows to forget its session. Nothing
 //! here keeps state: the token is handed in by the account, which keeps it in the vault.
+//!
+//! Every refusal is also recorded in the app's log (logs.rs, [`noted`]): the route, how long it
+//! took, and for one that never got an answer, its whole cause ("operation timed out").
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::{Method, StatusCode};
 use serde::de::DeserializeOwned;
@@ -18,6 +21,7 @@ use serde_json::{Value, json};
 use xsocial_core::imports::{Settings, Table};
 
 use crate::channel;
+use crate::logs::{self, Level};
 
 /// How long a call may take before it fails: well over a sign-in's hashing, short enough that a
 /// window waiting on it doesn't hang.
@@ -532,11 +536,14 @@ impl Cloud {
         token: &str,
         body: Option<Value>,
     ) -> Result<Option<T>, Refused> {
-        let (status, text) = self.call(method, path, Some(token), body, TIMEOUT).await?;
+        let started = Instant::now();
+        let (status, text) = self
+            .call(method.clone(), path, Some(token), body, TIMEOUT)
+            .await?;
         if status == StatusCode::NO_CONTENT {
             return Ok(None);
         }
-        read(status, &text).map(Some)
+        noted(&method, path, started, read(status, &text)).map(Some)
     }
 
     /// Calls `method path` signed in with `token`, for a route that answers nothing (204).
@@ -560,6 +567,19 @@ impl Cloud {
         mime: &str,
         bytes: Vec<u8>,
     ) -> Result<T, Refused> {
+        let started = Instant::now();
+        let answer = self.try_upload(path, token, mime, bytes).await;
+        noted(&Method::POST, path, started, answer)
+    }
+
+    /// [`Cloud::upload`], its refusal not yet noted.
+    async fn try_upload<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        token: &str,
+        mime: &str,
+        bytes: Vec<u8>,
+    ) -> Result<T, Refused> {
         let request = self
             .http
             .post(format!("{}{path}", self.base))
@@ -567,12 +587,17 @@ impl Cloud {
             .bearer_auth(token)
             .header(reqwest::header::CONTENT_TYPE, mime)
             .body(bytes);
-        let response = request.send().await.map_err(unreachable)?;
-        let status = response.status();
-        let text = response
-            .text()
+        let response = request
+            .send()
             .await
-            .map_err(|error| unavailable(format!("the server's answer was cut short ({error})")))?;
+            .map_err(|error| unreachable(cause_of(error)))?;
+        let status = response.status();
+        let text = response.text().await.map_err(|error| {
+            unavailable(format!(
+                "the server's answer was cut short ({})",
+                cause_of(error)
+            ))
+        })?;
         if status.is_client_error() || status.is_server_error() {
             return Err(refused(status, &text));
         }
@@ -587,6 +612,18 @@ impl Cloud {
         token: &str,
         range: Option<&str>,
     ) -> Result<Fetched, Refused> {
+        let started = Instant::now();
+        let answer = self.try_file(path, token, range).await;
+        noted(&Method::GET, path, started, answer)
+    }
+
+    /// [`Cloud::file`], its refusal not yet noted.
+    async fn try_file(
+        &self,
+        path: &str,
+        token: &str,
+        range: Option<&str>,
+    ) -> Result<Fetched, Refused> {
         let mut request = self
             .http
             .get(format!("{}{path}", self.base))
@@ -595,7 +632,10 @@ impl Cloud {
         if let Some(range) = range {
             request = request.header(reqwest::header::RANGE, range);
         }
-        let response = request.send().await.map_err(unreachable)?;
+        let response = request
+            .send()
+            .await
+            .map_err(|error| unreachable(cause_of(error)))?;
         let status = response.status();
         let header = |name: reqwest::header::HeaderName| {
             response
@@ -606,10 +646,9 @@ impl Cloud {
         };
         let mime = header(reqwest::header::CONTENT_TYPE);
         let content_range = header(reqwest::header::CONTENT_RANGE);
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|error| unavailable(format!("the file was cut short ({error})")))?;
+        let bytes = response.bytes().await.map_err(|error| {
+            unavailable(format!("the file was cut short ({})", cause_of(error)))
+        })?;
         if status.is_client_error() || status.is_server_error() {
             return Err(refused(status, &String::from_utf8_lossy(&bytes)));
         }
@@ -630,8 +669,11 @@ impl Cloud {
         token: Option<&str>,
         body: Option<Value>,
     ) -> Result<T, Refused> {
-        let (status, text) = self.call(method, path, token, body, TIMEOUT).await?;
-        read(status, &text)
+        let started = Instant::now();
+        let (status, text) = self
+            .call(method.clone(), path, token, body, TIMEOUT)
+            .await?;
+        noted(&method, path, started, read(status, &text))
     }
 
     /// Calls a route that answers nothing (204) when done.
@@ -690,8 +732,24 @@ impl Cloud {
     }
 
     /// The status and body of `method path`, given up on after `timeout`; a refusal for a 4xx or
-    /// 5xx.
+    /// 5xx, noted in the log with how long it took.
     async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        token: Option<&str>,
+        body: Option<Value>,
+        timeout: Duration,
+    ) -> Result<(StatusCode, String), Refused> {
+        let started = Instant::now();
+        let answer = self
+            .exchange(method.clone(), path, token, body, timeout)
+            .await;
+        noted(&method, path, started, answer)
+    }
+
+    /// [`Cloud::call`], its refusal not yet noted.
+    async fn exchange(
         &self,
         method: Method,
         path: &str,
@@ -709,12 +767,17 @@ impl Cloud {
         if let Some(body) = body {
             request = request.json(&body);
         }
-        let response = request.send().await.map_err(unreachable)?;
-        let status = response.status();
-        let text = response
-            .text()
+        let response = request
+            .send()
             .await
-            .map_err(|error| unavailable(format!("the server's answer was cut short ({error})")))?;
+            .map_err(|error| unreachable(cause_of(error)))?;
+        let status = response.status();
+        let text = response.text().await.map_err(|error| {
+            unavailable(format!(
+                "the server's answer was cut short ({})",
+                cause_of(error)
+            ))
+        })?;
         if status.is_client_error() || status.is_server_error() {
             return Err(refused(status, &text));
         }
@@ -760,6 +823,47 @@ fn refused(status: StatusCode, text: &str) -> Refused {
 
 fn unavailable(message: String) -> Refused {
     Refused::Unavailable(message)
+}
+
+/// Why `error` happened, every cause in turn (logs.rs, `cause`), without its URL, which the log
+/// keeps as the route and a toast has no room for: "error decoding response body: operation
+/// timed out", where the error alone says "error decoding response body for url (https://…)".
+fn cause_of(error: reqwest::Error) -> String {
+    logs::cause(&error.without_url())
+}
+
+/// Records `answer`'s refusal, if it is one, in the app's log (logs.rs), with the route and how
+/// long it took since `started`, and gives `answer` back as it was. How bad: an unavailable API
+/// is an error, any other refusal a warning (the API said no), a sign-out the least.
+///
+/// ```text
+/// GET /v1/orgs/c5fb…/tags, 20,004 ms, cut short →
+/// {"level":"error","event":"api-failed","message":"the server's answer was cut short (…)",
+///  "context":{"method":"GET","path":"/v1/orgs/c5fb…/tags","ms":20004,"refused":"unavailable"}}
+/// ```
+fn noted<T>(
+    method: &Method,
+    path: &str,
+    started: Instant,
+    answer: Result<T, Refused>,
+) -> Result<T, Refused> {
+    if let Err(refused) = &answer {
+        let (level, kind) = match refused {
+            Refused::Unavailable(_) => (Level::Error, "unavailable"),
+            Refused::Said(_) => (Level::Warn, "said"),
+            Refused::NotFound(_) => (Level::Warn, "not-found"),
+            Refused::Conflict(_) => (Level::Warn, "conflict"),
+            Refused::SignedOut(_) => (Level::Info, "signed-out"),
+        };
+        let context = json!({
+            "method": method.as_str(),
+            "path": path,
+            "ms": started.elapsed().as_millis(),
+            "refused": kind,
+        });
+        logs::record(level, "api-failed", refused.message(), context);
+    }
+    answer
 }
 
 /// The server could not be reached at all, for `error`: what went wrong first, then the cause

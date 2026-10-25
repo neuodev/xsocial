@@ -67,6 +67,21 @@ pub async fn own_strategy_versions(
         .await
 }
 
+/// Deletes an older version of the org's strategy, from its history (admins only).
+#[tauri::command]
+pub async fn delete_strategy_version(state: State<'_, Arc<AppState>>, id: String) -> Result<()> {
+    state.delete_strategy_version(&id).await
+}
+
+/// Deletes an older version of the member's own strategy, from its history.
+#[tauri::command]
+pub async fn delete_own_strategy_version(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+) -> Result<()> {
+    state.delete_own_strategy_version(&id).await
+}
+
 /// What the admins are editing of the org's strategy, or none, for the form to start from.
 #[tauri::command]
 pub async fn strategy_draft(state: State<'_, Arc<AppState>>) -> Result<Option<Draft<Strategy>>> {

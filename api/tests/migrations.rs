@@ -1544,6 +1544,29 @@ fn keeps_a_tool_calls_fields_to_tool_messages_and_a_page_whole() {
         .unwrap();
     assert_eq!(none, "[]");
 
+    // A compaction (0032): its summary as its text, with the tokens before and after; only it.
+    let compaction = |id: &str, role: &str, before: Option<i64>, after: Option<i64>| {
+        db.execute(
+            "INSERT INTO messages (id, org_id, chat_id, role, text, tokens_before, tokens_after,
+                                   created_at)
+             VALUES (?1, 'acme', 'c', ?2, 'The chat so far.', ?3, ?4, 1)",
+            params![id, role, before, after],
+        )
+    };
+    assert!(compaction("11", "compaction", Some(26_666), Some(6_760)).is_ok());
+    assert!(
+        compaction("12", "compaction", None, Some(6_760)).is_err(),
+        "no tokens before"
+    );
+    assert!(
+        compaction("13", "claude", Some(1), Some(1)).is_err(),
+        "an answer's no compaction"
+    );
+    assert!(
+        compaction("14", "compaction", Some(-1), Some(1)).is_err(),
+        "no negative tokens"
+    );
+
     // A file sent with a message: a name with no folder in it, a type, 1 byte to 10 MB, one per
     // place in its message.
     let file = |id: &str, position: i64, name: &str, bytes: i64| {

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::cloud::segment;
 use crate::images::Sent;
 use crate::models::chats::Chat;
-use crate::models::messages::{Attachment, Message, PageRef, Role, ToolStatus};
+use crate::models::messages::{Attachment, Compacted, Message, PageRef, Role, ToolStatus};
 use crate::remote::Remote;
 use crate::state::Error;
 use crate::uploads::FileToSend;
@@ -45,6 +45,8 @@ pub struct Said<'a> {
     pub files: &'a [FileToSend],
     /// What it references, each as it stands now, kept with it.
     pub attachments: &'a [Attachment],
+    /// For a compaction (its text the summary): the tokens before and after; none for any other.
+    pub compacted: Option<Compacted>,
 }
 
 /// How a tool call ended.
@@ -110,6 +112,7 @@ impl Remote {
             "images": said.images,
             "files": said.files,
             "attachments": said.attachments,
+            "compacted": said.compacted,
         });
         self.post(&format!("/chats/{}/messages", segment(id)), body)
             .await
