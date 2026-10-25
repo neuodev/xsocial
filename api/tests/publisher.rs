@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 use support::Answer;
 use support::people::{As, Person, Test, text};
+use support::publora::LIMITED_FOR;
 
 /// How long a test waits for the org's object to send what fell due.
 const SENT_WITHIN: Duration = Duration::from_secs(15);
@@ -219,7 +220,7 @@ fn posts_now_as_the_members_connection(test: &Test) {
 /// What Publora refuses fails its schedule with why, in words to act on; retried once the
 /// cause is fixed, it is due at once, and the org's object sends it on its own.
 fn sends_a_retried_part_as_it_falls_due(test: &Test) {
-    let refused_key = "refuse-429";
+    let refused_key = "refuse-500";
     let (jane, org, post, _) = set_up(test, refused_key);
 
     let refused = test.by(&jane).schedule(
@@ -229,10 +230,11 @@ fn sends_a_retried_part_as_it_falls_due(test: &Test) {
         json!({ "reaction": "celebrate", "repost": false, "comment": null }),
     );
     assert_eq!(refused.status, StatusCode::BAD_GATEWAY, "{refused:?}");
-    assert_eq!(
-        refused.error(),
-        "Could not publish it: LinkedIn is limiting this account's comments, likes and reposts \
-         for now (429): retry later."
+    assert!(
+        refused
+            .error()
+            .starts_with("Could not publish it: Publora answered 500"),
+        "{refused:?}"
     );
     let schedules = test
         .by(&jane)
@@ -264,6 +266,94 @@ fn sends_a_retried_part_as_it_falls_due(test: &Test) {
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].body["reactionType"], "PRAISE");
 }
+
+/// When LinkedIn limits the account (429, asking to wait two hours), nothing fails: the part
+/// goes back in the queue, and the member's whole queue, a reply scheduled before it too, is
+/// re-timed from the end of the pause, in order, its gaps doubled (20 minutes at least). While
+/// paused, nothing more reaches Publora: "Post now" is answered with when it goes instead.
+fn queues_what_linkedin_limits_after_the_pause(test: &Test) {
+    let key = "refuse-429";
+    let (jane, org, post, comment) = set_up(test, key);
+    let before = now();
+    let replied = test.by(&jane).schedule(
+        &org,
+        &comment,
+        "",
+        json!({ "reaction": null, "repost": false, "comment": "Thanks!" }),
+    );
+    assert_eq!(replied.status, StatusCode::OK, "{replied:?}");
+
+    let limited = test.by(&jane).schedule(
+        &org,
+        &post,
+        "?now=true",
+        json!({ "reaction": "celebrate", "repost": false, "comment": null }),
+    );
+    let again = test.by(&jane).schedule(
+        &org,
+        &post,
+        "?now=true",
+        json!({ "reaction": null, "repost": true, "comment": null }),
+    );
+
+    assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS, "{limited:?}");
+    assert!(
+        limited
+            .error()
+            .starts_with("LinkedIn is limiting your account for now: it is queued, to go out from"),
+        "{limited:?}"
+    );
+    assert_eq!(again.status, StatusCode::TOO_MANY_REQUESTS, "{again:?}");
+    // The queue, soonest first, all of it waiting until after the pause: the like, the reply,
+    // and the repost asked for at once (due then, so first once the pause is over).
+    let queue = test.by(&jane).get(&format!("/v1/orgs/{org}/schedules"));
+    let due: Vec<(String, String, i64)> = queue.body["schedules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|schedule| {
+            (
+                text(&schedule["part"]),
+                text(&schedule["status"]),
+                schedule["dueAt"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    let mut parts: Vec<(&str, &str)> = due
+        .iter()
+        .map(|(part, status, _)| (part.as_str(), status.as_str()))
+        .collect();
+    parts.sort_unstable();
+    assert_eq!(
+        parts,
+        [
+            ("comment", "scheduled"),
+            ("reaction", "scheduled"),
+            ("repost", "scheduled")
+        ]
+    );
+    let times: Vec<i64> = due.iter().map(|(_, _, at)| *at).collect();
+    assert!(times[0] >= before + LIMITED_FOR * 1000, "{times:?}");
+    assert!(
+        times
+            .windows(2)
+            .all(|pair| pair[1] - pair[0] >= 20 * MINUTE),
+        "{times:?}"
+    );
+    // Only the one try reached Publora.
+    thread::sleep(Duration::from_secs(2));
+    assert_eq!(test.api.publora.sent_with(key).len(), 1);
+}
+
+/// The time now, in milliseconds, as the API reads it, give or take the call.
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+}
+
+const MINUTE: i64 = 60 * 1000;
 
 /// Until the org has a Publora key and the member a connection, nothing goes out: "Post now" is
 /// refused, and what is scheduled waits. The connections to choose from are the org's
@@ -375,6 +465,7 @@ fn main() {
         &tests![
             posts_now_as_the_members_connection,
             sends_a_retried_part_as_it_falls_due,
+            queues_what_linkedin_limits_after_the_pause,
             waits_until_publishing_is_set_up,
             posts_now_through_the_mocked_publora,
         ],

@@ -27,6 +27,7 @@ use xsocial_core::publications::{
 };
 use xsocial_core::publora::{
     Connection, Connections, Created, KEY_HEADER, Reshared, Target, reaction_type, refusal,
+    retry_after as publora_retry_after,
 };
 
 use crate::mock;
@@ -55,8 +56,13 @@ struct Live {
 pub enum Error {
     /// The request never got an answer: no network, DNS, TLS, a dropped connection.
     Network(String),
-    /// Publora (or LinkedIn, through it) answered with an error status.
-    Status { code: u16, body: String },
+    /// Publora (or LinkedIn, through it) answered with an error status: its code, its body, and
+    /// its `Retry-After` header, if any, as it came.
+    Status {
+        code: u16,
+        body: String,
+        retry_after: Option<String>,
+    },
 }
 
 impl fmt::Display for Error {
@@ -64,7 +70,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Network(error) => write!(f, "could not reach Publora: {error}"),
-            Self::Status { code, body } => f.write_str(&refusal(*code, body)),
+            Self::Status { code, body, .. } => f.write_str(&refusal(*code, body)),
         }
     }
 }
@@ -82,7 +88,21 @@ impl Error {
     pub fn for_posts(&self) -> String {
         match self {
             Self::Network(error) => format!("could not reach Publora: {error}"),
-            Self::Status { code, body } => posts_refusal(*code, body),
+            Self::Status { code, body, .. } => posts_refusal(*code, body),
+        }
+    }
+
+    /// How long LinkedIn asks the account to wait, when it limited it (429): in milliseconds,
+    /// as its answer says (`xsocial_core::publora::retry_after`), `Some(None)` when it says not;
+    /// `None` for any other error. `{"retryAfter":3600}` → `Some(Some(3_600_000))`.
+    pub fn limited(&self) -> Option<Option<i64>> {
+        match self {
+            Self::Status {
+                code: 429,
+                body,
+                retry_after,
+            } => Some(publora_retry_after(body, retry_after.as_deref())),
+            _ => None,
         }
     }
 
@@ -94,7 +114,7 @@ impl Error {
     /// Whether Publora refused because the org's plan has no analytics: a Starter key, answered
     /// 403 `ANALYTICS_PLAN_REQUIRED` for any statistics.
     pub fn is_plan_without_analytics(&self) -> bool {
-        matches!(self, Self::Status { code: 403, body } if body.contains("ANALYTICS_PLAN_REQUIRED"))
+        matches!(self, Self::Status { code: 403, body, .. } if body.contains("ANALYTICS_PLAN_REQUIRED"))
     }
 
     /// Whether Publora refused the org's key itself (401): nothing about one post, to say as
@@ -564,13 +584,24 @@ async fn put_bytes(url: &str, mime: &str, bytes: Vec<u8>) -> Result<(), Error> {
         .with_headers(headers)
         .with_body(Some(body.into()));
     let request = Request::new_with_init(url, &init)?;
-    let mut response = Fetch::Request(request).send().await?;
+    let response = Fetch::Request(request).send().await?;
+    refused(response).await.map(|_| ())
+}
+
+/// `response`, when its status is a success (2xx); else what it refused with, as
+/// `Error::Status`: its code, its body as text, and its `Retry-After` header.
+async fn refused(mut response: worker::Response) -> Result<worker::Response, Error> {
     let code = response.status_code();
-    if !(200..300).contains(&code) {
-        let body = response.text().await.unwrap_or_default();
-        return Err(Error::Status { code, body });
+    if (200..300).contains(&code) {
+        return Ok(response);
     }
-    Ok(())
+    let retry_after = response.headers().get("Retry-After").ok().flatten();
+    let body = response.text().await.unwrap_or_default();
+    Err(Error::Status {
+        code,
+        body,
+        retry_after,
+    })
 }
 
 impl Live {
@@ -592,12 +623,8 @@ impl Live {
             .with_headers(headers)
             .with_body(body.map(|body| JsValue::from_str(&body.to_string())));
         let request = Request::new_with_init(&format!("{}/{path}", self.url), &init)?;
-        let mut response = Fetch::Request(request).send().await?;
-        let code = response.status_code();
-        if !(200..300).contains(&code) {
-            let body = response.text().await.unwrap_or_default();
-            return Err(Error::Status { code, body });
-        }
-        Ok(response.json().await?)
+        let response = Fetch::Request(request).send().await?;
+        let mut answered = refused(response).await?;
+        Ok(answered.json().await?)
     }
 }

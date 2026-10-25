@@ -131,6 +131,7 @@ fn applies_every_migration_to_an_empty_database() {
         "usage",
         "researches",
         "schedules",
+        "paces",
         "imports",
         "import_tables",
         "import_ids",
@@ -2593,4 +2594,37 @@ fn keeps_what_a_skill_says_of_itself_and_its_archive_within_limits() {
     db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
         .unwrap();
     assert_eq!(count(&db, "skills"), 0);
+}
+
+// --- paces ---------------------------------------------------------------------------------
+
+#[test]
+fn keeps_one_pace_a_member_within_its_bounds_and_drops_it_as_they_leave() {
+    let db = with_jane_at_acme();
+    let keep = |member: &str, stretch: i64, ceiling: Option<i64>, set_at: Option<i64>| {
+        db.execute(
+            "INSERT INTO paces (org_id, member_id, stretch, ceiling, ceiling_set_at,
+                                paused_until, strikes, clean, updated_at)
+             VALUES ('acme', ?1, ?2, ?3, ?4, 5, 1, 0, 1)",
+            params![member, stretch, ceiling, set_at],
+        )
+    };
+
+    assert!(keep("jane", 99, None, None).is_err(), "gaps under the base");
+    assert!(keep("jane", 801, None, None).is_err(), "gaps over ×8");
+    assert!(
+        keep("jane", 200, Some(0), Some(1)).is_err(),
+        "a ceiling of none"
+    );
+    assert!(
+        keep("jane", 200, Some(16), None).is_err(),
+        "a ceiling with no when"
+    );
+    assert!(keep("john", 200, None, None).is_err(), "not a member");
+    keep("jane", 200, Some(16), Some(1)).unwrap();
+    assert!(keep("jane", 400, None, None).is_err(), "one a member");
+
+    db.execute("DELETE FROM members WHERE user_id = 'jane'", [])
+        .unwrap();
+    assert_eq!(count(&db, "paces"), 0);
 }

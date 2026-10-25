@@ -553,6 +553,97 @@ impl Schedules<'_> {
         Ok(changes(&result)? == 1)
     }
 
+    /// Puts `org`'s claimed schedule `id` back in the queue at `now`, waiting again, as LinkedIn
+    /// limited its account rather than refused it (the publisher then re-times the queue); false
+    /// when it was not being sent.
+    pub async fn unclaim(&self, org: &str, id: &str, now: i64) -> worker::Result<bool> {
+        let result = self
+            .db
+            .statement(
+                "UPDATE schedules SET status = 'scheduled', updated_at = ?3
+                 WHERE org_id = ?1 AND id = ?2 AND status = 'sending'",
+                &[D1Type::Text(org), D1Type::Text(id), ms(now)],
+            )?
+            .run()
+            .await?;
+        Ok(changes(&result)? == 1)
+    }
+
+    /// When the publisher made `member`'s engagements in `org` through Publora since `since`,
+    /// the oldest first: what LinkedIn counts toward the account's limits, which their pace's
+    /// ceiling caps (`xsocial_core::limits`). What they made by hand is not counted.
+    pub async fn sent_since(
+        &self,
+        org: &str,
+        member: &str,
+        since: i64,
+    ) -> worker::Result<Vec<i64>> {
+        #[derive(Deserialize)]
+        struct Sent {
+            at: i64,
+        }
+        let sent: Vec<Sent> = self
+            .db
+            .statement(
+                "SELECT made_at AS at FROM engagements
+                 WHERE org_id = ?1 AND member_id = ?2 AND source = 'schedule' AND made_at > ?3
+                 ORDER BY made_at",
+                &[D1Type::Text(org), D1Type::Text(member), ms(since)],
+            )?
+            .all()
+            .await?
+            .results()?;
+        Ok(sent.into_iter().map(|sent| sent.at).collect())
+    }
+
+    /// `member`'s schedules in `org` waiting to go out, in the order they go: soonest due first,
+    /// then the earliest made, as `(id, due_at)`. What a limit re-times.
+    pub async fn waiting(&self, org: &str, member: &str) -> worker::Result<Vec<(String, i64)>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Waiting {
+            id: String,
+            due_at: i64,
+        }
+        let waiting: Vec<Waiting> = self
+            .db
+            .statement(
+                "SELECT id, due_at AS dueAt FROM schedules
+                 WHERE org_id = ?1 AND member_id = ?2 AND status = 'scheduled'
+                 ORDER BY due_at, created_at, id",
+                &[D1Type::Text(org), D1Type::Text(member)],
+            )?
+            .all()
+            .await?
+            .results()?;
+        Ok(waiting
+            .into_iter()
+            .map(|waiting| (waiting.id, waiting.due_at))
+            .collect())
+    }
+
+    /// Moves each of `org`'s schedules in `moves`, `(id, due_at)`, still waiting, to be due then,
+    /// at `now`: one statement, however long the queue (a free plan's Worker makes at most 50
+    /// queries a run). For the caller's batch: a limit re-times the whole queue at once.
+    /// `[("s1", 1792000000000), ("s2", 1792001200000)]` is bound as that JSON array, which
+    /// json_each reads as rows, `$[0]` the id and `$[1]` when it is due.
+    pub fn move_all(
+        &self,
+        org: &str,
+        moves: &[(String, i64)],
+        now: i64,
+    ) -> worker::Result<D1PreparedStatement> {
+        self.db.statement(
+            "UPDATE schedules
+             SET due_at = (SELECT json_extract(value, '$[1]') FROM json_each(?2)
+                           WHERE json_extract(value, '$[0]') = schedules.id),
+                 updated_at = ?3
+             WHERE org_id = ?1 AND status = 'scheduled'
+               AND id IN (SELECT json_extract(value, '$[0]') FROM json_each(?2))",
+            &[D1Type::Text(org), D1Type::Text(&json(moves)?), ms(now)],
+        )
+    }
+
     /// Records `org`'s claimed schedule `id` failed at `now`, with why; false when it was not
     /// being sent.
     pub async fn fail(&self, org: &str, id: &str, error: &str, now: i64) -> worker::Result<bool> {

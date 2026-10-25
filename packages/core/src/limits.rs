@@ -14,7 +14,7 @@
 //! The rules are pure: the time, the sends and the randomness come in as values, so each case
 //! below is a test. The API keeps each member's [`Pace`] and applies it (src/publisher.rs).
 
-use crate::pacing::{MAX_GAP, MIN_GAP};
+use crate::pacing::{Gaps, MAX_GAP, MIN_GAP};
 
 const MINUTE: i64 = 60 * 1000;
 const HOUR: i64 = 60 * MINUTE;
@@ -72,13 +72,6 @@ pub struct Ceiling {
     pub set_at: i64,
 }
 
-/// The shortest and longest gap between two parts, in milliseconds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Gaps {
-    pub min: i64,
-    pub max: i64,
-}
-
 impl Default for Pace {
     /// The pace before any limit: the base gaps, no ceiling, not paused.
     fn default() -> Self {
@@ -105,8 +98,7 @@ impl Pace {
     /// One gap, from the shortest (`random` 0) to the longest (1), clamped into that range: at
     /// 200, 0.5 → 20 + (40 − 20) × 0.5 = 30 minutes.
     pub fn gap(&self, random: f64) -> i64 {
-        let Gaps { min, max } = self.gaps();
-        min + ((max - min) as f64 * random.clamp(0.0, 1.0)).round() as i64
+        self.gaps().draw(random)
     }
 
     /// The most it may send in the 24 hours up to `at`: the ceiling, plus one for each whole day
