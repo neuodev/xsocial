@@ -236,7 +236,9 @@ section! {
             each saved once (get_knowledge lists all of it). Change them when asked:
             set_instructions, add_knowledge_folder, add_knowledge_file, add_link, refresh_link,
             and the remove_ tools. Rewriting the instructions replaces them, so start from the
-            current ones.
+            current ones. You can read only those folders and the app's own: a read refused
+            outside them can't be granted, so never ask for permission; offer to add the file's
+            folder (add_knowledge_folder) or tell them to upload the file.
         ",
     }
 }
