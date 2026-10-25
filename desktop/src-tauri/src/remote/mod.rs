@@ -49,7 +49,6 @@ pub struct Remote {
 
 impl Remote {
     /// The org's id.
-    #[cfg(test)]
     pub fn org(&self) -> &str {
         &self.org
     }

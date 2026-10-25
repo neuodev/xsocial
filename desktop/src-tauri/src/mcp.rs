@@ -63,7 +63,7 @@ use crate::state::{
 use crate::updates::Update;
 use crate::uploads::FileToSend;
 use crate::{channel, ipc, knowledge};
-use xsocial_core::channels::Channel;
+use xsocial_core::channels::{Channel, Owner};
 use xsocial_core::publora::Connection as Linkedin;
 
 /// What the instructions tell Claude about the app, sent when a client connects.
@@ -784,6 +784,16 @@ pub struct Viewers {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Channels {
     pub channels: Vec<Channel>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChannelOwnerArgs {
+    /// The channel, by its `platformId` from list_channels: "linkedin-Tz9W5i6ZYG".
+    pub channel: String,
+    /// Whose it is: `{ "kind": "org" }` (the org's own page), `{ "kind": "member", "memberId":
+    /// "…" }` (a member's own account, a user id from list_org_members), or null for nobody's.
+    pub owner: Option<Owner>,
 }
 
 /// Activities as the review shows them: those waiting for the user's review, as review returns
@@ -2037,11 +2047,25 @@ impl Server {
     }
 
     #[tool(
-        description = "Lists the org's channels: the social accounts connected to its Publora account (LinkedIn profiles and pages, X, Threads, Bluesky, …), which its own posts go out on, read from Publora now. Each has its `platform`, its Publora `platformId` (\"linkedin-Tz9W5i6ZYG\"), its name, username, picture and profile link, and `connectionStatus` as Publora gives it (`reconnect_required` when the user must connect it again on app.publora.com). Needs the org's Publora key saved."
+        description = "Lists the org's channels: the social accounts connected to its Publora account (LinkedIn profiles and pages, X, Threads, Bluesky, …), which its own posts go out on, read from Publora now. Each has its `platform`, its Publora `platformId` (\"linkedin-Tz9W5i6ZYG\"), its name, username, picture and profile link, `connectionStatus` as Publora gives it (`reconnect_required` when the user must connect it again on app.publora.com), and its `owner`: `{ kind: org }` for the org's own page (posts there are the org's), `{ kind: member, memberId }` for a member's own account (posts there are that member's, in their voice), or null when nobody said. Needs the org's Publora key saved."
     )]
     async fn list_channels(&self) -> Result<Json<Channels>, String> {
         let channels = self.state.channels().await.map_err(message)?;
         Ok(Json(Channels { channels }))
+    }
+
+    #[tool(
+        description = "Says whose a channel is (by its platformId from list_channels): the org's (`{ kind: org }`, its own page) or a member's (`{ kind: member, memberId }`, their own account, a user id from list_org_members), or nobody's (null). An admin sets any; a member only takes a channel nobody has as their own, or lets theirs go. Returns the channel, with its owner. Only when the user says whose it is."
+    )]
+    async fn set_channel_owner(
+        &self,
+        Parameters(args): Parameters<ChannelOwnerArgs>,
+    ) -> Result<Json<Channel>, String> {
+        self.state
+            .set_channel_owner(&args.channel, args.owner.as_ref())
+            .await
+            .map(Json)
+            .map_err(message)
     }
 
     #[tool(
@@ -2902,6 +2926,7 @@ mod tests {
             "set_collect_comments",
             "set_mock_publora",
             "list_channels",
+            "set_channel_owner",
             "list_ideas",
             "get_idea",
             "add_idea",

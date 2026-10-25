@@ -19,7 +19,7 @@ import {
 	type ToReview,
 	ToReviewSchema,
 } from "@xsocial/common";
-import type { FileToSend } from "@xsocial/ui";
+import type { AttachmentRef, FileToSend } from "@xsocial/ui";
 import { z } from "zod";
 
 import { channelFor } from "@/channel";
@@ -309,7 +309,7 @@ export type Desktop = {
 		chatId: string;
 		text: string;
 		proposalId: string | null;
-		attachments: { kind: "idea" | "publication"; id: string }[];
+		attachments: AttachmentRef[];
 		page: Page | null;
 		images: MessageImage[];
 		files: FileToSend[];

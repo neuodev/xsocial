@@ -1,4 +1,5 @@
 import type { JSONContent } from "@tiptap/react";
+import { REFERABLE_KINDS } from "@xsocial/common";
 
 import type { AttachmentRef } from "@/agent/source";
 
@@ -75,13 +76,17 @@ export function referencesOf(text: string): Reference[] {
 	);
 }
 
-// The ideas and posts a text references, for the app to read and keep with the message.
+// What a text references for the app to read and keep with the message, as it stands then: the
+// ideas, posts, leads, library files, channels, members, settings and parts of the strategy (not
+// the page, which is a mention, nor a file, sent with the message itself).
 //
-//   "@[A](idea:i1) on @[Jane Doe](page:page)" → { idea, i1 }
+//   "@[A](idea:i1) on @[Jane Doe](page:page)"      → { idea, i1 }
+//   "@[Voice › Tone](strategy:voice.tone)"         → { strategy, voice.tone }
 export function attachmentsOf(text: string): AttachmentRef[] {
 	return referencesOf(text).flatMap(({ kind, id }) => {
-		if (kind === "idea" || kind === "publication") return [{ kind, id }];
-		return [];
+		const known = REFERABLE_KINDS.find((referable) => referable === kind);
+		if (known === undefined) return [];
+		return [{ kind: known, id }];
 	});
 }
 

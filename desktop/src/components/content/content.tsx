@@ -22,7 +22,9 @@ import type { ContentPage } from "@/components/navigation";
 //   Channels  the accounts connected to the org's Publora, which its posts go out on, a list
 //             across the panel, by platform
 //   Strategy  the org's strategy and the user's own, everything is written to, a column of cards
-export function Content({ page }: { page: ContentPage }) {
+//
+// `org` is the org this device works in (null while it is unknown), whose members own channels.
+export function Content({ page, org }: { page: ContentPage; org: string | null }) {
 	if (page === "ideas") return <Ideas />;
 	if (page === "drafts") return <Drafts />;
 	if (page === "scheduled") return <Scheduled />;
@@ -30,5 +32,5 @@ export function Content({ page }: { page: ContentPage }) {
 	if (page === "insights") return <Insights />;
 	if (page === "refs") return <Refs />;
 	if (page === "strategy") return <StrategyPage />;
-	return <Channels />;
+	return <Channels org={org} />;
 }

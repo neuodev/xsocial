@@ -1,12 +1,35 @@
-import { type Referable, safeAsync } from "@xsocial/common";
+import { type Referable, type ReferableKind, safeAsync } from "@xsocial/common";
 
 import type { Reference } from "@/agent/reference";
 import type { Mention } from "@/agent/source";
 
 // The "@" menu's sections, in its order: the page beside the extension's panel, then the org's
-// ideas and posts.
-export const SECTIONS = ["This tab", "Ideas", "Posts"] as const;
+// ideas and posts, then (once a word is typed) its leads, library files, channels, members, the
+// user's settings and the strategy.
+export const SECTIONS = [
+	"This tab",
+	"Ideas",
+	"Posts",
+	"Leads",
+	"Library",
+	"Channels",
+	"Members",
+	"Settings",
+	"Strategy",
+] as const;
 export type Section = (typeof SECTIONS)[number];
+
+// The section each kind the app finds sits in.
+const SECTION_OF: Record<ReferableKind, Section> = {
+	idea: "Ideas",
+	publication: "Posts",
+	lead: "Leads",
+	asset: "Library",
+	channel: "Channels",
+	member: "Members",
+	setting: "Settings",
+	strategy: "Strategy",
+};
 
 // One thing the "@" menu offers: the reference its chip will be, a line saying more beside it
 // (an idea's tags, a post's status), and its section.
@@ -57,14 +80,15 @@ function pageTitle(mention: Mention): string {
 	return mention.detail;
 }
 
-// An idea or a post found, as the menu offers it.
+// Something the app found, as the menu offers it, in its kind's section.
 //
-//   { idea, i1, "Why we hire slowly", "Hiring" } → Ideas: "Why we hire slowly", "Hiring"
+//   { idea, i1, "Why we hire slowly", "Hiring" }  → Ideas: "Why we hire slowly", "Hiring"
+//   { lead, l1, "Jane Doe", "Founder at Acme" }   → Leads: "Jane Doe", "Founder at Acme"
 export function foundChoice(found: Referable): Choice {
 	return {
 		reference: { kind: found.kind, id: found.id, title: found.title },
 		detail: found.detail,
-		section: found.kind === "idea" ? "Ideas" : "Posts",
+		section: SECTION_OF[found.kind],
 	};
 }
 

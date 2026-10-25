@@ -3,7 +3,8 @@
 //! answer's `Channel` is packages/core's, as the API writes it.
 
 use serde::Deserialize;
-use xsocial_core::channels::Channel;
+use serde_json::json;
+use xsocial_core::channels::{Channel, Owner};
 use xsocial_core::metrics::ChannelStats;
 
 use crate::cloud::segment;
@@ -21,6 +22,19 @@ impl Remote {
     pub async fn channels(&self) -> Result<Vec<Channel>, Error> {
         let list: Channels = self.get("/channels").await?;
         Ok(list.channels)
+    }
+
+    /// Makes `owner` whose the channel `channel` is (the org, or a member of it), or nobody's for
+    /// `None`; the channel, with its owner. An admin sets any; a member only takes a channel
+    /// nobody has as their own, or lets theirs go: the API refuses the rest (403), as it does a
+    /// member not of the org (400).
+    pub async fn set_channel_owner(
+        &self,
+        channel: &str,
+        owner: Option<&Owner>,
+    ) -> Result<Channel, Error> {
+        let path = format!("/channels/{}/owner", segment(channel));
+        self.put(&path, json!({ "owner": owner })).await
     }
 
     /// The channel `channel`'s followers, and on LinkedIn how all its posts did together, read

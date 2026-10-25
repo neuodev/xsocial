@@ -58,6 +58,21 @@ describe("what @ offers", () => {
 		expect(reported).toEqual(["The API could not be reached."]);
 	});
 
+	it("offers a lead, a library file, a setting and a part of the strategy in their sections", () => {
+		const found: Referable[] = [
+			{ kind: "lead", id: "l1", title: "Jane Doe", detail: "Founder at Acme" },
+			{ kind: "asset", id: "a1", title: "team.png", detail: "content" },
+			{ kind: "setting", id: "instructions", title: "My instructions", detail: "Setting" },
+			{ kind: "strategy", id: "voice.tone", title: "Voice › Tone", detail: "Strategy" },
+		];
+		expect(found.map((one) => foundChoice(one).section)).toEqual([
+			"Leads",
+			"Library",
+			"Settings",
+			"Strategy",
+		]);
+	});
+
 	it("groups the choices by section, each keeping its place in the list", () => {
 		const choices = [foundChoice(idea), foundChoice(post), foundChoice({ ...idea, id: "i2" })];
 		expect(

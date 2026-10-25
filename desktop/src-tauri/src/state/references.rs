@@ -62,14 +62,19 @@ impl AppState {
     /// query, the board's first ideas and the latest posts.
     pub async fn search_references(&self, query: &str) -> Result<Vec<Found>, Error> {
         let remote = self.account.remote()?;
-        let (ideas, recent) = tokio::try_join!(found_ideas(&remote, query), self.recent_posts())?;
+        let (ideas, recent, others) = tokio::try_join!(
+            found_ideas(&remote, query),
+            self.recent_posts(),
+            self.found_others(query)
+        )?;
         let posts = recent
             .posts
             .iter()
             .filter(|post| holds(&post.content, query))
             .take(FOUND_EACH)
             .map(post_found);
-        Ok(ideas.into_iter().chain(posts).collect())
+        // Then the leads, library files, channels, members, settings and strategy (referable.rs).
+        Ok(ideas.into_iter().chain(posts).chain(others).collect())
     }
 
     // The org's latest posts: those read under a minute ago, else read again now. The lock is

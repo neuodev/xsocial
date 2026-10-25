@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 
 import { pageOf } from "@/showing";
 
+type Post = Extract<Attachment, { kind: "publication" }>;
+
 // A post's snapshot, where it stood `status`.
-function post(status: Extract<Attachment, { kind: "publication" }>["status"]): Attachment {
+function post(status: Post["status"]): Post {
 	return {
 		kind: "publication",
 		id: "g1",
@@ -21,7 +23,13 @@ function post(status: Extract<Attachment, { kind: "publication" }>["status"]): A
 
 describe("where a card opens", () => {
 	it("opens an idea on the board", () => {
-		const idea: Attachment = { kind: "idea", id: "i1", body: "Hi", tags: [], takenAt: 1 };
+		const idea: Extract<Attachment, { kind: "idea" }> = {
+			kind: "idea",
+			id: "i1",
+			body: "Hi",
+			tags: [],
+			takenAt: 1,
+		};
 		expect(pageOf(idea)).toBe("ideas");
 	});
 

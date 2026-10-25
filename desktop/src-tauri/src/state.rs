@@ -8,6 +8,7 @@ pub mod assets;
 pub mod content;
 pub mod metrics;
 pub mod publications;
+pub mod referable;
 pub mod references;
 pub mod refs;
 pub mod strategy;
@@ -76,7 +77,7 @@ use crate::updates::{self, Update, Updates};
 use crate::writer::Writer;
 use crate::{channel, schedule};
 use crate::{priority, profile};
-use xsocial_core::channels::Channel;
+use xsocial_core::channels::{Channel, Owner};
 use xsocial_core::messages::{AttachmentKind, MAX_ATTACHMENTS};
 use xsocial_core::publora::Connection;
 
@@ -1563,6 +1564,24 @@ impl AppState {
         self.account.remote()?.channels().await
     }
 
+    /// Makes `owner` whose the channel is: the org (its pages; posts there are the org's,
+    /// org-post) or a member (their own account; posts there are theirs, member-post, in their
+    /// voice), or nobody's for `None`. An admin sets any; a member only takes a channel nobody
+    /// has as their own, or lets theirs go. The channel, with its owner; the window is told.
+    pub async fn set_channel_owner(
+        &self,
+        channel: &str,
+        owner: Option<&Owner>,
+    ) -> Result<Channel, Error> {
+        let changed = self
+            .account
+            .remote()?
+            .set_channel_owner(channel, owner)
+            .await?;
+        (self.notify)();
+        Ok(changed)
+    }
+
     /// Chooses the LinkedIn account to comment as, by its id in Publora ("linkedin-Tz9W5i6ZYG"),
     /// after checking with Publora that the saved key has it. Queued comments that are due go
     /// out from then on.
@@ -2504,6 +2523,12 @@ impl AppState {
                 })?;
                 Ok(Attachment::publication(&publication, now))
             }
+            // Anything else as its snapshot (state/references.rs).
+            kind => {
+                let snapshot = self.referenced(kind, &wanted.id, now).await?;
+                Attachment::snapshot(kind, snapshot)
+                    .ok_or_else(|| Error(format!("{} has a shape of its own", kind.as_str())))
+            }
         }
     }
 
@@ -2613,6 +2638,20 @@ fn attachment_context(attachment: &Attachment) -> Result<String, Error> {
             "The post I referenced as publication:{}, as it stands now:",
             post.id
         ),
+        // A lead, a file of the library, a channel, a member, a setting, the strategy: "The
+        // strategy I referenced as strategy:voice.tone, as it stands now:".
+        Attachment::Lead(snapshot)
+        | Attachment::Asset(snapshot)
+        | Attachment::Channel(snapshot)
+        | Attachment::Member(snapshot)
+        | Attachment::Setting(snapshot)
+        | Attachment::Strategy(snapshot) => {
+            let kind = attachment.kind().as_str();
+            format!(
+                "The {kind} I referenced as {kind}:{}, as it stands now:",
+                snapshot.id
+            )
+        }
     };
     let json = serde_json::to_string_pretty(attachment)
         .map_err(|error| Error(format!("could not describe what you referenced: {error}")))?;

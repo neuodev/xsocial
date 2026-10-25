@@ -1457,6 +1457,11 @@ export const api = {
 	assignLeads: (leads: { ids: string[]; owner: string }) => call(z.int(), "assign_leads", leads),
 	// The posts saved as refs from the extension's panel, the latest saved first.
 	channels: () => call(z.array(ChannelSchema), "channels"),
+	// Makes `owner` whose the channel is (the org, or a member), or nobody's for null; the
+	// channel, with its owner. An admin sets any; a member only takes one nobody has, or lets
+	// theirs go.
+	setChannelOwner: (owning: { channel: string; owner: Owner | null }) =>
+		call(ChannelSchema, "set_channel_owner", owning),
 	// A page of ideas in a board's order, for `usePages`.
 	ideas: async (filter: IdeaFilter, from: string | null) => {
 		const page = await call(IdeaPageSchema, "ideas", { filter, from });
