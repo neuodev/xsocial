@@ -1,6 +1,6 @@
 [package]
 name = "xsocial-api"
-version = "0.1.0"
+version = "1.0.0"
 description = "xsocial's API, its backend, run as a Cloudflare Worker"
 edition = "2024"
 publish = false
