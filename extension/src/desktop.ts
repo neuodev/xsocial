@@ -15,6 +15,7 @@ import {
 	type ProposalCard,
 	ProposalCardSchema,
 	type Referable,
+	type ReferableKind,
 	ReferableSchema,
 	type ToReview,
 	ToReviewSchema,
@@ -318,9 +319,9 @@ export type Desktop = {
 	// 1 MB Chrome takes from the app in one message, as the app keeps each under 700 KB.
 	messageImage: (imageId: string) => Promise<MessageImage>;
 	deleteChat: (chatId: string) => Promise<boolean>;
-	// What "@" offers in the message box for what was typed after it: the org's ideas and posts
-	// holding its words, at most 5 of each, ideas first.
-	searchReferences: (query: string) => Promise<Referable[]>;
+	// What "@" offers in the message box for what was typed after it: what holds its words, of
+	// `kind` only, or of every kind for null.
+	searchReferences: (search: { query: string; kind: ReferableKind | null }) => Promise<Referable[]>;
 };
 
 // Opens the connection and returns the app's actions. A failure to connect, or the app going
@@ -435,8 +436,8 @@ export function connect(): Desktop {
 			MessageImageSchema.parse(await call("get_message_image", { imageId })),
 		deleteChat: async (chatId) =>
 			DeletedSchema.parse(await call("delete_chat", { chatId })).deleted,
-		searchReferences: async (query) =>
-			ReferablesSchema.parse(await call("search_references", { query })).found,
+		searchReferences: async (search) =>
+			ReferablesSchema.parse(await call("search_references", search)).found,
 	};
 
 	async function addLeads(people: Seen[]): Promise<Added> {

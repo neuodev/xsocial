@@ -7,6 +7,7 @@ import {
 	Node,
 	type NodeViewProps,
 	NodeViewWrapper,
+	type Range,
 	ReactNodeViewRenderer,
 	ReactRenderer,
 	useEditor,
@@ -17,7 +18,7 @@ import { cx } from "class-variance-authority";
 import { useEffect, useRef } from "react";
 
 import { iconOf, ReferenceChip } from "@/agent/chip";
-import { type Choice, sectionsOf } from "@/agent/choices";
+import { type Choice, keyOf, type Scope, scopeText, sectionsOf, typedOf } from "@/agent/choices";
 import { docOf, type Reference, referenceOf, textOf } from "@/agent/reference";
 import { useLatest } from "@/latest";
 
@@ -32,9 +33,13 @@ import { useLatest } from "@/latest";
 //
 // - Enter sends (`onSubmit`); Shift+Enter starts a new line.
 // - "@" at the start of the text or after a space opens a menu of what can be referenced
-//   (`find`: the org's ideas and posts, and the page beside the extension's panel), searched as
-//   one types; Enter, Tab or a click puts the one highlighted in as a chip, ↑ ↓ move, Escape
-//   closes it, leaving what was typed. A chip is one piece: Backspace after it takes it out whole.
+//   (`find`: the org's ideas, posts, leads, … and the page beside the extension's panel),
+//   searched as one types; Enter, Tab or a click puts the one highlighted in as a chip, ↑ ↓
+//   move, Escape closes it, leaving what was typed. A chip is one piece: Backspace after it takes
+//   it out whole.
+// - A kind's name first ("@leads jane", choices.ts) searches in that kind alone, shown at the
+//   menu's top; picking a kind from the menu writes its name; Backspace with nothing typed after
+//   the name takes the name out, searching everywhere again.
 // - Pasted files go to `onFiles`, which holds them (the composer: images above the text, other
 //   files as chips in it, `insertReferences`); dropped ones are left to what holds the box.
 //
@@ -215,10 +220,12 @@ type MenuOptions = { find: (query: string) => Promise<Choice[]> };
 
 // The "@" menu: what can be referenced for what follows the "@", spaces and all ("@why we
 // hire"), asked for once typing pauses (150ms); the one picked goes in as a chip, a space after
-// it, in place of the "@" and what was typed.
+// it, in place of the "@" and what was typed. A kind picked to search in (`pick`) is written
+// instead, and the menu stays open on it.
 //
 //   "Draft from @why we|" → menu: Ideas · Why we hire slowly → Enter →
 //   "Draft from [💡 Why we hire slowly] |"
+//   "@lea|" → menu: Search in · Leads → Enter → "@leads |" → menu: the first leads
 const ReferenceMenu = Extension.create<MenuOptions>({
 	name: "referenceMenu",
 	// Before SendOnEnter, so its Enter picks while the menu shows something.
@@ -242,20 +249,50 @@ const ReferenceMenu = Extension.create<MenuOptions>({
 				placement: "top-start",
 				floatingUi: { strategy: "fixed" },
 				items: ({ query }) => find(query),
-				command: ({ editor, range, props: choice }) =>
-					editor
-						.chain()
-						.focus()
-						.insertContentAt(range, [
-							{ type: "reference", attrs: { ...choice.reference } },
-							{ type: "text", text: " " },
-						])
-						.run(),
+				command: ({ editor, range, props: choice }) => pick(editor, range, choice),
 				render: renderMenu,
 			}),
 		];
 	},
 });
+
+// Puts the choice picked in place of the "@" and what was typed (`range`): a reference as its
+// chip and a space; a kind to search in as "@", its name and a space, for the menu to go on in.
+//
+//   "@why we" + Why we hire slowly → "[💡 Why we hire slowly] "
+//   "@lea" + Leads                 → "@leads "
+function pick(editor: Editor, range: Range, choice: Choice) {
+	if (choice.kind === "scope") {
+		editor
+			.chain()
+			.focus()
+			.insertContentAt(range, `@${scopeText(choice.scope)}`)
+			.run();
+		return;
+	}
+	editor
+		.chain()
+		.focus()
+		.insertContentAt(range, [
+			{ type: "reference", attrs: { ...choice.reference } },
+			{ type: "text", text: " " },
+		])
+		.run();
+}
+
+// Backspace right after a kind's name ("@leads |"), nothing typed after it: takes the name out,
+// leaving the "@", to search everywhere again. False for any other Backspace, the text's.
+//
+//   "@leads |" → "@|"; "@leads j|" → the text's Backspace: "@leads |"
+function leaveScope(shown: SuggestionProps<Choice, Choice>): boolean {
+	const { scope, words } = typedOf(shown.query);
+	if (scope === null || words !== "") return false;
+	shown.editor
+		.chain()
+		.deleteRange({ from: shown.range.from + 1, to: shown.range.to })
+		.run();
+	return true;
+}
 
 // The suggestion plugin's renderer: the menu as a React component inside the editor (so a press
 // on it counts as inside whatever holds the box), which one is highlighted kept here, as ↑, ↓
@@ -269,6 +306,7 @@ function renderMenu() {
 	function propsOf(suggested: SuggestionProps<Choice, Choice>): MenuProps {
 		return {
 			choices: suggested.items,
+			scope: typedOf(suggested.query).scope,
 			highlighted,
 			onPick: suggested.command,
 			onHighlight: (at) => {
@@ -292,13 +330,15 @@ function renderMenu() {
 	}
 
 	// ↑ and ↓ move round the list; Enter and Tab pick; Escape closes the menu only, not what holds
-	// the box (the agent's panel). Any other key is the text's.
+	// the box (the agent's panel); Backspace right after a kind's name takes it out
+	// (`leaveScope`). Any other key is the text's.
 	function steer(event: KeyboardEvent): boolean {
 		if (shown === null) return false;
 		if (event.key === "Escape") {
 			event.stopPropagation();
 			return true;
 		}
+		if (event.key === "Backspace") return leaveScope(shown);
 		const count = shown.items.length;
 		if (count === 0) return false;
 		if (event.key === "ArrowDown") highlighted = (highlighted + 1) % count;
@@ -341,28 +381,46 @@ function renderMenu() {
 
 type MenuProps = {
 	choices: Choice[];
+	// The kind searched in alone ("@leads jane"); null searching everywhere.
+	scope: Scope | null;
 	highlighted: number;
 	onPick: (choice: Choice) => void;
 	onHighlight: (at: number) => void;
 };
 
-// The menu over the caret, Linear-style: its sections (This tab, Ideas, Posts), each a quiet
-// heading over its rows; nothing while nothing is found.
+const MENU =
+	"flex max-h-80 w-80 flex-col overflow-y-auto rounded-md border border-hairline bg-canvas-elevated p-1 shadow-[0_2px_2px_rgba(0,0,0,0.04),0_8px_16px_-4px_rgba(0,0,0,0.16)]";
+
+// The menu over the caret, Linear-style: its sections (Search in, This tab, Ideas, Posts, …),
+// each a quiet heading over its rows; nothing while nothing is found. Searching in one kind, that
+// kind at its top instead, and what was found of it under it, or that nothing was.
 //
-//   ┌──────────────────────────────────────┐
-//   │ Ideas                                │
-//   │ 💡 Why we hire slowly        Hiring  │   ← highlighted
-//   │ Posts                                │
-//   │ ✎  Hiring is a team sport.   Draft   │
+//   ┌──────────────────────────────────────┐      ┌──────────────────────────────────────┐
+//   │ Ideas                                │      │ [👤 Leads]                           │
+//   │ 💡 Why we hire slowly        Hiring  │      │ 👤 Jane Doe       Founder at Acme    │
+//   │ Posts                                │      │ 👤 Jane Roe       Head of People     │
+//   │ ✎  Hiring is a team sport.   Draft   │      └──────────────────────────────────────┘
+//   │ Search in                            │
+//   │ 👤 Leads                     @leads  │
 //   └──────────────────────────────────────┘
-function ChoiceMenu({ choices, highlighted, onPick, onHighlight }: MenuProps) {
+function ChoiceMenu({ choices, scope, highlighted, onPick, onHighlight }: MenuProps) {
+	if (scope !== null) {
+		return (
+			<div role="listbox" aria-label={`Reference: ${scope.section}`} className={MENU}>
+				<ScopeLabel scope={scope} />
+				<NothingFound choices={choices} />
+				<Rows
+					choices={choices}
+					highlighted={highlighted}
+					onPick={onPick}
+					onHighlight={onHighlight}
+				/>
+			</div>
+		);
+	}
 	if (choices.length === 0) return null;
 	return (
-		<div
-			role="listbox"
-			aria-label="Reference"
-			className="flex max-h-80 w-80 flex-col overflow-y-auto rounded-md border border-hairline bg-canvas-elevated p-1 shadow-[0_2px_2px_rgba(0,0,0,0.04),0_8px_16px_-4px_rgba(0,0,0,0.16)]"
-		>
+		<div role="listbox" aria-label="Reference" className={MENU}>
 			{sectionsOf(choices).map((grouped) => (
 				<div key={grouped.section} className="flex flex-col">
 					<div aria-hidden="true" className="px-2 pt-2 pb-1 text-body-sm text-faint">
@@ -370,7 +428,7 @@ function ChoiceMenu({ choices, highlighted, onPick, onHighlight }: MenuProps) {
 					</div>
 					{grouped.entries.map(({ choice, at }) => (
 						<ChoiceRow
-							key={`${choice.reference.kind}:${choice.reference.id}`}
+							key={keyOf(choice)}
 							choice={choice}
 							highlighted={at === highlighted}
 							onPick={onPick}
@@ -383,8 +441,41 @@ function ChoiceMenu({ choices, highlighted, onPick, onHighlight }: MenuProps) {
 	);
 }
 
-// One choice: its kind's icon, its title, and what says more of it at the end. Pressing it keeps
-// the caret in the box, so the chip lands where the "@" was; the pointer over it highlights it.
+// The rows of what was found in one kind, under its label, without section headings.
+function Rows({ choices, highlighted, onPick, onHighlight }: Omit<MenuProps, "scope">) {
+	return choices.map((choice, at) => (
+		<ChoiceRow
+			key={keyOf(choice)}
+			choice={choice}
+			highlighted={at === highlighted}
+			onPick={onPick}
+			onHighlight={() => onHighlight(at)}
+		/>
+	));
+}
+
+// The kind searched in, as a quiet chip at the menu's top: its icon and its name.
+function ScopeLabel({ scope }: { scope: Scope }) {
+	const Icon = iconOf(scope.kind);
+	return (
+		<div className="px-1 pt-1 pb-1.5">
+			<span className="inline-flex h-6 items-center gap-1.5 rounded-sm bg-hairline-soft px-2 text-body-sm text-ink">
+				<Icon aria-hidden="true" className="size-3.5 text-mute" />
+				{scope.section}
+			</span>
+		</div>
+	);
+}
+
+// Searching in one kind, that nothing of it holds what was typed.
+function NothingFound({ choices }: { choices: Choice[] }) {
+	if (choices.length > 0) return null;
+	return <div className="px-2 py-1.5 text-body-sm text-faint">Nothing found</div>;
+}
+
+// One choice: its kind's icon, its title, and what says more of it at the end (a kind to search
+// in: the name that searches in it, "@leads"). Pressing it keeps the caret in the box, so the
+// chip lands where the "@" was; the pointer over it highlights it.
 function ChoiceRow({
 	choice,
 	highlighted,
@@ -400,7 +491,8 @@ function ChoiceRow({
 	useEffect(() => {
 		if (highlighted) row.current?.scrollIntoView({ block: "nearest" });
 	}, [highlighted]);
-	const Icon = iconOf(choice.reference.kind);
+	const shown = shownOf(choice);
+	const Icon = iconOf(shown.kind);
 	return (
 		<button
 			ref={row}
@@ -419,10 +511,25 @@ function ChoiceRow({
 				aria-hidden="true"
 				className={cx("size-4 shrink-0", highlighted ? "text-ink" : "text-mute")}
 			/>
-			<Title title={choice.reference.title} />
-			<Detail detail={choice.detail} />
+			<Title title={shown.title} />
+			<Detail detail={shown.detail} />
 		</button>
 	);
+}
+
+// What a choice's row shows: its icon's kind, its title, and what says more of it.
+//
+//   Why we hire slowly (idea, Hiring) → idea, "Why we hire slowly", "Hiring"
+//   Leads to search in               → lead, "Leads", "@leads"
+function shownOf(choice: Choice): { kind: string; title: string; detail: string | null } {
+	if (choice.kind === "scope") {
+		return {
+			kind: choice.scope.kind,
+			title: choice.scope.section,
+			detail: `@${scopeText(choice.scope).trim()}`,
+		};
+	}
+	return { kind: choice.reference.kind, title: choice.reference.title, detail: choice.detail };
 }
 
 // A choice's title, read in its own direction (an Arabic one right to left, `bdi`) but laid at

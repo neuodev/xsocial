@@ -26,6 +26,7 @@ import {
 	ProposalSchema,
 	type ProposalStatus,
 	type Reaction,
+	type ReferableKind,
 	ReferableSchema,
 	type RefKind,
 	RefSchema,
@@ -1778,10 +1779,10 @@ export const api = {
 	// An image sent with a message, by the id its message lists, for the chat to show.
 	messageImage: (id: string) => call(MessageImageSchema, "message_image", { id }),
 	deleteChat: (id: string) => call(z.boolean(), "delete_chat", { id }),
-	// What "@" offers in the message box for what was typed after it: the ideas and posts holding
-	// its words, at most 5 of each, ideas first.
-	searchReferences: (query: string) =>
-		call(z.array(ReferableSchema), "search_references", { query }),
+	// What "@" offers in the message box for what was typed after it: what holds its words, of
+	// `kind` only, or of every kind for null (src-tauri/src/state/references.rs).
+	searchReferences: (search: { query: string; kind: ReferableKind | null }) =>
+		call(z.array(ReferableSchema), "search_references", search),
 	// The account with Xsocial's server (src-tauri/src/account.rs). Each but `account` asks the
 	// server, so fails while it can't be reached. Passwords and codes go from here to the server and
 	// are never kept; the session stays on the native side.

@@ -1,39 +1,66 @@
 //! What a message to the agent can reference, as "@" finds it in the message box
-//! (packages/ui/src/agent/box.tsx): the org's ideas and its posts, by what they say. Picked, one
-//! sits in the text as a chip, kept as a marker (`@[Why we hire slowly](idea:i1)`); as the
-//! message is sent, the app reads it as it stands then and keeps that snapshot with the message
-//! (state.rs, `send`). The action lives once, here, on `AppState`; the window's command
-//! (`search_references` in commands.rs) and the MCP tool (mcp.rs, for the extension's panel) are
-//! thin wrappers over it.
+//! (packages/ui/src/agent/box.tsx): the org's ideas and its posts, by what they say, and the rest
+//! (its leads, library files, channels, members, the user's settings, the strategy:
+//! state/referable.rs). Picked, one sits in the text as a chip, kept as a marker
+//! (`@[Why we hire slowly](idea:i1)`); as the message is sent, the app reads it as it stands then
+//! and keeps that snapshot with the message (state.rs, `send`). The action lives once, here, on
+//! `AppState`; the window's command (`search_references` in commands.rs) and the MCP tool
+//! (mcp.rs, for the extension's panel) are thin wrappers over it.
+//!
+//! "@" searches everywhere, or in one kind when what was typed starts with its name
+//! (packages/ui/src/agent/choices.ts reads it): one search, and more of that kind.
+//!
+//!   "@hiring"       → every kind: 5 ideas, 5 posts, 3 leads, 3 files, … holding "hiring"
+//!   "@leads jane"   → only leads: the 10 first holding "jane"
+//!   "@settings"     → only settings: all five
 
-use std::sync::Arc;
-use std::time::{Duration, Instant};
-
+use futures_util::future::join_all;
 use schemars::JsonSchema;
 use serde::Serialize;
+use serde_json::Value;
+use xsocial_core::channels::Channel;
 use xsocial_core::ideas::Idea;
 use xsocial_core::messages::{AttachmentKind, title};
 use xsocial_core::publications::{Listed, Status};
 
+use super::recent::Recent;
+use super::referable::OTHERS_EACH;
 use super::{AppState, Error};
+use crate::cloud::Member;
 use crate::remote::Remote;
 use crate::remote::ideas::IdeaFilter;
 
-/// The most of each kind "@" offers: a menu's worth, the best first.
+/// The most ideas, and the most posts, "@" offers searching everywhere: a menu's worth, the
+/// best first.
 pub const FOUND_EACH: usize = 5;
+
+/// The most of its kind "@" offers searching in one kind ("@leads jane").
+pub const IN_ONE_KIND: usize = 10;
 
 /// How many pages of the latest posts are read to find posts in: 3 of Publora's 20, the 60
 /// latest. Publora can't search their text, so older posts aren't found by it.
 const POST_PAGES: usize = 3;
 
-/// How long the latest posts, once read, serve "@" before they are read again: a whole message's
-/// typing, its every pause a search, reads Publora once; a post drafted a minute ago is found.
-const RECENT_FOR: Duration = Duration::from_secs(60);
+/// Every kind "@" searches, in the menu's order.
+const EVERY_KIND: [AttachmentKind; 8] = [
+    AttachmentKind::Idea,
+    AttachmentKind::Publication,
+    AttachmentKind::Lead,
+    AttachmentKind::Asset,
+    AttachmentKind::Channel,
+    AttachmentKind::Member,
+    AttachmentKind::Setting,
+    AttachmentKind::Strategy,
+];
 
-/// The org's latest posts as last read, and when.
-pub struct RecentPosts {
-    posts: Vec<Listed>,
-    read_at: Instant,
+/// What "@" searches in that is slow to read, each kept a minute once read (state/recent.rs):
+/// the org's latest posts, its channels, its members, and its strategy as JSON.
+#[derive(Default)]
+pub struct Searched {
+    pub(super) posts: Recent<Vec<Listed>>,
+    pub(super) channels: Recent<Vec<Channel>>,
+    pub(super) members: Recent<Vec<Member>>,
+    pub(super) strategy: Recent<Value>,
 }
 
 /// Something a message can reference, as "@" offers it: what it is, its id (to read it with as
@@ -56,52 +83,100 @@ pub struct Found {
 }
 
 impl AppState {
-    /// The ideas and posts holding every word of `query`, whatever their case, at most
-    /// [`FOUND_EACH`] of each, ideas first: the ideas in the board's order, the posts the latest
-    /// made first (of the 60 latest, read at most once a minute: `recent_posts`). For an empty
-    /// query, the board's first ideas and the latest posts.
-    pub async fn search_references(&self, query: &str) -> Result<Vec<Found>, Error> {
-        let remote = self.account.remote()?;
-        let (ideas, recent, others) = tokio::try_join!(
-            found_ideas(&remote, query),
-            self.recent_posts(),
-            self.found_others(query)
-        )?;
-        let posts = recent
-            .posts
-            .iter()
-            .filter(|post| holds(&post.content, query))
-            .take(FOUND_EACH)
-            .map(post_found);
-        // Then the leads, library files, channels, members, settings and strategy (referable.rs).
-        Ok(ideas.into_iter().chain(posts).chain(others).collect())
+    /// What holds every word of `query`, whatever their case: of `kind` only, at most
+    /// [`IN_ONE_KIND`]; or, for no kind, of every kind, in the menu's order (`found_anywhere`).
+    /// For an empty query, the first of each (the board's first ideas, the latest posts, …).
+    pub async fn search_references(
+        &self,
+        query: &str,
+        kind: Option<AttachmentKind>,
+    ) -> Result<Vec<Found>, Error> {
+        let words = query.trim();
+        match kind {
+            Some(kind) => self.found_of(kind, words, IN_ONE_KIND).await,
+            None => self.found_anywhere(words).await,
+        }
     }
 
-    // The org's latest posts: those read under a minute ago, else read again now. The lock is
-    // held across the read, so a search asked meanwhile waits for it and finds them read.
-    async fn recent_posts(&self) -> Result<Arc<RecentPosts>, Error> {
-        let mut kept = self.recent_posts.lock().await;
-        if let Some(recent) = kept.as_ref()
-            && recent.read_at.elapsed() < RECENT_FOR
-        {
-            return Ok(recent.clone());
+    // Every kind's at once, in the menu's order: ideas and posts, [`FOUND_EACH`] of each, and,
+    // once a word is typed, [`OTHERS_EACH`] of each other kind. A kind that could not be searched
+    // (Publora down: no posts or channels) is left out, the rest still offered; only when every
+    // kind failed is the search refused, saying why the first did.
+    //
+    //   "" → ideas and posts only; "jane" → all eight kinds
+    async fn found_anywhere(&self, words: &str) -> Result<Vec<Found>, Error> {
+        let kinds: &[AttachmentKind] = if words.is_empty() {
+            &EVERY_KIND[..2]
+        } else {
+            &EVERY_KIND
+        };
+        let searches = kinds
+            .iter()
+            .map(|&kind| self.found_of(kind, words, most_anywhere(kind)));
+        let results = join_all(searches).await;
+
+        let all_failed = results.iter().all(Result::is_err);
+        let mut found = Vec::new();
+        for result in results {
+            match result {
+                Ok(some) => found.extend(some),
+                Err(error) if all_failed => return Err(error),
+                Err(error) => eprintln!("\"@\" left out a kind it could not search: {error}"),
+            }
         }
-        let recent = Arc::new(RecentPosts {
-            posts: latest_posts(&self.account.remote()?).await?,
-            read_at: Instant::now(),
-        });
-        *kept = Some(recent.clone());
-        Ok(recent)
+        Ok(found)
+    }
+
+    /// What of `kind` holds every word of `words`, at most `most`, the best first; the first of
+    /// that kind for no words.
+    pub(super) async fn found_of(
+        &self,
+        kind: AttachmentKind,
+        words: &str,
+        most: usize,
+    ) -> Result<Vec<Found>, Error> {
+        match kind {
+            AttachmentKind::Idea => found_ideas(&self.account.remote()?, words, most).await,
+            AttachmentKind::Publication => self.found_posts(words, most).await,
+            AttachmentKind::Lead => self.found_leads(words, most).await,
+            AttachmentKind::Asset => self.found_assets(words, most).await,
+            AttachmentKind::Channel => self.found_channels(words, most).await,
+            AttachmentKind::Member => self.found_members(words, most).await,
+            AttachmentKind::Setting => Ok(super::referable::settings_found(words, most)),
+            AttachmentKind::Strategy => self.found_strategy(words, most).await,
+        }
+    }
+
+    // The posts holding the words, the latest made first, of the 60 latest (read at most once a
+    // minute: state/recent.rs).
+    async fn found_posts(&self, words: &str, most: usize) -> Result<Vec<Found>, Error> {
+        let remote = self.account.remote()?;
+        let recent = self.recent.posts.get(|| latest_posts(&remote)).await?;
+        Ok(recent
+            .iter()
+            .filter(|post| holds(&post.content, words))
+            .take(most)
+            .map(post_found)
+            .collect())
     }
 }
 
-// The ideas holding every word of `query`, as the API searches them.
-async fn found_ideas(remote: &Remote, query: &str) -> Result<Vec<Found>, Error> {
+/// How many of `kind` "@" offers searching everywhere: [`FOUND_EACH`] ideas and posts, what was
+/// asked for most; [`OTHERS_EACH`] of the rest.
+fn most_anywhere(kind: AttachmentKind) -> usize {
+    match kind {
+        AttachmentKind::Idea | AttachmentKind::Publication => FOUND_EACH,
+        _ => OTHERS_EACH,
+    }
+}
+
+// The ideas holding every word of `words`, as the API searches them; the board's first for none.
+async fn found_ideas(remote: &Remote, words: &str, most: usize) -> Result<Vec<Found>, Error> {
     let filter = IdeaFilter {
-        search: Some(query.trim().to_string()).filter(|words| !words.is_empty()),
+        search: Some(words.to_string()).filter(|words| !words.is_empty()),
         ..IdeaFilter::default()
     };
-    let page = remote.ideas(&filter, None, FOUND_EACH as u32).await?;
+    let page = remote.ideas(&filter, None, most as u32).await?;
     Ok(page.ideas.iter().map(idea_found).collect())
 }
 

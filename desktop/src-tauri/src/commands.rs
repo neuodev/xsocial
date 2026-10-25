@@ -61,6 +61,7 @@ use crate::updates::Update;
 use crate::uploads::FileToSend;
 use crate::{agent, channel, claude, search};
 use xsocial_core::channels::{Channel, Owner};
+use xsocial_core::messages::AttachmentKind;
 use xsocial_core::publora::Connection as Linkedin;
 
 type Result<T> = std::result::Result<T, Error>;
@@ -184,14 +185,15 @@ pub async fn delete_chat(state: State<'_, Arc<AppState>>, id: String) -> Result<
     state.delete_chat(&id).await
 }
 
-/// What "@" offers in the message box for `query`: the ideas and posts holding its words
-/// (state/references.rs).
+/// What "@" offers in the message box for `query`: what holds its words, of `kind` only, or of
+/// every kind for none (state/references.rs).
 #[tauri::command]
 pub async fn search_references(
     state: State<'_, Arc<AppState>>,
     query: String,
+    kind: Option<AttachmentKind>,
 ) -> Result<Vec<Found>> {
-    state.search_references(&query).await
+    state.search_references(&query, kind).await
 }
 
 /// Whether Claude Code is installed and signed in, for Settings to say whether proposals can be

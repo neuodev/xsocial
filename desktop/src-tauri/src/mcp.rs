@@ -64,6 +64,7 @@ use crate::updates::Update;
 use crate::uploads::FileToSend;
 use crate::{channel, ipc, knowledge};
 use xsocial_core::channels::{Channel, Owner};
+use xsocial_core::messages::AttachmentKind;
 use xsocial_core::publora::Connection as Linkedin;
 
 /// What the instructions tell Claude about the app, sent when a client connects.
@@ -964,6 +965,9 @@ pub struct Deleted {
 pub struct SearchReferencesArgs {
     /// The words to find, as typed after "@"; empty for the first of each.
     pub query: String,
+    /// Only this kind, at most 10 of it ("@leads jane": `lead`); omitted or null for every kind.
+    #[serde(default)]
+    pub kind: Option<AttachmentKind>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -2539,7 +2543,7 @@ impl Server {
     }
 
     #[tool(
-        description = "What a chat message can reference, for the message box's \"@\": the org's ideas (by the API's search) and its posts (of the 60 latest) holding every word of `query`, at most 5 of each, ideas first, each its `kind`, `id`, `title` (its first line) and `detail` (an idea's tags, a post's status). A message references one as `@[title](kind:id)` in its text, with { kind, id } in its `attachments`."
+        description = "What a chat message can reference, for the message box's \"@\", holding every word of `query`: the org's ideas (by the API's search) and its posts (of the 60 latest), at most 5 of each, then, once a word is given, its leads, library files (asset), channels, members, the user's settings and parts of the strategy, at most 3 of each; with `kind`, only that kind, at most 10. Each its `kind`, `id`, `title` and `detail` (an idea's tags, a post's status, …). A kind that could not be searched is left out. A message references one as `@[title](kind:id)` in its text, with { kind, id } in its `attachments`."
     )]
     async fn search_references(
         &self,
@@ -2547,7 +2551,7 @@ impl Server {
     ) -> Result<Json<FoundReferences>, String> {
         let found = self
             .state
-            .search_references(&args.query)
+            .search_references(&args.query, args.kind)
             .await
             .map_err(message)?;
         Ok(Json(FoundReferences { found }))

@@ -55,9 +55,10 @@ export type AgentSource = {
 	// An image sent with a message, by the id its message lists: its type and bytes, to show it.
 	messageImage: (id: string) => Promise<MessageImage>;
 	deleteChat: (id: string) => Promise<boolean>;
-	// What "@" offers in the message box for what was typed after it: the org's ideas and posts
-	// holding its words, at most 5 of each, ideas first.
-	searchReferences: (query: string) => Promise<Referable[]>;
+	// What "@" offers in the message box for what was typed after it: what holds its words, of
+	// `kind` only (at most 10, "@leads jane"), or of every kind for none (5 ideas and 5 posts, then
+	// 3 of each other kind once a word is typed).
+	searchReferences: (search: { query: string; kind: ReferableKind | null }) => Promise<Referable[]>;
 	// Opens a link from an answer in the browser.
 	openLink: (url: string) => Promise<void>;
 	// Calls `listener` whenever the chats may have changed (an answer arriving, a tool the agent

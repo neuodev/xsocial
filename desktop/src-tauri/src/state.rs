@@ -8,6 +8,7 @@ pub mod assets;
 pub mod content;
 pub mod metrics;
 pub mod publications;
+pub mod recent;
 pub mod referable;
 pub mod references;
 pub mod refs;
@@ -19,6 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Days, Local, NaiveDate, NaiveTime};
+use futures_util::future::try_join_all;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::json;
@@ -116,10 +118,9 @@ pub struct AppState {
     moving: Option<Moving>,
     /// The leads on the list as `list_leads` and `count_leads` last read them from the API.
     listing: Mutex<Option<Arc<Listing>>>,
-    /// The org's latest posts as "@" last read them, to find posts in as one types
-    /// (state/references.rs). An async lock, held while they are read, so searches typed in
-    /// quick succession wait for one read rather than each making its own.
-    recent_posts: tokio::sync::Mutex<Option<Arc<references::RecentPosts>>>,
+    /// What "@" searches in that is slow to read, as it last read it, each kept a minute
+    /// (state/recent.rs): the org's latest posts, its channels, its members and its strategy.
+    recent: references::Searched,
 }
 
 /// The leads on the org's list, and their places in the order a run checks them, as read from
@@ -651,7 +652,7 @@ impl AppState {
             account,
             moving: None,
             listing: Mutex::new(None),
-            recent_posts: tokio::sync::Mutex::new(None),
+            recent: references::Searched::default(),
         }
     }
 
@@ -2492,18 +2493,18 @@ impl AppState {
         ))
     }
 
-    // Each idea or publication `wanted` as it stands now, in order, once each: the snapshots kept
-    // with the message. Referenced twice ("@Draft A … then @Draft A again") is read once.
-    // Refused, saying so, when any is gone.
+    // Each thing `wanted` as it stands now, in order, once each: the snapshots kept with the
+    // message. Referenced twice ("@Draft A … then @Draft A again") is read once. All are read at
+    // once, so ten references take about as long as one. Refused, saying so, when any is gone.
     async fn snapshots(&self, wanted: &[AttachmentRef]) -> Result<Vec<Attachment>, Error> {
-        let mut taken: Vec<Attachment> = Vec::with_capacity(wanted.len());
-        for (index, one) in wanted.iter().enumerate() {
-            if wanted[..index].contains(one) {
-                continue;
-            }
-            taken.push(self.snapshot(one).await?);
-        }
-        Ok(taken)
+        // Each one once, where it was first referenced: [A, B, A] → [A, B].
+        let once: Vec<&AttachmentRef> = wanted
+            .iter()
+            .enumerate()
+            .filter(|&(index, one)| !wanted[..index].contains(one))
+            .map(|(_, one)| one)
+            .collect();
+        try_join_all(once.into_iter().map(|one| self.snapshot(one))).await
     }
 
     // The idea or publication `wanted` as it stands now: refused, saying so, for one that is gone.

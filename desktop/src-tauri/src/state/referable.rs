@@ -1,14 +1,16 @@
 //! The rest of what a message to the agent can reference with "@" (state/references.rs finds the
-//! org's ideas and posts): the leads on the list, the files of the org's library, its channels,
-//! its members, the user's settings, and the org's strategy, whole, a section or a field. Each is
-//! found by the words typed after "@" (`found_others`), at most [`OTHERS_EACH`] of a kind, and,
-//! as the message is sent, read as it stands then and kept with it as its snapshot
-//! (`referenced`, core's `messages::Snapshot`), which the agent is given in full.
+//! org's ideas and posts, and searches every kind): the leads on the list, the files of the
+//! org's library, its channels, its members, the user's settings, and the org's strategy, whole,
+//! a section or a field. Each is found by the words typed after "@" (`found_leads`, …), and, as
+//! the message is sent, read as it stands then and kept with it as its snapshot (`referenced`,
+//! core's `messages::Snapshot`), which the agent is given in full.
 //!
-//!   "@voice"  → Strategy · Voice, Strategy · Voice › Tone, …
-//!   "@jane"   → Leads · Jane Doe (Founder at Acme), Members · jane@acme.com (admin)
+//!   "@voice"          → Strategy · Voice, Strategy · Voice › Tone, …
+//!   "@jane"           → Leads · Jane Doe (Founder at Acme), Members · jane@acme.com (admin)
+//!   "@settings"       → Settings · all five
 //!
-//! With nothing typed yet, none of these is offered: the menu opens on the ideas and posts.
+//! The channels, members and strategy searched are those read under a minute ago
+//! (state/recent.rs); a snapshot reads them afresh.
 
 use serde_json::{Value, json};
 use xsocial_core::messages::{AttachmentKind, Snapshot};
@@ -19,7 +21,8 @@ use crate::cloud::Role;
 use crate::remote::assets::AssetFilter;
 use crate::search;
 
-/// The most of each of these kinds "@" offers for what was typed.
+/// The most of each of these kinds "@" offers searching everywhere ("@jane"); searching in one
+/// kind ("@leads jane"), state/references.rs's `IN_ONE_KIND`.
 pub const OTHERS_EACH: usize = 3;
 
 /// The settings "@" offers, each by its id and what its chip says, in the Settings' order.
@@ -32,38 +35,12 @@ const SETTINGS: [(&str, &str); 5] = [
 ];
 
 impl AppState {
-    /// The leads, library files, channels, members, settings and parts of the strategy holding
-    /// every word of `query`, at most [`OTHERS_EACH`] of each, in that order; none while nothing
-    /// is typed.
-    pub(super) async fn found_others(&self, query: &str) -> Result<Vec<Found>, Error> {
-        let words = query.trim();
-        if words.is_empty() {
-            return Ok(Vec::new());
-        }
-        let (leads, assets, channels, members, strategy) = tokio::try_join!(
-            self.found_leads(words),
-            self.found_assets(words),
-            self.found_channels(words),
-            self.found_members(words),
-            self.found_strategy(words),
-        )?;
-        Ok([
-            leads,
-            assets,
-            channels,
-            members,
-            settings_found(words),
-            strategy,
-        ]
-        .concat())
-    }
-
     // The leads whose name, headline, location or profile holds the words, as the Leads list
-    // searches them.
-    async fn found_leads(&self, words: &str) -> Result<Vec<Found>, Error> {
+    // searches them (in its order, for no words).
+    pub(super) async fn found_leads(&self, words: &str, most: usize) -> Result<Vec<Found>, Error> {
         let query = search::Query {
-            search: Some(words.to_string()),
-            limit: Some(OTHERS_EACH as u32),
+            search: typed(words),
+            limit: Some(most as u32),
             ..search::Query::default()
         };
         let page = self.list_leads(&query).await?;
@@ -82,14 +59,14 @@ impl AppState {
             .collect())
     }
 
-    // The library's files holding the words, as the library searches them; each by its name, and
-    // what it is for.
-    async fn found_assets(&self, words: &str) -> Result<Vec<Found>, Error> {
+    // The library's files holding the words, as the library searches them (the latest first, for
+    // no words); each by its name, and what it is for.
+    pub(super) async fn found_assets(&self, words: &str, most: usize) -> Result<Vec<Found>, Error> {
         let filter = AssetFilter {
-            search: Some(words.to_string()),
+            search: typed(words),
             ..AssetFilter::default()
         };
-        let page = self.assets(&filter, None, OTHERS_EACH as u32).await?;
+        let page = self.assets(&filter, None, most as u32).await?;
         Ok(page
             .assets
             .iter()
@@ -104,8 +81,12 @@ impl AppState {
 
     // The org's channels whose name or account holds the words; each by its name, and its
     // platform.
-    async fn found_channels(&self, words: &str) -> Result<Vec<Found>, Error> {
-        let channels = self.channels().await?;
+    pub(super) async fn found_channels(
+        &self,
+        words: &str,
+        most: usize,
+    ) -> Result<Vec<Found>, Error> {
+        let channels = self.recent.channels.get(|| self.channels()).await?;
         Ok(channels
             .iter()
             .map(|channel| Found {
@@ -115,18 +96,22 @@ impl AppState {
                 detail: Some(channel.platform.as_str().to_string()),
             })
             .filter(|found| holds(&format!("{} {}", found.title, found.id), words))
-            .take(OTHERS_EACH)
+            .take(most)
             .collect())
     }
 
     // The org's members whose email holds the words; each by their email, and their role.
-    async fn found_members(&self, words: &str) -> Result<Vec<Found>, Error> {
+    pub(super) async fn found_members(
+        &self,
+        words: &str,
+        most: usize,
+    ) -> Result<Vec<Found>, Error> {
         let org = self.account.remote()?.org().to_string();
-        let members = self.org_members(&org).await?;
+        let members = self.recent.members.get(|| self.org_members(&org)).await?;
         Ok(members
             .iter()
             .filter(|member| holds(&member.email, words))
-            .take(OTHERS_EACH)
+            .take(most)
             .map(|member| Found {
                 kind: AttachmentKind::Member,
                 id: member.user_id.clone(),
@@ -138,13 +123,20 @@ impl AppState {
 
     // The parts of the org's strategy whose name holds the words: the whole of it, a section, a
     // field of a section ([`parts_of`]).
-    async fn found_strategy(&self, words: &str) -> Result<Vec<Found>, Error> {
-        let strategy = serde_json::to_value(self.strategy().await?.strategy)
-            .map_err(|error| Error(format!("could not read the strategy: {error}")))?;
+    pub(super) async fn found_strategy(
+        &self,
+        words: &str,
+        most: usize,
+    ) -> Result<Vec<Found>, Error> {
+        let strategy = self
+            .recent
+            .strategy
+            .get(|| async { value_of(&self.strategy().await?.strategy) })
+            .await?;
         Ok(parts_of(&strategy)
             .into_iter()
             .filter(|(_, title)| holds(title, words))
-            .take(OTHERS_EACH)
+            .take(most)
             .map(|(id, title)| Found {
                 kind: AttachmentKind::Strategy,
                 id,
@@ -263,13 +255,21 @@ impl AppState {
     }
 }
 
-/// The settings whose chip title holds the words.
+/// What was typed, as a search: none for no words, so a search for nothing finds the first.
 ///
-///   "instr" → My instructions; "limits" → Daily limits; "x" → none
-fn settings_found(words: &str) -> Vec<Found> {
+///   "jane" → Some("jane"); "" → None
+fn typed(words: &str) -> Option<String> {
+    Some(words.to_string()).filter(|words| !words.is_empty())
+}
+
+/// The settings whose chip title holds the words, at most `most`; all five for no words.
+///
+///   "instr" → My instructions; "limits" → Daily limits; "" → all five; "x" → none
+pub(super) fn settings_found(words: &str, most: usize) -> Vec<Found> {
     SETTINGS
         .iter()
         .filter(|(_, title)| holds(title, words))
+        .take(most)
         .map(|(id, title)| Found {
             kind: AttachmentKind::Setting,
             id: id.to_string(),
@@ -424,8 +424,13 @@ mod tests {
 
     #[test]
     fn finds_a_setting_by_the_words_of_its_name() {
-        let found: Vec<String> = settings_found("instr").into_iter().map(|f| f.id).collect();
+        let found: Vec<String> = settings_found("instr", OTHERS_EACH)
+            .into_iter()
+            .map(|f| f.id)
+            .collect();
         assert_eq!(found, ["instructions"]);
-        assert!(settings_found("nothing like it").is_empty());
+        assert!(settings_found("nothing like it", OTHERS_EACH).is_empty());
+        assert_eq!(settings_found("", 10).len(), 5);
+        assert_eq!(settings_found("", 2).len(), 2);
     }
 }
