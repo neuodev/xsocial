@@ -26,6 +26,7 @@ import { Runs } from "@/components/runs/runs";
 import { Schedules } from "@/components/schedules/schedules";
 import { Settings } from "@/components/settings/settings";
 import { Sidebar } from "@/components/sidebar";
+import { Spotlight } from "@/components/spotlight/spotlight";
 import { setDockWidth, useDockWidth } from "@/dock";
 import { AdvancedContext } from "@/hooks/advanced";
 import { useAgentState } from "@/hooks/agent";
@@ -146,6 +147,7 @@ function Workspace({
 				<AdvancedContext.Provider value={advanced(status)}>
 					<div className="flex h-screen overflow-hidden bg-canvas">
 						<Sidebar screen={tab} pages={pages} onGo={go} status={status} account={account} />
+						<Spotlight onGo={go} onAsk={(draft) => ask({ draft, proposalId: null })} />
 						<div className="flex min-w-0 flex-1 flex-col">
 							<div className="flex min-h-0 flex-1">
 								<Frame trail={trailOf(tab, pages, null)} screen={placeOf(tab, pages)}>

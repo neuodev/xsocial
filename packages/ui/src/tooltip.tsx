@@ -2,6 +2,8 @@ import { Tooltip as Base } from "@base-ui/react/tooltip";
 import { cva } from "class-variance-authority";
 import type { ReactElement } from "react";
 
+import { Keycap } from "@/keycap";
+
 // The card, at its widest a line or two for a label and hint, about twice that with a list.
 const card = cva(
 	"rounded-sm border border-hairline bg-canvas-elevated px-2.5 py-1.5 text-ink shadow-whisper",
@@ -81,19 +83,13 @@ export function Tooltip({
 	);
 }
 
-// A shortcut's keys, each a keycap: a hairline box round it, in the muted grey, at least as wide
-// as it is tall (20px), so "J" and "⌘" are square and "Ctrl" grows. Nothing without a shortcut.
+// A shortcut's keys, each a keycap (keycap.tsx). Nothing without a shortcut.
 function Keys({ keys }: { keys: readonly string[] | undefined }) {
 	if (keys === undefined) return null;
 	return (
 		<span className="flex items-center gap-1">
 			{keys.map((key) => (
-				<kbd
-					key={key}
-					className="flex h-5 min-w-5 items-center justify-center rounded-sm border border-hairline px-1 font-sans text-body-sm text-mute"
-				>
-					{key}
-				</kbd>
+				<Keycap key={key}>{key}</Keycap>
 			))}
 		</span>
 	);

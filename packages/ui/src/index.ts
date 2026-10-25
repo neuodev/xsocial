@@ -25,6 +25,7 @@ export type { FileToSend } from "@/agent/files";
 export { AgentIcon } from "@/agent/icon";
 export { AgentPanel, type AgentPlacement, type AgentState, CLOSED } from "@/agent/panel";
 export { plainOf, type Reference, titleOf } from "@/agent/reference";
+export { isMac, isShortcut, keysOf } from "@/agent/shortcut";
 export {
 	type AgentSource,
 	type AttachmentRef,
@@ -72,6 +73,12 @@ export { More } from "@/more";
 export { Notice } from "@/notice";
 export { Page } from "@/page";
 export { type CursorPage, type Pages, usePages } from "@/pages";
+export {
+	Palette,
+	type PaletteAsk,
+	type PaletteItem,
+	type PaletteSection,
+} from "@/palette";
 export { SidePeek } from "@/peek";
 export { Pill } from "@/pill";
 export { Popover } from "@/popover";

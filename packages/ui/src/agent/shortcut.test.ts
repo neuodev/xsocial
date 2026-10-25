@@ -44,4 +44,10 @@ describe("isShortcut", () => {
 		expect(isShortcut(press("j", "ctrl", "alt"), false)).toBe(false);
 		expect(isShortcut(press("j"), false)).toBe(false);
 	});
+
+	it("is another letter's when given one: ⌘K, the spotlight's", () => {
+		expect(isShortcut(press("k", "meta"), true, "k")).toBe(true);
+		expect(isShortcut(press("k", "ctrl"), false, "k")).toBe(true);
+		expect(isShortcut(press("j", "meta"), true, "k")).toBe(false);
+	});
 });

@@ -375,7 +375,8 @@ function OpenMark({ active }: { active: boolean }) {
 	return <span aria-hidden="true" className="absolute inset-y-1 -start-[7px] w-px bg-ink" />;
 }
 
-function PageIcon({ page }: { page: string }) {
+// A page's icon, 16px, as its row shows it; the spotlight's too (spotlight/spotlight.tsx).
+export function PageIcon({ page }: { page: string }) {
 	const Icon = pageIconOf(page);
 	if (Icon === null) return null;
 	return <Icon aria-hidden="true" className="size-4 shrink-0" />;
@@ -527,7 +528,7 @@ function TabLink({
 
 // A screen's icon, 16px: Agent's the agent's own mark (@xsocial/ui), the same pointer as on its
 // button, the others lucide's.
-function TabIcon({ tab }: { tab: Tab }) {
+export function TabIcon({ tab }: { tab: Tab }) {
 	if (tab === "agent") return <AgentIcon className="size-4" />;
 	const Icon = TAB_ICONS[tab];
 	return <Icon aria-hidden="true" className="size-4 shrink-0" />;
