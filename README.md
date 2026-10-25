@@ -18,7 +18,8 @@ workspace (the root `Cargo.toml`), built into the root `target/`.
 
 ```sh
 pnpm install
-pnpm dev          # the app with hot reload, the extension's dev copy and the API, at once
+pnpm dev          # the app with hot reload, the extension's dev copy and the API, at once,
+                  # @xsocial/ui and @xsocial/common rebuilt as they change
 pnpm typecheck    # tsc, plus cargo check for the desktop shell and the API
 pnpm test
 pnpm lint         # Biome; `pnpm format` to fix
