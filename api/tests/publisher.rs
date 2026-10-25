@@ -345,6 +345,39 @@ fn queues_what_linkedin_limits_after_the_pause(test: &Test) {
     assert_eq!(test.api.publora.sent_with(key).len(), 1);
 }
 
+/// The cron's backstop sets each waiting org's alarm again and sends nothing itself: a reply
+/// paced 10 to 20 minutes away is still waiting after it ran, and nothing reached Publora.
+fn rearms_waiting_orgs_on_the_cron_without_sending_early(test: &Test) {
+    let key = "key-cron";
+    let (jane, org, _, comment) = set_up(test, key);
+    let replied = test.by(&jane).schedule(
+        &org,
+        &comment,
+        "",
+        json!({ "reaction": null, "repost": false, "comment": "Thanks!" }),
+    );
+    assert_eq!(replied.status, StatusCode::OK, "{replied:?}");
+
+    // As Cloudflare runs it every 10 minutes (wrangler.jsonc's `triggers`).
+    let fired =
+        reqwest::blocking::get(format!("{}/__scheduled?cron=*/10+*+*+*+*", test.api.base()))
+            .expect("the cron fires");
+
+    assert!(fired.status().is_success(), "{fired:?}");
+    thread::sleep(Duration::from_secs(2));
+    assert_eq!(
+        test.by(&jane).parts(&org, &comment),
+        parts(&[("comment", "scheduled")])
+    );
+    assert!(
+        test.api
+            .publora
+            .sent_with(key)
+            .iter()
+            .all(|sent| sent.path == "platform-connections")
+    );
+}
+
 /// The time now, in milliseconds, as the API reads it, give or take the call.
 fn now() -> i64 {
     std::time::SystemTime::now()
@@ -466,6 +499,7 @@ fn main() {
             posts_now_as_the_members_connection,
             sends_a_retried_part_as_it_falls_due,
             queues_what_linkedin_limits_after_the_pause,
+            rearms_waiting_orgs_on_the_cron_without_sending_early,
             waits_until_publishing_is_set_up,
             posts_now_through_the_mocked_publora,
         ],

@@ -569,6 +569,27 @@ impl Schedules<'_> {
         Ok(changes(&result)? == 1)
     }
 
+    /// Every org with a part waiting or being sent, whoever's: what the cron's backstop re-arms
+    /// (src/lib.rs, `scheduled`).
+    pub async fn orgs_waiting(&self) -> worker::Result<Vec<String>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Waiting {
+            org_id: String,
+        }
+        let orgs: Vec<Waiting> = self
+            .db
+            .statement(
+                "SELECT DISTINCT org_id AS orgId FROM schedules
+                 WHERE status IN ('scheduled', 'sending')",
+                &[],
+            )?
+            .all()
+            .await?
+            .results()?;
+        Ok(orgs.into_iter().map(|waiting| waiting.org_id).collect())
+    }
+
     /// When the publisher made `member`'s engagements in `org` through Publora since `since`,
     /// the oldest first: what LinkedIn counts toward the account's limits, which their pace's
     /// ceiling caps (`xsocial_core::limits`). What they made by hand is not counted.

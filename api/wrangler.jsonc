@@ -60,6 +60,12 @@
 	// Object's storage in SQLite only (`new_sqlite_classes`).
 	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Org"] }],
 
+	// The publisher's backstop (src/lib.rs, `scheduled`): every 10 minutes, each org with parts
+	// waiting has its object's alarm set again, so a lost alarm (one the runtime gave up retrying)
+	// holds a queue up 10 minutes at most. The alarm stays what sends on time. The free plan
+	// takes 5 cron triggers; `wrangler dev --test-scheduled` fires it at /__scheduled.
+	"triggers": { "crons": ["*/10 * * * *"] },
+
 	// Plain config, read in Rust as `env.var(…)`. Secrets go through `wrangler secret put` (and
 	// `.dev.vars` locally). Bindings are added here with the first code that uses them, and read
 	// in Rust through `Env`.

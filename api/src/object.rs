@@ -17,6 +17,8 @@
 //! should next run (`Publisher::next_wake`: the next part due, or when pacing next lets a member
 //! send one), and set again after every change, which may have scheduled, cancelled or let one go.
 //! When it rings, the publisher sends what is due, the desktops are told, and it is set again.
+//! Should one be lost (the runtime gives up on an alarm that keeps failing), the Worker's cron
+//! sets it again within 10 minutes for every org with parts waiting (src/lib.rs, `scheduled`).
 //!
 //! ```text
 //!   change ──/changed──> Org ──alarm at next wake──> publish_due ──"changed"──> desktops
@@ -54,7 +56,8 @@ const PONG: &str = "pong";
 
 /// The address the Worker reaches its org's object at: any host will do, as a stub only routes
 /// by path. `/connect?member=<id>` opens a socket; `/changed?org=<id>` tells every socket, and
-/// sets the publisher's alarm again.
+/// sets the publisher's alarm again; `/arm?org=<id>` only sets the alarm again (the cron's
+/// backstop, [`arm`]).
 const OBJECT: &str = "https://org";
 
 #[durable_object]
@@ -78,6 +81,14 @@ impl DurableObject for Org {
             "/connect" => self.open(&request),
             "/changed" => {
                 self.tell(CHANGED);
+                if let Some(org) = query(&request, "org")? {
+                    self.remember(&org).await?;
+                    self.arm(&org).await?;
+                }
+                Ok(Response::empty()?.with_status(204))
+            }
+            // The cron's backstop: the alarm set again, the desktops told nothing.
+            "/arm" => {
                 if let Some(org) = query(&request, "org")? {
                     self.remember(&org).await?;
                     self.arm(&org).await?;
@@ -247,6 +258,21 @@ pub async fn connect(
     let to_object = Request::new_with_init(url.as_str(), &init)?;
     let stub = call.objects.id_from_name(org)?.get_stub()?;
     Ok(stub.fetch_with_request(to_object).await?)
+}
+
+/// Has `org`'s object set its publisher's alarm again, by what waits now (`Publisher::next_wake`),
+/// telling its desktops nothing: the cron's backstop (src/lib.rs, `scheduled`), awaited, so a
+/// failure is the caller's to log.
+pub async fn arm(objects: &ObjectNamespace, org: &str) -> worker::Result<()> {
+    let stub = objects.id_from_name(org)?.get_stub()?;
+    let mut url = worker::Url::parse(&format!("{OBJECT}/arm"))
+        .map_err(|error| worker::Error::RustError(format!("the object's address: {error}")))?;
+    url.query_pairs_mut().append_pair("org", org);
+    let mut init = RequestInit::new();
+    init.with_method(Method::Post);
+    let request = Request::new_with_init(url.as_str(), &init)?;
+    stub.fetch_with_request(request).await?;
+    Ok(())
 }
 
 /// Tells `org`'s object that something of the org's changed, for it to tell every desktop, once
