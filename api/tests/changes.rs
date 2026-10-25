@@ -1,6 +1,7 @@
 //! The org's Durable Object (src/object.rs), reached over HTTP on the real build
-//! (packages/testing): the WebSocket each member's desktop keeps to its org, told "changed" after
-//! every change to the org's data, and only then; who may open one; and its keep-alive.
+//! (packages/testing): the WebSocket each member's desktop keeps to its org, told what changed
+//! ("changed:leads") after every change to the org's data, and only then; who may open one; and
+//! its keep-alive.
 //!
 //! Each test makes its own people and orgs (packages/testing/src/people.rs), so the tests run at once
 //! without meeting.
@@ -106,8 +107,8 @@ fn tells_every_member_when_something_changes(test: &Test) {
     );
     assert_eq!(added.status, StatusCode::OK, "{added:?}");
 
-    assert_eq!(janes.told().as_deref(), Some("changed"));
-    assert_eq!(omars.told().as_deref(), Some("changed"));
+    assert_eq!(janes.told().as_deref(), Some("changed:leads"), "named");
+    assert_eq!(omars.told().as_deref(), Some("changed:leads"));
     assert!(linas.quiet(), "another org's");
 }
 

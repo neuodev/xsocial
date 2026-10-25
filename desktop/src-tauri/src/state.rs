@@ -84,13 +84,18 @@ use crate::updates::{self, Update, Updates};
 use crate::writer::Writer;
 use crate::{channel, office, schedule};
 use crate::{priority, profile};
+use xsocial_core::changes::Topic;
 use xsocial_core::channels::{Channel, Owner};
 use xsocial_core::limits::PaceNow;
 use xsocial_core::messages::{AttachmentKind, MAX_ATTACHMENTS};
 use xsocial_core::publora::Connection;
 
-/// Tells the window to fetch again, after anything it shows has changed.
-pub type Notify = Arc<dyn Fn() + Send + Sync>;
+/// Tells the window what changed, named (core's `changes::Topic`), for the screens showing it
+/// to fetch again, and only them: `(self.notify)(&[Topic::Strategy])` after a draft is saved.
+pub type Notify = Arc<dyn Fn(&[Topic]) + Send + Sync>;
+
+/// Wakes a background worker, to look for work sooner than it would.
+pub type Nudge = Arc<dyn Fn() + Send + Sync>;
 
 /// Turns the operating system's login item on or off (`lib.rs` passes the autostart plugin's).
 pub type LoginItem = Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>;
@@ -168,7 +173,7 @@ pub struct BackupView {
 #[derive(Clone)]
 pub struct Wake {
     /// The proposal writer (src/writer.rs), after a proposal is sent back to be written.
-    pub writer: Notify,
+    pub writer: Nudge,
 }
 
 impl Wake {
@@ -710,12 +715,30 @@ impl AppState {
         self.account.presence().signed_in()
     }
 
-    /// Something of the org changed on the API (changes.rs): the leads are read again, the
-    /// window fetches again, and the writer looks for proposals to write.
-    pub fn changed_on_the_api(&self) {
-        self.changed_leads();
-        (self.notify)();
-        (self.wake.writer)();
+    /// Something of the org changed on the API (changes.rs), named by `topics`: the window
+    /// fetches again what shows it; the leads are read again only when they or their tags
+    /// changed, and the writer looks for proposals to write only when activities or proposals
+    /// did.
+    ///
+    /// | topics             | leads read again | writer woken | window told        |
+    /// | ------------------ | ---------------- | ------------ | ------------------ |
+    /// | chats              | no               | no           | chats              |
+    /// | leads              | yes              | no           | leads              |
+    /// | activities         | no               | yes          | activities         |
+    /// | everything         | yes              | yes          | everything         |
+    pub fn changed_on_the_api(&self, topics: &[Topic]) {
+        let any = |wanted: &[Topic]| {
+            topics
+                .iter()
+                .any(|topic| *topic == Topic::Everything || wanted.contains(topic))
+        };
+        if any(&[Topic::Leads, Topic::Tags]) {
+            *self.lock_listing() = None;
+        }
+        (self.notify)(topics);
+        if any(&[Topic::Activities, Topic::Proposals]) {
+            (self.wake.writer)();
+        }
     }
 
     /// Whether the device is held while its data moves to the cloud (backup.rs): MCP refuses its
@@ -727,6 +750,7 @@ impl AppState {
     /// Signs in with `email` and `password`.
     pub async fn sign_in(&self, email: &str, password: &str) -> Result<Signed, Error> {
         let signed = self.account.sign_in(email, password).await?;
+        noted("signed-in", Some(&signed));
         self.after_sign_in();
         self.tell_time_zone().await;
         Ok(signed)
@@ -741,6 +765,7 @@ impl AppState {
     /// out to, or signs in to it, and joins its org, if it has one.
     pub async fn accept_invitation(&self, code: &str, password: &str) -> Result<Signed, Error> {
         let signed = self.account.accept_invitation(code, password).await?;
+        noted("signed-in", Some(&signed));
         self.after_sign_in();
         self.tell_time_zone().await;
         Ok(signed)
@@ -749,7 +774,7 @@ impl AppState {
     // Someone just signed in: the window fetches again, and the writer, which waited while no
     // one was, takes up what waits (the scheduler looks again within a minute).
     fn after_sign_in(&self) {
-        (self.notify)();
+        (self.notify)(&[Topic::Everything]);
         (self.wake.writer)();
     }
 
@@ -829,14 +854,16 @@ impl AppState {
     /// Signs this device out.
     pub async fn sign_out(&self) -> Result<(), Error> {
         self.account.sign_out().await?;
-        (self.notify)();
+        noted("signed-out", None);
+        (self.notify)(&[Topic::Everything]);
         Ok(())
     }
 
     /// Works in `org` from now on, on this device.
     pub async fn switch_org(&self, org: &str) -> Result<Signed, Error> {
         let signed = self.account.switch_org(org).await?;
-        (self.notify)();
+        noted("org-switched", Some(&signed));
+        (self.notify)(&[Topic::Everything]);
         self.tell_time_zone().await;
         Ok(signed)
     }
@@ -844,7 +871,8 @@ impl AppState {
     /// Creates the org `name`, which the user runs, and works in it.
     pub async fn create_org(&self, name: &str) -> Result<Signed, Error> {
         let signed = self.account.create_org(name).await?;
-        (self.notify)();
+        noted("org-created", Some(&signed));
+        (self.notify)(&[Topic::Everything]);
         self.tell_time_zone().await;
         Ok(signed)
     }
@@ -852,7 +880,8 @@ impl AppState {
     /// Joins an org with its invitation `code`, and works in it.
     pub async fn join_org(&self, code: &str) -> Result<Signed, Error> {
         let signed = self.account.join_org(code).await?;
-        (self.notify)();
+        noted("org-joined", Some(&signed));
+        (self.notify)(&[Topic::Everything]);
         self.tell_time_zone().await;
         Ok(signed)
     }
@@ -865,14 +894,14 @@ impl AppState {
     /// Gives `user` the role `role` in `org`; admins only.
     pub async fn set_member_role(&self, org: &str, user: &str, role: OrgRole) -> Result<(), Error> {
         self.account.set_role(org, user, role).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Members]);
         Ok(())
     }
 
     /// Removes `user` from `org`, or leaves it when `user` is the user.
     pub async fn remove_member(&self, org: &str, user: &str) -> Result<(), Error> {
         self.account.remove_member(org, user).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Members]);
         Ok(())
     }
 
@@ -880,7 +909,7 @@ impl AppState {
     /// on.
     pub async fn invite(&self, org: &str, email: &str, role: OrgRole) -> Result<Made, Error> {
         let made = self.account.invite(org, email, role).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Members]);
         Ok(made)
     }
 
@@ -892,7 +921,7 @@ impl AppState {
     /// Takes back `org`'s invitation `id`; admins only.
     pub async fn revoke_invitation(&self, org: &str, id: &str) -> Result<(), Error> {
         self.account.revoke(org, id).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Members]);
         Ok(())
     }
 
@@ -904,14 +933,14 @@ impl AppState {
     /// Ends one of the user's sessions.
     pub async fn end_session(&self, id: &str) -> Result<(), Error> {
         self.account.end_session(id).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Settings]);
         Ok(())
     }
 
     /// Changes the password, given the current one; every other device is signed out.
     pub async fn change_password(&self, current: &str, password: &str) -> Result<(), Error> {
         self.account.change_password(current, password).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Settings]);
         Ok(())
     }
 
@@ -961,7 +990,7 @@ impl AppState {
     pub fn check_extension(&self, version: &str) -> Versions {
         let (versions, changed) = self.extension.report(version);
         if changed {
-            (self.notify)();
+            (self.notify)(&[Topic::Settings]);
         }
         versions
     }
@@ -1030,7 +1059,7 @@ impl AppState {
     // ranks, so the next search reads them again.
     fn changed_leads(&self) {
         *self.lock_listing() = None;
-        (self.notify)();
+        (self.notify)(&[Topic::Leads]);
     }
 
     fn lock_listing(&self) -> std::sync::MutexGuard<'_, Option<Arc<Listing>>> {
@@ -1119,7 +1148,7 @@ impl AppState {
     /// back by this. False when it was not on it.
     pub async fn unblock_profile(&self, profile: &str) -> Result<bool, Error> {
         let removed = self.account.remote()?.unblock(profile).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Activities]);
         Ok(removed)
     }
 
@@ -1434,7 +1463,7 @@ impl AppState {
                 created_at: 0,
             })
             .await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Leads]);
         Ok(found)
     }
 
@@ -1498,7 +1527,7 @@ impl AppState {
             .remote()?
             .change_member_settings(change)
             .await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Settings]);
         Ok(())
     }
 
@@ -1521,7 +1550,7 @@ impl AppState {
     // Changes the org's settings named in `change` (admins only), and tells the window.
     async fn change_org_settings(&self, change: serde_json::Value) -> Result<(), Error> {
         self.account.remote()?.change_org_settings(change).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Settings]);
         Ok(())
     }
 
@@ -1573,7 +1602,7 @@ impl AppState {
         } else {
             remote.set_secret(name, value).await?;
         }
-        (self.notify)();
+        (self.notify)(&[Topic::Settings]);
         Ok(())
     }
 
@@ -1617,7 +1646,7 @@ impl AppState {
             .remote()?
             .set_channel_owner(channel, owner)
             .await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Channels]);
         Ok(changed)
     }
 
@@ -1650,7 +1679,7 @@ impl AppState {
         }
         (self.login_item)(enabled).map_err(Error)?;
         self.db.settings().set_launch_at_login(enabled)?;
-        (self.notify)();
+        (self.notify)(&[Topic::Settings]);
         Ok(())
     }
 
@@ -1713,7 +1742,7 @@ impl AppState {
             return Err(Error(problem));
         }
         let tag = self.account.remote()?.add_tag(name, description).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Tags]);
         Ok(tag)
     }
 
@@ -1728,7 +1757,7 @@ impl AppState {
             .remote()?
             .update_tag(id, name, description)
             .await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Tags]);
         Ok(tag)
     }
 
@@ -1759,7 +1788,7 @@ impl AppState {
     ) -> Result<ActivityCard, Error> {
         let remote = self.account.remote()?;
         remote.set_importance(activity_id, importance).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Activities]);
         remote.card(activity_id).await
     }
 
@@ -1777,7 +1806,7 @@ impl AppState {
         let remote = self.account.remote()?;
         let tag_ids = tags::resolve(&remote.tags().await?, names).map_err(Error)?;
         remote.set_tags(activity_id, &tag_ids).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Activities]);
         remote.card(activity_id).await
     }
 
@@ -1786,7 +1815,7 @@ impl AppState {
     pub async fn add_knowledge_folder(&self, path: &str) -> Result<knowledge::Folder, Error> {
         let remote = self.knowledge_remote()?;
         let folder = self.knowledge.add_folder(&remote, path).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Knowledge]);
         Ok(folder)
     }
 
@@ -1795,7 +1824,7 @@ impl AppState {
     pub async fn remove_knowledge_folder(&self, path: &str) -> Result<bool, Error> {
         let remote = self.knowledge_remote()?;
         let removed = self.knowledge.remove_folder(&remote, path).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Knowledge]);
         Ok(removed)
     }
 
@@ -1816,7 +1845,7 @@ impl AppState {
             let uploaded = self.knowledge.upload_to(&remote, path).await;
             files.push(uploaded);
         }
-        (self.notify)();
+        (self.notify)(&[Topic::Knowledge]);
         Ok(files.into_iter().collect::<Result<_, _>>()?)
     }
 
@@ -1832,7 +1861,7 @@ impl AppState {
             .knowledge
             .add_file_to(&remote, name, text.as_bytes())
             .await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Knowledge]);
         Ok(file)
     }
 
@@ -1841,7 +1870,7 @@ impl AppState {
     pub async fn remove_knowledge_file(&self, name: &str) -> Result<bool, Error> {
         let remote = self.knowledge_remote()?;
         let removed = self.knowledge.remove_file_from(&remote, name).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Knowledge]);
         Ok(removed)
     }
 
@@ -1850,7 +1879,7 @@ impl AppState {
     pub async fn add_link(&self, url: &str) -> Result<Link, Error> {
         let remote = self.knowledge_remote()?;
         let link = self.knowledge.add_link(&remote, url).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Knowledge]);
         Ok(link)
     }
 
@@ -1862,7 +1891,7 @@ impl AppState {
             .refresh_link(&remote, id)
             .await?
             .ok_or_else(|| Error(format!("no link {id}")))?;
-        (self.notify)();
+        (self.notify)(&[Topic::Knowledge]);
         Ok(link)
     }
 
@@ -1870,7 +1899,7 @@ impl AppState {
     pub async fn remove_link(&self, id: &str) -> Result<bool, Error> {
         let remote = self.knowledge_remote()?;
         let removed = self.knowledge.remove_link(&remote, id).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Knowledge]);
         Ok(removed)
     }
 
@@ -1974,7 +2003,7 @@ impl AppState {
         {
             return Err(Error(by_hand_refusal(&made).to_string()));
         }
-        (self.notify)();
+        (self.notify)(&[Topic::Engagements, Topic::Activities]);
         remote.card(activity_id).await
     }
 
@@ -1997,7 +2026,7 @@ impl AppState {
             .record_engaged(kind, linkedin_id, &made)
             .await?;
         if !recorded.is_empty() {
-            (self.notify)();
+            (self.notify)(&[Topic::Engagements, Topic::Activities]);
         }
         Ok(recorded)
     }
@@ -2033,7 +2062,7 @@ impl AppState {
         }
         let changed = self.account.remote()?.record_response(&notified).await?;
         if !changed.is_empty() {
-            (self.notify)();
+            (self.notify)(&[Topic::Activities]);
         }
         Ok(changed)
     }
@@ -2067,7 +2096,7 @@ impl AppState {
         }
         let changed = self.account.remote()?.complete_replies(&shown).await?;
         if !changed.is_empty() {
-            (self.notify)();
+            (self.notify)(&[Topic::Activities]);
         }
         Ok(changed)
     }
@@ -2094,7 +2123,7 @@ impl AppState {
         }
         let changed = self.account.remote()?.record_views(viewers).await?;
         if !changed.is_empty() {
-            (self.notify)();
+            (self.notify)(&[Topic::Activities]);
         }
         Ok(changed)
     }
@@ -2120,7 +2149,7 @@ impl AppState {
         if !self.account.remote()?.delete_engagement(id).await? {
             return Err(Error("no such engagement".to_string()));
         }
-        (self.notify)();
+        (self.notify)(&[Topic::Engagements, Topic::Activities]);
         Ok(())
     }
 
@@ -2165,7 +2194,7 @@ impl AppState {
         let until = tomorrow()?;
         let remote = self.account.remote()?;
         remote.snooze(activity_id, until).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Activities]);
         remote.card(activity_id).await
     }
 
@@ -2174,7 +2203,7 @@ impl AppState {
     pub async fn wake_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
         let remote = self.account.remote()?;
         remote.wake(activity_id).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Activities]);
         remote.card(activity_id).await
     }
 
@@ -2184,7 +2213,7 @@ impl AppState {
     pub async fn settle_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
         let remote = self.account.remote()?;
         remote.settle(activity_id).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Activities]);
         remote.card(activity_id).await
     }
 
@@ -2211,7 +2240,7 @@ impl AppState {
     ) -> Result<ActivityCard, Error> {
         let remote = self.account.remote()?;
         let scheduled = remote.schedule(activity_id, engage, now).await;
-        (self.notify)();
+        (self.notify)(&[Topic::Schedules, Topic::Activities]);
         scheduled?;
         remote.card(activity_id).await
     }
@@ -2253,7 +2282,7 @@ impl AppState {
     /// fail, or a part made since.
     pub async fn retry_schedule(&self, id: &str) -> Result<(), Error> {
         self.account.remote()?.retry_schedule(id).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Schedules]);
         Ok(())
     }
 
@@ -2261,7 +2290,7 @@ impl AppState {
     /// id, or one being sent or finished.
     pub async fn cancel_schedule(&self, id: &str) -> Result<(), Error> {
         self.account.remote()?.cancel_schedule(id).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Schedules]);
         Ok(())
     }
 
@@ -2269,7 +2298,7 @@ impl AppState {
     pub async fn retry_proposal(&self, id: &str) -> Result<bool, Error> {
         let retried = self.account.remote()?.retry_proposal(id).await?;
         (self.wake.writer)();
-        (self.notify)();
+        (self.notify)(&[Topic::Proposals]);
         Ok(retried)
     }
 
@@ -2282,21 +2311,21 @@ impl AppState {
     /// from now on.
     pub async fn add_note(&self, lead_id: &str, text: &str) -> Result<Note, Error> {
         let note = self.account.remote()?.add_note(lead_id, text).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Leads]);
         Ok(note)
     }
 
     /// Forgets a note about a lead, one's own. False for an unknown id.
     pub async fn remove_note(&self, id: &str) -> Result<bool, Error> {
         let removed = self.account.remote()?.remove_note(id).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Leads]);
         Ok(removed)
     }
 
     /// Rewrites a note about a lead, one's own, by hand in the window or by Claude.
     pub async fn update_note(&self, id: &str, text: &str) -> Result<Note, Error> {
         let note = self.account.remote()?.update_note(id, text).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Leads]);
         Ok(note)
     }
 
@@ -2307,7 +2336,7 @@ impl AppState {
     pub async fn revise_proposal(&self, id: &str, revision: Revision) -> Result<Proposal, Error> {
         let choices = engagement::revise(revision).map_err(Error)?;
         let proposal = self.account.remote()?.revise_proposal(id, &choices).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Proposals]);
         Ok(proposal)
     }
 
@@ -2330,7 +2359,7 @@ impl AppState {
             .remote()?
             .suggest_proposal(id, &suggestion)
             .await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Proposals]);
         Ok(proposal)
     }
 
@@ -2342,7 +2371,7 @@ impl AppState {
     /// Starts a new, empty chat with the Xsocial agent.
     pub async fn start_chat(&self) -> Result<Chat, Error> {
         let chat = self.account.remote()?.start_chat().await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Chats]);
         Ok(chat)
     }
 
@@ -2455,7 +2484,7 @@ impl AppState {
             reads_files: !written.is_empty(),
         };
         self.assistant.answer(chat_id, asked).map_err(Error::from)?;
-        (self.notify)();
+        (self.notify)(&[Topic::Chats]);
         Ok(message)
     }
 
@@ -2641,9 +2670,26 @@ impl AppState {
     /// Deletes a chat and its messages. False for an unknown id.
     pub async fn delete_chat(&self, id: &str) -> Result<bool, Error> {
         let deleted = self.account.remote()?.delete_chat(id).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Chats]);
         Ok(deleted)
     }
+}
+
+// Records in the app's log (src/logs.rs; not `state::logs`, its commands) a change of who works
+// in which org on this device, by the org's id alone, never the user's email:
+//
+//   noted("org-switched", Some(&signed)) → {"event":"org-switched","message":"Working in
+//     c5fb…","context":{"org":"c5fb…"}}
+//   noted("signed-out", None)            → {"event":"signed-out","message":"Signed out",…}
+fn noted(event: &str, signed: Option<&Signed>) {
+    let org = signed.and_then(|signed| signed.org.as_deref());
+    let message = match org {
+        Some(org) => format!("Working in {org}"),
+        None if signed.is_some() => "Working in no org yet".to_string(),
+        None => "Signed out".to_string(),
+    };
+    let context = json!({ "org": org });
+    crate::logs::record(crate::logs::Level::Info, event, &message, context);
 }
 
 // What the user made, with a comment's text trimmed; refused when the comment is empty.
@@ -2860,7 +2906,7 @@ pub mod tests {
         let monitor = Arc::new(Monitor::new(account.clone(), || {}));
         let refreshes = Arc::new(Mutex::new(0));
         let counter = refreshes.clone();
-        let notify: Notify = Arc::new(move || *counter.lock().unwrap() += 1);
+        let notify: Notify = Arc::new(move |_| *counter.lock().unwrap() += 1);
         let login_item: LoginItem = Arc::new(|_| Ok(()));
         let app = AppState::new(
             db.clone(),
@@ -3463,7 +3509,7 @@ pub mod tests {
             monitor,
             knowledge(db),
             skills(),
-            Arc::new(|| {}),
+            Arc::new(|_| {}),
             Wake::none(),
             refused,
             extension(),

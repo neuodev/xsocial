@@ -22,7 +22,7 @@ use xsocial_core::strategy::versions::{Draft, History, Versioned};
 use xsocial_core::strategy::voice::Voice;
 
 use super::drafting::{self, MemberItem, MemberList, OrgItem, OrgList};
-use super::{AppState, Error};
+use super::{AppState, Error, Topic};
 
 /// The most versions a page holds.
 pub const MAX_VERSIONS_PAGE: u32 = 50;
@@ -137,7 +137,7 @@ impl AppState {
     /// Saves `strategy` as the org's, whole (admins only): its next version, unless unchanged.
     pub async fn save_strategy(&self, strategy: &Strategy) -> Result<Versioned<Strategy>, Error> {
         let saved = self.account.remote()?.save_strategy(strategy).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Strategy]);
         Ok(saved)
     }
 
@@ -233,7 +233,7 @@ impl AppState {
         if !deleted {
             return Err(Error("No version of this strategy has that id.".into()));
         }
-        (self.notify)();
+        (self.notify)(&[Topic::Strategy]);
         Ok(())
     }
 
@@ -248,7 +248,7 @@ impl AppState {
         strategy: &MemberStrategy,
     ) -> Result<Versioned<MemberStrategy>, Error> {
         let saved = self.account.remote()?.save_own_strategy(strategy).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Strategy]);
         Ok(saved)
     }
 
@@ -333,14 +333,14 @@ impl AppState {
         strategy: &Strategy,
     ) -> Result<Option<Draft<Strategy>>, Error> {
         let saved = self.account.remote()?.save_strategy_draft(strategy).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Strategy]);
         Ok(saved)
     }
 
     /// Drops what was being edited of the org's strategy, back to its latest version.
     pub async fn discard_strategy_draft(&self) -> Result<(), Error> {
         self.account.remote()?.discard_strategy_draft().await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Strategy]);
         Ok(())
     }
 
@@ -360,14 +360,14 @@ impl AppState {
             .remote()?
             .save_own_strategy_draft(strategy)
             .await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Strategy]);
         Ok(saved)
     }
 
     /// Drops what the member was editing of their own strategy, back to its latest version.
     pub async fn discard_own_strategy_draft(&self) -> Result<(), Error> {
         self.account.remote()?.discard_own_strategy_draft().await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Strategy]);
         Ok(())
     }
 

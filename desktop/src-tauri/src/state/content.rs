@@ -9,7 +9,7 @@
 
 use xsocial_core::ideas::{ContentTag, Idea, IdeaGroup, IdeaPage};
 
-use super::{AppState, Error};
+use super::{AppState, Error, Topic};
 use crate::remote::ideas::{IdeaChange, IdeaFilter, NewIdea};
 
 /// The most ideas a page holds: a board's column, or what Claude reads at once.
@@ -40,7 +40,7 @@ impl AppState {
     /// Adds `idea`, written by the member, on top of its group (the board's first when none).
     pub async fn add_idea(&self, idea: &NewIdea) -> Result<Idea, Error> {
         let added = self.account.remote()?.add_idea(idea).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Ideas]);
         Ok(added)
     }
 
@@ -52,7 +52,7 @@ impl AppState {
             .update_idea(id, change)
             .await?
             .ok_or_else(no_such_idea)?;
-        (self.notify)();
+        (self.notify)(&[Topic::Ideas]);
         Ok(changed)
     }
 
@@ -65,7 +65,7 @@ impl AppState {
             .place_idea(id, group, index)
             .await?
             .ok_or_else(no_such_idea)?;
-        (self.notify)();
+        (self.notify)(&[Topic::Ideas]);
         Ok(moved)
     }
 
@@ -73,7 +73,7 @@ impl AppState {
     pub async fn remove_idea(&self, id: &str) -> Result<bool, Error> {
         let removed = self.account.remote()?.remove_idea(id).await?;
         if removed {
-            (self.notify)();
+            (self.notify)(&[Topic::Ideas]);
         }
         Ok(removed)
     }
@@ -86,7 +86,7 @@ impl AppState {
     /// Adds the group `name` on the right of the board.
     pub async fn add_idea_group(&self, name: &str) -> Result<IdeaGroup, Error> {
         let added = self.account.remote()?.add_idea_group(name).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Ideas]);
         Ok(added)
     }
 
@@ -98,14 +98,14 @@ impl AppState {
             .rename_idea_group(id, name)
             .await?
             .ok_or_else(|| Error("no such group".to_string()))?;
-        (self.notify)();
+        (self.notify)(&[Topic::Ideas]);
         Ok(renamed)
     }
 
     /// Orders the board's groups as `ids`, left to right: every group, each once.
     pub async fn order_idea_groups(&self, ids: &[String]) -> Result<Vec<IdeaGroup>, Error> {
         let ordered = self.account.remote()?.order_idea_groups(ids).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Ideas]);
         Ok(ordered)
     }
 
@@ -114,7 +114,7 @@ impl AppState {
     pub async fn remove_idea_group(&self, id: &str) -> Result<bool, Error> {
         let removed = self.account.remote()?.remove_idea_group(id).await?;
         if removed {
-            (self.notify)();
+            (self.notify)(&[Topic::Ideas]);
         }
         Ok(removed)
     }
@@ -127,7 +127,7 @@ impl AppState {
     /// Adds the content tag `name`.
     pub async fn add_content_tag(&self, name: &str) -> Result<ContentTag, Error> {
         let added = self.account.remote()?.add_content_tag(name).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::ContentTags]);
         Ok(added)
     }
 
@@ -139,7 +139,7 @@ impl AppState {
             .rename_content_tag(id, name)
             .await?
             .ok_or_else(|| Error("no such tag".to_string()))?;
-        (self.notify)();
+        (self.notify)(&[Topic::ContentTags]);
         Ok(renamed)
     }
 
@@ -147,7 +147,7 @@ impl AppState {
     pub async fn remove_content_tag(&self, id: &str) -> Result<bool, Error> {
         let removed = self.account.remote()?.remove_content_tag(id).await?;
         if removed {
-            (self.notify)();
+            (self.notify)(&[Topic::ContentTags]);
         }
         Ok(removed)
     }

@@ -880,6 +880,10 @@ pub struct LogsArgs {
     /// How many entries, the newest first, 1 to 100; 30 when not given.
     #[serde(default)]
     pub limit: Option<usize>,
+    /// The least level read: "warn" for warnings and errors only, "error" for errors only;
+    /// "info", everything, when not given.
+    #[serde(default)]
+    pub level: Option<logs::Level>,
 }
 
 /// The log's latest entries, the newest first (src/logs.rs), in an object, as MCP structured
@@ -1422,15 +1426,16 @@ impl Server {
     }
 
     #[tool(
-        description = "What went wrong on this computer lately, the newest first: the app's log of the last week (calls to Xsocial's server that failed, with the path, how long they took and why: `api-failed`). Read it when the user reports errors, to say what failed, how often and why, and whether it looks like their connection (cut-short answers, timeouts, a server out of reach) or the app. The user exports the whole log from Settings › App to share it."
+        description = "What the app did on this computer lately, the newest first: the app's log of the last week. Every call to Xsocial's server, answered (`api-answered`: path, status, size, how long) or not (`api-failed`: why); its live connection to the org's changes (`changes-connected`, `changes-ended`, `changes-failed`) and each change it heard (`changed`, the topics); the app's starts, sign-ins, org switches, runs (`run-started`, `run-ended`), MCP tool calls (`mcp-called`) and updates. Ask `level: \"warn\"` for the failures alone, which the answered calls otherwise crowd out. Read it when the user reports errors or slowness, to say what failed, how often and why, how slow the calls were and how many there were, and whether it looks like their connection (cut-short answers, timeouts, a server out of reach) or the app. The user exports the whole log from Settings › App to share it."
     )]
     async fn get_logs(
         &self,
         Parameters(args): Parameters<LogsArgs>,
     ) -> Result<Json<Logged>, String> {
+        let at_least = args.level.unwrap_or(logs::Level::Info);
         let entries = self
             .state
-            .logs(args.limit.unwrap_or(LOGS_PAGE))
+            .logs(args.limit.unwrap_or(LOGS_PAGE), at_least)
             .map_err(message)?;
         Ok(Json(Logged { entries }))
     }
@@ -2770,11 +2775,26 @@ impl ServerHandler for Server {
                 return Ok(CallToolResult::error(vec![ContentBlock::text(BACK_UP_FIRST)]).into());
             }
         }
-        // Picked before `context` moves into the call, which consumes it.
+        // Picked before `context` moves into the call, which consumes it, as is who asked.
         let router = self.router_for(&context);
-        router
+        let client = context
+            .peer
+            .peer_info()
+            .map(|info| info.client_info.name.clone());
+        let tool = request.name.to_string();
+        let started = std::time::Instant::now();
+        let answer = router
             .call(ToolCallContext::new(self, request, context))
-            .await
+            .await;
+        // In the log: {"event":"mcp-called","message":"list_leads","context":{"client":
+        // "claude-ai","ms":412,"failed":false}}.
+        let context = serde_json::json!({
+            "client": client,
+            "ms": started.elapsed().as_millis(),
+            "failed": answer.is_err(),
+        });
+        logs::record(logs::Level::Info, "mcp-called", &tool, context);
+        answer
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {

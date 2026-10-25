@@ -18,7 +18,7 @@ use xsocial_core::assets::{
     Asset, AssetChange, AssetPage, Kind, MAX_BYTES, Purpose, Source, mime_of,
 };
 
-use super::{AppState, Error};
+use super::{AppState, Error, Topic};
 use crate::cloud::Fetched;
 use crate::images::{self, Picture};
 use crate::remote::assets::{AssetFilter, NewAsset};
@@ -183,14 +183,14 @@ impl AppState {
             .update_asset(id, change)
             .await?
             .ok_or_else(no_such_asset)?;
-        (self.notify)();
+        (self.notify)(&[Topic::Assets]);
         Ok(changed)
     }
 
     /// Forgets the asset `id`, its bytes with it; false when there was none.
     pub async fn remove_asset(&self, id: &str) -> Result<bool, Error> {
         let removed = self.account.remote()?.remove_asset(id).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Assets]);
         Ok(removed)
     }
 
@@ -281,7 +281,7 @@ impl AppState {
                     .ok_or_else(no_such_asset)?
             }
         };
-        (self.notify)();
+        (self.notify)(&[Topic::Assets]);
         Ok(added)
     }
 }

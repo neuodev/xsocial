@@ -12,7 +12,7 @@ use xsocial_core::publications::{
     Span, Status, problems, room, when_problem,
 };
 
-use super::{AppState, Error};
+use super::{AppState, Error, Topic};
 use crate::db::now;
 
 /// What to check against the platforms' limits: a publication of the org's (`publicationId`),
@@ -86,7 +86,7 @@ impl AppState {
     /// channel, a file Publora takes none of…).
     pub async fn draft_publication(&self, draft: &NewPublication) -> Result<Publication, Error> {
         let drafted = self.account.remote()?.draft_publication(draft).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Publications]);
         Ok(drafted)
     }
 
@@ -103,7 +103,7 @@ impl AppState {
             .update_publication(id, change)
             .await?
             .ok_or_else(no_such_publication)?;
-        (self.notify)();
+        (self.notify)(&[Topic::Publications]);
         Ok(changed)
     }
 
@@ -111,7 +111,7 @@ impl AppState {
     pub async fn delete_publication(&self, id: &str) -> Result<bool, Error> {
         let deleted = self.account.remote()?.delete_publication(id).await?;
         if deleted {
-            (self.notify)();
+            (self.notify)(&[Topic::Publications]);
         }
         Ok(deleted)
     }
@@ -127,7 +127,7 @@ impl AppState {
             .remote()?
             .add_publication_medium(id, asset_id)
             .await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Publications]);
         Ok(added)
     }
 
@@ -142,7 +142,7 @@ impl AppState {
             .remote()?
             .remove_publication_medium(id, media_id)
             .await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Publications]);
         Ok(removed)
     }
 
@@ -156,7 +156,7 @@ impl AppState {
             return Err(Error(problem.to_string()));
         }
         let scheduled = self.account.remote()?.schedule_publication(id, at).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Publications]);
         Ok(scheduled)
     }
 
@@ -164,7 +164,7 @@ impl AppState {
     /// it then. Refused for one that went out, or a post breaking a limit.
     pub async fn publish_now(&self, id: &str) -> Result<Publication, Error> {
         let published = self.account.remote()?.publish_now(id).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Publications]);
         Ok(published)
     }
 
@@ -172,7 +172,7 @@ impl AppState {
     /// one. The publication, whole. Refused for one that went out.
     pub async fn unschedule_publication(&self, id: &str) -> Result<Publication, Error> {
         let unscheduled = self.account.remote()?.unschedule_publication(id).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Publications]);
         Ok(unscheduled)
     }
 

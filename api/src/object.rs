@@ -1,12 +1,12 @@
 //! The org's Durable Object, `Org` (docs/cloud.md, §4): one per org, named by its id, which holds
-//! its members' desktops' WebSockets and tells them, with a bare "changed", whenever something
-//! of the org's changed, for each desktop to fetch again what it shows (as `monitor-changed`
-//! does on the desktop today). What changed is never said: a desktop reads it through the routes,
-//! which check who may read what.
+//! its members' desktops' WebSockets and tells them, whenever something of the org's changed,
+//! what it was, named by its topic ("changed:leads", core's `changes`), for each desktop to
+//! fetch again only the screens showing it. What changed within the topic is never said: a
+//! desktop reads it through the routes, which check who may read what.
 //!
 //! ```text
 //!   desktop ──GET /v1/orgs/<org>/changes (WebSocket)──> Worker ──/connect──> Org
-//!   desktop ──POST /v1/orgs/<org>/leads─────────────────> Worker ──/changed──> Org ──"changed"──> desktops
+//!   desktop ──POST /v1/orgs/<org>/leads──> Worker ──/changed?topics=leads──> Org ──"changed:leads"──> desktops
 //! ```
 //!
 //! The sockets hibernate: while nothing changes, the object is evicted from memory and costs
@@ -21,7 +21,7 @@
 //! sets it again within 10 minutes for every org with parts waiting (src/lib.rs, `scheduled`).
 //!
 //! ```text
-//!   change ──/changed──> Org ──alarm at next wake──> publish_due ──"changed"──> desktops
+//!   change ──/changed──> Org ──alarm at next wake──> publish_due ──"changed:schedules,…"──> desktops
 //!                         ^────────────── set again ───────────────┘
 //! ```
 //!
@@ -35,6 +35,8 @@ use worker::{
     worker_sys::WebSocketRequestResponsePair,
 };
 
+use xsocial_core::changes::{Topic, message_of};
+
 use crate::http::Refusal;
 use crate::models::Db;
 use crate::publisher::Publisher;
@@ -46,9 +48,6 @@ const ORG: &str = "org";
 /// The soonest an alarm is set for, after now: a run that left a part due sets the next a second
 /// on at least, never in a loop at once.
 const AT_LEAST: i64 = 1000;
-
-/// What every socket is sent when something of its org changed.
-pub const CHANGED: &str = "changed";
 
 /// A desktop's keep-alive, and the answer the runtime gives it without waking the object.
 const PING: &str = "ping";
@@ -79,8 +78,10 @@ impl DurableObject for Org {
     async fn fetch(&self, request: Request) -> worker::Result<Response> {
         match request.path().as_str() {
             "/connect" => self.open(&request),
+            // What changed, named (`?topics=leads`): told to every desktop as it is.
             "/changed" => {
-                self.tell(CHANGED);
+                let topics = query(&request, "topics")?.unwrap_or_default();
+                self.tell(&format!("changed:{topics}"));
                 if let Some(org) = query(&request, "org")? {
                     self.remember(&org).await?;
                     self.arm(&org).await?;
@@ -107,8 +108,13 @@ impl DurableObject for Org {
             return Response::ok("no org");
         };
         let environment = self.environment()?;
+        // What it sent changed the schedules' parts, the engagements made and the posts.
         if environment.publisher().publish_due(&org, now()).await? {
-            self.tell(CHANGED);
+            self.tell(&message_of(&[
+                Topic::Schedules,
+                Topic::Engagements,
+                Topic::Publications,
+            ]));
         }
         self.arm(&org).await?;
         Response::ok("published")
@@ -275,10 +281,10 @@ pub async fn arm(objects: &ObjectNamespace, org: &str) -> worker::Result<()> {
     Ok(())
 }
 
-/// Tells `org`'s object that something of the org's changed, for it to tell every desktop, once
+/// Tells `org`'s object what of the org's changed (`topics`), for it to tell every desktop, once
 /// the answer is on its way (`Context::wait_until`): the caller never waits on it. A failure is
-/// only logged: the desktops miss one "changed", and catch up at the next.
-pub fn changed(objects: &ObjectNamespace, org: &str, context: &Context) {
+/// only logged: the desktops miss one change, and catch up at the next of its topics.
+pub fn changed(objects: &ObjectNamespace, org: &str, topics: &[Topic], context: &Context) {
     let stub = objects.id_from_name(org).and_then(|id| id.get_stub());
     let stub = match stub {
         Ok(stub) => stub,
@@ -294,7 +300,12 @@ pub fn changed(objects: &ObjectNamespace, org: &str, context: &Context) {
             return;
         }
     };
-    url.query_pairs_mut().append_pair("org", org);
+    // "leads", or "schedules,publications": the topics as the message names them.
+    let named = message_of(topics);
+    let named = named.trim_start_matches("changed:");
+    url.query_pairs_mut()
+        .append_pair("org", org)
+        .append_pair("topics", named);
     let org = org.to_string();
     context.wait_until(async move {
         let mut init = RequestInit::new();

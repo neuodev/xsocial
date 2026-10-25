@@ -1,0 +1,239 @@
+//! What changed in an org, named, so a desktop reloads only what shows it: the API tells the
+//! org's desktops after each write which topic it wrote (api/src/object.rs, over their
+//! WebSocket), the desktop tells its window the same after its own actions (desktop's state.rs),
+//! and each screen of the window reloads for its own topics alone. A message recorded in a chat
+//! reloads that chat, not the ideas, the tags and the settings.
+//!
+//! ```text
+//!   POST /v1/orgs/acme/leads            → "changed:leads"          → Leads, the sidebar's count
+//!   PUT  /v1/orgs/acme/strategy/draft   → "changed:strategy"       → the Strategy page
+//!   POST /v1/orgs/acme/chats/c1/messages → "changed:chats"         → the chat
+//! ```
+
+use crate::text_enum;
+
+/// What a write changed, as a screen shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Topic {
+    /// The leads on the list, their notes and research.
+    Leads,
+    /// The leads' tags and how they rank.
+    Tags,
+    /// The leads' activity: the feed, the review, what was engaged with, who viewed a profile.
+    Activities,
+    /// The proposals written for activities.
+    Proposals,
+    /// The engagements scheduled, sent or failed.
+    Schedules,
+    /// The engagements recorded as made.
+    Engagements,
+    /// The runs and what they collected.
+    Runs,
+    /// The org's settings and secrets, and the member's own.
+    Settings,
+    /// The org's members and invitations.
+    Members,
+    /// The org's strategy and the members' own, and their drafts.
+    Strategy,
+    /// The ideas and their groups.
+    Ideas,
+    /// The content tags of ideas, refs and posts.
+    ContentTags,
+    /// The org's posts and how they did.
+    Publications,
+    /// The refs saved to learn from.
+    Refs,
+    /// The library's files.
+    Assets,
+    /// The org's channels on Publora.
+    Channels,
+    /// The member's chats with the agent and their messages.
+    Chats,
+    /// What the agent knows of the member: their files and links.
+    Knowledge,
+    /// The org's skills.
+    Skills,
+    /// The desktop app's own update, downloading or ready to install: told by the desktop to its
+    /// window alone, never by the API.
+    Update,
+    /// Anything else (the move of a device's data to the cloud): every screen reloads.
+    Everything,
+}
+
+text_enum!(Topic {
+    Leads => "leads",
+    Tags => "tags",
+    Activities => "activities",
+    Proposals => "proposals",
+    Schedules => "schedules",
+    Engagements => "engagements",
+    Runs => "runs",
+    Settings => "settings",
+    Members => "members",
+    Strategy => "strategy",
+    Ideas => "ideas",
+    ContentTags => "content-tags",
+    Publications => "publications",
+    Refs => "refs",
+    Assets => "assets",
+    Channels => "channels",
+    Chats => "chats",
+    Knowledge => "knowledge",
+    Skills => "skills",
+    Update => "update",
+    Everything => "everything",
+});
+
+/// Every topic, to read one back from its text.
+pub const TOPICS: [Topic; 21] = [
+    Topic::Leads,
+    Topic::Tags,
+    Topic::Activities,
+    Topic::Proposals,
+    Topic::Schedules,
+    Topic::Engagements,
+    Topic::Runs,
+    Topic::Settings,
+    Topic::Members,
+    Topic::Strategy,
+    Topic::Ideas,
+    Topic::ContentTags,
+    Topic::Publications,
+    Topic::Refs,
+    Topic::Assets,
+    Topic::Channels,
+    Topic::Chats,
+    Topic::Knowledge,
+    Topic::Skills,
+    Topic::Update,
+    Topic::Everything,
+];
+
+impl Topic {
+    /// The topic of `text`; none for a text no topic has.
+    ///
+    ///   "content-tags" → ContentTags; "Leads" → none
+    pub fn of(text: &str) -> Option<Topic> {
+        TOPICS.into_iter().find(|topic| topic.as_str() == text)
+    }
+}
+
+/// What a write to an org's path changed, by the path's segments after `/v1/orgs/<org>/`: its
+/// first segment's topic, a member's own under `me/` by the second's. A path no screen shows
+/// apart (the import of a device's data) changes everything.
+///
+/// | segments                        | topics                    |
+/// | ------------------------------- | ------------------------- |
+/// | `leads`, `notes/n1`             | leads                     |
+/// | `review/a1/settle`              | activities                |
+/// | `me/settings`, `secrets/apify`  | settings                  |
+/// | `me/strategy/draft`             | strategy                  |
+/// | `chats/c1/messages`, `messages/m1/tool` | chats             |
+/// | `imports/i1/rows`               | everything                |
+pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
+    let (first, second) = match segments {
+        ["me", second, ..] => ("me", *second),
+        [first, ..] => (*first, ""),
+        [] => return vec![Topic::Everything],
+    };
+    let topic = match (first, second) {
+        ("me", "strategy") => Topic::Strategy,
+        ("me", _) => Topic::Settings,
+        ("leads" | "notes" | "researches", _) => Topic::Leads,
+        ("tags", _) => Topic::Tags,
+        (
+            "activities" | "feed" | "review" | "engaged" | "profile-views" | "blacklist"
+            | "responses",
+            _,
+        ) => Topic::Activities,
+        ("proposals", _) => Topic::Proposals,
+        ("schedules", _) => Topic::Schedules,
+        ("engagements", _) => Topic::Engagements,
+        ("runs" | "scrapes" | "analytics", _) => Topic::Runs,
+        ("settings" | "secrets" | "publora", _) => Topic::Settings,
+        ("members" | "invitations", _) => Topic::Members,
+        ("strategy", _) => Topic::Strategy,
+        ("ideas" | "idea-groups", _) => Topic::Ideas,
+        ("content-tags", _) => Topic::ContentTags,
+        ("publications" | "insights", _) => Topic::Publications,
+        ("refs", _) => Topic::Refs,
+        ("assets", _) => Topic::Assets,
+        ("channels", _) => Topic::Channels,
+        ("chats" | "messages", _) => Topic::Chats,
+        ("knowledge" | "files" | "links", _) => Topic::Knowledge,
+        ("skills", _) => Topic::Skills,
+        _ => Topic::Everything,
+    };
+    vec![topic]
+}
+
+/// The message telling a desktop what changed: "changed:" and the topics, comma-separated.
+///
+///   [Leads] → "changed:leads"; [Schedules, Publications] → "changed:schedules,publications"
+pub fn message_of(topics: &[Topic]) -> String {
+    let named: Vec<&str> = topics.iter().map(|topic| topic.as_str()).collect();
+    format!("changed:{}", named.join(","))
+}
+
+/// The topics a message names; none for a message that is no change ("pong"). A topic this
+/// build doesn't know (a newer API's) reads as everything, so nothing is missed; so does a bare
+/// "changed", an older API's, which named none.
+///
+///   "changed:leads" → [Leads]; "changed:leads,zebras" → [Leads, Everything];
+///   "changed" → [Everything]; "pong" → none
+pub fn read_message(message: &str) -> Option<Vec<Topic>> {
+    if message == "changed" {
+        return Some(vec![Topic::Everything]);
+    }
+    let topics = message.strip_prefix("changed:")?;
+    Some(
+        topics
+            .split(',')
+            .map(|text| Topic::of(text).unwrap_or(Topic::Everything))
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_what_a_path_changed() {
+        assert_eq!(topics_of(&["leads"]), [Topic::Leads]);
+        assert_eq!(topics_of(&["notes", "n1"]), [Topic::Leads]);
+        assert_eq!(topics_of(&["review", "a1", "settle"]), [Topic::Activities]);
+        assert_eq!(topics_of(&["me", "settings"]), [Topic::Settings]);
+        assert_eq!(topics_of(&["me", "strategy", "draft"]), [Topic::Strategy]);
+        assert_eq!(topics_of(&["strategy", "draft"]), [Topic::Strategy]);
+        assert_eq!(topics_of(&["chats", "c1", "messages"]), [Topic::Chats]);
+        assert_eq!(topics_of(&["messages", "m1", "tool"]), [Topic::Chats]);
+        assert_eq!(topics_of(&["content-tags"]), [Topic::ContentTags]);
+        assert_eq!(topics_of(&["imports", "i1", "rows"]), [Topic::Everything]);
+        assert_eq!(topics_of(&[]), [Topic::Everything]);
+    }
+
+    #[test]
+    fn writes_and_reads_a_message() {
+        let both = [Topic::Schedules, Topic::Publications];
+        assert_eq!(message_of(&both), "changed:schedules,publications");
+        assert_eq!(
+            read_message("changed:schedules,publications"),
+            Some(both.to_vec())
+        );
+        assert_eq!(
+            read_message("changed:leads,zebras"),
+            Some(vec![Topic::Leads, Topic::Everything]),
+            "a topic this build doesn't know"
+        );
+        assert_eq!(read_message("changed"), Some(vec![Topic::Everything]));
+        assert_eq!(read_message("pong"), None);
+    }
+
+    #[test]
+    fn reads_every_topic_back_from_its_text() {
+        for topic in TOPICS {
+            assert_eq!(Topic::of(topic.as_str()), Some(topic));
+        }
+    }
+}

@@ -36,7 +36,10 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_updater::UpdaterExt;
 use tauri_plugin_window_state::AppHandleExt;
 
+use xsocial_core::changes::Topic;
+
 use crate::channel;
+use crate::logs::{self, Level};
 use crate::state::Notify;
 
 /// How often the running app looks for a new release, besides at launch.
@@ -140,7 +143,7 @@ impl Updates {
             checking: tokio::sync::Mutex::new(()),
             quiet: OnceLock::new(),
             restart: OnceLock::new(),
-            changed: Arc::new(|| {}),
+            changed: Arc::new(|_| {}),
         }
     }
 
@@ -203,6 +206,7 @@ impl Updates {
         let found = match updater(app)?.check().await {
             Ok(found) => found,
             Err(error) => {
+                failed("the check", &error);
                 self.set(Update::Unknown);
                 return Err(error.into());
             }
@@ -222,6 +226,7 @@ impl Updates {
                 Ok(self.state())
             }
             Err(error) => {
+                failed("the download", &error);
                 self.set(Update::Unknown);
                 Err(error.into())
             }
@@ -335,8 +340,10 @@ impl Updates {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    // Records the state, telling the window when it changed.
+    // Records the state, telling the window and the log when it changed:
+    // {"event":"update","message":"ready","context":{"state":"ready","version":"2.3.0"}}.
     fn set(&self, state: Update) {
+        let context = serde_json::to_value(&state).unwrap_or_default();
         let changed = {
             let mut current = self.lock();
             let changed = *current != state;
@@ -344,9 +351,23 @@ impl Updates {
             changed
         };
         if changed {
-            (self.changed)();
+            let named = context["state"].as_str().unwrap_or("unknown").to_string();
+            logs::record(Level::Info, "update", &named, context);
+            (self.changed)(&[Topic::Update]);
         }
     }
+}
+
+// Records in the log that `step` of an update failed, and why: "the check: error sending
+// request …", which the state, back to unknown, doesn't say.
+fn failed(step: &str, error: &tauri_plugin_updater::Error) {
+    let message = format!("{step}: {}", logs::cause(error));
+    logs::record(
+        Level::Warn,
+        "update-failed",
+        &message,
+        serde_json::json!({}),
+    );
 }
 
 // The updater plugin, told how to leave on Windows. There, installing runs the installer and

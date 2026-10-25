@@ -8,8 +8,9 @@
 //! [`Refused::SignedOut`], so the account (account.rs) knows to forget its session. Nothing
 //! here keeps state: the token is handed in by the account, which keeps it in the vault.
 //!
-//! Every refusal is also recorded in the app's log (logs.rs, [`noted`]): the route, how long it
-//! took, and for one that never got an answer, its whole cause ("operation timed out").
+//! Every call is recorded in the app's log (logs.rs, [`noted`]): the route, its status, its
+//! answer's size and how long it took; for a refusal its message too, and for one that never got
+//! an answer, its whole cause ("operation timed out"). A read asked again is two entries.
 
 use std::time::{Duration, Instant};
 
@@ -543,7 +544,7 @@ impl Cloud {
         if status == StatusCode::NO_CONTENT {
             return Ok(None);
         }
-        noted(&method, path, started, read(status, &text)).map(Some)
+        misread(&method, path, started, read(status, &text)).map(Some)
     }
 
     /// Calls `method path` signed in with `token`, for a route that answers nothing (204).
@@ -569,17 +570,18 @@ impl Cloud {
     ) -> Result<T, Refused> {
         let started = Instant::now();
         let answer = self.try_upload(path, token, mime, bytes).await;
-        noted(&Method::POST, path, started, answer)
+        let (status, text) = noted(&Method::POST, path, started, answer)?;
+        misread(&Method::POST, path, started, read(status, &text))
     }
 
-    /// [`Cloud::upload`], its refusal not yet noted.
-    async fn try_upload<T: DeserializeOwned>(
+    /// [`Cloud::upload`]'s status and body, not yet noted nor read.
+    async fn try_upload(
         &self,
         path: &str,
         token: &str,
         mime: &str,
         bytes: Vec<u8>,
-    ) -> Result<T, Refused> {
+    ) -> Result<(StatusCode, String), Refused> {
         let request = self
             .http
             .post(format!("{}{path}", self.base))
@@ -601,7 +603,7 @@ impl Cloud {
         if status.is_client_error() || status.is_server_error() {
             return Err(refused(status, &text));
         }
-        read(status, &text)
+        Ok((status, text))
     }
 
     /// Gets the file at `path`, signed in with `token`: whole, or only the bytes `range` asks
@@ -673,7 +675,7 @@ impl Cloud {
         let (status, text) = self
             .call(method.clone(), path, token, body, TIMEOUT)
             .await?;
-        noted(&method, path, started, read(status, &text))
+        misread(&method, path, started, read(status, &text))
     }
 
     /// Calls a route that answers nothing (204) when done.
@@ -857,38 +859,102 @@ fn retried<T>(method: &Method, answer: &Result<T, Refused>) -> bool {
     *method == Method::GET && matches!(answer, Err(Refused::Unavailable(_)))
 }
 
-/// Records `answer`'s refusal, if it is one, in the app's log (logs.rs), with the route and how
-/// long it took since `started`, and gives `answer` back as it was. How bad: an unavailable API
-/// is an error, any other refusal a warning (the API said no), a sign-out the least.
+/// What the API answered, as the log tells it: its status and its body's size.
+trait Answer {
+    fn status(&self) -> u16;
+    fn size(&self) -> usize;
+}
+
+impl Answer for (StatusCode, String) {
+    fn status(&self) -> u16 {
+        self.0.as_u16()
+    }
+
+    fn size(&self) -> usize {
+        self.1.len()
+    }
+}
+
+impl Answer for Fetched {
+    fn status(&self) -> u16 {
+        self.status
+    }
+
+    fn size(&self) -> usize {
+        self.bytes.len()
+    }
+}
+
+/// Records `answer` in the app's log (logs.rs), with the route and how long it took since
+/// `started`, and gives it back as it was: an answer as info, with its status and size; a
+/// refusal ([`refusal`]) with its message.
 ///
 /// ```text
-/// GET /v1/orgs/c5fb…/tags, 20,004 ms, cut short →
-/// {"level":"error","event":"api-failed","message":"the server's answer was cut short (…)",
-///  "context":{"method":"GET","path":"/v1/orgs/c5fb…/tags","ms":20004,"refused":"unavailable"}}
+/// GET /v1/orgs/c5fb…/tags, 57 ms, 200 →
+/// {"level":"info","event":"api-answered","message":"GET /v1/orgs/c5fb…/tags 200",
+///  "context":{"method":"GET","path":"/v1/orgs/c5fb…/tags","ms":57,"status":200,"bytes":1834}}
 /// ```
-fn noted<T>(
+fn noted<T: Answer>(
+    method: &Method,
+    path: &str,
+    started: Instant,
+    answer: Result<T, Refused>,
+) -> Result<T, Refused> {
+    match &answer {
+        Ok(answered) => {
+            let message = format!("{method} {path} {}", answered.status());
+            let context = json!({
+                "method": method.as_str(),
+                "path": path,
+                "ms": started.elapsed().as_millis(),
+                "status": answered.status(),
+                "bytes": answered.size(),
+            });
+            logs::record(Level::Info, "api-answered", &message, context);
+        }
+        Err(refused) => refusal(method, path, started, refused),
+    }
+    answer
+}
+
+/// Records `answer`'s refusal, if it is one, as [`refusal`]: an answer the app couldn't read
+/// (out of step with the API), its exchange already noted as answered.
+fn misread<T>(
     method: &Method,
     path: &str,
     started: Instant,
     answer: Result<T, Refused>,
 ) -> Result<T, Refused> {
     if let Err(refused) = &answer {
-        let (level, kind) = match refused {
-            Refused::Unavailable(_) => (Level::Error, "unavailable"),
-            Refused::Said(_) => (Level::Warn, "said"),
-            Refused::NotFound(_) => (Level::Warn, "not-found"),
-            Refused::Conflict(_) => (Level::Warn, "conflict"),
-            Refused::SignedOut(_) => (Level::Info, "signed-out"),
-        };
-        let context = json!({
-            "method": method.as_str(),
-            "path": path,
-            "ms": started.elapsed().as_millis(),
-            "refused": kind,
-        });
-        logs::record(level, "api-failed", refused.message(), context);
+        refusal(method, path, started, refused);
     }
     answer
+}
+
+/// Records `refused` in the log, with the route and how long it took since `started`. How bad:
+/// an unavailable API is an error, any other refusal a warning (the API said no), a sign-out the
+/// least.
+///
+/// ```text
+/// GET /v1/orgs/c5fb…/tags, 20,004 ms, cut short →
+/// {"level":"error","event":"api-failed","message":"the server's answer was cut short (…)",
+///  "context":{"method":"GET","path":"/v1/orgs/c5fb…/tags","ms":20004,"refused":"unavailable"}}
+/// ```
+fn refusal(method: &Method, path: &str, started: Instant, refused: &Refused) {
+    let (level, kind) = match refused {
+        Refused::Unavailable(_) => (Level::Error, "unavailable"),
+        Refused::Said(_) => (Level::Warn, "said"),
+        Refused::NotFound(_) => (Level::Warn, "not-found"),
+        Refused::Conflict(_) => (Level::Warn, "conflict"),
+        Refused::SignedOut(_) => (Level::Info, "signed-out"),
+    };
+    let context = json!({
+        "method": method.as_str(),
+        "path": path,
+        "ms": started.elapsed().as_millis(),
+        "refused": kind,
+    });
+    logs::record(level, "api-failed", refused.message(), context);
 }
 
 /// The server could not be reached at all, for `error`: what went wrong first, then the cause

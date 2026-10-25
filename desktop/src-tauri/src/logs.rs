@@ -1,22 +1,31 @@
-//! The app's log: what went wrong, kept on this device so it can be read after the fact, and
-//! exported to share (Settings, Logs). One JSON object a line, in `logs.jsonl` in the app's data
-//! folder, which is the computer user's own:
+//! The app's log: what it did and what went wrong, kept on this device so it can be read after
+//! the fact, and exported to share (Settings, Logs). One JSON object a line, in `logs.jsonl` in
+//! the app's data folder, which is the computer user's own:
 //!
 //! ```text
-//! {"at":1792944643000,"level":"error","event":"api-failed","message":"The server's answer was
+//! {"at":1792944643000,"level":"info","event":"api-answered","message":"GET /v1/orgs/c5fb…/tags
+//!  200","context":{"method":"GET","path":"/v1/orgs/c5fb…/tags","ms":57,"status":200,
+//!  "bytes":1834}}
+//! {"at":1792944663000,"level":"error","event":"api-failed","message":"The server's answer was
 //!  cut short (error decoding response body: operation timed out)","context":{"method":"GET",
 //!  "path":"/v1/orgs/c5fb…/tags","ms":20004}}
 //! ```
 //!
-//! Rotated, so it never outgrows its use: kept a week, at most 20,000 entries and at most 5 MB,
-//! the newest kept when any limit is reached, as the extension keeps its own (extension/src/
-//! log.ts); each message at most 2,000 characters. Pruned when the app starts, and while it runs
-//! (it lives in the menu bar for weeks): every 1,000 entries, once a day has passed since the last
-//! pruning, and as soon as the file passes 5 MB, so it stays within a day and an entry of its
-//! limits. Read or exported, only what is kept shows, whenever it was last pruned.
+//! Its events: every call to the API, answered or not (cloud.rs, `noted`); the org's changes
+//! connection, and each change it heard (changes.rs); the app starting; signing in and out and
+//! switching org (state.rs); each run (monitor.rs); each MCP tool call (mcp.rs); each update
+//! found and installed (updates.rs).
+//!
+//! Rotated, so it never outgrows its use: kept a week, at most 50,000 entries and at most 15 MB,
+//! the newest kept when any limit is reached; each message at most 2,000 characters. Pruned when
+//! the app starts, and while it runs (it lives in the menu bar for weeks): every 5,000 entries,
+//! once a day has passed since the last pruning, and as soon as the file passes 15 MB, so it
+//! stays within a day and an entry of its limits. Read or exported, only what is kept shows,
+//! whenever it was last pruned.
 //!
 //! Recording never fails the work it reports on: a log that can't be written is left out. Never a
-//! session token or a request's body: only what failed, where, and why.
+//! session token or a request's body: only what was done, where, how long it took, and why it
+//! failed.
 //!
 //! One log for the whole app, opened once at the start ([`open`]), so whatever fails anywhere
 //! records with [`record`] and no handle passed down; before it is opened (tests), recording
@@ -40,24 +49,28 @@ pub const FILE: &str = "logs.jsonl";
 /// How long an entry is kept: a week, in milliseconds.
 const KEEP_FOR: i64 = 7 * 24 * 60 * 60 * 1000;
 
-/// How many entries are kept at most, the newest.
-const KEEP_AT_MOST: usize = 20_000;
+/// How many entries are kept at most, the newest: a week of a call every 12 seconds, around the
+/// clock (7 × 24 × 3,600 / 12 = 50,400).
+const KEEP_AT_MOST: usize = 50_000;
 
-/// How many bytes the file keeps at most, the newest entries: 5 MB, about 15,000 typical entries
-/// of some 350 bytes, a long one of 2,000 characters 2,500.
-const KEEP_BYTES: u64 = 5 * 1024 * 1024;
+/// How many bytes the file keeps at most, the newest entries: 15 MB, about 65,000 answered calls
+/// of some 240 bytes, or 6,000 long refusals of 2,000 characters (2,500 bytes).
+const KEEP_BYTES: u64 = 15 * 1024 * 1024;
 
 /// The longest message kept, in characters; past it, cut, with "…".
 const MAX_MESSAGE: usize = 2_000;
 
-/// How many entries are written between two prunings while the app runs.
-const PRUNE_EVERY: usize = 1_000;
+/// How many entries are written between two prunings while the app runs: each reads the whole
+/// file (15 MB at most), so not too often.
+const PRUNE_EVERY: usize = 5_000;
 
 /// How long the app runs between two prunings at most, written to or not: a day, in milliseconds.
 const PRUNE_AFTER: i64 = 24 * 60 * 60 * 1000;
 
-/// How bad it was.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// How bad it was, the least first: Info < Warn < Error, as they are declared.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum Level {
     Info,
@@ -132,10 +145,12 @@ fn clipped(message: &str) -> String {
     kept
 }
 
-/// The latest `most` entries, the newest first, for Claude to read what went wrong; none before
-/// the log is opened, or while nothing has been recorded.
-pub fn latest(most: usize) -> io::Result<Vec<Entry>> {
-    LOG.get().map_or(Ok(Vec::new()), |log| log.latest(most))
+/// The latest `most` entries at `at_least` (Warn: warnings and errors), the newest first, for
+/// Claude to read what happened; none before the log is opened, or while nothing has been
+/// recorded.
+pub fn latest(most: usize, at_least: Level) -> io::Result<Vec<Entry>> {
+    LOG.get()
+        .map_or(Ok(Vec::new()), |log| log.latest(most, at_least))
 }
 
 /// Writes every entry to `to`, to share, as [`Log::export`]; an empty file before the log is
@@ -187,11 +202,18 @@ impl Log {
         Ok(kept(self.read()?, db::now()))
     }
 
-    /// Its latest `most` entries, the newest first.
+    /// Its latest `most` entries at `at_least`, the newest first.
     ///
-    ///   entries at 1, 2, 3; most 2 → [3, 2]
-    fn latest(&self, most: usize) -> io::Result<Vec<Entry>> {
-        Ok(self.entries()?.into_iter().rev().take(most).collect())
+    ///   entries at 1, 2, 3; most 2, at least Info → [3, 2]
+    ///   1 error, 2 info, 3 warn; most 2, at least Warn → [3, 1]
+    fn latest(&self, most: usize, at_least: Level) -> io::Result<Vec<Entry>> {
+        Ok(self
+            .entries()?
+            .into_iter()
+            .rev()
+            .filter(|entry| entry.level >= at_least)
+            .take(most)
+            .collect())
     }
 
     /// Writes every entry to `to`, one JSON object a line as the log keeps them, and says how
@@ -277,12 +299,12 @@ fn parse(text: &str) -> Vec<Entry> {
 /// Whether the log is due a pruning after an entry: PRUNE_EVERY written since the last, a day
 /// passed since it (`since`, in milliseconds), or the file past KEEP_BYTES (`bytes`).
 ///
-/// | written | since     | bytes  | due |
-/// | ------- | --------- | ------ | --- |
-/// | 12      | 3 hours   | 40 KB  | no  |
-/// | 1,000   | 3 hours   | 340 KB | yes |
-/// | 12      | 25 hours  | 40 KB  | yes |
-/// | 12      | 3 hours   | 5.1 MB | yes |
+/// | written | since     | bytes   | due |
+/// | ------- | --------- | ------- | --- |
+/// | 12      | 3 hours   | 40 KB   | no  |
+/// | 5,000   | 3 hours   | 1.2 MB  | yes |
+/// | 12      | 25 hours  | 40 KB   | yes |
+/// | 12      | 3 hours   | 15.1 MB | yes |
 fn due(written: usize, since: i64, bytes: u64) -> bool {
     written >= PRUNE_EVERY || since >= PRUNE_AFTER || bytes > KEEP_BYTES
 }
@@ -293,14 +315,14 @@ fn due(written: usize, since: i64, bytes: u64) -> bool {
 /// | entries                                  | kept                      |
 /// | ---------------------------------------- | ------------------------- |
 /// | at now − 8 days, now − 1 day, now        | the last two              |
-/// | 20,005 within the week                   | the newest 20,000         |
-/// | 3,000 of 2,500 bytes each (7.5 MB)       | the newest 2,097 (5 MB)   |
+/// | 50,005 within the week                   | the newest 50,000         |
+/// | 8,000 of 2,500 bytes each (20 MB)        | the newest 6,291 (15 MB)  |
 fn kept(entries: Vec<Entry>, now: i64) -> Vec<Entry> {
     let recent: Vec<Entry> = entries
         .into_iter()
         .filter(|entry| entry.at >= now - KEEP_FOR)
         .collect();
-    // 20,005 recent ones → skip the oldest 5.
+    // 50,005 recent ones → skip the oldest 5.
     let over = recent.len().saturating_sub(KEEP_AT_MOST);
     let newest: Vec<Entry> = recent.into_iter().skip(over).collect();
     within_bytes(newest)
@@ -351,12 +373,12 @@ mod tests {
     }
 
     #[test]
-    fn keeps_the_newest_twenty_thousand() {
+    fn keeps_the_newest_fifty_thousand() {
         let now = 100 * DAY;
-        let entries: Vec<Entry> = (0..20_005).map(|n| entry(now - 20_005 + n)).collect();
+        let entries: Vec<Entry> = (0..50_005).map(|n| entry(now - 50_005 + n)).collect();
         let kept = kept(entries, now);
-        assert_eq!(kept.len(), 20_000);
-        assert_eq!(kept.first(), Some(&entry(now - 20_000)));
+        assert_eq!(kept.len(), 50_000);
+        assert_eq!(kept.first(), Some(&entry(now - 50_000)));
     }
 
     #[test]
@@ -415,7 +437,12 @@ mod tests {
             log.append(&entry(at)).unwrap();
         }
 
-        let latest: Vec<i64> = log.latest(2).unwrap().iter().map(|one| one.at).collect();
+        let latest: Vec<i64> = log
+            .latest(2, Level::Info)
+            .unwrap()
+            .iter()
+            .map(|one| one.at)
+            .collect();
         let to = dir.join("shared.jsonl");
         let exported = log.export(&to).unwrap();
 
@@ -432,23 +459,51 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    // An error, an answered call and a warning: the latest two at warn and above are the warning
+    // and the error, the answered call left out.
     #[test]
-    fn prunes_after_a_thousand_entries_a_day_or_five_megabytes() {
+    fn reads_only_the_entries_at_a_level_or_worse() {
+        let dir = std::env::temp_dir().join(format!("xsocial-logs-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let log = Log::at(&dir);
+        let now = db::now();
+        let at = |at: i64, level: Level| Entry { level, ..entry(at) };
+        for one in [
+            at(now - 3, Level::Error),
+            at(now - 2, Level::Info),
+            at(now - 1, Level::Warn),
+        ] {
+            log.append(&one).unwrap();
+        }
+
+        let worse: Vec<i64> = log
+            .latest(2, Level::Warn)
+            .unwrap()
+            .iter()
+            .map(|one| one.at)
+            .collect();
+
+        assert_eq!(worse, [now - 1, now - 3]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn prunes_after_five_thousand_entries_a_day_or_fifteen_megabytes() {
         let hours = |count: i64| count * 60 * 60 * 1000;
         assert!(!due(12, hours(3), 40_000));
-        assert!(due(1_000, hours(3), 340_000));
+        assert!(due(5_000, hours(3), 1_200_000));
         assert!(due(12, hours(25), 40_000));
         assert!(due(12, hours(3), KEEP_BYTES + 1));
     }
 
     #[test]
-    fn keeps_the_newest_that_fit_in_five_megabytes() {
+    fn keeps_the_newest_that_fit_in_fifteen_megabytes() {
         let now = 100 * DAY;
         let long = |at: i64| Entry {
             message: "x".repeat(MAX_MESSAGE),
             ..entry(at)
         };
-        let entries: Vec<Entry> = (0..3_000).map(|n| long(now - 3_000 + n)).collect();
+        let entries: Vec<Entry> = (0..8_000).map(|n| long(now - 8_000 + n)).collect();
         let line = serde_json::to_string(&long(now)).unwrap().len() as u64 + 1;
 
         let kept = kept(entries, now);

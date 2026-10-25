@@ -26,15 +26,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::Local;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::sync::Mutex;
 use tokio::task::JoinSet;
 
 use crate::account::Account;
 use crate::apify::Apify;
 use crate::db::now;
+use crate::logs::{self, Level};
 use crate::models::leads::Lead;
-use crate::models::runs::Run;
+use crate::models::runs::{Run, Status};
 use crate::models::scrapes::Source;
 use crate::priority::{self, Candidate, Tier, Tiers};
 use crate::remote::Remote;
@@ -137,11 +138,14 @@ impl Monitor {
             .start_run(slot, &tiers)
             .await?
             .map_err(NotStarted::Refused)?;
+        let context = json!({ "run": run.id, "slot": run.slot, "planned": run.planned });
+        logs::record(Level::Info, "run-started", "A run started", context);
         (self.changed)();
         self.check_all(&remote, &run, inputs, ordered, started)
             .await;
         // Unfinished, the run ends when its lease does, 15 minutes after its last report.
         let finished = remote.finish_run(&run.id).await.unwrap_or(run);
+        ended(&finished, started);
         (self.changed)();
         Ok(finished)
     }
@@ -230,6 +234,21 @@ impl Monitor {
         (self.changed)();
         *told = Instant::now();
     }
+}
+
+/// Records in the log that `run`, begun at `started` (milliseconds), ended, and how: a failed
+/// run is a warning, any other info.
+///
+///   {"event":"run-ended","message":"A run ended partial","context":{"run":"r1","status":
+///    "partial","ms":312000}}
+fn ended(run: &Run, started: i64) {
+    let level = match run.status {
+        Status::Failed => Level::Warn,
+        _ => Level::Info,
+    };
+    let message = format!("A run ended {}", run.status.as_str());
+    let context = json!({ "run": run.id, "status": run.status, "ms": now() - started });
+    logs::record(level, "run-ended", &message, context);
 }
 
 // What a run needs, from the org's settings on the API: its Apify token, at least one lead, the
