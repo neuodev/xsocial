@@ -57,6 +57,7 @@ const LABELS = new Map([
 	["remove_leads", "Removed leads"],
 	["check_for_update", "Checked for an update"],
 	["install_update", "Installed an update"],
+	["get_logs", "Read the app's log"],
 	["set_publora_key", "Saved the Publora key"],
 	["list_publora_connections", "Read the Publora accounts"],
 	["set_publora_platform", "Changed the Publora account"],

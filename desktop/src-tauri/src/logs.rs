@@ -8,10 +8,15 @@
 //!  "path":"/v1/orgs/c5fb…/tags","ms":20004}}
 //! ```
 //!
-//! Kept a week, and at most 20,000 entries, whichever is reached first, as the extension keeps
-//! its own (extension/src/log.ts): pruned when the app starts, and again every 1,000 entries
-//! while it runs. Recording never fails the work it reports on: a log that can't be written is
-//! left out. Never a session token or a request's body: only what failed, where, and why.
+//! Rotated, so it never outgrows its use: kept a week, at most 20,000 entries and at most 5 MB,
+//! the newest kept when any limit is reached, as the extension keeps its own (extension/src/
+//! log.ts); each message at most 2,000 characters. Pruned when the app starts, and while it runs
+//! (it lives in the menu bar for weeks): every 1,000 entries, once a day has passed since the last
+//! pruning, and as soon as the file passes 5 MB, so it stays within a day and an entry of its
+//! limits. Read or exported, only what is kept shows, whenever it was last pruned.
+//!
+//! Recording never fails the work it reports on: a log that can't be written is left out. Never a
+//! session token or a request's body: only what failed, where, and why.
 //!
 //! One log for the whole app, opened once at the start ([`open`]), so whatever fails anywhere
 //! records with [`record`] and no handle passed down; before it is opened (tests), recording
@@ -20,9 +25,10 @@
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -37,11 +43,21 @@ const KEEP_FOR: i64 = 7 * 24 * 60 * 60 * 1000;
 /// How many entries are kept at most, the newest.
 const KEEP_AT_MOST: usize = 20_000;
 
+/// How many bytes the file keeps at most, the newest entries: 5 MB, about 15,000 typical entries
+/// of some 350 bytes, a long one of 2,000 characters 2,500.
+const KEEP_BYTES: u64 = 5 * 1024 * 1024;
+
+/// The longest message kept, in characters; past it, cut, with "…".
+const MAX_MESSAGE: usize = 2_000;
+
 /// How many entries are written between two prunings while the app runs.
 const PRUNE_EVERY: usize = 1_000;
 
+/// How long the app runs between two prunings at most, written to or not: a day, in milliseconds.
+const PRUNE_AFTER: i64 = 24 * 60 * 60 * 1000;
+
 /// How bad it was.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Level {
     Info,
@@ -50,7 +66,7 @@ pub enum Level {
 }
 
 /// One thing that happened.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Entry {
     /// When, in milliseconds.
     pub at: i64,
@@ -72,16 +88,16 @@ struct Log {
     writing: Mutex<()>,
     /// Entries written since the last pruning.
     written: AtomicUsize,
+    /// When it was last pruned, in milliseconds; 0 before the first.
+    pruned_at: AtomicI64,
 }
 
-/// Opens the log in `dir`, pruned first; a second call keeps the first's. Fails only if the file
-/// can't be pruned, which the app reports and starts without.
+/// Opens the log in `dir`, pruned first, a pruning cut short by a crash cleared away; a second
+/// call keeps the first's. Fails only if the file can't be pruned, which the app reports and
+/// starts without.
 pub fn open(dir: &Path) -> io::Result<()> {
-    let log = Log {
-        file: dir.join(FILE),
-        writing: Mutex::new(()),
-        written: AtomicUsize::new(0),
-    };
+    let log = Log::at(dir);
+    let _ = fs::remove_file(log.fresh());
     log.prune(db::now())?;
     let _ = LOG.set(log);
     Ok(())
@@ -98,10 +114,37 @@ pub fn record(level: Level, event: &str, message: &str, context: Value) {
         at: db::now(),
         level,
         event: event.to_string(),
-        message: message.to_string(),
+        message: clipped(message),
         context,
     };
     let _ = log.append(&entry);
+}
+
+/// A message as kept: whole up to MAX_MESSAGE characters; past it, its first MAX_MESSAGE and "…".
+///
+///   "cut short (…)" → as it is; a 5,000-character HTML page → its first 2,000 characters, "…"
+fn clipped(message: &str) -> String {
+    if message.chars().count() <= MAX_MESSAGE {
+        return message.to_string();
+    }
+    let mut kept: String = message.chars().take(MAX_MESSAGE).collect();
+    kept.push('…');
+    kept
+}
+
+/// The latest `most` entries, the newest first, for Claude to read what went wrong; none before
+/// the log is opened, or while nothing has been recorded.
+pub fn latest(most: usize) -> io::Result<Vec<Entry>> {
+    LOG.get().map_or(Ok(Vec::new()), |log| log.latest(most))
+}
+
+/// Writes every entry to `to`, to share, as [`Log::export`]; an empty file before the log is
+/// opened.
+pub fn export(to: &Path) -> io::Result<usize> {
+    match LOG.get() {
+        Some(log) => log.export(to),
+        None => fs::write(to, "").map(|()| 0),
+    }
 }
 
 /// The causes of `error`, from the outermost in, each once, after colons: reqwest's
@@ -122,6 +165,48 @@ pub fn cause(error: &(dyn std::error::Error + 'static)) -> String {
 }
 
 impl Log {
+    /// The log kept in `dir`, its file `logs.jsonl` there.
+    fn at(dir: &Path) -> Self {
+        Log {
+            file: dir.join(FILE),
+            writing: Mutex::new(()),
+            written: AtomicUsize::new(0),
+            pruned_at: AtomicI64::new(0),
+        }
+    }
+
+    /// Where a pruning writes the file anew before moving it over the log: `logs.jsonl.tmp`.
+    fn fresh(&self) -> PathBuf {
+        self.file.with_extension("jsonl.tmp")
+    }
+
+    /// Its entries, oldest first, as many as it keeps now ([`kept`]), however long since it was
+    /// pruned; read while no entry is half written nor the file pruned.
+    fn entries(&self) -> io::Result<Vec<Entry>> {
+        let _writing = self.lock();
+        Ok(kept(self.read()?, db::now()))
+    }
+
+    /// Its latest `most` entries, the newest first.
+    ///
+    ///   entries at 1, 2, 3; most 2 → [3, 2]
+    fn latest(&self, most: usize) -> io::Result<Vec<Entry>> {
+        Ok(self.entries()?.into_iter().rev().take(most).collect())
+    }
+
+    /// Writes every entry to `to`, one JSON object a line as the log keeps them, and says how
+    /// many: the file to share. One already there is replaced (the save dialog asked first).
+    fn export(&self, to: &Path) -> io::Result<usize> {
+        let entries = self.entries()?;
+        let mut text = String::new();
+        for entry in &entries {
+            text.push_str(&serde_json::to_string(entry).map_err(io::Error::other)?);
+            text.push('\n');
+        }
+        fs::write(to, text)?;
+        Ok(entries.len())
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, ()> {
         // A writer that panicked left the file whole (each line is one write), so carry on.
         self.writing
@@ -129,28 +214,34 @@ impl Log {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Appends `entry` as one line, and prunes every PRUNE_EVERY entries.
+    /// Appends `entry` as one line, then prunes when it is due ([`due`]): after PRUNE_EVERY
+    /// entries, a day after the last pruning, or once the file passes KEEP_BYTES.
     fn append(&self, entry: &Entry) -> io::Result<()> {
         let mut line = serde_json::to_string(entry).map_err(io::Error::other)?;
         line.push('\n');
-        {
+        let bytes = {
             let _writing = self.lock();
-            OpenOptions::new()
+            let mut file = OpenOptions::new()
                 .create(true)
                 .append(true)
-                .open(&self.file)?
-                .write_all(line.as_bytes())?;
-        }
-        if self.written.fetch_add(1, Ordering::Relaxed) + 1 >= PRUNE_EVERY {
-            self.written.store(0, Ordering::Relaxed);
+                .open(&self.file)?;
+            file.write_all(line.as_bytes())?;
+            file.metadata()?.len()
+        };
+        let written = self.written.fetch_add(1, Ordering::Relaxed) + 1;
+        let since = entry.at - self.pruned_at.load(Ordering::Relaxed);
+        if due(written, since, bytes) {
             self.prune(entry.at)?;
         }
         Ok(())
     }
 
-    /// Rewrites the file with only the entries [`kept`] at `now`; nothing to do without a file.
+    /// Rewrites the file with only the entries [`kept`] at `now`, and starts counting afresh to
+    /// the next pruning; nothing to rewrite without a file.
     fn prune(&self, now: i64) -> io::Result<()> {
         let _writing = self.lock();
+        self.written.store(0, Ordering::Relaxed);
+        self.pruned_at.store(now, Ordering::Relaxed);
         if !self.file.exists() {
             return Ok(());
         }
@@ -161,9 +252,8 @@ impl Log {
             text.push('\n');
         }
         // Written beside it, then moved over it, so a crash midway never leaves half a log.
-        let fresh = self.file.with_extension("jsonl.tmp");
-        fs::write(&fresh, text)?;
-        fs::rename(&fresh, &self.file)
+        fs::write(self.fresh(), text)?;
+        fs::rename(self.fresh(), &self.file)
     }
 
     /// The file's entries, in order; none without a file.
@@ -184,13 +274,27 @@ fn parse(text: &str) -> Vec<Entry> {
         .collect()
 }
 
-/// What is kept of `entries`, oldest first, at `now`: those of the last week, and of those the
-/// newest KEEP_AT_MOST.
+/// Whether the log is due a pruning after an entry: PRUNE_EVERY written since the last, a day
+/// passed since it (`since`, in milliseconds), or the file past KEEP_BYTES (`bytes`).
+///
+/// | written | since     | bytes  | due |
+/// | ------- | --------- | ------ | --- |
+/// | 12      | 3 hours   | 40 KB  | no  |
+/// | 1,000   | 3 hours   | 340 KB | yes |
+/// | 12      | 25 hours  | 40 KB  | yes |
+/// | 12      | 3 hours   | 5.1 MB | yes |
+fn due(written: usize, since: i64, bytes: u64) -> bool {
+    written >= PRUNE_EVERY || since >= PRUNE_AFTER || bytes > KEEP_BYTES
+}
+
+/// What is kept of `entries`, oldest first, at `now`: those of the last week; of those the newest
+/// KEEP_AT_MOST; and of those the newest that fit in KEEP_BYTES, as lines of the file.
 ///
 /// | entries                                  | kept                      |
 /// | ---------------------------------------- | ------------------------- |
 /// | at now − 8 days, now − 1 day, now        | the last two              |
 /// | 20,005 within the week                   | the newest 20,000         |
+/// | 3,000 of 2,500 bytes each (7.5 MB)       | the newest 2,097 (5 MB)   |
 fn kept(entries: Vec<Entry>, now: i64) -> Vec<Entry> {
     let recent: Vec<Entry> = entries
         .into_iter()
@@ -198,7 +302,25 @@ fn kept(entries: Vec<Entry>, now: i64) -> Vec<Entry> {
         .collect();
     // 20,005 recent ones → skip the oldest 5.
     let over = recent.len().saturating_sub(KEEP_AT_MOST);
-    recent.into_iter().skip(over).collect()
+    let newest: Vec<Entry> = recent.into_iter().skip(over).collect();
+    within_bytes(newest)
+}
+
+/// The newest of `entries` (oldest first) whose lines add up to KEEP_BYTES at most, each its JSON
+/// and a line break: counted back from the newest, stopping at the first that would go past.
+fn within_bytes(entries: Vec<Entry>) -> Vec<Entry> {
+    let mut bytes: u64 = 0;
+    let fit = entries
+        .iter()
+        .rev()
+        .take_while(|entry| {
+            let line = serde_json::to_string(entry).map_or(0, |json| json.len() + 1);
+            bytes += line as u64;
+            bytes <= KEEP_BYTES
+        })
+        .count();
+    let over = entries.len() - fit;
+    entries.into_iter().skip(over).collect()
 }
 
 #[cfg(test)]
@@ -279,5 +401,85 @@ mod tests {
             cause(&error),
             "error decoding response body: operation timed out"
         );
+    }
+
+    // A log of three entries, in a folder of its own: read back newest first, and exported whole
+    // as the lines it keeps.
+    #[test]
+    fn reads_the_latest_and_exports_every_entry() {
+        let dir = std::env::temp_dir().join(format!("xsocial-logs-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let log = Log::at(&dir);
+        let now = db::now();
+        for at in [now - 3, now - 2, now - 1] {
+            log.append(&entry(at)).unwrap();
+        }
+
+        let latest: Vec<i64> = log.latest(2).unwrap().iter().map(|one| one.at).collect();
+        let to = dir.join("shared.jsonl");
+        let exported = log.export(&to).unwrap();
+
+        assert_eq!(latest, [now - 1, now - 2]);
+        assert_eq!(exported, 3);
+        assert_eq!(
+            parse(&fs::read_to_string(&to).unwrap()),
+            log.entries().unwrap()
+        );
+        assert!(
+            Log::at(&dir.join("none")).entries().unwrap().is_empty(),
+            "no file yet"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn prunes_after_a_thousand_entries_a_day_or_five_megabytes() {
+        let hours = |count: i64| count * 60 * 60 * 1000;
+        assert!(!due(12, hours(3), 40_000));
+        assert!(due(1_000, hours(3), 340_000));
+        assert!(due(12, hours(25), 40_000));
+        assert!(due(12, hours(3), KEEP_BYTES + 1));
+    }
+
+    #[test]
+    fn keeps_the_newest_that_fit_in_five_megabytes() {
+        let now = 100 * DAY;
+        let long = |at: i64| Entry {
+            message: "x".repeat(MAX_MESSAGE),
+            ..entry(at)
+        };
+        let entries: Vec<Entry> = (0..3_000).map(|n| long(now - 3_000 + n)).collect();
+        let line = serde_json::to_string(&long(now)).unwrap().len() as u64 + 1;
+
+        let kept = kept(entries, now);
+
+        assert_eq!(kept.len() as u64, KEEP_BYTES / line);
+        assert_eq!(kept.last().map(|one| one.at), Some(now - 1), "the newest");
+    }
+
+    #[test]
+    fn cuts_a_long_message() {
+        assert_eq!(clipped("cut short"), "cut short");
+        let clipped = clipped(&"x".repeat(5_000));
+        assert_eq!(clipped.chars().count(), MAX_MESSAGE + 1);
+        assert!(clipped.ends_with('…'));
+    }
+
+    // Read before its next pruning, a log shows only the last week: a week-old entry still in
+    // the file (the app ran on with nothing to record) is left out.
+    #[test]
+    fn reads_only_the_last_week_before_it_is_pruned() {
+        let dir = std::env::temp_dir().join(format!("xsocial-logs-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let log = Log::at(&dir);
+        let now = db::now();
+        let lines = [entry(now - 8 * DAY), entry(now - DAY)]
+            .iter()
+            .map(|one| serde_json::to_string(one).unwrap() + "\n")
+            .collect::<String>();
+        fs::write(dir.join(FILE), lines).unwrap();
+
+        assert_eq!(log.entries().unwrap(), [entry(now - DAY)]);
+        fs::remove_dir_all(dir).unwrap();
     }
 }

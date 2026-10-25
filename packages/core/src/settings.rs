@@ -157,6 +157,72 @@ pub fn check_daily_limit(limit: u32) -> Option<String> {
     None
 }
 
+/// The most folders of their own a member may have the AI engine read: far more than anyone
+/// keeps material about themselves in, few enough that listing them stays quick.
+pub const MAX_FOLDERS: usize = 20;
+
+/// The longest folder path, in characters: deep enough for any folder someone picks, short
+/// enough that a pasted document is no path.
+pub const MAX_FOLDER_PATH: usize = 1_000;
+
+/// Why `folders` cannot be the folders of their own a member has the AI engine read, or `None`
+/// when they can. Each is a path on one of their devices, read there only, so the API checks
+/// only its form: absolute, as other programs read it, never the same twice.
+///
+/// | folders                                   | result                                   |
+/// | ----------------------------------------- | ---------------------------------------- |
+/// | `/Users/jane/Notes`, `C:\Users\jane\Bio`  | `None`                                   |
+/// | `\\nas\team\Talks` (a network share)      | `None`                                   |
+/// | `Notes`, `~/Notes`, ``                    | not a full path                          |
+/// | `\\?\C:\Users\jane\Notes`                 | Windows' long form, which Claude Code reads as another folder |
+/// | `/Users/jane/Notes` twice                 | listed twice                             |
+/// | 21 folders                                | at most 20                               |
+pub fn check_folders(folders: &[String]) -> Option<String> {
+    // The count first: 21 folders are refused whatever they are.
+    if folders.len() > MAX_FOLDERS {
+        return Some(format!("at most {MAX_FOLDERS} folders"));
+    }
+
+    // Then each folder, in order; the first refused says why.
+    for (index, folder) in folders.iter().enumerate() {
+        if let Some(problem) = check_folder(folder) {
+            return Some(problem);
+        }
+        if folders.iter().take(index).any(|earlier| earlier == folder) {
+            return Some(format!("{folder} is listed twice"));
+        }
+    }
+    None
+}
+
+// Why one folder's path can't be kept, or `None`: absolute on macOS or Linux ("/Users/jane"),
+// on a Windows drive ("C:\Users\jane", "C:/Users/jane") or share ("\\nas\team"); never Windows'
+// verbatim form ("\\?\C:\Users\jane"), nor over 1,000 characters.
+fn check_folder(folder: &str) -> Option<String> {
+    if folder.chars().count() > MAX_FOLDER_PATH {
+        return Some(format!(
+            "a folder's path is at most {MAX_FOLDER_PATH} characters"
+        ));
+    }
+    if folder.starts_with(r"\\?\") {
+        return Some(format!(
+            "{folder} is in Windows' long form: give it as C:\\… or \\\\server\\…"
+        ));
+    }
+
+    // A drive's path is its letter, ":" and a separator: "C:\…" or "C:/…", never "C:Notes".
+    let mut chars = folder.chars();
+    let on_drive = chars
+        .next()
+        .is_some_and(|letter| letter.is_ascii_alphabetic())
+        && chars.next() == Some(':')
+        && matches!(chars.next(), Some('\\' | '/'));
+    if folder.starts_with('/') || folder.starts_with(r"\\") || on_drive {
+        return None;
+    }
+    Some(format!("{folder} is not a folder's full path"))
+}
+
 /// Why `token` cannot be an Apify API token, or `None` when it could be. Only what is plainly
 /// something else is refused: older Apify tokens do not all start with `apify_api_`, so the
 /// prefix is not required.
@@ -254,6 +320,46 @@ mod tests {
             check_run_budget(5_001).as_deref(),
             Some("the run budget is at most $50.00 a run")
         );
+    }
+
+    // Folders on any of a member's devices, as full paths other programs read, each once.
+    #[test]
+    fn keeps_only_full_paths_of_folders_each_once() {
+        let folders = |paths: &[&str]| {
+            paths
+                .iter()
+                .map(|path| path.to_string())
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            check_folders(&folders(&[
+                "/Users/jane/Notes",
+                r"C:\Users\jane\Bio",
+                "D:/Talks",
+                r"\\nas\team\Talks",
+            ])),
+            None
+        );
+        assert_eq!(check_folders(&[]), None);
+        for refused in [
+            "Notes",
+            "~/Notes",
+            "",
+            "C:",
+            "C:Notes",
+            r"\\?\C:\Users\jane\Notes",
+        ] {
+            assert!(check_folders(&folders(&[refused])).is_some(), "{refused:?}");
+        }
+        assert_eq!(
+            check_folders(&folders(&["/Notes", "/Bio", "/Notes"])).as_deref(),
+            Some("/Notes is listed twice")
+        );
+        let many: Vec<String> = (0..=MAX_FOLDERS).map(|n| format!("/Notes/{n}")).collect();
+        assert_eq!(check_folders(&many).as_deref(), Some("at most 20 folders"));
+        let long = format!("/{}", "a".repeat(MAX_FOLDER_PATH));
+        assert!(check_folders(&[long]).is_some());
     }
 
     #[test]

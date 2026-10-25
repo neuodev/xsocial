@@ -432,6 +432,9 @@ function countOf(view: Loaded<ChatView | null>): number {
 // The messages, oldest first, then the one on its way (`pending`), kept scrolled to the latest
 // as new ones arrive. The box scrolls edge to edge, its scrollbar at the agent's edge; the
 // messages sit in it by `layout`.
+//
+// Scrolled by setting its own position, never by `scrollIntoView`, which scrolls every box
+// around it too: docked in the window, the window itself scrolled to follow each answer.
 function Messages({
 	view,
 	layout,
@@ -441,23 +444,23 @@ function Messages({
 	layout: AgentLayout;
 	pending: Outgoing | null;
 }) {
-	const end = useRef<HTMLDivElement>(null);
+	const scroller = useRef<HTMLDivElement>(null);
 	const count = view.messages.length;
 	const going = pending !== null && count <= pending.after;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: scrolls when a message, the one on its way or the typing line is added.
 	useEffect(() => {
-		end.current?.scrollIntoView({ block: "end" });
+		const box = scroller.current;
+		if (box !== null) box.scrollTop = box.scrollHeight;
 	}, [count, view.answering, going]);
 
 	return (
-		<div className="flex flex-1 flex-col overflow-y-auto">
+		<div ref={scroller} className="flex flex-1 flex-col overflow-y-auto">
 			<div className={column({ layout })}>
 				{view.messages.map((message) => (
 					<Bubble key={message.id} message={message} />
 				))}
 				<Pending pending={pending} count={count} />
 				<Typing answering={view.answering} />
-				<div ref={end} />
 			</div>
 		</div>
 	);

@@ -236,7 +236,9 @@ section! {
             each saved once (get_knowledge lists all of it). Change them when asked:
             set_instructions, add_knowledge_folder, add_knowledge_file, add_link, refresh_link,
             and the remove_ tools. Rewriting the instructions replaces them, so start from the
-            current ones.
+            current ones. You can read only those folders and the app's own: a read refused
+            outside them can't be granted, so never ask for permission; offer to add the file's
+            folder (add_knowledge_folder) or tell them to upload the file.
         ",
     }
 }
@@ -427,10 +429,7 @@ impl Assistant {
             .knowledge
             .summary()
             .map_err(|error| error.to_string())?;
-        let mut folders = self
-            .knowledge
-            .folders()
-            .map_err(|error| error.to_string())?;
+        let mut folders = self.knowledge.folders();
         // The org's skills turned on, unpacked here, whose folder Claude may read beside the
         // user's, and whose scripts it may run in the sandbox when this computer has one.
         self.skills.sync(&remote).await.map_err(|error| error.0)?;

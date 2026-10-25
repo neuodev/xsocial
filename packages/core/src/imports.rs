@@ -10,8 +10,9 @@
 //!
 //! The importer's chats, their messages and images, and what the agent knows them by (the links
 //! they saved and the files they uploaded) move too, as the importer's own. What is not here
-//! stays behind: the folders and launch-at-login stay on the device; the settings move apart, as
-//! one object (the API's imports.rs, `settings`).
+//! stays behind: launch-at-login stays on the device, the folders' paths move on the desktop's
+//! own sync (its knowledge.rs, `sync_folders`); the settings move apart, as one object (the API's
+//! imports.rs, `settings`).
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -900,8 +901,8 @@ pub fn is_plain_name(name: &str) -> bool {
 /// The importer's local settings, as their desktop reads them, which the API splits as it
 /// keeps them (docs/cloud.md, §2): the org's (only for an org with none of its own yet), the
 /// importer's own (only while they have none in it), and the org's secrets (each only while the
-/// org has none). What only means something on the device (launch at login, the knowledge
-/// folders) stays there.
+/// org has none). Launch at login stays on the device; the knowledge folders' paths move on the
+/// desktop's own sync, not here.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Settings {

@@ -1274,6 +1274,32 @@ fn keeps_a_members_settings_with_their_membership() {
     assert_eq!(count(&db, "member_settings"), 0);
 }
 
+// A member's folders are a JSON array of paths, or none: never one bare path, nor JSON that is
+// no array.
+#[test]
+fn keeps_a_members_folders_as_a_json_array() {
+    let db = with_jane_at_acme();
+    let set = |folders: Option<&str>| {
+        db.execute(
+            "INSERT INTO member_settings (org_id, member_id, auto_react, auto_repost, scheduling,
+                                          advanced, folders, updated_at)
+             VALUES ('acme', 'jane', 0, 0, 1, 0, ?1, 1)
+             ON CONFLICT (org_id, member_id) DO UPDATE SET folders = excluded.folders",
+            params![folders],
+        )
+    };
+
+    assert!(set(None).is_ok());
+    assert!(set(Some("[]")).is_ok());
+    assert!(set(Some(r#"["/Users/jane/Notes", "C:\\Users\\jane\\Bio"]"#)).is_ok());
+    assert!(set(Some("/Users/jane/Notes")).is_err(), "a bare path");
+    assert!(set(Some(r#"{"path": "/Users/jane/Notes"}"#)).is_err());
+    assert!(
+        set(Some(r#""/Users/jane/Notes""#)).is_err(),
+        "a JSON string"
+    );
+}
+
 // --- usage and researches ------------------------------------------------------------------
 
 #[test]

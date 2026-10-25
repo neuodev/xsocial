@@ -1,10 +1,10 @@
-//! The folders on the user's disk the AI engine may read, for what they hold about the user:
-//! notes, talks, a bio. Each is read where it is, and never written to: the AI engine only gets
-//! tools that read (src/agent.rs), and the app keeps its own uploads apart (src/knowledge.rs).
+//! The folders on the user's disk the AI engine read, as this device kept them before the API
+//! did: only read now, to move them to the member's settings on the API once, then emptied
+//! (src/knowledge.rs, `sync_folders`). Nothing adds a folder here any more.
 
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::Row;
 
-use crate::db::{Database, new_id, now};
+use crate::db::Database;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FolderRow {
@@ -43,9 +43,13 @@ impl<'a> Folders<'a> {
             .collect::<rusqlite::Result<_>>()
     }
 
-    /// Adds a folder, or returns it as it is when it was added before. Check it is a folder
-    /// first (src/knowledge.rs).
+    /// Adds a folder, or returns it as it is when it was added before: only for the tests to
+    /// keep one as a device did before the API kept them.
+    #[cfg(test)]
     pub fn add(&self, path: &str) -> rusqlite::Result<FolderRow> {
+        use crate::db::{new_id, now};
+        use rusqlite::{OptionalExtension, params};
+
         let connection = self.db.connection();
         let found = connection
             .query_row(
@@ -64,7 +68,7 @@ impl<'a> Folders<'a> {
         )
     }
 
-    /// Stops the AI engine reading a folder, which stays on the disk as it is; false for an
+    /// Forgets a folder once it moved to the API; it stays on the disk as it is. False for an
     /// unknown id.
     pub fn remove(&self, id: &str) -> rusqlite::Result<bool> {
         let removed = self

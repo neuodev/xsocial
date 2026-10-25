@@ -732,7 +732,9 @@ impl Cloud {
     }
 
     /// The status and body of `method path`, given up on after `timeout`; a refusal for a 4xx or
-    /// 5xx, noted in the log with how long it took.
+    /// 5xx, noted in the log with how long it took. A read the server never answered, or whose
+    /// answer was cut short, is asked once more on a fresh try (`retried`): a connection that
+    /// stalled for a moment (Cloudflare WARP on a lossy network) usually answers the second time.
     async fn call(
         &self,
         method: Method,
@@ -743,9 +745,17 @@ impl Cloud {
     ) -> Result<(StatusCode, String), Refused> {
         let started = Instant::now();
         let answer = self
+            .exchange(method.clone(), path, token, body.clone(), timeout)
+            .await;
+        let first = noted(&method, path, started, answer);
+        if !retried(&method, &first) {
+            return first;
+        }
+        let again = Instant::now();
+        let answer = self
             .exchange(method.clone(), path, token, body, timeout)
             .await;
-        noted(&method, path, started, answer)
+        noted(&method, path, again, answer)
     }
 
     /// [`Cloud::call`], its refusal not yet noted.
@@ -830,6 +840,21 @@ fn unavailable(message: String) -> Refused {
 /// timed out", where the error alone says "error decoding response body for url (https://…)".
 fn cause_of(error: reqwest::Error) -> String {
     logs::cause(&error.without_url())
+}
+
+/// Whether a call is asked once more after its first `answer`: a read (GET) the server couldn't
+/// answer whole (not reached, cut short, a 5xx), which asks nothing twice of it. Never a write,
+/// which might have gone through before its answer was lost: a draft saved twice, a run started
+/// twice. Never a refusal the API meant (a 4xx), which says the same the second time.
+///
+/// | method | first answer          | asked again |
+/// | ------ | --------------------- | ----------- |
+/// | GET    | cut short, unreachable | yes        |
+/// | GET    | 404, 409, 401         | no          |
+/// | GET    | answered              | no          |
+/// | POST   | cut short             | no          |
+fn retried<T>(method: &Method, answer: &Result<T, Refused>) -> bool {
+    *method == Method::GET && matches!(answer, Err(Refused::Unavailable(_)))
 }
 
 /// Records `answer`'s refusal, if it is one, in the app's log (logs.rs), with the route and how
@@ -953,5 +978,16 @@ mod tests {
 
         assert_eq!(org.role, Role::Admin);
         assert!(read::<Org>(StatusCode::OK, r#"{"id":"o"}"#).is_err());
+    }
+
+    #[test]
+    fn asks_a_read_once_more_when_it_was_cut_short_never_a_write() {
+        let cut: Result<(), Refused> = Err(unavailable("cut short".into()));
+        let missing: Result<(), Refused> = Err(Refused::NotFound("gone".into()));
+        assert!(retried(&Method::GET, &cut));
+        assert!(!retried(&Method::POST, &cut), "a write is never sent twice");
+        assert!(!retried(&Method::PUT, &cut));
+        assert!(!retried(&Method::GET, &missing), "the API meant it");
+        assert!(!retried(&Method::GET, &Ok(())));
     }
 }

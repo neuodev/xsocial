@@ -39,6 +39,7 @@ use crate::coverage::BudgetCoverage;
 use crate::engagement::Revision;
 use crate::extension::Versions;
 use crate::images::Sent;
+use crate::logs;
 use crate::media::Media;
 use crate::models::activities::{FeedPage, FeedQuery, Importance, ImportanceCounts, Kind, Shelf};
 use crate::models::blocklist::Blocked;
@@ -873,6 +874,24 @@ pub struct UpdateCheck {
     pub update: Update,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LogsArgs {
+    /// How many entries, the newest first, 1 to 100; 30 when not given.
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// The log's latest entries, the newest first (src/logs.rs), in an object, as MCP structured
+/// results are.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Logged {
+    pub entries: Vec<logs::Entry>,
+}
+
+/// How many entries get_logs reads when Claude asks for none.
+const LOGS_PAGE: usize = 30;
+
 // The chat tools' arguments and results, for the extension's panel only (see [`EXTENSION`]).
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1403,6 +1422,20 @@ impl Server {
     }
 
     #[tool(
+        description = "What went wrong on this computer lately, the newest first: the app's log of the last week (calls to Xsocial's server that failed, with the path, how long they took and why: `api-failed`). Read it when the user reports errors, to say what failed, how often and why, and whether it looks like their connection (cut-short answers, timeouts, a server out of reach) or the app. The user exports the whole log from Settings › App to share it."
+    )]
+    async fn get_logs(
+        &self,
+        Parameters(args): Parameters<LogsArgs>,
+    ) -> Result<Json<Logged>, String> {
+        let entries = self
+            .state
+            .logs(args.limit.unwrap_or(LOGS_PAGE))
+            .map_err(message)?;
+        Ok(Json(Logged { entries }))
+    }
+
+    #[tool(
         description = "Installs the newer version of Xsocial now, instead of at the next quiet moment, and restarts the app into it, which ends this MCP session; reconnect after a few seconds. Only when the user asks. Fails when nothing newer is out, or in a development copy."
     )]
     async fn install_update(&self) -> Result<Json<Done>, String> {
@@ -1628,20 +1661,22 @@ impl Server {
     ) -> Result<Json<knowledge::Folder>, String> {
         self.state
             .add_knowledge_folder(&args.path)
+            .await
             .map(Json)
             .map_err(message)
     }
 
     #[tool(
-        description = "Stops the app's AI engine reading one of the user's folders; nothing in it is touched."
+        description = "Stops the app's AI engine reading one of the user's folders, by its path as get_knowledge lists it; nothing in it is touched."
     )]
     async fn remove_knowledge_folder(
         &self,
-        Parameters(args): Parameters<IdArgs>,
+        Parameters(args): Parameters<FolderArgs>,
     ) -> Result<Json<Changed>, String> {
         let changed = self
             .state
-            .remove_knowledge_folder(&args.id)
+            .remove_knowledge_folder(&args.path)
+            .await
             .map_err(message)?;
         Ok(Json(Changed { changed }))
     }
@@ -3059,6 +3094,7 @@ mod tests {
             "list_run_checks",
             "run_now",
             "check_for_update",
+            "get_logs",
             "install_update",
             "set_apify_token",
             "set_launch_at_login",

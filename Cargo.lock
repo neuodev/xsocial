@@ -6631,10 +6631,11 @@ dependencies = [
 
 [[package]]
 name = "xsocial"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
+ "dunce",
  "futures-util",
  "gethostname",
  "htmd",
@@ -6668,7 +6669,7 @@ dependencies = [
 
 [[package]]
 name = "xsocial-api"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "aes-gcm",
  "argon2",

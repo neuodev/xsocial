@@ -48,10 +48,10 @@ org:
   it.
 - **Each member owns** their engagements, schedules and the responses to them, their profile
   views, their settings (instructions, model, effort, daily limit, auto-react, auto-repost,
-  scheduling, time zone), which of the org's Publora connections is theirs, their knowledge
-  (files and links) and their chats.
-- **Each device keeps** what only means something on it: the knowledge folders (absolute paths),
-  launch at login, the window's place on the screen.
+  scheduling, time zone, knowledge folders' paths), which of the org's Publora connections is
+  theirs, their knowledge (files and links) and their chats.
+- **Each device keeps** what only means something on it: the knowledge folders' files (read in
+  place, never uploaded), launch at login, the window's place on the screen.
 
 Each member has one of two roles in the org. **Admins** set the org's secrets and budget,
 invite and remove members, and reassign leads. **Members** add leads (which they then own),
@@ -304,7 +304,7 @@ secrets only if the org has none yet.
 
 **What stays behind.**
 
-- **Knowledge folders** stay as device settings on the same machine, re-read from disk.
+- **Knowledge folders' files** stay on disk; their paths move to member settings on first sync.
 - **Claude Code chat sessions** stay in Claude Code's own history and resume on that machine: an
   imported chat's session is named as the importing device's.
 - **The legacy `usage` table** is imported read-only, so the cost history before scrapes recorded
@@ -365,7 +365,7 @@ keeps its local database through stage 9. Stage 10 switches it over and ships wi
       mirrored from R2; and the import of chats, messages, images, links and files.
     - 10g: the desktop keeps a WebSocket to its org (`changes.rs`).
     - 10h: the local queries nothing runs any more are gone. `rusqlite` stays for the import's
-      copy, and for what stays on the device: launch at login and the knowledge folders.
+      copy, and for launch at login (the knowledge folders' paths moved to member settings).
 11. **Lead owners.** Each member's review, writing and proposals were their own leads' from
     stage 7. An admin gives leads to a member, many at once (`PUT /v1/orgs/<org>/leads/owner`;
     the Leads screen's "Assign to…" on the leads picked, each row showing its owner's avatar),

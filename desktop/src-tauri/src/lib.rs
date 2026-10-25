@@ -292,6 +292,7 @@ pub fn run() {
             commands::remove_tag,
             commands::set_priority_tags,
             commands::choose_knowledge_folder,
+            commands::export_logs,
             commands::remove_knowledge_folder,
             commands::choose_knowledge_files,
             commands::remove_knowledge_file,

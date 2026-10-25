@@ -60,14 +60,28 @@ export function GrowingText({
 		element.setSelectionRange(element.value.length, element.value.length);
 	}, [focusOnMount]);
 
-	// As tall as what it holds: shrunk to nothing, then grown to its content's height, after every
-	// render, as both its text and its width (a column resized) change its height.
+	// As tall as what it holds, measured again as its text changes (before it paints, so it never
+	// shows a line short)…
+	// biome-ignore lint/correctness/useExhaustiveDependencies: measured again when its text changes, which `grow` reads from the field itself.
 	useLayoutEffect(() => {
+		if (field.current !== null) grow(field.current);
+	}, [value]);
+
+	// …and as its width does (a column resized, the agent docked beside the screen), which wraps
+	// its lines anew. Not after every render: a screen re-rendering for something else (the app
+	// saying something changed) leaves its fields alone.
+	useEffect(() => {
 		const element = field.current;
 		if (element === null) return;
-		element.style.height = "0px";
-		element.style.height = `${element.scrollHeight}px`;
-	});
+		let width = element.offsetWidth;
+		const resized = new ResizeObserver(() => {
+			if (element.offsetWidth === width) return;
+			width = element.offsetWidth;
+			grow(element);
+		});
+		resized.observe(element);
+		return () => resized.disconnect();
+	}, []);
 
 	function keys(event: KeyboardEvent<HTMLTextAreaElement>) {
 		if (event.key === "Escape") {
@@ -98,6 +112,22 @@ export function GrowingText({
 			className={`block w-full resize-none overflow-hidden bg-transparent p-0 outline-none placeholder:text-faint ${className}`}
 		/>
 	);
+}
+
+// Sizes a field to its content: shrunk to nothing, then grown to the height its lines need. Its
+// parent holds its height meanwhile (`min-height`, put back after), so the page never gets
+// shorter for that instant: a page scrolled near its end would have its scroll position pulled up
+// to fit, and kept there once the field grew back, the screen jumping up under the user.
+//
+//   a page 3,000px tall, scrolled to 2,400px, a 300px field in it measured
+//     unheld → for an instant 2,700px tall: the scroll pulled up; held → stays 3,000px: no jump
+function grow(element: HTMLTextAreaElement) {
+	const parent = element.parentElement;
+	const held = parent?.style.minHeight ?? "";
+	if (parent !== null) parent.style.minHeight = `${parent.offsetHeight}px`;
+	element.style.height = "0px";
+	element.style.height = `${element.scrollHeight}px`;
+	if (parent !== null) parent.style.minHeight = held;
 }
 
 // What a one-line field keeps of what was typed or pasted: its line breaks become spaces.

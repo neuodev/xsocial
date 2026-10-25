@@ -84,15 +84,15 @@ describe("what @ offers", () => {
 		expect(typedOf("hiring plan")).toEqual({ scope: null, words: "hiring plan" });
 	});
 
-	it("offers the kinds whose name starts with what was typed, every one for nothing", () => {
+	it("offers the kinds whose name starts with what was typed, from its first letter", () => {
 		expect(scopeChoices("")).toHaveLength(8);
+		expect(keysOf(scopeChoices("s"))).toEqual(["scope:setting", "scope:strategy"]);
 		expect(keysOf(scopeChoices("lea"))).toEqual(["scope:lead"]);
 		expect(keysOf(scopeChoices("st"))).toEqual(["scope:strategy"]);
-		expect(scopeChoices("s")).toEqual([]);
 		expect(scopeChoices("hiring")).toEqual([]);
 	});
 
-	it("puts the page first, then what the app found, then the kinds to search in", async () => {
+	it("offers the page and every kind at once, then what the app finds as more", async () => {
 		const asked: Asked[] = [];
 		const offer = await choicesFor({
 			offered: [page],
@@ -100,13 +100,16 @@ describe("what @ offers", () => {
 			search: searching(asked),
 			report: () => undefined,
 		});
-		expect(keysOf(offer.choices).slice(0, 4)).toEqual([
-			"page:page",
+		expect(keysOf(offer.choices).slice(0, 2)).toEqual(["page:page", "scope:idea"]);
+		expect(offer.choices).toHaveLength(9);
+		expect(asked).toEqual([], "nothing asked of the app yet");
+
+		const found = await offer.more?.();
+		expect(found === undefined ? null : keysOf(found.choices)).toEqual([
 			"idea:i1",
 			"publication:g1",
-			"scope:idea",
 		]);
-		expect(offer.more).toBeNull();
+		expect(found?.more).toBeNull();
 		expect(asked).toEqual([{ query: "", kind: null, from: null }]);
 	});
 
@@ -117,7 +120,12 @@ describe("what @ offers", () => {
 			search: searching([]),
 			report: () => undefined,
 		});
-		expect(keysOf(offer.choices)).toEqual(["scope:lead", "idea:i1", "publication:g1"]);
+		const found = await offer.more?.();
+		expect(keysOf(offer.choices)).toEqual(["scope:lead"]);
+		expect(found === undefined ? null : keysOf(found.choices)).toEqual([
+			"idea:i1",
+			"publication:g1",
+		]);
 	});
 
 	it("searches in one kind alone, a page at a time, without the page or the kinds", async () => {
@@ -149,7 +157,9 @@ describe("what @ offers", () => {
 			},
 			report: (error) => reported.push(error),
 		});
+		const found = await offer.more?.();
 		expect(keysOf(offer.choices).slice(0, 2)).toEqual(["page:page", "scope:idea"]);
+		expect(found?.choices).toEqual([]);
 		expect(reported).toEqual(["The API could not be reached."]);
 	});
 

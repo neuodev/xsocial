@@ -16,6 +16,7 @@ import { ChromeExtension } from "@/components/settings/extension";
 import { Importance } from "@/components/settings/importance";
 import { Instructions } from "@/components/settings/instructions";
 import { Knowledge } from "@/components/settings/knowledge";
+import { Logs } from "@/components/settings/logs";
 import { Priority } from "@/components/settings/priority";
 import { Publishing } from "@/components/settings/publishing";
 import { Secret } from "@/components/settings/secret";
@@ -85,6 +86,7 @@ export function Settings({
 				<Group title="System">
 					<LaunchAtLogin status={status} onChanged={onChanged} />
 					<Advanced status={status} onChanged={onChanged} />
+					<Logs />
 				</Group>
 				<Group title="Connections">
 					<ConnectClaude />

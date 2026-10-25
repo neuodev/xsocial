@@ -174,7 +174,7 @@ fn changes_a_members_own_settings(test: &Test) {
         json!({
             "instructions": null, "model": "claude-sonnet-5-5", "effort": "high",
             "dailyLimit": null, "autoReact": false, "autoRepost": false, "scheduling": true,
-            "advanced": false, "publoraPlatform": null, "timeZone": "UTC",
+            "advanced": false, "publoraPlatform": null, "timeZone": "UTC", "folders": [],
             "pace": {
                 "pausedUntil": null, "minGapMinutes": 10, "maxGapMinutes": 20,
                 "mostADay": null, "strikes": 0,
@@ -214,7 +214,29 @@ fn changes_a_members_own_settings(test: &Test) {
         "jane's own"
     );
 
+    // Their folders, a path on each of their devices, replaced all at once and kept in order;
+    // `[]` for none.
+    let folders = json!([
+        "/Users/omar/Notes",
+        r"C:\Users\omar\Bio",
+        r"\\nas\team\Talks"
+    ]);
+    let kept = test.by(&omar).put(&path, json!({ "folders": folders }));
+    assert_eq!(kept.status, StatusCode::OK, "{kept:?}");
+    assert_eq!(test.by(&omar).get(&path).body["folders"], folders);
+    assert_eq!(
+        test.by(&jane).get(&path).body["folders"],
+        json!([]),
+        "jane's own"
+    );
+    let cleared = test.by(&omar).put(&path, json!({ "folders": [] }));
+    assert_eq!(cleared.body["folders"], json!([]));
+
     for refused in [
+        json!({ "folders": ["Notes"] }),
+        json!({ "folders": [r"\\?\C:\Users\omar\Notes"] }),
+        json!({ "folders": ["/Notes", "/Notes"] }),
+        json!({ "folders": "/Notes" }),
         json!({ "dailyLimit": 0 }),
         json!({ "dailyLimit": 51 }),
         json!({ "model": "sonnet" }),

@@ -1,7 +1,8 @@
 //! The org's settings and the member's own, on the API (api/src/settings.rs), split as the org's
 //! data is (docs/cloud.md, §2): the org's (its runs' budget, comments, automatic runs, what each
 //! level of importance means), set by its admins, with its secrets only as hints; and each
-//! member's (their instructions, model, limits, scheduling, Publora account, time zone).
+//! member's (their instructions, model, limits, scheduling, Publora account, time zone, and the
+//! paths of their folders the AI engine reads).
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -55,6 +56,9 @@ pub struct MemberSettings {
     pub publora_platform: Option<String>,
     /// Their time zone's IANA name, "Africa/Cairo", as their desktop last said.
     pub time_zone: String,
+    /// The folders of their own the AI engine reads, each a path on one of their devices, read
+    /// only there (src/knowledge.rs): `["/Users/jane/Notes", "C:\\Users\\jane\\Bio"]`.
+    pub folders: Vec<String>,
     /// Their pace as it stands, learned from LinkedIn's limits (api/src/publisher.rs): paused
     /// until when, the gaps between two parts, the most a day; not a setting, only shown.
     pub pace: PaceNow,

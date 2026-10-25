@@ -641,13 +641,44 @@ fn block_event(block: &Value) -> Option<Event> {
                 input: block["input"].clone(),
             })
         }
-        "tool_result" => Some(Event::ToolFinished {
-            call: block["tool_use_id"].as_str()?.to_string(),
-            failed: block["is_error"].as_bool() == Some(true),
-            output: result_text(&block["content"]),
-        }),
+        "tool_result" => {
+            // Its text, or, for a read Claude Code refused, the app's words for it.
+            let text = result_text(&block["content"]);
+            Some(Event::ToolFinished {
+                call: block["tool_use_id"].as_str()?.to_string(),
+                failed: block["is_error"].as_bool() == Some(true),
+                output: refused_read(&text).unwrap_or(text),
+            })
+        }
         _ => None,
     }
+}
+
+/// A read Claude Code refused, outside the folders it may read (src/knowledge.rs), said as
+/// something the user can act on: Claude Code asks them to grant a permission, which nothing in
+/// Xsocial can. `None` for any other text.
+///
+/// | Claude Code says                                                                       | shown                                        |
+/// | -------------------------------------------------------------------------------------- | -------------------------------------------- |
+/// | `Claude requested permissions to read from C:\Bio\cv.md, but you haven't granted it yet.` | `Xsocial can't read C:\Bio\cv.md: …`         |
+/// | `Claude requested permissions to search /Talks, but you haven't granted it yet.`        | `Xsocial can't read /Talks: …`               |
+/// | `{"leads": []}`                                                                        | `None`                                       |
+fn refused_read(text: &str) -> Option<String> {
+    // What it asked for, between Claude Code's fixed words: "read from C:\Bio\cv.md".
+    let asked = text
+        .trim()
+        .strip_prefix("Claude requested permissions to ")?
+        .strip_suffix(", but you haven't granted it yet.")?;
+
+    // The path: after "read from ", or else after the verb ("search /Talks" → "/Talks").
+    let path = asked
+        .strip_prefix("read from ")
+        .or_else(|| asked.split_once(' ').map(|(_, path)| path))
+        .unwrap_or(asked);
+    Some(format!(
+        "Xsocial can't read {path}: it reads only your folders and the files you uploaded. To \
+         let it, add its folder under Settings → Your folders, or upload the file there."
+    ))
 }
 
 // A tool result's content as text: a string, or a list of text blocks joined.
@@ -1076,6 +1107,31 @@ mod tests {
             read_events(answered).unwrap(),
             [Event::Answered("**3 leads**".to_string())]
         );
+    }
+
+    // A read Claude Code refused, outside the folders it may read (a line trimmed from Claude
+    // Code 2.1.308), shows what to do in Xsocial instead of a permission no one can grant there;
+    // any other failure shows as it was.
+    #[test]
+    fn says_how_to_let_it_read_what_claude_code_refused() {
+        let refused = r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"Claude requested permissions to read from C:\\Users\\jane\\Bio\\cv.md, but you haven't granted it yet.","is_error":true,"tool_use_id":"t1"}]}}"#;
+
+        assert_eq!(
+            read_events(refused).unwrap(),
+            [Event::ToolFinished {
+                call: "t1".to_string(),
+                failed: true,
+                output: r"Xsocial can't read C:\Users\jane\Bio\cv.md: it reads only your folders and the files you uploaded. To let it, add its folder under Settings → Your folders, or upload the file there.".to_string(),
+            }]
+        );
+        assert!(
+            refused_read(
+                "Claude requested permissions to search /Talks, but you haven't granted it yet."
+            )
+            .is_some_and(|said| said.starts_with("Xsocial can't read /Talks: "))
+        );
+        assert_eq!(refused_read("no proposal"), None);
+        assert_eq!(refused_read(r#"{"leads":3}"#), None);
     }
 
     #[test]

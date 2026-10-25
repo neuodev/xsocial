@@ -1187,15 +1187,18 @@ struct Answered {
 // asks Claude until its answer is read (`ask_until_read`).
 async fn ask(asked: Asked<'_>) -> Answered {
     let knowledge = asked.knowledge;
-    let (summary, mut folders) = match (knowledge.summary(), knowledge.folders()) {
-        (Ok(summary), Ok(folders)) => (summary, folders),
-        (Err(error), _) | (_, Err(error)) => {
+    // What the prompt lists of the material, and the user's folders on this device, as the
+    // writer's sync left them.
+    let summary = match knowledge.summary() {
+        Ok(summary) => summary,
+        Err(error) => {
             return Answered {
                 read: Err(Error::Knowledge(error)),
                 transcript: None,
             };
         }
     };
+    let mut folders = knowledge.folders();
     // The skills' folder, read beside the user's when there are skills to follow.
     folders.extend(asked.skills.folder().map(Path::to_path_buf));
     // The brief's sections, the instructions among them, then the user's material, then the

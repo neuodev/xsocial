@@ -8,7 +8,10 @@ import { IconButton } from "@/button";
 // shell (the desktop window, the extension's panel), shows them, newest last, each for a few
 // seconds.
 
-export type Toast = { id: number; message: string };
+// A toast: what it says, what it stands for (`key`: its message, unless the caller groups
+// several under one, as the desktop does every failure to reach its server), and how many times
+// it was raised while up.
+export type Toast = { id: number; message: string; key: string; times: number };
 
 // How long a toast stays up.
 const VISIBLE_MS = 6000;
@@ -21,11 +24,17 @@ function emit() {
 	for (const listener of listeners) listener();
 }
 
-// Shows `message`. The same message raised again while it is up is not doubled (a screen
-// refreshing every few seconds would otherwise stack copies); its time restarts instead.
-export function toast(message: string) {
+// Shows `message`. One raised again while a toast of its `key` is up (the same message, unless
+// the caller groups several under one key) takes that one's place, the latest message showing,
+// with how many times it came ("3×"), its time restarted: a screen refreshing every few seconds,
+// or several calls failing at once, make one toast, not a stack.
+//
+//   toast("cut short: …/leads/all", "connection")  → 1 toast
+//   toast("cut short: …/chats/c1", "connection")   → the same toast, its message the latest, 2×
+export function toast(message: string, key = message) {
 	const id = nextId++;
-	toasts = [...toasts.filter((item) => item.message !== message), { id, message }];
+	const times = (toasts.find((item) => item.key === key)?.times ?? 0) + 1;
+	toasts = [...toasts.filter((item) => item.key !== key), { id, message, key, times }];
 	emit();
 	setTimeout(() => dismiss(id), VISIBLE_MS);
 }
@@ -87,7 +96,10 @@ function ToastCard({ toast }: { toast: Toast }) {
 				<CircleAlert aria-hidden="true" className="size-4 text-error" />
 			</span>
 			<div className="flex min-w-0 flex-1 flex-col gap-0.5">
-				<p className="line-clamp-2 text-label-sm text-ink leading-5 wrap-anywhere">{title}</p>
+				<p className="line-clamp-2 text-label-sm text-ink leading-5 wrap-anywhere">
+					{title}
+					<Times times={toast.times} />
+				</p>
 				<Detail detail={detail} />
 			</div>
 			<span className="-my-0.5 flex h-6 shrink-0 items-center">
@@ -100,6 +112,12 @@ function ToastCard({ toast }: { toast: Toast }) {
 			</span>
 		</div>
 	);
+}
+
+// How many times it came while up, after its title, in the muted grey: " 3×"; nothing once.
+function Times({ times }: { times: number }) {
+	if (times < 2) return null;
+	return <span className="text-mute tabular-nums"> {times}×</span>;
 }
 
 // The cause under the title, cut to three lines; a link or path in it breaks anywhere rather than
