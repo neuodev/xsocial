@@ -27,4 +27,21 @@ RUN rustup component add rustfmt clippy && rustup target add wasm32-unknown-unkn
 # container has none, so it unpacks itself and runs from there instead.
 ENV APPIMAGE_EXTRACT_AND_RUN=1
 
+# Under Rosetta (Docker on Apple Silicon), an AppImage does not start at all: "Exec format
+# error", as Rosetta takes the AppImage's mark in its ELF header (bytes 8 to 10, "AI\x02", where a
+# plain ELF has zeros) for an executable it cannot run. Tauri's bundler zeroes linuxdeploy's mark
+# itself, but not that of linuxdeploy's AppImage plugin, which linuxdeploy runs to make the
+# AppImage and which then fails ("failed to run linuxdeploy"). Tauri downloads the plugin into
+# its tools folder (~/.cache/tauri), as `linuxdeploy-plugin-appimage.AppImage`, only when it is
+# missing there (tauri-bundler 2.10.1, which the CLI 2.12.1 runs: `prepare_tools` in
+# src/bundle/linux/appimage/linuxdeploy.rs), so the image puts it there already, its mark
+# zeroed. The AppImage built with it keeps its own mark. After a Tauri CLI upgrade, check that
+# `prepare_tools` still names it so.
+ARG PLUGIN=/root/.cache/tauri/linuxdeploy-plugin-appimage.AppImage
+RUN mkdir -p "$(dirname "$PLUGIN")" \
+	&& curl -fsSL -o "$PLUGIN" \
+		https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage \
+	&& dd if=/dev/zero of="$PLUGIN" bs=1 seek=8 count=3 conv=notrunc status=none \
+	&& chmod +x "$PLUGIN"
+
 WORKDIR /work
