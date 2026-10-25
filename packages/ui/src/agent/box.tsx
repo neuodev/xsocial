@@ -18,7 +18,7 @@ import { useEffect, useRef } from "react";
 
 import { iconOf, ReferenceChip } from "@/agent/chip";
 import { type Choice, sectionsOf } from "@/agent/choices";
-import { docOf, referenceOf, textOf } from "@/agent/reference";
+import { docOf, type Reference, referenceOf, textOf } from "@/agent/reference";
 import { useLatest } from "@/latest";
 
 // The text of a message to the agent, as it is written: plain text, its references inline as
@@ -35,13 +35,15 @@ import { useLatest } from "@/latest";
 //   (`find`: the org's ideas and posts, and the page beside the extension's panel), searched as
 //   one types; Enter, Tab or a click puts the one highlighted in as a chip, ↑ ↓ move, Escape
 //   closes it, leaving what was typed. A chip is one piece: Backspace after it takes it out whole.
-// - Pasted files go to `onFiles` (the images the message carries), never into the text; dropped
-//   ones are left to what holds the box.
+// - Pasted files go to `onFiles`, which holds them (the composer: images above the text, other
+//   files as chips in it, `insertReferences`); dropped ones are left to what holds the box.
 //
-// It starts with `draft` (its markers drawn as chips), the caret at its end, focused; `onChange`
-// hears the text after each change, each chip as its marker. What holds it gives it a new `key`
-// to start again empty once a message is sent.
-export function MessageBox({
+// The editor, made once, for what holds the box to draw (`MessageText`), to put chips in at the
+// caret (`insertReferences`) and to empty once a message is sent (`clearText`). It starts with
+// `draft` (its markers drawn as chips), the caret at its end, focused; `onChange` hears the text
+// after each change, each chip as its marker. Null on the very first render, before Tiptap has
+// made it.
+export function useMessageBox({
 	draft,
 	placeholder,
 	find,
@@ -55,7 +57,7 @@ export function MessageBox({
 	onChange: (text: string) => void;
 	onSubmit: () => void;
 	onFiles: (files: File[]) => void;
-}) {
+}): Editor | null {
 	// The editor is made once; what it calls reads what was passed last.
 	const latest = useLatest({ placeholder, find, onChange, onSubmit, onFiles });
 	const editor = useEditor({
@@ -88,7 +90,31 @@ export function MessageBox({
 		},
 		onUpdate: ({ editor: changed }) => latest.current.onChange(textOf(changed.getJSON())),
 	});
+	return editor;
+}
+
+// The text being written, as the box's editor draws it.
+export function MessageText({ editor }: { editor: Editor | null }) {
 	return <EditorContent editor={editor} className="min-w-0" />;
+}
+
+// Puts `references` in the text at the caret, as chips, a space after each, and keeps the caret
+// after them: a file attached lands where one is writing.
+//
+//   "Summarise |" + Q3 deck.pdf → "Summarise [📄 Q3 deck.pdf] |"
+export function insertReferences(editor: Editor | null, references: Reference[]) {
+	if (editor === null || references.length === 0) return;
+	const content = references.flatMap((reference) => [
+		{ type: "reference", attrs: { ...reference } },
+		{ type: "text", text: " " },
+	]);
+	editor.chain().focus().insertContent(content).run();
+}
+
+// Empties the text once its message is sent, ready for the next.
+export function clearText(editor: Editor | null) {
+	if (editor === null) return;
+	editor.commands.setContent(docOf(""));
 }
 
 // StarterKit with all but plain text turned off: paragraphs, line breaks (Shift+Enter), undo.

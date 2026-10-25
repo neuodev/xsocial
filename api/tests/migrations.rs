@@ -137,6 +137,7 @@ fn applies_every_migration_to_an_empty_database() {
         "chats",
         "messages",
         "message_images",
+        "message_files",
         "links",
         "knowledge_files",
         "content_tags",
@@ -1540,6 +1541,22 @@ fn keeps_a_tool_calls_fields_to_tool_messages_and_a_page_whole() {
         )
         .unwrap();
     assert_eq!(none, "[]");
+
+    // A file sent with a message: a name with no folder in it, a type, 1 byte to 10 MB, one per
+    // place in its message.
+    let file = |id: &str, position: i64, name: &str, bytes: i64| {
+        db.execute(
+            "INSERT INTO message_files (id, org_id, message_id, position, name, media_type, bytes)
+             VALUES (?1, 'acme', '1', ?2, ?3, 'application/pdf', ?4)",
+            params![id, position, name, bytes],
+        )
+    };
+    assert!(file("f1", 0, "Q3 deck.pdf", 482_113).is_ok());
+    assert!(file("f2", 0, "Other.pdf", 1).is_err(), "one per place");
+    assert!(file("f3", 1, "notes/q3.md", 1).is_err(), "a folder");
+    assert!(file("f4", 1, "", 1).is_err(), "a name");
+    assert!(file("f5", 1, "big.pdf", 10_485_761).is_err(), "over 10 MB");
+    assert!(file("f6", 1, "empty.pdf", 0).is_err(), "no bytes");
 }
 
 #[test]

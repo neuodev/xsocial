@@ -167,6 +167,7 @@ async fn answer(
         Route::CallTool { org, chat } => chats::call_tool(org, chat, request, call).await,
         Route::EndTool { org, message } => chats::end_tool(org, message, request, call).await,
         Route::Image { org, image } => chats::image(org, image, request, call).await,
+        Route::MessageFile { org, file } => chats::file(org, file, request, call).await,
         Route::Knowledge(org) => knowledge::show(org, request, call).await,
         Route::PutFile(org) => knowledge::put_file(org, request, call).await,
         Route::File(org) => knowledge::file(org, request, call).await,

@@ -20,6 +20,7 @@ export {
 	useAgent,
 	useAsk,
 } from "@/agent/ask";
+export type { FileToSend } from "@/agent/files";
 export { AgentIcon } from "@/agent/icon";
 export { AgentPanel, type AgentState, CLOSED } from "@/agent/panel";
 export { plainOf, type Reference, titleOf } from "@/agent/reference";

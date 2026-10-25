@@ -17,6 +17,7 @@ import {
 	useState,
 } from "react";
 
+import type { FileToSend } from "@/agent/files";
 import { useLatest } from "@/latest";
 
 // An idea or a post a message references, as the app reads it when the message is sent and
@@ -46,6 +47,9 @@ export type AgentSource = {
 		attachments: AttachmentRef[];
 		mentions: string[];
 		images: MessageImage[];
+		// The files sent with it (any but images), in the order its text names them
+		// (`@[Q3 deck.pdf](file:0)`, files.ts), which the app keeps with it for the agent to read.
+		files: FileToSend[];
 	}) => Promise<Message>;
 	// An image sent with a message, by the id its message lists: its type and bytes, to show it.
 	messageImage: (id: string) => Promise<MessageImage>;

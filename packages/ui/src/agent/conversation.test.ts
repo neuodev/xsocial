@@ -16,6 +16,7 @@ function sourceOf(refuse: boolean): { source: AgentSource; calls: string[] } {
 		proposalId: null,
 		page: null,
 		images: [],
+		files: [],
 		attachments: [],
 		toolInput: null,
 		toolStatus: null,
@@ -58,6 +59,7 @@ describe("startWith", () => {
 		attachments: [],
 		mentions: [],
 		images: [],
+		files: [],
 	};
 
 	it("starts the chat with its first message", async () => {

@@ -896,6 +896,7 @@ mod tests {
                 media_type: "image/png".to_string(),
                 data: STANDARD.encode([137, 80, 78, 71]),
             }],
+            files: &[],
             attachments: &[],
         };
         let message = remote.say(&chat.id, &said).await.unwrap();

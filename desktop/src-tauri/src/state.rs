@@ -27,7 +27,7 @@ use crate::account::{Account, Signed, Standing};
 use crate::analytics;
 use crate::analytics::costs::{self, Costs};
 use crate::apify::Apify;
-use crate::assistant::{Assistant, Busy};
+use crate::assistant::{Asked, Assistant, Busy};
 use crate::backup::{self, Backup};
 use crate::budget::{self, ResearchDay, RunSpend};
 use crate::cloud::{Invitation, Invited, Made, Member, Role as OrgRole, Session};
@@ -48,6 +48,7 @@ use crate::models::engagements::{
 };
 use crate::models::leads::{Lead, Seen, canonical_url};
 use crate::remote::analytics::LeadDay;
+use crate::uploads::{self, FileToSend, SentFile};
 // The entries of a pasted list of profiles, split as the API splits them (packages/core).
 use crate::models::images::Attached;
 use crate::models::links::Link;
@@ -384,6 +385,8 @@ pub struct Writing {
     pub page: Option<Page>,
     /// The images they sent, as they arrived (src/images.rs, `receive`).
     pub images: Vec<Sent>,
+    /// The files they sent, in the order the text names them (`file:0`, src/uploads.rs).
+    pub files: Vec<FileToSend>,
 }
 
 /// An image sent with a chat message, with its bytes, for the chat to show.
@@ -2325,6 +2328,9 @@ impl AppState {
                 "a message references at most {MAX_ATTACHMENTS} things"
             )));
         }
+        // The files' bytes, decoded to write where Claude reads them once the message is kept;
+        // more than 10, one over 10 MB or one named with a folder refuses it here.
+        let file_bytes = uploads::decoded(&writing.files).map_err(Error)?;
 
         // What the message carries for the agent: the proposal it revises in full, each idea or
         // publication it references as it stands now (kept with it), the images checked, and
@@ -2364,20 +2370,65 @@ impl AppState {
             proposal: writing.proposal_id.as_deref(),
             page: page.as_ref(),
             images: &sent,
+            files: &writing.files,
             attachments: &attachments,
         };
         let message = remote.say(chat_id, &said).await?;
         let named = images_named(&message.images);
-        let prompt = [Some(message.text.clone()), context, about, mention, named]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        self.assistant
-            .answer(chat_id, &prompt, pictures)
-            .map_err(Error::from)?;
+        let written = self.write_files(chat_id, &message, file_bytes)?;
+        let filed = uploads::files_named(&written);
+        let prompt = [
+            Some(message.text.clone()),
+            context,
+            about,
+            mention,
+            named,
+            filed,
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n\n");
+        // Claude gets the tools that read when there are files to read.
+        let asked = Asked {
+            prompt,
+            pictures,
+            reads_files: !written.is_empty(),
+        };
+        self.assistant.answer(chat_id, asked).map_err(Error::from)?;
         (self.notify)();
         Ok(message)
+    }
+
+    // Writes each file `message` came with where Claude reads it, in the knowledge folder under
+    // the chat and the message (uploads.rs, `path_of`), with `bytes` in the message's order:
+    // each file as the message lists it, and where it went. None for a message without files.
+    fn write_files(
+        &self,
+        chat_id: &str,
+        message: &Message,
+        bytes: Vec<Vec<u8>>,
+    ) -> Result<Vec<(SentFile, PathBuf)>, Error> {
+        message
+            .files
+            .iter()
+            .zip(bytes)
+            .map(|(file, bytes)| {
+                let path =
+                    uploads::path_of(self.knowledge.root(), chat_id, &message.id, &file.name);
+                let unkept = |error: std::io::Error| {
+                    Error(format!(
+                        "{} could not be kept for the agent: {error}",
+                        file.name
+                    ))
+                };
+                if let Some(folder) = path.parent() {
+                    std::fs::create_dir_all(folder).map_err(unkept)?;
+                }
+                std::fs::write(&path, bytes).map_err(unkept)?;
+                Ok((file.clone(), path))
+            })
+            .collect()
     }
 
     /// An image the user sent with a chat message, for the chat to show: its type and its bytes
@@ -3854,6 +3905,22 @@ pub mod tests {
         assert_eq!(
             app.send(&chat.id, many).await.unwrap_err().0,
             "a message references at most 10 things"
+        );
+        // A file named with a folder is refused before the message is kept.
+        let foldered = Writing {
+            files: vec![FileToSend {
+                name: "notes/q3.md".to_string(),
+                media_type: "text/markdown".to_string(),
+                data: "IyBRMw==".to_string(),
+            }],
+            ..writing("What does this say?")
+        };
+        assert!(
+            app.send(&chat.id, foldered)
+                .await
+                .unwrap_err()
+                .0
+                .contains("names a folder")
         );
         // An image Claude cannot read is refused before the message is kept.
         let drawing = Writing {

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::models::images::Attached;
+use crate::uploads::SentFile;
 
 // Who a message is from, where a tool call stands, and what a message is about, shared with the
 // API (packages/core).
@@ -33,6 +34,10 @@ pub struct Message {
     pub proposal_id: Option<String>,
     /// The images the user sent with it, in order (`models::images`); none for any other.
     pub images: Vec<Attached>,
+    /// The files the user sent with it, in order, which its text names by place (`file:0`,
+    /// src/uploads.rs); none for any other.
+    #[serde(default)]
+    pub files: Vec<SentFile>,
     /// The page open in Chrome the user sent with it (@page in the extension's panel); `None`
     /// for any other.
     pub page: Option<PageRef>,

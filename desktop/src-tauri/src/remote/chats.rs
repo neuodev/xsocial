@@ -11,6 +11,7 @@ use crate::models::chats::Chat;
 use crate::models::messages::{Attachment, Message, PageRef, Role, ToolStatus};
 use crate::remote::Remote;
 use crate::state::Error;
+use crate::uploads::FileToSend;
 
 /// A chat with its messages, in order, and the session it is answered in.
 #[derive(Debug, Deserialize)]
@@ -40,6 +41,8 @@ pub struct Said<'a> {
     pub page: Option<&'a PageRef>,
     /// The images sent with it, each its type and bytes in base64.
     pub images: &'a [Sent],
+    /// The files sent with it, in order, each its name, type and bytes in base64.
+    pub files: &'a [FileToSend],
     /// What it references, each as it stands now, kept with it.
     pub attachments: &'a [Attachment],
 }
@@ -105,6 +108,7 @@ impl Remote {
             "proposalId": said.proposal,
             "page": said.page,
             "images": said.images,
+            "files": said.files,
             "attachments": said.attachments,
         });
         self.post(&format!("/chats/{}/messages", segment(id)), body)

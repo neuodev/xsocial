@@ -40,7 +40,7 @@ import {
 	VersionedMemberStrategySchema,
 	VersionedStrategySchema,
 } from "@xsocial/common";
-import type { AttachmentRef } from "@xsocial/ui";
+import type { AttachmentRef, FileToSend } from "@xsocial/ui";
 import { z } from "zod";
 
 import { toast } from "@/toasts";
@@ -1767,6 +1767,8 @@ export const api = {
 		proposalId: string | null;
 		attachments: AttachmentRef[];
 		images: MessageImage[];
+		// The files sent with it, any but images, in the order its text names them (`file:0`).
+		files: FileToSend[];
 	}) => call(MessageSchema, "send_message", message),
 	// An image sent with a message, by the id its message lists, for the chat to show.
 	messageImage: (id: string) => call(MessageImageSchema, "message_image", { id }),

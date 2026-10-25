@@ -19,6 +19,7 @@ import {
 	type ToReview,
 	ToReviewSchema,
 } from "@xsocial/common";
+import type { FileToSend } from "@xsocial/ui";
 import { z } from "zod";
 
 import { channelFor } from "@/channel";
@@ -300,8 +301,10 @@ export type Desktop = {
 	chat: (chatId: string) => Promise<ChatView | null>;
 	// Writes in a chat; the agent answers in the background, its answer arriving in `chat`. With
 	// `page`, the page open beside the panel (page.ts), which the agent can read; with `images`
-	// (shrunk by the composer), the agent sees them; with `attachments`, the ideas and posts its
-	// text references, which the app reads and keeps with it.
+	// (shrunk by the composer), the agent sees them; with `files` (any but images, as its text
+	// names them, `file:0`), the agent reads them; with `attachments`, the ideas and posts its
+	// text references, which the app reads and keeps with it. Chrome sends the app up to 64 MB a
+	// message, room for 10 files of 10 MB in base64 (about 13.3 MB each).
 	sendMessage: (message: {
 		chatId: string;
 		text: string;
@@ -309,6 +312,7 @@ export type Desktop = {
 		attachments: { kind: "idea" | "publication"; id: string }[];
 		page: Page | null;
 		images: MessageImage[];
+		files: FileToSend[];
 	}) => Promise<Message>;
 	// An image sent with a message, by the id its message lists, for the chat to show: under the
 	// 1 MB Chrome takes from the app in one message, as the app keeps each under 700 KB.

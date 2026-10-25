@@ -160,6 +160,7 @@
 //! POST   /v1/orgs/<org>/chats/<id>/tools      a tool call the agent made         (its member)
 //! PUT    /v1/orgs/<org>/messages/<id>/tool    end a tool call                    (its member)
 //! GET    /v1/orgs/<org>/images/<id>           an image sent with a message       (its member)
+//! GET    /v1/orgs/<org>/message-files/<id>    a file sent with a message         (its member)
 //! GET    /v1/orgs/<org>/knowledge             one's files and links
 //! PUT    /v1/orgs/<org>/files                 upload a file
 //! GET    /v1/orgs/<org>/files                 one, its bytes (?name=)
@@ -269,6 +270,10 @@ pub enum Route<'a> {
     Image {
         org: &'a str,
         image: &'a str,
+    },
+    MessageFile {
+        org: &'a str,
+        file: &'a str,
     },
     Knowledge(&'a str),
     PutFile(&'a str),
@@ -754,6 +759,9 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             to(&[(Method::Put, Route::EndTool { org, message })])
         }
         ["v1", "orgs", org, "images", image] => to(&[(Method::Get, Route::Image { org, image })]),
+        ["v1", "orgs", org, "message-files", file] => {
+            to(&[(Method::Get, Route::MessageFile { org, file })])
+        }
         ["v1", "orgs", org, "knowledge"] => to(&[(Method::Get, Route::Knowledge(org))]),
         ["v1", "orgs", org, "files"] => to(&[
             (Method::Put, Route::PutFile(org)),
@@ -1300,6 +1308,14 @@ mod tests {
                 Route::Image {
                     org: "o",
                     image: "i",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/message-files/f",
+                Route::MessageFile {
+                    org: "o",
+                    file: "f",
                 },
             ),
             (Method::Get, "/v1/orgs/o/knowledge", Route::Knowledge("o")),

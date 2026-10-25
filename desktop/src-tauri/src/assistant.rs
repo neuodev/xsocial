@@ -309,21 +309,17 @@ impl Assistant {
         self.answering().contains(chat_id)
     }
 
-    /// Has Claude answer the chat's latest message, and the images sent with it, in the
-    /// background. `Err(Busy)` when it is still answering the one before.
-    pub fn answer(
-        self: &Arc<Self>,
-        chat_id: &str,
-        message: &str,
-        images: Vec<Picture>,
-    ) -> Result<(), Busy> {
+    /// Has Claude answer the chat's latest message (`asked`: its prompt, the images sent with it,
+    /// and whether files came with it to read) in the background. `Err(Busy)` when it is still
+    /// answering the one before.
+    pub fn answer(self: &Arc<Self>, chat_id: &str, asked: Asked) -> Result<(), Busy> {
         if !self.answering().insert(chat_id.to_string()) {
             return Err(Busy);
         }
         let assistant = self.clone();
-        let (chat_id, message) = (chat_id.to_string(), message.to_string());
+        let chat_id = chat_id.to_string();
         tauri::async_runtime::spawn(async move {
-            let reply = assistant.reply(&chat_id, &message, &images).await;
+            let reply = assistant.reply(&chat_id, &asked).await;
             let (role, text) = match &reply {
                 Ok(text) => (Role::Claude, text.clone()),
                 Err(error) => (Role::Error, error.clone()),
@@ -336,6 +332,7 @@ impl Assistant {
                     proposal: None,
                     page: None,
                     images: &[],
+                    files: &[],
                     attachments: &[],
                 };
                 let _ = remote.say(&chat_id, &said).await;
@@ -353,12 +350,7 @@ impl Assistant {
     // A session Claude Code no longer finds starts over in a new one, which does not remember
     // the messages before: chats begun before the app ran Claude in its knowledge folder kept
     // their sessions under the temporary folder, where Claude Code no longer looks.
-    async fn reply(
-        &self,
-        chat_id: &str,
-        message: &str,
-        images: &[Picture],
-    ) -> Result<String, String> {
+    async fn reply(&self, chat_id: &str, asked: &Asked) -> Result<String, String> {
         let remote = self.account.remote().map_err(|error| error.0)?;
         let shown = remote
             .chat(chat_id)
@@ -391,13 +383,15 @@ impl Assistant {
             session,
             engine,
             system: &system,
-            prompt: message,
-            images,
+            prompt: &asked.prompt,
+            images: &asked.pictures,
             mcp_config: &mcp_config,
+            // The tools that read, for what the user gave the agent to know them by, or for the
+            // files sent with this message (written in the knowledge folder, uploads.rs).
             reading: Reading {
                 workspace: self.knowledge.root(),
                 folders: &folders,
-                tools: !summary.is_empty(),
+                tools: !summary.is_empty() || asked.reads_files,
             },
         };
 
@@ -506,6 +500,15 @@ impl Assistant {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// What Claude is asked to answer: the prompt (the message's text, then what it carries, each a
+/// paragraph), the images sent with it, which it sees, and whether files came with it, which it
+/// gets the tools that read for.
+pub struct Asked {
+    pub prompt: String,
+    pub pictures: Vec<Picture>,
+    pub reads_files: bool,
 }
 
 /// A tool call while it runs: the app's message for it (to end it), the tool's name (without

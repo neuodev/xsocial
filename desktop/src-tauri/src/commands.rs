@@ -58,6 +58,7 @@ use crate::state::{
 };
 use crate::transcript::Transcript;
 use crate::updates::Update;
+use crate::uploads::FileToSend;
 use crate::{agent, channel, claude, search};
 use xsocial_core::channels::Channel;
 use xsocial_core::publora::Connection as Linkedin;
@@ -147,9 +148,9 @@ pub async fn chat(state: State<'_, Arc<AppState>>, id: String) -> Result<Option<
     state.chat(&id).await
 }
 
-/// Writes in a chat, with the images the user sent, if any, and the ideas and publications it
-/// references (each kept as it stands now); the agent's answer arrives later, with a
-/// `monitor-changed` event.
+/// Writes in a chat, with the images and files the user sent, if any, and the ideas and
+/// publications it references (each kept as it stands now); the agent's answer arrives later,
+/// with a `monitor-changed` event.
 #[tauri::command]
 pub async fn send_message(
     state: State<'_, Arc<AppState>>,
@@ -158,6 +159,7 @@ pub async fn send_message(
     proposal_id: Option<String>,
     attachments: Vec<AttachmentRef>,
     images: Vec<Sent>,
+    files: Vec<FileToSend>,
 ) -> Result<Message> {
     let writing = Writing {
         text,
@@ -166,6 +168,7 @@ pub async fn send_message(
         // The window has no page open; only the extension's panel sends one.
         page: None,
         images,
+        files,
     };
     state.send(&chat_id, writing).await
 }

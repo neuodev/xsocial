@@ -15,10 +15,10 @@ export const SOURCE: AgentSource = {
 	chats: api.chats,
 	startChat: api.startChat,
 	chat: api.chat,
-	// The window offers no mentions, so there are none to send; the ideas and posts referenced and
-	// the images go as they are.
-	sendMessage: ({ chatId, text, proposalId, attachments, images }) =>
-		api.sendMessage({ chatId, text, proposalId, attachments, images }),
+	// The window offers no mentions, so there are none to send; the ideas and posts referenced,
+	// the images and the files go as they are.
+	sendMessage: ({ chatId, text, proposalId, attachments, images, files }) =>
+		api.sendMessage({ chatId, text, proposalId, attachments, images, files }),
 	messageImage: api.messageImage,
 	deleteChat: api.deleteChat,
 	searchReferences: api.searchReferences,

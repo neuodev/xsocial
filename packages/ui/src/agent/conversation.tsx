@@ -1,13 +1,21 @@
 import { type ChatView, type Message, type MessageImage, safeAsync } from "@xsocial/common";
 import { cva } from "class-variance-authority";
-import { ArrowUp, ImagePlus, Inbox, ListTodo, type LucideIcon, NotebookPen, X } from "lucide-react";
+import { ArrowUp, Inbox, ListTodo, type LucideIcon, NotebookPen, Paperclip, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import type { AgentLayout } from "@/agent/agent";
-import { MessageBox } from "@/agent/box";
+import { clearText, insertReferences, MessageText, useMessageBox } from "@/agent/box";
 import { AttachmentCard } from "@/agent/card";
 import { ReferenceChip } from "@/agent/chip";
 import { choicesFor } from "@/agent/choices";
+import {
+	type FileToSend,
+	fileReference,
+	filesTaken,
+	type Held,
+	readFile,
+	sendingFiles,
+} from "@/agent/files";
 import { isImage, MAX_IMAGES, type Picked, shrink } from "@/agent/images";
 import { attachmentsOf, mentionsOf, type Part, partsOf } from "@/agent/reference";
 import { type AgentSource, type AttachmentRef, attempt, useLoad, useSource } from "@/agent/source";
@@ -107,7 +115,7 @@ function NewChat({
 	// The chat is made with its first message, one at a time (`startWith`); refused, neither is
 	// kept, and the box keeps what was written. A second send while one is on its way is ignored,
 	// so a slow first message never starts two chats.
-	async function send(text: string, images: MessageImage[]) {
+	async function send(text: string, images: MessageImage[], files: FileToSend[]) {
 		if (starting.current) return false;
 		starting.current = true;
 		setSending(true);
@@ -118,6 +126,7 @@ function NewChat({
 				proposalId,
 				...carriedBy(text),
 				images,
+				files,
 			});
 		});
 		starting.current = false;
@@ -126,7 +135,7 @@ function NewChat({
 		return sent;
 	}
 
-	const pick = (text: string) => send(text, []);
+	const pick = (text: string) => send(text, [], []);
 	if (layout === "page") {
 		return (
 			<PageStart subject={subject} onPick={pick}>
@@ -175,6 +184,7 @@ export async function startWith(
 		attachments: AttachmentRef[];
 		mentions: string[];
 		images: MessageImage[];
+		files: FileToSend[];
 	},
 ): Promise<string> {
 	const chat = await source.startChat();
@@ -334,7 +344,7 @@ function Existing({
 	const source = useSource();
 	const view = useLoad(() => source.chat(chatId), chatId);
 
-	async function send(text: string, images: MessageImage[]) {
+	async function send(text: string, images: MessageImage[], files: FileToSend[]) {
 		return attempt(source, () =>
 			source.sendMessage({
 				chatId,
@@ -342,6 +352,7 @@ function Existing({
 				proposalId: null,
 				...carriedBy(text),
 				images,
+				files,
 			}),
 		);
 	}
@@ -583,9 +594,11 @@ function Typing({ answering }: { answering: boolean }) {
 // the message sends what it refers to (`carriedBy`).
 //
 // Images go with a message too, up to 10: pasted in the box, dropped on it, or picked with the
-// image button beside Send. Each is shrunk to send (images.ts) and shows as a thumbnail above the
-// text, with a cross to take it off; Send waits until every one is ready, and they clear once
-// the message is sent. What isn't an image is refused, saying so.
+// attach button beside Send. Each is shrunk to send (images.ts) and shows as a thumbnail above
+// the text, with a cross to take it off. Any other file (a PDF, a deck, a spreadsheet, a text, up
+// to 10 of them, each up to 10 MB) goes in the text as a chip named after it, where the caret is
+// (files.ts), and goes with the message while its chip is there: Backspace takes it off. Send
+// waits until every image is shrunk and every file read, and they clear once it is sent.
 //
 // In a column it spans the agent's width; on a page, the reading column the messages sit in.
 function Composer({
@@ -600,34 +613,76 @@ function Composer({
 	layout: AgentLayout;
 	// Whether it writes a new chat's first message, which its hint asks for ("Ask Xsocial…").
 	fresh: boolean;
-	onSend: (text: string, images: MessageImage[]) => Promise<boolean>;
+	onSend: (text: string, images: MessageImage[], files: FileToSend[]) => Promise<boolean>;
 }) {
 	const source = useSource();
 	const offered = source.useMentions();
 	// What is written, each reference as its marker (reference.ts).
 	const [text, setText] = useState(draft);
-	// Which box this is: a new one, empty, once a message is sent.
-	const [round, setRound] = useState(0);
 	// The images attached, in the order added, each ready once shrunk.
 	const [images, setImages] = useState<Attaching[]>([]);
+	// The files whose chips were put in the text, each ready once read.
+	const [held, setHeld] = useState<Held[]>([]);
 	// Whether files are dragged over the box, which then says it takes them.
 	const [over, setOver] = useState(false);
 	const empty = text.trim() === "";
-	const shrinking = images.some((image) => image.picked === null);
+	const preparing =
+		images.some((image) => image.picked === null) || held.some((file) => file.sent === null);
+	const editor = useMessageBox({
+		draft,
+		placeholder: placeholder(fresh),
+		find: (query) =>
+			choicesFor({ offered, query, search: source.searchReferences, report: source.report }),
+		onChange: setText,
+		onSubmit: send,
+		onFiles: attach,
+	});
 
 	async function send() {
-		// Nothing written, the agent still answering, or an image still being shrunk: not yet.
-		if (empty || answering || shrinking) return;
+		// Nothing written, the agent still answering, or a file not ready yet: not yet.
+		if (empty || answering || preparing) return;
 		const ready = images.flatMap((image) => (image.picked === null ? [] : [image.picked]));
-		if (!(await onSend(text, ready.map(sent)))) return;
+		const sending = sendingFiles(text, readFiles(held));
+		if (!(await onSend(sending.text, ready.map(sent), sending.files))) return;
+		clearText(editor);
 		setText("");
 		setImages([]);
-		setRound(round + 1);
+		setHeld([]);
 	}
 
-	// Adds the images among `files`, as many as fit under 10, each shown as it is shrunk; a file
-	// that isn't an image, one past the 10th, or one that can't be read is left out, saying why.
+	// Takes what was attached: images above the text, any other file as a chip in it.
 	function attach(files: File[]) {
+		attachImages(files.filter(isImage));
+		attachFiles(files.filter((file) => !isImage(file)));
+	}
+
+	// Puts each file in the text as a chip where the caret is, as many as fit under 10, each
+	// under 10 MB, read to send meanwhile; one that can't be read is taken off, saying why.
+	function attachFiles(files: File[]) {
+		const { taken, refused } = filesTaken(files, held.length);
+		for (const why of refused) source.report(why);
+		const added = taken.map((file) => ({ id: crypto.randomUUID(), name: file.name, file }));
+		setHeld((now) => [...now, ...added.map(({ id, name }) => ({ id, name, sent: null }))]);
+		insertReferences(
+			editor,
+			added.map(({ id, name }) => fileReference(id, name)),
+		);
+		for (const { id, file } of added) {
+			readFile(file).then(
+				(read) =>
+					setHeld((now) => now.map((each) => (each.id === id ? { ...each, sent: read } : each))),
+				(error: Error) => {
+					source.report(`${file.name} could not be read: ${error.message}`);
+					setHeld((now) => now.filter((each) => each.id !== id));
+				},
+			);
+		}
+	}
+
+	// Adds the images among `files`, as many as fit under 10, each shown as it is shrunk; one past
+	// the 10th, or one that can't be read, is left out, saying why.
+	function attachImages(files: File[]) {
+		if (files.length === 0) return;
 		const { taken, refused } = takenOf(files, MAX_IMAGES - images.length);
 		for (const why of refused) source.report(why);
 		const added = taken.map((file) => ({
@@ -689,20 +744,10 @@ function Composer({
 			}}
 		>
 			<Thumbnails images={images} onRemove={unattach} />
-			<MessageBox
-				key={round}
-				draft={round === 0 ? draft : ""}
-				placeholder={placeholder(fresh)}
-				find={(query) =>
-					choicesFor({ offered, query, search: source.searchReferences, report: source.report })
-				}
-				onChange={setText}
-				onSubmit={send}
-				onFiles={attach}
-			/>
+			<MessageText editor={editor} />
 			<div className="flex items-center justify-between">
-				<AttachButton full={images.length >= MAX_IMAGES} onPick={attach} />
-				<SendButton disabled={empty || answering || shrinking} />
+				<AttachButton onPick={attach} />
+				<SendButton disabled={empty || answering || preparing} />
 			</div>
 		</form>
 	);
@@ -810,16 +855,15 @@ function ThumbnailPicture({ image }: { image: Attaching }) {
 	);
 }
 
-// The image button beside Send: opens the system's picker for images, several at once; held once
-// 10 are attached.
-function AttachButton({ full, onPick }: { full: boolean; onPick: (files: File[]) => void }) {
+// The attach button beside Send: opens the system's picker for any files, several at once;
+// images go above the text, any other file in it as a chip (`Composer`).
+function AttachButton({ onPick }: { onPick: (files: File[]) => void }) {
 	const picker = useRef<HTMLInputElement>(null);
 	return (
 		<>
 			<input
 				ref={picker}
 				type="file"
-				accept="image/*"
 				multiple
 				hidden
 				onChange={(event) => {
@@ -830,16 +874,20 @@ function AttachButton({ full, onPick }: { full: boolean; onPick: (files: File[])
 			/>
 			<button
 				type="button"
-				aria-label="Attach images"
-				title="Attach images (or paste or drop them)"
-				disabled={full}
+				aria-label="Attach files"
+				title="Attach images or files (or paste or drop them)"
 				onClick={() => picker.current?.click()}
-				className="flex size-8 cursor-pointer items-center justify-center rounded-full text-mute hover:bg-hairline hover:text-ink disabled:cursor-default disabled:opacity-40"
+				className="flex size-8 cursor-pointer items-center justify-center rounded-full text-mute hover:bg-hairline hover:text-ink"
 			>
-				<ImagePlus aria-hidden="true" className="size-4" />
+				<Paperclip aria-hidden="true" className="size-4" />
 			</button>
 		</>
 	);
+}
+
+// The files the box holds that are read, ready to send.
+function readFiles(held: Held[]): { id: string; sent: FileToSend }[] {
+	return held.flatMap((file) => (file.sent === null ? [] : [{ id: file.id, sent: file.sent }]));
 }
 
 // The box's hint: asking the agent on a new chat, replying in one started; and that "@"

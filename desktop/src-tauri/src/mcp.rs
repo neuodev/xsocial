@@ -61,6 +61,7 @@ use crate::state::{
     SchedulePage, ShownReply, Status, ToReview, Usage, Viewer, Writing,
 };
 use crate::updates::Update;
+use crate::uploads::FileToSend;
 use crate::{channel, ipc, knowledge};
 use xsocial_core::channels::Channel;
 use xsocial_core::publora::Connection as Linkedin;
@@ -843,6 +844,10 @@ pub struct SendArgs {
     /// The images the user sent with it, at most 10, each at most 700 KB; none when left out.
     #[serde(default)]
     pub images: Vec<Sent>,
+    /// The files the user sent with it, in the order its text names them (`@[Q3 deck.pdf]
+    /// (file:0)`), at most 10, each at most 10 MB; none when left out.
+    #[serde(default)]
+    pub files: Vec<FileToSend>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -2501,6 +2506,7 @@ impl Server {
                     attachments: args.attachments,
                     page: args.page,
                     images: args.images,
+                    files: args.files,
                 },
             )
             .await

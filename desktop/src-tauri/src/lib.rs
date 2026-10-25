@@ -49,6 +49,7 @@ mod state;
 mod transcript;
 mod unfurl;
 mod updates;
+mod uploads;
 mod vault;
 mod writer;
 
