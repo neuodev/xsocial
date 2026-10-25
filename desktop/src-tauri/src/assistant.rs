@@ -58,6 +58,13 @@ section! {
             - Never schedule or publish an engagement, and never start a collection run (run_now,
               which is billed to the user's Apify account), unless the user asks for it in this
               chat.
+            - When the user asks for something done to many activities or schedules (\"schedule
+              all my low ones\", \"like every high one\", \"settle the rest\", \"cancel the
+              queue\", \"retry what failed\"), do it in one call with schedule_activities,
+              settle_activities, snooze_activities, cancel_schedules or retry_schedules, choosing
+              them by importance from the review or by id, never one call per item. Call again
+              while `remaining` is above 0. Then say how many were done, and which were skipped
+              and why.
             - To research a person (\"research Jane before I write to her\", \"what has this lead
               been posting?\"), use research_profile, which fetches their profile, recent posts
               and comments live through Apify, billed to the user: only when they ask, once per
@@ -672,6 +679,15 @@ mod tests {
         assert!(text.starts_with("You are the Xsocial agent"));
         assert!(text.contains("\n\n# Revising a proposal\n\n"));
         assert!(text.contains("Never schedule or publish an engagement"));
+    }
+
+    // Asked to act on many ("schedule all my low ones"), the agent makes one bulk call, not one
+    // per item, which a chat's answer has no time for.
+    #[test]
+    fn the_system_prompt_acts_on_many_at_once() {
+        let text = system(&[]);
+
+        assert!(text.contains("schedule_activities") && text.contains("never one call per item"));
     }
 
     // Whatever it writes, the agent reads its task's brief first and checks the text after.

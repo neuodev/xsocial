@@ -5,6 +5,7 @@
 //! `AppState` too, in a module of their own (state/content.rs).
 
 pub mod assets;
+pub mod bulk;
 pub mod content;
 pub mod metrics;
 pub mod publications;
@@ -2130,11 +2131,7 @@ impl AppState {
     /// when it is back in the review on its own; snoozing it again then moves it to the day after.
     /// Returns it as the review shows it; refused for an unknown id or one settled.
     pub async fn snooze_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
-        let until = Local::now()
-            .date_naive()
-            .succ_opt()
-            .and_then(|tomorrow| schedule::to_epoch_ms(tomorrow.and_time(NaiveTime::MIN)))
-            .ok_or_else(|| Error("no tomorrow to snooze until".to_string()))?;
+        let until = tomorrow()?;
         let remote = self.account.remote()?;
         remote.snooze(activity_id, until).await?;
         (self.notify)();
@@ -2669,6 +2666,17 @@ fn days_ago_ms(days: u32) -> i64 {
         .checked_sub_days(Days::new(u64::from(days.saturating_sub(1))))
         .unwrap_or(today);
     schedule::to_epoch_ms(first.and_time(NaiveTime::MIN)).unwrap_or(0)
+}
+
+/// When a snoozed activity is back in the review: the start of the next local day, in
+/// milliseconds (on Oct 21 at 15:00, Oct 22's midnight). Shared by snoozing one and many
+/// (state/bulk.rs).
+fn tomorrow() -> Result<i64, Error> {
+    Local::now()
+        .date_naive()
+        .succ_opt()
+        .and_then(|tomorrow| schedule::to_epoch_ms(tomorrow.and_time(NaiveTime::MIN)))
+        .ok_or_else(|| Error("no tomorrow to snooze until".to_string()))
 }
 
 /// What the agent is told of the ideas and publications a message references, after its text:
