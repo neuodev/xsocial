@@ -33,6 +33,7 @@ pub mod schedules;
 pub mod scrapes;
 pub mod sessions;
 pub mod settings;
+pub mod skills;
 pub mod strategies;
 pub mod tags;
 pub mod throttles;
@@ -90,6 +91,10 @@ impl Db {
 
     pub fn settings(&self) -> settings::Settings<'_> {
         settings::Settings { db: self }
+    }
+
+    pub fn skills(&self) -> skills::Skills<'_> {
+        skills::Skills { db: self }
     }
 
     pub fn strategies(&self) -> strategies::Strategies<'_> {
