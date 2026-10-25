@@ -1,13 +1,14 @@
-import { Avatar, Clamped, EmptyState, More, Page, Skeleton } from "@xsocial/ui";
+import { EmptyState, REACTION_LOOKS } from "@xsocial/ui";
 
 import { type Activity, api, type ScheduleCard, type ScheduleStatus } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { ClockArt } from "@/components/content/art";
+import { ActivityBody, action } from "@/components/feed/activity";
+import { Inbox, InboxSkeleton, RowLead, wordsOf } from "@/components/feed/inbox";
 import type { SchedulePage } from "@/components/navigation";
-import { ScheduleLine } from "@/components/schedules/line";
-import { leadLabel } from "@/format";
-import type { Loaded } from "@/hooks/command";
-import { type Pages, usePages } from "@/hooks/pages";
+import { PartIcon, ScheduleLine, when } from "@/components/schedules/line";
+import { ago, ahead, date } from "@/format";
+import { usePages } from "@/hooks/pages";
 
 // The pages of the screen, which schedules each lists, and what each says with none, under the
 // clock on its tile. A cancelled schedule is in none: it never went out, and never will.
@@ -41,9 +42,16 @@ const VIEWS: Record<
 // The Schedules screen: what Xsocial sends on LinkedIn through Publora for the user, one
 // reaction, repost or comment at a time, each with the activity it engages with. Its pages,
 // nested under it in the sidebar with their counts (navigation.ts): the Queue, soonest due first,
-// what was Published and what Failed, latest first. Each loads a page at a time as it scrolls
-// (hooks/pages.ts). A page with none shows Linear's empty state, the clock on its tile, in the
-// middle of the panel.
+// what was Published and what Failed, latest first. Laid out as To review is, Linear's Inbox
+// (feed/inbox.tsx): the schedules listed on the left, a page at a time as it scrolls
+// (hooks/pages.ts), the one open on the right, its activity read in full above what is sent.
+//
+//   (AG) Ammar G…  11 days ago │ (AG) Ammar Ghazali · Posted · 11 days ago
+//   💬 Comment · Posted        │ the post, as To review shows it
+//   ربنا يسهل له ويرزقه…        │ ─ SCHEDULED
+//   ───────────────────────────│ 💬 ربنا يسهل له ويرزقه…   Published 11 days ago
+//
+// A page with none shows Linear's empty state, the clock on its tile, in the middle of the panel.
 export function Schedules({ page: view }: { page: SchedulePage }) {
 	const [cards, more] = usePages(
 		async (from) => {
@@ -51,97 +59,118 @@ export function Schedules({ page: view }: { page: SchedulePage }) {
 			return { items: page.schedules, next: page.next, total: null };
 		},
 		view,
-		(card) => card.schedule.id,
+		idOf,
 	);
-	const { empty } = VIEWS[view];
-	if (cards.state === "ready" && cards.data.items.length === 0) {
+	if (cards.state === "loading") return <InboxSkeleton label="Loading the schedules" />;
+	if (cards.state === "failed") return <Unavailable what="the schedules" />;
+	if (cards.data.items.length === 0) {
+		const { empty } = VIEWS[view];
 		return <EmptyState art={<ClockArt />} title={empty.title} text={empty.text} />;
 	}
 	return (
-		<Page>
-			<List cards={cards} onMore={more} />
-		</Page>
-	);
-}
-
-function List({
-	cards,
-	onMore,
-}: {
-	cards: Loaded<Pages<ScheduleCard>>;
-	onMore: (from: string) => void;
-}) {
-	if (cards.state === "loading") return <ListSkeleton />;
-	if (cards.state === "failed") return <Unavailable what="the schedules" />;
-	return (
-		<div className="flex flex-col gap-3">
-			<ul className="flex flex-col gap-3">
-				{cards.data.items.map((card) => (
-					<Scheduled key={card.schedule.id} card={card} />
-				))}
-			</ul>
-			<More next={cards.data.next} onMore={onMore}>
-				<ListSkeleton />
-			</More>
+		<div className="flex h-full flex-col">
+			<Inbox
+				label="Schedules"
+				pages={cards.data}
+				onMore={more}
+				idOf={idOf}
+				row={(card) => <Row card={card} />}
+				detail={(card) => <Detail card={card} />}
+			/>
 		</div>
 	);
 }
 
-// One schedule on its card: whose activity it engages with and what that says, in a line, then
-// what it sends and where it stands (line.tsx).
-function Scheduled({ card }: { card: ScheduleCard }) {
-	return (
-		<li className="flex flex-col gap-3 rounded-md border border-hairline bg-canvas-elevated p-4 shadow-whisper">
-			<On activity={card.activity} />
-			<ul>
-				<ScheduleLine schedule={card.schedule} />
-			</ul>
-		</li>
-	);
+// A card's id in the list: its schedule's, as an activity can have several (a reaction and a
+// comment).
+function idOf(card: ScheduleCard): string {
+	return card.schedule.id;
 }
 
-// The lead and the start of their post or comment, quieter, so what is sent stands out below.
-function On({ activity }: { activity: Activity | null }) {
-	if (activity === null) return <p className="text-body-sm text-mute">The post is gone.</p>;
-	const name = leadLabel({ name: activity.leadName, linkedinUrl: activity.leadUrl });
-	return (
-		<div className="flex items-start gap-3">
-			<Avatar label={name} url={activity.leadPicture} size="md" />
-			<div className="flex min-w-0 flex-1 flex-col gap-1">
-				<p className="truncate text-label-sm text-ink">
-					<bdi>{name}</bdi>
-				</p>
-				<Said activity={activity} />
-			</div>
-		</div>
-	);
-}
-
-function Said({ activity }: { activity: Activity }) {
-	const text = said(activity);
-	if (text === null) return null;
-	return <Clamped text={text} lines={3} className="text-body-sm text-mute" />;
-}
-
-// What the lead wrote, or, for a repost or an image alone, the post it was on; null when neither
-// has words.
+// One schedule in the list, in three lines, as To review's rows: the lead and when it is due or
+// went out; what it sends and what the lead did; the words it sends, else the post's.
 //
-// | activity                                  | said                 |
-// | ----------------------------------------- | -------------------- |
-// | a post "We're hiring!"                    | `We're hiring!`      |
-// | a repost of "Big news", no text of its own | `Big news`           |
-// | an image alone                            | null                 |
-function said(activity: Activity): string | null {
-	if (activity.text !== null) return activity.text;
-	if (activity.target === null) return null;
-	return activity.target.text;
+//   (AG) Ammar Ghazali        11 days ago
+//   💬 Comment · Posted
+//   ربنا يسهل له ويرزقه بالأحسن…
+function Row({ card }: { card: ScheduleCard }) {
+	const { schedule, activity } = card;
+	if (activity === null) return <Gone />;
+	return (
+		<>
+			<RowLead activity={activity} aside={<Moment card={card} />} />
+			<span className="flex items-center gap-1.5 text-body-sm text-mute">
+				<PartIcon schedule={schedule} className="size-3" />
+				{part(card)} · {action(activity)}
+			</span>
+			<span dir="auto" className="truncate text-body-sm text-body">
+				{sent(card, activity)}
+			</span>
+		</>
+	);
 }
 
-function ListSkeleton() {
+// A row for a schedule whose activity is gone, which the app never deletes, so all but never.
+function Gone() {
+	return <span className="text-body-sm text-mute">The post is gone.</span>;
+}
+
+// When it is due while it waits ("in 12 min.", "now" once sending), when it went out or failed
+// after ("11 days ago"); the exact time on hover.
+function Moment({ card }: { card: ScheduleCard }) {
+	const { schedule } = card;
+	const now = Date.now();
 	return (
-		<div className="flex flex-col gap-3">
-			<Skeleton className="h-24 w-full rounded-md" label="Loading the schedules" />
-			<Skeleton className="h-24 w-full rounded-md" />
-		</div>
+		<span className="shrink-0 text-body-sm text-faint" title={date(when(schedule))}>
+			{moment(card, now)}
+		</span>
 	);
+}
+
+function moment({ schedule }: ScheduleCard, now: number): string {
+	if (schedule.status === "scheduled" || schedule.status === "sending") {
+		return ahead(schedule.dueAt, now);
+	}
+	return ago(schedule.updatedAt, now);
+}
+
+// What it sends, in a word: "Comment", "Repost", or the reaction's name ("Like").
+function part({ schedule }: ScheduleCard): string {
+	if (schedule.part === "reaction") return REACTION_LOOKS[schedule.reaction].label;
+	if (schedule.part === "repost") return "Repost";
+	return "Comment";
+}
+
+// The words on its row: a comment's own, else what the post says (inbox.tsx's wordsOf).
+//
+// | part     | activity says  | sent           |
+// | -------- | -------------- | -------------- |
+// | comment  | "Big news"     | the comment    |
+// | reaction | "Big news"     | Big news       |
+// | repost   | a photo alone  | ""             |
+function sent({ schedule }: ScheduleCard, activity: Activity): string {
+	if (schedule.part === "comment") return wordsOf({ text: schedule.text, target: null });
+	return wordsOf(activity);
+}
+
+// The schedule open, read top to bottom as To review's: the activity it engages with, as To
+// review shows it, then below a hairline what is sent, where it stands and what can still be done
+// with it (line.tsx: Cancel while it waits, Retry once it failed).
+function Detail({ card }: { card: ScheduleCard }) {
+	return (
+		<article className="flex flex-col pb-6">
+			<Subject activity={card.activity} />
+			<section className="mt-5 flex flex-col gap-2 border-hairline border-t pt-5">
+				<h3 className="font-mono text-eyebrow text-mute uppercase">Scheduled</h3>
+				<ul className="flex flex-col gap-2">
+					<ScheduleLine schedule={card.schedule} />
+				</ul>
+			</section>
+		</article>
+	);
+}
+
+function Subject({ activity }: { activity: Activity | null }) {
+	if (activity === null) return <p className="text-body-sm text-mute">The post is gone.</p>;
+	return <ActivityBody activity={activity} />;
 }

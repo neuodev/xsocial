@@ -17,7 +17,7 @@ const ICON = "size-4";
 export function ScheduleLine({ schedule }: { schedule: Schedule }) {
 	return (
 		<li className="flex items-start gap-3">
-			<PartIcon schedule={schedule} />
+			<PartIcon schedule={schedule} className={`mt-0.5 ${ICON}`} />
 			<div className="flex min-w-0 flex-1 flex-col gap-1">
 				<What schedule={schedule} />
 				<Where schedule={schedule} />
@@ -27,14 +27,17 @@ export function ScheduleLine({ schedule }: { schedule: Schedule }) {
 	);
 }
 
-function PartIcon({ schedule }: { schedule: Schedule }) {
-	const className = `mt-0.5 shrink-0 text-mute ${ICON}`;
+// What it sends as an icon: the reaction's own, the repost's arrows, a comment's bubble, grey.
+// `className` sizes and places it: 16px a hair down to sit on the line's first row here
+// (`mt-0.5 size-4`), 12px in a row of the Schedules list (`size-3`), as small as its text.
+export function PartIcon({ schedule, className }: { schedule: Schedule; className: string }) {
+	const look = `shrink-0 text-mute ${className}`;
 	if (schedule.part === "reaction") {
 		const { Icon } = REACTION_LOOKS[schedule.reaction];
-		return <Icon aria-hidden="true" className={className} />;
+		return <Icon aria-hidden="true" className={look} />;
 	}
-	if (schedule.part === "repost") return <Repeat2 aria-hidden="true" className={className} />;
-	return <MessageSquare aria-hidden="true" className={className} />;
+	if (schedule.part === "repost") return <Repeat2 aria-hidden="true" className={look} />;
+	return <MessageSquare aria-hidden="true" className={look} />;
 }
 
 // What it sends: the reaction, the repost, or the comment's own words.
@@ -79,7 +82,7 @@ function standing(schedule: Schedule, now: number): string {
 }
 
 // The moment its line is about: when it is due while it waits, when it last changed after.
-function when(schedule: Schedule): number {
+export function when(schedule: Schedule): number {
 	if (schedule.status === "scheduled") return schedule.dueAt;
 	return schedule.updatedAt;
 }
