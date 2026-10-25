@@ -17,7 +17,7 @@ use xsocial_core::assets::Purpose;
 use xsocial_core::refs::{NewFile, RefChange, filled};
 
 use super::assets::Pasted;
-use super::{AppState, Error};
+use super::{AppState, Error, Topic};
 use crate::knowledge::{USER_AGENT, signs_in, web_url};
 use crate::models::refs::{Media, NewActivityRef, NewLink, NewRefs, NewText, Post, Ref, RefPage};
 use crate::remote::refs::RefFilter;
@@ -196,7 +196,7 @@ impl AppState {
         }
         let copied = self.with_copies(post.tidy()).await?;
         let saved = self.account.remote()?.save_ref(&copied).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Refs]);
         Ok(saved)
     }
 
@@ -309,7 +309,7 @@ impl AppState {
         if !is_empty(&rest) {
             saved.extend(self.account.remote()?.add_refs(&rest).await?);
         }
-        (self.notify)();
+        (self.notify)(&[Topic::Refs]);
         Ok(saved)
     }
 
@@ -372,7 +372,7 @@ impl AppState {
                         .to_string(),
                 )
             })?;
-        (self.notify)();
+        (self.notify)(&[Topic::Refs]);
         Ok(changed)
     }
 
@@ -388,7 +388,7 @@ impl AppState {
             .set_ref_note(id, note.as_deref())
             .await?
             .ok_or_else(no_such_ref)?;
-        (self.notify)();
+        (self.notify)(&[Topic::Refs]);
         Ok(noted)
     }
 
@@ -400,7 +400,7 @@ impl AppState {
             .tag_ref(id, tag_ids)
             .await?
             .ok_or_else(no_such_ref)?;
-        (self.notify)();
+        (self.notify)(&[Topic::Refs]);
         Ok(tagged)
     }
 
@@ -409,7 +409,7 @@ impl AppState {
     pub async fn remove_ref(&self, id: &str) -> Result<bool, Error> {
         let removed = self.account.remote()?.remove_ref(id).await?;
         if removed {
-            (self.notify)();
+            (self.notify)(&[Topic::Refs]);
         }
         Ok(removed)
     }

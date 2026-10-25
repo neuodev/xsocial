@@ -10,7 +10,7 @@ describe("savedOf", () => {
 		);
 		expect(savedOf({ path, entries: 1 })).toBe("Saved 1 entry to Xsocial logs 2026-10-26.jsonl.");
 		expect(savedOf({ path: "C:\\Users\\jane\\logs.jsonl", entries: 0 })).toBe(
-			"Saved the log to logs.jsonl: nothing went wrong this week.",
+			"Saved the log to logs.jsonl: nothing happened this week.",
 		);
 	});
 });

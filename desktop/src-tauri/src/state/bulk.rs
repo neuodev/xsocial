@@ -21,7 +21,7 @@ use std::collections::BTreeSet;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{ActivityCard, AppState, Engage, Error};
+use super::{ActivityCard, AppState, Engage, Error, Topic};
 use crate::models::activities::{Importance, Shelf};
 use crate::models::proposals::{Proposal, Status as ProposalStatus};
 use crate::models::schedules::{Schedule, Status as ScheduleStatus};
@@ -152,7 +152,7 @@ impl AppState {
             }
             bulk.record(id, scheduled);
         }
-        (self.notify)();
+        (self.notify)(&[Topic::Schedules, Topic::Activities]);
         Ok(bulk)
     }
 
@@ -166,7 +166,7 @@ impl AppState {
             let settled = remote.settle(&id).await;
             bulk.record(id, settled);
         }
-        (self.notify)();
+        (self.notify)(&[Topic::Activities]);
         Ok(bulk)
     }
 
@@ -181,7 +181,7 @@ impl AppState {
             let snoozed = remote.snooze(&id, until).await;
             bulk.record(id, snoozed);
         }
-        (self.notify)();
+        (self.notify)(&[Topic::Activities]);
         Ok(bulk)
     }
 
@@ -198,7 +198,7 @@ impl AppState {
             let cancelled = remote.cancel_schedule(&id).await;
             bulk.record(id, cancelled);
         }
-        (self.notify)();
+        (self.notify)(&[Topic::Schedules]);
         Ok(bulk)
     }
 
@@ -221,7 +221,7 @@ impl AppState {
             let retried = remote.retry_schedule(&id).await;
             bulk.record(id, retried);
         }
-        (self.notify)();
+        (self.notify)(&[Topic::Schedules]);
         Ok(bulk)
     }
 }

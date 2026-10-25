@@ -64,6 +64,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{App, AppHandle, Emitter, Manager, RunEvent, Theme, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_window_state::StateFlags;
+use xsocial_core::changes::Topic;
 
 use crate::account::Account;
 use crate::backup::Backup;
@@ -404,13 +405,23 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     if let Err(error) = logs::open(&dir) {
         eprintln!("the log can't be opened: {error}");
     }
+    // Each start in it, which version on which OS: {"event":"started","message":"Xsocial 2.2.0",
+    // "context":{"os":"macos","arch":"aarch64"}}.
+    let started = format!("{} {}", channel::CURRENT.name(), app.package_info().version);
+    let context = serde_json::json!({
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+    });
+    logs::record(logs::Level::Info, "started", &started, context);
     let db = Arc::new(Database::open(dir.join("xsocial.db"))?);
 
-    // Tells the window to fetch again; shared by the monitor and every change made through the
-    // window or MCP.
+    // Tells the window what changed, by topic, so only the screens showing it fetch again:
+    // `monitor-changed` with ["leads", "tags"]. Shared by the monitor, the API's changes and
+    // every change made through the window or MCP.
     let handle = app.handle().clone();
-    let notify: Notify = Arc::new(move || {
-        let _ = handle.emit(CHANGED, ());
+    let notify: Notify = Arc::new(move |topics: &[Topic]| {
+        let named: Vec<&str> = topics.iter().map(|topic| topic.as_str()).collect();
+        let _ = handle.emit(CHANGED, named);
     });
     // What the user keeps about themselves for the AI engine (src/knowledge.rs), in
     // <app data>/knowledge, which the AI engine runs in.
@@ -435,7 +446,9 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // its data is in the cloud, the device is held still (`presence`) and the window shows only
     // the backup. The first start after the update that brings it opens signed out, once.
     let changed = notify.clone();
-    let (backup, first) = Backup::open(&dir, db.clone(), presence.clone(), move || changed())?;
+    let (backup, first) = Backup::open(&dir, db.clone(), presence.clone(), move || {
+        changed(&[Topic::Everything])
+    })?;
     if first {
         account.sign_out_here().map_err(|error| error.0)?;
     }
@@ -448,12 +461,13 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         knowledge.clone(),
         skills.clone(),
         presence.clone(),
-        move || changed(),
+        move || changed(&[Topic::Proposals]),
     );
+    // A run stores activities, and says it ran.
     let changed = notify.clone();
     let woken = writer.clone();
     let monitor = Arc::new(Monitor::new(account.clone(), move || {
-        changed();
+        changed(&[Topic::Runs, Topic::Activities]);
         woken.wake();
     }));
     // Schedules are sent by the org's Durable Object on the API (api/src/publisher.rs), not here.
@@ -520,7 +534,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // Told by the API whenever anything of the org changes, on any of its desktops or the API's
     // own publisher (src/changes.rs).
     let told = state.clone();
-    changes::start(listening, move || told.changed_on_the_api());
+    changes::start(listening, move |topics| told.changed_on_the_api(topics));
     // The API paces the user's schedules in their time zone: this device's, now.
     let zoned = state.clone();
     tauri::async_runtime::spawn(async move { zoned.tell_time_zone().await });

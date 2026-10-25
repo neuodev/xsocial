@@ -15,7 +15,7 @@ use schemars::JsonSchema;
 use serde::Serialize;
 use xsocial_core::skills::{MAX_ARCHIVE_BYTES, Skill, Source};
 
-use super::{AppState, Error};
+use super::{AppState, Error, Topic};
 use crate::remote::Remote;
 use crate::remote::skills::Saving;
 use crate::skills::archive::{self, unzip};
@@ -171,7 +171,7 @@ impl AppState {
             skill.source_url.as_deref(),
         )
         .await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Skills]);
         Ok(saved)
     }
 
@@ -184,7 +184,7 @@ impl AppState {
             .enable_skill(&skill.id, enabled)
             .await?
             .ok_or_else(|| no_such_skill(name))?;
-        (self.notify)();
+        (self.notify)(&[Topic::Skills]);
         Ok(changed)
     }
 
@@ -195,7 +195,7 @@ impl AppState {
         if !remote.remove_skill(&skill.id).await? {
             return Err(no_such_skill(name));
         }
-        (self.notify)();
+        (self.notify)(&[Topic::Skills]);
         Ok(())
     }
 
@@ -214,7 +214,7 @@ impl AppState {
             .into_iter()
             .find(|skill| skill.about.name == folder.about().name);
         let saved = save(&remote, &folder, namesake.as_ref(), source, source_url).await?;
-        (self.notify)();
+        (self.notify)(&[Topic::Skills]);
         Ok(saved)
     }
 }

@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::Value;
+use xsocial_core::changes::Topic;
 use xsocial_core::ideas::Idea;
 use xsocial_core::publications::Publication;
 
@@ -394,7 +395,7 @@ impl Assistant {
                 let _ = remote.say(&chat_id, &said).await;
             }
             assistant.answering().remove(&chat_id);
-            (assistant.changed)();
+            (assistant.changed)(&[Topic::Chats]);
         });
         Ok(())
     }
@@ -536,7 +537,7 @@ impl Assistant {
             let mut calls: HashMap<String, Call> = HashMap::new();
             while let Some(event) = events.recv().await {
                 self.record(remote, chat_id, &mut calls, event).await;
-                (self.changed)();
+                (self.changed)(&[Topic::Chats]);
             }
         };
         let (reply, ()) = tokio::join!(replying, recording);

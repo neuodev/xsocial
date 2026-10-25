@@ -1,36 +1,41 @@
 //! Told when the org changes (docs/cloud.md, §4): while someone is signed in and works in an
 //! org, the app keeps a WebSocket to it on the API (`/v1/orgs/<org>/changes`, cloud.rs), which
-//! the org's Durable Object (api/src/object.rs) sends a bare "changed" whenever anything of the
-//! org changed: a lead another member added, a run another desktop collected, a part the
-//! publisher sent. Each "changed" calls `told` (lib.rs: the state's `changed_on_the_api`), which
-//! has the window fetch again and the writer look for proposals to write. What changed is never
-//! said: each reads it through the routes.
+//! the org's Durable Object (api/src/object.rs) sends "changed:" and the topics that changed
+//! (packages/core/src/changes.rs) whenever anything of the org changed: "changed:leads" for a
+//! lead another member added, "changed:runs,activities" for a run another desktop collected.
+//! Each calls `told` with its topics (lib.rs: the state's `changed_on_the_api`), so only the
+//! window's screens showing them fetch again, and the writer looks for proposals to write only
+//! when activities or proposals changed. What changed is read through the routes.
 //!
 //! ```text
-//!   connect ──"changed"──> told        a change, anywhere in the org
-//!           ──every 30 s──> "ping"      which the API answers "pong", keeping it open
-//!           ──75 s silent─> reconnect   the connection died quietly
+//!   connect ──"changed:leads"──> told([leads])   a change, anywhere in the org
+//!           ──every 30 s──> "ping"                which the API answers "pong", keeping it open
+//!           ──75 s silent─> reconnect             the connection died quietly
 //!           ──session or org changed──> reconnect, as the user they are now, to the org now
 //! ```
 //!
-//! On every (re)connect `told` is called once too, for what changed while it was away. A
-//! connection that fails is tried again after 1 s, then 2, 4, … up to a minute ([`after`]); one
-//! that worked starts that over.
+//! On every (re)connect `told` is called once too, with everything, for what changed while it
+//! was away. A connection that fails is tried again after 1 s, then 2, 4, … up to a minute
+//! ([`after`]); one that worked starts that over. Each connection, its end and each change are
+//! in the app's log (logs.rs), to see afterwards what the window was told and when.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
+use serde_json::json;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::Role;
+use xsocial_core::changes::{Topic, read_message};
 
 use crate::account::Account;
 use crate::cloud::Refused;
+use crate::logs::{self, Level};
 use crate::remote::Remote;
 
-/// What the API sends when something of the org changed (api/src/object.rs, `CHANGED`).
-const CHANGED: &str = "changed";
+/// Told the topics that changed: `&[Topic::Leads]`.
+type Told = dyn Fn(&[Topic]) + Send + Sync;
 
 /// The keep-alive the API answers without waking the org's object.
 const PING: &str = "ping";
@@ -51,11 +56,11 @@ const LAST_RETRY: Duration = Duration::from_secs(60);
 
 /// Keeps the socket to the org of `account` open for as long as the app runs, calling `told` at
 /// every change (the module's documentation).
-pub fn start(account: Arc<Account>, told: impl Fn() + Send + Sync + 'static) {
+pub fn start(account: Arc<Account>, told: impl Fn(&[Topic]) + Send + Sync + 'static) {
     tauri::async_runtime::spawn(listen(account, Arc::new(told)));
 }
 
-async fn listen(account: Arc<Account>, told: Arc<dyn Fn() + Send + Sync>) {
+async fn listen(account: Arc<Account>, told: Arc<Told>) {
     let mut retry = FIRST_RETRY;
     loop {
         let remote = match account.remote() {
@@ -70,28 +75,40 @@ async fn listen(account: Arc<Account>, told: Arc<dyn Fn() + Send + Sync>) {
             Ok(upgraded) => {
                 retry = FIRST_RETRY;
                 let socket = WebSocketStream::from_raw_socket(upgraded, Role::Client, None).await;
-                told();
-                follow(socket, &account, &remote, told.as_ref()).await;
+                logs::record(
+                    Level::Info,
+                    "changes-connected",
+                    "Listening to the org's changes",
+                    json!({}),
+                );
+                // Whatever changed while it was away is unknown: everything may have.
+                told(&[Topic::Everything]);
+                let ended = follow(socket, &account, &remote, told.as_ref()).await;
+                logs::record(Level::Info, "changes-ended", ended, json!({}));
             }
             // Signed out (forgotten by `checked`) or no longer in the org: the loop waits for
             // whoever signs in, or the org they choose next.
             Err(Refused::SignedOut(_) | Refused::NotFound(_)) => {}
-            Err(_) => {}
+            Err(refused) => {
+                let context = json!({ "retry_in_s": retry.as_secs() });
+                logs::record(Level::Warn, "changes-failed", refused.message(), context);
+            }
         }
         tokio::time::sleep(retry).await;
         retry = after(retry);
     }
 }
 
-/// Follows `socket` until it ends: tells `told` at each "changed", pings every [`PING_EVERY`],
-/// and gives up when it hears nothing for [`SILENT_FOR`], or the session or the org it was
-/// opened for is no longer the one `account` works in.
+/// Follows `socket` until it ends, and says why: tells `told` the topics of each "changed:…",
+/// pings every [`PING_EVERY`], and gives up when it hears nothing for [`SILENT_FOR`], or the
+/// session or the org it was opened for is no longer the one `account` works in.
 async fn follow<S>(
     mut socket: WebSocketStream<S>,
     account: &Arc<Account>,
     remote: &Remote,
-    told: &(dyn Fn() + Send + Sync),
-) where
+    told: &Told,
+) -> &'static str
+where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
     let mut ping = tokio::time::interval(PING_EVERY);
@@ -102,28 +119,39 @@ async fn follow<S>(
             message = socket.next() => match message {
                 Some(Ok(Message::Text(text))) => {
                     heard = Instant::now();
-                    if text.as_str() == CHANGED {
-                        told();
+                    if let Some(topics) = read_message(text.as_str()) {
+                        heard_of(&topics);
+                        told(&topics);
                     }
                 }
-                Some(Ok(Message::Close(_)) | Err(_)) | None => return,
+                Some(Ok(Message::Close(_))) => return "The API closed the connection",
+                Some(Err(_)) | None => return "The connection broke",
                 Some(Ok(_)) => heard = Instant::now(),
             },
             _ = ping.tick() => {
-                if heard.elapsed() > SILENT_FOR
-                    || socket.send(Message::text(PING)).await.is_err()
-                {
-                    return;
+                if heard.elapsed() > SILENT_FOR {
+                    return "The connection went silent";
+                }
+                if socket.send(Message::text(PING)).await.is_err() {
+                    return "The connection broke";
                 }
             }
             _ = look.tick() => {
                 if !still(account, remote) {
                     let _ = socket.close(None).await;
-                    return;
+                    return "Signed out, or switched org";
                 }
             }
         }
     }
+}
+
+/// Records in the log that the API said `topics` changed:
+/// `{"event":"changed","message":"leads, tags","context":{"topics":["leads","tags"]}}`.
+fn heard_of(topics: &[Topic]) {
+    let named: Vec<&str> = topics.iter().map(|topic| topic.as_str()).collect();
+    let context = json!({ "topics": named });
+    logs::record(Level::Info, "changed", &named.join(", "), context);
 }
 
 /// Whether `account` still works in the org `remote` is for, with the same session.
@@ -160,17 +188,20 @@ mod tests {
         assert_eq!(waits, [1, 2, 4, 8, 16, 32, 60, 60]);
     }
 
-    // Omar's desktop is told as soon as it connects, and again when Jane, on hers, adds a lead.
+    // Omar's desktop is told everything as soon as it connects, and the leads when Jane, on
+    // hers, adds one.
     #[tokio::test]
-    async fn is_told_when_another_member_changes_the_org() {
+    async fn is_told_what_another_member_changes_in_the_org() {
         let test = crate::remote::tests::Test::new();
         let jane = test.admin("jane").await;
         let omar = test.member(&jane, "omar", MemberRole::Member).await;
         let told = Arc::new(AtomicUsize::new(0));
-        let counted = told.clone();
+        let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (counted, kept) = (told.clone(), heard.clone());
         tokio::spawn(listen(
             omar,
-            Arc::new(move || {
+            Arc::new(move |topics: &[Topic]| {
+                kept.lock().unwrap().push(topics.to_vec());
                 counted.fetch_add(1, Ordering::SeqCst);
             }),
         ));
@@ -195,5 +226,9 @@ mod tests {
             .unwrap();
 
         assert!(reach(2).await, "told of Jane's lead");
+        assert_eq!(
+            heard.lock().unwrap().as_slice(),
+            [vec![Topic::Everything], vec![Topic::Leads]]
+        );
     }
 }

@@ -202,10 +202,12 @@ function RowSkeleton() {
 	);
 }
 
-// The inbox's shape while it loads: a few rows, and an activity beside them.
+// The inbox's shape while it loads: a few rows, and an activity beside them. As tall as the
+// screen, as the inbox is, so the divider between them runs to the foot, whatever holds it (a
+// screen's column, or the screen's panel itself).
 export function InboxSkeleton({ label }: { label: string }) {
 	return (
-		<div className="flex min-h-0 flex-1">
+		<div className="flex h-full min-h-0 flex-1">
 			<div className="w-88 shrink-0 border-hairline border-e">
 				<span className="sr-only">{label}</span>
 				<RowSkeleton />

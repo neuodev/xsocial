@@ -218,6 +218,7 @@
 //! ```
 
 use worker::Method;
+use xsocial_core::changes::{Topic, topics_of};
 
 /// An action of the API, with the ids its path names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1209,31 +1210,38 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
     }
 }
 
-/// The org whose data `method` on `path` may change, which its members' desktops are told of
-/// once it did (src/object.rs): any request but a read on a path within an org. `None` for a
-/// read, and for what is no org's (signing in, creating an org). A read is a GET, or one of the
-/// POSTs that only read, taking a list too long for a query ([`READ_ONLY`]): telling the
-/// desktops of those would have each read again, and tell them again, without end.
+/// The org whose data `method` on `path` may change, and what of it (core's `changes::Topic`),
+/// which its members' desktops are told of once it did (src/object.rs): any request but a read
+/// on a path within an org. `None` for a read, and for what is no org's (signing in, creating an
+/// org). A read is a GET, or one of the POSTs that only read, taking a list too long for a query
+/// ([`READ_ONLY`]): telling the desktops of those would have each read again, and tell them
+/// again, without end.
 ///
-/// | method | path                               | org      |
-/// | ------ | ---------------------------------- | -------- |
-/// | POST   | /v1/orgs/acme/leads                | `acme`   |
-/// | DELETE | /v1/orgs/acme/members/u            | `acme`   |
-/// | GET    | /v1/orgs/acme/leads                | none     |
-/// | POST   | /v1/orgs/acme/activities/cards     | none     |
-/// | POST   | /v1/orgs                           | none     |
-/// | POST   | /v1/sessions                       | none     |
-/// | POST   | /v1/publora/acme/events            | `acme`   |
+/// | method | path                               | org, topics                       |
+/// | ------ | ---------------------------------- | --------------------------------- |
+/// | POST   | /v1/orgs/acme/leads                | `acme`, leads                     |
+/// | DELETE | /v1/orgs/acme/members/u            | `acme`, members                   |
+/// | PUT    | /v1/orgs/acme/me/strategy/draft    | `acme`, strategy                  |
+/// | GET    | /v1/orgs/acme/leads                | none                              |
+/// | POST   | /v1/orgs/acme/activities/cards     | none                              |
+/// | POST   | /v1/orgs                           | none                              |
+/// | POST   | /v1/sessions                       | none                              |
+/// | POST   | /v1/publora/acme/events            | `acme`, schedules, publications   |
 ///
-/// The last is Publora's news of the org's publications (events.rs), which it sends itself.
-pub fn changes<'a>(method: &Method, path: &'a str) -> Option<&'a str> {
+/// The last is Publora's news of the org's publications and the parts it sent (events.rs), which
+/// it sends itself.
+pub fn changes<'a>(method: &Method, path: &'a str) -> Option<(&'a str, Vec<Topic>)> {
     if *method == Method::Get || *method == Method::Head {
         return None;
     }
     match path.split('/').skip(1).collect::<Vec<_>>().as_slice() {
         ["v1", "orgs", _, rest @ ..] if READ_ONLY.iter().any(|read| reads(read, rest)) => None,
-        ["v1", "orgs", org, _, ..] if !org.is_empty() => Some(org),
-        ["v1", "publora", org, "events"] if !org.is_empty() => Some(org),
+        ["v1", "orgs", org, rest @ ..] if !org.is_empty() && !rest.is_empty() => {
+            Some((org, topics_of(rest)))
+        }
+        ["v1", "publora", org, "events"] if !org.is_empty() => {
+            Some((org, vec![Topic::Schedules, Topic::Publications]))
+        }
         _ => None,
     }
 }
@@ -2277,8 +2285,29 @@ mod tests {
     }
 
     #[test]
+    fn tells_what_of_an_org_a_request_changed() {
+        let topics = |method: Method, path| super::changes(&method, path).map(|(_, named)| named);
+        assert_eq!(
+            topics(Method::Post, "/v1/orgs/acme/leads"),
+            Some(vec![Topic::Leads])
+        );
+        assert_eq!(
+            topics(Method::Put, "/v1/orgs/acme/me/strategy/draft"),
+            Some(vec![Topic::Strategy])
+        );
+        assert_eq!(
+            topics(Method::Post, "/v1/orgs/acme/chats/c1/messages"),
+            Some(vec![Topic::Chats])
+        );
+        assert_eq!(
+            topics(Method::Post, "/v1/publora/acme/events"),
+            Some(vec![Topic::Schedules, Topic::Publications])
+        );
+    }
+
+    #[test]
     fn tells_which_org_a_request_may_change() {
-        let changes = |method: Method, path| super::changes(&method, path);
+        let changes = |method: Method, path| super::changes(&method, path).map(|(org, _)| org);
 
         assert_eq!(changes(Method::Post, "/v1/orgs/acme/leads"), Some("acme"));
         assert_eq!(changes(Method::Put, "/v1/orgs/acme/strategy"), Some("acme"));
