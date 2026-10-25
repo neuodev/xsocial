@@ -340,8 +340,9 @@ function leaveScope(shown: SuggestionProps<Choice, Choice>): boolean {
 
 // The suggestion plugin's renderer: the menu as a React component inside the editor (so a press
 // on it counts as inside whatever holds the box), which one is highlighted kept here, as ↑, ↓
-// and the pointer move it; and, searching in one kind, the pages loaded after the search's first
-// as the menu scrolls near its end (`loadMore`).
+// and the pointer move it; and what is loaded after the first choices as the menu scrolls near
+// its end (`loadMore`): what the app finds of every kind, under the kinds shown at once, or,
+// searching in one kind, its next pages.
 function renderMenu() {
 	let renderer: ReactRenderer<unknown, MenuProps> | null = null;
 	let unmount: (() => void) | null = null;
@@ -489,9 +490,11 @@ const MENU =
 	"flex max-h-80 w-80 flex-col overflow-y-auto rounded-md border border-hairline bg-canvas-elevated p-1 shadow-[0_2px_2px_rgba(0,0,0,0.04),0_8px_16px_-4px_rgba(0,0,0,0.16)]";
 
 // The menu over the caret, Linear-style: its sections (Search in, This tab, Ideas, Posts, …),
-// each a quiet heading over its rows; nothing while nothing is found. Searching in one kind, that
-// kind at its top instead, and what was found of it under it, or that nothing was; while there
-// is more of it, a row's skeleton at the end, which asks for the next page as it scrolls in.
+// each a quiet heading over its rows; nothing while nothing is found nor on its way. Searching
+// everywhere, the kinds show at once, and while what the app finds is on its way, a row's
+// skeleton under them, which asks for it as it shows. Searching in one kind, that kind at its
+// top instead, and what was found of it under it, or that nothing was; while there is more of
+// it, a row's skeleton at the end, which asks for the next page as it scrolls in.
 //
 //   ┌──────────────────────────────────────┐      ┌──────────────────────────────────────┐
 //   │ Ideas                                │      │ [👤 Leads]                           │
@@ -519,7 +522,7 @@ function ChoiceMenu({ choices, scope, next, highlighted, onPick, onHighlight, on
 			</div>
 		);
 	}
-	if (choices.length === 0) return null;
+	if (choices.length === 0 && next === null) return null;
 	return (
 		<div role="listbox" aria-label="Reference" className={MENU}>
 			{sectionsOf(choices).map((grouped) => (
@@ -538,6 +541,9 @@ function ChoiceMenu({ choices, scope, next, highlighted, onPick, onHighlight, on
 					))}
 				</div>
 			))}
+			<More next={next} onMore={onMore}>
+				<RowSkeleton />
+			</More>
 		</div>
 	);
 }

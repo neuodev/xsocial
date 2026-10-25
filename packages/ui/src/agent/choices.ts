@@ -88,15 +88,18 @@ export type Offer = { choices: Choice[]; more: (() => Promise<Offer>) | null };
 
 // What "@" offers for `query`, what was typed after it (`typedOf`):
 // - in one kind ("leads jane"), only what the app finds of it, a page at a time;
-// - else the kinds whose name starts with what was typed, to search in alone (first, so Enter
-//   picks one), the mentions the app offers whose name starts with it, what the app finds of
-//   every kind, and, with nothing typed, every kind to search in (last).
+// - else, at once, without waiting on the app: the mentions the app offers (the tab beside the
+//   extension's panel) and the kinds to search in alone, Zed-style: every kind with nothing
+//   typed, below the tab; else those whose name starts with what was typed, first, so Enter
+//   picks one. What the app finds of every kind comes as the menu's `more`, which it asks for
+//   at once (a row's skeleton in its place meanwhile), added under them.
 // A search that fails says why (`report`) and leaves the rest.
 //
-//   "" in the extension, the tab on Jane's profile → Jane Doe | LinkedIn, 5 ideas, 5 posts,
-//                                                     Search in: Ideas … Strategy
+//   "" in the extension, the tab on Jane's profile → Jane Doe | LinkedIn, Search in: Ideas …
+//                                                     Strategy; then 5 ideas, 5 posts, …
+//   "s"                                             → Search in: Settings, Strategy; then
+//                                                     what holds "s"
 //   "hiring" in the window                          → the ideas, posts, leads, … about hiring
-//   "lea"                                           → Search in: Leads, then what holds "lea"
 //   "leads jane"                                    → the 10 first leads holding "jane", and more
 export async function choicesFor({
 	offered,
@@ -111,21 +114,22 @@ export async function choicesFor({
 }): Promise<Offer> {
 	const { scope, words } = typedOf(query);
 	if (scope !== null) return pageIn({ kind: scope.kind, words, from: null, search, report });
-	const found = await searched({
-		search: () => search({ query: words, kind: null, from: null }),
-		report,
-	});
-	const references = found.found.map(foundChoice);
-	if (words === "") {
-		return {
-			choices: [...pageChoices(offered, words), ...references, ...scopeChoices(words)],
-			more: null,
-		};
-	}
-	return {
-		choices: [...scopeChoices(words), ...pageChoices(offered, words), ...references],
-		more: null,
+	const now = instantChoices(offered, words);
+	const everywhere = async (): Promise<Offer> => {
+		const found = await searched({
+			search: () => search({ query: words, kind: null, from: null }),
+			report,
+		});
+		return { choices: found.found.map(foundChoice), more: null };
 	};
+	return { choices: now, more: everywhere };
+}
+
+// What "@" offers before the app answers: with nothing typed, the tab, then every kind; with
+// something typed, the kinds whose name it starts first (so Enter searches in one), then the tab.
+function instantChoices(offered: Mention[], words: string): Choice[] {
+	if (words === "") return [...pageChoices(offered, words), ...scopeChoices(words)];
+	return [...scopeChoices(words), ...pageChoices(offered, words)];
 }
 
 // A page of what of `kind` holds `words`, from `from` (the first for null), and how to ask for
@@ -185,10 +189,11 @@ async function searched({
 	return page.unwrap();
 }
 
-// The kinds to search in alone that what was typed starts the name of: every kind for nothing
-// typed; none for a single letter, which more likely starts a word to find.
+// The kinds to search in alone that what was typed starts the name of, from its first letter:
+// every kind for nothing typed. What the app finds for it comes after them, so a word that only
+// starts like a kind's name still finds what holds it.
 //
-//   "" → all eight; "lea" → Leads; "s" → none; "st" → Strategy; "hiring" → none
+//   "" → all eight; "s" → Settings, Strategy; "lea" → Leads; "st" → Strategy; "hiring" → none
 export function scopeChoices(words: string): Choice[] {
 	const typed = words.toLowerCase();
 	return SCOPES.filter((scope) => named(scope, typed)).map((scope) => ({
@@ -200,7 +205,6 @@ export function scopeChoices(words: string): Choice[] {
 
 function named(scope: Scope, typed: string): boolean {
 	if (typed === "") return true;
-	if (typed.length < 2) return false;
 	return scope.names.some((name) => name.startsWith(typed));
 }
 
