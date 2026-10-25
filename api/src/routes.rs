@@ -6,6 +6,7 @@
 //! POST   /v1/invitations/lookup               what a code is for                 (no session)
 //! POST   /v1/accounts                         create an account with a code      (no session)
 //! POST   /v1/sessions                         sign in                            (no session)
+//! POST   /v1/publora/<org>/events             Publora's news of the org's posts  (signed, no session)
 //! GET    /v1/sessions                         the user's sessions
 //! DELETE /v1/sessions/current                 sign out
 //! DELETE /v1/sessions/<id>                    end one of the user's sessions
@@ -98,14 +99,57 @@
 //! POST   /v1/orgs/<org>/schedules/<id>/cancel cancel one still waiting          (its member)
 //! GET    /v1/orgs/<org>/publora/connections   the LinkedIn accounts to send as
 //!
+//! GET    /v1/orgs/<org>/channels              its channels, read from Publora
+//! GET    /v1/orgs/<org>/channels/<id>/stats   one's followers and totals, read from Publora
+//! PUT    /v1/orgs/<org>/channels/<id>/owner   whose it is: the org's, a member's, or nobody's
+//! GET    /v1/orgs/<org>/content-tags          its content tags
+//! POST   /v1/orgs/<org>/content-tags          add one
+//! PUT    /v1/orgs/<org>/content-tags/<id>     rename one
+//! DELETE /v1/orgs/<org>/content-tags/<id>     remove one
+//! GET    /v1/orgs/<org>/idea-groups           the Ideas board's groups
+//! POST   /v1/orgs/<org>/idea-groups           add one
+//! PUT    /v1/orgs/<org>/idea-groups/order     order them
+//! PUT    /v1/orgs/<org>/idea-groups/<id>      rename one
+//! DELETE /v1/orgs/<org>/idea-groups/<id>      remove one, its ideas moved
+//! GET    /v1/orgs/<org>/ideas                 a page of its ideas (?group=&tag=&search=)
+//! POST   /v1/orgs/<org>/ideas                 add one
+//! GET    /v1/orgs/<org>/ideas/<id>            one idea
+//! PUT    /v1/orgs/<org>/ideas/<id>            change one
+//! PUT    /v1/orgs/<org>/ideas/<id>/place      move one on the board
+//! DELETE /v1/orgs/<org>/ideas/<id>            remove one
+//!
 //! POST   /v1/orgs/<org>/profile-views         record the views of one's profile a page shows
 //! POST   /v1/orgs/<org>/profile-views/viewers the leads among a page's viewers, with views
 //! GET    /v1/orgs/<org>/profile-views         the leads who viewed one's profile (?since=)
-//! GET    /v1/orgs/<org>/refs                  its refs
-//! POST   /v1/orgs/<org>/refs                  save a post as a ref
-//! POST   /v1/orgs/<org>/refs/among            the refs among a page's posts
+//! GET    /v1/orgs/<org>/refs                  a page of its refs (?kind=&tag=&search=)
+//! POST   /v1/orgs/<org>/refs                  save a post a page shows as a ref
+//! POST   /v1/orgs/<org>/refs/add              save activities, links, texts and files as refs
+//! GET    /v1/orgs/<org>/refs/<id>             one ref
+//! GET    /v1/orgs/<org>/refs/<id>/page        a link's page, as text
+//! PUT    /v1/orgs/<org>/refs/<id>             a file's title, address and source
 //! PUT    /v1/orgs/<org>/refs/<id>/note        note a ref
+//! PUT    /v1/orgs/<org>/refs/<id>/tags        tag a ref
 //! DELETE /v1/orgs/<org>/refs/<id>             forget a ref
+//!
+//! GET    /v1/orgs/<org>/assets                a page of its library (?kind=&tag=&search=)
+//! POST   /v1/orgs/<org>/assets                add a file (?name=), its bytes as the body
+//! GET    /v1/orgs/<org>/assets/<id>           one asset
+//! GET    /v1/orgs/<org>/assets/<id>/file      its bytes, a range of them with `Range`
+//! PUT    /v1/orgs/<org>/assets/<id>           rename it, write its alt text, tag it
+//! DELETE /v1/orgs/<org>/assets/<id>           forget it
+//!
+//! GET    /v1/orgs/<org>/publications          a page of its posts in Publora (?status=)
+//! POST   /v1/orgs/<org>/publications          draft one
+//! GET    /v1/orgs/<org>/publications/<id>     one, whole
+//! PUT    /v1/orgs/<org>/publications/<id>     change one being written
+//! DELETE /v1/orgs/<org>/publications/<id>     delete one
+//! POST   /v1/orgs/<org>/publications/<id>/media       put a file of the library in it
+//! DELETE /v1/orgs/<org>/publications/<id>/media/<id>  take a file off it
+//! POST   /v1/orgs/<org>/publications/<id>/schedule    send it at a time, or another
+//! POST   /v1/orgs/<org>/publications/<id>/publish     send it now
+//! POST   /v1/orgs/<org>/publications/<id>/unschedule  back to a draft
+//! GET    /v1/orgs/<org>/publications/<id>/metrics     how it did on each channel
+//! GET    /v1/orgs/<org>/insights              what went out in a period says (?after=&before=)
 //!
 //! GET    /v1/orgs/<org>/chats                 one's chats
 //! POST   /v1/orgs/<org>/chats                 start one
@@ -116,6 +160,7 @@
 //! POST   /v1/orgs/<org>/chats/<id>/tools      a tool call the agent made         (its member)
 //! PUT    /v1/orgs/<org>/messages/<id>/tool    end a tool call                    (its member)
 //! GET    /v1/orgs/<org>/images/<id>           an image sent with a message       (its member)
+//! GET    /v1/orgs/<org>/message-files/<id>    a file sent with a message         (its member)
 //! GET    /v1/orgs/<org>/knowledge             one's files and links
 //! PUT    /v1/orgs/<org>/files                 upload a file
 //! GET    /v1/orgs/<org>/files                 one, its bytes (?name=)
@@ -131,6 +176,20 @@
 //! GET    /v1/orgs/<org>/secrets/apify-token   the Apify token, for a collection
 //! GET    /v1/orgs/<org>/me/settings           one's own settings in it
 //! PUT    /v1/orgs/<org>/me/settings           change them
+//!
+//! GET    /v1/orgs/<org>/strategy              its strategy
+//! PUT    /v1/orgs/<org>/strategy              publish it, whole, dropping its draft (admins)
+//! GET    /v1/orgs/<org>/strategy/versions     a page of its versions (?from=&limit=)
+//! GET    /v1/orgs/<org>/strategy/draft        what is being edited of it, or null (admins)
+//! PUT    /v1/orgs/<org>/strategy/draft        save that, whole                   (admins)
+//! DELETE /v1/orgs/<org>/strategy/draft        drop it                            (admins)
+//! GET    /v1/orgs/<org>/me/strategy           one's own strategy in it
+//! PUT    /v1/orgs/<org>/me/strategy           publish it, whole, dropping its draft
+//! GET    /v1/orgs/<org>/me/strategy/versions  a page of its versions (?from=&limit=)
+//! GET    /v1/orgs/<org>/me/strategy/draft     what one is editing of it, or null
+//! PUT    /v1/orgs/<org>/me/strategy/draft     save that, whole
+//! DELETE /v1/orgs/<org>/me/strategy/draft     drop it
+//! GET    /v1/orgs/<org>/members/<id>/strategy another member's
 //!
 //! GET    /v1/orgs/<org>/analytics/engagement  one's own leads' (?since=)
 //! GET    /v1/orgs/<org>/analytics/costs       its charges and returns by day (?since=&offset=)
@@ -154,6 +213,7 @@ pub enum Route<'a> {
     LookUpInvitation,
     CreateAccount,
     SignIn,
+    PubloraEvents(&'a str),
     Sessions,
     SignOut,
     EndSession(&'a str),
@@ -166,28 +226,68 @@ pub enum Route<'a> {
     Org(&'a str),
     Changes(&'a str),
     Members(&'a str),
-    SetRole { org: &'a str, user: &'a str },
-    RemoveMember { org: &'a str, user: &'a str },
+    SetRole {
+        org: &'a str,
+        user: &'a str,
+    },
+    RemoveMember {
+        org: &'a str,
+        user: &'a str,
+    },
     Invite(&'a str),
     Invitations(&'a str),
-    Revoke { org: &'a str, invitation: &'a str },
+    Revoke {
+        org: &'a str,
+        invitation: &'a str,
+    },
 
     Chats(&'a str),
     StartChat(&'a str),
-    Chat { org: &'a str, chat: &'a str },
-    DeleteChat { org: &'a str, chat: &'a str },
-    ChatSession { org: &'a str, chat: &'a str },
-    AddMessage { org: &'a str, chat: &'a str },
-    CallTool { org: &'a str, chat: &'a str },
-    EndTool { org: &'a str, message: &'a str },
-    Image { org: &'a str, image: &'a str },
+    Chat {
+        org: &'a str,
+        chat: &'a str,
+    },
+    DeleteChat {
+        org: &'a str,
+        chat: &'a str,
+    },
+    ChatSession {
+        org: &'a str,
+        chat: &'a str,
+    },
+    AddMessage {
+        org: &'a str,
+        chat: &'a str,
+    },
+    CallTool {
+        org: &'a str,
+        chat: &'a str,
+    },
+    EndTool {
+        org: &'a str,
+        message: &'a str,
+    },
+    Image {
+        org: &'a str,
+        image: &'a str,
+    },
+    MessageFile {
+        org: &'a str,
+        file: &'a str,
+    },
     Knowledge(&'a str),
     PutFile(&'a str),
     File(&'a str),
     RemoveFile(&'a str),
     SaveLink(&'a str),
-    LinkBody { org: &'a str, link: &'a str },
-    RemoveLink { org: &'a str, link: &'a str },
+    LinkBody {
+        org: &'a str,
+        link: &'a str,
+    },
+    RemoveLink {
+        org: &'a str,
+        link: &'a str,
+    },
 
     Leads(&'a str),
     AllLeads(&'a str),
@@ -195,40 +295,106 @@ pub enum Route<'a> {
     FindLead(&'a str),
     RemoveLeads(&'a str),
     AssignLeads(&'a str),
-    Lead { org: &'a str, lead: &'a str },
-    Notes { org: &'a str, lead: &'a str },
-    AddNote { org: &'a str, lead: &'a str },
-    UpdateNote { org: &'a str, note: &'a str },
-    RemoveNote { org: &'a str, note: &'a str },
+    Lead {
+        org: &'a str,
+        lead: &'a str,
+    },
+    Notes {
+        org: &'a str,
+        lead: &'a str,
+    },
+    AddNote {
+        org: &'a str,
+        lead: &'a str,
+    },
+    UpdateNote {
+        org: &'a str,
+        note: &'a str,
+    },
+    RemoveNote {
+        org: &'a str,
+        note: &'a str,
+    },
     Blacklist(&'a str),
     AddToBlacklist(&'a str),
     RemoveFromBlacklist(&'a str),
     Tags(&'a str),
     AddTag(&'a str),
     RankTags(&'a str),
-    UpdateTag { org: &'a str, tag: &'a str },
-    RemoveTag { org: &'a str, tag: &'a str },
+    UpdateTag {
+        org: &'a str,
+        tag: &'a str,
+    },
+    RemoveTag {
+        org: &'a str,
+        tag: &'a str,
+    },
 
     Runs(&'a str),
     StartRun(&'a str),
     Candidates(&'a str),
-    Run { org: &'a str, run: &'a str },
-    FinishRun { org: &'a str, run: &'a str },
-    Scrapes { org: &'a str, run: &'a str },
-    StartScrape { org: &'a str, run: &'a str },
-    OnApify { org: &'a str, scrape: &'a str },
-    FailScrape { org: &'a str, scrape: &'a str },
-    ScrapeResults { org: &'a str, scrape: &'a str },
-    LeadActivities { org: &'a str, lead: &'a str },
+    Run {
+        org: &'a str,
+        run: &'a str,
+    },
+    FinishRun {
+        org: &'a str,
+        run: &'a str,
+    },
+    Scrapes {
+        org: &'a str,
+        run: &'a str,
+    },
+    StartScrape {
+        org: &'a str,
+        run: &'a str,
+    },
+    OnApify {
+        org: &'a str,
+        scrape: &'a str,
+    },
+    FailScrape {
+        org: &'a str,
+        scrape: &'a str,
+    },
+    ScrapeResults {
+        org: &'a str,
+        scrape: &'a str,
+    },
+    LeadActivities {
+        org: &'a str,
+        lead: &'a str,
+    },
 
     LeaseProposal(&'a str),
-    Proposal { org: &'a str, proposal: &'a str },
-    AnswerProposal { org: &'a str, proposal: &'a str },
-    FailProposal { org: &'a str, proposal: &'a str },
-    RetryProposal { org: &'a str, proposal: &'a str },
-    ReviseProposal { org: &'a str, proposal: &'a str },
-    SuggestProposal { org: &'a str, proposal: &'a str },
-    Transcript { org: &'a str, proposal: &'a str },
+    Proposal {
+        org: &'a str,
+        proposal: &'a str,
+    },
+    AnswerProposal {
+        org: &'a str,
+        proposal: &'a str,
+    },
+    FailProposal {
+        org: &'a str,
+        proposal: &'a str,
+    },
+    RetryProposal {
+        org: &'a str,
+        proposal: &'a str,
+    },
+    ReviseProposal {
+        org: &'a str,
+        proposal: &'a str,
+    },
+    SuggestProposal {
+        org: &'a str,
+        proposal: &'a str,
+    },
+    Transcript {
+        org: &'a str,
+        proposal: &'a str,
+    },
     Proposals(&'a str),
     ProposalCount(&'a str),
 
@@ -236,59 +402,280 @@ pub enum Route<'a> {
     ReviewCounts(&'a str),
     Feed(&'a str),
     FeedCounts(&'a str),
-    Activity { org: &'a str, activity: &'a str },
+    Activity {
+        org: &'a str,
+        activity: &'a str,
+    },
     Cards(&'a str),
-    SetImportance { org: &'a str, activity: &'a str },
-    SetTags { org: &'a str, activity: &'a str },
-    Raw { org: &'a str, activity: &'a str },
-    Settle { org: &'a str, activity: &'a str },
-    Snooze { org: &'a str, activity: &'a str },
-    Wake { org: &'a str, activity: &'a str },
+    SetImportance {
+        org: &'a str,
+        activity: &'a str,
+    },
+    SetTags {
+        org: &'a str,
+        activity: &'a str,
+    },
+    Raw {
+        org: &'a str,
+        activity: &'a str,
+    },
+    Settle {
+        org: &'a str,
+        activity: &'a str,
+    },
+    Snooze {
+        org: &'a str,
+        activity: &'a str,
+    },
+    Wake {
+        org: &'a str,
+        activity: &'a str,
+    },
 
-    Engagements { org: &'a str, activity: &'a str },
-    RecordEngagement { org: &'a str, activity: &'a str },
-    Responses { org: &'a str, activity: &'a str },
+    Engagements {
+        org: &'a str,
+        activity: &'a str,
+    },
+    RecordEngagement {
+        org: &'a str,
+        activity: &'a str,
+    },
+    Responses {
+        org: &'a str,
+        activity: &'a str,
+    },
     Engaged(&'a str),
     EngagedComments(&'a str),
-    DeleteEngagement { org: &'a str, engagement: &'a str },
+    DeleteEngagement {
+        org: &'a str,
+        engagement: &'a str,
+    },
     Respond(&'a str),
     ShownReplies(&'a str),
-    Past { org: &'a str, lead: &'a str },
+    Past {
+        org: &'a str,
+        lead: &'a str,
+    },
 
-    ScheduleEngagement { org: &'a str, activity: &'a str },
-    ActivitySchedules { org: &'a str, activity: &'a str },
+    ScheduleEngagement {
+        org: &'a str,
+        activity: &'a str,
+    },
+    ActivitySchedules {
+        org: &'a str,
+        activity: &'a str,
+    },
     Schedules(&'a str),
     ScheduleCount(&'a str),
-    RetrySchedule { org: &'a str, schedule: &'a str },
-    CancelSchedule { org: &'a str, schedule: &'a str },
+    RetrySchedule {
+        org: &'a str,
+        schedule: &'a str,
+    },
+    CancelSchedule {
+        org: &'a str,
+        schedule: &'a str,
+    },
     PubloraConnections(&'a str),
+
+    Channels(&'a str),
+    ChannelStats {
+        org: &'a str,
+        channel: &'a str,
+    },
+    SetChannelOwner {
+        org: &'a str,
+        channel: &'a str,
+    },
+    ContentTags(&'a str),
+    AddContentTag(&'a str),
+    RenameContentTag {
+        org: &'a str,
+        tag: &'a str,
+    },
+    RemoveContentTag {
+        org: &'a str,
+        tag: &'a str,
+    },
+    IdeaGroups(&'a str),
+    AddIdeaGroup(&'a str),
+    OrderIdeaGroups(&'a str),
+    RenameIdeaGroup {
+        org: &'a str,
+        group: &'a str,
+    },
+    RemoveIdeaGroup {
+        org: &'a str,
+        group: &'a str,
+    },
+    Ideas(&'a str),
+    AddIdea(&'a str),
+    Idea {
+        org: &'a str,
+        idea: &'a str,
+    },
+    UpdateIdea {
+        org: &'a str,
+        idea: &'a str,
+    },
+    PlaceIdea {
+        org: &'a str,
+        idea: &'a str,
+    },
+    RemoveIdea {
+        org: &'a str,
+        idea: &'a str,
+    },
 
     RecordViews(&'a str),
     Viewers(&'a str),
     Views(&'a str),
     Refs(&'a str),
     SaveRef(&'a str),
-    RefsAmong(&'a str),
-    NoteRef { org: &'a str, saved: &'a str },
-    RemoveRef { org: &'a str, saved: &'a str },
+    AddRefs(&'a str),
+    Ref {
+        org: &'a str,
+        saved: &'a str,
+    },
+    RefPage {
+        org: &'a str,
+        saved: &'a str,
+    },
+    ChangeRef {
+        org: &'a str,
+        saved: &'a str,
+    },
+    NoteRef {
+        org: &'a str,
+        saved: &'a str,
+    },
+    TagRef {
+        org: &'a str,
+        saved: &'a str,
+    },
+    RemoveRef {
+        org: &'a str,
+        saved: &'a str,
+    },
+    Assets(&'a str),
+    AddAsset(&'a str),
+    Asset {
+        org: &'a str,
+        asset: &'a str,
+    },
+    AssetFile {
+        org: &'a str,
+        asset: &'a str,
+    },
+    UpdateAsset {
+        org: &'a str,
+        asset: &'a str,
+    },
+    RemoveAsset {
+        org: &'a str,
+        asset: &'a str,
+    },
+    Publications(&'a str),
+    DraftPublication(&'a str),
+    Publication {
+        org: &'a str,
+        publication: &'a str,
+    },
+    ChangePublication {
+        org: &'a str,
+        publication: &'a str,
+    },
+    RemovePublication {
+        org: &'a str,
+        publication: &'a str,
+    },
+    AddMedium {
+        org: &'a str,
+        publication: &'a str,
+    },
+    RemoveMedium {
+        org: &'a str,
+        publication: &'a str,
+        medium: &'a str,
+    },
+    SchedulePublication {
+        org: &'a str,
+        publication: &'a str,
+    },
+    PublishPublication {
+        org: &'a str,
+        publication: &'a str,
+    },
+    UnschedulePublication {
+        org: &'a str,
+        publication: &'a str,
+    },
+    PublicationMetrics {
+        org: &'a str,
+        publication: &'a str,
+    },
+    Insights(&'a str),
 
     OrgSettings(&'a str),
     SetOrgSettings(&'a str),
-    SetSecret { org: &'a str, secret: &'a str },
-    ClearSecret { org: &'a str, secret: &'a str },
-    RevealSecret { org: &'a str, secret: &'a str },
+    SetSecret {
+        org: &'a str,
+        secret: &'a str,
+    },
+    ClearSecret {
+        org: &'a str,
+        secret: &'a str,
+    },
+    RevealSecret {
+        org: &'a str,
+        secret: &'a str,
+    },
     MemberSettings(&'a str),
     SetMemberSettings(&'a str),
 
-    Analytics { org: &'a str, view: View },
+    OrgStrategy(&'a str),
+    SetOrgStrategy(&'a str),
+    OrgStrategyVersions(&'a str),
+    OrgStrategyDraft(&'a str),
+    SetOrgStrategyDraft(&'a str),
+    DiscardOrgStrategyDraft(&'a str),
+    OwnStrategy(&'a str),
+    SetOwnStrategy(&'a str),
+    OwnStrategyVersions(&'a str),
+    OwnStrategyDraft(&'a str),
+    SetOwnStrategyDraft(&'a str),
+    DiscardOwnStrategyDraft(&'a str),
+    MemberStrategy {
+        org: &'a str,
+        member: &'a str,
+    },
+
+    Analytics {
+        org: &'a str,
+        view: View,
+    },
     Research(&'a str),
 
     StartImport(&'a str),
-    Import { org: &'a str, import: &'a str },
-    ImportRows { org: &'a str, import: &'a str },
-    CheckImport { org: &'a str, import: &'a str },
-    ImportSettings { org: &'a str, import: &'a str },
-    FinishImport { org: &'a str, import: &'a str },
+    Import {
+        org: &'a str,
+        import: &'a str,
+    },
+    ImportRows {
+        org: &'a str,
+        import: &'a str,
+    },
+    CheckImport {
+        org: &'a str,
+        import: &'a str,
+    },
+    ImportSettings {
+        org: &'a str,
+        import: &'a str,
+    },
+    FinishImport {
+        org: &'a str,
+        import: &'a str,
+    },
 }
 
 /// Which facts an analytics route serves.
@@ -324,6 +711,7 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
     match segments.as_slice() {
         ["v1", "invitations", "lookup"] => to(&[(Method::Post, Route::LookUpInvitation)]),
         ["v1", "accounts"] => to(&[(Method::Post, Route::CreateAccount)]),
+        ["v1", "publora", org, "events"] => to(&[(Method::Post, Route::PubloraEvents(org))]),
         ["v1", "sessions"] => to(&[
             (Method::Post, Route::SignIn),
             (Method::Get, Route::Sessions),
@@ -371,6 +759,9 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             to(&[(Method::Put, Route::EndTool { org, message })])
         }
         ["v1", "orgs", org, "images", image] => to(&[(Method::Get, Route::Image { org, image })]),
+        ["v1", "orgs", org, "message-files", file] => {
+            to(&[(Method::Get, Route::MessageFile { org, file })])
+        }
         ["v1", "orgs", org, "knowledge"] => to(&[(Method::Get, Route::Knowledge(org))]),
         ["v1", "orgs", org, "files"] => to(&[
             (Method::Put, Route::PutFile(org)),
@@ -542,6 +933,46 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             to(&[(Method::Get, Route::PubloraConnections(org))])
         }
 
+        ["v1", "orgs", org, "channels"] => to(&[(Method::Get, Route::Channels(org))]),
+        ["v1", "orgs", org, "channels", channel, "stats"] => {
+            to(&[(Method::Get, Route::ChannelStats { org, channel })])
+        }
+        ["v1", "orgs", org, "channels", channel, "owner"] => {
+            to(&[(Method::Put, Route::SetChannelOwner { org, channel })])
+        }
+        ["v1", "orgs", org, "content-tags"] => to(&[
+            (Method::Get, Route::ContentTags(org)),
+            (Method::Post, Route::AddContentTag(org)),
+        ]),
+        ["v1", "orgs", org, "content-tags", tag] => to(&[
+            (Method::Put, Route::RenameContentTag { org, tag }),
+            (Method::Delete, Route::RemoveContentTag { org, tag }),
+        ]),
+        ["v1", "orgs", org, "idea-groups"] => to(&[
+            (Method::Get, Route::IdeaGroups(org)),
+            (Method::Post, Route::AddIdeaGroup(org)),
+        ]),
+        // Before `idea-groups/<id>`: no group's id is "order".
+        ["v1", "orgs", org, "idea-groups", "order"] => {
+            to(&[(Method::Put, Route::OrderIdeaGroups(org))])
+        }
+        ["v1", "orgs", org, "idea-groups", group] => to(&[
+            (Method::Put, Route::RenameIdeaGroup { org, group }),
+            (Method::Delete, Route::RemoveIdeaGroup { org, group }),
+        ]),
+        ["v1", "orgs", org, "ideas"] => to(&[
+            (Method::Get, Route::Ideas(org)),
+            (Method::Post, Route::AddIdea(org)),
+        ]),
+        ["v1", "orgs", org, "ideas", idea] => to(&[
+            (Method::Get, Route::Idea { org, idea }),
+            (Method::Put, Route::UpdateIdea { org, idea }),
+            (Method::Delete, Route::RemoveIdea { org, idea }),
+        ]),
+        ["v1", "orgs", org, "ideas", idea, "place"] => {
+            to(&[(Method::Put, Route::PlaceIdea { org, idea })])
+        }
+
         ["v1", "orgs", org, "profile-views"] => to(&[
             (Method::Post, Route::RecordViews(org)),
             (Method::Get, Route::Views(org)),
@@ -553,14 +984,80 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             (Method::Get, Route::Refs(org)),
             (Method::Post, Route::SaveRef(org)),
         ]),
-        // Before `refs/<id>`: no ref's id is "among".
-        ["v1", "orgs", org, "refs", "among"] => to(&[(Method::Post, Route::RefsAmong(org))]),
-        ["v1", "orgs", org, "refs", saved] => {
-            to(&[(Method::Delete, Route::RemoveRef { org, saved })])
+        // Before `refs/<id>`: no ref's id is "add".
+        ["v1", "orgs", org, "refs", "add"] => to(&[(Method::Post, Route::AddRefs(org))]),
+        ["v1", "orgs", org, "refs", saved] => to(&[
+            (Method::Get, Route::Ref { org, saved }),
+            (Method::Put, Route::ChangeRef { org, saved }),
+            (Method::Delete, Route::RemoveRef { org, saved }),
+        ]),
+        ["v1", "orgs", org, "refs", saved, "page"] => {
+            to(&[(Method::Get, Route::RefPage { org, saved })])
         }
         ["v1", "orgs", org, "refs", saved, "note"] => {
             to(&[(Method::Put, Route::NoteRef { org, saved })])
         }
+        ["v1", "orgs", org, "refs", saved, "tags"] => {
+            to(&[(Method::Put, Route::TagRef { org, saved })])
+        }
+        ["v1", "orgs", org, "assets"] => to(&[
+            (Method::Get, Route::Assets(org)),
+            (Method::Post, Route::AddAsset(org)),
+        ]),
+        ["v1", "orgs", org, "assets", asset] => to(&[
+            (Method::Get, Route::Asset { org, asset }),
+            (Method::Put, Route::UpdateAsset { org, asset }),
+            (Method::Delete, Route::RemoveAsset { org, asset }),
+        ]),
+        ["v1", "orgs", org, "assets", asset, "file"] => {
+            to(&[(Method::Get, Route::AssetFile { org, asset })])
+        }
+        ["v1", "orgs", org, "publications"] => to(&[
+            (Method::Get, Route::Publications(org)),
+            (Method::Post, Route::DraftPublication(org)),
+        ]),
+        ["v1", "orgs", org, "publications", publication] => to(&[
+            (Method::Get, Route::Publication { org, publication }),
+            (Method::Put, Route::ChangePublication { org, publication }),
+            (
+                Method::Delete,
+                Route::RemovePublication { org, publication },
+            ),
+        ]),
+        ["v1", "orgs", org, "publications", publication, "media"] => {
+            to(&[(Method::Post, Route::AddMedium { org, publication })])
+        }
+        ["v1", "orgs", org, "publications", publication, "schedule"] => to(&[(
+            Method::Post,
+            Route::SchedulePublication { org, publication },
+        )]),
+        ["v1", "orgs", org, "publications", publication, "publish"] => {
+            to(&[(Method::Post, Route::PublishPublication { org, publication })])
+        }
+        ["v1", "orgs", org, "publications", publication, "unschedule"] => to(&[(
+            Method::Post,
+            Route::UnschedulePublication { org, publication },
+        )]),
+        ["v1", "orgs", org, "publications", publication, "metrics"] => {
+            to(&[(Method::Get, Route::PublicationMetrics { org, publication })])
+        }
+        ["v1", "orgs", org, "insights"] => to(&[(Method::Get, Route::Insights(org))]),
+        [
+            "v1",
+            "orgs",
+            org,
+            "publications",
+            publication,
+            "media",
+            medium,
+        ] => to(&[(
+            Method::Delete,
+            Route::RemoveMedium {
+                org,
+                publication,
+                medium,
+            },
+        )]),
 
         ["v1", "orgs", org, "settings"] => to(&[
             (Method::Get, Route::OrgSettings(org)),
@@ -575,6 +1072,34 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             (Method::Get, Route::MemberSettings(org)),
             (Method::Put, Route::SetMemberSettings(org)),
         ]),
+
+        ["v1", "orgs", org, "strategy"] => to(&[
+            (Method::Get, Route::OrgStrategy(org)),
+            (Method::Put, Route::SetOrgStrategy(org)),
+        ]),
+        ["v1", "orgs", org, "strategy", "versions"] => {
+            to(&[(Method::Get, Route::OrgStrategyVersions(org))])
+        }
+        ["v1", "orgs", org, "strategy", "draft"] => to(&[
+            (Method::Get, Route::OrgStrategyDraft(org)),
+            (Method::Put, Route::SetOrgStrategyDraft(org)),
+            (Method::Delete, Route::DiscardOrgStrategyDraft(org)),
+        ]),
+        ["v1", "orgs", org, "me", "strategy"] => to(&[
+            (Method::Get, Route::OwnStrategy(org)),
+            (Method::Put, Route::SetOwnStrategy(org)),
+        ]),
+        ["v1", "orgs", org, "me", "strategy", "versions"] => {
+            to(&[(Method::Get, Route::OwnStrategyVersions(org))])
+        }
+        ["v1", "orgs", org, "me", "strategy", "draft"] => to(&[
+            (Method::Get, Route::OwnStrategyDraft(org)),
+            (Method::Put, Route::SetOwnStrategyDraft(org)),
+            (Method::Delete, Route::DiscardOwnStrategyDraft(org)),
+        ]),
+        ["v1", "orgs", org, "members", member, "strategy"] => {
+            to(&[(Method::Get, Route::MemberStrategy { org, member })])
+        }
 
         ["v1", "orgs", org, "analytics", view] => {
             let view = match *view {
@@ -622,6 +1147,9 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
 /// | POST   | /v1/orgs/acme/activities/cards     | none     |
 /// | POST   | /v1/orgs                           | none     |
 /// | POST   | /v1/sessions                       | none     |
+/// | POST   | /v1/publora/acme/events            | `acme`   |
+///
+/// The last is Publora's news of the org's publications (events.rs), which it sends itself.
 pub fn changes<'a>(method: &Method, path: &'a str) -> Option<&'a str> {
     if *method == Method::Get || *method == Method::Head {
         return None;
@@ -629,6 +1157,7 @@ pub fn changes<'a>(method: &Method, path: &'a str) -> Option<&'a str> {
     match path.split('/').skip(1).collect::<Vec<_>>().as_slice() {
         ["v1", "orgs", _, rest @ ..] if READ_ONLY.iter().any(|read| reads(read, rest)) => None,
         ["v1", "orgs", org, _, ..] if !org.is_empty() => Some(org),
+        ["v1", "publora", org, "events"] if !org.is_empty() => Some(org),
         _ => None,
     }
 }
@@ -636,10 +1165,9 @@ pub fn changes<'a>(method: &Method, path: &'a str) -> Option<&'a str> {
 /// The POSTs within an org that only read, by their path after `/v1/orgs/<org>/`; `*` is any
 /// one segment (an id). Leasing a proposal to write changes nothing a window shows, and its
 /// desktop asks again until none is left, which, told, every writer would.
-const READ_ONLY: [&[&str]; 6] = [
+const READ_ONLY: [&[&str]; 5] = [
     &["activities", "cards"],
     &["proposals", "lease"],
-    &["refs", "among"],
     &["engaged", "comments"],
     &["profile-views", "viewers"],
     &["imports", "*", "check"],
@@ -678,6 +1206,11 @@ mod tests {
             ),
             (Method::Post, "/v1/accounts", Route::CreateAccount),
             (Method::Post, "/v1/sessions", Route::SignIn),
+            (
+                Method::Post,
+                "/v1/publora/o/events",
+                Route::PubloraEvents("o"),
+            ),
             (Method::Get, "/v1/sessions", Route::Sessions),
             (Method::Delete, "/v1/sessions/current", Route::SignOut),
             (Method::Delete, "/v1/sessions/abc", Route::EndSession("abc")),
@@ -775,6 +1308,14 @@ mod tests {
                 Route::Image {
                     org: "o",
                     image: "i",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/message-files/f",
+                Route::MessageFile {
+                    org: "o",
+                    file: "f",
                 },
             ),
             (Method::Get, "/v1/orgs/o/knowledge", Route::Knowledge("o")),
@@ -1144,7 +1685,132 @@ mod tests {
             ),
             (Method::Get, "/v1/orgs/o/refs", Route::Refs("o")),
             (Method::Post, "/v1/orgs/o/refs", Route::SaveRef("o")),
-            (Method::Post, "/v1/orgs/o/refs/among", Route::RefsAmong("o")),
+            (Method::Post, "/v1/orgs/o/refs/add", Route::AddRefs("o")),
+            (Method::Get, "/v1/orgs/o/assets", Route::Assets("o")),
+            (Method::Post, "/v1/orgs/o/assets", Route::AddAsset("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/assets/a",
+                Route::Asset {
+                    org: "o",
+                    asset: "a",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/assets/a/file",
+                Route::AssetFile {
+                    org: "o",
+                    asset: "a",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/assets/a",
+                Route::UpdateAsset {
+                    org: "o",
+                    asset: "a",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/publications",
+                Route::Publications("o"),
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/publications",
+                Route::DraftPublication("o"),
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/publications/p",
+                Route::ChangePublication {
+                    org: "o",
+                    publication: "p",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/publications/p/media",
+                Route::AddMedium {
+                    org: "o",
+                    publication: "p",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/publications/p/media/m",
+                Route::RemoveMedium {
+                    org: "o",
+                    publication: "p",
+                    medium: "m",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/publications/p/schedule",
+                Route::SchedulePublication {
+                    org: "o",
+                    publication: "p",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/publications/p/publish",
+                Route::PublishPublication {
+                    org: "o",
+                    publication: "p",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/publications/p/unschedule",
+                Route::UnschedulePublication {
+                    org: "o",
+                    publication: "p",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/assets/a",
+                Route::RemoveAsset {
+                    org: "o",
+                    asset: "a",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/refs/r",
+                Route::Ref {
+                    org: "o",
+                    saved: "r",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/refs/r/page",
+                Route::RefPage {
+                    org: "o",
+                    saved: "r",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/refs/r",
+                Route::ChangeRef {
+                    org: "o",
+                    saved: "r",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/refs/r/tags",
+                Route::TagRef {
+                    org: "o",
+                    saved: "r",
+                },
+            ),
             (
                 Method::Put,
                 "/v1/orgs/o/refs/r/note",
@@ -1277,6 +1943,77 @@ mod tests {
                 "/v1/orgs/o/publora/connections",
                 Route::PubloraConnections("o"),
             ),
+            (Method::Get, "/v1/orgs/o/channels", Route::Channels("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/channels/linkedin-Tz9/stats",
+                Route::ChannelStats {
+                    org: "o",
+                    channel: "linkedin-Tz9",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/channels/linkedin-Tz9/owner",
+                Route::SetChannelOwner {
+                    org: "o",
+                    channel: "linkedin-Tz9",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/publications/g1/metrics",
+                Route::PublicationMetrics {
+                    org: "o",
+                    publication: "g1",
+                },
+            ),
+            (Method::Get, "/v1/orgs/o/insights", Route::Insights("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/content-tags",
+                Route::ContentTags("o"),
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/content-tags/t",
+                Route::RemoveContentTag { org: "o", tag: "t" },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/idea-groups",
+                Route::AddIdeaGroup("o"),
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/idea-groups/order",
+                Route::OrderIdeaGroups("o"),
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/idea-groups/g",
+                Route::RenameIdeaGroup {
+                    org: "o",
+                    group: "g",
+                },
+            ),
+            (Method::Get, "/v1/orgs/o/ideas", Route::Ideas("o")),
+            (
+                Method::Put,
+                "/v1/orgs/o/ideas/i",
+                Route::UpdateIdea {
+                    org: "o",
+                    idea: "i",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/ideas/i/place",
+                Route::PlaceIdea {
+                    org: "o",
+                    idea: "i",
+                },
+            ),
             (Method::Post, "/v1/orgs/o/imports", Route::StartImport("o")),
             (
                 Method::Get,
@@ -1316,6 +2053,50 @@ mod tests {
                 Route::FinishImport {
                     org: "o",
                     import: "i",
+                },
+            ),
+            (Method::Get, "/v1/orgs/o/strategy", Route::OrgStrategy("o")),
+            (
+                Method::Put,
+                "/v1/orgs/o/strategy",
+                Route::SetOrgStrategy("o"),
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/strategy/versions",
+                Route::OrgStrategyVersions("o"),
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/me/strategy",
+                Route::OwnStrategy("o"),
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/me/strategy",
+                Route::SetOwnStrategy("o"),
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/me/strategy/versions",
+                Route::OwnStrategyVersions("o"),
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/strategy/draft",
+                Route::SetOrgStrategyDraft("o"),
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/me/strategy/draft",
+                Route::DiscardOwnStrategyDraft("o"),
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/members/u/strategy",
+                Route::MemberStrategy {
+                    org: "o",
+                    member: "u",
                 },
             ),
         ];
@@ -1362,6 +2143,11 @@ mod tests {
         let changes = |method: Method, path| super::changes(&method, path);
 
         assert_eq!(changes(Method::Post, "/v1/orgs/acme/leads"), Some("acme"));
+        assert_eq!(changes(Method::Put, "/v1/orgs/acme/strategy"), Some("acme"));
+        assert_eq!(
+            changes(Method::Get, "/v1/orgs/acme/strategy/versions"),
+            None
+        );
         assert_eq!(
             changes(Method::Delete, "/v1/orgs/acme/members/u"),
             Some("acme")
@@ -1375,7 +2161,6 @@ mod tests {
             changes(Method::Post, "/v1/orgs/acme/activities/cards"),
             None
         );
-        assert_eq!(changes(Method::Post, "/v1/orgs/acme/refs/among"), None);
         assert_eq!(changes(Method::Post, "/v1/orgs/acme/imports/i/check"), None);
         assert_eq!(
             changes(Method::Post, "/v1/orgs/acme/imports/i/rows"),
@@ -1385,6 +2170,11 @@ mod tests {
         assert_eq!(changes(Method::Post, "/v1/orgs/acme"), None);
         assert_eq!(changes(Method::Post, "/v1/orgs//leads"), None);
         assert_eq!(changes(Method::Post, "/v1/sessions"), None);
+        assert_eq!(
+            changes(Method::Post, "/v1/publora/acme/events"),
+            Some("acme")
+        );
+        assert_eq!(changes(Method::Post, "/v1/publora//events"), None);
     }
 
     #[test]

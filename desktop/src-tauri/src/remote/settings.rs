@@ -24,6 +24,8 @@ pub struct OrgSettings {
     pub importance: ImportanceLevels,
     /// The member the org's new leads go to, whoever adds them; `None` for whoever adds them.
     pub default_owner_id: Option<String>,
+    /// Whether the API answers for Publora itself, for developing (api/src/mock.rs).
+    pub mock_publora: bool,
     /// The secrets, only as hints: "apify_api_4b…NoP6", or `None` when not set.
     pub secrets: Hints,
 }

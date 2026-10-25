@@ -357,11 +357,11 @@ pub fn insert(table: Table) -> Option<&'static str> {
              FROM json_each(?3) WHERE true ON CONFLICT DO NOTHING"
         }
         Table::Refs => {
-            "INSERT INTO refs (id, org_id, saved_by, urn, url, author_name, author_url,
+            "INSERT INTO refs (id, org_id, saved_by, kind, urn, url, author_name, author_url,
                                author_picture_url, author_headline, context, text, media,
                                reactions, comments, reposts, posted_at, precision, page_url,
                                note, created_at, updated_at)
-             SELECT value ->> 'id', ?1, ?2, value ->> 'urn', value ->> 'url',
+             SELECT value ->> 'id', ?1, ?2, 'linkedin-post', value ->> 'urn', value ->> 'url',
                     value ->> 'authorName', value ->> 'authorUrl', value ->> 'authorPictureUrl',
                     value ->> 'authorHeadline', value ->> 'context', value ->> 'text',
                     value -> 'media', value ->> 'reactions', value ->> 'comments',

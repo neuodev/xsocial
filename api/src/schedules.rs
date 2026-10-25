@@ -40,7 +40,6 @@ use crate::models::schedules::{NewSchedule, Queued, Schedule};
 use crate::models::settings::MemberSettings;
 use crate::orgs::{self, Entered};
 use crate::publisher::NotSent;
-use crate::publora::Publora;
 use crate::random;
 
 #[derive(Serialize)]
@@ -102,7 +101,12 @@ pub async fn schedule(
     }
     let now = http::query(request, "now")?.as_deref() == Some("true");
     let publisher = call.publisher();
-    if now && publisher.account(org, &entered.user).await?.is_none() {
+    if now
+        && publisher
+            .account(org, &entered.user, call.now)
+            .await?
+            .is_none()
+    {
         return Err(Refusal::new(
             409,
             "Set up publishing first: an admin saves the org's Publora key, and you choose your \
@@ -310,13 +314,12 @@ pub async fn connections(
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
-    let Some(key) = call.publisher().key(org).await? else {
+    let Some(publora) = call.publisher().client(org, call.now).await? else {
         return Err(Refusal::new(
             409,
             "The org has no Publora key yet: an admin saves it in Settings.",
         ));
     };
-    let publora = Publora::new(&call.publora_url, key);
     let connections = publora
         .linkedin_connections()
         .await

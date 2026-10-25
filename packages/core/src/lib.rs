@@ -10,20 +10,27 @@
 //! One module per table, as the desktop's `models/` are: `xsocial_core::runs::Status`.
 
 pub mod activities;
+pub mod assets;
+pub mod channels;
 pub mod engagements;
+pub mod ideas;
 pub mod imports;
+pub mod insights;
 pub mod leads;
 pub mod media;
 pub mod messages;
+pub mod metrics;
 pub mod pacing;
 pub mod priority;
 pub mod proposals;
+pub mod publications;
 pub mod publora;
 pub mod refs;
 pub mod runs;
 pub mod schedules;
 pub mod scrapes;
 pub mod settings;
+pub mod strategy;
 pub mod tags;
 
 /// The crates `text_enum!` writes its impls with, reached through this crate

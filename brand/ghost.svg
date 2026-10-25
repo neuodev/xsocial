@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="348" height="300" viewBox="86 30 348 300" role="img" aria-label="Xsocial mark, outlined">
+  <defs>
+    <linearGradient id="xs-fade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.45" stop-color="#fff"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <mask id="xs-fade-mask" maskUnits="userSpaceOnUse" x="86" y="30" width="348" height="300">
+      <rect x="86" y="30" width="348" height="300" fill="url(#xs-fade)"/>
+    </mask>
+    <mask id="xs-outline" maskUnits="userSpaceOnUse" x="86" y="30" width="348" height="300">
+      <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M122,66 L226,180 L122,294" stroke="#fff" stroke-width="56"/>
+        <path d="M122,66 L226,180 L122,294" stroke="#000" stroke-width="53"/>
+        <path d="M398,66 Q322,156 294,180 Q322,204 398,294" stroke="#fff" stroke-width="56"/>
+        <path d="M398,66 Q322,156 294,180 Q322,204 398,294" stroke="#000" stroke-width="53"/>
+      </g>
+    </mask>
+  </defs>
+  <g mask="url(#xs-fade-mask)">
+    <rect x="86" y="30" width="348" height="300" fill="#2c2c2c" mask="url(#xs-outline)"/>
+  </g>
+</svg>

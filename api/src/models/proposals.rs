@@ -52,6 +52,10 @@ pub struct Proposal {
     pub suggestion: Option<Suggestion>,
     /// Why writing it failed; set when it did.
     pub error: Option<String>,
+    /// The versions of the org's strategy and its lead's owner's it was written to (models/
+    /// strategies.rs); `None` before it is, for one written before strategies, or once gone.
+    pub strategy_id: Option<String>,
+    pub member_strategy_id: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -83,6 +87,8 @@ struct Row {
     suggested_action: Option<Action>,
     suggestion_reason: Option<String>,
     error: Option<String>,
+    strategy_id: Option<String>,
+    member_strategy_id: Option<String>,
     created_at: i64,
     updated_at: i64,
 }
@@ -104,6 +110,7 @@ const PROPOSAL: &str = "proposals.id, proposals.activity_id AS activityId,
     proposals.suggested_reaction AS suggestedReaction,
     proposals.suggested_action AS suggestedAction,
     proposals.suggestion_reason AS suggestionReason, proposals.error,
+    proposals.strategy_id AS strategyId, proposals.member_strategy_id AS memberStrategyId,
     proposals.created_at AS createdAt, proposals.updated_at AS updatedAt";
 
 /// What [`PROPOSAL`] reads from: each proposal with its activity and lead.
@@ -127,6 +134,13 @@ pub struct Page {
 pub struct Opening {
     pub activity: String,
     pub proposal: String,
+}
+
+/// The versions of the strategies a proposal was written to: the org's, and its lead's owner's
+/// (models/strategies.rs); `None` for one with no version yet.
+pub struct Provenance<'a> {
+    pub strategy_id: Option<&'a str>,
+    pub member_strategy_id: Option<&'a str>,
 }
 
 /// A choice about to be stored, with its id, made by the caller.
@@ -490,21 +504,23 @@ impl Proposals<'_> {
     }
 
     /// Marks `org`'s proposal `id`, being written under `lease`, written at `now`, with
-    /// `suggestion` (a post's; `None` for a reply), and lets the lease go: the last statement of
-    /// the writer's batch, which changes one row only while the lease is held.
+    /// `suggestion` (a post's; `None` for a reply) and the strategies' versions it was written
+    /// to (`provenance`), and lets the lease go: the last statement of the writer's batch, which
+    /// changes one row only while the lease is held.
     pub fn written(
         &self,
         org: &str,
         id: &str,
         lease: &str,
         suggestion: Option<&Suggestion>,
+        provenance: &Provenance<'_>,
         now: i64,
     ) -> worker::Result<D1PreparedStatement> {
         self.db.statement(
             "UPDATE proposals
              SET status = 'written', error = NULL, lease_id = NULL, lease_until = NULL,
                  suggested_reaction = ?4, suggested_action = ?5, suggestion_reason = ?6,
-                 updated_at = ?7
+                 strategy_id = ?7, member_strategy_id = ?8, updated_at = ?9
              WHERE org_id = ?1 AND id = ?2 AND status = 'writing' AND lease_id = ?3",
             &[
                 D1Type::Text(org),
@@ -513,6 +529,8 @@ impl Proposals<'_> {
                 optional(suggestion.map(|suggestion| suggestion.reaction.as_str())),
                 optional(suggestion.map(|suggestion| suggestion.action.as_str())),
                 optional(suggestion.map(|suggestion| suggestion.reason.as_str())),
+                optional(provenance.strategy_id),
+                optional(provenance.member_strategy_id),
                 ms(now),
             ],
         )
@@ -658,6 +676,8 @@ fn proposal(row: Row, choices: Vec<ChoiceRow>) -> worker::Result<Proposal> {
             .collect(),
         suggestion,
         error: row.error,
+        strategy_id: row.strategy_id,
+        member_strategy_id: row.member_strategy_id,
         created_at: row.created_at,
         updated_at: row.updated_at,
     })

@@ -9,15 +9,17 @@ import {
 	ChatViewSchema,
 	type Importance,
 	type Message,
+	type MessageImage,
+	MessageImageSchema,
 	MessageSchema,
-	type Post,
 	type ProposalCard,
 	ProposalCardSchema,
-	type Ref,
-	RefSchema,
+	type Referable,
+	ReferableSchema,
 	type ToReview,
 	ToReviewSchema,
 } from "@xsocial/common";
+import type { FileToSend } from "@xsocial/ui";
 import { z } from "zod";
 
 import { channelFor } from "@/channel";
@@ -165,7 +167,6 @@ const ViewersSchema = z.strictObject({ leads: z.array(LeadViewsSchema) });
 
 // The refs tools' result, mirroring `Refs` in src-tauri/src/mcp.rs. A ref is the very JSON the
 // window reads, so its schema is shared (@xsocial/common).
-const RefsSchema = z.strictObject({ refs: z.array(RefSchema) });
 
 // The review tools' results, mirroring `Review` (activities_for_comments) and `Recorded` in
 // src-tauri/src/mcp.rs; review itself answers a page (CardPageSchema). An
@@ -183,6 +184,7 @@ const REVIEW_PAGE = 20;
 const ChatsSchema = z.strictObject({ chats: z.array(ChatSchema) });
 const OpenedSchema = z.strictObject({ chat: ChatViewSchema.nullable() });
 const DeletedSchema = z.strictObject({ deleted: z.boolean() });
+const ReferablesSchema = z.strictObject({ found: z.array(ReferableSchema) });
 
 // JSON-RPC and MCP envelopes, reduced to the fields used here. `z.object`, not strict: the
 // protocol allows fields this client does not use (`_meta`, annotations), and a strict schema
@@ -286,12 +288,6 @@ export type Desktop = {
 	recordProfileViews: (viewers: Viewer[]) => Promise<LeadViews[]>;
 	// The leads among these profiles, in their order, each once, with their views.
 	profileViewers: (profiles: string[]) => Promise<LeadViews[]>;
-	// Saves a post a page shows (posts.ts) as a ref, or brings one saved already up to date.
-	saveRef: (post: Post) => Promise<Ref>;
-	// The refs among these posts, by their URNs, in their order; none for posts never saved.
-	refsAmong: (urns: string[]) => Promise<Ref[]>;
-	// Writes the user's note on a ref, replacing any before it; blank takes it off.
-	setRefNote: (ref: { refId: string; note: string }) => Promise<Ref>;
 	// The leads' activities the user's comments are on, by the comments' URNs, in their order,
 	// each once, with their engagements and responses; none for comments the app does not have.
 	activitiesForComments: (commentUrns: string[]) => Promise<ActivityCard[]>;
@@ -304,14 +300,27 @@ export type Desktop = {
 	// A chat with its messages, and whether the agent is answering in it; null for an unknown id.
 	chat: (chatId: string) => Promise<ChatView | null>;
 	// Writes in a chat; the agent answers in the background, its answer arriving in `chat`. With
-	// `page`, the page open beside the panel (page.ts), which the agent can read.
+	// `page`, the page open beside the panel (page.ts), which the agent can read; with `images`
+	// (shrunk by the composer), the agent sees them; with `files` (any but images, as its text
+	// names them, `file:0`), the agent reads them; with `attachments`, the ideas and posts its
+	// text references, which the app reads and keeps with it. Chrome sends the app up to 64 MB a
+	// message, room for 10 files of 10 MB in base64 (about 13.3 MB each).
 	sendMessage: (message: {
 		chatId: string;
 		text: string;
 		proposalId: string | null;
+		attachments: { kind: "idea" | "publication"; id: string }[];
 		page: Page | null;
+		images: MessageImage[];
+		files: FileToSend[];
 	}) => Promise<Message>;
+	// An image sent with a message, by the id its message lists, for the chat to show: under the
+	// 1 MB Chrome takes from the app in one message, as the app keeps each under 700 KB.
+	messageImage: (imageId: string) => Promise<MessageImage>;
 	deleteChat: (chatId: string) => Promise<boolean>;
+	// What "@" offers in the message box for what was typed after it: the org's ideas and posts
+	// holding its words, at most 5 of each, ideas first.
+	searchReferences: (query: string) => Promise<Referable[]>;
 };
 
 // Opens the connection and returns the app's actions. A failure to connect, or the app going
@@ -414,9 +423,6 @@ export function connect(): Desktop {
 			ViewersSchema.parse(await call("profile_viewers", { profiles })).leads,
 		completeReplies: async (replies) =>
 			RecordedSchema.parse(await call("complete_replies", { replies })).activities,
-		saveRef: async (post) => RefSchema.parse(await call("save_ref", post)),
-		refsAmong: async (urns) => RefsSchema.parse(await call("refs_among", { urns })).refs,
-		setRefNote: async (ref) => RefSchema.parse(await call("set_ref_note", ref)),
 		activitiesForComments: async (commentUrns) =>
 			ReviewSchema.parse(await call("activities_for_comments", { commentUrns })).activities,
 		proposal: async (proposalId) =>
@@ -425,8 +431,12 @@ export function connect(): Desktop {
 		startChat: async () => ChatSchema.parse(await call("start_chat", {})),
 		chat: async (chatId) => OpenedSchema.parse(await call("get_chat", { chatId })).chat,
 		sendMessage: async (message) => MessageSchema.parse(await call("send_message", message)),
+		messageImage: async (imageId) =>
+			MessageImageSchema.parse(await call("get_message_image", { imageId })),
 		deleteChat: async (chatId) =>
 			DeletedSchema.parse(await call("delete_chat", { chatId })).deleted,
+		searchReferences: async (query) =>
+			ReferablesSchema.parse(await call("search_references", { query })).found,
 	};
 
 	async function addLeads(people: Seen[]): Promise<Added> {

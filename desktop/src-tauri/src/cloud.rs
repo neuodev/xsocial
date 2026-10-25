@@ -27,6 +27,19 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 /// connection.
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(180);
 
+/// How long a file's upload or download may take: up to 100 MB over a slow connection.
+const FILE_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// A file as the API gave it ([`Cloud::file`]): whole (200), or the part asked (206, its
+/// `Content-Range` saying which: "bytes 0-1023/48213").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fetched {
+    pub status: u16,
+    pub mime: Option<String>,
+    pub content_range: Option<String>,
+    pub bytes: Vec<u8>,
+}
+
 /// The API.
 pub struct Cloud {
     http: reqwest::Client,
@@ -245,7 +258,7 @@ impl Cloud {
         Self::at(channel::CURRENT.api_url())
     }
 
-    /// The API at `base` ("http://127.0.0.1:8787"), for a test's own.
+    /// The API at `base` ("http://127.0.0.1:8797"), for a test's own.
     pub fn at(base: &str) -> Self {
         Self {
             http: reqwest::Client::new(),
@@ -537,6 +550,77 @@ impl Cloud {
         self.done(method, path, token, body).await
     }
 
+    /// Posts a file's `bytes` of type `mime` to `path`, signed in with `token`, and reads the
+    /// answer's JSON as `T`: an asset's upload (`POST /v1/orgs/<org>/assets?…`). Given up on
+    /// after [`FILE_TIMEOUT`], room for 100 MB over a slow connection.
+    pub async fn upload<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        token: &str,
+        mime: &str,
+        bytes: Vec<u8>,
+    ) -> Result<T, Refused> {
+        let request = self
+            .http
+            .post(format!("{}{path}", self.base))
+            .timeout(FILE_TIMEOUT)
+            .bearer_auth(token)
+            .header(reqwest::header::CONTENT_TYPE, mime)
+            .body(bytes);
+        let response = request.send().await.map_err(unreachable)?;
+        let status = response.status();
+        let text = response
+            .text()
+            .await
+            .map_err(|error| unavailable(format!("the server's answer was cut short ({error})")))?;
+        if status.is_client_error() || status.is_server_error() {
+            return Err(refused(status, &text));
+        }
+        read(status, &text)
+    }
+
+    /// Gets the file at `path`, signed in with `token`: whole, or only the bytes `range` asks
+    /// (`"bytes=0-1023"`, as a video player asks), given up on after [`FILE_TIMEOUT`].
+    pub async fn file(
+        &self,
+        path: &str,
+        token: &str,
+        range: Option<&str>,
+    ) -> Result<Fetched, Refused> {
+        let mut request = self
+            .http
+            .get(format!("{}{path}", self.base))
+            .timeout(FILE_TIMEOUT)
+            .bearer_auth(token);
+        if let Some(range) = range {
+            request = request.header(reqwest::header::RANGE, range);
+        }
+        let response = request.send().await.map_err(unreachable)?;
+        let status = response.status();
+        let header = |name: reqwest::header::HeaderName| {
+            response
+                .headers()
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_string)
+        };
+        let mime = header(reqwest::header::CONTENT_TYPE);
+        let content_range = header(reqwest::header::CONTENT_RANGE);
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|error| unavailable(format!("the file was cut short ({error})")))?;
+        if status.is_client_error() || status.is_server_error() {
+            return Err(refused(status, &String::from_utf8_lossy(&bytes)));
+        }
+        Ok(Fetched {
+            status: status.as_u16(),
+            mime,
+            content_range,
+            bytes: bytes.to_vec(),
+        })
+    }
+
     /// Calls `method path`, signed in with `token` if given, with `body` as JSON if given, and
     /// reads the answer's JSON as `T`.
     async fn send<T: DeserializeOwned>(
@@ -592,25 +676,17 @@ impl Cloud {
             .header(UPGRADE, "websocket")
             .header("Sec-WebSocket-Version", "13")
             .header("Sec-WebSocket-Key", key);
-        let unreachable = |error: String| {
-            unavailable(format!(
-                "Xsocial couldn't reach its server ({error}). Check your connection."
-            ))
-        };
         // Only the handshake is timed: the connection it upgrades stays open as long as needed.
         let response = tokio::time::timeout(TIMEOUT, request.send())
             .await
-            .map_err(|_| unreachable("it took too long".to_string()))?
-            .map_err(|error| unreachable(error.to_string()))?;
+            .map_err(|_| unreachable("it took too long"))?
+            .map_err(unreachable)?;
         let status = response.status();
         if status != StatusCode::SWITCHING_PROTOCOLS {
             let text = response.text().await.unwrap_or_default();
             return Err(refused(status, &text));
         }
-        response
-            .upgrade()
-            .await
-            .map_err(|error| unreachable(error.to_string()))
+        response.upgrade().await.map_err(unreachable)
     }
 
     /// The status and body of `method path`, given up on after `timeout`; a refusal for a 4xx or
@@ -633,11 +709,7 @@ impl Cloud {
         if let Some(body) = body {
             request = request.json(&body);
         }
-        let response = request.send().await.map_err(|error| {
-            unavailable(format!(
-                "Xsocial couldn't reach its server ({error}). Check your connection."
-            ))
-        })?;
+        let response = request.send().await.map_err(unreachable)?;
         let status = response.status();
         let text = response
             .text()
@@ -688,6 +760,15 @@ fn refused(status: StatusCode, text: &str) -> Refused {
 
 fn unavailable(message: String) -> Refused {
     Refused::Unavailable(message)
+}
+
+/// The server could not be reached at all, for `error`: what went wrong first, then the cause
+/// after a colon, as a toast shows them apart (its title, then the cause, quieter, below):
+/// "Xsocial couldn't reach its server, check your connection: error sending request for url (…)".
+fn unreachable(error: impl std::fmt::Display) -> Refused {
+    unavailable(format!(
+        "Xsocial couldn't reach its server, check your connection: {error}"
+    ))
 }
 
 /// An id as one segment of a path: anything but letters, digits, "-" and "_" escaped, so an id

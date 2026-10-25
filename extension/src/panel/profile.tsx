@@ -24,8 +24,7 @@ function NotAProfile() {
 	return (
 		<Notice tone="info" title="Open a LinkedIn profile or an Apollo person">
 			Xsocial shows here whether the person is one of your leads, and adds them in a click. On a
-			LinkedIn people search, it lists everyone on the page to add at once; on a company's posts,
-			each post to save as a ref.
+			LinkedIn people search, it lists everyone on the page to add at once.
 		</Notice>
 	);
 }

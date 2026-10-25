@@ -1,7 +1,9 @@
 import { type Message, safe } from "@xsocial/common";
-import { cva, cx } from "class-variance-authority";
+import { cx } from "class-variance-authority";
 import { Check, ChevronRight, X } from "lucide-react";
 import { useState } from "react";
+
+import { Json } from "@/json";
 
 // What each of the app's tools does, as the chat says it.
 const LABELS = new Map([
@@ -73,6 +75,59 @@ const LABELS = new Map([
 	["list_page_links", "Read the page's links"],
 	["grep_page", "Searched the page"],
 	["read_page_html", "Read the page's HTML"],
+	["list_channels", "Read the channels"],
+	["get_channel_stats", "Read a channel's totals"],
+	["list_ideas", "Read the ideas"],
+	["get_idea", "Opened an idea"],
+	["add_idea", "Added an idea"],
+	["update_idea", "Changed an idea"],
+	["move_idea", "Moved an idea"],
+	["remove_idea", "Removed an idea"],
+	["list_idea_groups", "Read the idea groups"],
+	["add_idea_group", "Added an idea group"],
+	["rename_idea_group", "Renamed an idea group"],
+	["reorder_idea_groups", "Reordered the idea groups"],
+	["remove_idea_group", "Removed an idea group"],
+	["list_content_tags", "Read the content tags"],
+	["add_content_tag", "Added a content tag"],
+	["rename_content_tag", "Renamed a content tag"],
+	["remove_content_tag", "Removed a content tag"],
+	["list_refs", "Read the refs"],
+	["get_ref", "Opened a ref"],
+	["read_ref", "Read a ref"],
+	["add_refs", "Saved refs"],
+	["update_ref", "Changed a ref"],
+	["set_ref_note", "Noted a ref"],
+	["tag_ref", "Tagged a ref"],
+	["remove_ref", "Removed a ref"],
+	["list_assets", "Read the library"],
+	["get_asset", "Opened a file"],
+	["view_asset", "Looked at a file"],
+	["add_asset", "Added a file to the library"],
+	["update_asset", "Changed a file's details"],
+	["download_asset", "Downloaded a file"],
+	["remove_asset", "Removed a file"],
+	["list_publications", "Read the posts"],
+	["get_publication", "Opened a post"],
+	["draft_publication", "Drafted a post"],
+	["update_publication", "Changed a draft"],
+	["add_publication_medium", "Put a file in a post"],
+	["remove_publication_medium", "Took a file off a post"],
+	["check_publication", "Checked a post against its platforms"],
+	["schedule_publication", "Scheduled a post"],
+	["publish_now", "Published a post"],
+	["unschedule_publication", "Took a post back to draft"],
+	["delete_publication", "Deleted a post"],
+	["get_publication_metrics", "Read how a post did"],
+	["get_content_insights", "Read the insights"],
+	["get_strategy", "Read the strategy"],
+	["update_strategy", "Changed the strategy"],
+	["get_strategy_versions", "Read the strategy's history"],
+	["get_member_strategy", "Read a member's strategy"],
+	["update_member_strategy", "Changed your strategy"],
+	["get_member_strategy_versions", "Read your strategy's history"],
+	["get_brief", "Read the brief"],
+	["check_text", "Checked the text against the strategy"],
 ]);
 
 // A tool's label; a tool added to the app without one shows by its name until it gets one.
@@ -122,49 +177,36 @@ function Status({ status }: { status: Message["toolStatus"] }) {
 	return <Check aria-label="Done" className="size-3.5 text-link" />;
 }
 
-// The call opened: what the agent gave the tool, then what it returned (once it has).
+// The call opened: what the agent gave the tool and what it returned, as one tree in the app's
+// JSON viewer (json.tsx), two levels open, scrolling past a screen's worth rather than flooding
+// the chat.
+//
+//   ▾ { input: { status: "published" }, output: { publications: [ ▸ 3 items ], next: null } }
 function Details({ open, message }: { open: boolean; message: Message }) {
 	if (!open) return null;
 	return (
-		<div className="ms-5 flex flex-col gap-2">
-			<Block title="Input" text={JSON.stringify(message.toolInput, null, 2)} />
-			<Output output={message.toolOutput} failed={message.toolStatus === "failed"} />
+		<div className="ms-5 max-h-96 overflow-auto rounded-sm bg-hairline-soft p-2">
+			<Json value={callOf(message)} open={2} />
 		</div>
 	);
 }
 
-// What the tool returned: its JSON indented, or its text as it is (an error is plain text), in
-// the error red when the call failed. Nothing while it runs, or for a call recorded before the app
+// A call as one object: what the agent gave the tool, and what it returned, read as JSON when it
+// is (an error is plain text); no `output` while it runs, or for a call recorded before the app
 // kept what tools return.
-function Output({ output, failed }: { output: string | null; failed: boolean }) {
-	if (output === null) return null;
-	return <Block title="Output" text={readable(output)} failed={failed} />;
-}
-
-// A tool's output for reading: JSON indented, anything else unchanged.
 //
-// | output                         | shown                                |
-// | ------------------------------ | ------------------------------------ |
-// | `{"changed":true}`             | `{\n  "changed": true\n}`            |
-// | `only a proposal for a post…`  | `only a proposal for a post…`        |
-function readable(output: string): string {
+// | input                  | output                | shown                                       |
+// | ---------------------- | --------------------- | ------------------------------------------- |
+// | `{status: published}`  | `{"publications":[]}` | `{ input: {…}, output: { publications: [] } }` |
+// | `{proposalId: "p1"}`   | `no such proposal`    | `{ input: {…}, output: "no such proposal" }` |
+// | `{}`                   | none yet              | `{ input: {} }`                             |
+export function callOf(message: Pick<Message, "toolInput" | "toolOutput">): {
+	input: unknown;
+	output?: unknown;
+} {
+	if (message.toolOutput === null) return { input: message.toolInput };
+	const output = message.toolOutput;
 	const parsed = safe(() => JSON.parse(output));
-	if (parsed.errored()) return output;
-	return JSON.stringify(parsed.unwrap(), null, 2);
-}
-
-// The block's text, in the error red when the tool failed.
-const block = cva(
-	"max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-hairline-soft p-2 font-mono text-body-sm",
-	{ variants: { failed: { true: "text-error", false: "text-body" } } },
-);
-
-// A titled block of monospace text, scrolling past a dozen lines rather than flooding the chat.
-function Block({ title, text, failed }: { title: string; text: string; failed?: boolean }) {
-	return (
-		<section className="flex flex-col gap-1">
-			<h4 className="text-eyebrow text-mute">{title}</h4>
-			<pre className={block({ failed: failed === true })}>{text}</pre>
-		</section>
-	);
+	if (parsed.errored()) return { input: message.toolInput, output };
+	return { input: message.toolInput, output: parsed.unwrap() };
 }

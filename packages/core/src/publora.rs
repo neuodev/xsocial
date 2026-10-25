@@ -10,6 +10,7 @@ use serde_json::Value;
 use url::Url;
 
 use crate::activities::Kind;
+use crate::channels::{Channel, Platform};
 use crate::proposals::Reaction;
 
 /// Where Publora's API is.
@@ -40,11 +41,29 @@ pub struct Connections {
 }
 
 impl Connections {
-    /// Its LinkedIn accounts; its other platforms (X, Instagram, …) are left out.
+    /// Its LinkedIn accounts, which engagements are sent as; its other platforms (X, Instagram,
+    /// …) are left out.
     pub fn linkedin(self) -> Vec<Connection> {
+        self.channels()
+            .into_iter()
+            .filter(|channel| channel.platform == Platform::Linkedin)
+            .map(|channel| channel.connection)
+            .collect()
+    }
+
+    /// Its accounts on every platform we publish to, each with its platform: the org's
+    /// channels, nobody's until the API reads whose each is. One on a platform we don't know yet
+    /// is left out (`Platform::of`).
+    pub fn channels(self) -> Vec<Channel> {
         self.connections
             .into_iter()
-            .filter(|connection| connection.platform_id.starts_with("linkedin-"))
+            .filter_map(|connection| {
+                Platform::of(&connection.platform_id).map(|platform| Channel {
+                    platform,
+                    connection,
+                    owner: None,
+                })
+            })
             .collect()
     }
 }
@@ -312,6 +331,36 @@ mod tests {
         assert_eq!(
             created.comment.comment_urn,
             "urn:li:comment:(urn:li:activity:1,7516)"
+        );
+    }
+
+    #[test]
+    fn reads_connections_on_every_platform_it_knows() {
+        let connections: Connections = serde_json::from_str(
+            r#"{"connections":[{"platformId":"linkedin-Tz9W5i6ZYG"},{"platformId":"twitter-1",
+            "username":"jd"},{"platformId":"myspace-1"},{"platformId":"threads-2"}]}"#,
+        )
+        .unwrap();
+
+        let channels = connections.channels();
+        let read: Vec<(Platform, &str)> = channels
+            .iter()
+            .map(|channel| (channel.platform, channel.connection.platform_id.as_str()))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (Platform::Linkedin, "linkedin-Tz9W5i6ZYG"),
+                (Platform::Twitter, "twitter-1"),
+                (Platform::Threads, "threads-2"),
+            ]
+        );
+        // Written as the API answers it: Publora's fields beside the platform.
+        assert_eq!(
+            serde_json::to_value(&channels[1]).unwrap(),
+            serde_json::json!({ "platform": "twitter", "platformId": "twitter-1",
+                "displayName": null, "username": "jd", "profileImageUrl": null,
+                "profileUrl": null, "connectionStatus": null })
         );
     }
 

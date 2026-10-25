@@ -8,8 +8,8 @@ import { count, dollars, leadLabel } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { usePages } from "@/hooks/pages";
 
-// An opened run: what it did in a sentence, how far its budget took it in each tier, the leads it
-// found something new for, and, a click away, every check it made.
+// An opened run, in its side peek (runs.tsx): what it did in a sentence, how far its budget took
+// it in each tier, the leads it found something new for, and, a click away, every check it made.
 //
 //   Checked 252 of 1,272 leads; its budget ran out before the other 1,020.
 //   4 new from 3 leads · 6 found · $0.31
@@ -20,12 +20,12 @@ import { usePages } from "@/hooks/pages";
 //   [Show all 252 checks]
 export function RunReport({ runId, leads }: { runId: string; leads: Loaded<Lead[]> }) {
 	const [details] = useCommand(() => api.runDetails(runId), runId);
-	if (details.state === "loading") return <Skeleton className="mx-5 mb-3 h-24" />;
+	if (details.state === "loading") return <Skeleton className="h-24" label="Loading the run" />;
 	if (details.state === "failed") return <Unavailable what="this run" />;
 	if (details.data === null) return <Unavailable what="this run" />;
 	const { report, checks } = details.data;
 	return (
-		<div className="flex flex-col gap-4 px-5 pb-4">
+		<div className="flex flex-col gap-4">
 			<div>
 				<p className="text-body-md text-ink">{summary(report)}</p>
 				<p className="text-body-sm text-mute">{findings(report)}</p>

@@ -11,22 +11,31 @@ use crate::routes::{Route, Routed, View};
 
 mod accounts;
 mod analytics;
+mod assets;
 mod auth;
+mod channels;
 mod chats;
 mod cipher;
 mod collection;
+mod content;
 mod email;
 mod engagements;
+mod events;
 mod http;
 mod imports;
+mod insights;
 mod knowledge;
 mod leads;
+mod metrics;
+mod mock;
 mod models;
 mod notes;
 mod object;
 mod orgs;
 mod password;
+mod posts;
 mod proposals;
+mod publications;
 mod publisher;
 mod publora;
 mod random;
@@ -36,6 +45,7 @@ mod routes;
 mod schedules;
 mod secrets;
 mod settings;
+mod strategy;
 mod tags;
 mod throttle;
 mod views;
@@ -55,6 +65,9 @@ pub struct Call<'a> {
     pub secrets_key: Option<String>,
     /// Where Publora's API is (`publora_url`).
     pub publora_url: String,
+    /// Whether an org may turn the mocked Publora on: only on a local API, as the request's host
+    /// says (`mock::allowed_at`).
+    pub mocks_allowed: bool,
 }
 
 impl Call<'_> {
@@ -100,6 +113,7 @@ async fn fetch(mut request: Request, env: Env, context: Context) -> Result<Respo
         ip: request.headers().get("CF-Connecting-IP")?,
         secrets_key: env.secret("SECRETS_KEY").ok().map(|key| key.to_string()),
         publora_url: publora_url(&env),
+        mocks_allowed: mock::allowed_at(request.url()?.host_str()),
     };
     match answer(route, &mut request, &call).await {
         Ok(response) => {
@@ -125,6 +139,7 @@ async fn answer(
         Route::LookUpInvitation => accounts::lookup(request, call).await,
         Route::CreateAccount => accounts::create(request, call).await,
         Route::SignIn => accounts::sign_in(request, call).await,
+        Route::PubloraEvents(org) => events::receive(org, request, call).await,
         Route::Sessions => accounts::sessions(request, call).await,
         Route::SignOut => accounts::sign_out(request, call).await,
         Route::EndSession(id) => accounts::end_session(id, request, call).await,
@@ -152,6 +167,7 @@ async fn answer(
         Route::CallTool { org, chat } => chats::call_tool(org, chat, request, call).await,
         Route::EndTool { org, message } => chats::end_tool(org, message, request, call).await,
         Route::Image { org, image } => chats::image(org, image, request, call).await,
+        Route::MessageFile { org, file } => chats::file(org, file, request, call).await,
         Route::Knowledge(org) => knowledge::show(org, request, call).await,
         Route::PutFile(org) => knowledge::put_file(org, request, call).await,
         Route::File(org) => knowledge::file(org, request, call).await,
@@ -267,13 +283,84 @@ async fn answer(
         }
         Route::PubloraConnections(org) => schedules::connections(org, request, call).await,
 
+        Route::Channels(org) => channels::list(org, request, call).await,
+        Route::ChannelStats { org, channel } => metrics::channel(org, channel, request, call).await,
+        Route::SetChannelOwner { org, channel } => {
+            channels::set_owner(org, channel, request, call).await
+        }
+        Route::ContentTags(org) => content::tags::list(org, request, call).await,
+        Route::AddContentTag(org) => content::tags::add(org, request, call).await,
+        Route::RenameContentTag { org, tag } => {
+            content::tags::rename(org, tag, request, call).await
+        }
+        Route::RemoveContentTag { org, tag } => {
+            content::tags::remove(org, tag, request, call).await
+        }
+        Route::IdeaGroups(org) => content::groups::list(org, request, call).await,
+        Route::AddIdeaGroup(org) => content::groups::add(org, request, call).await,
+        Route::OrderIdeaGroups(org) => content::groups::order(org, request, call).await,
+        Route::RenameIdeaGroup { org, group } => {
+            content::groups::rename(org, group, request, call).await
+        }
+        Route::RemoveIdeaGroup { org, group } => {
+            content::groups::remove(org, group, request, call).await
+        }
+        Route::Ideas(org) => content::ideas::list(org, request, call).await,
+        Route::AddIdea(org) => content::ideas::add(org, request, call).await,
+        Route::Idea { org, idea } => content::ideas::get(org, idea, request, call).await,
+        Route::UpdateIdea { org, idea } => content::ideas::update(org, idea, request, call).await,
+        Route::PlaceIdea { org, idea } => content::ideas::place(org, idea, request, call).await,
+        Route::RemoveIdea { org, idea } => content::ideas::remove(org, idea, request, call).await,
+
         Route::RecordViews(org) => views::record(org, request, call).await,
         Route::Viewers(org) => views::viewers(org, request, call).await,
         Route::Views(org) => views::list(org, request, call).await,
         Route::Refs(org) => refs::list(org, request, call).await,
         Route::SaveRef(org) => refs::save(org, request, call).await,
-        Route::RefsAmong(org) => refs::among(org, request, call).await,
+        Route::AddRefs(org) => refs::add(org, request, call).await,
+        Route::Ref { org, saved } => refs::get(org, saved, request, call).await,
+        Route::RefPage { org, saved } => refs::page(org, saved, request, call).await,
+        Route::ChangeRef { org, saved } => refs::change(org, saved, request, call).await,
         Route::NoteRef { org, saved } => refs::note(org, saved, request, call).await,
+        Route::TagRef { org, saved } => refs::tags(org, saved, request, call).await,
+        Route::Assets(org) => assets::list(org, request, call).await,
+        Route::AddAsset(org) => assets::add(org, request, call).await,
+        Route::Asset { org, asset } => assets::get(org, asset, request, call).await,
+        Route::AssetFile { org, asset } => assets::file(org, asset, request, call).await,
+        Route::UpdateAsset { org, asset } => assets::update(org, asset, request, call).await,
+        Route::RemoveAsset { org, asset } => assets::remove(org, asset, request, call).await,
+        Route::Publications(org) => publications::list(org, request, call).await,
+        Route::DraftPublication(org) => publications::create(org, request, call).await,
+        Route::Publication { org, publication } => {
+            publications::get(org, publication, request, call).await
+        }
+        Route::ChangePublication { org, publication } => {
+            publications::change(org, publication, request, call).await
+        }
+        Route::RemovePublication { org, publication } => {
+            publications::remove(org, publication, request, call).await
+        }
+        Route::AddMedium { org, publication } => {
+            publications::add_medium(org, publication, request, call).await
+        }
+        Route::RemoveMedium {
+            org,
+            publication,
+            medium,
+        } => publications::remove_medium(org, publication, medium, request, call).await,
+        Route::SchedulePublication { org, publication } => {
+            publications::schedule(org, publication, request, call).await
+        }
+        Route::PublishPublication { org, publication } => {
+            publications::publish(org, publication, request, call).await
+        }
+        Route::UnschedulePublication { org, publication } => {
+            publications::unschedule(org, publication, request, call).await
+        }
+        Route::PublicationMetrics { org, publication } => {
+            metrics::publication(org, publication, request, call).await
+        }
+        Route::Insights(org) => insights::get(org, request, call).await,
         Route::RemoveRef { org, saved } => refs::remove(org, saved, request, call).await,
 
         Route::OrgSettings(org) => settings::org(org, request, call).await,
@@ -285,6 +372,24 @@ async fn answer(
         Route::RevealSecret { org, secret } => settings::reveal(org, secret, request, call).await,
         Route::MemberSettings(org) => settings::member(org, request, call).await,
         Route::SetMemberSettings(org) => settings::set_member(org, request, call).await,
+
+        Route::OrgStrategy(org) => strategy::org(org, request, call).await,
+        Route::SetOrgStrategy(org) => strategy::set_org(org, request, call).await,
+        Route::OrgStrategyVersions(org) => strategy::org_versions(org, request, call).await,
+        Route::OrgStrategyDraft(org) => strategy::org_draft(org, request, call).await,
+        Route::SetOrgStrategyDraft(org) => strategy::set_org_draft(org, request, call).await,
+        Route::DiscardOrgStrategyDraft(org) => {
+            strategy::discard_org_draft(org, request, call).await
+        }
+        Route::OwnStrategy(org) => strategy::own(org, request, call).await,
+        Route::OwnStrategyDraft(org) => strategy::own_draft(org, request, call).await,
+        Route::SetOwnStrategyDraft(org) => strategy::set_own_draft(org, request, call).await,
+        Route::DiscardOwnStrategyDraft(org) => {
+            strategy::discard_own_draft(org, request, call).await
+        }
+        Route::SetOwnStrategy(org) => strategy::set_own(org, request, call).await,
+        Route::OwnStrategyVersions(org) => strategy::own_versions(org, request, call).await,
+        Route::MemberStrategy { org, member } => strategy::member(org, member, request, call).await,
 
         Route::Analytics { org, view } => match view {
             View::Engagement => analytics::engagement(org, request, call).await,

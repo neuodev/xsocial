@@ -4,7 +4,7 @@ import { type FormEvent, useState } from "react";
 
 import { api, attempt, type Tag } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
-import { Card } from "@/components/settings/card";
+import { Block, Group, Row } from "@/components/settings/card";
 import { type Loaded, useCommand } from "@/hooks/command";
 
 // The longest tag name the app takes (MAX_NAME_CHARS in src-tauri/src/models/tags.rs): it shows
@@ -12,60 +12,74 @@ import { type Loaded, useCommand } from "@/hooks/command";
 const MAX_NAME = 40;
 
 // The user's tags, each a name and what it means, which Xsocial attaches to every new post and
-// comment its description fits, with its suggestion. Each can be edited or removed (which takes
-// it off every activity), and a new one added below them.
+// comment its description fits, with its suggestion. Each is a row of the group, edited (a block
+// in its place) or removed (which takes it off every activity) from its buttons; a new one is
+// added in the last block.
 //
 //   Tags
-//   Job post   A lead's company hiring, or a job they share.      ✎ 🗑
-//   Funding    A round raised by the lead's company.              ✎ 🗑
-//   [Name      ] [What an activity must be about to get it      ] [Add]
+//   Xsocial tags every new post and comment with each tag whose description fits it. …
+//   ┌──────────────────────────────────────────────────────────────┐
+//   │ Job post                                               ✎ 🗑   │
+//   │ A lead's company hiring, or a job they share.                 │
+//   ├──────────────────────────────────────────────────────────────┤
+//   │ Add a tag                                                     │
+//   │ [Name, e.g. Job post                                        ] │
+//   │ [What a post or comment must be about to get it             ] │
+//   │ (Add tag)                                                     │
+//   └──────────────────────────────────────────────────────────────┘
 export function Tags() {
 	const [tags] = useCommand(api.tags);
 	return (
-		<Card
+		<Group
 			title="Tags"
 			help="Xsocial tags every new post and comment with each tag whose description fits it. Describe a tag as a test: what is in, and what is not."
 		>
 			<TagList tags={tags} />
 			<AddTag />
-		</Card>
+		</Group>
 	);
 }
 
 function TagList({ tags }: { tags: Loaded<Tag[]> }) {
-	if (tags.state === "loading")
-		return <Skeleton className="h-16 w-full" label="Loading the tags" />;
-	if (tags.state === "failed") return <Unavailable what="the tags" />;
+	if (tags.state === "loading") {
+		return (
+			<Block>
+				<Skeleton className="h-16 w-full" label="Loading the tags" />
+			</Block>
+		);
+	}
+	if (tags.state === "failed") {
+		return (
+			<Block>
+				<Unavailable what="the tags" />
+			</Block>
+		);
+	}
 	if (tags.data.length === 0) {
 		return (
-			<p className="text-body-sm text-mute">
-				No tags yet. Add one, e.g. "Job post": a lead's company hiring, or a job they share.
-			</p>
+			<Block>
+				<p className="text-body-sm text-mute">
+					No tags yet. Add one, e.g. "Job post": a lead's company hiring, or a job they share.
+				</p>
+			</Block>
 		);
 	}
 	return (
-		<ul className="flex flex-col gap-2">
+		<>
 			{tags.data.map((tag) => (
 				<TagItem key={tag.id} tag={tag} />
 			))}
-		</ul>
+		</>
 	);
 }
 
-// A tag as its name and description with edit and delete buttons, or, while editing, its form.
+// A tag as a row, its name and description, with edit and delete buttons; while editing, its
+// form, as a block in its place.
 function TagItem({ tag }: { tag: Tag }) {
 	const [editing, setEditing] = useState(false);
 	if (editing) return <EditTag tag={tag} onDone={() => setEditing(false)} />;
 	return (
-		<li className="flex items-start gap-3">
-			<div className="min-w-0 flex-1">
-				<p dir="auto" className="text-label-sm text-ink">
-					{tag.name}
-				</p>
-				<p dir="auto" className="text-body-sm text-mute">
-					{tag.description}
-				</p>
-			</div>
+		<Row label={tag.name} help={tag.description}>
 			<IconButton
 				label={`Edit ${tag.name}`}
 				icon={<Pencil aria-hidden="true" className="size-4" />}
@@ -77,7 +91,7 @@ function TagItem({ tag }: { tag: Tag }) {
 				icon={<Trash2 aria-hidden="true" className="size-4" />}
 				onClick={() => attempt(() => api.removeTag(tag.id))}
 			/>
-		</li>
+		</Row>
 	);
 }
 
@@ -91,7 +105,7 @@ function EditTag({ tag, onDone }: { tag: Tag; onDone: () => void }) {
 	}
 
 	return (
-		<li>
+		<Block label={`Edit ${tag.name}`}>
 			<form onSubmit={save} className="flex flex-col gap-2">
 				<TagFields
 					name={name}
@@ -108,7 +122,7 @@ function EditTag({ tag, onDone }: { tag: Tag; onDone: () => void }) {
 					</Button>
 				</div>
 			</form>
-		</li>
+		</Block>
 	);
 }
 
@@ -124,19 +138,21 @@ function AddTag() {
 	}
 
 	return (
-		<form onSubmit={add} className="flex flex-col gap-2 border-hairline border-t pt-3">
-			<TagFields
-				name={name}
-				description={description}
-				onName={setName}
-				onDescription={setDescription}
-			/>
-			<div>
-				<Button variant="ghost" type="submit" disabled={!complete(name, description)}>
-					Add tag
-				</Button>
-			</div>
-		</form>
+		<Block label="Add a tag">
+			<form onSubmit={add} className="flex flex-col gap-2">
+				<TagFields
+					name={name}
+					description={description}
+					onName={setName}
+					onDescription={setDescription}
+				/>
+				<div>
+					<Button variant="ghost" type="submit" disabled={!complete(name, description)}>
+						Add tag
+					</Button>
+				</div>
+			</form>
+		</Block>
 	);
 }
 

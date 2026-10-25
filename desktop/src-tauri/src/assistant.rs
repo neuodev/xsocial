@@ -14,15 +14,17 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::Value;
+use xsocial_core::ideas::Idea;
+use xsocial_core::publications::Publication;
 
 use crate::account::Account;
 use crate::agent::{self, Event, Reading, Session, Turn};
 use crate::images::Picture;
 use crate::knowledge::Knowledge;
-use crate::models::messages::{Role, ToolStatus};
+use crate::models::messages::{Attachment, Role, ToolStatus};
 use crate::prompt::{Section, compose, section};
 use crate::remote::Remote;
-use crate::remote::chats::Said;
+use crate::remote::chats::{Ended, Said};
 use crate::state::Notify;
 
 section! {
@@ -32,9 +34,9 @@ section! {
             the user cares about on LinkedIn, their leads: twice a day it collects their new
             posts and comments, and for each one proposes how to engage (a reaction, a repost,
             three comments or replies). The user reviews each activity, chooses what to send,
-            which it schedules and publishes, or engages by hand, which it records. You help the
-            user with all of it, and you act
-            through the xsocial tools, which see and do everything the app can.
+            which it schedules and publishes, or engages by hand, which it records. The org also
+            writes and publishes its own posts with it, and reads how they do. You help the
+            user with all of it, and you act through the xsocial tools, which see and do everything the app can.
         ",
     }
 }
@@ -93,6 +95,114 @@ section! {
     }
 }
 
+// How the agent writes anything for the org or the user (docs/strategy.md, §7): from the brief
+// of its task, checked before it is called done. The brief is read through the tools rather than
+// put in this prompt, as one chat writes for several tasks.
+section! {
+    struct Writing {
+        title: "Writing for the org or the user",
+        body: "
+            Everything you write for the org or the user (a post, a comment, a reply, a revised
+            proposal's choices) follows the org's strategy, and the user's own on top of it.
+            Before writing one, read get_brief for its task (org-post, member-post, comment,
+            reply) and follow it: state no fact about the org or the user it does not give, or
+            their material does not show. Check the text with check_text and fix every finding
+            before you call it done. Where the user asks for something the strategy rules out,
+            write it within the strategy and say what you kept to and why. Change a strategy
+            only when the user asks: update_strategy (the org's, admins only), or
+            update_member_strategy (their own); read it first (get_strategy,
+            get_member_strategy), and change only the part they named.
+        ",
+    }
+}
+
+// The org's posts (docs/content.md, §5), on its own pages and its members' accounts (employee
+// advocacy): what the agent may do unasked (draft) and only when asked (send, delete), whose
+// voice a post is written in, where a post comes from, and how it
+// reads how posts did. How it writes is the strategy's (`Writing`, above; docs/strategy.md):
+// this section adds only what is particular to posts, the strategy's pillars, design system,
+// goals and cadence (§4.3, §4.6), and its learning, never silent (§11).
+section! {
+    struct Content {
+        title: "The org's posts",
+        body: "
+            The org posts through Publora, on the channels connected to it (list_channels): its
+            own pages, and its members' own accounts, where each posts as themselves for the org
+            (employee advocacy). It draws on ideas of what to write about (list_ideas, get_idea),
+            refs saved to learn from (list_refs, read_ref), the library's images, videos and
+            documents (list_assets, view_asset); its publications are drafts, scheduled and
+            published (list_publications, get_publication).
+            - Unasked, only draft: draft_publication, update_publication. Never schedule, publish,
+              unschedule or delete a publication (schedule_publication, publish_now,
+              unschedule_publication, delete_publication) unless the user asks for it in this
+              chat.
+            - Write a post as \"Writing for the org or the user\" says, in the voice of whose
+              name it goes out under: org-post on the org's pages (as we); member-post on a
+              member's account (as I, that member). A channel doesn't say whose it is: tell by
+              its name against the org's members (list_org_members), and ask when you can't. On
+              the user's own account, read get_brief; on another member's, read their strategy
+              too (get_member_strategy, with their id), write in their voice, state only their
+              facts, and say whose voice you wrote in. A post going out under several names is
+              one publication per voice. Before you call a draft done, fix every finding of
+              check_text and every problem of check_publication (the platforms' limits).
+            - Draft from the strategy: a pillar it posts about (keeping the mix near the pillars'
+              shares) and its examples; and from what the org has, saying so: the idea (its
+              ideaId), the refs you learned from (refIds), the leads' recent activity
+              (get_activity), saving one worth keeping as a ref when the user agrees (add_refs).
+              Learn from refs; never copy their words, and never post another's image.
+            - Asked to capture (save, keep) a LinkedIn post from a page the user sent, read it
+              with the page tools and save it whole as add_refs' `posts` says: its URN, link,
+              author, text, every picture and counts. The app copies its pictures into the
+              library; tell the user which, if any, it could not.
+            - For a post's images, pick from the library, following the strategy's design
+              system, and look at each first; give each one its alt text (update_asset). Never
+              claim to make an image.
+            - To say how the org's posts do, or to suggest what and when to post, read
+              get_content_insights (a period; the last 30 days by default) and, for one post,
+              get_publication_metrics, beside the strategy's goals and its cadence per channel
+              (get_strategy). State only figures they give, saying on how many posts a sign
+              rests; where they have none (no best time yet, a platform Publora doesn't measure,
+              a plan without analytics), say so.
+            - When the figures, or how the user edits your drafts, suggest a change to the
+              strategy (a pillar that draws nothing, a format that does best), propose it, and
+              change the strategy only once they accept.
+        ",
+    }
+}
+
+// How the agent sets a strategy up with the user (docs/strategy.md, §10): an interview, one part
+// at a time, from what the app already holds, each part saved only once the user confirms it, so
+// stopping halfway keeps what was agreed and nothing they did not see.
+section! {
+    struct Setup {
+        title: "Setting up a strategy",
+        body: "
+            When the user asks to set up a strategy or fill one in (\"set up our strategy\",
+            \"help me with my voice\"), interview them for it, one part at a time:
+            - First read what there is: the strategy (get_strategy, or get_member_strategy for
+              their own), what the app knows about them (get_knowledge, and their folders), the
+              org's refs (list_refs, read_ref) and its published posts (list_publications). With
+              no website among them, ask for the org's, save it as a ref (add_refs) once they
+              agree, and read it. Their LinkedIn profile only through research_profile, billed
+              to them, so only if they say so.
+            - Then go through its parts in order. The org's: positioning, audiences, messaging,
+              pillars, voice, style, examples, goals and channels. The user's own: role and
+              expertise, facts, goals, the org's pillars they post about and their own, voice,
+              style, examples, instructions. Pass over a part already filled unless they want
+              to change it.
+            - For each part, propose it from what you read, saying where each thing came from,
+              and ask one or two short questions about what you cannot tell (a proof point, a
+              pillar's share, a word they never use). Never make up a fact, a number or a
+              proof: ask for it.
+            - Save the part once they confirm it, alone (update_strategy for the org's, admins
+              only; update_member_strategy for their own), say it is saved, and go on to the
+              next. They may stop at any part: what was saved stays.
+            - At the end, show what a writer now reads (get_brief, for one task) and name the
+              parts still empty.
+        ",
+    }
+}
+
 section! {
     struct Knowing {
         title: "What the app knows about the user",
@@ -139,11 +249,14 @@ section! {
 /// The agent's system prompt, then what it knows about the user (src/knowledge.rs: their
 /// instructions and their material).
 pub fn system(user: &[Box<dyn Section + '_>]) -> String {
-    let own: [&dyn Section; 7] = [
+    let own: [&dyn Section; 10] = [
         &Identity {},
         &Work {},
         &Notes {},
         &Revising {},
+        &Writing {},
+        &Content {},
+        &Setup {},
         &Knowing {},
         &Browsing {},
         &Output {},
@@ -196,21 +309,17 @@ impl Assistant {
         self.answering().contains(chat_id)
     }
 
-    /// Has Claude answer the chat's latest message, and the images sent with it, in the
-    /// background. `Err(Busy)` when it is still answering the one before.
-    pub fn answer(
-        self: &Arc<Self>,
-        chat_id: &str,
-        message: &str,
-        images: Vec<Picture>,
-    ) -> Result<(), Busy> {
+    /// Has Claude answer the chat's latest message (`asked`: its prompt, the images sent with it,
+    /// and whether files came with it to read) in the background. `Err(Busy)` when it is still
+    /// answering the one before.
+    pub fn answer(self: &Arc<Self>, chat_id: &str, asked: Asked) -> Result<(), Busy> {
         if !self.answering().insert(chat_id.to_string()) {
             return Err(Busy);
         }
         let assistant = self.clone();
-        let (chat_id, message) = (chat_id.to_string(), message.to_string());
+        let chat_id = chat_id.to_string();
         tauri::async_runtime::spawn(async move {
-            let reply = assistant.reply(&chat_id, &message, &images).await;
+            let reply = assistant.reply(&chat_id, &asked).await;
             let (role, text) = match &reply {
                 Ok(text) => (Role::Claude, text.clone()),
                 Err(error) => (Role::Error, error.clone()),
@@ -223,6 +332,8 @@ impl Assistant {
                     proposal: None,
                     page: None,
                     images: &[],
+                    files: &[],
+                    attachments: &[],
                 };
                 let _ = remote.say(&chat_id, &said).await;
             }
@@ -239,12 +350,7 @@ impl Assistant {
     // A session Claude Code no longer finds starts over in a new one, which does not remember
     // the messages before: chats begun before the app ran Claude in its knowledge folder kept
     // their sessions under the temporary folder, where Claude Code no longer looks.
-    async fn reply(
-        &self,
-        chat_id: &str,
-        message: &str,
-        images: &[Picture],
-    ) -> Result<String, String> {
+    async fn reply(&self, chat_id: &str, asked: &Asked) -> Result<String, String> {
         let remote = self.account.remote().map_err(|error| error.0)?;
         let shown = remote
             .chat(chat_id)
@@ -277,13 +383,15 @@ impl Assistant {
             session,
             engine,
             system: &system,
-            prompt: message,
-            images,
+            prompt: &asked.prompt,
+            images: &asked.pictures,
             mcp_config: &mcp_config,
+            // The tools that read, for what the user gave the agent to know them by, or for the
+            // files sent with this message (written in the knowledge folder, uploads.rs).
             reading: Reading {
                 workspace: self.knowledge.root(),
                 folders: &folders,
-                tools: !summary.is_empty(),
+                tools: !summary.is_empty() || asked.reads_files,
             },
         };
 
@@ -310,8 +418,8 @@ impl Assistant {
 
     // Runs one turn, each tool call showing in the chat as it starts and ends. Claude Code tells
     // of them as it streams, which `record` keeps on the API in their order, as they come, while
-    // the turn goes on. Claude Code names a call by its own id; `calls` holds the app's message
-    // for each, and what it was given.
+    // the turn goes on. Claude Code names a call by its own id; `calls` holds what the app keeps
+    // of each meanwhile (`Call`).
     async fn turn(
         &self,
         remote: &Remote,
@@ -326,7 +434,7 @@ impl Assistant {
             .await
         };
         let recording = async {
-            let mut calls: HashMap<String, (String, Value)> = HashMap::new();
+            let mut calls: HashMap<String, Call> = HashMap::new();
             while let Some(event) = events.recv().await {
                 self.record(remote, chat_id, &mut calls, event).await;
                 (self.changed)();
@@ -337,18 +445,25 @@ impl Assistant {
     }
 
     // Records a tool call starting, as a running tool message, or ending, as done or failed with
-    // the proposal it read or rewrote. A failure to record is skipped: the answer still comes.
+    // the proposal it read or rewrote and the post or idea it made or read, kept as it stands
+    // (the draft create_publication wrote, shown as its card). A failure to record is skipped:
+    // the answer still comes.
     async fn record(
         &self,
         remote: &Remote,
         chat_id: &str,
-        calls: &mut HashMap<String, (String, Value)>,
+        calls: &mut HashMap<String, Call>,
         event: Event,
     ) {
         match event {
             Event::ToolStarted { call, name, input } => {
                 if let Ok(message) = remote.call_tool(chat_id, &name, &input).await {
-                    calls.insert(call, (message.id, input));
+                    let kept = Call {
+                        message_id: message.id,
+                        name,
+                        input,
+                    };
+                    calls.insert(call, kept);
                 }
             }
             Event::ToolFinished {
@@ -356,18 +471,24 @@ impl Assistant {
                 failed,
                 output,
             } => {
-                let Some((message_id, input)) = calls.remove(&call) else {
+                let Some(call) = calls.remove(&call) else {
                     return;
                 };
-                let status = if failed {
-                    ToolStatus::Failed
+                // A failed call made nothing: its output is why it failed.
+                let (status, attachments) = if failed {
+                    (ToolStatus::Failed, Vec::new())
                 } else {
-                    ToolStatus::Done
+                    let made = attachment_of(&call.name, &output, crate::db::now());
+                    (ToolStatus::Done, made.into_iter().collect())
                 };
-                let proposal = proposal_of(&input, &output);
-                let _ = remote
-                    .end_tool(&message_id, status, &output, proposal.as_deref())
-                    .await;
+                let proposal = proposal_of(&call.input, &output);
+                let ended = Ended {
+                    status,
+                    output: &output,
+                    proposal: proposal.as_deref(),
+                    attachments: &attachments,
+                };
+                let _ = remote.end_tool(&call.message_id, &ended).await;
             }
             Event::Answered(_) => {}
         }
@@ -379,6 +500,59 @@ impl Assistant {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// What Claude is asked to answer: the prompt (the message's text, then what it carries, each a
+/// paragraph), the images sent with it, which it sees, and whether files came with it, which it
+/// gets the tools that read for.
+pub struct Asked {
+    pub prompt: String,
+    pub pictures: Vec<Picture>,
+    pub reads_files: bool,
+}
+
+/// A tool call while it runs: the app's message for it (to end it), the tool's name (without
+/// the server's `mcp__xsocial__`) and what it was given.
+struct Call {
+    message_id: String,
+    name: String,
+    input: Value,
+}
+
+/// The tools that answer with one post (a `Publication`), and those that answer with one idea:
+/// what each made or read, shown as its card under the call.
+const POST_TOOLS: [&str; 8] = [
+    "get_publication",
+    "draft_publication",
+    "update_publication",
+    "add_publication_medium",
+    "remove_publication_medium",
+    "schedule_publication",
+    "publish_now",
+    "unschedule_publication",
+];
+const IDEA_TOOLS: [&str; 4] = ["get_idea", "add_idea", "update_idea", "move_idea"];
+
+/// The post or idea a tool call made or read, as it stands at `now`, for the chat to show as its
+/// card: read from what the tool returned, by the tool. `None` for any other tool, and for an
+/// output that is not the one it answers with.
+///
+/// | tool                | output                              | attachment          |
+/// | ------------------- | ----------------------------------- | ------------------- |
+/// | `draft_publication` | `{"id": "g1", "status": "draft", …}` | publication `g1`    |
+/// | `add_idea`          | `{"id": "i1", "body": "…", …}`      | idea `i1`           |
+/// | `list_publications` | `{"publications": […], "next": …}`  | none: one card each would drown the chat |
+/// | `draft_publication` | "Not a channel of the org's"       | none: not a post    |
+pub fn attachment_of(name: &str, output: &str, now: i64) -> Option<Attachment> {
+    if POST_TOOLS.contains(&name) {
+        let post: Publication = serde_json::from_str(output).ok()?;
+        return Some(Attachment::publication(&post, now));
+    }
+    if IDEA_TOOLS.contains(&name) {
+        let idea: Idea = serde_json::from_str(output).ok()?;
+        return Some(Attachment::idea(&idea, now));
+    }
+    None
 }
 
 /// The one proposal a tool call was about, for the chat to show as its card: the proposal it was
@@ -424,6 +598,44 @@ mod tests {
         assert!(text.contains("Never schedule or publish an engagement"));
     }
 
+    // Whatever it writes, the agent reads its task's brief first and checks the text after.
+    #[test]
+    fn the_system_prompt_writes_from_the_brief() {
+        let text = system(&[]);
+
+        assert!(text.contains("\n\n# Writing for the org or the user\n\n"));
+        assert!(text.contains("read get_brief") && text.contains("check_text"));
+    }
+
+    // The org's posts, on its pages and its members' accounts: unasked, the agent only drafts, in
+    // the voice of whose name a post goes out under (another member's from their strategy),
+    // checked by the strategy and the platforms; it states only the figures insights and
+    // metrics give, and proposes a change to the strategy rather than making it.
+    #[test]
+    fn the_system_prompt_only_drafts_posts_unasked_from_the_strategy() {
+        let text = system(&[]);
+
+        assert!(text.contains("\n\n# The org's posts\n\n"));
+        assert!(text.contains("employee advocacy"));
+        assert!(text.contains("Unasked, only draft"));
+        assert!(text.contains("org-post") && text.contains("member-post"));
+        assert!(text.contains("get_member_strategy, with their id"));
+        assert!(text.contains("check_text") && text.contains("check_publication"));
+        assert!(text.contains("State only figures they give"));
+        assert!(text.contains("change the strategy only once they accept"));
+    }
+
+    // Asked to set a strategy up, the agent interviews the user a part at a time, saving each
+    // part only once they confirm it.
+    #[test]
+    fn the_system_prompt_sets_a_strategy_up_one_confirmed_part_at_a_time() {
+        let text = system(&[]);
+
+        assert!(text.contains("\n\n# Setting up a strategy\n\n"));
+        assert!(text.contains("one part at a time"));
+        assert!(text.contains("Save the part once they confirm it"));
+    }
+
     #[test]
     fn finds_the_one_proposal_a_tool_call_was_about() {
         let given = serde_json::json!({ "proposalId": "p1", "text": "Hi", "now": false });
@@ -437,6 +649,34 @@ mod tests {
         );
         assert_eq!(proposal_of(&listed, r#"{"proposals":[]}"#), None);
         assert_eq!(proposal_of(&serde_json::json!({}), "no proposal"), None);
+    }
+
+    // The idea add_idea made is kept as it stands, for its card; a list, or an error in place of
+    // the idea, is not.
+    #[test]
+    fn keeps_the_one_post_or_idea_a_tool_made_or_read() {
+        let idea = Idea {
+            id: "i1".to_string(),
+            group_id: "g".to_string(),
+            position: 0,
+            body: "# Why we hire slowly".to_string(),
+            created_by: "jane".to_string(),
+            tags: Vec::new(),
+            ref_ids: Vec::new(),
+            created_at: 0,
+            updated_at: 0,
+        };
+        let added = serde_json::to_string(&idea).unwrap();
+
+        assert_eq!(
+            attachment_of("add_idea", &added, 7),
+            Some(Attachment::idea(&idea, 7))
+        );
+        assert_eq!(
+            attachment_of("list_ideas", r#"{"ideas":[],"next":null}"#, 7),
+            None
+        );
+        assert_eq!(attachment_of("draft_publication", "Not a channel", 7), None);
     }
 
     #[test]

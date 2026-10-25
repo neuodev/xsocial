@@ -16,7 +16,7 @@ import { Tooltip } from "@/tooltip";
 // states, so hover stays within its ink-and-grey ladder: the ink lightens a step, the white
 // takes the faintest grey wash. A disabled button does not react.
 const button = cva(
-	"h-8 cursor-pointer rounded-full px-4 text-button-md transition-colors disabled:cursor-default has-[>svg:first-child]:ps-3 has-[>svg:last-child]:pe-3",
+	"h-8 cursor-pointer rounded-full px-4 text-button-md transition-colors disabled:cursor-default has-[>svg:first-child]:ps-3 has-[>[data-lead]:first-child]:ps-3 has-[>svg:last-child]:pe-3",
 	{
 		variants: {
 			variant: {
@@ -30,19 +30,23 @@ const button = cva(
 
 type Props = ButtonHTMLAttributes<HTMLButtonElement> & {
 	variant: NonNullable<VariantProps<typeof button>["variant"]>;
-	// Waiting on what it sent (a sign-in, a save): it spins before its label and takes no
-	// second press until the answer is back.
+	// Waiting on what it sent (a sign-in, a save): it spins before its label, in its icon's
+	// place, and takes no second press until the answer is back.
 	busy?: boolean;
+	// The icon before its label, drawn at 16px: a screen's primary action has one ("⇪ Publish").
+	icon?: ReactNode;
 };
 
 // A button that only submits a form when asked to (`type="submit"`).
 //
 //   (Sign in)   →   (◌ Sign in)   while `busy`
+//   (⇪ Publish) →   (◌ Publish)   while `busy`
 export function Button({
 	variant,
 	className,
 	type = "button",
 	busy = false,
+	icon,
 	disabled,
 	children,
 	...props
@@ -55,18 +59,31 @@ export function Button({
 			className={button({ variant, className })}
 			{...props}
 		>
-			<Spinner busy={busy} />
+			<Lead busy={busy} icon={icon} />
 			{children}
 		</button>
 	);
 }
 
-// Inline before the label, on its baseline, so it needs nothing of the button's own layout; as
-// the first child, it takes the icon's narrower side padding (`button`).
-function Spinner({ busy }: { busy: boolean }) {
-	if (!busy) return null;
+// What goes before the label: the spinner while busy, else the icon, if any. Inline, on the
+// label's baseline, so it needs nothing of the button's own layout; as the first child (the
+// spinner an svg, the icon's box marked `data-lead`), it takes the icon's narrower side padding
+// (`button`).
+function Lead({ busy, icon }: { busy: boolean; icon: ReactNode }) {
+	if (busy) {
+		return (
+			<LoaderCircle aria-hidden="true" className="me-1.5 inline size-4 animate-spin align-[-3px]" />
+		);
+	}
+	if (icon === undefined) return null;
 	return (
-		<LoaderCircle aria-hidden="true" className="me-1.5 inline size-4 animate-spin align-[-3px]" />
+		<span
+			aria-hidden="true"
+			data-lead=""
+			className="me-1.5 inline-flex size-4 align-[-3px] [&>svg]:size-4"
+		>
+			{icon}
+		</span>
 	);
 }
 
@@ -78,6 +95,7 @@ type IconProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "typ
 	hint?: string;
 	icon: ReactNode;
 	tone?: NonNullable<VariantProps<typeof iconButton>["tone"]>;
+	size?: NonNullable<VariantProps<typeof iconButton>["size"]>;
 };
 
 // The icon button's classes (see `IconButton`). How it stands out is its tone. Every tone draws
@@ -88,30 +106,36 @@ type IconProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "typ
 // | --------- | --------------------------------------- | ------------------------------------- |
 // | `ghost`   | the icon alone, a wash on hover         | a lone secondary action               |
 // | `outline` | a hairline circle                       | the quiet actions in a row of buttons |
-// | `primary` | the ink circle, as the primary button   | the one main action                   |
 // | `accent`  | ringed in the accent blue               | what is suggested or already done     |
 //
-// DESIGN.md keeps the accent blue for what is active.
-const iconButton = cva(
-	"flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border transition-colors [&_svg]:size-4 aria-disabled:cursor-default aria-disabled:opacity-50",
+// DESIGN.md keeps the accent blue for what is active. It has no primary tone: a screen's primary
+// action is always the labelled primary `Button`, its icon before its label (AGENTS.md).
+//
+// Its size is `md`, a 32px circle around a 16px icon, beside buttons and pills; or `sm`, a 24px
+// circle around a 14px icon, beside small text, such as on a card.
+export const iconButton = cva(
+	"flex shrink-0 cursor-pointer items-center justify-center rounded-full border transition-colors aria-disabled:cursor-default aria-disabled:opacity-50",
 	{
 		variants: {
+			size: {
+				md: "size-8 [&_svg]:size-4",
+				sm: "size-6 [&_svg]:size-3.5",
+			},
 			tone: {
 				ghost:
 					"border-transparent text-mute hover:not-aria-disabled:bg-hairline-soft hover:not-aria-disabled:text-ink",
 				outline:
 					"border-hairline text-mute hover:not-aria-disabled:bg-hairline-soft hover:not-aria-disabled:text-ink",
-				primary: "border-primary bg-primary text-on-primary hover:not-aria-disabled:bg-primary/85",
 				accent: "border-link text-link hover:not-aria-disabled:bg-link-soft",
 			},
 		},
-		defaultVariants: { tone: "ghost" },
+		defaultVariants: { size: "md", tone: "ghost" },
 	},
 );
 
-// DESIGN.md's circular icon button: a 32px circle around a 16px icon, whatever size the icon
-// was drawn at, for an action that an icon names clearly, such as opening a post on LinkedIn.
-// Hovering or focusing it shows a tooltip with its label and hint.
+// DESIGN.md's circular icon button: a 32px circle around a 16px icon (24px around 14px at `sm`),
+// whatever size the icon was drawn at, for an action that an icon names clearly, such as opening
+// a post on LinkedIn. Hovering or focusing it shows a tooltip with its label and hint.
 //
 // A disabled one fades and ignores clicks, but is marked `aria-disabled` rather than `disabled`:
 // a disabled button gets no hover, and its tooltip ("Reposted 2 hr ago") is still worth reading.
@@ -120,6 +144,7 @@ export function IconButton({
 	hint,
 	icon,
 	tone,
+	size,
 	disabled = false,
 	onClick,
 	className,
@@ -131,7 +156,7 @@ export function IconButton({
 				type="button"
 				aria-label={label}
 				aria-disabled={disabled}
-				className={iconButton({ tone, className })}
+				className={iconButton({ tone, size, className })}
 				onClick={(event) => {
 					if (!disabled) onClick?.(event);
 				}}
@@ -140,5 +165,22 @@ export function IconButton({
 				{icon}
 			</button>
 		</Tooltip>
+	);
+}
+
+// One of a few icon buttons switching between views of the same thing (Write and Preview, List
+// and Calendar), filled while its view is the one shown; each named in its tooltip.
+//
+//   (✎) (👁)        ← Write shown
+export function ModeButton({
+	active,
+	...props
+}: Omit<IconProps, "aria-pressed" | "className"> & { active: boolean }) {
+	return (
+		<IconButton
+			aria-pressed={active}
+			className="aria-pressed:bg-hairline aria-pressed:text-ink"
+			{...props}
+		/>
 	);
 }

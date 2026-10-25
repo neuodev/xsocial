@@ -33,3 +33,20 @@ export type EngagementSource = (typeof ENGAGEMENT_SOURCES)[number];
 // src-tauri/src/models/schedules.rs.
 export const SCHEDULE_STATUSES = ["scheduled", "sending", "done", "failed", "cancelled"] as const;
 export type ScheduleStatus = (typeof SCHEDULE_STATUSES)[number];
+
+// The platforms a channel can be on, by the names Publora's ids start with: X is `twitter`.
+// Mirrors `Platform` in packages/core/src/channels.rs.
+export const PLATFORMS = [
+	"linkedin",
+	"twitter",
+	"threads",
+	"bluesky",
+	"mastodon",
+	"instagram",
+	"facebook",
+	"tiktok",
+	"youtube",
+	"pinterest",
+	"telegram",
+] as const;
+export type Platform = (typeof PLATFORMS)[number];

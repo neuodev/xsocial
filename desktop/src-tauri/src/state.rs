@@ -1,7 +1,16 @@
 //! Everything the app can be asked to do, in one place: the window's commands (`commands.rs`)
 //! and the MCP server's tools (`mcp.rs`) are both thin wrappers over these methods, so a lead
 //! added from Claude and one added in the window go through the same code, and either way the
-//! window is told to refresh.
+//! window is told to refresh. The content's actions (ideas, their groups, content tags) are on
+//! `AppState` too, in a module of their own (state/content.rs).
+
+pub mod assets;
+pub mod content;
+pub mod metrics;
+pub mod publications;
+pub mod references;
+pub mod refs;
+pub mod strategy;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -18,7 +27,7 @@ use crate::account::{Account, Signed, Standing};
 use crate::analytics;
 use crate::analytics::costs::{self, Costs};
 use crate::apify::Apify;
-use crate::assistant::{Assistant, Busy};
+use crate::assistant::{Asked, Assistant, Busy};
 use crate::backup::{self, Backup};
 use crate::budget::{self, ResearchDay, RunSpend};
 use crate::cloud::{Invitation, Invited, Made, Member, Role as OrgRole, Session};
@@ -39,12 +48,13 @@ use crate::models::engagements::{
 };
 use crate::models::leads::{Lead, Seen, canonical_url};
 use crate::remote::analytics::LeadDay;
+use crate::uploads::{self, FileToSend, SentFile};
 // The entries of a pasted list of profiles, split as the API splits them (packages/core).
+use crate::models::images::Attached;
 use crate::models::links::Link;
-use crate::models::messages::{Message, PageRef, Role};
+use crate::models::messages::{Attachment, AttachmentRef, Message, PageRef, Role};
 use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Status as ProposalStatus, Suggestion};
-use crate::models::refs::{Post, Ref};
 use crate::models::researches::Research;
 use crate::models::responses::{Content as ResponseContent, Person, Response};
 use crate::models::runs::{Run, Status as RunStatus};
@@ -66,6 +76,8 @@ use crate::updates::{self, Update, Updates};
 use crate::writer::Writer;
 use crate::{channel, schedule};
 use crate::{priority, profile};
+use xsocial_core::channels::Channel;
+use xsocial_core::messages::{AttachmentKind, MAX_ATTACHMENTS};
 use xsocial_core::publora::Connection;
 
 /// Tells the window to fetch again, after anything it shows has changed.
@@ -103,6 +115,10 @@ pub struct AppState {
     moving: Option<Moving>,
     /// The leads on the list as `list_leads` and `count_leads` last read them from the API.
     listing: Mutex<Option<Arc<Listing>>>,
+    /// The org's latest posts as "@" last read them, to find posts in as one types
+    /// (state/references.rs). An async lock, held while they are read, so searches typed in
+    /// quick succession wait for one read rather than each making its own.
+    recent_posts: tokio::sync::Mutex<Option<Arc<references::RecentPosts>>>,
 }
 
 /// The leads on the org's list, and their places in the order a run checks them, as read from
@@ -271,6 +287,9 @@ pub struct Status {
     /// The LinkedIn connection comments are published as, its id in Publora
     /// ("linkedin-Tz9W5i6ZYG"); null until the user chooses one, comments waiting until then.
     pub publora_platform: Option<String>,
+    /// Whether the org develops with the mocked Publora (api/src/mock.rs), which answers in
+    /// Publora's place; null in a copy that doesn't offer it (channel.rs, `offers_mocks`).
+    pub mock_publora: Option<bool>,
     /// Whether the app makes things on LinkedIn through Publora (the queue, "Post now"); off,
     /// the user reacts, reposts and comments by hand, and scheduling is refused.
     pub scheduling: bool,
@@ -358,10 +377,16 @@ pub struct Writing {
     pub text: String,
     /// The proposal they asked to revise, given to the agent in full.
     pub proposal_id: Option<String>,
+    /// The ideas and publications they referenced (`@[Why we hire slowly](idea:i1)` in the
+    /// text), each read as it stands now and kept with the message as its snapshot, given to the
+    /// agent in full; at most [`MAX_ATTACHMENTS`].
+    pub attachments: Vec<AttachmentRef>,
     /// The page open in Chrome, sent by the extension's panel for "@page" (src/page.rs).
     pub page: Option<Page>,
     /// The images they sent, as they arrived (src/images.rs, `receive`).
     pub images: Vec<Sent>,
+    /// The files they sent, in the order the text names them (`file:0`, src/uploads.rs).
+    pub files: Vec<FileToSend>,
 }
 
 /// An image sent with a chat message, with its bytes, for the chat to show.
@@ -625,6 +650,7 @@ impl AppState {
             account,
             moving: None,
             listing: Mutex::new(None),
+            recent_posts: tokio::sync::Mutex::new(None),
         }
     }
 
@@ -1169,6 +1195,7 @@ impl AppState {
             default_owner_id: org.default_owner_id,
             publora_key_hint: org.secrets.publora_key,
             publora_platform: member.publora_platform,
+            mock_publora: channel::CURRENT.offers_mocks().then_some(org.mock_publora),
             writing: remote.count_proposals(ProposalStatus::Writing).await?,
             failed_writing: remote.count_proposals(ProposalStatus::Failed).await?,
             queued: remote
@@ -1377,6 +1404,20 @@ impl AppState {
             .await
     }
 
+    /// Turns the mocked Publora on or off for the org (admins only), for developing: on, the API
+    /// answers in Publora's place, and nothing reaches Publora or LinkedIn. A switch forgets each
+    /// member's chosen LinkedIn account, which was the other Publora's. Refused by a copy that
+    /// doesn't offer it, and by an API that doesn't allow it (the deployed one).
+    pub async fn set_mock_publora(&self, enabled: bool) -> Result<(), Error> {
+        if !channel::CURRENT.offers_mocks() {
+            return Err(Error(
+                "A mocked Publora is for the dev build only.".to_string(),
+            ));
+        }
+        self.change_org_settings(json!({ "mockPublora": enabled }))
+            .await
+    }
+
     /// Names the member the org's new leads go to, whoever adds them (admins only); `None` gives
     /// each new lead to whoever adds it.
     pub async fn set_default_owner(&self, owner: Option<&str>) -> Result<(), Error> {
@@ -1513,6 +1554,13 @@ impl AppState {
     /// comments. Asks Publora, so it needs the key saved first.
     pub async fn publora_connections(&self) -> Result<Vec<Connection>, Error> {
         self.account.remote()?.publora_connections().await
+    }
+
+    /// The org's channels: the accounts connected to its Publora on every platform we publish
+    /// to, which its publications go out on (docs/content.md, §4.4). Asks Publora each time,
+    /// so it needs the org's key saved first.
+    pub async fn channels(&self) -> Result<Vec<Channel>, Error> {
+        self.account.remote()?.channels().await
     }
 
     /// Chooses the LinkedIn account to comment as, by its id in Publora ("linkedin-Tz9W5i6ZYG"),
@@ -2003,61 +2051,6 @@ impl AppState {
         self.account.remote()?.views(since).await
     }
 
-    /// Saves a post a LinkedIn page shows as one of the org's refs, a reference for the members'
-    /// own posts, from any author; one saved already is brought up to date with what the page
-    /// shows now. Its words are trimmed, and a blank one is none. Refused, with why, for a URN
-    /// that is not a LinkedIn post's and a time not rounded to a positive unit.
-    ///
-    /// `urn:li:activity:7517177661505503232` → saved; `7517177661505503232` → refused
-    pub async fn save_ref(&self, post: Post) -> Result<Ref, Error> {
-        if let Some(problem) = post.problem() {
-            return Err(Error(problem));
-        }
-        let saved = self.account.remote()?.save_ref(&post.tidy()).await?;
-        (self.notify)();
-        Ok(saved)
-    }
-
-    /// Every ref, the latest saved first.
-    pub async fn refs(&self) -> Result<Vec<Ref>, Error> {
-        self.account.remote()?.refs().await
-    }
-
-    /// The refs among the posts a page shows, by their URNs, in the page's order; none for posts
-    /// never saved. What the extension's panel marks "Saved".
-    pub async fn refs_among(&self, urns: &[String]) -> Result<Vec<Ref>, Error> {
-        let mut found = self.account.remote()?.refs_among(urns).await?;
-        found.sort_by_key(|saved| urns.iter().position(|urn| *urn == saved.post.urn));
-        Ok(found)
-    }
-
-    /// Writes the user's note on a ref, by its id: why they saved it, what to take from it. The
-    /// note is trimmed; a blank one, or none, takes it off. Refused, with why, for an unknown id.
-    ///
-    /// `" Open with a question. "` → "Open with a question."; `"  "` → no note
-    pub async fn set_ref_note(&self, id: &str, note: Option<String>) -> Result<Ref, Error> {
-        let note = xsocial_core::refs::filled(note);
-        let Some(noted) = self
-            .account
-            .remote()?
-            .set_ref_note(id, note.as_deref())
-            .await?
-        else {
-            return Err(Error("no such ref".to_string()));
-        };
-        (self.notify)();
-        Ok(noted)
-    }
-
-    /// Forgets a ref, by its id; false when there was none.
-    pub async fn remove_ref(&self, id: &str) -> Result<bool, Error> {
-        let removed = self.account.remote()?.remove_ref(id).await?;
-        if removed {
-            (self.notify)();
-        }
-        Ok(removed)
-    }
-
     /// Deletes an engagement recorded by mistake, e.g. one the user says they never made; its
     /// proposal reads what is left, and keeps its status. Refused, with why, for an unknown id,
     /// and for one the app made through Publora, which is on LinkedIn for sure.
@@ -2314,9 +2307,12 @@ impl AppState {
     /// the proposal, the activity it answers and the lead's notes. With a page (the extension's
     /// panel sends the one open in Chrome), the page is kept and the agent told it can read it
     /// ([`Self::page`]). With images, they are kept with the message, for the chat to show, and
-    /// the agent sees them. Refused while the agent is still answering the message before, and
-    /// for images Claude cannot take (src/images.rs, `receive`), before anything is kept.
+    /// the agent sees them and is told their ids, to save one as a ref ([`images_named`]).
+    /// Refused while the agent is still answering the message before, and for images Claude
+    /// cannot take (src/images.rs, `receive`), before anything is kept.
     pub async fn send(&self, chat_id: &str, writing: Writing) -> Result<Message, Error> {
+        // Refused before anything is kept: a blank message, an unknown chat, or one the agent is
+        // still answering.
         if writing.text.trim().is_empty() {
             return Err(Error("write something to send".to_string()));
         }
@@ -2327,10 +2323,24 @@ impl AppState {
         if self.assistant.is_answering(chat_id) {
             return Err(Busy.into());
         }
+        if writing.attachments.len() > MAX_ATTACHMENTS {
+            return Err(Error(format!(
+                "a message references at most {MAX_ATTACHMENTS} things"
+            )));
+        }
+        // The files' bytes, decoded to write where Claude reads them once the message is kept;
+        // more than 10, one over 10 MB or one named with a folder refuses it here.
+        let file_bytes = uploads::decoded(&writing.files).map_err(Error)?;
+
+        // What the message carries for the agent: the proposal it revises in full, each idea or
+        // publication it references as it stands now (kept with it), the images checked, and
+        // the page open in Chrome, kept for the page tools.
         let context = match writing.proposal_id.as_deref() {
             Some(id) => Some(self.proposal_context(id).await?),
             None => None,
         };
+        let attachments = self.snapshots(&writing.attachments).await?;
+        let about = attachments_context(&attachments)?;
         let pictures: Vec<Picture> = images::receive(writing.images).map_err(Error)?;
         // As the API keeps them: each in its type's usual name ("image/jpeg").
         let sent: Vec<Sent> = pictures
@@ -2351,24 +2361,74 @@ impl AppState {
             }
             None => (None, None),
         };
+
+        // The message kept, then the agent asked: its text, then what it carries, each a
+        // paragraph ("Save this as a ref" + "The images I sent… 1. a1 (image/png)").
         let said = Said {
             role: Role::User,
             text: &writing.text,
             proposal: writing.proposal_id.as_deref(),
             page: page.as_ref(),
             images: &sent,
+            files: &writing.files,
+            attachments: &attachments,
         };
         let message = remote.say(chat_id, &said).await?;
-        let prompt = [Some(message.text.clone()), context, mention]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        self.assistant
-            .answer(chat_id, &prompt, pictures)
-            .map_err(Error::from)?;
+        let named = images_named(&message.images);
+        let written = self.write_files(chat_id, &message, file_bytes)?;
+        let filed = uploads::files_named(&written);
+        let prompt = [
+            Some(message.text.clone()),
+            context,
+            about,
+            mention,
+            named,
+            filed,
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n\n");
+        // Claude gets the tools that read when there are files to read.
+        let asked = Asked {
+            prompt,
+            pictures,
+            reads_files: !written.is_empty(),
+        };
+        self.assistant.answer(chat_id, asked).map_err(Error::from)?;
         (self.notify)();
         Ok(message)
+    }
+
+    // Writes each file `message` came with where Claude reads it, in the knowledge folder under
+    // the chat and the message (uploads.rs, `path_of`), with `bytes` in the message's order:
+    // each file as the message lists it, and where it went. None for a message without files.
+    fn write_files(
+        &self,
+        chat_id: &str,
+        message: &Message,
+        bytes: Vec<Vec<u8>>,
+    ) -> Result<Vec<(SentFile, PathBuf)>, Error> {
+        message
+            .files
+            .iter()
+            .zip(bytes)
+            .map(|(file, bytes)| {
+                let path =
+                    uploads::path_of(self.knowledge.root(), chat_id, &message.id, &file.name);
+                let unkept = |error: std::io::Error| {
+                    Error(format!(
+                        "{} could not be kept for the agent: {error}",
+                        file.name
+                    ))
+                };
+                if let Some(folder) = path.parent() {
+                    std::fs::create_dir_all(folder).map_err(unkept)?;
+                }
+                std::fs::write(&path, bytes).map_err(unkept)?;
+                Ok((file.clone(), path))
+            })
+            .collect()
     }
 
     /// An image the user sent with a chat message, for the chat to show: its type and its bytes
@@ -2411,6 +2471,40 @@ impl AppState {
             "The proposal I mean (id {proposal_id}), with the activity it answers and my notes \
              about the lead:\n```json\n{json}\n```"
         ))
+    }
+
+    // Each idea or publication `wanted` as it stands now, in order, once each: the snapshots kept
+    // with the message. Referenced twice ("@Draft A … then @Draft A again") is read once.
+    // Refused, saying so, when any is gone.
+    async fn snapshots(&self, wanted: &[AttachmentRef]) -> Result<Vec<Attachment>, Error> {
+        let mut taken: Vec<Attachment> = Vec::with_capacity(wanted.len());
+        for (index, one) in wanted.iter().enumerate() {
+            if wanted[..index].contains(one) {
+                continue;
+            }
+            taken.push(self.snapshot(one).await?);
+        }
+        Ok(taken)
+    }
+
+    // The idea or publication `wanted` as it stands now: refused, saying so, for one that is gone.
+    async fn snapshot(&self, wanted: &AttachmentRef) -> Result<Attachment, Error> {
+        let remote = self.account.remote()?;
+        let now = db::now();
+        match wanted.kind {
+            AttachmentKind::Idea => {
+                let idea = remote.idea(&wanted.id).await?.ok_or_else(|| {
+                    Error("that idea is gone: open another, or write without it".to_string())
+                })?;
+                Ok(Attachment::idea(&idea, now))
+            }
+            AttachmentKind::Publication => {
+                let publication = remote.publication(&wanted.id).await?.ok_or_else(|| {
+                    Error("that post is gone: open another, or write without it".to_string())
+                })?;
+                Ok(Attachment::publication(&publication, now))
+            }
+        }
     }
 
     /// A page sent with a chat message, by the id the agent was told; refused when there is none,
@@ -2486,6 +2580,68 @@ fn days_ago_ms(days: u32) -> i64 {
     schedule::to_epoch_ms(first.and_time(NaiveTime::MIN)).unwrap_or(0)
 }
 
+/// What the agent is told of the ideas and publications a message references, after its text:
+/// one paragraph each, in order; nothing for none.
+fn attachments_context(attachments: &[Attachment]) -> Result<Option<String>, Error> {
+    if attachments.is_empty() {
+        return Ok(None);
+    }
+    let told = attachments
+        .iter()
+        .map(attachment_context)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Some(told.join("\n\n")))
+}
+
+/// What the agent is told of one thing a message references: a line naming it as the text does
+/// (`idea:i1`, in `@[Why we hire slowly](idea:i1)`), by the id it acts on it with
+/// (update_publication on a draft), and its snapshot as JSON, as it stood when sent.
+///
+/// | attachment          | told                                                                 |
+/// | ------------------- | -------------------------------------------------------------------- |
+/// | idea `i1`           | "The idea I referenced as idea:i1, as it stands now:" and its JSON   |
+/// | publication `g7`    | "The post I referenced as publication:g7, as it stands now:" and its JSON |
+fn attachment_context(attachment: &Attachment) -> Result<String, Error> {
+    let line = match attachment {
+        Attachment::Idea(idea) => {
+            format!(
+                "The idea I referenced as idea:{}, as it stands now:",
+                idea.id
+            )
+        }
+        Attachment::Publication(post) => format!(
+            "The post I referenced as publication:{}, as it stands now:",
+            post.id
+        ),
+    };
+    let json = serde_json::to_string_pretty(attachment)
+        .map_err(|error| Error(format!("could not describe what you referenced: {error}")))?;
+    Ok(format!("{line}\n```json\n{json}\n```"))
+}
+
+/// What the agent is told of the images sent with a message, after its text: their ids, in the
+/// order it sees them, for it to save one as a ref (add_refs, a file's `imageId`); nothing for
+/// none.
+///
+/// | images                     | told                                                         |
+/// | -------------------------- | ------------------------------------------------------------ |
+/// | none                       | nothing                                                      |
+/// | `a1` (PNG), `b2` (JPEG)    | "The images I sent with this message, in order, by id (…): 1. a1 (image/png); 2. b2 (image/jpeg)" |
+fn images_named(images: &[Attached]) -> Option<String> {
+    if images.is_empty() {
+        return None;
+    }
+    let listed: Vec<String> = (1..)
+        .zip(images)
+        .map(|(place, image)| format!("{place}. {} ({})", image.id, image.media_type))
+        .collect();
+    Some(format!(
+        "The images I sent with this message, in order, by id (to save one as a ref: add_refs, \
+         a file's `imageId`): {}",
+        listed.join("; ")
+    ))
+}
+
 #[cfg(test)]
 pub mod tests {
     use std::sync::Mutex;
@@ -2507,6 +2663,23 @@ pub mod tests {
     /// The same app with no one signed in.
     pub fn signed_out_app() -> AppState {
         app_of(account(None)).0
+    }
+
+    #[test]
+    fn tells_the_agent_the_ids_of_the_images_sent_in_order() {
+        let attached = |id: &str, media_type: &str| Attached {
+            id: id.to_string(),
+            media_type: media_type.to_string(),
+        };
+
+        assert_eq!(images_named(&[]), None);
+        let told =
+            images_named(&[attached("a1", "image/png"), attached("b2", "image/jpeg")]).unwrap();
+        assert!(
+            told.ends_with("1. a1 (image/png); 2. b2 (image/jpeg)"),
+            "{told}"
+        );
+        assert!(told.contains("add_refs"), "{told}");
     }
 
     /// An app signed in to the API every test shares (packages/testing) as jane, admin of an
@@ -3476,77 +3649,6 @@ pub mod tests {
         assert!(app.record_profile_views(&[unrounded]).await.is_err());
     }
 
-    // The user saves two posts of a company's page, the panel finds them among the page's posts
-    // in its order, the user notes one, clears the note, and removes it: the window is told of
-    // each change, the words come trimmed, and a URN that is no post's (an ad's) is refused.
-    #[tokio::test]
-    async fn saves_finds_and_removes_refs() {
-        use xsocial_core::refs::{Author, Counts, Posted};
-        let (app, refreshed) = cloud_app().await;
-        let post = |urn: &str| Post {
-            urn: urn.to_string(),
-            url: format!("https://www.linkedin.com/feed/update/{urn}/"),
-            author: Author {
-                name: Some(" Recruitera\n".to_string()),
-                url: None,
-                picture_url: None,
-                headline: Some("  ".to_string()),
-            },
-            context: None,
-            text: Some("Explore Recruitera today!".to_string()),
-            media: Vec::new(),
-            counts: Counts::default(),
-            posted: Some(Posted {
-                at: 1_792_000_000_000,
-                precision: 86_400_000,
-            }),
-            page_url: "https://www.linkedin.com/company/recruitera-ai/posts/".to_string(),
-        };
-        let before = *refreshed.lock().unwrap();
-
-        let first = app.save_ref(post("urn:li:activity:1")).await.unwrap();
-        let second = app.save_ref(post("urn:li:ugcPost:2")).await.unwrap();
-
-        assert_eq!(first.post.author.name.as_deref(), Some("Recruitera"));
-        assert_eq!(first.post.author.headline, None);
-        assert_eq!(app.refs().await.unwrap(), [second.clone(), first.clone()]);
-        let shown =
-            ["urn:li:activity:1", "urn:li:activity:9", "urn:li:ugcPost:2"].map(str::to_string);
-        assert_eq!(
-            app.refs_among(&shown).await.unwrap(),
-            [first.clone(), second]
-        );
-        let noted = app
-            .set_ref_note(&first.id, Some(" Open with a question. ".to_string()))
-            .await
-            .unwrap();
-        assert_eq!(noted.note.as_deref(), Some("Open with a question."));
-        let cleared = app
-            .set_ref_note(&first.id, Some("  ".to_string()))
-            .await
-            .unwrap();
-        assert_eq!(cleared.note, None);
-        assert!(
-            app.set_ref_note("nope", Some("Hi".to_string()))
-                .await
-                .is_err()
-        );
-        assert!(app.remove_ref(&first.id).await.unwrap());
-        assert!(!app.remove_ref(&first.id).await.unwrap());
-        assert_eq!(*refreshed.lock().unwrap(), before + 5);
-        assert!(
-            app.save_ref(post("urn:li:inAppPromotion:16342"))
-                .await
-                .is_err()
-        );
-        let mut unrounded = post("urn:li:activity:3");
-        unrounded.posted = Some(Posted {
-            at: 1,
-            precision: 0,
-        });
-        assert!(app.save_ref(unrounded).await.is_err());
-    }
-
     /// A comment of jane's on Acme's post, as Apify's comments actor returns it.
     pub fn comment_item(id: &str) -> serde_json::Value {
         serde_json::json!({
@@ -3617,6 +3719,8 @@ pub mod tests {
                 importance: None,
                 tag_ids: &[],
                 transcript: &serde_json::Value::Null,
+                strategy_id: None,
+                member_strategy_id: None,
             };
             remote
                 .answer_proposal(&leased.proposal.id, &answer)
@@ -3730,6 +3834,29 @@ pub mod tests {
         assert!(app.update_note(&note.id, "   ").await.is_err());
     }
 
+    // The agent is told of each thing a message references, named as its text does, with its
+    // snapshot as JSON, a paragraph each; of nothing when it references nothing.
+    #[test]
+    fn tells_the_agent_what_a_message_references() {
+        let idea = |id: &str| {
+            Attachment::Idea(xsocial_core::messages::IdeaSnapshot {
+                id: id.to_string(),
+                body: "# Why we hire slowly".to_string(),
+                tags: vec!["Hiring".to_string()],
+                taken_at: 1,
+            })
+        };
+
+        let told = attachments_context(&[idea("i1"), idea("i2")])
+            .unwrap()
+            .unwrap();
+
+        assert!(told.starts_with("The idea I referenced as idea:i1, as it stands now:\n```json\n"));
+        assert!(told.contains("\"body\": \"# Why we hire slowly\""));
+        assert!(told.contains("```\n\nThe idea I referenced as idea:i2,"));
+        assert_eq!(attachments_context(&[]).unwrap(), None);
+    }
+
     #[tokio::test]
     async fn opens_an_empty_chat_and_refuses_what_cannot_be_sent() {
         let (app, _) = cloud_app().await;
@@ -3754,6 +3881,47 @@ pub mod tests {
             ..writing("Revise it")
         };
         assert!(app.send(&chat.id, revise).await.is_err());
+        // An idea that is gone can't be referenced, nor more than 10 things at once: refused
+        // before the message is kept.
+        let idea = |id: &str| AttachmentRef {
+            kind: AttachmentKind::Idea,
+            id: id.to_string(),
+        };
+        let about = Writing {
+            attachments: vec![idea("gone")],
+            ..writing("Draft from this")
+        };
+        assert!(
+            app.send(&chat.id, about)
+                .await
+                .unwrap_err()
+                .0
+                .starts_with("that idea is gone")
+        );
+        let many = Writing {
+            attachments: (0..11).map(|n| idea(&n.to_string())).collect(),
+            ..writing("Compare them")
+        };
+        assert_eq!(
+            app.send(&chat.id, many).await.unwrap_err().0,
+            "a message references at most 10 things"
+        );
+        // A file named with a folder is refused before the message is kept.
+        let foldered = Writing {
+            files: vec![FileToSend {
+                name: "notes/q3.md".to_string(),
+                media_type: "text/markdown".to_string(),
+                data: "IyBRMw==".to_string(),
+            }],
+            ..writing("What does this say?")
+        };
+        assert!(
+            app.send(&chat.id, foldered)
+                .await
+                .unwrap_err()
+                .0
+                .contains("names a folder")
+        );
         // An image Claude cannot read is refused before the message is kept.
         let drawing = Writing {
             images: vec![Sent {

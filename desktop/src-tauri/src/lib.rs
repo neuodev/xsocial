@@ -12,6 +12,7 @@ mod apify;
 mod assistant;
 mod backup;
 mod bridge;
+mod brief;
 mod budget;
 mod changes;
 mod channel;
@@ -35,6 +36,7 @@ mod page;
 mod priority;
 mod profile;
 mod prompt;
+mod protocol;
 mod ranking;
 mod remote;
 mod report;
@@ -45,7 +47,9 @@ mod search;
 mod sources;
 mod state;
 mod transcript;
+mod unfurl;
 mod updates;
+mod uploads;
 mod vault;
 mod writer;
 
@@ -67,7 +71,6 @@ use crate::knowledge::Knowledge;
 use crate::monitor::Monitor;
 use crate::state::{AppState, LoginItem, Moving, Notify, Wake};
 use crate::updates::Updates;
-use crate::vault::Keychain;
 use crate::writer::Writer;
 
 /// The argument that starts the MCP bridge for Claude Desktop instead of the app (main.rs).
@@ -111,7 +114,7 @@ pub(crate) const WINDOW_STATE: StateFlags = StateFlags::SIZE
     .union(StateFlags::MAXIMIZED)
     .union(StateFlags::FULLSCREEN);
 
-// The app's entry point, shared by the desktop binary (main.rs) and the mobile targets.
+/// The app's entry point, shared by the desktop binary (main.rs) and the mobile targets.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -142,6 +145,9 @@ pub fn run() {
                 .with_state_flags(WINDOW_STATE)
                 .build(),
         )
+        // The org's assets, as the window shows them: `xsocial://localhost/<id>`, fetched from
+        // the API with the session, which stays here (src/protocol.rs).
+        .register_asynchronous_uri_scheme_protocol(protocol::SCHEME, protocol::serve)
         .setup(setup)
         .on_window_event(|window, event| match event {
             // Closing hides the window; the app keeps running for the schedule.
@@ -158,6 +164,8 @@ pub fn run() {
             }
             _ => {}
         })
+        // Every command the window may call (src/commands.rs, src/commands/), each a thin
+        // wrapper over an `AppState` action; one left out here answers the window "not found".
         .invoke_handler(tauri::generate_handler![
             commands::leads,
             commands::list_leads,
@@ -168,9 +176,67 @@ pub fn run() {
             commands::remove_lead,
             commands::remove_leads,
             commands::assign_leads,
-            commands::refs,
-            commands::set_ref_note,
-            commands::remove_ref,
+            commands::channels,
+            commands::content::ideas,
+            commands::content::idea,
+            commands::content::add_idea,
+            commands::content::update_idea,
+            commands::content::move_idea,
+            commands::content::remove_idea,
+            commands::content::idea_groups,
+            commands::content::add_idea_group,
+            commands::content::rename_idea_group,
+            commands::content::order_idea_groups,
+            commands::content::remove_idea_group,
+            commands::content::content_tags,
+            commands::content::add_content_tag,
+            commands::content::rename_content_tag,
+            commands::content::remove_content_tag,
+            commands::assets::assets,
+            commands::assets::asset,
+            commands::assets::pick_assets,
+            commands::assets::add_asset_bytes,
+            commands::assets::add_asset_url,
+            commands::assets::update_asset,
+            commands::assets::remove_asset,
+            commands::assets::download_asset,
+            commands::publications::publications,
+            commands::publications::publication,
+            commands::publications::draft_publication,
+            commands::publications::update_publication,
+            commands::publications::delete_publication,
+            commands::publications::add_publication_medium,
+            commands::publications::remove_publication_medium,
+            commands::publications::check_publication,
+            commands::publications::schedule_publication,
+            commands::publications::publish_now,
+            commands::publications::unschedule_publication,
+            commands::metrics::publication_metrics,
+            commands::metrics::channel_stats,
+            commands::metrics::content_insights,
+            commands::refs::refs,
+            commands::refs::add_refs,
+            commands::refs::add_file_ref,
+            commands::refs::update_ref,
+            commands::refs::read_ref,
+            commands::refs::set_ref_note,
+            commands::refs::tag_ref,
+            commands::refs::remove_ref,
+            commands::strategy::strategy,
+            commands::strategy::save_strategy,
+            commands::strategy::strategy_versions,
+            commands::strategy::own_strategy,
+            commands::strategy::save_own_strategy,
+            commands::strategy::own_strategy_versions,
+            commands::strategy::strategy_draft,
+            commands::strategy::save_strategy_draft,
+            commands::strategy::discard_strategy_draft,
+            commands::strategy::own_strategy_draft,
+            commands::strategy::save_own_strategy_draft,
+            commands::strategy::discard_own_strategy_draft,
+            commands::strategy::member_strategy,
+            commands::strategy::brief,
+            commands::strategy::check_text,
             commands::feed,
             commands::count_feed,
             commands::status,
@@ -187,6 +253,7 @@ pub fn run() {
             commands::analytics,
             commands::costs,
             commands::set_collect_comments,
+            commands::set_mock_publora,
             commands::set_default_owner,
             commands::set_auto_react,
             commands::set_auto_repost,
@@ -272,10 +339,12 @@ pub fn run() {
             commands::send_message,
             commands::message_image,
             commands::delete_chat,
+            commands::search_references,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
+    // Runs until the app exits, answering what the system tells it of the app as a whole.
     app.run(|app, event| match event {
         // The app is exiting, everything shut down in order, on the main thread: if it exits to
         // finish an update, start the new version (src/updates.rs). Any other exit just ends.
@@ -326,10 +395,10 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         dir.join(crate::knowledge::FOLDER),
     )?);
 
-    // The account with our API (src/account.rs): this channel's API, and the session the
-    // operating system's credential store keeps for this channel. The background work below waits
-    // while no one is signed in (`presence`).
-    let account = Arc::new(Account::new(Cloud::new(), Box::new(Keychain)));
+    // The account with our API (src/account.rs): this channel's API, and the session this
+    // channel keeps (src/vault.rs: the Keychain, or the dev build's file). The background work
+    // below waits while no one is signed in (`presence`).
+    let account = Arc::new(Account::new(Cloud::new(), vault::of_this_copy(&dir)));
     let presence = account.presence();
 
     // This device's move to the cloud (src/backup.rs), before any background work starts: until

@@ -1,0 +1,408 @@
+import { AgentIcon, Button, Logo, Tooltip } from "@xsocial/ui";
+import {
+	AppWindow,
+	Bookmark,
+	Building2,
+	CalendarClock,
+	ChartNoAxesColumn,
+	CircleAlert,
+	CircleCheck,
+	Clock,
+	Compass,
+	FilePen,
+	History,
+	Inbox,
+	Lightbulb,
+	ListOrdered,
+	ListTodo,
+	type LucideIcon,
+	PenLine,
+	Radar,
+	RadioTower,
+	RefreshCw,
+	Rss,
+	Send,
+	Settings,
+	Sparkles,
+	SquarePen,
+	TrendingUp,
+	UserRound,
+	Users,
+} from "lucide-react";
+import { type ReactNode, useState } from "react";
+
+import { type AccountStanding, api, attempt, type Status } from "@/api";
+import {
+	type ActivityPage,
+	type ContentPage,
+	isPaged,
+	type Pages,
+	pagesOf,
+	type SchedulePage,
+	type SettingsPage,
+	TAB_LABELS,
+	TABS,
+	type Tab,
+} from "@/components/navigation";
+import { OrgSwitcher } from "@/components/org/switcher";
+import type { Loaded } from "@/hooks/command";
+
+export { TAB_LABELS, TABS, type Tab };
+
+// The screens listed at the sidebar's top, in order, Settings last among them.
+const SCREENS = TABS;
+
+// Each screen's icon but Agent's, which is the agent's own mark (`TabIcon`).
+const TAB_ICONS: Record<Exclude<Tab, "agent">, LucideIcon> = {
+	activity: Inbox,
+	schedules: CalendarClock,
+	leads: Users,
+	content: SquarePen,
+	runs: History,
+	analytics: ChartNoAxesColumn,
+	settings: Settings,
+};
+
+// The window's sidebar, Linear-style, flat on the canvas beside the screen's panel (frame.tsx):
+// the wordmark, the screens with their counts, and at its foot Settings, an update waiting to
+// install, and the org this device works in. The open screen is the one row highlighted; one
+// made of pages (navigation.ts) shows them under it while it is open, hanging from a guide line,
+// each with its icon and count (the screen's own count moving to them), the open page in ink.
+// Where the monitor stands, and Run now, are on the Runs screen.
+//
+//   ✕ Xsocial
+//   ▢ Agent
+//   ▣ Activity                ← highlighted
+//   │ ☑ To review     3       ← ink
+//   │ ✎ Writing       1
+//   │ ⌁ Feed
+//   ▢ Schedules       1
+//   ▢ Leads          12
+//   ▢ Content
+//   ▢ Runs
+//   ▢ Analytics
+//   ▢ Settings
+//
+//   (↻ Update to 1.7.0)
+//   (Acme ▾)
+//
+// A screen opens on its first page (Activity on To review); a page, the page.
+export function Sidebar({
+	screen,
+	pages,
+	onGo,
+	status,
+	account,
+}: {
+	screen: Tab;
+	pages: Pages;
+	onGo: (screen: Tab, page: string | null) => void;
+	status: Loaded<Status>;
+	account: AccountStanding;
+}) {
+	return (
+		<aside className="flex w-56 shrink-0 flex-col gap-4 overflow-y-auto px-3 pt-2 pb-3">
+			<div className="flex h-12 shrink-0 items-center px-2">
+				<Logo />
+			</div>
+			<nav aria-label="Screens" className="flex flex-col gap-px">
+				{SCREENS.map((item) => (
+					<Screen key={item} tab={item} open={screen} pages={pages} status={status} onGo={onGo} />
+				))}
+			</nav>
+			<div className="mt-auto flex flex-col gap-2">
+				<UpdateNow status={status} />
+				<OrgSwitcher account={account} />
+			</div>
+		</aside>
+	);
+}
+
+// The icon of each page, beside its name under its screen.
+const PAGE_ICONS: Record<ActivityPage | SchedulePage | ContentPage | SettingsPage, LucideIcon> = {
+	review: ListTodo,
+	writing: PenLine,
+	feed: Rss,
+	queue: ListOrdered,
+	published: CircleCheck,
+	insights: TrendingUp,
+	failed: CircleAlert,
+	ideas: Lightbulb,
+	drafts: FilePen,
+	scheduled: Clock,
+	refs: Bookmark,
+	channels: RadioTower,
+	strategy: Compass,
+	account: UserRound,
+	org: Building2,
+	collection: Radar,
+	publishing: Send,
+	ai: Sparkles,
+	app: AppWindow,
+};
+
+// A screen's row, and while it is open, its pages under it; Content's always, unfolded
+// (`UNFOLDED`). The open screen is the one row highlighted; its pages hang under it from a guide
+// line, the open one in ink with its stretch of the line drawn in ink too, never a second
+// highlighted row. Under a screen not open, no page is in ink.
+//
+//   ▣ Content            ← highlighted
+//   │ 💡 Ideas            ← ink, the line beside it ink
+//   │ 🔖 Refs
+//   │ 📡 Channels
+//
+//   ▣ Leads              ← highlighted
+//   ▢ Content
+//   │ 💡 Ideas            ← grey, as every page here
+//   │ 🔖 Refs
+function Screen({
+	tab,
+	open,
+	pages,
+	status,
+	onGo,
+}: {
+	tab: Tab;
+	open: Tab;
+	pages: Pages;
+	status: Loaded<Status>;
+	onGo: (screen: Tab, page: string | null) => void;
+}) {
+	const active = tab === open;
+	// Its pages show while it is open, and always for a screen kept unfolded (Content).
+	const listed = active || UNFOLDED.includes(tab) ? pagesOf(tab) : [];
+	// The screen's own count moves down to its pages while they show (Activity's to review, onto
+	// To review).
+	const count = listed.length > 0 ? null : tabCount(tab, status);
+	return (
+		<>
+			<TabLink tab={tab} active={active} count={count} onTab={() => onGo(tab, null)} />
+			<PageList listed={listed.length}>
+				{listed.map((each) => (
+					<PageLink
+						key={each.page}
+						page={each.page}
+						label={each.label}
+						active={active && isPaged(tab) && pages[tab] === each.page}
+						count={pageCount(tab, each.page, status)}
+						onOpen={() => onGo(tab, each.page)}
+					/>
+				))}
+			</PageList>
+		</>
+	);
+}
+
+// The screens whose pages always show under them, open or not.
+const UNFOLDED: Tab[] = ["content"];
+
+// A screen's pages, hanging from a hairline guide under its icon; nothing for a screen without
+// pages, or one not open nor unfolded.
+function PageList({ listed, children }: { listed: number; children: ReactNode }) {
+	if (listed === 0) return null;
+	return (
+		<div className="my-0.5 ms-4 flex flex-col gap-px border-hairline border-s ps-1.5">
+			{children}
+		</div>
+	);
+}
+
+// One page's row under its screen's: its icon and name, in the body grey; the open one in ink,
+// its stretch of the guide line in ink beside it.
+function PageLink({
+	page,
+	label,
+	active,
+	count,
+	onOpen,
+}: {
+	page: string;
+	label: string;
+	active: boolean;
+	count: TabCount | null;
+	onOpen: () => void;
+}) {
+	const color = active ? "text-ink" : "text-body hover:text-ink";
+	const current = active ? "page" : undefined;
+	return (
+		<button
+			type="button"
+			aria-current={current}
+			className={`relative flex h-7 cursor-pointer items-center gap-2 rounded-sm px-2 text-label-sm transition-colors hover:bg-hairline-soft ${color}`}
+			onClick={onOpen}
+		>
+			<OpenMark active={active} />
+			<PageIcon page={page} />
+			<span className="min-w-0 flex-1 truncate text-start">{label}</span>
+			<Count count={count} />
+		</button>
+	);
+}
+
+// The open page's stretch of the guide line, drawn over it in ink: 1px wide, as tall as the row
+// but its rounding, 7px to the left of the row (its 6px gap and the line's own 1px).
+function OpenMark({ active }: { active: boolean }) {
+	if (!active) return null;
+	return <span aria-hidden="true" className="absolute inset-y-1 -start-[7px] w-px bg-ink" />;
+}
+
+function PageIcon({ page }: { page: string }) {
+	const Icon = pageIconOf(page);
+	if (Icon === null) return null;
+	return <Icon aria-hidden="true" className="size-4 shrink-0" />;
+}
+
+// The icon of the page `page`; none for a page the sidebar has no icon for.
+//   "refs" → Bookmark; "drafts" (no such page) → none
+function pageIconOf(page: string): LucideIcon | null {
+	const found = Object.entries(PAGE_ICONS).find(([name]) => name === page);
+	if (found === undefined) return null;
+	return found[1];
+}
+
+// The number a page shows: To review's activities waiting, Writing's suggestions on their way
+// (or failed), the Queue's schedules waiting, and what Failed, which asks for the user; none for
+// the other pages, or while the status loads.
+//
+// | page                 | app status                         | count               |
+// | -------------------- | ---------------------------------- | ------------------- |
+// | Activity › To review | `{ toReview: { total: 4, … } }`    | 4, to review (blue) |
+// | Activity › Writing   | `{ writing: 1, failedWriting: 2 }` | 3, being written    |
+// | Schedules › Failed   | `{ failed: 1 }`                    | 1, failed (blue)    |
+// | Schedules › Failed   | `{ failed: 0 }`                    | none                |
+function pageCount(tab: Tab, page: string, status: Loaded<Status>): TabCount | null {
+	if (status.state !== "ready") return null;
+	const { toReview, writing, failedWriting, queued, failed } = status.data;
+	if (tab === "activity" && page === "review") {
+		return { value: toReview.total, means: "to review", calls: true };
+	}
+	if (tab === "activity" && page === "writing") {
+		return { value: writing + failedWriting, means: "being written", calls: false };
+	}
+	if (tab === "schedules" && page === "queue") {
+		return { value: queued, means: "queued", calls: false };
+	}
+	if (tab === "schedules" && page === "failed" && failed > 0) {
+		return { value: failed, means: "failed", calls: true };
+	}
+	return null;
+}
+
+// "↻ Update to 1.7.0" at the sidebar's foot while a newer version is downloaded and waiting: it
+// installs itself when Xsocial is idle (src-tauri/src/updates.rs), and this restarts into it
+// now. "Updating…" while it installs. Nothing otherwise.
+function UpdateNow({ status }: { status: Loaded<Status> }) {
+	const [asked, setAsked] = useState(false);
+	if (status.state !== "ready") return null;
+	const { update } = status.data;
+	if (update.state !== "ready" && update.state !== "installing") return null;
+	const installing = asked || update.state === "installing";
+	async function install() {
+		setAsked(true);
+		await attempt(api.installUpdate);
+		setAsked(false);
+	}
+	return (
+		<Tooltip
+			label={`Xsocial ${update.version} is ready`}
+			hint="Restarts Xsocial into it now. Otherwise it updates itself the next time you are not using it."
+		>
+			<Button
+				variant="primary"
+				disabled={installing}
+				onClick={install}
+				className="flex items-center justify-center gap-1.5"
+			>
+				<RefreshCw aria-hidden="true" className="size-4" />
+				<UpdateLabel installing={installing} version={update.version} />
+			</Button>
+		</Tooltip>
+	);
+}
+
+function UpdateLabel({ installing, version }: { installing: boolean; version: string }) {
+	if (installing) return "Updating…";
+	return `Update to ${version}`;
+}
+
+// A tab's number, and what it counts, for screen readers: "3 new". `calls` marks a number that
+// asks for the user's attention when it is above zero.
+type TabCount = { value: number; means: string; calls: boolean };
+
+// The number a tab shows: on Activity, the activities waiting for the user's review; on
+// Schedules, what failed, which asks for them, or else what waits in the queue, which does not;
+// on Leads, how many are monitored. None on Agent, Content, Runs, Analytics and Settings, or while
+// the status loads.
+//
+// | tab       | app status                                  | count                  |
+// | --------- | ------------------------------------------- | ---------------------- |
+// | Activity  | `{ toReview: { total: 4, … } }`             | 4, to review (blue)    |
+// | Schedules | `{ queued: 3, failed: 1 }`                  | 1, failed (blue)       |
+// | Schedules | `{ queued: 3, failed: 0 }`                  | 3, queued (grey)       |
+function tabCount(tab: Tab, status: Loaded<Status>): TabCount | null {
+	if (status.state !== "ready") return null;
+	const { toReview, queued, failed, leads } = status.data;
+	if (tab === "activity") return { value: toReview.total, means: "to review", calls: true };
+	if (tab === "schedules" && failed > 0) return { value: failed, means: "failed", calls: true };
+	if (tab === "schedules") return { value: queued, means: "queued", calls: false };
+	if (tab === "leads") return { value: leads, means: "monitored", calls: false };
+	return null;
+}
+
+// One screen's row: its icon, its name, and its count at the end.
+function TabLink({
+	tab,
+	active,
+	count,
+	onTab,
+}: {
+	tab: Tab;
+	active: boolean;
+	count: TabCount | null;
+	onTab: (tab: Tab) => void;
+}) {
+	// Selected one grey step darker than hovered, so the two never look alike.
+	const color = active ? "bg-hairline text-ink" : "text-body hover:bg-hairline-soft hover:text-ink";
+	const current = active ? "page" : undefined;
+	return (
+		<button
+			type="button"
+			aria-current={current}
+			className={`flex h-8 cursor-pointer items-center gap-2 rounded-sm px-2 text-label-sm transition-colors ${color}`}
+			onClick={() => onTab(tab)}
+		>
+			<TabIcon tab={tab} />
+			<span className="min-w-0 flex-1 truncate text-start">{TAB_LABELS[tab]}</span>
+			<Count count={count} />
+		</button>
+	);
+}
+
+// A screen's icon, 16px: Agent's the agent's own mark (@xsocial/ui), the same pointer as on its
+// button, the others lucide's.
+function TabIcon({ tab }: { tab: Tab }) {
+	if (tab === "agent") return <AgentIcon className="size-4" />;
+	const Icon = TAB_ICONS[tab];
+	return <Icon aria-hidden="true" className="size-4 shrink-0" />;
+}
+
+// "12", or "99+" past 99, read to screen readers as "12 new". On the accent blue DESIGN.md keeps
+// for what is active when it calls for the user (something new, something to review); otherwise
+// plain, in the muted grey, as a total or a zero, Linear-style.
+//
+// | tab       | value | looks |
+// | --------- | ----- | ----- |
+// | Activity  | 3     | blue  |
+// | Activity  | 0     | grey  |
+// | Leads     | 12    | grey  |
+function Count({ count }: { count: TabCount | null }) {
+	if (count === null) return null;
+	const shown = count.value > 99 ? "99+" : String(count.value);
+	const colors = count.calls && count.value > 0 ? "bg-link text-white" : "text-mute";
+	return (
+		<span className={`min-w-5 rounded-full px-1.5 text-center text-eyebrow ${colors}`}>
+			{shown}
+			<span className="sr-only"> {count.means}</span>
+		</span>
+	);
+}

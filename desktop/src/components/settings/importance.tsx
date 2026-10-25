@@ -3,35 +3,54 @@ import { useState } from "react";
 
 import { api, attempt, type ImportanceLevels } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
-import { Card } from "@/components/settings/card";
+import { Block, Group } from "@/components/settings/card";
 import { type Loaded, useCommand } from "@/hooks/command";
 
 // What each level of importance means, which Xsocial ranks every new post and comment by, with
-// its suggestion: one box per level, saved together. Medium needs no description: what fits
-// neither high nor low is medium anyway.
+// its suggestion: one box per level, each a block of the group, saved together. Medium needs no
+// description: what fits neither high nor low is medium anyway.
 //
 //   Importance
-//   High    [A lead announcing a new role, funding or a launch.]
-//   Medium  [optional]
-//   Low     [Job posts, hiring announcements and event promotions.]
-//                                                       [Save] [Cancel]
+//   Xsocial ranks every new post and comment high, medium or low by what you write here…
+//   ┌──────────────────────────────────────────────────────────────┐
+//   │ High                                                          │
+//   │ [A lead announcing a new role, funding or a launch.         ] │
+//   ├──────────────────────────────────────────────────────────────┤
+//   │ Medium                                                        │
+//   │ [optional                                                    ] │
+//   ├──────────────────────────────────────────────────────────────┤
+//   │ Low                                                           │
+//   │ [Job posts, hiring announcements and event promotions.      ] │
+//   ├──────────────────────────────────────────────────────────────┤
+//   │                                              (Save) (Cancel)  │
+//   └──────────────────────────────────────────────────────────────┘
 export function Importance() {
 	const [levels] = useCommand(api.importanceLevels);
 	return (
-		<Card
+		<Group
 			title="Importance"
 			help="Xsocial ranks every new post and comment high, medium or low by what you write here, and lists the most important first. Say what makes one matter, or not; whatever fits neither high nor low is medium."
 		>
 			<ImportanceBody levels={levels} />
-		</Card>
+		</Group>
 	);
 }
 
 function ImportanceBody({ levels }: { levels: Loaded<ImportanceLevels> }) {
 	if (levels.state === "loading") {
-		return <Skeleton className="h-48 w-full" label="Loading the importance levels" />;
+		return (
+			<Block>
+				<Skeleton className="h-48 w-full" label="Loading the importance levels" />
+			</Block>
+		);
 	}
-	if (levels.state === "failed") return <Unavailable what="the importance levels" />;
+	if (levels.state === "failed") {
+		return (
+			<Block>
+				<Unavailable what="the importance levels" />
+			</Block>
+		);
+	}
 	return <ImportanceForm saved={levels.data} />;
 }
 
@@ -55,7 +74,7 @@ const LEVELS: { level: Level; label: string; placeholder: string }[] = [
 	},
 ];
 
-// The three boxes, saved with Save; Cancel goes back to what is saved.
+// The three boxes, each a block, saved with Save; Cancel goes back to what is saved.
 function ImportanceForm({ saved }: { saved: ImportanceLevels }) {
 	// The user's edit; null while they have not changed what is saved.
 	const [draft, setDraft] = useState<ImportanceLevels | null>(null);
@@ -67,7 +86,7 @@ function ImportanceForm({ saved }: { saved: ImportanceLevels }) {
 	}
 
 	return (
-		<div className="flex flex-col gap-3">
+		<>
 			{LEVELS.map((item) => (
 				<LevelField
 					key={item.level}
@@ -78,7 +97,7 @@ function ImportanceForm({ saved }: { saved: ImportanceLevels }) {
 				/>
 			))}
 			<SaveActions changed={changed} onSave={save} onCancel={() => setDraft(null)} />
-		</div>
+		</>
 	);
 }
 
@@ -113,9 +132,9 @@ function LevelField({
 	onChange: (value: string) => void;
 }) {
 	return (
-		<label className="flex flex-col gap-1">
-			<span className="text-label-sm text-ink">{label}</span>
+		<Block label={label}>
 			<textarea
+				aria-label={label}
 				dir="auto"
 				rows={2}
 				value={boxed(value)}
@@ -123,7 +142,7 @@ function LevelField({
 				placeholder={placeholder}
 				className="rounded-sm border border-hairline bg-canvas-elevated p-3 text-body-md text-ink placeholder:text-faint"
 			/>
-		</label>
+		</Block>
 	);
 }
 
@@ -138,7 +157,7 @@ function SaveActions({
 }) {
 	if (!changed) return null;
 	return (
-		<div className="flex gap-2">
+		<div className="flex justify-end gap-2 px-4 py-3">
 			<Button variant="primary" onClick={onSave}>
 				Save
 			</Button>

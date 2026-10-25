@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 // The whole window before the app opens (app.tsx, `Door`): the wordmark over one hairline card,
 // centred, holding what the user must do first (sign in, or join or create an org).
 //
-//              ✕ Xsocial
+//               xsocial
 //   ┌─────────────────────────────┐
 //   │ Sign in                     │
 //   │ To your Xsocial account.    │

@@ -7,6 +7,7 @@
 //! GET /v1/orgs/<org>/settings                  { "runBudgetCents": 100, …, "secrets": { "apifyToken": "apify_api_4b…NoP6", … } }
 //! PUT /v1/orgs/<org>/settings                  { "collectComments": true }              (admins)
 //! PUT /v1/orgs/<org>/settings                  { "defaultOwnerId": "<user>" }  new leads go to them (admins)
+//! PUT /v1/orgs/<org>/settings                  { "mockPublora": true }  develop with a pretend Publora (admins, a local API only)
 //! PUT /v1/orgs/<org>/secrets/apify-token       { "value": "apify_api_…" }               (admins)
 //! GET /v1/orgs/<org>/secrets/apify-token       the whole token, for a desktop to run a collection
 //! GET /v1/orgs/<org>/me/settings
@@ -26,17 +27,18 @@ use worker::{Request, Response};
 use xsocial_core::settings::{
     Effort, ImportanceLevels, Model, check_apify_token, check_daily_limit, check_run_budget, hint,
 };
+use xsocial_core::strategy::check::check_member_strategy;
+use xsocial_core::strategy::member::MemberStrategy;
 
 use crate::Call;
 use crate::cipher::Cipher;
+use crate::events;
 use crate::http::{self, Refusal, sentence};
 use crate::models::members::Role;
-use crate::models::settings::{OrgSettings, Secret};
+use crate::models::settings::{MemberSettings, OrgSettings, Secret};
+use crate::models::strategies::Whose;
 use crate::orgs::{self, Entered};
-
-/// The longest instructions, in characters: a page or two, as many as Claude reads in every
-/// proposal.
-const MAX_INSTRUCTIONS: usize = 10_000;
+use crate::strategy;
 
 /// The longest description of a level of importance, in characters.
 const MAX_IMPORTANCE: usize = 1_000;
@@ -73,6 +75,9 @@ struct OrgChange {
     /// The member the org's new leads go to; `null` for whoever adds them.
     #[serde(default, deserialize_with = "change")]
     default_owner_id: Change<String>,
+    /// Whether the API answers for Publora itself, for developing (src/mock.rs).
+    #[serde(default)]
+    mock_publora: Option<bool>,
 }
 
 /// `PUT /v1/orgs/<org>/me/settings`.
@@ -132,6 +137,17 @@ struct Hints {
 #[derive(Serialize)]
 struct Hint {
     hint: String,
+}
+
+/// A member's settings as their routes answer them: their instructions, kept in their strategy
+/// (src/strategy.rs), beside the rest. In JSON:
+/// `{ "instructions": "Write as me.", "model": "claude-sonnet-5-5", … }`.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MemberView {
+    instructions: Option<String>,
+    #[serde(flatten)]
+    settings: MemberSettings,
 }
 
 #[derive(Serialize)]
@@ -196,15 +212,49 @@ pub async fn set_org(
         }
         settings.default_owner_id = owner;
     }
-    call.db.settings().set_org(org, &settings, call.now).await?;
+    let switched = match change.mock_publora {
+        Some(mock) => {
+            if let Some(problem) = mock_problem(mock, call.mocks_allowed) {
+                return Err(Refusal::bad_request(problem));
+            }
+            let switched = mock != settings.mock_publora;
+            settings.mock_publora = mock;
+            switched
+        }
+        None => false,
+    };
+    let store = call.db.settings();
+    let mut statements = vec![store.set_org_statement(org, &settings, call.now)?];
+    // Each member's chosen LinkedIn account was the other Publora's, as with a new key.
+    if switched {
+        statements.push(store.forget_platforms(org)?);
+    }
+    call.db.batch(statements).await?;
     org_view(call, org).await
+}
+
+/// Why the org can't turn the mocked Publora `on` (src/mock.rs), on an API that `allowed` it or
+/// not (a local one, `mock::allowed_at`), or `None` when it can. Turning it off is always
+/// allowed.
+///
+/// | on    | allowed (a local API) | result                     |
+/// | ----- | --------------------- | -------------------------- |
+/// | true  | true                  | `None`                     |
+/// | true  | false (deployed)      | "A mocked Publora is …"    |
+/// | false | any                   | `None`                     |
+fn mock_problem(on: bool, allowed: bool) -> Option<&'static str> {
+    (on && !allowed).then_some(
+        "A mocked Publora is for developing only: the dev app turns it on, on the API \
+         `pnpm api dev` serves.",
+    )
 }
 
 /// `PUT /v1/orgs/<org>/secrets/<name>`: sets one of the org's secrets, `apify-token` or
 /// `publora-key`, for its admins, sealed; answers its hint. Trimmed; a 400 for an empty one (it
 /// is cleared with DELETE), one over 500 characters, or an Apify token that is plainly something
 /// else (a link). A new Publora key forgets each member's Publora connection, which may be
-/// another account's.
+/// another account's, and registers the org's webhook with it (events.rs), best effort, once the
+/// key is kept.
 pub async fn set_secret(
     org: &str,
     name: &str,
@@ -235,6 +285,11 @@ pub async fn set_secret(
         .seal(value, &place(org, secret))
         .map_err(Refusal::internal)?;
     let shown = hint(value);
+    // The key it replaces, which the org's webhook was registered with, to delete it under.
+    let old = match secret {
+        Secret::PubloraKey => call.publisher().key(org).await?,
+        Secret::ApifyToken => None,
+    };
     let settings = call.db.settings();
     let mut statements =
         vec![settings.set_secret(org, secret, &sealed, &shown, &entered.user, call.now)?];
@@ -242,11 +297,18 @@ pub async fn set_secret(
         statements.push(settings.forget_platforms(org)?);
     }
     call.db.batch(statements).await?;
+
+    // The key kept, Publora is asked to send its news to where the API was reached.
+    if secret == Secret::PubloraKey {
+        let origin = request.url()?.origin().ascii_serialization();
+        events::register(call, org, old, value, &origin).await;
+    }
     Ok(http::json(200, &Hint { hint: shown })?)
 }
 
 /// `DELETE /v1/orgs/<org>/secrets/<name>`: clears one of the org's secrets, for its admins.
-/// Clearing the Publora key forgets each member's Publora connection too.
+/// Clearing the Publora key forgets each member's Publora connection too, and the org's webhook,
+/// deleted in Publora under the key it was registered with.
 pub async fn clear_secret(
     org: &str,
     name: &str,
@@ -256,6 +318,10 @@ pub async fn clear_secret(
     let entered = orgs::enter(request, call, org).await?;
     admin(&entered)?;
     let secret = secret(name)?;
+    if secret == Secret::PubloraKey {
+        let key = call.publisher().key(org).await?;
+        events::unregister(call, org, key).await;
+    }
     let settings = call.db.settings();
     let mut statements = vec![settings.clear_secret(org, secret)?];
     if secret == Secret::PubloraKey {
@@ -291,7 +357,8 @@ pub async fn reveal(
     Ok(http::json(200, &Token { token })?)
 }
 
-/// `GET /v1/orgs/<org>/me/settings`: the user's settings in the org.
+/// `GET /v1/orgs/<org>/me/settings`: the user's settings in the org, with the instructions of
+/// their strategy.
 pub async fn member(
     org: &str,
     request: &mut Request,
@@ -299,12 +366,20 @@ pub async fn member(
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
     let settings = call.db.settings().member(org, &entered.user).await?;
-    Ok(http::json(200, &settings)?)
+    let own: MemberStrategy = strategy::current(call, org, Whose::Member(&entered.user))
+        .await?
+        .strategy;
+    let view = MemberView {
+        instructions: own.instructions,
+        settings,
+    };
+    Ok(http::json(200, &view)?)
 }
 
-/// `PUT /v1/orgs/<org>/me/settings`: changes the user's settings in the org. A 400 for a daily
-/// limit out of 1 to 50, instructions over 10,000 characters, or a time zone the IANA database
-/// does not name.
+/// `PUT /v1/orgs/<org>/me/settings`: changes the user's settings in the org; their instructions
+/// are saved as their strategy's next version, the rest of it as it was. A 400 for a daily limit
+/// out of 1 to 50, instructions over 10,000 characters, or a time zone the IANA database does
+/// not name.
 pub async fn set_member(
     org: &str,
     request: &mut Request,
@@ -313,17 +388,18 @@ pub async fn set_member(
     let entered = orgs::enter(request, call, org).await?;
     let change: MemberChange = http::body(request).await?;
     let mut settings = call.db.settings().member(org, &entered.user).await?;
+    let whose = Whose::Member(&entered.user);
+    let mut own: MemberStrategy = strategy::current(call, org, whose).await?.strategy;
+    let mut statements = Vec::new();
+
+    // The instructions, into the strategy: trimmed, blank or `null` clearing them, checked as
+    // the strategy's are ("the instructions' text is at most 10,000 characters").
     if let Some(instructions) = change.instructions {
-        let instructions = filled(instructions);
-        if instructions
-            .as_deref()
-            .is_some_and(|text| text.chars().count() > MAX_INSTRUCTIONS)
-        {
-            return Err(Refusal::bad_request(format!(
-                "Write your instructions in at most {MAX_INSTRUCTIONS} characters."
-            )));
+        own.instructions = filled(instructions);
+        if let Some(problem) = check_member_strategy(&own) {
+            return Err(Refusal::bad_request(sentence(&problem)));
         }
-        settings.instructions = instructions;
+        statements.extend(strategy::next_version(call, org, whose, &own, &entered.user).await?);
     }
     if let Some(model) = change.model {
         settings.model = model;
@@ -361,11 +437,20 @@ pub async fn set_member(
         };
         settings.time_zone = zone.name().to_string();
     }
-    call.db
-        .settings()
-        .set_member(org, &entered.user, &settings, call.now)
-        .await?;
-    Ok(http::json(200, &settings)?)
+
+    // The settings and the strategy's new version, if any, land together or not at all.
+    statements.push(call.db.settings().set_member_statement(
+        org,
+        &entered.user,
+        &settings,
+        call.now,
+    )?);
+    call.db.batch(statements).await?;
+    let view = MemberView {
+        instructions: own.instructions,
+        settings,
+    };
+    Ok(http::json(200, &view)?)
 }
 
 // --- What the actions share -----------------------------------------------------------------
@@ -389,8 +474,8 @@ async fn org_view(call: &Call<'_>, org: &str) -> Result<Response, Refusal> {
     Ok(http::json(200, &view)?)
 }
 
-/// Nothing, for one of the org's admins; a 403 for a member.
-fn admin(entered: &Entered) -> Result<(), Refusal> {
+/// Nothing, for one of the org's admins; a 403 for a member. Strategies' too (src/strategy.rs).
+pub fn admin(entered: &Entered) -> Result<(), Refusal> {
     if entered.role != Role::Admin {
         return Err(Refusal::new(403, "Only an org's admins can do this."));
     }
@@ -436,6 +521,14 @@ mod tests {
         assert_eq!(read(serde_json::json!({})), None);
         assert_eq!(read(serde_json::json!({ "dailyLimit": null })), Some(None));
         assert_eq!(read(serde_json::json!({ "dailyLimit": 3 })), Some(Some(3)));
+    }
+
+    #[test]
+    fn mocks_publora_only_on_an_api_that_allows_it() {
+        assert_eq!(mock_problem(true, true), None);
+        assert!(mock_problem(true, false).is_some_and(|problem| problem.contains("developing")));
+        assert_eq!(mock_problem(false, false), None, "always back to Publora");
+        assert_eq!(mock_problem(false, true), None);
     }
 
     #[test]

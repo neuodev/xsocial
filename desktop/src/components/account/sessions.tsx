@@ -2,23 +2,29 @@ import { Button, Skeleton } from "@xsocial/ui";
 
 import { api, attempt, type Session } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
+import { Block, Group } from "@/components/settings/card";
 import { ago, date } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 
-// The devices the user is signed in on, this one first, each with when it signed in and was last
-// used, and a button to sign the others out (this one signs out with Sign out, above).
+// The devices the user is signed in on, a group of its own, this one first, each with when it
+// signed in and was last used, and a button to sign the others out (this one signs out with
+// Sign out, above).
 //
-//   Xsocial on Janes-MacBook-Pro   This device
-//   Signed in Oct 10, 2026, 8:00 AM · used now
-//   Xsocial on Office-iMac                                   (Sign out)
-//   Signed in Oct 2, 2026, 9:14 AM · used 3 days ago
+//   Signed in on
+//   ┌──────────────────────────────────────────────────────────┐
+//   │ Xsocial on Janes-MacBook-Pro   This device               │
+//   │ Signed in Oct 10, 2026, 8:00 AM · used now               │
+//   │ Xsocial on Office-iMac                       (Sign out)  │
+//   │ Signed in Oct 2, 2026, 9:14 AM · used 3 days ago         │
+//   └──────────────────────────────────────────────────────────┘
 export function Sessions() {
 	const [sessions] = useCommand(api.sessions);
 	return (
-		<div className="flex flex-col gap-2 border-hairline-soft border-t pt-3">
-			<p className="text-label-sm text-ink">Signed in on</p>
-			<SessionList sessions={sessions} />
-		</div>
+		<Group title="Signed in on" help="Every computer signed in to your account.">
+			<Block>
+				<SessionList sessions={sessions} />
+			</Block>
+		</Group>
 	);
 }
 

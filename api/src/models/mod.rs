@@ -9,8 +9,11 @@
 //! so a timestamp in milliseconds is bound as [`ms`], exact up to 2^53 (the year 287,396).
 
 pub mod activities;
+pub mod assets;
 pub mod blacklist;
 pub mod chats;
+pub mod content;
+pub mod drafts;
 pub mod engagements;
 pub mod imports;
 pub mod invitations;
@@ -19,7 +22,9 @@ pub mod leads;
 pub mod members;
 pub mod notes;
 pub mod orgs;
+pub mod owners;
 pub mod proposals;
+pub mod publications;
 pub mod refs;
 pub mod researches;
 pub mod responses;
@@ -28,10 +33,12 @@ pub mod schedules;
 pub mod scrapes;
 pub mod sessions;
 pub mod settings;
+pub mod strategies;
 pub mod tags;
 pub mod throttles;
 pub mod users;
 pub mod views;
+pub mod webhooks;
 
 use worker::{D1Database, D1PreparedStatement, D1Result, D1Type};
 
@@ -49,12 +56,32 @@ impl Db {
         activities::Activities { db: self }
     }
 
+    pub fn assets(&self) -> assets::Assets<'_> {
+        assets::Assets { db: self }
+    }
+
     pub fn chats(&self) -> chats::Chats<'_> {
         chats::Chats { db: self }
     }
 
+    pub fn content_tags(&self) -> content::tags::ContentTags<'_> {
+        content::tags::ContentTags { db: self }
+    }
+
+    pub fn idea_groups(&self) -> content::groups::IdeaGroups<'_> {
+        content::groups::IdeaGroups { db: self }
+    }
+
+    pub fn ideas(&self) -> content::ideas::Ideas<'_> {
+        content::ideas::Ideas { db: self }
+    }
+
     pub fn knowledge(&self) -> knowledge::Knowledge<'_> {
         knowledge::Knowledge { db: self }
+    }
+
+    pub fn drafts(&self) -> drafts::Drafts<'_> {
+        drafts::Drafts { db: self }
     }
 
     pub fn engagements(&self) -> engagements::Engagements<'_> {
@@ -63,6 +90,10 @@ impl Db {
 
     pub fn settings(&self) -> settings::Settings<'_> {
         settings::Settings { db: self }
+    }
+
+    pub fn strategies(&self) -> strategies::Strategies<'_> {
+        strategies::Strategies { db: self }
     }
 
     pub fn researches(&self) -> researches::Researches<'_> {
@@ -83,6 +114,14 @@ impl Db {
 
     pub fn proposals(&self) -> proposals::Proposals<'_> {
         proposals::Proposals { db: self }
+    }
+
+    pub fn publications(&self) -> publications::Publications<'_> {
+        publications::Publications { db: self }
+    }
+
+    pub fn mock_publications(&self) -> publications::MockPublications<'_> {
+        publications::MockPublications { db: self }
     }
 
     pub fn runs(&self) -> runs::Runs<'_> {
@@ -141,6 +180,14 @@ impl Db {
         users::Users { db: self }
     }
 
+    pub fn webhooks(&self) -> webhooks::Webhooks<'_> {
+        webhooks::Webhooks { db: self }
+    }
+
+    pub fn owners(&self) -> owners::Owners<'_> {
+        owners::Owners { db: self }
+    }
+
     /// `sql` with its `?1`, `?2`, … bound to `values`, in order.
     fn statement(&self, sql: &str, values: &[D1Type]) -> worker::Result<D1PreparedStatement> {
         self.d1.prepare(sql).bind_refs(values)
@@ -177,6 +224,12 @@ pub fn changes(result: &D1Result) -> worker::Result<usize> {
 
 /// A timestamp, in milliseconds, as D1 takes a number.
 fn ms(value: i64) -> D1Type<'static> {
+    D1Type::Real(value as f64)
+}
+
+/// A whole number that may be large or negative (a place on the Ideas board), as D1 takes one:
+/// exact, as [`ms`], up to 2^53.
+fn number(value: i64) -> D1Type<'static> {
     D1Type::Real(value as f64)
 }
 

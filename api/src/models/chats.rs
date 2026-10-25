@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use worker::{D1PreparedStatement, D1Type};
-use xsocial_core::messages::{Role, ToolStatus, title};
+use xsocial_core::messages::{Attachment, Role, ToolStatus, title};
 
 use super::{Db, changes, ms, optional};
 
@@ -43,7 +43,12 @@ pub struct Message {
     pub tool_output: Option<String>,
     pub proposal_id: Option<String>,
     pub images: Vec<Attached>,
+    /// The files the member sent with it, in order, without their bytes; none for most.
+    pub files: Vec<SentFile>,
     pub page: Option<PageRef>,
+    /// What it is about, as each stood then: on a member's message, what they attached as
+    /// context; on a tool call, what the tool made or read (a post drafted). None for most.
+    pub attachments: Vec<Attachment>,
     pub created_at: i64,
 }
 
@@ -53,6 +58,17 @@ pub struct Message {
 pub struct Attached {
     pub id: String,
     pub media_type: String,
+}
+
+/// A file as its message lists it, without its bytes: `{ "id": "…", "name": "Q3 deck.pdf",
+/// "mediaType": "application/pdf", "bytes": 482113 }`.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SentFile {
+    pub id: String,
+    pub name: String,
+    pub media_type: String,
+    pub bytes: i64,
 }
 
 /// The page a message carried.
@@ -73,6 +89,8 @@ pub struct NewMessage<'a> {
     pub page: Option<&'a PageRef>,
     /// For a tool: what the agent gave it.
     pub tool_input: Option<&'a Value>,
+    /// What a member's message is about, as each stood when sent.
+    pub attachments: &'a [Attachment],
 }
 
 /// A message as read, its JSON and its images as text.
@@ -89,7 +107,9 @@ struct Row {
     proposal_id: Option<String>,
     page_title: Option<String>,
     page_url: Option<String>,
+    attachments: String,
     images: String,
+    files: String,
     created_at: i64,
 }
 
@@ -115,7 +135,10 @@ impl Row {
             tool_output: self.tool_output,
             proposal_id: self.proposal_id,
             images: serde_json::from_str(&self.images).map_err(unreadable)?,
+            files: serde_json::from_str(&self.files).map_err(unreadable)?,
             page,
+            // The snapshots kept as a JSON array (0028).
+            attachments: serde_json::from_str(&self.attachments).map_err(unreadable)?,
             created_at: self.created_at,
         })
     }
@@ -123,13 +146,17 @@ impl Row {
 
 const CHAT: &str = "id, title, created_at AS createdAt, updated_at AS updatedAt";
 
-/// The columns of a message, with its images as a JSON array in order.
+/// The columns of a message, with its images and its files each as a JSON array in order.
 const MESSAGE: &str = "messages.id, messages.chat_id AS chatId, messages.role, messages.text,
     messages.tool_input AS toolInput, messages.tool_status AS toolStatus,
     messages.tool_output AS toolOutput, messages.proposal_id AS proposalId,
     messages.page_title AS pageTitle, messages.page_url AS pageUrl,
+    messages.attachments,
     (SELECT json_group_array(json_object('id', id, 'mediaType', media_type) ORDER BY position)
      FROM message_images WHERE message_images.message_id = messages.id) AS images,
+    (SELECT json_group_array(json_object('id', id, 'name', name, 'mediaType', media_type,
+                                         'bytes', bytes) ORDER BY position)
+     FROM message_files WHERE message_files.message_id = messages.id) AS files,
     messages.created_at AS createdAt";
 
 impl Chats<'_> {
@@ -263,10 +290,11 @@ impl Chats<'_> {
     ) -> worker::Result<D1PreparedStatement> {
         let input = new.tool_input.map(Value::to_string);
         let status = (new.role == Role::Tool).then_some(ToolStatus::Running.as_str());
+        let attachments = json_of(new.attachments)?;
         self.db.statement(
             "INSERT INTO messages (id, org_id, chat_id, role, text, tool_input, tool_status,
-                                   proposal_id, page_title, page_url, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                                   proposal_id, page_title, page_url, attachments, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             &[
                 D1Type::Text(new.id),
                 D1Type::Text(org),
@@ -278,6 +306,7 @@ impl Chats<'_> {
                 optional(new.proposal),
                 optional(new.page.map(|page| page.title.as_str())),
                 optional(new.page.map(|page| page.url.as_str())),
+                D1Type::Text(&attachments),
                 ms(now),
             ],
         )
@@ -327,8 +356,54 @@ impl Chats<'_> {
         )
     }
 
-    /// Ends the tool call `id`, of a chat of `member`'s: `status`, what it returned, and the
-    /// proposal it was about. False for none such still running.
+    /// Records the file `file` at `position` of the message `message`, for the caller's batch.
+    pub fn add_file(
+        &self,
+        org: &str,
+        message: &str,
+        position: usize,
+        file: &SentFile,
+    ) -> worker::Result<D1PreparedStatement> {
+        self.db.statement(
+            "INSERT INTO message_files (id, org_id, message_id, position, name, media_type, bytes)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            &[
+                D1Type::Text(&file.id),
+                D1Type::Text(org),
+                D1Type::Text(message),
+                D1Type::Integer(i32::try_from(position).unwrap_or(i32::MAX)),
+                D1Type::Text(&file.name),
+                D1Type::Text(&file.media_type),
+                D1Type::Integer(i32::try_from(file.bytes).unwrap_or(i32::MAX)),
+            ],
+        )
+    }
+
+    /// The file `id` as its message lists it, of a message in a chat of `member`'s; `None` for
+    /// another's, or none.
+    pub async fn file(
+        &self,
+        org: &str,
+        member: &str,
+        id: &str,
+    ) -> worker::Result<Option<SentFile>> {
+        self.db
+            .statement(
+                "SELECT message_files.id, message_files.name, message_files.media_type AS mediaType,
+                        message_files.bytes
+                 FROM message_files
+                 JOIN messages ON messages.id = message_files.message_id
+                 JOIN chats ON chats.id = messages.chat_id
+                 WHERE message_files.org_id = ?1 AND chats.member_id = ?2
+                   AND message_files.id = ?3",
+                &[D1Type::Text(org), D1Type::Text(member), D1Type::Text(id)],
+            )?
+            .first(None)
+            .await
+    }
+
+    /// Ends the tool call `id`, of a chat of `member`'s: `status`, what it returned, the proposal
+    /// it was about, and what it made or read, as snapshots. False for none such still running.
     pub async fn finish_tool(
         &self,
         org: &str,
@@ -336,11 +411,12 @@ impl Chats<'_> {
         id: &str,
         finished: &Finished<'_>,
     ) -> worker::Result<bool> {
+        let attachments = json_of(finished.attachments)?;
         let result = self
             .db
             .statement(
                 "UPDATE messages SET tool_status = ?4, tool_output = ?5,
-                                     proposal_id = coalesce(?6, proposal_id)
+                                     proposal_id = coalesce(?6, proposal_id), attachments = ?7
                  WHERE org_id = ?1 AND id = ?3 AND role = 'tool' AND tool_status = 'running'
                    AND chat_id IN (SELECT id FROM chats WHERE org_id = ?1 AND member_id = ?2)",
                 &[
@@ -350,6 +426,7 @@ impl Chats<'_> {
                     D1Type::Text(finished.status.as_str()),
                     D1Type::Text(finished.output),
                     optional(finished.proposal),
+                    D1Type::Text(&attachments),
                 ],
             )?
             .run()
@@ -385,4 +462,11 @@ pub struct Finished<'a> {
     pub status: ToolStatus,
     pub output: &'a str,
     pub proposal: Option<&'a str>,
+    /// What the tool made or read, as each stood then (a post drafted); none for most.
+    pub attachments: &'a [Attachment],
+}
+
+/// Snapshots as the JSON array the column keeps: `[]` for none.
+fn json_of(attachments: &[Attachment]) -> worker::Result<String> {
+    serde_json::to_string(attachments).map_err(|error| worker::Error::RustError(error.to_string()))
 }

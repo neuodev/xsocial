@@ -3,7 +3,7 @@ import { useState } from "react";
 
 import { api, attempt, type Status, type Update } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
-import { Card } from "@/components/settings/card";
+import { Block, Group, Row } from "@/components/settings/card";
 import type { Loaded } from "@/hooks/command";
 
 // Which version of Xsocial is running, and where a newer one stands. The app updates itself
@@ -11,26 +11,45 @@ import type { Loaded } from "@/hooks/command";
 // checks its signature, and installs it the next time it is idle, restarting into it. "Check for
 // updates" looks now; "Restart now" (also in the top bar) installs a downloaded one at once. The
 // user's data lives outside the app, so an update keeps it.
+//
+//   Updates
+//   Xsocial updates itself: it downloads each new version and installs it when you are not …
+//   ┌──────────────────────────────────────────────────────────────┐
+//   │ Version                                   (Check for updates) │
+//   │ Xsocial 1.1.0, up to date.                                    │
+//   └──────────────────────────────────────────────────────────────┘
 export function Updates({ status, onChanged }: { status: Loaded<Status>; onChanged: () => void }) {
 	return (
-		<Card
+		<Group
 			title="Updates"
 			help="Xsocial updates itself: it downloads each new version and installs it when you are not using it. Updating keeps your leads, activity and settings."
 		>
 			<Body status={status} onChanged={onChanged} />
-		</Card>
+		</Group>
 	);
 }
 
 function Body({ status, onChanged }: { status: Loaded<Status>; onChanged: () => void }) {
-	if (status.state === "loading")
-		return <Skeleton className="h-8 w-72" label="Loading the version" />;
-	if (status.state === "failed") return <Unavailable what="the version" />;
+	if (status.state === "loading") {
+		return (
+			<Row label="Version">
+				<Skeleton className="h-8 w-36" label="Loading the version" />
+			</Row>
+		);
+	}
+	if (status.state === "failed") {
+		return (
+			<Block>
+				<Unavailable what="the version" />
+			</Block>
+		);
+	}
 	const { version, update } = status.data;
 	return <Stage version={version} update={update} onChanged={onChanged} />;
 }
 
-// What to say, and offer, at each stage of updating.
+// What to say, and offer, at each stage of updating: a row, the stage under its name and its
+// button, if any, on the right.
 function Stage({
 	version,
 	update,
@@ -53,8 +72,13 @@ function Stage({
 	return <Check version={version} current={update.state === "current"} onChanged={onChanged} />;
 }
 
+// The version row with nothing to press.
 function Line({ text }: { text: string }) {
-	return <p className="text-body-md text-ink">{text}</p>;
+	return (
+		<Row label="Version" help={text}>
+			{null}
+		</Row>
+	);
 }
 
 // "Xsocial 1.2.0 is ready; you have 1.1.0. It installs itself when you are not using Xsocial.
@@ -70,15 +94,14 @@ function Ready({ version, newer }: { version: string; newer: string }) {
 	}
 
 	return (
-		<div className="flex items-center gap-3">
-			<p className="flex-1 text-body-md text-ink">
-				Xsocial {newer} is ready; you have {version}. It installs itself when you are not using
-				Xsocial.
-			</p>
+		<Row
+			label="Version"
+			help={`Xsocial ${newer} is ready; you have ${version}. It installs itself when you are not using Xsocial.`}
+		>
 			<Button variant="primary" disabled={installing} onClick={install}>
 				Restart now
 			</Button>
-		</div>
+		</Row>
 	);
 }
 
@@ -103,12 +126,11 @@ function Check({
 	}
 
 	return (
-		<div className="flex items-center gap-3">
-			<p className="flex-1 text-body-md text-ink">{versionLine(version, current)}</p>
+		<Row label="Version" help={versionLine(version, current)}>
 			<Button variant="ghost" disabled={checking} onClick={check}>
 				Check for updates
 			</Button>
-		</div>
+		</Row>
 	);
 }
 

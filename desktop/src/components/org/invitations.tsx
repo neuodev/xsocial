@@ -8,6 +8,7 @@ import { Field } from "@/components/account/field";
 import { Snippet } from "@/components/common/snippet";
 import { Unavailable } from "@/components/common/unavailable";
 import { ROLE_LABELS, ROLE_OPTIONS } from "@/components/org/members";
+import { Block, Group } from "@/components/settings/card";
 import { ahead, date } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { toast } from "@/toasts";
@@ -17,16 +18,25 @@ import { toast } from "@/toasts";
 // take back. A code works once, for a week, for that email only: it makes their account, with
 // only a password to choose, or joins the org if they have one.
 //
-//   Email [omar@acme.com    ]  as (Member ▾)  (Invite)
-//   omar@acme.com · Member · by jane@acme.com · expires in 7 days        ×
+//   Invitations
+//   ┌──────────────────────────────────────────────────────────────────────┐
+//   │ Invite                                                               │
+//   │ Email [omar@acme.com    ]  as (Member ▾)  (Invite)                   │
+//   ├──────────────────────────────────────────────────────────────────────┤
+//   │ Open                                                                 │
+//   │ omar@acme.com · Member · by jane@acme.com · expires in 7 days      × │
+//   └──────────────────────────────────────────────────────────────────────┘
 export function Invitations({ org }: { org: Org }) {
 	const [invitations] = useCommand(() => api.orgInvitations(org.id), org.id);
 	return (
-		<div className="flex flex-col gap-3 border-hairline-soft border-t pt-3">
-			<p className="text-label-sm text-ink">Invitations</p>
-			<Invite org={org} />
-			<OpenList invitations={invitations} org={org} />
-		</div>
+		<Group title="Invitations" help="A code works once, for a week, for the email it was made for.">
+			<Block label="Invite">
+				<Invite org={org} />
+			</Block>
+			<Block label="Open">
+				<OpenList invitations={invitations} org={org} />
+			</Block>
+		</Group>
 	);
 }
 

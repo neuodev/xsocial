@@ -29,6 +29,9 @@ pub struct OrgSettings {
     pub importance: ImportanceLevels,
     /// The member the org's new leads go to, whoever adds them; `None` for whoever adds them.
     pub default_owner_id: Option<String>,
+    /// Whether the API answers for Publora itself (src/mock.rs), for developing; only a local
+    /// API honours it (lib.rs, `mocks_allowed`).
+    pub mock_publora: bool,
 }
 
 impl Default for OrgSettings {
@@ -41,15 +44,16 @@ impl Default for OrgSettings {
             auto_run_since: Some(0),
             importance: ImportanceLevels::default(),
             default_owner_id: None,
+            mock_publora: false,
         }
     }
 }
 
-/// A member's settings in an org, as they read them.
+/// A member's settings in an org, as they read them. Their instructions are their strategy's
+/// (models/strategies.rs), answered beside these by src/settings.rs.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MemberSettings {
-    pub instructions: Option<String>,
     pub model: Model,
     pub effort: Effort,
     /// The most proposals of one lead that go out a day; `None` for no limit.
@@ -77,7 +81,6 @@ impl Default for MemberSettings {
     /// A new member's: Sonnet at high effort, no limit, scheduling on, nothing on its own, in UTC.
     fn default() -> Self {
         Self {
-            instructions: None,
             model: Model::default(),
             effort: Effort::default(),
             daily_limit: None,
@@ -128,12 +131,12 @@ struct OrgRow {
     importance_medium: Option<String>,
     importance_low: Option<String>,
     default_owner_id: Option<String>,
+    mock_publora: i64,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct MemberRow {
-    instructions: Option<String>,
     model: Option<Model>,
     effort: Option<Effort>,
     daily_limit: Option<u32>,
@@ -159,7 +162,7 @@ impl Settings<'_> {
                 "SELECT run_budget_cents AS runBudgetCents, collect_comments AS collectComments,
                         auto_run_since AS autoRunSince, importance_high AS importanceHigh,
                         importance_medium AS importanceMedium, importance_low AS importanceLow,
-                        default_owner_id AS defaultOwnerId
+                        default_owner_id AS defaultOwnerId, mock_publora AS mockPublora
                  FROM org_settings WHERE org_id = ?1",
                 &[D1Type::Text(org)],
             )?
@@ -175,19 +178,31 @@ impl Settings<'_> {
                 low: row.importance_low,
             },
             default_owner_id: row.default_owner_id,
+            mock_publora: row.mock_publora == 1,
         }))
     }
 
     /// Saves `org`'s settings as `settings`, whole, at `now`.
     pub async fn set_org(&self, org: &str, settings: &OrgSettings, now: i64) -> worker::Result<()> {
+        self.set_org_statement(org, settings, now)?.run().await?;
+        Ok(())
+    }
+
+    /// [`Settings::set_org`] as a statement, for the caller's batch.
+    pub fn set_org_statement(
+        &self,
+        org: &str,
+        settings: &OrgSettings,
+        now: i64,
+    ) -> worker::Result<D1PreparedStatement> {
         let since = settings.auto_run_since.map_or(D1Type::Null, ms);
         let importance = &settings.importance;
-        self.db
-            .statement(
-                "INSERT INTO org_settings (org_id, run_budget_cents, collect_comments,
+        self.db.statement(
+            "INSERT INTO org_settings (org_id, run_budget_cents, collect_comments,
                                            auto_run_since, importance_high, importance_medium,
-                                           importance_low, default_owner_id, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                                           importance_low, default_owner_id, mock_publora,
+                                           updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
                  ON CONFLICT (org_id) DO UPDATE SET
                      run_budget_cents = excluded.run_budget_cents,
                      collect_comments = excluded.collect_comments,
@@ -196,22 +211,21 @@ impl Settings<'_> {
                      importance_medium = excluded.importance_medium,
                      importance_low = excluded.importance_low,
                      default_owner_id = excluded.default_owner_id,
+                     mock_publora = excluded.mock_publora,
                      updated_at = excluded.updated_at",
-                &[
-                    D1Type::Text(org),
-                    D1Type::Integer(settings.run_budget_cents as i32),
-                    flag(settings.collect_comments),
-                    since,
-                    optional(importance.high.as_deref()),
-                    optional(importance.medium.as_deref()),
-                    optional(importance.low.as_deref()),
-                    optional(settings.default_owner_id.as_deref()),
-                    ms(now),
-                ],
-            )?
-            .run()
-            .await?;
-        Ok(())
+            &[
+                D1Type::Text(org),
+                D1Type::Integer(settings.run_budget_cents as i32),
+                flag(settings.collect_comments),
+                since,
+                optional(importance.high.as_deref()),
+                optional(importance.medium.as_deref()),
+                optional(importance.low.as_deref()),
+                optional(settings.default_owner_id.as_deref()),
+                flag(settings.mock_publora),
+                ms(now),
+            ],
+        )
     }
 
     /// Whether `org`'s settings were ever changed, so an import fills them only while they are
@@ -244,7 +258,7 @@ impl Settings<'_> {
         let row: Option<MemberRow> = self
             .db
             .statement(
-                "SELECT instructions, model, effort, daily_limit AS dailyLimit,
+                "SELECT model, effort, daily_limit AS dailyLimit,
                         auto_react AS autoReact, auto_repost AS autoRepost, scheduling, advanced,
                         publora_platform AS publoraPlatform, time_zone AS timeZone
                  FROM member_settings WHERE org_id = ?1 AND member_id = ?2",
@@ -254,7 +268,6 @@ impl Settings<'_> {
             .await?;
         Ok(
             row.map_or_else(MemberSettings::default, |row| MemberSettings {
-                instructions: row.instructions,
                 model: row.model.unwrap_or_default(),
                 effort: row.effort.unwrap_or_default(),
                 daily_limit: row.daily_limit,
@@ -276,14 +289,26 @@ impl Settings<'_> {
         settings: &MemberSettings,
         now: i64,
     ) -> worker::Result<()> {
-        self.db
-            .statement(
-                "INSERT INTO member_settings (org_id, member_id, instructions, model, effort,
+        self.set_member_statement(org, member, settings, now)?
+            .run()
+            .await?;
+        Ok(())
+    }
+
+    /// Saves `member`'s settings in `org`, as [`Settings::set_member`]; for the caller's batch.
+    pub fn set_member_statement(
+        &self,
+        org: &str,
+        member: &str,
+        settings: &MemberSettings,
+        now: i64,
+    ) -> worker::Result<D1PreparedStatement> {
+        self.db.statement(
+            "INSERT INTO member_settings (org_id, member_id, model, effort,
                                               daily_limit, auto_react, auto_repost, scheduling,
                                               advanced, publora_platform, time_zone, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
                  ON CONFLICT (org_id, member_id) DO UPDATE SET
-                     instructions = excluded.instructions,
                      model = excluded.model,
                      effort = excluded.effort,
                      daily_limit = excluded.daily_limit,
@@ -294,27 +319,23 @@ impl Settings<'_> {
                      publora_platform = excluded.publora_platform,
                      time_zone = excluded.time_zone,
                      updated_at = excluded.updated_at",
-                &[
-                    D1Type::Text(org),
-                    D1Type::Text(member),
-                    optional(settings.instructions.as_deref()),
-                    D1Type::Text(settings.model.as_str()),
-                    D1Type::Text(settings.effort.as_str()),
-                    settings
-                        .daily_limit
-                        .map_or(D1Type::Null, |limit| D1Type::Integer(limit as i32)),
-                    flag(settings.auto_react),
-                    flag(settings.auto_repost),
-                    flag(settings.scheduling),
-                    flag(settings.advanced),
-                    optional(settings.publora_platform.as_deref()),
-                    D1Type::Text(&settings.time_zone),
-                    ms(now),
-                ],
-            )?
-            .run()
-            .await?;
-        Ok(())
+            &[
+                D1Type::Text(org),
+                D1Type::Text(member),
+                D1Type::Text(settings.model.as_str()),
+                D1Type::Text(settings.effort.as_str()),
+                settings
+                    .daily_limit
+                    .map_or(D1Type::Null, |limit| D1Type::Integer(limit as i32)),
+                flag(settings.auto_react),
+                flag(settings.auto_repost),
+                flag(settings.scheduling),
+                flag(settings.advanced),
+                optional(settings.publora_platform.as_deref()),
+                D1Type::Text(&settings.time_zone),
+                ms(now),
+            ],
+        )
     }
 
     /// `org`'s secret `secret`, sealed, with its hint; `None` until an admin sets it.

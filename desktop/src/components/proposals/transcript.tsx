@@ -147,7 +147,7 @@ function Thumbnail({ url }: { url: string }) {
 //   ┌──────────────────────────────┐
 //   │ …                            │
 //   └──────────────────────────────┘
-function Message({
+export function Message({
 	from,
 	detail,
 	failed = false,

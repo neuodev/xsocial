@@ -1,8 +1,9 @@
 import type { ProposalCard, ProposalStatus } from "@xsocial/common";
-import { More, Skeleton } from "@xsocial/ui";
+import { EmptyState, More, Skeleton } from "@xsocial/ui";
 
 import { api } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
+import { CoffeeArt } from "@/components/content/art";
 import { Proposal } from "@/components/proposals/proposal";
 import type { Loaded } from "@/hooks/command";
 import { type Pages, usePages } from "@/hooks/pages";
@@ -20,9 +21,11 @@ export function Writing() {
 	}
 	if (writing.data.items.length === 0 && failed.data.items.length === 0) {
 		return (
-			<p className="py-12 text-center text-body-md text-mute">
-				Xsocial is not writing anything right now.
-			</p>
+			<EmptyState
+				art={<CoffeeArt />}
+				title="Nothing being written"
+				text="Xsocial writes its suggestions for your leads' new activity after each run; each waits here until it is ready to review."
+			/>
 		);
 	}
 	return (

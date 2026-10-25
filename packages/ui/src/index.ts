@@ -5,41 +5,76 @@
 // The styles come separately, once, from the app's entry: `import "@xsocial/ui/styles.css"`.
 
 export {
+	Agent,
+	type AgentBarProps,
+	type AgentLayout,
+	type AgentView,
+	NEW_CHAT,
+} from "@/agent/agent";
+export {
 	AgentContext,
 	type Ask,
 	type AskRequest,
+	referencing,
 	revisionDraft,
 	useAgent,
 	useAsk,
 } from "@/agent/ask";
-export { AgentIcon, AgentPanel, type AgentState, CLOSED } from "@/agent/panel";
-export { type AgentSource, type Loaded, type Mention, useLoad } from "@/agent/source";
+export type { FileToSend } from "@/agent/files";
+export { AgentIcon } from "@/agent/icon";
+export { AgentPanel, type AgentState, CLOSED } from "@/agent/panel";
+export { plainOf, type Reference, titleOf } from "@/agent/reference";
+export {
+	type AgentSource,
+	type AttachmentRef,
+	type Loaded,
+	type Mention,
+	useLoad,
+} from "@/agent/source";
 export { Avatar } from "@/avatar";
 export { Bars, type Column } from "@/bars";
-export { Button, IconButton } from "@/button";
+export { Button, IconButton, ModeButton } from "@/button";
 export { Calendar, type CalendarDay } from "@/calendar";
 export { Chart, type Series } from "@/chart";
+export { Chip } from "@/chip";
 export { Clamped } from "@/clamped";
 export { type Arm, Cross } from "@/cross";
 export { Dialog } from "@/dialog";
 export { Donut, type Slice } from "@/donut";
+export { startDrops } from "@/drops";
+export { Editable, endless, GrowingText } from "@/editable";
+export { MarkdownEditor, tidy } from "@/editor/editor";
+export { type Embed, type Library, sizeOf } from "@/editor/embed";
+export { Picker } from "@/editor/picker";
+export { EmptyState } from "@/empty";
 export { Flow, type FlowLink, type FlowNode } from "@/flow";
 export { type ImportanceCounts, ImportanceTabs, type SnoozedTab } from "@/importance";
 export { initials } from "@/initials";
 export { Json } from "@/json";
-export { type Importance, Labels } from "@/labels";
+export { IMPORTANCE_NAMES, type Importance, Labels } from "@/labels";
 export { useLatest } from "@/latest";
 export { LinkedinIcon } from "@/linkedin";
-export { Logo, Mark } from "@/logo";
+export { GhostMark, Logo, Mark } from "@/logo";
 export { Markdown } from "@/markdown";
 export { Menu, type MenuAction } from "@/menu";
+export {
+	dayOf,
+	daysOn,
+	momentOf,
+	monthOf,
+	shifted,
+	timeOf,
+	weekOf,
+	weeksOf,
+} from "@/moments";
 export { More } from "@/more";
-export { RefNote } from "@/note";
 export { Notice } from "@/notice";
 export { Page } from "@/page";
 export { type CursorPage, type Pages, usePages } from "@/pages";
+export { SidePeek } from "@/peek";
 export { Pill } from "@/pill";
-export { countsLine, PostCard } from "@/post";
+export { Popover } from "@/popover";
+export { countsLine, PostCard, type ShownPost } from "@/post";
 export { REACTION_LOOKS } from "@/reaction";
 export { type Option, Select } from "@/select";
 export { Sentinel } from "@/sentinel";
@@ -48,3 +83,5 @@ export { Switch } from "@/switch";
 export { ago } from "@/time";
 export { Toasts, toast } from "@/toasts";
 export { Tooltip } from "@/tooltip";
+export { Viewer } from "@/viewer";
+export { WhenPicker } from "@/when";

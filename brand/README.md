@@ -6,6 +6,9 @@ Each folder holds one colour: `black` (#171717, for light backgrounds) and `whit
 for dark ones).
 
 - `mark.svg`: the mark alone, outlined, so it needs no font.
+- `horizontal.svg`: "xsocial" with the mark as its x, the logo, as xhire's `horizontal.svg` is
+  drawn: the mark sized to the lowercase letters, its chevrons nearly touching, then "social" in
+  Geist SemiBold, kerned and tracked -0.05em, outlined, its ascenders 100 units tall.
 - `avatar.png`: the mark on a 1024px square tile, safe for a circle crop.
 
 ## Icons, one per channel
@@ -59,10 +62,15 @@ done
   macOS gets the black one as a template image and recolours it for light and dark menu bars;
   Windows gets white on a dark taskbar and black on a light one (`desktop/src-tauri/src/lib.rs`).
   Both channels share it; the dev app's menu says "Xsocial Dev".
-- **In the window**: the black mark beside "Xsocial" (`Logo` in `packages/ui/src/logo.tsx`, shared with the extension's panel).
+- **In the window**: `horizontal.svg` in the text colour, as tall as heading-md's letters
+  (`Logo` in `packages/ui/src/logo.tsx`, shared with the extension's panel). The name stays
+  "Xsocial" wherever people read it; only the logo is lowercase.
+- **Behind the agent's box** on a new chat: `ghost.svg`, the mark as a hairline outline fading
+  out downward (`GhostMark`, same file), drawn in the panel's hairline grey in either theme.
 
 ## Rules
 
 - Keep clear space around the logo of at least half the mark's height.
 - Do not use the mark below 12px.
-- Never mirror, rotate, recolour or close the gap between the chevrons.
+- Never mirror, rotate or recolour the mark. Keep the gap between its chevrons, except in
+  `horizontal.svg`, where they nearly touch to read as an x.

@@ -1,21 +1,43 @@
-import { AgentContext, AgentPanel, type AgentState, CLOSED, Toasts, useAsk } from "@xsocial/ui";
-import { useState } from "react";
+import {
+	AgentContext,
+	AgentPanel,
+	type AgentState,
+	type AgentView,
+	CLOSED,
+	Toasts,
+	useAsk,
+} from "@xsocial/ui";
+import { useCallback, useState } from "react";
 
 import { type AccountStanding, api, type Status } from "@/api";
 import { BackUpFirst } from "@/components/account/backup";
 import { CouldNotOpen, Opening, OrgFirst, SignInFirst } from "@/components/account/door";
+import { AgentScreen } from "@/components/agent/screen";
 import { SOURCE } from "@/components/agent/source";
 import { Analytics } from "@/components/analytics/analytics";
+import { Content } from "@/components/content/content";
 import { Activity } from "@/components/feed/feed";
-import { Header, type Tab } from "@/components/header";
+import { Frame } from "@/components/frame";
 import { Leads } from "@/components/leads/leads";
+import {
+	FIRST_PAGES,
+	isPaged,
+	opening,
+	type Pages,
+	PagesSchema,
+	ScreenSchema,
+	type Tab,
+	trailOf,
+} from "@/components/navigation";
 import { current, orgOf } from "@/components/org/org";
-import { Refs } from "@/components/refs/refs";
 import { Runs } from "@/components/runs/runs";
 import { Schedules } from "@/components/schedules/schedules";
 import { Settings } from "@/components/settings/settings";
+import { Sidebar } from "@/components/sidebar";
 import { AdvancedContext } from "@/hooks/advanced";
 import { type Loaded, useCommand } from "@/hooks/command";
+import { useRemembered } from "@/hooks/remembered";
+import { ShowingContext, type Shown, useShowRequests } from "@/showing";
 
 // The window: the app itself once the user may use it, or what they must do first (`Door`), with
 // the toasts over either. The account loads quietly, and again with every change: signing in or
@@ -69,9 +91,20 @@ function BackedUp({
 	return <Workspace account={account} onAccountRetry={onAccountRetry} />;
 }
 
-// The app: the header over the screen picked in it, and the Xsocial agent's panel, which any
-// screen can open (`useAgent`, @xsocial/ui). Where the monitor stands is loaded once here, since
-// the header and several screens show it.
+// The app, Linear-style: the sidebar, and beside it the screen picked in it, in its panel
+// (frame.tsx), over a 36px strip at the window's foot (its 28px button 4px under the panel); and the Xsocial agent's panel, which any
+// screen can open (`useAgent`, @xsocial/ui), showing the same chat as the Agent screen, its badge
+// ("↖ Agent") at the strip's right end on every screen, its edge in line with the panel's.
+//
+//   ┌ sidebar ┐ ┌──────────────────────────────┐
+//   │         │ │ the screen                   │
+//   │         │ └──────────────────────────────┘
+//   └─────────┘                      (↖ Agent)
+//
+// The window itself never scrolls; the screen does, in its panel. Where the monitor stands is
+// loaded once here, since the sidebar and several screens show it. Where the window is
+// (the screen, and the page open in each screen made of pages, navigation.ts) is remembered, so
+// the app reopens on it (hooks/remembered.ts).
 function Workspace({
 	account,
 	onAccountRetry,
@@ -79,27 +112,61 @@ function Workspace({
 	account: AccountStanding;
 	onAccountRetry: () => void;
 }) {
-	const [tab, setTab] = useState<Tab>("activity");
+	const [tab, setTab] = useRemembered("screen", ScreenSchema, "activity");
+	const [pages, setPages] = useRemembered("pages", PagesSchema, FIRST_PAGES);
 	const [status, reloadStatus] = useCommand(api.status);
 	const [agent, setAgent] = useState<AgentState>(CLOSED);
 	const ask = useAsk(setAgent);
+	// A post or an idea to show (its card pressed in the agent's chat), held until its page in
+	// Content takes it (showing.ts).
+	const [shown, setShown] = useState<Shown | null>(null);
+	const taken = useCallback(() => setShown(null), []);
+	useShowRequests((request) => {
+		go("content", request.page);
+		setShown(request);
+	});
+
+	// The chat the Agent screen shows is the agent's panel's, the panel staying as open or shut as
+	// it was.
+	function showChat(view: AgentView) {
+		setAgent({ ...view, open: agent.open });
+	}
+
+	// Opens a screen on `page`, or, pressed in the sidebar itself (no page), on its first page:
+	// Activity on To review, Content on Ideas. Reopening the app still opens on the page last open.
+	function go(screen: Tab, page: string | null) {
+		setTab(screen);
+		if (!isPaged(screen)) return;
+		setPages(opening(pages, screen, page === null ? FIRST_PAGES[screen] : page));
+	}
 
 	return (
 		<AgentContext.Provider value={ask}>
-			<AdvancedContext.Provider value={advanced(status)}>
-				<div className="min-h-screen">
-					<Header tab={tab} onTab={setTab} status={status} account={account} />
-					<Screen
-						tab={tab}
-						status={status}
-						account={account}
-						onTab={setTab}
-						onSettingsChanged={reloadStatus}
-						onAccountRetry={onAccountRetry}
-					/>
-					<AgentPanel source={SOURCE} state={agent} onChange={setAgent} />
-				</div>
-			</AdvancedContext.Provider>
+			<ShowingContext.Provider value={{ shown, taken }}>
+				<AdvancedContext.Provider value={advanced(status)}>
+					<div className="flex h-screen overflow-hidden bg-canvas">
+						<Sidebar screen={tab} pages={pages} onGo={go} status={status} account={account} />
+						<div className="flex min-w-0 flex-1 flex-col">
+							<Frame trail={trailOf(tab, pages, null)} screen={placeOf(tab, pages)}>
+								<Screen
+									tab={tab}
+									pages={pages}
+									status={status}
+									account={account}
+									agent={agent}
+									onTab={go}
+									onChat={showChat}
+									onSettingsChanged={reloadStatus}
+									onAccountRetry={onAccountRetry}
+								/>
+							</Frame>
+							<footer className="flex h-9 shrink-0 items-center justify-end pe-2">
+								<AgentPanel source={SOURCE} state={agent} onChange={setAgent} />
+							</footer>
+						</div>
+					</div>
+				</AdvancedContext.Provider>
+			</ShowingContext.Provider>
 		</AgentContext.Provider>
 	);
 }
@@ -110,29 +177,43 @@ function advanced(status: Loaded<Status>): boolean {
 	return status.data.advanced;
 }
 
+// Which screen and page show, as one key: "content:refs", "leads".
+function placeOf(tab: Tab, pages: Pages): string {
+	if (!isPaged(tab)) return tab;
+	return `${tab}:${pages[tab]}`;
+}
+
 function Screen({
 	tab,
+	pages,
 	status,
 	account,
+	agent,
 	onTab,
+	onChat,
 	onSettingsChanged,
 	onAccountRetry,
 }: {
 	tab: Tab;
+	pages: Pages;
 	status: Loaded<Status>;
 	account: AccountStanding;
-	onTab: (tab: Tab) => void;
+	agent: AgentView;
+	onTab: (tab: Tab, page: string | null) => void;
+	onChat: (view: AgentView) => void;
 	onSettingsChanged: () => void;
 	onAccountRetry: () => void;
 }) {
-	if (tab === "schedules") return <Schedules status={status} />;
+	if (tab === "agent") return <AgentScreen view={agent} onChange={onChat} />;
+	if (tab === "schedules") return <Schedules page={pages.schedules} />;
 	if (tab === "leads") return <Leads org={orgOf(account)} />;
-	if (tab === "refs") return <Refs />;
+	if (tab === "content") return <Content page={pages.content} />;
 	if (tab === "runs") return <Runs status={status} />;
 	if (tab === "analytics") return <Analytics />;
 	if (tab === "settings") {
 		return (
 			<Settings
+				page={pages.settings}
 				status={status}
 				onChanged={onSettingsChanged}
 				account={account}
@@ -140,5 +221,5 @@ function Screen({
 			/>
 		);
 	}
-	return <Activity status={status} onTab={onTab} />;
+	return <Activity page={pages.activity} status={status} onTab={onTab} />;
 }

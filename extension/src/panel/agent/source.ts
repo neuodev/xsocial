@@ -68,16 +68,27 @@ function named(tab: Tab | null): string | null {
 
 // The agent's chats as the panel reaches them: the desktop app's chat tools, read again every
 // REFRESH_EVERY while the agent is open, with what goes wrong in a toast, as in the window. A
-// message the user attached @page to carries the page beside the panel.
+// message the user attached @page to carries the page beside the panel, and any images they
+// attached.
 export const SOURCE: AgentSource = {
 	chats: async () => (await app()).chats(),
 	startChat: async () => (await app()).startChat(),
 	chat: async (chatId) => (await app()).chat(chatId),
-	sendMessage: async ({ chatId, text, proposalId, mentions }) => {
+	sendMessage: async ({ chatId, text, proposalId, attachments, mentions, images, files }) => {
 		const page = await attached(mentions);
-		return (await app()).sendMessage({ chatId, text, proposalId, page });
+		return (await app()).sendMessage({
+			chatId,
+			text,
+			proposalId,
+			attachments,
+			page,
+			images,
+			files,
+		});
 	},
+	messageImage: async (id) => (await app()).messageImage(id),
 	deleteChat: async (chatId) => (await app()).deleteChat(chatId),
+	searchReferences: async (query) => (await app()).searchReferences(query),
 	openLink,
 	onChange: (listener) => {
 		const timer = setInterval(listener, REFRESH_EVERY);
@@ -85,5 +96,9 @@ export const SOURCE: AgentSource = {
 	},
 	report: toast,
 	Proposal: ProposalInChat,
+	// The panel has no advanced views: nothing more on a chat.
+	ChatActions: () => null,
+	// The panel can't move the window to a post or an idea: its cards only show them.
+	open: null,
 	useMentions,
 };

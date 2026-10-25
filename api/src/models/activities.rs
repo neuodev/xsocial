@@ -169,6 +169,25 @@ pub struct FeedAsked<'a> {
     /// Only these leads' activities, as a JSON array (`["id1","id2"]`); every lead's when `None`.
     pub leads: Option<&'a str>,
     pub importance: Option<Importance>,
+    /// Holding every one of these words (lower-cased) in what it says, the post it was on, or
+    /// its lead's name ([`SEARCHED`]); none for every one.
+    pub words: &'a [String],
+}
+
+/// What the words of a search of the feed are looked for in, lower-cased, as one text: what an
+/// activity says (a post's words, a comment), the post a comment or reaction was on and its
+/// author, the lead's name, and what Claude made of it. "jane hiring" finds Jane Doe's post on
+/// hiring, and her comment on someone's post about it.
+const SEARCHED: &str = "lower(coalesce(activities.text, '') || ' ' ||
+    coalesce(activities.target_text, '') || ' ' || coalesce(activities.target_author, '') || ' ' ||
+    coalesce(leads.name, '') || ' ' || coalesce(activities.summary, ''))";
+
+/// The conditions that an activity holds each of `words`, their placeholders numbered from
+/// `first` on: for 2 words from 7, " AND instr(…, ?7) > 0 AND instr(…, ?8) > 0".
+fn holding(words: &[String], first: usize) -> String {
+    (0..words.len())
+        .map(|index| format!(" AND instr({SEARCHED}, ?{}) > 0", first + index))
+        .collect()
 }
 
 /// An activity as D1 answers it: flat.
@@ -654,25 +673,28 @@ impl Activities<'_> {
         limit: usize,
         now: i64,
     ) -> worker::Result<Page> {
+        let mut values = vec![
+            D1Type::Text(org),
+            optional(asked.kind.map(Kind::as_str)),
+            optional(asked.leads),
+            optional(asked.importance.map(Importance::as_str)),
+            optional(from),
+            D1Type::Integer((limit + 1) as i32),
+        ];
+        values.extend(asked.words.iter().map(|word| D1Type::Text(word)));
+        let holding = holding(asked.words, 7);
         let rows: Vec<Row> = self
             .db
             .statement(
                 &format!(
                     "{SELECT_ACTIVITY}
-                     WHERE {IN_FEED}
+                     WHERE {IN_FEED}{holding}
                        AND (?5 IS NULL OR (activities.created_at, activities.id) <= (
                              SELECT created_at, id FROM activities
                              WHERE org_id = ?1 AND id = ?5))
                      ORDER BY activities.created_at DESC, activities.id DESC LIMIT ?6"
                 ),
-                &[
-                    D1Type::Text(org),
-                    optional(asked.kind.map(Kind::as_str)),
-                    optional(asked.leads),
-                    optional(asked.importance.map(Importance::as_str)),
-                    optional(from),
-                    D1Type::Integer((limit + 1) as i32),
-                ],
+                &values,
             )?
             .all()
             .await?
@@ -687,14 +709,20 @@ impl Activities<'_> {
         org: &str,
         asked: &FeedAsked<'_>,
     ) -> worker::Result<ImportanceCounts> {
+        let mut values = vec![
+            D1Type::Text(org),
+            optional(asked.kind.map(Kind::as_str)),
+            optional(asked.leads),
+            D1Type::Null,
+        ];
+        values.extend(asked.words.iter().map(|word| D1Type::Text(word)));
+        let holding = holding(asked.words, 5);
         self.counts(
-            &format!("FROM activities JOIN leads ON leads.id = activities.lead_id WHERE {IN_FEED}"),
-            &[
-                D1Type::Text(org),
-                optional(asked.kind.map(Kind::as_str)),
-                optional(asked.leads),
-                D1Type::Null,
-            ],
+            &format!(
+                "FROM activities JOIN leads ON leads.id = activities.lead_id
+                 WHERE {IN_FEED}{holding}"
+            ),
+            &values,
         )
         .await
     }

@@ -1,0 +1,307 @@
+//! The asset routes (src/assets.rs), called over HTTP on the real build (packages/testing): the
+//! org's library of images, videos and files, uploaded as bytes, read back whole or in part,
+//! listed, renamed, described, tagged and removed.
+//!
+//! Each test makes its own people and orgs (packages/testing/src/people.rs), so the tests run at
+//! once without meeting.
+
+use xsocial_testing::{self as support, tests};
+
+use reqwest::StatusCode;
+use serde_json::{Value, json};
+
+use support::people::{Test, text};
+
+/// A file of `size` bytes, each its place's last eight bits: 0, 1, …, 255, 0, 1, …
+fn file(size: usize) -> Vec<u8> {
+    (0..size).map(|at| (at % 256) as u8).collect()
+}
+
+/// A member uploads an image and a video; another member of the org lists them, reads the
+/// image whole and the video in parts (as a player seeks), renames the image, writes its alt
+/// text and tags it, takes the alt text off, and removes it, its bytes with it.
+fn adds_reads_and_removes_assets(test: &Test) {
+    let jane = test.person("jane");
+    let omar = test.person("omar");
+    let org = test.by(&jane).org("Acme");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
+    assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
+    let assets = format!("/v1/orgs/{org}/assets");
+
+    let image = test.by(&jane).upload(
+        &format!("{assets}?name=%20team.png%20&purpose=content"),
+        "image/PNG",
+        file(1000),
+    );
+    assert_eq!(image.status, StatusCode::CREATED, "{image:?}");
+    assert_eq!(image.body["kind"], "image");
+    assert_eq!(image.body["name"], "team.png");
+    assert_eq!(image.body["mime"], "image/png");
+    assert_eq!(image.body["bytes"], 1000);
+    assert_eq!(image.body["purpose"], "content");
+    assert_eq!(image.body["shippedAt"], Value::Null);
+    assert_eq!(image.body["source"], "upload");
+    assert_eq!(image.body["createdBy"], json!(jane.id));
+    let image = text(&image.body["id"]);
+    let video = test.by(&jane).upload(
+        &format!("{assets}?name=demo.mp4&purpose=content"),
+        "video/mp4",
+        file(4096),
+    );
+    assert_eq!(video.body["kind"], "video");
+    let video = text(&video.body["id"]);
+    let pdf = test.by(&jane).upload(
+        &format!(
+            "{assets}?name=deck.pdf&purpose=reference&source=url\
+             &sourceUrl=https%3A%2F%2Facme.com%2Fdeck.pdf"
+        ),
+        "application/pdf",
+        file(10),
+    );
+    assert_eq!(pdf.body["kind"], "file");
+    assert_eq!(pdf.body["sourceUrl"], "https://acme.com/deck.pdf");
+
+    let whole = test
+        .by(&omar)
+        .download(&format!("{assets}/{image}/file"), None);
+    assert_eq!(whole.status, StatusCode::OK);
+    assert_eq!(whole.body, file(1000));
+    assert_eq!(whole.header("Content-Type"), Some("image/png"));
+    assert_eq!(whole.header("Accept-Ranges"), Some("bytes"));
+    let part = test
+        .by(&omar)
+        .download(&format!("{assets}/{video}/file"), Some("bytes=256-511"));
+    assert_eq!(part.status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(part.body, file(4096)[256..512]);
+    assert_eq!(part.header("Content-Range"), Some("bytes 256-511/4096"));
+    let tail = test
+        .by(&omar)
+        .download(&format!("{assets}/{video}/file"), Some("bytes=-10"));
+    assert_eq!(tail.body, file(4096)[4086..]);
+    assert_eq!(
+        test.by(&omar)
+            .download(&format!("{assets}/{video}/file"), Some("bytes=5000-"))
+            .status,
+        StatusCode::RANGE_NOT_SATISFIABLE
+    );
+
+    let listed = |query: &str| -> Vec<String> {
+        let answer = test.by(&omar).get(&format!("{assets}{query}"));
+        assert_eq!(answer.status, StatusCode::OK, "{query}: {answer:?}");
+        answer.body["assets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|asset| text(&asset["name"]))
+            .collect()
+    };
+    assert_eq!(listed(""), ["deck.pdf", "demo.mp4", "team.png"]);
+    assert_eq!(listed("?kind=video"), ["demo.mp4"]);
+    let first = test.by(&omar).get(&format!("{assets}?limit=2"));
+    assert_eq!(first.body["assets"].as_array().unwrap().len(), 2);
+    let next = text(&first.body["next"]);
+    assert_eq!(listed(&format!("?limit=2&from={next}")), ["team.png"]);
+
+    let hiring = test.by(&omar).post(
+        &format!("/v1/orgs/{org}/content-tags"),
+        json!({ "name": "Hiring" }),
+    );
+    let hiring = text(&hiring.body["id"]);
+    let changed = test.by(&omar).put(
+        &format!("{assets}/{image}"),
+        json!({ "name": "offsite.png", "alt": " The team at the offsite ", "tagIds": [hiring] }),
+    );
+    assert_eq!(changed.status, StatusCode::OK, "{changed:?}");
+    assert_eq!(changed.body["name"], "offsite.png");
+    assert_eq!(changed.body["alt"], "The team at the offsite");
+    assert_eq!(changed.body["tags"][0]["name"], "Hiring");
+    assert_eq!(listed("?search=OFFSITE"), ["offsite.png"]);
+    assert_eq!(listed(&format!("?tag={hiring}")), ["offsite.png"]);
+    let renamed = test
+        .by(&omar)
+        .put(&format!("{assets}/{image}"), json!({ "alt": null }));
+    assert_eq!(renamed.body["alt"], Value::Null);
+    assert_eq!(
+        renamed.body["name"], "offsite.png",
+        "what is left out stays"
+    );
+    assert_eq!(renamed.body["tags"][0]["name"], "Hiring");
+
+    assert_eq!(
+        test.by(&omar).delete(&format!("{assets}/{image}")).status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        test.by(&omar).get(&format!("{assets}/{image}")).status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        test.by(&omar)
+            .download(&format!("{assets}/{image}/file"), None)
+            .status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+/// Every asset says what it is for: the org's content, its design system, or someone else's
+/// reference. What went out in the org's posts is marked shipped (by hand, for one posted before
+/// Xsocial), and found apart from the rest; a reference never ships, and a shipped asset is the
+/// org's own.
+fn says_what_each_asset_is_for_and_what_shipped(test: &Test) {
+    let jane = test.person("jane");
+    let org = test.by(&jane).org("Acme");
+    let assets = format!("/v1/orgs/{org}/assets");
+    let add = |name: &str, purpose: &str| {
+        let added = test.by(&jane).upload(
+            &format!("{assets}?name={name}&purpose={purpose}"),
+            "image/png",
+            file(10),
+        );
+        assert_eq!(added.status, StatusCode::CREATED, "{added:?}");
+        text(&added.body["id"])
+    };
+    let photo = add("offsite.png", "content");
+    let logo = add("logo.png", "design-system");
+    let theirs = add("competitor.png", "reference");
+    let listed = |query: &str| -> Vec<String> {
+        let answer = test.by(&jane).get(&format!("{assets}{query}"));
+        assert_eq!(answer.status, StatusCode::OK, "{query}: {answer:?}");
+        answer.body["assets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|asset| text(&asset["name"]))
+            .collect()
+    };
+    assert_eq!(listed("?purpose=design-system"), ["logo.png"]);
+    assert_eq!(listed("?purpose=reference"), ["competitor.png"]);
+
+    let shipped = test.by(&jane).put(
+        &format!("{assets}/{photo}"),
+        json!({ "shipped": true, "note": " The 2026 offsite, for hiring posts " }),
+    );
+    assert_eq!(shipped.status, StatusCode::OK, "{shipped:?}");
+    assert!(shipped.body["shippedAt"].as_i64().is_some());
+    assert_eq!(shipped.body["note"], "The 2026 offsite, for hiring posts");
+    let first = shipped.body["shippedAt"].clone();
+    let again = test
+        .by(&jane)
+        .put(&format!("{assets}/{photo}"), json!({ "shipped": true }));
+    assert_eq!(
+        again.body["shippedAt"], first,
+        "when it first shipped stays"
+    );
+    assert_eq!(listed("?shipped=true"), ["offsite.png"]);
+    assert_eq!(listed("?shipped=false"), ["competitor.png", "logo.png"]);
+    assert_eq!(listed("?search=hiring"), ["offsite.png"], "by its note");
+
+    for (id, refused) in [
+        (&theirs, json!({ "shipped": true })),
+        (&photo, json!({ "purpose": "reference" })),
+        (&logo, json!({ "purpose": "reference", "shipped": true })),
+    ] {
+        let answer = test
+            .by(&jane)
+            .put(&format!("{assets}/{id}"), refused.clone());
+        assert_eq!(
+            answer.status,
+            StatusCode::BAD_REQUEST,
+            "{refused}: {answer:?}"
+        );
+    }
+    let unshipped = test.by(&jane).put(
+        &format!("{assets}/{photo}"),
+        json!({ "shipped": false, "purpose": "reference", "note": null }),
+    );
+    assert_eq!(unshipped.status, StatusCode::OK, "{unshipped:?}");
+    assert_eq!(unshipped.body["purpose"], "reference");
+    assert_eq!(unshipped.body["shippedAt"], Value::Null);
+    assert_eq!(unshipped.body["note"], Value::Null);
+    assert_eq!(
+        test.by(&jane)
+            .get(&format!("{assets}?shipped=maybe"))
+            .status,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+/// A file with no name, no purpose, no type, nothing in it, or fetched from no address is
+/// refused, as is a change to a blank name or an unknown tag. Outside the org, its assets don't
+/// exist.
+fn refuses_what_is_no_file(test: &Test) {
+    let jane = test.person("jane");
+    let lina = test.person("lina");
+    let org = test.by(&jane).org("Acme");
+    let assets = format!("/v1/orgs/{org}/assets");
+
+    for (path, mime) in [
+        (format!("{assets}?purpose=content"), "image/png"),
+        (format!("{assets}?name=a.png"), "image/png"),
+        (
+            format!("{assets}?name=a.png&purpose=inspiration"),
+            "image/png",
+        ),
+        (format!("{assets}?name=a.png&purpose=content"), "png"),
+        (
+            format!("{assets}?name=a.png&purpose=content&source=url"),
+            "image/png",
+        ),
+        (
+            format!("{assets}?name=a.png&purpose=content&source=scanner"),
+            "image/png",
+        ),
+    ] {
+        let answer = test.by(&jane).upload(&path, mime, file(10));
+        assert_eq!(
+            answer.status,
+            StatusCode::BAD_REQUEST,
+            "{path} {mime}: {answer:?}"
+        );
+    }
+    let empty = test.by(&jane).upload(
+        &format!("{assets}?name=a.png&purpose=content"),
+        "image/png",
+        Vec::new(),
+    );
+    assert!(empty.status.is_client_error(), "{empty:?}");
+    assert!(
+        test.by(&jane).get(&assets).body["assets"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    let added = test.by(&jane).upload(
+        &format!("{assets}?name=a.png&purpose=content"),
+        "image/png",
+        file(10),
+    );
+    let id = text(&added.body["id"]);
+    for refused in [json!({ "name": "  " }), json!({ "tagIds": ["missing"] })] {
+        let answer = test
+            .by(&jane)
+            .put(&format!("{assets}/{id}"), refused.clone());
+        assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{refused}");
+    }
+    assert_eq!(
+        test.by(&lina).get(&format!("{assets}/{id}")).status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        test.by(&lina)
+            .download(&format!("{assets}/{id}/file"), None)
+            .status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+fn main() {
+    support::people::run(
+        18,
+        &tests![
+            adds_reads_and_removes_assets,
+            says_what_each_asset_is_for_and_what_shipped,
+            refuses_what_is_no_file
+        ],
+    );
+}

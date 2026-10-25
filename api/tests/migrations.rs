@@ -137,8 +137,26 @@ fn applies_every_migration_to_an_empty_database() {
         "chats",
         "messages",
         "message_images",
+        "message_files",
         "links",
         "knowledge_files",
+        "content_tags",
+        "idea_groups",
+        "ideas",
+        "idea_tags",
+        "idea_refs",
+        "ref_tags",
+        "assets",
+        "asset_tags",
+        "publication_sources",
+        "publication_refs",
+        "publication_tags",
+        "publication_assets",
+        "mock_publications",
+        "strategies",
+        "strategy_drafts",
+        "publora_webhooks",
+        "channel_owners",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -1121,9 +1139,9 @@ fn records_a_view_by_a_lead_of_its_own_org_with_a_precision() {
 
 fn add_ref(db: &Connection, id: &str, urn: &str) -> rusqlite::Result<usize> {
     db.execute(
-        "INSERT INTO refs (id, org_id, saved_by, urn, url, page_url, created_at, updated_at)
-         VALUES (?1, 'acme', 'jane', ?2, 'https://www.linkedin.com/feed/update/x',
-                 'https://www.linkedin.com/feed/', 1, 1)",
+        "INSERT INTO refs (id, org_id, saved_by, kind, urn, url, page_url, created_at, updated_at)
+         VALUES (?1, 'acme', 'jane', 'linkedin-post', ?2,
+                 'https://www.linkedin.com/feed/update/x', 'https://www.linkedin.com/feed/', 1, 1)",
         params![id, urn],
     )
 }
@@ -1189,6 +1207,27 @@ fn gives_new_leads_only_to_someone_who_has_an_account() {
 
     assert!(name("jane").is_ok());
     assert!(name("nobody").is_err(), "no such user");
+}
+
+#[test]
+fn mocks_publora_only_when_turned_on() {
+    let db = with_jane_at_acme();
+    db.execute(
+        "INSERT INTO org_settings (org_id, run_budget_cents, collect_comments, updated_at)
+         VALUES ('acme', 100, 0, 1)",
+        [],
+    )
+    .unwrap();
+    let mocked: i64 = db
+        .query_row("SELECT mock_publora FROM org_settings", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    let set = |on: i64| db.execute("UPDATE org_settings SET mock_publora = ?1", [on]);
+
+    assert_eq!(mocked, 0, "off by default");
+    assert!(set(1).is_ok());
+    assert!(set(2).is_err());
 }
 
 #[test]
@@ -1481,6 +1520,43 @@ fn keeps_a_tool_calls_fields_to_tool_messages_and_a_page_whole() {
         message("6", "user", None, None, (Some("Jane"), None)).is_err(),
         "half a page"
     );
+
+    // What a message references: snapshots as a JSON array, none ("[]") by default.
+    let attached = |id: &str, attachments: &str| {
+        db.execute(
+            "INSERT INTO messages (id, org_id, chat_id, role, text, attachments, created_at)
+             VALUES (?1, 'acme', 'c', 'user', 'Hi', ?2, 1)",
+            params![id, attachments],
+        )
+    };
+    assert!(attached("7", r#"[{"kind":"idea","id":"i1","body":"Hi"}]"#).is_ok());
+    assert!(attached("8", "[]").is_ok());
+    assert!(attached("9", "not json").is_err(), "JSON");
+    assert!(attached("10", r#"{"kind":"idea"}"#).is_err(), "an array");
+    let none: String = db
+        .query_row(
+            "SELECT attachments FROM messages WHERE id = '1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(none, "[]");
+
+    // A file sent with a message: a name with no folder in it, a type, 1 byte to 10 MB, one per
+    // place in its message.
+    let file = |id: &str, position: i64, name: &str, bytes: i64| {
+        db.execute(
+            "INSERT INTO message_files (id, org_id, message_id, position, name, media_type, bytes)
+             VALUES (?1, 'acme', '1', ?2, ?3, 'application/pdf', ?4)",
+            params![id, position, name, bytes],
+        )
+    };
+    assert!(file("f1", 0, "Q3 deck.pdf", 482_113).is_ok());
+    assert!(file("f2", 0, "Other.pdf", 1).is_err(), "one per place");
+    assert!(file("f3", 1, "notes/q3.md", 1).is_err(), "a folder");
+    assert!(file("f4", 1, "", 1).is_err(), "a name");
+    assert!(file("f5", 1, "big.pdf", 10_485_761).is_err(), "over 10 MB");
+    assert!(file("f6", 1, "empty.pdf", 0).is_err(), "no bytes");
 }
 
 #[test]
@@ -1514,4 +1590,901 @@ fn keeps_a_members_chats_links_and_files_with_their_membership() {
     assert_eq!(count(&db, "chats"), 0);
     assert_eq!(count(&db, "links"), 0);
     assert_eq!(count(&db, "knowledge_files"), 0);
+}
+
+// --- ideas and content tags ------------------------------------------------------------------
+
+/// Jane at Acme with a group, "New", and an idea in it, "a"; and Globex, another org, with a
+/// group of its own.
+fn with_an_idea() -> Connection {
+    let db = with_jane_at_acme();
+    add_org(&db, "globex", "Globex").unwrap();
+    db.execute_batch(
+        "INSERT INTO idea_groups (id, org_id, name, position, created_at, updated_at)
+         VALUES ('new', 'acme', 'New', 0, 1, 1), ('other', 'globex', 'New', 0, 1, 1);
+         INSERT INTO ideas (id, org_id, group_id, position, created_by, body, created_at,
+                            updated_at)
+         VALUES ('a', 'acme', 'new', 0, 'jane', 'Why we hire slowly', 1, 1);",
+    )
+    .unwrap();
+    db
+}
+
+fn add_idea(db: &Connection, id: &str, group: &str, body: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO ideas (id, org_id, group_id, position, created_by, body, created_at,
+                            updated_at)
+         VALUES (?1, 'acme', ?2, 1, 'jane', ?3, 1, 1)",
+        params![id, group, body],
+    )
+}
+
+#[test]
+fn names_a_tag_or_group_once_per_org_whatever_its_case() {
+    let db = with_an_idea();
+    let tag = |id: &str, org: &str, name: &str| {
+        db.execute(
+            "INSERT INTO content_tags (id, org_id, name, created_at, updated_at)
+             VALUES (?1, ?2, ?3, 1, 1)",
+            params![id, org, name],
+        )
+    };
+    let group = |id: &str, name: &str| {
+        db.execute(
+            "INSERT INTO idea_groups (id, org_id, name, position, created_at, updated_at)
+             VALUES (?1, 'acme', ?2, 1, 1, 1)",
+            params![id, name],
+        )
+    };
+
+    assert!(tag("t1", "acme", "Hiring").is_ok());
+    assert!(
+        tag("t2", "acme", "hiring").is_err(),
+        "the same, whatever its case"
+    );
+    assert!(tag("t3", "globex", "Hiring").is_ok(), "another org's");
+    assert!(tag("t4", "acme", " Founders").is_err(), "untrimmed");
+    assert!(tag("t5", "acme", "").is_err());
+    assert!(tag("t6", "acme", &"x".repeat(41)).is_err());
+    assert!(group("g1", "Drafting").is_ok());
+    assert!(group("g2", "NEW").is_err(), "Acme has New");
+    assert!(group("g3", "").is_err());
+}
+
+#[test]
+fn keeps_an_idea_in_a_group_of_its_own_org_until_it_moves() {
+    let db = with_an_idea();
+
+    assert!(add_idea(&db, "b", "new", "An outline\n\n- one\n- two").is_ok());
+    assert!(add_idea(&db, "c", "other", "Globex's group").is_err());
+    assert!(add_idea(&db, "d", "new", " untrimmed").is_err());
+    assert!(add_idea(&db, "e", "new", "").is_err());
+    assert!(add_idea(&db, "f", "new", &"x".repeat(20_001)).is_err());
+    assert!(
+        db.execute("DELETE FROM idea_groups WHERE id = 'new'", [])
+            .is_err(),
+        "its ideas move first"
+    );
+}
+
+#[test]
+fn links_an_idea_to_its_own_orgs_tags_and_refs_and_drops_them_with_it() {
+    let db = with_an_idea();
+    add_ref(&db, "r", "urn:li:activity:1").unwrap();
+    db.execute_batch(
+        "INSERT INTO content_tags (id, org_id, name, created_at, updated_at)
+         VALUES ('t', 'acme', 'Hiring', 1, 1), ('g', 'globex', 'Hiring', 1, 1);",
+    )
+    .unwrap();
+    let tag = |tag: &str| {
+        db.execute(
+            "INSERT INTO idea_tags (org_id, idea_id, tag_id) VALUES ('acme', 'a', ?1)",
+            [tag],
+        )
+    };
+    let link = |org: &str| {
+        db.execute(
+            "INSERT INTO idea_refs (org_id, idea_id, ref_id) VALUES (?1, 'a', 'r')",
+            [org],
+        )
+    };
+
+    assert!(tag("t").is_ok());
+    assert!(tag("t").is_err(), "once");
+    assert!(tag("g").is_err(), "Globex's tag");
+    assert!(link("globex").is_err(), "as another org");
+    assert!(link("acme").is_ok());
+
+    db.execute("DELETE FROM refs WHERE id = 'r'", []).unwrap();
+    assert_eq!(count(&db, "idea_refs"), 0, "a removed ref leaves the idea");
+    assert_eq!(count(&db, "ideas"), 1);
+    db.execute("DELETE FROM ideas WHERE id = 'a'", []).unwrap();
+    assert_eq!(count(&db, "idea_tags"), 0);
+
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+    assert_eq!(count(&db, "content_tags"), 1, "Globex's stays");
+    assert_eq!(count(&db, "idea_groups"), 1);
+}
+
+// --- refs, widened -------------------------------------------------------------------------
+
+/// Adds a ref of `kind` to Acme with the columns `columns` set to `values` (SQL literals), past
+/// the ones every ref has.
+fn add_kind(db: &Connection, id: &str, kind: &str, columns: &str, values: &str) -> bool {
+    db.execute(
+        &format!(
+            "INSERT INTO refs (id, org_id, saved_by, kind, created_at, updated_at{columns})
+             VALUES (?1, 'acme', 'jane', ?2, 1, 1{values})"
+        ),
+        params![id, kind],
+    )
+    .is_ok()
+}
+
+#[test]
+fn makes_todays_refs_posts_and_keeps_the_ideas_they_go_with() {
+    let db = empty();
+    migrate(&db, |name| name < "0018");
+    add_user(&db, "jane", "jane@example.com").unwrap();
+    add_org(&db, "acme", "Acme").unwrap();
+    db.execute_batch(
+        "INSERT INTO refs (id, org_id, saved_by, urn, url, text, page_url, note, created_at,
+                           updated_at)
+         VALUES ('r', 'acme', 'jane', 'urn:li:activity:1', 'https://www.linkedin.com/feed/update/x',
+                 'Why we hire slowly', 'https://www.linkedin.com/feed/', 'Open like this', 1, 2);
+         INSERT INTO idea_groups (id, org_id, name, position, created_at, updated_at)
+         VALUES ('new', 'acme', 'New', 0, 1, 1);
+         INSERT INTO ideas (id, org_id, group_id, position, created_by, body, created_at,
+                            updated_at)
+         VALUES ('a', 'acme', 'new', 0, 'jane', 'Hiring', 1, 1);
+         INSERT INTO idea_refs (org_id, idea_id, ref_id) VALUES ('acme', 'a', 'r');",
+    )
+    .unwrap();
+
+    migrate(&db, |name| name >= "0018");
+
+    let kept: (String, String, String, String) = db
+        .query_row(
+            "SELECT kind, urn, text, note FROM refs WHERE id = 'r'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        kept,
+        (
+            "linkedin-post".to_string(),
+            "urn:li:activity:1".to_string(),
+            "Why we hire slowly".to_string(),
+            "Open like this".to_string()
+        )
+    );
+    assert_eq!(count(&db, "idea_refs"), 1, "the idea keeps its ref");
+    db.execute("DELETE FROM refs WHERE id = 'r'", []).unwrap();
+    assert_eq!(count(&db, "idea_refs"), 0, "still dropped with the ref");
+}
+
+#[test]
+fn keeps_to_each_kind_of_ref_what_it_has() {
+    let db = with_jane_at_acme();
+    let post = ", urn, url";
+    let link = ", url";
+
+    assert!(add_kind(
+        &db,
+        "p",
+        "linkedin-post",
+        post,
+        ", 'urn:li:activity:1', 'https://l/1'"
+    ));
+    assert!(
+        !add_kind(&db, "p2", "linkedin-post", link, ", 'https://l/2'"),
+        "no URN"
+    );
+    assert!(add_kind(
+        &db,
+        "l",
+        "link",
+        ", url, title, site, image_url, page_length",
+        ", 'https://acme.com/a', 'Hiring', 'Acme', 'https://acme.com/a.png', 1200"
+    ));
+    assert!(!add_kind(&db, "l2", "link", "", ""), "no address");
+    assert!(
+        !add_kind(
+            &db,
+            "l3",
+            "link",
+            post,
+            ", 'urn:li:activity:2', 'https://l/3'"
+        ),
+        "a URN"
+    );
+    assert!(
+        !add_kind(
+            &db,
+            "l4",
+            "link",
+            ", url, author_name",
+            ", 'https://l/4', 'Jane'"
+        ),
+        "an author"
+    );
+    assert!(!add_kind(
+        &db,
+        "l5",
+        "link",
+        ", url, page_length",
+        ", 'https://l/5', 0"
+    ));
+    assert!(add_kind(
+        &db,
+        "t",
+        "text",
+        ", text",
+        ", 'Hire slowly, fire fast'"
+    ));
+    assert!(add_kind(
+        &db,
+        "t2",
+        "text",
+        ", text, url",
+        ", 'Hire slowly', 'https://book.com'"
+    ));
+    assert!(!add_kind(&db, "t3", "text", "", ""), "no words");
+    assert!(
+        !add_kind(&db, "t4", "text", ", text, title", ", 'Words', 'A title'"),
+        "a title"
+    );
+    assert!(
+        !add_kind(&db, "x", "quote", ", text", ", 'Words'"),
+        "no such kind"
+    );
+}
+
+#[test]
+fn saves_a_link_once_per_org_and_a_text_as_often_as_wanted() {
+    let db = with_jane_at_acme();
+    let link = |id: &str| add_kind(&db, id, "link", ", url", ", 'https://acme.com/a'");
+    let text = |id: &str| add_kind(&db, id, "text", ", text", ", 'Hire slowly'");
+
+    assert!(link("a"));
+    assert!(!link("b"), "that address is saved");
+    assert!(text("c"));
+    assert!(text("d"));
+}
+
+#[test]
+fn keeps_a_ref_of_an_activity_once_the_activity_is_gone() {
+    let db = with_a_scrape();
+    add_activity(&db, "act", "post", "1", None).unwrap();
+    let saved = |id: &str, activity: &str| {
+        add_kind(
+            &db,
+            id,
+            "linkedin-post",
+            ", urn, url, activity_id",
+            &format!(", 'urn:li:activity:{id}', 'https://l/{id}', '{activity}'"),
+        )
+    };
+
+    assert!(saved("1", "act"));
+    assert!(!saved("2", "missing"), "no such activity");
+    assert!(
+        !add_kind(&db, "3", "text", ", text, activity_id", ", 'Words', 'act'"),
+        "only a post comes from an activity"
+    );
+
+    db.execute("DELETE FROM leads WHERE id = 'lead'", [])
+        .unwrap();
+    assert_eq!(count(&db, "activities"), 0);
+    let activity: Option<String> = db
+        .query_row("SELECT activity_id FROM refs WHERE id = '1'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(activity, None, "the ref stays, without it");
+}
+
+#[test]
+fn tags_a_ref_only_with_its_orgs_tags_and_drops_them_with_it() {
+    let db = with_jane_at_acme();
+    add_org(&db, "globex", "Globex").unwrap();
+    add_ref(&db, "r", "urn:li:activity:1").unwrap();
+    db.execute_batch(
+        "INSERT INTO content_tags (id, org_id, name, created_at, updated_at)
+         VALUES ('t', 'acme', 'Hiring', 1, 1), ('g', 'globex', 'Hiring', 1, 1);",
+    )
+    .unwrap();
+    let tag = |tag: &str| {
+        db.execute(
+            "INSERT INTO ref_tags (org_id, ref_id, tag_id) VALUES ('acme', 'r', ?1)",
+            [tag],
+        )
+    };
+
+    assert!(tag("t").is_ok());
+    assert!(tag("t").is_err(), "once");
+    assert!(tag("g").is_err(), "Globex's tag");
+
+    db.execute("DELETE FROM content_tags WHERE id = 't'", [])
+        .unwrap();
+    assert_eq!(count(&db, "ref_tags"), 0, "a removed tag leaves the ref");
+    tag("t").unwrap_err();
+    db.execute(
+        "INSERT INTO content_tags (id, org_id, name, created_at, updated_at)
+         VALUES ('t2', 'acme', 'Pricing', 1, 1)",
+        [],
+    )
+    .unwrap();
+    tag("t2").unwrap();
+    db.execute("DELETE FROM refs WHERE id = 'r'", []).unwrap();
+    assert_eq!(count(&db, "ref_tags"), 0);
+}
+
+// --- assets --------------------------------------------------------------------------------
+
+/// Adds to Acme an asset of `kind`, `mime` and `bytes`, uploaded.
+fn add_asset(db: &Connection, id: &str, kind: &str, mime: &str, bytes: i64) -> bool {
+    db.execute(
+        "INSERT INTO assets (id, org_id, created_by, kind, name, mime, bytes, purpose, source,
+                             created_at, updated_at)
+         VALUES (?1, 'acme', 'jane', ?2, 'team.png', ?3, ?4, 'content', 'upload', 1, 1)",
+        params![id, kind, mime, bytes],
+    )
+    .is_ok()
+}
+
+#[test]
+fn says_what_each_asset_is_for_and_never_ships_a_reference() {
+    let db = with_jane_at_acme();
+    let add = |id: &str, purpose: &str, shipped_at: Option<i64>| {
+        db.execute(
+            "INSERT INTO assets (id, org_id, created_by, kind, name, mime, bytes, purpose,
+                                 shipped_at, source, created_at, updated_at)
+             VALUES (?1, 'acme', 'jane', 'image', 'a.png', 'image/png', 1, ?2, ?3, 'upload', 1, 1)",
+            params![id, purpose, shipped_at],
+        )
+        .is_ok()
+    };
+
+    assert!(
+        add("a", "content", Some(5)),
+        "a post of ours went out with it"
+    );
+    assert!(
+        add("b", "design-system", Some(5)),
+        "our logo went out in a post"
+    );
+    assert!(add("c", "reference", None));
+    assert!(
+        !add("d", "reference", Some(5)),
+        "someone else's never ships"
+    );
+    assert!(!add("e", "inspiration", None), "no such purpose");
+    assert!(
+        db.execute(
+            "INSERT INTO assets (id, org_id, created_by, kind, name, mime, bytes, source,
+                                 created_at, updated_at)
+             VALUES ('f', 'acme', 'jane', 'image', 'a.png', 'image/png', 1, 'upload', 1, 1)",
+            [],
+        )
+        .is_err(),
+        "every asset says what it is for"
+    );
+    assert!(
+        db.execute("UPDATE assets SET purpose = 'reference' WHERE id = 'a'", [])
+            .is_err(),
+        "a shipped asset is the org's"
+    );
+}
+
+#[test]
+fn keeps_an_assets_kind_in_step_with_its_type_and_its_size_within_100_mb() {
+    let db = with_jane_at_acme();
+
+    assert!(add_asset(&db, "a", "image", "image/png", 1));
+    assert!(add_asset(&db, "b", "video", "VIDEO/mp4", 104_857_600));
+    assert!(add_asset(&db, "c", "file", "application/pdf", 10));
+    assert!(
+        !add_asset(&db, "d", "image", "application/pdf", 10),
+        "a PDF is a file"
+    );
+    assert!(
+        !add_asset(&db, "e", "file", "image/png", 10),
+        "a PNG is an image"
+    );
+    assert!(!add_asset(&db, "f", "image", "image/png", 0));
+    assert!(!add_asset(&db, "g", "image", "image/png", 104_857_601));
+    assert!(!add_asset(&db, "h", "file", "pdf", 10), "no type/subtype");
+    assert!(
+        db.execute(
+            "INSERT INTO assets (id, org_id, created_by, kind, name, mime, bytes, purpose, source,
+                                 created_at, updated_at)
+             VALUES ('i', 'acme', 'jane', 'image', 'a.png', 'image/png', 1, 'content', 'url', 1,
+                     1)",
+            [],
+        )
+        .is_err(),
+        "fetched from no address"
+    );
+
+    db.execute(
+        "INSERT INTO content_tags (id, org_id, name, created_at, updated_at)
+         VALUES ('t', 'acme', 'Hiring', 1, 1)",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO asset_tags (org_id, asset_id, tag_id) VALUES ('acme', 'a', 't')",
+        [],
+    )
+    .unwrap();
+    db.execute("DELETE FROM assets WHERE id = 'a'", []).unwrap();
+    assert_eq!(count(&db, "asset_tags"), 0);
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+    assert_eq!(count(&db, "assets"), 0);
+}
+
+// --- file refs -----------------------------------------------------------------------------
+
+#[test]
+fn saves_a_file_once_per_asset_with_what_the_user_says_and_drops_it_with_the_asset() {
+    let db = with_jane_at_acme();
+    assert!(add_asset(&db, "a", "image", "image/png", 10));
+    assert!(add_asset(&db, "b", "file", "application/pdf", 10));
+
+    assert!(add_kind(
+        &db,
+        "f",
+        "file",
+        ", asset_id, title, url, source",
+        ", 'a', 'Stripe''s pricing page', 'https://stripe.com/pricing', 'Stripe''s blog'"
+    ));
+    assert!(
+        add_kind(&db, "f2", "file", ", asset_id", ", 'b'"),
+        "a PDF, all it says optional"
+    );
+    assert!(
+        !add_kind(&db, "f3", "file", ", asset_id", ", 'a'"),
+        "an asset is one ref"
+    );
+    assert!(!add_kind(&db, "f4", "file", "", ""), "no asset");
+    assert!(
+        !add_kind(&db, "f5", "file", ", asset_id", ", 'nope'"),
+        "not the org's asset"
+    );
+    assert!(
+        !add_kind(&db, "f6", "file", ", asset_id, text", ", 'b', 'Words'"),
+        "words of its own"
+    );
+    assert!(
+        !add_kind(&db, "f7", "file", ", asset_id, site", ", 'b', 'Stripe'"),
+        "a link's site"
+    );
+    assert!(
+        !add_kind(&db, "i", "image", ", asset_id", ", 'b'"),
+        "images are files now"
+    );
+    assert!(
+        !add_kind(&db, "t", "text", ", text, source", ", 'Words', 'A book'"),
+        "a source is a file's"
+    );
+    assert!(
+        !add_kind(&db, "t2", "text", ", text, asset_id", ", 'Words', 'a'"),
+        "an asset is a file's"
+    );
+
+    db.execute("DELETE FROM refs WHERE id = 'f'", []).unwrap();
+    assert_eq!(count(&db, "assets"), 2, "removing the ref keeps the file");
+    db.execute("DELETE FROM assets WHERE id = 'b'", []).unwrap();
+    assert_eq!(count(&db, "refs"), 0, "the ref goes with its file");
+}
+
+#[test]
+fn makes_image_refs_file_refs_keeping_what_they_said_their_tags_and_ideas() {
+    let db = empty();
+    migrate(&db, |name| name < "0021");
+    add_user(&db, "jane", "jane@example.com").unwrap();
+    add_org(&db, "acme", "Acme").unwrap();
+    assert!(add_asset(&db, "a", "image", "image/png", 10));
+    db.execute_batch(
+        "INSERT INTO refs (id, org_id, saved_by, kind, asset_id, title, source, created_at,
+                           updated_at)
+         VALUES ('i', 'acme', 'jane', 'image', 'a', 'Pricing', 'Stripe''s blog', 1, 2);
+         INSERT INTO content_tags (id, org_id, name, created_at, updated_at)
+         VALUES ('t', 'acme', 'Pricing', 1, 1);
+         INSERT INTO ref_tags (org_id, ref_id, tag_id) VALUES ('acme', 'i', 't');",
+    )
+    .unwrap();
+
+    migrate(&db, |name| name >= "0021");
+
+    let kept: (String, String, String, String) = db
+        .query_row(
+            "SELECT kind, asset_id, title, source FROM refs WHERE id = 'i'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        kept,
+        (
+            "file".to_string(),
+            "a".to_string(),
+            "Pricing".to_string(),
+            "Stripe's blog".to_string()
+        )
+    );
+    assert_eq!(count(&db, "ref_tags"), 1, "the ref keeps its tag");
+}
+
+#[test]
+fn rebuilds_refs_for_images_keeping_their_tags_and_ideas() {
+    let db = empty();
+    migrate(&db, |name| name < "0020");
+    add_user(&db, "jane", "jane@example.com").unwrap();
+    add_org(&db, "acme", "Acme").unwrap();
+    db.execute_batch(
+        "INSERT INTO refs (id, org_id, saved_by, kind, url, title, page_length, created_at,
+                           updated_at)
+         VALUES ('r', 'acme', 'jane', 'link', 'https://acme.com/a', 'Hiring', 1200, 1, 2);
+         INSERT INTO content_tags (id, org_id, name, created_at, updated_at)
+         VALUES ('t', 'acme', 'Hiring', 1, 1);
+         INSERT INTO ref_tags (org_id, ref_id, tag_id) VALUES ('acme', 'r', 't');
+         INSERT INTO idea_groups (id, org_id, name, position, created_at, updated_at)
+         VALUES ('new', 'acme', 'New', 0, 1, 1);
+         INSERT INTO ideas (id, org_id, group_id, position, created_by, body, created_at,
+                            updated_at)
+         VALUES ('a', 'acme', 'new', 0, 'jane', 'Hiring', 1, 1);
+         INSERT INTO idea_refs (org_id, idea_id, ref_id) VALUES ('acme', 'a', 'r');",
+    )
+    .unwrap();
+
+    migrate(&db, |name| name >= "0020");
+
+    // A link through both rebuilds, 0020's and 0021's, as it was.
+    let kept: (String, String, i64) = db
+        .query_row(
+            "SELECT kind, title, page_length FROM refs WHERE id = 'r'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(kept, ("link".to_string(), "Hiring".to_string(), 1200));
+    assert_eq!(count(&db, "ref_tags"), 1, "the ref keeps its tag");
+    assert_eq!(count(&db, "idea_refs"), 1, "the idea keeps its ref");
+    db.execute("DELETE FROM refs WHERE id = 'r'", []).unwrap();
+    assert_eq!(count(&db, "ref_tags") + count(&db, "idea_refs"), 0);
+}
+
+// --- publications --------------------------------------------------------------------------
+
+#[test]
+fn keeps_what_publora_has_no_place_for_and_drops_it_with_the_publication() {
+    let db = with_jane_at_acme();
+    assert!(add_asset(&db, "a", "image", "image/png", 10));
+    db.execute_batch(
+        "INSERT INTO idea_groups (id, org_id, name, position, created_at, updated_at)
+         VALUES ('new', 'acme', 'New', 0, 1, 1);
+         INSERT INTO ideas (id, org_id, group_id, position, created_by, body, created_at,
+                            updated_at)
+         VALUES ('i', 'acme', 'new', 0, 'jane', 'Hiring', 1, 1);
+         INSERT INTO content_tags (id, org_id, name, created_at, updated_at)
+         VALUES ('t', 'acme', 'Hiring', 1, 1);
+         INSERT INTO refs (id, org_id, saved_by, kind, text, created_at, updated_at)
+         VALUES ('r', 'acme', 'jane', 'text', 'Hire slowly', 1, 1);
+         INSERT INTO publication_sources (org_id, publication_id, created_by, idea_id, created_at)
+         VALUES ('acme', 'g1', 'jane', 'i', 1);
+         INSERT INTO publication_refs (org_id, publication_id, ref_id) VALUES ('acme', 'g1', 'r');
+         INSERT INTO publication_tags (org_id, publication_id, tag_id) VALUES ('acme', 'g1', 't');
+         INSERT INTO publication_assets (org_id, publication_id, media_id, asset_id)
+         VALUES ('acme', 'g1', 'm1', 'a');",
+    )
+    .unwrap();
+
+    assert!(
+        db.execute(
+            "INSERT INTO publication_refs (org_id, publication_id, ref_id)
+             VALUES ('acme', 'g2', 'r')",
+            [],
+        )
+        .is_err(),
+        "a publication we know nothing of"
+    );
+    db.execute("DELETE FROM ideas WHERE id = 'i'", []).unwrap();
+    let idea: Option<String> = db
+        .query_row(
+            "SELECT idea_id FROM publication_sources WHERE publication_id = 'g1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(idea, None, "the idea gone, the publication stays");
+
+    db.execute(
+        "DELETE FROM publication_sources WHERE publication_id = 'g1'",
+        [],
+    )
+    .unwrap();
+    let left = count(&db, "publication_refs")
+        + count(&db, "publication_tags")
+        + count(&db, "publication_assets");
+    assert_eq!(left, 0, "its links go with it");
+}
+
+#[test]
+fn keeps_the_pretend_publoras_posts_as_publora_would() {
+    let db = with_jane_at_acme();
+    let add = |id: &str, platforms: &str, media: &str| {
+        db.execute(
+            "INSERT INTO mock_publications (org_id, id, content, platforms, status, media,
+                                            created_at, updated_at)
+             VALUES ('acme', ?1, 'Hiring', ?2, 'draft', ?3, 1, 1)",
+            params![id, platforms, media],
+        )
+        .is_ok()
+    };
+    assert!(add("g1", r#"["linkedin-mock-jane"]"#, "[]"));
+    assert!(!add("g2", "linkedin-mock-jane", "[]"), "channels as a list");
+    assert!(!add("g3", "[]", "{}"), "media as a list");
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+    assert_eq!(count(&db, "mock_publications"), 0);
+}
+
+// --- strategies ----------------------------------------------------------------------------
+
+/// Keeps a version `number` of `member`'s strategy in `acme` (the org's when `None`), as `id`.
+fn add_strategy(
+    db: &Connection,
+    id: &str,
+    member: Option<&str>,
+    number: i64,
+    body: &str,
+) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO strategies (id, org_id, member_id, number, body, created_by, created_at)
+         VALUES (?1, 'acme', ?2, ?3, ?4, 'jane', 1)",
+        params![id, member, number, body],
+    )
+}
+
+#[test]
+fn numbers_each_strategys_versions_once_the_orgs_and_each_members_apart() {
+    let db = with_jane_at_acme();
+
+    assert!(add_strategy(&db, "o1", None, 1, "{}").is_ok());
+    assert!(
+        add_strategy(&db, "o1-again", None, 1, "{}").is_err(),
+        "the org's 1 once"
+    );
+    assert!(add_strategy(&db, "o2", None, 2, "{}").is_ok());
+    assert!(
+        add_strategy(&db, "j1", Some("jane"), 1, "{}").is_ok(),
+        "jane's apart"
+    );
+    assert!(
+        add_strategy(&db, "j0", Some("jane"), 0, "{}").is_err(),
+        "from 1"
+    );
+}
+
+#[test]
+fn keeps_a_strategy_as_a_json_object() {
+    let db = with_jane_at_acme();
+
+    assert!(add_strategy(&db, "a", None, 1, r#"{"voice":{"tone":{"serious":1}}}"#).is_ok());
+    assert!(add_strategy(&db, "b", None, 2, "[]").is_err(), "an object");
+    assert!(add_strategy(&db, "c", None, 3, "{voice").is_err(), "JSON");
+}
+
+#[test]
+fn keeps_a_members_strategy_with_their_membership_and_the_orgs_with_it() {
+    let db = with_jane_at_acme();
+    add_strategy(&db, "o1", None, 1, "{}").unwrap();
+    add_strategy(&db, "j1", Some("jane"), 1, "{}").unwrap();
+    assert!(
+        add_strategy(&db, "x1", Some("omar"), 1, "{}").is_err(),
+        "a member's only"
+    );
+
+    db.execute("DELETE FROM members WHERE user_id = 'jane'", [])
+        .unwrap();
+    assert_eq!(count(&db, "strategies"), 1, "the org's stays");
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+    assert_eq!(count(&db, "strategies"), 0);
+}
+
+#[test]
+fn moves_a_members_instructions_into_their_strategy_through_0023() {
+    let db = empty();
+    migrate(&db, |name| name < "0023");
+    add_user(&db, "jane", "jane@example.com").unwrap();
+    add_user(&db, "omar", "omar@example.com").unwrap();
+    add_org(&db, "acme", "Acme").unwrap();
+    add_member(&db, "acme", "jane", "admin").unwrap();
+    add_member(&db, "acme", "omar", "member").unwrap();
+    db.execute_batch(
+        "INSERT INTO member_settings (org_id, member_id, instructions, auto_react, auto_repost,
+                                      scheduling, advanced, updated_at)
+         VALUES ('acme', 'jane', 'Write as me.', 0, 0, 1, 0, 42),
+                ('acme', 'omar', NULL, 0, 0, 1, 0, 43);",
+    )
+    .unwrap();
+
+    migrate(&db, |name| name >= "0023");
+
+    let moved: Vec<(String, String, i64, String, i64)> = db
+        .prepare("SELECT id, member_id, number, body, created_at FROM strategies")
+        .unwrap()
+        .query_map([], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let [(id, member, number, body, at)] = moved.as_slice() else {
+        panic!("jane's instructions alone move: {moved:?}");
+    };
+    assert_eq!(
+        (member.as_str(), *number, body.as_str(), *at),
+        ("jane", 1, r#"{"instructions":"Write as me."}"#, 42)
+    );
+    // A version 4 UUID: 8-4-4-4-12 lower-case hex digits, "4" first in the third group, one of
+    // 8, 9, a, b first in the fourth.
+    let groups: Vec<&str> = id.split('-').collect();
+    assert_eq!(
+        groups.iter().map(|group| group.len()).collect::<Vec<_>>(),
+        [8, 4, 4, 4, 12],
+        "{id}"
+    );
+    assert!(
+        id.chars()
+            .all(|c| c == '-' || c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    );
+    assert!(
+        groups[2].starts_with('4') && groups[3].starts_with(['8', '9', 'a', 'b']),
+        "{id}"
+    );
+
+    let column = db.prepare("SELECT instructions FROM member_settings");
+    assert!(column.is_err(), "kept in the strategy alone");
+}
+
+#[test]
+fn keeps_the_strategies_a_proposal_was_written_to_while_they_last() {
+    let db = with_a_proposal();
+    add_strategy(&db, "o1", None, 1, "{}").unwrap();
+    add_strategy(&db, "j1", Some("jane"), 1, "{}").unwrap();
+    let written_to = |strategy: &str, member: &str| {
+        db.execute(
+            "UPDATE proposals SET strategy_id = ?1, member_strategy_id = ?2 WHERE id = 'p'",
+            params![strategy, member],
+        )
+    };
+
+    assert!(written_to("o1", "nowhere").is_err(), "a version that is");
+    written_to("o1", "j1").unwrap();
+    db.execute("DELETE FROM strategies WHERE id = 'o1'", [])
+        .unwrap();
+
+    let kept: (Option<String>, Option<String>) = db
+        .query_row(
+            "SELECT strategy_id, member_strategy_id FROM proposals WHERE id = 'p'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        kept,
+        (None, Some("j1".to_string())),
+        "a version gone, the proposal stays"
+    );
+}
+
+// --- strategy_drafts ---------------------------------------------------------------------
+
+#[test]
+fn keeps_one_draft_a_strategy_and_lets_its_version_go() {
+    let db = with_jane_at_acme();
+    add_strategy(&db, "o1", None, 1, "{}").unwrap();
+    let draft = |member: Option<&str>, body: &str, based_on: Option<&str>| {
+        db.execute(
+            "INSERT INTO strategy_drafts (org_id, member_id, body, based_on, updated_by, updated_at)
+             VALUES ('acme', ?1, ?2, ?3, 'jane', 1)",
+            params![member, body, based_on],
+        )
+    };
+
+    assert!(draft(None, "[]", None).is_err(), "a JSON object");
+    assert!(
+        draft(Some("omar"), "{}", None).is_err(),
+        "a member of the org's"
+    );
+    draft(None, "{}", Some("o1")).unwrap();
+    assert!(draft(None, "{}", None).is_err(), "one for the org's");
+    draft(Some("jane"), "{}", None).unwrap();
+
+    db.execute("DELETE FROM strategies WHERE id = 'o1'", [])
+        .unwrap();
+    let based_on: Option<String> = db
+        .query_row(
+            "SELECT based_on FROM strategy_drafts WHERE member_id IS NULL",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(based_on, None, "its version gone, the draft stays");
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+    assert_eq!(count(&db, "strategy_drafts"), 0);
+}
+
+// --- channel_owners ----------------------------------------------------------------------
+
+#[test]
+fn keeps_one_owner_a_channel_the_org_or_a_member_of_it() {
+    let db = with_jane_at_acme();
+    add_user(&db, "omar", "omar@example.com").unwrap();
+    add_member(&db, "acme", "omar", "member").unwrap();
+    add_user(&db, "lina", "lina@example.com").unwrap();
+    let own = |channel: &str, member: Option<&str>| {
+        db.execute(
+            "INSERT INTO channel_owners (org_id, channel, member_id, set_by, set_at)
+             VALUES ('acme', ?1, ?2, 'jane', 1)",
+            params![channel, member],
+        )
+    };
+
+    assert!(own("", None).is_err(), "a channel");
+    assert!(
+        own("linkedin-lina", Some("lina")).is_err(),
+        "a member of the org's"
+    );
+    own("linkedin-acme", None).unwrap();
+    own("linkedin-omar", Some("omar")).unwrap();
+    assert!(own("linkedin-omar", None).is_err(), "one owner a channel");
+
+    // Omar leaving takes his channel's owner with him; the org's own stays.
+    db.execute(
+        "DELETE FROM members WHERE org_id = 'acme' AND user_id = 'omar'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(count(&db, "channel_owners"), 1);
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+    assert_eq!(count(&db, "channel_owners"), 0);
+}
+
+// --- publora_webhooks --------------------------------------------------------------------
+
+#[test]
+fn keeps_one_webhook_an_org_and_drops_it_with_the_org() {
+    let db = with_jane_at_acme();
+    let keep = |webhook: &str, sealed: &str| {
+        db.execute(
+            "INSERT INTO publora_webhooks (org_id, webhook_id, sealed, created_at)
+             VALUES ('acme', ?1, ?2, 1)",
+            params![webhook, sealed],
+        )
+    };
+
+    assert!(keep("", "c2VhbGVk").is_err(), "Publora's id");
+    assert!(keep("w1", "").is_err(), "its sealed secret");
+    keep("w1", "c2VhbGVk").unwrap();
+    assert!(keep("w2", "c2VhbGVk").is_err(), "one an org");
+
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+    assert_eq!(count(&db, "publora_webhooks"), 0);
 }

@@ -5,7 +5,7 @@ import { z } from "zod";
 import { api, attempt, type ClaudeCodeSetup, type Guide, type Status } from "@/api";
 import { Snippet } from "@/components/common/snippet";
 import { Unavailable } from "@/components/common/unavailable";
-import { Card } from "@/components/settings/card";
+import { Block, Group, Row } from "@/components/settings/card";
 import { EngineChoice } from "@/components/settings/engine";
 import { type Loaded, useCommand } from "@/hooks/command";
 
@@ -26,6 +26,19 @@ const PLATFORM = navigator.userAgent.includes("Windows") ? "windows" : "mac";
 // ready. The people using Xsocial may never have used a terminal, so each step says what to do in
 // plain words, and links to those guides, which show it with pictures: how to open a terminal and
 // paste into it, and how to install.
+//
+//   AI engine
+//   Suggests how to engage with each post and comment and runs the Xsocial agent, …
+//   ┌──────────────────────────────────────────────────────────────┐
+//   │ Status                                                 Ready  │
+//   │ Signed in. New posts and comments get suggestions on their own.│
+//   ├──────────────────────────────────────────────────────────────┤
+//   │ Model                                        (Sonnet 5.5 ▾)  │
+//   ├──────────────────────────────────────────────────────────────┤
+//   │ Thinking                                           (High ▾)  │
+//   └──────────────────────────────────────────────────────────────┘
+//
+// Not installed or not signed in, the status row gives way to a block of numbered steps.
 export function ClaudeCode({
 	status,
 	onChanged,
@@ -36,7 +49,7 @@ export function ClaudeCode({
 	const [setup, check] = useCommand(api.claudeCode);
 	const [preview, setPreview] = useState<PreviewCase>("real");
 	return (
-		<Card
+		<Group
 			title="AI engine"
 			help="Suggests how to engage with each post and comment and runs the Xsocial agent, on an AI plan you already have (Pro or Max), so Xsocial needs no separate AI subscription."
 		>
@@ -48,7 +61,7 @@ export function ClaudeCode({
 				status={status}
 				onChanged={onChanged}
 			/>
-		</Card>
+		</Group>
 	);
 }
 
@@ -67,23 +80,46 @@ function Body({
 	status: Loaded<Status>;
 	onChanged: () => void;
 }) {
-	if (setup.state === "loading")
-		return <Skeleton className="h-8 w-56" label="Checking the AI engine" />;
-	if (setup.state === "failed") return <Unavailable what="the AI engine's status" />;
-	if (setup.data.version === null) return <Install platform={platform} onCheck={onCheck} />;
-	if (!setup.data.signedIn) return <SignIn onCheck={onCheck} />;
+	if (setup.state === "loading") {
+		return (
+			<Block>
+				<Skeleton className="h-8 w-56" label="Checking the AI engine" />
+			</Block>
+		);
+	}
+	if (setup.state === "failed") {
+		return (
+			<Block>
+				<Unavailable what="the AI engine's status" />
+			</Block>
+		);
+	}
+	if (setup.data.version === null) {
+		return (
+			<Block>
+				<Install platform={platform} onCheck={onCheck} />
+			</Block>
+		);
+	}
+	if (!setup.data.signedIn) {
+		return (
+			<Block>
+				<SignIn onCheck={onCheck} />
+			</Block>
+		);
+	}
 	return (
 		<>
-			<p className="text-body-md text-ink">
-				Ready and signed in. New posts and comments get suggestions on their own.
-			</p>
+			<Row label="Status" help="Signed in. New posts and comments get suggestions on their own.">
+				<span className="text-body-sm text-ink">Ready</span>
+			</Row>
 			<Choice status={status} onChanged={onChanged} />
 		</>
 	);
 }
 
-// The model and thinking level, once the app's settings have loaded; the card's own skeleton
-// covers the wait before that.
+// The model and thinking level, once the app's settings have loaded; the status row covers the
+// wait before that.
 function Choice({ status, onChanged }: { status: Loaded<Status>; onChanged: () => void }) {
 	if (status.state !== "ready") return null;
 	return <EngineChoice status={status.data} onChanged={onChanged} />;
@@ -132,20 +168,22 @@ function Preview({
 }) {
 	if (!import.meta.env.DEV) return null;
 	return (
-		<label className="flex items-center gap-2 rounded-sm border border-warning border-dashed bg-warning-soft px-3 py-2 text-body-sm text-warning-deep">
-			Dev preview
-			<select
-				value={value}
-				onChange={(event) => onChange(previewCase(event.currentTarget.value))}
-				className="rounded-sm border border-hairline bg-canvas-elevated px-2 py-1 text-ink"
-			>
-				{PreviewCaseSchema.options.map((option) => (
-					<option key={option} value={option}>
-						{PREVIEW_LABELS[option]}
-					</option>
-				))}
-			</select>
-		</label>
+		<Block>
+			<label className="flex items-center gap-2 rounded-sm border border-warning border-dashed bg-warning-soft px-3 py-2 text-body-sm text-warning-deep">
+				Dev preview
+				<select
+					value={value}
+					onChange={(event) => onChange(previewCase(event.currentTarget.value))}
+					className="rounded-sm border border-hairline bg-canvas-elevated px-2 py-1 text-ink"
+				>
+					{PreviewCaseSchema.options.map((option) => (
+						<option key={option} value={option}>
+							{PREVIEW_LABELS[option]}
+						</option>
+					))}
+				</select>
+			</label>
+		</Block>
 	);
 }
 

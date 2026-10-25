@@ -1,16 +1,17 @@
-import { Button, Page, Skeleton, Switch } from "@xsocial/ui";
-import { type ReactNode, useState } from "react";
+import { Button, Skeleton, Switch } from "@xsocial/ui";
+import type { ReactNode } from "react";
 
 import { type AccountStanding, api, attempt, type Connection, type Status } from "@/api";
 import { Account } from "@/components/account/account";
 import { Snippet } from "@/components/common/snippet";
 import { Unavailable } from "@/components/common/unavailable";
+import { PAGE_LABELS, type SettingsPage } from "@/components/navigation";
 import { Org } from "@/components/org/org";
 import { Advanced } from "@/components/settings/advanced";
 import { ClaudeCode } from "@/components/settings/agent";
 import { Appearance } from "@/components/settings/appearance";
-import { Budgets } from "@/components/settings/budgets";
-import { Card } from "@/components/settings/card";
+import { CollectComments, RunBudget } from "@/components/settings/budgets";
+import { Block, Column, Group, Row } from "@/components/settings/card";
 import { ChromeExtension } from "@/components/settings/extension";
 import { Importance } from "@/components/settings/importance";
 import { Instructions } from "@/components/settings/instructions";
@@ -18,12 +19,13 @@ import { Knowledge } from "@/components/settings/knowledge";
 import { Priority } from "@/components/settings/priority";
 import { Publishing } from "@/components/settings/publishing";
 import { Secret } from "@/components/settings/secret";
-import { Section, type Section as SectionName, SectionTabs } from "@/components/settings/sections";
+import { Section } from "@/components/settings/sections";
 import { Tags } from "@/components/settings/tags";
 import { Updates } from "@/components/settings/updates";
 import { type Loaded, useCommand } from "@/hooks/command";
 
-// The Settings screen, in tabs (sections.tsx), opening on Account:
+// The Settings screen, its pages nested under it in the sidebar (navigation.ts), opening on
+// Account the first time:
 //
 //   Account     the user's account: who is signed in, their password, their sessions
 //   Org         the org: its members, who its new leads go to, its invitations
@@ -34,65 +36,66 @@ import { type Loaded, useCommand } from "@/hooks/command";
 //   App         the window's theme, starting at login, connecting Claude Desktop, the Chrome
 //               extension, the advanced views, and the app's version and its updates
 export function Settings({
+	page: open,
 	status,
 	onChanged,
 	account,
 	onAccountRetry,
 }: {
+	page: SettingsPage;
 	status: Loaded<Status>;
 	onChanged: () => void;
 	account: AccountStanding;
 	onAccountRetry: () => void;
 }) {
 	const [knowledge] = useCommand(api.knowledge);
-	const [open, setOpen] = useState<SectionName>("account");
 	return (
-		<Page eyebrow="Preferences" title="Settings">
-			<SectionTabs open={open} onOpen={setOpen} />
-			<div className="flex flex-col gap-4">
-				<Section section="account" open={open}>
-					<Account account={account} onRetry={onAccountRetry} />
-				</Section>
-				<Section section="org" open={open}>
-					<Org account={account} status={status} onChanged={onChanged} />
-				</Section>
-				<Section section="collection" open={open}>
-					<WithStatus status={status}>
-						{(loaded) => (
-							<>
-								<ApifyToken hint={loaded.apifyTokenHint} onChanged={onChanged} />
-								<AutomaticRuns status={loaded} onChanged={onChanged} />
-								<Budgets status={loaded} onChanged={onChanged} />
-							</>
-						)}
-					</WithStatus>
-				</Section>
-				<Section section="publishing" open={open}>
-					<WithStatus status={status}>
-						{(loaded) => <Publishing status={loaded} onChanged={onChanged} />}
-					</WithStatus>
-				</Section>
-				<Section section="ai" open={open}>
-					<Instructions knowledge={knowledge} />
-					<Importance />
-					<Tags />
-					<Priority />
-					<Knowledge knowledge={knowledge} />
-					<ClaudeCode status={status} onChanged={onChanged} />
-				</Section>
-				<Section section="app" open={open}>
-					<Appearance />
-					<WithStatus status={status}>
-						{(loaded) => <LaunchAtLogin enabled={loaded.launchAtLogin} onChanged={onChanged} />}
-					</WithStatus>
+		<Column title={titleOf(open)}>
+			<Section section="account" open={open}>
+				<Account account={account} onRetry={onAccountRetry} />
+			</Section>
+			<Section section="org" open={open}>
+				<Org account={account} status={status} onChanged={onChanged} />
+			</Section>
+			<Section section="collection" open={open}>
+				<WithStatus status={status}>
+					{(loaded) => <Collection status={loaded} onChanged={onChanged} />}
+				</WithStatus>
+			</Section>
+			<Section section="publishing" open={open}>
+				<WithStatus status={status}>
+					{(loaded) => <Publishing status={loaded} onChanged={onChanged} />}
+				</WithStatus>
+			</Section>
+			<Section section="ai" open={open}>
+				<Instructions />
+				<Importance />
+				<Tags />
+				<Priority />
+				<Knowledge knowledge={knowledge} />
+				<ClaudeCode status={status} onChanged={onChanged} />
+			</Section>
+			<Section section="app" open={open}>
+				<Appearance />
+				<Group title="System">
+					<LaunchAtLogin status={status} onChanged={onChanged} />
+					<Advanced status={status} onChanged={onChanged} />
+				</Group>
+				<Group title="Connections">
 					<ConnectClaude />
 					<ChromeExtension />
-					<Advanced status={status} onChanged={onChanged} />
-					<Updates status={status} onChanged={onChanged} />
-				</Section>
-			</div>
-		</Page>
+				</Group>
+				<Updates status={status} onChanged={onChanged} />
+			</Section>
+		</Column>
 	);
+}
+
+// A settings page's title: its name in the sidebar, "Account", "AI".
+function titleOf(page: SettingsPage): string {
+	const found = PAGE_LABELS.settings.find((each) => each.page === page);
+	if (found === undefined) return "Settings";
+	return found.label;
 }
 
 // The cards that read the status, once it is loaded: their skeleton meanwhile, and a note when
@@ -111,11 +114,49 @@ function WithStatus({
 	return <>{children(status.data)}</>;
 }
 
+// The Collection page: Apify (its token and what one run may spend) and Runs (whether they
+// happen at the scheduled times, and whether they collect comments).
+//
+//   Apify
+//   Each run checks your leads one by one, the most active and important first, …
+//   ┌──────────────────────────────────────────────────────────────┐
+//   │ API token                                                     │
+//   │ [apify_api_4b…NoP6                                   ] (Edit) │
+//   ├──────────────────────────────────────────────────────────────┤
+//   │ Budget per run                              $ [ 1.00 ] (Save) │
+//   └──────────────────────────────────────────────────────────────┘
+//   Runs
+//   ┌──────────────────────────────────────────────────────────────┐
+//   │ Run at the scheduled times                               [ ●] │
+//   │ Collect comments                                         [● ] │
+//   └──────────────────────────────────────────────────────────────┘
+function Collection({ status, onChanged }: { status: Status; onChanged: () => void }) {
+	return (
+		<>
+			<Group
+				title="Apify"
+				help="Each run checks your leads one by one, the most active and important first, until its budget is spent; the rest go first in the next run. A lead with nothing new costs $0.001, each new post $0.002. Runs shows how far each run got."
+			>
+				<ApifyToken hint={status.apifyTokenHint} onChanged={onChanged} />
+				<RunBudget
+					cents={status.runBudgetCents}
+					runsADay={status.schedule.length}
+					onChanged={onChanged}
+				/>
+			</Group>
+			<Group title="Runs">
+				<AutomaticRuns status={status} onChanged={onChanged} />
+				<CollectComments enabled={status.collectComments} onChanged={onChanged} />
+			</Group>
+		</>
+	);
+}
+
 // The Apify token the runs use.
 function ApifyToken({ hint, onChanged }: { hint: string | null; onChanged: () => void }) {
 	return (
-		<Card
-			title="Apify API token"
+		<Block
+			label="API token"
 			help="From console.apify.com, under Settings, then API & Integrations. Runs are billed to that account, within the budget below."
 		>
 			<Secret
@@ -125,16 +166,15 @@ function ApifyToken({ hint, onChanged }: { hint: string | null; onChanged: () =>
 				save={api.setApifyToken}
 				onSaved={onChanged}
 			/>
-		</Card>
+		</Block>
 	);
 }
 
 // Whether the runs at the scheduled times happen on their own; Run now works either way. Turned
 // back on, they start with the next scheduled time, skipping one missed while off.
 //
-//   Automatic runs
-//   Collects your leads' activity at 08:00 and 13:00 every day. …
 //   Run at the scheduled times                                  [ ●]
+//   Collects your leads' activity at 08:00 and 13:00 every day. …
 function AutomaticRuns({ status, onChanged }: { status: Status; onChanged: () => void }) {
 	async function change(next: boolean) {
 		await attempt(() => api.setAutoRun(next));
@@ -142,50 +182,68 @@ function AutomaticRuns({ status, onChanged }: { status: Status; onChanged: () =>
 	}
 
 	return (
-		<Card
-			title="Automatic runs"
+		<Row
+			label="Run at the scheduled times"
 			help={`Collects your leads' activity at ${status.schedule.join(" and ")} every day. Off, nothing is collected unless you press Run now; turned back on, runs start with the next scheduled time.`}
 		>
-			<div className="flex items-center gap-3">
-				<p className="flex-1 text-label-sm text-ink">Run at the scheduled times</p>
-				<Switch checked={status.autoRun} onChange={change} label="Run at the scheduled times" />
-			</div>
-		</Card>
+			<Switch checked={status.autoRun} onChange={change} label="Run at the scheduled times" />
+		</Row>
 	);
 }
 
 // Whether the app starts, in the menu bar, when the user logs in, so the scheduled runs happen
-// without opening it.
-function LaunchAtLogin({ enabled, onChanged }: { enabled: boolean; onChanged: () => void }) {
+// without opening it; a row of the System group, its switch's shape while the status loads.
+//
+//   Start at login                                              [ ●]
+//   Runs in the menu bar so the 8am and 1pm runs happen with the window closed. …
+function LaunchAtLogin({ status, onChanged }: { status: Loaded<Status>; onChanged: () => void }) {
 	async function change(next: boolean) {
 		await attempt(() => api.setLaunchAtLogin(next));
 		onChanged();
 	}
 
+	if (status.state === "failed") return null;
 	return (
-		<Card
-			title="Start at login"
+		<Row
+			label="Start at login"
 			help="Runs in the menu bar so the 8am and 1pm runs happen with the window closed. A run missed while the computer was asleep or off happens as soon as it is back."
 		>
-			<div className="flex items-center gap-3">
-				<p className="flex-1 text-label-sm text-ink">Start Xsocial when you log in</p>
-				<Switch checked={enabled} onChange={change} label="Start Xsocial when you log in" />
-			</div>
-		</Card>
+			<LoginSwitch status={status} onChange={change} />
+		</Row>
+	);
+}
+
+function LoginSwitch({
+	status,
+	onChange,
+}: {
+	status: Loaded<Status>;
+	onChange: (next: boolean) => void;
+}) {
+	if (status.state !== "ready") {
+		return <Skeleton className="h-5 w-9 rounded-full" label="Loading settings" />;
+	}
+	return (
+		<Switch
+			checked={status.data.launchAtLogin}
+			onChange={onChange}
+			label="Start Xsocial when you log in"
+		/>
 	);
 }
 
 // How to give Claude Desktop (chat and Cowork) access to the app over MCP: one button that
 // writes Xsocial into Claude's config, and the same entry to copy by hand for anyone who prefers.
+// A block of the Connections group.
 function ConnectClaude() {
 	return (
-		<Card
-			title="Desktop AI app"
+		<Block
+			label="Desktop AI app"
 			help="Lets your desktop AI app see your leads, activity and runs, and act on them (add leads, run now, change settings). It starts Xsocial if it is not running."
 		>
 			<ClaudeDesktop />
 			<ByHand />
-		</Card>
+		</Block>
 	);
 }
 

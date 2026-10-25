@@ -1,4 +1,4 @@
-import { More, Skeleton } from "@xsocial/ui";
+import { EmptyState } from "@xsocial/ui";
 import type { ReactNode } from "react";
 
 import {
@@ -9,21 +9,24 @@ import {
 	type Schedule,
 } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
-import { ActivityCard } from "@/components/feed/activity";
+import { CoffeeArt } from "@/components/content/art";
+import { ActivityBody } from "@/components/feed/activity";
 import { Composer } from "@/components/feed/composer";
 import { Engaged } from "@/components/feed/engaged";
+import { Inbox, InboxSkeleton } from "@/components/feed/inbox";
 import { Settle } from "@/components/feed/settle";
 import { Snooze, Wake } from "@/components/feed/snooze";
 import { Transcript } from "@/components/proposals/transcript";
 import { ScheduleLine } from "@/components/schedules/line";
-import { type Pages, usePages } from "@/hooks/pages";
+import { usePages } from "@/hooks/pages";
 
-// To review: the leads' activities Xsocial has written its suggestion for and the user has not
-// settled, the most important first, then newest. Each is one card holding all of it: the post or
-// comment, what Xsocial suggests, what is scheduled for it and what was done on LinkedIn, and
-// Settled, which takes it off the list for the next one. Loaded a page at a time as it scrolls,
-// and again whenever the app says something changed (hooks/pages.ts). `importance` keeps one
-// level only, a sub-tab's (filters.tsx); another level loads afresh from its first page.
+// To review, as Linear's Inbox (inbox.tsx): the leads' activities Xsocial has written its
+// suggestion for and the user has not settled, the most important first, then newest, listed on
+// the left; the one open on the right holds all of it: the post or comment, what is scheduled
+// for it, what was done on LinkedIn, and what Xsocial suggests, to compose and schedule, with
+// Snooze and Settled, either of which takes it off the list and opens the next. Loaded a page at
+// a time as it scrolls, and again whenever the app says something changed (hooks/pages.ts).
+// `importance` keeps one level only, a sub-tab's (filters.tsx); another level loads afresh.
 export function Review({ importance }: { importance: Importance | null }) {
 	const [cards, more] = usePages(
 		async (from) => {
@@ -33,10 +36,16 @@ export function Review({ importance }: { importance: Importance | null }) {
 		`review:${importance}`,
 		(card) => card.activity.id,
 	);
-	if (cards.state === "loading") return <ReviewSkeleton />;
+	if (cards.state === "loading") return <InboxSkeleton label="Loading what is to review" />;
 	if (cards.state === "failed") return <Unavailable what="what is to review" />;
 	if (cards.data.items.length === 0) return <Empty importance={importance} />;
-	return <Cards pages={cards.data} snoozed={false} onMore={more} />;
+	return (
+		<Inbox
+			pages={cards.data}
+			onMore={more}
+			detail={(card) => <ReviewDetail card={card} snoozed={false} />}
+		/>
+	);
 }
 
 // To review's Snoozed sub-tab: the activities the user snoozed until tomorrow, in the review's
@@ -51,77 +60,64 @@ export function Snoozed() {
 		"snoozed",
 		(card) => card.activity.id,
 	);
-	if (cards.state === "loading") return <ReviewSkeleton />;
+	if (cards.state === "loading") return <InboxSkeleton label="Loading what is snoozed" />;
 	if (cards.state === "failed") return <Unavailable what="what is snoozed" />;
 	if (cards.data.items.length === 0) {
 		return (
-			<p className="py-12 text-center text-body-md text-mute">
-				Nothing snoozed. Snooze an activity in To review to put it off until tomorrow.
-			</p>
+			<Quiet
+				title="Nothing snoozed"
+				text="Snooze an activity in To review to put it off until tomorrow."
+			/>
 		);
 	}
-	return <Cards pages={cards.data} snoozed={true} onMore={more} />;
-}
-
-// The cards loaded, then the next page's skeleton while there is one. `snoozed` for the Snoozed
-// list's.
-function Cards({
-	pages,
-	snoozed,
-	onMore,
-}: {
-	pages: Pages<ActivityCardData>;
-	snoozed: boolean;
-	onMore: (from: string) => void;
-}) {
 	return (
-		<div className="flex flex-col gap-4">
-			{pages.items.map((card) => (
-				<ReviewCard key={card.activity.id} card={card} snoozed={snoozed} />
-			))}
-			<More next={pages.next} onMore={onMore}>
-				<ReviewSkeleton />
-			</More>
-		</div>
+		<Inbox
+			pages={cards.data}
+			onMore={more}
+			detail={(card) => <ReviewDetail card={card} snoozed={true} />}
+		/>
 	);
 }
 
-// Nothing waits for review, at any level or at the one open.
+// Nothing waits for review, at any level or at the one open: inbox zero.
 function Empty({ importance }: { importance: Importance | null }) {
 	if (importance !== null) {
-		return (
-			<p className="py-12 text-center text-body-md text-mute">
-				Nothing of {importance} importance to review.
-			</p>
-		);
+		return <Quiet title="All caught up" text={`Nothing of ${importance} importance to review.`} />;
 	}
 	return (
-		<p className="py-12 text-center text-body-md text-mute">
-			Nothing to review. New activity shows up here once Xsocial has written its suggestion for it,
-			after each run.
-		</p>
+		<Quiet
+			title="All caught up"
+			text="New activity shows up here once Xsocial has written its suggestion for it, after each run."
+		/>
 	);
 }
 
-// One activity to review, read top to bottom, each part separated by a hairline:
+// An empty page, Linear's inbox zero: the coffee on its tile, a title, a line, in the middle of
+// the rest of the panel.
+function Quiet({ title, text }: { title: string; text: string }) {
+	return <EmptyState art={<CoffeeArt />} title={title} text={text} />;
+}
+
+// The activity open, read top to bottom, each part separated by a hairline:
 //
-//   the post or comment, the LinkedIn icon in its corner
-//   ─ Xsocial's suggestion, with its transcript (advanced setting on), its buttons ending with
-//     [⏰] [✓], which snooze it until tomorrow and settle it; under Snoozed, [↶], which puts it
-//     back in To review now
+//   the post or comment, the bookmark and the LinkedIn icon in its corner
 //   ─ Scheduled: what the app will send, or sent
 //   ─ Done on LinkedIn: what was done, by whom
-function ReviewCard({ card, snoozed }: { card: ActivityCardData; snoozed: boolean }) {
+//   ─ Xsocial's suggestion, with its transcript (advanced setting on), and its buttons pinned at
+//     the foot as it scrolls, ending with [⏰] [✓], which snooze it until tomorrow and settle it;
+//     under Snoozed, [↶], which puts it back in To review now
+function ReviewDetail({ card, snoozed }: { card: ActivityCardData; snoozed: boolean }) {
 	return (
-		<ActivityCard activity={card.activity}>
-			<Suggested proposal={card.proposal} card={card} snoozed={snoozed} />
+		<article className="flex flex-col pb-6">
+			<ActivityBody activity={card.activity} />
 			<Part>
 				<Scheduled schedules={card.schedules} />
 			</Part>
 			<Part>
 				<Engaged engagements={card.engagements} />
 			</Part>
-		</ActivityCard>
+			<Suggested proposal={card.proposal} card={card} snoozed={snoozed} />
+		</article>
 	);
 }
 
@@ -153,6 +149,7 @@ function Suggested({
 				proposal={proposal}
 				activity={card.activity}
 				more={<Ending card={card} snoozed={snoozed} />}
+				pinned
 			/>
 		</Part>
 	);
@@ -192,15 +189,5 @@ function Scheduled({ schedules }: { schedules: Schedule[] }) {
 				))}
 			</ul>
 		</section>
-	);
-}
-
-// Two cards in the shape of an activity with its suggestion.
-function ReviewSkeleton() {
-	return (
-		<div className="flex flex-col gap-4">
-			<Skeleton className="h-72 w-full rounded-md" label="Loading what is to review" />
-			<Skeleton className="h-72 w-full rounded-md" />
-		</div>
 	);
 }

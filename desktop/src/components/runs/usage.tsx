@@ -1,5 +1,5 @@
-import { Chart, Pill, type Series, Skeleton } from "@xsocial/ui";
-import { useState } from "react";
+import { Chart, Chip, type Series, Skeleton } from "@xsocial/ui";
+import { z } from "zod";
 
 // The answer's type, renamed apart from this screen's Usage component.
 import { api, type Usage as Report, type ResearchDay, type RunSpend } from "@/api";
@@ -7,13 +7,15 @@ import { Unavailable } from "@/components/common/unavailable";
 import { totalSpent } from "@/cost";
 import { calendarDay, count, date, dollars } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
+import { useRemembered } from "@/hooks/remembered";
 
 // How far back the chart looks.
 const DAYS = 30;
 
 // What the pills show: the runs, which the run budget covers, or the research the agent ran on
 // profiles, which it does not.
-type Shown = "runs" | "research";
+const ShownSchema = z.enum(["runs", "research"]);
+type Shown = z.infer<typeof ShownSchema>;
 
 const SHOWN: { shown: Shown; label: string }[] = [
 	{ shown: "runs", label: "Runs" },
@@ -26,19 +28,19 @@ const SHOWN: { shown: Shown; label: string }[] = [
 // outside the budget: its pill charts how many a day.
 export function Usage() {
 	const [usage] = useCommand(() => api.usage(DAYS));
-	const [shown, setShown] = useState<Shown>("runs");
+	const [shown, setShown] = useRemembered("usage", ShownSchema, "runs");
 
 	return (
-		<section className="flex flex-col gap-4 rounded-md border border-hairline bg-canvas-elevated p-5">
+		<section className="flex flex-col gap-4 py-6">
 			<div className="flex items-center gap-3">
 				<div className="flex-1">
 					<h2 className="text-label-sm text-ink">Apify usage</h2>
 					<p className="text-body-sm text-mute">What each run spent, last {DAYS} days</p>
 				</div>
-				<fieldset className="flex gap-2">
+				<fieldset className="flex gap-1">
 					<legend className="sr-only">What to show</legend>
 					{SHOWN.map((item) => (
-						<Pill
+						<Chip
 							key={item.shown}
 							label={item.label}
 							active={item.shown === shown}

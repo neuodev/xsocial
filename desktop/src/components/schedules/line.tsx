@@ -84,8 +84,9 @@ function when(schedule: Schedule): number {
 	return schedule.updatedAt;
 }
 
-// Cancel while it waits; Retry once it failed. Nothing for the others. A refusal (it started
-// sending meanwhile) shows as a toast.
+// Cancel while it waits; Retry once it failed. Nothing for the others. Each an icon, as a line's
+// actions are (only a page's primary action is labelled). A refusal (it started sending
+// meanwhile) shows as a toast.
 function Actions({ schedule }: { schedule: Schedule }) {
 	if (schedule.status === "scheduled") {
 		return (
@@ -104,7 +105,7 @@ function Actions({ schedule }: { schedule: Schedule }) {
 				label="Retry"
 				hint="Schedules it again, due now: it goes out next, paced as everything is."
 				icon={<RotateCcw className={ICON} aria-hidden="true" />}
-				tone="primary"
+				tone="outline"
 				onClick={() => attempt(() => api.retrySchedule(schedule.id))}
 			/>
 		);

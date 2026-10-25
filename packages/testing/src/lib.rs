@@ -77,6 +77,21 @@ impl Answer {
     }
 }
 
+/// What a call answered as bytes: a file's.
+#[derive(Debug)]
+pub struct Bytes {
+    pub status: StatusCode,
+    pub headers: reqwest::header::HeaderMap,
+    pub body: Vec<u8>,
+}
+
+impl Bytes {
+    /// The header `name`, as text; `None` when it isn't there.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(name).and_then(|value| value.to_str().ok())
+    }
+}
+
 impl Api {
     /// Builds and serves the API on a free port, its D1 migrated and then seeded with `seed`
     /// (SQL). Waits until it answers, up to five minutes for a first build.
@@ -206,6 +221,36 @@ impl Api {
             status,
             body,
             retry_after,
+        }
+    }
+
+    /// Calls `method path`, from `ip`, signed in with `token`, with `headers`, and `body` as raw
+    /// bytes if given: what a file's routes take and answer.
+    pub fn call_bytes(
+        &self,
+        method: Method,
+        path: &str,
+        ip: &str,
+        token: &str,
+        headers: &[(&str, &str)],
+        body: Option<Vec<u8>>,
+    ) -> Bytes {
+        let mut request = self
+            .client
+            .request(method, format!("{}{path}", self.base))
+            .header("CF-Connecting-IP", ip)
+            .bearer_auth(token);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        if let Some(body) = body {
+            request = request.body(body);
+        }
+        let response = request.send().expect("the API answers");
+        Bytes {
+            status: response.status(),
+            headers: response.headers().clone(),
+            body: response.bytes().expect("the body is read").to_vec(),
         }
     }
 

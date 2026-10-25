@@ -10,7 +10,7 @@
 //! GET  /v1/orgs/<org>/review/counts?shelf=snoozed        { "high": 2, "medium": 5, "low": 1 }
 //! POST /v1/orgs/<org>/activities/<id>/snooze             { "until": 1792000000000 }
 //! POST /v1/orgs/<org>/activities/<id>/settle
-//! GET  /v1/orgs/<org>/feed?kind=post&leads=<id>,<id>&importance=&from=&limit=
+//! GET  /v1/orgs/<org>/feed?kind=post&leads=<id>,<id>&importance=&search=&from=&limit=
 //! GET  /v1/orgs/<org>/proposals?status=failed&from=&limit=
 //! POST /v1/orgs/<org>/activities/cards                   { "ids": ["…", "…"] }
 //! PUT  /v1/orgs/<org>/activities/<id>/importance         { "importance": "high" }
@@ -141,16 +141,19 @@ pub async fn review_counts(
     Ok(http::json(200, &counts)?)
 }
 
-/// `GET /v1/orgs/<org>/feed?kind=&leads=&importance=&from=&limit=`: a page of everything
-/// collected of the org's leads still on the list, the newest found first, narrowed to a kind,
-/// some leads (their ids, comma-separated) and a level of importance.
+/// `GET /v1/orgs/<org>/feed?kind=&leads=&importance=&search=&from=&limit=`: a page of
+/// everything collected of the org's leads still on the list, the newest found first, narrowed
+/// to a kind, some leads (their ids, comma-separated), a level of importance, and those holding
+/// every word of `search` (in what they say, the post they were on, or the lead's name).
 pub async fn feed(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
     let leads = leads(request)?;
+    let words = http::words(request, "search")?;
     let asked = FeedAsked {
         kind: http::query_as::<Kind>(request, "kind")?,
         leads: leads.as_deref(),
         importance: http::query_as::<Importance>(request, "importance")?,
+        words: &words,
     };
     let page_asked = http::page(request)?;
     let page = call
@@ -167,8 +170,8 @@ pub async fn feed(org: &str, request: &mut Request, call: &Call<'_>) -> Result<R
     Ok(http::json(200, &page)?)
 }
 
-/// `GET /v1/orgs/<org>/feed/counts?kind=&leads=`: how many activities the feed holds at each
-/// level of importance, for a kind and some leads: the counts of its sub-tabs.
+/// `GET /v1/orgs/<org>/feed/counts?kind=&leads=&search=`: how many activities the feed holds at
+/// each level of importance, for a kind, some leads and a search: the counts of its sub-tabs.
 pub async fn feed_counts(
     org: &str,
     request: &mut Request,
@@ -176,10 +179,12 @@ pub async fn feed_counts(
 ) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
     let leads = leads(request)?;
+    let words = http::words(request, "search")?;
     let asked = FeedAsked {
         kind: http::query_as::<Kind>(request, "kind")?,
         leads: leads.as_deref(),
         importance: None,
+        words: &words,
     };
     let counts = call.db.activities().feed_counts(org, &asked).await?;
     Ok(http::json(200, &counts)?)

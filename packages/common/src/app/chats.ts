@@ -15,6 +15,54 @@ export const ChatSchema = z.strictObject({
 
 export type Chat = z.infer<typeof ChatSchema>;
 
+// Something a message references, as it stood when sent (`Attachment` in
+// packages/core/src/messages.rs): an idea's text and tags, or a publication's status, text,
+// channels, time, first comment, files and tags. A snapshot: it shows as sent, whatever came of
+// it since. Its `id` is the original's, which the agent acts on.
+export const AttachmentSchema = z.discriminatedUnion("kind", [
+	z.strictObject({
+		kind: z.literal("idea"),
+		id: z.string(),
+		body: z.string(),
+		tags: z.array(z.string()),
+		takenAt: z.int(),
+	}),
+	z.strictObject({
+		kind: z.literal("publication"),
+		id: z.string(),
+		status: z.enum([
+			"draft",
+			"scheduled",
+			"pending",
+			"processing",
+			"published",
+			"partially-published",
+			"failed",
+		]),
+		content: z.string(),
+		channels: z.array(z.string()),
+		scheduledAt: z.int().nullable(),
+		firstComment: z.string().nullable(),
+		files: z.array(z.string()),
+		tags: z.array(z.string()),
+		takenAt: z.int(),
+	}),
+]);
+
+export type Attachment = z.infer<typeof AttachmentSchema>;
+
+// Something a message can reference, as "@" finds it (`Found` in
+// src-tauri/src/state/references.rs): an idea or a post, its first line as `title`, and an
+// idea's tags or a post's status as `detail`.
+export const ReferableSchema = z.strictObject({
+	kind: z.enum(["idea", "publication"]),
+	id: z.string(),
+	title: z.string(),
+	detail: z.string().nullable(),
+});
+
+export type Referable = z.infer<typeof ReferableSchema>;
+
 export const MessageSchema = z.strictObject({
 	id: z.string(),
 	chatId: z.string(),
@@ -34,9 +82,23 @@ export const MessageSchema = z.strictObject({
 	// The images the user sent with it, in order, without their bytes (read each with
 	// `MessageImageSchema`'s command or tool); none for any other message.
 	images: z.array(z.strictObject({ id: z.string(), mediaType: z.string() })),
+	// The files the user sent with it, in order, without their bytes, which its text names by
+	// place (`@[Q3 deck.pdf](file:0)`); none for any other message.
+	files: z.array(
+		z.strictObject({
+			id: z.string(),
+			name: z.string(),
+			mediaType: z.string(),
+			bytes: z.int(),
+		}),
+	),
 	// The page open in Chrome the user sent with it (@page in the extension's panel), by its title
 	// and address; null for any other message.
 	page: z.strictObject({ title: z.string(), url: z.string() }).nullable(),
+	// What it references, each as it stood then (at most 10): on the user's message, the ideas and
+	// posts named in its text (`@[Why we hire slowly](idea:i1)`); on a tool call, what the tool
+	// made or read (the post it drafted). None for any other.
+	attachments: z.array(AttachmentSchema),
 	createdAt: z.int(),
 });
 

@@ -1,0 +1,145 @@
+import { describe, expect, it } from "vitest";
+
+import type { Idea, IdeaGroup } from "@/api";
+import {
+	arranged,
+	creatable,
+	landing,
+	matching,
+	ordered,
+	plain,
+	preview,
+	summary,
+	toggled,
+} from "@/components/content/board";
+
+function idea(id: string, groupId = "g"): Idea {
+	return {
+		id,
+		groupId,
+		position: 0,
+		body: id,
+		createdBy: "u",
+		tags: [],
+		refIds: [],
+		createdAt: 0,
+		updatedAt: 0,
+	};
+}
+
+function group(id: string): IdeaGroup {
+	return { id, name: id, position: 0, ideas: 0, createdAt: 0 };
+}
+
+const ids = (ideas: { id: string }[]) => ideas.map((each) => each.id);
+
+describe("landing", () => {
+	it("takes the place of the card dropped on", () => {
+		expect(landing({ type: "idea", groupId: "b", index: 2 })).toEqual({ groupId: "b", index: 2 });
+	});
+
+	it("goes to the bottom of a column dropped on itself", () => {
+		expect(landing({ type: "group", groupId: "c", count: 4 })).toEqual({ groupId: "c", index: 4 });
+	});
+});
+
+describe("arranged", () => {
+	const abc = ["a", "b", "c"].map((id) => idea(id));
+	const b = idea("b");
+
+	it("shows a column as loaded with nothing moving", () => {
+		expect(ids(arranged(abc, "g", null))).toEqual(["a", "b", "c"]);
+	});
+
+	it("moves an idea within its column", () => {
+		expect(ids(arranged(abc, "g", { idea: b, groupId: "g", index: 0 }))).toEqual(["b", "a", "c"]);
+	});
+
+	it("takes an idea out of the column it leaves", () => {
+		expect(ids(arranged(abc, "g", { idea: b, groupId: "h", index: 0 }))).toEqual(["a", "c"]);
+	});
+
+	it("puts it into the column it goes to, at the bottom past the end", () => {
+		const ac = ["a", "c"].map((id) => idea(id, "h"));
+		expect(ids(arranged(ac, "h", { idea: b, groupId: "h", index: 1 }))).toEqual(["a", "b", "c"]);
+		expect(ids(arranged(ac, "h", { idea: b, groupId: "h", index: 9 }))).toEqual(["a", "c", "b"]);
+	});
+
+	it("changes nothing once the app's new order is back", () => {
+		const back = ["b", "a", "c"].map((id) => idea(id));
+		expect(ids(arranged(back, "g", { idea: b, groupId: "g", index: 0 }))).toEqual(["b", "a", "c"]);
+	});
+});
+
+describe("ordered", () => {
+	const groups = ["a", "b", "c"].map(group);
+
+	it("shows the groups as loaded with no new order", () => {
+		expect(ids(ordered(groups, null))).toEqual(["a", "b", "c"]);
+	});
+
+	it("shows a new order while it is saved, any group left out after", () => {
+		expect(ids(ordered(groups, ["c", "a", "b"]))).toEqual(["c", "a", "b"]);
+		expect(ids(ordered(groups, ["b", "a"]))).toEqual(["b", "a", "c"]);
+	});
+});
+
+describe("matching and creatable", () => {
+	const tags = ["Hiring", "Pricing"].map((name) => ({ id: name, name, createdAt: 0 }));
+	const names = (found: { name: string }[]) => found.map((tag) => tag.name);
+
+	it("finds the tags holding what was typed, whatever its case", () => {
+		expect(names(matching(tags, ""))).toEqual(["Hiring", "Pricing"]);
+		expect(names(matching(tags, "ri"))).toEqual(["Hiring", "Pricing"]);
+		expect(names(matching(tags, " HIR "))).toEqual(["Hiring"]);
+	});
+
+	it("offers to create a name no tag has", () => {
+		expect(creatable(tags, " Founders ")).toBe("Founders");
+		expect(creatable(tags, "hiring")).toBeNull();
+		expect(creatable(tags, "  ")).toBeNull();
+	});
+});
+
+describe("summary", () => {
+	it("names a card by its title, as it reads", () => {
+		expect(summary("# Why we hire slowly\n- one bad hire")).toBe("Why we hire slowly");
+		expect(summary("  Pricing  ")).toBe("Pricing");
+	});
+});
+
+describe("preview and plain", () => {
+	it("shows the first line as the title and the rest after it", () => {
+		expect(preview("# Why we hire slowly\n\n- one **bad** hire")).toEqual({
+			title: "Why we hire slowly",
+			rest: "one bad hire",
+		});
+		expect(preview("Pricing")).toEqual({ title: "Pricing", rest: "" });
+		expect(preview("  \n---\n")).toEqual({ title: "---", rest: "" });
+		expect(preview("")).toEqual({ title: "", rest: "" });
+	});
+
+	it("reads a blank line saved as &nbsp; as blank", () => {
+		expect(preview("How are you?\n\nI hope you are well\n\n&nbsp;")).toEqual({
+			title: "How are you?",
+			rest: "I hope you are well",
+		});
+		expect(plain("a&nbsp;b")).toBe("a b");
+	});
+
+	it("takes markdown's marks off a line", () => {
+		expect(plain("## Why we hire")).toBe("Why we hire");
+		expect(plain("- one **bad** hire")).toBe("one bad hire");
+		expect(plain("1. `ship` it")).toBe("ship it");
+		expect(plain("> see [the post](https://example.com)")).toBe("see the post");
+		expect(plain("- [x] done")).toBe("done");
+	});
+});
+
+describe("toggled", () => {
+	it("takes a tag off, or puts it on at the end", () => {
+		expect(toggled(["a", "b"], "b")).toEqual(["a"]);
+		expect(toggled(["a"], "b")).toEqual(["a", "b"]);
+		expect(toggled([], "a")).toEqual(["a"]);
+	});
+});

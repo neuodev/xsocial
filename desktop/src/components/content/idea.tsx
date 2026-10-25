@@ -1,0 +1,141 @@
+import { useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { IconButton } from "@xsocial/ui";
+import { Trash2 } from "lucide-react";
+
+import { api, attempt, type ContentTag, type Idea } from "@/api";
+import { preview } from "@/components/content/board";
+import type { Dragged } from "@/components/content/drag";
+import { TagLabel, TagMenu } from "@/components/content/tags";
+import { date, shortDate } from "@/format";
+
+// An idea on the board, as a card, Notion- and Linear-style:
+//
+// - it shows a preview of the idea: its first line as its title, a few lines after it, as plain
+//   text; a click anywhere on it (or Enter) opens the idea in its side peek to write it
+//   (ideas.tsx): its open button's click area (`after:`) stretches over the whole card, under
+//   its tag and remove buttons, which keep their own;
+// - the card is dragged anywhere: up or down its column, or into another (ideas.tsx), by the
+//   pointer from anywhere on it, or by the keyboard (Space on it, the arrows, Space to drop);
+// - its tags show under its text; its tag button (a popover to pick, create, rename and remove
+//   tags: tags.tsx) and remove float over its top-right corner while the pointer is over it, or
+//   the keyboard is in it, so the card is only as tall as what it shows.
+//
+//   ┌──────────────────────(🏷 🗑)┐   ← on hover, over the corner
+//   │ Why we hire slowly           │   ← its title
+//   │ one bad hire costs a year    │   ← two lines after it, in grey
+//   │ (Hiring)              Oct 20 │   ← its tags; when it was last edited
+//   └──────────────────────────────┘
+export function IdeaCard({
+	idea,
+	index,
+	tags,
+	onOpen,
+}: {
+	idea: Idea;
+	// Its place in its column, as shown.
+	index: number;
+	tags: ContentTag[];
+	onOpen: (id: string) => void;
+}) {
+	const carried: Dragged = { type: "idea", groupId: idea.groupId, index, idea };
+	const sortable = useSortable({ id: idea.id, data: carried });
+	const shown = preview(idea.body);
+	return (
+		<li
+			ref={sortable.setNodeRef}
+			style={{
+				transform: CSS.Translate.toString(sortable.transform),
+				transition: sortable.transition,
+			}}
+			{...sortable.listeners}
+			className={`group relative flex cursor-grab flex-col gap-2.5 rounded-md border border-hairline bg-canvas-elevated p-3 shadow-whisper transition-colors hover:border-mute ${lifted(sortable.isDragging)}`}
+		>
+			<button
+				type="button"
+				ref={sortable.setActivatorNodeRef}
+				{...sortable.attributes}
+				onClick={() => onOpen(idea.id)}
+				className="flex cursor-pointer flex-col gap-1 rounded-sm text-start after:absolute after:inset-0 after:rounded-md focus-visible:outline-2 focus-visible:outline-link"
+			>
+				<span dir="auto" className="text-label-sm text-ink">
+					{shown.title}
+				</span>
+				<Rest rest={shown.rest} />
+			</button>
+			<div className="flex items-end gap-2">
+				<Tags tags={idea.tags} />
+				<time
+					dateTime={new Date(idea.updatedAt).toISOString()}
+					title={`Last edited ${date(idea.updatedAt)}`}
+					className="ms-auto shrink-0 text-body-sm text-faint tabular-nums"
+				>
+					{shortDate(idea.updatedAt)}
+				</time>
+			</div>
+			<Actions idea={idea} tags={tags} />
+		</li>
+	);
+}
+
+// The lines after the title, in grey, clamped to two; nothing for an idea of one line.
+function Rest({ rest }: { rest: string }) {
+	if (rest === "") return null;
+	return (
+		<span dir="auto" className="line-clamp-2 whitespace-pre-line text-body-sm text-mute">
+			{rest}
+		</span>
+	);
+}
+
+// The card left in its place while it is dragged: faint, as its copy follows the pointer.
+function lifted(dragging: boolean): string {
+	if (dragging) return "opacity-40";
+	return "";
+}
+
+function Tags({ tags }: { tags: ContentTag[] }) {
+	if (tags.length === 0) return null;
+	return (
+		<div className="flex min-w-0 flex-wrap gap-1">
+			{tags.map((tag) => (
+				<TagLabel key={tag.id} tag={tag} />
+			))}
+		</div>
+	);
+}
+
+// The card's buttons, floating over its top-right corner, so they take no room of their own:
+// shown while the pointer is over the card or the keyboard is in it, and while its tags'
+// popover is open (it holds the focus); hidden, they can't be pressed.
+function Actions({ idea, tags }: { idea: Idea; tags: ContentTag[] }) {
+	return (
+		<div className="pointer-events-none absolute end-1.5 top-1.5 z-10 flex items-center rounded-full border border-hairline bg-canvas-elevated p-px opacity-0 shadow-whisper transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 has-data-popup-open:pointer-events-auto has-data-popup-open:opacity-100">
+			<TagMenu
+				has={idea.tags}
+				tags={tags}
+				onTag={(tagIds) => api.updateIdea({ id: idea.id, change: { tagIds } })}
+				size="sm"
+			/>
+			<IconButton
+				label="Remove this idea"
+				size="sm"
+				icon={<Trash2 aria-hidden="true" className="size-4" />}
+				onClick={() => attempt(() => api.removeIdea(idea.id))}
+			/>
+		</div>
+	);
+}
+
+// What follows the pointer while a card is dragged: the card's text, on a card of its own.
+export function IdeaGhost({ idea }: { idea: Idea }) {
+	const shown = preview(idea.body);
+	return (
+		<div className="flex w-68 cursor-grabbing flex-col gap-1 rounded-md border border-hairline bg-canvas-elevated p-3 shadow-whisper">
+			<span dir="auto" className="text-label-sm text-ink">
+				{shown.title}
+			</span>
+			<Rest rest={shown.rest} />
+		</div>
+	);
+}

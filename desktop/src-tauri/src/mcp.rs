@@ -6,7 +6,14 @@
 //! that channel, so the config needs no token and nothing listens on the network.
 //!
 //! The tools are thin wrappers over `AppState` (src/state.rs), shared with the window, so what
-//! Claude changes shows in the window at once.
+//! Claude changes shows in the window at once. The content's tools (ideas, their groups, content
+//! tags) are in mcp/content.rs, the library's (assets) in mcp/assets.rs.
+
+mod assets;
+mod content;
+mod publications;
+mod refs;
+mod strategy;
 
 use std::sync::Arc;
 
@@ -36,10 +43,9 @@ use crate::models::chats::Chat;
 use crate::models::engagements::{ByHand, Engagement, Source as EngagementSource};
 use crate::models::leads::{Lead, Seen};
 use crate::models::links::Link;
-use crate::models::messages::Message;
+use crate::models::messages::{AttachmentRef, Message};
 use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Status as ProposalStatus, Suggestion};
-use crate::models::refs::{Post, Ref};
 use crate::models::responses::Response;
 use crate::models::schedules::Status as ScheduleStatus;
 use crate::models::settings::{Effort, ImportanceLevels, Model};
@@ -48,13 +54,16 @@ use crate::page::{self, Page, Within};
 use crate::profile::Profile;
 use crate::research::{Plan, Researched, Within as Period};
 use crate::search;
+use crate::state::references::Found as Referable;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, BlockedAdded, CardPage, ChatView, CheckPage, Engage,
     Error, LeadViews, MessageImage, Notified, ProposalCard, ProposalPage, RunDetails, RunPage,
     SchedulePage, ShownReply, Status, ToReview, Usage, Viewer, Writing,
 };
 use crate::updates::Update;
+use crate::uploads::FileToSend;
 use crate::{channel, ipc, knowledge};
+use xsocial_core::channels::Channel;
 use xsocial_core::publora::Connection as Linkedin;
 
 /// What the instructions tell Claude about the app, sent when a client connects.
@@ -93,9 +102,17 @@ get_knowledge. With each proposal, the app also ranks the post or comment high, 
 and tags it, by what the user said each level and each tag means (get_importance_levels, \
 list_tags); the user can change both for one activity (set_activity_importance, \
 set_activity_tags). research_profile looks a LinkedIn profile up live (its details, recent posts \
-and comments), billed to the user's Apify account, so only when they ask. Refs are posts by \
-anyone that the user saved from LinkedIn through the Chrome extension, as references for \
-writing their own posts (list_refs); they are not activities.";
+and comments), billed to the user's Apify account, so only when they ask. Refs are what the \
+org saved to learn from for its own posts: anyone's LinkedIn posts (from the Chrome extension, \
+or a lead's activity), web pages and quotes (list_refs, add_refs); they are not activities. \
+Everything written for the org or the user, posts, comments and replies alike, follows the org's \
+strategy, and the user's own on top of it (get_strategy, get_member_strategy): before writing \
+one, read get_brief for its task and follow it, stating no fact it does not give; check the \
+text with check_text and fix what it finds before calling it done. Change a strategy only when \
+the user asks (update_strategy, admins only; update_member_strategy). Asked to set one up, \
+interview them for it a part at a time: read what the app holds first (the strategy, \
+get_knowledge, list_refs, list_publications), propose each part from it, ask for what you cannot \
+tell rather than make it up, and save each part alone once they confirm it.";
 
 /// The most activities one get_activity call returns.
 const MAX_PAGE: u32 = 100;
@@ -133,14 +150,19 @@ const BACK_UP_FIRST: &str = "Xsocial is moving this computer's data to the cloud
 ///
 /// A "router" (rmcp's `ToolRouter`) is a table from each tool's name to the function that answers
 /// it: a client calls `list_leads`, and the router finds `Server::list_leads`. The tools come in
-/// three groups, each an `impl Server` block below marked `#[tool_router]`, which generates a
-/// function returning that block's table:
+/// groups, each an `impl Server` block marked `#[tool_router]`, which generates a function
+/// returning that block's table:
 ///
-/// | table           | tools                                                       |
-/// | --------------- | ----------------------------------------------------------- |
-/// | `tool_router()` | the app's: leads, runs, proposals, settings, …              |
-/// | `page_router()` | reading the page the user shared from Chrome (src/page.rs)  |
-/// | `chat_router()` | chatting with the Xsocial agent (src/assistant.rs)          |
+/// | table              | tools                                                       |
+/// | ------------------ | ----------------------------------------------------------- |
+/// | `tool_router()`    | the app's: leads, runs, proposals, settings, …              |
+/// | `content_router()` | the content's: ideas, their groups, content tags (mcp/content.rs) |
+/// | `assets_router()`  | the library's images, videos and files (mcp/assets.rs)      |
+/// | `refs_router()`    | the refs: posts, links and texts saved to learn from (mcp/refs.rs) |
+/// | `publications_router()` | the org's posts in Publora, drafted and checked (mcp/publications.rs) |
+/// | `strategy_router()` | the org's strategy and each member's, the brief, checking a text (mcp/strategy.rs) |
+/// | `page_router()`    | reading the page the user shared from Chrome (src/page.rs)  |
+/// | `chat_router()`    | chatting with the Xsocial agent (src/assistant.rs)          |
 ///
 /// Each connection is answered from one of two tables made of them ([`Server::new`]), chosen by
 /// who connected ([`Server::router_for`]).
@@ -475,6 +497,12 @@ pub struct CommentsArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MockArgs {
+    pub enabled: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ModelArgs {
     /// The Claude model: "claude-sonnet-5-5" (the default), "claude-opus-5-5",
     /// "claude-fable-5-1" or "claude-haiku-5-5".
@@ -550,29 +578,6 @@ pub struct ViewersArgs {
 pub struct ProfilesArgs {
     /// LinkedIn profiles, in any form: "https://www.linkedin.com/in/jane-doe/".
     pub profiles: Vec<String>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct UrnsArgs {
-    /// LinkedIn posts, by their URNs, in a page's order: "urn:li:activity:7517177661505503232".
-    pub urns: Vec<String>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RefArgs {
-    /// The ref's id, from list_refs.
-    pub ref_id: String,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RefNoteArgs {
-    /// The ref's id, from list_refs.
-    pub ref_id: String,
-    /// The note, replacing any before it; null or blank takes it off.
-    pub note: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -775,11 +780,10 @@ pub struct Viewers {
     pub leads: Vec<LeadViews>,
 }
 
-/// Refs, posts the user saved as references for their own, as list_refs and refs_among return
-/// them.
+/// The org's channels, as list_channels returns them.
 #[derive(Debug, Serialize, JsonSchema)]
-pub struct Refs {
-    pub refs: Vec<Ref>,
+pub struct Channels {
+    pub channels: Vec<Channel>,
 }
 
 /// Activities as the review shows them: those waiting for the user's review, as review returns
@@ -830,11 +834,20 @@ pub struct SendArgs {
     /// The proposal the message carries, when the user asked to revise it; the agent is given
     /// all of it.
     pub proposal_id: Option<String>,
+    /// The ideas and publications the message references (`@[Why we hire slowly](idea:i1)` in
+    /// its text), at most 10, each kept with it as it stands now; the agent is given all of
+    /// them. None when left out.
+    #[serde(default)]
+    pub attachments: Vec<AttachmentRef>,
     /// The page open in Chrome as the user wrote, for the agent to read with the page tools.
     pub page: Option<Page>,
     /// The images the user sent with it, at most 10, each at most 700 KB; none when left out.
     #[serde(default)]
     pub images: Vec<Sent>,
+    /// The files the user sent with it, in the order its text names them (`@[Q3 deck.pdf]
+    /// (file:0)`), at most 10, each at most 10 MB; none when left out.
+    #[serde(default)]
+    pub files: Vec<FileToSend>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -936,6 +949,19 @@ pub struct Deleted {
     pub deleted: bool,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SearchReferencesArgs {
+    /// The words to find, as typed after "@"; empty for the first of each.
+    pub query: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct FoundReferences {
+    /// At most 5 ideas, then at most 5 posts.
+    pub found: Vec<Referable>,
+}
+
 fn done(message: &str) -> Json<Done> {
     Json(Done {
         message: message.to_string(),
@@ -950,8 +976,21 @@ impl Server {
             // `+` joins two tables of tools into one holding the tools of both. Claude gets no
             // chat tools: the agent is Claude itself, which must never start a chat that runs
             // Claude again.
-            tool_router: Self::tool_router() + Self::page_router(),
-            extension_router: Self::tool_router() + Self::page_router() + Self::chat_router(),
+            tool_router: Self::tool_router()
+                + Self::content_router()
+                + Self::assets_router()
+                + Self::refs_router()
+                + Self::publications_router()
+                + Self::strategy_router()
+                + Self::page_router(),
+            extension_router: Self::tool_router()
+                + Self::content_router()
+                + Self::assets_router()
+                + Self::refs_router()
+                + Self::publications_router()
+                + Self::strategy_router()
+                + Self::page_router()
+                + Self::chat_router(),
         }
     }
 
@@ -1691,6 +1730,20 @@ impl Server {
     }
 
     #[tool(
+        description = "Turns the mocked Publora on or off for the org, for developing (the dev build, on a local API, for the org's admins): on, Xsocial answers in Publora's place with pretend channels and LinkedIn accounts, and records the reactions, reposts and comments it would have sent, while nothing reaches Publora or LinkedIn. A switch forgets each member's chosen LinkedIn account. get_status shows it as `mockPublora` (null where it isn't offered). Only when the user asks."
+    )]
+    async fn set_mock_publora(
+        &self,
+        Parameters(args): Parameters<MockArgs>,
+    ) -> Result<Json<Done>, String> {
+        self.state
+            .set_mock_publora(args.enabled)
+            .await
+            .map_err(message)?;
+        Ok(done("Saved."))
+    }
+
+    #[tool(
         description = "Names the member the org's new leads go to, whoever adds them (`owner`, a user id from list_org_members), or null for each to go to whoever adds it; for the org's admins only. get_status shows it as `defaultOwnerId`. Only when the user asks."
     )]
     async fn set_default_owner(
@@ -1984,56 +2037,11 @@ impl Server {
     }
 
     #[tool(
-        description = "Saves a LinkedIn post as a ref, a reference the user keeps for writing their own posts, from any author (a lead, a company, anyone), as a page shows it: its URN, link, author, the line above it (\"Recruitera reposted this\"), text, media, counts, about when it was posted, and the page it was saved from. A post saved already is brought up to date: what the page shows replaces what was kept, what it leaves out is kept. Returns the ref. For the Chrome extension's panel; only when the user asks."
+        description = "Lists the org's channels: the social accounts connected to its Publora account (LinkedIn profiles and pages, X, Threads, Bluesky, …), which its own posts go out on, read from Publora now. Each has its `platform`, its Publora `platformId` (\"linkedin-Tz9W5i6ZYG\"), its name, username, picture and profile link, and `connectionStatus` as Publora gives it (`reconnect_required` when the user must connect it again on app.publora.com). Needs the org's Publora key saved."
     )]
-    async fn save_ref(&self, Parameters(post): Parameters<Post>) -> Result<Json<Ref>, String> {
-        let saved = self.state.save_ref(post).await.map_err(message)?;
-        Ok(Json(saved))
-    }
-
-    #[tool(
-        description = "Lists the refs, the LinkedIn posts the user saved as references for writing their own posts, the latest saved first, each as the page they were saved from showed it: author, text, media (images by link, a video's cover, a document's title), counts of reactions, comments and reposts (null where the page showed none), about when it was posted (`posted.at`, as precise as `posted.precision`), the user's note on it (why they saved it, what to take from it; null when none), and when the user saved it (createdAt)."
-    )]
-    async fn list_refs(&self) -> Result<Json<Refs>, String> {
-        let refs = self.state.refs().await.map_err(message)?;
-        Ok(Json(Refs { refs }))
-    }
-
-    #[tool(
-        description = "The refs among these LinkedIn posts, by their URNs, in their order; none for posts never saved. For the Chrome extension's panel beside a page of posts; Claude uses list_refs."
-    )]
-    async fn refs_among(
-        &self,
-        Parameters(args): Parameters<UrnsArgs>,
-    ) -> Result<Json<Refs>, String> {
-        let refs = self.state.refs_among(&args.urns).await.map_err(message)?;
-        Ok(Json(Refs { refs }))
-    }
-
-    #[tool(
-        description = "Writes the user's note on a ref (by its id from list_refs): why they saved it, what to take from it for their own posts. Replaces any note before it; null or blank takes it off. Returns the ref. Only what the user asks you to write."
-    )]
-    async fn set_ref_note(
-        &self,
-        Parameters(args): Parameters<RefNoteArgs>,
-    ) -> Result<Json<Ref>, String> {
-        let noted = self
-            .state
-            .set_ref_note(&args.ref_id, args.note)
-            .await
-            .map_err(message)?;
-        Ok(Json(noted))
-    }
-
-    #[tool(
-        description = "Removes a ref (by its id from list_refs); removed is false when there was none. Only when the user asks."
-    )]
-    async fn remove_ref(
-        &self,
-        Parameters(args): Parameters<RefArgs>,
-    ) -> Result<Json<Removed>, String> {
-        let removed = self.state.remove_ref(&args.ref_id).await.map_err(message)?;
-        Ok(Json(Removed { removed }))
+    async fn list_channels(&self) -> Result<Json<Channels>, String> {
+        let channels = self.state.channels().await.map_err(message)?;
+        Ok(Json(Channels { channels }))
     }
 
     #[tool(
@@ -2495,13 +2503,30 @@ impl Server {
                 Writing {
                     text: args.text,
                     proposal_id: args.proposal_id,
+                    attachments: args.attachments,
                     page: args.page,
                     images: args.images,
+                    files: args.files,
                 },
             )
             .await
             .map(Json)
             .map_err(message)
+    }
+
+    #[tool(
+        description = "What a chat message can reference, for the message box's \"@\": the org's ideas (by the API's search) and its posts (of the 60 latest) holding every word of `query`, at most 5 of each, ideas first, each its `kind`, `id`, `title` (its first line) and `detail` (an idea's tags, a post's status). A message references one as `@[title](kind:id)` in its text, with { kind, id } in its `attachments`."
+    )]
+    async fn search_references(
+        &self,
+        Parameters(args): Parameters<SearchReferencesArgs>,
+    ) -> Result<Json<FoundReferences>, String> {
+        let found = self
+            .state
+            .search_references(&args.query)
+            .await
+            .map_err(message)?;
+        Ok(Json(FoundReferences { found }))
     }
 
     #[tool(description = "Deletes a chat and its messages.")]
@@ -2646,6 +2671,14 @@ mod tests {
     #[test]
     fn instructions_name_the_tool_to_start_with() {
         assert!(INSTRUCTIONS.contains("get_status"));
+        assert!(
+            INSTRUCTIONS.contains("get_brief") && INSTRUCTIONS.contains("check_text"),
+            "every client reads the brief before writing"
+        );
+        assert!(
+            INSTRUCTIONS.contains("save each part alone once they confirm it"),
+            "every client sets a strategy up the agent's way"
+        );
         let info = info("1.1.0");
         assert_eq!(info.server_info.name, "xsocial");
         assert_eq!(info.server_info.version, "1.1.0");
@@ -2758,13 +2791,14 @@ mod tests {
         (names, started)
     }
 
-    const CHAT_TOOLS: [&str; 6] = [
+    const CHAT_TOOLS: [&str; 7] = [
         "list_chats",
         "start_chat",
         "get_chat",
         "send_message",
         "get_message_image",
         "delete_chat",
+        "search_references",
     ];
 
     #[tokio::test]
@@ -2823,12 +2857,19 @@ mod tests {
 
     #[test]
     fn lists_every_tool() {
-        let names: Vec<String> = Server::tool_router()
-            .list_all()
-            .into_iter()
-            .map(|tool| tool.name.to_string())
-            .collect();
+        // Every tool of every table the server joins, by name.
+        let names: Vec<String> = (Server::tool_router()
+            + Server::content_router()
+            + Server::assets_router()
+            + Server::refs_router()
+            + Server::publications_router()
+            + Server::strategy_router())
+        .list_all()
+        .into_iter()
+        .map(|tool| tool.name.to_string())
+        .collect();
 
+        // Each tool Claude and the extension are told of is among them.
         for expected in [
             "get_status",
             "list_leads",
@@ -2859,6 +2900,29 @@ mod tests {
             "get_analytics",
             "get_costs",
             "set_collect_comments",
+            "set_mock_publora",
+            "list_channels",
+            "list_ideas",
+            "get_idea",
+            "add_idea",
+            "update_idea",
+            "move_idea",
+            "remove_idea",
+            "list_idea_groups",
+            "add_idea_group",
+            "rename_idea_group",
+            "reorder_idea_groups",
+            "remove_idea_group",
+            "list_content_tags",
+            "add_content_tag",
+            "rename_content_tag",
+            "remove_content_tag",
+            "list_assets",
+            "get_asset",
+            "view_asset",
+            "add_asset",
+            "update_asset",
+            "remove_asset",
             "set_auto_react",
             "set_auto_repost",
             "set_model",
@@ -2895,10 +2959,36 @@ mod tests {
             "record_profile_views",
             "profile_viewers",
             "list_profile_views",
-            "save_ref",
             "list_refs",
-            "refs_among",
+            "get_ref",
+            "read_ref",
+            "add_refs",
+            "update_ref",
+            "download_asset",
+            "list_publications",
+            "get_publication",
+            "draft_publication",
+            "update_publication",
+            "add_publication_medium",
+            "remove_publication_medium",
+            "check_publication",
+            "schedule_publication",
+            "publish_now",
+            "unschedule_publication",
+            "get_publication_metrics",
+            "get_channel_stats",
+            "get_content_insights",
+            "get_strategy",
+            "update_strategy",
+            "get_member_strategy",
+            "update_member_strategy",
+            "get_strategy_versions",
+            "get_member_strategy_versions",
+            "get_brief",
+            "check_text",
+            "delete_publication",
             "set_ref_note",
+            "tag_ref",
             "remove_ref",
             "review",
             "count_to_review",

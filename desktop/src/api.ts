@@ -1,27 +1,46 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import {
 	ActivityCardSchema,
 	ActivitySchema,
+	BriefSchema,
 	type ByHand,
 	CardPageSchema,
 	ChatSchema,
 	ChatViewSchema,
+	ContentTagSchema,
 	EngagementSchema,
+	FindingSchema,
+	historySchema,
 	type Importance,
 	ImportanceCountsSchema,
 	type Kind,
+	type MemberStrategy,
+	MemberStrategyDraftSchema,
+	MemberStrategySchema,
+	type MessageImage,
+	MessageImageSchema,
 	MessageSchema,
+	PLATFORMS,
 	ProposalCardSchema,
 	ProposalPageSchema,
 	ProposalSchema,
 	type ProposalStatus,
 	type Reaction,
+	ReferableSchema,
+	type RefKind,
 	RefSchema,
 	SchedulePageSchema,
 	type ScheduleStatus,
+	type Strategy,
+	StrategyDraftSchema,
+	StrategySchema,
 	safeAsync,
+	type Task,
 	ToReviewSchema,
+	VersionedMemberStrategySchema,
+	VersionedStrategySchema,
 } from "@xsocial/common";
+import type { AttachmentRef, FileToSend } from "@xsocial/ui";
 import { z } from "zod";
 
 import { toast } from "@/toasts";
@@ -41,6 +60,7 @@ export {
 	type Chat,
 	type ChatView,
 	type Choice,
+	type ContentTag,
 	type Engagement,
 	type EngagementCounts,
 	EngagementSchema,
@@ -52,13 +72,18 @@ export {
 	type MediaCard,
 	type MediaImage,
 	type Message,
+	PLATFORMS,
+	type Platform,
 	PROPOSAL_STATUSES,
 	type Proposal,
 	type ProposalCard,
 	type ProposalStatus,
 	REACTIONS,
+	REF_KINDS,
 	type Reaction,
 	type Ref,
+	type RefFile,
+	type RefKind,
 	type Response,
 	SCHEDULE_STATUSES,
 	type Schedule,
@@ -351,6 +376,9 @@ const StatusSchema = z.strictObject({
 	// The LinkedIn connection comments are published as, "linkedin-Tz9W5i6ZYG"; null until one
 	// is chosen.
 	publoraPlatform: z.string().nullable(),
+	// Whether the org develops with the mocked Publora (api/src/mock.rs); null in a copy that
+	// doesn't offer it, the installed app.
+	mockPublora: z.boolean().nullable(),
 	// How many proposals Claude is writing right now, and how many it failed to write: the
 	// Writing pill's count is their sum.
 	writing: z.int(),
@@ -508,6 +536,434 @@ const LinkedinSchema = z.strictObject({
 });
 
 export type Linkedin = z.infer<typeof LinkedinSchema>;
+
+// Whose a channel is (`Owner` in packages/core/src/channels.rs): the org's own (its page, as
+// "we"), or one member's (their account, as "I": employee advocacy).
+const OwnerSchema = z.discriminatedUnion("kind", [
+	z.strictObject({ kind: z.literal("org") }),
+	z.strictObject({ kind: z.literal("member"), memberId: z.string() }),
+]);
+
+export type Owner = z.infer<typeof OwnerSchema>;
+
+// One of the org's channels: an account connected to its Publora on a platform we publish to,
+// Publora's fields beside its platform, and whose it is, null until someone says (`Channel` in
+// packages/core/src/channels.rs).
+const ChannelSchema = z.strictObject({
+	platform: z.enum(PLATFORMS),
+	...LinkedinSchema.shape,
+	owner: OwnerSchema.nullable(),
+});
+
+export type Channel = z.infer<typeof ChannelSchema>;
+
+const RefPageSchema = z.strictObject({
+	refs: z.array(RefSchema),
+	next: z.string().nullable(),
+});
+
+// Which refs a page keeps (`RefFilter` in src-tauri/src/remote/refs.rs): those holding every one
+// given.
+export type RefFilter = { kind: RefKind | null; tag: string | null; search: string | null };
+
+// Refs to save at once (`RefsToAdd` in src-tauri/src/state/refs.rs): leads' activities by id,
+// web addresses for the app to read, and texts, with the tags to put on them all.
+export type RefsToAdd = {
+	activities: { id: string; note: string | null }[];
+	links: { url: string; note: string | null }[];
+	texts: { text: string; url: string | null; note: string | null }[];
+	tagIds: string[];
+};
+
+// What to change of a file ref (`RefChange` in packages/core/src/refs.rs): each part given
+// replaces what it said, "" takes it off, and one left out keeps it.
+//
+//   { title: "Stripe's pricing page", url: "" } → that title, no address, its source kept
+export type RefChange = { title?: string; url?: string; source?: string };
+
+// A part of a link's page, as text: from character `from` on, of `total`, and where the next
+// part starts (null after the last).
+const PagePartSchema = z.strictObject({
+	text: z.string(),
+	from: z.int(),
+	total: z.int(),
+	next: z.int().nullable(),
+});
+
+// A group of the Ideas board, with how many ideas it holds (`IdeaGroup` in
+// packages/core/src/ideas.rs).
+const IdeaGroupSchema = z.strictObject({
+	id: z.string(),
+	name: z.string(),
+	position: z.number(),
+	ideas: z.number(),
+	createdAt: z.number(),
+});
+
+export type IdeaGroup = z.infer<typeof IdeaGroupSchema>;
+
+// An idea on the board: its markdown, its group and place in it, who wrote it, its tags and the
+// refs that go with it (`Idea` in packages/core/src/ideas.rs). Exported for the board's drags,
+// which carry one (components/content/drag.ts).
+export const IdeaSchema = z.strictObject({
+	id: z.string(),
+	groupId: z.string(),
+	position: z.number(),
+	body: z.string(),
+	createdBy: z.string(),
+	tags: z.array(ContentTagSchema),
+	refIds: z.array(z.string()),
+	createdAt: z.number(),
+	updatedAt: z.number(),
+});
+
+export type Idea = z.infer<typeof IdeaSchema>;
+
+const IdeaPageSchema = z.strictObject({
+	ideas: z.array(IdeaSchema),
+	next: z.string().nullable(),
+});
+
+// Which ideas a page keeps (`IdeaFilter` in src-tauri/src/remote/ideas.rs): one group's, for a
+// board's column.
+export type IdeaFilter = { group: string | null; tag: string | null; search: string | null };
+
+// What changes of an idea: each part given replaces what it had.
+export type IdeaChange = { body?: string; tagIds?: string[]; refIds?: string[] };
+
+// What an asset is for (`Purpose` in packages/core/src/assets.rs): the org's own, to post; its
+// brand, to follow; or someone else's, to learn from, never posted.
+export const PURPOSES = ["content", "design-system", "reference"] as const;
+export type Purpose = (typeof PURPOSES)[number];
+
+// What an asset is, by its type.
+export const ASSET_KINDS = ["image", "video", "file"] as const;
+export type AssetKind = (typeof ASSET_KINDS)[number];
+
+// An image, a video or a file of the org's library (`Asset` in packages/core/src/assets.rs),
+// shown through `assetUrl`. `shippedAt` is when it first went out in a published post.
+const AssetSchema = z.strictObject({
+	id: z.string(),
+	kind: z.enum(ASSET_KINDS),
+	name: z.string(),
+	mime: z.string(),
+	bytes: z.number(),
+	purpose: z.enum(PURPOSES),
+	shippedAt: z.number().nullable(),
+	note: z.string().nullable(),
+	alt: z.string().nullable(),
+	source: z.enum(["upload", "url", "ref", "activity"]),
+	sourceUrl: z.string().nullable(),
+	tags: z.array(ContentTagSchema),
+	createdBy: z.string(),
+	createdAt: z.number(),
+	updatedAt: z.number(),
+});
+
+export type Asset = z.infer<typeof AssetSchema>;
+
+const AssetPageSchema = z.strictObject({
+	assets: z.array(AssetSchema),
+	next: z.string().nullable(),
+});
+
+// Which assets a page keeps (`AssetFilter` in src-tauri/src/remote/assets.rs): those holding
+// every one given.
+export type AssetFilter = {
+	kind: AssetKind | null;
+	purpose: Purpose | null;
+	shipped: boolean | null;
+	tag: string | null;
+	search: string | null;
+};
+
+// What changes of an asset: each part given replaces what it had; a null note or alt takes it
+// off; `shipped` marks it gone out in a post, or takes that off.
+export type AssetChange = {
+	name?: string;
+	purpose?: Purpose;
+	shipped?: boolean;
+	note?: string | null;
+	alt?: string | null;
+	tagIds?: string[];
+};
+
+// Where the window reads an asset's bytes: the app's own `xsocial://` address for it, served
+// natively with the session (src-tauri/src/protocol.rs), as an `<img>` or a `<video>` takes it.
+export function assetUrl(id: string): string {
+	return convertFileSrc(id, "xsocial");
+}
+
+// Where a publication, or its post on one channel, stands, as Publora says it (`Status` in
+// packages/core/src/publications.rs): being written, waiting for its time, going out, out on
+// every channel or some, or failed.
+export const PUBLICATION_STATUSES = [
+	"draft",
+	"scheduled",
+	"pending",
+	"processing",
+	"published",
+	"partially-published",
+	"failed",
+] as const;
+export type PublicationStatus = (typeof PUBLICATION_STATUSES)[number];
+
+// What a file in a publication is, as Publora sorts it: a PDF is a document.
+export const MEDIUM_KINDS = ["image", "video", "document"] as const;
+export type MediumKind = (typeof MEDIUM_KINDS)[number];
+
+// A file in a publication, and which file of the library it is (`assetId`; null for one put in
+// on Publora's app); `ready` once Publora has it (`Medium` in core's publications.rs).
+const MediumSchema = z.strictObject({
+	id: z.string(),
+	assetId: z.string().nullable(),
+	name: z.string().nullable(),
+	kind: z.enum(MEDIUM_KINDS).nullable(),
+	mime: z.string().nullable(),
+	ready: z.boolean(),
+});
+
+export type Medium = z.infer<typeof MediumSchema>;
+
+// A publication's post on one channel, once made: how it stands, the platform's id for it, and
+// why it failed (`ChannelPost`).
+const ChannelPostSchema = z.strictObject({
+	platformId: z.string(),
+	status: z.enum(PUBLICATION_STATUSES),
+	postedId: z.string().nullable(),
+	error: z.string().nullable(),
+});
+
+// A publication of the org's, whole: one text for every channel (each a channel's `platformId`),
+// its time, first comment and files, its post on each channel, and what Xsocial knows of it
+// (`Publication`).
+const PublicationSchema = z.strictObject({
+	id: z.string(),
+	status: z.enum(PUBLICATION_STATUSES),
+	content: z.string(),
+	channels: z.array(z.string()),
+	scheduledAt: z.number().nullable(),
+	firstComment: z.string().nullable(),
+	media: z.array(MediumSchema),
+	posts: z.array(ChannelPostSchema),
+	ideaId: z.string().nullable(),
+	refIds: z.array(z.string()),
+	tags: z.array(ContentTagSchema),
+	createdBy: z.string().nullable(),
+});
+
+export type Publication = z.infer<typeof PublicationSchema>;
+
+// A publication as the lists show it, its files counted (`Listed`).
+const ListedSchema = z.strictObject({
+	id: z.string(),
+	status: z.enum(PUBLICATION_STATUSES),
+	content: z.string(),
+	channels: z.array(z.string()),
+	scheduledAt: z.number().nullable(),
+	media: z.number(),
+	createdAt: z.number(),
+	updatedAt: z.number(),
+	ideaId: z.string().nullable(),
+	tags: z.array(ContentTagSchema),
+});
+
+export type Listed = z.infer<typeof ListedSchema>;
+
+const PublicationPageSchema = z.strictObject({
+	publications: z.array(ListedSchema),
+	next: z.string().nullable(),
+});
+
+// How a post did, or a channel's posts together (`Metrics` in packages/core/src/metrics.rs):
+// each figure as the platform counts it, null where it counts none (Mastodon has no
+// impressions), never 0 in its place.
+const MetricsSchema = z.strictObject({
+	impressions: z.number().nullable(),
+	reach: z.number().nullable(),
+	reactions: z.number().nullable(),
+	comments: z.number().nullable(),
+	reposts: z.number().nullable(),
+	quotes: z.number().nullable(),
+	saves: z.number().nullable(),
+});
+
+export type Metrics = z.infer<typeof MetricsSchema>;
+
+// Why a post, or a channel, has no metrics: not out yet; a platform Publora measures nothing on
+// (X); none just now; a Publora plan without analytics.
+export const UNMEASURED = ["not-out", "unreported", "unavailable", "plan"] as const;
+
+export type Unmeasured = (typeof UNMEASURED)[number];
+
+// A publication's post on one channel: where it is once out, and how it did, or why not.
+const PostMetricsSchema = z.strictObject({
+	channel: z.string(),
+	platform: z.enum(PLATFORMS),
+	link: z.string().nullable(),
+	metrics: MetricsSchema.nullable(),
+	unmeasured: z.enum(UNMEASURED).nullable(),
+});
+
+export type PostMetrics = z.infer<typeof PostMetricsSchema>;
+
+const PublicationMetricsSchema = z.strictObject({
+	id: z.string(),
+	posts: z.array(PostMetricsSchema),
+});
+
+export type PublicationMetrics = z.infer<typeof PublicationMetricsSchema>;
+
+// A channel's followers, and on LinkedIn how all its posts did together (`ChannelStats`).
+const ChannelStatsSchema = z.strictObject({
+	channel: z.string(),
+	platform: z.enum(PLATFORMS),
+	followers: z.number().nullable(),
+	totals: MetricsSchema.nullable(),
+	unmeasured: z.enum(UNMEASURED).nullable(),
+});
+
+export type ChannelStats = z.infer<typeof ChannelStatsSchema>;
+
+// A week's figures, from its Monday ("2026-10-19"), in the user's time zone (`Week` in
+// packages/core/src/insights/weeks.rs); `rate` a fraction (0.041 is 4.1%), null without
+// impressions counted.
+const WeekSchema = z.strictObject({
+	start: z.string(),
+	posts: z.number(),
+	impressions: z.number(),
+	interactions: z.number(),
+	rate: z.number().nullable(),
+});
+
+export type Week = z.infer<typeof WeekSchema>;
+
+export const WEEKDAYS = [
+	"monday",
+	"tuesday",
+	"wednesday",
+	"thursday",
+	"friday",
+	"saturday",
+	"sunday",
+] as const;
+
+export type Weekday = (typeof WEEKDAYS)[number];
+
+// A channel's best weekday and hour (0 to 23) to post at, with its median rate and how many
+// posts made it; null until it has 10 posts a week old or more (`BestTime`).
+const BestTimeSchema = z.strictObject({
+	channel: z.string(),
+	counted: z.number(),
+	best: z
+		.strictObject({
+			weekday: z.enum(WEEKDAYS),
+			hour: z.number(),
+			rate: z.number(),
+			posts: z.number(),
+		})
+		.nullable(),
+});
+
+export type BestTime = z.infer<typeof BestTimeSchema>;
+
+// One group of posts in what works: what they share ("document", "Hiring", "short", "ref"), how
+// many, and their median rate.
+const GroupSchema = z.strictObject({
+	key: z.string(),
+	posts: z.number(),
+	rate: z.number(),
+});
+
+export type Group = z.infer<typeof GroupSchema>;
+
+// A publication among the best, its channels' figures together (`Ranked`).
+const RankedSchema = z.strictObject({
+	id: z.string(),
+	title: z.string(),
+	at: z.number(),
+	interactions: z.number(),
+	impressions: z.number().nullable(),
+	rate: z.number().nullable(),
+});
+
+export type Ranked = z.infer<typeof RankedSchema>;
+
+// What the posts that went out in a period say (`Insights` in packages/core/src/insights).
+const InsightsSchema = z.strictObject({
+	after: z.number(),
+	before: z.number(),
+	publications: z.number(),
+	posts: z.number(),
+	weeks: z.array(WeekSchema),
+	bestTimes: z.array(BestTimeSchema),
+	whatWorks: z.strictObject({
+		formats: z.array(GroupSchema),
+		tags: z.array(GroupSchema),
+		lengths: z.array(GroupSchema),
+		sources: z.array(GroupSchema),
+	}),
+	top: z.strictObject({
+		byInteractions: z.array(RankedSchema),
+		byRate: z.array(RankedSchema),
+	}),
+});
+
+export type Insights = z.infer<typeof InsightsSchema>;
+
+// A new draft (`NewPublication`): its text, its channels, the idea and refs it comes from, its
+// tags and the library's files to put in.
+export type NewPublication = {
+	content: string;
+	channels: string[];
+	firstComment: string | null;
+	ideaId: string | null;
+	refIds: string[];
+	tagIds: string[];
+	assetIds: string[];
+};
+
+// What changes of a publication (`PublicationChange`): each part given replaces it, a
+// `firstComment` of "" takes it off, and one left out stays.
+export type PublicationChange = {
+	content?: string;
+	channels?: string[];
+	firstComment?: string;
+	refIds?: string[];
+	tagIds?: string[];
+};
+
+// What to check against the platforms' limits (`ToCheck` in src-tauri/src/state/publications.rs):
+// a publication by id, with any parts as they are being written; or a draft not made yet.
+// The moments a list keeps to, both ends in, in milliseconds (`Span` in core's
+// publications.rs): a calendar's weeks.
+export type Span = { after: number; before: number };
+
+export type ToCheck = {
+	publicationId: string | null;
+	content: string | null;
+	channels: string[] | null;
+	assetIds: string[] | null;
+};
+
+// A limit broken on one platform, in words: "X takes 280 characters; this is 312".
+const ProblemSchema = z.strictObject({ platform: z.enum(PLATFORMS), says: z.string() });
+
+// How many characters a platform takes, and how many are left of them (below zero past it).
+const RoomSchema = z.strictObject({
+	platform: z.enum(PLATFORMS),
+	takes: z.int(),
+	left: z.int(),
+});
+
+const CheckedSchema = z.strictObject({
+	problems: z.array(ProblemSchema),
+	room: z.array(RoomSchema),
+});
+
+export type Problem = z.infer<typeof ProblemSchema>;
+export type Room = z.infer<typeof RoomSchema>;
+export type Checked = z.infer<typeof CheckedSchema>;
 
 // A folder of the user's the AI engine reads, where it is (src-tauri/src/knowledge.rs).
 const FolderSchema = z.strictObject({
@@ -937,10 +1393,44 @@ export type Invited = z.infer<typeof InvitedSchema>;
 // update reached one before the other): that rejects with a sentence the user can act on, and the
 // details go to the console for whoever debugs it.
 async function call<T>(schema: z.ZodType<T>, command: string, args?: Record<string, unknown>) {
-	const parsed = schema.safeParse(await invoke(command, args));
+	return answered(schema, command, await invoke(command, args));
+}
+
+// Calls a command with `bytes` as its body, as they are (not as JSON, which would make a 100 MB
+// video a 400 MB list of numbers), saying what they are in `headers`; its answer parsed as
+// `call`'s.
+async function send<T>(
+	schema: z.ZodType<T>,
+	command: string,
+	{ bytes, headers }: { bytes: Uint8Array; headers: Record<string, string> },
+) {
+	return answered(schema, command, await invoke(command, bytes, { headers }));
+}
+
+function answered<T>(schema: z.ZodType<T>, command: string, answer: unknown): T {
+	const parsed = schema.safeParse(answer);
 	if (parsed.success) return parsed.data;
 	console.error(`"${command}" answered in an unexpected shape`, parsed.error.issues);
 	throw new Error("This window is out of date with the app. Restart Xsocial to finish updating.");
+}
+
+// The publications in `status` timed within `span`, from the page `from` on, after those read
+// `before`: this page, then the next, until the last (a calendar's weeks come in one, as a rule).
+async function allWithin({
+	status,
+	span,
+	from,
+	before,
+}: {
+	status: PublicationStatus;
+	span: Span;
+	from: string | null;
+	before: Listed[];
+}): Promise<Listed[]> {
+	const page = await call(PublicationPageSchema, "publications", { status, span, from });
+	const all = [...before, ...page.publications];
+	if (page.next === null) return all;
+	return allWithin({ status, span, from: page.next, before: all });
 }
 
 export const api = {
@@ -966,9 +1456,156 @@ export const api = {
 	// Gives leads to a member (admins only); how many changed hands.
 	assignLeads: (leads: { ids: string[]; owner: string }) => call(z.int(), "assign_leads", leads),
 	// The posts saved as refs from the extension's panel, the latest saved first.
-	refs: () => call(z.array(RefSchema), "refs"),
+	channels: () => call(z.array(ChannelSchema), "channels"),
+	// A page of ideas in a board's order, for `usePages`.
+	ideas: async (filter: IdeaFilter, from: string | null) => {
+		const page = await call(IdeaPageSchema, "ideas", { filter, from });
+		return { items: page.ideas, next: page.next, total: null };
+	},
+	idea: (id: string) => call(IdeaSchema, "idea", { id }),
+	addIdea: (idea: { body: string; groupId: string; tagIds: string[] }) =>
+		call(IdeaSchema, "add_idea", { idea: { ...idea, refIds: [] } }),
+	updateIdea: (update: { id: string; change: IdeaChange }) =>
+		call(IdeaSchema, "update_idea", update),
+	moveIdea: (move: { id: string; groupId: string; index: number }) =>
+		call(IdeaSchema, "move_idea", move),
+	removeIdea: (id: string) => call(z.boolean(), "remove_idea", { id }),
+	ideaGroups: () => call(z.array(IdeaGroupSchema), "idea_groups"),
+	addIdeaGroup: (name: string) => call(IdeaGroupSchema, "add_idea_group", { name }),
+	renameIdeaGroup: (group: { id: string; name: string }) =>
+		call(IdeaGroupSchema, "rename_idea_group", group),
+	orderIdeaGroups: (ids: string[]) => call(z.array(IdeaGroupSchema), "order_idea_groups", { ids }),
+	removeIdeaGroup: (id: string) => call(z.boolean(), "remove_idea_group", { id }),
+	contentTags: () => call(z.array(ContentTagSchema), "content_tags"),
+	addContentTag: (name: string) => call(ContentTagSchema, "add_content_tag", { name }),
+	renameContentTag: (tag: { id: string; name: string }) =>
+		call(ContentTagSchema, "rename_content_tag", tag),
+	removeContentTag: (id: string) => call(z.boolean(), "remove_content_tag", { id }),
+	// The org's strategy and the member's own (docs/strategy.md), each as last saved; saved whole
+	// from the form (the org's by its admins only), a save of one unchanged keeping no version.
+	strategy: () => call(VersionedStrategySchema, "strategy"),
+	saveStrategy: (strategy: Strategy) =>
+		call(VersionedStrategySchema, "save_strategy", { strategy }),
+	ownStrategy: () => call(VersionedMemberStrategySchema, "own_strategy"),
+	saveOwnStrategy: (strategy: MemberStrategy) =>
+		call(VersionedMemberStrategySchema, "save_own_strategy", { strategy }),
+	// What is being edited of the org's strategy (its admins') and of the member's own, null when
+	// nothing is: saved whole as the form autosaves it, not held to the limits, until published
+	// (saveStrategy, saveOwnStrategy) or discarded.
+	strategyDraft: () => call(StrategyDraftSchema.nullable(), "strategy_draft"),
+	saveStrategyDraft: (strategy: Strategy) =>
+		call(StrategyDraftSchema.nullable(), "save_strategy_draft", { strategy }),
+	discardStrategyDraft: () => call(z.null(), "discard_strategy_draft"),
+	ownStrategyDraft: () => call(MemberStrategyDraftSchema.nullable(), "own_strategy_draft"),
+	saveOwnStrategyDraft: (strategy: MemberStrategy) =>
+		call(MemberStrategyDraftSchema.nullable(), "save_own_strategy_draft", { strategy }),
+	discardOwnStrategyDraft: () => call(z.null(), "discard_own_strategy_draft"),
+	// Another member's strategy, by their user id, to read.
+	memberStrategy: (memberId: string) =>
+		call(VersionedMemberStrategySchema, "member_strategy", { memberId }),
+	// A page of the org's strategy's versions, or the member's own, the latest first, for
+	// `usePages`.
+	strategyVersions: async (from: string | null) => {
+		const page = await call(historySchema(StrategySchema), "strategy_versions", { from });
+		return { items: page.versions, next: page.next, total: null };
+	},
+	ownStrategyVersions: async (from: string | null) => {
+		const page = await call(historySchema(MemberStrategySchema), "own_strategy_versions", {
+			from,
+		});
+		return { items: page.versions, next: page.next, total: null };
+	},
+	// What writing `task` reads, and what a text written for it misses of that.
+	brief: (task: Task) => call(BriefSchema, "brief", { task }),
+	checkText: (check: { text: string; task: Task }) =>
+		call(z.array(FindingSchema), "check_text", check),
+	// A page of the org's library, the latest added first, for `usePages`.
+	assets: async (filter: AssetFilter, from: string | null) => {
+		const page = await call(AssetPageSchema, "assets", { filter, from });
+		return { items: page.assets, next: page.next, total: null };
+	},
+	// The asset `id`; null once removed.
+	asset: (id: string) => call(AssetSchema.nullable(), "asset", { id }),
+	// Opens the system's file picker, for images and videos (`media`) or any file, and adds what
+	// is chosen for `purpose`; none when cancelled.
+	pickAssets: (request: { purpose: Purpose; media: boolean }) =>
+		call(z.array(AssetSchema), "pick_assets", request),
+	// Adds a file pasted or dropped in, its bytes sent as they are.
+	addAssetBytes: async ({ file, purpose }: { file: File; purpose: Purpose }) =>
+		send(AssetSchema, "add_asset_bytes", {
+			bytes: new Uint8Array(await file.arrayBuffer()),
+			headers: {
+				"x-name": encodeURIComponent(file.name),
+				"x-mime": file.type,
+				"x-purpose": purpose,
+			},
+		}),
+	// Fetches the file at a web address, natively, and adds it for `purpose`.
+	addAssetUrl: (request: { url: string; purpose: Purpose }) =>
+		call(AssetSchema, "add_asset_url", request),
+	updateAsset: (update: { id: string; change: AssetChange }) =>
+		call(AssetSchema, "update_asset", update),
+	removeAsset: (id: string) => call(z.boolean(), "remove_asset", { id }),
+	// Saves the asset `id` into the user's Downloads folder, under a name of its own there
+	// ("deck (1).pdf" when "deck.pdf" is taken); the path it was saved to.
+	downloadAsset: (id: string) => call(z.string(), "download_asset", { id }),
+	// A page of the org's publications in a status (every one when null), the latest made first
+	// (the scheduled, soonest first), for `usePages`.
+	publications: async (status: PublicationStatus | null, from: string | null) => {
+		const page = await call(PublicationPageSchema, "publications", { status, span: null, from });
+		return { items: page.publications, next: page.next, total: null };
+	},
+	// Every publication in a status timed within `span` (a calendar's weeks), soonest first.
+	publicationsWithin: (status: PublicationStatus, span: Span) =>
+		allWithin({ status, span, from: null, before: [] }),
+	publication: (id: string) => call(PublicationSchema, "publication", { id }),
+	// Drafts a publication in Publora, the library's files it names put in.
+	draftPublication: (draft: NewPublication) =>
+		call(PublicationSchema, "draft_publication", { draft }),
+	updatePublication: (update: { id: string; change: PublicationChange }) =>
+		call(PublicationSchema, "update_publication", update),
+	// False when there was none.
+	deletePublication: (id: string) => call(z.boolean(), "delete_publication", { id }),
+	addPublicationMedium: (medium: { id: string; assetId: string }) =>
+		call(PublicationSchema, "add_publication_medium", medium),
+	removePublicationMedium: (medium: { id: string; mediaId: string }) =>
+		call(PublicationSchema, "remove_publication_medium", medium),
+	checkPublication: (asked: ToCheck) => call(CheckedSchema, "check_publication", { asked }),
+	// Schedules a publication at `at` (milliseconds), or reschedules it; refused for a time past.
+	schedulePublication: (scheduling: { id: string; at: number }) =>
+		call(PublicationSchema, "schedule_publication", scheduling),
+	// Sends a publication now; it answers as Publora has it then, going out or out.
+	publishNow: (id: string) => call(PublicationSchema, "publish_now", { id }),
+	// Takes a scheduled publication back to a draft.
+	unschedulePublication: (id: string) => call(PublicationSchema, "unschedule_publication", { id }),
+	// How a publication did on each of its channels, read from Publora now.
+	publicationMetrics: (id: string) => call(PublicationMetricsSchema, "publication_metrics", { id }),
+	// A channel's followers, and on LinkedIn its posts' totals, read from Publora now.
+	channelStats: (channel: string) => call(ChannelStatsSchema, "channel_stats", { channel }),
+	// What the posts that went out within `span` say, read from Publora now; 92 days at most.
+	contentInsights: (span: Span) => call(InsightsSchema, "content_insights", { span }),
+	// A page of the org's refs, the latest saved first, for `usePages`.
+	refs: async (filter: RefFilter, from: string | null) => {
+		const page = await call(RefPageSchema, "refs", { filter, from });
+		return { items: page.refs, next: page.next, total: null };
+	},
+	// Saves activities, web addresses (read natively) and texts as refs, with their tags.
+	addRefs: (refs: RefsToAdd) => call(z.array(RefSchema), "add_refs", { refs }),
+	// Saves a file of any kind dropped or pasted on Refs as a file ref, its bytes sent as they are
+	// and kept in the library as someone else's; it says nothing yet, for the user to write.
+	addFileRef: async (file: File) =>
+		send(RefSchema, "add_file_ref", {
+			bytes: new Uint8Array(await file.arrayBuffer()),
+			headers: { "x-name": encodeURIComponent(file.name), "x-mime": file.type },
+		}),
+	// Changes a file ref's title, address or source: each given replaces it, "" takes it off.
+	updateRef: (update: { id: string; change: RefChange }) => call(RefSchema, "update_ref", update),
+	// The part of a link's page from character `from` on.
+	readRef: (request: { id: string; from: number }) => call(PagePartSchema, "read_ref", request),
 	// A blank note, or null, takes it off.
 	setRefNote: (ref: { id: string; note: string | null }) => call(RefSchema, "set_ref_note", ref),
+	// All its tags from now on.
+	tagRef: (ref: { id: string; tagIds: string[] }) => call(RefSchema, "tag_ref", ref),
 	removeRef: (id: string) => call(z.boolean(), "remove_ref", { id }),
 	feed: (query: FeedQuery) => call(FeedPageSchema, "feed", { query }),
 	// How many activities the feed holds at each importance, for a kind (every kind when null) and
@@ -999,6 +1636,7 @@ export const api = {
 	coverage: (days: number) => call(CoverageSchema, "coverage", { days }),
 	analytics: (days: number) => call(AnalyticsSchema, "analytics", { days }),
 	setCollectComments: (enabled: boolean) => call(z.null(), "set_collect_comments", { enabled }),
+	setMockPublora: (enabled: boolean) => call(z.null(), "set_mock_publora", { enabled }),
 	// The member new leads go to (admins only); null for whoever adds them.
 	setDefaultOwner: (owner: string | null) => call(z.null(), "set_default_owner", { owner }),
 	// Turning one off also drops what it planned and has not done yet.
@@ -1119,11 +1757,26 @@ export const api = {
 	startChat: () => call(ChatSchema, "start_chat"),
 	chat: (id: string) => call(ChatViewSchema.nullable(), "chat", { id }),
 	// The agent's answer arrives later, with the `monitor-changed` event.
-	// With `proposalId`, the message carries that proposal and the agent is given all of it.
-	// The composer sends no images yet: none.
-	sendMessage: (message: { chatId: string; text: string; proposalId: string | null }) =>
-		call(MessageSchema, "send_message", { ...message, images: [] }),
+	// With `proposalId`, the message carries that proposal and the agent is given all of it; with
+	// `attachments`, the ideas and posts its text references, each read and kept with it as it
+	// stands now, which the agent is given; with `images` (shrunk by the composer), the agent sees
+	// them and is told their ids.
+	sendMessage: (message: {
+		chatId: string;
+		text: string;
+		proposalId: string | null;
+		attachments: AttachmentRef[];
+		images: MessageImage[];
+		// The files sent with it, any but images, in the order its text names them (`file:0`).
+		files: FileToSend[];
+	}) => call(MessageSchema, "send_message", message),
+	// An image sent with a message, by the id its message lists, for the chat to show.
+	messageImage: (id: string) => call(MessageImageSchema, "message_image", { id }),
 	deleteChat: (id: string) => call(z.boolean(), "delete_chat", { id }),
+	// What "@" offers in the message box for what was typed after it: the ideas and posts holding
+	// its words, at most 5 of each, ideas first.
+	searchReferences: (query: string) =>
+		call(z.array(ReferableSchema), "search_references", { query }),
 	// The account with Xsocial's server (src-tauri/src/account.rs). Each but `account` asks the
 	// server, so fails while it can't be reached. Passwords and codes go from here to the server and
 	// are never kept; the session stays on the native side.

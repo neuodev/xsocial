@@ -1,19 +1,10 @@
-import {
-	Avatar,
-	Button,
-	Flow,
-	type FlowLink,
-	type FlowNode,
-	IconButton,
-	LinkedinIcon,
-	Page,
-	Skeleton,
-} from "@xsocial/ui";
-import { ArrowLeft } from "lucide-react";
+import { Avatar, Flow, type FlowLink, type FlowNode, LinkedinIcon, Skeleton } from "@xsocial/ui";
+import type { ReactNode } from "react";
 
 import { api, attempt, type Lead, type Profile, type Standing } from "@/api";
-import { Section } from "@/components/analytics/section";
+import { Notes, Section } from "@/components/analytics/section";
 import { Unavailable } from "@/components/common/unavailable";
+import { LeadNotes } from "@/components/leads/notes";
 import { Weight, Year } from "@/components/profile/activity";
 import { flowOf } from "@/components/profile/paths";
 import {
@@ -27,30 +18,31 @@ import {
 	when,
 } from "@/components/profile/sentences";
 import { Timeline } from "@/components/profile/timeline";
-import { date, leadLabel } from "@/format";
+import { bareUrl, date, leadLabel } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
+import { useDetail } from "@/hooks/frame";
 
-// A lead's profile page, opened from the Leads screen (src-tauri/src/profile.rs): who they are,
-// where they stand in the order a run checks leads, their activities over the year and by
-// importance, how your engagements and their responses followed, and each activity with your
-// engagements and their responses. Read again whenever the app says something changed.
+// A lead's profile page, opened from the Leads screen (src-tauri/src/profile.rs), as Linear lays
+// out an issue: the main column, who they are, then their year, how important their activities
+// are, how they went, and each activity, as open sections under hairlines; beside it, a panel of
+// their properties: where they stand in the order a run checks leads, when they were checked and
+// last active, added, their LinkedIn, and your notes on engaging with them. Read again whenever
+// the app says something changed.
 //
-//   ← Leads
-//   LEAD
-//   Jane Doe
-//   [picture] (in)
-//   Senior Recruiter at Fawry · Cairo, Egypt
-//   Added Oct 10, 2026, 2:07 PM
-//   Where they stand · Their year · How important their activities are · How their activities
-//   went · Activities
+//   (picture) Jane Doe                                   │ Where they stand (i)
+//   Senior Recruiter at Fawry · Cairo, Egypt             │ Active · high importance
+//   ──────────────────────────────────────────────────── │ Place      2nd of 1,332
+//   Their year (i)                                       │ Checked    Oct 20, 1:00 PM
+//   [calendar]                                           │ Active     Oct 19, 9:12 AM
+//   ──────────────────────────────────────────────────── │ Added      Oct 10, 2026
+//   How important their activities are · How their       │ LinkedIn   linkedin.com/in/jane
+//   activities went · Activities                         │ Notes …
+//
+// The panel's bar names the lead after the screen: "Leads › Jane Doe", "Leads" going back.
 export function LeadProfile({ leadId, onBack }: { leadId: string; onBack: () => void }) {
 	const [profile] = useCommand(() => api.leadProfile(leadId), leadId);
-	return (
-		<Page eyebrow="Lead" title={titleOf(profile)}>
-			<Back onBack={onBack} />
-			<Body profile={profile} />
-		</Page>
-	);
+	useDetail(titleOf(profile), onBack);
+	return <Body profile={profile} />;
 }
 
 // The page's title: the lead's name once loaded; "Lead" meanwhile, and when it failed.
@@ -59,80 +51,105 @@ function titleOf(profile: Loaded<Profile>): string {
 	return leadLabel(profile.data.lead);
 }
 
-function Back({ onBack }: { onBack: () => void }) {
-	return (
-		<Button variant="ghost" className="flex items-center gap-1.5 self-start" onClick={onBack}>
-			<ArrowLeft aria-hidden="true" className="size-4" />
-			Leads
-		</Button>
-	);
-}
-
 function Body({ profile }: { profile: Loaded<Profile> }) {
 	if (profile.state === "loading") return <ProfileSkeleton />;
-	if (profile.state === "failed") return <Unavailable what="this lead" />;
+	if (profile.state === "failed") {
+		return (
+			<div className="mx-auto max-w-3xl px-8 py-8">
+				<Unavailable what="this lead" />
+			</div>
+		);
+	}
 	const { lead, standing, calendar, importance } = profile.data;
 	return (
-		<>
-			<Who lead={lead} />
-			<WhereTheyStand standing={standing} removedAt={lead.removedAt} />
-			<Year calendar={calendar} />
-			<Weight importance={importance} />
-			<Together profile={profile.data} />
-			<Timeline leadId={lead.id} />
-		</>
+		<div className="flex min-h-full">
+			<div className="min-w-0 flex-1">
+				<div className="mx-auto max-w-3xl px-8 pt-8">
+					<Who lead={lead} />
+					<Year calendar={calendar} />
+					<Weight importance={importance} />
+					<Together profile={profile.data} />
+					<Timeline leadId={lead.id} />
+				</div>
+			</div>
+			<Properties lead={lead} standing={standing} />
+		</div>
 	);
 }
 
-// Their picture with their LinkedIn profile beside it, as an icon, then what they do and where,
-// and when they were added.
+// Their picture and name, as the page's title, then what they do and where.
 //
-//   [picture] (in)
-//   Senior Recruiter at Fawry · Cairo, Egypt
-//   Added Oct 10, 2026, 2:07 PM
+//   (picture) Jane Doe
+//             Senior Recruiter at Fawry · Cairo, Egypt
 function Who({ lead }: { lead: Lead }) {
 	const name = leadLabel(lead);
 	return (
-		<section className="flex flex-col gap-3 rounded-md border border-hairline bg-canvas-elevated p-5">
-			<div className="flex items-center gap-3">
-				<Avatar label={name} url={lead.pictureUrl} size="lg" />
-				<IconButton
-					label={`${name} on LinkedIn`}
-					icon={<LinkedinIcon />}
-					onClick={() => attempt(() => api.openLinkedin(lead.linkedinUrl))}
-				/>
-			</div>
+		<header className="flex items-center gap-4 pb-8">
+			<Avatar label={name} url={lead.pictureUrl} size="lg" />
 			<div className="min-w-0">
+				<h1 dir="auto" className="text-heading-lg text-ink">
+					{name}
+				</h1>
 				<About lead={lead} />
-				<p className="text-body-sm text-mute">Added {date(lead.createdAt)}</p>
 			</div>
-		</section>
+		</header>
 	);
 }
 
-// "Senior Recruiter at Fawry · Cairo, Egypt", as the page they were added from showed it, else
-// their profile's address.
+// "Senior Recruiter at Fawry · Cairo, Egypt", as the page they were added from showed it;
+// nothing without either, their LinkedIn being in the properties.
 function About({ lead }: { lead: Lead }) {
 	const known = [lead.headline, lead.location].filter((part) => part !== null);
-	if (known.length === 0) {
-		return <p className="truncate font-mono text-body-sm text-body">{lead.linkedinUrl}</p>;
-	}
+	if (known.length === 0) return null;
 	return (
-		<p dir="auto" className="text-body-md text-body">
+		<p dir="auto" className="mt-1 text-body-md text-mute">
 			{known.join(" · ")}
 		</p>
 	);
 }
 
-// Their tier and importance, what that means, their place in the next run, and when their
-// posts were last checked and they last posted; for a lead off the list, that no run checks
-// them.
+// The properties' rows: a name in a column of its own, the value in the rest, which a long one
+// (an address) truncates in rather than spilling past the panel.
+const FACTS = "grid grid-cols-[5rem_minmax(0,1fr)] gap-x-3 gap-y-2 text-body-sm";
+
+// The panel of their properties, Linear's issue sidebar: its hairline down the page's whole
+// height, its contents pinned at the top as the page scrolls.
+function Properties({ lead, standing }: { lead: Lead; standing: Standing | null }) {
+	return (
+		<aside className="w-80 shrink-0 border-hairline border-s">
+			<div className="sticky top-0 flex flex-col gap-6 px-6 py-8">
+				<WhereTheyStand standing={standing} removedAt={lead.removedAt} />
+				<dl className={FACTS}>
+					<Property label="Added">{date(lead.createdAt)}</Property>
+					<Property label="LinkedIn">
+						<button
+							type="button"
+							onClick={() => attempt(() => api.openLinkedin(lead.linkedinUrl))}
+							className="flex max-w-full cursor-pointer items-center gap-1.5 text-start text-ink hover:text-link"
+						>
+							<LinkedinIcon className="size-3.5 shrink-0" />
+							<span className="min-w-0 truncate">{bareUrl(lead.linkedinUrl)}</span>
+						</button>
+					</Property>
+				</dl>
+				<section className="border-hairline border-t pt-6">
+					<LeadNotes lead={lead} />
+				</section>
+			</div>
+		</aside>
+	);
+}
+
+// Where they stand in the order a run checks leads: their tier and importance, their place in
+// the next run, what that means, and when their posts were last checked and they were last
+// active; for a lead off the list, that no run checks them.
 //
 //   Where they stand (i)
-//   Active · high importance: 2nd of 1,332 leads in the next run.
-//   Tier   Posted in the last 14 days, with a post of high importance in the last 60 days.
-//   Last checked   Oct 20, 2026, 1:00 PM
-//   Last posted    Oct 19, 2026, 9:12 AM
+//   Active · high importance
+//   Posted in the last 14 days, with a post of high importance in the last 60 days.
+//   Place     2nd of 1,332 leads in the next run
+//   Checked   Oct 20, 2026, 1:00 PM
+//   Active    Oct 19, 2026, 9:12 AM
 function WhereTheyStand({
 	standing,
 	removedAt,
@@ -141,45 +158,57 @@ function WhereTheyStand({
 	removedAt: number | null;
 }) {
 	return (
-		<Section
-			title="Where they stand"
-			help={standingHelp(standing, removedAt)}
-			notes={[
-				"Runs check your leads in this order: fresh ones first, then active, quiet and dormant ones. Within a tier, the leads checked longest ago go first, then those with more activities of high and medium importance, then those with your priority tags.",
-				"The place is where they would be if a run started now. A run stops once its budget per run is spent, so a lead far down the list may wait for a later run.",
-			]}
-		>
-			<StandingFacts standing={standing} />
-		</Section>
+		<section className="flex flex-col gap-3">
+			<div className="flex items-center gap-1.5">
+				<h2 className="text-label-sm text-ink">Where they stand</h2>
+				<Notes notes={STANDING_NOTES} />
+			</div>
+			<StandingFacts standing={standing} removedAt={removedAt} />
+		</section>
 	);
 }
 
-// The sentence under Where they stand.
-function standingHelp(standing: Standing | null, removedAt: number | null): string {
-	if (standing === null && removedAt !== null) return removedText(removedAt);
-	if (standing === null) return "Not in the order yet: the next run reads it afresh.";
-	return `${standingName(standing)}: ${placeText(standing)}.`;
-}
+const STANDING_NOTES = [
+	"Runs check your leads in this order: fresh ones first, then active, quiet and dormant ones. Within a tier, the leads checked longest ago go first, then those with more activities of high and medium importance, then those with your priority tags.",
+	"The place is where they would be if a run started now. A run stops once its budget per run is spent, so a lead far down the list may wait for a later run.",
+];
 
-function StandingFacts({ standing }: { standing: Standing | null }) {
-	if (standing === null) return null;
+function StandingFacts({
+	standing,
+	removedAt,
+}: {
+	standing: Standing | null;
+	removedAt: number | null;
+}) {
+	if (standing === null && removedAt !== null) {
+		return <p className="text-body-sm text-mute">{removedText(removedAt)}</p>;
+	}
+	if (standing === null) {
+		return (
+			<p className="text-body-sm text-mute">Not in the order yet: the next run reads it afresh.</p>
+		);
+	}
 	return (
-		<dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 text-body-md">
-			<Fact label="What it means" value={standingDetail(standing)} />
-			<Fact label="Last checked" value={when(standing.checkedAt, "Never checked yet")} />
-			<Fact
-				label="Last active"
-				value={when(standing.postedAt, "No activity of theirs collected")}
-			/>
-		</dl>
+		<>
+			<div>
+				<p className="text-body-md text-ink">{standingName(standing)}</p>
+				<p className="text-body-sm text-mute">{standingDetail(standing)}</p>
+			</div>
+			<dl className={FACTS}>
+				<Property label="Place">{placeText(standing)}</Property>
+				<Property label="Checked">{when(standing.checkedAt, "Never yet")}</Property>
+				<Property label="Active">{when(standing.postedAt, "Nothing collected")}</Property>
+			</dl>
+		</>
 	);
 }
 
-function Fact({ label, value }: { label: string; value: string }) {
+// One property: its name in grey, its value beside it.
+function Property({ label, children }: { label: string; children: ReactNode }) {
 	return (
 		<>
 			<dt className="text-mute">{label}</dt>
-			<dd className="text-ink">{value}</dd>
+			<dd className="min-w-0 text-ink">{children}</dd>
 		</>
 	);
 }
@@ -192,6 +221,7 @@ function Together({ profile }: { profile: Profile }) {
 	return (
 		<Section
 			title="How their activities went"
+			look="open"
 			help={`${answeredText(profile.summary)} ${costText(profile.cost)}`}
 			notes={[
 				"Every activity of theirs Xsocial collected, ever, not only lately, from how important Claude judged it, to your engagement with it, to their response.",
@@ -229,18 +259,27 @@ function Flows({
 	);
 }
 
-// In the shape of what comes: the header, the standing, the year, the importance cross, the flow
-// chart and two activity cards.
+// In the shape of what comes: the title, the sections, and the properties beside them.
 function ProfileSkeleton() {
 	return (
-		<>
-			<Skeleton className="h-24 w-full rounded-md" label="Loading this lead" />
-			<Skeleton className="h-40 w-full rounded-md" />
-			<Skeleton className="h-52 w-full rounded-md" />
-			<Skeleton className="h-96 w-full rounded-md" />
-			<Skeleton className="h-96 w-full rounded-md" />
-			<Skeleton className="h-72 w-full rounded-md" />
-			<Skeleton className="h-72 w-full rounded-md" />
-		</>
+		<div className="flex min-h-full">
+			<div className="mx-auto flex max-w-3xl flex-1 flex-col gap-6 px-8 py-8">
+				<span className="sr-only">Loading this lead</span>
+				<div className="flex items-center gap-4">
+					<Skeleton className="size-12 rounded-full" />
+					<div className="flex flex-1 flex-col gap-2">
+						<Skeleton className="h-7 w-1/2" />
+						<Skeleton className="h-4 w-2/3" />
+					</div>
+				</div>
+				<Skeleton className="h-40 w-full rounded-md" />
+				<Skeleton className="h-72 w-full rounded-md" />
+			</div>
+			<div className="flex w-80 shrink-0 flex-col gap-3 border-hairline border-s px-6 py-8">
+				<Skeleton className="h-4 w-1/2" />
+				<Skeleton className="h-4 w-full" />
+				<Skeleton className="h-4 w-2/3" />
+			</div>
+		</div>
 	);
 }

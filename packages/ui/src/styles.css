@@ -2,6 +2,7 @@
    the Geist fonts, Tailwind, DESIGN.md's tokens and dark theme, and the base styles. */
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
+@import "@fontsource-variable/noto-sans-arabic";
 @import "tailwindcss";
 
 /* Tailwind writes only the classes it finds in the files it scans. An app's own sources are
@@ -36,8 +37,13 @@
 	   ink-based veil turns near-white in dark mode and washes the window out instead). */
 	--color-scrim: rgba(10, 10, 10, 0.35);
 
-	--font-sans: "Geist Variable", Arial, sans-serif;
-	--font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+	/* Geist has no Arabic: the browser takes each letter from the first font that has it, so
+	   Arabic comes from Noto Sans Arabic, a sans of Geist's plain shapes and weights, and never
+	   from the system's serif naskh. Its file loads only once a page shows Arabic. */
+	--font-sans: "Geist Variable", "Noto Sans Arabic Variable", Arial, sans-serif;
+	--font-mono:
+		"Geist Mono Variable", "Noto Sans Arabic Variable", ui-monospace, SFMono-Regular, Menlo,
+		monospace;
 
 	--radius-*: initial;
 	--radius-sm: 6px;
@@ -122,16 +128,116 @@ body {
 }
 
 /* Tailwind v4 leaves buttons with the default arrow; anything clickable shows the pointer
-   instead, and a disabled control says it is not available. */
+   instead, and a disabled control says it is not available. That includes what Base UI draws
+   as another element with a button's role: its `Switch` is a `role="switch"`, disabled by
+   `data-disabled`, not by `disabled`. */
 @layer base {
 	button:not(:disabled),
 	select:not(:disabled),
 	input[type="checkbox"]:not(:disabled),
+	[role="switch"]:not([data-disabled], [aria-disabled="true"]),
+	[role="button"]:not([data-disabled], [aria-disabled="true"]),
+	summary,
 	label[for] {
 		cursor: pointer;
 	}
 
-	button:disabled {
+	button:disabled,
+	[role="switch"]:is([data-disabled], [aria-disabled="true"]),
+	[role="button"]:is([data-disabled], [aria-disabled="true"]) {
 		cursor: not-allowed;
+	}
+}
+
+/* The markdown editor's text (editor.tsx), in DESIGN.md's type, as `Markdown` draws Claude's
+   answers (markdown.tsx): Tailwind's reset leaves headings, lists and quotes as plain text, so
+   each gets its look back here. No box and no outline: the caret shows where one types.
+   Blocks sit close, as in Notion: each line ended with Enter is a paragraph of its own, so a
+   wide gap between them would read as spaced-out lines; a heading takes more room above it. */
+.markdown-editor {
+	@apply flex min-h-64 flex-col gap-1 text-body-md text-ink outline-none;
+
+	& > :is(h1, h2, h3):not(:first-child) {
+		@apply mt-3;
+	}
+
+	& h1 {
+		@apply text-heading-lg;
+	}
+	& h2 {
+		@apply text-heading-md;
+	}
+	& h3 {
+		@apply text-label-sm;
+	}
+	& ul {
+		@apply list-disc space-y-1 ps-5;
+	}
+	& ol {
+		@apply list-decimal space-y-1 ps-5;
+	}
+	& li > p {
+		@apply m-0;
+	}
+	& strong {
+		@apply font-semibold;
+	}
+	& em {
+		@apply italic;
+	}
+	& a {
+		@apply text-link underline;
+	}
+	& blockquote {
+		@apply border-hairline border-s-2 ps-3 text-body;
+	}
+	/* Inline code, on the soft grey; a code block's own code takes the block's look instead. */
+	& :not(pre) > code {
+		@apply rounded-sm bg-hairline-soft px-1 font-mono text-body-sm;
+	}
+	& pre {
+		@apply overflow-x-auto rounded-sm bg-hairline-soft p-3 font-mono text-body-sm;
+	}
+	& hr {
+		@apply border-hairline;
+	}
+	/* A to-do list: each item its checkbox, then its text, which a tick strikes through. */
+	& ul[data-type="taskList"] {
+		@apply list-none ps-0;
+	}
+	& li[data-type="taskItem"] {
+		@apply flex items-start gap-2;
+
+		& > label {
+			@apply mt-1 flex shrink-0;
+		}
+		& > label input {
+			@apply size-4 cursor-pointer accent-ink;
+		}
+		& > div {
+			@apply min-w-0 flex-1;
+		}
+		&[data-checked="true"] > div {
+			@apply text-mute line-through;
+		}
+	}
+	/* An image within a sentence (editor/asset.ts), as a chip naming it. */
+	& .inline-image {
+		@apply rounded-sm bg-hairline-soft px-1 text-body-sm text-mute;
+	}
+	/* The placeholder, on the empty first line (Tiptap's Placeholder marks it). */
+	& p.is-editor-empty:first-child::before {
+		@apply pointer-events-none float-start h-0 text-faint content-[attr(data-placeholder)];
+	}
+}
+
+/* The agent's message box (agent/box.tsx): plain text in the body's type, two lines tall when
+   empty, growing with its lines up to 12rem (about eight), then scrolling; its references sit
+   in the line as chips. No outline: the box round it is the edge. */
+.message-box {
+	@apply max-h-48 min-h-11 overflow-y-auto text-body-md text-ink outline-none;
+
+	& p.is-editor-empty:first-child::before {
+		@apply pointer-events-none float-start h-0 text-faint content-[attr(data-placeholder)];
 	}
 }

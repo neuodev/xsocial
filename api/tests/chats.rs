@@ -9,6 +9,9 @@ use serde_json::{Value, json};
 
 use support::people::{As, Test, text};
 
+/// The first 8 bytes of a PDF ("%PDF-1.4"), in base64.
+const DECK: &str = "JVBERi0xLjQ=";
+
 /// A 1×1 PNG, in base64.
 const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
@@ -50,6 +53,9 @@ fn keeps_a_chat_with_its_messages_tools_and_images(test: &Test) {
             "text": "  Which leads posted today?\nAnd yesterday  ",
             "page": { "title": "Jane Doe | LinkedIn", "url": "https://www.linkedin.com/in/jane-doe/" },
             "images": [{ "mediaType": "image/png", "data": PIXEL }],
+            "files": [{ "name": " Q3 deck.pdf ", "mediaType": "application/pdf", "data": DECK }],
+            "attachments": [{ "kind": "idea", "id": "i1", "body": "# Why we hire slowly",
+                              "tags": ["Hiring"], "takenAt": 1 }],
         }),
     );
     let tool = test.by(&jane).post(
@@ -59,7 +65,11 @@ fn keeps_a_chat_with_its_messages_tools_and_images(test: &Test) {
     let tool_id = text(&tool.body["id"]);
     let ended = test.by(&jane).put(
         &format!("/v1/orgs/{org}/messages/{tool_id}/tool"),
-        json!({ "status": "done", "output": "{\"leads\":[]}" }),
+        json!({ "status": "done", "output": "{\"leads\":[]}",
+                "attachments": [{ "kind": "publication", "id": "g1", "status": "draft",
+                                  "content": "Hiring is a team sport.", "channels": [],
+                                  "scheduledAt": null, "firstComment": null, "files": [],
+                                  "tags": [], "takenAt": 1 }] }),
     );
     test.by(&jane).say(
         &org,
@@ -73,6 +83,9 @@ fn keeps_a_chat_with_its_messages_tools_and_images(test: &Test) {
 
     assert_eq!(asked["text"], "Which leads posted today?\nAnd yesterday");
     assert_eq!(asked["page"]["title"], "Jane Doe | LinkedIn");
+    // The idea it referenced, kept as it stood when sent.
+    assert_eq!(asked["attachments"][0]["kind"], "idea");
+    assert_eq!(asked["attachments"][0]["body"], "# Why we hire slowly");
     assert_eq!(tool.body["toolStatus"], "running");
     assert_eq!(ended.status, StatusCode::NO_CONTENT);
     assert_eq!(session.status, StatusCode::NO_CONTENT);
@@ -93,6 +106,12 @@ fn keeps_a_chat_with_its_messages_tools_and_images(test: &Test) {
         .collect();
     assert_eq!(roles, [&json!("user"), &json!("tool"), &json!("claude")]);
     assert_eq!(shown["messages"][1]["toolOutput"], "{\"leads\":[]}");
+    // What the tool made, kept as it stood; nothing on the agent's answer.
+    assert_eq!(
+        shown["messages"][1]["attachments"][0]["content"],
+        "Hiring is a team sport."
+    );
+    assert_eq!(shown["messages"][2]["attachments"], json!([]));
     assert_eq!(
         shown["messages"][1]["toolInput"],
         json!({ "search": "jane" })
@@ -105,12 +124,26 @@ fn keeps_a_chat_with_its_messages_tools_and_images(test: &Test) {
         read.body,
         json!({ "mediaType": "image/png", "data": PIXEL })
     );
+    // The file sent with it, listed by its name (trimmed), type and size, and read back whole.
+    let file = &shown["messages"][0]["files"][0];
+    assert_eq!(file["name"], "Q3 deck.pdf");
+    assert_eq!(file["bytes"], 8);
+    let deck = test.by(&jane).get(&format!(
+        "/v1/orgs/{org}/message-files/{}",
+        text(&file["id"])
+    ));
+    assert_eq!(
+        deck.body,
+        json!({ "name": "Q3 deck.pdf", "mediaType": "application/pdf", "data": DECK })
+    );
+    assert_eq!(shown["messages"][2]["files"], json!([]));
     let listed = test.by(&jane).get(&format!("/v1/orgs/{org}/chats")).body;
     assert_eq!(listed["chats"][0]["id"], json!(chat));
 }
 
-/// An empty message, an image Claude can't read, or a tool ended twice is refused; a chat, its
-/// images and its tool calls are their member's alone; a deleted chat is gone.
+/// An empty message, an image Claude can't read, a file named with a folder, or a tool ended
+/// twice is refused; a chat, its images, its files and its tool calls are their member's alone; a
+/// deleted chat is gone.
 fn refuses_what_cannot_be_kept_and_keeps_chats_to_their_member(test: &Test) {
     let (jane, omar) = (test.person("jane"), test.person("omar"));
     let org = test.by(&jane).org("Acme");
@@ -126,10 +159,25 @@ fn refuses_what_cannot_be_kept_and_keeps_chats_to_their_member(test: &Test) {
         &path,
         json!({ "role": "user", "text": "This?", "images": [{ "mediaType": "image/svg+xml", "data": PIXEL }] }),
     );
+    let foldered = test.by(&jane).post(
+        &path,
+        json!({ "role": "user", "text": "This?",
+                "files": [{ "name": "notes/q3.md", "mediaType": "text/markdown", "data": DECK }] }),
+    );
+    let with_file = test.by(&jane).say(
+        &org,
+        &chat,
+        json!({ "role": "user", "text": "This?",
+                "files": [{ "name": "q3.md", "mediaType": "text/markdown", "data": DECK }] }),
+    );
     let theirs = test
         .by(&omar)
         .post(&path, json!({ "role": "user", "text": "Hi" }));
     let shown = test.by(&omar).get(&format!("/v1/orgs/{org}/chats/{chat}"));
+    let their_file = test.by(&omar).get(&format!(
+        "/v1/orgs/{org}/message-files/{}",
+        text(&with_file["files"][0]["id"])
+    ));
     let tool = test.by(&jane).post(
         &format!("/v1/orgs/{org}/chats/{chat}/tools"),
         json!({ "name": "get_status", "input": {} }),
@@ -145,8 +193,10 @@ fn refuses_what_cannot_be_kept_and_keeps_chats_to_their_member(test: &Test) {
 
     assert_eq!(empty.status, StatusCode::BAD_REQUEST);
     assert_eq!(drawing.status, StatusCode::BAD_REQUEST);
+    assert_eq!(foldered.status, StatusCode::BAD_REQUEST);
     assert_eq!(theirs.status, StatusCode::NOT_FOUND);
     assert_eq!(shown.status, StatusCode::NOT_FOUND);
+    assert_eq!(their_file.status, StatusCode::NOT_FOUND);
     assert_eq!(end(&test.by(&omar), "done"), StatusCode::NOT_FOUND);
     assert_eq!(end(&test.by(&jane), "running"), StatusCode::BAD_REQUEST);
     assert_eq!(end(&test.by(&jane), "failed"), StatusCode::NO_CONTENT);

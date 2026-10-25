@@ -1,15 +1,18 @@
 //! The messages of a chat with the Xsocial agent (`models::chats`): what the user wrote, what the
 //! agent answered, why it could not answer when it could not, and every tool it called while
-//! answering, as it happened. A message can carry a proposal, which the chat shows as its card.
+//! answering, as it happened. A message can carry a proposal, or a snapshot of an idea or a
+//! publication, which the chat shows as its card.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::models::images::Attached;
+use crate::uploads::SentFile;
 
-// Who a message is from, and where a tool call stands, shared with the API (packages/core).
-pub use xsocial_core::messages::{Role, ToolStatus};
+// Who a message is from, where a tool call stands, and what a message is about, shared with the
+// API (packages/core).
+pub use xsocial_core::messages::{Attachment, AttachmentRef, Role, ToolStatus};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -31,9 +34,18 @@ pub struct Message {
     pub proposal_id: Option<String>,
     /// The images the user sent with it, in order (`models::images`); none for any other.
     pub images: Vec<Attached>,
+    /// The files the user sent with it, in order, which its text names by place (`file:0`,
+    /// src/uploads.rs); none for any other.
+    #[serde(default)]
+    pub files: Vec<SentFile>,
     /// The page open in Chrome the user sent with it (@page in the extension's panel); `None`
     /// for any other.
     pub page: Option<PageRef>,
+    /// What it references, each as it stood then (at most 10): on the user's message, the ideas
+    /// and posts they gave the agent as context; on a tool call, what the tool made or read (the
+    /// post it drafted), shown as its card. Empty for any other.
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
     pub created_at: i64,
 }
 

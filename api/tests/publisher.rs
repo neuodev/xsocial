@@ -335,6 +335,59 @@ fn waits_until_publishing_is_set_up(test: &Test) {
     );
 }
 
+/// With the mocked Publora on, "Post now" makes each part through it, as one of its pretend
+/// LinkedIn accounts, and records the engagements, while nothing reaches Publora, though the
+/// org has a key saved.
+fn posts_now_through_the_mocked_publora(test: &Test) {
+    let key = "key-mocked";
+    let (jane, org, post, _) = set_up(test, key);
+    let mocked = test.by(&jane).put(
+        &format!("/v1/orgs/{org}/settings"),
+        json!({ "mockPublora": true }),
+    );
+    assert_eq!(mocked.status, StatusCode::OK, "{mocked:?}");
+    let chosen = test.by(&jane).put(
+        &format!("/v1/orgs/{org}/me/settings"),
+        json!({ "publoraPlatform": "linkedin-mock-jane" }),
+    );
+    assert_eq!(chosen.status, StatusCode::OK, "{chosen:?}");
+
+    let posted = test.by(&jane).schedule(
+        &org,
+        &post,
+        "?now=true",
+        json!({ "reaction": "like", "repost": true, "comment": "Well said!" }),
+    );
+    assert_eq!(posted.status, StatusCode::OK, "{posted:?}");
+
+    assert_eq!(
+        test.by(&jane).parts(&org, &post),
+        parts(&[
+            ("reaction", "done"),
+            ("repost", "done"),
+            ("comment", "done")
+        ])
+    );
+    let engagements = test
+        .by(&jane)
+        .get(&format!("/v1/orgs/{org}/activities/{post}/engagements"));
+    let urns: Vec<String> = engagements.body["engagements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|engagement| engagement["linkedinUrn"].as_str().map(str::to_string))
+        .collect();
+    assert!(
+        urns.iter().any(|urn| urn.starts_with("urn:li:comment:(")),
+        "{engagements:?}"
+    );
+    assert!(
+        urns.iter().any(|urn| urn.starts_with("urn:li:share:")),
+        "{engagements:?}"
+    );
+    assert!(test.api.publora.sent_with(key).is_empty());
+}
+
 fn main() {
     support::people::run(
         13,
@@ -342,6 +395,7 @@ fn main() {
             posts_now_as_the_members_connection,
             sends_a_retried_part_as_it_falls_due,
             waits_until_publishing_is_set_up,
+            posts_now_through_the_mocked_publora,
         ],
     );
 }

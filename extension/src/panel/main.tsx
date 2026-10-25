@@ -1,5 +1,6 @@
 import "@xsocial/ui/styles.css";
 
+import { startDrops } from "@xsocial/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
@@ -15,6 +16,11 @@ function applyTheme() {
 applyTheme();
 dark.addEventListener("change", applyTheme);
 
+// A file dropped where nothing takes it (anywhere but the agent's box) is refused, rather than
+// opening in the panel in its place.
+startDrops();
+
+// The panel, drawn into panel.html's one element.
 const root = document.getElementById("root");
 if (!root) throw new Error("panel.html must contain a #root element");
 

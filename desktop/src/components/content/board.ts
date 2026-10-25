@@ -1,0 +1,154 @@
+import type { ContentTag, Idea, IdeaGroup } from "@/api";
+
+// The Ideas board's arithmetic, apart from its screens (ideas.tsx, column.tsx, idea.tsx), so it is
+// tested on its own.
+
+// What a card or a column dropped on: a card, at its index in its column as shown, or a column
+// itself (its empty space), which holds `count` cards as shown.
+export type Over =
+	| { type: "idea"; groupId: string; index: number }
+	| { type: "group"; groupId: string; count: number };
+
+// Where an idea dropped on `over` goes: into its group, at the place of the card it dropped on
+// (that card and those below move down one), or at the bottom of a column dropped on itself.
+// As the API places it (`move_idea`): taken out of where it was, then put in at the index.
+//
+// | over                                  | lands          |
+// | ------------------------------------- | -------------- |
+// | idea of group b at index 2            | b, index 2     |
+// | group c holding 4 cards               | c, index 4     |
+export function landing(over: Over): { groupId: string; index: number } {
+	if (over.type === "idea") return { groupId: over.groupId, index: over.index };
+	return { groupId: over.groupId, index: over.count };
+}
+
+// An idea on its way to a new place, shown there while the app saves the move.
+export type Moving = { idea: Idea; groupId: string; index: number };
+
+// A column's ideas as shown: as loaded, with an idea `moving` taken out of wherever it was and,
+// in its new group, put in at its new index (at the bottom, past the end). Taking it out of a
+// column it already left, or putting it where it already is, changes nothing, so it shows right
+// before the app's new order comes back and after.
+//
+// | ideas   | group | moving       | arranged  |
+// | ------- | ----- | ------------ | --------- |
+// | a b c   | g     | none         | a b c     |
+// | a b c   | g     | b to g, 0    | b a c     |
+// | a b c   | g     | b to h, 0    | a c       |
+// | a c     | h     | b to h, 1    | a b c     |
+// | a c     | h     | b to h, 9    | a c b     |
+export function arranged(ideas: Idea[], group: string, moving: Moving | null): Idea[] {
+	if (moving === null) return ideas;
+	const others = ideas.filter((idea) => idea.id !== moving.idea.id);
+	if (moving.groupId !== group) return others;
+	const index = Math.min(moving.index, others.length);
+	return [...others.slice(0, index), moving.idea, ...others.slice(index)];
+}
+
+// The groups as shown: in the order `order` (their ids left to right) while a new order is being
+// saved, else as loaded. A group missing from `order` keeps its place after the ordered ones.
+//
+// | groups | order | ordered |
+// | ------ | ----- | ------- |
+// | a b c  | none  | a b c   |
+// | a b c  | c a b | c a b   |
+// | a b c  | b a   | b a c   |
+export function ordered(groups: IdeaGroup[], order: string[] | null): IdeaGroup[] {
+	if (order === null) return groups;
+	const rank = (group: IdeaGroup) => {
+		const at = order.indexOf(group.id);
+		if (at === -1) return order.length;
+		return at;
+	};
+	return [...groups].sort((a, b) => rank(a) - rank(b));
+}
+
+// What a card shows of an idea's markdown: its first line as its title, and the lines after it
+// (the card clamps them to a few), each as plain text, markdown's marks taken off (`plain`).
+//
+// | body                                           | title                | rest                    |
+// | ---------------------------------------------- | -------------------- | ----------------------- |
+// | "# Why we hire slowly\n\n- one **bad** hire"   | "Why we hire slowly" | "one bad hire"          |
+// | "Pricing"                                      | "Pricing"            | ""                      |
+export function preview(body: string): { title: string; rest: string } {
+	const lines = body
+		.split("\n")
+		.map(plain)
+		.filter((line) => line !== "");
+	const title = lines.at(0);
+	// Only marks, or nothing: no line reads as anything.
+	if (title === undefined) return { title: "", rest: "" };
+	return { title, rest: lines.slice(1).join("\n") };
+}
+
+// A line of markdown as it reads: without its heading's #, its list's - or 1., its quote's >,
+// its bold, italic, code and strike marks, and a link's address (its words kept); a space
+// written as `&nbsp;` (as the editor once saved a blank line) is a space, and a line of nothing
+// else is blank.
+//
+// | line                          | plain            |
+// | ----------------------------- | ---------------- |
+// | "## Why we hire"              | "Why we hire"    |
+// | "- one **bad** hire"          | "one bad hire"   |
+// | "1. `ship` it"                | "ship it"        |
+// | "> see [the post](https://…)" | "see the post"   |
+export function plain(line: string): string {
+	return line
+		.replace(/&nbsp;| /g, " ")
+		.trim()
+		.replace(/^#{1,6}\s+/, "")
+		.replace(/^([-*+]|\d+\.)\s+(\[[ xX]\]\s+)?/, "")
+		.replace(/^>\s?/, "")
+		.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+		.replace(/(\*\*|__|~~|`|\*|_)/g, "")
+		.trim();
+}
+
+// A card's name for screen readers, which announce it as it is dragged: its title, as it reads.
+//
+// | body                           | summary              |
+// | ------------------------------ | -------------------- |
+// | "# Why we hire slowly\n- one…" | "Why we hire slowly" |
+// | "  Pricing  "                  | "Pricing"            |
+export function summary(body: string): string {
+	return preview(body).title;
+}
+
+// The tags whose names hold what was typed, whatever its case; all of them for nothing typed.
+//
+// | tags                | query  | matching         |
+// | ------------------- | ------ | ---------------- |
+// | Hiring, Pricing     | ""     | Hiring, Pricing  |
+// | Hiring, Pricing     | "ri"   | Hiring, Pricing  |
+// | Hiring, Pricing     | "HIR"  | Hiring           |
+export function matching(tags: ContentTag[], query: string): ContentTag[] {
+	const typed = query.trim().toLowerCase();
+	return tags.filter((tag) => tag.name.toLowerCase().includes(typed));
+}
+
+// What was typed, as a new tag's name, when no tag is named so already, whatever its case; null
+// for nothing typed or a name taken.
+//
+// | tags     | query      | creatable |
+// | -------- | ---------- | --------- |
+// | Hiring   | " Pricing" | "Pricing" |
+// | Hiring   | "hiring"   | null      |
+// | Hiring   | "  "       | null      |
+export function creatable(tags: ContentTag[], query: string): string | null {
+	const name = query.trim();
+	if (name === "") return null;
+	const taken = tags.some((tag) => tag.name.toLowerCase() === name.toLowerCase());
+	if (taken) return null;
+	return name;
+}
+
+// An idea's tags `ids`, with `id` taken off when it was on, put on at the end when it was not.
+//
+// | ids | id | toggled |
+// | --- | -- | ------- |
+// | a b | b  | a       |
+// | a   | b  | a b     |
+export function toggled(ids: string[], id: string): string[] {
+	if (ids.includes(id)) return ids.filter((each) => each !== id);
+	return [...ids, id];
+}

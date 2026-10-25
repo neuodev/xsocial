@@ -1,0 +1,183 @@
+import { ChevronRight } from "lucide-react";
+import { type ReactNode, useState } from "react";
+import { createPortal } from "react-dom";
+
+import { type Detail, FrameContext, useFrame } from "@/hooks/frame";
+
+// The screen's panel, Linear-style: inset from the window's top and right edges beside the
+// sidebar, the strip under it holding the agent's button (app.tsx), a step
+// lighter than the canvas (DESIGN.md: cards lift a step off it), with a hairline round its
+// rounded edges; a bar on top with the path to what shows, and below it the screen, scrolling on
+// its own.
+//
+//   sidebar  ┌──────────────────────────────┐
+//            │ Content › Refs               │   ← its bar: the screen, its page
+//            ├──────────────────────────────┤
+//            │ the screen, scrolling        │
+//            └──────────────────────────────┘
+//
+// The path is the screen and its page (`trail`, navigation.ts), and whatever the screen names
+// as open in it (a lead's page: "Leads › Jane Doe", `useDetail`); the last in ink, the rest in
+// grey. With something open, the steps before it go back to the screen when pressed ("Leads"
+// back to the list), lit on hover. A screen may put a control right after the path (`BarLead`),
+// pulled 10px back so it follows the path at the path's own 6px (the bar's 16px gap less 10px).
+// What opens over the screen (an idea's side peek) opens in it
+// (`useFrame`), clipped to its rounded edges. The screen's scroller is keyed by `screen`, so
+// each screen and page opens at its top.
+export function Frame({
+	trail,
+	screen,
+	children,
+}: {
+	// The screen, and its page open: ["Content", "Refs"].
+	trail: string[];
+	// Which screen and page show, so another one starts at its top.
+	screen: string;
+	children: ReactNode;
+}) {
+	const [panel, setPanel] = useState<HTMLElement | null>(null);
+	const [scroller, setScroller] = useState<HTMLElement | null>(null);
+	const [detail, setDetail] = useState<Detail | null>(null);
+	const [actions, setActions] = useState<HTMLElement | null>(null);
+	const [lead, setLead] = useState<HTMLElement | null>(null);
+	const path = pathOf(trail, detail);
+	return (
+		<main
+			ref={setPanel}
+			className="relative mt-2 me-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-md border border-hairline bg-canvas-elevated shadow-whisper"
+		>
+			<div className="flex h-12 shrink-0 items-center gap-4 border-hairline border-b ps-6 pe-3">
+				<nav aria-label="Where you are" className="flex min-w-0 items-center gap-1.5">
+					{path.map((name, at) => (
+						<Crumb
+							key={path.slice(0, at + 1).join(" › ")}
+							name={name}
+							first={at === 0}
+							last={at === path.length - 1}
+							onBack={backOf(detail, at === path.length - 1)}
+						/>
+					))}
+				</nav>
+				<div ref={setLead} className="-ms-2.5 flex min-w-0 items-center gap-1.5 empty:hidden" />
+				<div ref={setActions} className="ms-auto flex shrink-0 items-center gap-3" />
+			</div>
+			<div key={screen} ref={setScroller} className="@container flex-1 overflow-y-auto">
+				<FrameContext.Provider value={{ panel, scroller, actions, lead, name: setDetail }}>
+					{children}
+				</FrameContext.Provider>
+			</div>
+		</main>
+	);
+}
+
+// What a screen does, at the bar's right end, Linear-style, while the screen shows: Runs' state
+// and Run now.
+//
+//   Runs                                  Next run Sat 8:00 AM  (Run now)
+export function BarActions({ children }: { children: ReactNode }) {
+	const { actions } = useFrame();
+	if (actions === null) return null;
+	return createPortal(children, actions);
+}
+
+// A control right after the path, naming what the screen shows and switching it, while the
+// screen shows: the Agent screen's chat picker, after a chevron as a step of the path would be.
+//
+//   Agent › (New chat ▾)
+export function BarLead({ children }: { children: ReactNode }) {
+	const { lead } = useFrame();
+	if (lead === null) return null;
+	return createPortal(
+		<>
+			<Separator first={false} />
+			{children}
+		</>,
+		lead,
+	);
+}
+
+// The path the bar shows: the screen's trail, and what is open in it named at its end.
+//
+// | trail     | detail                     | path                |
+// | --------- | -------------------------- | ------------------- |
+// | Leads     | none                       | Leads               |
+// | Leads     | Jane Doe, back to the list | Leads › Jane Doe    |
+// | Agent     | no name, to a new chat     | Agent               |
+function pathOf(trail: string[], detail: Detail | null): string[] {
+	if (detail === null || detail.name === null) return trail;
+	return [...trail, detail.name];
+}
+
+// What pressing a step does: going back from what is open, for a step before it, and for every
+// step when what is open has no name of its own (the Agent screen's "Agent", to a new chat);
+// nothing for the last step of a named one, or with nothing open.
+//
+// | detail                     | step     | pressing         |
+// | -------------------------- | -------- | ---------------- |
+// | none                       | any      | nothing          |
+// | Jane Doe, back to the list | Leads    | back to the list |
+// | Jane Doe, back to the list | Jane Doe | nothing          |
+// | no name, to a new chat     | Agent    | a new chat       |
+function backOf(detail: Detail | null, last: boolean): (() => void) | null {
+	if (detail === null) return null;
+	if (last && detail.name !== null) return null;
+	return detail.onBack;
+}
+
+// One step of the path, after a chevron unless it is the first; the last in ink, the rest in
+// grey, a button going back where there is one.
+function Crumb({
+	name,
+	first,
+	last,
+	onBack,
+}: {
+	name: string;
+	first: boolean;
+	last: boolean;
+	onBack: (() => void) | null;
+}) {
+	return (
+		<>
+			<Separator first={first} />
+			<Step name={name} last={last} onBack={onBack} />
+		</>
+	);
+}
+
+function Step({
+	name,
+	last,
+	onBack,
+}: {
+	name: string;
+	last: boolean;
+	onBack: (() => void) | null;
+}) {
+	if (onBack !== null) {
+		return (
+			<button
+				type="button"
+				dir="auto"
+				onClick={onBack}
+				className="cursor-pointer truncate rounded-sm text-label-sm text-mute transition-colors select-none hover:text-ink"
+			>
+				{name}
+			</button>
+		);
+	}
+	return (
+		<span
+			dir="auto"
+			aria-current={last ? "page" : undefined}
+			className={`truncate text-label-sm select-none ${last ? "text-ink" : "text-mute"}`}
+		>
+			{name}
+		</span>
+	);
+}
+
+function Separator({ first }: { first: boolean }) {
+	if (first) return null;
+	return <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-faint" />;
+}

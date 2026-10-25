@@ -2,11 +2,25 @@ import type { Activity, Proposal } from "@xsocial/common";
 import { createContext, type Dispatch, type SetStateAction, useCallback, useContext } from "react";
 
 import type { AgentState } from "@/agent/panel";
+import { markerOf, type Reference } from "@/agent/reference";
 
-// What to open the agent's panel with: a draft for the message box, and a proposal to attach to
-// the message (shown as its card, and given to the agent in full) when the user asks to revise
-// one.
-export type AskRequest = { draft: string; proposalId: string | null };
+// What to open the agent's panel with: a draft for the message box, and the proposal the message
+// is about, shown as its card above it and given to the agent in full. An idea or a post it is
+// about goes in the draft itself, as a reference (`referencing`), which the app reads as it
+// stands when the message is sent. Neither for a question about nothing in particular.
+export type AskRequest = {
+	draft: string;
+	proposalId: string | null;
+};
+
+// A draft starting with what it is about, as its chip, then what to ask of it.
+//
+//   { idea, i1, "Why we hire slowly" }, "Let's draft a post from this idea."
+//       → "@[Why we hire slowly](idea:i1) Let's draft a post from this idea."
+//       → shown as "[💡 Why we hire slowly] Let's draft a post from this idea."
+export function referencing(reference: Reference, ask: string): string {
+	return `${markerOf(reference)} ${ask}`;
+}
 
 // Opens the Xsocial agent's panel (`AgentPanel`) from anywhere in the app that holds it: the
 // desktop window, or the extension's panel. With a request, it opens on a new chat with the draft

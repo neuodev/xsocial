@@ -10,9 +10,11 @@
 //! GET    /v1/orgs/<org>/chats/<id>              { "chat", "messages", "session" }
 //! DELETE /v1/orgs/<org>/chats/<id>
 //! PUT    /v1/orgs/<org>/chats/<id>/session      { "id": "…", "device": "Jane's Mac" }
-//! POST   /v1/orgs/<org>/chats/<id>/messages     { "role": "user", "text": "Hi", "images": […] }
+//! POST   /v1/orgs/<org>/chats/<id>/messages     { "role": "user", "text": "Hi", "images": […],
+//!                                                 "attachments": [{ "kind": "idea", … }] }
 //! POST   /v1/orgs/<org>/chats/<id>/tools        { "name": "list_leads", "input": {…} }
-//! PUT    /v1/orgs/<org>/messages/<id>/tool      { "status": "done", "output": "…" }
+//! PUT    /v1/orgs/<org>/messages/<id>/tool      { "status": "done", "output": "…",
+//!                                                 "attachments": [{ "kind": "publication", … }] }
 //! GET    /v1/orgs/<org>/images/<id>             { "mediaType": "image/png", "data": "iVBO…" }
 //! ```
 
@@ -21,11 +23,11 @@ use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use worker::{Request, Response};
-use xsocial_core::messages::{IMAGE_TYPES, Role, ToolStatus};
+use xsocial_core::messages::{Attachment, IMAGE_TYPES, MAX_ATTACHMENTS, Role, ToolStatus};
 
 use crate::Call;
 use crate::http::{self, Refusal};
-use crate::models::chats::{Chat, Finished, Message, NewMessage, PageRef, Session};
+use crate::models::chats::{Chat, Finished, Message, NewMessage, PageRef, SentFile, Session};
 use crate::orgs::{self, Entered};
 use crate::random;
 
@@ -33,6 +35,14 @@ use crate::random;
 /// images.rs, `MAX_SENT` and `MAX_SENT_BYTES`).
 const MAX_IMAGES: usize = 10;
 const MAX_IMAGE_BYTES: usize = 700 * 1024;
+
+/// The most files a message carries, and the most bytes each holds: 10 MB, a long PDF or a
+/// deck, which a request carries as about 13.3 MB of base64 (4 characters each 3 bytes).
+const MAX_FILES: usize = 10;
+const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
+
+/// The longest file name kept, in characters (0029_message_files.sql).
+const MAX_FILE_NAME: usize = 200;
 
 /// The longest message, and the longest a tool's output is kept, in characters.
 const MAX_TEXT: usize = 100_000;
@@ -63,12 +73,30 @@ struct Written {
     page: Option<PageRef>,
     #[serde(default)]
     images: Vec<Image>,
+    /// The files sent with it, in order, which its text names inline by their place
+    /// (`@[Q3 deck.pdf](file:0)`); at most 10, each at most 10 MB.
+    #[serde(default)]
+    files: Vec<File>,
+    /// What it references, as each stood when sent (core's `Attachment`): snapshots, at most 10,
+    /// which its text names inline (`@[Why we hire slowly](idea:530e…)`).
+    #[serde(default)]
+    attachments: Vec<Attachment>,
 }
 
 /// An image sent with a message: its type and its bytes in base64.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Image {
+    media_type: String,
+    data: String,
+}
+
+/// A file sent with a message, or read back: its name, its type and its bytes in base64.
+/// `{ "name": "Q3 deck.pdf", "mediaType": "application/pdf", "data": "JVBERi0…" }`
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct File {
+    name: String,
     media_type: String,
     data: String,
 }
@@ -89,6 +117,10 @@ struct Ended {
     output: String,
     #[serde(default)]
     proposal_id: Option<String>,
+    /// What the tool made or read, as each stood then (a post the agent drafted), shown as its
+    /// card; none for most.
+    #[serde(default)]
+    attachments: Vec<Attachment>,
 }
 
 /// `GET /v1/orgs/<org>/chats`: the member's chats, the latest written in first.
@@ -188,6 +220,12 @@ pub async fn add(
         return Err(Refusal::bad_request("A page has a title and an address."));
     }
     let images = decoded(&body.images)?;
+    let files = decoded_files(&body.files)?;
+    if body.attachments.len() > MAX_ATTACHMENTS {
+        return Err(Refusal::bad_request(format!(
+            "A message references at most {MAX_ATTACHMENTS} things."
+        )));
+    }
 
     let message_id = random::id()?;
     let mut keyed = Vec::with_capacity(images.len());
@@ -199,6 +237,21 @@ pub async fn add(
             .await?;
         keyed.push((image, media_type));
     }
+    // Each file's bytes to R2 under a new id, then the file as its message lists it.
+    let mut kept: Vec<SentFile> = Vec::with_capacity(files.len());
+    for (name, media_type, bytes) in files {
+        let file = SentFile {
+            id: random::id()?,
+            name,
+            media_type,
+            bytes: i64::try_from(bytes.len()).unwrap_or(i64::MAX),
+        };
+        call.files
+            .put(file_key(org, &entered.user, &file.id), bytes)
+            .execute()
+            .await?;
+        kept.push(file);
+    }
     let chats = call.db.chats();
     let new = NewMessage {
         id: &message_id,
@@ -208,6 +261,7 @@ pub async fn add(
         proposal: body.proposal_id.as_deref(),
         page: body.page.as_ref(),
         tool_input: None,
+        attachments: &body.attachments,
     };
     let titled = (body.role == Role::User).then_some(text);
     let mut statements = vec![
@@ -216,6 +270,9 @@ pub async fn add(
     ];
     for (position, (image, media_type)) in keyed.iter().enumerate() {
         statements.push(chats.add_image(org, &message_id, image, position, media_type)?);
+    }
+    for (position, file) in kept.iter().enumerate() {
+        statements.push(chats.add_file(org, &message_id, position, file)?);
     }
     call.db.batch(statements).await?;
     let message = chats
@@ -249,6 +306,7 @@ pub async fn call_tool(
         proposal: body.input["proposalId"].as_str(),
         page: None,
         tool_input: Some(&body.input),
+        attachments: &[],
     };
     let chats = call.db.chats();
     chats.add_message(org, &new, call.now)?.run().await?;
@@ -274,10 +332,16 @@ pub async fn end_tool(
         return Err(Refusal::bad_request("A tool call ends done or failed."));
     }
     let output: String = body.output.chars().take(MAX_TEXT).collect();
+    if body.attachments.len() > MAX_ATTACHMENTS {
+        return Err(Refusal::bad_request(format!(
+            "A tool call keeps at most {MAX_ATTACHMENTS} things it made or read."
+        )));
+    }
     let finished = Finished {
         status: body.status,
         output: &output,
         proposal: body.proposal_id.as_deref(),
+        attachments: &body.attachments,
     };
     if !call
         .db
@@ -322,11 +386,50 @@ pub async fn image(
     Ok(http::json(200, &image)?)
 }
 
+/// `GET /v1/orgs/<org>/message-files/<id>`: a file sent with one of the member's messages: its
+/// name, type and bytes in base64, for the desktop that answers to write where Claude reads it.
+pub async fn file(
+    org: &str,
+    id: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    let listed = call
+        .db
+        .chats()
+        .file(org, &entered.user, id)
+        .await?
+        .ok_or_else(Refusal::not_found)?;
+    let object = call
+        .files
+        .get(file_key(org, &entered.user, id))
+        .execute()
+        .await?
+        .ok_or_else(Refusal::not_found)?;
+    let bytes = match object.body() {
+        Some(body) => body.bytes().await?,
+        None => Vec::new(),
+    };
+    let file = File {
+        name: listed.name,
+        media_type: listed.media_type,
+        data: STANDARD.encode(bytes),
+    };
+    Ok(http::json(200, &file)?)
+}
+
 // --- What the actions share -----------------------------------------------------------------
 
 /// Where an image's bytes are in R2: `orgs/<org>/members/<member>/images/<id>`.
 pub fn image_key(org: &str, member: &str, id: &str) -> String {
     format!("orgs/{org}/members/{member}/images/{id}")
+}
+
+/// Where a file sent with a message keeps its bytes in R2:
+/// `orgs/<org>/members/<member>/files/<id>`.
+pub fn file_key(org: &str, member: &str, id: &str) -> String {
+    format!("orgs/{org}/members/{member}/files/{id}")
 }
 
 /// The member's chat `id`; a 404 for another's, or none.
@@ -336,6 +439,53 @@ async fn own(call: &Call<'_>, entered: &Entered, org: &str, id: &str) -> Result<
         .get(org, &entered.user, id)
         .await?
         .ok_or_else(Refusal::not_found)
+}
+
+/// The files sent, decoded: each's name (trimmed), type and bytes; a 400 naming the first that
+/// won't do: more than 10, a name that is blank, too long or names a folder, a type left blank,
+/// data that isn't base64, or bytes that are none or over 10 MB.
+///
+/// | sent                                         | answer                                     |
+/// | -------------------------------------------- | ------------------------------------------ |
+/// | `" Q3 deck.pdf "`, application/pdf, 482 KB   | `("Q3 deck.pdf", "application/pdf", …)`    |
+/// | `"notes/q3.md"`, `".."`                      | 400 "File 1's name names a folder."        |
+/// | 11 files                                     | 400 "A message carries at most 10 files."  |
+fn decoded_files(files: &[File]) -> Result<Vec<(String, String, Vec<u8>)>, Refusal> {
+    if files.len() > MAX_FILES {
+        return Err(Refusal::bad_request(format!(
+            "A message carries at most {MAX_FILES} files."
+        )));
+    }
+    files
+        .iter()
+        .zip(1..)
+        .map(|(file, number)| {
+            let name = file.name.trim();
+            if name.is_empty() || name.chars().count() > MAX_FILE_NAME {
+                return Err(Refusal::bad_request(format!(
+                    "File {number}'s name is blank, or over {MAX_FILE_NAME} characters."
+                )));
+            }
+            if name.contains(['/', '\\']) || name == "." || name == ".." {
+                return Err(Refusal::bad_request(format!(
+                    "File {number}'s name names a folder."
+                )));
+            }
+            let media_type = file.media_type.trim();
+            if media_type.is_empty() {
+                return Err(Refusal::bad_request(format!("File {number} has no type.")));
+            }
+            let bytes = STANDARD
+                .decode(&file.data)
+                .map_err(|_| Refusal::bad_request(format!("File {number} is not valid base64.")))?;
+            if bytes.is_empty() || bytes.len() > MAX_FILE_BYTES {
+                return Err(Refusal::bad_request(format!(
+                    "File {number} is empty, or over 10 MB."
+                )));
+            }
+            Ok((name.to_string(), media_type.to_string(), bytes))
+        })
+        .collect()
 }
 
 /// The images sent, decoded: each's bytes and type; a 400 naming the first that won't do.

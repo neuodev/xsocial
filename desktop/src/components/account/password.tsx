@@ -6,8 +6,8 @@ import { MIN_PASSWORD, NewPassword } from "@/components/account/entry";
 import { Field } from "@/components/account/field";
 import { toast } from "@/toasts";
 
-// Changing the password: a button beside Sign out that opens a small dialog with the current
-// password, then the new one. Every other device is signed out by it; this one stays signed in,
+// Changing the password: a button on the Password row (account.tsx) that opens a small dialog
+// with the current password, then the new one. Every other device is signed out by it; this one stays signed in,
 // and a toast says so as the dialog closes.
 //
 //   (Change password)

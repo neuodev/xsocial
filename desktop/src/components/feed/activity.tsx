@@ -1,7 +1,7 @@
 import { postUrl } from "@xsocial/common";
 import { Avatar, Clamped, IconButton, Labels } from "@xsocial/ui";
-import { ExternalLink, Sparkles } from "lucide-react";
-import type { ReactNode } from "react";
+import { Bookmark, BookmarkCheck, ExternalLink, Sparkles } from "lucide-react";
+import { type ReactNode, useState } from "react";
 
 import type { Activity, Kind, Target as TargetData } from "@/api";
 import { api, attempt } from "@/api";
@@ -16,7 +16,7 @@ const KIND_LABELS: Record<Kind, string> = {
 
 // What the lead did: "Posted", "Commented", or "Reposted" for a post with a target, which is
 // how a repost is stored (its target is the original post).
-function action(activity: Activity): string {
+export function action(activity: Activity): string {
 	if (activity.kind === "post" && activity.target !== null) return "Reposted";
 	return KIND_LABELS[activity.kind];
 }
@@ -76,9 +76,9 @@ function Summary({ summary }: { summary: string | null }) {
 	);
 }
 
-// "[photo] Mohamed Hatem / Commented · 6 hr ago            [↗]". The photo and the name open
-// the lead's profile; the icon opens the post (for a comment, the post it is on). A failure to
-// open shows as a toast.
+// "[photo] Mohamed Hatem / Commented · 6 hr ago        [🔖] [↗]". The photo and the name open
+// the lead's profile; the bookmark saves the post as a ref; the arrow opens the post (for a
+// comment, the post it is on). A failure shows as a toast.
 function Header({ activity }: { activity: Activity }) {
 	const label = leadLabel({ name: activity.leadName, linkedinUrl: activity.leadUrl });
 	const openProfile = () => attempt(() => api.openLinkedin(activity.leadUrl));
@@ -106,13 +106,51 @@ function Header({ activity }: { activity: Activity }) {
 					{action(activity)} · <When activity={activity} />
 				</p>
 			</div>
-			<IconButton
-				label="Open the post on LinkedIn"
-				icon={<ExternalLink className="size-4" aria-hidden="true" />}
-				className="ms-auto"
-				onClick={() => openPost(activity)}
-			/>
+			<div className="ms-auto flex shrink-0 gap-1">
+				<SaveAsRef activity={activity} />
+				<IconButton
+					label="Open the post on LinkedIn"
+					icon={<ExternalLink className="size-4" aria-hidden="true" />}
+					onClick={() => openPost(activity)}
+				/>
+			</div>
 		</div>
+	);
+}
+
+// Saves the post as one of the org's refs, to learn from (Content's Refs): a post as itself, a
+// comment as the post it was on, the comment its note. Once saved, it says so with a check;
+// saving again brings the ref up to date.
+function SaveAsRef({ activity }: { activity: Activity }) {
+	const [saved, setSaved] = useState(false);
+	async function save() {
+		const done = await attempt(() =>
+			api.addRefs({
+				activities: [{ id: activity.id, note: null }],
+				links: [],
+				texts: [],
+				tagIds: [],
+			}),
+		);
+		if (done) setSaved(true);
+	}
+	if (saved) {
+		return (
+			<IconButton
+				label="Saved as a ref"
+				hint="It's in Content's Refs, for you and Claude to learn from."
+				icon={<BookmarkCheck className="size-4 text-link" aria-hidden="true" />}
+				onClick={save}
+			/>
+		);
+	}
+	return (
+		<IconButton
+			label="Save as ref"
+			hint="Keep the post in Content's Refs, to learn from for your own."
+			icon={<Bookmark className="size-4" aria-hidden="true" />}
+			onClick={save}
+		/>
 	);
 }
 

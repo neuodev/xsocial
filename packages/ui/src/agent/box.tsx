@@ -1,0 +1,441 @@
+import { Placeholder } from "@tiptap/extensions";
+import { PluginKey } from "@tiptap/pm/state";
+import {
+	type Editor,
+	EditorContent,
+	Extension,
+	Node,
+	type NodeViewProps,
+	NodeViewWrapper,
+	ReactNodeViewRenderer,
+	ReactRenderer,
+	useEditor,
+} from "@tiptap/react";
+import StarterKit from "@tiptap/starter-kit";
+import { Suggestion, type SuggestionProps } from "@tiptap/suggestion";
+import { cx } from "class-variance-authority";
+import { useEffect, useRef } from "react";
+
+import { iconOf, ReferenceChip } from "@/agent/chip";
+import { type Choice, sectionsOf } from "@/agent/choices";
+import { docOf, type Reference, referenceOf, textOf } from "@/agent/reference";
+import { useLatest } from "@/latest";
+
+// The text of a message to the agent, as it is written: plain text, its references inline as
+// chips (reference.ts), Linear-style. It is Tiptap (ProseMirror) with only paragraphs, line
+// breaks and references: no headings, lists or bold, as the agent reads what is written as it is.
+//
+//   ┌──────────────────────────────────────────────────┐
+//   │ [💡 Why we hire slowly] draft a post from this,   │
+//   │ in my voice|                                     │
+//   └──────────────────────────────────────────────────┘
+//
+// - Enter sends (`onSubmit`); Shift+Enter starts a new line.
+// - "@" at the start of the text or after a space opens a menu of what can be referenced
+//   (`find`: the org's ideas and posts, and the page beside the extension's panel), searched as
+//   one types; Enter, Tab or a click puts the one highlighted in as a chip, ↑ ↓ move, Escape
+//   closes it, leaving what was typed. A chip is one piece: Backspace after it takes it out whole.
+// - Pasted files go to `onFiles`, which holds them (the composer: images above the text, other
+//   files as chips in it, `insertReferences`); dropped ones are left to what holds the box.
+//
+// The editor, made once, for what holds the box to draw (`MessageText`), to put chips in at the
+// caret (`insertReferences`) and to empty once a message is sent (`clearText`). It starts with
+// `draft` (its markers drawn as chips), the caret at its end, focused; `onChange` hears the text
+// after each change, each chip as its marker. Null on the very first render, before Tiptap has
+// made it.
+export function useMessageBox({
+	draft,
+	placeholder,
+	find,
+	onChange,
+	onSubmit,
+	onFiles,
+}: {
+	draft: string;
+	placeholder: string;
+	find: (query: string) => Promise<Choice[]>;
+	onChange: (text: string) => void;
+	onSubmit: () => void;
+	onFiles: (files: File[]) => void;
+}): Editor | null {
+	// The editor is made once; what it calls reads what was passed last.
+	const latest = useLatest({ placeholder, find, onChange, onSubmit, onFiles });
+	const editor = useEditor({
+		extensions: [
+			StarterKit.configure(PLAIN),
+			Placeholder.configure({ placeholder: () => latest.current.placeholder }),
+			ReferenceNode,
+			ReferenceMenu.configure({ find: (query) => latest.current.find(query) }),
+			SendOnEnter.configure({ onSubmit: () => latest.current.onSubmit() }),
+		],
+		content: docOf(draft),
+		autofocus: "end",
+		editorProps: {
+			attributes: {
+				class: "message-box",
+				dir: "auto",
+				role: "textbox",
+				"aria-multiline": "true",
+				"aria-label": "Message the Xsocial agent",
+			},
+			handlePaste: (_view, event) => {
+				if (event.clipboardData === null) return false;
+				const files = Array.from(event.clipboardData.files);
+				if (files.length === 0) return false;
+				latest.current.onFiles(files);
+				return true;
+			},
+			// Dropped files are the box's round it (conversation.tsx), not the text's.
+			handleDrop: (_view, event) => event.dataTransfer?.types.includes("Files") === true,
+		},
+		onUpdate: ({ editor: changed }) => latest.current.onChange(textOf(changed.getJSON())),
+	});
+	return editor;
+}
+
+// The text being written, as the box's editor draws it.
+export function MessageText({ editor }: { editor: Editor | null }) {
+	return <EditorContent editor={editor} className="min-w-0" />;
+}
+
+// Puts `references` in the text at the caret, as chips, a space after each, and keeps the caret
+// after them: a file attached lands where one is writing.
+//
+//   "Summarise |" + Q3 deck.pdf → "Summarise [📄 Q3 deck.pdf] |"
+export function insertReferences(editor: Editor | null, references: Reference[]) {
+	if (editor === null || references.length === 0) return;
+	const content = references.flatMap((reference) => [
+		{ type: "reference", attrs: { ...reference } },
+		{ type: "text", text: " " },
+	]);
+	editor.chain().focus().insertContent(content).run();
+}
+
+// Empties the text once its message is sent, ready for the next.
+export function clearText(editor: Editor | null) {
+	if (editor === null) return;
+	editor.commands.setContent(docOf(""));
+}
+
+// StarterKit with all but plain text turned off: paragraphs, line breaks (Shift+Enter), undo.
+const PLAIN = {
+	blockquote: false,
+	bold: false,
+	bulletList: false,
+	code: false,
+	codeBlock: false,
+	dropcursor: false,
+	gapcursor: false,
+	heading: false,
+	horizontalRule: false,
+	italic: false,
+	link: false,
+	listItem: false,
+	listKeymap: false,
+	orderedList: false,
+	strike: false,
+	trailingNode: false,
+	underline: false,
+} as const;
+
+// A reference in the text: an inline atom (selected, copied and deleted as one piece), its kind,
+// id and title as attributes, drawn as its chip. Copied within the box, it comes back as itself.
+const ReferenceNode = Node.create({
+	name: "reference",
+	group: "inline",
+	inline: true,
+	atom: true,
+	selectable: true,
+
+	addAttributes() {
+		return {
+			kind: { default: "" },
+			id: { default: "" },
+			title: { default: "" },
+		};
+	},
+
+	parseHTML() {
+		return [{ tag: "span[data-reference]" }];
+	},
+
+	renderHTML({ HTMLAttributes }) {
+		return ["span", { ...HTMLAttributes, "data-reference": "" }];
+	},
+
+	// Its text when copied out of the box as plain text: its title.
+	renderText({ node }) {
+		return String(node.attrs.title);
+	},
+
+	addNodeView() {
+		return ReactNodeViewRenderer(ReferenceView, { as: "span" });
+	},
+});
+
+// A reference node as its chip; nothing for one missing what it needs (none should be).
+function ReferenceView({ node }: NodeViewProps) {
+	const reference = referenceOf(node.attrs);
+	if (reference === null) return null;
+	return (
+		<NodeViewWrapper as="span">
+			<ReferenceChip reference={reference} />
+		</NodeViewWrapper>
+	);
+}
+
+// Which boxes' "@" menu shows something to pick now, so their Enter picks rather than sends.
+const CHOOSING = new WeakMap<Editor, boolean>();
+
+// Enter sends, unless the "@" menu shows something to pick, which Enter then picks
+// (`ReferenceMenu`); with nothing found, Enter still sends. Keys go to the extensions in
+// priority order, the highest first; 1000 puts it plainly before Tiptap's own Enter (its core
+// keymap's, at the default 100, which starts a new paragraph), whatever order they are listed in.
+const SendOnEnter = Extension.create<{ onSubmit: () => void }>({
+	name: "sendOnEnter",
+	priority: 1000,
+
+	addOptions() {
+		return { onSubmit: () => {} };
+	},
+
+	addKeyboardShortcuts() {
+		return {
+			Enter: () => {
+				if (CHOOSING.get(this.editor) === true) return false;
+				this.options.onSubmit();
+				return true;
+			},
+		};
+	},
+});
+
+// What "@" offers for what was typed after it (choices.ts).
+type MenuOptions = { find: (query: string) => Promise<Choice[]> };
+
+// The "@" menu: what can be referenced for what follows the "@", spaces and all ("@why we
+// hire"), asked for once typing pauses (150ms); the one picked goes in as a chip, a space after
+// it, in place of the "@" and what was typed.
+//
+//   "Draft from @why we|" → menu: Ideas · Why we hire slowly → Enter →
+//   "Draft from [💡 Why we hire slowly] |"
+const ReferenceMenu = Extension.create<MenuOptions>({
+	name: "referenceMenu",
+	// Before SendOnEnter, so its Enter picks while the menu shows something.
+	priority: 1100,
+
+	addOptions() {
+		return { find: async () => [] };
+	},
+
+	addProseMirrorPlugins() {
+		const { find } = this.options;
+		return [
+			Suggestion<Choice, Choice>({
+				pluginKey: new PluginKey("referenceMenu"),
+				editor: this.editor,
+				char: "@",
+				allowSpaces: true,
+				debounce: 150,
+				// Over the caret, as the box sits at the agent's foot; fixed to the window, so the
+				// box's scroller doesn't clip it.
+				placement: "top-start",
+				floatingUi: { strategy: "fixed" },
+				items: ({ query }) => find(query),
+				command: ({ editor, range, props: choice }) =>
+					editor
+						.chain()
+						.focus()
+						.insertContentAt(range, [
+							{ type: "reference", attrs: { ...choice.reference } },
+							{ type: "text", text: " " },
+						])
+						.run(),
+				render: renderMenu,
+			}),
+		];
+	},
+});
+
+// The suggestion plugin's renderer: the menu as a React component inside the editor (so a press
+// on it counts as inside whatever holds the box), which one is highlighted kept here, as ↑, ↓
+// and the pointer move it.
+function renderMenu() {
+	let renderer: ReactRenderer<unknown, MenuProps> | null = null;
+	let unmount: (() => void) | null = null;
+	let shown: SuggestionProps<Choice, Choice> | null = null;
+	let highlighted = 0;
+
+	function propsOf(suggested: SuggestionProps<Choice, Choice>): MenuProps {
+		return {
+			choices: suggested.items,
+			highlighted,
+			onPick: suggested.command,
+			onHighlight: (at) => {
+				if (at === highlighted) return;
+				highlighted = at;
+				draw();
+			},
+		};
+	}
+
+	function draw() {
+		if (renderer === null || shown === null) return;
+		renderer.updateProps(propsOf(shown));
+	}
+
+	// What the menu shows now, and whether the box's Enter is the menu's.
+	function show(props: SuggestionProps<Choice, Choice>) {
+		shown = props;
+		highlighted = 0;
+		CHOOSING.set(props.editor, props.items.length > 0);
+	}
+
+	// ↑ and ↓ move round the list; Enter and Tab pick; Escape closes the menu only, not what holds
+	// the box (the agent's panel). Any other key is the text's.
+	function steer(event: KeyboardEvent): boolean {
+		if (shown === null) return false;
+		if (event.key === "Escape") {
+			event.stopPropagation();
+			return true;
+		}
+		const count = shown.items.length;
+		if (count === 0) return false;
+		if (event.key === "ArrowDown") highlighted = (highlighted + 1) % count;
+		else if (event.key === "ArrowUp") highlighted = (highlighted + count - 1) % count;
+		else if (event.key === "Enter" || event.key === "Tab") {
+			const choice = shown.items.at(highlighted);
+			if (choice !== undefined) shown.command(choice);
+			return true;
+		} else return false;
+		draw();
+		return true;
+	}
+
+	return {
+		onStart: (props: SuggestionProps<Choice, Choice>) => {
+			show(props);
+			renderer = new ReactRenderer(ChoiceMenu, {
+				editor: props.editor,
+				props: propsOf(props),
+				className: "z-[70]",
+			});
+			props.editor.view.dom.parentElement?.append(renderer.element);
+			unmount = props.mount(renderer.element);
+		},
+		onUpdate: (props: SuggestionProps<Choice, Choice>) => {
+			show(props);
+			draw();
+		},
+		onKeyDown: ({ event }: { event: KeyboardEvent }) => steer(event),
+		onExit: (props: SuggestionProps<Choice, Choice>) => {
+			CHOOSING.delete(props.editor);
+			unmount?.();
+			renderer?.destroy();
+			renderer = null;
+			unmount = null;
+			shown = null;
+		},
+	};
+}
+
+type MenuProps = {
+	choices: Choice[];
+	highlighted: number;
+	onPick: (choice: Choice) => void;
+	onHighlight: (at: number) => void;
+};
+
+// The menu over the caret, Linear-style: its sections (This tab, Ideas, Posts), each a quiet
+// heading over its rows; nothing while nothing is found.
+//
+//   ┌──────────────────────────────────────┐
+//   │ Ideas                                │
+//   │ 💡 Why we hire slowly        Hiring  │   ← highlighted
+//   │ Posts                                │
+//   │ ✎  Hiring is a team sport.   Draft   │
+//   └──────────────────────────────────────┘
+function ChoiceMenu({ choices, highlighted, onPick, onHighlight }: MenuProps) {
+	if (choices.length === 0) return null;
+	return (
+		<div
+			role="listbox"
+			aria-label="Reference"
+			className="flex max-h-80 w-80 flex-col overflow-y-auto rounded-md border border-hairline bg-canvas-elevated p-1 shadow-[0_2px_2px_rgba(0,0,0,0.04),0_8px_16px_-4px_rgba(0,0,0,0.16)]"
+		>
+			{sectionsOf(choices).map((grouped) => (
+				<div key={grouped.section} className="flex flex-col">
+					<div aria-hidden="true" className="px-2 pt-2 pb-1 text-body-sm text-faint">
+						{grouped.section}
+					</div>
+					{grouped.entries.map(({ choice, at }) => (
+						<ChoiceRow
+							key={`${choice.reference.kind}:${choice.reference.id}`}
+							choice={choice}
+							highlighted={at === highlighted}
+							onPick={onPick}
+							onHighlight={() => onHighlight(at)}
+						/>
+					))}
+				</div>
+			))}
+		</div>
+	);
+}
+
+// One choice: its kind's icon, its title, and what says more of it at the end. Pressing it keeps
+// the caret in the box, so the chip lands where the "@" was; the pointer over it highlights it.
+function ChoiceRow({
+	choice,
+	highlighted,
+	onPick,
+	onHighlight,
+}: {
+	choice: Choice;
+	highlighted: boolean;
+	onPick: (choice: Choice) => void;
+	onHighlight: () => void;
+}) {
+	const row = useRef<HTMLButtonElement>(null);
+	useEffect(() => {
+		if (highlighted) row.current?.scrollIntoView({ block: "nearest" });
+	}, [highlighted]);
+	const Icon = iconOf(choice.reference.kind);
+	return (
+		<button
+			ref={row}
+			type="button"
+			role="option"
+			aria-selected={highlighted}
+			onMouseDown={(event) => event.preventDefault()}
+			onMouseMove={onHighlight}
+			onClick={() => onPick(choice)}
+			className={cx(
+				"flex h-8 w-full shrink-0 cursor-pointer items-center gap-2.5 rounded-sm px-2 text-start text-body-md outline-none select-none",
+				highlighted ? "bg-hairline-soft text-ink" : "text-ink/85",
+			)}
+		>
+			<Icon
+				aria-hidden="true"
+				className={cx("size-4 shrink-0", highlighted ? "text-ink" : "text-mute")}
+			/>
+			<Title title={choice.reference.title} />
+			<Detail detail={choice.detail} />
+		</button>
+	);
+}
+
+// A choice's title, read in its own direction (an Arabic one right to left, `bdi`) but laid at
+// the row's left like every other, beside its icon, rather than pushed to the right.
+//
+//   💡 xhire launch video: "Post today…"
+//   💡 السلام عليكم ورحمة الله وبركاته        Art, Music
+function Title({ title }: { title: string }) {
+	return <bdi className="min-w-0 flex-1 truncate text-left">{title}</bdi>;
+}
+
+// What says more of a choice (an idea's tags, a post's status), quiet, at its row's end.
+function Detail({ detail }: { detail: string | null }) {
+	if (detail === null) return null;
+	return <span className="max-w-32 shrink-0 truncate text-body-sm text-faint">{detail}</span>;
+}

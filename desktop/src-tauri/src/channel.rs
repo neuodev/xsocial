@@ -14,8 +14,9 @@
 //! | started by Claude or the extension     | yes, hidden in the menu bar        | never: start it with `pnpm dev`         |
 //! | extension it works with                | the copy it bundles                | the repo's extension/dist-dev, live     |
 //! | updates itself to each GitHub release  | yes                                | never                                   |
-//! | the API it talks to                    | https://api.xsocial.ahmedghait.com | http://127.0.0.1:8787 (`pnpm api dev`)  |
-//! | where its session token is kept        | Keychain / Credential Manager, under its identifier            |
+//! | the API it talks to                    | https://api.xsocial.ahmedghait.com | http://127.0.0.1:8797 (`pnpm api dev`)  |
+//! | where its session token is kept        | Keychain / Credential Manager      | a file only the user reads, in its data folder |
+//! | offers a mocked Publora in Settings    | no                                 | yes (the local API allows it)           |
 //!
 //! The build decides: a debug build (`pnpm dev`, which runs `tauri dev`) is dev, a
 //! release build (`pnpm desktop bundle`) is prod. Tauri's own copy of the name and identifier
@@ -32,6 +33,15 @@ pub enum Channel {
     Prod,
     /// The app under development, a debug build.
     Dev,
+}
+
+/// Where a copy keeps its session with the API (vault.rs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionStore {
+    /// The operating system's credential store: macOS Keychain, Windows Credential Manager.
+    Keychain,
+    /// A file in the copy's data folder, readable and writable by the user alone.
+    File,
 }
 
 /// The channel of this build.
@@ -115,7 +125,28 @@ impl Channel {
     pub const fn api_url(self) -> &'static str {
         match self {
             Channel::Prod => "https://api.xsocial.ahmedghait.com",
-            Channel::Dev => "http://127.0.0.1:8787",
+            Channel::Dev => "http://127.0.0.1:8797",
+        }
+    }
+
+    /// Where this copy keeps its session (vault.rs). The installed app keeps it in the operating
+    /// system's credential store. The dev build keeps it in a file in its data folder that only
+    /// the user can read: its binary is signed anew by every rebuild, and macOS lets into a
+    /// Keychain item only the exact binary the user allowed, so the Keychain asked again after
+    /// each one.
+    pub const fn session_store(self) -> SessionStore {
+        match self {
+            Channel::Prod => SessionStore::Keychain,
+            Channel::Dev => SessionStore::File,
+        }
+    }
+
+    /// Whether this copy offers the mocked Publora (api/src/mock.rs) in Settings. Only the dev
+    /// build: its API is the local one, which allows it; the deployed one would refuse it.
+    pub const fn offers_mocks(self) -> bool {
+        match self {
+            Channel::Prod => false,
+            Channel::Dev => true,
         }
     }
 

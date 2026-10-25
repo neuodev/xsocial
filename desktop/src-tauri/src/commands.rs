@@ -8,6 +8,15 @@
 //! Every command is `async`, even with nothing to await: Tauri runs a plain `fn` command on the
 //! main thread, where anything slow (a query waiting on the database lock) freezes the window.
 //! An `async` one runs on Tauri's worker threads instead.
+//!
+//! The content's commands (ideas, their groups, content tags) are in commands/content.rs.
+
+pub mod assets;
+pub mod content;
+pub mod metrics;
+pub mod publications;
+pub mod refs;
+pub mod strategy;
 
 use std::sync::Arc;
 
@@ -30,10 +39,9 @@ use crate::models::chats::Chat;
 use crate::models::engagements::{ByHand, Engagement, Source as EngagementSource};
 use crate::models::leads::Lead;
 use crate::models::links::Link;
-use crate::models::messages::Message;
+use crate::models::messages::{AttachmentRef, Message};
 use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Status as ProposalStatus};
-use crate::models::refs::Ref;
 // Publora's LinkedIn connection, renamed apart from MCP's `Connection` above.
 use crate::analytics::costs::Costs;
 use crate::coverage::BudgetCoverage;
@@ -42,6 +50,7 @@ use crate::models::schedules::Status as ScheduleStatus;
 use crate::models::settings::{Effort, ImportanceLevels, Model};
 use crate::models::tags::Tag;
 use crate::profile::Profile;
+use crate::state::references::Found;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, BackupView, CardPage, ChatView, CheckPage, Engage,
     Error, MessageImage, ProposalCard, ProposalPage, RunDetails, RunPage, SchedulePage, Status,
@@ -49,7 +58,9 @@ use crate::state::{
 };
 use crate::transcript::Transcript;
 use crate::updates::Update;
+use crate::uploads::FileToSend;
 use crate::{agent, channel, claude, search};
+use xsocial_core::channels::Channel;
 use xsocial_core::publora::Connection as Linkedin;
 
 type Result<T> = std::result::Result<T, Error>;
@@ -137,7 +148,8 @@ pub async fn chat(state: State<'_, Arc<AppState>>, id: String) -> Result<Option<
     state.chat(&id).await
 }
 
-/// Writes in a chat, with the images the user sent, if any; the agent's answer arrives later,
+/// Writes in a chat, with the images and files the user sent, if any, and the ideas and
+/// publications it references (each kept as it stands now); the agent's answer arrives later,
 /// with a `monitor-changed` event.
 #[tauri::command]
 pub async fn send_message(
@@ -145,14 +157,18 @@ pub async fn send_message(
     chat_id: String,
     text: String,
     proposal_id: Option<String>,
+    attachments: Vec<AttachmentRef>,
     images: Vec<Sent>,
+    files: Vec<FileToSend>,
 ) -> Result<Message> {
     let writing = Writing {
         text,
         proposal_id,
+        attachments,
         // The window has no page open; only the extension's panel sends one.
         page: None,
         images,
+        files,
     };
     state.send(&chat_id, writing).await
 }
@@ -166,6 +182,16 @@ pub async fn message_image(state: State<'_, Arc<AppState>>, id: String) -> Resul
 #[tauri::command]
 pub async fn delete_chat(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
     state.delete_chat(&id).await
+}
+
+/// What "@" offers in the message box for `query`: the ideas and posts holding its words
+/// (state/references.rs).
+#[tauri::command]
+pub async fn search_references(
+    state: State<'_, Arc<AppState>>,
+    query: String,
+) -> Result<Vec<Found>> {
+    state.search_references(&query).await
 }
 
 /// Whether Claude Code is installed and signed in, for Settings to say whether proposals can be
@@ -284,26 +310,10 @@ pub async fn assign_leads(
     state.assign_leads(&ids, &owner).await
 }
 
-/// The refs, the latest saved first, for the Refs screen. The window saves none: the extension's
-/// panel does, beside the page that shows the post.
+/// The org's channels, read from Publora, for Content's Channels section.
 #[tauri::command]
-pub async fn refs(state: State<'_, Arc<AppState>>) -> Result<Vec<Ref>> {
-    state.refs().await
-}
-
-/// Writes the user's note on a ref from the Refs screen; a blank one, or none, takes it off.
-#[tauri::command]
-pub async fn set_ref_note(
-    state: State<'_, Arc<AppState>>,
-    id: String,
-    note: Option<String>,
-) -> Result<Ref> {
-    state.set_ref_note(&id, note).await
-}
-
-#[tauri::command]
-pub async fn remove_ref(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
-    state.remove_ref(&id).await
+pub async fn channels(state: State<'_, Arc<AppState>>) -> Result<Vec<Channel>> {
+    state.channels().await
 }
 
 #[tauri::command]
@@ -437,6 +447,12 @@ pub async fn costs(state: State<'_, Arc<AppState>>) -> Result<Costs> {
 #[tauri::command]
 pub async fn set_collect_comments(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<()> {
     state.set_collect_comments(enabled).await
+}
+
+/// Turns the mocked Publora on or off for the org, in the dev build's Settings.
+#[tauri::command]
+pub async fn set_mock_publora(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<()> {
+    state.set_mock_publora(enabled).await
 }
 
 /// Names the member the org's new leads go to (admins only); none gives each to whoever adds it.

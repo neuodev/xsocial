@@ -5,14 +5,20 @@ import { useState } from "react";
 import { api, type ExtensionVersions } from "@/api";
 import { Snippet } from "@/components/common/snippet";
 import { Unavailable } from "@/components/common/unavailable";
-import { Card } from "@/components/settings/card";
+import { Block } from "@/components/settings/card";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { toast } from "@/toasts";
 
 // Installing the Chrome extension, whose side panel shows whether the LinkedIn profile open in
 // Chrome is a lead. Chrome only lets other programs install extensions from its store, so the
 // app saves its bundled copy to Downloads and guides the user through "Load unpacked"; a later
-// download replaces those files, and Chrome's reload button picks them up.
+// download replaces those files, and Chrome's reload button picks them up. A block of the App
+// page's Connections group (settings.tsx).
+//
+//   Chrome extension
+//   Shows, beside any LinkedIn profile you open in Chrome, whether they are one of your leads, …
+//   Version 0.2.0, up to date in Chrome.
+//   (Download extension)
 export function ChromeExtension() {
 	const [versions] = useCommand(api.extensionVersions);
 	const [folder, setFolder] = useState<string | null>(null);
@@ -24,8 +30,8 @@ export function ChromeExtension() {
 	}
 
 	return (
-		<Card
-			title="Chrome extension"
+		<Block
+			label="Chrome extension"
 			help="Shows, beside any LinkedIn profile you open in Chrome, whether they are one of your leads, and adds them in a click."
 		>
 			<Installed versions={versions} />
@@ -33,7 +39,7 @@ export function ChromeExtension() {
 				Download extension
 			</Button>
 			<Steps folder={folder} />
-		</Card>
+		</Block>
 	);
 }
 

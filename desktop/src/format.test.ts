@@ -1,6 +1,32 @@
 import { describe, expect, it } from "vitest";
 
-import { ahead, calendarDay, dollars, fileSize, leadLabel, plural } from "@/format";
+import {
+	ahead,
+	bareUrl,
+	calendarDay,
+	dollars,
+	fileSize,
+	lasted,
+	leadLabel,
+	plural,
+} from "@/format";
+
+describe("lasted", () => {
+	it("says how long something took, to the minute", () => {
+		const minute = 60_000;
+		expect(lasted(0, 40_000)).toBe("under a minute");
+		expect(lasted(0, 4 * minute + 20_000)).toBe("4 min");
+		expect(lasted(0, 65 * minute)).toBe("1 h 5 min");
+		expect(lasted(0, 120 * minute)).toBe("2 h");
+	});
+});
+
+describe("bareUrl", () => {
+	it("drops an address's scheme, www. and closing slash", () => {
+		expect(bareUrl("https://www.linkedin.com/in/nada/")).toBe("linkedin.com/in/nada");
+		expect(bareUrl("http://acme.com/a")).toBe("acme.com/a");
+	});
+});
 
 const MINUTE = 60 * 1000;
 

@@ -645,6 +645,15 @@ fn fills_the_settings_not_set_yet(test: &Test) {
         (&own.body["model"], &own.body["publoraPlatform"]),
         (&json!("claude-opus-5-5"), &json!("linkedin-jane"))
     );
+    let strategy = test.by(&jane).get(&format!("/v1/orgs/{org}/me/strategy"));
+    assert_eq!(
+        (
+            &strategy.body["strategy"]["instructions"],
+            &strategy.body["version"]["number"]
+        ),
+        (&json!("Write as me."), &json!(1)),
+        "the instructions, the first version of the strategy"
+    );
 
     let second = fill("Jane's PC");
     assert_eq!(

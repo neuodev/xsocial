@@ -1,4 +1,12 @@
-import { AgentIcon, IconButton, REACTION_LOOKS, revisionDraft, useAgent } from "@xsocial/ui";
+import {
+	AgentIcon,
+	Button,
+	IconButton,
+	REACTION_LOOKS,
+	revisionDraft,
+	Tooltip,
+	useAgent,
+} from "@xsocial/ui";
 import { CalendarClock, Repeat2, Send } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
@@ -29,15 +37,18 @@ const ICON = "size-4";
 //
 // Nothing is written on the proposal: it stays what Xsocial proposed, and what goes out is a
 // schedule of its own (Schedules). The composer starts from the suggestion (engage.ts). `more`
-// ends the buttons' line, at its far side: the review puts Settle there.
+// ends the buttons' line, at its far side: the review puts Settle there. `pinned` keeps the
+// buttons' line at the foot of what scrolls (the inbox's activity open), so it is always at hand.
 export function Composer({
 	proposal,
 	activity,
 	more,
+	pinned = false,
 }: {
 	proposal: Proposal;
 	activity: Activity;
 	more?: ReactNode;
+	pinned?: boolean;
 }) {
 	const [draft, setDraft] = useState<Draft>(() => suggested(proposal));
 	const [selected, setSelected] = useState(() => proposal.choices.find((choice) => choice.pick));
@@ -57,7 +68,7 @@ export function Composer({
 				text={draft.comment}
 				onText={(comment) => setDraft({ ...draft, comment })}
 			/>
-			<Actions proposal={proposal} activity={activity} draft={draft} more={more} />
+			<Actions proposal={proposal} activity={activity} draft={draft} more={more} pinned={pinned} />
 		</div>
 	);
 }
@@ -173,17 +184,23 @@ function Editor({
 
 // Schedule paces the engagement in the queue, each part 10 to 20 minutes after the one before,
 // from 9am to 9pm; Post now sends it at once. Revise opens the agent, its draft naming this
-// suggestion. The buttons hold still while it goes, and ask for something to send first.
+// suggestion. Schedule, the primary action, is the one labelled, the primary pill, spinning as it
+// goes; the rest are icons, named in their tooltips. They hold still while it goes, and ask for
+// something to send first.
+//
+//   (🗓 Schedule) (➤) (✨)                                    ⋯
 function Actions({
 	proposal,
 	activity,
 	draft,
 	more,
+	pinned,
 }: {
 	proposal: Proposal;
 	activity: Activity;
 	draft: Draft;
 	more: ReactNode;
+	pinned: boolean;
 }) {
 	const ask = useAgent();
 	const [busy, setBusy] = useState(false);
@@ -195,15 +212,21 @@ function Actions({
 		setBusy(false);
 	}
 	return (
-		<div className="flex flex-wrap items-center gap-2">
-			<IconButton
+		<div className={`flex flex-wrap items-center gap-2 ${actionsPlace(pinned)}`}>
+			<Tooltip
 				label="Schedule"
 				hint="Queues it to go out later, each part 10 to 20 minutes after the one before, between 9am and 9pm."
-				icon={<CalendarClock className={ICON} aria-hidden="true" />}
-				tone="primary"
-				disabled={blocked}
-				onClick={() => schedule(false)}
-			/>
+			>
+				<Button
+					variant="primary"
+					icon={<CalendarClock aria-hidden="true" />}
+					busy={busy}
+					disabled={blocked}
+					onClick={() => schedule(false)}
+				>
+					Schedule
+				</Button>
+			</Tooltip>
 			<IconButton
 				label="Post now"
 				hint="Sends it on LinkedIn at once, skipping the queue and the hours."
@@ -222,6 +245,13 @@ function Actions({
 			<div className="ms-auto empty:hidden">{more}</div>
 		</div>
 	);
+}
+
+// Where the buttons' line sits: pinned to the foot of what scrolls, over a hairline, as wide as
+// the inbox's page (its 2rem sides); else in the flow.
+function actionsPlace(pinned: boolean): string {
+	if (!pinned) return "";
+	return "sticky bottom-0 -mx-8 border-hairline border-t bg-canvas-elevated px-8 py-3";
 }
 
 // What Revise with Xsocial opens the agent with: the line naming what to revise (`revisionDraft`),

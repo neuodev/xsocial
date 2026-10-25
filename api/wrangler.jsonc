@@ -19,8 +19,12 @@
 	// the ahmedghait.com zone of this account.
 	"routes": [{ "pattern": "api.xsocial.ahmedghait.com", "custom_domain": true }],
 	// Where `pnpm api dev` serves it, which the dev desktop app talks to (its channel.rs,
-	// `api_url`). The tests pick a free port of their own.
-	"dev": { "ip": "127.0.0.1", "port": 8787 },
+	// `api_url`), and its inspector: off wrangler's defaults (8787, 9229), which other projects
+	// running beside this one take. The tests pick free ports of their own. `host` is the host
+	// the Worker sees requests come to, which wrangler would otherwise make the route's above:
+	// `localhost`, so a local API knows it is one and lets an org develop with the mocked Publora
+	// (src/mock.rs, `allowed_at`), which the deployed one, at its own domain, refuses.
+	"dev": { "ip": "127.0.0.1", "port": 8797, "inspector_port": 9239, "host": "localhost" },
 	"build": {
 		// package.json's `build`, which runs worker-build from .tools/, where `pnpm install`
 		// installed it at the version pinned in Cargo.toml (tools.sh).

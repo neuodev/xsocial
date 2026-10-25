@@ -3,21 +3,25 @@ import { Button } from "@xsocial/ui";
 import { type AccountStanding, api, attempt } from "@/api";
 import { ChangePassword } from "@/components/account/password";
 import { Sessions } from "@/components/account/sessions";
-import { Card } from "@/components/settings/card";
+import { Group, Row } from "@/components/settings/card";
 
-// The user's account with Xsocial's server, Settings' first tab: who they are, changing the
-// password (password.tsx), signing out, and the devices they are signed in on. Signing in
-// happens before the app opens (app.tsx, `Door`), so the user is always signed in here, but the
-// server may be out of reach (`unreachable`): then why, with Try again and Sign out.
+// The user's account with Xsocial's server, Settings' first page: who they are, changing the
+// password (password.tsx), signing out, and the devices they are signed in on (sessions.tsx).
+// Signing in happens before the app opens (app.tsx, `Door`), so the user is always signed in
+// here, but the server may be out of reach (`unreachable`): then why, with Try again and Sign out.
+//
+//   You
+//   ┌──────────────────────────────────────────────────────────┐
+//   │ Email                                      jane@acme.com │
+//   ├──────────────────────────────────────────────────────────┤
+//   │ Password                               (Change password) │
+//   │ Changing it signs your other devices out.                │
+//   ├──────────────────────────────────────────────────────────┤
+//   │ Sign out                                       (Sign out) │
+//   └──────────────────────────────────────────────────────────┘
+//   Signed in on
+//   ┌ …devices… ┐
 export function Account({ account, onRetry }: { account: AccountStanding; onRetry: () => void }) {
-	return (
-		<Card title="Account" help="Your Xsocial account, which your org knows you by.">
-			<AccountBody account={account} onRetry={onRetry} />
-		</Card>
-	);
-}
-
-function AccountBody({ account, onRetry }: { account: AccountStanding; onRetry: () => void }) {
 	if (account.state === "signed-out") return null;
 	if (account.state === "unreachable") {
 		return <OutOfReach reason={account.reason} onRetry={onRetry} />;
@@ -32,28 +36,38 @@ function AccountBody({ account, onRetry }: { account: AccountStanding; onRetry: 
 
 // The server could not be reached (offline, or not running in development): why, and a way to
 // try again. The app works on meanwhile; signing out still signs this device out.
+//
+//   You
+//   ┌──────────────────────────────────────────────────────────┐
+//   │ Out of reach                     (Try again) (Sign out)  │
+//   │ The server could not be reached.                          │
+//   └──────────────────────────────────────────────────────────┘
 function OutOfReach({ reason, onRetry }: { reason: string; onRetry: () => void }) {
 	return (
-		<div className="flex items-center gap-3">
-			<p className="flex-1 text-body-md text-body">{reason}</p>
-			<Button variant="ghost" onClick={onRetry}>
-				Try again
-			</Button>
-			<SignOut />
-		</div>
+		<Group title="You" help="Your Xsocial account, which your org knows you by.">
+			<Row label="Out of reach" help={reason}>
+				<Button variant="ghost" onClick={onRetry}>
+					Try again
+				</Button>
+				<SignOut />
+			</Row>
+		</Group>
 	);
 }
 
-//   Signed in as jane@acme.com                 (Change password) (Sign out)
 function SignedIn({ email }: { email: string }) {
 	return (
-		<div className="flex items-center gap-3">
-			<p className="min-w-0 flex-1 truncate text-body-md text-body">
-				Signed in as <span className="text-ink">{email}</span>
-			</p>
-			<ChangePassword />
-			<SignOut />
-		</div>
+		<Group title="You" help="Your Xsocial account, which your org knows you by.">
+			<Row label="Email">
+				<span className="max-w-64 truncate text-body-md text-body">{email}</span>
+			</Row>
+			<Row label="Password" help="Changing it signs your other devices out.">
+				<ChangePassword />
+			</Row>
+			<Row label="Sign out" help="Signs this computer out of Xsocial.">
+				<SignOut />
+			</Row>
+		</Group>
 	);
 }
 

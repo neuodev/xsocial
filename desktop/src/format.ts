@@ -39,6 +39,40 @@ const dayFormat = new Intl.DateTimeFormat(undefined, {
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const shortDateFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 
+// An address without its scheme, "www." and closing slash, as a list shows it in grey.
+//
+// | url                                     | bare                    |
+// | --------------------------------------- | ----------------------- |
+// | https://www.linkedin.com/in/nada/       | linkedin.com/in/nada    |
+// | http://acme.com/a                       | acme.com/a              |
+export function bareUrl(url: string): string {
+	return url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+}
+
+// How long something took, from `from` to `to`, in milliseconds, rounded to the minute; under a
+// minute as such.
+//
+// | took         | lasted         |
+// | ------------ | -------------- |
+// | 40 seconds   | under a minute |
+// | 4 min 20 s   | 4 min          |
+// | 65 minutes   | 1 h 5 min      |
+// | 2 hours      | 2 h            |
+export function lasted(from: number, to: number): string {
+	const minutes = Math.floor((to - from) / 60_000);
+	if (minutes < 1) return "under a minute";
+	if (minutes < 60) return `${minutes} min`;
+	const hours = Math.floor(minutes / 60);
+	const rest = minutes % 60;
+	if (rest === 0) return `${hours} h`;
+	return `${hours} h ${rest} min`;
+}
+
+// A moment's day, short, as a list's last column shows it: "Oct 11".
+export function shortDate(ms: number): string {
+	return shortDateFormat.format(ms);
+}
+
 // A local calendar date as the native side writes it, "2026-10-11", read short: "Oct 11". Read
 // as local midnight, not UTC, so it never shows as the day before west of Greenwich. Anything
 // else stays as it is.
@@ -54,6 +88,17 @@ const countFormat = new Intl.NumberFormat();
 // A count with its thousands grouped: 1240 -> "1,240".
 export function count(value: number): string {
 	return countFormat.format(value);
+}
+
+const compactFormat = new Intl.NumberFormat(undefined, {
+	notation: "compact",
+	maximumFractionDigits: 1,
+});
+
+// A count short enough for a row, Linear's: 36 -> "36", 1240 -> "1.2K", 45230 -> "45.2K",
+// 2100000 -> "2.1M".
+export function compact(value: number): string {
+	return compactFormat.format(value);
 }
 
 // US dollars to the cent: 2.481 -> "$2.48", 0 -> "$0.00".

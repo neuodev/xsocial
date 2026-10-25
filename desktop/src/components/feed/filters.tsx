@@ -1,4 +1,6 @@
-import { ImportanceTabs, Pill, Select } from "@xsocial/ui";
+import { IMPORTANCES } from "@xsocial/common";
+import { Chip, ImportanceTabs, Select } from "@xsocial/ui";
+import { z } from "zod";
 
 import {
 	api,
@@ -9,6 +11,7 @@ import {
 	type Lead,
 	type Status,
 } from "@/api";
+import type { ActivityPage } from "@/components/navigation";
 import { leadLabel } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 
@@ -31,8 +34,45 @@ export type Narrowed = {
 	snoozed: boolean;
 };
 
+// What the screen keeps of how it is narrowed, apart from its page (To review, Writing, Feed:
+// the sidebar's, navigation.ts): the feed's kind (All, Posts, Comments), the leads, the level,
+// and whether To review's Snoozed is open. Remembered across launches (hooks/remembered.ts).
+export type Kept = Omit<Narrowed, "view"> & { feed: FeedView };
+
+// The feed's views: every kind, or one.
+type FeedView = Exclude<View, "review" | "writing">;
+
+export const KeptSchema: z.ZodType<Kept> = z.strictObject({
+	feed: z.enum(["all", ...KINDS]),
+	leadIds: z.array(z.string()),
+	importance: z.enum(IMPORTANCES).nullable(),
+	snoozed: z.boolean(),
+});
+
+// What the screen opens on the first time: the feed's every kind, every lead and level.
+export const FIRST_KEPT: Kept = { feed: "all", leadIds: [], importance: null, snoozed: false };
+
+// What the screen shows of `page`, narrowed as kept: the feed in its kind.
+//
+// | page    | kept feed | view     |
+// | ------- | --------- | -------- |
+// | review  | post      | review   |
+// | feed    | post      | post     |
+export function narrowedOf(page: ActivityPage, kept: Kept): Narrowed {
+	const { feed, ...rest } = kept;
+	if (page === "feed") return { ...rest, view: feed };
+	return { ...rest, view: page };
+}
+
+// What to keep of `narrowed`: its feed's kind when it shows the feed, else the one kept before.
+export function keptOf(narrowed: Narrowed, before: Kept): Kept {
+	const { view, ...rest } = narrowed;
+	if (isFeed(view)) return { ...rest, feed: view };
+	return { ...rest, feed: before.feed };
+}
+
 // Whether a view is the feed, which a lead can narrow; To review and Writing list everything.
-function isFeed(view: View): boolean {
+function isFeed(view: View): view is FeedView {
 	return view !== "review" && view !== "writing";
 }
 
@@ -42,13 +82,13 @@ export function feedKind(view: Exclude<View, "review" | "writing">): Kind | null
 	return view;
 }
 
-// Two rows: the view's pills (To review, Writing, All, Posts, Comments), To review and Writing
-// with how many they hold; then the importance sub-tabs of the view open (Levels), and on their
-// right, for the feed, a select narrowing it to some leads. Picking another view or other leads
-// opens All again. Under Writing the second row has neither, so it is hidden, gap and all.
+// The page's filters (To review, Writing and Feed are the sidebar's pages), as one row of
+// Linear's chips: for the feed, its kinds (All, Posts, Comments) and a hairline; the importance
+// sub-tabs of the page open (Levels); and at the right, for the feed, a select narrowing it to
+// some leads. Picking another kind or other leads opens All again. Writing has none, so the
+// filters are hidden, row and all.
 //
-//   (To review 1,473) (Writing 103) (All) (Posts) (Comments)
-//   (All 2,167) (High 64) (Medium 917) (Low 1,186)                       [Every lead ▾]
+//   All  Posts  Comments │ All 2,167  High 64  Medium 917  Low 1,186         [Every lead ▾]
 export function Filters({
 	narrowed,
 	onNarrow,
@@ -60,61 +100,46 @@ export function Filters({
 	leads: Loaded<Lead[]>;
 	status: Loaded<Status>;
 }) {
-	const counts = countsOf(status);
 	const { view, leadIds } = narrowed;
 	const onView = (next: View) =>
 		onNarrow({ view: next, leadIds, importance: null, snoozed: false });
 	return (
-		<div className="flex flex-col gap-2">
-			<div className="flex flex-wrap items-center gap-2">
-				<Pill
-					label="To review"
-					active={view === "review"}
-					count={counts?.review}
-					onClick={() => onView("review")}
-				/>
-				<Pill
-					label="Writing"
-					active={view === "writing"}
-					count={counts?.writing}
-					onClick={() => onView("writing")}
-				/>
-				<Pill label="All" active={view === "all"} onClick={() => onView("all")} />
-				{KINDS.map((item) => (
-					<Pill
-						key={item}
-						label={KIND_LABELS[item]}
-						active={view === item}
-						onClick={() => onView(item)}
-					/>
-				))}
-			</div>
-			<div className="flex flex-wrap items-center gap-2 empty:hidden">
-				<Levels
-					narrowed={narrowed}
-					onImportance={(importance) => onNarrow({ ...narrowed, importance, snoozed: false })}
-					onSnoozed={() => onNarrow({ ...narrowed, importance: null, snoozed: true })}
-					status={status}
-				/>
-				<LeadSelect
-					view={view}
-					leadIds={leadIds}
-					onLeads={(next) => onNarrow({ view, leadIds: next, importance: null, snoozed: false })}
-					leads={leads}
-				/>
-			</div>
+		<div className="flex flex-wrap items-center gap-1 empty:hidden">
+			<Kinds view={view} onView={onView} />
+			<Levels
+				narrowed={narrowed}
+				onImportance={(importance) => onNarrow({ ...narrowed, importance, snoozed: false })}
+				onSnoozed={() => onNarrow({ ...narrowed, importance: null, snoozed: true })}
+				status={status}
+			/>
+			<LeadSelect
+				view={view}
+				leadIds={leadIds}
+				onLeads={(next) => onNarrow({ view, leadIds: next, importance: null, snoozed: false })}
+				leads={leads}
+			/>
 		</div>
 	);
 }
 
-// How many activities wait for review, and how many suggestions are being written or failed to
-// be; none while the app's status loads.
-//
-//   { toReview: { total: 4, … }, writing: 1, failedWriting: 2 } → { review: 4, writing: 3 }
-function countsOf(status: Loaded<Status>): { review: number; writing: number } | null {
-	if (status.state !== "ready") return null;
-	const { toReview, writing, failedWriting } = status.data;
-	return { review: toReview.total, writing: writing + failedWriting };
+// The feed's kinds, one chosen, then a hairline before the levels: All  Posts  Comments │;
+// nothing on To review or Writing.
+function Kinds({ view, onView }: { view: View; onView: (view: View) => void }) {
+	if (!isFeed(view)) return null;
+	return (
+		<>
+			<Chip label="All" active={view === "all"} onClick={() => onView("all")} />
+			{KINDS.map((item) => (
+				<Chip
+					key={item}
+					label={KIND_LABELS[item]}
+					active={view === item}
+					onClick={() => onView(item)}
+				/>
+			))}
+			<span aria-hidden="true" className="mx-1.5 h-4 w-px bg-hairline" />
+		</>
+	);
 }
 
 // The importance sub-tabs of the view open, with their counts: To review's from the app's
@@ -141,6 +166,7 @@ function Levels({
 				counts={reviewCounts(status)}
 				onChange={onImportance}
 				snoozed={{ count: snoozedCount(status), open: snoozed, onOpen: onSnoozed }}
+				look="chips"
 			/>
 		);
 	}
@@ -184,7 +210,12 @@ function FeedLevels({
 		JSON.stringify({ kind, leadIds }),
 	);
 	return (
-		<ImportanceTabs importance={importance} counts={readyCounts(counts)} onChange={onImportance} />
+		<ImportanceTabs
+			importance={importance}
+			counts={readyCounts(counts)}
+			onChange={onImportance}
+			look="chips"
+		/>
 	);
 }
 

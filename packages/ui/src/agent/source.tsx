@@ -1,4 +1,12 @@
-import { type Chat, type ChatView, type Message, safeAsync } from "@xsocial/common";
+import {
+	type Attachment,
+	type Chat,
+	type ChatView,
+	type Message,
+	type MessageImage,
+	type Referable,
+	safeAsync,
+} from "@xsocial/common";
 import {
 	type ComponentType,
 	createContext,
@@ -9,7 +17,12 @@ import {
 	useState,
 } from "react";
 
+import type { FileToSend } from "@/agent/files";
 import { useLatest } from "@/latest";
+
+// An idea or a post a message references, as the app reads it when the message is sent and
+// keeps its snapshot (`Attachment`) with it (`AttachmentRef` in packages/core/src/messages.rs).
+export type AttachmentRef = { kind: "idea" | "publication"; id: string };
 
 // Where the agent's UI gets its chats, and what it does with what goes wrong: the one thing that
 // differs between the desktop window (its commands, its `monitor-changed` event, its toasts) and
@@ -21,16 +34,29 @@ export type AgentSource = {
 	startChat: () => Promise<Chat>;
 	// A chat with its messages; null for an unknown id (deleted, perhaps from the other app).
 	chat: (id: string) => Promise<ChatView | null>;
-	// Writes in a chat, with the names of the mentions the user attached (`useMentions`), for the
-	// source to send what they refer to: ["page"] sends the page beside the extension's panel. The
-	// agent's answer arrives later, which `onChange` tells of.
+	// Writes in a chat, its references as markers in its text (reference.ts), with the names of
+	// the mentions among them (`useMentions`), for the source to send what they refer to:
+	// ["page"] sends the page beside the extension's panel; and the images the user attached,
+	// shrunk to send (images.ts), which the agent sees. The agent's answer arrives later, which
+	// `onChange` tells of.
 	sendMessage: (message: {
 		chatId: string;
 		text: string;
 		proposalId: string | null;
+		// The ideas and posts it references, which the app reads and keeps with it as they stand.
+		attachments: AttachmentRef[];
 		mentions: string[];
+		images: MessageImage[];
+		// The files sent with it (any but images), in the order its text names them
+		// (`@[Q3 deck.pdf](file:0)`, files.ts), which the app keeps with it for the agent to read.
+		files: FileToSend[];
 	}) => Promise<Message>;
+	// An image sent with a message, by the id its message lists: its type and bytes, to show it.
+	messageImage: (id: string) => Promise<MessageImage>;
 	deleteChat: (id: string) => Promise<boolean>;
+	// What "@" offers in the message box for what was typed after it: the org's ideas and posts
+	// holding its words, at most 5 of each, ideas first.
+	searchReferences: (query: string) => Promise<Referable[]>;
 	// Opens a link from an answer in the browser.
 	openLink: (url: string) => Promise<void>;
 	// Calls `listener` whenever the chats may have changed (an answer arriving, a tool the agent
@@ -41,6 +67,13 @@ export type AgentSource = {
 	report: (error: string) => void;
 	// A proposal a message carries, as its card in the app it is shown in.
 	Proposal: ComponentType<{ proposalId: string }>;
+	// Opens what a message references or a tool made (a post, an idea) where the app shows it: the
+	// window's Content, on its draft's page or its idea's peek. Null where the app can't (the
+	// extension's panel), whose cards then only show it.
+	open: ((attachment: Attachment) => void) | null;
+	// The app's own buttons on an open chat, in the agent's header before its own: the window's
+	// Raw messages (with its advanced setting on); the extension's panel adds none.
+	ChatActions: ComponentType<{ chatId: string }>;
 	// A hook: what the user can attach to a message by typing "@" and picking it (mentions.ts),
 	// kept current as what they refer to changes. The extension's panel offers "@page", the page
 	// open beside it, which it sends with the message; the window offers none.
