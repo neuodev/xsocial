@@ -65,21 +65,3 @@ function rankOf(place: Place, word: string): number {
 	if (title.includes(word)) return 1;
 	return 2;
 }
-
-// The most places the spotlight remembers as recent.
-export const MOST_RECENT = 5;
-
-// The recent places after opening `id`: it first, the others after it as they were, at most
-// MOST_RECENT.
-//
-//   ["leads", "content/ideas"], "content/refs"  → ["content/refs", "leads", "content/ideas"]
-//   ["leads", "content/ideas"], "content/ideas" → ["content/ideas", "leads"]
-export function recentAfter(recents: readonly string[], id: string): string[] {
-	return [id, ...recents.filter((each) => each !== id)].slice(0, MOST_RECENT);
-}
-
-// The places of the ids kept as recent, in their order; one no longer a place (a page since
-// removed) left out.
-export function recentPlaces(recents: readonly string[]): Place[] {
-	return recents.flatMap((id) => PLACES.filter((place) => place.id === id));
-}

@@ -32,7 +32,7 @@ import { AdvancedContext } from "@/hooks/advanced";
 import { useAgentState } from "@/hooks/agent";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useRemembered } from "@/hooks/remembered";
-import { ShowingContext, type Shown, useShowRequests } from "@/showing";
+import { ShowingContext, type Shown, useShowRequests, whereShown } from "@/showing";
 
 // The window: the app itself once the user may use it, or what they must do first (`Door`), with
 // the toasts over either. The account loads quietly, and again with every change: signing in or
@@ -118,12 +118,13 @@ function Workspace({
 	// Where the agent opens: docked in `slot`, the window's column at its right, `width` wide.
 	const width = useDockWidth();
 	const [slot, setSlot] = useState<HTMLElement | null>(null);
-	// A post or an idea to show (its card pressed in the agent's chat), held until its page in
-	// Content takes it (showing.ts).
+	// A post, an idea or a lead to show (its card pressed in the agent's chat, found in the
+	// spotlight), held until its page takes it (showing.ts).
 	const [shown, setShown] = useState<Shown | null>(null);
 	const taken = useCallback(() => setShown(null), []);
 	useShowRequests((request) => {
-		go("content", request.page);
+		const place = whereShown(request.page);
+		go(place.screen, place.page);
 		setShown(request);
 	});
 

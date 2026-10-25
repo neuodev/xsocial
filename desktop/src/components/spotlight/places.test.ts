@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-	found,
-	MOST_RECENT,
-	PLACES,
-	recentAfter,
-	recentPlaces,
-} from "@/components/spotlight/places";
+import { found, PLACES } from "@/components/spotlight/places";
 
 const ids = (typed: string) => found(PLACES, typed).map((place) => place.id);
 
@@ -39,27 +33,5 @@ describe("found", () => {
 		expect(content.at(0)).toBe("content");
 		expect(content).toContain("content/refs");
 		expect(ids("pub").slice(0, 2)).toEqual(["schedules/published", "content/published"]);
-	});
-});
-
-describe("recents", () => {
-	it("puts the place opened first, once, keeping the most recent", () => {
-		expect(recentAfter(["leads", "content/ideas"], "content/refs")).toEqual([
-			"content/refs",
-			"leads",
-			"content/ideas",
-		]);
-		expect(recentAfter(["leads", "content/ideas"], "content/ideas")).toEqual([
-			"content/ideas",
-			"leads",
-		]);
-		const full = ["a", "b", "c", "d", "e"];
-		expect(recentAfter(full, "leads")).toHaveLength(MOST_RECENT);
-	});
-
-	it("reads the places of ids kept, leaving out one no longer a place", () => {
-		expect(recentPlaces(["leads", "content/drafts-old"]).map((place) => place.id)).toEqual([
-			"leads",
-		]);
 	});
 });

@@ -139,7 +139,7 @@ function Body({
 
 	return (
 		<>
-			<label className="flex h-14 shrink-0 items-center gap-3 border-hairline border-b px-5">
+			<label className="flex h-12 shrink-0 items-center gap-3 border-hairline border-b px-5">
 				<Search aria-hidden="true" className="size-5 shrink-0 text-mute" />
 				<input
 					ref={input}
@@ -190,7 +190,8 @@ export function stepped(at: number, count: number, step: number): number {
 	return (((at + step) % count) + count) % count;
 }
 
-// What it offers, by group, scrolling past its height; or why there is nothing.
+// What it offers, by group, at most 22rem tall (about eight 36px rows with their groups' names;
+// half the window, when that is less), scrolling past it; or why there is nothing.
 function Offered({
 	list,
 	sections,
@@ -217,7 +218,7 @@ function Offered({
 		);
 	}
 	return (
-		<div id={list} role="listbox" className="min-h-0 flex-1 overflow-y-auto p-2">
+		<div id={list} role="listbox" className="max-h-[min(22rem,50vh)] min-h-0 overflow-y-auto p-2">
 			{shown.map((section) => (
 				<Section
 					key={section.title}
@@ -294,7 +295,7 @@ function Row({
 			onPointerMove={onHighlight}
 			onClick={onPick}
 			onKeyDown={() => {}}
-			className={`flex h-10 shrink-0 cursor-pointer items-center gap-3 rounded-sm px-3 text-mute ${fill}`}
+			className={`flex h-9 shrink-0 cursor-pointer items-center gap-3 rounded-sm px-3 text-mute ${fill}`}
 		>
 			<span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center">
 				{item.icon}
