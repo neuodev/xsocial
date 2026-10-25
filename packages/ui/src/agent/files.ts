@@ -53,6 +53,17 @@ export function sendingFiles(
 	return { text: sent.join(""), files: placed.map((file) => file.sent) };
 }
 
+// The file a sent message's chip names, by its place among the message's files; null for a chip
+// of anything else, or of a place it has no file at.
+//
+//   file:1, files [deck, notes] → notes; file:7 → null; idea:i1 → null
+export function sentFileOf<File>(reference: Reference, files: File[]): File | null {
+	if (reference.kind !== "file" || !/^\d+$/.test(reference.id)) return null;
+	const file = files.at(Number(reference.id));
+	if (file === undefined) return null;
+	return file;
+}
+
 // Whether a part of the text is the chip of the file `id`.
 function namesFile(part: Part, id: string): boolean {
 	return part.type === "reference" && part.reference.kind === "file" && part.reference.id === id;

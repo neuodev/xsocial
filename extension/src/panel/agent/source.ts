@@ -90,6 +90,7 @@ export const SOURCE: AgentSource = {
 	deleteChat: async (chatId) => (await app()).deleteChat(chatId),
 	searchReferences: async (search) => (await app()).searchReferences(search),
 	openLink,
+	openFile: async (file) => (await app()).openMessageFile(file),
 	onChange: (listener) => {
 		const timer = setInterval(listener, REFRESH_EVERY);
 		return () => clearInterval(timer);

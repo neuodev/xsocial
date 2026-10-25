@@ -65,6 +65,10 @@ export type AgentSource = {
 	}) => Promise<ReferencePage>;
 	// Opens a link from an answer in the browser.
 	openLink: (url: string) => Promise<void>;
+	// Opens a file sent with a message of the chat (by its id, from the message's `files`) in the
+	// system's own app for it, on this computer; the app keeps it there first when it was sent
+	// from another.
+	openFile: (file: { chatId: string; fileId: string }) => Promise<void>;
 	// Calls `listener` whenever the chats may have changed (an answer arriving, a tool the agent
 	// called changing something); returns the function that stops it.
 	onChange: (listener: () => void) => () => void;

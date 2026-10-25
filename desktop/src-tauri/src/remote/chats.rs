@@ -143,4 +143,10 @@ impl Remote {
     pub async fn image(&self, id: &str) -> Result<Option<Image>, Error> {
         self.maybe(&format!("/images/{}", segment(id))).await
     }
+
+    /// A file sent with one of the member's messages: its name, type and bytes in base64, as it
+    /// was sent; `None` for none.
+    pub async fn message_file(&self, id: &str) -> Result<Option<FileToSend>, Error> {
+        self.maybe(&format!("/message-files/{}", segment(id))).await
+    }
 }

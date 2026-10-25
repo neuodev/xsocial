@@ -40,8 +40,9 @@ function sourceOf(refuse: boolean): { source: AgentSource; calls: string[] } {
 			calls.push(`deleteChat ${id}`);
 			return true;
 		},
-		searchReferences: async () => [],
+		searchReferences: async () => ({ found: [], next: null }),
 		openLink: async () => undefined,
+		openFile: async () => undefined,
 		onChange: () => () => undefined,
 		report: () => undefined,
 		Proposal: () => null,

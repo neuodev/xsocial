@@ -185,6 +185,8 @@ const REVIEW_PAGE = 20;
 const ChatsSchema = z.strictObject({ chats: z.array(ChatSchema) });
 const OpenedSchema = z.strictObject({ chat: ChatViewSchema.nullable() });
 const DeletedSchema = z.strictObject({ deleted: z.boolean() });
+// What a tool that only acts answers: what it did, "Opened.".
+const DoneSchema = z.strictObject({ message: z.string() });
 
 // JSON-RPC and MCP envelopes, reduced to the fields used here. `z.object`, not strict: the
 // protocol allows fields this client does not use (`_meta`, annotations), and a strict schema
@@ -318,6 +320,9 @@ export type Desktop = {
 	// 1 MB Chrome takes from the app in one message, as the app keeps each under 700 KB.
 	messageImage: (imageId: string) => Promise<MessageImage>;
 	deleteChat: (chatId: string) => Promise<boolean>;
+	// Opens a file sent with a message of the chat in the system's own app for it, on this
+	// computer.
+	openMessageFile: (file: { chatId: string; fileId: string }) => Promise<void>;
 	// What "@" offers in the message box for what was typed after it: what holds its words, of
 	// `kind` only, a page from `from`, or of every kind for null, as one page.
 	searchReferences: (search: {
@@ -439,6 +444,9 @@ export function connect(): Desktop {
 			MessageImageSchema.parse(await call("get_message_image", { imageId })),
 		deleteChat: async (chatId) =>
 			DeletedSchema.parse(await call("delete_chat", { chatId })).deleted,
+		openMessageFile: async (file) => {
+			DoneSchema.parse(await call("open_message_file", file));
+		},
 		searchReferences: async (search) =>
 			ReferencePageSchema.parse(await call("search_references", search)),
 	};

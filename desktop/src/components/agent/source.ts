@@ -25,6 +25,9 @@ export const SOURCE: AgentSource = {
 	openLink: async (url) => {
 		await api.openLink(url);
 	},
+	openFile: async (file) => {
+		await api.openMessageFile(file);
+	},
 	onChange: (listener) => {
 		const unlisten = listen(CHANGED, () => listener());
 		return () => {

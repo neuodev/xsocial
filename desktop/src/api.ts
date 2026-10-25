@@ -1778,6 +1778,9 @@ export const api = {
 	}) => call(MessageSchema, "send_message", message),
 	// An image sent with a message, by the id its message lists, for the chat to show.
 	messageImage: (id: string) => call(MessageImageSchema, "message_image", { id }),
+	// Opens a file sent with a message of the chat in the system's own app for it.
+	openMessageFile: (file: { chatId: string; fileId: string }) =>
+		call(z.null(), "open_message_file", file),
 	deleteChat: (id: string) => call(z.boolean(), "delete_chat", { id }),
 	// What "@" offers in the message box for what was typed after it: what holds its words, of
 	// `kind` only, a page from `from`, or of every kind for null, as one page

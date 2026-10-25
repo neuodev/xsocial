@@ -185,6 +185,17 @@ pub async fn delete_chat(state: State<'_, Arc<AppState>>, id: String) -> Result<
     state.delete_chat(&id).await
 }
 
+/// Opens a file sent with a message of the chat `chat_id` in the system's own app for it
+/// (state.rs, `open_message_file`).
+#[tauri::command]
+pub async fn open_message_file(
+    state: State<'_, Arc<AppState>>,
+    chat_id: String,
+    file_id: String,
+) -> Result<()> {
+    state.open_message_file(&chat_id, &file_id).await
+}
+
 /// What "@" offers in the message box for `query`: what holds its words, of `kind` only, a page
 /// from `from` (the page before's `next`), or of every kind for none, as one page
 /// (state/references.rs).

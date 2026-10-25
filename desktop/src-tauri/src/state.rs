@@ -51,7 +51,7 @@ use crate::models::engagements::{
 };
 use crate::models::leads::{Lead, Seen, canonical_url};
 use crate::remote::analytics::LeadDay;
-use crate::uploads::{self, FileToSend, Filed, Text};
+use crate::uploads::{self, FileToSend, Filed, SentFile, Text};
 // The entries of a pasted list of profiles, split as the API splits them (packages/core).
 use crate::models::images::Attached;
 use crate::models::links::Link;
@@ -2434,27 +2434,76 @@ impl AppState {
             .files
             .iter()
             .zip(bytes)
-            .map(|(file, bytes)| {
-                let path =
-                    uploads::path_of(self.knowledge.root(), chat_id, &message.id, &file.name);
-                let unkept = |error: std::io::Error| {
-                    Error(format!(
-                        "{} could not be kept for the agent: {error}",
-                        file.name
-                    ))
-                };
-                if let Some(folder) = path.parent() {
-                    std::fs::create_dir_all(folder).map_err(unkept)?;
-                }
-                std::fs::write(&path, &bytes).map_err(unkept)?;
-                let text = write_text(&file.name, &bytes, &path).map_err(unkept)?;
-                Ok(Filed {
-                    file: file.clone(),
-                    path,
-                    text,
-                })
-            })
+            .map(|(file, bytes)| self.keep_file(chat_id, &message.id, file, &bytes))
             .collect()
+    }
+
+    // Writes one file of the message `message_id` where Claude reads it, its text beside it for
+    // a Word, PowerPoint or Excel file (`write_text`): the file, where it went, and where its
+    // text is.
+    fn keep_file(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+        file: &SentFile,
+        bytes: &[u8],
+    ) -> Result<Filed, Error> {
+        let path = uploads::path_of(self.knowledge.root(), chat_id, message_id, &file.name);
+        let unkept = |error: std::io::Error| {
+            Error(format!(
+                "{} could not be kept for the agent: {error}",
+                file.name
+            ))
+        };
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder).map_err(unkept)?;
+        }
+        std::fs::write(&path, bytes).map_err(unkept)?;
+        let text = write_text(&file.name, bytes, &path).map_err(unkept)?;
+        Ok(Filed {
+            file: file.clone(),
+            path,
+            text,
+        })
+    }
+
+    /// Opens a file sent with a message of the chat `chat_id`, by its id as the message lists it,
+    /// in the system's own app for it (Preview, Word, Excel, …): the copy kept where Claude reads
+    /// it (uploads.rs, `path_of`), or, for one sent from another of the member's desktops, read
+    /// from the API and kept there first. The chat says which message has it, so no path comes
+    /// from the asker. Refused, saying so, for a file no message of the chat has.
+    pub async fn open_message_file(&self, chat_id: &str, file_id: &str) -> Result<(), Error> {
+        let remote = self.account.remote()?;
+        let shown = remote
+            .chat(chat_id)
+            .await?
+            .ok_or_else(|| Error("No chat of yours has that id.".to_string()))?;
+        let (message, file) = shown
+            .messages
+            .iter()
+            .find_map(|message| {
+                let file = message.files.iter().find(|file| file.id == file_id)?;
+                Some((message, file))
+            })
+            .ok_or_else(|| Error("No message of this chat has that file.".to_string()))?;
+
+        // Kept on this desktop already, or read from the API and kept now.
+        let kept = uploads::path_of(self.knowledge.root(), chat_id, &message.id, &file.name);
+        let path = if kept.exists() {
+            kept
+        } else {
+            let sent = remote
+                .message_file(file_id)
+                .await?
+                .ok_or_else(|| Error(format!("{} is no longer kept.", file.name)))?;
+            let bytes = uploads::decoded(std::slice::from_ref(&sent)).map_err(Error)?;
+            let first = bytes
+                .first()
+                .ok_or_else(|| Error(format!("{} came back empty.", file.name)))?;
+            self.keep_file(chat_id, &message.id, file, first)?.path
+        };
+        tauri_plugin_opener::open_path(&path, None::<&str>)
+            .map_err(|error| Error(format!("{} could not be opened: {error}", file.name)))
     }
 
     /// An image the user sent with a chat message, for the chat to show: its type and its bytes

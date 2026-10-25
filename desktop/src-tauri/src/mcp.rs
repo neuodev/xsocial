@@ -868,6 +868,15 @@ pub struct MessageImageArgs {
     pub image_id: String,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MessageFileArgs {
+    /// The chat the message is in.
+    pub chat_id: String,
+    /// The file's id, from its message's `files`.
+    pub file_id: String,
+}
+
 /// Which page of a list paged by cursor to return.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -2516,6 +2525,20 @@ impl Server {
     }
 
     #[tool(
+        description = "Opens a file the user sent with a chat message (by its id from the message's `files`) in their system's own app for it, on this computer: the copy kept here, or read again from the server when it was sent from another of their computers."
+    )]
+    async fn open_message_file(
+        &self,
+        Parameters(args): Parameters<MessageFileArgs>,
+    ) -> Result<Json<Done>, String> {
+        self.state
+            .open_message_file(&args.chat_id, &args.file_id)
+            .await
+            .map_err(message)?;
+        Ok(done("Opened."))
+    }
+
+    #[tool(
         description = "Writes in a chat, with the images the user sent, if any; the agent answers in the background, its tool calls and its answer arriving in get_chat as they come. Refused while it is still answering the message before, and for an image the agent cannot take."
     )]
     async fn send_message(
@@ -2815,12 +2838,13 @@ mod tests {
         (names, started)
     }
 
-    const CHAT_TOOLS: [&str; 7] = [
+    const CHAT_TOOLS: [&str; 8] = [
         "list_chats",
         "start_chat",
         "get_chat",
         "send_message",
         "get_message_image",
+        "open_message_file",
         "delete_chat",
         "search_references",
     ];
