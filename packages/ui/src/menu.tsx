@@ -101,10 +101,12 @@ const ALIGNS: Record<Look, "start" | "end"> = { pill: "end", row: "start" };
 const popup =
 	"flex flex-col rounded-md border border-hairline bg-canvas-elevated p-1 text-body-md text-ink shadow-[0_2px_2px_rgba(0,0,0,0.04),0_8px_16px_-4px_rgba(0,0,0,0.08)] outline-none";
 
-// The list's width: at least 12rem under a pill; a row's own width (Base UI's `--anchor-width`).
+// The list's width: at least 12rem under a pill; a row's own width (Base UI's `--anchor-width`),
+// and never under 12rem, so a row narrowed to its icon (the collapsed sidebar's org, 32px) opens
+// a list its names fit in, rather than one word a line.
 const POPUPS: Record<Look, string> = {
 	pill: "min-w-48",
-	row: "w-(--anchor-width)",
+	row: "w-(--anchor-width) min-w-48",
 };
 
 // A fixed first column for the check mark, so labels line up whether or not it shows.
