@@ -223,9 +223,25 @@ pub async fn setup() -> Setup {
     Setup { version, signed_in }
 }
 
+// A command that runs `claude`, the one way it is started. On Windows, a console program started
+// by a windowed app (ours: `windows_subsystem = "windows"` in main.rs) gets a console window of
+// its own, flashing up titled "claude" for every run; CREATE_NO_WINDOW starts it without one,
+// its output still piped to us. macOS and Linux open no window, so they need nothing.
+fn command(program: &Path) -> Command {
+    // Changed only on Windows, so elsewhere its `mut` goes unused.
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
 // What a quick `claude` command printed, or `None` when it could not run or failed.
 async fn run(program: &Path, args: &[&str]) -> Option<String> {
-    let output = Command::new(program)
+    let output = command(program)
         .args(args)
         .current_dir(std::env::temp_dir())
         .kill_on_drop(true)
@@ -633,7 +649,7 @@ async fn converse(
 // under that folder, which stays put between runs.
 async fn spawn(arguments: &[String], prompt: &str, workspace: &Path) -> Result<Child, Error> {
     let program = locate().ok_or(Error::NotInstalled)?;
-    let mut child = Command::new(program)
+    let mut child = command(&program)
         .args(arguments)
         .current_dir(workspace)
         .stdin(Stdio::piped())
