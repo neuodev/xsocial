@@ -11,6 +11,7 @@
 	},
 	"scripts": {
 		"build": "tsc && tsc-alias",
+		"dev": "concurrently --names tsc,alias \"tsc --watch --preserveWatchOutput\" \"tsc-alias --watch\"",
 		"typecheck": "tsc --noEmit",
 		"test": "vitest run"
 	},
@@ -39,6 +40,7 @@
 	},
 	"devDependencies": {
 		"@types/react": "19.3.0",
+		"concurrently": "10.0.6",
 		"react": "19.3.0",
 		"tsc-alias": "1.9.5",
 		"typescript": "7.0.2",
