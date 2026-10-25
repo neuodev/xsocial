@@ -275,6 +275,17 @@ fn queues_what_linkedin_limits_after_the_pause(test: &Test) {
     let key = "refuse-429";
     let (jane, org, post, comment) = set_up(test, key);
     let before = now();
+    let pace = || {
+        test.by(&jane)
+            .get(&format!("/v1/orgs/{org}/me/settings"))
+            .body["pace"]
+            .clone()
+    };
+    assert_eq!(
+        pace(),
+        json!({ "pausedUntil": null, "minGapMinutes": 10, "maxGapMinutes": 20,
+                "mostADay": null, "strikes": 0 })
+    );
     let replied = test.by(&jane).schedule(
         &org,
         &comment,
@@ -343,6 +354,22 @@ fn queues_what_linkedin_limits_after_the_pause(test: &Test) {
     // Only the one try reached Publora.
     thread::sleep(Duration::from_secs(2));
     assert_eq!(test.api.publora.sent_with(key).len(), 1);
+    // The pace the member is shown: paused two hours, gaps doubled, at most 3 a day (nothing
+    // went out in the 24 hours before, so the fewest a ceiling allows), one strike.
+    let learned = pace();
+    assert!(
+        learned["pausedUntil"].as_i64().unwrap() >= before + LIMITED_FOR * 1000,
+        "{learned}"
+    );
+    assert_eq!(
+        (
+            &learned["minGapMinutes"],
+            &learned["maxGapMinutes"],
+            &learned["mostADay"],
+            &learned["strikes"]
+        ),
+        (&json!(20), &json!(40), &json!(3), &json!(1))
+    );
 }
 
 /// The cron's backstop sets each waiting org's alarm again and sends nothing itself: a reply

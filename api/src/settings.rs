@@ -10,7 +10,7 @@
 //! PUT /v1/orgs/<org>/settings                  { "mockPublora": true }  develop with a pretend Publora (admins, a local API only)
 //! PUT /v1/orgs/<org>/secrets/apify-token       { "value": "apify_api_…" }               (admins)
 //! GET /v1/orgs/<org>/secrets/apify-token       the whole token, for a desktop to run a collection
-//! GET /v1/orgs/<org>/me/settings
+//! GET /v1/orgs/<org>/me/settings                 with their pace: { …, "pace": { "pausedUntil": null, … } }
 //! PUT /v1/orgs/<org>/me/settings               { "dailyLimit": 3, "timeZone": "Africa/Cairo" }
 //! ```
 //!
@@ -24,6 +24,7 @@
 use chrono_tz::Tz;
 use serde::{Deserialize, Deserializer, Serialize};
 use worker::{Request, Response};
+use xsocial_core::limits::PaceNow;
 use xsocial_core::settings::{
     Effort, ImportanceLevels, Model, check_apify_token, check_daily_limit, check_run_budget, hint,
 };
@@ -140,14 +141,17 @@ struct Hint {
 }
 
 /// A member's settings as their routes answer them: their instructions, kept in their strategy
-/// (src/strategy.rs), beside the rest. In JSON:
-/// `{ "instructions": "Write as me.", "model": "claude-sonnet-5-5", … }`.
+/// (src/strategy.rs), beside the rest, and their pace as it stands, learned from LinkedIn's
+/// limits (`xsocial_core::limits::PaceNow`; not a setting: the publisher keeps it). In JSON:
+/// `{ "instructions": "Write as me.", "model": "claude-sonnet-5-5", …, "pace": { "pausedUntil":
+/// null, "minGapMinutes": 10, … } }`.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct MemberView {
     instructions: Option<String>,
     #[serde(flatten)]
     settings: MemberSettings,
+    pace: PaceNow,
 }
 
 #[derive(Serialize)]
@@ -369,9 +373,11 @@ pub async fn member(
     let own: MemberStrategy = strategy::current(call, org, Whose::Member(&entered.user))
         .await?
         .strategy;
+    let pace = call.db.paces().get(org, &entered.user).await?;
     let view = MemberView {
         instructions: own.instructions,
         settings,
+        pace: pace.standing(call.now),
     };
     Ok(http::json(200, &view)?)
 }
@@ -446,9 +452,11 @@ pub async fn set_member(
         call.now,
     )?);
     call.db.batch(statements).await?;
+    let pace = call.db.paces().get(org, &entered.user).await?;
     let view = MemberView {
         instructions: own.instructions,
         settings,
+        pace: pace.standing(call.now),
     };
     Ok(http::json(200, &view)?)
 }

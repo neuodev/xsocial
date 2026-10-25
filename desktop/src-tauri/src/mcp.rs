@@ -1053,7 +1053,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Where the monitor stands: the run in progress, the latest runs, when the next scheduled run starts, the schedule, how many leads are monitored, whether an Apify token is saved (shown with its middle hidden) and whether the app starts at login; how many activities wait for review (`toReview`: its `total`, and `byImportance`: `high`, `medium` with those not ranked, `low`). Also the app's version, and `update`: whether a newer version is out to install (see check_for_update)."
+        description = "Where the monitor stands: the run in progress, the latest runs, when the next scheduled run starts, the schedule, how many leads are monitored, whether an Apify token is saved (shown with its middle hidden) and whether the app starts at login; how many activities wait for review (`toReview`: its `total`, and `byImportance`: `high`, `medium` with those not ranked, `low`). `pace` is how LinkedIn's limits pace the user's account: after LinkedIn limits it (a 429 through Publora), nothing goes out until `pausedUntil` (null when not paused), the gaps between two parts stretch (`minGapMinutes` to `maxGapMinutes`, 10 to 20 before any limit), at most `mostADay` go out in 24 hours (null before any), and the queue is re-timed to match; clean sends ease it back on their own. Use it to say why the queue moved or nothing went out. Also the app's version, and `update`: whether a newer version is out to install (see check_for_update)."
     )]
     async fn get_status(&self) -> Result<Json<Status>, String> {
         self.state.status(20).await.map(Json).map_err(message)

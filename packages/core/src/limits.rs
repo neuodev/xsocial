@@ -14,6 +14,9 @@
 //! The rules are pure: the time, the sends and the randomness come in as values, so each case
 //! below is a test. The API keeps each member's [`Pace`] and applies it (src/publisher.rs).
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
 use crate::pacing::{Gaps, MAX_GAP, MIN_GAP};
 
 const MINUTE: i64 = 60 * 1000;
@@ -72,6 +75,29 @@ pub struct Ceiling {
     pub set_at: i64,
 }
 
+/// A member's pace as the app shows it at a moment ([`Pace::standing`]): to the member in
+/// Settings, and to the agent (get_status, the `@settings` reference). In JSON, after a limit
+/// at 12:00 and before it:
+///
+/// ```json
+/// { "pausedUntil": 1792008000000, "minGapMinutes": 20, "maxGapMinutes": 40, "mostADay": 16, "strikes": 1 }
+/// { "pausedUntil": null, "minGapMinutes": 10, "maxGapMinutes": 20, "mostADay": null, "strikes": 0 }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PaceNow {
+    /// Until when LinkedIn has the account paused, in milliseconds; null when it is not now.
+    pub paused_until: Option<i64>,
+    /// The shortest gap between two parts now, in minutes: 10 before any limit.
+    pub min_gap_minutes: i64,
+    /// The longest gap between two parts now, in minutes: 20 before any limit.
+    pub max_gap_minutes: i64,
+    /// The most it sends in any 24 hours now; null before any limit.
+    pub most_a_day: Option<u32>,
+    /// The limits LinkedIn set that clean sends have not forgiven yet: 0 before any.
+    pub strikes: u32,
+}
+
 impl Default for Pace {
     /// The pace before any limit: the base gaps, no ceiling, not paused.
     fn default() -> Self {
@@ -86,6 +112,20 @@ impl Default for Pace {
 }
 
 impl Pace {
+    /// It as the app shows it at `now` ([`PaceNow`]): its pause only while it runs, its gaps in
+    /// minutes, and the most it sends in 24 hours by then. At 200 with a pause until 14:00, at
+    /// 12:00: paused until 14:00, gaps of 20 to 40; at 15:00, not paused.
+    pub fn standing(&self, now: i64) -> PaceNow {
+        let gaps = self.gaps();
+        PaceNow {
+            paused_until: self.paused_until.filter(|until| *until > now),
+            min_gap_minutes: gaps.min / MINUTE,
+            max_gap_minutes: gaps.max / MINUTE,
+            most_a_day: self.most_at(now),
+            strikes: self.strikes,
+        }
+    }
+
     /// The gaps, stretched: 100 → 10–20 minutes, 200 → 20–40, 800 → 80–160.
     pub fn gaps(&self) -> Gaps {
         let stretched = |gap: i64| gap * i64::from(self.stretch) / i64::from(BASE_STRETCH);
@@ -267,6 +307,29 @@ mod tests {
             paused_until,
             ..Pace::default()
         }
+    }
+
+    #[test]
+    fn shows_the_pace_as_it_stands_at_a_moment() {
+        let limited = Pace::default().limited(at(10, 12, 0), Some(2 * HOUR), 20);
+
+        assert_eq!(
+            limited.standing(at(10, 13, 0)),
+            PaceNow {
+                paused_until: Some(at(10, 14, 0)),
+                min_gap_minutes: 20,
+                max_gap_minutes: 40,
+                most_a_day: Some(16),
+                strikes: 1,
+            }
+        );
+        assert_eq!(limited.standing(at(10, 15, 0)).paused_until, None);
+        assert_eq!(limited.standing(at(11, 12, 0)).most_a_day, Some(17));
+        assert_eq!(
+            serde_json::to_value(Pace::default().standing(at(10, 12, 0))).unwrap(),
+            serde_json::json!({ "pausedUntil": null, "minGapMinutes": 10, "maxGapMinutes": 20,
+                                "mostADay": null, "strikes": 0 })
+        );
     }
 
     #[test]

@@ -83,6 +83,7 @@ use crate::writer::Writer;
 use crate::{channel, office, schedule};
 use crate::{priority, profile};
 use xsocial_core::channels::{Channel, Owner};
+use xsocial_core::limits::PaceNow;
 use xsocial_core::messages::{AttachmentKind, MAX_ATTACHMENTS};
 use xsocial_core::publora::Connection;
 
@@ -306,6 +307,11 @@ pub struct Status {
     pub auto_repost: bool,
     /// The most proposals of one lead that go out a day through the queue; null for no limit.
     pub daily_limit: Option<u32>,
+    /// The user's pace, learned from LinkedIn's limits (api/src/publisher.rs): until when their
+    /// account is paused after one (null when it is not), the gaps between two parts in minutes
+    /// (10 to 20 until a limit stretches them), the most it sends in 24 hours (null before
+    /// any limit), and the limits not yet forgiven.
+    pub pace: PaceNow,
     /// Whether the window shows its advanced views, such as a proposal's transcript.
     pub advanced: bool,
     /// The Claude model the AI engine answers with, and how hard it thinks: Sonnet 5.5 and
@@ -1201,6 +1207,7 @@ impl AppState {
             auto_react: member.auto_react,
             auto_repost: member.auto_repost,
             daily_limit: member.daily_limit,
+            pace: member.pace,
             advanced: member.advanced,
             model: engine.model,
             effort: engine.effort,
