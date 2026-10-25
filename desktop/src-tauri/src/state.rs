@@ -15,7 +15,7 @@ pub mod refs;
 pub mod strategy;
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -51,7 +51,7 @@ use crate::models::engagements::{
 };
 use crate::models::leads::{Lead, Seen, canonical_url};
 use crate::remote::analytics::LeadDay;
-use crate::uploads::{self, FileToSend, SentFile};
+use crate::uploads::{self, FileToSend, Filed, Text};
 // The entries of a pasted list of profiles, split as the API splits them (packages/core).
 use crate::models::images::Attached;
 use crate::models::links::Link;
@@ -77,7 +77,7 @@ use crate::search;
 use crate::transcript::{self, Transcript};
 use crate::updates::{self, Update, Updates};
 use crate::writer::Writer;
-use crate::{channel, schedule};
+use crate::{channel, office, schedule};
 use crate::{priority, profile};
 use xsocial_core::channels::{Channel, Owner};
 use xsocial_core::messages::{AttachmentKind, MAX_ATTACHMENTS};
@@ -2421,14 +2421,15 @@ impl AppState {
     }
 
     // Writes each file `message` came with where Claude reads it, in the knowledge folder under
-    // the chat and the message (uploads.rs, `path_of`), with `bytes` in the message's order:
-    // each file as the message lists it, and where it went. None for a message without files.
+    // the chat and the message (uploads.rs, `path_of`), with `bytes` in the message's order, and
+    // the text of each Word, PowerPoint or Excel file beside it (office.rs): each file as the
+    // message lists it, where it went, and where its text is. None for a message without files.
     fn write_files(
         &self,
         chat_id: &str,
         message: &Message,
         bytes: Vec<Vec<u8>>,
-    ) -> Result<Vec<(SentFile, PathBuf)>, Error> {
+    ) -> Result<Vec<Filed>, Error> {
         message
             .files
             .iter()
@@ -2445,8 +2446,13 @@ impl AppState {
                 if let Some(folder) = path.parent() {
                     std::fs::create_dir_all(folder).map_err(unkept)?;
                 }
-                std::fs::write(&path, bytes).map_err(unkept)?;
-                Ok((file.clone(), path))
+                std::fs::write(&path, &bytes).map_err(unkept)?;
+                let text = write_text(&file.name, &bytes, &path).map_err(unkept)?;
+                Ok(Filed {
+                    file: file.clone(),
+                    path,
+                    text,
+                })
             })
             .collect()
     }
@@ -2617,6 +2623,26 @@ fn attachments_context(attachments: &[Attachment]) -> Result<Option<String>, Err
         .map(attachment_context)
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Some(told.join("\n\n")))
+}
+
+/// Where Claude reads what a file kept at `path` says: a Word, PowerPoint or Excel file's text,
+/// taken out of its `bytes` (office.rs) and written beside it (uploads.rs, `text_path`), or why
+/// it couldn't be; any other file is read itself. Fails only when the text can't be written.
+///
+///   "Plan.docx" → Beside(…/Plan.docx.txt); "Q3 deck.pdf" → Itself;
+///   "broken.xlsx" → Unreadable("it isn't a valid Office file")
+fn write_text(name: &str, bytes: &[u8], path: &Path) -> std::io::Result<Text> {
+    let Some(kind) = office::kind_of(name) else {
+        return Ok(Text::Itself);
+    };
+    match office::text_of(kind, bytes) {
+        Ok(text) => {
+            let beside = uploads::text_path(path);
+            std::fs::write(&beside, text)?;
+            Ok(Text::Beside(beside))
+        }
+        Err(why) => Ok(Text::Unreadable(why)),
+    }
 }
 
 /// What the agent is told of one thing a message references: a line naming it as the text does

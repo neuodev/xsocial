@@ -32,6 +32,7 @@ mod mcp;
 use xsocial_core::media;
 mod models;
 mod monitor;
+mod office;
 mod page;
 mod priority;
 mod profile;

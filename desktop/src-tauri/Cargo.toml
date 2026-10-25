@@ -89,6 +89,12 @@ gethostname = "1.1.0"
 # schedules in (remote/settings.rs): chrono's `Local` knows the offset but not the name. The
 # crate chrono itself reads the zone with, already in the build.
 iana-time-zone = "0.1.65"
+# The text of the Word, PowerPoint and Excel files sent to the agent (src/office.rs), which
+# Claude's Read can't open: each is a ZIP of XML. The standard library reads neither; both
+# crates already came in with others. Only the reading of deflated entries, through the
+# flate2 and zlib-rs already in the build: no writing, encryption or other compressions.
+zip = { version = "4.6.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+quick-xml = "0.42.0"
 
 # Its release profile (the smallest, fastest binary) is in the workspace's Cargo.toml at the
 # root, where cargo reads profiles from.
