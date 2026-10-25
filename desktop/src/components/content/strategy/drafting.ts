@@ -1,5 +1,5 @@
 import { safeAsync } from "@xsocial/common";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { changed } from "@/components/content/strategy/form";
 import { useAutosave } from "@/hooks/autosave";
@@ -48,6 +48,27 @@ export function useDrafting<T>({
 	const queue = useRef<Promise<unknown>>(Promise.resolve());
 	// Counts publishes and discards: a save queued before one of them is dropped after it.
 	const round = useRef(0);
+	// Whether an edit made here waits to be saved, so a draft read meanwhile is older than it.
+	const unsaved = useRef(false);
+	// The draft last read, as JSON, to tell a new one from the same one read again.
+	const read = useRef(JSON.stringify(draft ?? published));
+
+	// A draft changed elsewhere (the agent's set_org_strategy_item as the user watches, another
+	// admin, a Discard in another window), read again as the app says something changed, shows
+	// in the form: taken in once nothing edited here waits to be saved, so the user's typing wins
+	// and their own save, read back, changes nothing.
+	//
+	//   the agent sets the category   → the form shows it
+	//   the user typed a moment ago   → theirs stays, saved over it in a moment
+	useEffect(() => {
+		const incoming = draft ?? published;
+		const text = JSON.stringify(incoming);
+		if (text === read.current) return;
+		read.current = text;
+		if (unsaved.current || text === JSON.stringify(current.current)) return;
+		current.current = incoming;
+		setEdited(incoming);
+	}, [draft, published]);
 
 	// Runs `task` in its turn, the spinner on while it does; its failure rejects what it returns,
 	// for the caller's toast, and the queue goes on.
@@ -68,12 +89,15 @@ export function useDrafting<T>({
 			run(async () => {
 				if (at !== round.current) return;
 				await saveDraft(strategy);
+				// Saved, and nothing edited since: a draft read from now on is as new as it.
+				if (strategy === current.current) unsaved.current = false;
 			}),
 		"strategy",
 	);
 
 	function edit(next: T) {
 		current.current = next;
+		unsaved.current = true;
 		setEdited(next);
 		save({ strategy: next, at: round.current });
 	}
@@ -87,9 +111,11 @@ export function useDrafting<T>({
 			run(async () => {
 				await publish(current.current);
 				round.current += 1;
+				unsaved.current = false;
 			}),
 		discard: () => {
 			round.current += 1;
+			unsaved.current = false;
 			current.current = published;
 			setEdited(published);
 			return run(discardDraft);
