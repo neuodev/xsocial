@@ -45,6 +45,11 @@ mod research;
 mod schedule;
 mod scheduler;
 mod search;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "read by the skills' mirror, which comes next")
+)]
+mod skills;
 mod sources;
 mod state;
 mod transcript;
