@@ -16,6 +16,7 @@ pub mod content;
 pub mod metrics;
 pub mod publications;
 pub mod refs;
+pub mod skills;
 pub mod strategy;
 
 use std::sync::Arc;

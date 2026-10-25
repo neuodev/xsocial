@@ -45,6 +45,7 @@ mod research;
 mod schedule;
 mod scheduler;
 mod search;
+mod skills;
 mod sources;
 mod state;
 mod transcript;
@@ -70,6 +71,7 @@ use crate::db::Database;
 use crate::extension::Extension;
 use crate::knowledge::Knowledge;
 use crate::monitor::Monitor;
+use crate::skills::mirror::Mirror;
 use crate::state::{AppState, LoginItem, Moving, Notify, Wake};
 use crate::updates::Updates;
 use crate::writer::Writer;
@@ -239,6 +241,16 @@ pub fn run() {
             commands::strategy::member_strategy,
             commands::strategy::brief,
             commands::strategy::check_text,
+            commands::skills::skills,
+            commands::skills::skill,
+            commands::skills::read_skill_file,
+            commands::skills::pick_skill,
+            commands::skills::add_skill_bytes,
+            commands::skills::import_skill,
+            commands::skills::write_skill,
+            commands::skills::edit_skill,
+            commands::skills::enable_skill,
+            commands::skills::remove_skill,
             commands::feed,
             commands::count_feed,
             commands::status,
@@ -397,6 +409,12 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         db.clone(),
         dir.join(crate::knowledge::FOLDER),
     )?);
+    // The org's skills (src/skills/mirror.rs), unpacked in <app data>/skills for the AI engine
+    // to read, beside the knowledge; their scripts write in <app data>/scratch, a folder a chat.
+    let skills = Arc::new(Mirror::open(
+        dir.join(crate::skills::mirror::FOLDER),
+        dir.join(crate::skills::sandbox::FOLDER),
+    )?);
 
     // The account with our API (src/account.rs): this channel's API, and the session this
     // channel keeps (src/vault.rs: the Keychain, or the dev build's file). The background work
@@ -419,6 +437,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let writer = Writer::start(
         account.clone(),
         knowledge.clone(),
+        skills.clone(),
         presence.clone(),
         move || changed(),
     );
@@ -466,6 +485,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
             db,
             monitor,
             knowledge,
+            skills,
             notify,
             wake,
             login_item,

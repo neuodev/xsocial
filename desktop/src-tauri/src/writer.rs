@@ -23,6 +23,7 @@ use tokio::sync::Notify;
 use crate::account::{Account, Presence};
 use crate::engagement;
 use crate::knowledge::Knowledge;
+use crate::skills::mirror::Mirror;
 
 /// How often the writer looks for proposals to write without being woken: another member's run
 /// opens the proposals of their leads, which this desktop learns of only by asking.
@@ -33,6 +34,8 @@ pub struct Writer {
     account: Arc<Account>,
     /// What the user keeps about themselves, which every proposal is written with.
     knowledge: Arc<Knowledge>,
+    /// The org's skills, which every proposal is written knowing.
+    skills: Arc<Mirror>,
     /// Woken when there may be something new to write.
     wake: Notify,
     /// Whether someone is signed in, and the device not held; nothing is written otherwise.
@@ -49,12 +52,14 @@ impl Writer {
     pub fn start(
         account: Arc<Account>,
         knowledge: Arc<Knowledge>,
+        skills: Arc<Mirror>,
         presence: Presence,
         changed: impl Fn() + Send + Sync + 'static,
     ) -> Arc<Self> {
         let writer = Arc::new(Self {
             account,
             knowledge,
+            skills,
             wake: Notify::new(),
             presence,
             writing: AtomicBool::new(false),
@@ -101,7 +106,7 @@ impl Writer {
                 self.writing.store(false, Ordering::SeqCst);
                 return;
             };
-            let written = engagement::write(&remote, &self.knowledge, &leased).await;
+            let written = engagement::write(&remote, &self.knowledge, &self.skills, &leased).await;
             self.writing.store(false, Ordering::SeqCst);
             (self.changed)();
             if written.is_err() {

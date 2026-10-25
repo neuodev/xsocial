@@ -10,6 +10,7 @@ import {
 	Clock,
 	Compass,
 	FilePen,
+	GraduationCap,
 	History,
 	Inbox,
 	Lightbulb,
@@ -138,6 +139,7 @@ const PAGE_ICONS: Record<ActivityPage | SchedulePage | ContentPage | SettingsPag
 	collection: Radar,
 	publishing: Send,
 	ai: Sparkles,
+	skills: GraduationCap,
 	app: AppWindow,
 };
 

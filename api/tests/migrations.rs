@@ -157,6 +157,7 @@ fn applies_every_migration_to_an_empty_database() {
         "strategy_drafts",
         "publora_webhooks",
         "channel_owners",
+        "skills",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -2487,4 +2488,109 @@ fn keeps_one_webhook_an_org_and_drops_it_with_the_org() {
     db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
         .unwrap();
     assert_eq!(count(&db, "publora_webhooks"), 0);
+}
+
+// --- skills --------------------------------------------------------------------------------
+
+/// Adds to Acme, by Jane, the skill `name` described as `description`, from `source` at `url`,
+/// its archive `bytes` big; whether the table took it.
+fn add_skill(
+    db: &Connection,
+    id: &str,
+    name: &str,
+    description: &str,
+    (source, url, bytes): (&str, Option<&str>, i64),
+) -> bool {
+    db.execute(
+        "INSERT INTO skills (id, org_id, created_by, updated_by, name, description, source,
+                             source_url, enabled, scripts, version, bytes, created_at,
+                             updated_at)
+         VALUES (?1, 'acme', 'jane', 'jane', ?2, ?3, ?4, ?5, 1, 0, 'v1', ?6, 1, 1)",
+        params![id, name, description, source, url, bytes],
+    )
+    .is_ok()
+}
+
+#[test]
+fn keeps_a_skills_name_to_the_specs_and_one_of_each_name_an_org() {
+    let db = with_jane_at_acme();
+    let upload = ("upload", None, 10);
+    let add = |id: &str, name: &str| add_skill(&db, id, name, "Reads PDFs.", upload);
+
+    assert!(add("a", "pdf-processing"));
+    assert!(add("b", &"x".repeat(64)));
+    assert!(!add("c", "pdf-processing"), "one of each name an org");
+    for (id, refused) in [
+        ("d", ""),
+        ("e", &"x".repeat(65) as &str),
+        ("f", "PDF"),
+        ("g", "pdf_x"),
+        ("h", "-pdf"),
+        ("i", "pdf-"),
+        ("j", "pdf--x"),
+    ] {
+        assert!(!add(id, refused), "{refused}");
+    }
+}
+
+#[test]
+fn keeps_what_a_skill_says_of_itself_and_its_archive_within_limits() {
+    let db = with_jane_at_acme();
+    let upload = ("upload", None, 10);
+
+    assert!(add_skill(&db, "a", "a", "Reads PDFs.", upload));
+    assert!(add_skill(&db, "b", "b", &"é".repeat(1024), upload));
+    assert!(!add_skill(&db, "c", "c", "", upload), "a description");
+    assert!(!add_skill(&db, "d", "d", " Reads PDFs.", upload), "trimmed");
+    assert!(!add_skill(&db, "e", "e", &"x".repeat(1025), upload));
+    assert!(add_skill(
+        &db,
+        "f",
+        "f",
+        "Reads.",
+        ("upload", None, 20_971_520)
+    ));
+    assert!(
+        !add_skill(&db, "g", "g", "Reads.", ("upload", None, 20_971_521)),
+        "20 MB"
+    );
+    assert!(!add_skill(&db, "h", "h", "Reads.", ("upload", None, 0)));
+    assert!(
+        !add_skill(&db, "i", "i", "Reads.", ("github", None, 10)),
+        "from where"
+    );
+    assert!(add_skill(
+        &db,
+        "j",
+        "j",
+        "Reads.",
+        (
+            "github",
+            Some("https://github.com/acme/skills/tree/main/j"),
+            10
+        )
+    ));
+    assert!(
+        !add_skill(&db, "k", "k", "Reads.", ("zip", None, 10)),
+        "no such source"
+    );
+    let note = |column: &str, value: &str| {
+        db.execute(
+            &format!("UPDATE skills SET {column} = ?1 WHERE id = 'a'"),
+            [value],
+        )
+        .is_ok()
+    };
+    assert!(note("license", "Apache-2.0"));
+    assert!(!note("license", &"x".repeat(201)));
+    assert!(note("compatibility", "Requires Python 3"));
+    assert!(!note("compatibility", " Requires Python 3"));
+    assert!(!note("compatibility", &"x".repeat(501)));
+    assert!(!note("enabled", "2"), "on or off");
+    assert!(note("scripts", "1"));
+    assert!(!note("scripts", "2"), "scripts or none");
+
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+    assert_eq!(count(&db, "skills"), 0);
 }

@@ -13,6 +13,7 @@ mod assets;
 mod content;
 mod publications;
 mod refs;
+mod skills;
 mod strategy;
 
 use std::sync::Arc;
@@ -162,6 +163,7 @@ const BACK_UP_FIRST: &str = "Xsocial is moving this computer's data to the cloud
 /// | `refs_router()`    | the refs: posts, links and texts saved to learn from (mcp/refs.rs) |
 /// | `publications_router()` | the org's posts in Publora, drafted and checked (mcp/publications.rs) |
 /// | `strategy_router()` | the org's strategy and each member's, the brief, checking a text (mcp/strategy.rs) |
+/// | `skills_router()`  | the org's skills: listed, used, added and changed (mcp/skills.rs) |
 /// | `page_router()`    | reading the page the user shared from Chrome (src/page.rs)  |
 /// | `chat_router()`    | chatting with the Xsocial agent (src/assistant.rs)          |
 ///
@@ -1002,6 +1004,7 @@ impl Server {
                 + Self::refs_router()
                 + Self::publications_router()
                 + Self::strategy_router()
+                + Self::skills_router()
                 + Self::page_router(),
             extension_router: Self::tool_router()
                 + Self::content_router()
@@ -1009,6 +1012,7 @@ impl Server {
                 + Self::refs_router()
                 + Self::publications_router()
                 + Self::strategy_router()
+                + Self::skills_router()
                 + Self::page_router()
                 + Self::chat_router(),
         }
@@ -2911,7 +2915,8 @@ mod tests {
             + Server::assets_router()
             + Server::refs_router()
             + Server::publications_router()
-            + Server::strategy_router())
+            + Server::strategy_router()
+            + Server::skills_router())
         .list_all()
         .into_iter()
         .map(|tool| tool.name.to_string())
@@ -2972,6 +2977,14 @@ mod tests {
             "add_asset",
             "update_asset",
             "remove_asset",
+            "list_skills",
+            "use_skill",
+            "read_skill_file",
+            "create_skill",
+            "update_skill",
+            "import_skill",
+            "set_skill_enabled",
+            "remove_skill",
             "set_auto_react",
             "set_auto_repost",
             "set_model",

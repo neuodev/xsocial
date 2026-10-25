@@ -12,6 +12,7 @@ pub mod recent;
 pub mod referable;
 pub mod references;
 pub mod refs;
+pub mod skills;
 pub mod strategy;
 
 use std::fmt;
@@ -74,6 +75,7 @@ use crate::remote::chats::Said;
 use crate::report::{self, Report};
 use crate::research::{self, Plan, Researched};
 use crate::search;
+use crate::skills::mirror::Mirror;
 use crate::transcript::{self, Transcript};
 use crate::updates::{self, Update, Updates};
 use crate::writer::Writer;
@@ -95,6 +97,8 @@ pub struct AppState {
     pub monitor: Arc<Monitor>,
     /// What the user keeps about themselves for the AI engine (src/knowledge.rs).
     knowledge: Arc<Knowledge>,
+    /// The org's skills, unpacked here for the AI engine (src/skills/mirror.rs).
+    skills: Arc<Mirror>,
     /// The Xsocial agent, which answers the user's chats (src/assistant.rs).
     assistant: Arc<Assistant>,
     notify: Notify,
@@ -628,6 +632,7 @@ impl AppState {
         db: Arc<Database>,
         monitor: Arc<Monitor>,
         knowledge: Arc<Knowledge>,
+        skills: Arc<Mirror>,
         notify: Notify,
         wake: Wake,
         login_item: LoginItem,
@@ -636,11 +641,17 @@ impl AppState {
         updates: Arc<Updates>,
         account: Arc<Account>,
     ) -> Self {
-        let assistant = Assistant::new(account.clone(), knowledge.clone(), notify.clone());
+        let assistant = Assistant::new(
+            account.clone(),
+            knowledge.clone(),
+            skills.clone(),
+            notify.clone(),
+        );
         Self {
             db,
             monitor,
             knowledge,
+            skills,
             assistant,
             notify,
             wake,
@@ -2816,6 +2827,7 @@ pub mod tests {
             db.clone(),
             monitor,
             knowledge(db),
+            skills(),
             notify,
             Wake::none(),
             login_item,
@@ -2852,6 +2864,18 @@ pub mod tests {
             .join(format!("xsocial-app-{}", crate::db::new_id()))
             .join("knowledge");
         Arc::new(Knowledge::open(db, root).unwrap())
+    }
+
+    // A skills' folder and scratch folders of their own under the system's temporary folder.
+    fn skills() -> Arc<Mirror> {
+        let app = std::env::temp_dir().join(format!("xsocial-app-{}", crate::db::new_id()));
+        Arc::new(
+            Mirror::open(
+                app.join(crate::skills::mirror::FOLDER),
+                app.join(crate::skills::sandbox::FOLDER),
+            )
+            .unwrap(),
+        )
     }
 
     #[tokio::test]
@@ -3399,6 +3423,7 @@ pub mod tests {
             db.clone(),
             monitor,
             knowledge(db),
+            skills(),
             Arc::new(|| {}),
             Wake::none(),
             refused,

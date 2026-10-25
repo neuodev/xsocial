@@ -138,6 +138,14 @@
 //! PUT    /v1/orgs/<org>/assets/<id>           rename it, write its alt text, tag it
 //! DELETE /v1/orgs/<org>/assets/<id>           forget it
 //!
+//! GET    /v1/orgs/<org>/skills                all its skills, by name
+//! POST   /v1/orgs/<org>/skills                add one (?name=&description=), zipped as the body
+//! GET    /v1/orgs/<org>/skills/<id>           one skill
+//! PUT    /v1/orgs/<org>/skills/<id>           turn it on or off          (its adder, or admins)
+//! POST   /v1/orgs/<org>/skills/<id>/versions  save a new version         (its adder, or admins)
+//! GET    /v1/orgs/<org>/skills/<id>/versions/<version>   that version's archive
+//! DELETE /v1/orgs/<org>/skills/<id>           forget it                  (its adder, or admins)
+//!
 //! GET    /v1/orgs/<org>/publications          a page of its posts in Publora (?status=)
 //! POST   /v1/orgs/<org>/publications          draft one
 //! GET    /v1/orgs/<org>/publications/<id>     one, whole
@@ -573,6 +581,29 @@ pub enum Route<'a> {
     RemoveAsset {
         org: &'a str,
         asset: &'a str,
+    },
+    Skills(&'a str),
+    AddSkill(&'a str),
+    Skill {
+        org: &'a str,
+        skill: &'a str,
+    },
+    UpdateSkill {
+        org: &'a str,
+        skill: &'a str,
+    },
+    SaveSkill {
+        org: &'a str,
+        skill: &'a str,
+    },
+    SkillArchive {
+        org: &'a str,
+        skill: &'a str,
+        version: &'a str,
+    },
+    RemoveSkill {
+        org: &'a str,
+        skill: &'a str,
     },
     Publications(&'a str),
     DraftPublication(&'a str),
@@ -1012,6 +1043,26 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "assets", asset, "file"] => {
             to(&[(Method::Get, Route::AssetFile { org, asset })])
         }
+        ["v1", "orgs", org, "skills"] => to(&[
+            (Method::Get, Route::Skills(org)),
+            (Method::Post, Route::AddSkill(org)),
+        ]),
+        ["v1", "orgs", org, "skills", skill] => to(&[
+            (Method::Get, Route::Skill { org, skill }),
+            (Method::Put, Route::UpdateSkill { org, skill }),
+            (Method::Delete, Route::RemoveSkill { org, skill }),
+        ]),
+        ["v1", "orgs", org, "skills", skill, "versions"] => {
+            to(&[(Method::Post, Route::SaveSkill { org, skill })])
+        }
+        ["v1", "orgs", org, "skills", skill, "versions", version] => to(&[(
+            Method::Get,
+            Route::SkillArchive {
+                org,
+                skill,
+                version,
+            },
+        )]),
         ["v1", "orgs", org, "publications"] => to(&[
             (Method::Get, Route::Publications(org)),
             (Method::Post, Route::DraftPublication(org)),
@@ -1777,6 +1828,49 @@ mod tests {
                 Route::RemoveAsset {
                     org: "o",
                     asset: "a",
+                },
+            ),
+            (Method::Get, "/v1/orgs/o/skills", Route::Skills("o")),
+            (Method::Post, "/v1/orgs/o/skills", Route::AddSkill("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/skills/s",
+                Route::Skill {
+                    org: "o",
+                    skill: "s",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/skills/s",
+                Route::UpdateSkill {
+                    org: "o",
+                    skill: "s",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/skills/s/versions",
+                Route::SaveSkill {
+                    org: "o",
+                    skill: "s",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/skills/s/versions/v",
+                Route::SkillArchive {
+                    org: "o",
+                    skill: "s",
+                    version: "v",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/skills/s",
+                Route::RemoveSkill {
+                    org: "o",
+                    skill: "s",
                 },
             ),
             (

@@ -24,6 +24,7 @@ pub mod refs;
 pub mod review;
 pub mod schedules;
 pub mod settings;
+pub mod skills;
 pub mod strategy;
 pub mod tags;
 pub mod views;

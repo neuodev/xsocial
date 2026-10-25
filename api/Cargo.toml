@@ -171,6 +171,10 @@ name = "assets"
 harness = false
 
 [[test]]
+name = "skills"
+harness = false
+
+[[test]]
 name = "publications"
 harness = false
 

@@ -45,6 +45,7 @@ mod routes;
 mod schedules;
 mod secrets;
 mod settings;
+mod skills;
 mod strategy;
 mod tags;
 mod throttle;
@@ -329,6 +330,17 @@ async fn answer(
         Route::AssetFile { org, asset } => assets::file(org, asset, request, call).await,
         Route::UpdateAsset { org, asset } => assets::update(org, asset, request, call).await,
         Route::RemoveAsset { org, asset } => assets::remove(org, asset, request, call).await,
+        Route::Skills(org) => skills::list(org, request, call).await,
+        Route::AddSkill(org) => skills::add(org, request, call).await,
+        Route::Skill { org, skill } => skills::get(org, skill, request, call).await,
+        Route::UpdateSkill { org, skill } => skills::update(org, skill, request, call).await,
+        Route::SaveSkill { org, skill } => skills::save(org, skill, request, call).await,
+        Route::SkillArchive {
+            org,
+            skill,
+            version,
+        } => skills::archive(org, skill, version, request, call).await,
+        Route::RemoveSkill { org, skill } => skills::remove(org, skill, request, call).await,
         Route::Publications(org) => publications::list(org, request, call).await,
         Route::DraftPublication(org) => publications::create(org, request, call).await,
         Route::Publication { org, publication } => {

@@ -30,6 +30,7 @@ pub mod runs;
 pub mod schedules;
 pub mod scrapes;
 pub mod settings;
+pub mod skills;
 pub mod strategy;
 pub mod tags;
 
