@@ -138,8 +138,9 @@ section! {
               chat.
             - Write a post as \"Writing for the org or the user\" says, in the voice of whose
               name it goes out under: org-post on the org's pages (as we); member-post on a
-              member's account (as I, that member). A channel doesn't say whose it is: tell by
-              its name against the org's members (list_org_members), and ask when you can't. On
+              member's account (as I, that member). A channel's `owner` says whose it is
+              (list_channels): the org's, or a member's by memberId (list_org_members). One with
+              no owner: ask the user whose it is, and once they say, set it (set_channel_owner). On
               the user's own account, read get_brief; on another member's, read their strategy
               too (get_member_strategy, with their id), write in their voice, state only their
               facts, and say whose voice you wrote in. A post going out under several names is

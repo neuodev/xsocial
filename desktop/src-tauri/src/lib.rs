@@ -177,6 +177,7 @@ pub fn run() {
             commands::remove_leads,
             commands::assign_leads,
             commands::channels,
+            commands::set_channel_owner,
             commands::content::ideas,
             commands::content::idea,
             commands::content::add_idea,

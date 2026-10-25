@@ -1,11 +1,12 @@
 import { Avatar, Button, EmptyState, IconButton, LinkedinIcon, Skeleton } from "@xsocial/ui";
 import { ExternalLink, TriangleAlert } from "lucide-react";
 
-import { api, attempt, type Channel, type Metrics, type Platform } from "@/api";
+import { api, attempt, type Channel, type Member, type Metrics, type Platform } from "@/api";
 import { connectionName } from "@/components/common/connection";
 import { Unavailable } from "@/components/common/unavailable";
 import { TileArt } from "@/components/content/art";
 import { followersOf, wordsOf } from "@/components/content/drafts/figures";
+import { ChannelOwner } from "@/components/content/owner";
 import { BarActions } from "@/components/frame";
 import { compact, count } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
@@ -44,8 +45,13 @@ export const PLATFORM_NAMES: Record<Platform, string> = {
 //   (JM)  Jane Mock   @janemock
 //   Bluesky  1
 //   (JM)  Jane Mock   @janemock.bsky.social                     ⚠ Reconnect on Publora
-export function Channels() {
-	const [channels] = useCommand(api.channels);
+//
+// Each row ends with whose the channel is (owner.tsx): the org's, a member's, or nobody's yet,
+// picked from the org's members (`org`, the org this device works in; none while it is unknown).
+export function Channels({ org }: { org: string | null }) {
+	const [channels, reload] = useCommand(api.channels);
+	const [members] = useCommand(() => membersOf(org), org ?? "");
+	const owning: Owning = { members, onChanged: reload };
 	return (
 		<div className="flex min-h-full flex-col">
 			<BarActions>
@@ -56,19 +62,28 @@ export function Channels() {
 					onClick={() => attempt(() => api.openLink(PUBLORA))}
 				/>
 			</BarActions>
-			<ChannelList channels={channels} />
+			<ChannelList channels={channels} owning={owning} />
 		</div>
 	);
 }
 
-function ChannelList({ channels }: { channels: Loaded<Channel[]> }) {
+// The org's members to pick a channel's owner from, and what is told once one is picked.
+type Owning = { members: Loaded<Member[]>; onChanged: () => void };
+
+// The org's members; none while the org is unknown (the server out of reach).
+function membersOf(org: string | null): Promise<Member[]> {
+	if (org === null) return Promise.resolve([]);
+	return api.orgMembers(org);
+}
+
+function ChannelList({ channels, owning }: { channels: Loaded<Channel[]>; owning: Owning }) {
 	if (channels.state === "loading") return <Loading />;
 	if (channels.state === "failed") return <Unavailable what="the channels" />;
 	if (channels.data.length === 0) return <Empty />;
 	return (
 		<>
 			{byPlatform(channels.data).map((group) => (
-				<PlatformGroup key={group.platform} group={group} />
+				<PlatformGroup key={group.platform} group={group} owning={owning} />
 			))}
 		</>
 	);
@@ -93,7 +108,7 @@ export function byPlatform(channels: Channel[]): Group[] {
 // scroll under it: the platform, and how many accounts are on it.
 //
 //   in LinkedIn  2
-function PlatformGroup({ group }: { group: Group }) {
+function PlatformGroup({ group, owning }: { group: Group; owning: Owning }) {
 	const name = PLATFORM_NAMES[group.platform];
 	return (
 		<section aria-label={name}>
@@ -104,7 +119,7 @@ function PlatformGroup({ group }: { group: Group }) {
 			</h2>
 			<ul className="divide-y divide-hairline border-hairline border-b">
 				{group.channels.map((channel) => (
-					<ChannelRow key={channel.platformId} channel={channel} />
+					<ChannelRow key={channel.platformId} channel={channel} owning={owning} />
 				))}
 			</ul>
 		</section>
@@ -119,10 +134,10 @@ function PlatformIcon({ platform }: { platform: Platform }) {
 
 // One channel, one dense line: its picture, its name, its handle in grey; at the end, how many
 // follow it (and on LinkedIn, how many times its posts were shown), a channel to reconnect says
-// so, and the profile opens from the icon shown as the row is hovered.
+// so, whose it is, and the profile opens from the icon shown as the row is hovered.
 //
-//   (JM)  Jane Mock   @jane-mock          1,234 followers · 45.2K impressions   ⚠ Reconnect   ↗
-function ChannelRow({ channel }: { channel: Channel }) {
+//   (JM)  Jane Mock   @jane-mock    1,234 followers · 45.2K impressions   (jane@acme.com ▾)   ↗
+function ChannelRow({ channel, owning }: { channel: Channel; owning: Owning }) {
 	const name = connectionName(channel);
 	return (
 		<li className="group flex h-11 items-center gap-3 px-6 text-body-md hover:bg-hairline-soft">
@@ -133,6 +148,7 @@ function ChannelRow({ channel }: { channel: Channel }) {
 			</span>
 			<Followers channel={channel} />
 			<Reconnect channel={channel} />
+			<ChannelOwner channel={channel} members={owning.members} onChanged={owning.onChanged} />
 			<OpenProfile channel={channel} />
 		</li>
 	);

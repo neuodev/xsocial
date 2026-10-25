@@ -171,6 +171,14 @@ function Workspace({
 	);
 }
 
+// The id of the org this device works in; null while it is unknown (signed out, or the server
+// out of reach).
+function orgIdOf(account: AccountStanding): string | null {
+	const org = orgOf(account);
+	if (org === null) return null;
+	return org.id;
+}
+
 // Whether the advanced views show: the setting, once the status is loaded; off until then.
 function advanced(status: Loaded<Status>): boolean {
 	if (status.state !== "ready") return false;
@@ -207,7 +215,7 @@ function Screen({
 	if (tab === "agent") return <AgentScreen view={agent} onChange={onChat} />;
 	if (tab === "schedules") return <Schedules page={pages.schedules} />;
 	if (tab === "leads") return <Leads org={orgOf(account)} />;
-	if (tab === "content") return <Content page={pages.content} />;
+	if (tab === "content") return <Content page={pages.content} org={orgIdOf(account)} />;
 	if (tab === "runs") return <Runs status={status} />;
 	if (tab === "analytics") return <Analytics />;
 	if (tab === "settings") {

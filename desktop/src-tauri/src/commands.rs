@@ -60,7 +60,7 @@ use crate::transcript::Transcript;
 use crate::updates::Update;
 use crate::uploads::FileToSend;
 use crate::{agent, channel, claude, search};
-use xsocial_core::channels::Channel;
+use xsocial_core::channels::{Channel, Owner};
 use xsocial_core::publora::Connection as Linkedin;
 
 type Result<T> = std::result::Result<T, Error>;
@@ -314,6 +314,17 @@ pub async fn assign_leads(
 #[tauri::command]
 pub async fn channels(state: State<'_, Arc<AppState>>) -> Result<Vec<Channel>> {
     state.channels().await
+}
+
+/// Makes `owner` whose the channel is (the org, or a member), or nobody's for null; the
+/// channel, with its owner.
+#[tauri::command]
+pub async fn set_channel_owner(
+    state: State<'_, Arc<AppState>>,
+    channel: String,
+    owner: Option<Owner>,
+) -> Result<Channel> {
+    state.set_channel_owner(&channel, owner.as_ref()).await
 }
 
 #[tauri::command]

@@ -77,7 +77,7 @@ use crate::updates::{self, Update, Updates};
 use crate::writer::Writer;
 use crate::{channel, schedule};
 use crate::{priority, profile};
-use xsocial_core::channels::Channel;
+use xsocial_core::channels::{Channel, Owner};
 use xsocial_core::messages::{AttachmentKind, MAX_ATTACHMENTS};
 use xsocial_core::publora::Connection;
 
@@ -1562,6 +1562,24 @@ impl AppState {
     /// so it needs the org's key saved first.
     pub async fn channels(&self) -> Result<Vec<Channel>, Error> {
         self.account.remote()?.channels().await
+    }
+
+    /// Makes `owner` whose the channel is: the org (its pages; posts there are the org's,
+    /// org-post) or a member (their own account; posts there are theirs, member-post, in their
+    /// voice), or nobody's for `None`. An admin sets any; a member only takes a channel nobody
+    /// has as their own, or lets theirs go. The channel, with its owner; the window is told.
+    pub async fn set_channel_owner(
+        &self,
+        channel: &str,
+        owner: Option<&Owner>,
+    ) -> Result<Channel, Error> {
+        let changed = self
+            .account
+            .remote()?
+            .set_channel_owner(channel, owner)
+            .await?;
+        (self.notify)();
+        Ok(changed)
     }
 
     /// Chooses the LinkedIn account to comment as, by its id in Publora ("linkedin-Tz9W5i6ZYG"),
