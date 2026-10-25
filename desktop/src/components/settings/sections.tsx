@@ -2,7 +2,15 @@ import type { ReactNode } from "react";
 
 // The Settings screen's pages, in order, each a group of its cards (settings.tsx), nested under
 // it in the sidebar (navigation.ts).
-export const SECTIONS = ["account", "org", "collection", "publishing", "ai", "app"] as const;
+export const SECTIONS = [
+	"account",
+	"org",
+	"collection",
+	"publishing",
+	"ai",
+	"skills",
+	"app",
+] as const;
 
 export type Section = (typeof SECTIONS)[number];
 

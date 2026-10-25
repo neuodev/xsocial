@@ -20,6 +20,7 @@ import { Priority } from "@/components/settings/priority";
 import { Publishing } from "@/components/settings/publishing";
 import { Secret } from "@/components/settings/secret";
 import { Section } from "@/components/settings/sections";
+import { Skills } from "@/components/settings/skills/skills";
 import { Tags } from "@/components/settings/tags";
 import { Updates } from "@/components/settings/updates";
 import { type Loaded, useCommand } from "@/hooks/command";
@@ -33,6 +34,7 @@ import { type Loaded, useCommand } from "@/hooks/command";
 //   Publishing  publishing through Publora, reacting and reposting on their own
 //   AI          what the AI engine knows about the user (their instructions, what makes an
 //               activity important, their tags, their material) and the engine itself
+//   Skills      the org's skills, which the agent and the writer follow for one kind of task
 //   App         the window's theme, starting at login, connecting Claude Desktop, the Chrome
 //               extension, the advanced views, and the app's version and its updates
 export function Settings({
@@ -74,6 +76,9 @@ export function Settings({
 				<Priority />
 				<Knowledge knowledge={knowledge} />
 				<ClaudeCode status={status} onChanged={onChanged} />
+			</Section>
+			<Section section="skills" open={open}>
+				<Skills />
 			</Section>
 			<Section section="app" open={open}>
 				<Appearance />

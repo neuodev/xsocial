@@ -1041,6 +1041,55 @@ const KnowledgeSchema = z.strictObject({
 
 export type Knowledge = z.infer<typeof KnowledgeSchema>;
 
+// Where a skill came from (packages/core, `skills::Source`): a file the user picked or dropped,
+// a folder of a public GitHub repository, or written in the app.
+export const SKILL_SOURCES = ["upload", "github", "written"] as const;
+
+export type SkillSource = (typeof SKILL_SOURCES)[number];
+
+// One of the org's skills, its files apart (packages/core, `skills::Skill`): what its SKILL.md
+// says of it, where it came from, whether the agent and the writer use it, and its latest
+// version, `bytes` being its zip's size.
+const SkillSchema = z.strictObject({
+	id: z.string(),
+	name: z.string(),
+	description: z.string(),
+	license: z.string().nullable(),
+	compatibility: z.string().nullable(),
+	source: z.enum(SKILL_SOURCES),
+	// The GitHub address it was fetched from, for a `github` one.
+	sourceUrl: z.string().nullable(),
+	enabled: z.boolean(),
+	version: z.string(),
+	bytes: z.number(),
+	createdBy: z.string(),
+	updatedBy: z.string(),
+	createdAt: z.number(),
+	updatedAt: z.number(),
+});
+
+export type Skill = z.infer<typeof SkillSchema>;
+
+// One of a skill's files, without its bytes: "scripts/layout.py", 2,048 bytes, runnable.
+const SkillFileSchema = z.strictObject({
+	path: z.string(),
+	bytes: z.number(),
+	executable: z.boolean(),
+});
+
+export type SkillFile = z.infer<typeof SkillFileSchema>;
+
+// A skill opened (src-tauri/src/state/skills.rs, `Opened`): its SKILL.md whole, its files, and
+// where this computer unpacked it for Claude (null while it is off, or not unpacked yet).
+const OpenedSkillSchema = z.strictObject({
+	skill: SkillSchema,
+	text: z.string(),
+	files: z.array(SkillFileSchema),
+	folder: z.string().nullable(),
+});
+
+export type OpenedSkill = z.infer<typeof OpenedSkillSchema>;
+
 // How to connect Claude Desktop to the app's MCP server (src-tauri/src/mcp.rs).
 const ConnectionSchema = z.strictObject({
 	// The claude_desktop_config.json entry for Claude Desktop's chat and Cowork. It carries no
@@ -1696,6 +1745,28 @@ export const api = {
 	addLink: (url: string) => call(LinkSchema, "add_link", { url }),
 	refreshLink: (id: string) => call(LinkSchema, "refresh_link", { id }),
 	removeLink: (id: string) => call(z.boolean(), "remove_link", { id }),
+	// The org's skills, by name, on and off.
+	skills: () => call(z.array(SkillSchema), "skills"),
+	// A skill, opened at its latest version: its SKILL.md and its files.
+	skill: (name: string) => call(OpenedSkillSchema, "skill", { name }),
+	// Opens the system's file picker for a .zip, a .skill or a SKILL.md and adds it, or saves it
+	// as a new version of the skill of its name; null when the user cancelled.
+	pickSkill: () => call(SkillSchema.nullable(), "pick_skill"),
+	// Adds a skill dropped in, its bytes sent as they are, as pickSkill does.
+	addSkillBytes: async (file: File) =>
+		send(SkillSchema, "add_skill_bytes", {
+			bytes: new Uint8Array(await file.arrayBuffer()),
+			headers: { "x-name": encodeURIComponent(file.name), "x-mime": file.type },
+		}),
+	// Downloads the skill in a public GitHub repository's folder, which can take a few seconds.
+	importSkill: (address: string) => call(SkillSchema, "import_skill", { address }),
+	// Adds a skill of one file, its SKILL.md written as `text`.
+	writeSkill: (text: string) => call(SkillSchema, "write_skill", { text }),
+	// Rewrites a skill's SKILL.md, its other files kept; a new name in it renames the skill.
+	editSkill: (edit: { name: string; text: string }) => call(SkillSchema, "edit_skill", edit),
+	enableSkill: (change: { name: string; enabled: boolean }) =>
+		call(SkillSchema, "enable_skill", change),
+	removeSkill: (name: string) => call(z.null(), "remove_skill", { name }),
 	mcpConnection: () => call(ConnectionSchema, "mcp_connection"),
 	claudeDesktop: () => call(ClaudeSetupSchema, "claude_desktop"),
 	addToClaudeDesktop: () => call(ClaudeSetupSchema, "add_to_claude_desktop"),
