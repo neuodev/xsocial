@@ -141,12 +141,18 @@ function ChatRow({
 	);
 }
 
+// The chat's title, read in its own direction (an Arabic one right to left) but lined up on the
+// row's left edge like every other title (`text-left`, not `text-start`, which in an Arabic one
+// is its right, against the time), cut short with "…" past the row's width.
+//
+//   I want you to work with me on the…   21:14
+//   عايز تعليق ساخر: طب عرفوا ولا لسه    14:47
 function ChatTitle({ chat }: { chat: Chat }) {
 	if (chat.title === null) {
 		return <span className="min-w-0 flex-1 truncate text-mute">New chat</span>;
 	}
 	return (
-		<span dir="auto" className="min-w-0 flex-1 truncate">
+		<span dir="auto" className="min-w-0 flex-1 truncate text-left">
 			{chat.title}
 		</span>
 	);
