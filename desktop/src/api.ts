@@ -1060,6 +1060,9 @@ const SkillSchema = z.strictObject({
 	// The GitHub address it was fetched from, for a `github` one.
 	sourceUrl: z.string().nullable(),
 	enabled: z.boolean(),
+	// Whether it holds scripts, which the agent may run in a sandbox; such a skill is saved by an
+	// admin only.
+	scripts: z.boolean(),
 	version: z.string(),
 	bytes: z.number(),
 	createdBy: z.string(),

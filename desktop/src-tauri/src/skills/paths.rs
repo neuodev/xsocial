@@ -81,9 +81,55 @@ pub fn is_clutter(path: &str) -> bool {
         .any(|part| CLUTTER.contains(&part) || part.starts_with("._"))
 }
 
+/// The extensions of the programs a skill's scripts are written in, whatever their folder:
+/// Python, the shells, JavaScript and TypeScript, Ruby, Perl, PowerShell, Windows' batches, and
+/// Windows' programs themselves.
+const SCRIPTS: [&str; 14] = [
+    "py", "sh", "bash", "zsh", "js", "mjs", "cjs", "ts", "rb", "pl", "ps1", "bat", "cmd", "exe",
+];
+
+/// Whether the file at `path` (marked `executable` or not in its zip) is a script, which the
+/// agent may run: marked executable, in a `scripts/` folder (the spec's), or written in a
+/// language of [`SCRIPTS`]. What makes a skill one only an admin saves (api/src/skills.rs).
+///
+/// | path                     | executable | script |
+/// | ------------------------ | ---------- | ------ |
+/// | `scripts/fill.py`        | no         | yes    |
+/// | `tools/layout.JS`        | no         | yes    |
+/// | `bin/convert`            | yes        | yes    |
+/// | `scripts/README.md`      | no         | yes    |
+/// | `references/forms.md`    | no         | no     |
+pub fn is_script(path: &str, executable: bool) -> bool {
+    let in_scripts = path.split('/').next() == Some("scripts") && path.contains('/');
+    let extension = path
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase());
+    let written = extension.is_some_and(|extension| SCRIPTS.contains(&extension.as_str()));
+    executable || in_scripts || written
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tells_a_script_by_its_mark_its_folder_or_its_language() {
+        assert!(is_script("scripts/fill.py", false));
+        assert!(is_script("tools/layout.JS", false));
+        assert!(is_script("bin/convert", true));
+        assert!(
+            is_script("scripts/README.md", false),
+            "the spec's folder for them"
+        );
+        for plain in [
+            "SKILL.md",
+            "references/forms.md",
+            "scripts",
+            "assets/logo.png",
+        ] {
+            assert!(!is_script(plain, false), "{plain}");
+        }
+    }
 
     #[test]
     fn takes_paths_inside_the_skill() {

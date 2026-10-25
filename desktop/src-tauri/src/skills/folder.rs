@@ -6,7 +6,7 @@
 use xsocial_core::skills::About;
 
 use super::manifest::Manifest;
-use super::paths::{MANIFEST, is_clutter, path_problem};
+use super::paths::{MANIFEST, is_clutter, is_script, path_problem};
 
 /// The most files a skill holds: ten times Anthropic's largest (its Office skills, with their
 /// XML schemas, hold about a hundred).
@@ -128,6 +128,14 @@ impl Folder {
     pub fn about(&self) -> &About {
         &self.manifest.about
     }
+
+    /// Whether it holds a script (`paths::is_script`), which the agent may run: a skill that
+    /// does is saved by an admin only.
+    pub fn has_scripts(&self) -> bool {
+        self.files
+            .iter()
+            .any(|file| is_script(&file.path, file.executable))
+    }
 }
 
 /// Where the skill's folder is among `files`: `""` at the top, or its folder's path with a
@@ -205,6 +213,12 @@ mod tests {
 
         assert_eq!(folder.about().name, "pdf");
         assert_eq!(paths(&folder), ["SKILL.md", "scripts/run.py"]);
+        assert!(folder.has_scripts());
+        assert!(
+            !Folder::lone(SKILL.as_bytes().to_vec())
+                .unwrap()
+                .has_scripts()
+        );
     }
 
     #[test]

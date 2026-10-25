@@ -39,6 +39,9 @@ CREATE TABLE skills (
     source_url TEXT CHECK (length(source_url) > 0),
     -- Whether the agent and the writer use it: 1, or 0 for one kept but turned off.
     enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+    -- Whether it holds scripts, which each member's agent may run in a sandbox: 1, saved only
+    -- by an admin (src/skills.rs); 0 for one of instructions and references alone.
+    scripts INTEGER NOT NULL CHECK (scripts IN (0, 1)),
     -- Its archive's id in R2, new with every version saved, so a desktop knows whether it has
     -- unpacked this one.
     version TEXT NOT NULL CHECK (length(version) > 0),

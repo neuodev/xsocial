@@ -4,13 +4,14 @@
 //! the API checks what it says of itself (core's `about_problem`) and keeps the archive as
 //! given. Any member adds a skill and reads every one; only whoever added it, or an admin,
 //! saves a new version of it, turns it on or off, or removes it, since each member's agent runs
-//! what it says. Every route enters the org first (orgs.rs, `enter`): a 404 for anyone outside
-//! it.
+//! what it says. A skill holding scripts (`scripts=true`, as the desktop finds them), which
+//! each member's agent may run in a sandbox, is added and saved by an admin only. Every route
+//! enters the org first (orgs.rs, `enter`): a 404 for anyone outside it.
 //!
 //! ```text
 //! GET    /v1/orgs/<org>/skills                   { "skills": [{ "id", "name", … }] }, by name
 //! POST   /v1/orgs/<org>/skills?name=&description=&license=&compatibility=&source=&sourceUrl=
-//!                                                the archive as the body → 201
+//!                         &scripts=              the archive as the body → 201
 //! GET    /v1/orgs/<org>/skills/<id>              one
 //! PUT    /v1/orgs/<org>/skills/<id>              { "enabled": false }
 //! POST   /v1/orgs/<org>/skills/<id>/versions?name=&description=&…
@@ -54,11 +55,12 @@ pub async fn list(org: &str, request: &mut Request, call: &Call<'_>) -> Result<R
 /// adds a skill, by the member, turned on: what its SKILL.md says of it in the query, its
 /// folder zipped as the body, its size as `Content-Length`. Its archive goes to R2, then its row
 /// to D1. A 400 for what no skill may say of itself (core's `about_problem`), or a GitHub source
-/// with no GitHub address; a 409 for a name the org has already, or past 100 skills; a 411 with
-/// no size, a 413 over 20 MB.
+/// with no GitHub address; a 403 for one holding scripts, unless by an admin; a 409 for a name
+/// the org has already, or past 100 skills; a 411 with no size, a 413 over 20 MB.
 pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
     let saved = Saved::read(request)?;
+    may_save(&entered, &saved)?;
     let skills = call.db.skills();
     if skills.named(org, &saved.about.name).await?.is_some() {
         return Err(taken(&saved.about.name));
@@ -132,6 +134,7 @@ pub async fn save(
     let skill = skills.find(org, id).await?.ok_or_else(Refusal::not_found)?;
     may_change(&entered, &skill)?;
     let saved = Saved::read(request)?;
+    may_save(&entered, &saved)?;
     // Renamed (its SKILL.md says another name now) to a name another of the org's skills has.
     let namesake = skills.named(org, &saved.about.name).await?;
     if namesake.is_some_and(|namesake| namesake.id != skill.id) {
@@ -213,18 +216,19 @@ pub fn archive_key(org: &str, skill: &str, version: &str) -> String {
 }
 
 /// A version of a skill as a request gives it, checked: what its SKILL.md says, where it came
-/// from, and how big its archive (the body) is.
+/// from, whether it holds scripts, and how big its archive (the body) is.
 struct Saved {
     about: About,
     source: Source,
     source_url: Option<String>,
+    scripts: bool,
     bytes: u64,
 }
 
 impl Saved {
-    /// Reads the version a request saves from its query and headers. A 400 for what no skill may
-    /// say of itself, or a GitHub source with no GitHub address; a 411 with no size, a 413 over
-    /// 20 MB.
+    /// Reads the version a request saves from its query and headers, `scripts` false unless
+    /// `true`. A 400 for what no skill may say of itself, a GitHub source with no GitHub address,
+    /// or `scripts` neither true nor false; a 411 with no size, a 413 over 20 MB.
     fn read(request: &Request) -> Result<Self, Refusal> {
         let refused = |problem: &str| Refusal::bad_request(sentence(problem));
         // Each part trimmed, and none when blank: a blank description is then refused below.
@@ -242,6 +246,11 @@ impl Saved {
         if let Some(problem) = source_problem(source, source_url.as_deref()) {
             return Err(refused(problem));
         }
+        let scripts = match http::query(request, "scripts")?.as_deref() {
+            None | Some("false") => false,
+            Some("true") => true,
+            Some(_) => return Err(refused("`scripts` is true or false")),
+        };
         let bytes = request
             .headers()
             .get("Content-Length")?
@@ -258,6 +267,7 @@ impl Saved {
             about,
             source,
             source_url,
+            scripts,
             bytes,
         })
     }
@@ -270,6 +280,7 @@ impl Saved {
             about: &self.about,
             source: self.source,
             source_url: self.source_url.as_deref(),
+            scripts: self.scripts,
             bytes: self.bytes as i64,
         }
     }
@@ -303,6 +314,18 @@ fn may_change(entered: &Entered, skill: &Skill) -> Result<(), Refusal> {
     Err(Refusal::new(
         403,
         "Only whoever added a skill, or an admin, can change it.",
+    ))
+}
+
+/// A 403 for a version holding scripts, unless an admin saves it: each member's agent may run
+/// them, so a member can't make another's run code they never chose.
+fn may_save(entered: &Entered, saved: &Saved) -> Result<(), Refusal> {
+    if !saved.scripts || entered.role == Role::Admin {
+        return Ok(());
+    }
+    Err(Refusal::new(
+        403,
+        "Only an admin can add or save a skill with scripts, as every member's agent may run them.",
     ))
 }
 

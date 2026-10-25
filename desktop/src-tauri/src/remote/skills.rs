@@ -18,6 +18,9 @@ pub struct Saving<'a> {
     pub source: Source,
     /// The GitHub address it was fetched from, for a `github` source.
     pub source_url: Option<&'a str>,
+    /// Whether its folder holds scripts (`Folder::has_scripts`): the API takes one that does from
+    /// an admin only.
+    pub scripts: bool,
     pub archive: Vec<u8>,
 }
 
@@ -80,6 +83,7 @@ impl Remote {
                 ("compatibility", about.compatibility.clone()),
                 ("source", Some(saving.source.as_str().to_string())),
                 ("sourceUrl", saving.source_url.map(str::to_string)),
+                ("scripts", Some(saving.scripts.to_string())),
             ],
         ));
         let sent = self
@@ -111,6 +115,7 @@ mod tests {
             about,
             source: Source::Upload,
             source_url: None,
+            scripts: false,
             archive: archive.to_vec(),
         }
     }

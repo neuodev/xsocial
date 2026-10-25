@@ -334,13 +334,69 @@ fn refuses_what_is_no_skill(test: &Test) {
     assert_eq!(names(&test.by(&jane).get(&skills).body), ["other", "pdf"]);
 }
 
+/// A skill holding scripts is added and saved by an admin only: a member's is refused, and so
+/// is their new version with scripts of their own skill; one without scripts stays theirs to
+/// save.
+fn lets_only_an_admin_save_a_skill_with_scripts(test: &Test) {
+    let jane = test.person("jane");
+    let omar = test.person("omar");
+    let org = test.by(&jane).org("Acme");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
+    assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
+    let skills = format!("/v1/orgs/{org}/skills");
+    let send = |by: &Person, path: &str, name: &str, scripts: &str| {
+        test.by(by).upload(
+            &format!(
+                "{path}?{}",
+                saving(&[
+                    ("name", name),
+                    ("description", "Does it."),
+                    ("scripts", scripts)
+                ])
+            ),
+            "application/zip",
+            archive(10),
+        )
+    };
+
+    let refused = send(&omar, &skills, "pdf", "true");
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{refused:?}");
+    assert!(text(&refused.body["error"]).contains("admin"));
+    let plain = send(&omar, &skills, "notes", "false");
+    assert_eq!(plain.status, StatusCode::CREATED);
+    assert_eq!(plain.body["scripts"], false);
+    let notes = format!("{skills}/{}", text(&plain.body["id"]));
+    assert_eq!(
+        send(&omar, &format!("{notes}/versions"), "notes", "true").status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        send(&omar, &format!("{notes}/versions"), "notes", "false").status,
+        StatusCode::OK
+    );
+
+    let admins = send(&jane, &skills, "pdf", "true");
+    assert_eq!(admins.status, StatusCode::CREATED);
+    assert_eq!(admins.body["scripts"], true);
+    let saved = send(&jane, &format!("{notes}/versions"), "notes", "true");
+    assert_eq!(
+        saved.body["scripts"], true,
+        "an admin saves scripts into a member's skill"
+    );
+    assert_eq!(
+        send(&jane, &skills, "x", "yes").status,
+        StatusCode::BAD_REQUEST
+    );
+}
+
 fn main() {
     support::people::run(
         24,
         &tests![
             adds_reads_saves_and_removes_skills,
             lets_whoever_added_a_skill_or_an_admin_change_it,
-            refuses_what_is_no_skill
+            refuses_what_is_no_skill,
+            lets_only_an_admin_save_a_skill_with_scripts
         ],
     );
 }

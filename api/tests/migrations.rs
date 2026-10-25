@@ -2503,8 +2503,9 @@ fn add_skill(
 ) -> bool {
     db.execute(
         "INSERT INTO skills (id, org_id, created_by, updated_by, name, description, source,
-                             source_url, enabled, version, bytes, created_at, updated_at)
-         VALUES (?1, 'acme', 'jane', 'jane', ?2, ?3, ?4, ?5, 1, 'v1', ?6, 1, 1)",
+                             source_url, enabled, scripts, version, bytes, created_at,
+                             updated_at)
+         VALUES (?1, 'acme', 'jane', 'jane', ?2, ?3, ?4, ?5, 1, 0, 'v1', ?6, 1, 1)",
         params![id, name, description, source, url, bytes],
     )
     .is_ok()
@@ -2586,6 +2587,8 @@ fn keeps_what_a_skill_says_of_itself_and_its_archive_within_limits() {
     assert!(!note("compatibility", " Requires Python 3"));
     assert!(!note("compatibility", &"x".repeat(501)));
     assert!(!note("enabled", "2"), "on or off");
+    assert!(note("scripts", "1"));
+    assert!(!note("scripts", "2"), "scripts or none");
 
     db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
         .unwrap();

@@ -2866,12 +2866,16 @@ pub mod tests {
         Arc::new(Knowledge::open(db, root).unwrap())
     }
 
-    // A skills' folder of its own under the system's temporary folder.
+    // A skills' folder and scratch folders of their own under the system's temporary folder.
     fn skills() -> Arc<Mirror> {
-        let root = std::env::temp_dir()
-            .join(format!("xsocial-app-{}", crate::db::new_id()))
-            .join(crate::skills::mirror::FOLDER);
-        Arc::new(Mirror::open(root).unwrap())
+        let app = std::env::temp_dir().join(format!("xsocial-app-{}", crate::db::new_id()));
+        Arc::new(
+            Mirror::open(
+                app.join(crate::skills::mirror::FOLDER),
+                app.join(crate::skills::sandbox::FOLDER),
+            )
+            .unwrap(),
+        )
     }
 
     #[tokio::test]

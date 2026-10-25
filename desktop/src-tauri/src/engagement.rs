@@ -2294,7 +2294,7 @@ mod tests {
         let db = Arc::new(Database::open_in_memory().unwrap());
         let root = std::env::temp_dir().join("xsocial-real-proposal");
         let knowledge = Knowledge::open(db, root.join("knowledge")).unwrap();
-        let skills = Mirror::open(root.join("skills")).unwrap();
+        let skills = Mirror::open(root.join("skills"), root.join("scratch")).unwrap();
 
         let wrote = write(&remote, &knowledge, &skills, &leased).await;
 

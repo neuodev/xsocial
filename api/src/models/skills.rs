@@ -22,11 +22,13 @@ pub struct Version<'a> {
     pub about: &'a About,
     pub source: Source,
     pub source_url: Option<&'a str>,
+    /// Whether its folder holds scripts.
+    pub scripts: bool,
     /// Its archive's size, zipped.
     pub bytes: i64,
 }
 
-/// A skill as D1 answers it, `enabled` as 0 or 1.
+/// A skill as D1 answers it, `enabled` and `scripts` as 0 or 1.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Row {
@@ -38,6 +40,7 @@ struct Row {
     source: Source,
     source_url: Option<String>,
     enabled: i64,
+    scripts: i64,
     version: String,
     bytes: i64,
     created_by: String,
@@ -59,6 +62,7 @@ impl Row {
             source: self.source,
             source_url: self.source_url,
             enabled: self.enabled == 1,
+            scripts: self.scripts == 1,
             version: self.version,
             bytes: self.bytes,
             created_by: self.created_by,
@@ -71,7 +75,7 @@ impl Row {
 
 /// A skill's columns.
 const SKILL: &str = "id, name, description, license, compatibility, source,
-    source_url AS sourceUrl, enabled, version, bytes, created_by AS createdBy,
+    source_url AS sourceUrl, enabled, scripts, version, bytes, created_by AS createdBy,
     updated_by AS updatedBy, created_at AS createdAt, updated_at AS updatedAt";
 
 impl Skills<'_> {
@@ -141,8 +145,8 @@ impl Skills<'_> {
             .statement(
                 "INSERT INTO skills (id, org_id, created_by, updated_by, name, description,
                                      license, compatibility, source, source_url, enabled,
-                                     version, bytes, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1, ?10, ?11, ?12, ?12)",
+                                     scripts, version, bytes, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1, ?13, ?10, ?11, ?12, ?12)",
                 &[
                     D1Type::Text(id),
                     D1Type::Text(org),
@@ -156,6 +160,7 @@ impl Skills<'_> {
                     D1Type::Text(version.id),
                     ms(version.bytes),
                     ms(now),
+                    D1Type::Integer(i32::from(version.scripts)),
                 ],
             )?
             .run()
@@ -180,7 +185,7 @@ impl Skills<'_> {
             .statement(
                 "UPDATE skills SET updated_by = ?3, name = ?4, description = ?5, license = ?6,
                                    compatibility = ?7, source = ?8, source_url = ?9,
-                                   version = ?10, bytes = ?11, updated_at = ?12
+                                   version = ?10, bytes = ?11, updated_at = ?12, scripts = ?13
                  WHERE org_id = ?1 AND id = ?2",
                 &[
                     D1Type::Text(org),
@@ -195,6 +200,7 @@ impl Skills<'_> {
                     D1Type::Text(version.id),
                     ms(version.bytes),
                     ms(now),
+                    D1Type::Integer(i32::from(version.scripts)),
                 ],
             )?
             .run()

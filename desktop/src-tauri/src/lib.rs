@@ -410,8 +410,11 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         dir.join(crate::knowledge::FOLDER),
     )?);
     // The org's skills (src/skills/mirror.rs), unpacked in <app data>/skills for the AI engine
-    // to read, beside the knowledge.
-    let skills = Arc::new(Mirror::open(dir.join(crate::skills::mirror::FOLDER))?);
+    // to read, beside the knowledge; their scripts write in <app data>/scratch, a folder a chat.
+    let skills = Arc::new(Mirror::open(
+        dir.join(crate::skills::mirror::FOLDER),
+        dir.join(crate::skills::sandbox::FOLDER),
+    )?);
 
     // The account with our API (src/account.rs): this channel's API, and the session this
     // channel keeps (src/vault.rs: the Keychain, or the dev build's file). The background work

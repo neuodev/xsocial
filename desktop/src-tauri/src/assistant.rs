@@ -11,7 +11,7 @@
 //! and another of the member's desktops continues the chat in a session of its own.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::Value;
@@ -28,6 +28,7 @@ use crate::remote::Remote;
 use crate::remote::chats::{Ended, Said};
 use crate::skills::mirror::Mirror;
 use crate::skills::prompt::Offered;
+use crate::skills::sandbox::{self, Fence};
 use crate::state::Notify;
 
 section! {
@@ -232,7 +233,7 @@ section! {
             one (its description says what it does and when to use it), import_skill for a
             skill's folder on GitHub, update_skill to rewrite one's SKILL.md (read it first
             with use_skill, and change only what they named), set_skill_enabled to turn one on
-            or off, remove_skill.
+            or off, remove_skill. Only an admin adds or saves a skill with scripts.
         ",
     }
 }
@@ -407,10 +408,24 @@ impl Assistant {
             .folders()
             .map_err(|error| error.to_string())?;
         // The org's skills turned on, unpacked here, whose folder Claude may read beside the
-        // user's.
+        // user's, and whose scripts it may run in the sandbox when this computer has one.
         self.skills.sync(&remote).await.map_err(|error| error.0)?;
-        let offered = Offered::of(&self.skills);
+        let offered = self.offered(chat_id)?;
         folders.extend(offered.folder().map(Path::to_path_buf));
+        // The sandbox's settings, fencing its commands: they write only to the chat's scratch
+        // folder, and read the knowledge folder and the others, never writing there. Made
+        // before the scratch folder joins the folders Claude reads, which it must not deny.
+        let sandbox = offered.scratch.as_deref().map(|scratch| {
+            let readable: Vec<PathBuf> = std::iter::once(self.knowledge.root().to_path_buf())
+                .chain(folders.iter().cloned())
+                .collect();
+            sandbox::settings(&Fence {
+                scratch,
+                readable: &readable,
+            })
+            .to_string()
+        });
+        folders.extend(offered.scratch.clone());
         // What the agent knows of the user (their instructions, their material), then the
         // skills: made and dropped in this block, as a section is not `Send` and the answer is
         // awaited below.
@@ -438,6 +453,7 @@ impl Assistant {
                 folders: &folders,
                 tools: !summary.is_empty() || !offered.is_empty() || asked.reads_files,
             },
+            sandbox: sandbox.as_deref(),
         };
 
         if let Some(id) = &saved {
@@ -459,6 +475,21 @@ impl Assistant {
             .await
             .map_err(|error| error.0)?;
         Ok(reply)
+    }
+
+    // The skills the chat `chat_id` is offered, as the last sync left them: their scripts run in
+    // the sandbox, writing in the chat's scratch folder, when one of them holds scripts and this
+    // computer has the sandbox (src/skills/sandbox.rs); read only otherwise.
+    fn offered(&self, chat_id: &str) -> Result<Offered, String> {
+        let offered = Offered::of(&self.skills);
+        if !offered.has_scripts() || !sandbox::available() {
+            return Ok(offered);
+        }
+        let scratch = self
+            .skills
+            .scratch(chat_id)
+            .map_err(|error| format!("The skills' scratch folder can't be made: {error}"))?;
+        Ok(offered.running(scratch))
     }
 
     // Runs one turn, each tool call showing in the chat as it starts and ends. Claude Code tells

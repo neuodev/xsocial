@@ -82,7 +82,7 @@ pub struct About {
 /// { "id": "…", "name": "brand-carousel", "description": "Lays out a carousel …",
 ///   "license": null, "compatibility": "Requires Python 3", "source": "github",
 ///   "sourceUrl": "https://github.com/acme/skills/tree/main/brand-carousel", "enabled": true,
-///   "version": "…", "bytes": 48213, "createdBy": "<user>", "updatedBy": "<user>",
+///   "scripts": true, "version": "…", "bytes": 48213, "createdBy": "<user>", "updatedBy": "<user>",
 ///   "createdAt": 1792000000000, "updatedAt": 1792000000000 }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -96,6 +96,9 @@ pub struct Skill {
     pub source_url: Option<String>,
     /// Whether the agent and the writer use it: one may be turned off without losing it.
     pub enabled: bool,
+    /// Whether it holds scripts, which the agent may run in a sandbox: a skill that does is
+    /// added and saved only by an admin, as each member's agent runs them.
+    pub scripts: bool,
     /// Its archive's id, new with every save: a desktop that unpacked this version has it.
     pub version: String,
     /// How big its archive is, zipped.
@@ -271,6 +274,7 @@ mod tests {
             source: Source::Github,
             source_url: Some("https://github.com/acme/skills/tree/main/pdf".to_string()),
             enabled: true,
+            scripts: false,
             version: "v1".to_string(),
             bytes: 10,
             created_by: "u1".to_string(),

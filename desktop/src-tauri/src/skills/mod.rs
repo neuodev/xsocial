@@ -10,7 +10,8 @@
 //! - [`archive`]: a folder as the zip the API keeps, unpacked and packed, and an upload read;
 //! - [`github`]: a folder of a public GitHub repository, fetched;
 //! - [`mirror`]: the org's skills turned on, unpacked on this desktop for Claude Code to read;
-//! - [`prompt`]: what the prompts say of them, and how to use one.
+//! - [`prompt`]: what the prompts say of them, and how to use one;
+//! - [`sandbox`]: where the agent runs a skill's scripts, fenced in, and whether it can here.
 
 pub mod archive;
 pub mod folder;
@@ -20,3 +21,4 @@ pub mod manifest;
 pub mod mirror;
 pub mod paths;
 pub mod prompt;
+pub mod sandbox;

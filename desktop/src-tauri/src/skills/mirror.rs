@@ -39,6 +39,9 @@ const PARTIAL: &str = ".partial";
 /// The org's skills, unpacked on this desktop.
 pub struct Mirror {
     root: PathBuf,
+    /// Where each chat's scripts write (src/skills/sandbox.rs): `<app data>/scratch`, a folder
+    /// per chat in it.
+    scratch: PathBuf,
     /// The org's skills, on and off, as the API last listed them ([`Mirror::sync`]).
     listed: Mutex<Vec<Skill>>,
     /// Held while syncing, so two runs of Claude starting at once (a chat, a proposal) unpack
@@ -47,14 +50,28 @@ pub struct Mirror {
 }
 
 impl Mirror {
-    /// The skills' folder at `root`, made if missing.
-    pub fn open(root: PathBuf) -> io::Result<Self> {
+    /// The skills' folder at `root`, made if missing, their scripts writing under `scratch`.
+    pub fn open(root: PathBuf, scratch: PathBuf) -> io::Result<Self> {
         fs::create_dir_all(&root)?;
         Ok(Self {
             root,
+            scratch,
             listed: Mutex::new(Vec::new()),
             syncing: tokio::sync::Mutex::new(()),
         })
+    }
+
+    /// The scratch folder of the chat `chat_id`, made if missing, where the scripts it runs
+    /// write: `<app data>/scratch/<chat id>`. Kept for the chat's next messages, which may read
+    /// what the last ones wrote.
+    pub fn scratch(&self, chat_id: &str) -> io::Result<PathBuf> {
+        // A chat's id is a UUID; anything else (a path) is refused rather than joined.
+        if path_problem(chat_id).is_some() || chat_id.contains('/') {
+            return Err(io::Error::other(format!("{chat_id} is no chat's id")));
+        }
+        let folder = self.scratch.join(chat_id);
+        fs::create_dir_all(&folder)?;
+        Ok(folder)
     }
 
     /// The skills' folder, which Claude Code may read.
@@ -260,6 +277,7 @@ mod tests {
             source: Source::Upload,
             source_url: None,
             enabled,
+            scripts: false,
             version: version.to_string(),
             bytes: 10,
             created_by: "u".to_string(),
@@ -306,8 +324,9 @@ mod tests {
 
     #[test]
     fn unpacks_a_skill_in_place_of_its_older_version() {
-        let root = std::env::temp_dir().join(format!("xsocial-skills-{}", crate::db::new_id()));
-        let mirror = Mirror::open(root.clone()).unwrap();
+        let app = std::env::temp_dir().join(format!("xsocial-skills-{}", crate::db::new_id()));
+        let root = app.join("skills");
+        let mirror = Mirror::open(root.clone(), app.join("scratch")).unwrap();
         let skill_md = "---\nname: pdf\ndescription: Reads.\n---\n";
         let older = Folder::from_files(vec![
             File::text("SKILL.md", skill_md),
@@ -349,6 +368,13 @@ mod tests {
         }
         mirror.uninstall("pdf").unwrap();
         assert!(mirror.unpacked().unwrap().is_empty());
-        fs::remove_dir_all(root).unwrap();
+        let scratch = mirror.scratch("c1").unwrap();
+        assert_eq!(scratch, app.join("scratch").join("c1"));
+        assert!(scratch.is_dir());
+        assert!(
+            mirror.scratch("../c1").is_err(),
+            "never outside the scratch folders"
+        );
+        fs::remove_dir_all(app).unwrap();
     }
 }

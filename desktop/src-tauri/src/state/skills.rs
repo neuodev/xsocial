@@ -239,6 +239,7 @@ async fn save(
         about: folder.about(),
         source,
         source_url,
+        scripts: folder.has_scripts(),
         archive,
     };
     match replacing {
@@ -351,6 +352,41 @@ mod tests {
         app.remove_skill("pdf-forms").await.unwrap();
         assert!(app.skills().await.unwrap().is_empty());
         assert!(app.skill("pdf-forms").await.is_err());
+    }
+
+    // A skill whose folder holds a script is saved as one with scripts, by the admin; a member's
+    // is refused, and theirs without scripts is not.
+    #[tokio::test]
+    async fn lets_only_an_admin_add_a_skill_with_scripts() {
+        let test = crate::remote::tests::Test::new();
+        let jane = test.admin("jane").await;
+        let omar = test.member(&jane, "omar", crate::cloud::Role::Member).await;
+        let (as_jane, _) = crate::state::tests::app_of(jane);
+        let (as_omar, _) = crate::state::tests::app_of(omar);
+        let scripted = Folder::from_files(vec![
+            File::text("SKILL.md", SKILL),
+            File::text("scripts/fill.py", "print(1)"),
+        ])
+        .unwrap();
+        let zip = archive::zip(&scripted).unwrap();
+
+        let refused = as_omar.add_skill_bytes("pdf.zip", zip.clone()).await;
+        assert!(refused.unwrap_err().0.contains("admin"));
+        let plain = as_omar
+            .add_skill_bytes("notes.zip", zipped())
+            .await
+            .unwrap();
+        assert!(!plain.scripts);
+
+        let added = as_jane.add_skill_bytes("pdf.zip", zip).await.unwrap();
+        assert!(added.scripts);
+        let opened = as_omar.skill("pdf").await.unwrap();
+        assert!(
+            opened
+                .files
+                .iter()
+                .any(|file| file.path == "scripts/fill.py")
+        );
     }
 
     #[tokio::test]

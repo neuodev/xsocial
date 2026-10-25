@@ -8,10 +8,11 @@ import { fileSize } from "@/format";
 import type { Loaded } from "@/hooks/command";
 
 // The org's skills, by name, each a row: its name (opening it, `onOpen`), what it does, where it
-// came from and its size, and whether the agent and the writer use it, switched at once.
+// came from, its size and whether it holds scripts, and whether the agent and the writer use it,
+// switched at once.
 //
 //   🎓 brand-carousel                                             [ ●]
-//      Lays out a carousel in the org's brand. · GitHub · 48 KB
+//      Lays out a carousel in the org's brand. · GitHub · 48 KB · with scripts
 export function SkillList({
 	skills,
 	onOpen,
@@ -22,7 +23,7 @@ export function SkillList({
 	return (
 		<Group
 			title="The org's skills"
-			help="The agent and the writer read each skill's description, and follow the skill when a task matches it. A skill turned off is kept, and not used."
+			help="The agent and the writer read each skill's description, and follow the skill when a task matches it. The agent runs a skill's scripts in a sandbox on macOS and Linux: they write only to the chat's own folder and reach no network. A skill turned off is kept, and not used."
 		>
 			<Block>
 				<SkillRows skills={skills} onOpen={onOpen} />
@@ -72,6 +73,7 @@ function SkillRow({ skill, onOpen }: { skill: Skill; onOpen: (name: string) => v
 				</button>
 				<div className="truncate text-body-sm text-mute" title={skill.description}>
 					<bdi>{skill.description}</bdi> · {SOURCE_NAMES[skill.source]} · {fileSize(skill.bytes)}
+					<Scripts skill={skill} />
 				</div>
 			</div>
 			<Switch
@@ -81,6 +83,12 @@ function SkillRow({ skill, onOpen }: { skill: Skill; onOpen: (name: string) => v
 			/>
 		</li>
 	);
+}
+
+// " · with scripts", after a skill's size, for one whose scripts the agent may run.
+function Scripts({ skill }: { skill: Skill }) {
+	if (!skill.scripts) return null;
+	return <span> · with scripts</span>;
 }
 
 // How a skill's source reads in its row.

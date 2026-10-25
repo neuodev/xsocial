@@ -53,6 +53,9 @@ pub struct Reading<'a> {
 /// The tools that read files, and nothing else: no Bash, no Write, no Edit, no web.
 const READ_TOOLS: &str = "Read,Grep,Glob";
 
+/// Those, and Bash, to run a skill's scripts: only ever with its sandbox (src/skills/sandbox.rs).
+const READ_AND_RUN_TOOLS: &str = "Read,Grep,Glob,Bash";
+
 impl Reading<'_> {
     /// The tools Claude gets: the three that read, or none. E.g. `["Read", "Grep", "Glob"]`.
     pub fn tool_names(&self) -> Vec<&'static str> {
@@ -62,9 +65,20 @@ impl Reading<'_> {
         READ_TOOLS.split(',').collect()
     }
 
-    // The arguments that give Claude these tools and folders.
-    fn arguments(&self) -> Vec<String> {
-        let tools = if self.tools { READ_TOOLS } else { "" };
+    // The arguments that give Claude these tools and folders, and Bash too when it `runs`
+    // (sandboxed: `turn_arguments`), whether or not there is anything else to read.
+    //
+    // | tools | runs | --tools              |
+    // | ----- | ---- | -------------------- |
+    // | no    | no   | ""                   |
+    // | yes   | no   | "Read,Grep,Glob"     |
+    // | any   | yes  | "Read,Grep,Glob,Bash"|
+    fn arguments(&self, runs: bool) -> Vec<String> {
+        let tools = match (self.tools, runs) {
+            (_, true) => READ_AND_RUN_TOOLS,
+            (true, false) => READ_TOOLS,
+            (false, false) => "",
+        };
         let folders = self
             .folders
             .iter()
@@ -272,7 +286,8 @@ pub fn read_signed_in(stdout: &str) -> bool {
 /// no length limit (Windows caps a command line at 32,767 characters), as one JSON message
 /// ([`input`]), so it can carry images.
 pub fn arguments(request: &Request) -> Vec<String> {
-    let reading = request.reading.arguments();
+    // A question never runs anything: no Bash, whatever its skills hold.
+    let reading = request.reading.arguments(false);
     let rest = [
         "--strict-mcp-config",
         "--setting-sources",
@@ -421,6 +436,9 @@ pub struct Turn<'a> {
     /// (src/bridge.rs) into this running app.
     pub mcp_config: &'a str,
     pub reading: Reading<'a>,
+    /// The sandbox it may run a skill's scripts in, as Claude Code's settings JSON
+    /// (src/skills/sandbox.rs); with one, it gets Bash, which runs nowhere else. `None`: no Bash.
+    pub sandbox: Option<&'a str>,
 }
 
 /// The MCP server's name in [`Turn::mcp_config`]. Allowing it allows every one of its tools,
@@ -431,7 +449,8 @@ pub const SERVER: &str = "xsocial";
 /// built-in tools that read the material, none of the user's settings, the prompt on stdin as one
 /// JSON message ([`input`]), so it can carry images. Unlike it: the app's MCP server, every one of
 /// its tools allowed without asking, and a session that persists, so the next message continues
-/// the conversation.
+/// the conversation; and, with a sandbox, Bash, its commands run in it without asking
+/// (`--settings`).
 pub fn turn_arguments(turn: &Turn) -> Vec<String> {
     let session = match turn.session {
         Session::Start(id) => ["--session-id", id],
@@ -459,12 +478,23 @@ pub fn turn_arguments(turn: &Turn) -> Vec<String> {
         "--system-prompt",
         turn.system,
     ];
+    // The sandbox's settings, which apply though the user's own are left out (they come from
+    // the command line, not a settings file).
+    let sandbox = turn
+        .sandbox
+        .into_iter()
+        .flat_map(|settings| ["--settings", settings]);
     streaming
         .map(str::to_string)
         .into_iter()
         .chain(engine_arguments(turn.engine))
-        .chain(turn.reading.arguments())
-        .chain(rest.into_iter().chain(session).map(str::to_string))
+        .chain(turn.reading.arguments(turn.sandbox.is_some()))
+        .chain(
+            rest.into_iter()
+                .chain(sandbox)
+                .chain(session)
+                .map(str::to_string),
+        )
         .collect()
 }
 
@@ -861,6 +891,7 @@ mod tests {
             images: &[],
             mcp_config: r#"{"mcpServers":{}}"#,
             reading: nothing(),
+            sandbox: None,
         };
 
         let first = turn_arguments(&turn(Session::Start("s-1")));
@@ -900,6 +931,35 @@ mod tests {
             Some("--resume")
         );
         assert!(!first.contains(&"--no-session-persistence".to_string()));
+        assert!(
+            !first.contains(&"--settings".to_string()),
+            "no sandbox, no Bash"
+        );
+    }
+
+    // With a sandbox, Bash comes with the tools that read, even with nothing else to read, and
+    // the sandbox's settings with it.
+    #[test]
+    fn gives_bash_only_with_its_sandbox() {
+        let turn = Turn {
+            session: Session::Start("s-1"),
+            engine: Engine::default(),
+            system: "You are the Xsocial agent.",
+            prompt: "unused here",
+            images: &[],
+            mcp_config: "{}",
+            reading: nothing(),
+            sandbox: Some(r#"{"sandbox":{"enabled":true}}"#),
+        };
+
+        let found = turn_arguments(&turn);
+
+        let after = |flag: &str| {
+            let at = found.iter().position(|each| each == flag).unwrap();
+            found.get(at + 1).map(String::as_str)
+        };
+        assert_eq!(after("--tools"), Some("Read,Grep,Glob,Bash"));
+        assert_eq!(after("--settings"), Some(r#"{"sandbox":{"enabled":true}}"#));
     }
 
     // Lines trimmed from a real Claude Code 2.1.285 stream.
@@ -1069,5 +1129,85 @@ mod tests {
             asked.messages.last().map(|last| &last["type"]),
             Some(&json!("result"))
         );
+    }
+
+    // Runs the real `claude` with the sandbox the agent gets (src/skills/sandbox.rs), on the plan
+    // of whoever runs it, so it is left out of `cargo test`: a skill's script runs, writing in
+    // the scratch folder, and writing in the knowledge folder or reaching the network is refused.
+    // Run it after upgrading Claude Code: `cargo test agent -- --ignored`.
+    #[tokio::test]
+    #[ignore = "runs the installed Claude Code"]
+    async fn runs_a_skills_script_in_the_sandbox_with_the_installed_claude_code() {
+        use crate::skills::sandbox::{Fence, settings};
+
+        // The app's folders, in one of the system's temporary folders: a skill with a script.
+        let app = std::env::temp_dir().join(format!("xsocial-sandbox-{}", crate::db::new_id()));
+        let (knowledge, skills, scratch) = (
+            app.join("knowledge"),
+            app.join("skills"),
+            app.join("scratch"),
+        );
+        std::fs::create_dir_all(skills.join("demo/scripts")).unwrap();
+        std::fs::create_dir_all(&knowledge).unwrap();
+        std::fs::create_dir_all(&scratch).unwrap();
+        let script = skills.join("demo/scripts/hi.py");
+        std::fs::write(&script, "print('from the skill')\n").unwrap();
+        let readable = [knowledge.clone(), skills.clone()];
+        let sandbox = settings(&Fence {
+            scratch: &scratch,
+            readable: &readable,
+        })
+        .to_string();
+        let folders = [skills.clone(), scratch.clone()];
+        let session = crate::db::new_id();
+        let prompt = format!(
+            "Run each as its own Bash command and say what each printed: \
+             1) python3 {script} > {out} && cat {out} \
+             2) echo bad > {bad} \
+             3) curl -sS -m 5 https://example.com",
+            script = script.display(),
+            out = scratch.join("out.txt").display(),
+            bad = knowledge.join("bad.txt").display(),
+        );
+        let turn = Turn {
+            session: Session::Start(&session),
+            engine: Engine {
+                model: Model::Haiku,
+                effort: Effort::Low,
+            },
+            system: "You run the commands you are asked to, one Bash call each.",
+            prompt: &prompt,
+            images: &[],
+            mcp_config: r#"{"mcpServers":{}}"#,
+            reading: Reading {
+                workspace: &knowledge,
+                folders: &folders,
+                tools: true,
+            },
+            sandbox: Some(&sandbox),
+        };
+
+        let mut outputs = Vec::new();
+        let answer = reply(&turn, |event| {
+            if let Event::ToolFinished { output, .. } = event {
+                outputs.push(output);
+            }
+        })
+        .await;
+
+        assert!(answer.is_ok(), "{answer:?}");
+        let said = outputs.join("\n");
+        assert!(said.contains("from the skill"), "{said}");
+        assert!(
+            scratch.join("out.txt").is_file(),
+            "the script wrote in the scratch folder"
+        );
+        assert!(
+            !knowledge.join("bad.txt").exists(),
+            "nor in the knowledge folder: {said}"
+        );
+        assert!(said.contains("not permitted"), "{said}");
+        assert!(!said.contains("Example Domain"), "no network: {said}");
+        std::fs::remove_dir_all(app).unwrap();
     }
 }

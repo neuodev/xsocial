@@ -13,7 +13,7 @@ export function Adding({ onWrite }: { onWrite: () => void }) {
 	return (
 		<Group
 			title="Add a skill"
-			help="A skill teaches the agent and the writer one kind of task: a folder with a SKILL.md (its name, what it does and when to use it, then its instructions) and the files it points to, as Anthropic's skills are. Every member of the org uses it."
+			help="A skill teaches the agent and the writer one kind of task: a folder with a SKILL.md (its name, what it does and when to use it, then its instructions) and the files it points to, as Anthropic's skills are. Every member of the org uses it, so only an admin adds one with scripts."
 		>
 			<FromFile />
 			<FromGithub />
