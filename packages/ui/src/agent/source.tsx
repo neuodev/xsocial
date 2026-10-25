@@ -4,8 +4,8 @@ import {
 	type ChatView,
 	type Message,
 	type MessageImage,
-	type Referable,
 	type ReferableKind,
+	type ReferencePage,
 	safeAsync,
 } from "@xsocial/common";
 import {
@@ -55,11 +55,20 @@ export type AgentSource = {
 	// An image sent with a message, by the id its message lists: its type and bytes, to show it.
 	messageImage: (id: string) => Promise<MessageImage>;
 	deleteChat: (id: string) => Promise<boolean>;
-	// What "@" offers in the message box for what was typed after it: the org's ideas and posts
-	// holding its words, at most 5 of each, ideas first.
-	searchReferences: (query: string) => Promise<Referable[]>;
+	// What "@" offers in the message box for what was typed after it: what holds its words, of
+	// `kind` only, a page of 10 from `from` ("@leads jane"), or of every kind for none, as one page
+	// (5 ideas and 5 posts, then 3 of each other kind once a word is typed).
+	searchReferences: (search: {
+		query: string;
+		kind: ReferableKind | null;
+		from: string | null;
+	}) => Promise<ReferencePage>;
 	// Opens a link from an answer in the browser.
 	openLink: (url: string) => Promise<void>;
+	// Opens a file sent with a message of the chat (by its id, from the message's `files`) in the
+	// system's own app for it, on this computer; the app keeps it there first when it was sent
+	// from another.
+	openFile: (file: { chatId: string; fileId: string }) => Promise<void>;
 	// Calls `listener` whenever the chats may have changed (an answer arriving, a tool the agent
 	// called changing something); returns the function that stops it.
 	onChange: (listener: () => void) => () => void;

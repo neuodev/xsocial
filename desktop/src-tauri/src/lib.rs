@@ -32,6 +32,7 @@ mod mcp;
 use xsocial_core::media;
 mod models;
 mod monitor;
+mod office;
 mod page;
 mod priority;
 mod profile;
@@ -339,6 +340,7 @@ pub fn run() {
             commands::chat,
             commands::send_message,
             commands::message_image,
+            commands::open_message_file,
             commands::delete_chat,
             commands::search_references,
         ])

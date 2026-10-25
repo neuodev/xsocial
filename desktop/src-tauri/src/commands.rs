@@ -50,7 +50,7 @@ use crate::models::schedules::Status as ScheduleStatus;
 use crate::models::settings::{Effort, ImportanceLevels, Model};
 use crate::models::tags::Tag;
 use crate::profile::Profile;
-use crate::state::references::Found;
+use crate::state::references::ReferencePage;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, BackupView, CardPage, ChatView, CheckPage, Engage,
     Error, MessageImage, ProposalCard, ProposalPage, RunDetails, RunPage, SchedulePage, Status,
@@ -61,6 +61,7 @@ use crate::updates::Update;
 use crate::uploads::FileToSend;
 use crate::{agent, channel, claude, search};
 use xsocial_core::channels::{Channel, Owner};
+use xsocial_core::messages::AttachmentKind;
 use xsocial_core::publora::Connection as Linkedin;
 
 type Result<T> = std::result::Result<T, Error>;
@@ -184,14 +185,28 @@ pub async fn delete_chat(state: State<'_, Arc<AppState>>, id: String) -> Result<
     state.delete_chat(&id).await
 }
 
-/// What "@" offers in the message box for `query`: the ideas and posts holding its words
+/// Opens a file sent with a message of the chat `chat_id` in the system's own app for it
+/// (state.rs, `open_message_file`).
+#[tauri::command]
+pub async fn open_message_file(
+    state: State<'_, Arc<AppState>>,
+    chat_id: String,
+    file_id: String,
+) -> Result<()> {
+    state.open_message_file(&chat_id, &file_id).await
+}
+
+/// What "@" offers in the message box for `query`: what holds its words, of `kind` only, a page
+/// from `from` (the page before's `next`), or of every kind for none, as one page
 /// (state/references.rs).
 #[tauri::command]
 pub async fn search_references(
     state: State<'_, Arc<AppState>>,
     query: String,
-) -> Result<Vec<Found>> {
-    state.search_references(&query).await
+    kind: Option<AttachmentKind>,
+    from: Option<String>,
+) -> Result<ReferencePage> {
+    state.search_references(&query, kind, from.as_deref()).await
 }
 
 /// Whether Claude Code is installed and signed in, for Settings to say whether proposals can be

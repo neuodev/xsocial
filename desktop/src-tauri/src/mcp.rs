@@ -54,7 +54,7 @@ use crate::page::{self, Page, Within};
 use crate::profile::Profile;
 use crate::research::{Plan, Researched, Within as Period};
 use crate::search;
-use crate::state::references::Found as Referable;
+use crate::state::references::ReferencePage;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, BlockedAdded, CardPage, ChatView, CheckPage, Engage,
     Error, LeadViews, MessageImage, Notified, ProposalCard, ProposalPage, RunDetails, RunPage,
@@ -64,6 +64,7 @@ use crate::updates::Update;
 use crate::uploads::FileToSend;
 use crate::{channel, ipc, knowledge};
 use xsocial_core::channels::{Channel, Owner};
+use xsocial_core::messages::AttachmentKind;
 use xsocial_core::publora::Connection as Linkedin;
 
 /// What the instructions tell Claude about the app, sent when a client connects.
@@ -867,6 +868,15 @@ pub struct MessageImageArgs {
     pub image_id: String,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MessageFileArgs {
+    /// The chat the message is in.
+    pub chat_id: String,
+    /// The file's id, from its message's `files`.
+    pub file_id: String,
+}
+
 /// Which page of a list paged by cursor to return.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -964,12 +974,12 @@ pub struct Deleted {
 pub struct SearchReferencesArgs {
     /// The words to find, as typed after "@"; empty for the first of each.
     pub query: String,
-}
-
-#[derive(Debug, Serialize, JsonSchema)]
-pub struct FoundReferences {
-    /// At most 5 ideas, then at most 5 posts.
-    pub found: Vec<Referable>,
+    /// Only this kind, a page of 10 of it ("@leads jane": `lead`); omitted or null for every kind.
+    #[serde(default)]
+    pub kind: Option<AttachmentKind>,
+    /// With `kind`, where the page starts: the `next` of the page before; omitted for the first.
+    #[serde(default)]
+    pub from: Option<String>,
 }
 
 fn done(message: &str) -> Json<Done> {
@@ -2515,6 +2525,20 @@ impl Server {
     }
 
     #[tool(
+        description = "Opens a file the user sent with a chat message (by its id from the message's `files`) in their system's own app for it, on this computer: the copy kept here, or read again from the server when it was sent from another of their computers."
+    )]
+    async fn open_message_file(
+        &self,
+        Parameters(args): Parameters<MessageFileArgs>,
+    ) -> Result<Json<Done>, String> {
+        self.state
+            .open_message_file(&args.chat_id, &args.file_id)
+            .await
+            .map_err(message)?;
+        Ok(done("Opened."))
+    }
+
+    #[tool(
         description = "Writes in a chat, with the images the user sent, if any; the agent answers in the background, its tool calls and its answer arriving in get_chat as they come. Refused while it is still answering the message before, and for an image the agent cannot take."
     )]
     async fn send_message(
@@ -2539,18 +2563,17 @@ impl Server {
     }
 
     #[tool(
-        description = "What a chat message can reference, for the message box's \"@\": the org's ideas (by the API's search) and its posts (of the 60 latest) holding every word of `query`, at most 5 of each, ideas first, each its `kind`, `id`, `title` (its first line) and `detail` (an idea's tags, a post's status). A message references one as `@[title](kind:id)` in its text, with { kind, id } in its `attachments`."
+        description = "What a chat message can reference, for the message box's \"@\", holding every word of `query`: the org's ideas (by the API's search) and its posts (of the 60 latest), at most 5 of each, then, once a word is given, its leads, library files (asset), channels, members, the user's settings and the strategies (the org's and the user's own, whole, by section or by field; each other member's, whole), at most 3 of each; with `kind`, only that kind, a page of 10, and `next` to pass back as `from` for the next page (null after the last, and always without `kind`). Each its `kind`, `id`, `title` and `detail` (an idea's tags, a post's status, …). A kind that could not be searched is left out. A message references one as `@[title](kind:id)` in its text, with { kind, id } in its `attachments`."
     )]
     async fn search_references(
         &self,
         Parameters(args): Parameters<SearchReferencesArgs>,
-    ) -> Result<Json<FoundReferences>, String> {
-        let found = self
-            .state
-            .search_references(&args.query)
+    ) -> Result<Json<ReferencePage>, String> {
+        self.state
+            .search_references(&args.query, args.kind, args.from.as_deref())
             .await
-            .map_err(message)?;
-        Ok(Json(FoundReferences { found }))
+            .map(Json)
+            .map_err(message)
     }
 
     #[tool(description = "Deletes a chat and its messages.")]
@@ -2815,12 +2838,13 @@ mod tests {
         (names, started)
     }
 
-    const CHAT_TOOLS: [&str; 7] = [
+    const CHAT_TOOLS: [&str; 8] = [
         "list_chats",
         "start_chat",
         "get_chat",
         "send_message",
         "get_message_image",
+        "open_message_file",
         "delete_chat",
         "search_references",
     ];

@@ -238,6 +238,12 @@ impl Account {
         self.switch_org(&org.id).await
     }
 
+    /// Who is signed in: their id and email, asked of the API.
+    pub async fn me(&self) -> Result<User, Error> {
+        let token = self.signed_token()?;
+        self.call(self.cloud.me(&token).await)
+    }
+
     /// The members of `org`.
     pub async fn members(&self, org: &str) -> Result<Vec<Member>, Error> {
         let token = self.signed_token()?;

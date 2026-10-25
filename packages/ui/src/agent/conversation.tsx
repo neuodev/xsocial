@@ -15,9 +15,10 @@ import {
 	type Held,
 	readFile,
 	sendingFiles,
+	sentFileOf,
 } from "@/agent/files";
 import { isImage, MAX_IMAGES, type Picked, shrink } from "@/agent/images";
-import { attachmentsOf, mentionsOf, type Part, partsOf } from "@/agent/reference";
+import { attachmentsOf, mentionsOf, type Part, partsOf, type Reference } from "@/agent/reference";
 import { type AgentSource, type AttachmentRef, attempt, useLoad, useSource } from "@/agent/source";
 import { ToolCall } from "@/agent/tool";
 import { Unavailable } from "@/agent/unavailable";
@@ -412,7 +413,7 @@ function Bubble({ message }: { message: Message }) {
 				<Carried proposalId={message.proposalId} />
 				<SentPage message={message} />
 				<SentImages images={message.images} />
-				<Written text={message.text} />
+				<Written message={message} />
 			</div>
 		);
 	}
@@ -432,27 +433,51 @@ function Bubble({ message }: { message: Message }) {
 }
 
 // What the user wrote, on a soft grey block at the end of the line, each reference in it as the
-// chip it was in the box, where it was put.
+// chip it was in the box, where it was put; a file's chip opens the file.
 //
 //                  ┌──────────────────────────────────────────────┐
 //                  │ [💡 Why we hire slowly] draft a post from it. │
 //                  └──────────────────────────────────────────────┘
-function Written({ text }: { text: string }) {
+function Written({ message }: { message: Message }) {
 	return (
 		<p
 			dir="auto"
 			className="max-w-[85%] self-end whitespace-pre-wrap rounded-md bg-hairline-soft px-3 py-2 text-body-md text-ink"
 		>
-			{partsOf(text).map((part, at) => (
-				<WrittenPart key={keyOf(part, at)} part={part} />
+			{partsOf(message.text).map((part, at) => (
+				<WrittenPart key={keyOf(part, at)} part={part} message={message} />
 			))}
 		</p>
 	);
 }
 
-function WrittenPart({ part }: { part: Part }) {
+function WrittenPart({ part, message }: { part: Part; message: Message }) {
 	if (part.type === "text") return part.text;
-	return <ReferenceChip reference={part.reference} />;
+	const file = sentFileOf(part.reference, message.files);
+	if (file === null) return <ReferenceChip reference={part.reference} />;
+	return <FileChip reference={part.reference} file={{ chatId: message.chatId, fileId: file.id }} />;
+}
+
+// A sent file's chip, pressed to open the file in the system's own app for it (the source's
+// `openFile`); why it couldn't, reported.
+function FileChip({
+	reference,
+	file,
+}: {
+	reference: Reference;
+	file: { chatId: string; fileId: string };
+}) {
+	const source = useSource();
+	return (
+		<button
+			type="button"
+			title={`Open ${reference.title}`}
+			onClick={() => attempt(source, () => source.openFile(file))}
+			className="cursor-pointer rounded-sm align-bottom transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-link"
+		>
+			<ReferenceChip reference={reference} />
+		</button>
+	);
 }
 
 // A part's key: where it is in the text, which never reorders once sent.

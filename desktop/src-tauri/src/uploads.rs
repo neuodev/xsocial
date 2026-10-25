@@ -3,7 +3,9 @@
 //! text as a chip, named by its place among the message's files (`@[Q3 deck.pdf](file:0)`,
 //! packages/ui/src/agent/reference.ts). The API keeps them with the message (api/src/chats.rs,
 //! never in the org's library); this desktop writes each where Claude reads (`path_of`), and
-//! tells the agent where (`files_named`).
+//! tells the agent where (`files_named`). Claude's Read opens text, PDFs and images, not Word,
+//! PowerPoint or Excel files: of those, the app writes the text beside the file
+//! (`text_path`, src/office.rs) and points the agent to it.
 //!
 //! What is checked here is what the API refuses too, so a message is refused before anything is
 //! kept: at most [`MAX_FILES`], each at most [`MAX_FILE_BYTES`], named without a folder.
@@ -85,25 +87,56 @@ pub fn path_of(root: &Path, chat: &str, message: &str, name: &str) -> PathBuf {
     root.join("chats").join(chat).join(message).join(name)
 }
 
+/// A file kept for the agent: as its message lists it, where it was written, and where Claude
+/// reads what it says.
+pub struct Filed {
+    pub file: SentFile,
+    pub path: PathBuf,
+    pub text: Text,
+}
+
+/// Where Claude reads what a kept file says: the file itself (a PDF, a text, an image), its
+/// text written beside it (an Office file), or nowhere, and why (an Office file whose text
+/// couldn't be taken out).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Text {
+    Itself,
+    Beside(PathBuf),
+    Unreadable(String),
+}
+
+/// Where an Office file's text is written: beside it, its name with ".txt" after it.
+///
+///   /k/chats/c1/m1/Q3 deck.pptx → /k/chats/c1/m1/Q3 deck.pptx.txt
+pub fn text_path(path: &Path) -> PathBuf {
+    let mut named = path.as_os_str().to_owned();
+    named.push(".txt");
+    PathBuf::from(named)
+}
+
 /// What the agent is told of the files a message came with, after its text: each by the place
-/// its text names it by, with its name, type, size and where to read it; nothing for none.
+/// its text names it by, with its name, type, size and where to read it (an Office file's text,
+/// beside it); nothing for none.
 ///
 ///   "The files I sent, which my message names by place (file:0, file:1…); read each with Read:
-///    - file:0 \"Q3 deck.pdf\" (application/pdf, 471 KB): /k/chats/c1/m1/Q3 deck.pdf"
-pub fn files_named(files: &[(SentFile, PathBuf)]) -> Option<String> {
+///    - file:0 \"Q3 deck.pdf\" (application/pdf, 471 KB): /k/chats/c1/m1/Q3 deck.pdf
+///    - file:1 \"Plan.docx\" (…, 20 KB): /k/…/Plan.docx; its text: /k/…/Plan.docx.txt"
+pub fn files_named(files: &[Filed]) -> Option<String> {
     if files.is_empty() {
         return None;
     }
     let lines: Vec<String> = files
         .iter()
         .enumerate()
-        .map(|(place, (file, path))| {
+        .map(|(place, kept)| {
+            let file = &kept.file;
             format!(
-                "- file:{place} \"{}\" ({}, {}): {}",
+                "- file:{place} \"{}\" ({}, {}): {}{}",
                 file.name,
                 file.media_type,
                 size_of(file.bytes),
-                path.display()
+                kept.path.display(),
+                where_said(&kept.text)
             )
         })
         .collect();
@@ -112,6 +145,18 @@ pub fn files_named(files: &[(SentFile, PathBuf)]) -> Option<String> {
          Read:\n{}",
         lines.join("\n")
     ))
+}
+
+/// What follows a file's line, telling where its text is when it isn't the file itself.
+///
+///   Itself → ""; Beside(/k/Plan.docx.txt) → "; its text: /k/Plan.docx.txt";
+///   Unreadable("it has no word/document.xml") → "; its text could not be taken out: it has no …"
+fn where_said(text: &Text) -> String {
+    match text {
+        Text::Itself => String::new(),
+        Text::Beside(path) => format!("; its text: {}", path.display()),
+        Text::Unreadable(why) => format!("; its text could not be taken out: {why}"),
+    }
 }
 
 /// A file's size, in whole kilobytes under a megabyte, else in megabytes to a tenth.
@@ -178,11 +223,31 @@ mod tests {
             media_type: "application/pdf".to_string(),
             bytes: 482_113,
         };
-        let told = files_named(&[(sent, PathBuf::from("/k/chats/c1/m1/Q3 deck.pdf"))]).unwrap();
+        let plan = SentFile {
+            id: "f2".to_string(),
+            name: "Plan.docx".to_string(),
+            media_type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                .to_string(),
+            bytes: 20_000,
+        };
+        let told = files_named(&[
+            Filed {
+                file: sent,
+                path: PathBuf::from("/k/chats/c1/m1/Q3 deck.pdf"),
+                text: Text::Itself,
+            },
+            Filed {
+                file: plan,
+                path: PathBuf::from("/k/Plan.docx"),
+                text: Text::Beside(text_path(Path::new("/k/Plan.docx"))),
+            },
+        ])
+        .unwrap();
 
-        assert!(told.ends_with(
-            "- file:0 \"Q3 deck.pdf\" (application/pdf, 471 KB): /k/chats/c1/m1/Q3 deck.pdf"
+        assert!(told.contains(
+            "- file:0 \"Q3 deck.pdf\" (application/pdf, 471 KB): /k/chats/c1/m1/Q3 deck.pdf\n"
         ));
+        assert!(told.ends_with(": /k/Plan.docx; its text: /k/Plan.docx.txt"));
         assert_eq!(files_named(&[]), None);
         assert_eq!(size_of(3_500_000), "3.3 MB");
         assert_eq!(size_of(10), "1 KB");

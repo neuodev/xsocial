@@ -77,8 +77,8 @@ export const AttachmentSchema = z.discriminatedUnion("kind", [
 export type Attachment = z.infer<typeof AttachmentSchema>;
 
 // Something a message can reference, as "@" finds it (`Found` in
-// src-tauri/src/state/references.rs): an idea or a post, its first line as `title`, and an
-// idea's tags or a post's status as `detail`.
+// src-tauri/src/state/references.rs): an idea, a post, a lead, …, what its chip says as `title`,
+// and a line saying more as `detail` (an idea's tags, a post's status).
 export const ReferableSchema = z.strictObject({
 	kind: z.enum(REFERABLE_KINDS),
 	id: z.string(),
@@ -87,6 +87,16 @@ export const ReferableSchema = z.strictObject({
 });
 
 export type Referable = z.infer<typeof ReferableSchema>;
+
+// A page of what "@" found (`ReferencePage` in src-tauri/src/state/references.rs), and where the
+// next starts, to ask for it from; null after the last, and searching every kind (one page).
+//   { found: [{ kind: "lead", id: "l1", … }], next: "l11" }
+export const ReferencePageSchema = z.strictObject({
+	found: z.array(ReferableSchema),
+	next: z.string().nullable(),
+});
+
+export type ReferencePage = z.infer<typeof ReferencePageSchema>;
 
 export const MessageSchema = z.strictObject({
 	id: z.string(),

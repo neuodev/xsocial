@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { fileReference, filesTaken, sendingFiles } from "@/agent/files";
+import { fileReference, filesTaken, sendingFiles, sentFileOf } from "@/agent/files";
 import { markerOf } from "@/agent/reference";
 
 const file = (name: string) => ({ name, mediaType: "application/pdf", data: "JVBERi0xLjQ=" });
@@ -35,5 +35,13 @@ describe("files sent with a message", () => {
 			taken: [],
 			refused: ["A message carries at most 10 files; the rest were left out."],
 		});
+	});
+
+	it("finds the file a sent message's chip names, by its place", () => {
+		const files = ["deck", "notes"];
+		expect(sentFileOf(fileReference("1", "notes.md"), files)).toBe("notes");
+		expect(sentFileOf(fileReference("7", "gone.md"), files)).toBeNull();
+		expect(sentFileOf(fileReference("7f3a", "box.md"), files)).toBeNull();
+		expect(sentFileOf({ kind: "idea", id: "0", title: "Why" }, files)).toBeNull();
 	});
 });

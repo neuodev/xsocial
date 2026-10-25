@@ -8,17 +8,19 @@ pub mod assets;
 pub mod content;
 pub mod metrics;
 pub mod publications;
+pub mod recent;
 pub mod referable;
 pub mod references;
 pub mod refs;
 pub mod strategy;
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Days, Local, NaiveDate, NaiveTime};
+use futures_util::future::try_join_all;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::json;
@@ -49,7 +51,7 @@ use crate::models::engagements::{
 };
 use crate::models::leads::{Lead, Seen, canonical_url};
 use crate::remote::analytics::LeadDay;
-use crate::uploads::{self, FileToSend, SentFile};
+use crate::uploads::{self, FileToSend, Filed, SentFile, Text};
 // The entries of a pasted list of profiles, split as the API splits them (packages/core).
 use crate::models::images::Attached;
 use crate::models::links::Link;
@@ -75,7 +77,7 @@ use crate::search;
 use crate::transcript::{self, Transcript};
 use crate::updates::{self, Update, Updates};
 use crate::writer::Writer;
-use crate::{channel, schedule};
+use crate::{channel, office, schedule};
 use crate::{priority, profile};
 use xsocial_core::channels::{Channel, Owner};
 use xsocial_core::messages::{AttachmentKind, MAX_ATTACHMENTS};
@@ -116,10 +118,9 @@ pub struct AppState {
     moving: Option<Moving>,
     /// The leads on the list as `list_leads` and `count_leads` last read them from the API.
     listing: Mutex<Option<Arc<Listing>>>,
-    /// The org's latest posts as "@" last read them, to find posts in as one types
-    /// (state/references.rs). An async lock, held while they are read, so searches typed in
-    /// quick succession wait for one read rather than each making its own.
-    recent_posts: tokio::sync::Mutex<Option<Arc<references::RecentPosts>>>,
+    /// What "@" searches in that is slow to read, as it last read it, each kept a minute
+    /// (state/recent.rs): the org's latest posts, its channels, its members and its strategy.
+    recent: references::Searched,
 }
 
 /// The leads on the org's list, and their places in the order a run checks them, as read from
@@ -651,7 +652,7 @@ impl AppState {
             account,
             moving: None,
             listing: Mutex::new(None),
-            recent_posts: tokio::sync::Mutex::new(None),
+            recent: references::Searched::default(),
         }
     }
 
@@ -2420,34 +2421,89 @@ impl AppState {
     }
 
     // Writes each file `message` came with where Claude reads it, in the knowledge folder under
-    // the chat and the message (uploads.rs, `path_of`), with `bytes` in the message's order:
-    // each file as the message lists it, and where it went. None for a message without files.
+    // the chat and the message (uploads.rs, `path_of`), with `bytes` in the message's order, and
+    // the text of each Word, PowerPoint or Excel file beside it (office.rs): each file as the
+    // message lists it, where it went, and where its text is. None for a message without files.
     fn write_files(
         &self,
         chat_id: &str,
         message: &Message,
         bytes: Vec<Vec<u8>>,
-    ) -> Result<Vec<(SentFile, PathBuf)>, Error> {
+    ) -> Result<Vec<Filed>, Error> {
         message
             .files
             .iter()
             .zip(bytes)
-            .map(|(file, bytes)| {
-                let path =
-                    uploads::path_of(self.knowledge.root(), chat_id, &message.id, &file.name);
-                let unkept = |error: std::io::Error| {
-                    Error(format!(
-                        "{} could not be kept for the agent: {error}",
-                        file.name
-                    ))
-                };
-                if let Some(folder) = path.parent() {
-                    std::fs::create_dir_all(folder).map_err(unkept)?;
-                }
-                std::fs::write(&path, bytes).map_err(unkept)?;
-                Ok((file.clone(), path))
-            })
+            .map(|(file, bytes)| self.keep_file(chat_id, &message.id, file, &bytes))
             .collect()
+    }
+
+    // Writes one file of the message `message_id` where Claude reads it, its text beside it for
+    // a Word, PowerPoint or Excel file (`write_text`): the file, where it went, and where its
+    // text is.
+    fn keep_file(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+        file: &SentFile,
+        bytes: &[u8],
+    ) -> Result<Filed, Error> {
+        let path = uploads::path_of(self.knowledge.root(), chat_id, message_id, &file.name);
+        let unkept = |error: std::io::Error| {
+            Error(format!(
+                "{} could not be kept for the agent: {error}",
+                file.name
+            ))
+        };
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder).map_err(unkept)?;
+        }
+        std::fs::write(&path, bytes).map_err(unkept)?;
+        let text = write_text(&file.name, bytes, &path).map_err(unkept)?;
+        Ok(Filed {
+            file: file.clone(),
+            path,
+            text,
+        })
+    }
+
+    /// Opens a file sent with a message of the chat `chat_id`, by its id as the message lists it,
+    /// in the system's own app for it (Preview, Word, Excel, …): the copy kept where Claude reads
+    /// it (uploads.rs, `path_of`), or, for one sent from another of the member's desktops, read
+    /// from the API and kept there first. The chat says which message has it, so no path comes
+    /// from the asker. Refused, saying so, for a file no message of the chat has.
+    pub async fn open_message_file(&self, chat_id: &str, file_id: &str) -> Result<(), Error> {
+        let remote = self.account.remote()?;
+        let shown = remote
+            .chat(chat_id)
+            .await?
+            .ok_or_else(|| Error("No chat of yours has that id.".to_string()))?;
+        let (message, file) = shown
+            .messages
+            .iter()
+            .find_map(|message| {
+                let file = message.files.iter().find(|file| file.id == file_id)?;
+                Some((message, file))
+            })
+            .ok_or_else(|| Error("No message of this chat has that file.".to_string()))?;
+
+        // Kept on this desktop already, or read from the API and kept now.
+        let kept = uploads::path_of(self.knowledge.root(), chat_id, &message.id, &file.name);
+        let path = if kept.exists() {
+            kept
+        } else {
+            let sent = remote
+                .message_file(file_id)
+                .await?
+                .ok_or_else(|| Error(format!("{} is no longer kept.", file.name)))?;
+            let bytes = uploads::decoded(std::slice::from_ref(&sent)).map_err(Error)?;
+            let first = bytes
+                .first()
+                .ok_or_else(|| Error(format!("{} came back empty.", file.name)))?;
+            self.keep_file(chat_id, &message.id, file, first)?.path
+        };
+        tauri_plugin_opener::open_path(&path, None::<&str>)
+            .map_err(|error| Error(format!("{} could not be opened: {error}", file.name)))
     }
 
     /// An image the user sent with a chat message, for the chat to show: its type and its bytes
@@ -2492,18 +2548,18 @@ impl AppState {
         ))
     }
 
-    // Each idea or publication `wanted` as it stands now, in order, once each: the snapshots kept
-    // with the message. Referenced twice ("@Draft A … then @Draft A again") is read once.
-    // Refused, saying so, when any is gone.
+    // Each thing `wanted` as it stands now, in order, once each: the snapshots kept with the
+    // message. Referenced twice ("@Draft A … then @Draft A again") is read once. All are read at
+    // once, so ten references take about as long as one. Refused, saying so, when any is gone.
     async fn snapshots(&self, wanted: &[AttachmentRef]) -> Result<Vec<Attachment>, Error> {
-        let mut taken: Vec<Attachment> = Vec::with_capacity(wanted.len());
-        for (index, one) in wanted.iter().enumerate() {
-            if wanted[..index].contains(one) {
-                continue;
-            }
-            taken.push(self.snapshot(one).await?);
-        }
-        Ok(taken)
+        // Each one once, where it was first referenced: [A, B, A] → [A, B].
+        let once: Vec<&AttachmentRef> = wanted
+            .iter()
+            .enumerate()
+            .filter(|&(index, one)| !wanted[..index].contains(one))
+            .map(|(_, one)| one)
+            .collect();
+        try_join_all(once.into_iter().map(|one| self.snapshot(one))).await
     }
 
     // The idea or publication `wanted` as it stands now: refused, saying so, for one that is gone.
@@ -2616,6 +2672,26 @@ fn attachments_context(attachments: &[Attachment]) -> Result<Option<String>, Err
         .map(attachment_context)
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Some(told.join("\n\n")))
+}
+
+/// Where Claude reads what a file kept at `path` says: a Word, PowerPoint or Excel file's text,
+/// taken out of its `bytes` (office.rs) and written beside it (uploads.rs, `text_path`), or why
+/// it couldn't be; any other file is read itself. Fails only when the text can't be written.
+///
+///   "Plan.docx" → Beside(…/Plan.docx.txt); "Q3 deck.pdf" → Itself;
+///   "broken.xlsx" → Unreadable("it isn't a valid Office file")
+fn write_text(name: &str, bytes: &[u8], path: &Path) -> std::io::Result<Text> {
+    let Some(kind) = office::kind_of(name) else {
+        return Ok(Text::Itself);
+    };
+    match office::text_of(kind, bytes) {
+        Ok(text) => {
+            let beside = uploads::text_path(path);
+            std::fs::write(&beside, text)?;
+            Ok(Text::Beside(beside))
+        }
+        Err(why) => Ok(Text::Unreadable(why)),
+    }
 }
 
 /// What the agent is told of one thing a message references: a line naming it as the text does

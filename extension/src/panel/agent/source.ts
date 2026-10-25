@@ -88,8 +88,9 @@ export const SOURCE: AgentSource = {
 	},
 	messageImage: async (id) => (await app()).messageImage(id),
 	deleteChat: async (chatId) => (await app()).deleteChat(chatId),
-	searchReferences: async (query) => (await app()).searchReferences(query),
+	searchReferences: async (search) => (await app()).searchReferences(search),
 	openLink,
+	openFile: async (file) => (await app()).openMessageFile(file),
 	onChange: (listener) => {
 		const timer = setInterval(listener, REFRESH_EVERY);
 		return () => clearInterval(timer);
