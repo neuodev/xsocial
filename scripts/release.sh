@@ -140,8 +140,12 @@ ls -l "$out"
 
 # Its database's new migrations first, then the Worker, which reads them. A deploy runs the API's
 # checks and tests first (turbo.json, `deploy`), and stops the release if one fails.
+#
+# wrangler asks before applying migrations ("About to apply 3 migration(s) … continue?"), but turbo
+# gives the task no keyboard, so the release would wait there for good. Under CI=true (which
+# turbo.json passes through to `migrate:remote`) it answers yes itself, and says so in the log.
 echo "==> Migrating the API's database"
-pnpm api migrate:remote
+CI=true pnpm api migrate:remote
 
 echo "==> Deploying the API"
 pnpm api deploy
