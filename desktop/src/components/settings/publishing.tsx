@@ -39,7 +39,7 @@ export function Publishing({ status, onChanged }: { status: Status; onChanged: (
 		<>
 			<Group
 				title="Publora"
-				help="Approved comments are posted through Publora, one at a time, 10 to 20 minutes apart, from 9am to 9pm; Post now posts at once."
+				help="Approved comments are posted through Publora, one at a time, 10 to 20 minutes apart, at any hour; Post now posts at once."
 			>
 				<Mock status={status} onChanged={onChanged} />
 				<Block label="API key" help="On app.publora.com, under Settings, then API.">

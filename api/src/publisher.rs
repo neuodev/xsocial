@@ -6,11 +6,11 @@
 //! [`Publisher::next_wake`].
 //!
 //! Each time, for each member with a part due: if they have scheduling on and their LinkedIn
-//! connection chosen, and pacing allows it now in their time zone (working hours, a gap after
-//! the last; `xsocial_core::pacing`), and their daily limit lets the lead have it today
-//! ([`Schedules::hold_back`]), the part due earliest is sent. One part per member each time:
-//! the gap keeps the next at least 10 minutes away anyway. "Post now" sends at once through
-//! [`Publisher::send`], skipping all of that.
+//! connection chosen, and pacing allows it now (a gap after the last, at any hour;
+//! `xsocial_core::pacing`), and their daily limit lets the lead have it today in their time
+//! zone ([`Schedules::hold_back`]), the part due earliest is sent. One part per member each
+//! time: the gap keeps the next at least 10 minutes away anyway. "Post now" sends at once
+//! through [`Publisher::send`], skipping all of that.
 //!
 //! A part goes out in four steps:
 //!
@@ -104,24 +104,29 @@ impl Publisher<'_> {
     /// when anything changed (sent, failed or held back), for the desktops to be told.
     pub async fn publish_due(&self, org: &str, now: i64) -> worker::Result<bool> {
         let schedules = self.db.schedules();
+        // Parts claimed over 5 minutes ago (`SENDING_FOR`) were cut short mid-send: failed.
         let mut changed = schedules
             .fail_interrupted(org, now - SENDING_FOR, now)
             .await?
             > 0;
         for member in schedules.due_members(org, now).await? {
+            // A member who has not set up sending, or still in the gap after their last part
+            // (12:00 after 11:55: not before 12:05), is left for a later run.
             let settings = self.db.settings().member(org, &member).await?;
             if !settings.scheduling || settings.publora_platform.is_none() {
                 continue;
             }
-            let zone = settings.zone();
             let last = schedules.last_acted(org, &member).await?;
-            if !pacing::may_publish(now, last, &zone) {
+            if !pacing::may_publish(now, last) {
                 continue;
             }
+            // Parts of leads at their daily limit today, in the member's time zone, move on to
+            // a later day before the next is picked.
             if let Some(limit) = settings.daily_limit {
-                let today = pacing::day_of(now, &zone);
+                let today = pacing::day_of(now, &settings.zone());
                 changed |= schedules.hold_back(org, &member, now, limit, today).await? > 0;
             }
+            // The part due earliest goes; anything else waits for the gap after it.
             let Some(next) = schedules.next_due(org, &member, now).await? else {
                 continue;
             };
@@ -137,11 +142,13 @@ impl Publisher<'_> {
     /// When the publisher should run next, after `now`: the earliest of when the next part falls
     /// due, when a part being sent would be taken to be cut short, and, for each member who can
     /// send and has a part due already, when pacing next lets them (`pacing::next_allowed`,
-    /// e.g. 9:00 tomorrow when it is 22:00). `None` when nothing waits. A member who cannot send
-    /// (scheduling off, no connection, no key) waits for the change that lets them, which runs
-    /// the publisher again.
+    /// e.g. 12:05 at 12:00 after one at 11:55). `None` when nothing waits. A member who cannot
+    /// send (scheduling off, no connection, no key) waits for the change that lets them, which
+    /// runs the publisher again.
     pub async fn next_wake(&self, org: &str, now: i64) -> worker::Result<Option<i64>> {
         let schedules = self.db.schedules();
+        // The next part to fall due, and when the oldest part being sent would be cut short
+        // (claimed at 12:00 → 12:05).
         let mut wakes = vec![
             schedules.next_due_after(org, now).await?,
             schedules
@@ -149,6 +156,7 @@ impl Publisher<'_> {
                 .await?
                 .map(|claimed| claimed + SENDING_FOR),
         ];
+        // For each member who can send and has a part overdue, the end of their gap.
         if self.key(org).await?.is_some() {
             for member in schedules.due_members(org, now).await? {
                 let settings = self.db.settings().member(org, &member).await?;
@@ -156,7 +164,7 @@ impl Publisher<'_> {
                     continue;
                 }
                 let last = schedules.last_acted(org, &member).await?;
-                wakes.push(Some(pacing::next_allowed(now, last, &settings.zone())));
+                wakes.push(Some(pacing::next_allowed(now, last)));
             }
         }
         Ok(wakes.into_iter().flatten().min())

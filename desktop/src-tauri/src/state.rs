@@ -741,8 +741,7 @@ impl AppState {
     }
 
     /// Tells the API this device's time zone, by its IANA name, as the user's in the org they
-    /// work in: what their schedules are paced in, their working hours and days counted in
-    /// (api/src/publisher.rs). Done when they start working in an org and when the app starts;
+    /// work in: the days their daily limit is counted in (api/src/publisher.rs). Done when they start working in an org and when the app starts;
     /// one the system can't name, or an API out of reach, is left as it was, to say next time.
     pub async fn tell_time_zone(&self) {
         let (Ok(zone), Ok(remote)) = (iana_time_zone::get_timezone(), self.account.remote()) else {
@@ -2163,12 +2162,12 @@ impl AppState {
 
     /// Schedules the engagement the user chose for an activity ([`Engage`]): each part in its own
     /// slot of the user's paced queue, in the order they go out, on the first day its lead is
-    /// under their daily limit (Settings), a random gap after the one before, in their working
-    /// hours, in their time zone. The org's Durable Object sends them through Publora
+    /// under their daily limit (Settings), in their time zone, a random gap after the one before,
+    /// at any hour. The org's Durable Object sends them through Publora
     /// (api/src/publisher.rs). Nothing is written on its proposal, which stays what Claude
     /// proposed. A part already scheduled keeps its time.
     ///
-    /// With `now` ("Post now") every part skips the queue, the gap and working hours, and goes
+    /// With `now` ("Post now") every part skips the queue and the gap, and goes
     /// out on LinkedIn before this returns; that needs Publora set up. A part Publora refuses
     /// fails its schedule, and its reason is the error returned.
     ///

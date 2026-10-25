@@ -67,11 +67,11 @@ struct Connections {
 
 /// `POST /v1/orgs/<org>/activities/<id>/schedules`: schedules the engagement the user chose for
 /// an activity of a lead they own ([`Engage`]): each part in its own slot of their paced queue,
-/// in the order they go out, on the first day its lead is under their daily limit, a random gap
-/// after the one before, in working hours in their time zone (`xsocial_core::pacing`). A part
+/// in the order they go out, on the first day (in their time zone) its lead is under their daily
+/// limit, a random gap after the one before, at any hour (`xsocial_core::pacing`). A part
 /// already waiting keeps its time. Answers the user's schedules of the activity's proposal.
 ///
-/// With `?now=true` ("Post now"), every part skips the queue, the gap and working hours, and
+/// With `?now=true` ("Post now"), every part skips the queue and the gap, and
 /// goes out on LinkedIn before this answers, in order, which needs Publora set up (a 409 until
 /// it is). A part Publora refuses fails its schedule, and is a 502 saying why.
 ///
@@ -480,7 +480,7 @@ impl Queue<'_> {
     ///
     /// For example, at 12:00 with a like of John's due at 14:00 today and a gap of 10 minutes
     /// (a draw of 0): 14:10, then 14:20. With a limit of 1 and another of Jane's posts liked
-    /// today, Jane's next go tomorrow from 9:00.
+    /// today, Jane's next go tomorrow from 0:10.
     fn slots(&self, now: i64, randoms: &[f64], zone: &Tz) -> Vec<i64> {
         let mut taken: Vec<i64> = Vec::with_capacity(randoms.len());
         for random in randoms {

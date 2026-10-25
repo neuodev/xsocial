@@ -1,51 +1,43 @@
-//! When an approved comment is published. Comments go out one at a time, a random gap apart and
-//! only in working hours, so approving ten at once does not post ten in a minute, or at 3am,
-//! which reads as a bot. "Post now" skips the queue, not the working hours.
+//! When an approved engagement is published. Parts go out one at a time, a random gap apart, at
+//! any hour of the day or night, so approving ten at once does not post ten in a minute, which
+//! reads as a bot. "Post now" skips the queue.
 //!
 //! The rules are pure: the randomness comes in as a number and the time zone as a value, so
-//! they are tested without chance and the same on every computer. The desktop passes `Local`;
-//! the API, the member's own time zone (chrono-tz), as a Worker's `Local` is UTC.
+//! they are tested without chance and the same on every computer. The time zone only counts
+//! days, for the most a lead gets in one ([`slot`]): the API passes the member's own
+//! (chrono-tz), as a Worker's `Local` is UTC.
 
-use chrono::{DateTime, Days, NaiveTime, TimeZone, Timelike};
+use chrono::{DateTime, Days, NaiveTime, TimeZone};
 
 const MINUTE: i64 = 60 * 1000;
 
-/// The shortest gap between two published comments.
+/// The shortest gap between two published parts.
 pub const MIN_GAP: i64 = 10 * MINUTE;
 
-/// The longest gap between two published comments.
+/// The longest gap between two published parts.
 pub const MAX_GAP: i64 = 20 * MINUTE;
 
-/// The hour working hours open, local time: comments go out from 9:00…
-pub const OPENS: u32 = 9;
-
-/// …until 21:00, local time.
-pub const CLOSES: u32 = 21;
-
-/// When a newly approved comment is due: a random gap, from [`MIN_GAP`] to [`MAX_GAP`], after
-/// the latest one already queued, or after now when the queue is empty or its latest is
-/// overdue. `random` is a number from 0 (the shortest gap) to 1 (the longest). A time outside
-/// working hours moves to when they next open, plus the gap's random part, so the first
-/// comments of a morning do not all land at 9:00 sharp.
+/// When a newly approved part is due: a random gap, from [`MIN_GAP`] to [`MAX_GAP`], after the
+/// latest one already queued, or after now when the queue is empty or its latest is overdue.
+/// `random` is a number from 0 (the shortest gap) to 1 (the longest), clamped into that range.
 ///
-/// | latest queued | now   | random | due                                    |
-/// | ------------- | ----- | ------ | -------------------------------------- |
-/// | none          | 12:00 | 0      | 12:10                                  |
-/// | none          | 12:00 | 1      | 12:20                                  |
-/// | none          | 12:00 | 0.5    | 12:15                                  |
-/// | 14:00         | 12:00 | 0      | 14:10, after the queue                 |
-/// | 11:00 (late)  | 12:00 | 0      | 12:10, after now                       |
-/// | none          | 20:55 | 0.5    | 9:05 the next day, not 21:10           |
-/// | none          | 08:00 | 0      | 9:00 the same day, not 8:10            |
-/// | none          | 23:00 | 1      | 9:10 the next day                      |
-pub fn due<Tz: TimeZone>(latest_queued: Option<i64>, now: i64, random: f64, zone: &Tz) -> i64 {
+/// | latest queued | now   | random | due                     |
+/// | ------------- | ----- | ------ | ----------------------- |
+/// | none          | 12:00 | 0      | 12:10                   |
+/// | none          | 12:00 | 1      | 12:20                   |
+/// | none          | 12:00 | 0.5    | 12:15                   |
+/// | 14:00         | 12:00 | 0      | 14:10, after the queue  |
+/// | 11:00 (late)  | 12:00 | 0      | 12:10, after now        |
+/// | none          | 23:55 | 0.5    | 0:10 the next day       |
+/// | none          | 03:00 | 0      | 3:10, at night too      |
+pub fn due(latest_queued: Option<i64>, now: i64, random: f64) -> i64 {
+    // The queue's end, or now when it is empty or already behind: 14:00 queued at 12:00 → 14:00;
+    // 11:00 queued at 12:00 → 12:00.
     let after = latest_queued.map_or(now, |latest| latest.max(now));
+    // The gap's random part, on top of the shortest gap: 0.5 → (20 − 10) × 0.5 = 5 minutes, so
+    // a gap of 15 minutes.
     let spread = ((MAX_GAP - MIN_GAP) as f64 * random.clamp(0.0, 1.0)).round() as i64;
-    let due = after + MIN_GAP + spread;
-    if in_hours(due, zone) {
-        return due;
-    }
-    next_opening(due, zone) + spread
+    after + MIN_GAP + spread
 }
 
 /// One local day, as the milliseconds it starts at and the next day starts at: where the most a
@@ -66,6 +58,8 @@ impl Day {
 
 /// The local day `at` falls on, in `zone`.
 pub fn day_of<Tz: TimeZone>(at: i64, zone: &Tz) -> Day {
+    // A local date's first moment, in milliseconds: its midnight, or the first instant after it
+    // on a night the clocks skip it.
     let start_of = |date: chrono::NaiveDate| {
         let midnight = date.and_time(NaiveTime::MIN);
         zone.from_local_datetime(&midnight)
@@ -90,19 +84,19 @@ const LOOK_AHEAD: u32 = 366;
 /// lead a day (Settings; `None` for no limit): on the first day, from today, the lead has room
 /// (`used_on` of the day, the lead's other proposals due or made then, is under `limit`), a
 /// [`due`] gap after the latest part due that day of anyone's (`latest_on`), if that still falls
-/// in that day's working hours. Each day keeps its own queue, so a lead at their limit waits
-/// for a later day without holding up the others today.
+/// on that day. Each day keeps its own queue, so a lead at their limit waits for a later day
+/// without holding up the others today.
 ///
 /// With 10 approved for Jane, a limit of 3 and an empty queue, at 12:00: 3 go today at about
-/// 12:15, 12:30, 12:45, 3 tomorrow from about 9:05, 3 the day after, and the last on the fourth
+/// 12:15, 12:30, 12:45, 3 tomorrow from about 0:15, 3 the day after, and the last on the fourth
 /// day; John's, approved after them, still goes today at about 13:00.
 ///
 /// | limit | Jane's today | today's latest | due                                   |
 /// | ----- | ------------ | -------------- | ------------------------------------- |
 /// | none  | 7            | 14:00          | about 14:15 today, as [`due`] alone    |
 /// | 3     | 2            | 14:00          | about 14:15 today                      |
-/// | 3     | 3            | 14:00          | about 9:05 tomorrow, its queue empty   |
-/// | 3     | 0            | 20:55          | tomorrow: today's hours are over       |
+/// | 3     | 3            | 14:00          | about 0:15 tomorrow, its queue empty   |
+/// | 3     | 0            | 23:55          | tomorrow: a gap on is past midnight    |
 ///
 /// The two questions may be asked of a database, so they may fail; the first failure is
 /// returned as it is.
@@ -115,14 +109,19 @@ pub fn slot<Tz: TimeZone, E>(
     mut used_on: impl FnMut(Day) -> Result<u32, E>,
 ) -> Result<i64, E> {
     let mut day = day_of(now, zone);
-    let mut at = due(latest_on(day)?, now, random, zone);
+    // What it falls back to after a year of full days: a gap after today's queue.
+    let mut at = due(latest_on(day)?, now, random);
     for _ in 0..LOOK_AHEAD {
+        // A day is full when the lead's other proposals due or made on it reach the limit:
+        // 3 of a limit of 3.
         let full = match limit {
             Some(limit) => used_on(day)? >= limit,
             None => false,
         };
+        // A gap after the day's queue, or after its start for a later day (0:00 + 15 min →
+        // 0:15); kept if it still falls on that day, else the next day is tried.
         if !full {
-            at = due(latest_on(day)?, now.max(day.start), random, zone);
+            at = due(latest_on(day)?, now.max(day.start), random);
             if day_of(at, zone) == day {
                 return Ok(at);
             }
@@ -132,66 +131,36 @@ pub fn slot<Tz: TimeZone, E>(
     Ok(at)
 }
 
-/// Whether the publisher may publish a due comment at `now`: in working hours, and at least
-/// [`MIN_GAP`] after the last one it published. The gap holds even for comments that are all
-/// overdue at once, after the computer slept through their times, and for "Post now".
+/// Whether the publisher may publish a due part at `now`: at least [`MIN_GAP`] after the last
+/// one it published. The gap holds even for parts that are all overdue at once, after the
+/// publisher was held up past their times, and for "Post now".
 ///
 /// | now   | last published | may publish                   |
 /// | ----- | -------------- | ----------------------------- |
-/// | 08:59 | none           | no, before working hours      |
-/// | 09:00 | none           | yes                           |
-/// | 20:59 | none           | yes                           |
-/// | 21:00 | none           | no, after working hours       |
+/// | 03:00 | none           | yes, at night too             |
 /// | 12:00 | 11:51          | no, 9 minutes is too soon     |
 /// | 12:00 | 11:50          | yes                           |
-pub fn may_publish<Tz: TimeZone>(now: i64, last_published: Option<i64>, zone: &Tz) -> bool {
-    in_hours(now, zone) && last_published.is_none_or(|last| now - last >= MIN_GAP)
+pub fn may_publish(now: i64, last_published: Option<i64>) -> bool {
+    last_published.is_none_or(|last| now - last >= MIN_GAP)
 }
 
 /// The first moment from `now` on the publisher may publish ([`may_publish`]): a gap after the
-/// last, in working hours. When a part is due but may not go yet, the publisher waits until then
-/// rather than looking again every minute.
+/// last. When a part is due but may not go yet, the publisher waits until then rather than
+/// looking again every minute.
 ///
-/// | now   | last published | may publish from              |
-/// | ----- | -------------- | ----------------------------- |
-/// | 12:00 | none           | 12:00                         |
-/// | 12:00 | 11:55          | 12:05                         |
-/// | 22:00 | 21:55          | 9:00 the next day             |
-/// | 07:00 | none           | 9:00 the same day             |
-/// | 20:55 | 20:50          | 9:00 the next day, not 21:00  |
-pub fn next_allowed<Tz: TimeZone>(now: i64, last_published: Option<i64>, zone: &Tz) -> i64 {
-    let after = last_published.map_or(now, |last| (last + MIN_GAP).max(now));
-    if in_hours(after, zone) {
-        return after;
-    }
-    next_opening(after, zone)
-}
-
-// Whether `at` (milliseconds) falls in working hours in `zone`.
-fn in_hours<Tz: TimeZone>(at: i64, zone: &Tz) -> bool {
-    local(at, zone).is_some_and(|time| (OPENS..CLOSES).contains(&time.hour()))
+/// | now   | last published | may publish from |
+/// | ----- | -------------- | ---------------- |
+/// | 12:00 | none           | 12:00            |
+/// | 12:00 | 11:55          | 12:05            |
+/// | 12:00 | 11:00          | 12:00            |
+/// | 23:58 | 23:55          | 0:05 the next day |
+pub fn next_allowed(now: i64, last_published: Option<i64>) -> i64 {
+    // The gap's end after the last, or now once it has passed: 11:55 + 10 min = 12:05.
+    last_published.map_or(now, |last| (last + MIN_GAP).max(now))
 }
 
 fn local<Tz: TimeZone>(at: i64, zone: &Tz) -> Option<DateTime<Tz>> {
     DateTime::from_timestamp_millis(at).map(|utc| utc.with_timezone(zone))
-}
-
-// When working hours next open after `at`, a time outside them: 9:00 the same day before it,
-// 9:00 the next day after closing.
-fn next_opening<Tz: TimeZone>(at: i64, zone: &Tz) -> i64 {
-    let Some(local) = local(at, zone) else {
-        return at;
-    };
-    let today = local.date_naive();
-    let day = if local.hour() < OPENS {
-        today
-    } else {
-        today + Days::new(1)
-    };
-    let opening = day.and_time(NaiveTime::from_hms_opt(OPENS, 0, 0).unwrap_or_default());
-    zone.from_local_datetime(&opening)
-        .earliest()
-        .map_or(at, |time| time.timestamp_millis())
 }
 
 #[cfg(test)]
@@ -213,42 +182,36 @@ mod tests {
     }
 
     #[test]
-    fn spaces_the_first_comment_after_now() {
-        assert_eq!(due(None, at(10, 12, 0), 0.0, &zone()), at(10, 12, 10));
-        assert_eq!(due(None, at(10, 12, 0), 1.0, &zone()), at(10, 12, 20));
-        assert_eq!(due(None, at(10, 12, 0), 0.5, &zone()), at(10, 12, 15));
+    fn spaces_the_first_part_after_now() {
+        assert_eq!(due(None, at(10, 12, 0), 0.0), at(10, 12, 10));
+        assert_eq!(due(None, at(10, 12, 0), 1.0), at(10, 12, 20));
+        assert_eq!(due(None, at(10, 12, 0), 0.5), at(10, 12, 15));
     }
 
     #[test]
-    fn spaces_the_next_comment_after_the_queue() {
+    fn spaces_the_next_part_after_the_queue() {
         let queued = Some(at(10, 14, 0));
 
-        assert_eq!(due(queued, at(10, 12, 0), 0.0, &zone()), at(10, 14, 10));
+        assert_eq!(due(queued, at(10, 12, 0), 0.0), at(10, 14, 10));
     }
 
     #[test]
-    fn does_not_space_after_an_overdue_comment() {
+    fn does_not_space_after_an_overdue_part() {
         let overdue = Some(at(10, 11, 0));
 
-        assert_eq!(due(overdue, at(10, 12, 0), 0.0, &zone()), at(10, 12, 10));
+        assert_eq!(due(overdue, at(10, 12, 0), 0.0), at(10, 12, 10));
     }
 
     #[test]
     fn keeps_an_out_of_range_random_within_the_gaps() {
-        assert_eq!(due(None, at(10, 12, 0), -1.0, &zone()), at(10, 12, 10));
-        assert_eq!(due(None, at(10, 12, 0), 2.0, &zone()), at(10, 12, 20));
+        assert_eq!(due(None, at(10, 12, 0), -1.0), at(10, 12, 10));
+        assert_eq!(due(None, at(10, 12, 0), 2.0), at(10, 12, 20));
     }
 
     #[test]
-    fn moves_a_comment_due_after_closing_to_the_next_morning() {
-        assert_eq!(due(None, at(10, 20, 55), 0.5, &zone()), at(11, 9, 5));
-        assert_eq!(due(None, at(10, 23, 0), 1.0, &zone()), at(11, 9, 10));
-    }
-
-    #[test]
-    fn moves_a_comment_due_before_opening_to_the_same_morning() {
-        assert_eq!(due(None, at(10, 8, 0), 0.0, &zone()), at(10, 9, 0));
-        assert_eq!(due(None, at(10, 2, 0), 0.5, &zone()), at(10, 9, 5));
+    fn schedules_at_any_hour() {
+        assert_eq!(due(None, at(10, 3, 0), 0.0), at(10, 3, 10));
+        assert_eq!(due(None, at(10, 23, 55), 0.5), at(11, 0, 10));
     }
 
     #[test]
@@ -320,7 +283,7 @@ mod tests {
         };
 
         assert_eq!(queue.slot(at(10, 12, 0), Some(4)), at(10, 14, 10));
-        assert_eq!(queue.slot(at(10, 12, 0), Some(3)), at(12, 9, 0));
+        assert_eq!(queue.slot(at(10, 12, 0), Some(3)), at(12, 0, 10));
     }
 
     #[test]
@@ -334,37 +297,41 @@ mod tests {
     }
 
     #[test]
-    fn moves_to_the_next_day_once_todays_hours_are_over() {
+    fn moves_to_the_next_day_once_a_gap_passes_midnight() {
         let queue = Queue {
-            latest: vec![(at(10, 0, 0), at(10, 20, 55))],
+            latest: vec![(at(10, 0, 0), at(10, 23, 55))],
             used: Vec::new(),
         };
 
-        assert_eq!(queue.slot(at(10, 12, 0), Some(3)), at(11, 9, 0));
+        assert_eq!(queue.slot(at(10, 12, 0), Some(3)), at(11, 0, 10));
     }
 
     #[test]
-    fn publishes_only_in_working_hours() {
-        assert!(!may_publish(at(10, 8, 59), None, &zone()));
-        assert!(may_publish(at(10, 9, 0), None, &zone()));
-        assert!(may_publish(at(10, 20, 59), None, &zone()));
-        assert!(!may_publish(at(10, 21, 0), None, &zone()));
+    fn publishes_at_any_hour() {
+        assert!(may_publish(at(10, 3, 0), None));
+        assert!(may_publish(at(10, 23, 59), None));
     }
 
     #[test]
-    fn waits_for_the_gap_and_working_hours() {
-        let next = |now, last| next_allowed(now, last, &zone());
-
-        assert_eq!(next(at(10, 12, 0), None), at(10, 12, 0));
-        assert_eq!(next(at(10, 12, 0), Some(at(10, 11, 55))), at(10, 12, 5));
-        assert_eq!(next(at(10, 22, 0), Some(at(10, 21, 55))), at(11, 9, 0));
-        assert_eq!(next(at(10, 7, 0), None), at(10, 9, 0));
-        assert_eq!(next(at(10, 20, 55), Some(at(10, 20, 50))), at(11, 9, 0));
+    fn publishes_a_gap_after_the_last_part() {
+        assert!(!may_publish(at(10, 12, 0), Some(at(10, 11, 51))));
+        assert!(may_publish(at(10, 12, 0), Some(at(10, 11, 50))));
     }
 
     #[test]
-    fn publishes_a_gap_after_the_last_comment() {
-        assert!(!may_publish(at(10, 12, 0), Some(at(10, 11, 51)), &zone()));
-        assert!(may_publish(at(10, 12, 0), Some(at(10, 11, 50)), &zone()));
+    fn waits_for_the_gap_only() {
+        assert_eq!(next_allowed(at(10, 12, 0), None), at(10, 12, 0));
+        assert_eq!(
+            next_allowed(at(10, 12, 0), Some(at(10, 11, 55))),
+            at(10, 12, 5)
+        );
+        assert_eq!(
+            next_allowed(at(10, 12, 0), Some(at(10, 11, 0))),
+            at(10, 12, 0)
+        );
+        assert_eq!(
+            next_allowed(at(10, 23, 58), Some(at(10, 23, 55))),
+            at(11, 0, 5)
+        );
     }
 }

@@ -10,7 +10,7 @@
 use xsocial_testing::{self as support, tests};
 
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -38,29 +38,9 @@ fn comment() -> Value {
             "raw": { "id": "7004" } })
 }
 
-/// A time zone where it is about 2pm now, in working hours, so what falls due goes at once:
-/// "Etc/GMT-3" (three hours east of UTC) when it is 11:00 UTC.
-fn afternoon() -> String {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    let hour = i64::try_from(now / 3600 % 24).unwrap();
-    let east = match (14 - hour).rem_euclid(24) {
-        east if east > 12 => east - 24,
-        east => east,
-    };
-    match east {
-        0 => "UTC".to_string(),
-        // The IANA's Etc zones count the other way: Etc/GMT-3 is UTC+3.
-        east if east > 0 => format!("Etc/GMT-{east}"),
-        west => format!("Etc/GMT+{}", -west),
-    }
-}
-
 /// Jane, in her org with her lead's post and comment collected and written for; the org's
-/// Publora key `key` saved, her LinkedIn connection chosen, in a time zone where it is working
-/// hours now. Her, the org, and the post's and the comment's activities.
+/// Publora key `key` saved, her LinkedIn connection chosen. Her, the org, and the post's and the
+/// comment's activities.
 fn set_up(test: &Test, key: &str) -> (Person, String, String, String) {
     let jane = test.person("jane");
     let org = test.by(&jane).org("Acme");
@@ -85,8 +65,9 @@ trait Publishing {
 
 impl Publishing for As<'_> {
     /// Sets the org up to publish: its Publora key `key` (which forgets the members' chosen
-    /// connections), then the user's connection, in a time zone where it is working hours now,
-    /// with a daily limit their leads are far from (so the publisher checks it each run).
+    /// connections), then the user's connection, in Cairo's time zone, with a daily limit their
+    /// leads are far from (so the publisher checks it each run). What falls due goes at once,
+    /// at any hour.
     fn publishing(&self, org: &str, key: &str) {
         let saved = self.put(
             &format!("/v1/orgs/{org}/secrets/publora-key"),
@@ -95,7 +76,7 @@ impl Publishing for As<'_> {
         assert_eq!(saved.status, StatusCode::OK, "{saved:?}");
         let chosen = self.put(
             &format!("/v1/orgs/{org}/me/settings"),
-            json!({ "publoraPlatform": "linkedin-jane", "timeZone": afternoon(),
+            json!({ "publoraPlatform": "linkedin-jane", "timeZone": "Africa/Cairo",
                     "dailyLimit": 10 }),
         );
         assert_eq!(chosen.status, StatusCode::OK, "{chosen:?}");

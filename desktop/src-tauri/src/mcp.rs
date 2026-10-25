@@ -1782,7 +1782,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Turns on or off reacting on LinkedIn, on its own, to the posts you suggest reacting to, with the reaction you suggest, paced in the queue with the comments (10 to 20 minutes apart, 9am to 9pm). Applies to proposals written from then on; turning it off leaves those scheduled already in the queue, to cancel there (cancel_schedule) if the user wants. Only when the user asks."
+        description = "Turns on or off reacting on LinkedIn, on its own, to the posts you suggest reacting to, with the reaction you suggest, paced in the queue with the comments (10 to 20 minutes apart, at any hour). Applies to proposals written from then on; turning it off leaves those scheduled already in the queue, to cancel there (cancel_schedule) if the user wants. Only when the user asks."
     )]
     async fn set_auto_react(
         &self,
@@ -2216,7 +2216,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Schedules the engagement the user chose for a lead's activity (by its id from review or get_activity), for the app to send through Publora: a reaction to the post (null for none), whether to repost it, and the comment, or the reply to a lead's comment (null for none), as the user wants it worded. Each part goes in the paced queue, a random gap after the one before, in working hours; with now true, all of it goes out at once instead. Nothing is written on the proposal, which stays what you proposed. Refused while scheduling is off, for a reaction or repost on a lead's comment, and for nothing chosen. Only what the user approves."
+        description = "Schedules the engagement the user chose for a lead's activity (by its id from review or get_activity), for the app to send through Publora: a reaction to the post (null for none), whether to repost it, and the comment, or the reply to a lead's comment (null for none), as the user wants it worded. Each part goes in the paced queue, a random gap after the one before, at any hour; with now true, all of it goes out at once instead. Nothing is written on the proposal, which stays what you proposed. Refused while scheduling is off, for a reaction or repost on a lead's comment, and for nothing chosen. Only what the user approves."
     )]
     async fn schedule_engagement(
         &self,
