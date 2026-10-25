@@ -1797,6 +1797,10 @@ export const api = {
 	extensionVersions: () => call(ExtensionVersionsSchema, "extension_versions"),
 	// Saves the extension to ~/Downloads/Xsocial Extension, shows it in Finder, returns the path.
 	downloadExtension: () => call(z.string(), "download_extension"),
+	// Saves the app's log where the user picks in the save dialog, and shows it in Finder: where,
+	// and how many entries it holds; null when they cancelled (src-tauri/src/logs.rs).
+	exportLogs: () =>
+		call(z.strictObject({ path: z.string(), entries: z.int() }).nullable(), "export_logs"),
 	openLinkedin: (url: string) => call(z.null(), "open_linkedin", { url }),
 	// Any web page (http or https), for links in the agent's answers.
 	openLink: (url: string) => call(z.null(), "open_link", { url }),

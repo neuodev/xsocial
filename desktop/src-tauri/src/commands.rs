@@ -21,7 +21,7 @@ pub mod strategy;
 
 use std::sync::Arc;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
@@ -877,6 +877,50 @@ pub async fn download_extension(app: AppHandle, state: State<'_, Arc<AppState>>)
     let folder = state.download_extension()?;
     let _ = app.opener().reveal_item_in_dir(&folder);
     Ok(folder.to_string_lossy().into_owned())
+}
+
+/// What exporting the log saved: where, and how many entries it holds.
+#[derive(Debug, Serialize)]
+pub struct ExportedLogs {
+    pub path: String,
+    pub entries: usize,
+}
+
+/// Opens the system's save dialog for the log, named for today ("Xsocial logs 2026-10-26.jsonl"),
+/// saves it there and shows it in Finder (or Explorer), to share; null when the user cancelled.
+/// The dialog opens from here, so the path never passes through the window. A file that cannot
+/// be shown is still saved, so that failure is ignored.
+#[tauri::command]
+pub async fn export_logs(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Option<ExportedLogs>> {
+    let name = format!(
+        "Xsocial logs {}.jsonl",
+        chrono::Local::now().format("%Y-%m-%d")
+    );
+    let (chosen, picked) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_title("Export the log")
+        .set_file_name(&name)
+        .add_filter("JSON Lines", &["jsonl"])
+        .save_file(move |path| {
+            let _ = chosen.send(path);
+        });
+    // A dropped sender (the dialog closed some other way) counts as cancelled.
+    let Some(path) = picked.await.ok().flatten() else {
+        return Ok(None);
+    };
+    let path = path
+        .into_path()
+        .map_err(|error| Error(format!("could not save there: {error}")))?;
+    let entries = state.export_logs(&path)?;
+    let _ = app.opener().reveal_item_in_dir(&path);
+    Ok(Some(ExportedLogs {
+        path: path.to_string_lossy().into_owned(),
+        entries,
+    }))
 }
 
 /// Opens a LinkedIn page in the default browser. Only LinkedIn links: the window has no reason

@@ -8,6 +8,7 @@ pub mod assets;
 pub mod bulk;
 pub mod content;
 pub mod drafting;
+pub mod logs;
 pub mod metrics;
 pub mod publications;
 pub mod recent;
@@ -125,6 +126,9 @@ pub struct AppState {
     moving: Option<Moving>,
     /// The leads on the list as `list_leads` and `count_leads` last read them from the API.
     listing: Mutex<Option<Arc<Listing>>>,
+    /// Held while the leads are read from the API, so callers at the same moment (the Leads
+    /// screen's page, its counts, the status) wait for one read rather than each making its own.
+    listing_read: tokio::sync::Mutex<()>,
     /// What "@" searches in that is slow to read, as it last read it, each kept a minute
     /// (state/recent.rs): the org's latest posts, its channels, its members and its strategy.
     recent: references::Searched,
@@ -671,6 +675,7 @@ impl AppState {
             account,
             moving: None,
             listing: Mutex::new(None),
+            listing_read: tokio::sync::Mutex::new(()),
             recent: references::Searched::default(),
         }
     }
@@ -987,11 +992,17 @@ impl AppState {
     // bands (src/priority.rs), as `list_leads` and `count_leads` search them: read from the API
     // (every lead, the candidates, the tags) at most once every LISTING_FOR, as the Leads screen
     // asks for a page and its counts together, and afresh after any change made here.
+    //
+    // One read at a time: those asking while it goes wait for it, and take what it read, rather
+    // than each asking the API for every lead (8 at once, as the Leads screen opened, before).
     async fn listing(&self) -> Result<Arc<Listing>, Error> {
-        if let Some(listing) = self.lock_listing().as_ref()
-            && listing.read_at.elapsed() < LISTING_FOR
-        {
-            return Ok(listing.clone());
+        if let Some(listing) = self.fresh_listing() {
+            return Ok(listing);
+        }
+        let _reading = self.listing_read.lock().await;
+        // Read meanwhile by the one this waited for: taken as it is.
+        if let Some(listing) = self.fresh_listing() {
+            return Ok(listing);
         }
         let remote = self.account.remote()?;
         let leads = remote.leads().await?;
@@ -1005,6 +1016,14 @@ impl AppState {
         });
         *self.lock_listing() = Some(listing.clone());
         Ok(listing)
+    }
+
+    // The leads as last read, while read under LISTING_FOR ago; none otherwise.
+    fn fresh_listing(&self) -> Option<Arc<Listing>> {
+        self.lock_listing()
+            .as_ref()
+            .filter(|listing| listing.read_at.elapsed() < LISTING_FOR)
+            .cloned()
     }
 
     // Forgets the leads read for searching, after a change to them, their tags or the tags'
