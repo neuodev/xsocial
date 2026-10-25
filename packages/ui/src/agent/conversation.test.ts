@@ -45,6 +45,7 @@ function sourceOf(refuse: boolean): { source: AgentSource; calls: string[] } {
 		report: () => undefined,
 		Proposal: () => null,
 		ChatActions: () => null,
+		open: null,
 		useMentions: () => [],
 	};
 	return { source, calls };

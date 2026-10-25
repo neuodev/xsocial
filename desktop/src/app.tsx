@@ -7,7 +7,7 @@ import {
 	Toasts,
 	useAsk,
 } from "@xsocial/ui";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 
 import { type AccountStanding, api, type Status } from "@/api";
 import { BackUpFirst } from "@/components/account/backup";
@@ -37,6 +37,7 @@ import { Sidebar } from "@/components/sidebar";
 import { AdvancedContext } from "@/hooks/advanced";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useRemembered } from "@/hooks/remembered";
+import { ShowingContext, type Shown, useShowRequests } from "@/showing";
 
 // The window: the app itself once the user may use it, or what they must do first (`Door`), with
 // the toasts over either. The account loads quietly, and again with every change: signing in or
@@ -116,6 +117,14 @@ function Workspace({
 	const [status, reloadStatus] = useCommand(api.status);
 	const [agent, setAgent] = useState<AgentState>(CLOSED);
 	const ask = useAsk(setAgent);
+	// A post or an idea to show (its card pressed in the agent's chat), held until its page in
+	// Content takes it (showing.ts).
+	const [shown, setShown] = useState<Shown | null>(null);
+	const taken = useCallback(() => setShown(null), []);
+	useShowRequests((request) => {
+		go("content", request.page);
+		setShown(request);
+	});
 
 	// The chat the Agent screen shows is the agent's panel's, the panel staying as open or shut as
 	// it was.
@@ -133,29 +142,31 @@ function Workspace({
 
 	return (
 		<AgentContext.Provider value={ask}>
-			<AdvancedContext.Provider value={advanced(status)}>
-				<div className="flex h-screen overflow-hidden bg-canvas">
-					<Sidebar screen={tab} pages={pages} onGo={go} status={status} account={account} />
-					<div className="flex min-w-0 flex-1 flex-col">
-						<Frame trail={trailOf(tab, pages, null)} screen={placeOf(tab, pages)}>
-							<Screen
-								tab={tab}
-								pages={pages}
-								status={status}
-								account={account}
-								agent={agent}
-								onTab={go}
-								onChat={showChat}
-								onSettingsChanged={reloadStatus}
-								onAccountRetry={onAccountRetry}
-							/>
-						</Frame>
-						<footer className="flex h-9 shrink-0 items-center justify-end pe-2">
-							<AgentPanel source={SOURCE} state={agent} onChange={setAgent} />
-						</footer>
+			<ShowingContext.Provider value={{ shown, taken }}>
+				<AdvancedContext.Provider value={advanced(status)}>
+					<div className="flex h-screen overflow-hidden bg-canvas">
+						<Sidebar screen={tab} pages={pages} onGo={go} status={status} account={account} />
+						<div className="flex min-w-0 flex-1 flex-col">
+							<Frame trail={trailOf(tab, pages, null)} screen={placeOf(tab, pages)}>
+								<Screen
+									tab={tab}
+									pages={pages}
+									status={status}
+									account={account}
+									agent={agent}
+									onTab={go}
+									onChat={showChat}
+									onSettingsChanged={reloadStatus}
+									onAccountRetry={onAccountRetry}
+								/>
+							</Frame>
+							<footer className="flex h-9 shrink-0 items-center justify-end pe-2">
+								<AgentPanel source={SOURCE} state={agent} onChange={setAgent} />
+							</footer>
+						</div>
 					</div>
-				</div>
-			</AdvancedContext.Provider>
+				</AdvancedContext.Provider>
+			</ShowingContext.Provider>
 		</AgentContext.Provider>
 	);
 }

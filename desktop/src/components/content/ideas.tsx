@@ -17,7 +17,6 @@ import {
 import { Button, GrowingText, Menu, Skeleton } from "@xsocial/ui";
 import { Plus, Search } from "lucide-react";
 import { type ReactNode, useState } from "react";
-
 import { api, attempt, type ContentTag, type Idea, type IdeaGroup } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { landing, type Moving, ordered } from "@/components/content/board";
@@ -36,6 +35,7 @@ import { IdeaPeek } from "@/components/content/peek";
 import { BarActions } from "@/components/frame";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useSettled } from "@/hooks/settled";
+import { useShowing } from "@/showing";
 
 // How long a move shows its new place after the app saved it, covering the refresh it triggers:
 // the board shows the same with or without it (board.ts, `arranged`, `ordered`), so it only
@@ -244,6 +244,8 @@ function Columns({
 	const [overGroup, setOverGroup] = useState<string | null>(null);
 	// The idea open in its side peek, if any.
 	const [opened, setOpened] = useState<string | null>(null);
+	// An idea shown from elsewhere (its card in the agent's chat) opens in its peek.
+	useShowing("ideas", setOpened);
 	const sensors = useSensors(
 		useSensor(BoardPointer, { activationConstraint: { distance: DRAG_DISTANCE } }),
 		// Space picks a card up and drops it; Enter is left to the card, which opens it.

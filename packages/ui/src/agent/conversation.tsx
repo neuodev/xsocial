@@ -5,6 +5,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import type { AgentLayout } from "@/agent/agent";
 import { MessageBox } from "@/agent/box";
+import { AttachmentCard } from "@/agent/card";
 import { ReferenceChip } from "@/agent/chip";
 import { choicesFor } from "@/agent/choices";
 import { isImage, MAX_IMAGES, type Picked, shrink } from "@/agent/images";
@@ -409,6 +410,7 @@ function Bubble({ message }: { message: Message }) {
 			<div className="flex flex-col gap-2">
 				<ToolCall message={message} />
 				<Carried proposalId={message.toolStatus === "done" ? message.proposalId : null} />
+				<Made message={message} />
 			</div>
 		);
 	}
@@ -535,6 +537,21 @@ function shownImage(id: string, source: AgentSource): Promise<string> {
 function Answer({ text }: { text: string }) {
 	const source = useSource();
 	return <Markdown text={text} openLink={(url) => attempt(source, () => source.openLink(url))} />;
+}
+
+// What a tool call made or read, each as its card (card.tsx), in order: the post the agent
+// drafted, the idea it added; nothing for a call that failed, or one about nothing of the kind.
+function Made({ message }: { message: Message }) {
+	if (message.toolStatus !== "done" || message.attachments.length === 0) return null;
+	return (
+		<ul className="flex flex-col gap-2">
+			{message.attachments.map((attachment) => (
+				<li key={`${attachment.kind}:${attachment.id}`}>
+					<AttachmentCard attachment={attachment} />
+				</li>
+			))}
+		</ul>
+	);
 }
 
 // A proposal's card, as the app draws it (the source's `Proposal`).

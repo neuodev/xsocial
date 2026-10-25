@@ -2,7 +2,6 @@ import { EmptyState, ModeButton } from "@xsocial/ui";
 import { CalendarDays, List as ListIcon } from "lucide-react";
 import { useState } from "react";
 import { z } from "zod";
-
 import { api } from "@/api";
 import { ClockArt } from "@/components/content/art";
 import { Calendar } from "@/components/content/drafts/calendar";
@@ -14,6 +13,7 @@ import { BarActions } from "@/components/frame";
 import { useCommand } from "@/hooks/command";
 import { usePages } from "@/hooks/pages";
 import { useRemembered } from "@/hooks/remembered";
+import { useShowing } from "@/showing";
 
 // Content's Scheduled (docs/content.md, §4.6), as a Linear list view across the panel: what
 // waits in the org's Publora to go out, soonest first, under a sticky header for each day, a
@@ -33,6 +33,8 @@ import { useRemembered } from "@/hooks/remembered";
 // one shown filled, kept across launches.
 export function Scheduled() {
 	const [opened, setOpened] = useState<Opening | null>(null);
+	// A post shown from elsewhere (its card in the agent's chat) opens on its page.
+	useShowing("scheduled", (id) => setOpened(openSaved(id)));
 	const [shape, setShape] = useRemembered<Shape>("scheduled-shape", ShapeSchema, "list");
 	if (opened !== null) {
 		return <Composer key={opened.key} opening={opened} onBack={() => setOpened(null)} />;

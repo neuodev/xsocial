@@ -1,7 +1,6 @@
 import { Button, EmptyState, More, Skeleton } from "@xsocial/ui";
 import { Plus } from "lucide-react";
 import { useState } from "react";
-
 import { api, type Channel, type Listed } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { CardsArt } from "@/components/content/drafts/art";
@@ -12,6 +11,7 @@ import { changedOf, DraftRow } from "@/components/content/drafts/row";
 import { BarActions } from "@/components/frame";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { type Pages, usePages } from "@/hooks/pages";
+import { useShowing } from "@/showing";
 
 // Content's Drafts (docs/content.md, §4.5), as a Linear list view across the panel: the org's
 // posts being written, drafts in its Publora, the latest made first, a page at a time as it
@@ -29,6 +29,8 @@ import { type Pages, usePages } from "@/hooks/pages";
 // going back to the list.
 export function Drafts() {
 	const [opened, setOpened] = useState<Opening | null>(null);
+	// A draft shown from elsewhere (its card in the agent's chat) opens on its page.
+	useShowing("drafts", (id) => setOpened(openSaved(id)));
 	if (opened !== null) {
 		return <Composer key={opened.key} opening={opened} onBack={() => setOpened(null)} />;
 	}

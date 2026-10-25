@@ -1,4 +1,5 @@
 import {
+	type Attachment,
 	type Chat,
 	type ChatView,
 	type Message,
@@ -62,6 +63,10 @@ export type AgentSource = {
 	report: (error: string) => void;
 	// A proposal a message carries, as its card in the app it is shown in.
 	Proposal: ComponentType<{ proposalId: string }>;
+	// Opens what a message references or a tool made (a post, an idea) where the app shows it: the
+	// window's Content, on its draft's page or its idea's peek. Null where the app can't (the
+	// extension's panel), whose cards then only show it.
+	open: ((attachment: Attachment) => void) | null;
 	// The app's own buttons on an open chat, in the agent's header before its own: the window's
 	// Raw messages (with its advanced setting on); the extension's panel adds none.
 	ChatActions: ComponentType<{ chatId: string }>;

@@ -5,6 +5,7 @@ import { api } from "@/api";
 import { ProposalInChat } from "@/components/agent/proposal";
 import { RawMessages } from "@/components/agent/raw";
 import { CHANGED } from "@/hooks/command";
+import { show } from "@/showing";
 import { toast } from "@/toasts";
 
 // The agent's chats as the window reaches them: the native side's commands, read again on its
@@ -34,6 +35,8 @@ export const SOURCE: AgentSource = {
 	Proposal: ProposalInChat,
 	// A chat's raw messages, with the advanced setting on.
 	ChatActions: RawMessages,
+	// A card's post or idea, opened in Content (showing.ts).
+	open: show,
 	// The window has no page beside it to mention.
 	useMentions: () => NONE,
 };

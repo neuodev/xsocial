@@ -1,6 +1,5 @@
 import { EmptyState } from "@xsocial/ui";
 import { useState } from "react";
-
 import { api } from "@/api";
 import { TileArt } from "@/components/content/art";
 import { loadedChannels } from "@/components/content/drafts/channels";
@@ -10,6 +9,7 @@ import { RowFigures } from "@/components/content/drafts/results";
 import { wentOutOf } from "@/components/content/drafts/row";
 import { useCommand } from "@/hooks/command";
 import { usePages } from "@/hooks/pages";
+import { useShowing } from "@/showing";
 
 // Content's Published (docs/content.md, §4.6), as a Linear list view across the panel: what went
 // out of the org's Publora, the latest out first, under a sticky header for each day, a page at
@@ -26,6 +26,8 @@ import { usePages } from "@/hooks/pages";
 // It opens on the post's page in the list's place, "Published" in the bar going back.
 export function Published() {
 	const [opened, setOpened] = useState<Opening | null>(null);
+	// A post shown from elsewhere (its card in the agent's chat) opens on its page.
+	useShowing("published", (id) => setOpened(openSaved(id)));
 	const [channels] = useCommand(api.channels);
 	const [posts, more] = usePages(
 		(from) => api.publications("published", from),

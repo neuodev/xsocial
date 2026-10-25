@@ -90,5 +90,7 @@ export const SOURCE: AgentSource = {
 	Proposal: ProposalInChat,
 	// The panel has no advanced views: nothing more on a chat.
 	ChatActions: () => null,
+	// The panel can't move the window to a post or an idea: its cards only show them.
+	open: null,
 	useMentions,
 };
