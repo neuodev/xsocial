@@ -15,6 +15,7 @@ import {
 import StarterKit from "@tiptap/starter-kit";
 import { Suggestion, type SuggestionProps } from "@tiptap/suggestion";
 import { cx } from "class-variance-authority";
+import type { LucideIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
 
 import { iconOf, ReferenceChip } from "@/agent/chip";
@@ -27,6 +28,7 @@ import {
 	sectionsOf,
 	typedOf,
 } from "@/agent/choices";
+import { commandChoices, commandText } from "@/agent/commands";
 import { docOf, type Reference, referenceOf, textOf } from "@/agent/reference";
 import { useLatest } from "@/latest";
 import { More } from "@/more";
@@ -50,6 +52,8 @@ import { Skeleton } from "@/skeleton";
 // - A kind's name first ("@leads jane", choices.ts) searches in that kind alone, shown at the
 //   menu's top; picking a kind from the menu writes its name; Backspace with nothing typed after
 //   the name takes the name out, searching everywhere again.
+// - "/" at the very start of the message opens the same menu with the commands (commands.ts:
+//   "/compact"), narrowed as one types; picking one writes it ("/compact "), Enter then sends it.
 // - Pasted files go to `onFiles`, which holds them (the composer: each, images too, a chip in
 //   the text, `insertReferences`); dropped ones are left to what holds the box.
 //
@@ -81,6 +85,7 @@ export function useMessageBox({
 			Placeholder.configure({ placeholder: () => latest.current.placeholder }),
 			ReferenceNode,
 			ReferenceMenu.configure({ find: (query) => latest.current.find(query) }),
+			CommandMenu,
 			SendOnEnter.configure({ onSubmit: () => latest.current.onSubmit() }),
 		],
 		content: docOf(draft),
@@ -300,12 +305,48 @@ const ReferenceMenu = Extension.create<MenuOptions>({
 	},
 });
 
-// Puts the choice picked in place of the "@" and what was typed (`range`): a reference as its
-// chip and a space; a kind to search in as "@", its name and a space, for the menu to go on in.
+// The "/" menu: the commands whose name starts with what follows the "/" (commands.ts), only at
+// the very start of the message, where Claude Code reads a command; the one picked is written
+// in place of the "/" and what was typed, the menu then closed on its space.
+//
+//   "/|" → menu: Commands · Compact the chat → Enter → "/compact |" → Enter sends it
+//   "Hi /|" → no menu: a "/" in the text
+const CommandMenu = Extension.create({
+	name: "commandMenu",
+	// Before SendOnEnter, so its Enter picks while the menu shows something.
+	priority: 1100,
+
+	addProseMirrorPlugins() {
+		return [
+			Suggestion<Choice, Choice>({
+				pluginKey: new PluginKey("commandMenu"),
+				editor: this.editor,
+				char: "/",
+				startOfLine: true,
+				// The message's first character: its first paragraph opens at 0, its text at 1.
+				allow: ({ range }) => range.from === 1,
+				placement: "top-start",
+				floatingUi: { strategy: "fixed" },
+				items: ({ query }) => commandChoices(query),
+				command: ({ editor, range, props: choice }) => pick(editor, range, choice),
+				render: renderMenu,
+			}),
+		];
+	},
+});
+
+// Puts the choice picked in place of the "@" or "/" and what was typed (`range`): a reference as
+// its chip and a space; a kind to search in as "@", its name and a space, for the menu to go on
+// in; a command as "/", its name and a space.
 //
 //   "@why we" + Why we hire slowly → "[💡 Why we hire slowly] "
 //   "@lea" + Leads                 → "@leads "
+//   "/comp" + Compact the chat     → "/compact "
 function pick(editor: Editor, range: Range, choice: Choice) {
+	if (choice.kind === "command") {
+		editor.chain().focus().insertContentAt(range, commandText(choice.command)).run();
+		return;
+	}
 	if (choice.kind === "scope") {
 		editor
 			.chain()
@@ -524,7 +565,7 @@ function ChoiceMenu({ choices, scope, next, highlighted, onPick, onHighlight, on
 	}
 	if (choices.length === 0 && next === null) return null;
 	return (
-		<div role="listbox" aria-label="Reference" className={MENU}>
+		<div role="listbox" aria-label={labelOf(choices)} className={MENU}>
 			{sectionsOf(choices).map((grouped) => (
 				<div key={grouped.section} className="flex flex-col">
 					<div aria-hidden="true" className="px-2 pt-2 pb-1 text-body-sm text-faint">
@@ -546,6 +587,12 @@ function ChoiceMenu({ choices, scope, next, highlighted, onPick, onHighlight, on
 			</More>
 		</div>
 	);
+}
+
+// What the menu is to a screen reader: the "/" menu's "Command", else the "@" menu's "Reference".
+function labelOf(choices: Choice[]): string {
+	if (choices.at(0)?.kind === "command") return "Command";
+	return "Reference";
 }
 
 // The rows of what was found in one kind, under its label, without section headings.
@@ -614,7 +661,7 @@ function ChoiceRow({
 		if (highlighted) row.current?.scrollIntoView({ block: "nearest" });
 	}, [highlighted]);
 	const shown = shownOf(choice);
-	const Icon = iconOf(shown.kind);
+	const Icon = shown.icon;
 	return (
 		<button
 			ref={row}
@@ -639,19 +686,31 @@ function ChoiceRow({
 	);
 }
 
-// What a choice's row shows: its icon's kind, its title, and what says more of it.
+// What a choice's row shows: its icon, its title, and what says more of it.
 //
-//   Why we hire slowly (idea, Hiring) → idea, "Why we hire slowly", "Hiring"
-//   Leads to search in               → lead, "Leads", "@leads"
-function shownOf(choice: Choice): { kind: string; title: string; detail: string | null } {
+//   Why we hire slowly (idea, Hiring) → 💡, "Why we hire slowly", "Hiring"
+//   Leads to search in               → 👤, "Leads", "@leads"
+//   the command compact              → ⇲, "Compact the chat", "/compact"
+function shownOf(choice: Choice): { icon: LucideIcon; title: string; detail: string | null } {
+	if (choice.kind === "command") {
+		return {
+			icon: choice.command.icon,
+			title: choice.command.title,
+			detail: commandText(choice.command).trim(),
+		};
+	}
 	if (choice.kind === "scope") {
 		return {
-			kind: choice.scope.kind,
+			icon: iconOf(choice.scope.kind),
 			title: choice.scope.section,
 			detail: `@${scopeText(choice.scope).trim()}`,
 		};
 	}
-	return { kind: choice.reference.kind, title: choice.reference.title, detail: choice.detail };
+	return {
+		icon: iconOf(choice.reference.kind),
+		title: choice.reference.title,
+		detail: choice.detail,
+	};
 }
 
 // A choice's title, read in its own direction (an Arabic one right to left, `bdi`) but laid at

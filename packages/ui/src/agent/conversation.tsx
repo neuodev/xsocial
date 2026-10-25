@@ -919,13 +919,15 @@ function readFiles(held: Held[]): { id: string; sent: FileToSend }[] {
 	return held.flatMap((file) => (file.sent === null ? [] : [{ id: file.id, sent: file.sent }]));
 }
 
-// The box's hint: asking the agent on a new chat, replying in one started; and that "@"
-// references an idea, a post or the page beside the panel.
+// The box's hint: asking the agent on a new chat, replying in one started; that "@" references
+// an idea, a post or the page beside the panel; and, once there is a chat to compact, that "/"
+// opens the commands.
 //
-//   new chat → "Ask Xsocial… type @ to reference"; started → "Reply… type @ to reference"
+//   new chat → "Ask Xsocial… type @ to reference"
+//   started  → "Reply… @ to reference, / for commands"
 function placeholder(fresh: boolean): string {
 	if (fresh) return "Ask Xsocial… type @ to reference";
-	return "Reply… type @ to reference";
+	return "Reply… @ to reference, / for commands";
 }
 
 // A page a message carried, as a small accent-blue pill: its title on one line, cut short with an

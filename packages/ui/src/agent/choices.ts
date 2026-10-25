@@ -1,13 +1,15 @@
 import { type Referable, type ReferableKind, type ReferencePage, safeAsync } from "@xsocial/common";
 
+import type { Command } from "@/agent/commands";
 import type { Reference } from "@/agent/reference";
 import type { Mention } from "@/agent/source";
 
 // The "@" menu's sections: the kinds one can search in alone ("Search in"), the page beside the
 // extension's panel, the org's ideas and posts, then (once a word is typed) its leads, library
-// files, channels, members, the user's settings and the strategy. The menu shows them in the
-// order its choices come in (`sectionsOf`).
+// files, channels, members, the user's settings and the strategy; and the "/" menu's one,
+// "Commands" (commands.ts). The menu shows them in the order its choices come in (`sectionsOf`).
 export const SECTIONS = [
+	"Commands",
 	"Search in",
 	"This tab",
 	"Ideas",
@@ -50,10 +52,12 @@ const SECTION_OF: Record<ReferableKind, Section> = {
 };
 
 // One thing the "@" menu offers: a reference (the chip it will be, a line saying more beside it,
-// such as an idea's tags or a post's status, and its section), or a kind to search in alone.
+// such as an idea's tags or a post's status, and its section), or a kind to search in alone; or
+// one the "/" menu offers, a command.
 export type Choice =
 	| { kind: "reference"; reference: Reference; detail: string | null; section: Section }
-	| { kind: "scope"; scope: Scope; section: Section };
+	| { kind: "scope"; scope: Scope; section: Section }
+	| { kind: "command"; command: Command; section: Section };
 
 // What was typed after "@", read: the kind it searches in, when its first word names one and a
 // space follows, and the words to find.
@@ -249,9 +253,11 @@ export function foundChoice(found: Referable): Choice {
 	};
 }
 
-// A choice's key among the menu's rows: "lead:l1", or "scope:lead" for a kind to search in.
+// A choice's key among the menu's rows: "lead:l1", "scope:lead" for a kind to search in, or
+// "command:compact".
 export function keyOf(choice: Choice): string {
 	if (choice.kind === "scope") return `scope:${choice.scope.kind}`;
+	if (choice.kind === "command") return `command:${choice.command.name}`;
 	return `${choice.reference.kind}:${choice.reference.id}`;
 }
 
