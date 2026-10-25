@@ -67,6 +67,9 @@ pub struct MemberSettings {
     /// The time zone their days (the daily limit's) are counted in, by its IANA name
     /// ("Africa/Cairo"); "UTC" until their desktop sets it.
     pub time_zone: String,
+    /// The folders of their own the AI engine reads, each a path on one of their devices, read
+    /// only there: `["/Users/jane/Notes", "C:\\Users\\jane\\Bio"]`; none by default.
+    pub folders: Vec<String>,
 }
 
 impl MemberSettings {
@@ -90,6 +93,7 @@ impl Default for MemberSettings {
             advanced: false,
             publora_platform: None,
             time_zone: UTC.to_string(),
+            folders: Vec::new(),
         }
     }
 }
@@ -146,11 +150,27 @@ struct MemberRow {
     advanced: i64,
     publora_platform: Option<String>,
     time_zone: Option<String>,
+    /// A JSON array of paths, `["/Users/jane/Notes"]`; null for none.
+    folders: Option<String>,
 }
 
 /// A flag as D1 takes it: 1 or 0.
 fn flag(on: bool) -> D1Type<'static> {
     D1Type::Integer(i32::from(on))
+}
+
+/// A member's folders as kept: `["/Users/jane/Notes"]` → `Some("[\"/Users/jane/Notes\"]")`,
+/// none → `None` (null), as the column's CHECK lets in.
+fn folders_text(folders: &[String]) -> serde_json::Result<Option<String>> {
+    if folders.is_empty() {
+        return Ok(None);
+    }
+    serde_json::to_string(folders).map(Some)
+}
+
+/// A member's folders as read back: null → none; the JSON array → its paths.
+fn folders_read(text: Option<&str>) -> serde_json::Result<Vec<String>> {
+    text.map_or_else(|| Ok(Vec::new()), serde_json::from_str)
 }
 
 impl Settings<'_> {
@@ -260,25 +280,33 @@ impl Settings<'_> {
             .statement(
                 "SELECT model, effort, daily_limit AS dailyLimit,
                         auto_react AS autoReact, auto_repost AS autoRepost, scheduling, advanced,
-                        publora_platform AS publoraPlatform, time_zone AS timeZone
+                        publora_platform AS publoraPlatform, time_zone AS timeZone, folders
                  FROM member_settings WHERE org_id = ?1 AND member_id = ?2",
                 &[D1Type::Text(org), D1Type::Text(member)],
             )?
             .first(None)
             .await?;
-        Ok(
-            row.map_or_else(MemberSettings::default, |row| MemberSettings {
-                model: row.model.unwrap_or_default(),
-                effort: row.effort.unwrap_or_default(),
-                daily_limit: row.daily_limit,
-                auto_react: row.auto_react == 1,
-                auto_repost: row.auto_repost == 1,
-                scheduling: row.scheduling == 1,
-                advanced: row.advanced == 1,
-                publora_platform: row.publora_platform,
-                time_zone: row.time_zone.unwrap_or_else(|| UTC.to_string()),
-            }),
-        )
+
+        // No row until their first change: every setting its default.
+        let Some(row) = row else {
+            return Ok(MemberSettings::default());
+        };
+
+        // Their folders, from the JSON array the column's CHECK keeps there.
+        let folders = folders_read(row.folders.as_deref())
+            .map_err(|error| worker::Error::RustError(format!("folders: {error}")))?;
+        Ok(MemberSettings {
+            model: row.model.unwrap_or_default(),
+            effort: row.effort.unwrap_or_default(),
+            daily_limit: row.daily_limit,
+            auto_react: row.auto_react == 1,
+            auto_repost: row.auto_repost == 1,
+            scheduling: row.scheduling == 1,
+            advanced: row.advanced == 1,
+            publora_platform: row.publora_platform,
+            time_zone: row.time_zone.unwrap_or_else(|| UTC.to_string()),
+            folders,
+        })
     }
 
     /// Saves `member`'s settings in `org` as `settings`, whole, at `now`.
@@ -303,11 +331,16 @@ impl Settings<'_> {
         settings: &MemberSettings,
         now: i64,
     ) -> worker::Result<D1PreparedStatement> {
+        // Their folders as the JSON array kept, or null for none.
+        let folders = folders_text(&settings.folders)
+            .map_err(|error| worker::Error::RustError(format!("folders: {error}")))?;
+
         self.db.statement(
             "INSERT INTO member_settings (org_id, member_id, model, effort,
                                               daily_limit, auto_react, auto_repost, scheduling,
-                                              advanced, publora_platform, time_zone, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                                              advanced, publora_platform, time_zone, folders,
+                                              updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
                  ON CONFLICT (org_id, member_id) DO UPDATE SET
                      model = excluded.model,
                      effort = excluded.effort,
@@ -318,6 +351,7 @@ impl Settings<'_> {
                      advanced = excluded.advanced,
                      publora_platform = excluded.publora_platform,
                      time_zone = excluded.time_zone,
+                     folders = excluded.folders,
                      updated_at = excluded.updated_at",
             &[
                 D1Type::Text(org),
@@ -333,6 +367,7 @@ impl Settings<'_> {
                 flag(settings.advanced),
                 optional(settings.publora_platform.as_deref()),
                 D1Type::Text(&settings.time_zone),
+                optional(folders.as_deref()),
                 ms(now),
             ],
         )

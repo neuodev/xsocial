@@ -12,6 +12,7 @@
 //! GET /v1/orgs/<org>/secrets/apify-token       the whole token, for a desktop to run a collection
 //! GET /v1/orgs/<org>/me/settings                 with their pace: { …, "pace": { "pausedUntil": null, … } }
 //! PUT /v1/orgs/<org>/me/settings               { "dailyLimit": 3, "timeZone": "Africa/Cairo" }
+//! PUT /v1/orgs/<org>/me/settings               { "folders": ["/Users/jane/Notes"] }  all their folders at once
 //! ```
 //!
 //! A change names only what it changes; a nullable setting given as `null` is cleared
@@ -26,7 +27,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use worker::{Request, Response};
 use xsocial_core::limits::PaceNow;
 use xsocial_core::settings::{
-    Effort, ImportanceLevels, Model, check_apify_token, check_daily_limit, check_run_budget, hint,
+    Effort, ImportanceLevels, Model, check_apify_token, check_daily_limit, check_folders,
+    check_run_budget, hint,
 };
 use xsocial_core::strategy::check::check_member_strategy;
 use xsocial_core::strategy::member::MemberStrategy;
@@ -109,6 +111,9 @@ struct MemberChange {
     /// The time zone they are in, by its IANA name: "Africa/Cairo".
     #[serde(default)]
     time_zone: Option<String>,
+    /// All their folders at once, replacing those kept: `["/Users/jane/Notes"]`; `[]` for none.
+    #[serde(default)]
+    folders: Option<Vec<String>>,
 }
 
 /// `PUT /v1/orgs/<org>/secrets/<name>`.
@@ -384,8 +389,8 @@ pub async fn member(
 
 /// `PUT /v1/orgs/<org>/me/settings`: changes the user's settings in the org; their instructions
 /// are saved as their strategy's next version, the rest of it as it was. A 400 for a daily limit
-/// out of 1 to 50, instructions over 10,000 characters, or a time zone the IANA database does
-/// not name.
+/// out of 1 to 50, instructions over 10,000 characters, a time zone the IANA database does not
+/// name, or folders `check_folders` refuses.
 pub async fn set_member(
     org: &str,
     request: &mut Request,
@@ -442,6 +447,15 @@ pub async fn set_member(
             )));
         };
         settings.time_zone = zone.name().to_string();
+    }
+
+    // Their folders, all at once, as `check_folders` lets in: full paths, each once, at most 20
+    // ("C:\Users\jane\Bio" is; "Notes" and "\\?\C:\Users\jane\Bio" are not).
+    if let Some(folders) = change.folders {
+        if let Some(problem) = check_folders(&folders) {
+            return Err(Refusal::bad_request(sentence(&problem)));
+        }
+        settings.folders = folders;
     }
 
     // The settings and the strategy's new version, if any, land together or not at all.
