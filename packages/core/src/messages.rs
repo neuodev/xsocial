@@ -61,6 +61,35 @@ text_enum!(ToolStatus {
 pub enum Attachment {
     Idea(IdeaSnapshot),
     Publication(PublicationSnapshot),
+    /// A lead on the list, as the list holds it.
+    Lead(Snapshot),
+    /// A file of the org's library, as the library describes it (not its bytes).
+    Asset(Snapshot),
+    /// One of the org's channels, with whose it is.
+    Channel(Snapshot),
+    /// A member of the org, with their role.
+    Member(Snapshot),
+    /// One of the user's settings: importance levels, instructions, the AI engine, limits, time
+    /// zone.
+    Setting(Snapshot),
+    /// The org's strategy: whole, one of its sections, or one field of a section.
+    Strategy(Snapshot),
+}
+
+/// Anything else a message references, as it stood: what it is (`id`, as the app names it), what
+/// its chip says, and what it held then, as JSON. In JSON, with its `kind`:
+///
+/// ```json
+/// { "kind": "strategy", "id": "voice.tone", "title": "Voice › Tone",
+///   "data": ["warm", "plain"], "takenAt": 1792000000000 }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Snapshot {
+    pub id: String,
+    pub title: String,
+    pub data: serde_json::Value,
+    pub taken_at: i64,
 }
 
 /// An idea as it stood: its text and its tags' names.
@@ -143,12 +172,54 @@ pub struct AttachmentRef {
 pub enum AttachmentKind {
     Idea,
     Publication,
+    Lead,
+    Asset,
+    Channel,
+    Member,
+    Setting,
+    Strategy,
 }
 
 text_enum!(AttachmentKind {
     Idea => "idea",
     Publication => "publication",
+    Lead => "lead",
+    Asset => "asset",
+    Channel => "channel",
+    Member => "member",
+    Setting => "setting",
+    Strategy => "strategy",
 });
+
+impl Attachment {
+    /// What it is of: `Lead(…)` → `AttachmentKind::Lead`.
+    pub fn kind(&self) -> AttachmentKind {
+        match self {
+            Attachment::Idea(_) => AttachmentKind::Idea,
+            Attachment::Publication(_) => AttachmentKind::Publication,
+            Attachment::Lead(_) => AttachmentKind::Lead,
+            Attachment::Asset(_) => AttachmentKind::Asset,
+            Attachment::Channel(_) => AttachmentKind::Channel,
+            Attachment::Member(_) => AttachmentKind::Member,
+            Attachment::Setting(_) => AttachmentKind::Setting,
+            Attachment::Strategy(_) => AttachmentKind::Strategy,
+        }
+    }
+
+    /// `snapshot` as an attachment of `kind`; an idea or a publication has a shape of its own
+    /// (`Attachment::idea`, `Attachment::publication`), so `None` for those.
+    pub fn snapshot(kind: AttachmentKind, snapshot: Snapshot) -> Option<Attachment> {
+        match kind {
+            AttachmentKind::Idea | AttachmentKind::Publication => None,
+            AttachmentKind::Lead => Some(Attachment::Lead(snapshot)),
+            AttachmentKind::Asset => Some(Attachment::Asset(snapshot)),
+            AttachmentKind::Channel => Some(Attachment::Channel(snapshot)),
+            AttachmentKind::Member => Some(Attachment::Member(snapshot)),
+            AttachmentKind::Setting => Some(Attachment::Setting(snapshot)),
+            AttachmentKind::Strategy => Some(Attachment::Strategy(snapshot)),
+        }
+    }
+}
 
 /// The most things a message references, or a tool call keeps of what it made or read: enough
 /// for "compare these three drafts with this idea", few enough that the agent reads them all.
@@ -259,6 +330,38 @@ mod tests {
 
     // An attachment keeps what it was about as it stood, tagged by its kind in JSON, and reads
     // back the same.
+    #[test]
+    fn keeps_a_snapshot_of_anything_else_by_its_kind() {
+        let voice = Snapshot {
+            id: "voice.tone".to_string(),
+            title: "Voice › Tone".to_string(),
+            data: serde_json::json!(["warm", "plain"]),
+            taken_at: 7,
+        };
+        let attached = Attachment::snapshot(AttachmentKind::Strategy, voice).unwrap();
+        let json = serde_json::to_value(&attached).unwrap();
+
+        assert_eq!(json["kind"], "strategy");
+        assert_eq!(json["title"], "Voice › Tone");
+        assert_eq!(attached.kind(), AttachmentKind::Strategy);
+        assert_eq!(
+            serde_json::from_value::<Attachment>(json).unwrap(),
+            attached
+        );
+        assert!(
+            Attachment::snapshot(
+                AttachmentKind::Idea,
+                Snapshot {
+                    id: "i1".to_string(),
+                    title: "Hi".to_string(),
+                    data: serde_json::Value::Null,
+                    taken_at: 0,
+                }
+            )
+            .is_none()
+        );
+    }
+
     #[test]
     fn keeps_a_snapshot_of_what_a_message_is_about() {
         let idea = Idea {

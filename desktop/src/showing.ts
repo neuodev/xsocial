@@ -26,8 +26,10 @@ const ShownSchema = z.strictObject({
 	page: z.enum(["ideas", "drafts", "scheduled", "published"]),
 });
 
-// Asks the window to show `attachment`'s original, on the page that lists it as it stood.
+// Asks the window to show `attachment`'s original, on the page that lists it as it stood: an
+// idea's or a post's; anything else has no page of Content's to open on, so nothing.
 export function show(attachment: Attachment) {
+	if (attachment.kind !== "idea" && attachment.kind !== "publication") return;
 	const shown: Shown = { kind: attachment.kind, id: attachment.id, page: pageOf(attachment) };
 	window.dispatchEvent(new CustomEvent(SHOW, { detail: shown }));
 }
@@ -40,7 +42,9 @@ export function show(attachment: Attachment) {
 // | a draft                                | drafts    |
 // | scheduled, or going out                | scheduled |
 // | published, partly published, or failed | published |
-export function pageOf(attachment: Attachment): Shown["page"] {
+export function pageOf(
+	attachment: Extract<Attachment, { kind: "idea" | "publication" }>,
+): Shown["page"] {
 	if (attachment.kind === "idea") return "ideas";
 	if (attachment.status === "draft") return "drafts";
 	if (["scheduled", "pending", "processing"].includes(attachment.status)) return "scheduled";

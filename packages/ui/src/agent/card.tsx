@@ -94,10 +94,21 @@ const STATUS_NAMES: Record<Extract<Attachment, { kind: "publication" }>["status"
 	failed: "Failed",
 };
 
-// "Idea"; a post by where it stood: "Draft", "Published".
+// What each of the other kinds is called on its card.
+const KIND_NAMES = {
+	lead: "Lead",
+	asset: "Library file",
+	channel: "Channel",
+	member: "Member",
+	setting: "Setting",
+	strategy: "Strategy",
+};
+
+// "Idea"; a post by where it stood: "Draft", "Published"; any other by its kind: "Lead".
 function kindOf(attachment: Attachment): string {
 	if (attachment.kind === "idea") return "Idea";
-	return STATUS_NAMES[attachment.status];
+	if (attachment.kind === "publication") return STATUS_NAMES[attachment.status];
+	return KIND_NAMES[attachment.kind];
 }
 
 // Its first line, as its title, and the lines after it as one, read as plain text (an idea's
@@ -115,7 +126,9 @@ export function linesOf(attachment: Attachment): { title: string; rest: string }
 	return { title: titleOf(text, untitled), rest: lines.slice(1).join(" ") };
 }
 
+// The text it shows: an idea's read as plain text, a post's, any other's title.
 function textOf(attachment: Attachment): string {
 	if (attachment.kind === "idea") return plainOf(attachment.body);
-	return attachment.content;
+	if (attachment.kind === "publication") return attachment.content;
+	return attachment.title;
 }

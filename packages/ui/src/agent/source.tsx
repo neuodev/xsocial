@@ -5,6 +5,7 @@ import {
 	type Message,
 	type MessageImage,
 	type Referable,
+	type ReferableKind,
 	safeAsync,
 } from "@xsocial/common";
 import {
@@ -22,7 +23,7 @@ import { useLatest } from "@/latest";
 
 // An idea or a post a message references, as the app reads it when the message is sent and
 // keeps its snapshot (`Attachment`) with it (`AttachmentRef` in packages/core/src/messages.rs).
-export type AttachmentRef = { kind: "idea" | "publication"; id: string };
+export type AttachmentRef = { kind: ReferableKind; id: string };
 
 // Where the agent's UI gets its chats, and what it does with what goes wrong: the one thing that
 // differs between the desktop window (its commands, its `monitor-changed` event, its toasts) and

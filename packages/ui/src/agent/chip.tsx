@@ -1,4 +1,17 @@
-import { AtSign, FilePen, FileText, Globe, Lightbulb, type LucideIcon } from "lucide-react";
+import {
+	AtSign,
+	Compass,
+	FilePen,
+	FileText,
+	Globe,
+	Image,
+	Lightbulb,
+	type LucideIcon,
+	Radio,
+	Settings2,
+	UserRound,
+	Users,
+} from "lucide-react";
 
 import type { Reference } from "@/agent/reference";
 
@@ -8,6 +21,12 @@ const ICONS: Record<string, LucideIcon> = {
 	publication: FilePen,
 	page: Globe,
 	file: FileText,
+	lead: UserRound,
+	asset: Image,
+	channel: Radio,
+	member: Users,
+	setting: Settings2,
+	strategy: Compass,
 };
 
 // A reference inside a message's text, Linear-style: a small raised chip in the run of the line,
@@ -29,7 +48,9 @@ export function ReferenceChip({ reference }: { reference: Reference }) {
 	);
 }
 
-// A kind's icon: "idea" → 💡, "publication" → ✎, "page" → 🌐, "file" → 📄, any other → @.
+// A kind's icon: "idea" → 💡, "publication" → ✎, "page" → 🌐, "file" → 📄, "lead" → a person,
+// "asset" → a picture, "channel" → a broadcast, "member" → people, "setting" → sliders,
+// "strategy" → a compass; any other → @.
 export function iconOf(kind: string): LucideIcon {
 	const icon = ICONS[kind];
 	if (icon === undefined) return AtSign;

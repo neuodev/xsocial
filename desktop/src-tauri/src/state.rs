@@ -8,6 +8,7 @@ pub mod assets;
 pub mod content;
 pub mod metrics;
 pub mod publications;
+pub mod referable;
 pub mod references;
 pub mod refs;
 pub mod strategy;
@@ -2504,6 +2505,12 @@ impl AppState {
                 })?;
                 Ok(Attachment::publication(&publication, now))
             }
+            // Anything else as its snapshot (state/references.rs).
+            kind => {
+                let snapshot = self.referenced(kind, &wanted.id, now).await?;
+                Attachment::snapshot(kind, snapshot)
+                    .ok_or_else(|| Error(format!("{} has a shape of its own", kind.as_str())))
+            }
         }
     }
 
@@ -2613,6 +2620,20 @@ fn attachment_context(attachment: &Attachment) -> Result<String, Error> {
             "The post I referenced as publication:{}, as it stands now:",
             post.id
         ),
+        // A lead, a file of the library, a channel, a member, a setting, the strategy: "The
+        // strategy I referenced as strategy:voice.tone, as it stands now:".
+        Attachment::Lead(snapshot)
+        | Attachment::Asset(snapshot)
+        | Attachment::Channel(snapshot)
+        | Attachment::Member(snapshot)
+        | Attachment::Setting(snapshot)
+        | Attachment::Strategy(snapshot) => {
+            let kind = attachment.kind().as_str();
+            format!(
+                "The {kind} I referenced as {kind}:{}, as it stands now:",
+                snapshot.id
+            )
+        }
     };
     let json = serde_json::to_string_pretty(attachment)
         .map_err(|error| Error(format!("could not describe what you referenced: {error}")))?;

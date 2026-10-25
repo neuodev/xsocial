@@ -19,6 +19,21 @@ export type Chat = z.infer<typeof ChatSchema>;
 // packages/core/src/messages.rs): an idea's text and tags, or a publication's status, text,
 // channels, time, first comment, files and tags. A snapshot: it shows as sent, whatever came of
 // it since. Its `id` is the original's, which the agent acts on.
+// What a message references besides ideas and posts: a lead, a file of the library, a channel,
+// a member, a setting, the strategy (whole, a section or a field).
+export const SNAPSHOT_KINDS = [
+	"lead",
+	"asset",
+	"channel",
+	"member",
+	"setting",
+	"strategy",
+] as const;
+
+// Everything a message can reference, by kind.
+export const REFERABLE_KINDS = ["idea", "publication", ...SNAPSHOT_KINDS] as const;
+export type ReferableKind = (typeof REFERABLE_KINDS)[number];
+
 export const AttachmentSchema = z.discriminatedUnion("kind", [
 	z.strictObject({
 		kind: z.literal("idea"),
@@ -47,6 +62,16 @@ export const AttachmentSchema = z.discriminatedUnion("kind", [
 		tags: z.array(z.string()),
 		takenAt: z.int(),
 	}),
+	// Anything else, by its kind (`Snapshot` in packages/core/src/messages.rs): what its chip
+	// says, and what it held then, as JSON.
+	//   { kind: "strategy", id: "voice.tone", title: "Voice › Tone", data: […], takenAt: … }
+	z.strictObject({
+		kind: z.enum(SNAPSHOT_KINDS),
+		id: z.string(),
+		title: z.string(),
+		data: z.json(),
+		takenAt: z.int(),
+	}),
 ]);
 
 export type Attachment = z.infer<typeof AttachmentSchema>;
@@ -55,7 +80,7 @@ export type Attachment = z.infer<typeof AttachmentSchema>;
 // src-tauri/src/state/references.rs): an idea or a post, its first line as `title`, and an
 // idea's tags or a post's status as `detail`.
 export const ReferableSchema = z.strictObject({
-	kind: z.enum(["idea", "publication"]),
+	kind: z.enum(REFERABLE_KINDS),
 	id: z.string(),
 	title: z.string(),
 	detail: z.string().nullable(),
