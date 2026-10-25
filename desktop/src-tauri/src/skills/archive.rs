@@ -1,7 +1,8 @@
 //! A skill's folder as one zip archive, the way the API keeps it (api/src/skills.rs) and the way
-//! skills are shared: Anthropic's `.skill` files are zips too. Unpacking reads every file into
-//! memory, within a skill's limits however the zip describes itself ([`unzip`]); packing writes
-//! a folder's files back, compressed, each marked executable or not ([`zip`]).
+//! skills are shared: Anthropic's `.skill` files are zips too, as GitHub's downloads of a
+//! repository are. Unpacking reads every file kept into memory, within a skill's limits however
+//! the zip describes itself ([`unzip`], [`unpack`]); packing writes a folder's files back,
+//! compressed, each marked executable or not ([`zip`]).
 //!
 //! The paths a zip gives are not trusted here: `Folder::from_files` checks each one
 //! (src/skills/paths.rs) before anything is written to disk.
@@ -22,28 +23,66 @@ const MAX_ENTRIES: usize = 4 * MAX_FILES;
 const EXECUTABLE: u32 = 0o755;
 const PLAIN: u32 = 0o644;
 
-/// The skill a zip holds (`Folder::from_files` finds it among its files), read in memory. Its
-/// folders, symbolic links and clutter (`__MACOSX/`) are passed over; a `\` in a path is taken
-/// for a `/`, as older Windows tools write them. Refused, in words for the user: no zip, a zip
-/// that can't be read, over 4,000 entries, or files that unpack to over 50 MB, counted as they
-/// unpack, since a zip can say its files are smaller than they are.
+/// How every zip starts: "PK\x03\x04", the mark of its first entry.
+const ZIP_MARK: &[u8] = b"PK\x03\x04";
+
+/// The skill in a file the user uploaded, by its name, else by what it holds: a `.zip` or a
+/// `.skill` (Anthropic's, a zip too) unzipped, a `.md` read as a lone SKILL.md.
+///
+/// | name             | holds          | read as              |
+/// | ---------------- | -------------- | -------------------- |
+/// | `pptx.skill`     | a zip          | its folder           |
+/// | `deck.zip`       | a zip          | its folder           |
+/// | `SKILL.md`       | Markdown       | a skill of one file  |
+/// | `download`       | a zip          | its folder           |
+/// | `notes.pdf`      | anything else  | refused              |
+pub fn upload(name: &str, bytes: Vec<u8>) -> Result<Folder, String> {
+    let extension = name
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase());
+    match extension.as_deref() {
+        Some("md" | "markdown") => Folder::lone(bytes),
+        _ if bytes.starts_with(ZIP_MARK) => unzip(&bytes),
+        _ => Err(format!(
+            "{name} is no skill: Xsocial takes a skill as a .zip or .skill of its folder, or its \
+             SKILL.md"
+        )),
+    }
+}
+
+/// The skill a zip holds (`Folder::from_files` finds it among its files), read in memory, as
+/// [`unpack`] reads its files. Refused, in words for the user, as `unpack` refuses.
 pub fn unzip(bytes: &[u8]) -> Result<Folder, String> {
+    Folder::from_files(unpack(bytes, |path| Some(path.to_string()))?)
+}
+
+/// The files of a zip that `keep` keeps, each at the path `keep` gives it: a repository's zip
+/// is unpacked only for its skill's folder (src/skills/github.rs). Folders, symbolic links and
+/// clutter (`__MACOSX/`) are passed over; a `\` in a path is taken for a `/`, as older Windows
+/// tools write them. Refused, in words for the user: no zip, a zip that can't be read, over
+/// 4,000 entries kept, or files kept that unpack to over 50 MB, counted as they unpack, since a
+/// zip can say its files are smaller than they are.
+pub fn unpack(bytes: &[u8], keep: impl Fn(&str) -> Option<String>) -> Result<Vec<File>, String> {
     let mut archive =
         ZipArchive::new(Cursor::new(bytes)).map_err(|error| format!("it is no zip: {error}"))?;
-    if archive.len() > MAX_ENTRIES {
-        return Err(format!(
-            "it lists {} entries: no skill holds as many",
-            archive.len()
-        ));
-    }
     let mut files = Vec::new();
-    // How many bytes its files have unpacked to so far, against MAX_BYTES.
+    // How many entries were kept, against MAX_ENTRIES, and how many bytes their files have
+    // unpacked to so far, against MAX_BYTES.
+    let mut kept = 0;
     let mut unpacked: u64 = 0;
     for index in 0..archive.len() {
         let mut entry = archive
             .by_index(index)
             .map_err(|error| format!("its entry {index} can't be read: {error}"))?;
-        let path = entry.name().replace('\\', "/");
+        let Some(path) = keep(&entry.name().replace('\\', "/")) else {
+            continue;
+        };
+        kept += 1;
+        if kept > MAX_ENTRIES {
+            return Err(format!(
+                "it lists over {MAX_ENTRIES} entries: no skill holds as many"
+            ));
+        }
         if entry.is_dir() || entry.is_symlink() || is_clutter(&path) {
             continue;
         }
@@ -65,7 +104,7 @@ pub fn unzip(bytes: &[u8]) -> Result<Folder, String> {
             executable,
         });
     }
-    Folder::from_files(files)
+    Ok(files)
 }
 
 /// The folder's files as a zip, compressed, its paths as they are in the skill (`SKILL.md` at
@@ -154,6 +193,31 @@ mod tests {
             ]))
             .unwrap_err()
             .contains("no path inside")
+        );
+    }
+
+    #[test]
+    fn reads_an_upload_by_its_name_else_by_what_it_holds() {
+        let zip = zipped(&[("pdf/SKILL.md", SKILL, PLAIN)]);
+
+        for name in ["pdf.skill", "pdf.ZIP", "download"] {
+            assert_eq!(
+                upload(name, zip.clone()).unwrap().about().name,
+                "pdf",
+                "{name}"
+            );
+        }
+        assert_eq!(
+            upload("SKILL.md", SKILL.as_bytes().to_vec())
+                .unwrap()
+                .files
+                .len(),
+            1
+        );
+        assert!(
+            upload("notes.pdf", b"%PDF-1.7".to_vec())
+                .unwrap_err()
+                .starts_with("notes.pdf is no skill")
         );
     }
 

@@ -11,6 +11,7 @@
 //! and another of the member's desktops continues the chat in a session of its own.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::Value;
@@ -25,6 +26,8 @@ use crate::models::messages::{Attachment, Role, ToolStatus};
 use crate::prompt::{Section, compose, section};
 use crate::remote::Remote;
 use crate::remote::chats::{Ended, Said};
+use crate::skills::mirror::Mirror;
+use crate::skills::prompt::Offered;
 use crate::state::Notify;
 
 section! {
@@ -218,6 +221,22 @@ section! {
     }
 }
 
+// How the agent changes the org's skills (src/skills/): only when asked, as each is the whole
+// org's; following one is the Skills section's, listed with the user's material when there are.
+section! {
+    struct Teaching {
+        title: "The org's skills",
+        body: "
+            The org can teach you skills, each a SKILL.md with the files it points to, for the
+            whole org (list_skills). Change them only when the user asks: create_skill to write
+            one (its description says what it does and when to use it), import_skill for a
+            skill's folder on GitHub, update_skill to rewrite one's SKILL.md (read it first
+            with use_skill, and change only what they named), set_skill_enabled to turn one on
+            or off, remove_skill.
+        ",
+    }
+}
+
 section! {
     struct Browsing {
         title: "The page open in the user's browser",
@@ -250,7 +269,7 @@ section! {
 /// The agent's system prompt, then what it knows about the user (src/knowledge.rs: their
 /// instructions and their material).
 pub fn system(user: &[Box<dyn Section + '_>]) -> String {
-    let own: [&dyn Section; 10] = [
+    let own: [&dyn Section; 11] = [
         &Identity {},
         &Work {},
         &Notes {},
@@ -259,6 +278,7 @@ pub fn system(user: &[Box<dyn Section + '_>]) -> String {
         &Content {},
         &Setup {},
         &Knowing {},
+        &Teaching {},
         &Browsing {},
         &Output {},
     ];
@@ -283,6 +303,8 @@ pub struct Assistant {
     account: Arc<Account>,
     /// What the user keeps about themselves, which the agent knows them by.
     knowledge: Arc<Knowledge>,
+    /// The org's skills, which the agent follows when a task matches one.
+    skills: Arc<Mirror>,
     /// Told when an answer arrives, so the window shows it.
     changed: Notify,
     /// The chats Claude is answering now: a message sent to one of them waits for the answer,
@@ -291,10 +313,16 @@ pub struct Assistant {
 }
 
 impl Assistant {
-    pub fn new(account: Arc<Account>, knowledge: Arc<Knowledge>, changed: Notify) -> Arc<Self> {
+    pub fn new(
+        account: Arc<Account>,
+        knowledge: Arc<Knowledge>,
+        skills: Arc<Mirror>,
+        changed: Notify,
+    ) -> Arc<Self> {
         Arc::new(Self {
             account,
             knowledge,
+            skills,
             changed,
             answering: Mutex::new(HashSet::new()),
         })
@@ -374,11 +402,26 @@ impl Assistant {
             .knowledge
             .summary()
             .map_err(|error| error.to_string())?;
-        let folders = self
+        let mut folders = self
             .knowledge
             .folders()
             .map_err(|error| error.to_string())?;
-        let system = system(&summary.sections(instructions.as_deref()));
+        // The org's skills turned on, unpacked here, whose folder Claude may read beside the
+        // user's.
+        self.skills.sync(&remote).await.map_err(|error| error.0)?;
+        let offered = Offered::of(&self.skills);
+        folders.extend(offered.folder().map(Path::to_path_buf));
+        // What the agent knows of the user (their instructions, their material), then the
+        // skills: made and dropped in this block, as a section is not `Send` and the answer is
+        // awaited below.
+        let system = {
+            let user: Vec<Box<dyn Section + '_>> = summary
+                .sections(instructions.as_deref())
+                .into_iter()
+                .chain(offered.sections())
+                .collect();
+            system(&user)
+        };
         let mcp_config = mcp_config()?;
         let turn = |session| Turn {
             session,
@@ -387,12 +430,13 @@ impl Assistant {
             prompt: &asked.prompt,
             images: &asked.pictures,
             mcp_config: &mcp_config,
-            // The tools that read, for what the user gave the agent to know them by, or for the
-            // files sent with this message (written in the knowledge folder, uploads.rs).
+            // The tools that read, for what the user gave the agent to know them by, the org's
+            // skills, or the files sent with this message (written in the knowledge folder,
+            // uploads.rs).
             reading: Reading {
                 workspace: self.knowledge.root(),
                 folders: &folders,
-                tools: !summary.is_empty() || asked.reads_files,
+                tools: !summary.is_empty() || !offered.is_empty() || asked.reads_files,
             },
         };
 

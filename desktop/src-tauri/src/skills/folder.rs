@@ -104,14 +104,29 @@ impl Folder {
         }])
     }
 
+    /// The skill with its SKILL.md rewritten as `text`, its other files as they were: one edited
+    /// in the app. Refused as [`Folder::from_files`] refuses (a SKILL.md that can't be read).
+    pub fn rewritten(self, text: &str) -> Result<Self, String> {
+        let others = self.files.into_iter().filter(|file| file.path != MANIFEST);
+        Self::from_files(
+            std::iter::once(File::text(MANIFEST, text))
+                .chain(others)
+                .collect(),
+        )
+    }
+
+    /// The SKILL.md as text, as `from_files` found it.
+    pub fn manifest_text(&self) -> String {
+        self.files
+            .iter()
+            .find(|file| file.path == MANIFEST)
+            .map(|file| String::from_utf8_lossy(&file.bytes).into_owned())
+            .unwrap_or_default()
+    }
+
     /// What the skill says of itself.
     pub fn about(&self) -> &About {
         &self.manifest.about
-    }
-
-    /// How many bytes its files hold, unpacked.
-    pub fn bytes(&self) -> u64 {
-        self.files.iter().map(|file| file.bytes.len() as u64).sum()
     }
 }
 
@@ -190,7 +205,6 @@ mod tests {
 
         assert_eq!(folder.about().name, "pdf");
         assert_eq!(paths(&folder), ["SKILL.md", "scripts/run.py"]);
-        assert_eq!(folder.bytes(), (SKILL.len() + 8) as u64);
     }
 
     #[test]
@@ -213,6 +227,23 @@ mod tests {
 
         assert_eq!(paths(&folder), ["SKILL.md"]);
         assert_eq!(folder.manifest.body, "# PDF\n");
+    }
+
+    #[test]
+    fn rewrites_its_skill_md_and_keeps_its_other_files() {
+        let folder = Folder::from_files(vec![
+            File::text("SKILL.md", SKILL),
+            File::text("scripts/run.py", "print(1)"),
+        ])
+        .unwrap();
+        let edited = "---\nname: pdf-forms\ndescription: Fills forms.\n---\n# Forms\n";
+
+        let rewritten = folder.clone().rewritten(edited).unwrap();
+
+        assert_eq!(rewritten.about().name, "pdf-forms");
+        assert_eq!(rewritten.manifest_text(), edited);
+        assert_eq!(paths(&rewritten), ["SKILL.md", "scripts/run.py"]);
+        assert!(folder.rewritten("# no frontmatter").is_err());
     }
 
     #[test]

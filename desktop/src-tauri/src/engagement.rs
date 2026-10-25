@@ -18,6 +18,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::Path;
 
 use chrono::DateTime;
 use schemars::JsonSchema;
@@ -45,6 +46,8 @@ use crate::prompt::{Section, compose, render, section};
 use crate::ranking::{self, Criteria, Ranked};
 use crate::remote::proposals::Leased;
 use crate::remote::{self, Remote};
+use crate::skills::mirror::Mirror;
+use crate::skills::prompt::Offered;
 
 /// How many of the lead's recent activities Claude reads besides the one it answers: enough to
 /// know what they care about lately, few enough to keep the prompt small (each is clipped to a
@@ -1051,7 +1054,12 @@ impl From<rusqlite::Error> for Error {
 ///
 /// An `Err` is the API's, which could not be asked: the proposal stays leased, and is written
 /// again once the lease runs out.
-pub async fn write(remote: &Remote, knowledge: &Knowledge, leased: &Leased) -> Result<(), Error> {
+pub async fn write(
+    remote: &Remote,
+    knowledge: &Knowledge,
+    skills: &Mirror,
+    leased: &Leased,
+) -> Result<(), Error> {
     let (proposal, activity) = (&leased.proposal, &leased.activity);
     // One more than the history holds, in case the activity itself is among them.
     let history: Vec<Activity> = remote
@@ -1066,6 +1074,9 @@ pub async fn write(remote: &Remote, knowledge: &Knowledge, leased: &Leased) -> R
     let member = remote.member_settings().await?;
     let briefed = brief_of(remote, proposal.kind).await?;
     knowledge.sync(remote).await.map_err(Error::Knowledge)?;
+    // The org's skills turned on, unpacked here for Claude to follow where one fits.
+    skills.sync(remote).await?;
+    let offered = Offered::of(skills);
     let criteria = Criteria {
         levels: remote.org_settings().await?.importance,
         tags: remote.tags().await?,
@@ -1073,6 +1084,7 @@ pub async fn write(remote: &Remote, knowledge: &Knowledge, leased: &Leased) -> R
 
     let asked = ask(Asked {
         knowledge,
+        skills: &offered,
         kind: proposal.kind,
         activity,
         history: &history,
@@ -1147,10 +1159,12 @@ async fn brief_of(remote: &Remote, kind: Kind) -> Result<Briefed, Error> {
     })
 }
 
-/// What a proposal is written from: the user's knowledge, what it answers and its lead's
-/// context, the brief, the member's engine, and what their org's levels and tags mean.
+/// What a proposal is written from: the user's knowledge, the org's skills, what it answers and
+/// its lead's context, the brief, the member's engine, and what their org's levels and tags
+/// mean.
 struct Asked<'a> {
     knowledge: &'a Knowledge,
+    skills: &'a Offered,
     kind: Kind,
     activity: &'a Activity,
     history: &'a [Activity],
@@ -1173,7 +1187,7 @@ struct Answered {
 // asks Claude until its answer is read (`ask_until_read`).
 async fn ask(asked: Asked<'_>) -> Answered {
     let knowledge = asked.knowledge;
-    let (summary, folders) = match (knowledge.summary(), knowledge.folders()) {
+    let (summary, mut folders) = match (knowledge.summary(), knowledge.folders()) {
         (Ok(summary), Ok(folders)) => (summary, folders),
         (Err(error), _) | (_, Err(error)) => {
             return Answered {
@@ -1182,13 +1196,17 @@ async fn ask(asked: Asked<'_>) -> Answered {
             };
         }
     };
-    // The brief's sections, the instructions among them, then the user's material: made and
-    // dropped in this block, as a section is not `Send` and the writer's task awaits below.
+    // The skills' folder, read beside the user's when there are skills to follow.
+    folders.extend(asked.skills.folder().map(Path::to_path_buf));
+    // The brief's sections, the instructions among them, then the user's material, then the
+    // skills: made and dropped in this block, as a section is not `Send` and the writer's task
+    // awaits below.
     let system = {
         let user: Vec<Box<dyn Section + '_>> = brief::sections(asked.brief)
             .into_iter()
             .map(|section| section as Box<dyn Section + '_>)
             .chain(summary.sections(None))
+            .chain(asked.skills.sections())
             .collect();
         system(&user)
     };
@@ -1224,7 +1242,7 @@ async fn ask(asked: Asked<'_>) -> Answered {
         reading: Reading {
             workspace: knowledge.root(),
             folders: &folders,
-            tools: !summary.is_empty(),
+            tools: !summary.is_empty() || !asked.skills.is_empty(),
         },
     };
     let (read, attempts) =
@@ -2275,9 +2293,10 @@ mod tests {
             .expect("a proposal waits to be written");
         let db = Arc::new(Database::open_in_memory().unwrap());
         let root = std::env::temp_dir().join("xsocial-real-proposal");
-        let knowledge = Knowledge::open(db, root).unwrap();
+        let knowledge = Knowledge::open(db, root.join("knowledge")).unwrap();
+        let skills = Mirror::open(root.join("skills")).unwrap();
 
-        let wrote = write(&remote, &knowledge, &leased).await;
+        let wrote = write(&remote, &knowledge, &skills, &leased).await;
 
         let proposal = remote.proposal(&leased.proposal.id).await.unwrap();
         println!("{wrote:?}\n{proposal:#?}");

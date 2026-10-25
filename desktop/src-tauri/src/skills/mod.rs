@@ -7,10 +7,16 @@
 //!   a skill made in the app;
 //! - [`paths`]: the paths a skill may hold its files at, and the clutter left out;
 //! - [`folder`]: a skill's files in memory, found by their SKILL.md, within a skill's limits;
-//! - [`archive`]: a folder as the zip the API keeps, unpacked and packed.
+//! - [`archive`]: a folder as the zip the API keeps, unpacked and packed, and an upload read;
+//! - [`github`]: a folder of a public GitHub repository, fetched;
+//! - [`mirror`]: the org's skills turned on, unpacked on this desktop for Claude Code to read;
+//! - [`prompt`]: what the prompts say of them, and how to use one.
 
 pub mod archive;
 pub mod folder;
 pub mod frontmatter;
+pub mod github;
 pub mod manifest;
+pub mod mirror;
 pub mod paths;
+pub mod prompt;
