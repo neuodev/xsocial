@@ -143,14 +143,14 @@ impl Monitor {
             return Err(NotStarted::AlreadyRunning);
         };
         let remote = self.account.remote()?;
-        let inputs = inputs(&remote).await?;
+        // What it runs with, and the leads as it orders them, asked at once.
+        let (inputs, candidates, ranked_tags) = tokio::try_join!(
+            inputs(&remote),
+            async { Ok::<_, NotStarted>(remote.candidates().await?) },
+            async { Ok::<_, NotStarted>(remote.ranked_tags().await?) },
+        )?;
         let started = now();
-        let ordered = priority::order(
-            remote.candidates().await?,
-            &remote.ranked_tags().await?,
-            started,
-            &Local,
-        );
+        let ordered = priority::order(candidates, &ranked_tags, started, &Local);
         let tiers = Tiers::count(
             ordered
                 .iter()
@@ -390,14 +390,15 @@ fn ended(run: &Run, started: i64) {
 // What a run needs, from the org's settings on the API: its Apify token, at least one lead, the
 // sources to collect (posts always, comments when turned on in Settings) and the run's budget.
 async fn inputs(remote: &Remote) -> Result<Inputs, NotStarted> {
-    let Some(token) = remote.apify_token().await? else {
+    // The three asked at once: one round trip's wait before "Run now" answers, not three.
+    let (token, leads, settings) =
+        tokio::try_join!(remote.apify_token(), remote.leads(), remote.org_settings())?;
+    let Some(token) = token else {
         return Err(NotStarted::NoToken);
     };
-    let leads = remote.leads().await?;
     if leads.is_empty() {
         return Err(NotStarted::NoLeads);
     }
-    let settings = remote.org_settings().await?;
     let mut sources = vec![Source::Posts];
     if settings.collect_comments {
         sources.push(Source::Comments);

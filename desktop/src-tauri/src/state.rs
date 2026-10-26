@@ -1093,22 +1093,24 @@ impl AppState {
     /// it. Refused for an unknown id; a lead off the list has a profile, with no standing.
     pub async fn lead_profile(&self, id: &str) -> Result<profile::Profile, Error> {
         let remote = self.account.remote()?;
-        let Some(lead) = remote.lead(id).await? else {
+        // What the profile shows, asked at once; only the activities' cards wait on the
+        // activities.
+        let (lead, activities, listing, candidates, costs) = tokio::try_join!(
+            remote.lead(id),
+            remote.all_lead_activities(id),
+            self.listing(),
+            remote.candidates(),
+            remote.costs(0),
+        )?;
+        let Some(lead) = lead else {
             return Err(Error("no such lead".to_string()));
         };
-        let cards = remote
-            .cards_of(remote.all_lead_activities(id).await?)
-            .await?;
-        let listing = self.listing().await?;
-        let candidate = remote
-            .candidates()
-            .await?
+        let cards = remote.cards_of(activities).await?;
+        let candidate = candidates
             .into_iter()
             .find(|candidate| candidate.lead_id == id);
         // Every check's charge, this lead's kept, every day together.
-        let charges: Vec<_> = remote
-            .costs(0)
-            .await?
+        let charges: Vec<_> = costs
             .charges
             .into_iter()
             .filter(|charge| charge.lead_id == id)
@@ -1356,10 +1358,13 @@ impl AppState {
     /// themselves come a page at a time ([`Self::run_checks`]).
     pub async fn run_details(&self, run_id: &str) -> Result<Option<RunDetails>, Error> {
         let remote = self.account.remote()?;
-        let Some(run) = remote.run(run_id).await? else {
+        // The run and its scrapes, asked at once; for an unknown run, whatever the scrapes
+        // answered, there is none.
+        let (run, scrapes) = tokio::join!(remote.run(run_id), remote.all_scrapes(run_id));
+        let Some(run) = run? else {
             return Ok(None);
         };
-        let scrapes = remote.all_scrapes(run_id).await?;
+        let scrapes = scrapes?;
         Ok(Some(RunDetails {
             report: report::report(&run, &scrapes),
             run,
@@ -1420,13 +1425,13 @@ impl AppState {
             .checked_sub_days(Days::new(u64::from(days.saturating_sub(1))))
             .unwrap_or(today);
         let since = schedule::to_epoch_ms(first.and_time(NaiveTime::MIN)).unwrap_or(0);
-        let facts = self.account.remote()?.engagement(since).await?;
+        let remote = self.account.remote()?;
+        // The engagement and the leads' tiers, asked at once.
+        let (facts, listing) = tokio::try_join!(remote.engagement(since), self.listing())?;
         Ok(Analytics {
             days: analytics::days(&facts.collected, first, today, &Local),
             leads: analytics::leads::leads(&facts.standings, today, &Local),
-            tiers: priority::Tiers::count(
-                self.listing().await?.ranked.iter().map(|lead| lead.tier),
-            ),
+            tiers: priority::Tiers::count(listing.ranked.iter().map(|lead| lead.tier)),
         })
     }
 
@@ -1779,8 +1784,12 @@ impl AppState {
     /// files they uploaded and the links they gave.
     pub async fn knowledge(&self) -> Result<knowledge::View, Error> {
         let remote = self.knowledge_remote()?;
-        self.knowledge.sync(&remote).await?;
-        let instructions = remote.member_settings().await?.instructions;
+        // The member's files brought here, and their instructions, at once.
+        let ((), settings) = tokio::try_join!(
+            async { Ok::<_, Error>(self.knowledge.sync(&remote).await?) },
+            remote.member_settings(),
+        )?;
+        let instructions = settings.instructions;
         Ok(knowledge::View {
             instructions,
             ..self.knowledge.view()?
@@ -2517,9 +2526,6 @@ impl AppState {
             return Err(Error("write something to send".to_string()));
         }
         let remote = self.account.remote()?;
-        if remote.chat(chat_id).await?.is_none() {
-            return Err(Error(format!("no chat with id {chat_id}")));
-        }
         if self.assistant.is_answering(chat_id) {
             return Err(Busy.into());
         }
@@ -2532,14 +2538,23 @@ impl AppState {
         // more than 10, one over 10 MB or one named with a folder refuses it here.
         let file_bytes = uploads::decoded(&writing.files).map_err(Error)?;
 
-        // What the message carries for the agent: the proposal it revises in full, each idea or
-        // publication it references as it stands now (kept with it), the images checked, and
+        // The chat, to refuse an unknown one, and what the message carries for the agent: the
+        // proposal it revises in full, each idea or publication it references as it stands now
+        // (kept with it); asked at once, none waiting on another. Then the images checked, and
         // the page open in Chrome, kept for the page tools.
-        let context = match writing.proposal_id.as_deref() {
-            Some(id) => Some(self.proposal_context(id).await?),
-            None => None,
-        };
-        let attachments = self.snapshots(&writing.attachments).await?;
+        let (chat, context, attachments) = tokio::try_join!(
+            remote.chat(chat_id),
+            async {
+                match writing.proposal_id.as_deref() {
+                    Some(id) => self.proposal_context(id).await.map(Some),
+                    None => Ok(None),
+                }
+            },
+            self.snapshots(&writing.attachments),
+        )?;
+        if chat.is_none() {
+            return Err(Error(format!("no chat with id {chat_id}")));
+        }
         let about = attachments_context(&attachments)?;
         let pictures: Vec<Picture> = images::receive(writing.images).map_err(Error)?;
         // As the API keeps them: each in its type's usual name ("image/jpeg").

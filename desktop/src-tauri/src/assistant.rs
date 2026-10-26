@@ -444,35 +444,38 @@ impl Assistant {
     // their sessions under the temporary folder, where Claude Code no longer looks.
     async fn reply(&self, chat_id: &str, asked: &Asked) -> Result<Reply, String> {
         let remote = self.account.remote().map_err(|error| error.0)?;
-        let shown = remote
-            .chat(chat_id)
-            .await
-            .map_err(|error| error.0)?
-            .ok_or_else(|| format!("no chat with id {chat_id}"))?;
+        // What the reply needs from the API, all at once before Claude starts: the chat, the
+        // member's settings, their files and saved pages, the org's repositories and skills
+        // brought here. One after another, they were five round trips or more on every message.
+        let (shown, member, (), repositories, ()) = tokio::try_join!(
+            async { remote.chat(chat_id).await.map_err(|error| error.0) },
+            async { remote.member_settings().await.map_err(|error| error.0) },
+            async {
+                self.knowledge
+                    .sync(&remote)
+                    .await
+                    .map_err(|error| error.to_string())
+            },
+            async { remote.repositories().await.map_err(|error| error.0) },
+            async { self.skills.sync(&remote).await.map_err(|error| error.0) },
+        )?;
+        let shown = shown.ok_or_else(|| format!("no chat with id {chat_id}"))?;
         // A session another desktop started is not on this one: the chat goes on in a new one.
         let saved = shown
             .session
             .filter(|session| session.device == self.account.device())
             .map(|session| session.id);
-        let member = remote.member_settings().await.map_err(|error| error.0)?;
         let engine = member.engine();
         let instructions = member.instructions;
-        self.knowledge
-            .sync(&remote)
-            .await
-            .map_err(|error| error.to_string())?;
         let summary = self
             .knowledge
             .summary()
             .map_err(|error| error.to_string())?;
         let mut folders = self.knowledge.folders();
-        // The org's GitHub repositories, the source of truth on its product, which it reads
-        // with query_github.
-        let repositories = remote.repositories().await.map_err(|error| error.0)?;
         // The org's skills turned on, unpacked here, whose folder Claude may read beside the
         // user's, and whose scripts it may run in the sandbox when this computer has one; with
-        // the app's own skill for reading GitHub when the org lists repositories.
-        self.skills.sync(&remote).await.map_err(|error| error.0)?;
+        // the app's own skill for reading GitHub (the org's repositories are the source of truth
+        // on its product, read with query_github) when the org lists repositories.
         let mut offered = self.offered(chat_id)?;
         if !repositories.is_empty() {
             let bundled = bundled::GITHUB

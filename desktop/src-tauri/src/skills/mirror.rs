@@ -20,6 +20,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
+use futures_util::future::try_join_all;
 use xsocial_core::skills::Skill;
 
 use super::archive::unzip;
@@ -35,6 +36,10 @@ pub const FOLDER: &str = "skills";
 /// first; their names start with a dot, which no skill's does (core's `name_problem`).
 const VERSIONS: &str = ".versions.json";
 const PARTIAL: &str = ".partial";
+
+/// How many skills' archives a sync downloads at once: 4 changed skills cost one round trip's
+/// wait, not four, while a few archives at most are held in memory.
+const ARCHIVES_AT_ONCE: usize = 4;
 
 /// The org's skills, unpacked on this desktop.
 pub struct Mirror {
@@ -115,20 +120,31 @@ impl Mirror {
         let skills = remote.skills().await?;
         let mut versions = self.versions();
 
-        for skill in stale(&skills, &versions, |name| self.folder(name).is_dir()) {
-            let name = &skill.about.name;
-            let Some(archive) = remote.skill_archive(&skill.id, &skill.version).await? else {
-                continue;
-            };
-            match unzip(&archive) {
-                Ok(folder) => {
-                    self.install(name, &folder)
-                        .map_err(|error| disk(name, error))?;
-                    versions.insert(name.clone(), skill.version.clone());
-                }
-                Err(_) => {
-                    self.uninstall(name).map_err(|error| disk(name, error))?;
-                    versions.remove(name);
+        // The archives of the skills not unpacked here at their version, downloaded
+        // ARCHIVES_AT_ONCE at a time, then unpacked one by one.
+        let stale = stale(&skills, &versions, |name| self.folder(name).is_dir());
+        for group in stale.chunks(ARCHIVES_AT_ONCE) {
+            let archives = try_join_all(
+                group
+                    .iter()
+                    .map(|skill| remote.skill_archive(&skill.id, &skill.version)),
+            )
+            .await?;
+            for (skill, archive) in group.iter().zip(archives) {
+                let Some(archive) = archive else {
+                    continue;
+                };
+                let name = &skill.about.name;
+                match unzip(&archive) {
+                    Ok(folder) => {
+                        self.install(name, &folder)
+                            .map_err(|error| disk(name, error))?;
+                        versions.insert(name.clone(), skill.version.clone());
+                    }
+                    Err(_) => {
+                        self.uninstall(name).map_err(|error| disk(name, error))?;
+                        versions.remove(name);
+                    }
                 }
             }
         }

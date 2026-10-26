@@ -35,6 +35,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use futures_util::future::try_join_all;
 use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::json;
@@ -61,6 +62,10 @@ pub const READABLE: [&str; 8] = ["md", "markdown", "txt", "pdf", "csv", "json", 
 /// The largest file uploaded, or page saved: 10 MB, far more than any CV or article, and little
 /// enough that one cannot fill the disk by mistake.
 const MAX_BYTES: usize = 10 * 1024 * 1024;
+
+/// How many of the member's files (or saved pages) a sync downloads at once: enough to wait one
+/// round trip for a handful, few enough to hold 8 files of [`MAX_BYTES`] at most in memory.
+const DOWNLOADS_AT_ONCE: usize = 8;
 
 /// How many files of each of the user's folders the prompt names; the AI engine finds the rest
 /// with Glob.
@@ -450,18 +455,32 @@ impl Knowledge {
     /// new or changed (by its size) is downloaded, what is no longer there deleted, and the links
     /// kept for the prompt; and keeps the paths of their folders ([`Self::sync_folders`]).
     pub async fn sync(&self, remote: &Remote) -> Result<(), Error> {
-        self.sync_folders(remote).await?;
-        let kept = remote.knowledge().await?;
+        // The folders' paths and what was uploaded, asked at once: the agent waits on this
+        // before every reply.
+        let ((), kept) = tokio::try_join!(self.sync_folders(remote), async {
+            Ok::<_, Error>(remote.knowledge().await?)
+        })?;
         let local = self.files()?;
-        for file in &kept.files {
-            let Some(name) = plain_name(&file.name) else {
-                continue;
-            };
-            let same = local
-                .iter()
-                .any(|known| known.name == name && known.size == file.bytes);
-            if !same && let Some(bytes) = remote.file(name).await? {
-                std::fs::write(self.files_dir().join(name), bytes)?;
+        // The files new or changed (by their size) since this device last had them.
+        let stale: Vec<&str> = kept
+            .files
+            .iter()
+            .filter_map(|file| {
+                let name = plain_name(&file.name)?;
+                let same = local
+                    .iter()
+                    .any(|known| known.name == name && known.size == file.bytes);
+                (!same).then_some(name)
+            })
+            .collect();
+        // Downloaded DOWNLOADS_AT_ONCE at a time: 20 changed files take 3 round trips' wait,
+        // not 20, and no more than 8 are held in memory at once.
+        for group in stale.chunks(DOWNLOADS_AT_ONCE) {
+            let fetched = try_join_all(group.iter().map(|name| remote.file(name))).await?;
+            for (name, bytes) in group.iter().zip(fetched) {
+                if let Some(bytes) = bytes {
+                    std::fs::write(self.files_dir().join(name), bytes)?;
+                }
             }
         }
         for gone in local
@@ -470,13 +489,20 @@ impl Knowledge {
         {
             let _ = std::fs::remove_file(self.files_dir().join(&gone.name));
         }
-        for link in &kept.links {
-            let path = self.links_dir().join(&link.file);
-            if plain_name(&link.file).is_some()
-                && !path.exists()
-                && let Some(bytes) = remote.link_body(&link.id).await?
-            {
-                std::fs::write(path, bytes)?;
+        // The saved pages this device has not got yet, downloaded as the files are.
+        let missing: Vec<_> = kept
+            .links
+            .iter()
+            .filter(|link| {
+                plain_name(&link.file).is_some() && !self.links_dir().join(&link.file).exists()
+            })
+            .collect();
+        for group in missing.chunks(DOWNLOADS_AT_ONCE) {
+            let bodies = try_join_all(group.iter().map(|link| remote.link_body(&link.id))).await?;
+            for (link, body) in group.iter().zip(bodies) {
+                if let Some(bytes) = body {
+                    std::fs::write(self.links_dir().join(&link.file), bytes)?;
+                }
             }
         }
         for entry in std::fs::read_dir(self.links_dir())? {

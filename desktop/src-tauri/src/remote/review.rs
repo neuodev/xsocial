@@ -4,6 +4,7 @@
 //! activity as the review shows it, with its proposal and the member's own schedules,
 //! engagements and their responses: its card. A page's cards come in one request.
 
+use futures_util::future::try_join_all;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -80,14 +81,17 @@ impl Remote {
     /// The activities `ids` as the review shows them to the member, in the order asked, an id
     /// the org has none of left out; [`MAX_CARDS`] a request.
     pub async fn cards(&self, ids: &[String]) -> Result<Vec<ActivityCard>, Error> {
-        let mut cards = Vec::with_capacity(ids.len());
-        for chunk in ids.chunks(MAX_CARDS) {
-            let answer: Cards = self
-                .post("/activities/cards", json!({ "ids": chunk }))
-                .await?;
-            cards.extend(answer.cards);
-        }
-        Ok(cards)
+        // Each chunk asked at once (a lead with 350 activities: 4 requests, one round trip's
+        // wait), its cards kept in the chunks' order.
+        let answers: Vec<Cards> = try_join_all(
+            ids.chunks(MAX_CARDS)
+                .map(|chunk| self.post("/activities/cards", json!({ "ids": chunk }))),
+        )
+        .await?;
+        Ok(answers
+            .into_iter()
+            .flat_map(|answer| answer.cards)
+            .collect())
     }
 
     /// The activity `id` as the review shows it; refused for an id the org has none of.
