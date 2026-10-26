@@ -165,6 +165,7 @@ fn applies_every_migration_to_an_empty_database() {
         "issues",
         "issue_label_links",
         "issue_comments",
+        "projects",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -2952,6 +2953,66 @@ fn keeps_a_comment_on_an_issue_of_its_own_org_until_the_issue_goes() {
 
     db.execute("DELETE FROM issues WHERE id = 'a'", []).unwrap();
     assert_eq!(count(&db, "issue_comments"), 0);
+}
+
+/// Adds Acme's project `id`, named `name`, planned, with no priority.
+fn add_project(db: &Connection, id: &str, name: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO projects (id, org_id, name, status, priority, created_by, created_at,
+                               updated_at)
+         VALUES (?1, 'acme', ?2, 'planned', 'none', 'jane', 1, 1)",
+        params![id, name],
+    )
+}
+
+/// Whether project "p" takes the assignments `set`, together: "start_on = '2026-11-02'".
+fn project_takes(db: &Connection, set: &str) -> bool {
+    db.execute(&format!("UPDATE projects SET {set} WHERE id = 'p'"), [])
+        .is_ok()
+}
+
+#[test]
+fn names_a_project_once_per_org_within_its_dates() {
+    let db = with_an_issue();
+    add_project(&db, "p", "Hiring series").unwrap();
+
+    assert!(
+        add_project(&db, "q", "hiring SERIES").is_err(),
+        "whatever its case"
+    );
+    assert!(add_project(&db, "r", " Padded").is_err());
+    assert!(add_project(&db, "s", &"x".repeat(81)).is_err());
+    assert!(project_takes(&db, "status = 'in-progress'"));
+    assert!(!project_takes(&db, "status = 'active'"));
+    assert!(project_takes(&db, "summary = 'Five posts'"));
+    assert!(!project_takes(&db, "summary = 'Two\nlines'"));
+    assert!(project_takes(
+        &db,
+        "start_on = '2026-11-02', target_on = '2026-12-18'"
+    ));
+    assert!(
+        !project_takes(&db, "target_on = '2026-11-01'"),
+        "ends before it starts"
+    );
+    assert!(!project_takes(&db, "start_on = '2026-02-30'"));
+}
+
+#[test]
+fn keeps_a_projects_issues_once_it_goes() {
+    let db = with_an_issue();
+    add_project(&db, "p", "Hiring series").unwrap();
+
+    assert!(!takes(&db, "project_id", "'nothing'"), "no such project");
+    assert!(takes(&db, "project_id", "'p'"));
+    db.execute("DELETE FROM projects WHERE id = 'p'", [])
+        .unwrap();
+    let project: Option<String> = db
+        .query_row("SELECT project_id FROM issues WHERE id = 'a'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(project, None);
+    assert_eq!(count(&db, "issues"), 1);
 }
 
 #[test]

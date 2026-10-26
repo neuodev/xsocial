@@ -620,6 +620,118 @@ fn comments_on_an_issue(test: &Test) {
     assert_eq!(test.by(&jane).delete(&jane_s).status, StatusCode::NOT_FOUND);
 }
 
+/// Projects: made planned unless given a status, named once whatever the case, never ending before
+/// they start; issues belong to one, which shows how far they are; the lists keep to a project's
+/// issues or those of none. A lead who leaves the org leads it no more; a project removed leaves
+/// its issues, belonging to none.
+fn runs_projects_and_their_issues(test: &Test) {
+    let (jane, omar, org) = acme(test);
+    let lina = test.person("lina");
+    let by = test.by(&jane);
+    let projects = format!("/v1/orgs/{org}/projects");
+
+    let made = by.post(
+        &projects,
+        json!({ "name": " Hiring series ", "summary": "Five posts", "leadId": omar.id,
+                "startOn": "2026-11-02", "targetOn": "2026-12-18" }),
+    );
+    assert_eq!(made.status, StatusCode::CREATED, "{made:?}");
+    assert_eq!(made.body["name"], "Hiring series");
+    assert_eq!(made.body["status"], "planned");
+    assert_eq!(made.body["issues"], json!({ "done": 0, "total": 0 }));
+    let id = text(&made.body["id"]);
+    let project = format!("{projects}/{id}");
+    let refused = |body: Value| by.post(&projects, body).status;
+    assert_eq!(
+        refused(json!({ "name": "hiring SERIES" })),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        refused(json!({ "name": "Launch", "startOn": "2026-11-02", "targetOn": "2026-11-01" })),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        refused(json!({ "name": "Launch", "leadId": lina.id })),
+        StatusCode::BAD_REQUEST,
+        "not a member"
+    );
+    let launch = by.post(
+        &projects,
+        json!({ "name": "Launch", "status": "in-progress" }),
+    );
+    assert_eq!(launch.status, StatusCode::CREATED);
+
+    // Its issues, and how far they are.
+    let draft = add_issue(&by, &org, "Draft the post", json!({ "projectId": id }));
+    assert_eq!(draft["project"]["name"], "Hiring series");
+    add_issue(
+        &by,
+        &org,
+        "Pick a picture",
+        json!({ "projectId": id, "status": "done" }),
+    );
+    add_issue(&by, &org, "Not in it", json!({}));
+    assert_eq!(
+        by.get(&project).body["issues"],
+        json!({ "done": 1, "total": 2 })
+    );
+    assert_eq!(
+        titles(&by, &org, &format!("?project={id}")),
+        ["Draft the post", "Pick a picture"]
+    );
+    assert_eq!(titles(&by, &org, "?project=none"), ["Not in it"]);
+    let moved = by.put(
+        &format!("/v1/orgs/{org}/issues/3"),
+        json!({ "projectId": "no-such-project" }),
+    );
+    assert_eq!(moved.status, StatusCode::BAD_REQUEST);
+
+    // Changed, its dates checked as they will stand.
+    let renamed = by.put(
+        &project,
+        json!({ "name": "Hiring", "status": "in-progress" }),
+    );
+    assert_eq!(renamed.status, StatusCode::OK, "{renamed:?}");
+    assert_eq!(renamed.body["summary"], "Five posts", "kept");
+    assert_eq!(
+        by.put(&project, json!({ "targetOn": "2026-11-01" })).status,
+        StatusCode::BAD_REQUEST,
+        "before its start"
+    );
+    assert_eq!(
+        by.put(&project, json!({ "name": "launch" })).status,
+        StatusCode::CONFLICT
+    );
+    let cleared = by.put(&project, json!({ "summary": null, "startOn": null }));
+    assert_eq!(cleared.body["summary"], Value::Null);
+    assert_eq!(cleared.body["startOn"], Value::Null);
+
+    // Kept to statuses, by status then name.
+    let listed = by.get(&format!("{projects}?status=in-progress"));
+    let names: Vec<String> = listed.body["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|each| text(&each["name"]))
+        .collect();
+    assert_eq!(names, ["Hiring", "Launch"]);
+    assert_eq!(test.by(&lina).get(&projects).status, StatusCode::NOT_FOUND);
+
+    // Its lead leaves; then it goes, its issues staying.
+    assert_eq!(
+        test.by(&omar)
+            .delete(&format!("/v1/orgs/{org}/members/{}", omar.id))
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(by.get(&project).body["leadId"], Value::Null);
+    assert_eq!(by.delete(&project).status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        by.get(&format!("/v1/orgs/{org}/issues/1")).body["project"],
+        Value::Null
+    );
+}
+
 fn main() {
     support::people::run(
         25,
@@ -633,6 +745,7 @@ fn main() {
             refuses_what_is_not_an_issue,
             nests_sub_issues_without_loops,
             comments_on_an_issue,
+            runs_projects_and_their_issues,
         ],
     );
 }

@@ -57,6 +57,8 @@ pub enum Topic {
     Issues,
     /// The issues' labels.
     IssueLabels,
+    /// The projects issues belong to.
+    Projects,
     /// The desktop app's own update, downloading or ready to install: told by the desktop to its
     /// window alone, never by the API.
     Update,
@@ -86,12 +88,13 @@ text_enum!(Topic {
     Skills => "skills",
     Issues => "issues",
     IssueLabels => "issue-labels",
+    Projects => "projects",
     Update => "update",
     Everything => "everything",
 });
 
 /// Every topic, to read one back from its text.
-pub const TOPICS: [Topic; 23] = [
+pub const TOPICS: [Topic; 24] = [
     Topic::Leads,
     Topic::Tags,
     Topic::Activities,
@@ -113,6 +116,7 @@ pub const TOPICS: [Topic; 23] = [
     Topic::Skills,
     Topic::Issues,
     Topic::IssueLabels,
+    Topic::Projects,
     Topic::Update,
     Topic::Everything,
 ];
@@ -142,6 +146,7 @@ impl Topic {
 /// | `chats/c1/messages`, `messages/m1/tool` | chats             |
 /// | `issues/i1`, `issue-comments/c1` | issues                   |
 /// | `issue-labels`                  | issue-labels              |
+/// | `projects/p1`                   | projects                  |
 /// | `imports/i1/rows`               | everything                |
 pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
     // A lead off the list (or back on it) takes its activities out of the review (or back).
@@ -181,6 +186,7 @@ pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
         ("skills", _) => Topic::Skills,
         ("issues" | "issue-comments", _) => Topic::Issues,
         ("issue-labels", _) => Topic::IssueLabels,
+        ("projects", _) => Topic::Projects,
         _ => Topic::Everything,
     };
     vec![topic]

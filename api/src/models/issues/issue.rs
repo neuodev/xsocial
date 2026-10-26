@@ -40,8 +40,20 @@ pub enum Parent<'a> {
     Of(&'a str),
 }
 
+/// Which project's issues a page keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InProject<'a> {
+    /// Any project's, and those of none.
+    Any,
+    /// Only those that belong to no project.
+    None,
+    /// Only this project's (its id).
+    Of(&'a str),
+}
+
 /// Which issues a page keeps: all that hold, each when given.
 pub struct Filter<'a> {
+    pub project: InProject<'a>,
     /// Of one of these statuses; any when empty.
     pub statuses: &'a [Status],
     /// Of one of these priorities; any when empty.
@@ -70,6 +82,8 @@ pub struct NewIssue<'a> {
     pub labels: &'a [String],
     /// The issue it is a step of (its id): the org's, the tree checked (the caller checks).
     pub parent: Option<&'a str>,
+    /// The project it belongs to (its id): the org's (the caller checks).
+    pub project: Option<&'a str>,
     /// From its status (`xsocial_core::issues::status::stamped`).
     pub stamps: Stamps,
 }
@@ -86,6 +100,7 @@ pub struct Change<'a> {
     pub due_on: Option<Option<&'a str>>,
     pub labels: Option<&'a [String]>,
     pub parent: Option<Option<&'a str>>,
+    pub project: Option<Option<&'a str>>,
 }
 
 /// An issue as D1 answers it, its labels, its parent and its sub-issues' progress as JSON.
@@ -102,6 +117,7 @@ struct Row {
     due_on: Option<String>,
     labels: String,
     parent: Option<String>,
+    project: Option<String>,
     sub_issues: String,
     created_by: String,
     started_at: Option<i64>,
@@ -122,11 +138,18 @@ impl Row {
             .map(serde_json::from_str)
             .transpose()
             .map_err(|error| read("parent", error))?;
+        let project = self
+            .project
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|error| read("project", error))?;
         let sub_issues =
             serde_json::from_str(&self.sub_issues).map_err(|error| read("sub-issues", error))?;
         Ok(Issue {
             labels,
             parent,
+            project,
             sub_issues,
             id: self.id,
             number: self.number,
@@ -145,8 +168,8 @@ impl Row {
     }
 }
 
-/// An issue's columns, as `i`, each as JSON: its labels by name, an array; its parent, an object
-/// (null for none); and its sub-issues' progress, done of all but the canceled:
+/// An issue's columns, as `i`, each as JSON: its labels by name, an array; its parent and its
+/// project, objects (null for none); and its sub-issues' progress, done of all but the canceled:
 /// `{ "done": 1, "total": 3 }`.
 const ISSUE: &str = "i.id, i.number, i.title, i.description, i.status, i.priority,
     i.assignee_id AS assigneeId, i.due_on AS dueOn, i.created_by AS createdBy,
@@ -158,6 +181,8 @@ const ISSUE: &str = "i.id, i.number, i.title, i.description, i.status, i.priorit
            WHERE ll.issue_id = i.id ORDER BY l.name COLLATE NOCASE, l.id) AS l) AS labels,
     (SELECT json_object('id', p.id, 'number', p.number, 'title', p.title, 'status', p.status)
      FROM issues AS p WHERE p.id = i.parent_id) AS parent,
+    (SELECT json_object('id', j.id, 'name', j.name, 'status', j.status)
+     FROM projects AS j WHERE j.id = i.project_id) AS project,
     (SELECT json_object('done', count(CASE WHEN s.status = 'done' THEN 1 END),
                         'total', count(CASE WHEN s.status <> 'canceled' THEN 1 END))
      FROM issues AS s WHERE s.parent_id = i.id) AS subIssues";
@@ -176,7 +201,8 @@ impl Issues<'_> {
         // What the issues are kept to, each part true when its filter isn't given: ?1 the org,
         // ?4 the statuses and ?5 the priorities (JSON arrays, `[]` for any), ?6 whose ("any",
         // "none" or "member") and ?7 the member, ?8 the label, ?9 where in the tree ("any",
-        // "top" or "of") and ?10 the parent, and ?11 on, one word each.
+        // "top" or "of") and ?10 the parent, ?11 which project's ("any", "none" or "of") and ?12
+        // the project, and ?13 on, one word each.
         let mut matching = String::from(
             "i.org_id = ?1
              AND (?4 = '[]' OR i.status IN (SELECT value FROM json_each(?4)))
@@ -186,12 +212,14 @@ impl Issues<'_> {
              AND (?8 IS NULL OR EXISTS (SELECT 1 FROM issue_label_links
                                         WHERE issue_id = i.id AND label_id = ?8))
              AND (?9 = 'any' OR (?9 = 'top' AND i.parent_id IS NULL)
-                  OR (?9 = 'of' AND i.parent_id = ?10))",
+                  OR (?9 = 'of' AND i.parent_id = ?10))
+             AND (?11 = 'any' OR (?11 = 'none' AND i.project_id IS NULL)
+                  OR (?11 = 'of' AND i.project_id = ?12))",
         );
         for index in 0..filter.words.len() {
             matching.push_str(&format!(
                 " AND instr(lower(i.title || ' ' || coalesce(i.description, '')), ?{}) > 0",
-                index + 11
+                index + 13
             ));
         }
 
@@ -211,6 +239,11 @@ impl Issues<'_> {
             Parent::Top => ("top", None),
             Parent::Of(parent) => ("of", Some(parent)),
         };
+        let (whose_project, project) = match filter.project {
+            InProject::Any => ("any", None),
+            InProject::None => ("none", None),
+            InProject::Of(project) => ("of", Some(project)),
+        };
         let mut values = vec![
             D1Type::Text(org),
             optional(from),
@@ -222,6 +255,8 @@ impl Issues<'_> {
             optional(filter.label),
             D1Type::Text(place),
             optional(parent),
+            D1Type::Text(whose_project),
+            optional(project),
         ];
         values.extend(filter.words.iter().map(|word| D1Type::Text(word)));
 
@@ -294,9 +329,9 @@ impl Issues<'_> {
         let added = self.db.statement(
             "INSERT INTO issues (id, org_id, number, title, description, status, priority,
                                  assignee_id, due_on, created_by, started_at, completed_at,
-                                 created_at, updated_at, parent_id)
+                                 created_at, updated_at, parent_id, project_id)
              VALUES (?1, ?2, (SELECT last FROM issue_numbers WHERE org_id = ?2), ?3, ?4, ?5, ?6,
-                     ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?13)",
+                     ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?13, ?14)",
             &[
                 D1Type::Text(issue.id),
                 D1Type::Text(org),
@@ -311,6 +346,7 @@ impl Issues<'_> {
                 stamp(issue.stamps.completed_at),
                 ms(now),
                 optional(issue.parent),
+                optional(issue.project),
             ],
         )?;
         let labelled = self.label(org, issue.id, issue.labels)?;
@@ -334,8 +370,8 @@ impl Issues<'_> {
         }
 
         // Each column given changes, the others stay. A column that may become null says
-        // whether it changes in a flag of its own (?4, ?10, ?12, ?15), as its new value null
-        // can't. The status and its stamps change together (?6 to ?8), or not at all.
+        // whether it changes in a flag of its own (?4, ?10, ?12, ?15, ?17), as its new value
+        // null can't. The status and its stamps change together (?6 to ?8), or not at all.
         let status = change.status.map(|(status, _)| status.as_str());
         let stamps = change.status.map(|(_, stamps)| stamps);
         let mut statements = vec![self.db.statement(
@@ -348,7 +384,8 @@ impl Issues<'_> {
                                assignee_id = CASE WHEN ?10 THEN ?11 ELSE assignee_id END,
                                due_on = CASE WHEN ?12 THEN ?13 ELSE due_on END,
                                updated_at = ?14,
-                               parent_id = CASE WHEN ?15 THEN ?16 ELSE parent_id END
+                               parent_id = CASE WHEN ?15 THEN ?16 ELSE parent_id END,
+                               project_id = CASE WHEN ?17 THEN ?18 ELSE project_id END
              WHERE org_id = ?1 AND id = ?2",
             &[
                 D1Type::Text(org),
@@ -367,6 +404,8 @@ impl Issues<'_> {
                 ms(now),
                 D1Type::Boolean(change.parent.is_some()),
                 optional(change.parent.flatten()),
+                D1Type::Boolean(change.project.is_some()),
+                optional(change.project.flatten()),
             ],
         )?];
 

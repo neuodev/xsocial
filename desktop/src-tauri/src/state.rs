@@ -12,6 +12,7 @@ pub mod github;
 pub mod issues;
 pub mod logs;
 pub mod metrics;
+pub mod projects;
 pub mod publications;
 pub mod recent;
 pub mod referable;

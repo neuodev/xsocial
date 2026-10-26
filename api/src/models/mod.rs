@@ -169,6 +169,10 @@ impl Db {
         issues::comments::IssueComments { db: self }
     }
 
+    pub fn projects(&self) -> issues::projects::Projects<'_> {
+        issues::projects::Projects { db: self }
+    }
+
     pub fn leads(&self) -> leads::Leads<'_> {
         leads::Leads { db: self }
     }

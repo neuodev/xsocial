@@ -46,6 +46,9 @@ pub struct NewIssue {
     /// top-level issue when not given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
+    /// The project it belongs to (an id from list_projects); none when not given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
 }
 
 /// What changes of an issue: each part given replaces what it had, each left out stays; `null`
@@ -95,6 +98,14 @@ pub struct IssueChange {
     )]
     #[schemars(with = "Option<String>")]
     pub parent_id: Option<Option<String>>,
+    /// The project it belongs to from now on (an id from list_projects); null for none.
+    #[serde(
+        default,
+        deserialize_with = "xsocial_core::given::given",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Option<String>")]
+    pub project_id: Option<Option<String>>,
 }
 
 /// Which issues a page keeps: those that hold every one given.
@@ -119,6 +130,9 @@ pub struct IssueFilter {
     /// top-level issues alone.
     #[serde(default)]
     pub parent: Option<String>,
+    /// Only this project's issues (an id from list_projects), or "none" for those of no project.
+    #[serde(default)]
+    pub project: Option<String>,
     /// Only those holding every one of these words in their title or description, whatever
     /// their case.
     #[serde(default)]
@@ -150,6 +164,7 @@ impl Remote {
                 ("assignee", filter.assignee.clone()),
                 ("label", filter.label.clone()),
                 ("parent", filter.parent.clone()),
+                ("project", filter.project.clone()),
                 ("search", filter.search.clone()),
                 ("from", from.map(str::to_string)),
                 ("limit", Some(limit.to_string())),

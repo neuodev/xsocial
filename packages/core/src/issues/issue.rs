@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::label::IssueLabel;
 use super::priority::Priority;
+use super::project::ProjectBrief;
 use super::status::Status;
 
 /// An issue named in another's answer, its parent: enough to show and open it. In JSON:
@@ -35,6 +36,7 @@ pub struct Progress {
 ///   "labels": [{ "id": "…", "name": "Writing", "createdAt": 1792000000000 }],
 ///   "parent": { "id": "…", "number": 12, "title": "Launch the hiring series",
 ///               "status": "in-progress" },
+///   "project": { "id": "…", "name": "Hiring series", "status": "in-progress" },
 ///   "subIssues": { "done": 1, "total": 3 },
 ///   "createdBy": "<user>", "startedAt": 1792000000000, "completedAt": null,
 ///   "createdAt": 1792000000000, "updatedAt": 1792000000000 }
@@ -59,6 +61,8 @@ pub struct Issue {
     pub labels: Vec<IssueLabel>,
     /// The issue it is a step of; none for a top-level one.
     pub parent: Option<Brief>,
+    /// The project it belongs to; none when it belongs to none.
+    pub project: Option<ProjectBrief>,
     /// How far its own sub-issues are.
     pub sub_issues: Progress,
     /// The member who made it.
@@ -104,6 +108,11 @@ mod tests {
                 number: 12,
                 title: "Launch the hiring series".to_string(),
                 status: Status::Todo,
+            }),
+            project: Some(ProjectBrief {
+                id: "h".to_string(),
+                name: "Hiring series".to_string(),
+                status: super::super::project::ProjectStatus::InProgress,
             }),
             sub_issues: Progress { done: 1, total: 3 },
             created_by: "u".to_string(),

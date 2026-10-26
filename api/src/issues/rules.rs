@@ -6,7 +6,9 @@ use chrono::NaiveDate;
 use xsocial_core::issues::priority::Priority;
 use xsocial_core::issues::status::{STATUSES, Status};
 
-use crate::models::issues::issue::{Assignee, Parent};
+use xsocial_core::issues::project::ProjectStatus;
+
+use crate::models::issues::issue::{Assignee, InProject, Parent};
 
 /// The longest title and description, in characters, and the most labels on one issue, as the
 /// table's CHECKs allow.
@@ -55,6 +57,84 @@ pub fn description_of(text: &str) -> Result<Option<&str>, String> {
         ));
     }
     Ok(Some(description).filter(|description| !description.is_empty()))
+}
+
+/// The longest project name and summary, in characters, as the table's CHECKs allow.
+pub const MAX_PROJECT_NAME: usize = 80;
+pub const MAX_SUMMARY: usize = 255;
+
+/// `text` trimmed, when it can name a project: one line of 1 to 80 characters; why not otherwise.
+///
+/// | text               | result                                         |
+/// | ------------------ | ---------------------------------------------- |
+/// | `" Hiring series "` | `Ok("Hiring series")`                         |
+/// | `"  "`             | "a project needs a name"                       |
+/// | 81 characters      | "a project's name is at most 80 characters"    |
+pub fn project_name_of(text: &str) -> Result<&str, String> {
+    let name = text.trim();
+    if name.is_empty() {
+        return Err("a project needs a name".to_string());
+    }
+    if name.contains(['\n', '\r']) {
+        return Err("a project's name is one line".to_string());
+    }
+    if name.chars().count() > MAX_PROJECT_NAME {
+        return Err(format!(
+            "a project's name is at most {MAX_PROJECT_NAME} characters"
+        ));
+    }
+    Ok(name)
+}
+
+/// `text` trimmed, as a project's summary: one line of at most 255 characters, none for a blank
+/// one; why not otherwise.
+///
+///   " Five posts " → Some("Five posts"); "  " → None; "Two\nlines" → "a summary is one line"
+pub fn summary_of(text: &str) -> Result<Option<&str>, String> {
+    let summary = text.trim();
+    if summary.contains(['\n', '\r']) {
+        return Err("a summary is one line".to_string());
+    }
+    if summary.chars().count() > MAX_SUMMARY {
+        return Err(format!("a summary is at most {MAX_SUMMARY} characters"));
+    }
+    Ok(Some(summary).filter(|summary| !summary.is_empty()))
+}
+
+/// Why a project can't start on `start` and end on `target` (each a day, or none), or `None` when
+/// it can: the end never before the start.
+///
+///   2026-11-02, 2026-12-18 → None; 2026-11-02, none → None;
+///   2026-11-02, 2026-11-01 → "a project ends on or after the day it starts"
+pub fn dates_problem(start: Option<&str>, target: Option<&str>) -> Option<String> {
+    match (start, target) {
+        (Some(start), Some(target)) if target < start => {
+            Some("a project ends on or after the day it starts".to_string())
+        }
+        _ => None,
+    }
+}
+
+/// The project statuses `?status=` keeps to, comma-separated; every status when not given; why
+/// not for a text that names none.
+///
+///   "planned,in-progress" → planned, in-progress; none → none (any); "active" → refused
+pub fn project_statuses_of(text: Option<&str>) -> Result<Vec<ProjectStatus>, String> {
+    listed(text)
+        .map(|word| ProjectStatus::of(word).ok_or_else(|| format!("no status is called {word}")))
+        .collect()
+}
+
+/// Which project's issues `?project=` keeps: `none` those of no project, any other text that
+/// project's (an id); any project's when not given.
+///
+///   none → Any; "none" → None; "p1" → Of("p1")
+pub fn in_project_of(text: Option<&str>) -> InProject<'_> {
+    match text {
+        None => InProject::Any,
+        Some("none") => InProject::None,
+        Some(project) => InProject::Of(project),
+    }
 }
 
 /// The longest comment, in characters, as the table's CHECK allows.
@@ -216,6 +296,36 @@ mod tests {
         assert_eq!(description_of(" - why "), Ok(Some("- why")));
         assert_eq!(description_of("  \n"), Ok(None));
         assert!(description_of(&"x".repeat(MAX_DESCRIPTION + 1)).is_err());
+    }
+
+    #[test]
+    fn names_a_project_in_one_line_with_a_short_summary() {
+        assert_eq!(project_name_of(" Hiring series "), Ok("Hiring series"));
+        assert!(project_name_of("  ").is_err());
+        assert!(project_name_of(&"x".repeat(MAX_PROJECT_NAME + 1)).is_err());
+        assert_eq!(summary_of(" Five posts "), Ok(Some("Five posts")));
+        assert_eq!(summary_of("  "), Ok(None));
+        assert!(summary_of("Two\nlines").is_err());
+    }
+
+    #[test]
+    fn keeps_a_projects_end_on_or_after_its_start() {
+        assert_eq!(dates_problem(Some("2026-11-02"), Some("2026-12-18")), None);
+        assert_eq!(dates_problem(Some("2026-11-02"), Some("2026-11-02")), None);
+        assert_eq!(dates_problem(Some("2026-11-02"), None), None);
+        assert!(dates_problem(Some("2026-11-02"), Some("2026-11-01")).is_some());
+    }
+
+    #[test]
+    fn reads_project_statuses_and_which_projects_issues() {
+        assert_eq!(
+            project_statuses_of(Some("planned,in-progress")),
+            Ok(vec![ProjectStatus::Planned, ProjectStatus::InProgress])
+        );
+        assert!(project_statuses_of(Some("active")).is_err());
+        assert_eq!(in_project_of(None), InProject::Any);
+        assert_eq!(in_project_of(Some("none")), InProject::None);
+        assert_eq!(in_project_of(Some("p1")), InProject::Of("p1"));
     }
 
     #[test]

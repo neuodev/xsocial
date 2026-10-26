@@ -134,6 +134,11 @@
 //! POST   /v1/orgs/<org>/issues/<id or number>/comments  comment on it
 //! PUT    /v1/orgs/<org>/issue-comments/<id>   edit one                           (its writer)
 //! DELETE /v1/orgs/<org>/issue-comments/<id>   remove one                  (its writer, admins)
+//! GET    /v1/orgs/<org>/projects              a page of its projects (?status=)
+//! POST   /v1/orgs/<org>/projects              add one
+//! GET    /v1/orgs/<org>/projects/<id>         one project
+//! PUT    /v1/orgs/<org>/projects/<id>         change one
+//! DELETE /v1/orgs/<org>/projects/<id>         remove one, its issues kept
 //! GET    /v1/orgs/<org>/issue-labels          its issue labels
 //! POST   /v1/orgs/<org>/issue-labels          add one
 //! PUT    /v1/orgs/<org>/issue-labels/<id>     rename one
@@ -612,6 +617,20 @@ pub enum Route<'a> {
     RemoveIssueComment {
         org: &'a str,
         comment: &'a str,
+    },
+    Projects(&'a str),
+    AddProject(&'a str),
+    Project {
+        org: &'a str,
+        project: &'a str,
+    },
+    UpdateProject {
+        org: &'a str,
+        project: &'a str,
+    },
+    RemoveProject {
+        org: &'a str,
+        project: &'a str,
     },
     IssueLabels(&'a str),
     AddIssueLabel(&'a str),
@@ -1144,6 +1163,15 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "issue-comments", comment] => to(&[
             (Method::Put, Route::EditIssueComment { org, comment }),
             (Method::Delete, Route::RemoveIssueComment { org, comment }),
+        ]),
+        ["v1", "orgs", org, "projects"] => to(&[
+            (Method::Get, Route::Projects(org)),
+            (Method::Post, Route::AddProject(org)),
+        ]),
+        ["v1", "orgs", org, "projects", project] => to(&[
+            (Method::Get, Route::Project { org, project }),
+            (Method::Put, Route::UpdateProject { org, project }),
+            (Method::Delete, Route::RemoveProject { org, project }),
         ]),
         ["v1", "orgs", org, "issue-labels"] => to(&[
             (Method::Get, Route::IssueLabels(org)),
@@ -2390,6 +2418,15 @@ mod tests {
                 Route::RemoveIssueComment {
                     org: "o",
                     comment: "c",
+                },
+            ),
+            (Method::Get, "/v1/orgs/o/projects", Route::Projects("o")),
+            (
+                Method::Put,
+                "/v1/orgs/o/projects/p",
+                Route::UpdateProject {
+                    org: "o",
+                    project: "p",
                 },
             ),
             (

@@ -16,6 +16,7 @@ pub mod content;
 pub mod github;
 pub mod issues;
 pub mod metrics;
+pub mod projects;
 pub mod publications;
 pub mod refs;
 pub mod skills;

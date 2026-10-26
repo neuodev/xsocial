@@ -88,6 +88,7 @@ function Form({
 		description: null,
 		dueOn: null,
 		labelIds: [],
+		projectId: null,
 		...seed,
 	});
 	const [more, setMore] = useState(false);

@@ -20,6 +20,7 @@ pub mod issues;
 pub mod knowledge;
 pub mod leads;
 pub mod notes;
+pub mod projects;
 pub mod proposals;
 pub mod publications;
 pub mod refs;

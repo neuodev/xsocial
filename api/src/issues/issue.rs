@@ -3,15 +3,17 @@
 //! a parent, by its id or its number (`42`).
 //!
 //! ```text
-//! GET    /v1/orgs/<org>/issues?status=&priority=&assignee=&label=&parent=&search=&from=&limit=
+//! GET    /v1/orgs/<org>/issues?status=&priority=&assignee=&label=&parent=&project=&search=
+//!                              &from=&limit=
 //!          ?status=open, closed, or statuses, comma-separated (todo,in-progress)
 //!          ?priority=urgent,high   ?assignee=me, none, or a member's id   ?label=<id>
 //!          ?parent=none for the top-level issues, or an issue for its sub-issues
+//!          ?project=none for those of no project, or a project's id
 //! POST   /v1/orgs/<org>/issues              { "title": "Draft the hiring post",
 //!                                             "description": "- why", "status": "todo",
 //!                                             "priority": "high", "assigneeId": "<user>",
 //!                                             "dueOn": "2026-11-02", "labelIds": ["…"],
-//!                                             "parentId": "12" }  → 201
+//!                                             "parentId": "12", "projectId": "…" }  → 201
 //! GET    /v1/orgs/<org>/issues/<id or number>
 //! PUT    /v1/orgs/<org>/issues/<id or number>   any of POST's fields; what it leaves out stays,
 //!                                               and null takes off a description, an assignee,
@@ -31,8 +33,8 @@ use xsocial_core::issues::status::{Stamps, Status, stamped};
 use xsocial_core::issues::tree::nesting_problem;
 
 use super::rules::{
-    Key, MAX_LABELS, assignee_of, day_problem, description_of, key_of, parent_of, priorities_of,
-    statuses_of, title_of,
+    Key, MAX_LABELS, assignee_of, day_problem, description_of, in_project_of, key_of, parent_of,
+    priorities_of, statuses_of, title_of,
 };
 use crate::Call;
 use crate::content::ids_problem;
@@ -62,6 +64,9 @@ struct Added {
     /// The issue it is a step of, by its id or its number; top-level when not given.
     #[serde(default)]
     parent_id: Option<String>,
+    /// The project it belongs to; none when not given.
+    #[serde(default)]
+    project_id: Option<String>,
 }
 
 /// `PUT /v1/orgs/<org>/issues/<id>`: what it gives changes, what it leaves out stays; `null`
@@ -85,6 +90,8 @@ struct Changed {
     label_ids: Option<Vec<String>>,
     #[serde(default, deserialize_with = "http::change")]
     parent_id: http::Change<String>,
+    #[serde(default, deserialize_with = "http::change")]
+    project_id: http::Change<String>,
 }
 
 /// `GET /v1/orgs/<org>/issues`: a page of the org's issues, in the lists' order (by status, then
@@ -116,7 +123,11 @@ pub async fn list(org: &str, request: &mut Request, call: &Call<'_>) -> Result<R
         None => asked,
     };
 
+    // Which project's: `?project=none` those of none, `?project=<id>` that one's.
+    let project = http::query(request, "project")?;
+
     let filter = Filter {
+        project: in_project_of(project.as_deref()),
         statuses: &statuses,
         priorities: &priorities,
         assignee: assignee_of(assignee.as_deref(), &entered.user),
@@ -167,6 +178,9 @@ pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Re
         assignable(call, org, member).await?;
     }
     labelled(call, org, &body.label_ids).await?;
+    if let Some(project) = body.project_id.as_deref() {
+        in_project(call, org, project).await?;
+    }
 
     // Its parent, by its id, the tree checked: a new issue has nothing under it.
     let id = random::id()?;
@@ -188,6 +202,7 @@ pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Re
         due_on: body.due_on.as_deref(),
         labels: &body.label_ids,
         parent: parent.as_deref(),
+        project: body.project_id.as_deref(),
         stamps: stamped(Stamps::default(), status, call.now),
     };
     let added = call.db.issues().add(org, &issue, call.now).await?;
@@ -229,6 +244,10 @@ pub async fn update(
     if let Some(labels) = &body.label_ids {
         labelled(call, org, labels).await?;
     }
+    let project = body.project_id.as_ref().map(|project| project.as_deref());
+    if let Some(Some(project)) = project {
+        in_project(call, org, project).await?;
+    }
 
     // A new parent, by its id, the tree checked with the issue's own sub-issues under it; null
     // makes it a top-level issue.
@@ -259,6 +278,7 @@ pub async fn update(
         due_on,
         labels: body.label_ids.as_deref(),
         parent: parent.as_ref().map(|parent| parent.as_deref()),
+        project,
     };
     let updated = call
         .db
@@ -330,16 +350,24 @@ async fn nested(
     }
 }
 
-/// Refuses (400) a due day that isn't one.
-fn dated(day: &str) -> Result<(), Refusal> {
+/// Refuses (400) a project that isn't one of the org's.
+async fn in_project(call: &Call<'_>, org: &str, project: &str) -> Result<(), Refusal> {
+    if call.db.projects().find(org, project).await?.is_none() {
+        return Err(Refusal::bad_request(format!("No such project: {project}.")));
+    }
+    Ok(())
+}
+
+/// Refuses (400) a day that isn't one.
+pub(super) fn dated(day: &str) -> Result<(), Refusal> {
     match day_problem(day) {
         Some(problem) => Err(refused(problem)),
         None => Ok(()),
     }
 }
 
-/// Refuses (400) an assignee who isn't one of the org's members.
-async fn assignable(call: &Call<'_>, org: &str, member: &str) -> Result<(), Refusal> {
+/// Refuses (400) an assignee, or a lead, who isn't one of the org's members.
+pub(super) async fn assignable(call: &Call<'_>, org: &str, member: &str) -> Result<(), Refusal> {
     if call.db.members().role(org, member).await?.is_none() {
         return Err(Refusal::bad_request(format!("No such member: {member}.")));
     }

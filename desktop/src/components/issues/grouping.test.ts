@@ -16,6 +16,7 @@ function issue(number: number, status: IssueStatus): Issue {
 		dueOn: null,
 		labels: [],
 		parent: null,
+		project: null,
 		subIssues: { done: 0, total: 0 },
 		createdBy: "jane",
 		startedAt: null,
@@ -42,6 +43,7 @@ describe("filterOf", () => {
 			assignee: null,
 			label: null,
 			parent: null,
+			project: null,
 			search: null,
 		});
 	});

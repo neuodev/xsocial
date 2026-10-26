@@ -36,6 +36,7 @@ const EVERY: IssueFilter = {
 	assignee: null,
 	label: null,
 	parent: null,
+	project: null,
 	search: null,
 };
 

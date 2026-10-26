@@ -117,7 +117,7 @@ pub struct IssueLabels {
 #[tool_router(router = issues_router, vis = "pub(super)")]
 impl Server {
     #[tool(
-        description = "A page of the org's issues, its pieces of work, Linear-style, by status (backlog, todo, in-progress, in-review, then the closed: done, canceled), then priority (urgent, high, medium, low, none), then newest first: each with its number (#42), title, description (markdown), status, priority, assignee (a user id from list_org_members, or null), due day, labels, its `parent` (the issue it is a step of, or null), its `subIssues` progress (done of all but the canceled), who made it, and when it started and completed. Keep to `statuses` (the backlog is [\"backlog\"]; what is open is backlog, todo, in-progress and in-review), `priorities`, an `assignee` (\"me\" for the user, \"none\" for no one's, or a user id), a `label`, a `parent` (\"12\" for #12's sub-issues, \"none\" for the top-level issues), or the issues holding every word of `search`. \"What's on my plate\" is assignee \"me\" with the open statuses. Page with `cursor` set to the previous page's `next` (null after the last page)."
+        description = "A page of the org's issues, its pieces of work, Linear-style, by status (backlog, todo, in-progress, in-review, then the closed: done, canceled), then priority (urgent, high, medium, low, none), then newest first: each with its number (#42), title, description (markdown), status, priority, assignee (a user id from list_org_members, or null), due day, labels, its `parent` (the issue it is a step of, or null), its `project` (or null), its `subIssues` progress (done of all but the canceled), who made it, and when it started and completed. Keep to `statuses` (the backlog is [\"backlog\"]; what is open is backlog, todo, in-progress and in-review), `priorities`, an `assignee` (\"me\" for the user, \"none\" for no one's, or a user id), a `label`, a `parent` (\"12\" for #12's sub-issues, \"none\" for the top-level issues), a `project` (an id from list_projects, \"none\" for those of no project), or the issues holding every word of `search`. \"What's on my plate\" is assignee \"me\" with the open statuses. Page with `cursor` set to the previous page's `next` (null after the last page)."
     )]
     async fn list_issues(
         &self,
@@ -142,7 +142,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Adds an issue, a piece of work for the org, made by the user and numbered the org's next (#42): a one-line `title` (what is to be done), a `description` in markdown (what it takes), a `status` (the backlog when left out), a `priority` (none when left out), an `assigneeId` (who does it: a user id from list_org_members; for a name, match it to a member's email, and ask when unsure), a `dueOn` day (\"2026-11-02\"), its `labelIds` (from list_issue_labels), and a `parentId` (\"12\" for #12) to make it a sub-issue, a step of a larger one: break a large issue into its steps this way, one add_issue each. Returns the issue."
+        description = "Adds an issue, a piece of work for the org, made by the user and numbered the org's next (#42): a one-line `title` (what is to be done), a `description` in markdown (what it takes), a `status` (the backlog when left out), a `priority` (none when left out), an `assigneeId` (who does it: a user id from list_org_members; for a name, match it to a member's email, and ask when unsure), a `dueOn` day (\"2026-11-02\"), its `labelIds` (from list_issue_labels), a `projectId` (from list_projects) for the project it belongs to, and a `parentId` (\"12\" for #12) to make it a sub-issue, a step of a larger one: break a large issue into its steps this way, one add_issue each. Returns the issue."
     )]
     async fn add_issue(
         &self,
@@ -153,7 +153,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Changes an issue (by its id or its number, \"42\" for #42): its `title`, `description`, `status` (moving it to done or canceled closes it; back to an open status reopens it), `priority`, `assigneeId`, `dueOn`, all its `labelIds`, or its `parentId` (the issue it is a step of: never one of its own sub-issues, at most 5 levels deep), each given in place of what it had, each left out kept; null takes off a description, an assignee, a due day or a parent. Returns the issue."
+        description = "Changes an issue (by its id or its number, \"42\" for #42): its `title`, `description`, `status` (moving it to done or canceled closes it; back to an open status reopens it), `priority`, `assigneeId`, `dueOn`, all its `labelIds`, its `projectId`, or its `parentId` (the issue it is a step of: never one of its own sub-issues, at most 5 levels deep), each given in place of what it had, each left out kept; null takes off a description, an assignee, a due day, a project or a parent. Returns the issue."
     )]
     async fn update_issue(
         &self,
