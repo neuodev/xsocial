@@ -25,6 +25,12 @@
 //!                         ^────────────── set again ───────────────┘
 //! ```
 //!
+//! The same alarm watches the org's run under way: it rings at the run's lease end, should that
+//! come first, and ends the run if its desktop went silent (a read of the runs would too, but
+//! none may come), telling the desktops "changed:runs", so every open Runs screen offers "Run
+//! now" again within a second of the lease running out. A desktop that held the run meanwhile
+//! just moves the next ring on.
+//!
 //! An object is named by its org's id, but cannot read that name back, so the Worker gives it
 //! with every request (`?org=`), and it keeps it in its storage for its alarm.
 
@@ -100,14 +106,20 @@ impl DurableObject for Org {
         }
     }
 
-    /// The publisher's turn: sends what is due, tells the desktops if anything changed, and sets
-    /// the alarm for the next turn. A failure is thrown, for the runtime to ring again (it
-    /// retries a failed alarm, a few times, waiting longer each time).
+    /// The object's turn: ends the org's run whose lease ran out (its desktop went silent),
+    /// telling the desktops, whose Runs bar then offers "Run now" again; the publisher sends what
+    /// is due, telling them if anything changed; and the alarm is set for the next turn. A
+    /// failure is thrown, for the runtime to ring again (it retries a failed alarm, a few times,
+    /// waiting longer each time).
     async fn alarm(&self) -> worker::Result<Response> {
         let Some(org) = self.state.storage().get::<String>(ORG).await? else {
             return Response::ok("no org");
         };
         let environment = self.environment()?;
+        // Rung at a lease's end: none ended when its desktop held the run meanwhile.
+        if environment.db.runs().end_expired_now(&org, now()).await? > 0 {
+            self.tell(&message_of(&[Topic::Runs]));
+        }
         // What it sent changed the schedules' parts, the engagements made and the posts.
         if environment.publisher().publish_due(&org, now()).await? {
             self.tell(&message_of(&[
@@ -183,13 +195,15 @@ impl Org {
         Ok(())
     }
 
-    /// Sets the alarm for when the publisher should next run for `org`, at least a second from
-    /// now; clears it when nothing waits.
+    /// Sets the alarm for the sooner of when the publisher should next run for `org` and when its
+    /// run under way's lease runs out, at least a second from now; clears it when neither waits.
     async fn arm(&self, org: &str) -> worker::Result<()> {
         let environment = self.environment()?;
         let now = now();
         let storage = self.state.storage();
-        let Some(wake) = environment.publisher().next_wake(org, now).await? else {
+        let publish = environment.publisher().next_wake(org, now).await?;
+        let lease = environment.db.runs().lease_until(org).await?;
+        let Some(wake) = soonest(publish, lease) else {
             return storage.delete_alarm().await;
         };
         let at = DateTime::<Utc>::from_timestamp_millis(wake.max(now + AT_LEAST))
@@ -230,6 +244,18 @@ impl Environment {
             publora_url: &self.publora_url,
         }
     }
+}
+
+/// The sooner of two moments the object should wake at, each `None` when nothing waits for it:
+/// the publisher's next turn and the end of a run's lease.
+///
+/// | publish | lease | wake  |
+/// | ------- | ----- | ----- |
+/// | 13:00   | 12:05 | 12:05 |
+/// | 13:00   | none  | 13:00 |
+/// | none    | none  | none  |
+fn soonest(publish: Option<i64>, lease: Option<i64>) -> Option<i64> {
+    [publish, lease].into_iter().flatten().min()
 }
 
 /// The query parameter `name` of `request`'s URL; `None` when it isn't there.
@@ -318,4 +344,29 @@ pub fn changed(objects: &ObjectNamespace, org: &str, topics: &[Topic], context: 
             console_error!("org {org}'s desktops weren't told of a change: {error}");
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wakes_for_whichever_comes_first() {
+        assert_eq!(
+            soonest(Some(13_000), Some(12_050)),
+            Some(12_050),
+            "a lease's end"
+        );
+        assert_eq!(
+            soonest(Some(13_000), None),
+            Some(13_000),
+            "no run under way"
+        );
+        assert_eq!(
+            soonest(None, Some(12_050)),
+            Some(12_050),
+            "nothing to publish"
+        );
+        assert_eq!(soonest(None, None), None);
+    }
 }

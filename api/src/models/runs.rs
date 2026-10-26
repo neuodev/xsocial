@@ -216,6 +216,37 @@ impl Runs<'_> {
         ])
     }
 
+    /// Ends `org`'s runs whose lease ran out by `now`, as [`Self::end_expired`] does, and says
+    /// how many it ended: the org's object, as its alarm rings at a lease's end (object.rs), tells
+    /// the desktops when it ended one.
+    pub async fn end_expired_now(&self, org: &str, now: i64) -> worker::Result<usize> {
+        let results = self.db.batch_results(self.end_expired(org, now)?).await?;
+        match results.last() {
+            Some(runs) => super::changes(runs),
+            None => Ok(0),
+        }
+    }
+
+    /// When the lease of `org`'s run under way runs out, if one is: when the org's object wakes
+    /// to end it, should its desktop go silent (object.rs, `arm`).
+    pub async fn lease_until(&self, org: &str) -> worker::Result<Option<i64>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Leased {
+            lease_until: i64,
+        }
+        let leased: Option<Leased> = self
+            .db
+            .statement(
+                "SELECT lease_until AS leaseUntil FROM runs
+                 WHERE org_id = ?1 AND status = 'running'",
+                &[D1Type::Text(org)],
+            )?
+            .first(None)
+            .await?;
+        Ok(leased.map(|leased| leased.lease_until))
+    }
+
     /// Starts `new` in `org` at `now`, unless another of its runs is under way, or, for a slot,
     /// unless the slot isn't due: it succeeded or partly succeeded already, was attempted
     /// [`MAX_ATTEMPTS`] times, or last less than [`RETRY_AFTER_MS`] ago (the desktop's
