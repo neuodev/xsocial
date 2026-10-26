@@ -213,7 +213,13 @@ cp "$linux/Xsocial_${version}_amd64.deb" "$out/"
 # The .deb's signature, Xsocial_<version>_amd64.deb.sig beside it, made with the updater's key
 # (TAURI_SIGNING_PRIVATE_KEY, above) as Tauri signs the others' update files: an installed .deb
 # downloads the next one and installs it only if this signature checks out.
-pnpm --dir desktop exec tauri signer sign "$out/Xsocial_${version}_amd64.deb" > /dev/null
+#
+# `--app-version` binds the signature to the version, as `tauri build` does for the others by
+# itself: its trusted comment then reads `timestamp:…\tfile:Xsocial_2.3.0_amd64.deb\tversion:2.3.0`.
+# Without it, the app refuses the update (`requireSignedVersion` in tauri.conf.json): "The update
+# signature does not specify the version it was signed for".
+pnpm --dir desktop exec tauri signer sign --app-version "$version" \
+	"$out/Xsocial_${version}_amd64.deb" > /dev/null
 ls -l "$out"
 
 # --- The API ----------------------------------------------------------------------------
