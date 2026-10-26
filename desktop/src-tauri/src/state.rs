@@ -1045,9 +1045,9 @@ impl AppState {
             return Ok(listing);
         }
         let remote = self.account.remote()?;
-        let leads = remote.leads().await?;
-        let candidates = remote.candidates().await?;
-        let ranked_tags = remote.ranked_tags().await?;
+        // The three asked at once: one round trip's wait, not three.
+        let (leads, candidates, ranked_tags) =
+            tokio::try_join!(remote.leads(), remote.candidates(), remote.ranked_tags())?;
         let now = db::now();
         let listing = Arc::new(Listing {
             leads,
@@ -1280,10 +1280,22 @@ impl AppState {
     pub async fn status(&self, recent: u32) -> Result<Status, Error> {
         let next = schedule::next_slot(Local::now().naive_local());
         let remote = self.account.remote()?;
-        let org = remote.org_settings().await?;
-        let runs = remote.runs(None, recent.max(1)).await?.runs;
+        // Everything the status shows, asked of the API at once over one connection: the window
+        // reads it again on every change, every 5 seconds during a run, and nine requests one
+        // after another took two to four seconds; at once, one round trip's wait.
+        let (org, runs, member, writing, failed_writing, queued, failed, listing, to_review) = tokio::try_join!(
+            remote.org_settings(),
+            remote.runs(None, recent.max(1)),
+            remote.member_settings(),
+            remote.count_proposals(ProposalStatus::Writing),
+            remote.count_proposals(ProposalStatus::Failed),
+            remote.count_schedules(&[ScheduleStatus::Scheduled, ScheduleStatus::Sending]),
+            remote.count_schedules(&[ScheduleStatus::Failed]),
+            self.listing(),
+            self.to_review(),
+        )?;
+        let runs = runs.runs;
         let auto_run = org.auto_run_since.is_some();
-        let member = remote.member_settings().await?;
         let engine = member.engine();
         Ok(Status {
             // A run under way is the latest: the org runs one at a time.
@@ -1319,14 +1331,12 @@ impl AppState {
             github_token_hint: org.secrets.github_token,
             publora_platform: member.publora_platform,
             mock_publora: channel::CURRENT.offers_mocks().then_some(org.mock_publora),
-            writing: remote.count_proposals(ProposalStatus::Writing).await?,
-            failed_writing: remote.count_proposals(ProposalStatus::Failed).await?,
-            queued: remote
-                .count_schedules(&[ScheduleStatus::Scheduled, ScheduleStatus::Sending])
-                .await?,
-            failed: remote.count_schedules(&[ScheduleStatus::Failed]).await?,
-            leads: self.listing().await?.leads.len(),
-            to_review: self.to_review().await?,
+            writing,
+            failed_writing,
+            queued,
+            failed,
+            leads: listing.leads.len(),
+            to_review,
             version: self.version.clone(),
             update: self.updates.state(),
         })
