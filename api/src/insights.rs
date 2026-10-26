@@ -14,7 +14,7 @@
 
 use std::collections::BTreeMap;
 
-use futures_util::future::join_all;
+use futures_util::future::{join_all, try_join};
 use worker::{Request, Response};
 use xsocial_core::insights::answer::insights;
 use xsocial_core::insights::measured::{Format, Measured};
@@ -42,7 +42,11 @@ const OUT: [&str; 2] = ["published", "partially_published"];
 pub async fn get(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
     let (after, before) = period_of(request)?;
-    let posts = posts_of(call, org).await?;
+    // Where the posts are, and the member's time zone the insights are counted in, at once.
+    let (posts, settings) = try_join(posts_of(call, org), async {
+        Ok::<_, Refusal>(call.db.settings().member(org, &entered.user).await?)
+    })
+    .await?;
     let ids = out_within(&posts, (after, before)).await?;
 
     // What D1 knows of them (their tags and refs), in one query; each read whole and measured,
@@ -66,7 +70,7 @@ pub async fn get(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Re
         .flatten()
         .collect();
 
-    let zone = call.db.settings().member(org, &entered.user).await?.zone();
+    let zone = settings.zone();
     Ok(http::json(
         200,
         &insights(&measured, (after, before), &zone, call.now),

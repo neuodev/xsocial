@@ -25,6 +25,7 @@
 //! starting a run or a scrape, holding one) ends such runs first (`end_expired`), at their last
 //! report, so none reads as running past its lease, and a desktop back too late is refused.
 
+use futures_util::future::{join, try_join};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use worker::{Request, Response};
@@ -354,15 +355,17 @@ pub async fn start_scrape(
     // A desktop back after its lease ran out (asleep, offline) finds its run ended: a 409, which
     // stops it, rather than its run brought back to life.
     end_expired(call, org).await?;
-    let owned = own_run(call, &entered, org, run).await?;
-    if owned.status != Status::Running {
+    // The run and the lead read at once, refused in this order: whose the run is, whether it
+    // still runs, then the lead.
+    let (owned, lead) = join(
+        own_run(call, &entered, org, run),
+        call.db.leads().get(org, &body.lead_id),
+    )
+    .await;
+    if owned?.status != Status::Running {
         return Err(Refusal::new(409, "This run has ended already."));
     }
-    call.db
-        .leads()
-        .get(org, &body.lead_id)
-        .await?
-        .ok_or_else(Refusal::not_found)?;
+    lead?.ok_or_else(Refusal::not_found)?;
 
     let id = random::id()?;
     let new = NewScrape {
@@ -378,15 +381,14 @@ pub async fn start_scrape(
             "This run has ended, or has checked this lead's source already.",
         ));
     }
-    call.db
-        .batch(vec![call.db.runs().renew(org, run, call.now)?])
-        .await?;
-    let scrape = call
-        .db
-        .scrapes()
-        .get(org, &id)
-        .await?
-        .ok_or_else(|| Refusal::internal("a scrape just started is missing"))?;
+    // The run heard from, and the scrape read back, at once.
+    let ((), scrape) = try_join(
+        call.db
+            .batch(vec![call.db.runs().renew(org, run, call.now)?]),
+        call.db.scrapes().get(org, &id),
+    )
+    .await?;
+    let scrape = scrape.ok_or_else(|| Refusal::internal("a scrape just started is missing"))?;
     Ok(http::json(201, &scrape)?)
 }
 

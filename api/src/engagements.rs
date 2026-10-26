@@ -12,6 +12,7 @@
 //! POST /v1/orgs/<org>/responses                   { "commentUrn": "…", "response": { … }, "by": { … }, … }
 //! ```
 
+use futures_util::future::{join, try_join_all};
 use serde::{Deserialize, Serialize};
 use worker::{D1Result, Request, Response};
 use xsocial_core::activities::Kind;
@@ -105,8 +106,8 @@ struct Responses {
 
 /// The activities a route changed, or found.
 #[derive(Serialize)]
-struct Activities {
-    activities: Vec<Activity>,
+struct Activities<'a> {
+    activities: Vec<&'a Activity>,
 }
 
 /// One of a lead's earlier activities with an outcome: what Claude proposed for it, and what
@@ -256,16 +257,19 @@ pub async fn on_comments(
         org,
         user: &entered.user,
     };
+    // Each comment's matches read at once, then the activities they are on, each once, in the
+    // order the comments came.
+    let matched = try_join_all(
+        body.comment_urns
+            .iter()
+            .filter_map(|urn| comment_id_of(urn))
+            .map(|comment_id| member.comments_with_id(comment_id)),
+    )
+    .await?;
     let mut activities: Vec<String> = Vec::new();
-    for comment_id in body
-        .comment_urns
-        .iter()
-        .filter_map(|urn| comment_id_of(urn))
-    {
-        for comment in member.comments_with_id(comment_id).await? {
-            if !activities.contains(&comment.activity_id) {
-                activities.push(comment.activity_id);
-            }
+    for comment in matched.into_iter().flatten() {
+        if !activities.contains(&comment.activity_id) {
+            activities.push(comment.activity_id);
         }
     }
     member.activities(&activities).await
@@ -394,12 +398,16 @@ pub async fn responses(
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
-    find_activity(call, org, activity).await?;
-    let responses = call
-        .db
-        .responses()
-        .on_activity(org, &entered.user, activity)
-        .await?;
+    // The activity and the responses read at once; a 404 for no such activity first.
+    let (found, responses) = join(
+        find_activity(call, org, activity),
+        call.db
+            .responses()
+            .on_activity(org, &entered.user, activity),
+    )
+    .await;
+    found?;
+    let responses = responses?;
     Ok(http::json(200, &Responses { responses })?)
 }
 
@@ -712,10 +720,25 @@ impl Member<'_> {
 
     /// The org's activities `ids`, in their order, as a route answers them.
     async fn activities(&self, ids: &[String]) -> Result<Response, Refusal> {
-        let mut activities = Vec::with_capacity(ids.len());
-        for id in ids {
-            activities.push(find_activity(self.call, self.org, id).await?);
-        }
+        // All read in one query, where each was one of its own; then each in the order asked, a
+        // 404 for one the org has none of, as before.
+        let asked = serde_json::to_string(ids)
+            .map_err(|error| Refusal::internal(format!("the activities: {error}")))?;
+        let found = self
+            .call
+            .db
+            .activities()
+            .among(self.org, &asked, self.call.now)
+            .await?;
+        let activities = ids
+            .iter()
+            .map(|id| {
+                found
+                    .iter()
+                    .find(|activity| activity.id == *id)
+                    .ok_or_else(Refusal::not_found)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(http::json(200, &Activities { activities })?)
     }
 }

@@ -24,7 +24,7 @@ use std::collections::BTreeSet;
 use std::convert::Infallible;
 
 use chrono_tz::Tz;
-use futures_util::future::{try_join, try_join4};
+use futures_util::future::{join, try_join, try_join4};
 use serde::Serialize;
 use worker::{Request, Response};
 use xsocial_core::engagements::Content;
@@ -197,13 +197,14 @@ pub async fn of_activity(
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
-    let found = call
-        .db
-        .activities()
-        .get(org, activity, call.now)
-        .await?
-        .ok_or_else(Refusal::not_found)?;
-    let Some(proposal) = call.db.proposals().for_activity(org, &found.id).await? else {
+    // The activity and its proposal read at once (both by the activity's id); a 404 first.
+    let (found, proposal) = join(
+        call.db.activities().get(org, activity, call.now),
+        call.db.proposals().for_activity(org, activity),
+    )
+    .await;
+    found?.ok_or_else(Refusal::not_found)?;
+    let Some(proposal) = proposal? else {
         return Ok(http::json(
             200,
             &Schedules {
@@ -600,20 +601,18 @@ async fn proposal_of(
     org: &str,
     activity: &str,
 ) -> Result<Proposal, Refusal> {
-    let found = call
-        .db
-        .activities()
-        .get(org, activity, call.now)
-        .await?
-        .ok_or_else(Refusal::not_found)?;
+    // The activity and its proposal read at once (both by the activity's id), refused in this
+    // order: none, another member's, nothing proposed.
+    let (found, proposal) = join(
+        call.db.activities().get(org, activity, call.now),
+        call.db.proposals().for_activity(org, activity),
+    )
+    .await;
+    let found = found?.ok_or_else(Refusal::not_found)?;
     if found.owner_id != entered.user {
         return Err(Refusal::new(403, "This activity is another member's."));
     }
-    call.db
-        .proposals()
-        .for_activity(org, &found.id)
-        .await?
-        .ok_or_else(|| Refusal::new(409, "Xsocial has not proposed anything for it yet."))
+    proposal?.ok_or_else(|| Refusal::new(409, "Xsocial has not proposed anything for it yet."))
 }
 
 /// The user's schedule `id` in the org, or a 404: another member's is not theirs to see.

@@ -15,6 +15,7 @@
 //! `since` is a moment in milliseconds; `offset`, the caller's time zone's offset from UTC in
 //! minutes (120 in Cairo in winter): which day a moment falls on.
 
+use futures_util::future::{try_join, try_join3};
 use serde::{Deserialize, Serialize};
 use worker::{Request, Response};
 use xsocial_core::leads::canonical_url;
@@ -83,13 +84,15 @@ pub async fn engagement(
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
     let since = since(request)?;
+    // Both read at once.
+    let (collected, standings) = try_join(
+        call.db.activities().collected(org, &entered.user, since),
+        call.db.leads().standings(org, &entered.user, since),
+    )
+    .await?;
     let facts = Engagement {
-        collected: call
-            .db
-            .activities()
-            .collected(org, &entered.user, since)
-            .await?,
-        standings: call.db.leads().standings(org, &entered.user, since).await?,
+        collected,
+        standings,
     };
     Ok(http::json(200, &facts)?)
 }
@@ -101,18 +104,17 @@ pub async fn costs(org: &str, request: &mut Request, call: &Call<'_>) -> Result<
     orgs::enter(request, call, org).await?;
     let since = since(request)?;
     let offset = offset(request)?;
+    // The three read at once.
+    let (charges, posted, responded) = try_join3(
+        call.db.scrapes().charges_by_day(org, since, offset),
+        call.db.activities().posted_by_day(org, since, offset),
+        call.db.responses().by_leads_by_day(org, since, offset),
+    )
+    .await?;
     let facts = Costs {
-        charges: call.db.scrapes().charges_by_day(org, since, offset).await?,
-        posted: call
-            .db
-            .activities()
-            .posted_by_day(org, since, offset)
-            .await?,
-        responded: call
-            .db
-            .responses()
-            .by_leads_by_day(org, since, offset)
-            .await?,
+        charges,
+        posted,
+        responded,
     };
     Ok(http::json(200, &facts)?)
 }
@@ -127,10 +129,17 @@ pub async fn coverage(
 ) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
     let since = since(request)?;
+    // The three read at once.
+    let (settings, runs, checks) = try_join3(
+        call.db.settings().org(org),
+        call.db.runs().planned_since(org, since),
+        call.db.scrapes().checks_since(org, since),
+    )
+    .await?;
     let facts = Coverage {
-        run_budget_cents: call.db.settings().org(org).await?.run_budget_cents,
-        runs: call.db.runs().planned_since(org, since).await?,
-        checks: call.db.scrapes().checks_since(org, since).await?,
+        run_budget_cents: settings.run_budget_cents,
+        runs,
+        checks,
     };
     Ok(http::json(200, &facts)?)
 }
@@ -140,10 +149,17 @@ pub async fn coverage(
 pub async fn usage(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
     let since = since(request)?;
+    // The three read at once.
+    let (settings, runs, researches) = try_join3(
+        call.db.settings().org(org),
+        call.db.runs().spent_since(org, since),
+        call.db.researches().since(org, since),
+    )
+    .await?;
     let facts = Usage {
-        run_budget_cents: call.db.settings().org(org).await?.run_budget_cents,
-        runs: call.db.runs().spent_since(org, since).await?,
-        researches: call.db.researches().since(org, since).await?,
+        run_budget_cents: settings.run_budget_cents,
+        runs,
+        researches,
     };
     Ok(http::json(200, &facts)?)
 }
