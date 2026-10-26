@@ -3,9 +3,43 @@
 //! is and what to know when reading it, read with the org's GitHub token (its secret
 //! `github-token`, kept by the API).
 //!
-//! The rules here are pure, so the API and the desktop read a repository the same way:
-//! [`Repository::parse`] for the name or address an admin pastes, [`check_text`] for what they
-//! say of it, [`check_github_token`] for the token.
+//! A listed repository is a [`Repository`], as the API answers it and the desktop reads it. The
+//! rules here are pure, so the API and the desktop read one the same way: [`Name::parse`] for
+//! the name or address an admin pastes, [`check_text`] for what they say of it,
+//! [`check_github_token`] for the token.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// A repository the org lists, as the API answers it:
+///
+/// ```json
+/// { "id": "…", "owner": "acme", "name": "app", "description": "The desktop app and API",
+///   "context": "Features ship as PRs merged into main.", "createdAt": 1791000000000,
+///   "updatedAt": 1791000000000 }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Repository {
+    pub id: String,
+    /// Its owner on GitHub, a user or an organization, in the case it was given: "acme".
+    pub owner: String,
+    /// Its name on GitHub, in the case it was given: "app".
+    pub name: String,
+    /// What it is: "The desktop app and API".
+    pub description: String,
+    /// What to know when reading it (where features land, what to skip); `None` for nothing.
+    pub context: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// The org's repositories, by owner and name. Never paged: there are at most
+/// [`MAX_REPOSITORIES`], and every prompt of the agent names them all.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Repositories {
+    pub repositories: Vec<Repository>,
+}
 
 /// The most repositories an org lists: every prompt of its agent names each one, with what it is.
 pub const MAX_REPOSITORIES: usize = 20;
@@ -22,14 +56,15 @@ const MAX_OWNER_CHARS: usize = 39;
 /// The longest repository name GitHub allows: 100 characters.
 const MAX_NAME_CHARS: usize = 100;
 
-/// A repository on GitHub, by its owner and name, in the case they were given: `acme/app`.
+/// A repository's name on GitHub, its owner's and its own, in the case they were given:
+/// `acme/app`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Repository {
+pub struct Name {
     pub owner: String,
     pub name: String,
 }
 
-impl Repository {
+impl Name {
     /// The repository a name or an address names, as an admin copies it from GitHub: its owner
     /// and name, whatever follows them in the address (a folder, a pull request). An error saying
     /// why for anything else.
@@ -190,7 +225,7 @@ mod tests {
     use super::*;
 
     fn parsed(text: &str) -> Result<String, String> {
-        Repository::parse(text).map(|repository| repository.full_name())
+        Name::parse(text).map(|name| name.full_name())
     }
 
     #[test]

@@ -8,6 +8,7 @@ pub mod assets;
 pub mod bulk;
 pub mod content;
 pub mod drafting;
+pub mod github;
 pub mod logs;
 pub mod metrics;
 pub mod publications;
@@ -302,6 +303,10 @@ pub struct Status {
     /// The saved Publora API key with its middle hidden; null when none is saved, in which case
     /// what is scheduled waits in the queue. The key itself is never sent.
     pub publora_key_hint: Option<String>,
+    /// The saved GitHub token the agent reads the org's repositories with, its middle hidden;
+    /// null when none is saved, in which case the agent can't ask GitHub. The token itself never
+    /// leaves the API.
+    pub github_token_hint: Option<String>,
     /// The LinkedIn connection comments are published as, its id in Publora
     /// ("linkedin-Tz9W5i6ZYG"); null until the user chooses one, comments waiting until then.
     pub publora_platform: Option<String>,
@@ -1309,6 +1314,7 @@ impl AppState {
             run_budget_cents: org.run_budget_cents,
             default_owner_id: org.default_owner_id,
             publora_key_hint: org.secrets.publora_key,
+            github_token_hint: org.secrets.github_token,
             publora_platform: member.publora_platform,
             mock_publora: channel::CURRENT.offers_mocks().then_some(org.mock_publora),
             writing: remote.count_proposals(ProposalStatus::Writing).await?,

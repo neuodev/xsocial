@@ -21,6 +21,7 @@ use xsocial_core::publications::Publication;
 
 use crate::account::Account;
 use crate::agent::{self, Event, Reading, Reply, Session, Turn};
+use crate::github;
 use crate::images::Picture;
 use crate::knowledge::Knowledge;
 use crate::models::messages::{Attachment, Role, ToolStatus};
@@ -450,14 +451,18 @@ impl Assistant {
             .to_string()
         });
         folders.extend(offered.scratch.clone());
+        // The org's GitHub repositories, the source of truth on its product, which it reads
+        // with query_github.
+        let repositories = remote.repositories().await.map_err(|error| error.0)?;
         // What the agent knows of the user (their instructions, their material), then the
-        // skills: made and dropped in this block, as a section is not `Send` and the answer is
-        // awaited below.
+        // skills and the repositories: made and dropped in this block, as a section is not
+        // `Send` and the answer is awaited below.
         let system = {
             let user: Vec<Box<dyn Section + '_>> = summary
                 .sections(instructions.as_deref())
                 .into_iter()
                 .chain(offered.sections())
+                .chain(github::sections(&repositories))
                 .collect();
             system(&user)
         };

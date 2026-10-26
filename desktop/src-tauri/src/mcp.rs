@@ -12,6 +12,7 @@
 mod assets;
 mod content;
 mod fit;
+mod github;
 mod publications;
 mod refs;
 mod skills;
@@ -180,7 +181,8 @@ const BACK_UP_FIRST: &str = "Xsocial is moving this computer's data to the cloud
 /// | `publications_router()` | the org's posts in Publora, drafted and checked (mcp/publications.rs) |
 /// | `strategy_router()` | the org's strategy and each member's, the brief, checking a text (mcp/strategy.rs) |
 /// | `skills_router()`  | the org's skills: listed, used, added and changed (mcp/skills.rs) |
-/// | `page_router()`    | reading the page the user shared from Chrome (src/page.rs)  |
+/// | `github_router()`  | the org's GitHub repositories, listed and queried (mcp/github.rs) |
+/// | `page_router()`   | reading the page the user shared from Chrome (src/page.rs)  |
 /// | `chat_router()`    | chatting with the Xsocial agent (src/assistant.rs)          |
 ///
 /// Each connection is answered from one of two tables made of them ([`Server::new`]), chosen by
@@ -1100,6 +1102,7 @@ impl Server {
                 + Self::publications_router()
                 + Self::strategy_router()
                 + Self::skills_router()
+                + Self::github_router()
                 + Self::page_router(),
             extension_router: Self::tool_router()
                 + Self::content_router()
@@ -1108,6 +1111,7 @@ impl Server {
                 + Self::publications_router()
                 + Self::strategy_router()
                 + Self::skills_router()
+                + Self::github_router()
                 + Self::page_router()
                 + Self::chat_router(),
         }

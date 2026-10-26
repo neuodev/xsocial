@@ -15,13 +15,13 @@
 //! DELETE /v1/orgs/<org>/repositories/<id>
 //! ```
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use worker::{Request, Response};
-use xsocial_core::github::{MAX_REPOSITORIES, Repository as Named, check_text};
+use xsocial_core::github::{MAX_REPOSITORIES, Name, Repositories, check_text};
 
 use crate::Call;
 use crate::http::{self, Refusal, sentence};
-use crate::models::repositories::{Refused, Repository, Said};
+use crate::models::repositories::{Refused, Said};
 use crate::settings::admin;
 use crate::{orgs, random};
 
@@ -47,16 +47,11 @@ struct Text {
     context: Option<String>,
 }
 
-#[derive(Serialize)]
-struct RepositoryList {
-    repositories: Vec<Repository>,
-}
-
 /// `GET /v1/orgs/<org>/repositories`: the org's repositories, by owner and name.
 pub async fn list(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
     let repositories = call.db.repositories().list(org).await?;
-    Ok(http::json(200, &RepositoryList { repositories })?)
+    Ok(http::json(200, &Repositories { repositories })?)
 }
 
 /// `POST /v1/orgs/<org>/repositories`: lists a repository, for the org's admins. A 400 for a
@@ -71,7 +66,7 @@ pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Re
         context,
     } = http::body(request).await?;
     let named =
-        Named::parse(&repository).map_err(|problem| Refusal::bad_request(sentence(&problem)))?;
+        Name::parse(&repository).map_err(|problem| Refusal::bad_request(sentence(&problem)))?;
     let text = Text {
         description,
         context,

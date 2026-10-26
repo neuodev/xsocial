@@ -1,10 +1,9 @@
-//! The org's GitHub repositories, which its agent reads as the source of truth on its product
-//! (the rules on names and what is said of them: packages/core, `github`). See
-//! migrations/0035_github.sql.
+//! The org's GitHub repositories, which its agent reads as the source of truth on its product,
+//! each read into core's `github::Repository`, the shape the desktop reads too (the rules on
+//! names and what is said of them: packages/core, `github`). See migrations/0035_github.sql.
 
-use serde::{Deserialize, Serialize};
 use worker::D1Type;
-use xsocial_core::github::{MAX_REPOSITORIES, Repository as Named};
+use xsocial_core::github::{MAX_REPOSITORIES, Name, Repository};
 
 use super::{Db, changes, ms, optional};
 
@@ -12,29 +11,7 @@ pub struct Repositories<'a> {
     pub(super) db: &'a Db,
 }
 
-/// A repository, as its routes answer it:
-///
-/// ```json
-/// { "id": "…", "owner": "acme", "name": "app", "description": "The desktop app and API",
-///   "context": "Features ship as PRs merged into main.", "createdAt": 1791000000000,
-///   "updatedAt": 1791000000000 }
-/// ```
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Repository {
-    pub id: String,
-    /// "acme", in the case it was given.
-    pub owner: String,
-    /// "app", in the case it was given.
-    pub name: String,
-    /// What it is: "The desktop app and API".
-    pub description: String,
-    /// What to know when reading it; `None` for nothing.
-    pub context: Option<String>,
-    pub created_at: i64,
-    pub updated_at: i64,
-}
-
+/// A row's columns, named as core's `Repository` reads them.
 const REPOSITORY: &str = "id, owner, name, description, context, created_at AS createdAt, \
                           updated_at AS updatedAt";
 
@@ -70,14 +47,14 @@ impl Repositories<'_> {
             .results()
     }
 
-    /// Adds `named` to `org` as `id`, by `admin` at `now`, unless the org lists it already or
-    /// lists [`MAX_REPOSITORIES`]: one statement, so two admins adding at once can't go past
-    /// the limit.
+    /// Adds the repository `named` to `org` as `id`, by `admin` at `now`, unless the org lists it
+    /// already or lists [`MAX_REPOSITORIES`]: one statement, so two admins adding at once can't
+    /// go past the limit.
     pub async fn add(
         &self,
         org: &str,
         id: &str,
-        named: &Named,
+        named: &Name,
         said: &Said<'_>,
         (admin, now): (&str, i64),
     ) -> worker::Result<Result<Repository, Refused>> {

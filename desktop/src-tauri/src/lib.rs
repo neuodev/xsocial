@@ -24,6 +24,7 @@ mod coverage;
 mod db;
 mod engagement;
 mod extension;
+mod github;
 mod images;
 mod ipc;
 mod knowledge;
@@ -258,6 +259,11 @@ pub fn run() {
             commands::skills::edit_skill,
             commands::skills::enable_skill,
             commands::skills::remove_skill,
+            commands::github::repositories,
+            commands::github::add_repository,
+            commands::github::update_repository,
+            commands::github::remove_repository,
+            commands::github::set_github_token,
             commands::feed,
             commands::count_feed,
             commands::status,

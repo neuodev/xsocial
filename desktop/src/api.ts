@@ -387,6 +387,9 @@ const StatusSchema = z.strictObject({
 	// The saved Publora API key with its middle hidden; null when none is saved. The key itself
 	// never reaches the window.
 	publoraKeyHint: z.string().nullable(),
+	// The saved GitHub token the agent reads the org's repositories with, its middle hidden;
+	// null when none is saved. The token itself never leaves the API.
+	githubTokenHint: z.string().nullable(),
 	// The LinkedIn connection comments are published as, "linkedin-Tz9W5i6ZYG"; null until one
 	// is chosen.
 	publoraPlatform: z.string().nullable(),
