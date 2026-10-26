@@ -1,4 +1,4 @@
-import type { IssuePriority, IssueStatus } from "@/api";
+import type { IssuePriority, IssueStatus, ProjectStatus } from "@/api";
 
 // An issue's status and priority as Linear draws them, 14px, in DESIGN.md's tokens so they read
 // in light and dark alike: colour only where it says something (under way, in review, done),
@@ -101,6 +101,35 @@ function Ring({ tone, dashed = false }: { tone: string; dashed?: boolean }) {
 			className={tone}
 		/>
 	);
+}
+
+export const PROJECT_STATUS_NAMES: Record<ProjectStatus, string> = {
+	backlog: "Backlog",
+	planned: "Planned",
+	"in-progress": "In Progress",
+	completed: "Completed",
+	canceled: "Canceled",
+};
+
+// A project's status as Linear draws it, in the issues' circles: the same stage, the same mark.
+//
+// | project     | drawn as an issue's |
+// | ----------- | ------------------- |
+// | backlog     | backlog (dashed)    |
+// | planned     | todo (a ring)       |
+// | in-progress | in-progress (half)  |
+// | completed   | done (a check)      |
+// | canceled    | canceled (a cross)  |
+const PROJECT_CIRCLES: Record<ProjectStatus, IssueStatus> = {
+	backlog: "backlog",
+	planned: "todo",
+	"in-progress": "in-progress",
+	completed: "done",
+	canceled: "canceled",
+};
+
+export function ProjectStatusIcon({ status }: { status: ProjectStatus }) {
+	return <StatusIcon status={PROJECT_CIRCLES[status]} />;
 }
 
 // How far an issue's sub-issues are, as Linear marks a parent: a ring filling clockwise from the

@@ -1,19 +1,20 @@
 import { Button, EmptyState, IconButton, More, Skeleton } from "@xsocial/ui";
 import { Plus } from "lucide-react";
 
-import { api, type Issue, type IssueStatus } from "@/api";
+import { api, type Issue, type IssueFilter, type IssueStatus } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { IssuesArt } from "@/components/issues/art";
-import { filterOf, type Group, grouped } from "@/components/issues/grouping";
+import { type Group, grouped } from "@/components/issues/grouping";
 import { STATUS_NAMES, StatusIcon } from "@/components/issues/icons";
 import type { Team } from "@/components/issues/people";
 import { IssueRow } from "@/components/issues/row";
-import type { TaskPage } from "@/components/navigation";
+import type { IssuePage } from "@/components/issues/sections";
 import { usePages } from "@/hooks/pages";
 
-// A page of Tasks as Linear's list: the issues it keeps (grouping.ts, `filterOf`), in runs of one
+// The issues `filter` keeps as Linear's list (a page of Tasks, a project's issues), in runs of one
 // status, each under its header, which stays at the top as its run scrolls under it; a page at a
-// time, the next asked for as the end nears. Each header's + makes an issue in its status.
+// time, the next asked for as the end nears. Each header's + makes an issue in its status. With
+// none, `empty` says what goes here.
 //
 //   ◌ Backlog  2                                         +
 //   ▮▮▯  #42  ◌  Draft the hiring post        (j)   Oct 26
@@ -23,27 +24,32 @@ import { usePages } from "@/hooks/pages";
 //
 // A header counts the run's issues loaded so far.
 export function IssueList({
-	page,
+	filter,
+	listKey,
+	empty,
 	team,
 	today,
 	onOpen,
 	onNew,
 }: {
-	page: TaskPage;
+	filter: IssueFilter;
+	// Names the list, so a new one loads afresh: "mine", "project:<id>".
+	listKey: string;
+	empty: Empty;
 	team: Team;
 	today: Date;
 	onOpen: (id: string) => void;
-	// Makes an issue: in this status, or the page's own when null.
+	// Makes an issue: in this status, or the list's own when null.
 	onNew: (status: IssueStatus | null) => void;
 }) {
 	const [issues, more] = usePages(
-		(from) => api.issues(filterOf(page), from),
-		page,
+		(from) => api.issues(filter, from),
+		listKey,
 		(issue) => issue.id,
 	);
 	if (issues.state === "loading") return <ListSkeleton />;
 	if (issues.state === "failed") return <Unavailable what="the issues" />;
-	if (issues.data.items.length === 0) return <NoIssues page={page} onNew={() => onNew(null)} />;
+	if (issues.data.items.length === 0) return <NoIssues empty={empty} onNew={() => onNew(null)} />;
 	return (
 		<div className="flex flex-col pb-6">
 			{grouped(issues.data.items).map((group) => (
@@ -101,8 +107,11 @@ function StatusGroup({
 	);
 }
 
-// What a page with no issue says, by page, and its way to make one.
-const EMPTY: Record<TaskPage, { title: string; text: string }> = {
+// What a list with no issue says.
+export type Empty = { title: string; text: string };
+
+// What each page of Tasks with no issue says.
+export const EMPTY: Record<IssuePage, Empty> = {
 	mine: {
 		title: "No issues assigned to you",
 		text: "Issues you're assigned show here while they're open. Make one, or ask the agent: \"make an issue for me to draft the hiring post, due Friday\".",
@@ -121,8 +130,8 @@ const EMPTY: Record<TaskPage, { title: string; text: string }> = {
 	},
 };
 
-function NoIssues({ page, onNew }: { page: TaskPage; onNew: () => void }) {
-	const empty = EMPTY[page];
+// What a list with no issue says, and its way to make one.
+function NoIssues({ empty, onNew }: { empty: Empty; onNew: () => void }) {
 	return (
 		<EmptyState
 			art={<IssuesArt />}

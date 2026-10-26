@@ -14,6 +14,7 @@ import {
 	LabelsPicker,
 	ParentPicker,
 	PriorityPicker,
+	ProjectPicker,
 	StatusPicker,
 } from "@/components/issues/pickers";
 import { IssueRow, Steps } from "@/components/issues/row";
@@ -60,8 +61,8 @@ export function IssuePeek({
 	today: Date;
 	// Opens another issue in its place: its parent, one of its sub-issues.
 	onOpen: (id: string) => void;
-	// Makes a sub-issue of the issue `parentId`.
-	onNewStep: (parentId: string) => void;
+	// Makes a sub-issue of the issue `parentId`, in its project `projectId`.
+	onNewStep: (parentId: string, projectId: string | null) => void;
 	onClose: () => void;
 }) {
 	const [issue] = useCommand(() => api.issue(id), id);
@@ -143,7 +144,10 @@ function ParentStep({
 	);
 }
 
-type Opening = { onOpen: (id: string) => void; onNewStep: (parentId: string) => void };
+type Opening = {
+	onOpen: (id: string) => void;
+	onNewStep: (parentId: string, projectId: string | null) => void;
+};
 
 function Body({
 	issue,
@@ -196,6 +200,11 @@ function Sheet({
 					onChange={(labelIds) => save({ labelIds })}
 				/>
 				<DuePicker dueOn={issue.dueOn} today={today} onChange={(dueOn) => save({ dueOn })} />
+				<ProjectPicker
+					projectId={projectIdOf(issue)}
+					known={issue.project}
+					onChange={(projectId) => save({ projectId })}
+				/>
 				<ParentPicker issue={issue} onChange={(parentId) => save({ parentId })} />
 			</div>
 			<Description issue={issue} />
@@ -204,12 +213,19 @@ function Sheet({
 				team={team}
 				today={today}
 				onOpen={onOpen}
-				onNew={() => onNewStep(issue.id)}
+				onNew={() => onNewStep(issue.id, projectIdOf(issue))}
 			/>
 			<Opened issue={issue} team={team} today={today} />
 			<Thread issue={issue.id} team={team} />
 		</div>
 	);
+}
+
+// The project an issue belongs to, by its id; none for none. A sub-issue made from it starts in
+// the same one.
+function projectIdOf(issue: Issue): string | null {
+	if (issue.project === null) return null;
+	return issue.project.id;
 }
 
 // Its sub-issues, Linear's: a header with how far they are and "+", then each as a list's row,

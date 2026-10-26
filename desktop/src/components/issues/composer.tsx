@@ -10,17 +10,19 @@ import {
 	DuePicker,
 	LabelsPicker,
 	PriorityPicker,
+	ProjectPicker,
 	StatusPicker,
 } from "@/components/issues/pickers";
 import { toast } from "@/toasts";
 
 // Where a new issue starts: its status, priority and assignee, from the page and the group it is
-// made in, and the issue it is a step of (grouping.ts, `seedOf`).
+// made in, the issue it is a step of and the project it is in (grouping.ts, `seedOf`).
 export type Seed = {
 	status: IssueStatus;
 	priority: IssuePriority;
 	assigneeId: string | null;
 	parentId: string | null;
+	projectId: string | null;
 };
 
 // Linear's New issue: a title, a description, and its properties as chips, then "Create issue",
@@ -88,7 +90,6 @@ function Form({
 		description: null,
 		dueOn: null,
 		labelIds: [],
-		projectId: null,
 		...seed,
 	});
 	const [more, setMore] = useState(false);
@@ -148,6 +149,11 @@ function Form({
 					onChange={(labelIds) => change({ labelIds })}
 				/>
 				<DuePicker dueOn={draft.dueOn} today={today} onChange={(dueOn) => change({ dueOn })} />
+				<ProjectPicker
+					projectId={draft.projectId}
+					known={null}
+					onChange={(projectId) => change({ projectId })}
+				/>
 			</div>
 			<div className="flex items-center justify-end gap-4 border-hairline border-t pt-3">
 				<Switch checked={more} onChange={setMore} label="Create more" />

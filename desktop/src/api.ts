@@ -705,6 +705,56 @@ const ProjectBriefSchema = z.strictObject({
 
 export type ProjectBrief = z.infer<typeof ProjectBriefSchema>;
 
+// A project (`Project` in packages/core/src/issues/project.rs): its name, summary and brief
+// (markdown), where it stands, how urgent it is, who leads it (a user id), its start and target
+// days ("2026-11-02"), and how far its issues are (done of all but the canceled).
+const ProjectSchema = z.strictObject({
+	id: z.string(),
+	name: z.string(),
+	summary: z.string().nullable(),
+	description: z.string().nullable(),
+	status: z.enum(PROJECT_STATUSES),
+	priority: z.enum(ISSUE_PRIORITIES),
+	leadId: z.string().nullable(),
+	startOn: z.string().nullable(),
+	targetOn: z.string().nullable(),
+	issues: z.strictObject({ done: z.int(), total: z.int() }),
+	createdBy: z.string(),
+	createdAt: z.number(),
+	updatedAt: z.number(),
+});
+
+export type Project = z.infer<typeof ProjectSchema>;
+
+const ProjectPageSchema = z.strictObject({
+	projects: z.array(ProjectSchema),
+	next: z.string().nullable(),
+});
+
+// A project to add: planned and no priority unless given others.
+export type NewProject = {
+	name: string;
+	summary: string | null;
+	status: ProjectStatus;
+	priority: IssuePriority;
+	leadId: string | null;
+	startOn: string | null;
+	targetOn: string | null;
+};
+
+// What changes of a project: each part given replaces what it had; null takes off a summary, a
+// description, a lead or a day.
+export type ProjectChange = {
+	name?: string;
+	summary?: string | null;
+	description?: string | null;
+	status?: ProjectStatus;
+	priority?: IssuePriority;
+	leadId?: string | null;
+	startOn?: string | null;
+	targetOn?: string | null;
+};
+
 // An issue (`Issue` in packages/core/src/issues/issue.rs): its number in the org (#42), its
 // title and description (markdown), where it stands, how urgent it is, who has it (a user id),
 // when it is due (a day, "2026-11-02"), its labels, the issue it is a step of, how far its own
@@ -1749,6 +1799,17 @@ export const api = {
 	updateIssue: (update: { key: string; change: IssueChange }) =>
 		call(IssueSchema, "update_issue", update),
 	removeIssue: (key: string) => call(z.boolean(), "remove_issue", { key }),
+	// A page of the projects of `statuses` (any when empty), by status then name, for `usePages`.
+	projects: async (statuses: ProjectStatus[], from: string | null) => {
+		const page = await call(ProjectPageSchema, "projects", { statuses, from });
+		return { items: page.projects, next: page.next, total: null };
+	},
+	project: (id: string) => call(ProjectSchema, "project", { id }),
+	addProject: (project: NewProject) => call(ProjectSchema, "add_project", { project }),
+	updateProject: (update: { id: string; change: ProjectChange }) =>
+		call(ProjectSchema, "update_project", update),
+	// Its issues stay, belonging to none.
+	removeProject: (id: string) => call(z.boolean(), "remove_project", { id }),
 	// A page of an issue's comments, oldest first, for `usePages`.
 	issueComments: async (key: string, from: string | null) => {
 		const page = await call(IssueCommentPageSchema, "issue_comments", { key, from });

@@ -6,19 +6,21 @@ import { type AccountStanding, api, type IssueStatus, type Member } from "@/api"
 import { Unavailable } from "@/components/common/unavailable";
 import { BarActions } from "@/components/frame";
 import { Composer, type Seed } from "@/components/issues/composer";
-import { seedOf } from "@/components/issues/grouping";
-import { IssueList } from "@/components/issues/list";
+import { filterOf, type Origin, seedOf } from "@/components/issues/grouping";
+import { EMPTY, IssueList } from "@/components/issues/list";
 import { IssuePeek } from "@/components/issues/peek";
 import type { Team } from "@/components/issues/people";
+import { Projects } from "@/components/issues/projects/list";
 import type { TaskPage } from "@/components/navigation";
 import { type Loaded, useCommand } from "@/hooks/command";
 
 // The Tasks screen (docs/issues.md, §5.1): the org's issues, Linear-style, a page of them at a
 // time (sections.ts) as a list grouped by status (list.tsx), each opening in its side peek
-// (peek.tsx). "+ New issue" at the bar's right, the screen's one primary action, opens the new
-// issue's dialog (composer.tsx), as C does anywhere on the screen, Linear's key, and each group's
-// + does in its status. Claude works the same issues (list_issues, add_issue, update_issue…), and
-// the lists reload as anyone changes them.
+// (peek.tsx); and on Projects, the org's projects (projects/list.tsx), each opening on its page
+// with its issues. "+ New issue" at the bar's right, an issue page's one primary action, opens the
+// new issue's dialog (composer.tsx), as C does anywhere on the screen, Linear's key, and each
+// group's + does in its status. Claude works the same issues and projects (list_issues,
+// add_issue, add_project…), and the lists reload as anyone changes them.
 //
 //   Tasks › My issues                                          (+ New issue)
 //   ○ Todo  2                                                              +
@@ -32,19 +34,20 @@ export function Tasks({ page, account }: { page: TaskPage; account: AccountStand
 	const [opened, setOpened] = useState<string | null>(null);
 	const [seed, setSeed] = useState<Seed | null>(null);
 	const me = signed === null ? null : signed.me;
-	// A new issue on this page, in a group's status (null for the page's own), or under an issue.
+	// A new issue on this page: in a group's status (null for the page's own), under an issue (in
+	// its project), or in a project.
+	const make = (origin: Omit<Origin, "page">) => setSeed(seedOf({ page, ...origin }, me));
 	const newIssue = (status: IssueStatus | null) =>
-		setSeed(seedOf({ page, status, parentId: null }, me));
-	const newStep = (parentId: string) => setSeed(seedOf({ page, status: null, parentId }, me));
+		make({ status, parentId: null, projectId: null });
+	const newStep = (parentId: string, projectId: string | null) =>
+		make({ status: null, parentId, projectId });
+	const newInProject = (projectId: string, status: IssueStatus | null) =>
+		make({ status, parentId: null, projectId });
 	useCreateKey(() => newIssue(null));
 	const today = new Date();
 	return (
 		<>
-			<BarActions>
-				<Button variant="primary" icon={<Plus aria-hidden="true" />} onClick={() => newIssue(null)}>
-					New issue
-				</Button>
-			</BarActions>
+			<NewIssue page={page} onNew={() => newIssue(null)} />
 			<Lists
 				page={page}
 				team={team}
@@ -54,13 +57,27 @@ export function Tasks({ page, account }: { page: TaskPage; account: AccountStand
 				onClose={() => setOpened(null)}
 				onNew={newIssue}
 				onNewStep={newStep}
+				onNewInProject={newInProject}
 			/>
 			<Composing seed={seed} team={team} today={today} onClose={() => setSeed(null)} />
 		</>
 	);
 }
 
-// The list and the open issue's peek, once the team is loaded.
+// "+ New issue" at the bar's right on a page of issues; Projects puts its own actions there.
+function NewIssue({ page, onNew }: { page: TaskPage; onNew: () => void }) {
+	if (page === "projects") return null;
+	return (
+		<BarActions>
+			<Button variant="primary" icon={<Plus aria-hidden="true" />} onClick={onNew}>
+				New issue
+			</Button>
+		</BarActions>
+	);
+}
+
+// The page's list (its issues, or the projects) and the open issue's peek, once the team is
+// loaded.
 function Lists({
 	page,
 	team,
@@ -70,6 +87,7 @@ function Lists({
 	onClose,
 	onNew,
 	onNewStep,
+	onNewInProject,
 }: {
 	page: TaskPage;
 	team: Loaded<Team>;
@@ -78,13 +96,21 @@ function Lists({
 	onOpen: (id: string) => void;
 	onClose: () => void;
 	onNew: (status: IssueStatus | null) => void;
-	onNewStep: (parentId: string) => void;
+	onNewStep: (parentId: string, projectId: string | null) => void;
+	onNewInProject: (projectId: string, status: IssueStatus | null) => void;
 }) {
 	if (team.state === "loading") return <TeamSkeleton />;
 	if (team.state === "failed") return <Unavailable what="the org's members and labels" />;
 	return (
 		<>
-			<IssueList page={page} team={team.data} today={today} onOpen={onOpen} onNew={onNew} />
+			<PageList
+				page={page}
+				team={team.data}
+				today={today}
+				onOpen={onOpen}
+				onNew={onNew}
+				onNewInProject={onNewInProject}
+			/>
 			<Peek
 				id={opened}
 				team={team.data}
@@ -94,6 +120,38 @@ function Lists({
 				onClose={onClose}
 			/>
 		</>
+	);
+}
+
+// What the page lists: the projects on Projects, else the page's issues.
+function PageList({
+	page,
+	team,
+	today,
+	onOpen,
+	onNew,
+	onNewInProject,
+}: {
+	page: TaskPage;
+	team: Team;
+	today: Date;
+	onOpen: (id: string) => void;
+	onNew: (status: IssueStatus | null) => void;
+	onNewInProject: (projectId: string, status: IssueStatus | null) => void;
+}) {
+	if (page === "projects") {
+		return <Projects team={team} today={today} onOpenIssue={onOpen} onNewIssue={onNewInProject} />;
+	}
+	return (
+		<IssueList
+			filter={filterOf(page)}
+			listKey={page}
+			empty={EMPTY[page]}
+			team={team}
+			today={today}
+			onOpen={onOpen}
+			onNew={onNew}
+		/>
 	);
 }
 
@@ -109,7 +167,7 @@ function Peek({
 	team: Team;
 	today: Date;
 	onOpen: (id: string) => void;
-	onNewStep: (parentId: string) => void;
+	onNewStep: (parentId: string, projectId: string | null) => void;
 	onClose: () => void;
 }) {
 	if (id === null) return null;

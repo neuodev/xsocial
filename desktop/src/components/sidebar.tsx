@@ -2,6 +2,7 @@ import { AgentIcon, Button, GithubIcon, IconButton, Logo, Tooltip } from "@xsoci
 import {
 	AppWindow,
 	Bookmark,
+	Box,
 	Building2,
 	CalendarClock,
 	ChartNoAxesColumn,
@@ -268,6 +269,7 @@ const PAGE_ICONS: Record<
 	active: CircleDot,
 	backlog: CircleDashed,
 	all: Layers,
+	projects: Box,
 	account: UserRound,
 	org: Building2,
 	collection: Radar,

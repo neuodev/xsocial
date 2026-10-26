@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Issue, IssueStatus } from "@/api";
-import { filterOf, grouped, seedOf, stepsOf } from "@/components/issues/grouping";
+import { filterOf, grouped, projectOf, seedOf, stepsOf } from "@/components/issues/grouping";
 import type { TaskPage } from "@/components/navigation";
 
 function issue(number: number, status: IssueStatus): Issue {
@@ -50,7 +50,7 @@ describe("filterOf", () => {
 });
 
 describe("seedOf", () => {
-	const on = (page: TaskPage) => ({ page, status: null, parentId: null });
+	const on = (page: TaskPage) => ({ page, status: null, parentId: null, projectId: null });
 
 	it("starts on the page's status, the member's own on My issues", () => {
 		expect(seedOf(on("mine"), "jane")).toEqual({
@@ -58,6 +58,7 @@ describe("seedOf", () => {
 			priority: "none",
 			assigneeId: "jane",
 			parentId: null,
+			projectId: null,
 		});
 		expect(seedOf(on("backlog"), "jane").status).toBe("backlog");
 		expect(seedOf(on("all"), "jane").assigneeId).toBeNull();
@@ -72,6 +73,20 @@ describe("seedOf", () => {
 			status: "todo",
 			parentId: "p",
 		});
+	});
+});
+
+describe("seedOf, in a project", () => {
+	it("starts ready to do, in the project", () => {
+		const origin = { page: "projects" as const, status: null, parentId: null, projectId: "h" };
+
+		expect(seedOf(origin, "jane")).toMatchObject({ status: "todo", projectId: "h" });
+	});
+});
+
+describe("projectOf", () => {
+	it("keeps a project's issues, whatever their status", () => {
+		expect(projectOf("h")).toMatchObject({ statuses: [], project: "h", parent: null });
 	});
 });
 

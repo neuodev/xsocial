@@ -1,5 +1,5 @@
 import { type Choice, Property, type PropertyLook, PropertySet } from "@xsocial/ui";
-import { CalendarDays, CircleUserRound, ListTree, Tag } from "lucide-react";
+import { Box, CalendarDays, CircleUserRound, ListTree, Tag } from "lucide-react";
 import type { ReactNode } from "react";
 
 import {
@@ -13,10 +13,21 @@ import {
 	type IssuePriority,
 	type IssueStatus,
 	type Member,
+	PROJECT_STATUSES,
+	type Project,
+	type ProjectBrief,
+	type ProjectStatus,
 } from "@/api";
 import { dueName, duePresets, overdue } from "@/components/issues/days";
 import { filterOf, OPEN_STATUSES } from "@/components/issues/grouping";
-import { PRIORITY_NAMES, PriorityIcon, STATUS_NAMES, StatusIcon } from "@/components/issues/icons";
+import {
+	PRIORITY_NAMES,
+	PROJECT_STATUS_NAMES,
+	PriorityIcon,
+	ProjectStatusIcon,
+	STATUS_NAMES,
+	StatusIcon,
+} from "@/components/issues/icons";
 import { memberOf, nameOf, ordered } from "@/components/issues/people";
 import { useCommand } from "@/hooks/command";
 
@@ -99,13 +110,24 @@ export function PriorityPicker({
 	);
 }
 
-// Who has it: no one, or a member, the one asking first. One who left the org shows as no one.
+// What a member is to what they are picked for: an issue's assignee, a project's lead, by the
+// words their menu says.
+const KINDS = {
+	assignee: { label: "Assignee", placeholder: "Assign to…", none: "No assignee" },
+	lead: { label: "Lead", placeholder: "Set project lead…", none: "No lead" },
+} as const;
+
+export type Kind = keyof typeof KINDS;
+
+// Who has it (an issue's assignee) or leads it (a project's lead): no one, or a member, the one
+// asking first. One who left the org shows as no one.
 export function AssigneePicker({
 	assigneeId,
 	members,
 	me,
 	onChange,
 	look,
+	kind = "assignee",
 }: {
 	assigneeId: string | null;
 	members: Member[];
@@ -113,10 +135,12 @@ export function AssigneePicker({
 	me: string | null;
 	onChange: (assigneeId: string | null) => void;
 	look: PropertyLook;
+	kind?: Kind;
 }) {
+	const words = KINDS[kind];
 	const assignee = memberOf(members, assigneeId);
 	const choices: Choice[] = [
-		{ value: NOBODY, label: "No assignee", icon: <Nobody /> },
+		{ value: NOBODY, label: words.none, icon: <Nobody /> },
 		...ordered(members, me).map((member) => ({
 			value: member.userId,
 			label: nameOf(member.email),
@@ -125,13 +149,13 @@ export function AssigneePicker({
 	];
 	return (
 		<Property
-			aria-label="Assignee"
-			placeholder="Assign to…"
+			aria-label={words.label}
+			placeholder={words.placeholder}
 			look={look}
 			choices={choices}
 			value={assignee === null ? NOBODY : assignee.userId}
 			onChange={(value) => onChange(value === NOBODY ? null : value)}
-			trigger={<Who look={look} assignee={assignee} />}
+			trigger={<Who look={look} assignee={assignee} empty={words.label} />}
 		/>
 	);
 }
@@ -173,8 +197,7 @@ export function LabelsPicker({
 	);
 }
 
-// When it is due: one of Linear's quick days, or none. A day picked otherwise (by the agent)
-// stays among them, checked.
+// When it is due: one of Linear's quick days, or none, red once passed.
 export function DuePicker({
 	dueOn,
 	onChange,
@@ -184,6 +207,34 @@ export function DuePicker({
 	onChange: (dueOn: string | null) => void;
 	today: Date;
 }) {
+	return <DayPicker day={dueOn} onChange={onChange} today={today} what={DAYS.due} lateful />;
+}
+
+// The days a picker picks, by the words its menu says: an issue's due day, a project's start and
+// target.
+export const DAYS = {
+	due: { label: "Due date", placeholder: "Set due date…", none: "No due date" },
+	start: { label: "Start date", placeholder: "Set start date…", none: "No start date" },
+	target: { label: "Target date", placeholder: "Set target date…", none: "No target date" },
+} as const;
+
+type Day = (typeof DAYS)[keyof typeof DAYS];
+
+// A day: one of Linear's quick days, or none. A day picked otherwise (by the agent) stays among
+// them, checked. `lateful`: once passed, it shows red (a due day; a start never does).
+export function DayPicker({
+	day,
+	onChange,
+	today,
+	what,
+	lateful = false,
+}: {
+	day: string | null;
+	onChange: (day: string | null) => void;
+	today: Date;
+	what: Day;
+	lateful?: boolean;
+}) {
 	const presets: Choice[] = duePresets(today).map((preset) => ({
 		value: preset.day,
 		label: `${preset.label} · ${dueName(preset.day, today)}`,
@@ -191,18 +242,133 @@ export function DuePicker({
 	}));
 	const choices: Choice[] = [
 		...presets,
-		...ownDay(presets, dueOn, today),
-		{ value: NEVER, label: "No due date", icon: <Nobody /> },
+		...ownDay(presets, day, today),
+		{ value: NEVER, label: what.none, icon: <Nobody /> },
 	];
 	return (
 		<Property
-			aria-label="Due date"
-			placeholder="Set due date…"
+			aria-label={what.label}
+			placeholder={what.placeholder}
 			look="chip"
 			choices={choices}
-			value={dueOn === null ? NEVER : dueOn}
+			value={day === null ? NEVER : day}
 			onChange={(value) => onChange(value === NEVER ? null : value)}
-			trigger={<Due dueOn={dueOn} today={today} />}
+			trigger={<Dated day={day} today={today} empty={what.label} lateful={lateful} />}
+		/>
+	);
+}
+
+// The project it belongs to: none, or one of the org's projects (the first page of them, by
+// status then name). `projectId` is the one picked; `known`, its brief when the caller has it (an
+// issue names its project), so one the menu doesn't list still shows, checked.
+export function ProjectPicker({
+	projectId,
+	known,
+	onChange,
+}: {
+	projectId: string | null;
+	known: ProjectBrief | null;
+	onChange: (projectId: string | null) => void;
+}) {
+	const [projects] = useCommand(() => api.projects([], null), "projects");
+	const listed = projects.state === "ready" ? projects.data.items : [];
+	const project = briefOf(listed, projectId, known);
+	const choices: Choice[] = [
+		{ value: NO_PROJECT, label: "No project", icon: <Nobody /> },
+		...ownProject(listed, project),
+		...listed.map((each) => ({
+			value: each.id,
+			label: each.name,
+			icon: <ProjectStatusIcon status={each.status} />,
+		})),
+	];
+	return (
+		<Property
+			aria-label="Project"
+			placeholder="Add to project…"
+			look="chip"
+			choices={choices}
+			value={project === null ? NO_PROJECT : project.id}
+			onChange={(value) => onChange(value === NO_PROJECT ? null : value)}
+			trigger={<ProjectNamed project={project} />}
+		/>
+	);
+}
+
+// The picked project's brief: from the projects listed, else the one known; none for none (or one
+// not loaded yet).
+function briefOf(
+	listed: Project[],
+	projectId: string | null,
+	known: ProjectBrief | null,
+): ProjectBrief | null {
+	if (projectId === null) return null;
+	const found = listed.find((each) => each.id === projectId);
+	if (found !== undefined) return { id: found.id, name: found.name, status: found.status };
+	if (known !== null && known.id === projectId) return known;
+	return null;
+}
+
+// What stands for "no project" among the choices, apart from any project's id.
+const NO_PROJECT = "no-project";
+
+// The project the menu doesn't list (past the first page), as a choice of its own.
+function ownProject(listed: Project[], project: ProjectBrief | null): Choice[] {
+	if (project === null || listed.some((each) => each.id === project.id)) return [];
+	const icon = <ProjectStatusIcon status={project.status} />;
+	return [{ value: project.id, label: project.name, icon }];
+}
+
+// The project chip: its name, or "Project" in grey while it has none.
+function ProjectNamed({ project }: { project: ProjectBrief | null }) {
+	const icon = <Box className="size-3.5 shrink-0 text-body" aria-hidden="true" />;
+	if (project === null) {
+		return (
+			<>
+				{icon}
+				<span className="text-mute">Project</span>
+			</>
+		);
+	}
+	return (
+		<>
+			{icon}
+			<span className="truncate">{project.name}</span>
+		</>
+	);
+}
+
+// Where a project stands, from its menu.
+export function ProjectStatusPicker({
+	status,
+	onChange,
+}: {
+	status: ProjectStatus;
+	onChange: (status: ProjectStatus) => void;
+}) {
+	const choices: Choice[] = PROJECT_STATUSES.map((each) => ({
+		value: each,
+		label: PROJECT_STATUS_NAMES[each],
+		icon: <ProjectStatusIcon status={each} />,
+	}));
+	return (
+		<Property
+			aria-label="Status"
+			placeholder="Change status…"
+			look="chip"
+			choices={choices}
+			value={status}
+			onChange={(value) => {
+				const picked = PROJECT_STATUSES.find((each) => each === value);
+				if (picked !== undefined) onChange(picked);
+			}}
+			trigger={
+				<Named
+					look="chip"
+					icon={<ProjectStatusIcon status={status} />}
+					name={PROJECT_STATUS_NAMES[status]}
+				/>
+			}
 		/>
 	);
 }
@@ -293,9 +459,18 @@ function Named({ look, icon, name }: { look: PropertyLook; icon: ReactNode; name
 }
 
 // Who has it: their initial and name, or a dashed figure and "Assignee" for no one.
-function Who({ look, assignee }: { look: PropertyLook; assignee: Member | null }) {
+function Who({
+	look,
+	assignee,
+	empty,
+}: {
+	look: PropertyLook;
+	assignee: Member | null;
+	// What they are to it, in grey while there is no one: "Assignee", "Lead".
+	empty: string;
+}) {
 	if (assignee === null) {
-		return <Named look={look} icon={<Nobody />} name="Assignee" />;
+		return <Named look={look} icon={<Nobody />} name={empty} />;
 	}
 	return (
 		<Named look={look} icon={<Initial email={assignee.email} />} name={nameOf(assignee.email)} />
@@ -342,22 +517,34 @@ function LabelsNamed({ has }: { has: IssueLabel[] }) {
 	);
 }
 
-// The due chip: its day's name, red once it has passed, or "Due date" in grey while it has none.
-function Due({ dueOn, today }: { dueOn: string | null; today: Date }) {
+// A day's chip: its name, red once a due day has passed, or what it is ("Due date") in grey while
+// it has none.
+function Dated({
+	day,
+	today,
+	empty,
+	lateful,
+}: {
+	day: string | null;
+	today: Date;
+	// What it says in grey while it has no day: "Due date", "Target date".
+	empty: string;
+	lateful: boolean;
+}) {
 	const icon = <CalendarDays className="size-3.5 shrink-0 text-body" aria-hidden="true" />;
-	if (dueOn === null) {
+	if (day === null) {
 		return (
 			<>
 				{icon}
-				<span className="text-mute">Due date</span>
+				<span className="text-mute">{empty}</span>
 			</>
 		);
 	}
-	const late = overdue(dueOn, today) ? "text-error" : "";
+	const late = lateful && overdue(day, today) ? "text-error" : "";
 	return (
 		<>
 			{icon}
-			<span className={`truncate ${late}`}>{dueName(dueOn, today)}</span>
+			<span className={`truncate ${late}`}>{dueName(day, today)}</span>
 		</>
 	);
 }
