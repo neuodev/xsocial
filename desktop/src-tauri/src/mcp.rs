@@ -13,6 +13,7 @@ mod assets;
 mod content;
 mod fit;
 mod github;
+mod issues;
 mod publications;
 mod refs;
 mod skills;
@@ -182,6 +183,7 @@ const BACK_UP_FIRST: &str = "Xsocial is moving this computer's data to the cloud
 /// | `strategy_router()` | the org's strategy and each member's, the brief, checking a text (mcp/strategy.rs) |
 /// | `skills_router()`  | the org's skills: listed, used, added and changed (mcp/skills.rs) |
 /// | `github_router()`  | the org's GitHub repositories, listed and queried (mcp/github.rs) |
+/// | `issues_router()`  | the org's issues and their labels (mcp/issues.rs)           |
 /// | `page_router()`   | reading the page the user shared from Chrome (src/page.rs)  |
 /// | `chat_router()`    | chatting with the Xsocial agent (src/assistant.rs)          |
 ///
@@ -1103,6 +1105,7 @@ impl Server {
                 + Self::strategy_router()
                 + Self::skills_router()
                 + Self::github_router()
+                + Self::issues_router()
                 + Self::page_router(),
             extension_router: Self::tool_router()
                 + Self::content_router()
@@ -1112,6 +1115,7 @@ impl Server {
                 + Self::strategy_router()
                 + Self::skills_router()
                 + Self::github_router()
+                + Self::issues_router()
                 + Self::page_router()
                 + Self::chat_router(),
         }
@@ -3226,7 +3230,8 @@ mod tests {
             + Server::refs_router()
             + Server::publications_router()
             + Server::strategy_router()
-            + Server::skills_router())
+            + Server::skills_router()
+            + Server::issues_router())
         .list_all()
         .into_iter()
         .map(|tool| tool.name.to_string())
@@ -3285,6 +3290,15 @@ mod tests {
             "add_content_tag",
             "rename_content_tag",
             "remove_content_tag",
+            "list_issues",
+            "get_issue",
+            "add_issue",
+            "update_issue",
+            "remove_issue",
+            "list_issue_labels",
+            "add_issue_label",
+            "rename_issue_label",
+            "remove_issue_label",
             "list_assets",
             "get_asset",
             "view_asset",

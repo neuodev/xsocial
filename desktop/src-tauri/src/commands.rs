@@ -14,6 +14,7 @@
 pub mod assets;
 pub mod content;
 pub mod github;
+pub mod issues;
 pub mod metrics;
 pub mod publications;
 pub mod refs;

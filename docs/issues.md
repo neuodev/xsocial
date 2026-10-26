@@ -177,10 +177,9 @@ A sidebar screen, **Tasks** (`ListTodo`), between Content and Runs, made of page
 | issues | `list_issues` (every filter of the route), `get_issue` (by id or `#42`), `add_issue`, `update_issue`, `remove_issue` |
 | comments | `list_issue_comments`, `comment_on_issue` (as the member), `update_issue_comment`, `remove_issue_comment` |
 | projects | `list_projects`, `get_project`, `add_project`, `update_project`, `remove_project` |
-| labels, ideas | `list_issue_labels`, `add_issue_label`, `update_issue_label`, `remove_issue_label`; `link_idea`, `unlink_idea` |
-| members | `list_members`: their ids, names and roles (`AppState::org_members`, which has no tool yet) |
+| labels, ideas | `list_issue_labels`, `add_issue_label`, `rename_issue_label`, `remove_issue_label`; `link_idea`, `unlink_idea` |
 
-- Its prompt (`assistant.rs`) gains a Tasks section: resolve "Omar" through `list_members`, "my"
+- Its prompt (`assistant.rs`) gains a Tasks section: resolve "Omar" through `list_org_members`, "my"
   as the member, "#42" by number; never delete unless asked in the chat (as for publications).
 - Each tool's answer holds the issue's number and title, so the panel can show an issue card
   ("Open in Tasks") as it does publications'.
@@ -212,8 +211,8 @@ API (with core), and b, the desktop.
 1. **This plan.**
 2. **Issues.** 2a: core's enums and rules, `0034_issues.sql` (`issue_labels`, `issues`,
    `issue_label_links`, without projects), the routes and their tests, the topics. 2b: remote,
-   actions, commands, tools; the Tasks screen with My issues, Issues and Backlog as lists; the
-   issue's peek; new issue; labels; `list_members`.
+   actions, commands, tools. 2c: the Tasks screen with My issues, Issues and Backlog as lists;
+   the issue's peek; new issue; labels.
 3. **Sub-issues.** The loop rule, the parent picker, sub-issues in the peek, `parent=` filter.
 4. **Comments.** `issue_comments`, its routes and tools, the peek's thread.
 5. **Projects.** `projects`, `issues.project_id`, the routes and tools, the Projects page and a

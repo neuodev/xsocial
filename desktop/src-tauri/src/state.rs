@@ -9,6 +9,7 @@ pub mod bulk;
 pub mod content;
 pub mod drafting;
 pub mod github;
+pub mod issues;
 pub mod logs;
 pub mod metrics;
 pub mod publications;

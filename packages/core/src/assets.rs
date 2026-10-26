@@ -160,7 +160,7 @@ pub struct AssetChange {
     /// Given (even as `null`), it replaces the note; left out, it stays.
     #[serde(
         default,
-        deserialize_with = "given",
+        deserialize_with = "crate::given::given",
         skip_serializing_if = "Option::is_none"
     )]
     #[schemars(with = "Option<String>")]
@@ -168,7 +168,7 @@ pub struct AssetChange {
     /// Given (even as `null`), it replaces the alt text; left out, it stays.
     #[serde(
         default,
-        deserialize_with = "given",
+        deserialize_with = "crate::given::given",
         skip_serializing_if = "Option::is_none"
     )]
     #[schemars(with = "Option<String>")]
@@ -176,14 +176,6 @@ pub struct AssetChange {
     /// The org's content tags, by id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag_ids: Option<Vec<String>>,
-}
-
-/// Reads a field that is there, `null` included, as given: `Some(None)` for `null`; serde gives
-/// one left out its default, `None`.
-fn given<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Option<String>>, D::Error> {
-    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 /// The MIME type of a file named `name`, by its extension, whatever its case: what a file picked
