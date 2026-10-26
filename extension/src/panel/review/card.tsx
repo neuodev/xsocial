@@ -11,6 +11,7 @@ import {
 import {
 	AgentIcon,
 	Avatar,
+	ago,
 	Clamped,
 	IconButton,
 	Labels,
@@ -54,7 +55,7 @@ type CardProps = {
 
 // One activity to review, as a to-do for the user on LinkedIn, read top to bottom:
 //
-//   (avatar) Jane Doe · Posted 12 Oct 2026, 09:14    [✦] [→] [🗄] [⏰] [✓]
+//   (JD) Jane Doe · posted 2 hr. ago                     ✦ → 🗄 ⏰ ✓  ← small ghost icons
 //   [High] [Funding]: how much it matters and its tags, when it has any
 //   what it is about, in a line or two, then "Show post", which folds out the post (or the
 //   comment, under the post it is on); the post itself when Xsocial wrote no such line (`Gist`)
@@ -79,17 +80,19 @@ export function Card({ card, shelf, acts, schedule }: CardProps) {
 	}
 
 	return (
-		<li className="flex flex-col gap-3 rounded-md border border-hairline bg-canvas-elevated p-4">
-			<div className="flex items-start gap-2">
+		<li className="flex flex-col gap-2.5 rounded-md border border-hairline bg-canvas-elevated px-4 py-3">
+			<div className="flex items-center gap-2">
 				<Lead activity={activity} />
-				<Revise card={card} />
-				<Open url={postUrl(activity)} label={TO_POST} hint={IN_THIS_TAB} />
-				<Actions
-					shelf={shelf}
-					until={activity.snoozedUntil}
-					busy={busy}
-					act={(name) => run(acts[name])}
-				/>
+				<div className="flex shrink-0 items-center gap-0.5">
+					<Revise card={card} />
+					<Open url={postUrl(activity)} label={TO_POST} hint={IN_THIS_TAB} />
+					<Actions
+						shelf={shelf}
+						until={activity.snoozedUntil}
+						busy={busy}
+						act={(name) => run(acts[name])}
+					/>
+				</div>
 			</div>
 			<Labels importance={activity.importance} tags={activity.tags} />
 			<Gist activity={activity} />
@@ -129,7 +132,7 @@ function Actions({
 					label="Unarchive"
 					hint="Puts it back in To review now."
 					icon={<ArchiveRestore className="size-4" aria-hidden="true" />}
-					tone="outline"
+					size="sm"
 					disabled={busy}
 					onClick={() => act("unarchive")}
 				/>
@@ -137,7 +140,7 @@ function Actions({
 					label="Delete"
 					hint="Deletes it for good: out of every list. A run never brings it back."
 					icon={<Trash2 className="size-4" aria-hidden="true" />}
-					tone="outline"
+					size="sm"
 					disabled={busy}
 					onClick={() => act("remove")}
 				/>
@@ -150,7 +153,7 @@ function Actions({
 				label="Archive"
 				hint="Takes it off To review, under Archived until you unarchive or delete it."
 				icon={<Archive className="size-4" aria-hidden="true" />}
-				tone="outline"
+				size="sm"
 				disabled={busy}
 				onClick={() => act("archive")}
 			/>
@@ -165,7 +168,7 @@ function Actions({
 				label="Settled"
 				hint="Takes it off the list: you engaged with it, or chose not to."
 				icon={<Check className="size-4" aria-hidden="true" />}
-				tone="outline"
+				size="sm"
 				disabled={busy}
 				onClick={() => act("settle")}
 			/>
@@ -196,7 +199,7 @@ function SnoozeOrWake({
 				label="Back to To review"
 				hint={wakeHint(until)}
 				icon={<Undo2 className="size-4" aria-hidden="true" />}
-				tone="outline"
+				size="sm"
 				disabled={busy}
 				onClick={onWake}
 			/>
@@ -207,7 +210,7 @@ function SnoozeOrWake({
 			label="Snooze until tomorrow"
 			hint="Takes it off To review until tomorrow, when it is back on its own. Find it meanwhile under Snoozed."
 			icon={<AlarmClock className="size-4" aria-hidden="true" />}
-			tone="outline"
+			size="sm"
 			disabled={busy}
 			onClick={onSnooze}
 		/>
@@ -239,7 +242,7 @@ function Revise({ card }: { card: ActivityCard }) {
 			label="Revise with Xsocial"
 			hint="Opens a chat with Xsocial about this suggestion, to rewrite its comments."
 			icon={<AgentIcon />}
-			tone="outline"
+			size="sm"
 			onClick={() =>
 				ask({ draft: revisionDraft({ proposal, activity, lead }), proposalId: proposal.id })
 			}
@@ -249,28 +252,37 @@ function Revise({ card }: { card: ActivityCard }) {
 
 // The lead whose post or comment it is, and when they wrote it. Also the head of a proposal's card
 // in a chat with the agent (panel/agent/proposal.tsx).
+//
+//   (NA) Nervana Atef · posted 6 days ago
+//
+// One line, Linear-style: a small picture, the name in ink, then what they did and how long ago
+// in grey, the full time in its tooltip; the name gives way first when the line is short.
 export function Lead({ activity }: { activity: Activity }) {
 	const name = activity.leadName ?? activity.leadUrl;
 	return (
-		<div className="flex min-w-0 flex-1 items-center gap-3">
-			<Avatar label={name} url={activity.leadPicture} size="md" />
-			<div className="min-w-0 flex-1">
-				<p className="truncate text-label-sm text-ink">
-					<bdi>{name}</bdi>
-				</p>
+		<div className="flex min-w-0 flex-1 items-center gap-2">
+			<Avatar label={name} url={activity.leadPicture} size="sm" />
+			<p className="flex min-w-0 items-baseline gap-1.5 text-body-sm">
+				<bdi className="truncate text-label-sm text-ink">{name}</bdi>
 				<Written activity={activity} />
-			</div>
+			</p>
 		</div>
 	);
 }
 
+// What the lead did and when, after their name: "· posted 6 days ago", the full time on hover;
+// "· commented" for an activity with no time.
 function Written({ activity }: { activity: Activity }) {
-	const verb = activity.kind === "post" ? "Posted" : "Commented";
-	if (activity.occurredAt === null) return <p className="text-body-sm text-mute">{verb}</p>;
+	const verb = activity.kind === "post" ? "posted" : "commented";
+	if (activity.occurredAt === null) return <span className="shrink-0 text-mute">· {verb}</span>;
 	return (
-		<p className="text-body-sm text-mute">
-			{verb} {when.format(activity.occurredAt)}
-		</p>
+		<time
+			dateTime={new Date(activity.occurredAt).toISOString()}
+			title={when.format(activity.occurredAt)}
+			className="shrink-0 text-mute"
+		>
+			· {verb} {ago(activity.occurredAt, Date.now())}
+		</time>
 	);
 }
 
@@ -291,7 +303,7 @@ export function Open({ url, label, hint }: { url: string; label: string; hint: s
 			label={label}
 			hint={hint}
 			icon={<ArrowRight className="size-4" aria-hidden="true" />}
-			tone="outline"
+			size="sm"
 			onClick={open}
 		/>
 	);
@@ -348,7 +360,7 @@ function Gist({ activity }: { activity: Activity }) {
 				type="button"
 				aria-expanded={open}
 				onClick={() => setOpen(!open)}
-				className="cursor-pointer self-start text-body-sm text-link hover:text-link-deep"
+				className="cursor-pointer self-start text-body-sm text-mute hover:text-ink"
 			>
 				{postToggle(open)}
 			</button>

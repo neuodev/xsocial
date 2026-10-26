@@ -7,7 +7,7 @@ import {
 	type Proposal,
 	suggested,
 } from "@xsocial/common";
-import { Button, Choices, IconButton, ReactionPicker } from "@xsocial/ui";
+import { Button, Choices, IconButton, ReactionPicker, toast } from "@xsocial/ui";
 import { CalendarClock, Check, Copy, Send } from "lucide-react";
 import { useState } from "react";
 
@@ -17,14 +17,17 @@ import type { Schedule } from "@/panel/review/load";
 const COPIED_FOR = 2000;
 
 // What Xsocial suggests for the activity, for the user to choose what goes out and schedule it,
-// as the desktop window's composer does (both start from @xsocial/common's `suggested`):
+// as the desktop window's composer does (both start from @xsocial/common's `suggested`), drawn
+// quiet and dense, Linear-style:
 //
-//   Asks a question.                                ← why Xsocial suggests it, in a line
-//   (👍 🎉 🫶 ❤ [💡] 😄)  [⟳]                       ← the reaction and the repost: a post only
-//   (•) Agreed.           MY PICK Short.            ← its choices: picking one loads it below
-//   ( ) Well put.         Warm.
-//   [Agreed.________________________]               ← the comment, sent as written; empty, none
-//   (🗓 Schedule) (➤) (⧉)                            ← queue it, post it now, copy the comment
+//   Asks a question.                                   ← why Xsocial suggests it
+//   (•) Agreed.                                  PICK  ← its choices: picking one loads it below
+//       Short and warm.                                ← the reason, of the selected one only
+//   ( ) Well put.
+//   ┌──────────────────────────────────────────────┐
+//   │ Agreed.                                      │  ← the comment, sent as written
+//   │ 👍 🎉 🫶 ❤ [💡] 😄 │ ⟳        ⧉  ➤  (Schedule) │  ← reaction and repost (a post only);
+//   └──────────────────────────────────────────────┘     copy, post now, schedule
 //
 // Nothing for an activity Xsocial proposed nothing for. Keyed by when the proposal last changed,
 // so a revision starts it afresh from the new suggestion.
@@ -60,16 +63,47 @@ function Composing({
 	}
 
 	return (
-		<div className="flex flex-col gap-3">
+		<div className="flex flex-col gap-2.5">
 			<Reason reason={proposal.suggestion?.reason} />
-			<OnThePost proposal={proposal} draft={draft} onDraft={setDraft} />
 			<Picks proposal={proposal} selected={selected} onPick={pick} />
+			<Composer
+				proposal={proposal}
+				activityId={activityId}
+				draft={draft}
+				onDraft={setDraft}
+				schedule={schedule}
+			/>
+		</div>
+	);
+}
+
+// The box the engagement is composed in, as Linear's comment box: the editor, then a toolbar of
+// what goes with it (the reaction and the repost, a post only) and, at its far side, what to do
+// with it. The hairline darkens while the editor has the focus.
+function Composer({
+	proposal,
+	activityId,
+	draft,
+	onDraft,
+	schedule,
+}: {
+	proposal: Proposal;
+	activityId: string;
+	draft: Draft;
+	onDraft: (draft: Draft) => void;
+	schedule: Schedule;
+}) {
+	return (
+		<div className="flex flex-col rounded-md border border-hairline transition-colors focus-within:border-mute">
 			<Editor
 				proposal={proposal}
 				text={draft.comment}
-				onText={(comment) => setDraft({ ...draft, comment })}
+				onText={(comment) => onDraft({ ...draft, comment })}
 			/>
-			<Actions activityId={activityId} draft={draft} schedule={schedule} />
+			<div className="flex flex-wrap items-center gap-1 px-2 pb-2">
+				<OnThePost proposal={proposal} draft={draft} onDraft={onDraft} />
+				<Actions activityId={activityId} draft={draft} schedule={schedule} />
+			</div>
 		</div>
 	);
 }
@@ -101,6 +135,7 @@ function OnThePost({
 			repost={draft.repost}
 			onReaction={(reaction) => onDraft({ ...draft, reaction })}
 			onRepost={(repost) => onDraft({ ...draft, repost })}
+			look="bare"
 		/>
 	);
 }
@@ -118,13 +153,25 @@ function Picks({
 }) {
 	if (selected === undefined) return null;
 	return (
-		<Choices group={proposal.id} choices={proposal.choices} selected={selected} onSelect={onPick} />
+		<Choices
+			group={proposal.id}
+			choices={proposal.choices}
+			selected={selected}
+			onSelect={onPick}
+			look="rows"
+		/>
 	);
 }
 
+// What the editor is called, read to screen readers, and what it says while empty.
 const EDITOR_LABELS = { comment: "Your comment", reply: "Your reply" };
+const EDITOR_EMPTY = {
+	comment: "Write a comment… (left empty, none is sent)",
+	reply: "Write a reply… (left empty, none is sent)",
+};
 
-// The comment (or reply) as it will go out, to edit; left empty, none is sent.
+// The comment (or reply) as it will go out, to edit: borderless, inside the composer's box,
+// growing with what it holds rather than offering a corner to drag.
 function Editor({
 	proposal,
 	text,
@@ -134,29 +181,24 @@ function Editor({
 	text: string;
 	onText: (text: string) => void;
 }) {
-	const id = `compose-${proposal.id}`;
 	return (
-		<div className="flex flex-col gap-2">
-			<label htmlFor={id} className="text-label-sm text-ink">
-				{EDITOR_LABELS[proposal.kind]}
-				<span className="text-body-sm text-mute"> · left empty, none is sent</span>
-			</label>
-			<textarea
-				id={id}
-				dir="auto"
-				rows={3}
-				value={text}
-				onChange={(event) => onText(event.currentTarget.value)}
-				className="rounded-sm border border-hairline bg-canvas-elevated p-3 text-body-md text-ink focus:border-mute focus:outline-none"
-			/>
-		</div>
+		<textarea
+			aria-label={EDITOR_LABELS[proposal.kind]}
+			placeholder={EDITOR_EMPTY[proposal.kind]}
+			dir="auto"
+			rows={2}
+			value={text}
+			onChange={(event) => onText(event.currentTarget.value)}
+			className="field-sizing-content min-h-16 resize-none bg-transparent px-3 pt-2.5 pb-1 text-body-md text-ink placeholder:text-faint focus:outline-none"
+		/>
 	);
 }
 
-// Schedule, the card's one labelled primary button, queues what was composed in the app's paced
-// queue, spinning as it goes; Post now sends it at once; Copy copies the comment, to post it by
-// hand. Schedule and Post now ask for something to send first, and hold still while one goes;
-// why the app refused (scheduling off, in the window's Settings) shows under them.
+// What to do with what was composed, at the toolbar's far side: Copy copies the comment, to post
+// it by hand; Post now sends it at once; Schedule, the card's one labelled primary button,
+// queues it in the app's paced queue, spinning as it goes. Post now and Schedule ask for
+// something to send first, and hold still while one goes; why the app refused (scheduling off,
+// in the window's Settings) shows as a toast, the composer staying as it was.
 function Actions({
 	activityId,
 	draft,
@@ -167,47 +209,39 @@ function Actions({
 	schedule: Schedule;
 }) {
 	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState<string | null>(null);
 	const blocked = busy || isEmpty(draft);
 
-	// Schedules the draft, or sends it at once (`now`), keeping why it could not.
+	// Schedules the draft, or sends it at once (`now`), saying why it could not.
 	async function send(now: boolean) {
 		setBusy(true);
-		setError(await schedule({ activityId, engage: engageOf(draft), now }));
+		const refused = await schedule({ activityId, engage: engageOf(draft), now });
 		setBusy(false);
+		if (refused !== null) toast(refused);
 	}
 
 	return (
-		<div className="flex flex-col gap-2">
-			<div className="flex flex-wrap items-center gap-2">
-				<Button
-					variant="primary"
-					icon={<CalendarClock aria-hidden="true" />}
-					busy={busy}
-					disabled={blocked}
-					onClick={() => send(false)}
-				>
-					Schedule
-				</Button>
-				<IconButton
-					label="Post now"
-					hint="Sends it on LinkedIn at once, skipping the queue."
-					icon={<Send className="size-4" aria-hidden="true" />}
-					tone="outline"
-					disabled={blocked}
-					onClick={() => send(true)}
-				/>
-				<CopyButton text={draft.comment} />
-			</div>
-			<Refused error={error} />
+		<div className="ms-auto flex items-center gap-1">
+			<CopyButton text={draft.comment} />
+			<IconButton
+				label="Post now"
+				hint="Sends it on LinkedIn at once, skipping the queue."
+				icon={<Send aria-hidden="true" />}
+				size="sm"
+				disabled={blocked}
+				onClick={() => send(true)}
+			/>
+			<Button
+				variant="primary"
+				icon={<CalendarClock aria-hidden="true" />}
+				busy={busy}
+				disabled={blocked}
+				onClick={() => send(false)}
+				className="ms-1"
+			>
+				Schedule
+			</Button>
 		</div>
 	);
-}
-
-// Why the app refused to schedule it, in the error's red; nothing once it did.
-function Refused({ error }: { error: string | null }) {
-	if (error === null) return null;
-	return <p className="text-body-sm text-error">{error}</p>;
 }
 
 // Copies a comment to paste on LinkedIn; a check for a moment once it is copied. Held still with
@@ -223,7 +257,7 @@ export function CopyButton({ text }: { text: string }) {
 		<IconButton
 			label={copied ? "Copied" : "Copy"}
 			icon={<CopyIcon copied={copied} />}
-			tone="outline"
+			size="sm"
 			disabled={text.trim() === ""}
 			onClick={copy}
 		/>
