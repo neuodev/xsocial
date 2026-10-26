@@ -1,6 +1,7 @@
-//! The GitHub routes (src/github.rs), called over HTTP on the real build (packages/testing): the
-//! org's repositories, which its admins list and any member reads, and its GitHub token, which
-//! only ever shows as its hint.
+//! The GitHub routes (src/repositories.rs, src/github.rs), called over HTTP on the real build
+//! (packages/testing): the org's repositories, which its admins list and any member reads; its
+//! GitHub token, which only ever shows as its hint; and the questions its members' agents ask
+//! GitHub with it, which only read, asked of a stand-in (packages/testing/src/github.rs).
 //!
 //! Each test makes its own people and orgs (packages/testing/src/people.rs), so the tests run at
 //! once without meeting.
@@ -202,6 +203,95 @@ fn hides_the_repositories_from_outside_the_org(test: &Test) {
     }
 }
 
+/// A member asks GitHub a query with the org's token, which GitHub receives with its variables
+/// and answers as it came; a mutation or a subscription is never sent.
+fn asks_github_a_query_with_the_orgs_token(test: &Test) {
+    let (jane, omar, org) = jane_and_omar(test);
+    let token = format!("github_pat_{org}");
+    let set = test.by(&jane).put(
+        &format!("/v1/orgs/{org}/secrets/github-token"),
+        json!({ "value": token }),
+    );
+    assert_eq!(set.status, StatusCode::OK, "{set:?}");
+    let path = format!("/v1/orgs/{org}/github/graphql");
+    let query =
+        "query Merged($q: String!) { search(query: $q, type: ISSUE, first: 20) { issueCount } }";
+
+    let answered = test.by(&omar).post(
+        &path,
+        json!({ "query": query, "variables": { "q": "repo:acme/app is:pr is:merged" } }),
+    );
+    assert_eq!(answered.status, StatusCode::OK, "{answered:?}");
+    assert_eq!(answered.body["data"]["asked"]["query"], query, "as it came");
+    assert_eq!(answered.body["errors"], json!([]));
+    let asked = test.api.github.asked_with(&token);
+    assert_eq!(asked.len(), 1);
+    let one = asked.first().unwrap();
+    assert_eq!(one.request, "POST /graphql");
+    assert_eq!(
+        one.user_agent, "xsocial",
+        "GitHub refuses a request without one"
+    );
+    assert_eq!(
+        one.body["variables"],
+        json!({ "q": "repo:acme/app is:pr is:merged" })
+    );
+
+    for document in [
+        "mutation { addStar(input: { starrableId: \"x\" }) { clientMutationId } }",
+        "query A { a } subscription B { b }",
+        "  ",
+    ] {
+        let refused = test.by(&omar).post(&path, json!({ "query": document }));
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{document}");
+    }
+    assert_eq!(
+        test.by(&omar)
+            .post(&path, json!({ "query": "mutation { a }" }))
+            .error(),
+        "The agent's GitHub access only reads: ask a query, never a mutation or a subscription."
+    );
+    assert_eq!(test.api.github.asked_with(&token).len(), 1, "none sent");
+}
+
+/// Without a token, GitHub isn't asked; with one GitHub refuses, it says why and what to do;
+/// someone outside the org asks nothing.
+fn says_why_github_was_not_asked_or_refused(test: &Test) {
+    let (jane, omar, org) = jane_and_omar(test);
+    let path = format!("/v1/orgs/{org}/github/graphql");
+    let ask = || {
+        test.by(&omar)
+            .post(&path, json!({ "query": "{ viewer { login } }" }))
+    };
+
+    let none = ask();
+    assert_eq!(none.status, StatusCode::CONFLICT);
+    assert!(none.error().contains("no GitHub token yet"), "{none:?}");
+
+    let secret = format!("/v1/orgs/{org}/secrets/github-token");
+    test.by(&jane)
+        .put(&secret, json!({ "value": "refuse-401" }));
+    let bad = ask();
+    assert_eq!(bad.status, StatusCode::BAD_GATEWAY);
+    assert_eq!(
+        bad.error(),
+        "GitHub refused the org's token (Bad credentials): an admin sets a working one in \
+         Settings, under GitHub."
+    );
+    test.by(&jane)
+        .put(&secret, json!({ "value": "refuse-403" }));
+    assert_eq!(
+        ask().error(),
+        "GitHub refused (403): Refused by the stand-in."
+    );
+
+    let lina = test.person("lina");
+    let outside = test
+        .by(&lina)
+        .post(&path, json!({ "query": "{ viewer { login } }" }));
+    assert_eq!(outside.status, StatusCode::NOT_FOUND);
+}
+
 fn main() {
     support::people::run(
         25,
@@ -210,6 +300,8 @@ fn main() {
             refuses_a_repository_it_cannot_list,
             keeps_the_github_token_sealed,
             hides_the_repositories_from_outside_the_org,
+            asks_github_a_query_with_the_orgs_token,
+            says_why_github_was_not_asked_or_refused,
         ],
     );
 }

@@ -26,6 +26,7 @@ mod email;
 mod engagements;
 mod events;
 mod github;
+mod graphql;
 mod health;
 mod http;
 mod imports;
@@ -46,6 +47,7 @@ mod publisher;
 mod publora;
 mod random;
 mod refs;
+mod repositories;
 mod review;
 mod routes;
 mod schedules;
@@ -72,6 +74,8 @@ pub struct Call<'a> {
     pub secrets_key: Option<String>,
     /// Where Publora's API is (`publora_url`).
     pub publora_url: String,
+    /// Where GitHub's API is (`github_url`).
+    pub github_url: String,
     /// Whether an org may turn the mocked Publora on: only on a local API, as the request's host
     /// says (`mock::allowed_at`).
     pub mocks_allowed: bool,
@@ -97,6 +101,14 @@ pub fn publora_url(env: &Env) -> String {
         .unwrap_or_else(|_| xsocial_core::publora::API.to_string())
 }
 
+/// Where GitHub's API is: the var `GITHUB_URL` (wrangler.jsonc), its real address unless the
+/// tests set their stand-in's.
+pub fn github_url(env: &Env) -> String {
+    env.var("GITHUB_URL")
+        .map(|url| url.to_string())
+        .unwrap_or_else(|_| github::API.to_string())
+}
+
 /// Answers one request. Once one that may change an org's data has (`routes::changes`), the org's
 /// desktops are told (src/object.rs), after the answer is on its way.
 #[event(fetch)]
@@ -120,6 +132,7 @@ async fn fetch(mut request: Request, env: Env, context: Context) -> Result<Respo
         ip: request.headers().get("CF-Connecting-IP")?,
         secrets_key: env.secret("SECRETS_KEY").ok().map(|key| key.to_string()),
         publora_url: publora_url(&env),
+        github_url: github_url(&env),
         mocks_allowed: mock::allowed_at(request.url()?.host_str()),
     };
     match answer(route, &mut request, &call).await {
@@ -427,14 +440,15 @@ async fn answer(
         Route::MemberSettings(org) => settings::member(org, request, call).await,
         Route::SetMemberSettings(org) => settings::set_member(org, request, call).await,
 
-        Route::Repositories(org) => github::list(org, request, call).await,
-        Route::AddRepository(org) => github::add(org, request, call).await,
+        Route::Repositories(org) => repositories::list(org, request, call).await,
+        Route::AddRepository(org) => repositories::add(org, request, call).await,
         Route::UpdateRepository { org, repository } => {
-            github::update(org, repository, request, call).await
+            repositories::update(org, repository, request, call).await
         }
         Route::RemoveRepository { org, repository } => {
-            github::remove(org, repository, request, call).await
+            repositories::remove(org, repository, request, call).await
         }
+        Route::QueryGithub(org) => github::query(org, request, call).await,
 
         Route::OrgStrategy(org) => strategy::org(org, request, call).await,
         Route::SetOrgStrategy(org) => strategy::set_org(org, request, call).await,

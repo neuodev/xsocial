@@ -1,165 +1,187 @@
-//! The org's GitHub repositories (routes.rs), which its agent reads as the source of truth on its
-//! product, with the org's GitHub token (its secret `github-token`, src/settings.rs). Any member
-//! reads the list, as their agent does; only the org's admins change it, as they set the token
-//! that reads them. Every route enters the org first (orgs.rs, `enter`): a 404 for anyone
-//! outside it. The rules are packages/core's (`github`).
+//! The agent's questions of GitHub (routes.rs): a GraphQL query, asked of GitHub's API with the
+//! org's GitHub token (its secret `github-token`, src/settings.rs), which is unsealed only here
+//! and never sent anywhere but to GitHub. Any member asks, as their agent does, through their
+//! desktop (its `query_github` tool); the org's repositories it reads are listed apart
+//! (src/repositories.rs).
 //!
 //! ```json
-//! GET    /v1/orgs/<org>/repositories       { "repositories": [ { "id": "…", "owner": "acme", … } ] }
-//! POST   /v1/orgs/<org>/repositories       { "repository": "https://github.com/acme/app",
-//!                                            "description": "The desktop app and API",
-//!                                            "context": "Features ship as PRs merged into main." }
-//! 201                                      { "id": "…", "owner": "acme", "name": "app", … }
-//! PUT    /v1/orgs/<org>/repositories/<id>  { "description": "…", "context": null }
-//! DELETE /v1/orgs/<org>/repositories/<id>
+//! POST /v1/orgs/<org>/github/graphql  { "query": "query($q: String!) { search(query: $q, …) { … } }",
+//!                                       "variables": { "q": "repo:acme/app is:pr is:merged merged:>=2026-10-19" } }
+//! 200                                 GitHub's answer, as it came: { "data": { … }, "errors": [ … ] }
 //! ```
+//!
+//! It only reads: a document defining a mutation or a subscription is refused before GitHub is
+//! asked (src/graphql.rs). What it may read is what the token may: the org's admins give it only
+//! the repositories they list (a fine-grained token, read-only, on those repositories).
+//!
+//! GitHub is at `GITHUB_URL` (wrangler.jsonc's vars): its real address, and the tests' own
+//! stand-in when they run (packages/testing/src/github.rs).
 
-use serde::{Deserialize, Serialize};
-use worker::{Request, Response};
-use xsocial_core::github::{MAX_REPOSITORIES, Repository as Named, check_text};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use wasm_bindgen::JsValue;
+use worker::{Fetch, Headers, Method, Request, RequestInit, Response};
 
 use crate::Call;
+use crate::graphql::read_only_problem;
 use crate::http::{self, Refusal, sentence};
-use crate::models::repositories::{Refused, Repository, Said};
-use crate::settings::admin;
-use crate::{orgs, random};
+use crate::models::settings::Secret;
+use crate::orgs;
+use crate::settings::{cipher, place};
 
-/// `POST /v1/orgs/<org>/repositories`: its name and what is said of it, as [`Text`] (serde
-/// can't refuse unknown fields through a flattened one).
+/// GitHub's API, where `GITHUB_URL` points unless the tests set their stand-in's.
+pub const API: &str = "https://api.github.com";
+
+/// Who asks, as GitHub requires every request to say.
+const USER_AGENT: &str = "xsocial";
+
+/// `POST /v1/orgs/<org>/github/graphql`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct NewRepository {
-    /// Its name or address, as copied from GitHub: "acme/app", "https://github.com/acme/app".
-    repository: String,
-    description: String,
+struct Question {
+    /// The GraphQL document: one or more queries, and their fragments.
+    query: String,
+    /// Its variables by name; none when left out.
     #[serde(default)]
-    context: Option<String>,
+    variables: Option<Map<String, Value>>,
+    /// Which of its queries to run, when it defines more than one.
+    #[serde(default, rename = "operationName")]
+    operation_name: Option<String>,
 }
 
-/// What is said of a repository, as added or changed (`PUT /v1/orgs/<org>/repositories/<id>`).
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Text {
-    description: String,
-    /// Blank, `null` or left out for nothing.
-    #[serde(default)]
-    context: Option<String>,
-}
-
-#[derive(Serialize)]
-struct RepositoryList {
-    repositories: Vec<Repository>,
-}
-
-/// `GET /v1/orgs/<org>/repositories`: the org's repositories, by owner and name.
-pub async fn list(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
+/// `POST /v1/orgs/<org>/github/graphql`: asks GitHub the question with the org's token, for any
+/// member, and answers what GitHub answered, `data` and `errors` as they came (a repository the
+/// token can't see is an error in `errors`, beside the rest's data). A 400 for a document that
+/// doesn't only read, or is empty or over 20,000 characters; a 409 while the org has no token;
+/// a 502 when GitHub refused (a token it doesn't take, a limit reached) or couldn't be reached.
+pub async fn query(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
-    let repositories = call.db.repositories().list(org).await?;
-    Ok(http::json(200, &RepositoryList { repositories })?)
-}
-
-/// `POST /v1/orgs/<org>/repositories`: lists a repository, for the org's admins. A 400 for a
-/// name or address that is no repository on GitHub, or a description core's `check_text`
-/// refuses; a 409 for one listed already, whatever its case, or a list already of the most.
-pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
-    let entered = orgs::enter(request, call, org).await?;
-    admin(&entered)?;
-    let NewRepository {
-        repository,
-        description,
-        context,
-    } = http::body(request).await?;
-    let named =
-        Named::parse(&repository).map_err(|problem| Refusal::bad_request(sentence(&problem)))?;
-    let text = Text {
-        description,
-        context,
-    };
-    let context = checked(&text)?;
-    let said = Said {
-        description: text.description.trim(),
-        context: context.as_deref(),
-    };
-
-    let id = random::id()?;
-    let added = call
-        .db
-        .repositories()
-        .add(org, &id, &named, &said, (&entered.user, call.now))
-        .await?;
-    match added {
-        Ok(repository) => Ok(http::json(201, &repository)?),
-        Err(Refused::Listed) => Err(Refusal::new(
-            409,
-            format!("{} is listed already.", named.full_name()),
-        )),
-        Err(Refused::Full) => Err(Refusal::new(
-            409,
-            format!("An org lists at most {MAX_REPOSITORIES} repositories; remove one first."),
-        )),
-    }
-}
-
-/// `PUT /v1/orgs/<org>/repositories/<id>`: says anew what a repository is, for the org's admins;
-/// its owner and name stay (another repository is added as one of its own). A 400 as for adding
-/// one; a 404 for no such repository.
-pub async fn update(
-    org: &str,
-    id: &str,
-    request: &mut Request,
-    call: &Call<'_>,
-) -> Result<Response, Refusal> {
-    let entered = orgs::enter(request, call, org).await?;
-    admin(&entered)?;
-    let body: Text = http::body(request).await?;
-    let context = checked(&body)?;
-    let said = Said {
-        description: body.description.trim(),
-        context: context.as_deref(),
-    };
-
-    let updated = call
-        .db
-        .repositories()
-        .update(org, id, &said, call.now)
-        .await?
-        .ok_or_else(Refusal::not_found)?;
-    Ok(http::json(200, &updated)?)
-}
-
-/// `DELETE /v1/orgs/<org>/repositories/<id>`: takes a repository off the list, for the org's
-/// admins; a 404 for no such repository.
-pub async fn remove(
-    org: &str,
-    id: &str,
-    request: &mut Request,
-    call: &Call<'_>,
-) -> Result<Response, Refusal> {
-    let entered = orgs::enter(request, call, org).await?;
-    admin(&entered)?;
-    if !call.db.repositories().remove(org, id).await? {
-        return Err(Refusal::not_found());
-    }
-    Ok(http::done()?)
-}
-
-/// The context as kept (trimmed, `None` when blank), or a 400 saying why what is said of the
-/// repository won't do (packages/core, `github::check_text`).
-///
-/// | description | context        | result               |
-/// | ----------- | -------------- | -------------------- |
-/// | `"The app"` | `Some(" x ")`  | `Ok(Some("x"))`      |
-/// | `"The app"` | `Some("  ")`   | `Ok(None)`           |
-/// | `"  "`      | any            | a 400                |
-fn checked(text: &Text) -> Result<Option<String>, Refusal> {
-    if let Some(problem) = check_text(&text.description, text.context.as_deref()) {
+    let question: Question = http::body(request).await?;
+    if let Some(problem) = read_only_problem(&question.query) {
         return Err(Refusal::bad_request(sentence(&problem)));
     }
-    let context = text
-        .context
-        .as_deref()
-        .map(str::trim)
-        .filter(|context| !context.is_empty())
-        .map(str::to_string);
-    Ok(context)
+    let token = token(call, org).await?;
+
+    let body = json!({
+        "query": question.query,
+        "variables": question.variables.unwrap_or_default(),
+        "operationName": question.operation_name,
+    });
+    let (status, text) = post(&call.github_url, &token, &body).await?;
+    if !(200..300).contains(&status) {
+        return Err(Refusal::new(502, refused(status, &text)));
+    }
+    let answer: Value = serde_json::from_str(&text)
+        .map_err(|_| Refusal::new(502, "GitHub answered something that isn't JSON."))?;
+    Ok(http::json(200, &answer)?)
+}
+
+/// The org's GitHub token, unsealed; a 409 while an admin hasn't set one.
+async fn token(call: &Call<'_>, org: &str) -> Result<String, Refusal> {
+    let sealed = call
+        .db
+        .settings()
+        .secret(org, Secret::GithubToken)
+        .await?
+        .ok_or_else(|| {
+            Refusal::new(
+                409,
+                "The org has no GitHub token yet: an admin adds one in Settings, under GitHub.",
+            )
+        })?;
+    cipher(call)?
+        .open(&sealed.sealed, &place(org, Secret::GithubToken))
+        .map_err(Refusal::internal)
+}
+
+/// Posts `body` to GitHub's GraphQL endpoint at `url` with `token`; its status and body as text,
+/// whatever the status. A 502 when GitHub couldn't be reached at all.
+async fn post(url: &str, token: &str, body: &Value) -> Result<(u16, String), Refusal> {
+    let headers = Headers::new();
+    headers.set("Authorization", &format!("Bearer {token}"))?;
+    headers.set("User-Agent", USER_AGENT)?;
+    headers.set("Content-Type", "application/json")?;
+    let mut init = RequestInit::new();
+    init.with_method(Method::Post)
+        .with_headers(headers)
+        .with_body(Some(JsValue::from_str(&body.to_string())));
+    let request = Request::new_with_init(&format!("{url}/graphql"), &init)?;
+    let mut response = Fetch::Request(request)
+        .send()
+        .await
+        .map_err(|error| Refusal::new(502, format!("GitHub couldn't be reached: {error}.")))?;
+    let text = response.text().await?;
+    Ok((response.status_code(), text))
+}
+
+/// What a refusal from GitHub, with `status` and `body`, says to whoever asked: GitHub's own
+/// message (`{ "message": "Bad credentials" }`), and what to do about the token when it is the
+/// token's fault.
+///
+/// | status | body                                   | says                                               |
+/// | ------ | -------------------------------------- | -------------------------------------------------- |
+/// | 401    | `{"message": "Bad credentials"}`       | "GitHub refused the org's token (Bad credentials): an admin sets a working one in Settings, under GitHub." |
+/// | 403    | `{"message": "API rate limit exceeded…"}` | "GitHub refused (403): API rate limit exceeded…" |
+/// | 502    | `<html>…`                              | "GitHub refused (502)."                            |
+fn refused(status: u16, body: &str) -> String {
+    #[derive(Deserialize)]
+    struct Said {
+        message: String,
+    }
+    let message = serde_json::from_str::<Said>(body)
+        .ok()
+        .map(|said| said.message.trim().trim_end_matches('.').to_string())
+        .filter(|message| !message.is_empty());
+    match (status, message) {
+        (401, message) => format!(
+            "GitHub refused the org's token ({}): an admin sets a working one in Settings, under \
+             GitHub.",
+            message.as_deref().unwrap_or("401")
+        ),
+        (status, Some(message)) => format!("GitHub refused ({status}): {message}."),
+        (status, None) => format!("GitHub refused ({status})."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_why_github_refused_and_what_to_do_about_a_token() {
+        assert_eq!(
+            refused(
+                401,
+                r#"{"message": "Bad credentials", "documentation_url": "…"}"#
+            ),
+            "GitHub refused the org's token (Bad credentials): an admin sets a working one in \
+             Settings, under GitHub."
+        );
+        assert_eq!(
+            refused(403, r#"{"message": "API rate limit exceeded for user."}"#),
+            "GitHub refused (403): API rate limit exceeded for user."
+        );
+        assert_eq!(
+            refused(502, "<html>Bad gateway</html>"),
+            "GitHub refused (502)."
+        );
+        assert_eq!(refused(500, r#"{"message": " "}"#), "GitHub refused (500).");
+    }
+
+    #[test]
+    fn reads_a_question_with_or_without_its_variables() {
+        let read = |body: Value| serde_json::from_value::<Question>(body);
+
+        let bare = read(json!({ "query": "{ viewer { login } }" })).unwrap();
+        assert_eq!(bare.variables, None);
+        let full = read(json!({
+            "query": "query Q($n: Int) { a(first: $n) }",
+            "variables": { "n": 3 },
+            "operationName": "Q",
+        }))
+        .unwrap();
+        assert_eq!(full.variables.unwrap()["n"], 3);
+        assert_eq!(full.operation_name.as_deref(), Some("Q"));
+        assert!(read(json!({ "query": "{ a }", "token": "x" })).is_err());
+    }
 }
