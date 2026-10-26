@@ -8,6 +8,7 @@ import {
 	ChatSchema,
 	ChatViewSchema,
 	ContentTagSchema,
+	type Engage,
 	EngagementSchema,
 	FindingSchema,
 	historySchema,
@@ -25,7 +26,6 @@ import {
 	ProposalPageSchema,
 	ProposalSchema,
 	type ProposalStatus,
-	type Reaction,
 	type ReferableKind,
 	ReferencePageSchema,
 	type RefKind,
@@ -95,13 +95,9 @@ export {
 	type Target,
 } from "@xsocial/common";
 
-// The engagement the user chose for an activity, for the app to send through Publora: the
-// reaction to give the post (null for none) and whether to repost it, a post only, and the
-// comment or reply (null for none). Mirrors `Engage` in src-tauri/src/state.rs:
-//
-//   { reaction: "celebrate", repost: false, comment: "Congrats, Jane!" }
-//   { reaction: null, repost: false, comment: "Thank you!" }
-export type Engage = { reaction: Reaction | null; repost: boolean; comment: string | null };
+// The engagement the user chose for an activity, as schedule_engagement takes it: shared with
+// the extension's composer (@xsocial/common, engage.ts).
+export type { Engage };
 
 export const RUN_STATUSES = ["running", "succeeded", "partial", "failed"] as const;
 // Past runs scraped reactions too, so a run's scrapes can still name that source.

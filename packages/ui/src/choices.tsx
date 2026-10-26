@@ -1,7 +1,8 @@
-import type { Choice as ChoiceData } from "@/api";
+import type { Choice as ChoiceData } from "@xsocial/common";
 
 // Claude's three choices as one radio group: the selected one is loaded into the editor below.
 // Each shows its text, Claude's one-line reason for it and, on Claude's pick, a "MY PICK" badge.
+// The desktop window's composer and the extension's card alike.
 export function Choices({
 	group,
 	choices,

@@ -1,9 +1,8 @@
-import { Skeleton } from "@xsocial/ui";
+import { ChoiceList, Skeleton } from "@xsocial/ui";
 
 import { type Activity, api, type Proposal } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { ActivityBody } from "@/components/feed/activity";
-import { ChoiceList } from "@/components/proposals/choices";
 import { useCommand } from "@/hooks/command";
 
 // Where writing a proposal stands, said once above its choices.

@@ -7,6 +7,7 @@ import {
 	ChatSchema,
 	type ChatView,
 	ChatViewSchema,
+	type Engage,
 	type Importance,
 	type Message,
 	type MessageImage,
@@ -287,6 +288,14 @@ export type Desktop = {
 	wakeActivity: (activityId: string) => Promise<ActivityCard>;
 	// Settles an activity, taking it off the review: the user engaged with it, or chose not to.
 	settleActivity: (activityId: string) => Promise<ActivityCard>;
+	// Schedules the engagement the user composed for an activity in the paced queue, or, `now`,
+	// sends it at once; refused, saying why, while scheduling is off (the window's Settings), or
+	// for nothing to send. The activity as it then stands, with its new schedules.
+	scheduleEngagement: (request: {
+		activityId: string;
+		engage: Engage;
+		now: boolean;
+	}) => Promise<ActivityCard>;
 	// A page of the activities archived out of the review (To review's Archived tab), from the
 	// activity `cursor` on (the previous page's `next`, null for the first).
 	archived: (cursor: string | null) => Promise<CardPage>;
@@ -449,6 +458,8 @@ export function connect(): Desktop {
 			ActivityCardSchema.parse(await call("wake_activity", { activityId })),
 		settleActivity: async (activityId) =>
 			ActivityCardSchema.parse(await call("settle_activity", { activityId })),
+		scheduleEngagement: async (request) =>
+			ActivityCardSchema.parse(await call("schedule_engagement", request)),
 		archived: async (cursor) =>
 			CardPageSchema.parse(await call("list_archived", { cursor, limit: REVIEW_PAGE })),
 		archiveActivity: async (activityId) =>

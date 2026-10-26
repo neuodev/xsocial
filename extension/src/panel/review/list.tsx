@@ -4,7 +4,14 @@ import { useState } from "react";
 
 import { Outdated, Unreachable } from "@/panel/profile";
 import { Card } from "@/panel/review/card";
-import { type Acts, type Shelf, type Tab, useGate, useReview } from "@/panel/review/load";
+import {
+	type Acts,
+	type Schedule,
+	type Shelf,
+	type Tab,
+	useGate,
+	useReview,
+} from "@/panel/review/load";
 
 // The To review view: the leads' new posts and comments Xsocial has written its suggestion for,
 // the most important first, then newest, one card each, for the user to engage with by hand on
@@ -32,7 +39,7 @@ const ALL: Tab = { importance: null, shelf: null };
 // to reach them.
 function Open() {
 	const [tab, setTab] = useState<Tab>(ALL);
-	const { cards, more, counts, acts } = useReview(tab);
+	const { cards, more, counts, acts, schedule } = useReview(tab);
 	if (nothingAnywhere(counts)) return <Empty />;
 	return (
 		<div className="flex flex-col gap-4">
@@ -55,7 +62,7 @@ function Open() {
 					},
 				]}
 			/>
-			<Cards cards={cards} tab={tab} acts={acts} onMore={more} />
+			<Cards cards={cards} tab={tab} acts={acts} schedule={schedule} onMore={more} />
 		</div>
 	);
 }
@@ -84,25 +91,27 @@ type CardsProps = {
 	cards: Loaded<Pages<ActivityCard>>;
 	tab: Tab;
 	acts: Acts;
+	schedule: Schedule;
 	onMore: (from: string) => void;
 };
 
 // The cards of the tab open, then the next page's skeleton while there is one; a line when none
 // is in it.
-function Cards({ cards, tab, acts, onMore }: CardsProps) {
+function Cards({ cards, ...rest }: CardsProps) {
 	if (cards.state === "loading") return <CardsSkeleton />;
 	if (cards.state === "failed") {
 		return (
 			<p className="py-8 text-center text-body-md text-mute">Couldn't load what is to review.</p>
 		);
 	}
-	return <Shown pages={cards.data} tab={tab} acts={acts} onMore={onMore} />;
+	return <Shown pages={cards.data} {...rest} />;
 }
 
 function Shown({
 	pages,
 	tab,
 	acts,
+	schedule,
 	onMore,
 }: Omit<CardsProps, "cards"> & { pages: Pages<ActivityCard> }) {
 	if (pages.items.length === 0) return <Nothing tab={tab} />;
@@ -110,7 +119,13 @@ function Shown({
 		<div className="flex flex-col gap-4">
 			<ul className="flex flex-col gap-4">
 				{pages.items.map((card) => (
-					<Card key={card.activity.id} card={card} shelf={tab.shelf} acts={acts} />
+					<Card
+						key={card.activity.id}
+						card={card}
+						shelf={tab.shelf}
+						acts={acts}
+						schedule={schedule}
+					/>
 				))}
 			</ul>
 			<More next={pages.next} onMore={onMore}>

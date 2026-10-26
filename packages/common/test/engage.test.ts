@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { Proposal } from "@/api";
-import { type Draft, engageOf, isEmpty, suggested } from "@/components/feed/engage";
+import type { Proposal } from "@/app/proposals";
+import { type Draft, engageOf, isEmpty, suggested } from "@/engage";
 
 // A post Xsocial suggests reacting to with Insightful and commenting on, its pick "Agreed.".
 const post: Proposal = {
@@ -37,6 +37,16 @@ describe("suggested", () => {
 		const reply: Proposal = { ...post, kind: "reply", suggestion: null };
 		expect(suggested(reply)).toEqual({ reaction: null, repost: false, comment: "Agreed." });
 	});
+
+	it("starts a post written before suggestions from its pick alone", () => {
+		const older: Proposal = { ...post, suggestion: null };
+		expect(suggested(older)).toEqual({ reaction: null, repost: false, comment: "Agreed." });
+	});
+
+	it("starts with no comment when Xsocial picked none", () => {
+		const unpicked: Proposal = { ...post, kind: "reply", choices: [] };
+		expect(suggested(unpicked)).toEqual({ reaction: null, repost: false, comment: "" });
+	});
 });
 
 describe("engageOf and isEmpty", () => {
@@ -44,6 +54,11 @@ describe("engageOf and isEmpty", () => {
 		const draft: Draft = { reaction: "like", repost: false, comment: "  " };
 		expect(engageOf(draft)).toEqual({ reaction: "like", repost: false, comment: null });
 		expect(isEmpty(draft)).toBe(false);
+	});
+
+	it("sends the comment as written", () => {
+		const draft: Draft = { reaction: null, repost: false, comment: "Thanks!" };
+		expect(engageOf(draft)).toEqual({ reaction: null, repost: false, comment: "Thanks!" });
 	});
 
 	it("is empty with no reaction, no repost and no words", () => {

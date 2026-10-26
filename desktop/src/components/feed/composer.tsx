@@ -1,26 +1,18 @@
+import { type Draft, engageOf, isEmpty, suggested } from "@xsocial/common";
 import {
 	AgentIcon,
 	Button,
+	Choices,
 	IconButton,
-	REACTION_LOOKS,
+	ReactionPicker,
 	revisionDraft,
 	Tooltip,
 	useAgent,
 } from "@xsocial/ui";
-import { CalendarClock, Repeat2, Send } from "lucide-react";
+import { CalendarClock, Send } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
-import {
-	type Activity,
-	api,
-	attempt,
-	type Choice,
-	type Proposal,
-	REACTIONS,
-	type Reaction,
-} from "@/api";
-import { type Draft, engageOf, isEmpty, suggested } from "@/components/feed/engage";
-import { Choices } from "@/components/proposals/choices";
+import { type Activity, api, attempt, type Choice, type Proposal } from "@/api";
 import { Suggestion } from "@/components/proposals/suggestion";
 import { leadLabel } from "@/format";
 
@@ -36,7 +28,8 @@ const ICON = "size-4";
 //   [▣ Schedule] [➤ Post now] [✦ Revise with Xsocial]                 [more]
 //
 // Nothing is written on the proposal: it stays what Xsocial proposed, and what goes out is a
-// schedule of its own (Schedules). The composer starts from the suggestion (engage.ts). `more`
+// schedule of its own (Schedules). The composer starts from the suggestion (@xsocial/common's
+// engage.ts, which the extension's card shares). `more`
 // ends the buttons' line, at its far side: the review puts Settle there. `pinned` keeps the
 // buttons' line at the foot of what scrolls (the inbox's activity open), so it is always at hand.
 export function Composer({
@@ -73,8 +66,8 @@ export function Composer({
 	);
 }
 
-// The reaction to give the post, one of six or none (pressing the chosen one drops it), and the
-// repost, on or off. A post only: a lead's comment only gets a reply.
+// The reaction to give the post, and the repost (@xsocial/ui's `ReactionPicker`). A post only:
+// a lead's comment only gets a reply.
 function OnThePost({
 	proposal,
 	draft,
@@ -85,52 +78,12 @@ function OnThePost({
 	onDraft: (draft: Draft) => void;
 }) {
 	if (proposal.kind !== "comment") return null;
-	function react(reaction: Reaction) {
-		onDraft({ ...draft, reaction: draft.reaction === reaction ? null : reaction });
-	}
 	return (
-		<div className="flex flex-wrap items-center gap-2">
-			<fieldset className="flex rounded-full border border-hairline">
-				<legend className="sr-only">Reaction</legend>
-				{REACTIONS.map((reaction) => (
-					<ReactionOption
-						key={reaction}
-						reaction={reaction}
-						chosen={draft.reaction === reaction}
-						onPick={react}
-					/>
-				))}
-			</fieldset>
-			<IconButton
-				label={draft.repost ? "Reposts it" : "Repost too"}
-				hint="Reposts the post to your network, with no text of your own. Press to switch."
-				icon={<Repeat2 className={ICON} aria-hidden="true" />}
-				tone={draft.repost ? "accent" : "outline"}
-				aria-pressed={draft.repost}
-				onClick={() => onDraft({ ...draft, repost: !draft.repost })}
-			/>
-		</div>
-	);
-}
-
-function ReactionOption({
-	reaction,
-	chosen,
-	onPick,
-}: {
-	reaction: Reaction;
-	chosen: boolean;
-	onPick: (reaction: Reaction) => void;
-}) {
-	const { label, Icon } = REACTION_LOOKS[reaction];
-	return (
-		<IconButton
-			label={chosen ? `Reacts with ${label}` : label}
-			hint={chosen ? "Press again to send no reaction." : undefined}
-			icon={<Icon className={ICON} aria-hidden="true" />}
-			tone={chosen ? "accent" : "ghost"}
-			aria-pressed={chosen}
-			onClick={() => onPick(reaction)}
+		<ReactionPicker
+			reaction={draft.reaction}
+			repost={draft.repost}
+			onReaction={(reaction) => onDraft({ ...draft, reaction })}
+			onRepost={(repost) => onDraft({ ...draft, repost })}
 		/>
 	);
 }

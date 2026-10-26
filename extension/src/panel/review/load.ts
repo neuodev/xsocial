@@ -1,4 +1,10 @@
-import { type ActivityCard, type Importance, safeAsync, type ToReview } from "@xsocial/common";
+import {
+	type ActivityCard,
+	type Engage,
+	type Importance,
+	safeAsync,
+	type ToReview,
+} from "@xsocial/common";
 import { toast, usePages } from "@xsocial/ui";
 import { useCallback, useEffect, useState } from "react";
 
@@ -105,8 +111,28 @@ export function useReview(tab: Tab) {
 		remove: act((id) => desktop().deleteActivity(id)),
 	};
 
-	return { cards, more, counts, acts };
+	// Schedules what the user composed for an activity (or sends it, `now`), then reads the list
+	// again, its card showing the schedules.
+	const schedule: Schedule = useCallback(
+		async (request) => {
+			const answer = await safeAsync(() => desktop().scheduleEngagement(request));
+			reload();
+			if (answer.errored()) return answer.error().message;
+			return null;
+		},
+		[reload],
+	);
+
+	return { cards, more, counts, acts, schedule };
 }
+
+// Schedules the engagement composed for an activity, in the queue or at once (`now`); resolves
+// with why it could not (scheduling off, nothing to send), or null once it did.
+export type Schedule = (request: {
+	activityId: string;
+	engage: Engage;
+	now: boolean;
+}) => Promise<string | null>;
 
 // A page of the tab open: the snoozed or archived activities, or those waiting at its level.
 function pageOf(tab: Tab, from: string | null) {

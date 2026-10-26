@@ -5,7 +5,6 @@ import {
 	type Engagement,
 	type EngagementSource,
 	postUrl,
-	type Reaction,
 	type Response,
 	type Schedule,
 } from "@xsocial/common";
@@ -26,7 +25,6 @@ import {
 	ArchiveRestore,
 	ArrowRight,
 	Check,
-	Copy,
 	MessageSquare,
 	Repeat2,
 	Trash2,
@@ -34,9 +32,9 @@ import {
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
-import type { Act, Acts, Shelf } from "@/panel/review/load";
+import { Compose, CopyButton } from "@/panel/review/compose";
+import type { Act, Acts, Schedule as ScheduleIt, Shelf } from "@/panel/review/load";
 import { Responses } from "@/panel/review/responses";
-import { type Step, steps } from "@/panel/review/steps";
 
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
@@ -44,15 +42,14 @@ const when = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle
 export const TO_POST = "Go to the post";
 export const IN_THIS_TAB = "Opens it in this tab, beside the panel.";
 
-// How long "Copied" shows on a copy button after it was pressed.
-const COPIED_FOR = 2000;
-
 type CardProps = {
 	card: ActivityCard;
 	// The shelf it is listed on, null for To review itself: under Snoozed, Back to To review
 	// takes Snooze's place; under Archived, Unarchive and Delete take the place of the rest.
 	shelf: Shelf | null;
 	acts: Acts;
+	// Schedules what the user composed under "Xsocial suggests" (compose.tsx).
+	schedule: ScheduleIt;
 };
 
 // One activity to review, as a to-do for the user on LinkedIn, read top to bottom:
@@ -61,15 +58,15 @@ type CardProps = {
 //   [High] [Funding]: how much it matters and its tags, when it has any
 //   what it is about, in a line or two, then "Show post", which folds out the post (or the
 //   comment, under the post it is on); the post itself when Xsocial wrote no such line (`Gist`)
-//   ─ why Xsocial suggests what it does, then the steps: react, repost, comment or reply, each
-//     comment to copy, each step checked once done
+//   ─ Xsocial suggests: why, then what to send, to change and schedule: the reaction and
+//     repost, one of its comments (or replies) to edit, Schedule, Post now and Copy (compose.tsx)
 //   ─ Scheduled: what the app will send for it
 //   ─ Done on LinkedIn: what was done, by whom
 //
 // The icons open the agent on a new chat about the proposal, to revise it together (as the
 // desktop window's "Revise with Xsocial" does), open the post in the tab beside the panel, then
 // act on the activity as its shelf allows (`Actions`): archive, snooze and settle it.
-export function Card({ card, shelf, acts }: CardProps) {
+export function Card({ card, shelf, acts, schedule }: CardProps) {
 	const { activity } = card;
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
@@ -96,7 +93,7 @@ export function Card({ card, shelf, acts }: CardProps) {
 			</div>
 			<Labels importance={activity.importance} tags={activity.tags} />
 			<Gist activity={activity} />
-			<Suggested card={card} />
+			<Suggested card={card} schedule={schedule} />
 			<Scheduled schedules={card.schedules} />
 			<Engaged engagements={card.engagements} responses={card.responses} />
 			<Failure error={error} />
@@ -386,87 +383,19 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 	);
 }
 
-// What Xsocial suggests, and why, as steps; nothing while it proposed nothing.
-function Suggested({ card }: { card: ActivityCard }) {
-	const todo = steps(card);
-	if (todo.length === 0) return null;
+// What Xsocial suggests, to compose what goes out and schedule it (compose.tsx); nothing while
+// it proposed nothing.
+function Suggested({ card, schedule }: { card: ActivityCard; schedule: ScheduleIt }) {
+	if (card.proposal === null) return null;
 	return (
 		<Section title="Xsocial suggests">
-			<Reason reason={card.proposal?.suggestion?.reason} />
-			<ol className="flex flex-col gap-3">
-				{todo.map((step) => (
-					<StepItem key={step.kind} step={step} />
-				))}
-			</ol>
+			<Compose card={card} schedule={schedule} />
 		</Section>
 	);
 }
 
-// Why Xsocial suggests what it does, in a line.
-function Reason({ reason }: { reason: string | undefined }) {
-	if (!reason) return null;
-	return (
-		<p dir="auto" className="text-body-sm text-mute">
-			{reason}
-		</p>
-	);
-}
-
-function StepItem({ step }: { step: Step }) {
-	if (step.kind === "react") return <ReactStep reaction={step.reaction} done={step.done} />;
-	if (step.kind === "repost") return <RepostStep done={step.done} />;
-	return <CommentStep kind={step.kind} choices={step.choices} done={step.done} />;
-}
-
-function ReactStep({ reaction, done }: { reaction: Reaction; done: boolean }) {
-	const { label, Icon } = REACTION_LOOKS[reaction];
-	return (
-		<li className="flex items-center gap-2 text-label-sm text-ink">
-			<Icon className="size-4 text-link" aria-hidden="true" />
-			React with {label}
-			<DoneMark done={done} />
-		</li>
-	);
-}
-
-function RepostStep({ done }: { done: boolean }) {
-	return (
-		<li className="flex items-center gap-2 text-label-sm text-ink">
-			<Repeat2 className="size-4 text-link" aria-hidden="true" />
-			Repost it
-			<DoneMark done={done} />
-		</li>
-	);
-}
-
-// The comment to write, or the reply: Claude's choices, each to copy and paste on LinkedIn.
-function CommentStep({
-	kind,
-	choices,
-	done,
-}: {
-	kind: "comment" | "reply";
-	choices: Choice[];
-	done: boolean;
-}) {
-	const title = kind === "comment" ? "Comment with one of these" : "Reply with one of these";
-	return (
-		<li className="flex flex-col gap-2">
-			<p className="flex items-center gap-2 text-label-sm text-ink">
-				<MessageSquare className="size-4 text-link" aria-hidden="true" />
-				{title}
-				<DoneMark done={done} />
-			</p>
-			<ul className="flex flex-col gap-2">
-				{choices.map((choice) => (
-					<ChoiceItem key={choice.id} choice={choice} />
-				))}
-			</ul>
-		</li>
-	);
-}
-
-// One of Claude's comments, its reason under it, and a button to copy it.
+// One of Claude's comments, its reason under it, and a button to copy it: the agent's proposal
+// card (agent/proposal.tsx) lists them so, to read rather than compose.
 export function ChoiceItem({ choice }: { choice: Choice }) {
 	return (
 		<li className="flex items-start gap-2 rounded-sm border border-hairline p-3">
@@ -489,40 +418,6 @@ function Pick({ pick }: { pick: boolean }) {
 	return (
 		<span className="shrink-0 rounded-full bg-link-soft px-2 font-mono text-eyebrow text-link-deep uppercase">
 			My pick
-		</span>
-	);
-}
-
-// Copies a comment to paste on LinkedIn; a check for a moment once it is copied.
-function CopyButton({ text }: { text: string }) {
-	const [copied, setCopied] = useState(false);
-	async function copy() {
-		await navigator.clipboard.writeText(text);
-		setCopied(true);
-		setTimeout(() => setCopied(false), COPIED_FOR);
-	}
-	return (
-		<IconButton
-			label={copied ? "Copied" : "Copy"}
-			icon={<CopyIcon copied={copied} />}
-			tone="outline"
-			onClick={copy}
-		/>
-	);
-}
-
-function CopyIcon({ copied }: { copied: boolean }) {
-	if (copied) return <Check className="size-4" aria-hidden="true" />;
-	return <Copy className="size-4" aria-hidden="true" />;
-}
-
-// A check after a step an engagement shows done.
-function DoneMark({ done }: { done: boolean }) {
-	if (!done) return null;
-	return (
-		<span className="flex items-center gap-1 text-body-sm text-link">
-			<Check className="size-4" aria-hidden="true" />
-			Done
 		</span>
 	);
 }

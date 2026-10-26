@@ -1,4 +1,4 @@
-import { IconButton, Skeleton } from "@xsocial/ui";
+import { ChoiceList, IconButton, Skeleton } from "@xsocial/ui";
 import { RotateCcw } from "lucide-react";
 
 import {
@@ -11,7 +11,6 @@ import {
 import { ActivityBody } from "@/components/feed/activity";
 import { Composer } from "@/components/feed/composer";
 import { Settle } from "@/components/feed/settle";
-import { ChoiceList } from "@/components/proposals/choices";
 import { Transcript } from "@/components/proposals/transcript";
 
 // One proposal: the lead's post or comment it answers, as the feed shows it, then where writing
