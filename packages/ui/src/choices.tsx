@@ -1,33 +1,24 @@
 import type { Choice as ChoiceData } from "@xsocial/common";
 
-// Claude's three choices as one radio group: the selected one is loaded into the editor below.
-// The desktop window's composer and the extension's card alike, by `look`:
-//
-// | look    | each choice                                                   | in            |
-// | ------- | ------------------------------------------------------------- | ------------- |
-// | `cards` | a bordered box: its text, its reason, "MY PICK" on the pick    | the window    |
-// | `rows`  | a quiet row, Linear-style: its text, "PICK" at its end; the   | the extension |
-// |         | reason under the selected one only                            | card          |
+// Claude's three choices as one radio group, quiet rows, Linear-style: the selected one is
+// loaded into the editor below. The desktop window's composer and the extension's card alike.
 export function Choices({
 	group,
 	choices,
 	selected,
 	onSelect,
-	look = "cards",
 }: {
 	// Names the radio group, so each proposal's choices are their own group: its id.
 	group: string;
 	choices: ChoiceData[];
 	selected: ChoiceData;
 	onSelect: (choice: ChoiceData) => void;
-	look?: "cards" | "rows";
 }) {
-	const Drawn = LOOKS[look];
 	return (
-		<fieldset className={GAPS[look]}>
+		<fieldset className="flex flex-col gap-0.5">
 			<legend className="sr-only">Suggested choices</legend>
 			{choices.map((choice) => (
-				<Drawn
+				<Row
 					key={choice.id}
 					group={group}
 					choice={choice}
@@ -93,30 +84,6 @@ function PickTag({ pick }: { pick: boolean }) {
 	if (!pick) return null;
 	return <span className="mt-0.5 shrink-0 font-mono text-eyebrow text-link uppercase">Pick</span>;
 }
-
-// A choice as a bordered box: a selected one takes the ink border, the others the hairline, as
-// DESIGN.md's inputs do.
-function Box({ group, choice, selected, onSelect }: ChoiceProps) {
-	const border = selected ? "border-ink" : "border-hairline hover:bg-hairline-soft";
-	return (
-		<label
-			className={`flex cursor-pointer gap-3 rounded-sm border p-3 transition-colors ${border}`}
-		>
-			<input
-				type="radio"
-				name={group}
-				checked={selected}
-				onChange={() => onSelect(choice)}
-				className="mt-1 accent-primary"
-			/>
-			<ChoiceText choice={choice} />
-		</label>
-	);
-}
-
-// What draws a choice, and the space between them, by look.
-const LOOKS = { cards: Box, rows: Row };
-const GAPS = { cards: "flex flex-col gap-2", rows: "flex flex-col gap-0.5" };
 
 // Claude's choices to read, not pick: on a proposal already decided, such as a declined one, so
 // what was turned down can still be seen.

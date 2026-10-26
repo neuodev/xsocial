@@ -135,7 +135,6 @@ function OnThePost({
 			repost={draft.repost}
 			onReaction={(reaction) => onDraft({ ...draft, reaction })}
 			onRepost={(repost) => onDraft({ ...draft, repost })}
-			look="bare"
 		/>
 	);
 }
@@ -153,13 +152,7 @@ function Picks({
 }) {
 	if (selected === undefined) return null;
 	return (
-		<Choices
-			group={proposal.id}
-			choices={proposal.choices}
-			selected={selected}
-			onSelect={onPick}
-			look="rows"
-		/>
+		<Choices group={proposal.id} choices={proposal.choices} selected={selected} onSelect={onPick} />
 	);
 }
 
