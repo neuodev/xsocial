@@ -149,6 +149,33 @@ function keyOf(tab: Tab): string {
 	return tab.importance;
 }
 
+// How many activities wait for review, for the "To review" tab in the panel's header: null
+// until known, and while the app can't be asked or does not work with this extension (the view
+// itself says why, so the header stays quiet), or when none waits, so the tab reads "To review"
+// alone. Read when the panel opens and again on each change (onChanged).
+//
+//   3 waiting → 3;  none waiting → null;  app closed → null
+export function useWaiting(): number | null {
+	const [waiting, setWaiting] = useState<number | null>(null);
+	const read = useCallback(async () => {
+		if (await blocked()) return setWaiting(null);
+		const counts = await safeAsync(() => desktop().countToReview());
+		if (counts.errored()) return setWaiting(null);
+		setWaiting(waitingOf(counts.unwrap()));
+	}, []);
+	useEffect(() => {
+		read();
+		return onChanged(read);
+	}, [read]);
+	return waiting;
+}
+
+// The count the header shows: how many wait, none at all as null.
+function waitingOf(counts: ToReview): number | null {
+	if (counts.total === 0) return null;
+	return counts.total;
+}
+
 // How many activities wait for review, in all and at each level: null until the app first
 // answers, and kept as they were when a later read fails (its toast says why).
 function useCounts(): [ToReview | null, () => void] {

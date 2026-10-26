@@ -20,6 +20,7 @@ import { Apollo } from "@/panel/apollo";
 import { Notifications } from "@/panel/notifications";
 import { Profile } from "@/panel/profile";
 import { Review } from "@/panel/review/list";
+import { useWaiting } from "@/panel/review/load";
 import { Search } from "@/panel/search";
 import { Settings } from "@/panel/settings";
 import { useActiveTab } from "@/panel/tab";
@@ -39,7 +40,9 @@ const TABS: { view: View; label: string }[] = [
 // The side panel: the Xsocial header, then the view picked. The header is one thin bar,
 // Linear-style: the mark, "Dev" in the dev copy, the views as small chips, the gear at its end.
 //
-//   ✕social  Dev   [This page]  To review                                    ⚙
+//   ✕social  Dev   [This page]  To review 3                                  ⚙
+//
+// "To review" counts what waits for review (`useWaiting`), nothing when none does.
 //
 // It opens on the page beside it, as it always did; the gear opens the settings and closes them
 // again. The Xsocial agent is
@@ -51,6 +54,7 @@ export function App() {
 	const [view, setView] = useState<View>("page");
 	const [agent, setAgent] = useState<AgentState>(CLOSED);
 	const ask = useAsk(setAgent);
+	const waiting = useWaiting();
 	return (
 		<AgentContext.Provider value={ask}>
 			<div className="flex min-h-screen flex-col">
@@ -62,6 +66,7 @@ export function App() {
 							<Chip
 								key={tab.view}
 								label={tab.label}
+								count={countOf(tab.view, waiting)}
 								active={tab.view === view}
 								onClick={() => setView(tab.view)}
 							/>
@@ -85,6 +90,12 @@ export function App() {
 			</div>
 		</AgentContext.Provider>
 	);
+}
+
+// A view tab's count: what waits for review on "To review"; none on the others.
+function countOf(view: View, waiting: number | null): number | null {
+	if (view === "review") return waiting;
+	return null;
 }
 
 function Body({ view, closeSettings }: { view: View; closeSettings: () => void }) {
