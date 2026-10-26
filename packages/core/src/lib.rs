@@ -13,6 +13,7 @@ pub mod activities;
 pub mod assets;
 pub mod changes;
 pub mod channels;
+pub mod comments;
 pub mod engagements;
 pub mod github;
 pub mod given;

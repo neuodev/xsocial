@@ -6,7 +6,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use xsocial_core::ideas::{ContentTag, Idea, IdeaGroup, IdeaPage};
+use xsocial_core::ideas::{ContentTag, Idea, IdeaComment, IdeaCommentPage, IdeaGroup, IdeaPage};
 
 use crate::cloud::segment;
 use crate::remote::{Remote, query};
@@ -124,6 +124,60 @@ impl Remote {
     /// Removes the idea `id`; whether there was one.
     pub async fn remove_idea(&self, id: &str) -> Result<bool, Error> {
         self.removed(&format!("/ideas/{}", segment(id))).await
+    }
+
+    /// Up to `limit` of the threads on the idea `id`, oldest first, each comment opening one with
+    /// its replies, from the thread opened by `from` on (the previous page's `next`); `None` when
+    /// there is no such idea.
+    pub async fn idea_comments(
+        &self,
+        id: &str,
+        from: Option<&str>,
+        limit: u32,
+    ) -> Result<Option<IdeaCommentPage>, Error> {
+        let path = format!("/ideas/{}/comments", segment(id));
+        self.maybe(&query(
+            &path,
+            &[
+                ("from", from.map(str::to_string)),
+                ("limit", Some(limit.to_string())),
+            ],
+        ))
+        .await
+    }
+
+    /// Writes `body` (markdown) on the idea `id`, as the member: opening a thread, or in reply to
+    /// the comment `reply_to`, one opening a thread on it.
+    pub async fn comment_on_idea(
+        &self,
+        id: &str,
+        body: &str,
+        reply_to: Option<&str>,
+    ) -> Result<IdeaComment, Error> {
+        let path = format!("/ideas/{}/comments", segment(id));
+        self.post(&path, json!({ "body": body, "replyTo": reply_to }))
+            .await
+    }
+
+    /// Puts `body` in place of the comment `id`'s, the member's own; `None` when there is no such
+    /// comment.
+    pub async fn edit_idea_comment(
+        &self,
+        id: &str,
+        body: &str,
+    ) -> Result<Option<IdeaComment>, Error> {
+        self.put_or_missing(
+            &format!("/idea-comments/{}", segment(id)),
+            json!({ "body": body }),
+        )
+        .await
+    }
+
+    /// Removes the comment `id`, the member's own or, for an admin, anyone's, a thread's opener
+    /// taking its replies; whether there was one.
+    pub async fn remove_idea_comment(&self, id: &str) -> Result<bool, Error> {
+        self.removed(&format!("/idea-comments/{}", segment(id)))
+            .await
     }
 
     /// The board's groups, left to right: "New", "Drafting" and "Ready" for an org that has
@@ -267,5 +321,60 @@ mod tests {
         );
         assert!(as_omar.remove_idea(&idea.id).await.unwrap());
         assert!(!as_omar.remove_idea(&idea.id).await.unwrap());
+    }
+
+    // Members comment on an idea in threads, a reply in the thread of the comment it answers;
+    // only its writer edits a comment, and an admin removes anyone's.
+    #[tokio::test]
+    async fn comments_on_an_idea_in_threads() {
+        let test = Test::new();
+        let jane = test.admin("jane").await;
+        let omar = test.member(&jane, "omar", Role::Member).await;
+        let as_omar = omar.remote().unwrap();
+        let as_jane = jane.remote().unwrap();
+        let idea = as_jane
+            .add_idea(&NewIdea {
+                body: "Why we hire slowly".to_string(),
+                group_id: None,
+                tag_ids: Vec::new(),
+                ref_ids: Vec::new(),
+            })
+            .await
+            .unwrap();
+
+        let said = as_omar
+            .comment_on_idea(&idea.id, "Lead with the number.", None)
+            .await
+            .unwrap();
+        let reply = as_jane
+            .comment_on_idea(&idea.id, "Agreed.", Some(&said.id))
+            .await
+            .unwrap();
+        assert_eq!(reply.parent_id.as_deref(), Some(said.id.as_str()));
+        let thread = as_jane
+            .idea_comments(&idea.id, None, 50)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(thread.comments.len(), 1);
+        assert_eq!(thread.comments[0].replies.len(), 1);
+        assert!(as_jane.edit_idea_comment(&said.id, "Mine").await.is_err());
+        let edited = as_omar
+            .edit_idea_comment(&said.id, "Lead with the number, then why.")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(edited.body, "Lead with the number, then why.");
+        assert!(
+            as_jane.remove_idea_comment(&said.id).await.unwrap(),
+            "an admin"
+        );
+        assert!(
+            as_jane
+                .idea_comments("no-such-idea", None, 50)
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 }

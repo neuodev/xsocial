@@ -204,8 +204,9 @@ impl Remote {
         self.removed(&format!("/issues/{}", segment(key))).await
     }
 
-    /// Up to `limit` of the comments on the issue `key`, oldest first, from the comment `from` on
-    /// (the previous page's `next`); `None` when there is no such issue.
+    /// Up to `limit` of the threads on the issue `key`, oldest first, each comment opening one with
+    /// its replies, from the thread opened by `from` on (the previous page's `next`); `None` when
+    /// there is no such issue.
     pub async fn issue_comments(
         &self,
         key: &str,
@@ -223,10 +224,17 @@ impl Remote {
         .await
     }
 
-    /// Writes `body` (markdown) on the issue `key`, as the member.
-    pub async fn comment_on_issue(&self, key: &str, body: &str) -> Result<IssueComment, Error> {
+    /// Writes `body` (markdown) on the issue `key`, as the member: opening a thread, or in reply to
+    /// the comment `reply_to`, one opening a thread on it.
+    pub async fn comment_on_issue(
+        &self,
+        key: &str,
+        body: &str,
+        reply_to: Option<&str>,
+    ) -> Result<IssueComment, Error> {
         let path = format!("/issues/{}/comments", segment(key));
-        self.post(&path, json!({ "body": body })).await
+        self.post(&path, json!({ "body": body, "replyTo": reply_to }))
+            .await
     }
 
     /// Puts `body` in place of the comment `id`'s, the member's own; `None` when there is no such
@@ -402,9 +410,15 @@ mod tests {
         assert_eq!(done.assignee_id, None);
         assert_eq!(done.priority, Priority::High, "kept");
 
-        // Comments: written, read oldest first, edited by their writer alone.
-        let said = as_omar.comment_on_issue("2", "On it").await.unwrap();
-        as_jane.comment_on_issue("2", "Thanks").await.unwrap();
+        // Comments: written, read oldest first, replied to in their thread, edited by their writer
+        // alone.
+        let said = as_omar.comment_on_issue("2", "On it", None).await.unwrap();
+        as_jane.comment_on_issue("2", "Thanks", None).await.unwrap();
+        let reply = as_jane
+            .comment_on_issue("2", "By Friday?", Some(&said.id))
+            .await
+            .unwrap();
+        assert_eq!(reply.parent_id.as_deref(), Some(said.id.as_str()));
         let thread = as_jane
             .issue_comments("2", None, 50)
             .await
@@ -412,6 +426,12 @@ mod tests {
             .unwrap();
         let bodies: Vec<&str> = thread.comments.iter().map(|c| c.body.as_str()).collect();
         assert_eq!(bodies, ["On it", "Thanks"]);
+        let replies: Vec<&str> = thread.comments[0]
+            .replies
+            .iter()
+            .map(|c| c.body.as_str())
+            .collect();
+        assert_eq!(replies, ["By Friday?"]);
         assert!(as_jane.edit_issue_comment(&said.id, "Mine").await.is_err());
         let edited = as_omar
             .edit_issue_comment(&said.id, "On it, today")

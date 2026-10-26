@@ -384,6 +384,96 @@ fn refuses_what_is_not_an_idea(test: &Test) {
     );
 }
 
+/// Members comment on an idea in threads, as on an issue: a comment opens a thread, replies follow
+/// it one level deep, each with its replies on a page of threads, oldest first; only a comment's
+/// writer edits it, its writer or an admin removes it, an opener taking its replies; someone
+/// outside the org sees none, and the idea removed, its comments go.
+fn comments_on_an_idea(test: &Test) {
+    let (jane, omar, org) = acme(test);
+    let lina = test.person("lina");
+    let idea = add_idea(&test.by(&jane), &org, "Why we hire slowly", json!({}));
+    let other = add_idea(&test.by(&jane), &org, "Our first customers", json!({}));
+    let thread = format!("/v1/orgs/{org}/ideas/{idea}/comments");
+    let write = |by: &Person, path: &str, body: Value| test.by(by).post(path, body);
+
+    let opener = write(&jane, &thread, json!({ "body": " Lead with the number. " }));
+    assert_eq!(opener.status, StatusCode::CREATED, "{opener:?}");
+    assert_eq!(opener.body["body"], "Lead with the number.");
+    assert_eq!(opener.body["ideaId"], json!(idea));
+    let opener_id = text(&opener.body["id"]);
+    let reply = write(
+        &omar,
+        &thread,
+        json!({ "body": "Agreed.", "replyTo": opener_id }),
+    );
+    assert_eq!(reply.status, StatusCode::CREATED, "{reply:?}");
+    assert_eq!(reply.body["parentId"], json!(opener_id));
+    write(&omar, &thread, json!({ "body": "A thread of its own." }));
+    assert_eq!(
+        write(&omar, &thread, json!({ "body": "  " })).status,
+        StatusCode::BAD_REQUEST
+    );
+
+    // A page holds threads, each with its replies.
+    let page = test.by(&omar).get(&thread);
+    let threads = page.body["comments"].as_array().unwrap();
+    assert_eq!(threads.len(), 2, "{page:?}");
+    assert_eq!(threads[0]["replies"][0]["body"], "Agreed.");
+    assert_eq!(threads[1]["replies"], json!([]));
+
+    // One level deep, on its own idea, to a comment there is.
+    let reply_id = text(&reply.body["id"]);
+    let deeper = write(&jane, &thread, json!({ "body": "x", "replyTo": reply_id }));
+    assert_eq!(deeper.status, StatusCode::BAD_REQUEST, "{deeper:?}");
+    let elsewhere = format!("/v1/orgs/{org}/ideas/{other}/comments");
+    let across = write(
+        &jane,
+        &elsewhere,
+        json!({ "body": "x", "replyTo": opener_id }),
+    );
+    assert_eq!(across.status, StatusCode::BAD_REQUEST, "{across:?}");
+    let nowhere = write(&jane, &thread, json!({ "body": "x", "replyTo": "nothing" }));
+    assert_eq!(nowhere.status, StatusCode::NOT_FOUND);
+
+    // Only its writer edits it; its writer or an admin removes it.
+    let opener_path = format!("/v1/orgs/{org}/idea-comments/{opener_id}");
+    let reply_path = format!("/v1/orgs/{org}/idea-comments/{reply_id}");
+    assert_eq!(
+        test.by(&omar)
+            .put(&opener_path, json!({ "body": "Mine now" }))
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    let edited = test.by(&jane).put(
+        &opener_path,
+        json!({ "body": "Lead with the number, then why." }),
+    );
+    assert_eq!(edited.status, StatusCode::OK, "{edited:?}");
+    assert_eq!(edited.body["body"], "Lead with the number, then why.");
+    assert_eq!(
+        test.by(&omar).delete(&opener_path).status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(test.by(&lina).get(&thread).status, StatusCode::NOT_FOUND);
+
+    // The opener removed, its replies go with it; the idea removed, the rest.
+    assert_eq!(
+        test.by(&jane).delete(&opener_path).status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        test.by(&omar).delete(&reply_path).status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        test.by(&jane)
+            .delete(&format!("/v1/orgs/{org}/ideas/{idea}"))
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(test.by(&jane).get(&thread).status, StatusCode::NOT_FOUND);
+}
+
 fn main() {
     support::people::run(
         17,
@@ -393,6 +483,7 @@ fn main() {
             moves_ideas_and_orders_the_board,
             pages_through_the_ideas,
             refuses_what_is_not_an_idea,
+            comments_on_an_idea,
         ],
     );
 }

@@ -7,7 +7,7 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{Json, tool, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use xsocial_core::ideas::{ContentTag, Idea, IdeaGroup, IdeaPage};
+use xsocial_core::ideas::{ContentTag, Idea, IdeaComment, IdeaCommentPage, IdeaGroup, IdeaPage};
 
 use super::{Removed, Server, message};
 use crate::remote::ideas::{IdeaChange, IdeaFilter, NewIdea};
@@ -96,6 +96,51 @@ pub struct OrderArgs {
 pub struct IdArgs {
     pub id: String,
 }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct IdeaCommentsArgs {
+    /// The idea's id, from list_ideas.
+    pub idea: String,
+    /// The previous page's `next`, for the page after it.
+    #[serde(default)]
+    pub cursor: Option<String>,
+    /// How many threads, 1 to 100; 50 when not given.
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct IdeaCommentArgs {
+    /// The idea's id, from list_ideas.
+    pub idea: String,
+    /// What to say, in markdown, 1 to 10,000 characters.
+    pub body: String,
+    /// The comment this replies to, by its id from list_idea_comments: one opening a thread on
+    /// the same idea (not a reply). Leave it out to open a thread of its own.
+    #[serde(default)]
+    pub reply_to: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EditIdeaCommentArgs {
+    /// The comment's id, from list_idea_comments.
+    pub id: String,
+    /// Its new text, in markdown.
+    pub body: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct IdeaCommentIdArgs {
+    /// The comment's id, from list_idea_comments.
+    pub id: String,
+}
+
+/// How many of an idea's threads list_idea_comments gives when not told.
+const COMMENTS_PAGE: u32 = 50;
 
 /// The board's groups, as list_idea_groups returns them.
 #[derive(Debug, Serialize, JsonSchema)]
@@ -187,6 +232,67 @@ impl Server {
         Parameters(args): Parameters<IdeaArgs>,
     ) -> Result<Json<Removed>, String> {
         let removed = self.state.remove_idea(&args.id).await.map_err(message)?;
+        Ok(Json(Removed { removed }))
+    }
+
+    #[tool(
+        description = "A page of the threads on an idea, oldest first: each comment opening one with its `replies`, oldest first, each with its text (markdown), who wrote it (a user id from list_org_members) and when (`updatedAt` past `createdAt` once edited). The members' discussion of what to write. Page with `cursor` set to the previous page's `next` (null after the last page)."
+    )]
+    async fn list_idea_comments(
+        &self,
+        Parameters(args): Parameters<IdeaCommentsArgs>,
+    ) -> Result<Json<IdeaCommentPage>, String> {
+        let limit = args.limit.unwrap_or(COMMENTS_PAGE);
+        let page = self
+            .state
+            .idea_comments(&args.idea, args.cursor.as_deref(), limit)
+            .await
+            .map_err(message)?;
+        Ok(Json(page))
+    }
+
+    #[tool(
+        description = "Comments on an idea, as the user, in markdown: feedback on it, a question, what to change. Opens a thread, or replies in one with `replyTo` (the id of the comment opening it). Only what the user asks you to say, in their voice. Returns the comment."
+    )]
+    async fn comment_on_idea(
+        &self,
+        Parameters(args): Parameters<IdeaCommentArgs>,
+    ) -> Result<Json<IdeaComment>, String> {
+        let comment = self
+            .state
+            .comment_on_idea(&args.idea, &args.body, args.reply_to.as_deref())
+            .await
+            .map_err(message)?;
+        Ok(Json(comment))
+    }
+
+    #[tool(
+        description = "Puts a new text in place of one of the user's own comments on an idea (only its writer edits a comment). Returns the comment."
+    )]
+    async fn update_idea_comment(
+        &self,
+        Parameters(args): Parameters<EditIdeaCommentArgs>,
+    ) -> Result<Json<IdeaComment>, String> {
+        let edited = self
+            .state
+            .edit_idea_comment(&args.id, &args.body)
+            .await
+            .map_err(message)?;
+        Ok(Json(edited))
+    }
+
+    #[tool(
+        description = "Removes a comment on an idea, a thread's opener taking its replies: the user's own, or anyone's for an org's admin. Only when the user asks."
+    )]
+    async fn remove_idea_comment(
+        &self,
+        Parameters(args): Parameters<IdeaCommentIdArgs>,
+    ) -> Result<Json<Removed>, String> {
+        let removed = self
+            .state
+            .remove_idea_comment(&args.id)
+            .await
+            .map_err(message)?;
         Ok(Json(Removed { removed }))
     }
 

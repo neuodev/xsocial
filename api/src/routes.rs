@@ -124,6 +124,10 @@
 //! PUT    /v1/orgs/<org>/ideas/<id>            change one
 //! PUT    /v1/orgs/<org>/ideas/<id>/place      move one on the board
 //! DELETE /v1/orgs/<org>/ideas/<id>            remove one
+//! GET    /v1/orgs/<org>/ideas/<id>/comments   a page of its threads, each with its replies
+//! POST   /v1/orgs/<org>/ideas/<id>/comments   comment on it, or reply in a thread
+//! PUT    /v1/orgs/<org>/idea-comments/<id>    edit one's text, its writer only
+//! DELETE /v1/orgs/<org>/idea-comments/<id>    remove one, its writer or an admin
 //!
 //! GET    /v1/orgs/<org>/issues                a page of its issues (?status=&priority=&assignee=&label=&search=)
 //! POST   /v1/orgs/<org>/issues                add one
@@ -585,6 +589,22 @@ pub enum Route<'a> {
     RemoveIdea {
         org: &'a str,
         idea: &'a str,
+    },
+    IdeaComments {
+        org: &'a str,
+        idea: &'a str,
+    },
+    AddIdeaComment {
+        org: &'a str,
+        idea: &'a str,
+    },
+    EditIdeaComment {
+        org: &'a str,
+        comment: &'a str,
+    },
+    RemoveIdeaComment {
+        org: &'a str,
+        comment: &'a str,
     },
 
     Issues(&'a str),
@@ -1146,6 +1166,14 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "ideas", idea, "place"] => {
             to(&[(Method::Put, Route::PlaceIdea { org, idea })])
         }
+        ["v1", "orgs", org, "ideas", idea, "comments"] => to(&[
+            (Method::Get, Route::IdeaComments { org, idea }),
+            (Method::Post, Route::AddIdeaComment { org, idea }),
+        ]),
+        ["v1", "orgs", org, "idea-comments", comment] => to(&[
+            (Method::Put, Route::EditIdeaComment { org, comment }),
+            (Method::Delete, Route::RemoveIdeaComment { org, comment }),
+        ]),
 
         ["v1", "orgs", org, "issues"] => to(&[
             (Method::Get, Route::Issues(org)),
@@ -2376,6 +2404,22 @@ mod tests {
                 Route::PlaceIdea {
                     org: "o",
                     idea: "i",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/ideas/i/comments",
+                Route::AddIdeaComment {
+                    org: "o",
+                    idea: "i",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/idea-comments/c",
+                Route::EditIdeaComment {
+                    org: "o",
+                    comment: "c",
                 },
             ),
             (Method::Get, "/v1/orgs/o/issues", Route::Issues("o")),

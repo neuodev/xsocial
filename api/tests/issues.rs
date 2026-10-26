@@ -620,6 +620,71 @@ fn comments_on_an_issue(test: &Test) {
     assert_eq!(test.by(&jane).delete(&jane_s).status, StatusCode::NOT_FOUND);
 }
 
+/// Replies: a comment answers one opening a thread on the same issue, one level deep; a page holds
+/// threads, each with its replies oldest first; a reply to a reply, to another issue's comment or
+/// to none is refused; removing the thread's opener removes its replies.
+fn replies_in_a_thread(test: &Test) {
+    let (jane, omar, org) = acme(test);
+    let issue = add_issue(&test.by(&jane), &org, "Draft the hiring post", json!({}));
+    let other = add_issue(&test.by(&jane), &org, "Pick a picture", json!({}));
+    let thread = format!("/v1/orgs/{org}/issues/{}/comments", issue["number"]);
+    let elsewhere = format!("/v1/orgs/{org}/issues/{}/comments", other["number"]);
+    let write = |by: &Person, path: &str, body: Value| test.by(by).post(path, body);
+
+    let opener = write(&jane, &thread, json!({ "body": "Start with why." }));
+    assert_eq!(opener.body["parentId"], Value::Null);
+    let opener_id = text(&opener.body["id"]);
+    let reply = write(
+        &omar,
+        &thread,
+        json!({ "body": "Agreed.", "replyTo": opener_id }),
+    );
+    assert_eq!(reply.status, StatusCode::CREATED, "{reply:?}");
+    assert_eq!(reply.body["parentId"], json!(opener_id));
+    write(
+        &jane,
+        &thread,
+        json!({ "body": "And a picture.", "replyTo": opener_id }),
+    );
+    write(&omar, &thread, json!({ "body": "A thread of its own." }));
+
+    // A page holds threads, each with its replies, oldest first.
+    let page = test.by(&omar).get(&thread);
+    let threads = page.body["comments"].as_array().unwrap();
+    assert_eq!(threads.len(), 2, "{page:?}");
+    let replies = threads[0]["replies"].as_array().unwrap();
+    let said: Vec<String> = replies.iter().map(|each| text(&each["body"])).collect();
+    assert_eq!(said, ["Agreed.", "And a picture."]);
+    assert_eq!(threads[1]["replies"], json!([]));
+
+    // One level deep, on its own issue, to a comment there is.
+    let reply_id = text(&reply.body["id"]);
+    let deeper = write(&jane, &thread, json!({ "body": "x", "replyTo": reply_id }));
+    assert_eq!(deeper.status, StatusCode::BAD_REQUEST, "{deeper:?}");
+    let across = write(
+        &jane,
+        &elsewhere,
+        json!({ "body": "x", "replyTo": opener_id }),
+    );
+    assert_eq!(across.status, StatusCode::BAD_REQUEST, "{across:?}");
+    let nowhere = write(&jane, &thread, json!({ "body": "x", "replyTo": "nothing" }));
+    assert_eq!(nowhere.status, StatusCode::NOT_FOUND);
+
+    // The opener removed, its replies go with it.
+    let opener_path = format!("/v1/orgs/{org}/issue-comments/{opener_id}");
+    assert_eq!(
+        test.by(&jane).delete(&opener_path).status,
+        StatusCode::NO_CONTENT
+    );
+    let left = test.by(&jane).get(&thread);
+    assert_eq!(left.body["comments"].as_array().map(Vec::len), Some(1));
+    let reply_path = format!("/v1/orgs/{org}/issue-comments/{reply_id}");
+    assert_eq!(
+        test.by(&omar).delete(&reply_path).status,
+        StatusCode::NOT_FOUND
+    );
+}
+
 /// Projects: made planned unless given a status, named once whatever the case, never ending before
 /// they start; issues belong to one, which shows how far they are; the lists keep to a project's
 /// issues or those of none. A lead who leaves the org leads it no more; a project removed leaves
@@ -822,6 +887,7 @@ fn main() {
             refuses_what_is_not_an_issue,
             nests_sub_issues_without_loops,
             comments_on_an_issue,
+            replies_in_a_thread,
             runs_projects_and_their_issues,
             links_ideas_to_the_issues_that_carry_them_out,
         ],

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use tauri::State;
-use xsocial_core::ideas::{ContentTag, Idea, IdeaGroup, IdeaPage};
+use xsocial_core::ideas::{ContentTag, Idea, IdeaComment, IdeaCommentPage, IdeaGroup, IdeaPage};
 
 use super::Result;
 use crate::remote::ideas::{IdeaChange, IdeaFilter, NewIdea};
@@ -24,10 +24,51 @@ pub async fn ideas(
     state.ideas(&filter, from.as_deref(), IDEAS_PAGE).await
 }
 
-/// One idea, for its side peek.
+/// One idea, for its page.
 #[tauri::command]
 pub async fn idea(state: State<'_, Arc<AppState>>, id: String) -> Result<Idea> {
     state.idea(&id).await
+}
+
+/// How many of an idea's threads a page holds.
+const COMMENTS_PAGE: u32 = 50;
+
+/// A page of an idea's threads, oldest first, from the thread opened by `from` on: its page's
+/// activity.
+#[tauri::command]
+pub async fn idea_comments(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+    from: Option<String>,
+) -> Result<IdeaCommentPage> {
+    state
+        .idea_comments(&id, from.as_deref(), COMMENTS_PAGE)
+        .await
+}
+
+/// Comments on an idea, opening a thread, or in reply in one (`reply_to`).
+#[tauri::command]
+pub async fn comment_on_idea(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+    body: String,
+    reply_to: Option<String>,
+) -> Result<IdeaComment> {
+    state.comment_on_idea(&id, &body, reply_to.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn edit_idea_comment(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+    body: String,
+) -> Result<IdeaComment> {
+    state.edit_idea_comment(&id, &body).await
+}
+
+#[tauri::command]
+pub async fn remove_idea_comment(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
+    state.remove_idea_comment(&id).await
 }
 
 #[tauri::command]

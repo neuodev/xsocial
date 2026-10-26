@@ -68,8 +68,11 @@ pub async fn comment_on_issue(
     state: State<'_, Arc<AppState>>,
     key: String,
     body: String,
+    reply_to: Option<String>,
 ) -> Result<IssueComment> {
-    state.comment_on_issue(&key, &body).await
+    state
+        .comment_on_issue(&key, &body, reply_to.as_deref())
+        .await
 }
 
 #[tauri::command]

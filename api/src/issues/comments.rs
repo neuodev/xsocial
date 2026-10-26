@@ -1,29 +1,40 @@
-//! The comments on the org's issues (routes.rs): each issue's thread, oldest first. Any member
-//! writes one; only its writer edits it; its writer or an admin removes it.
+//! The comments on the org's issues (routes.rs): each issue's threads, oldest first, a comment
+//! opening each and the replies to it following, one level deep. Any member writes one; only its
+//! writer edits it; its writer or an admin removes it, a thread's opener taking its replies.
 //!
 //! ```text
-//! GET    /v1/orgs/<org>/issues/<id or number>/comments?from=&limit=   a page, oldest first
+//! GET    /v1/orgs/<org>/issues/<id or number>/comments?from=&limit=   a page of threads
 //! POST   /v1/orgs/<org>/issues/<id or number>/comments   { "body": "Looks good" }   → 201
+//!                                         { "body": "Fixed", "replyTo": "<comment>" }   → 201
 //! PUT    /v1/orgs/<org>/issue-comments/<id>              { "body": "Looks good, ship it" }
 //! DELETE /v1/orgs/<org>/issue-comments/<id>
 //! ```
 
 use serde::Deserialize;
 use worker::{Request, Response};
+use xsocial_core::comments::{Replied, body_of, reply_problem};
 
 use super::issue::{found, refused};
-use super::rules::comment_of;
 use crate::Call;
 use crate::http::{self, Refusal};
-use crate::models::issues::comments::IssueComment;
+use crate::models::issues::comments::{IssueComment, NewComment};
 use crate::models::members::Role;
 use crate::{orgs, random};
 
-/// A comment's text, written or edited.
+/// A comment's text, edited.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Written {
     body: String,
+}
+
+/// A comment written: its text, and the comment it replies to, if it does.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct New {
+    body: String,
+    #[serde(default)]
+    reply_to: Option<String>,
 }
 
 /// `GET /v1/orgs/<org>/issues/<id or number>/comments`: a page of the issue's thread, oldest
@@ -46,7 +57,9 @@ pub async fn list(
 }
 
 /// `POST /v1/orgs/<org>/issues/<id or number>/comments`: writes a comment on the issue, as the
-/// member. A 404 for no such issue; a 400 for a text that isn't 1 to 10,000 characters.
+/// member, opening a thread, or in reply to one opening a thread on it (`replyTo`). A 404 for no
+/// such issue, or no such comment to reply to; a 400 for a text that isn't 1 to 10,000 characters,
+/// or a reply to a reply or to another issue's comment.
 pub async fn add(
     org: &str,
     key: &str,
@@ -54,16 +67,36 @@ pub async fn add(
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
-    let written: Written = http::body(request).await?;
-    let body = comment_of(&written.body).map_err(refused)?;
+    let written: New = http::body(request).await?;
+    let body = body_of(&written.body).map_err(refused)?;
     let issue = found(call, org, key).await?;
+
+    // The comment replied to, when it is a reply: one of the org's, opening a thread on this
+    // issue.
+    if let Some(parent) = &written.reply_to {
+        let parent = existing(call, org, parent).await?;
+        let replied = Replied {
+            subject: &parent.issue_id,
+            parent_id: parent.parent_id.as_deref(),
+        };
+        if let Some(problem) = reply_problem(&replied, &issue.id) {
+            return Err(Refusal::new(400, problem));
+        }
+    }
+
     let id = random::id()?;
-    let comment = call
+    let comment = NewComment {
+        issue: &issue.id,
+        reply_to: written.reply_to.as_deref(),
+        member: &entered.user,
+        body,
+    };
+    let added = call
         .db
         .issue_comments()
-        .add(org, &id, &issue.id, &entered.user, body, call.now)
+        .add(org, &id, &comment, call.now)
         .await?;
-    Ok(http::json(201, &comment)?)
+    Ok(http::json(201, &added)?)
 }
 
 /// `PUT /v1/orgs/<org>/issue-comments/<id>`: puts a new text in place of a comment's; its writer
@@ -76,7 +109,7 @@ pub async fn edit(
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
     let written: Written = http::body(request).await?;
-    let body = comment_of(&written.body).map_err(refused)?;
+    let body = body_of(&written.body).map_err(refused)?;
     let comment = existing(call, org, id).await?;
     if comment.created_by != entered.user {
         return Err(Refusal::new(403, "Only its writer edits a comment."));

@@ -81,6 +81,10 @@ impl Db {
         content::ideas::Ideas { db: self }
     }
 
+    pub fn idea_comments(&self) -> content::comments::IdeaComments<'_> {
+        content::comments::IdeaComments { db: self }
+    }
+
     pub fn knowledge(&self) -> knowledge::Knowledge<'_> {
         knowledge::Knowledge { db: self }
     }

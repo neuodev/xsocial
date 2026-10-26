@@ -67,6 +67,10 @@ pub struct CommentArgs {
     pub issue: String,
     /// What to say, in markdown, 1 to 10,000 characters.
     pub body: String,
+    /// The comment this replies to, by its id from list_issue_comments: one opening a thread on
+    /// the same issue (not a reply). Leave it out to open a thread of its own.
+    #[serde(default)]
+    pub reply_to: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -183,7 +187,7 @@ impl Server {
     }
 
     #[tool(
-        description = "A page of the comments on an issue (by its id or its number, \"42\" for #42), oldest first: each with its text (markdown), who wrote it (a user id from list_org_members) and when (`updatedAt` past `createdAt` once edited). Page with `cursor` set to the previous page's `next` (null after the last page)."
+        description = "A page of the threads on an issue (by its id or its number, \"42\" for #42), oldest first: each comment opening one with its `replies`, oldest first, each with its text (markdown), who wrote it (a user id from list_org_members) and when (`updatedAt` past `createdAt` once edited). Page with `cursor` set to the previous page's `next` (null after the last page)."
     )]
     async fn list_issue_comments(
         &self,
@@ -199,7 +203,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Comments on an issue (by its id or its number), as the user, in markdown: the work's discussion, a question, an update. Only what the user asks you to say, in their voice. Returns the comment."
+        description = "Comments on an issue (by its id or its number), as the user, in markdown: the work's discussion, a question, an update. Opens a thread, or replies in one with `replyTo` (the id of the comment opening it). Only what the user asks you to say, in their voice. Returns the comment."
     )]
     async fn comment_on_issue(
         &self,
@@ -207,7 +211,7 @@ impl Server {
     ) -> Result<Json<IssueComment>, String> {
         let comment = self
             .state
-            .comment_on_issue(&args.issue, &args.body)
+            .comment_on_issue(&args.issue, &args.body, args.reply_to.as_deref())
             .await
             .map_err(message)?;
         Ok(Json(comment))

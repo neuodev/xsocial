@@ -144,7 +144,7 @@ impl Topic {
 /// | `repositories/r1`               | settings                  |
 /// | `me/strategy/draft`             | strategy                  |
 /// | `chats/c1/messages`, `messages/m1/tool` | chats             |
-/// | `ideas/d1`, `idea-groups`       | ideas, issues             |
+/// | `ideas/d1`, `idea-comments/c1`  | ideas, issues             |
 /// | `issues/i1`, `issue-comments/c1` | issues, ideas            |
 /// | `issue-labels`                  | issue-labels              |
 /// | `projects/p1`                   | projects                  |
@@ -176,7 +176,7 @@ pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
         ("settings" | "secrets" | "publora" | "repositories", _) => Topic::Settings,
         ("members" | "invitations", _) => Topic::Members,
         ("strategy", _) => Topic::Strategy,
-        ("ideas" | "idea-groups", _) => Topic::Ideas,
+        ("ideas" | "idea-groups" | "idea-comments", _) => Topic::Ideas,
         ("content-tags", _) => Topic::ContentTags,
         ("publications" | "insights", _) => Topic::Publications,
         ("refs", _) => Topic::Refs,

@@ -73,6 +73,42 @@ pub struct IdeaPage {
     pub next: Option<String>,
 }
 
+/// A comment on an idea, with the replies to it when it opens a thread, as an issue's is
+/// (`issues::comment::IssueComment`; the rules both share: crate::comments). In JSON:
+///
+/// ```json
+/// { "id": "c1", "ideaId": "i1", "parentId": null, "body": "Lead with the number.",
+///   "createdBy": "<user>", "createdAt": 1792000000000, "updatedAt": 1792000000000,
+///   "replies": [] }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct IdeaComment {
+    pub id: String,
+    pub idea_id: String,
+    /// The comment it replies to, which opens its thread; `None` for one that opens a thread.
+    pub parent_id: Option<String>,
+    /// Markdown, 1 to 10,000 characters.
+    pub body: String,
+    /// The member who wrote it, the only one who edits it.
+    pub created_by: String,
+    pub created_at: i64,
+    /// Past `created_at` once it was edited.
+    pub updated_at: i64,
+    /// The replies to it, oldest first; always empty on a reply. Missing from a database row,
+    /// which the API fills in for a page of threads.
+    #[serde(default)]
+    pub replies: Vec<IdeaComment>,
+}
+
+/// A page of an idea's threads, oldest first, each comment with its replies, and the id of the
+/// next page's first; `None` after the last.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct IdeaCommentPage {
+    pub comments: Vec<IdeaComment>,
+    pub next: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -167,6 +167,7 @@ fn applies_every_migration_to_an_empty_database() {
         "issue_comments",
         "projects",
         "issue_ideas",
+        "idea_comments",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -1689,6 +1690,39 @@ fn with_an_idea() -> Connection {
     db
 }
 
+#[test]
+fn keeps_an_ideas_comments_in_threads_until_the_idea_goes() {
+    let db = with_an_idea();
+    let comment = |id: &str, org: &str, parent: Option<&str>, body: &str| {
+        db.execute(
+            "INSERT INTO idea_comments (id, org_id, idea_id, parent_id, created_by, body,
+                                        created_at, updated_at)
+             VALUES (?1, ?2, 'a', ?3, 'jane', ?4, 5, 5)",
+            params![id, org, parent, body],
+        )
+    };
+
+    assert!(comment("c1", "acme", None, "Lead with the number.").is_ok());
+    assert!(
+        comment("c2", "acme", Some("c1"), "Agreed.").is_ok(),
+        "a reply"
+    );
+    assert!(
+        comment("c3", "globex", None, "Not theirs").is_err(),
+        "Globex's"
+    );
+    assert!(comment("c4", "acme", None, " untrimmed").is_err());
+    assert!(comment("c5", "acme", Some("c5"), "To itself").is_err());
+    assert!(comment("c6", "acme", Some("nothing"), "To none").is_err());
+
+    db.execute("DELETE FROM idea_comments WHERE id = 'c1'", [])
+        .unwrap();
+    assert_eq!(count(&db, "idea_comments"), 0, "the thread goes whole");
+    comment("c7", "acme", None, "Again.").unwrap();
+    db.execute("DELETE FROM ideas WHERE id = 'a'", []).unwrap();
+    assert_eq!(count(&db, "idea_comments"), 0, "with the idea");
+}
+
 fn add_idea(db: &Connection, id: &str, group: &str, body: &str) -> rusqlite::Result<usize> {
     db.execute(
         "INSERT INTO ideas (id, org_id, group_id, position, created_by, body, created_at,
@@ -2954,6 +2988,28 @@ fn keeps_a_comment_on_an_issue_of_its_own_org_until_the_issue_goes() {
 
     db.execute("DELETE FROM issues WHERE id = 'a'", []).unwrap();
     assert_eq!(count(&db, "issue_comments"), 0);
+}
+
+#[test]
+fn takes_replies_in_a_comments_thread_until_the_comment_goes() {
+    let db = with_an_issue();
+    let comment = |id: &str, parent: Option<&str>| {
+        db.execute(
+            "INSERT INTO issue_comments (id, org_id, issue_id, created_by, body, created_at,
+                                         updated_at, parent_id)
+             VALUES (?1, 'acme', 'a', 'jane', 'Looks good', 5, 5, ?2)",
+            params![id, parent],
+        )
+    };
+
+    assert!(comment("c1", None).is_ok(), "opens a thread");
+    assert!(comment("c2", Some("c1")).is_ok(), "a reply");
+    assert!(comment("c3", Some("c3")).is_err(), "not to itself");
+    assert!(comment("c4", Some("nothing")).is_err(), "no such comment");
+
+    db.execute("DELETE FROM issue_comments WHERE id = 'c1'", [])
+        .unwrap();
+    assert_eq!(count(&db, "issue_comments"), 0, "the thread goes whole");
 }
 
 /// Adds Acme's project `id`, named `name`, planned, with no priority.

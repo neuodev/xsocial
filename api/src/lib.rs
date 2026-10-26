@@ -368,6 +368,18 @@ async fn answer(
         Route::UpdateIdea { org, idea } => content::ideas::update(org, idea, request, call).await,
         Route::PlaceIdea { org, idea } => content::ideas::place(org, idea, request, call).await,
         Route::RemoveIdea { org, idea } => content::ideas::remove(org, idea, request, call).await,
+        Route::IdeaComments { org, idea } => {
+            content::comments::list(org, idea, request, call).await
+        }
+        Route::AddIdeaComment { org, idea } => {
+            content::comments::add(org, idea, request, call).await
+        }
+        Route::EditIdeaComment { org, comment } => {
+            content::comments::edit(org, comment, request, call).await
+        }
+        Route::RemoveIdeaComment { org, comment } => {
+            content::comments::remove(org, comment, request, call).await
+        }
 
         Route::Issues(org) => issues::issue::list(org, request, call).await,
         Route::AddIssue(org) => issues::issue::add(org, request, call).await,

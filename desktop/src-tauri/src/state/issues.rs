@@ -88,9 +88,19 @@ impl AppState {
             .ok_or_else(no_such_issue)
     }
 
-    /// Writes `body` (markdown) on the issue `key`, as the member.
-    pub async fn comment_on_issue(&self, key: &str, body: &str) -> Result<IssueComment, Error> {
-        let comment = self.account.remote()?.comment_on_issue(key, body).await?;
+    /// Writes `body` (markdown) on the issue `key`, as the member: opening a thread, or in reply to
+    /// the comment `reply_to`.
+    pub async fn comment_on_issue(
+        &self,
+        key: &str,
+        body: &str,
+        reply_to: Option<&str>,
+    ) -> Result<IssueComment, Error> {
+        let comment = self
+            .account
+            .remote()?
+            .comment_on_issue(key, body, reply_to)
+            .await?;
         (self.notify)(&[Topic::Issues]);
         Ok(comment)
     }
