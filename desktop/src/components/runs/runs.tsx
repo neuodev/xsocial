@@ -89,21 +89,21 @@ function openRun(runs: Loaded<Pages<Run>>, open: string | null): Run | null {
 
 // Starts a run now, billed to the Apify account: the page's primary action, so the labelled
 // primary pill, what it stands on in its tooltip; a toast says why when it cannot (no token, no
-// leads). During a run, the same pill, disabled, a pulsing blue dot for its icon, saying since
-// when.
+// leads). During a run, in its place, what is happening rather than a faded button: a quiet
+// hairline pill, a pulsing blue dot, since when; "Run now" back once it ends.
 //
-//   (▶ Run now)        (● Running since 13:02)
+//   (▶ Run now)        ( ● Running since 13:02 )
 function RunNow({ status }: { status: Loaded<Status> }) {
 	const running = runningSince(status);
 	if (running !== null) {
 		return (
-			<Button
-				variant="primary"
-				icon={<span className="m-1 size-2 animate-pulse rounded-full bg-link" />}
-				disabled
+			<span
+				role="status"
+				className="flex h-8 items-center gap-2 rounded-full border border-hairline px-3 text-label-sm text-body"
 			>
+				<span aria-hidden="true" className="size-2 animate-pulse rounded-full bg-link" />
 				Running since {clock(running)}
-			</Button>
+			</span>
 		);
 	}
 	return (

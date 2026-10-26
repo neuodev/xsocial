@@ -592,15 +592,15 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-// The menu-bar / tray icon and its menu: open the window, run now, quit. Named after the channel
-// ("Open Xsocial Dev", "Quit Xsocial Dev"), as the two copies' marks look alike in the menu bar.
+// The menu-bar / tray icon and its menu: open the window, quit. Named after the channel ("Open
+// Xsocial Dev", "Quit Xsocial Dev"), as the two copies' marks look alike in the menu bar. A run
+// is started from the Runs screen's "Run now", not from here.
 fn tray(app: &App) -> tauri::Result<()> {
     let name = channel::CURRENT.name();
     let open = MenuItem::with_id(app, "open", format!("Open {name}"), true, None::<&str>)?;
-    let run = MenuItem::with_id(app, "run", "Run now", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", format!("Quit {name}"), true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &run, &separator, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &separator, &quit])?;
 
     let theme = app
         .get_webview_window("main")
@@ -619,12 +619,6 @@ fn tray(app: &App) -> tauri::Result<()> {
         .show_menu_on_left_click(cfg!(target_os = "macos"))
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show(app),
-            "run" => {
-                let state = app.state::<Arc<AppState>>().inner().clone();
-                tauri::async_runtime::spawn(async move {
-                    let _ = state.run_now().await;
-                });
-            }
             "quit" => app.exit(0),
             _ => {}
         })
