@@ -52,7 +52,7 @@ export function usePages<T>({
 	id: (item: T) => string;
 	onChange: (changed: () => void) => () => void;
 	report: (message: string) => void;
-}): [Loaded<Pages<T>>, (from: string) => void, () => void] {
+}): [Loaded<Pages<T>>, (from: string) => void, () => Promise<void>] {
 	const [answer, setAnswer] = useState<Answer<T> | null>(null);
 	// The same answer, read by the loads queued, which run after the render that queued them.
 	const current = useRef(answer);
@@ -65,13 +65,16 @@ export function usePages<T>({
 		setAnswer(next);
 	}, []);
 
-	// Runs `task` once every load queued before it is done.
+	// Runs `task` once every load queued before it is done; settles once it is.
 	const enqueue = useCallback((task: () => Promise<void>) => {
 		queue.current = queue.current.then(task);
+		return queue.current;
 	}, []);
 
+	// Settles once the list is loaded again (or kept as it was, its failure reported), so a
+	// screen can wait for the list to agree with what it did.
 	const reload = useCallback(() => {
-		enqueue(async () => {
+		return enqueue(async () => {
 			const count = loadedCount(current.current, key);
 			const result = await safeAsync(() => walk(latest.current.load, count));
 			const error = result.error();

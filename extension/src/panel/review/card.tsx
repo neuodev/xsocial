@@ -15,7 +15,6 @@ import {
 	Clamped,
 	IconButton,
 	Labels,
-	Notice,
 	REACTION_LOOKS,
 	revisionDraft,
 	useAgent,
@@ -34,7 +33,7 @@ import {
 import { type ReactNode, useState } from "react";
 
 import { Compose, CopyButton } from "@/panel/review/compose";
-import type { Act, Acts, Schedule as ScheduleIt, Shelf } from "@/panel/review/load";
+import type { Acts, Schedule as ScheduleIt, Shelf } from "@/panel/review/load";
 import { Responses } from "@/panel/review/responses";
 
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -69,16 +68,6 @@ type CardProps = {
 // act on the activity as its shelf allows (`Actions`): archive, snooze and settle it.
 export function Card({ card, shelf, acts, schedule }: CardProps) {
 	const { activity } = card;
-	const [error, setError] = useState<string | null>(null);
-	const [busy, setBusy] = useState(false);
-
-	// Does a button's act, holding the buttons still meanwhile and showing why it could not.
-	async function run(act: Act) {
-		setBusy(true);
-		setError(await act(activity.id));
-		setBusy(false);
-	}
-
 	return (
 		<li className="flex flex-col gap-2.5 rounded-md border border-hairline bg-canvas-elevated px-4 py-3">
 			<div className="flex items-center gap-2">
@@ -86,12 +75,7 @@ export function Card({ card, shelf, acts, schedule }: CardProps) {
 				<div className="flex shrink-0 items-center gap-0.5">
 					<Revise card={card} />
 					<Open url={postUrl(activity)} label={TO_POST} hint={IN_THIS_TAB} />
-					<Actions
-						shelf={shelf}
-						until={activity.snoozedUntil}
-						busy={busy}
-						act={(name) => run(acts[name])}
-					/>
+					<Actions shelf={shelf} until={activity.snoozedUntil} act={(name) => acts[name](card)} />
 				</div>
 			</div>
 			<Labels importance={activity.importance} tags={activity.tags} />
@@ -99,13 +83,12 @@ export function Card({ card, shelf, acts, schedule }: CardProps) {
 			<Suggested card={card} schedule={schedule} />
 			<Scheduled schedules={card.schedules} />
 			<Engaged engagements={card.engagements} responses={card.responses} />
-			<Failure error={error} />
 		</li>
 	);
 }
 
 // The card's buttons acting on its activity, by the shelf it is on, each doing its act through
-// `act` and held still while one goes (`busy`):
+// `act`, which takes the card off the list at once (load.ts, `useReview`):
 //
 // | shelf    | buttons                                 |
 // | -------- | --------------------------------------- |
@@ -117,12 +100,10 @@ export function Card({ card, shelf, acts, schedule }: CardProps) {
 function Actions({
 	shelf,
 	until,
-	busy,
 	act,
 }: {
 	shelf: Shelf | null;
 	until: number | null;
-	busy: boolean;
 	act: (name: keyof Acts) => void;
 }) {
 	if (shelf === "archived") {
@@ -133,7 +114,6 @@ function Actions({
 					hint="Puts it back in To review now."
 					icon={<ArchiveRestore className="size-4" aria-hidden="true" />}
 					size="sm"
-					disabled={busy}
 					onClick={() => act("unarchive")}
 				/>
 				<IconButton
@@ -141,7 +121,6 @@ function Actions({
 					hint="Deletes it for good: out of every list. A run never brings it back."
 					icon={<Trash2 className="size-4" aria-hidden="true" />}
 					size="sm"
-					disabled={busy}
 					onClick={() => act("remove")}
 				/>
 			</>
@@ -154,13 +133,11 @@ function Actions({
 				hint="Takes it off To review, under Archived until you unarchive or delete it."
 				icon={<Archive className="size-4" aria-hidden="true" />}
 				size="sm"
-				disabled={busy}
 				onClick={() => act("archive")}
 			/>
 			<SnoozeOrWake
 				snoozed={shelf === "snoozed"}
 				until={until}
-				busy={busy}
 				onSnooze={() => act("snooze")}
 				onWake={() => act("wake")}
 			/>
@@ -169,7 +146,6 @@ function Actions({
 				hint="Takes it off the list: you engaged with it, or chose not to."
 				icon={<Check className="size-4" aria-hidden="true" />}
 				size="sm"
-				disabled={busy}
 				onClick={() => act("settle")}
 			/>
 		</>
@@ -183,13 +159,11 @@ function Actions({
 function SnoozeOrWake({
 	snoozed,
 	until,
-	busy,
 	onSnooze,
 	onWake,
 }: {
 	snoozed: boolean;
 	until: number | null;
-	busy: boolean;
 	onSnooze: () => void;
 	onWake: () => void;
 }) {
@@ -200,7 +174,6 @@ function SnoozeOrWake({
 				hint={wakeHint(until)}
 				icon={<Undo2 className="size-4" aria-hidden="true" />}
 				size="sm"
-				disabled={busy}
 				onClick={onWake}
 			/>
 		);
@@ -211,7 +184,6 @@ function SnoozeOrWake({
 			hint="Takes it off To review until tomorrow, when it is back on its own. Find it meanwhile under Snoozed."
 			icon={<AlarmClock className="size-4" aria-hidden="true" />}
 			size="sm"
-			disabled={busy}
 			onClick={onSnooze}
 		/>
 	);
@@ -570,13 +542,4 @@ function Part({ of, reacted, reposted }: { of: Made; reacted: string; reposted: 
 	}
 	if (of.part === "repost") return <span className="text-body-md text-ink">{reposted}</span>;
 	return <Clamped text={of.text} lines={3} className="text-body-md text-ink" />;
-}
-
-function Failure({ error }: { error: string | null }) {
-	if (!error) return null;
-	return (
-		<Notice tone="warning" title="Could not settle it">
-			{error}
-		</Notice>
-	);
 }
