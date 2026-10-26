@@ -168,8 +168,7 @@ pub async fn members(
     request: &mut Request,
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
-    let signed = auth::signed_in(request, call.db, call.now).await?;
-    membership(call, &signed, org).await?;
+    member_of(request, call, org).await?;
     let members = call.db.members().of_org(org).await?;
     Ok(http::json(200, &MemberList { members })?)
 }
@@ -182,8 +181,7 @@ pub async fn set_role(
     request: &mut Request,
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
-    let signed = auth::signed_in(request, call.db, call.now).await?;
-    admin(call, &signed, org).await?;
+    admin_of(request, call, org).await?;
     let body: WithRole = http::body(request).await?;
 
     let set = call
@@ -206,11 +204,10 @@ pub async fn remove(
     request: &mut Request,
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
-    let signed = auth::signed_in(request, call.db, call.now).await?;
-    if user == signed.user {
-        membership(call, &signed, org).await?;
-    } else {
-        admin(call, &signed, org).await?;
+    // Any member leaves; only an admin removes another.
+    let (signed, role) = member_of(request, call, org).await?;
+    if user != signed.user && role != Role::Admin {
+        return Err(Refusal::new(403, "Only an org's admins can do this."));
     }
 
     let removed = call.db.members().remove(org, user).await?;
@@ -229,8 +226,7 @@ pub async fn invite(
     request: &mut Request,
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
-    let signed = auth::signed_in(request, call.db, call.now).await?;
-    admin(call, &signed, org).await?;
+    let signed = admin_of(request, call, org).await?;
     let body: NewInvite = http::body(request).await?;
     let email = clean_email(&body.email)?;
     if call.db.members().has_email(org, &email).await? {
@@ -276,8 +272,7 @@ pub async fn invitations(
     request: &mut Request,
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
-    let signed = auth::signed_in(request, call.db, call.now).await?;
-    admin(call, &signed, org).await?;
+    admin_of(request, call, org).await?;
     let invitations = call.db.invitations().open_of_org(org, call.now).await?;
     Ok(http::json(200, &InvitationList { invitations })?)
 }
@@ -290,8 +285,7 @@ pub async fn revoke(
     request: &mut Request,
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
-    let signed = auth::signed_in(request, call.db, call.now).await?;
-    admin(call, &signed, org).await?;
+    admin_of(request, call, org).await?;
     if !call
         .db
         .invitations()
@@ -314,29 +308,32 @@ pub struct Entered {
 /// The signed-in user of `request` and their role in `org`, for a route on the org's data
 /// (leads.rs, tags.rs, notes.rs): a 401 when signed out, a 404 when not a member.
 pub async fn enter(request: &Request, call: &Call<'_>, org: &str) -> Result<Entered, Refusal> {
-    let signed = auth::signed_in(request, call.db, call.now).await?;
-    let role = membership(call, &signed, org).await?;
+    let (signed, role) = member_of(request, call, org).await?;
     Ok(Entered {
         user: signed.user,
         role,
     })
 }
 
-/// The signed-in user's role in `org`, or a 404 if they aren't a member: as if it didn't exist.
-async fn membership(call: &Call<'_>, signed: &Signed, org: &str) -> Result<Role, Refusal> {
-    call.db
-        .members()
-        .role(org, &signed.user)
-        .await?
-        .ok_or_else(Refusal::not_found)
+/// The signed-in user of `request` and their role in `org`, read in one query (auth.rs,
+/// `signed_in_to`): a 401 when signed out, a 404 when not a member, as if it didn't exist.
+async fn member_of(
+    request: &Request,
+    call: &Call<'_>,
+    org: &str,
+) -> Result<(Signed, Role), Refusal> {
+    let (signed, role) = auth::signed_in_to(request, call.db, call.now, Some(org)).await?;
+    let role = role.ok_or_else(Refusal::not_found)?;
+    Ok((signed, role))
 }
 
-/// Like [`membership`], and a 403 if the user is a member but not an admin.
-async fn admin(call: &Call<'_>, signed: &Signed, org: &str) -> Result<(), Refusal> {
-    if membership(call, signed, org).await? != Role::Admin {
+/// Like [`member_of`], and a 403 if the user is a member but not an admin.
+async fn admin_of(request: &Request, call: &Call<'_>, org: &str) -> Result<Signed, Refusal> {
+    let (signed, role) = member_of(request, call, org).await?;
+    if role != Role::Admin {
         return Err(Refusal::new(403, "Only an org's admins can do this."));
     }
-    Ok(())
+    Ok(signed)
 }
 
 /// An org's name, trimmed: 1 to 100 characters, or a 400.
