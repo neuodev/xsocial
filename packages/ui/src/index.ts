@@ -54,7 +54,7 @@ export { Flow, type FlowLink, type FlowNode } from "@/flow";
 export { type ImportanceCounts, ImportanceTabs, type ShelfTab } from "@/importance";
 export { initials } from "@/initials";
 export { Json } from "@/json";
-export { IMPORTANCE_NAMES, type Importance, Labels } from "@/labels";
+export { IMPORTANCE_NAMES, type Importance, ImportanceBars, Labels } from "@/labels";
 export { useLatest } from "@/latest";
 export { LinkedinIcon } from "@/linkedin";
 export { GhostMark, Logo, Mark } from "@/logo";

@@ -39,7 +39,7 @@ function Pictures({ images, onOpen }: { images: MediaImage[]; onOpen: () => void
 				className="mt-3 block w-full cursor-pointer overflow-hidden rounded-sm border border-hairline bg-hairline-soft"
 				onClick={onOpen}
 			>
-				<Picture image={first} className="max-h-96 w-full object-cover" />
+				<Picture image={first} className="max-h-72 w-full object-cover" />
 			</button>
 		);
 	}

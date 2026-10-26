@@ -10,9 +10,9 @@ import { useCommand } from "@/hooks/command";
 
 // A proposal's transcript behind a small button: what the AI engine was given and did while
 // writing it, in a dialog. Only with the advanced setting on (Settings, then Advanced); nothing
-// otherwise. Where the button sits is up to the caller (the feed puts it beside its fold's
-// chevron, To review and Writing above the suggestion).
-export function Transcript({ proposalId }: { proposalId: string }) {
+// otherwise. Where the button sits, and its size, is up to the caller: the composer's toolbar
+// (`sm`, beside its other actions), or a failed proposal's Retry (`md`).
+export function Transcript({ proposalId, size }: { proposalId: string; size: "sm" | "md" }) {
 	const advanced = useAdvanced();
 	const [open, setOpen] = useState(false);
 	if (!advanced) return null;
@@ -22,6 +22,7 @@ export function Transcript({ proposalId }: { proposalId: string }) {
 				label="Transcript"
 				hint="What the AI engine was given and did while writing this."
 				icon={<Braces aria-hidden="true" />}
+				size={size}
 				onClick={() => setOpen(true)}
 			/>
 			<Dialog

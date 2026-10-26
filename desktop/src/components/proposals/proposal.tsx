@@ -15,17 +15,11 @@ import { Transcript } from "@/components/proposals/transcript";
 
 // One proposal: the lead's post or comment it answers, as the feed shows it, then where writing
 // it stands.
-//
-// With the advanced setting on, the transcript's button sits at the end of the line above the
-// outcome; the line takes no room without it.
 export function Proposal({ card }: { card: ProposalCard }) {
 	return (
 		<article className="rounded-md border border-hairline bg-canvas-elevated px-5 py-4">
 			<Answered card={card} />
 			<div className="mt-4 border-hairline border-t pt-4">
-				<div className="flex justify-end">
-					<Transcript proposalId={card.proposal.id} />
-				</div>
 				<Outcome proposal={card.proposal} activity={card.activity} />
 			</div>
 		</article>
@@ -68,10 +62,11 @@ function Writing() {
 
 // Why writing it failed, in the app's words, with a retry, which writes it again, and Settled,
 // which gives up on it: the user engages with the post on their own, or not at all, and it
-// leaves Writing.
+// leaves Writing. With the advanced setting on, the transcript follows, to see where it went
+// wrong (a written one has it in the composer's toolbar instead).
 //
 //   The suggestions were refused: choice 1 breaks userInstructions: …
-//   (↻) (✓)
+//   (↻) (✓) {}
 function Failed({ proposal, activity }: { proposal: ProposalData; activity: Activity | null }) {
 	return (
 		<div className="flex flex-col gap-3">
@@ -85,6 +80,7 @@ function Failed({ proposal, activity }: { proposal: ProposalData; activity: Acti
 					onClick={() => attempt(() => api.retryProposal(proposal.id))}
 				/>
 				<GiveUp activity={activity} />
+				<Transcript proposalId={proposal.id} size="md" />
 			</div>
 		</div>
 	);

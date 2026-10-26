@@ -14,6 +14,7 @@ import { type ReactNode, useState } from "react";
 
 import { type Activity, api, attempt, type Choice, type Proposal } from "@/api";
 import { Suggestion } from "@/components/proposals/suggestion";
+import { Transcript } from "@/components/proposals/transcript";
 import { leadLabel } from "@/format";
 
 // The engagement the user composes for an activity, from what Xsocial suggests, and schedules,
@@ -25,13 +26,14 @@ import { leadLabel } from "@/format";
 //   ( ) Well put.                                                   reason under the one picked
 //   ┌────────────────────────────────────────────────────────────┐
 //   │ Agreed.                                                    │  ← sent as written; left
-//   │ 👍 🎉 🫶 ❤ [💡] 😄 │ ⟳                  ✦  ➤  (🗓 Schedule) │    empty, no comment
+//   │ 👍 🎉 🫶 ❤ [💡] 😄 │ ⟳              {}  ✦  ➤  (🗓 Schedule) │    empty, no comment
 //   └────────────────────────────────────────────────────────────┘
 //                                                           [more]  ← the review's: Archive, …
 //
 // Nothing is written on the proposal: it stays what Xsocial proposed, and what goes out is a
 // schedule of its own (Schedules). The composer starts from the suggestion (@xsocial/common's
-// engage.ts, which the extension's card shares). `more` is a line of its own under the box, at
+// engage.ts, which the extension's card shares). Its box is the card's white, so it lifts off
+// the feed card's footer band, a step down (answer.tsx). `more` is a line of its own under the box, at
 // its far side: the review puts Archive, Snooze and Settle there. `pinned` keeps that line at the
 // foot of what scrolls (the inbox's activity open), so it is always at hand.
 export function Composer({
@@ -58,7 +60,7 @@ export function Composer({
 		<div className="flex flex-col gap-3">
 			<Suggestion suggestion={proposal.suggestion} />
 			<Picks proposal={proposal} selected={selected} onPick={pick} />
-			<div className="flex flex-col rounded-md border border-hairline transition-colors focus-within:border-mute">
+			<div className="flex flex-col rounded-md border border-hairline bg-canvas-elevated transition-colors focus-within:border-mute">
 				<Editor
 					proposal={proposal}
 					text={draft.comment}
@@ -144,13 +146,14 @@ function Editor({
 	);
 }
 
-// What to do with what was composed, at the toolbar's far side: Revise opens the agent, its
-// draft naming this suggestion; Post now sends it at once; Schedule, the primary action, the one
+// What to do with what was composed, at the toolbar's far side: the transcript of how Xsocial
+// wrote the suggestion, with the advanced setting on (transcript.tsx); Revise opens the agent,
+// its draft naming this suggestion; Post now sends it at once; Schedule, the primary action, the one
 // labelled, paces it in the queue, each part 10 to 20 minutes after the one before, at any hour,
 // spinning as it goes. Post now and Schedule hold still while one goes, and ask for something
 // to send first.
 //
-//   ✦  ➤  (🗓 Schedule)
+//   {}  ✦  ➤  (🗓 Schedule)
 function Actions({
 	proposal,
 	activity,
@@ -174,6 +177,7 @@ function Actions({
 
 	return (
 		<div className="ms-auto flex items-center gap-1">
+			<Transcript proposalId={proposal.id} size="sm" />
 			<IconButton
 				label="Revise with Xsocial"
 				hint="Opens a chat with Xsocial about this suggestion, to rewrite its comments."

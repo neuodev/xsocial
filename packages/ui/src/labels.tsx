@@ -51,6 +51,32 @@ export function Labels({
 	);
 }
 
+// How many of the three bars each level fills, from the shortest up.
+const FILLED: Record<Importance, number> = { high: 3, medium: 2, low: 1 };
+
+// The bars' heights, shortest first: 6, 9 and 12px in a 12px box, so filled or not they make
+// one rising step.
+const HEIGHTS = ["h-1.5", "h-2.25", "h-3"];
+
+// An importance as Linear draws a priority: three rising bars, as many filled in the body grey as
+// it ranks, the rest a hairline. Decorative: the level's name goes beside it.
+//
+//   high ▂▄▆   medium ▂▄▫   low ▂▫▫
+export function ImportanceBars({ importance }: { importance: Importance }) {
+	return (
+		<span aria-hidden="true" className="flex h-3 shrink-0 items-end gap-0.5">
+			{HEIGHTS.map((height, index) => (
+				<Bar key={height} height={height} filled={index < FILLED[importance]} />
+			))}
+		</span>
+	);
+}
+
+function Bar({ height, filled }: { height: string; filled: boolean }) {
+	const tone = filled ? "bg-body" : "bg-hairline";
+	return <span className={`w-0.75 rounded-full ${height} ${tone}`} />;
+}
+
 function ImportancePill({ importance }: { importance: Importance | null }) {
 	if (importance === null) return null;
 	return (

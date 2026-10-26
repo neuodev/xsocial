@@ -19,7 +19,6 @@ import type { Shelf } from "@/components/feed/filters";
 import { ActivityRow, Inbox, InboxSkeleton } from "@/components/feed/inbox";
 import { Settle } from "@/components/feed/settle";
 import { Snooze, Wake } from "@/components/feed/snooze";
-import { Transcript } from "@/components/proposals/transcript";
 import { ScheduleLine } from "@/components/schedules/line";
 import { usePages } from "@/hooks/pages";
 
@@ -153,8 +152,8 @@ function Quiet({ title, text }: { title: string; text: string }) {
 //   the post or comment, the bookmark and the LinkedIn icon in its corner
 //   ─ Scheduled: what the app will send, or sent
 //   ─ Done on LinkedIn: what was done, by whom
-//   ─ Xsocial's suggestion, with its transcript (advanced setting on), and its buttons pinned at
-//     the foot as it scrolls, ending with [🗄] [⏰] [✓], which archive it, snooze it until
+//   ─ Xsocial's suggestion, its transcript in its toolbar (advanced setting on), its buttons
+//     pinned at the foot as it scrolls, ending with [🗄] [⏰] [✓], which archive it, snooze it until
 //     tomorrow and settle it; under Snoozed, [↶] in Snooze's place, which puts it back in To
 //     review now; under Archived, [🗄↑] [🗑] alone, which unarchive and delete it
 //
@@ -194,9 +193,6 @@ function Suggested({
 	if (proposal === null) return null;
 	return (
 		<Part>
-			<div className="flex justify-end">
-				<Transcript proposalId={proposal.id} />
-			</div>
 			<Composer
 				key={proposal.updatedAt}
 				proposal={proposal}
