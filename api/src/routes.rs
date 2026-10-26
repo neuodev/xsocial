@@ -75,6 +75,7 @@
 //!
 //! GET    /v1/orgs/<org>/review                a page of one's review (?shelf=&importance=)
 //! GET    /v1/orgs/<org>/review/counts         its counts by importance (?shelf=)
+//! GET    /v1/orgs/<org>/review/cards          a page of it as cards (as /review)
 //! GET    /v1/orgs/<org>/feed                  a page of the org's feed (?kind=&leads=&importance=)
 //! GET    /v1/orgs/<org>/feed/counts           its counts by importance (?kind=&leads=)
 //! GET    /v1/orgs/<org>/activities/<id>       one activity
@@ -458,6 +459,7 @@ pub enum Route<'a> {
 
     Review(&'a str),
     ReviewCounts(&'a str),
+    ReviewCards(&'a str),
     Feed(&'a str),
     FeedCounts(&'a str),
     Activity {
@@ -1061,6 +1063,7 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
 
         ["v1", "orgs", org, "review"] => to(&[(Method::Get, Route::Review(org))]),
         ["v1", "orgs", org, "review", "counts"] => to(&[(Method::Get, Route::ReviewCounts(org))]),
+        ["v1", "orgs", org, "review", "cards"] => to(&[(Method::Get, Route::ReviewCards(org))]),
         ["v1", "orgs", org, "feed"] => to(&[(Method::Get, Route::Feed(org))]),
         ["v1", "orgs", org, "feed", "counts"] => to(&[(Method::Get, Route::FeedCounts(org))]),
         ["v1", "orgs", org, "activities", "cards"] => to(&[(Method::Post, Route::Cards(org))]),
@@ -1861,6 +1864,11 @@ mod tests {
                 Method::Get,
                 "/v1/orgs/o/review/counts",
                 Route::ReviewCounts("o"),
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/review/cards",
+                Route::ReviewCards("o"),
             ),
             (Method::Get, "/v1/orgs/o/feed", Route::Feed("o")),
             (

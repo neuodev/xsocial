@@ -163,7 +163,7 @@ impl AppState {
         let (cards, mut bulk) = gather(&remote, activities, |_| true).await?;
         for card in cards {
             let id = card.activity.id;
-            let settled = remote.settle(&id).await;
+            let settled = remote.settle(&id).await.map(|_| ());
             bulk.record(id, settled);
         }
         (self.notify)(&[Topic::Activities]);
@@ -178,7 +178,7 @@ impl AppState {
         let (cards, mut bulk) = gather(&remote, activities, |_| true).await?;
         for card in cards {
             let id = card.activity.id;
-            let snoozed = remote.snooze(&id, until).await;
+            let snoozed = remote.snooze(&id, until).await.map(|_| ());
             bulk.record(id, snoozed);
         }
         (self.notify)(&[Topic::Activities]);

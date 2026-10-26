@@ -285,6 +285,7 @@ async fn answer(
 
         Route::Review(org) => review::review(org, request, call).await,
         Route::ReviewCounts(org) => review::review_counts(org, request, call).await,
+        Route::ReviewCards(org) => review::review_cards(org, request, call).await,
         Route::Feed(org) => review::feed(org, request, call).await,
         Route::FeedCounts(org) => review::feed_counts(org, request, call).await,
         Route::Activity { org, activity } => review::show(org, activity, request, call).await,

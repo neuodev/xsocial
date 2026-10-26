@@ -1856,9 +1856,9 @@ impl AppState {
         importance: Importance,
     ) -> Result<ActivityCard, Error> {
         let remote = self.account.remote()?;
-        remote.set_importance(activity_id, importance).await?;
+        let card = remote.set_importance(activity_id, importance).await?;
         (self.notify)(&[Topic::Activities]);
-        remote.card(activity_id).await
+        Ok(card)
     }
 
     /// Sets an activity's tags to exactly these, by name, whatever their case, replacing those
@@ -1874,9 +1874,9 @@ impl AppState {
     ) -> Result<ActivityCard, Error> {
         let remote = self.account.remote()?;
         let tag_ids = tags::resolve(&remote.tags().await?, names).map_err(Error)?;
-        remote.set_tags(activity_id, &tag_ids).await?;
+        let card = remote.set_tags(activity_id, &tag_ids).await?;
         (self.notify)(&[Topic::Activities]);
-        remote.card(activity_id).await
+        Ok(card)
     }
 
     /// Lets the AI engine read a folder of the user's, where it is: never written to. Its path
@@ -2227,9 +2227,12 @@ impl AppState {
     /// (through the status) and in the extension's panel; and how many are snoozed, and archived.
     pub async fn to_review(&self) -> Result<ToReview, Error> {
         let remote = self.account.remote()?;
-        let by_importance = remote.review_counts(Shelf::Waiting).await?;
-        let snoozed = remote.review_counts(Shelf::Snoozed).await?;
-        let archived = remote.review_counts(Shelf::Archived).await?;
+        // The three asked at once, over one connection: one round trip's wait, not three.
+        let (by_importance, snoozed, archived) = tokio::try_join!(
+            remote.review_counts(Shelf::Waiting),
+            remote.review_counts(Shelf::Snoozed),
+            remote.review_counts(Shelf::Archived),
+        )?;
         Ok(ToReview {
             total: by_importance.total(),
             by_importance,
@@ -2264,18 +2267,18 @@ impl AppState {
     pub async fn snooze_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
         let until = tomorrow()?;
         let remote = self.account.remote()?;
-        remote.snooze(activity_id, until).await?;
+        let card = remote.snooze(activity_id, until).await?;
         (self.notify)(&[Topic::Activities]);
-        remote.card(activity_id).await
+        Ok(card)
     }
 
     /// Wakes a snoozed activity: back in the review now rather than tomorrow. Returns it as the
     /// review shows it; refused for an unknown id or one not snoozed.
     pub async fn wake_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
         let remote = self.account.remote()?;
-        remote.wake(activity_id).await?;
+        let card = remote.wake(activity_id).await?;
         (self.notify)(&[Topic::Activities]);
-        remote.card(activity_id).await
+        Ok(card)
     }
 
     /// Settles an activity: the user engaged with it, or chose not to, and it leaves their
@@ -2283,9 +2286,9 @@ impl AppState {
     /// the same. Returns it as the review shows it; refused for an unknown id.
     pub async fn settle_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
         let remote = self.account.remote()?;
-        remote.settle(activity_id).await?;
+        let card = remote.settle(activity_id).await?;
         (self.notify)(&[Topic::Activities]);
-        remote.card(activity_id).await
+        Ok(card)
     }
 
     /// Archives an activity: out of the review (snoozed or not) onto its Archived shelf, until
@@ -2293,18 +2296,18 @@ impl AppState {
     /// the review shows it; refused for an unknown id, or one settled, deleted or archived.
     pub async fn archive_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
         let remote = self.account.remote()?;
-        remote.archive(activity_id).await?;
+        let card = remote.archive(activity_id).await?;
         (self.notify)(&[Topic::Activities]);
-        remote.card(activity_id).await
+        Ok(card)
     }
 
     /// Unarchives an activity: back in the review now, waiting, its snooze dropped. Returns it
     /// as the review shows it; refused for an unknown id or one not archived.
     pub async fn unarchive_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
         let remote = self.account.remote()?;
-        remote.unarchive(activity_id).await?;
+        let card = remote.unarchive(activity_id).await?;
         (self.notify)(&[Topic::Activities]);
-        remote.card(activity_id).await
+        Ok(card)
     }
 
     /// Deletes an activity, archived or not: out of the review, the archive, the feed and its
@@ -2312,9 +2315,9 @@ impl AppState {
     /// refused for an unknown id or one deleted already.
     pub async fn delete_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
         let remote = self.account.remote()?;
-        remote.remove_activity(activity_id).await?;
+        let card = remote.remove_activity(activity_id).await?;
         (self.notify)(&[Topic::Activities]);
-        remote.card(activity_id).await
+        Ok(card)
     }
 
     /// Schedules the engagement the user chose for an activity ([`Engage`]): each part in its own

@@ -11,6 +11,10 @@ use crate::cloud::segment;
 use crate::models::activities::{
     Activity, FeedPage, FeedQuery, Importance, ImportanceCounts, Kind, Shelf,
 };
+use crate::models::engagements::Engagement;
+use crate::models::proposals::Proposal;
+use crate::models::responses::Response;
+use crate::models::schedules::Schedule;
 use crate::remote::{Remote, query};
 use crate::state::{ActivityCard, CardPage, Error};
 
@@ -34,6 +38,37 @@ struct Cards {
 #[derive(Deserialize)]
 struct Activities {
     activities: Vec<Activity>,
+}
+
+/// A page of the review as the API answers `/review/cards`: its cards, in order.
+#[derive(Deserialize)]
+struct ReviewCards {
+    cards: Vec<ActivityCard>,
+    next: Option<String>,
+}
+
+/// What an act on an activity answers (api/src/review.rs, `Acted`): its card, the activity's own
+/// fields flat beside the rest, so the act needs no second request for it.
+#[derive(Deserialize)]
+struct Acted {
+    #[serde(flatten)]
+    activity: Activity,
+    proposal: Option<Proposal>,
+    schedules: Vec<Schedule>,
+    engagements: Vec<Engagement>,
+    responses: Vec<Response>,
+}
+
+impl From<Acted> for ActivityCard {
+    fn from(acted: Acted) -> Self {
+        Self {
+            activity: acted.activity,
+            proposal: acted.proposal,
+            schedules: acted.schedules,
+            engagements: acted.engagements,
+            responses: acted.responses,
+        }
+    }
 }
 
 impl Remote {
@@ -70,7 +105,7 @@ impl Remote {
     }
 
     /// A page of the member's review on `shelf`, the most important first, then the newest:
-    /// up to `limit`, from the activity `from`, as cards.
+    /// up to `limit`, from the activity `from`, as cards, in one request (`/review/cards`).
     pub async fn review(
         &self,
         shelf: Shelf,
@@ -79,7 +114,7 @@ impl Remote {
         limit: u32,
     ) -> Result<CardPage, Error> {
         let path = query(
-            "/review",
+            "/review/cards",
             &[
                 ("shelf", Some(self::shelf(shelf).to_string())),
                 (
@@ -90,9 +125,9 @@ impl Remote {
                 ("limit", Some(limit.clamp(1, 100).to_string())),
             ],
         );
-        let page: FeedPage = self.get(&path).await?;
+        let page: ReviewCards = self.get(&path).await?;
         Ok(CardPage {
-            activities: self.cards_of(page.activities).await?,
+            activities: page.cards,
             next: page.next,
         })
     }
@@ -141,61 +176,71 @@ impl Remote {
         self.get(&path).await
     }
 
-    /// Settles the activity `id`, out of its lead's owner's review; one settled already stays.
-    pub async fn settle(&self, id: &str) -> Result<(), Error> {
+    /// Settles the activity `id`, out of its lead's owner's review, and returns its card; one
+    /// settled already stays, its card read as it is.
+    pub async fn settle(&self, id: &str) -> Result<ActivityCard, Error> {
         let path = format!("/activities/{}/settle", segment(id));
-        let _ = self.attempt::<Activity>(&path, json!({})).await?;
-        Ok(())
+        match self.attempt::<Acted>(&path, json!({})).await? {
+            Ok(acted) => Ok(acted.into()),
+            Err(_) => self.card(id).await,
+        }
     }
 
-    /// Snoozes the activity `id` until `until`.
-    pub async fn snooze(&self, id: &str, until: i64) -> Result<(), Error> {
+    /// Snoozes the activity `id` until `until`, and returns its card.
+    pub async fn snooze(&self, id: &str, until: i64) -> Result<ActivityCard, Error> {
         let path = format!("/activities/{}/snooze", segment(id));
-        let _: Activity = self.post(&path, json!({ "until": until })).await?;
-        Ok(())
+        let acted: Acted = self.post(&path, json!({ "until": until })).await?;
+        Ok(acted.into())
     }
 
-    /// Wakes the snoozed activity `id`, back in its owner's review now.
-    pub async fn wake(&self, id: &str) -> Result<(), Error> {
+    /// Wakes the snoozed activity `id`, back in its owner's review now, and returns its card.
+    pub async fn wake(&self, id: &str) -> Result<ActivityCard, Error> {
         self.act(id, "wake").await
     }
 
-    /// Archives the activity `id`, out of its owner's review onto their Archived shelf; refused
-    /// (with the API's reason) for one settled, deleted or archived already.
-    pub async fn archive(&self, id: &str) -> Result<(), Error> {
+    /// Archives the activity `id`, out of its owner's review onto their Archived shelf, and
+    /// returns its card; refused (with the API's reason) for one settled, deleted or archived
+    /// already.
+    pub async fn archive(&self, id: &str) -> Result<ActivityCard, Error> {
         self.act(id, "archive").await
     }
 
-    /// Unarchives the activity `id`, back in its owner's review now; refused for one not
-    /// archived.
-    pub async fn unarchive(&self, id: &str) -> Result<(), Error> {
+    /// Unarchives the activity `id`, back in its owner's review now, and returns its card;
+    /// refused for one not archived.
+    pub async fn unarchive(&self, id: &str) -> Result<ActivityCard, Error> {
         self.act(id, "unarchive").await
     }
 
-    /// Deletes the activity `id`, out of every list for good; refused for one deleted already.
-    pub async fn remove_activity(&self, id: &str) -> Result<(), Error> {
+    /// Deletes the activity `id`, out of every list for good, and returns its card as it was
+    /// last shown; refused for one deleted already.
+    pub async fn remove_activity(&self, id: &str) -> Result<ActivityCard, Error> {
         self.act(id, "remove").await
     }
 
-    /// Does `action` to the activity `id`, which takes no body: `/activities/<id>/<action>`.
-    async fn act(&self, id: &str, action: &str) -> Result<(), Error> {
+    /// Does `action` to the activity `id`, which takes no body (`/activities/<id>/<action>`), and
+    /// returns its card, which the API answers with.
+    async fn act(&self, id: &str, action: &str) -> Result<ActivityCard, Error> {
         let path = format!("/activities/{}/{action}", segment(id));
-        let _: Activity = self.post(&path, json!({})).await?;
-        Ok(())
+        let acted: Acted = self.post(&path, json!({})).await?;
+        Ok(acted.into())
     }
 
-    /// Sets how much the activity `id` matters, over what Claude judged.
-    pub async fn set_importance(&self, id: &str, importance: Importance) -> Result<(), Error> {
+    /// Sets how much the activity `id` matters, over what Claude judged, and returns its card.
+    pub async fn set_importance(
+        &self,
+        id: &str,
+        importance: Importance,
+    ) -> Result<ActivityCard, Error> {
         let path = format!("/activities/{}/importance", segment(id));
-        let _: Activity = self.put(&path, json!({ "importance": importance })).await?;
-        Ok(())
+        let acted: Acted = self.put(&path, json!({ "importance": importance })).await?;
+        Ok(acted.into())
     }
 
-    /// Puts exactly the tags `tag_ids` on the activity `id`.
-    pub async fn set_tags(&self, id: &str, tag_ids: &[String]) -> Result<(), Error> {
+    /// Puts exactly the tags `tag_ids` on the activity `id`, and returns its card.
+    pub async fn set_tags(&self, id: &str, tag_ids: &[String]) -> Result<ActivityCard, Error> {
         let path = format!("/activities/{}/tags", segment(id));
-        let _: Activity = self.put(&path, json!({ "tagIds": tag_ids })).await?;
-        Ok(())
+        let acted: Acted = self.put(&path, json!({ "tagIds": tag_ids })).await?;
+        Ok(acted.into())
     }
 
     /// The Apify item the activity `id` was read from, as collected; `None` for an unknown id,

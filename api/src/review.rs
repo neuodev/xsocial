@@ -7,6 +7,7 @@
 //!
 //! ```text
 //! GET  /v1/orgs/<org>/review?shelf=waiting&importance=high&from=&limit=
+//! GET  /v1/orgs/<org>/review/cards?…                    (as /review, its page as cards)
 //! GET  /v1/orgs/<org>/review/counts?shelf=snoozed        { "high": 2, "medium": 5, "low": 1 }
 //! POST /v1/orgs/<org>/activities/<id>/snooze             { "until": 1792000000000 }
 //! POST /v1/orgs/<org>/activities/<id>/settle
@@ -23,7 +24,9 @@
 //!
 //! A card is an activity as the review shows it: with its proposal, and the user's own
 //! schedules and engagements on it, and the responses to them. The desktop asks for a page's
-//! cards at once, in five queries whatever their number, D1 counting each query a request makes.
+//! cards at once, in five queries whatever their number, D1 counting each query a request makes;
+//! an act on one answers its card, its activity's fields flat beside the rest (`Acted`), so a
+//! desktop needs one round trip per click, and one per page.
 
 use std::collections::BTreeSet;
 
@@ -96,6 +99,42 @@ struct Card {
 #[derive(Serialize)]
 struct Cards {
     cards: Vec<Card>,
+}
+
+/// A page of the review as cards, and the activity the next page starts at.
+#[derive(Serialize)]
+struct CardPage {
+    cards: Vec<Card>,
+    next: Option<String>,
+}
+
+/// What an act on an activity (settle, snooze, wake, archive, unarchive, remove) answers: the
+/// activity's own fields, as it always did, and beside them the rest of its card, so the desktop
+/// shows it with no second request. Flat, so a desktop reading the activity alone (2.3.0 and
+/// before) still reads it.
+///
+///   { "id": "a1", "settledAt": 1792…, …, "proposal": {…}, "schedules": [], "engagements": [],
+///     "responses": [] }
+#[derive(Serialize)]
+struct Acted {
+    #[serde(flatten)]
+    activity: Activity,
+    proposal: Option<Proposal>,
+    schedules: Vec<Schedule>,
+    engagements: Vec<Engagement>,
+    responses: Vec<ResponseMade>,
+}
+
+impl From<Card> for Acted {
+    fn from(card: Card) -> Self {
+        Self {
+            activity: card.activity,
+            proposal: card.proposal,
+            schedules: card.schedules,
+            engagements: card.engagements,
+            responses: card.responses,
+        }
+    }
 }
 
 /// `GET /v1/orgs/<org>/review?shelf=&importance=&from=&limit=`: a page of the user's review, the
@@ -218,7 +257,7 @@ pub async fn settle(
     if !call.db.activities().settle(org, id, call.now).await? {
         return Err(Refusal::new(409, "This activity is settled already."));
     }
-    respond(call, org, id).await
+    respond(call, &entered, org, id).await
 }
 
 /// `POST /v1/orgs/<org>/activities/<id>/snooze`: out of the lead's owner's review until a moment
@@ -239,7 +278,7 @@ pub async fn snooze(
     if !call.db.activities().snooze(org, id, body.until).await? {
         return Err(Refusal::new(409, "A settled activity can't be snoozed."));
     }
-    respond(call, org, id).await
+    respond(call, &entered, org, id).await
 }
 
 /// `POST /v1/orgs/<org>/activities/<id>/wake`: a snoozed activity back in its lead's owner's
@@ -255,7 +294,7 @@ pub async fn wake(
     if !call.db.activities().wake(org, id).await? {
         return Err(Refusal::new(409, "This activity isn't snoozed."));
     }
-    respond(call, org, id).await
+    respond(call, &entered, org, id).await
 }
 
 /// `POST /v1/orgs/<org>/activities/<id>/archive`: out of the lead's owner's review, onto their
@@ -275,7 +314,7 @@ pub async fn archive(
             "Only an activity in review can be archived.",
         ));
     }
-    respond(call, org, id).await
+    respond(call, &entered, org, id).await
 }
 
 /// `POST /v1/orgs/<org>/activities/<id>/unarchive`: an archived activity back in its lead's
@@ -291,7 +330,7 @@ pub async fn unarchive(
     if !call.db.activities().unarchive(org, id).await? {
         return Err(Refusal::new(409, "This activity isn't archived."));
     }
-    respond(call, org, id).await
+    respond(call, &entered, org, id).await
 }
 
 /// `POST /v1/orgs/<org>/activities/<id>/remove`: deletes the activity, archived or not, for its
@@ -308,7 +347,7 @@ pub async fn remove(
     if !call.db.activities().remove(org, id, call.now).await? {
         return Err(Refusal::new(409, "This activity is deleted already."));
     }
-    respond(call, org, id).await
+    respond(call, &entered, org, id).await
 }
 
 /// `GET /v1/orgs/<org>/proposals?status=&from=&limit=`: a page of the proposals in one status
@@ -386,7 +425,59 @@ pub async fn cards(org: &str, request: &mut Request, call: &Call<'_>) -> Result<
             "Ask for the cards of at most {MAX_CARDS} activities."
         )));
     }
-    let ids = serde_json::to_string(&body.ids)
+    let cards = cards_of(call, &entered, org, &body.ids).await?;
+    Ok(http::json(200, &Cards { cards })?)
+}
+
+/// `GET /v1/orgs/<org>/review/cards?shelf=&importance=&from=&limit=`: a page of the user's review,
+/// as `review` lists it, as its cards: what took the desktop two round trips (`review`, then
+/// `activities/cards`) in one.
+pub async fn review_cards(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    let shelf = shelf(request)?;
+    let importance: Option<Importance> = http::query_as(request, "importance")?;
+    let asked = http::page(request)?;
+    let page = call
+        .db
+        .activities()
+        .review(
+            org,
+            &entered.user,
+            shelf,
+            importance,
+            asked.from.as_deref(),
+            asked.limit,
+            call.now,
+        )
+        .await?;
+    let ids: Vec<String> = page
+        .activities
+        .into_iter()
+        .map(|activity| activity.id)
+        .collect();
+    let cards = cards_of(call, &entered, org, &ids).await?;
+    Ok(http::json(
+        200,
+        &CardPage {
+            cards,
+            next: page.next,
+        },
+    )?)
+}
+
+/// The activities `asked` as the review shows them to the user, in the order asked, an id the
+/// org has none of left out: in five queries, however many they are (at most [`MAX_CARDS`]).
+async fn cards_of(
+    call: &Call<'_>,
+    entered: &Entered,
+    org: &str,
+    asked: &[String],
+) -> Result<Vec<Card>, Refusal> {
+    let ids = serde_json::to_string(asked)
         .map_err(|error| Refusal::internal(format!("the cards' activities: {error}")))?;
     let db = call.db;
     let mut activities = db.activities().among(org, &ids, call.now).await?;
@@ -404,8 +495,9 @@ pub async fn cards(org: &str, request: &mut Request, call: &Call<'_>) -> Result<
         .on_activities(org, &entered.user, &ids)
         .await?;
 
+    // Each activity asked, in order, with what of the others is its own.
     let mut cards = Vec::with_capacity(activities.len());
-    for id in &body.ids {
+    for id in asked {
         let Some(at) = activities.iter().position(|activity| activity.id == *id) else {
             continue;
         };
@@ -425,7 +517,7 @@ pub async fn cards(org: &str, request: &mut Request, call: &Call<'_>) -> Result<
                 .collect(),
         });
     }
-    Ok(http::json(200, &Cards { cards })?)
+    Ok(cards)
 }
 
 /// `PUT /v1/orgs/<org>/activities/<id>/importance`: how much the activity matters, over what
@@ -443,7 +535,7 @@ pub async fn set_importance(
         .activities()
         .set_importance(org, id, body.importance)
         .await?;
-    respond(call, org, id).await
+    respond(call, &entered, org, id).await
 }
 
 /// `PUT /v1/orgs/<org>/activities/<id>/tags`: exactly these of the org's tags on the activity, in
@@ -471,7 +563,7 @@ pub async fn set_tags(
     let db = call.db;
     db.batch(db.tags().set_on(org, id, &body.tag_ids)?.into())
         .await?;
-    respond(call, org, id).await
+    respond(call, &entered, org, id).await
 }
 
 /// `GET /v1/orgs/<org>/activities/<id>/raw`: the item Apify returned for the activity, as
@@ -568,7 +660,16 @@ async fn own(call: &Call<'_>, entered: &Entered, org: &str, id: &str) -> Result<
     Ok(activity)
 }
 
-async fn respond(call: &Call<'_>, org: &str, id: &str) -> Result<Response, Refusal> {
-    let activity = find(call, org, id).await?;
-    Ok(http::json(200, &activity)?)
+/// The answer to an act on the org's activity `id`: its card, flat ([`Acted`]).
+async fn respond(
+    call: &Call<'_>,
+    entered: &Entered,
+    org: &str,
+    id: &str,
+) -> Result<Response, Refusal> {
+    let card = cards_of(call, entered, org, &[id.to_string()])
+        .await?
+        .pop()
+        .ok_or_else(Refusal::not_found)?;
+    Ok(http::json(200, &Acted::from(card))?)
 }

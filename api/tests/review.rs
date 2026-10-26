@@ -121,6 +121,21 @@ fn lists_ones_review_most_important_first(test: &Test) {
         ["p3"]
     );
     assert_eq!(last.body["next"], Value::Null);
+
+    // The same page as cards, in one request: each activity with its proposal.
+    let cards = test
+        .by(&jane)
+        .get(&format!("{review}/cards?limit=3&importance=high"));
+    assert_eq!(cards.status, StatusCode::OK, "{cards:?}");
+    let shown: Vec<String> = cards.body["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|card| linkedin_id(&card["activity"]))
+        .collect();
+    assert_eq!(shown, ["c4", "p1"]);
+    assert_eq!(cards.body["cards"][0]["proposal"]["status"], "written");
+    assert_eq!(cards.body["next"], Value::Null);
 }
 
 /// Snoozed, an activity leaves the review for the snoozed shelf until woken, or until its time
@@ -166,6 +181,12 @@ fn snoozes_wakes_and_settles_an_activity(test: &Test) {
     let settled = action("settle", json!({}));
     assert_eq!(settled.status, StatusCode::OK);
     assert!(settled.body["settledAt"].as_i64().is_some());
+    // Its card, flat beside the activity's own fields, which older desktops read alone.
+    assert_eq!(settled.body["id"], json!(post));
+    assert!(settled.body["proposal"].is_object(), "{settled:?}");
+    assert!(settled.body["schedules"].is_array());
+    assert!(settled.body["engagements"].is_array());
+    assert!(settled.body["responses"].is_array());
     assert_eq!(test.by(&jane).ids(&waiting), ["c1"]);
     assert!(test.by(&jane).ids(&snoozed).is_empty());
     assert_eq!(action("settle", json!({})).status, StatusCode::CONFLICT);

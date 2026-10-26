@@ -257,6 +257,25 @@ pub struct Credentials<'a> {
     pub device: &'a str,
 }
 
+/// How often an idle connection to the API is pinged (an HTTP/2 PING), so it stays open.
+const KEEP_WARM_EVERY: Duration = Duration::from_secs(30);
+
+/// The client every call to the API goes through, its connection kept open between them: the API
+/// answers over HTTP/2, so calls made at once share one connection, and a new one costs a TCP
+/// and TLS handshake (0.1 to 0.9 s each from Cairo to Cloudflare's edge, measured). reqwest drops
+/// a connection idle for 90 seconds; this one is never dropped for idling, and is pinged every
+/// KEEP_WARM_EVERY, so the first click after a pause doesn't pay the handshakes (a request then
+/// took 0.9 to 2.5 s, against 0.2 to 0.5 s on an open one). The plain client, should these
+/// settings ever not build.
+fn warm_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .pool_idle_timeout(None)
+        .http2_keep_alive_interval(KEEP_WARM_EVERY)
+        .http2_keep_alive_while_idle(true)
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+}
+
 impl Cloud {
     /// The API of this channel.
     pub fn new() -> Self {
@@ -266,7 +285,7 @@ impl Cloud {
     /// The API at `base` ("http://127.0.0.1:8797"), for a test's own.
     pub fn at(base: &str) -> Self {
         Self {
-            http: reqwest::Client::new(),
+            http: warm_client(),
             base: base.trim_end_matches('/').to_string(),
         }
     }
