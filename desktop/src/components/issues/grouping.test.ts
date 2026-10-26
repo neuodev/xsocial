@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { Issue, IssueStatus } from "@/api";
-import { filterOf, grouped, seedOf } from "@/components/issues/grouping";
+import { filterOf, grouped, seedOf, stepsOf } from "@/components/issues/grouping";
+import type { TaskPage } from "@/components/navigation";
 
 function issue(number: number, status: IssueStatus): Issue {
 	return {
@@ -14,6 +15,8 @@ function issue(number: number, status: IssueStatus): Issue {
 		assigneeId: null,
 		dueOn: null,
 		labels: [],
+		parent: null,
+		subIssues: { done: 0, total: 0 },
 		createdBy: "jane",
 		startedAt: null,
 		completedAt: null,
@@ -38,24 +41,41 @@ describe("filterOf", () => {
 			priorities: [],
 			assignee: null,
 			label: null,
+			parent: null,
 			search: null,
 		});
 	});
 });
 
 describe("seedOf", () => {
+	const on = (page: TaskPage) => ({ page, status: null, parentId: null });
+
 	it("starts on the page's status, the member's own on My issues", () => {
-		expect(seedOf("mine", "jane", null)).toEqual({
+		expect(seedOf(on("mine"), "jane")).toEqual({
 			status: "todo",
 			priority: "none",
 			assigneeId: "jane",
+			parentId: null,
 		});
-		expect(seedOf("backlog", "jane", null).status).toBe("backlog");
-		expect(seedOf("all", "jane", null).assigneeId).toBeNull();
+		expect(seedOf(on("backlog"), "jane").status).toBe("backlog");
+		expect(seedOf(on("all"), "jane").assigneeId).toBeNull();
 	});
 
 	it("starts in the group it is added in", () => {
-		expect(seedOf("all", "jane", "in-review").status).toBe("in-review");
+		expect(seedOf({ ...on("all"), status: "in-review" }, "jane").status).toBe("in-review");
+	});
+
+	it("starts a sub-issue ready to do, under its parent", () => {
+		expect(seedOf({ ...on("backlog"), parentId: "p" }, "jane")).toMatchObject({
+			status: "todo",
+			parentId: "p",
+		});
+	});
+});
+
+describe("stepsOf", () => {
+	it("keeps an issue's sub-issues, whatever their status", () => {
+		expect(stepsOf("p")).toMatchObject({ statuses: [], parent: "p" });
 	});
 });
 

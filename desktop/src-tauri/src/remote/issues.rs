@@ -41,6 +41,10 @@ pub struct NewIssue {
     /// Its labels (ids from list_issue_labels), each once, at most 20.
     #[serde(default)]
     pub label_ids: Vec<String>,
+    /// The issue it is a step of, by its id or its number ("12"), making it a sub-issue; a
+    /// top-level issue when not given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
 }
 
 /// What changes of an issue: each part given replaces what it had, each left out stays; `null`
@@ -81,6 +85,15 @@ pub struct IssueChange {
     /// All its labels from now on; `[]` takes them all off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label_ids: Option<Vec<String>>,
+    /// The issue it is a step of from now on, by its id or its number ("12"); null makes it a
+    /// top-level issue. Never one of its own sub-issues, never more than 5 levels deep.
+    #[serde(
+        default,
+        deserialize_with = "xsocial_core::given::given",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Option<String>")]
+    pub parent_id: Option<Option<String>>,
 }
 
 /// Which issues a page keeps: those that hold every one given.
@@ -101,6 +114,10 @@ pub struct IssueFilter {
     /// Only those with this label (an id from list_issue_labels).
     #[serde(default)]
     pub label: Option<String>,
+    /// Only the sub-issues right under this issue (its id or its number), or "none" for the
+    /// top-level issues alone.
+    #[serde(default)]
+    pub parent: Option<String>,
     /// Only those holding every one of these words in their title or description, whatever
     /// their case.
     #[serde(default)]
@@ -131,6 +148,7 @@ impl Remote {
                 ),
                 ("assignee", filter.assignee.clone()),
                 ("label", filter.label.clone()),
+                ("parent", filter.parent.clone()),
                 ("search", filter.search.clone()),
                 ("from", from.map(str::to_string)),
                 ("limit", Some(limit.to_string())),
@@ -273,6 +291,22 @@ mod tests {
             })
             .await
             .unwrap();
+
+        let step = as_omar
+            .add_issue(&NewIssue {
+                title: "Reproduce it".to_string(),
+                parent_id: Some("1".to_string()),
+                ..NewIssue::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(step.parent.map(|parent| parent.number), Some(1));
+        let under_first = IssueFilter {
+            parent: Some("1".to_string()),
+            ..IssueFilter::default()
+        };
+        let steps = as_jane.issues(&under_first, None, 50).await.unwrap();
+        assert_eq!(steps.issues.len(), 1);
 
         let mine = IssueFilter {
             assignee: Some("me".to_string()),

@@ -2906,6 +2906,27 @@ fn labels_an_issue_with_its_own_orgs_labels_once_and_drops_them_with_it() {
 }
 
 #[test]
+fn puts_an_issue_under_another_until_the_other_goes() {
+    let db = with_an_issue();
+    add_issue(&db, "b", 2, "Pick a picture").unwrap();
+    let parent_of = |id: &str| -> Option<String> {
+        db.query_row("SELECT parent_id FROM issues WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .unwrap()
+    };
+
+    assert!(!takes(&db, "parent_id", "'a'"), "not under itself");
+    assert!(!takes(&db, "parent_id", "'nothing'"), "no such issue");
+    db.execute("UPDATE issues SET parent_id = 'a' WHERE id = 'b'", [])
+        .unwrap();
+    assert_eq!(parent_of("b").as_deref(), Some("a"));
+
+    db.execute("DELETE FROM issues WHERE id = 'a'", []).unwrap();
+    assert_eq!(parent_of("b"), None, "a top-level issue now");
+}
+
+#[test]
 fn removes_an_orgs_issues_labels_and_numbering_with_it() {
     let db = with_an_issue();
     db.execute_batch(

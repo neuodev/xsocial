@@ -6,7 +6,7 @@ use chrono::NaiveDate;
 use xsocial_core::issues::priority::Priority;
 use xsocial_core::issues::status::{STATUSES, Status};
 
-use crate::models::issues::issue::Assignee;
+use crate::models::issues::issue::{Assignee, Parent};
 
 /// The longest title and description, in characters, and the most labels on one issue, as the
 /// table's CHECKs allow.
@@ -150,6 +150,18 @@ pub fn assignee_of<'a>(text: Option<&'a str>, me: &'a str) -> Assignee<'a> {
     }
 }
 
+/// Where in the tree `?parent=` keeps issues: `none` the top-level ones, any other text those
+/// right under that issue (its id or its number, which the route reads); anywhere when not given.
+///
+///   none → Any; "none" → Top; "42" → Of("42")
+pub fn parent_of(text: Option<&str>) -> Parent<'_> {
+    match text {
+        None => Parent::Any,
+        Some("none") => Parent::Top,
+        Some(issue) => Parent::Of(issue),
+    }
+}
+
 /// The comma-separated words of `text`, trimmed, the blank ones left out:
 /// " todo, ,in-review" → "todo", "in-review".
 fn listed(text: Option<&str>) -> impl Iterator<Item = &str> {
@@ -234,6 +246,13 @@ mod tests {
         );
         assert_eq!(priorities_of(None), Ok(vec![]));
         assert!(priorities_of(Some("p1")).is_err());
+    }
+
+    #[test]
+    fn reads_where_in_the_tree_to_keep_issues() {
+        assert_eq!(parent_of(None), Parent::Any);
+        assert_eq!(parent_of(Some("none")), Parent::Top);
+        assert_eq!(parent_of(Some("42")), Parent::Of("42"));
     }
 
     #[test]

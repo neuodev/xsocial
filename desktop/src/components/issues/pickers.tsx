@@ -1,5 +1,5 @@
 import { type Choice, Property, type PropertyLook, PropertySet } from "@xsocial/ui";
-import { CalendarDays, CircleUserRound, Tag } from "lucide-react";
+import { CalendarDays, CircleUserRound, ListTree, Tag } from "lucide-react";
 import type { ReactNode } from "react";
 
 import {
@@ -7,14 +7,18 @@ import {
 	attempt,
 	ISSUE_PRIORITIES,
 	ISSUE_STATUSES,
+	type Issue,
+	type IssueBrief,
 	type IssueLabel,
 	type IssuePriority,
 	type IssueStatus,
 	type Member,
 } from "@/api";
 import { dueName, duePresets, overdue } from "@/components/issues/days";
+import { filterOf, OPEN_STATUSES } from "@/components/issues/grouping";
 import { PRIORITY_NAMES, PriorityIcon, STATUS_NAMES, StatusIcon } from "@/components/issues/icons";
 import { memberOf, nameOf, ordered } from "@/components/issues/people";
+import { useCommand } from "@/hooks/command";
 
 // An issue's properties, each picked from its Linear menu (@xsocial/ui's `Property`): in the
 // issue's peek and the new issue's dialog as chips naming what is picked, in a list's row as the
@@ -200,6 +204,73 @@ export function DuePicker({
 			onChange={(value) => onChange(value === NEVER ? null : value)}
 			trigger={<Due dueOn={dueOn} today={today} />}
 		/>
+	);
+}
+
+// The issue it is a step of: none, or one of the org's open issues (the first page of them, the
+// lists' order), searched by number and title. One the menu doesn't list (a closed parent) stays
+// among them, checked. The API refuses a loop or a tree past 5 levels, said in a toast.
+export function ParentPicker({
+	issue,
+	onChange,
+}: {
+	issue: Issue;
+	onChange: (parentId: string | null) => void;
+}) {
+	const [open] = useCommand(() => api.issues(OPEN_ISSUES, null), "open-issues");
+	const candidates = open.state === "ready" ? open.data.items : [];
+	const others = candidates.filter((each) => each.id !== issue.id);
+	const choices: Choice[] = [
+		{ value: TOP, label: "No parent issue", icon: <Nobody /> },
+		...ownParent(others, issue.parent),
+		...others.map((each) => ({
+			value: each.id,
+			label: `#${each.number} ${each.title}`,
+			icon: <StatusIcon status={each.status} />,
+		})),
+	];
+	return (
+		<Property
+			aria-label="Parent issue"
+			placeholder="Set parent issue…"
+			look="chip"
+			choices={choices}
+			value={issue.parent === null ? TOP : issue.parent.id}
+			onChange={(value) => onChange(value === TOP ? null : value)}
+			trigger={<ParentNamed parent={issue.parent} />}
+		/>
+	);
+}
+
+// The open issues a parent is picked from.
+const OPEN_ISSUES = { ...filterOf("all"), statuses: OPEN_STATUSES };
+
+// What stands for "no parent" among the choices, apart from any issue's id.
+const TOP = "top";
+
+// The parent the menu doesn't list (closed, or past the first page), as a choice of its own.
+function ownParent(listed: Issue[], parent: IssueBrief | null): Choice[] {
+	if (parent === null || listed.some((each) => each.id === parent.id)) return [];
+	const icon = <StatusIcon status={parent.status} />;
+	return [{ value: parent.id, label: `#${parent.number} ${parent.title}`, icon }];
+}
+
+// The parent chip: its number, or "Parent" in grey while it has none.
+function ParentNamed({ parent }: { parent: IssueBrief | null }) {
+	const icon = <ListTree className="size-3.5 shrink-0 text-body" aria-hidden="true" />;
+	if (parent === null) {
+		return (
+			<>
+				{icon}
+				<span className="text-mute">Parent</span>
+			</>
+		);
+	}
+	return (
+		<>
+			{icon}
+			<span className="tabular-nums">#{parent.number}</span>
+		</>
 	);
 }
 

@@ -675,9 +675,20 @@ const IssueLabelSchema = z.strictObject({
 
 export type IssueLabel = z.infer<typeof IssueLabelSchema>;
 
+// The issue another is a step of, named in its answer (`Brief` in issue.rs).
+const IssueBriefSchema = z.strictObject({
+	id: z.string(),
+	number: z.int(),
+	title: z.string(),
+	status: z.enum(ISSUE_STATUSES),
+});
+
+export type IssueBrief = z.infer<typeof IssueBriefSchema>;
+
 // An issue (`Issue` in packages/core/src/issues/issue.rs): its number in the org (#42), its
 // title and description (markdown), where it stands, how urgent it is, who has it (a user id),
-// when it is due (a day, "2026-11-02"), its labels, and when it started and completed.
+// when it is due (a day, "2026-11-02"), its labels, the issue it is a step of, how far its own
+// sub-issues are (done of all but the canceled), and when it started and completed.
 const IssueSchema = z.strictObject({
 	id: z.string(),
 	number: z.int(),
@@ -688,6 +699,8 @@ const IssueSchema = z.strictObject({
 	assigneeId: z.string().nullable(),
 	dueOn: z.string().nullable(),
 	labels: z.array(IssueLabelSchema),
+	parent: IssueBriefSchema.nullable(),
+	subIssues: z.strictObject({ done: z.int(), total: z.int() }),
 	createdBy: z.string(),
 	startedAt: z.number().nullable(),
 	completedAt: z.number().nullable(),
@@ -703,16 +716,18 @@ const IssuePageSchema = z.strictObject({
 });
 
 // Which issues a page keeps (`IssueFilter` in src-tauri/src/remote/issues.rs): of these statuses
-// (any when empty), whose ("me", "none", a user id; anyone's for null).
+// (any when empty), whose ("me", "none", a user id; anyone's for null), under which issue (its
+// id, or "none" for the top-level ones; anywhere for null).
 export type IssueFilter = {
 	statuses: IssueStatus[];
 	priorities: IssuePriority[];
 	assignee: string | null;
 	label: string | null;
+	parent: string | null;
 	search: string | null;
 };
 
-// An issue to add: the backlog and no priority unless given others.
+// An issue to add: the backlog and no priority unless given others; a sub-issue of `parentId`.
 export type NewIssue = {
 	title: string;
 	description: string | null;
@@ -721,10 +736,11 @@ export type NewIssue = {
 	assigneeId: string | null;
 	dueOn: string | null;
 	labelIds: string[];
+	parentId: string | null;
 };
 
 // What changes of an issue: each part given replaces what it had; null takes off a description,
-// an assignee or a due day.
+// an assignee, a due day or a parent.
 export type IssueChange = {
 	title?: string;
 	description?: string | null;
@@ -733,6 +749,7 @@ export type IssueChange = {
 	assigneeId?: string | null;
 	dueOn?: string | null;
 	labelIds?: string[];
+	parentId?: string | null;
 };
 
 // What an asset is for (`Purpose` in packages/core/src/assets.rs): the org's own, to post; its

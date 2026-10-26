@@ -462,6 +462,98 @@ fn refuses_what_is_not_an_issue(test: &Test) {
     );
 }
 
+/// An issue goes under another of its org, named by its number or id: the parent shows on it, its
+/// sub-issues' progress on the parent (done of all but the canceled), and the lists keep to a
+/// parent's sub-issues or the top-level ones. Never in a loop, never under another org's, never
+/// more than 5 levels deep; removing a parent leaves its sub-issues at the top.
+fn nests_sub_issues_without_loops(test: &Test) {
+    let (jane, _, org) = acme(test);
+    let lina = test.person("lina");
+    let by = test.by(&jane);
+    let issues = format!("/v1/orgs/{org}/issues");
+    let launch = add_issue(&by, &org, "Launch the hiring series", json!({}));
+    let draft = add_issue(&by, &org, "Draft the post", json!({ "parentId": "1" }));
+    let picture = add_issue(
+        &by,
+        &org,
+        "Pick a picture",
+        json!({ "parentId": launch["id"] }),
+    );
+    let caption = add_issue(&by, &org, "Write the caption", json!({ "parentId": "2" }));
+    assert_eq!(draft["parent"]["number"], 1);
+    assert_eq!(draft["parent"]["title"], "Launch the hiring series");
+    assert_eq!(picture["parent"]["id"], launch["id"]);
+    assert_eq!(launch["parent"], Value::Null);
+
+    // Progress: done of all but the canceled.
+    let set = |issue: &str, body: Value| by.put(&format!("{issues}/{issue}"), body);
+    assert_eq!(set("2", json!({ "status": "done" })).status, StatusCode::OK);
+    assert_eq!(
+        set("3", json!({ "status": "canceled" })).status,
+        StatusCode::OK
+    );
+    let parent = by.get(&format!("{issues}/1"));
+    assert_eq!(parent.body["subIssues"], json!({ "done": 1, "total": 1 }));
+
+    assert_eq!(
+        titles(&by, &org, "?parent=1"),
+        ["Draft the post", "Pick a picture"]
+    );
+    assert_eq!(
+        titles(
+            &by,
+            &org,
+            &format!("?parent={}", draft["id"].as_str().unwrap())
+        ),
+        ["Write the caption"]
+    );
+    assert_eq!(
+        titles(&by, &org, "?parent=none"),
+        ["Launch the hiring series"]
+    );
+
+    // Loops: under itself, or under its own sub-issue's sub-issue.
+    let under_itself = set("1", json!({ "parentId": "1" }));
+    assert_eq!(under_itself.status, StatusCode::BAD_REQUEST);
+    let looped = set("1", json!({ "parentId": "4" }));
+    assert_eq!(looped.status, StatusCode::BAD_REQUEST);
+    assert_eq!(looped.body["error"], "#4 is already under #1.");
+    assert_eq!(
+        set("1", json!({ "parentId": "999" })).status,
+        StatusCode::BAD_REQUEST,
+        "no such issue"
+    );
+    let globex = test.by(&lina).org("Globex");
+    let theirs = add_issue(&test.by(&lina), &globex, "Theirs", json!({}));
+    assert_eq!(
+        set("1", json!({ "parentId": theirs["id"] })).status,
+        StatusCode::BAD_REQUEST,
+        "another org's"
+    );
+
+    // Five levels: #1 › #2 › #4 › #5 › #6, then none under #6.
+    add_issue(
+        &by,
+        &org,
+        "Level four",
+        json!({ "parentId": caption["id"] }),
+    );
+    add_issue(&by, &org, "Level five", json!({ "parentId": "5" }));
+    let sixth = by.post(&issues, json!({ "title": "Level six", "parentId": "6" }));
+    assert_eq!(sixth.status, StatusCode::BAD_REQUEST, "{sixth:?}");
+    assert_eq!(sixth.body["error"], "A tree of issues is at most 5 deep.");
+
+    // Taken off its parent, and its parent removed.
+    let top = set("3", json!({ "parentId": null }));
+    assert_eq!(top.body["parent"], Value::Null);
+    assert_eq!(
+        by.delete(&format!("{issues}/1")).status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(by.get(&format!("{issues}/2")).body["parent"], Value::Null);
+    assert_eq!(by.get(&format!("{issues}/4")).body["parent"]["number"], 2);
+}
+
 fn main() {
     support::people::run(
         25,
@@ -473,6 +565,7 @@ fn main() {
             pages_through_the_issues,
             unassigns_a_member_who_leaves,
             refuses_what_is_not_an_issue,
+            nests_sub_issues_without_loops,
         ],
     );
 }

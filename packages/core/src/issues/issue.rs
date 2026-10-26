@@ -1,5 +1,6 @@
 //! An issue as the API answers it (api/src/issues/) and the desktop reads it, the same on both
-//! sides: a piece of work, with where it stands, how urgent it is, who has it and its labels.
+//! sides: a piece of work, with where it stands, how urgent it is, who has it, its labels, the
+//! issue it is a step of and how far its own steps are.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -8,12 +9,33 @@ use super::label::IssueLabel;
 use super::priority::Priority;
 use super::status::Status;
 
+/// An issue named in another's answer, its parent: enough to show and open it. In JSON:
+/// `{ "id": "…", "number": 12, "title": "Launch the hiring series", "status": "in-progress" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Brief {
+    pub id: String,
+    pub number: i64,
+    pub title: String,
+    pub status: Status,
+}
+
+/// How far an issue's sub-issues are: how many are done, of all but the canceled, which no
+/// longer count. `{ "done": 1, "total": 3 }` shows as "1/3"; `{ 0, 0 }` for none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct Progress {
+    pub done: i64,
+    pub total: i64,
+}
+
 /// An issue, with its labels (by name). In JSON:
 ///
 /// ```json
 /// { "id": "…", "number": 42, "title": "Draft the hiring post", "description": "- why\n- how",
 ///   "status": "in-progress", "priority": "high", "assigneeId": "<user>", "dueOn": "2026-11-02",
 ///   "labels": [{ "id": "…", "name": "Writing", "createdAt": 1792000000000 }],
+///   "parent": { "id": "…", "number": 12, "title": "Launch the hiring series",
+///               "status": "in-progress" },
+///   "subIssues": { "done": 1, "total": 3 },
 ///   "createdBy": "<user>", "startedAt": 1792000000000, "completedAt": null,
 ///   "createdAt": 1792000000000, "updatedAt": 1792000000000 }
 /// ```
@@ -35,6 +57,10 @@ pub struct Issue {
     pub due_on: Option<String>,
     /// Its labels, by name.
     pub labels: Vec<IssueLabel>,
+    /// The issue it is a step of; none for a top-level one.
+    pub parent: Option<Brief>,
+    /// How far its own sub-issues are.
+    pub sub_issues: Progress,
     /// The member who made it.
     pub created_by: String,
     /// When it was first in progress or in review (status.rs, `stamped`).
@@ -73,6 +99,13 @@ mod tests {
                 name: "Writing".to_string(),
                 created_at: 1,
             }],
+            parent: Some(Brief {
+                id: "p".to_string(),
+                number: 12,
+                title: "Launch the hiring series".to_string(),
+                status: Status::Todo,
+            }),
+            sub_issues: Progress { done: 1, total: 3 },
             created_by: "u".to_string(),
             started_at: Some(2),
             completed_at: None,
@@ -85,6 +118,11 @@ mod tests {
         assert_eq!(json["assigneeId"], "u");
         assert_eq!(json["dueOn"], "2026-11-02");
         assert_eq!(json["completedAt"], serde_json::Value::Null);
+        assert_eq!(json["parent"]["number"], 12);
+        assert_eq!(
+            json["subIssues"],
+            serde_json::json!({ "done": 1, "total": 3 })
+        );
         assert_eq!(serde_json::from_value::<Issue>(json).unwrap(), issue);
     }
 }

@@ -103,6 +103,38 @@ function Ring({ tone, dashed = false }: { tone: string; dashed?: boolean }) {
 	);
 }
 
+// How far an issue's sub-issues are, as Linear marks a parent: a ring filling clockwise from the
+// top with the share done, full and blue once all are.
+//
+//   0 of 3 → an empty ring; 1 of 3 → a third filled (◔); 3 of 3 → full, in link blue
+//
+// The pie's edge is at the angle of the share: 1 of 4 → 90° → (7 + 3.5 sin 90°, 7 − 3.5 cos 90°)
+// = (10.5, 7); past half, SVG's large-arc flag draws the long way round.
+export function ProgressIcon({ done, total }: { done: number; total: number }) {
+	const share = total === 0 ? 0 : Math.min(done / total, 1);
+	const tone = share === 1 ? DONE : UNDER_WAY;
+	return (
+		<svg viewBox="0 0 14 14" className="size-3.5 shrink-0" aria-hidden="true">
+			<Ring tone={tone.ring} />
+			<Pie share={share} tone={tone.pie} />
+		</svg>
+	);
+}
+
+// The progress ring's classes, written whole so Tailwind finds them.
+const DONE = { ring: "stroke-link", pie: "fill-link" };
+const UNDER_WAY = { ring: "stroke-mute", pie: "fill-mute" };
+
+function Pie({ share, tone }: { share: number; tone: string }) {
+	if (share === 0) return null;
+	if (share === 1) return <circle cx="7" cy="7" r="3.5" className={tone} />;
+	const angle = share * 2 * Math.PI;
+	const x = 7 + 3.5 * Math.sin(angle);
+	const y = 7 - 3.5 * Math.cos(angle);
+	const long = share > 0.5 ? 1 : 0;
+	return <path d={`M7 7 V3.5 A3.5 3.5 0 ${long} 1 ${x} ${y} Z`} className={tone} />;
+}
+
 // A priority's mark, as Linear's:
 //
 // | priority | drawn                                         |

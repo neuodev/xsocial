@@ -1,38 +1,43 @@
 //! The org's issues (routes.rs): its pieces of work, each with where it stands, how urgent it
-//! is, who has it and its labels. An issue is named in a path by its id or its number (`42`).
+//! is, who has it, its labels, and the issue it is a step of. An issue is named in a path, and as
+//! a parent, by its id or its number (`42`).
 //!
 //! ```text
-//! GET    /v1/orgs/<org>/issues?status=&priority=&assignee=&label=&search=&from=&limit=
+//! GET    /v1/orgs/<org>/issues?status=&priority=&assignee=&label=&parent=&search=&from=&limit=
 //!          ?status=open, closed, or statuses, comma-separated (todo,in-progress)
 //!          ?priority=urgent,high   ?assignee=me, none, or a member's id   ?label=<id>
+//!          ?parent=none for the top-level issues, or an issue for its sub-issues
 //! POST   /v1/orgs/<org>/issues              { "title": "Draft the hiring post",
 //!                                             "description": "- why", "status": "todo",
 //!                                             "priority": "high", "assigneeId": "<user>",
-//!                                             "dueOn": "2026-11-02", "labelIds": ["…"] }  → 201
+//!                                             "dueOn": "2026-11-02", "labelIds": ["…"],
+//!                                             "parentId": "12" }  → 201
 //! GET    /v1/orgs/<org>/issues/<id or number>
 //! PUT    /v1/orgs/<org>/issues/<id or number>   any of POST's fields; what it leaves out stays,
-//!                                               and null takes off a description, an assignee
-//!                                               or a due day
-//! DELETE /v1/orgs/<org>/issues/<id or number>
+//!                                               and null takes off a description, an assignee,
+//!                                               a due day or a parent
+//! DELETE /v1/orgs/<org>/issues/<id or number>   its sub-issues stay, as top-level issues
 //! ```
 //!
-//! An issue is made in the backlog, with no priority, unless given others. All of it is the
-//! org's: any member reads and changes any issue.
+//! An issue is made in the backlog, with no priority, unless given others. A parent makes it a
+//! sub-issue, never in a loop nor more than 5 levels deep (xsocial_core::issues::tree). All of it
+//! is the org's: any member reads and changes any issue.
 
 use serde::Deserialize;
 use worker::{Request, Response};
 use xsocial_core::issues::issue::Issue;
 use xsocial_core::issues::priority::Priority;
 use xsocial_core::issues::status::{Stamps, Status, stamped};
+use xsocial_core::issues::tree::nesting_problem;
 
 use super::rules::{
-    Key, MAX_LABELS, assignee_of, day_problem, description_of, key_of, priorities_of, statuses_of,
-    title_of,
+    Key, MAX_LABELS, assignee_of, day_problem, description_of, key_of, parent_of, priorities_of,
+    statuses_of, title_of,
 };
 use crate::Call;
 use crate::content::ids_problem;
 use crate::http::{self, Refusal, sentence};
-use crate::models::issues::issue::{Change, Filter, NewIssue};
+use crate::models::issues::issue::{Change, Filter, NewIssue, Parent};
 use crate::{orgs, random};
 
 /// `POST /v1/orgs/<org>/issues`.
@@ -54,10 +59,13 @@ struct Added {
     due_on: Option<String>,
     #[serde(default)]
     label_ids: Vec<String>,
+    /// The issue it is a step of, by its id or its number; top-level when not given.
+    #[serde(default)]
+    parent_id: Option<String>,
 }
 
 /// `PUT /v1/orgs/<org>/issues/<id>`: what it gives changes, what it leaves out stays; `null`
-/// takes off a description, an assignee or a due day.
+/// takes off a description, an assignee, a due day or a parent.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Changed {
@@ -75,11 +83,14 @@ struct Changed {
     due_on: http::Change<String>,
     #[serde(default)]
     label_ids: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "http::change")]
+    parent_id: http::Change<String>,
 }
 
 /// `GET /v1/orgs/<org>/issues`: a page of the org's issues, in the lists' order (by status, then
-/// priority, then newest first), kept to the statuses, priorities, assignee, label and words
-/// asked for, each when given. A 400 for a status or priority that isn't one.
+/// priority, then newest first), kept to the statuses, priorities, assignee, label, place in the
+/// tree and words asked for, each when given. A 400 for a status or priority that isn't one, or
+/// a parent the org hasn't.
 pub async fn list(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
 
@@ -91,10 +102,25 @@ pub async fn list(org: &str, request: &mut Request, call: &Call<'_>) -> Result<R
     let assignee = http::query(request, "assignee")?;
     let label = http::query(request, "label")?;
     let words = http::words(request, "search")?;
+
+    // Where in the tree, a parent named by its number or its id read as its id: `?parent=12` →
+    // the sub-issues of the issue numbered 12.
+    let parent = http::query(request, "parent")?;
+    let asked = parent_of(parent.as_deref());
+    let under = match asked {
+        Parent::Of(key) => Some(parent_id(call, org, key).await?),
+        Parent::Any | Parent::Top => None,
+    };
+    let place = match under.as_deref() {
+        Some(id) => Parent::Of(id),
+        None => asked,
+    };
+
     let filter = Filter {
         statuses: &statuses,
         priorities: &priorities,
         assignee: assignee_of(assignee.as_deref(), &entered.user),
+        parent: place,
         label: label.as_deref(),
         words: &words,
     };
@@ -122,7 +148,8 @@ pub async fn get(
 
 /// `POST /v1/orgs/<org>/issues`: adds an issue, numbered the org's next, made by the member. A
 /// 400 for a title that isn't one line of 1 to 255 characters, a description over 20,000, a
-/// due day that isn't one, an assignee who isn't a member, or labels that aren't the org's.
+/// due day that isn't one, an assignee who isn't a member, labels that aren't the org's, or a
+/// parent that isn't, or already as deep as a tree goes.
 pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
     let body: Added = http::body(request).await?;
@@ -141,9 +168,15 @@ pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Re
     }
     labelled(call, org, &body.label_ids).await?;
 
+    // Its parent, by its id, the tree checked: a new issue has nothing under it.
+    let id = random::id()?;
+    let parent = match body.parent_id.as_deref() {
+        Some(key) => Some(nested(call, org, (&id, 0), key).await?),
+        None => None,
+    };
+
     // Where it starts: in the backlog unless given a status, stamped as that status says.
     let status = body.status.unwrap_or(Status::Backlog);
-    let id = random::id()?;
     let issue = NewIssue {
         id: &id,
         member: &entered.user,
@@ -154,6 +187,7 @@ pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Re
         assignee: body.assignee_id.as_deref(),
         due_on: body.due_on.as_deref(),
         labels: &body.label_ids,
+        parent: parent.as_deref(),
         stamps: stamped(Stamps::default(), status, call.now),
     };
     let added = call.db.issues().add(org, &issue, call.now).await?;
@@ -196,6 +230,16 @@ pub async fn update(
         labelled(call, org, labels).await?;
     }
 
+    // A new parent, by its id, the tree checked with the issue's own sub-issues under it; null
+    // makes it a top-level issue.
+    let parent = match body.parent_id.as_ref() {
+        None => None,
+        Some(None) => Some(None),
+        Some(Some(key)) => Some(Some(
+            nested(call, org, (&issue.id, issue.number), key).await?,
+        )),
+    };
+
     // A new status, with the stamps it gives the issue from the ones it has: moved to done,
     // it is completed now; back to todo, no longer.
     let had = Stamps {
@@ -214,6 +258,7 @@ pub async fn update(
         assignee,
         due_on,
         labels: body.label_ids.as_deref(),
+        parent: parent.as_ref().map(|parent| parent.as_deref()),
     };
     let updated = call
         .db
@@ -242,12 +287,47 @@ pub async fn remove(
 
 /// `org`'s issue named `key` in the path, by its number or its id; a 404 when it has none.
 async fn found(call: &Call<'_>, org: &str, key: &str) -> Result<Issue, Refusal> {
+    looked_up(call, org, key)
+        .await?
+        .ok_or_else(Refusal::not_found)
+}
+
+/// `org`'s issue `key`, by its number or its id; none when it has none.
+async fn looked_up(call: &Call<'_>, org: &str, key: &str) -> Result<Option<Issue>, Refusal> {
     let issues = call.db.issues();
     let issue = match key_of(key) {
         Key::Number(number) => issues.numbered(org, number).await?,
         Key::Id(id) => issues.find(org, id).await?,
     };
-    issue.ok_or_else(Refusal::not_found)
+    Ok(issue)
+}
+
+/// The id of `org`'s issue `key` (its id or its number) as a parent; a 400 when it has none.
+async fn parent_id(call: &Call<'_>, org: &str, key: &str) -> Result<String, Refusal> {
+    match looked_up(call, org, key).await? {
+        Some(issue) => Ok(issue.id),
+        None => Err(Refusal::bad_request(format!("No such issue: {key}."))),
+    }
+}
+
+/// The id of the parent `key` names for the issue `(id, number)`, once the tree is checked
+/// (xsocial_core::issues::tree): never under itself or one of its own sub-issues, never deeper
+/// than 5 levels with its own sub-issues under it. A 400 saying why otherwise ("#9 is already
+/// under #7"). A new issue, not yet stored, has none under it.
+async fn nested(
+    call: &Call<'_>,
+    org: &str,
+    (id, number): (&str, i64),
+    key: &str,
+) -> Result<String, Refusal> {
+    let parent = parent_id(call, org, key).await?;
+    let issues = call.db.issues();
+    let chain = issues.chain(org, &parent).await?;
+    let below = issues.below(org, id).await?;
+    match nesting_problem(id, number, &chain, below) {
+        Some(problem) => Err(refused(problem)),
+        None => Ok(parent),
+    }
 }
 
 /// Refuses (400) a due day that isn't one.

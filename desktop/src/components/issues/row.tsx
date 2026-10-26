@@ -3,17 +3,19 @@ import type { ReactNode } from "react";
 
 import { api, attempt, type Issue, type IssueChange, type IssueLabel } from "@/api";
 import { dueName, madeName, overdue } from "@/components/issues/days";
+import { ProgressIcon } from "@/components/issues/icons";
 import type { Team } from "@/components/issues/people";
 import { AssigneePicker, PriorityPicker, StatusPicker } from "@/components/issues/pickers";
 
 // The most labels a row shows before "+2".
 const SHOWN_LABELS = 2;
 
-// One issue in a list, Linear's row: its priority, number and status, its title, then at the end
-// its labels, its due day, who has it and when it was made. The priority, status and assignee
-// change from their own menus where they are; anywhere else on the row opens the issue.
+// One issue in a list, Linear's row: its priority, number and status, its title and how far its
+// sub-issues are, then at the end its labels, its due day, who has it and when it was made. The
+// priority, status and assignee change from their own menus where they are; anywhere else on the
+// row opens the issue.
 //
-//   ▮▮▯  #42  ◔  Draft the hiring post               (• Writing) (🗓 Nov 2)  (j)  Oct 26
+//   ▮▮▯  #42  ◔  Draft the hiring post  ◔ 1/3        (• Writing) (🗓 Nov 2)  (j)  Oct 26
 //
 // The title is the row's button, stretched over the whole row (`after:inset-0`), so the row opens
 // it from the keyboard too; the menus sit above it (`z-10`) to take their own clicks.
@@ -49,6 +51,7 @@ export function IssueRow({
 			>
 				{issue.title}
 			</button>
+			<Steps done={issue.subIssues.done} total={issue.subIssues.total} />
 			<Labels labels={issue.labels} />
 			<Due dueOn={issue.dueOn} today={today} />
 			<Above>
@@ -64,6 +67,17 @@ export function IssueRow({
 				{madeName(issue.createdAt, today)}
 			</span>
 		</li>
+	);
+}
+
+// How far its sub-issues are, after its title: "◔ 1/3"; nothing for an issue without any.
+export function Steps({ done, total }: { done: number; total: number }) {
+	if (total === 0) return null;
+	return (
+		<span className="flex shrink-0 items-center gap-1 text-body-sm text-mute tabular-nums">
+			<ProgressIcon done={done} total={total} />
+			{done}/{total}
+		</span>
 	);
 }
 

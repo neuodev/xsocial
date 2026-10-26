@@ -10,6 +10,7 @@ use worker::{D1PreparedStatement, D1Type};
 pub use xsocial_core::issues::issue::{Issue, IssuePage as Page};
 use xsocial_core::issues::priority::{PRIORITIES, Priority};
 use xsocial_core::issues::status::{STATUSES, Stamps, Status};
+use xsocial_core::issues::tree::{Above, MAX_DEPTH};
 
 use crate::models::{Db, changes, json, ms, optional};
 
@@ -28,6 +29,17 @@ pub enum Assignee<'a> {
     Member(&'a str),
 }
 
+/// Where in the tree of issues a page keeps them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Parent<'a> {
+    /// Anywhere: top-level issues and sub-issues alike.
+    Any,
+    /// Only the top-level ones, under no issue.
+    Top,
+    /// Only the sub-issues right under this issue (its id).
+    Of(&'a str),
+}
+
 /// Which issues a page keeps: all that hold, each when given.
 pub struct Filter<'a> {
     /// Of one of these statuses; any when empty.
@@ -35,6 +47,7 @@ pub struct Filter<'a> {
     /// Of one of these priorities; any when empty.
     pub priorities: &'a [Priority],
     pub assignee: Assignee<'a>,
+    pub parent: Parent<'a>,
     /// With this label.
     pub label: Option<&'a str>,
     /// Holding every one of these words (lower-cased) in its title or description.
@@ -55,12 +68,14 @@ pub struct NewIssue<'a> {
     pub assignee: Option<&'a str>,
     pub due_on: Option<&'a str>,
     pub labels: &'a [String],
+    /// The issue it is a step of (its id): the org's, the tree checked (the caller checks).
+    pub parent: Option<&'a str>,
     /// From its status (`xsocial_core::issues::status::stamped`).
     pub stamps: Stamps,
 }
 
 /// What changes of an issue: each part given, in place of what it had; `Some(None)` clears one
-/// that may be none (the description, the assignee, the due day).
+/// that may be none (the description, the assignee, the due day, the parent).
 pub struct Change<'a> {
     pub title: Option<&'a str>,
     pub description: Option<Option<&'a str>>,
@@ -70,9 +85,10 @@ pub struct Change<'a> {
     pub assignee: Option<Option<&'a str>>,
     pub due_on: Option<Option<&'a str>>,
     pub labels: Option<&'a [String]>,
+    pub parent: Option<Option<&'a str>>,
 }
 
-/// An issue as D1 answers it, its labels as JSON.
+/// An issue as D1 answers it, its labels, its parent and its sub-issues' progress as JSON.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Row {
@@ -85,6 +101,8 @@ struct Row {
     assignee_id: Option<String>,
     due_on: Option<String>,
     labels: String,
+    parent: Option<String>,
+    sub_issues: String,
     created_by: String,
     started_at: Option<i64>,
     completed_at: Option<i64>,
@@ -94,11 +112,22 @@ struct Row {
 
 impl Row {
     fn issue(self) -> worker::Result<Issue> {
-        let labels = serde_json::from_str(&self.labels).map_err(|error| {
-            worker::Error::RustError(format!("issue {}'s labels: {error}", self.id))
-        })?;
+        let read = |what: &str, error: serde_json::Error| {
+            worker::Error::RustError(format!("issue {}'s {what}: {error}", self.id))
+        };
+        let labels = serde_json::from_str(&self.labels).map_err(|error| read("labels", error))?;
+        let parent = self
+            .parent
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|error| read("parent", error))?;
+        let sub_issues =
+            serde_json::from_str(&self.sub_issues).map_err(|error| read("sub-issues", error))?;
         Ok(Issue {
             labels,
+            parent,
+            sub_issues,
             id: self.id,
             number: self.number,
             title: self.title,
@@ -116,7 +145,9 @@ impl Row {
     }
 }
 
-/// An issue's columns, as `i`, with its labels by name as a JSON array.
+/// An issue's columns, as `i`, each as JSON: its labels by name, an array; its parent, an object
+/// (null for none); and its sub-issues' progress, done of all but the canceled:
+/// `{ "done": 1, "total": 3 }`.
 const ISSUE: &str = "i.id, i.number, i.title, i.description, i.status, i.priority,
     i.assignee_id AS assigneeId, i.due_on AS dueOn, i.created_by AS createdBy,
     i.started_at AS startedAt, i.completed_at AS completedAt,
@@ -124,7 +155,12 @@ const ISSUE: &str = "i.id, i.number, i.title, i.description, i.status, i.priorit
     (SELECT json_group_array(json_object('id', l.id, 'name', l.name, 'createdAt', l.created_at))
      FROM (SELECT l.id, l.name, l.created_at FROM issue_label_links AS ll
            JOIN issue_labels AS l ON l.id = ll.label_id
-           WHERE ll.issue_id = i.id ORDER BY l.name COLLATE NOCASE, l.id) AS l) AS labels";
+           WHERE ll.issue_id = i.id ORDER BY l.name COLLATE NOCASE, l.id) AS l) AS labels,
+    (SELECT json_object('id', p.id, 'number', p.number, 'title', p.title, 'status', p.status)
+     FROM issues AS p WHERE p.id = i.parent_id) AS parent,
+    (SELECT json_object('done', count(CASE WHEN s.status = 'done' THEN 1 END),
+                        'total', count(CASE WHEN s.status <> 'canceled' THEN 1 END))
+     FROM issues AS s WHERE s.parent_id = i.id) AS subIssues";
 
 impl Issues<'_> {
     /// Up to `limit` of `org`'s issues that `filter` keeps, in the lists' order ([`order_of`]),
@@ -139,7 +175,8 @@ impl Issues<'_> {
     ) -> worker::Result<Page> {
         // What the issues are kept to, each part true when its filter isn't given: ?1 the org,
         // ?4 the statuses and ?5 the priorities (JSON arrays, `[]` for any), ?6 whose ("any",
-        // "none" or "member") and ?7 the member, ?8 the label, and ?9 on, one word each.
+        // "none" or "member") and ?7 the member, ?8 the label, ?9 where in the tree ("any",
+        // "top" or "of") and ?10 the parent, and ?11 on, one word each.
         let mut matching = String::from(
             "i.org_id = ?1
              AND (?4 = '[]' OR i.status IN (SELECT value FROM json_each(?4)))
@@ -147,12 +184,14 @@ impl Issues<'_> {
              AND (?6 = 'any' OR (?6 = 'none' AND i.assignee_id IS NULL)
                   OR (?6 = 'member' AND i.assignee_id = ?7))
              AND (?8 IS NULL OR EXISTS (SELECT 1 FROM issue_label_links
-                                        WHERE issue_id = i.id AND label_id = ?8))",
+                                        WHERE issue_id = i.id AND label_id = ?8))
+             AND (?9 = 'any' OR (?9 = 'top' AND i.parent_id IS NULL)
+                  OR (?9 = 'of' AND i.parent_id = ?10))",
         );
         for index in 0..filter.words.len() {
             matching.push_str(&format!(
                 " AND instr(lower(i.title || ' ' || coalesce(i.description, '')), ?{}) > 0",
-                index + 9
+                index + 11
             ));
         }
 
@@ -167,6 +206,11 @@ impl Issues<'_> {
             Assignee::Nobody => ("none", None),
             Assignee::Member(member) => ("member", Some(member)),
         };
+        let (place, parent) = match filter.parent {
+            Parent::Any => ("any", None),
+            Parent::Top => ("top", None),
+            Parent::Of(parent) => ("of", Some(parent)),
+        };
         let mut values = vec![
             D1Type::Text(org),
             optional(from),
@@ -176,6 +220,8 @@ impl Issues<'_> {
             D1Type::Text(whose),
             optional(member),
             optional(filter.label),
+            D1Type::Text(place),
+            optional(parent),
         ];
         values.extend(filter.words.iter().map(|word| D1Type::Text(word)));
 
@@ -248,9 +294,9 @@ impl Issues<'_> {
         let added = self.db.statement(
             "INSERT INTO issues (id, org_id, number, title, description, status, priority,
                                  assignee_id, due_on, created_by, started_at, completed_at,
-                                 created_at, updated_at)
+                                 created_at, updated_at, parent_id)
              VALUES (?1, ?2, (SELECT last FROM issue_numbers WHERE org_id = ?2), ?3, ?4, ?5, ?6,
-                     ?7, ?8, ?9, ?10, ?11, ?12, ?12)",
+                     ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?13)",
             &[
                 D1Type::Text(issue.id),
                 D1Type::Text(org),
@@ -264,6 +310,7 @@ impl Issues<'_> {
                 stamp(issue.stamps.started_at),
                 stamp(issue.stamps.completed_at),
                 ms(now),
+                optional(issue.parent),
             ],
         )?;
         let labelled = self.label(org, issue.id, issue.labels)?;
@@ -287,8 +334,8 @@ impl Issues<'_> {
         }
 
         // Each column given changes, the others stay. A column that may become null says
-        // whether it changes in a flag of its own (?4, ?10, ?12), as its new value null can't.
-        // The status and its stamps change together (?6 to ?9), or not at all.
+        // whether it changes in a flag of its own (?4, ?10, ?12, ?15), as its new value null
+        // can't. The status and its stamps change together (?6 to ?8), or not at all.
         let status = change.status.map(|(status, _)| status.as_str());
         let stamps = change.status.map(|(_, stamps)| stamps);
         let mut statements = vec![self.db.statement(
@@ -300,7 +347,8 @@ impl Issues<'_> {
                                priority = coalesce(?9, priority),
                                assignee_id = CASE WHEN ?10 THEN ?11 ELSE assignee_id END,
                                due_on = CASE WHEN ?12 THEN ?13 ELSE due_on END,
-                               updated_at = ?14
+                               updated_at = ?14,
+                               parent_id = CASE WHEN ?15 THEN ?16 ELSE parent_id END
              WHERE org_id = ?1 AND id = ?2",
             &[
                 D1Type::Text(org),
@@ -317,6 +365,8 @@ impl Issues<'_> {
                 D1Type::Boolean(change.due_on.is_some()),
                 optional(change.due_on.flatten()),
                 ms(now),
+                D1Type::Boolean(change.parent.is_some()),
+                optional(change.parent.flatten()),
             ],
         )?];
 
@@ -344,6 +394,68 @@ impl Issues<'_> {
             .run()
             .await?;
         Ok(changes(&result)? > 0)
+    }
+
+    /// The chain above `org`'s issue `parent`: the parent first, then its parent, up to a
+    /// top-level issue; none when the org has no such issue. Read [`DEEPEST`] levels at most, so
+    /// even a loop (which the routes never make) ends.
+    ///
+    ///   #9 under #8 under #1 → [#9, #8, #1]
+    pub async fn chain(&self, org: &str, parent: &str) -> worker::Result<Vec<Above>> {
+        let rows: Vec<Link> = self
+            .db
+            .statement(
+                "WITH RECURSIVE up (id, number, parent_id, level) AS (
+                     SELECT id, number, parent_id, 0 FROM issues WHERE org_id = ?1 AND id = ?2
+                     UNION ALL
+                     SELECT i.id, i.number, i.parent_id, up.level + 1
+                     FROM issues AS i JOIN up ON i.id = up.parent_id
+                     WHERE i.org_id = ?1 AND up.level < ?3
+                 )
+                 SELECT id, number FROM up ORDER BY level",
+                &[
+                    D1Type::Text(org),
+                    D1Type::Text(parent),
+                    D1Type::Integer(DEEPEST),
+                ],
+            )?
+            .all()
+            .await?
+            .results()?;
+        Ok(rows
+            .into_iter()
+            .map(|link| Above {
+                id: link.id,
+                number: link.number,
+            })
+            .collect())
+    }
+
+    /// How many levels of sub-issues `org`'s issue `id` has under it: 0 for none, 1 for
+    /// sub-issues alone, 2 when one of them has its own…; read [`DEEPEST`] levels at most.
+    ///
+    ///   #7 › #8 › #9 → 2 for #7, 1 for #8, 0 for #9
+    pub async fn below(&self, org: &str, id: &str) -> worker::Result<usize> {
+        let depth: Option<Depth> = self
+            .db
+            .statement(
+                "WITH RECURSIVE down (id, level) AS (
+                     SELECT id, 0 FROM issues WHERE org_id = ?1 AND id = ?2
+                     UNION ALL
+                     SELECT i.id, down.level + 1
+                     FROM issues AS i JOIN down ON i.parent_id = down.id
+                     WHERE i.org_id = ?1 AND down.level < ?3
+                 )
+                 SELECT coalesce(max(level), 0) AS below FROM down",
+                &[
+                    D1Type::Text(org),
+                    D1Type::Text(id),
+                    D1Type::Integer(DEEPEST),
+                ],
+            )?
+            .first(None)
+            .await?;
+        Ok(depth.map_or(0, |depth| depth.below))
     }
 
     /// Unassigns the issues `user` has in `org`, unless they are still one of its members; for
@@ -379,6 +491,23 @@ impl Issues<'_> {
             ],
         )
     }
+}
+
+/// How many levels the tree's queries read at most: twice the deepest a tree goes
+/// (`xsocial_core::issues::tree::MAX_DEPTH`), to see past it, and still end on a loop.
+const DEEPEST: i32 = 2 * MAX_DEPTH as i32;
+
+/// An issue of a chain, as D1 answers it.
+#[derive(Deserialize)]
+struct Link {
+    id: String,
+    number: i64,
+}
+
+/// How deep the sub-issues under an issue go, as D1 answers it.
+#[derive(Deserialize)]
+struct Depth {
+    below: usize,
 }
 
 /// A time that may be missing, as D1 takes it: the milliseconds, or null.

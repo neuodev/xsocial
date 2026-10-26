@@ -15,8 +15,13 @@ import {
 import { toast } from "@/toasts";
 
 // Where a new issue starts: its status, priority and assignee, from the page and the group it is
-// made in (grouping.ts, `seedOf`).
-export type Seed = { status: IssueStatus; priority: IssuePriority; assigneeId: string | null };
+// made in, and the issue it is a step of (grouping.ts, `seedOf`).
+export type Seed = {
+	status: IssueStatus;
+	priority: IssuePriority;
+	assigneeId: string | null;
+	parentId: string | null;
+};
 
 // Linear's New issue: a title, a description, and its properties as chips, then "Create issue",
 // the dialog's one primary action, which ⌘↵ presses too. With "Create more" on, the dialog stays
@@ -50,12 +55,18 @@ export function Composer({
 			onOpenChange={(open) => {
 				if (!open) onClose();
 			}}
-			title="New issue"
+			title={titleOf(seed)}
 			size="medium"
 		>
 			<Form seed={seed} team={team} today={today} onClose={onClose} />
 		</Dialog>
 	);
+}
+
+// The dialog's title: "New sub-issue" for a step of another, else "New issue".
+function titleOf(seed: Seed): string {
+	if (seed.parentId !== null) return "New sub-issue";
+	return "New issue";
 }
 
 // What is being written: the issue as it will be made.

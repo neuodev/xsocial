@@ -32,7 +32,10 @@ export function Tasks({ page, account }: { page: TaskPage; account: AccountStand
 	const [opened, setOpened] = useState<string | null>(null);
 	const [seed, setSeed] = useState<Seed | null>(null);
 	const me = signed === null ? null : signed.me;
-	const newIssue = (status: IssueStatus | null) => setSeed(seedOf(page, me, status));
+	// A new issue on this page, in a group's status (null for the page's own), or under an issue.
+	const newIssue = (status: IssueStatus | null) =>
+		setSeed(seedOf({ page, status, parentId: null }, me));
+	const newStep = (parentId: string) => setSeed(seedOf({ page, status: null, parentId }, me));
 	useCreateKey(() => newIssue(null));
 	const today = new Date();
 	return (
@@ -50,6 +53,7 @@ export function Tasks({ page, account }: { page: TaskPage; account: AccountStand
 				onOpen={setOpened}
 				onClose={() => setOpened(null)}
 				onNew={newIssue}
+				onNewStep={newStep}
 			/>
 			<Composing seed={seed} team={team} today={today} onClose={() => setSeed(null)} />
 		</>
@@ -65,6 +69,7 @@ function Lists({
 	onOpen,
 	onClose,
 	onNew,
+	onNewStep,
 }: {
 	page: TaskPage;
 	team: Loaded<Team>;
@@ -73,13 +78,21 @@ function Lists({
 	onOpen: (id: string) => void;
 	onClose: () => void;
 	onNew: (status: IssueStatus | null) => void;
+	onNewStep: (parentId: string) => void;
 }) {
 	if (team.state === "loading") return <TeamSkeleton />;
 	if (team.state === "failed") return <Unavailable what="the org's members and labels" />;
 	return (
 		<>
 			<IssueList page={page} team={team.data} today={today} onOpen={onOpen} onNew={onNew} />
-			<Peek id={opened} team={team.data} today={today} onClose={onClose} />
+			<Peek
+				id={opened}
+				team={team.data}
+				today={today}
+				onOpen={onOpen}
+				onNewStep={onNewStep}
+				onClose={onClose}
+			/>
 		</>
 	);
 }
@@ -88,15 +101,29 @@ function Peek({
 	id,
 	team,
 	today,
+	onOpen,
+	onNewStep,
 	onClose,
 }: {
 	id: string | null;
 	team: Team;
 	today: Date;
+	onOpen: (id: string) => void;
+	onNewStep: (parentId: string) => void;
 	onClose: () => void;
 }) {
 	if (id === null) return null;
-	return <IssuePeek key={id} id={id} team={team} today={today} onClose={onClose} />;
+	return (
+		<IssuePeek
+			key={id}
+			id={id}
+			team={team}
+			today={today}
+			onOpen={onOpen}
+			onNewStep={onNewStep}
+			onClose={onClose}
+		/>
+	);
 }
 
 function Composing({

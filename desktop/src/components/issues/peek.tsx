@@ -1,34 +1,44 @@
-import { Editable, IconButton, MarkdownEditor, SidePeek, Skeleton } from "@xsocial/ui";
-import { Trash2 } from "lucide-react";
+import { Editable, IconButton, MarkdownEditor, More, SidePeek, Skeleton } from "@xsocial/ui";
+import { ChevronRight, Plus, Trash2 } from "lucide-react";
 
-import { api, attempt, type Issue, type IssueChange } from "@/api";
+import { api, attempt, type Issue, type IssueBrief, type IssueChange } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { library } from "@/components/content/library";
 import { madeName } from "@/components/issues/days";
+import { stepsOf } from "@/components/issues/grouping";
+import { StatusIcon } from "@/components/issues/icons";
 import { memberOf, nameOf, type Team } from "@/components/issues/people";
 import {
 	AssigneePicker,
 	DuePicker,
 	LabelsPicker,
+	ParentPicker,
 	PriorityPicker,
 	StatusPicker,
 } from "@/components/issues/pickers";
+import { IssueRow, Steps } from "@/components/issues/row";
 import { useAutosave } from "@/hooks/autosave";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useFrame } from "@/hooks/frame";
+import { type Pages, usePages } from "@/hooks/pages";
 
 // An issue opened in its side peek, Linear's issue view: its title, edited where it shows; its
 // properties as a row of chips, each changed from its menu; its description, a rich editor saved a
-// moment after each pause; and who opened it, when. Its bar holds its number and remove.
+// moment after each pause; its sub-issues, each a row as in the lists, with how far they are and
+// "+" to add one; and who opened it, when. Its bar holds the path to it (its parent, which opens
+// when pressed, then its number) and remove.
 //
 //   ┌──────────────────────────────────────────────────────┐
-//   │ #42                                          🗑  [×] │
+//   │ #12 Launch the hiring series › #42           🗑  [×] │
 //   │                                                      │
 //   │ Draft the hiring post                                │
-//   │ (◔ In Progress) (▮▮▯ High) (j jane) (🏷 Labels) (🗓 Nov 2) │
+//   │ (◔ In Progress) (▮▮▯ High) (j jane) (🏷) (🗓 Nov 2) (⑂ #12) │
 //   │                                                      │
 //   │ - why we hire slowly                                 │
-//   │ - one bad hire costs a year                          │
+//   │                                                      │
+//   │ Sub-issues  ◔ 1/2                                 +  │
+//   │ ---  #43  ●  Write the caption             Oct 26    │
+//   │ ---  #44  ○  Pick a picture                Oct 26    │
 //   │                                                      │
 //   │ Opened by jane · Oct 26                              │
 //   └──────────────────────────────────────────────────────┘
@@ -38,11 +48,17 @@ export function IssuePeek({
 	id,
 	team,
 	today,
+	onOpen,
+	onNewStep,
 	onClose,
 }: {
 	id: string;
 	team: Team;
 	today: Date;
+	// Opens another issue in its place: its parent, one of its sub-issues.
+	onOpen: (id: string) => void;
+	// Makes a sub-issue of the issue `parentId`.
+	onNewStep: (parentId: string) => void;
 	onClose: () => void;
 }) {
 	const [issue] = useCommand(() => api.issue(id), id);
@@ -55,9 +71,9 @@ export function IssuePeek({
 			}}
 			title={titleOf(issue)}
 			container={panel}
-			actions={<Bar issue={issue} onClose={onClose} />}
+			actions={<Bar issue={issue} onOpen={onOpen} onClose={onClose} />}
 		>
-			<Body issue={issue} team={team} today={today} />
+			<Body issue={issue} team={team} today={today} onOpen={onOpen} onNewStep={onNewStep} />
 		</SidePeek>
 	);
 }
@@ -68,12 +84,21 @@ function titleOf(issue: Loaded<Issue>): string {
 	return `#${issue.data.number} ${issue.data.title}`;
 }
 
-function Bar({ issue, onClose }: { issue: Loaded<Issue>; onClose: () => void }) {
+function Bar({
+	issue,
+	onOpen,
+	onClose,
+}: {
+	issue: Loaded<Issue>;
+	onOpen: (id: string) => void;
+	onClose: () => void;
+}) {
 	if (issue.state !== "ready") return null;
 	const shown = issue.data;
 	return (
 		<>
-			<span className="text-label-sm text-mute tabular-nums">#{shown.number}</span>
+			<ParentStep parent={shown.parent} onOpen={onOpen} />
+			<span className="shrink-0 text-label-sm text-mute tabular-nums">#{shown.number}</span>
 			<span className="ms-auto" />
 			<IconButton
 				label="Delete this issue"
@@ -87,13 +112,57 @@ function Bar({ issue, onClose }: { issue: Loaded<Issue>; onClose: () => void }) 
 	);
 }
 
-function Body({ issue, team, today }: { issue: Loaded<Issue>; team: Team; today: Date }) {
-	if (issue.state === "loading") return <Loading />;
-	if (issue.state === "failed") return <Unavailable what="this issue" />;
-	return <Sheet issue={issue.data} team={team} today={today} />;
+// The path's step before the issue's number: its parent, which opens in its place when pressed,
+// then a chevron. "#12 Launch the hiring series ›"; nothing for a top-level issue.
+function ParentStep({
+	parent,
+	onOpen,
+}: {
+	parent: IssueBrief | null;
+	onOpen: (id: string) => void;
+}) {
+	if (parent === null) return null;
+	return (
+		<>
+			<button
+				type="button"
+				onClick={() => onOpen(parent.id)}
+				className="flex min-w-0 cursor-pointer items-center gap-1.5 text-label-sm text-mute hover:text-ink"
+			>
+				<StatusIcon status={parent.status} />
+				<span className="shrink-0 tabular-nums">#{parent.number}</span>
+				<span dir="auto" className="truncate">
+					{parent.title}
+				</span>
+			</button>
+			<ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-faint" />
+		</>
+	);
 }
 
-function Sheet({ issue, team, today }: { issue: Issue; team: Team; today: Date }) {
+type Opening = { onOpen: (id: string) => void; onNewStep: (parentId: string) => void };
+
+function Body({
+	issue,
+	team,
+	today,
+	onOpen,
+	onNewStep,
+}: { issue: Loaded<Issue>; team: Team; today: Date } & Opening) {
+	if (issue.state === "loading") return <Loading />;
+	if (issue.state === "failed") return <Unavailable what="this issue" />;
+	return (
+		<Sheet issue={issue.data} team={team} today={today} onOpen={onOpen} onNewStep={onNewStep} />
+	);
+}
+
+function Sheet({
+	issue,
+	team,
+	today,
+	onOpen,
+	onNewStep,
+}: { issue: Issue; team: Team; today: Date } & Opening) {
 	const save = (change: IssueChange) => attempt(() => api.updateIssue({ key: issue.id, change }));
 	return (
 		<div className="flex flex-1 flex-col gap-4">
@@ -124,10 +193,84 @@ function Sheet({ issue, team, today }: { issue: Issue; team: Team; today: Date }
 					onChange={(labelIds) => save({ labelIds })}
 				/>
 				<DuePicker dueOn={issue.dueOn} today={today} onChange={(dueOn) => save({ dueOn })} />
+				<ParentPicker issue={issue} onChange={(parentId) => save({ parentId })} />
 			</div>
 			<Description issue={issue} />
+			<SubIssues
+				issue={issue}
+				team={team}
+				today={today}
+				onOpen={onOpen}
+				onNew={() => onNewStep(issue.id)}
+			/>
 			<Opened issue={issue} team={team} today={today} />
 		</div>
+	);
+}
+
+// Its sub-issues, Linear's: a header with how far they are and "+", then each as a list's row,
+// changed where it is and opening in this one's place; the header and "+" alone while it has none.
+function SubIssues({
+	issue,
+	team,
+	today,
+	onOpen,
+	onNew,
+}: {
+	issue: Issue;
+	team: Team;
+	today: Date;
+	onOpen: (id: string) => void;
+	onNew: () => void;
+}) {
+	const [steps, more] = usePages(
+		(from) => api.issues(stepsOf(issue.id), from),
+		`steps:${issue.id}`,
+		(step) => step.id,
+	);
+	return (
+		<section aria-label="Sub-issues" className="flex flex-col border-hairline border-t pt-3">
+			<header className="flex h-8 items-center gap-2">
+				<h3 className="text-label-sm text-ink">Sub-issues</h3>
+				<Steps done={issue.subIssues.done} total={issue.subIssues.total} />
+				<span className="ms-auto">
+					<IconButton
+						label="Add a sub-issue"
+						size="sm"
+						icon={<Plus aria-hidden="true" className="size-4" />}
+						onClick={onNew}
+					/>
+				</span>
+			</header>
+			<StepRows steps={steps} team={team} today={today} onOpen={onOpen} onMore={more} />
+		</section>
+	);
+}
+
+function StepRows({
+	steps,
+	team,
+	today,
+	onOpen,
+	onMore,
+}: {
+	steps: Loaded<Pages<Issue>>;
+	team: Team;
+	today: Date;
+	onOpen: (id: string) => void;
+	onMore: (from: string) => void;
+}) {
+	if (steps.state === "loading") return <Skeleton className="my-2 h-4 w-2/3" label="Loading" />;
+	if (steps.state === "failed") return <Unavailable what="the sub-issues" />;
+	return (
+		<ul className="-mx-3">
+			{steps.data.items.map((step) => (
+				<IssueRow key={step.id} issue={step} team={team} today={today} onOpen={onOpen} />
+			))}
+			<More next={steps.data.next} onMore={onMore}>
+				<Skeleton className="mx-3 my-2 h-4 w-1/2" />
+			</More>
+		</ul>
 	);
 }
 
@@ -138,7 +281,7 @@ function Description({ issue }: { issue: Issue }) {
 		await api.updateIssue({ key: issue.id, change: { description: written } });
 	}, issue.id);
 	return (
-		<div className="flex flex-1 flex-col border-hairline border-t pt-4">
+		<div className="flex min-h-24 flex-col border-hairline border-t pt-4">
 			<MarkdownEditor
 				value={shownOf(issue.description)}
 				onChange={save}
