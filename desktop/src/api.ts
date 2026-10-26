@@ -1110,6 +1110,22 @@ const OpenedSkillSchema = z.strictObject({
 
 export type OpenedSkill = z.infer<typeof OpenedSkillSchema>;
 
+// One of the org's GitHub repositories, which the agent reads as the source of truth on the
+// product (packages/core, `github::Repository`): "acme/app", what it is, and what to know when
+// reading it.
+const RepositorySchema = z.strictObject({
+	id: z.string(),
+	owner: z.string(),
+	name: z.string(),
+	description: z.string(),
+	// Where features land, how releases are tagged, what to skip; null for nothing.
+	context: z.string().nullable(),
+	createdAt: z.int(),
+	updatedAt: z.int(),
+});
+
+export type Repository = z.infer<typeof RepositorySchema>;
+
 // How to connect Claude Desktop to the app's MCP server (src-tauri/src/mcp.rs).
 const ConnectionSchema = z.strictObject({
 	// The claude_desktop_config.json entry for Claude Desktop's chat and Cowork. It carries no
@@ -1808,6 +1824,19 @@ export const api = {
 	enableSkill: (change: { name: string; enabled: boolean }) =>
 		call(SkillSchema, "enable_skill", change),
 	removeSkill: (name: string) => call(z.null(), "remove_skill", { name }),
+	// The org's GitHub repositories, by owner and name.
+	repositories: () => call(z.array(RepositorySchema), "repositories"),
+	// By its name ("acme/app") or its address on github.com; refused, with a toast saying why, for
+	// one listed already, a list of 20, a member who isn't an admin, or a missing description.
+	addRepository: (repository: { repository: string; description: string; context: string }) =>
+		call(RepositorySchema, "add_repository", repository),
+	// By its name, "acme/app"; its owner and name stay. A blank context clears it.
+	updateRepository: (repository: { repository: string; description: string; context: string }) =>
+		call(RepositorySchema, "update_repository", repository),
+	removeRepository: (repository: string) => call(z.null(), "remove_repository", { repository }),
+	// The token stays on Xsocial's server: only its hint comes back, in the status. An empty one
+	// clears it.
+	setGithubToken: (token: string) => call(z.null(), "set_github_token", { token }),
 	mcpConnection: () => call(ConnectionSchema, "mcp_connection"),
 	claudeDesktop: () => call(ClaudeSetupSchema, "claude_desktop"),
 	addToClaudeDesktop: () => call(ClaudeSetupSchema, "add_to_claude_desktop"),

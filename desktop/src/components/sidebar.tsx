@@ -10,6 +10,7 @@ import {
 	Clock,
 	Compass,
 	FilePen,
+	FolderGit2,
 	GraduationCap,
 	History,
 	Inbox,
@@ -248,6 +249,7 @@ const PAGE_ICONS: Record<ActivityPage | SchedulePage | ContentPage | SettingsPag
 	publishing: Send,
 	ai: Sparkles,
 	skills: GraduationCap,
+	github: FolderGit2,
 	app: AppWindow,
 };
 

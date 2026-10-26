@@ -9,6 +9,7 @@ export const SECTIONS = [
 	"publishing",
 	"ai",
 	"skills",
+	"github",
 	"app",
 ] as const;
 
