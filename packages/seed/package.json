@@ -2,6 +2,7 @@
 	"name": "@xsocial/seed",
 	"private": true,
 	"scripts": {
+		"seed": "cargo run -q -p xsocial-seed -- load",
 		"export": "cargo run -q -p xsocial-seed -- export Xhire"
 	}
 }

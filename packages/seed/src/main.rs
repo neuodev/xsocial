@@ -8,13 +8,18 @@
 //! ```
 //!
 //! What is exported is [`subset`]'s (which rows of which tables) after [`scrub`] (what changes in
-//! them: no secret, session or password leaves the API). Each part is pure and tested; [`wrangler`]
-//! and [`data`] are the effects.
+//! them: no secret, session or password leaves the API). What is loaded is moved to now
+//! ([`shift`]), with the dev session ([`session`]). Each part is pure and tested; [`wrangler`],
+//! [`data`] and [`app`] (the dev app's folder) are the effects.
 
+mod app;
 mod data;
 mod error;
 mod export;
+mod load;
 mod scrub;
+mod session;
+mod shift;
 mod sql;
 mod subset;
 mod wrangler;
@@ -25,12 +30,13 @@ use std::process::ExitCode;
 use error::Error;
 
 /// How to run it, said when it is run otherwise.
-const USAGE: &str = "usage: xsocial-seed export <org name>";
+const USAGE: &str = "usage: xsocial-seed load | xsocial-seed export <org name>";
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let done = match arguments.as_slice() {
+        ["load"] => load::run(&Paths::of_this_repo()),
         ["export", org] => export::run(&Paths::of_this_repo(), org),
         _ => Err(Error(USAGE.to_string())),
     };
@@ -49,6 +55,8 @@ pub struct Paths {
     pub api: PathBuf,
     /// The data files: `<repo>/packages/seed/data`.
     pub data: PathBuf,
+    /// The dev build's config, naming its data folder: `<repo>/desktop/src-tauri/tauri.dev.conf.json`.
+    pub dev_config: PathBuf,
 }
 
 impl Paths {
@@ -59,6 +67,7 @@ impl Paths {
         Self {
             api: repo.join("api"),
             data: crate_folder.join("data"),
+            dev_config: repo.join("desktop/src-tauri/tauri.dev.conf.json"),
         }
     }
 }

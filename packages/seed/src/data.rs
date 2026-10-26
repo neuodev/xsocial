@@ -80,6 +80,22 @@ pub fn write_manifest(folder: &Path, manifest: &Manifest) -> Result<(), Error> {
     write(&folder.join(MANIFEST), &format!("{text}\n"))
 }
 
+/// The manifest in `folder`.
+pub fn read_manifest(folder: &Path) -> Result<Manifest, Error> {
+    read(&folder.join(MANIFEST))
+}
+
+/// The rows of `<table>.json` in `folder`.
+pub fn read_table(folder: &Path, table: &str) -> Result<Vec<Row>, Error> {
+    read(&folder.join(format!("{table}.json")))
+}
+
+/// The JSON file at `path`, read as `T`.
+fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, Error> {
+    let text = fs::read_to_string(path).map_err(|error| failed(path.display(), error))?;
+    serde_json::from_str(&text).map_err(|error| failed(path.display(), error))
+}
+
 fn write(path: &Path, text: &str) -> Result<(), Error> {
     fs::write(path, text).map_err(|error| failed(path.display(), error))
 }
@@ -114,6 +130,7 @@ mod tests {
         );
         let read: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(read[1]["id"], "b");
+        assert_eq!(read_table(&folder, "leads").unwrap(), rows);
         let empty = fs::read_to_string(folder.join("notes.json")).unwrap();
         assert_eq!(empty, "[]\n");
 
