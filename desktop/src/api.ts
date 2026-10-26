@@ -899,6 +899,10 @@ export type Purpose = (typeof PURPOSES)[number];
 export const ASSET_KINDS = ["image", "video", "file"] as const;
 export type AssetKind = (typeof ASSET_KINDS)[number];
 
+// What can hold an asset in the library, so it can't be deleted.
+export const ASSET_USES = ["shipped", "post", "ref"] as const;
+export type AssetUse = (typeof ASSET_USES)[number];
+
 // An image, a video or a file of the org's library (`Asset` in packages/core/src/assets.rs),
 // shown through `assetUrl`. `shippedAt` is when it first went out in a published post.
 const AssetSchema = z.strictObject({
@@ -914,6 +918,9 @@ const AssetSchema = z.strictObject({
 	source: z.enum(["upload", "url", "ref", "activity"]),
 	sourceUrl: z.string().nullable(),
 	tags: z.array(ContentTagSchema),
+	// What holds it in the library, so it can't be deleted (`Use` in packages/core/src/assets.rs):
+	// shipped in a published post, in a post on Publora, or a ref's file; null when it can be.
+	inUse: z.enum(ASSET_USES).nullable(),
 	createdBy: z.string(),
 	createdAt: z.number(),
 	updatedAt: z.number(),

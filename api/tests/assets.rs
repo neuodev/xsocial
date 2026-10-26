@@ -295,13 +295,65 @@ fn refuses_what_is_no_file(test: &Test) {
     );
 }
 
+/// An asset something holds (shipped in a published post, a ref's file) says so, and isn't
+/// deleted, the refusal saying why; one nothing holds is.
+fn keeps_an_asset_in_use(test: &Test) {
+    let jane = test.person("jane");
+    let org = test.by(&jane).org("Acme");
+    let assets = format!("/v1/orgs/{org}/assets");
+    let add = |name: &str| {
+        let added = test.by(&jane).upload(
+            &format!("{assets}?name={name}&purpose=content"),
+            "image/png",
+            file(10),
+        );
+        assert_eq!(added.status, StatusCode::CREATED, "{added:?}");
+        assert_eq!(added.body["inUse"], Value::Null, "nothing holds it yet");
+        text(&added.body["id"])
+    };
+    let shipped = add("offsite.png");
+    let kept = add("pricing.png");
+    let free = add("draft.png");
+    test.by(&jane)
+        .put(&format!("{assets}/{shipped}"), json!({ "shipped": true }));
+    let saved = test.by(&jane).post(
+        &format!("/v1/orgs/{org}/refs/add"),
+        json!({ "files": [{ "assetId": kept }] }),
+    );
+    assert!(saved.status.is_success(), "{saved:?}");
+
+    let held = |id: &str| test.by(&jane).get(&format!("{assets}/{id}")).body["inUse"].clone();
+    assert_eq!(held(&shipped), "shipped");
+    assert_eq!(held(&kept), "ref");
+    for (id, why) in [(&shipped, "published post"), (&kept, "delete the ref")] {
+        let refused = test.by(&jane).delete(&format!("{assets}/{id}"));
+        assert_eq!(refused.status, StatusCode::CONFLICT, "{refused:?}");
+        assert!(
+            text(&refused.body["error"]).contains(why),
+            "{why}: {refused:?}"
+        );
+        assert_eq!(
+            test.by(&jane).get(&format!("{assets}/{id}")).status,
+            StatusCode::OK,
+            "still there"
+        );
+    }
+    let deleted = test.by(&jane).delete(&format!("{assets}/{free}"));
+    assert!(deleted.status.is_success(), "{deleted:?}");
+    assert_eq!(
+        test.by(&jane).delete(&format!("{assets}/{free}")).status,
+        StatusCode::NOT_FOUND
+    );
+}
+
 fn main() {
     support::people::run(
         18,
         &tests![
             adds_reads_and_removes_assets,
             says_what_each_asset_is_for_and_what_shipped,
-            refuses_what_is_no_file
+            refuses_what_is_no_file,
+            keeps_an_asset_in_use
         ],
     );
 }

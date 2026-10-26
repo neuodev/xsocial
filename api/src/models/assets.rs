@@ -5,7 +5,7 @@
 
 use serde::Deserialize;
 use worker::D1Type;
-pub use xsocial_core::assets::{Asset, AssetPage as Page, Kind, Purpose, Source};
+pub use xsocial_core::assets::{Asset, AssetPage as Page, Kind, Purpose, Source, Use};
 use xsocial_core::ideas::ContentTag;
 
 use super::{Db, changes, json, ms, optional};
@@ -69,6 +69,7 @@ struct Row {
     source: Source,
     source_url: Option<String>,
     tags: String,
+    in_use: Option<Use>,
     created_by: String,
     created_at: i64,
     updated_at: i64,
@@ -92,6 +93,7 @@ impl Row {
             source: self.source,
             source_url: self.source_url,
             tags,
+            in_use: self.in_use,
             created_by: self.created_by,
             created_at: self.created_at,
             updated_at: self.updated_at,
@@ -99,10 +101,20 @@ impl Row {
     }
 }
 
-/// An asset's columns, as `a`, with its tags by name as a JSON array.
+/// An asset's columns, as `a`, with what holds it in the library (core's `Use`: shipped, in a
+/// post on Publora, a ref's file; the first that holds, null for none) and its tags by name as a
+/// JSON array.
 const ASSET: &str = "a.id, a.kind, a.name, a.mime, a.bytes, a.purpose, a.shipped_at AS shippedAt,
     a.note, a.alt, a.source, a.source_url AS sourceUrl, a.created_by AS createdBy,
     a.created_at AS createdAt, a.updated_at AS updatedAt,
+    CASE
+        WHEN a.shipped_at IS NOT NULL THEN 'shipped'
+        WHEN EXISTS (SELECT 1 FROM publication_assets AS p
+                     WHERE p.org_id = a.org_id AND p.asset_id = a.id) THEN 'post'
+        WHEN EXISTS (SELECT 1 FROM refs AS r
+                     WHERE r.org_id = a.org_id AND r.kind = 'file' AND r.asset_id = a.id)
+            THEN 'ref'
+    END AS inUse,
     (SELECT json_group_array(json_object('id', t.id, 'name', t.name, 'createdAt', t.created_at))
      FROM (SELECT t.id, t.name, t.created_at FROM asset_tags AS at
            JOIN content_tags AS t ON t.id = at.tag_id
@@ -272,12 +284,21 @@ impl Assets<'_> {
         self.find(org, id).await
     }
 
-    /// Forgets `org`'s asset `id`; false when there was none.
+    /// Forgets `org`'s asset `id`, unless something holds it (core's `Use`: shipped, in a post on
+    /// Publora, a ref's file), which deleting it would take it out of: checked in the delete
+    /// itself, so nothing taking it up meanwhile is lost. False when nothing was deleted: there
+    /// was none, or it is held ([`Self::find`] says which).
     pub async fn remove(&self, org: &str, id: &str) -> worker::Result<bool> {
         let result = self
             .db
             .statement(
-                "DELETE FROM assets WHERE org_id = ?1 AND id = ?2",
+                "DELETE FROM assets AS a WHERE a.org_id = ?1 AND a.id = ?2
+                   AND a.shipped_at IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM publication_assets AS p
+                                   WHERE p.org_id = a.org_id AND p.asset_id = a.id)
+                   AND NOT EXISTS (SELECT 1 FROM refs AS r
+                                   WHERE r.org_id = a.org_id AND r.kind = 'file'
+                                     AND r.asset_id = a.id)",
                 &[D1Type::Text(org), D1Type::Text(id)],
             )?
             .run()
