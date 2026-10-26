@@ -1,4 +1,4 @@
-import { Avatar, Clamped } from "@xsocial/ui";
+import { Avatar } from "@xsocial/ui";
 import {
 	BarChart3,
 	FileText,
@@ -9,7 +9,7 @@ import {
 	Send,
 	ThumbsUp,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 
 import type { Channel, Platform } from "@/api";
 import { connectionName } from "@/components/common/connection";
@@ -182,10 +182,63 @@ function Card({ children }: { children: ReactNode }) {
 	);
 }
 
-// The text, cut after three lines with "Show more"; a faint word for nothing written yet.
+// The text, cut after three lines as a feed cuts it, "…more" at the end of the third line; a
+// faint word for nothing written yet.
 function Words({ content, className }: { content: string; className: string }) {
 	if (content.trim() === "") return <Nothing className={className} />;
-	return <Clamped text={content} lines={3} className={className} />;
+	return <FeedText text={content} className={className} />;
+}
+
+// A post's text as LinkedIn's feed shows it: three lines, then, when there is more, "…more" in
+// grey at the end of the third line (its left in Arabic, its right in English), over the words
+// it covers; a click on it opens the whole text, which stays open, as LinkedIn's does. Whether
+// the text runs past three lines is measured once laid out: a short post shows no "…more".
+//
+//   Hiring is a team sport, and most teams play it alone. Here is
+//   what we changed in how we hire, step by step, after a year of
+//   getting it wrong, and what it did for our first ninety…  …more
+function FeedText({ text, className }: { text: string; className: string }) {
+	const ref = useRef<HTMLParagraphElement>(null);
+	const [open, setOpen] = useState(false);
+	const [cut, setCut] = useState(false);
+
+	// Measured while cut: taller content than its three lines means lines are hidden.
+	useLayoutEffect(() => {
+		const element = ref.current;
+		if (element === null || open) return;
+		setCut(element.scrollHeight > element.clientHeight + 1);
+	}, [open]);
+
+	return (
+		<div dir="auto" className={className}>
+			<div className="relative">
+				<p ref={ref} dir="auto" className={openness(open)}>
+					{text}
+				</p>
+				<MoreWords shown={cut && !open} onOpen={() => setOpen(true)} />
+			</div>
+		</div>
+	);
+}
+
+// Cut after three lines until opened; its line breaks kept either way.
+function openness(open: boolean): string {
+	if (open) return "whitespace-pre-line break-words";
+	return "line-clamp-3 whitespace-pre-line break-words";
+}
+
+// "…more", grey, over the end of the third line, the card's colour behind it so it reads clean.
+function MoreWords({ shown, onOpen }: { shown: boolean; onOpen: () => void }) {
+	if (!shown) return null;
+	return (
+		<button
+			type="button"
+			onClick={onOpen}
+			className="absolute end-0 bottom-0 cursor-pointer bg-canvas ps-1.5 text-mute hover:text-ink hover:underline"
+		>
+			…more
+		</button>
+	);
 }
 
 function Nothing({ className }: { className: string }) {
@@ -246,8 +299,8 @@ function FirstComment({ channel, comment }: { channel: Channel; comment: string 
 	);
 }
 
-// The files, under the text: one filling the width, two side by side, more in a grid of two
-// columns, the fourth saying how many more there are.
+// The files, under the text: one filling the width at 4:5, two side by side, more in a grid of
+// two columns, the fourth saying how many more there are.
 function Files({ files, rounded = false }: { files: Shown[]; rounded?: boolean }) {
 	if (files.length === 0) return null;
 	const shown = files.slice(0, SHOWN_FILES);
@@ -285,9 +338,11 @@ function moreOn(file: Shown, shown: Shown[], more: number): number {
 	return more;
 }
 
-// One file: an image's picture, cropped to fill its cell; a video's or a PDF's tile.
+// One file: an image's picture, cropped to fill its cell; a video's or a PDF's tile. A post's one
+// file stands 4:5, the portrait shape a phone's feed shows whole and largest (1080 × 1350); with
+// more, each cell is square.
 function File({ file, more, tall }: { file: Shown; more: number; tall: boolean }) {
-	const size = tall ? "max-h-96 w-full" : "aspect-square w-full";
+	const size = tall ? "aspect-[4/5] w-full" : "aspect-square w-full";
 	return (
 		<div className="relative">
 			<Face file={file} size={size} />

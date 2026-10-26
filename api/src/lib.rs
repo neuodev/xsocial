@@ -31,6 +31,7 @@ mod health;
 mod http;
 mod imports;
 mod insights;
+mod issues;
 mod knowledge;
 mod leads;
 mod metrics;
@@ -247,6 +248,7 @@ async fn answer(
         Route::Candidates(org) => collection::candidates(org, request, call).await,
         Route::Run { org, run } => collection::show(org, run, request, call).await,
         Route::FinishRun { org, run } => collection::finish(org, run, request, call).await,
+        Route::HoldRun { org, run } => collection::hold(org, run, request, call).await,
         Route::Scrapes { org, run } => collection::scrapes(org, run, request, call).await,
         Route::StartScrape { org, run } => collection::start_scrape(org, run, request, call).await,
         Route::OnApify { org, scrape } => collection::on_apify(org, scrape, request, call).await,
@@ -283,6 +285,7 @@ async fn answer(
 
         Route::Review(org) => review::review(org, request, call).await,
         Route::ReviewCounts(org) => review::review_counts(org, request, call).await,
+        Route::ReviewCards(org) => review::review_cards(org, request, call).await,
         Route::Feed(org) => review::feed(org, request, call).await,
         Route::FeedCounts(org) => review::feed_counts(org, request, call).await,
         Route::Activity { org, activity } => review::show(org, activity, request, call).await,
@@ -367,6 +370,53 @@ async fn answer(
         Route::UpdateIdea { org, idea } => content::ideas::update(org, idea, request, call).await,
         Route::PlaceIdea { org, idea } => content::ideas::place(org, idea, request, call).await,
         Route::RemoveIdea { org, idea } => content::ideas::remove(org, idea, request, call).await,
+        Route::IdeaComments { org, idea } => {
+            content::comments::list(org, idea, request, call).await
+        }
+        Route::AddIdeaComment { org, idea } => {
+            content::comments::add(org, idea, request, call).await
+        }
+        Route::EditIdeaComment { org, comment } => {
+            content::comments::edit(org, comment, request, call).await
+        }
+        Route::RemoveIdeaComment { org, comment } => {
+            content::comments::remove(org, comment, request, call).await
+        }
+
+        Route::Issues(org) => issues::issue::list(org, request, call).await,
+        Route::AddIssue(org) => issues::issue::add(org, request, call).await,
+        Route::Issue { org, issue } => issues::issue::get(org, issue, request, call).await,
+        Route::UpdateIssue { org, issue } => issues::issue::update(org, issue, request, call).await,
+        Route::RemoveIssue { org, issue } => issues::issue::remove(org, issue, request, call).await,
+        Route::IssueComments { org, issue } => {
+            issues::comments::list(org, issue, request, call).await
+        }
+        Route::AddIssueComment { org, issue } => {
+            issues::comments::add(org, issue, request, call).await
+        }
+        Route::EditIssueComment { org, comment } => {
+            issues::comments::edit(org, comment, request, call).await
+        }
+        Route::RemoveIssueComment { org, comment } => {
+            issues::comments::remove(org, comment, request, call).await
+        }
+        Route::Projects(org) => issues::projects::list(org, request, call).await,
+        Route::AddProject(org) => issues::projects::add(org, request, call).await,
+        Route::Project { org, project } => issues::projects::get(org, project, request, call).await,
+        Route::UpdateProject { org, project } => {
+            issues::projects::update(org, project, request, call).await
+        }
+        Route::RemoveProject { org, project } => {
+            issues::projects::remove(org, project, request, call).await
+        }
+        Route::IssueLabels(org) => issues::labels::list(org, request, call).await,
+        Route::AddIssueLabel(org) => issues::labels::add(org, request, call).await,
+        Route::RenameIssueLabel { org, label } => {
+            issues::labels::rename(org, label, request, call).await
+        }
+        Route::RemoveIssueLabel { org, label } => {
+            issues::labels::remove(org, label, request, call).await
+        }
 
         Route::RecordViews(org) => views::record(org, request, call).await,
         Route::Viewers(org) => views::viewers(org, request, call).await,

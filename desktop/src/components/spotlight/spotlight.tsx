@@ -65,7 +65,7 @@ const MOST_PAGES = 5;
 // posts, channels, members, settings, the strategy. A tip, or a kind's name and a colon typed
 // ("leads: jane"), searches that kind alone.
 //
-// Picking a page opens it, as the sidebar does; a thing opens where it lives: an idea's peek, a
+// Picking a page opens it, as the sidebar does; a thing opens where it lives: an idea's page, a
 // post's page, a lead's profile (showing.ts), the page holding anything else. Tab hands what is
 // typed to the agent, as a draft to send.
 //
@@ -295,7 +295,7 @@ const KIND_ICONS: Record<ThingKind, LucideIcon> = {
 	strategy: Compass,
 };
 
-// Opens a thing where it lives: an idea's peek on the board, a lead's profile, a post's page
+// Opens a thing where it lives: an idea's page in Content, a lead's profile, a post's page
 // where it stands (read first, for its status; why it couldn't be, as a toast); anything else,
 // the page that holds it (things.ts, `pageOfThing`).
 function openThing(thing: Thing, onGo: (screen: Tab, page: string | null) => void) {

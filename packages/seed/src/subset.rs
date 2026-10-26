@@ -1,6 +1,7 @@
 //! Which rows of which tables the seed keeps of an org: enough of everything for the app to look
-//! used (a review to go through, a feed, a queue, runs, chats, ideas, a strategy), small enough to
-//! commit, and whole: every row a kept row refers to is kept too, so the local API takes them all.
+//! used (a review to go through, a feed, a queue, runs, chats, ideas, tasks, a strategy), small
+//! enough to commit, and whole: every row a kept row refers to is kept too, so the local API takes
+//! them all.
 //!
 //! It starts from the latest activities, and keeps what they need and what goes with them:
 //!
@@ -13,6 +14,7 @@
 //! | leads                                  | the activities', those with a note or a view, and the latest [`LEADS`] |
 //! | chats, and their messages              | the latest [`CHATS`]                                   |
 //! | the org, its members and their users, settings, tags, blocklist, notes, views, researches, usage, strategies, ideas, refs, channel owners | all |
+//! | issues, their labels, comments and ideas, projects | all                                  |
 //!
 //! What it never keeps: the org's secrets, sessions, invitations, throttles, imports, webhooks,
 //! and what is kept in R2 rather than rows (skills, assets, knowledge files, message files).
@@ -111,6 +113,16 @@ pub fn tables() -> Vec<Table> {
         org("ref_tags"),
         org("idea_refs"),
         org("channel_owners"),
+        // The org's tasks, whole: each issue after its project and labels, its links and
+        // comments after it. A sub-issue may come before its parent (moved under a later
+        // issue): the load defers foreign keys to the end of its batch.
+        org("issue_numbers"),
+        org("issue_labels"),
+        org("projects"),
+        org("issues"),
+        org("issue_label_links"),
+        org("issue_comments"),
+        org("issue_ideas"),
         of_org("chats", format!("id IN ({})", chats())),
         of_org("messages", format!("chat_id IN ({})", chats())),
     ]
@@ -225,6 +237,12 @@ mod tests {
             ("proposals", "schedules"),
             ("engagements", "schedules"),
             ("refs", "idea_refs"),
+            ("projects", "issues"),
+            ("issue_labels", "issue_label_links"),
+            ("issues", "issue_label_links"),
+            ("issues", "issue_comments"),
+            ("ideas", "issue_ideas"),
+            ("issues", "issue_ideas"),
             ("chats", "messages"),
         ] {
             assert!(at(first) < at(then), "{first} before {then}");

@@ -1,5 +1,5 @@
-import { Button, More, Skeleton, Tooltip } from "@xsocial/ui";
-import { CircleAlert, CircleCheck, CircleX, Play } from "lucide-react";
+import { Button, IconButton, More, Skeleton, Tooltip } from "@xsocial/ui";
+import { CircleAlert, CircleCheck, CircleX, Play, Square } from "lucide-react";
 import { useEffect, useRef } from "react";
 
 import { api, attempt, type Lead, type Run, type Status } from "@/api";
@@ -10,6 +10,7 @@ import { RunReport } from "@/components/runs/report";
 import { Usage } from "@/components/runs/usage";
 import { clock, date, lasted, plural, upcoming } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
+import { useNow } from "@/hooks/now";
 import { useOpenItem } from "@/hooks/open";
 import { type Pages, usePages } from "@/hooks/pages";
 
@@ -32,7 +33,8 @@ const STATUS_LABELS: Record<Run["status"], string> = {
 // right, the run open, the latest at first: its report, how far the budget went in each tier,
 // what was new, and every check behind a button. A click opens another run, and J or ↓, K or ↑
 // move through them (hooks/open.ts). Each side scrolls on its own. Run now sits at the right of
-// the panel's bar (`BarActions`), an icon, where the monitor stands in its tooltip.
+// the panel's bar (`BarActions`), where the monitor stands in its tooltip; during a run, what it
+// is doing, and End run (`RunNow`).
 //
 //   Runs                                                                         (▷)
 //   Apify usage    Runs  Research   │ ⚠ 21 Oct 2026 at 11:42 · Manual · 2 min
@@ -89,23 +91,74 @@ function openRun(runs: Loaded<Pages<Run>>, open: string | null): Run | null {
 
 // Starts a run now, billed to the Apify account: the page's primary action, so the labelled
 // primary pill, what it stands on in its tooltip; a toast says why when it cannot (no token, no
-// leads). During a run, the same pill, disabled, a pulsing blue dot for its icon, saying since
-// when.
+// leads). During a run, in its place, what is happening (`Running`); "Run now" back once it ends.
 //
-//   (▶ Run now)        (● Running since 13:02)
+//   (▶ Run now)        ( ● Running since 13:02 ) (■)
 function RunNow({ status }: { status: Loaded<Status> }) {
-	const running = runningSince(status);
-	if (running !== null) {
-		return (
-			<Button
-				variant="primary"
-				icon={<span className="m-1 size-2 animate-pulse rounded-full bg-link" />}
-				disabled
+	const running = runningOf(status);
+	if (running !== null) return <Running run={running} />;
+	return <StartRun status={status} />;
+}
+
+// How long a run's desktop may go unheard before the bar says so: it holds its run every minute
+// (desktop/src-tauri/src/monitor.rs, `hold`), so two minutes is one hold missed and the next late.
+const QUIET_AFTER = 2 * 60 * 1000;
+
+// A run under way, rather than a faded button: a quiet hairline pill, a pulsing blue dot, since
+// when; once its desktop has gone quiet (asleep, quit, offline) for over QUIET_AFTER, an amber
+// dot and when it was last heard from instead (the API ends it 5 minutes after that on its own).
+// Beside it, End run, for its member or an admin to end it now: one stuck on a computer that quit,
+// or one started by mistake.
+//
+//   ( ● Running since 22:26 ) (■)        ( ● Not heard from since 22:41 ) (■)
+function Running({ run }: { run: Run }) {
+	const quiet = quietSince(run, useNow(30 * 1000));
+	return (
+		<>
+			<span
+				role="status"
+				className="flex h-8 items-center gap-2 rounded-full border border-hairline px-3 text-label-sm text-body"
 			>
-				Running since {clock(running)}
-			</Button>
-		);
-	}
+				<span aria-hidden="true" className={`size-2 rounded-full ${dotOf(quiet)}`} />
+				{sayingOf(run, quiet)}
+			</span>
+			<IconButton
+				label="End run"
+				hint="Ends it now; what it checked so far stays. For a run stuck on a computer that slept or quit: its member or an admin can."
+				icon={<Square aria-hidden="true" className="size-4" />}
+				onClick={() => attempt(() => api.endRun(run.id))}
+			/>
+		</>
+	);
+}
+
+// When the run's desktop was last heard from, once that is more than QUIET_AFTER before `now`;
+// null while it is heard from, or when the API does not say (before 1.4.0).
+//
+// | heardAt | now   | quiet since |
+// | ------- | ----- | ----------- |
+// | 22:41   | 22:42 | null        |
+// | 22:41   | 22:44 | 22:41       |
+// | null    | any   | null        |
+function quietSince(run: Run, now: number): number | null {
+	if (run.heardAt === null || now - run.heardAt <= QUIET_AFTER) return null;
+	return run.heardAt;
+}
+
+// The pill's dot: blue and pulsing while the run is heard from, amber and still once quiet.
+function dotOf(quiet: number | null): string {
+	if (quiet === null) return "animate-pulse bg-link";
+	return "bg-warning";
+}
+
+// "Running since 22:26", or "Not heard from since 22:41" once quiet.
+function sayingOf(run: Run, quiet: number | null): string {
+	if (quiet === null) return `Running since ${clock(run.startedAt)}`;
+	return `Not heard from since ${clock(quiet)}`;
+}
+
+// Run now, the page's primary action.
+function StartRun({ status }: { status: Loaded<Status> }) {
 	return (
 		<Tooltip label="Run now" hint={standing(status)}>
 			<Button
@@ -119,10 +172,10 @@ function RunNow({ status }: { status: Loaded<Status> }) {
 	);
 }
 
-// When the run in progress started; null when none is, or while the status loads.
-function runningSince(status: Loaded<Status>): number | null {
-	if (status.state !== "ready" || status.data.running === null) return null;
-	return status.data.running.startedAt;
+// The run in progress; null when none is, or while the status loads.
+function runningOf(status: Loaded<Status>): Run | null {
+	if (status.state !== "ready") return null;
+	return status.data.running;
 }
 
 // Where the monitor stands, for Run now's tooltip: when the next scheduled run is, or that the

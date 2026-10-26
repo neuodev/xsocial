@@ -22,6 +22,7 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use futures_util::future::join3;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use worker::{Request, Response};
@@ -157,11 +158,19 @@ pub async fn show(
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
-    let chat = own(call, &entered, org, id).await?;
     let chats = call.db.chats();
+    // The chat, its messages and its session read at once; nothing of them answered unless the
+    // chat is the user's own.
+    let (chat, messages, session) = join3(
+        own(call, &entered, org, id),
+        chats.messages(org, id),
+        chats.session(org, id),
+    )
+    .await;
+    let chat = chat?;
     let shown = Shown {
-        messages: chats.messages(org, id).await?,
-        session: chats.session(org, id).await?,
+        messages: messages?,
+        session: session?,
         chat,
     };
     Ok(http::json(200, &shown)?)

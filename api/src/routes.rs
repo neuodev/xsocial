@@ -53,7 +53,8 @@
 //! POST   /v1/orgs/<org>/runs                  start a run, on one's desktop
 //! GET    /v1/orgs/<org>/runs/candidates       the leads, as a run plans them
 //! GET    /v1/orgs/<org>/runs/<id>             one run
-//! POST   /v1/orgs/<org>/runs/<id>/finish      end it                             (its member)
+//! POST   /v1/orgs/<org>/runs/<id>/finish      end it                      (its member, an admin)
+//! POST   /v1/orgs/<org>/runs/<id>/lease       hold it, still at it (every minute) (its member)
 //! GET    /v1/orgs/<org>/runs/<id>/scrapes     a page of its scrapes
 //! POST   /v1/orgs/<org>/runs/<id>/scrapes     start one                          (its member)
 //! POST   /v1/orgs/<org>/scrapes/<id>/apify    the Apify run it became            (its member)
@@ -74,6 +75,7 @@
 //!
 //! GET    /v1/orgs/<org>/review                a page of one's review (?shelf=&importance=)
 //! GET    /v1/orgs/<org>/review/counts         its counts by importance (?shelf=)
+//! GET    /v1/orgs/<org>/review/cards          a page of it as cards (as /review)
 //! GET    /v1/orgs/<org>/feed                  a page of the org's feed (?kind=&leads=&importance=)
 //! GET    /v1/orgs/<org>/feed/counts           its counts by importance (?kind=&leads=)
 //! GET    /v1/orgs/<org>/activities/<id>       one activity
@@ -124,6 +126,29 @@
 //! PUT    /v1/orgs/<org>/ideas/<id>            change one
 //! PUT    /v1/orgs/<org>/ideas/<id>/place      move one on the board
 //! DELETE /v1/orgs/<org>/ideas/<id>            remove one
+//! GET    /v1/orgs/<org>/ideas/<id>/comments   a page of its threads, each with its replies
+//! POST   /v1/orgs/<org>/ideas/<id>/comments   comment on it, or reply in a thread
+//! PUT    /v1/orgs/<org>/idea-comments/<id>    edit one's text, its writer only
+//! DELETE /v1/orgs/<org>/idea-comments/<id>    remove one, its writer or an admin
+//!
+//! GET    /v1/orgs/<org>/issues                a page of its issues (?status=&priority=&assignee=&label=&search=)
+//! POST   /v1/orgs/<org>/issues                add one
+//! GET    /v1/orgs/<org>/issues/<id or number> one issue
+//! PUT    /v1/orgs/<org>/issues/<id or number> change one
+//! DELETE /v1/orgs/<org>/issues/<id or number> remove one
+//! GET    /v1/orgs/<org>/issues/<id or number>/comments  a page of its comments, oldest first
+//! POST   /v1/orgs/<org>/issues/<id or number>/comments  comment on it
+//! PUT    /v1/orgs/<org>/issue-comments/<id>   edit one                           (its writer)
+//! DELETE /v1/orgs/<org>/issue-comments/<id>   remove one                  (its writer, admins)
+//! GET    /v1/orgs/<org>/projects              a page of its projects (?status=)
+//! POST   /v1/orgs/<org>/projects              add one
+//! GET    /v1/orgs/<org>/projects/<id>         one project
+//! PUT    /v1/orgs/<org>/projects/<id>         change one
+//! DELETE /v1/orgs/<org>/projects/<id>         remove one, its issues kept
+//! GET    /v1/orgs/<org>/issue-labels          its issue labels
+//! POST   /v1/orgs/<org>/issue-labels          add one
+//! PUT    /v1/orgs/<org>/issue-labels/<id>     rename one
+//! DELETE /v1/orgs/<org>/issue-labels/<id>     remove one
 //!
 //! POST   /v1/orgs/<org>/profile-views         record the views of one's profile a page shows
 //! POST   /v1/orgs/<org>/profile-views/viewers the leads among a page's viewers, with views
@@ -371,6 +396,10 @@ pub enum Route<'a> {
         org: &'a str,
         run: &'a str,
     },
+    HoldRun {
+        org: &'a str,
+        run: &'a str,
+    },
     Scrapes {
         org: &'a str,
         run: &'a str,
@@ -430,6 +459,7 @@ pub enum Route<'a> {
 
     Review(&'a str),
     ReviewCounts(&'a str),
+    ReviewCards(&'a str),
     Feed(&'a str),
     FeedCounts(&'a str),
     Activity {
@@ -566,6 +596,78 @@ pub enum Route<'a> {
     RemoveIdea {
         org: &'a str,
         idea: &'a str,
+    },
+    IdeaComments {
+        org: &'a str,
+        idea: &'a str,
+    },
+    AddIdeaComment {
+        org: &'a str,
+        idea: &'a str,
+    },
+    EditIdeaComment {
+        org: &'a str,
+        comment: &'a str,
+    },
+    RemoveIdeaComment {
+        org: &'a str,
+        comment: &'a str,
+    },
+
+    Issues(&'a str),
+    AddIssue(&'a str),
+    /// `issue` is its id or its number, as the path names it.
+    Issue {
+        org: &'a str,
+        issue: &'a str,
+    },
+    UpdateIssue {
+        org: &'a str,
+        issue: &'a str,
+    },
+    RemoveIssue {
+        org: &'a str,
+        issue: &'a str,
+    },
+    IssueComments {
+        org: &'a str,
+        issue: &'a str,
+    },
+    AddIssueComment {
+        org: &'a str,
+        issue: &'a str,
+    },
+    EditIssueComment {
+        org: &'a str,
+        comment: &'a str,
+    },
+    RemoveIssueComment {
+        org: &'a str,
+        comment: &'a str,
+    },
+    Projects(&'a str),
+    AddProject(&'a str),
+    Project {
+        org: &'a str,
+        project: &'a str,
+    },
+    UpdateProject {
+        org: &'a str,
+        project: &'a str,
+    },
+    RemoveProject {
+        org: &'a str,
+        project: &'a str,
+    },
+    IssueLabels(&'a str),
+    AddIssueLabel(&'a str),
+    RenameIssueLabel {
+        org: &'a str,
+        label: &'a str,
+    },
+    RemoveIssueLabel {
+        org: &'a str,
+        label: &'a str,
     },
 
     RecordViews(&'a str),
@@ -912,6 +1014,9 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "runs", run, "finish"] => {
             to(&[(Method::Post, Route::FinishRun { org, run })])
         }
+        ["v1", "orgs", org, "runs", run, "lease"] => {
+            to(&[(Method::Post, Route::HoldRun { org, run })])
+        }
         ["v1", "orgs", org, "runs", run, "scrapes"] => to(&[
             (Method::Get, Route::Scrapes { org, run }),
             (Method::Post, Route::StartScrape { org, run }),
@@ -958,6 +1063,7 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
 
         ["v1", "orgs", org, "review"] => to(&[(Method::Get, Route::Review(org))]),
         ["v1", "orgs", org, "review", "counts"] => to(&[(Method::Get, Route::ReviewCounts(org))]),
+        ["v1", "orgs", org, "review", "cards"] => to(&[(Method::Get, Route::ReviewCards(org))]),
         ["v1", "orgs", org, "feed"] => to(&[(Method::Get, Route::Feed(org))]),
         ["v1", "orgs", org, "feed", "counts"] => to(&[(Method::Get, Route::FeedCounts(org))]),
         ["v1", "orgs", org, "activities", "cards"] => to(&[(Method::Post, Route::Cards(org))]),
@@ -1071,6 +1177,49 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "ideas", idea, "place"] => {
             to(&[(Method::Put, Route::PlaceIdea { org, idea })])
         }
+        ["v1", "orgs", org, "ideas", idea, "comments"] => to(&[
+            (Method::Get, Route::IdeaComments { org, idea }),
+            (Method::Post, Route::AddIdeaComment { org, idea }),
+        ]),
+        ["v1", "orgs", org, "idea-comments", comment] => to(&[
+            (Method::Put, Route::EditIdeaComment { org, comment }),
+            (Method::Delete, Route::RemoveIdeaComment { org, comment }),
+        ]),
+
+        ["v1", "orgs", org, "issues"] => to(&[
+            (Method::Get, Route::Issues(org)),
+            (Method::Post, Route::AddIssue(org)),
+        ]),
+        ["v1", "orgs", org, "issues", issue] => to(&[
+            (Method::Get, Route::Issue { org, issue }),
+            (Method::Put, Route::UpdateIssue { org, issue }),
+            (Method::Delete, Route::RemoveIssue { org, issue }),
+        ]),
+        ["v1", "orgs", org, "issues", issue, "comments"] => to(&[
+            (Method::Get, Route::IssueComments { org, issue }),
+            (Method::Post, Route::AddIssueComment { org, issue }),
+        ]),
+        ["v1", "orgs", org, "issue-comments", comment] => to(&[
+            (Method::Put, Route::EditIssueComment { org, comment }),
+            (Method::Delete, Route::RemoveIssueComment { org, comment }),
+        ]),
+        ["v1", "orgs", org, "projects"] => to(&[
+            (Method::Get, Route::Projects(org)),
+            (Method::Post, Route::AddProject(org)),
+        ]),
+        ["v1", "orgs", org, "projects", project] => to(&[
+            (Method::Get, Route::Project { org, project }),
+            (Method::Put, Route::UpdateProject { org, project }),
+            (Method::Delete, Route::RemoveProject { org, project }),
+        ]),
+        ["v1", "orgs", org, "issue-labels"] => to(&[
+            (Method::Get, Route::IssueLabels(org)),
+            (Method::Post, Route::AddIssueLabel(org)),
+        ]),
+        ["v1", "orgs", org, "issue-labels", label] => to(&[
+            (Method::Put, Route::RenameIssueLabel { org, label }),
+            (Method::Delete, Route::RemoveIssueLabel { org, label }),
+        ]),
 
         ["v1", "orgs", org, "profile-views"] => to(&[
             (Method::Post, Route::RecordViews(org)),
@@ -1307,11 +1456,13 @@ pub fn changes<'a>(method: &Method, path: &'a str) -> Option<(&'a str, Vec<Topic
 
 /// The POSTs within an org that only read, by their path after `/v1/orgs/<org>/`; `*` is any
 /// one segment (an id). Leasing a proposal to write changes nothing a window shows, and its
-/// desktop asks again until none is left, which, told, every writer would. A question of GitHub
-/// only reads, there and here.
-const READ_ONLY: [&[&str]; 6] = [
+/// desktop asks again until none is left, which, told, every writer would. Holding a run (every
+/// minute while it runs) changes only when it was last heard from, which no window reloads for. A
+/// question of GitHub only reads, there and here.
+const READ_ONLY: [&[&str]; 7] = [
     &["activities", "cards"],
     &["proposals", "lease"],
+    &["runs", "*", "lease"],
     &["engaged", "comments"],
     &["profile-views", "viewers"],
     &["imports", "*", "check"],
@@ -1603,6 +1754,11 @@ mod tests {
                 Route::FinishRun { org: "o", run: "r" },
             ),
             (
+                Method::Post,
+                "/v1/orgs/o/runs/r/lease",
+                Route::HoldRun { org: "o", run: "r" },
+            ),
+            (
                 Method::Get,
                 "/v1/orgs/o/runs/r/scrapes",
                 Route::Scrapes { org: "o", run: "r" },
@@ -1708,6 +1864,11 @@ mod tests {
                 Method::Get,
                 "/v1/orgs/o/review/counts",
                 Route::ReviewCounts("o"),
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/review/cards",
+                Route::ReviewCards("o"),
             ),
             (Method::Get, "/v1/orgs/o/feed", Route::Feed("o")),
             (
@@ -2268,6 +2429,86 @@ mod tests {
                     idea: "i",
                 },
             ),
+            (
+                Method::Post,
+                "/v1/orgs/o/ideas/i/comments",
+                Route::AddIdeaComment {
+                    org: "o",
+                    idea: "i",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/idea-comments/c",
+                Route::EditIdeaComment {
+                    org: "o",
+                    comment: "c",
+                },
+            ),
+            (Method::Get, "/v1/orgs/o/issues", Route::Issues("o")),
+            (Method::Post, "/v1/orgs/o/issues", Route::AddIssue("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/issues/42",
+                Route::Issue {
+                    org: "o",
+                    issue: "42",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/issues/i",
+                Route::UpdateIssue {
+                    org: "o",
+                    issue: "i",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/issues/i",
+                Route::RemoveIssue {
+                    org: "o",
+                    issue: "i",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/issues/42/comments",
+                Route::AddIssueComment {
+                    org: "o",
+                    issue: "42",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/issue-comments/c",
+                Route::RemoveIssueComment {
+                    org: "o",
+                    comment: "c",
+                },
+            ),
+            (Method::Get, "/v1/orgs/o/projects", Route::Projects("o")),
+            (
+                Method::Put,
+                "/v1/orgs/o/projects/p",
+                Route::UpdateProject {
+                    org: "o",
+                    project: "p",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/issue-labels",
+                Route::AddIssueLabel("o"),
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/issue-labels/l",
+                Route::RenameIssueLabel {
+                    org: "o",
+                    label: "l",
+                },
+            ),
             (Method::Post, "/v1/orgs/o/imports", Route::StartImport("o")),
             (
                 Method::Get,
@@ -2454,6 +2695,7 @@ mod tests {
             changes(Method::Post, "/v1/orgs/acme/activities/cards"),
             None
         );
+        assert_eq!(changes(Method::Post, "/v1/orgs/acme/runs/r/lease"), None);
         assert_eq!(changes(Method::Post, "/v1/orgs/acme/imports/i/check"), None);
         assert_eq!(changes(Method::Post, "/v1/orgs/acme/github/graphql"), None);
         assert_eq!(

@@ -160,6 +160,14 @@ fn applies_every_migration_to_an_empty_database() {
         "channel_owners",
         "skills",
         "repositories",
+        "issue_numbers",
+        "issue_labels",
+        "issues",
+        "issue_label_links",
+        "issue_comments",
+        "projects",
+        "issue_ideas",
+        "idea_comments",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -686,6 +694,17 @@ fn runs_one_run_of_an_org_at_a_time() {
     assert!(add_run(&db, "c", "globex", None).is_ok(), "another org's");
     finish_run(&db, "a");
     assert!(add_run(&db, "d", "acme", Some("2026-10-22T08:00")).is_ok());
+}
+
+#[test]
+fn hears_from_a_run_only_once_it_started() {
+    let db = with_jane_at_acme();
+    add_run(&db, "a", "acme", None).unwrap();
+    let heard = |at: i64| db.execute("UPDATE runs SET heard_at = ?1 WHERE id = 'a'", [at]);
+
+    assert!(heard(1).is_ok(), "as it starts");
+    assert!(heard(5).is_ok());
+    assert!(heard(0).is_err(), "before it started");
 }
 
 #[test]
@@ -1680,6 +1699,39 @@ fn with_an_idea() -> Connection {
     )
     .unwrap();
     db
+}
+
+#[test]
+fn keeps_an_ideas_comments_in_threads_until_the_idea_goes() {
+    let db = with_an_idea();
+    let comment = |id: &str, org: &str, parent: Option<&str>, body: &str| {
+        db.execute(
+            "INSERT INTO idea_comments (id, org_id, idea_id, parent_id, created_by, body,
+                                        created_at, updated_at)
+             VALUES (?1, ?2, 'a', ?3, 'jane', ?4, 5, 5)",
+            params![id, org, parent, body],
+        )
+    };
+
+    assert!(comment("c1", "acme", None, "Lead with the number.").is_ok());
+    assert!(
+        comment("c2", "acme", Some("c1"), "Agreed.").is_ok(),
+        "a reply"
+    );
+    assert!(
+        comment("c3", "globex", None, "Not theirs").is_err(),
+        "Globex's"
+    );
+    assert!(comment("c4", "acme", None, " untrimmed").is_err());
+    assert!(comment("c5", "acme", Some("c5"), "To itself").is_err());
+    assert!(comment("c6", "acme", Some("nothing"), "To none").is_err());
+
+    db.execute("DELETE FROM idea_comments WHERE id = 'c1'", [])
+        .unwrap();
+    assert_eq!(count(&db, "idea_comments"), 0, "the thread goes whole");
+    comment("c7", "acme", None, "Again.").unwrap();
+    db.execute("DELETE FROM ideas WHERE id = 'a'", []).unwrap();
+    assert_eq!(count(&db, "idea_comments"), 0, "with the idea");
 }
 
 fn add_idea(db: &Connection, id: &str, group: &str, body: &str) -> rusqlite::Result<usize> {
@@ -2762,4 +2814,332 @@ fn keeps_one_pace_a_member_within_its_bounds_and_drops_it_as_they_leave() {
     db.execute("DELETE FROM members WHERE user_id = 'jane'", [])
         .unwrap();
     assert_eq!(count(&db, "paces"), 0);
+}
+
+// --- issues --------------------------------------------------------------------------------
+
+/// Jane at Acme with issue `#1`, "a", in the backlog; and Globex, another org.
+fn with_an_issue() -> Connection {
+    let db = with_jane_at_acme();
+    add_org(&db, "globex", "Globex").unwrap();
+    add_issue(&db, "a", 1, "Draft the hiring post").unwrap();
+    db
+}
+
+/// Adds Acme's issue `id`, numbered `number`, titled `title`, in the backlog with no priority.
+fn add_issue(db: &Connection, id: &str, number: i64, title: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO issues (id, org_id, number, title, status, priority, created_by,
+                             created_at, updated_at)
+         VALUES (?1, 'acme', ?2, ?3, 'backlog', 'none', 'jane', 1, 1)",
+        params![id, number, title],
+    )
+}
+
+/// Whether issue "a" takes `value` (an SQL literal) in its column `column`.
+fn takes(db: &Connection, column: &str, value: &str) -> bool {
+    sets(db, &format!("{column} = {value}"))
+}
+
+/// Whether issue "a" takes the assignments `set`, together: "status = 'done', completed_at = 5".
+fn sets(db: &Connection, set: &str) -> bool {
+    db.execute(&format!("UPDATE issues SET {set} WHERE id = 'a'"), [])
+        .is_ok()
+}
+
+#[test]
+fn numbers_an_issue_once_per_org_and_titles_it_in_one_line() {
+    let db = with_an_issue();
+
+    assert!(add_issue(&db, "b", 1, "Another").is_err(), "#1 is a's");
+    assert!(add_issue(&db, "c", 0, "Another").is_err(), "from 1");
+    assert!(add_issue(&db, "d", 2, " Untrimmed").is_err());
+    assert!(add_issue(&db, "e", 2, "").is_err());
+    assert!(add_issue(&db, "f", 2, "Two\nlines").is_err());
+    assert!(add_issue(&db, "g", 2, &"x".repeat(256)).is_err());
+    assert!(add_issue(&db, "h", 2, &"x".repeat(255)).is_ok());
+    assert!(takes(&db, "description", "'- why\n- how'"));
+    assert!(takes(&db, "description", "NULL"), "none");
+    assert!(!takes(&db, "description", "''"), "none is null");
+    assert!(!takes(&db, "description", "' untrimmed'"));
+}
+
+#[test]
+fn keeps_an_issue_to_a_status_and_priority_closing_it_with_a_time() {
+    let db = with_an_issue();
+
+    assert!(takes(&db, "status", "'in-progress'"));
+    assert!(!takes(&db, "status", "'in_progress'"), "kebab-case");
+    assert!(takes(&db, "priority", "'urgent'"));
+    assert!(!takes(&db, "priority", "'p1'"));
+    assert!(!takes(&db, "status", "'done'"), "done with no time");
+    assert!(sets(&db, "status = 'done', completed_at = 5"));
+    assert!(
+        !sets(&db, "status = 'todo', completed_at = 5"),
+        "open with a time"
+    );
+    assert!(sets(&db, "status = 'todo', completed_at = NULL"));
+}
+
+#[test]
+fn takes_a_due_day_that_exists() {
+    let db = with_an_issue();
+
+    assert!(takes(&db, "due_on", "'2026-11-02'"));
+    assert!(takes(&db, "due_on", "NULL"));
+    assert!(!takes(&db, "due_on", "'2026-02-30'"), "no such day");
+    assert!(!takes(&db, "due_on", "'2 Nov'"));
+    assert!(
+        !takes(&db, "due_on", "'2026-11-02 10:00'"),
+        "a day, no hour"
+    );
+}
+
+#[test]
+fn assigns_an_issue_to_a_user_until_their_account_goes() {
+    let db = with_an_issue();
+    add_user(&db, "omar", "omar@example.com").unwrap();
+    add_member(&db, "acme", "omar", "member").unwrap();
+
+    assert!(!takes(&db, "assignee_id", "'nobody'"), "no such user");
+    assert!(takes(&db, "assignee_id", "'omar'"));
+    db.execute("DELETE FROM users WHERE id = 'omar'", [])
+        .unwrap();
+    let assignee: Option<String> = db
+        .query_row("SELECT assignee_id FROM issues WHERE id = 'a'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(assignee, None);
+}
+
+#[test]
+fn labels_an_issue_with_its_own_orgs_labels_once_and_drops_them_with_it() {
+    let db = with_an_issue();
+    let label = |id: &str, org: &str, name: &str| {
+        db.execute(
+            "INSERT INTO issue_labels (id, org_id, name, created_at, updated_at)
+             VALUES (?1, ?2, ?3, 1, 1)",
+            params![id, org, name],
+        )
+    };
+    let link = |label: &str| {
+        db.execute(
+            "INSERT INTO issue_label_links (org_id, issue_id, label_id) VALUES ('acme', 'a', ?1)",
+            [label],
+        )
+    };
+
+    assert!(label("bug", "acme", "Bug").is_ok());
+    assert!(label("bug2", "acme", "BUG").is_err(), "whatever its case");
+    assert!(label("gbug", "globex", "Bug").is_ok(), "another org's");
+    assert!(label("pad", "acme", " Design").is_err(), "untrimmed");
+    assert!(label("long", "acme", &"x".repeat(41)).is_err());
+    assert!(link("bug").is_ok());
+    assert!(link("bug").is_err(), "once");
+    assert!(link("gbug").is_err(), "Globex's label");
+
+    db.execute("DELETE FROM issue_labels WHERE id = 'bug'", [])
+        .unwrap();
+    assert_eq!(
+        count(&db, "issue_label_links"),
+        0,
+        "a removed label leaves the issue"
+    );
+    assert_eq!(count(&db, "issues"), 1);
+    label("design", "acme", "Design").unwrap();
+    link("design").unwrap();
+    db.execute("DELETE FROM issues WHERE id = 'a'", []).unwrap();
+    assert_eq!(count(&db, "issue_label_links"), 0);
+}
+
+#[test]
+fn puts_an_issue_under_another_until_the_other_goes() {
+    let db = with_an_issue();
+    add_issue(&db, "b", 2, "Pick a picture").unwrap();
+    let parent_of = |id: &str| -> Option<String> {
+        db.query_row("SELECT parent_id FROM issues WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .unwrap()
+    };
+
+    assert!(!takes(&db, "parent_id", "'a'"), "not under itself");
+    assert!(!takes(&db, "parent_id", "'nothing'"), "no such issue");
+    db.execute("UPDATE issues SET parent_id = 'a' WHERE id = 'b'", [])
+        .unwrap();
+    assert_eq!(parent_of("b").as_deref(), Some("a"));
+
+    db.execute("DELETE FROM issues WHERE id = 'a'", []).unwrap();
+    assert_eq!(parent_of("b"), None, "a top-level issue now");
+}
+
+#[test]
+fn keeps_a_comment_on_an_issue_of_its_own_org_until_the_issue_goes() {
+    let db = with_an_issue();
+    let comment = |id: &str, org: &str, body: &str, updated_at: i64| {
+        db.execute(
+            "INSERT INTO issue_comments (id, org_id, issue_id, created_by, body, created_at,
+                                         updated_at)
+             VALUES (?1, ?2, 'a', 'jane', ?3, 5, ?4)",
+            params![id, org, body, updated_at],
+        )
+    };
+
+    assert!(comment("c1", "acme", "Looks good\n\n- one thing", 5).is_ok());
+    assert!(
+        comment("c2", "globex", "Not theirs", 5).is_err(),
+        "Globex's"
+    );
+    assert!(comment("c3", "acme", " untrimmed", 5).is_err());
+    assert!(comment("c4", "acme", "", 5).is_err());
+    assert!(comment("c5", "acme", &"x".repeat(10_001), 5).is_err());
+    assert!(comment("c6", "acme", "Edited before written", 4).is_err());
+    assert!(comment("c7", "acme", "Edited", 9).is_ok());
+
+    db.execute("DELETE FROM issues WHERE id = 'a'", []).unwrap();
+    assert_eq!(count(&db, "issue_comments"), 0);
+}
+
+#[test]
+fn takes_replies_in_a_comments_thread_until_the_comment_goes() {
+    let db = with_an_issue();
+    let comment = |id: &str, parent: Option<&str>| {
+        db.execute(
+            "INSERT INTO issue_comments (id, org_id, issue_id, created_by, body, created_at,
+                                         updated_at, parent_id)
+             VALUES (?1, 'acme', 'a', 'jane', 'Looks good', 5, 5, ?2)",
+            params![id, parent],
+        )
+    };
+
+    assert!(comment("c1", None).is_ok(), "opens a thread");
+    assert!(comment("c2", Some("c1")).is_ok(), "a reply");
+    assert!(comment("c3", Some("c3")).is_err(), "not to itself");
+    assert!(comment("c4", Some("nothing")).is_err(), "no such comment");
+
+    db.execute("DELETE FROM issue_comments WHERE id = 'c1'", [])
+        .unwrap();
+    assert_eq!(count(&db, "issue_comments"), 0, "the thread goes whole");
+}
+
+/// Adds Acme's project `id`, named `name`, planned, with no priority.
+fn add_project(db: &Connection, id: &str, name: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO projects (id, org_id, name, status, priority, created_by, created_at,
+                               updated_at)
+         VALUES (?1, 'acme', ?2, 'planned', 'none', 'jane', 1, 1)",
+        params![id, name],
+    )
+}
+
+/// Whether project "p" takes the assignments `set`, together: "start_on = '2026-11-02'".
+fn project_takes(db: &Connection, set: &str) -> bool {
+    db.execute(&format!("UPDATE projects SET {set} WHERE id = 'p'"), [])
+        .is_ok()
+}
+
+#[test]
+fn names_a_project_once_per_org_within_its_dates() {
+    let db = with_an_issue();
+    add_project(&db, "p", "Hiring series").unwrap();
+
+    assert!(
+        add_project(&db, "q", "hiring SERIES").is_err(),
+        "whatever its case"
+    );
+    assert!(add_project(&db, "r", " Padded").is_err());
+    assert!(add_project(&db, "s", &"x".repeat(81)).is_err());
+    assert!(project_takes(&db, "status = 'in-progress'"));
+    assert!(!project_takes(&db, "status = 'active'"));
+    assert!(project_takes(&db, "summary = 'Five posts'"));
+    assert!(!project_takes(&db, "summary = 'Two\nlines'"));
+    assert!(project_takes(
+        &db,
+        "start_on = '2026-11-02', target_on = '2026-12-18'"
+    ));
+    assert!(
+        !project_takes(&db, "target_on = '2026-11-01'"),
+        "ends before it starts"
+    );
+    assert!(!project_takes(&db, "start_on = '2026-02-30'"));
+}
+
+#[test]
+fn keeps_a_projects_issues_once_it_goes() {
+    let db = with_an_issue();
+    add_project(&db, "p", "Hiring series").unwrap();
+
+    assert!(!takes(&db, "project_id", "'nothing'"), "no such project");
+    assert!(takes(&db, "project_id", "'p'"));
+    db.execute("DELETE FROM projects WHERE id = 'p'", [])
+        .unwrap();
+    let project: Option<String> = db
+        .query_row("SELECT project_id FROM issues WHERE id = 'a'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(project, None);
+    assert_eq!(count(&db, "issues"), 1);
+}
+
+#[test]
+fn links_an_issue_to_its_own_orgs_ideas_once_until_either_goes() {
+    let db = with_an_issue();
+    db.execute_batch(
+        "INSERT INTO idea_groups (id, org_id, name, position, created_at, updated_at)
+         VALUES ('new', 'acme', 'New', 0, 1, 1), ('gnew', 'globex', 'New', 0, 1, 1);
+         INSERT INTO ideas (id, org_id, group_id, position, created_by, body, created_at,
+                            updated_at)
+         VALUES ('d', 'acme', 'new', 0, 'jane', 'Why we hire slowly', 1, 1),
+                ('e', 'acme', 'new', 1, 'jane', 'Our first customers', 1, 1),
+                ('g', 'globex', 'gnew', 0, 'jane', 'Theirs', 1, 1);",
+    )
+    .unwrap();
+    let link = |idea: &str| {
+        db.execute(
+            "INSERT INTO issue_ideas (org_id, issue_id, idea_id, created_at)
+             VALUES ('acme', 'a', ?1, 1)",
+            [idea],
+        )
+    };
+
+    assert!(link("d").is_ok());
+    assert!(link("d").is_err(), "once");
+    assert!(link("g").is_err(), "Globex's idea");
+    assert!(link("e").is_ok());
+
+    db.execute("DELETE FROM ideas WHERE id = 'd'", []).unwrap();
+    assert_eq!(count(&db, "issue_ideas"), 1, "the idea's link goes");
+    assert_eq!(count(&db, "issues"), 1, "the issue stays");
+    db.execute("DELETE FROM issues WHERE id = 'a'", []).unwrap();
+    assert_eq!(count(&db, "issue_ideas"), 0);
+    assert_eq!(count(&db, "ideas"), 2, "the ideas stay");
+}
+
+#[test]
+fn removes_an_orgs_issues_labels_and_numbering_with_it() {
+    let db = with_an_issue();
+    db.execute_batch(
+        "INSERT INTO issue_numbers (org_id, last) VALUES ('acme', 1), ('globex', 3);
+         INSERT INTO issue_labels (id, org_id, name, created_at, updated_at)
+         VALUES ('bug', 'acme', 'Bug', 1, 1), ('gbug', 'globex', 'Bug', 1, 1);
+         INSERT INTO issue_label_links (org_id, issue_id, label_id) VALUES ('acme', 'a', 'bug');",
+    )
+    .unwrap();
+
+    assert!(
+        db.execute(
+            "INSERT INTO issue_numbers (org_id, last) VALUES ('acme', 2)",
+            []
+        )
+        .is_err(),
+        "one counter an org"
+    );
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+    assert_eq!(count(&db, "issues"), 0);
+    assert_eq!(count(&db, "issue_label_links"), 0);
+    assert_eq!(count(&db, "issue_labels"), 1, "Globex's stays");
+    assert_eq!(count(&db, "issue_numbers"), 1);
 }

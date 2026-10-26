@@ -5,7 +5,8 @@
 use serde::{Deserialize, Serialize};
 use worker::{D1PreparedStatement, D1Type};
 
-use super::{Db, changes, ms};
+use super::members::Role;
+use super::{Db, changes, ms, optional};
 
 /// How long a session lasts unused: 90 days.
 pub const LIFETIME_MS: i64 = 90 * 24 * 60 * 60 * 1000;
@@ -18,7 +19,8 @@ pub struct Sessions<'a> {
     pub(super) db: &'a Db,
 }
 
-/// The session a request's token opens, with its user.
+/// The session a request's token opens, with its user, and their role in the org the request is
+/// on, if it is on one and they are a member.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Opened {
@@ -27,6 +29,7 @@ pub struct Opened {
     pub email: String,
     pub used_at: i64,
     pub expires_at: i64,
+    pub role: Option<Role>,
 }
 
 /// One of a user's sessions, as their list shows it.
@@ -64,15 +67,26 @@ impl Sessions<'_> {
         )
     }
 
-    /// The session the token whose hash is `token_hash` opens, ended or not.
-    pub async fn by_token(&self, token_hash: &str) -> worker::Result<Option<Opened>> {
+    /// The session the token whose hash is `token_hash` opens, ended or not, with its user's role
+    /// in `org`: in one query, where a route on an org's data took two (the session, then the
+    /// membership), on every request. The role is `None` for no `org`, or one they aren't a
+    /// member of (a LEFT JOIN, so the session is still found, and a 401 still comes before a
+    /// 404).
+    pub async fn by_token(
+        &self,
+        token_hash: &str,
+        org: Option<&str>,
+    ) -> worker::Result<Option<Opened>> {
         self.db
             .statement(
                 "SELECT sessions.id, sessions.user_id AS userId, users.email,
-                        sessions.used_at AS usedAt, sessions.expires_at AS expiresAt
+                        sessions.used_at AS usedAt, sessions.expires_at AS expiresAt,
+                        members.role
                  FROM sessions JOIN users ON users.id = sessions.user_id
+                 LEFT JOIN members ON members.user_id = sessions.user_id
+                                  AND members.org_id = ?2
                  WHERE sessions.token_hash = ?1",
-                &[D1Type::Text(token_hash)],
+                &[D1Type::Text(token_hash), optional(org)],
             )?
             .first(None)
             .await

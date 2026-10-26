@@ -13,6 +13,8 @@ mod assets;
 mod content;
 mod fit;
 mod github;
+mod issues;
+mod projects;
 mod publications;
 mod refs;
 mod skills;
@@ -52,6 +54,7 @@ use crate::models::messages::{AttachmentRef, Message};
 use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Status as ProposalStatus, Suggestion};
 use crate::models::responses::Response;
+use crate::models::runs::Run;
 use crate::models::schedules::Status as ScheduleStatus;
 use crate::models::settings::{Effort, ImportanceLevels, Model};
 use crate::models::tags::Tag;
@@ -182,6 +185,8 @@ const BACK_UP_FIRST: &str = "Xsocial is moving this computer's data to the cloud
 /// | `strategy_router()` | the org's strategy and each member's, the brief, checking a text (mcp/strategy.rs) |
 /// | `skills_router()`  | the org's skills: listed, used, added and changed (mcp/skills.rs) |
 /// | `github_router()`  | the org's GitHub repositories, listed and queried (mcp/github.rs) |
+/// | `issues_router()`  | the org's issues, their labels and comments (mcp/issues.rs) |
+/// | `projects_router()` | the projects the org's issues belong to (mcp/projects.rs)  |
 /// | `page_router()`   | reading the page the user shared from Chrome (src/page.rs)  |
 /// | `chat_router()`    | chatting with the Xsocial agent (src/assistant.rs)          |
 ///
@@ -1103,6 +1108,8 @@ impl Server {
                 + Self::strategy_router()
                 + Self::skills_router()
                 + Self::github_router()
+                + Self::issues_router()
+                + Self::projects_router()
                 + Self::page_router(),
             extension_router: Self::tool_router()
                 + Self::content_router()
@@ -1112,6 +1119,8 @@ impl Server {
                 + Self::strategy_router()
                 + Self::skills_router()
                 + Self::github_router()
+                + Self::issues_router()
+                + Self::projects_router()
                 + Self::page_router()
                 + Self::chat_router(),
         }
@@ -1495,6 +1504,17 @@ impl Server {
     async fn run_now(&self) -> Result<Json<Done>, String> {
         self.state.run_now().await.map_err(message)?;
         Ok(done("The run started. get_status shows its progress."))
+    }
+
+    #[tool(
+        description = "Ends a run now, wherever it runs, and returns it as it ended: for one stuck `running` (get_status: its `heardAt` minutes ago, its computer asleep or quit), which keeps the org from starting another. Its checks so far stay; those under way fail. Only when the user asks. Refused for another member's run unless the user is an admin, or for one ended already."
+    )]
+    async fn end_run(&self, Parameters(args): Parameters<RunArgs>) -> Result<Json<Run>, String> {
+        self.state
+            .end_run(&args.run_id)
+            .await
+            .map(Json)
+            .map_err(message)
     }
 
     #[tool(
@@ -3226,7 +3246,9 @@ mod tests {
             + Server::refs_router()
             + Server::publications_router()
             + Server::strategy_router()
-            + Server::skills_router())
+            + Server::skills_router()
+            + Server::issues_router()
+            + Server::projects_router())
         .list_all()
         .into_iter()
         .map(|tool| tool.name.to_string())
@@ -3257,6 +3279,7 @@ mod tests {
             "get_run",
             "list_run_checks",
             "run_now",
+            "end_run",
             "check_for_update",
             "get_logs",
             "install_update",
@@ -3276,6 +3299,10 @@ mod tests {
             "update_idea",
             "move_idea",
             "remove_idea",
+            "list_idea_comments",
+            "comment_on_idea",
+            "update_idea_comment",
+            "remove_idea_comment",
             "list_idea_groups",
             "add_idea_group",
             "rename_idea_group",
@@ -3285,6 +3312,24 @@ mod tests {
             "add_content_tag",
             "rename_content_tag",
             "remove_content_tag",
+            "list_issues",
+            "get_issue",
+            "add_issue",
+            "update_issue",
+            "remove_issue",
+            "list_issue_comments",
+            "comment_on_issue",
+            "update_issue_comment",
+            "remove_issue_comment",
+            "list_projects",
+            "get_project",
+            "add_project",
+            "update_project",
+            "remove_project",
+            "list_issue_labels",
+            "add_issue_label",
+            "rename_issue_label",
+            "remove_issue_label",
             "list_assets",
             "get_asset",
             "view_asset",

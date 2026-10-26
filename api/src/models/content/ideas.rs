@@ -44,7 +44,7 @@ pub struct Change<'a> {
     pub refs: Option<&'a [String]>,
 }
 
-/// An idea as D1 answers it, its tags and refs as JSON.
+/// An idea as D1 answers it, its tags, refs and issues as JSON.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Row {
@@ -55,6 +55,7 @@ struct Row {
     created_by: String,
     tags: String,
     ref_ids: String,
+    issues: String,
     created_at: i64,
     updated_at: i64,
 }
@@ -66,9 +67,11 @@ impl Row {
         };
         let tags = serde_json::from_str(&self.tags).map_err(|error| read("tags", error))?;
         let ref_ids = serde_json::from_str(&self.ref_ids).map_err(|error| read("refs", error))?;
+        let issues = serde_json::from_str(&self.issues).map_err(|error| read("issues", error))?;
         Ok(Idea {
             tags,
             ref_ids,
+            issues,
             id: self.id,
             group_id: self.group_id,
             position: self.position,
@@ -85,7 +88,8 @@ struct Id {
     id: String,
 }
 
-/// An idea's columns, as `i`, with its tags by name and its refs by id, each as a JSON array.
+/// An idea's columns, as `i`, with its tags by name, its refs by id and the issues that carry it
+/// out by number (models/issues/issue.rs links them), each as a JSON array.
 const IDEA: &str = "i.id, i.group_id AS groupId, i.position, i.body, i.created_by AS createdBy,
     i.created_at AS createdAt, i.updated_at AS updatedAt,
     (SELECT json_group_array(json_object('id', t.id, 'name', t.name, 'createdAt', t.created_at))
@@ -93,7 +97,12 @@ const IDEA: &str = "i.id, i.group_id AS groupId, i.position, i.body, i.created_b
            JOIN content_tags AS t ON t.id = it.tag_id
            WHERE it.idea_id = i.id ORDER BY t.name COLLATE NOCASE, t.id) AS t) AS tags,
     (SELECT json_group_array(ref_id)
-     FROM (SELECT ref_id FROM idea_refs WHERE idea_id = i.id ORDER BY ref_id)) AS refIds";
+     FROM (SELECT ref_id FROM idea_refs WHERE idea_id = i.id ORDER BY ref_id)) AS refIds,
+    (SELECT json_group_array(json_object('id', s.id, 'number', s.number, 'title', s.title,
+                                         'status', s.status, 'assigneeId', s.assignee_id))
+     FROM (SELECT s.id, s.number, s.title, s.status, s.assignee_id
+           FROM issue_ideas AS l JOIN issues AS s ON s.id = l.issue_id
+           WHERE l.idea_id = i.id ORDER BY s.number) AS s) AS issues";
 
 /// The ideas with their group, as `i` and `g`, in the board's order: by group left to right,
 /// then top to bottom.

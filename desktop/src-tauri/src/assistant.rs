@@ -192,6 +192,38 @@ section! {
     }
 }
 
+// The org's issues and projects (docs/issues.md, §5.3): who does what, by when, Linear-style; how
+// the agent names people and issues, breaks work down, ties it to the ideas it carries out, and
+// what it does only when asked (delete).
+section! {
+    struct Issues {
+        title: "Work: the org's issues and projects",
+        body: "
+            The org tracks its work as issues, Linear-style, on the app's Work screen
+            (list_issues, get_issue): each with a number (#42), a status (backlog, todo,
+            in-progress, in-review, then done or canceled), a priority, an assignee, labels, a
+            due day, sub-issues under it, the project it belongs to (list_projects) and the
+            ideas it carries out.
+            - Name things as the user does: \"me\" or \"my\" is the user (assignee \"me\"); \"#42\"
+              or \"issue 42\" is the issue numbered 42 (get_issue with \"42\"); a person is the org
+              member whose email matches their name (list_org_members; ask when two might, or
+              none does). \"What's on my plate\" is list_issues with assignee \"me\" and the open
+              statuses.
+            - Make an issue for one piece of work someone can own: a title saying what is to be
+              done, what it takes in the description. Break a large one into sub-issues, one
+              add_issue each with its `parentId`; put an issue in a project with its
+              `projectId`, and tie it to the ideas it carries out with its `ideaIds`, so the
+              Ideas board shows who is on them.
+            - Moving work along is update_issue's `status`; giving up on an issue is `canceled`.
+              Delete an issue, a project, a label or a comment (remove_issue, remove_project,
+              remove_issue_label, remove_issue_comment) only when the user asks you to delete it
+              in this chat.
+            - Comment on an issue (comment_on_issue) only with what the user asks you to say,
+              in their voice.
+        ",
+    }
+}
+
 // How the agent sets a strategy up with the user (docs/strategy.md, §10): an interview, one part
 // at a time, from what the app already holds, each part saved only once the user confirms it, so
 // stopping halfway keeps what was agreed and nothing they did not see.
@@ -294,13 +326,14 @@ section! {
 /// The agent's system prompt, then what it knows about the user (src/knowledge.rs: their
 /// instructions and their material).
 pub fn system(user: &[Box<dyn Section + '_>]) -> String {
-    let own: [&dyn Section; 11] = [
+    let own: [&dyn Section; 12] = [
         &Identity {},
         &Work {},
         &Notes {},
         &Revising {},
         &Writing {},
         &Content {},
+        &Issues {},
         &Setup {},
         &Knowing {},
         &Teaching {},
@@ -411,35 +444,38 @@ impl Assistant {
     // their sessions under the temporary folder, where Claude Code no longer looks.
     async fn reply(&self, chat_id: &str, asked: &Asked) -> Result<Reply, String> {
         let remote = self.account.remote().map_err(|error| error.0)?;
-        let shown = remote
-            .chat(chat_id)
-            .await
-            .map_err(|error| error.0)?
-            .ok_or_else(|| format!("no chat with id {chat_id}"))?;
+        // What the reply needs from the API, all at once before Claude starts: the chat, the
+        // member's settings, their files and saved pages, the org's repositories and skills
+        // brought here. One after another, they were five round trips or more on every message.
+        let (shown, member, (), repositories, ()) = tokio::try_join!(
+            async { remote.chat(chat_id).await.map_err(|error| error.0) },
+            async { remote.member_settings().await.map_err(|error| error.0) },
+            async {
+                self.knowledge
+                    .sync(&remote)
+                    .await
+                    .map_err(|error| error.to_string())
+            },
+            async { remote.repositories().await.map_err(|error| error.0) },
+            async { self.skills.sync(&remote).await.map_err(|error| error.0) },
+        )?;
+        let shown = shown.ok_or_else(|| format!("no chat with id {chat_id}"))?;
         // A session another desktop started is not on this one: the chat goes on in a new one.
         let saved = shown
             .session
             .filter(|session| session.device == self.account.device())
             .map(|session| session.id);
-        let member = remote.member_settings().await.map_err(|error| error.0)?;
         let engine = member.engine();
         let instructions = member.instructions;
-        self.knowledge
-            .sync(&remote)
-            .await
-            .map_err(|error| error.to_string())?;
         let summary = self
             .knowledge
             .summary()
             .map_err(|error| error.to_string())?;
         let mut folders = self.knowledge.folders();
-        // The org's GitHub repositories, the source of truth on its product, which it reads
-        // with query_github.
-        let repositories = remote.repositories().await.map_err(|error| error.0)?;
         // The org's skills turned on, unpacked here, whose folder Claude may read beside the
         // user's, and whose scripts it may run in the sandbox when this computer has one; with
-        // the app's own skill for reading GitHub when the org lists repositories.
-        self.skills.sync(&remote).await.map_err(|error| error.0)?;
+        // the app's own skill for reading GitHub (the org's repositories are the source of truth
+        // on its product, read with query_github) when the org lists repositories.
         let mut offered = self.offered(chat_id)?;
         if !repositories.is_empty() {
             let bundled = bundled::GITHUB
@@ -748,6 +784,19 @@ mod tests {
         assert!(text.contains("change the strategy only once they accept"));
     }
 
+    // The org's issues: the agent resolves "me", "#42" and a person's name, breaks work into
+    // sub-issues, ties issues to their ideas, and deletes only when asked.
+    #[test]
+    fn the_system_prompt_works_the_issues_and_deletes_only_when_asked() {
+        let text = system(&[]);
+
+        assert!(text.contains("\n\n# Work: the org's issues and projects\n\n"));
+        assert!(text.contains("assignee \"me\"") && text.contains("get_issue with \"42\""));
+        assert!(text.contains("list_org_members"));
+        assert!(text.contains("`parentId`") && text.contains("`ideaIds`"));
+        assert!(text.contains("only when the user asks you to delete it"));
+    }
+
     // Asked to set a strategy up, the agent interviews the user a part at a time, saving each
     // part only once they confirm it.
     #[test]
@@ -786,6 +835,7 @@ mod tests {
             created_by: "jane".to_string(),
             tags: Vec::new(),
             ref_ids: Vec::new(),
+            issues: Vec::new(),
             created_at: 0,
             updated_at: 0,
         };

@@ -1,6 +1,7 @@
-import { Avatar, Menu } from "@xsocial/ui";
+import { Menu } from "@xsocial/ui";
 
 import type { Member, Org } from "@/api";
+import { MemberAvatar } from "@/components/org/avatar";
 import type { Loaded } from "@/hooks/command";
 
 // Who owns a lead: whose review its activities go to and whose desktop writes its proposals. An
@@ -15,7 +16,7 @@ export function Owner({ ownerId, members }: { ownerId: string; members: Loaded<M
 	const owned = `Owned by ${owner.email}`;
 	return (
 		<span title={owned} className="shrink-0">
-			<Avatar label={owner.email} url={null} size="sm" />
+			<MemberAvatar member={owner} size="sm" />
 			<span className="sr-only">{owned}</span>
 		</span>
 	);

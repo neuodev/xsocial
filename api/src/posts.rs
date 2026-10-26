@@ -6,6 +6,7 @@
 //! went out can't be changed: 400; one going out now: 409) passed on as such, anything else of
 //! Publora's a 502.
 
+use futures_util::future::join;
 use xsocial_core::publications::{ListedPosts, Pagination, PostGroup};
 
 use crate::Call;
@@ -24,14 +25,18 @@ pub enum Posts<'a> {
 /// Where `org`'s publications live: the pretend Publora's when the org develops with it, else its
 /// Publora; a 409 until an admin saves the org's Publora key.
 pub async fn posts_of<'a>(call: &'a Call<'a>, org: &'a str) -> Result<Posts<'a>, Refusal> {
-    if call.db.settings().org(org).await?.mock_publora {
+    // Whether it mocks Publora, and its key, read at once; the key, and whether it could be
+    // read, matter only when it doesn't mock.
+    let publisher = call.publisher();
+    let (settings, key) = join(call.db.settings().org(org), publisher.key(org)).await;
+    if settings?.mock_publora {
         return Ok(Posts::Pretend {
             db: call.db,
             org,
             now: call.now,
         });
     }
-    let key = call.publisher().key(org).await?.ok_or_else(|| {
+    let key = key?.ok_or_else(|| {
         Refusal::new(
             409,
             "The org has no Publora key yet: an admin saves it in Settings.",

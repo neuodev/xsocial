@@ -5,7 +5,7 @@
 //! 0034_archive.sql.
 
 use serde::{Deserialize, Serialize};
-use worker::{D1PreparedStatement, D1Type};
+use worker::{D1PreparedStatement, D1Result, D1Type};
 
 use super::{Db, changes, json, ms, optional};
 
@@ -214,33 +214,32 @@ impl Leads<'_> {
 
         let after = "?2 IS NULL OR (created_at, id) >= (SELECT created_at, id FROM leads
                      WHERE id = ?2 AND org_id = ?1 AND removed_at IS NULL)";
-        let mut leads: Vec<Lead> = self
-            .db
-            .statement(
-                &format!(
-                    "SELECT {LEAD} FROM leads WHERE {matching} AND ({after})
-                     ORDER BY created_at, id LIMIT ?3"
-                ),
-                &values,
-            )?
-            .all()
-            .await?
-            .results()?;
+        let page = self.db.statement(
+            &format!(
+                "SELECT {LEAD} FROM leads WHERE {matching} AND ({after})
+                 ORDER BY created_at, id LIMIT ?3"
+            ),
+            &values,
+        )?;
+        // ?2 and ?3 unused here, but bound alike, so the words keep their numbers.
+        let count = self.db.statement(
+            &format!(
+                "SELECT count(*) AS total FROM leads WHERE {matching} AND ?2 IS ?2 AND ?3 IS ?3"
+            ),
+            &values,
+        )?;
+        // The page and the count read in one batch: one round trip, not two.
+        let answers = self.db.batch_results(vec![page, count]).await?;
+        let [page, count] = <[D1Result; 2]>::try_from(answers).map_err(|answers| {
+            worker::Error::RustError(format!("a batch of 2 answered {}", answers.len()))
+        })?;
+        let mut leads: Vec<Lead> = page.results()?;
         let next = (leads.len() > limit)
             .then(|| leads.pop().map(|lead| lead.id))
             .flatten();
-
-        // ?2 and ?3 unused here, but bound alike, so the words keep their numbers.
-        let total = self
-            .db
-            .statement(
-                &format!(
-                    "SELECT count(*) AS total FROM leads WHERE {matching} AND ?2 IS ?2 AND ?3 IS ?3"
-                ),
-                &values,
-            )?
-            .first::<Count>(None)
-            .await?
+        let total = count
+            .results::<Count>()?
+            .first()
             .map_or(0, |count| count.total);
         Ok(Page { leads, total, next })
     }

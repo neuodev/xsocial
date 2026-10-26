@@ -25,6 +25,12 @@ pub struct Run {
     /// the runs before runs recorded it.
     pub planned_tiers: Option<Tiers>,
     pub started_at: i64,
+    /// When its desktop was last heard from by the API: its start, a report, or the hold it
+    /// sends every minute while it runs. A run under way not heard from for minutes is stuck on a
+    /// computer that slept or quit (Runs shows it so, with "End run"). `None` for a run this
+    /// device kept before the cloud (backup.rs), or from an API before 1.4.0.
+    #[serde(default)]
+    pub heard_at: Option<i64>,
     pub finished_at: Option<i64>,
 }
 

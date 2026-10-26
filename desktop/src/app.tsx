@@ -10,6 +10,7 @@ import { Analytics } from "@/components/analytics/analytics";
 import { Content } from "@/components/content/content";
 import { Activity } from "@/components/feed/feed";
 import { Frame } from "@/components/frame";
+import { Work } from "@/components/issues/issues";
 import { Leads } from "@/components/leads/leads";
 import {
 	FIRST_PAGES,
@@ -227,6 +228,7 @@ function Screen({
 	if (tab === "schedules") return <Schedules page={pages.schedules} />;
 	if (tab === "leads") return <Leads org={orgOf(account)} />;
 	if (tab === "content") return <Content page={pages.content} org={orgIdOf(account)} />;
+	if (tab === "work") return <Work page={pages.work} account={account} />;
 	if (tab === "runs") return <Runs status={status} />;
 	if (tab === "analytics") return <Analytics />;
 	if (tab === "settings") {

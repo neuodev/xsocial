@@ -5,27 +5,29 @@ import { z } from "zod";
 
 // Showing a post, an idea or a lead from anywhere in the window, its card in the agent's chat and
 // the spotlight among them (components/agent/source.ts, `open`; spotlight/spotlight.tsx): the
-// window opens on the page that lists it, then on the post's own page, the idea's side peek on
-// the board, or the lead's profile.
+// window opens on the page that lists it, then on the post's own page, the idea's page in the
+// board's place, or the lead's profile.
 //
 //   a draft's card pressed      → Content › Drafts › "Hiring is a team sport."
 //   a published post's card     → Content › Published › its page, with how it did
-//   an idea's card              → Content › Ideas, its peek open
+//   an idea's card              → Content › Ideas › Why we hire slowly, its page
 //   a lead found in the spotlight → Leads › Jane Doe
+//   an idea's issue pressed       → Work › All issues › #42, its page
 //
 // The agent's source is no component, so it asks with an event on the window (`request`); the
 // window's root hears it (`useShowRequests`), moves to the page and holds what to show until
 // that page, mounted or already open, takes it (`useShowing`).
 
-// What to show, and the page it is on: one of Content's, or Leads (`leads`).
+// What to show, and the page it is on: one of Content's, Leads (`leads`), or Work's All issues
+// (`all`).
 export type Shown = z.infer<typeof ShownSchema>;
 
 const SHOW = "xsocial-show";
 
 const ShownSchema = z.strictObject({
-	kind: z.enum(["idea", "publication", "lead"]),
+	kind: z.enum(["idea", "publication", "lead", "issue"]),
 	id: z.string(),
-	page: z.enum(["ideas", "drafts", "scheduled", "published", "leads"]),
+	page: z.enum(["ideas", "drafts", "scheduled", "published", "leads", "all"]),
 });
 
 // A post's status, as Publora gives it.
@@ -65,14 +67,15 @@ export function postPageOf(status: PostStatus): Shown["page"] {
 	return "published";
 }
 
-// The screen a page shown on is in: Leads for `leads`, Content for the others.
+// The screen a page shown on is in: Leads for `leads`, Work for `all`, Content for the others.
 //
-//   "leads" → { leads, no page }; "drafts" → { content, drafts }
+//   "leads" → { leads, no page }; "all" → { work, all }; "drafts" → { content, drafts }
 export function whereShown(page: Shown["page"]): {
-	screen: "leads" | "content";
+	screen: "leads" | "content" | "work";
 	page: string | null;
 } {
 	if (page === "leads") return { screen: "leads", page: null };
+	if (page === "all") return { screen: "work", page };
 	return { screen: "content", page };
 }
 

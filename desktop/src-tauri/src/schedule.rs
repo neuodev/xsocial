@@ -129,6 +129,7 @@ mod tests {
             planned: None,
             planned_tiers: None,
             started_at,
+            heard_at: Some(started_at),
             finished_at: None,
         }
     }

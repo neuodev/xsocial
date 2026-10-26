@@ -149,7 +149,10 @@ impl Account {
         let Some(token) = self.token() else {
             return Ok(Standing::SignedOut);
         };
-        let user = match self.cloud.me(&token).await {
+        // Who, and their orgs, asked at once: the window asks on every change, and two round
+        // trips one after another were twice the wait.
+        let (user, orgs) = tokio::join!(self.cloud.me(&token), self.cloud.orgs(&token));
+        let user = match user {
             Ok(user) => user,
             Err(Refused::SignedOut(_)) => {
                 self.forget()?;
@@ -157,7 +160,7 @@ impl Account {
             }
             Err(refused) => return Ok(unreachable(refused.message())),
         };
-        match self.with_orgs(user, &token).await {
+        match self.call(orgs).and_then(|orgs| self.signed(user, orgs)) {
             Ok(signed) => Ok(Standing::SignedIn(signed)),
             // A 401 there forgot the session too.
             Err(_) if self.token().is_none() => Ok(Standing::SignedOut),
@@ -210,8 +213,9 @@ impl Account {
     /// Works in `org` from now on, on this device; one of the user's orgs.
     pub async fn switch_org(&self, org: &str) -> Result<Signed, Error> {
         let token = self.signed_token()?;
-        let user = self.call(self.cloud.me(&token).await)?;
-        let orgs = self.call(self.cloud.orgs(&token).await)?;
+        // Who, and their orgs, asked at once.
+        let (user, orgs) = tokio::join!(self.cloud.me(&token), self.cloud.orgs(&token));
+        let (user, orgs) = (self.call(user)?, self.call(orgs)?);
         if !orgs.iter().any(|joined| joined.id == org) {
             return Err(Error("You're not a member of that org.".into()));
         }
@@ -326,6 +330,11 @@ impl Account {
     /// still a member of it, else their first, which is remembered from now on.
     async fn with_orgs(&self, user: User, token: &str) -> Result<Signed, Error> {
         let orgs = self.call(self.cloud.orgs(token).await)?;
+        self.signed(user, orgs)
+    }
+
+    /// `user` with their `orgs`, as [`Self::with_orgs`] does once it has read them.
+    fn signed(&self, user: User, orgs: Vec<Org>) -> Result<Signed, Error> {
         let remembered = self.lock().as_ref().and_then(|saved| saved.org.clone());
         let org = active(remembered.as_deref(), &orgs);
         if org != remembered {

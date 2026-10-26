@@ -2,18 +2,25 @@ import { AgentIcon, Button, GithubIcon, IconButton, Logo, Tooltip } from "@xsoci
 import {
 	AppWindow,
 	Bookmark,
+	Box,
 	Building2,
 	CalendarClock,
 	ChartNoAxesColumn,
 	CircleAlert,
 	CircleCheck,
+	CircleDashed,
+	CircleDot,
+	CircleUserRound,
 	Clock,
 	Compass,
 	FilePen,
 	GraduationCap,
 	History,
+	Images,
 	Inbox,
+	Layers,
 	Lightbulb,
+	ListChecks,
 	ListOrdered,
 	ListTodo,
 	type LucideIcon,
@@ -54,6 +61,7 @@ import {
 	TAB_LABELS,
 	TABS,
 	type Tab,
+	type WorkPage,
 } from "@/components/navigation";
 import { OrgSwitcher } from "@/components/org/switcher";
 import type { Loaded } from "@/hooks/command";
@@ -70,6 +78,7 @@ const TAB_ICONS: Record<Exclude<Tab, "agent">, LucideIcon> = {
 	schedules: CalendarClock,
 	leads: Users,
 	content: SquarePen,
+	work: ListChecks,
 	runs: History,
 	analytics: ChartNoAxesColumn,
 	settings: Settings,
@@ -91,6 +100,7 @@ const TAB_ICONS: Record<Exclude<Tab, "agent">, LucideIcon> = {
 //   ▢ Schedules       1
 //   ▢ Leads          12
 //   ▢ Content
+//   ▢ Work
 //   ▢ Runs
 //   ▢ Analytics
 //   ▢ Settings
@@ -239,7 +249,10 @@ function RowLabel({ label }: { label: string }) {
 type PageGlyph = ComponentType<{ className?: string }>;
 
 // The icon of each page, beside its name under its screen.
-const PAGE_ICONS: Record<ActivityPage | SchedulePage | ContentPage | SettingsPage, PageGlyph> = {
+const PAGE_ICONS: Record<
+	ActivityPage | SchedulePage | ContentPage | WorkPage | SettingsPage,
+	PageGlyph
+> = {
 	review: ListTodo,
 	writing: PenLine,
 	feed: Rss,
@@ -251,8 +264,14 @@ const PAGE_ICONS: Record<ActivityPage | SchedulePage | ContentPage | SettingsPag
 	drafts: FilePen,
 	scheduled: Clock,
 	refs: Bookmark,
+	assets: Images,
 	channels: RadioTower,
 	strategy: Compass,
+	mine: CircleUserRound,
+	active: CircleDot,
+	backlog: CircleDashed,
+	all: Layers,
+	projects: Box,
 	account: UserRound,
 	org: Building2,
 	collection: Radar,

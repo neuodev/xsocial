@@ -409,6 +409,7 @@ mod tests {
             created_by: "jane".to_string(),
             tags,
             ref_ids: Vec::new(),
+            issues: Vec::new(),
             created_at: 0,
             updated_at: 0,
         };

@@ -26,6 +26,7 @@
 //! A sender that stops between 1 and 4 leaves its schedule `sending`: past [`SENDING_FOR`], the
 //! next run fails it, as it may or may not be on LinkedIn (`models::schedules::INTERRUPTED`).
 
+use futures_util::future::{join, try_join, try_join_all, try_join3, try_join4};
 use serde_json::{Map, Value};
 use worker::Bucket;
 use xsocial_core::engagements::{Content, Source};
@@ -125,13 +126,15 @@ impl Publisher<'_> {
         // The part, and the account it goes out as: refused while not set up.
         let schedule = schedules.find(org, id).await?.ok_or(NotSent::Taken)?;
         let member = schedule.member_id.as_str();
-        let (publora, platform) = self
-            .account(org, member, now)
-            .await?
-            .ok_or(NotSent::NotSetUp)?;
+        // The account it goes out as, and the member's pace, read at once.
+        let (account, pace) = try_join(
+            self.account(org, member, now),
+            self.db.paces().get(org, member),
+        )
+        .await?;
+        let (publora, platform) = account.ok_or(NotSent::NotSetUp)?;
         // Paused (until 13:00, at 12:00): not sent, and the queue, this part in it, re-timed
         // from 13:00, so what the member sees is when it really goes.
-        let pace = self.db.paces().get(org, member).await?;
         if let Some(until) = pace.paused_until.filter(|until| *until > now) {
             self.retime(org, member, &pace, now).await?;
             return Err(NotSent::Limited { until });
@@ -171,12 +174,14 @@ impl Publisher<'_> {
             > 0;
         for member in schedules.due_members(org, now).await? {
             // A member who has not set up sending, or whose pace does not allow it yet (paused,
-            // in the gap after their last, at their ceiling), is left for a later run.
-            let settings = self.db.settings().member(org, &member).await?;
-            if !settings.scheduling || settings.publora_platform.is_none() {
-                continue;
-            }
-            if self.allowed_for(org, &member, now).await? > now {
+            // in the gap after their last, at their ceiling), is left for a later run: both read
+            // at once. The members go one after another, each send its own.
+            let (settings, allowed) = try_join(
+                self.db.settings().member(org, &member),
+                self.allowed_for(org, &member, now),
+            )
+            .await?;
+            if !settings.scheduling || settings.publora_platform.is_none() || allowed > now {
                 continue;
             }
             // Parts of leads at their daily limit today, in the member's time zone, move on to
@@ -206,24 +211,34 @@ impl Publisher<'_> {
     /// change that lets them, which runs the publisher again.
     pub async fn next_wake(&self, org: &str, now: i64) -> worker::Result<Option<i64>> {
         let schedules = self.db.schedules();
-        // The next part to fall due, and when the oldest part being sent would be cut short
-        // (claimed at 12:00 → 12:05).
+        // The next part to fall due, when the oldest part being sent would be cut short
+        // (claimed at 12:00 → 12:05), whether the org can send, and who has a part overdue: read
+        // at once, as this runs after every change to the org's data.
+        let (next_due, oldest_sending, key, due) = try_join4(
+            schedules.next_due_after(org, now),
+            schedules.oldest_sending(org),
+            self.key(org),
+            schedules.due_members(org, now),
+        )
+        .await?;
         let mut wakes = vec![
-            schedules.next_due_after(org, now).await?,
-            schedules
-                .oldest_sending(org)
-                .await?
-                .map(|claimed| claimed + SENDING_FOR),
+            next_due,
+            oldest_sending.map(|claimed| claimed + SENDING_FOR),
         ];
-        // For each member who can send and has a part overdue, when their pace next allows.
-        if self.key(org).await?.is_some() {
-            for member in schedules.due_members(org, now).await? {
-                let settings = self.db.settings().member(org, &member).await?;
-                if !settings.scheduling || settings.publora_platform.is_none() {
-                    continue;
-                }
-                wakes.push(Some(self.allowed_for(org, &member, now).await?));
-            }
+        // For each member who can send and has a part overdue, when their pace next allows:
+        // every member's read at once.
+        if key.is_some() {
+            let members = try_join_all(due.iter().map(|member| async move {
+                let (settings, allowed) = try_join(
+                    self.db.settings().member(org, member),
+                    self.allowed_for(org, member, now),
+                )
+                .await?;
+                let sends = settings.scheduling && settings.publora_platform.is_some();
+                Ok::<_, worker::Error>(sends.then_some(allowed))
+            }))
+            .await?;
+            wakes.extend(members);
         }
         Ok(wakes.into_iter().flatten().min())
     }
@@ -236,10 +251,15 @@ impl Publisher<'_> {
         member: &str,
         now: i64,
     ) -> worker::Result<Option<(Publora, String)>> {
-        let Some(publora) = self.client(org, now).await? else {
+        // The org's account and the member's connection, read at once.
+        let (publora, settings) = try_join(
+            self.client(org, now),
+            self.db.settings().member(org, member),
+        )
+        .await?;
+        let Some(publora) = publora else {
             return Ok(None);
         };
-        let settings = self.db.settings().member(org, member).await?;
         Ok(settings
             .publora_platform
             .map(|platform| (publora, platform)))
@@ -255,11 +275,13 @@ impl Publisher<'_> {
     /// | no           | yes       | Publora  |
     /// | no           | no        | none     |
     pub async fn client(&self, org: &str, now: i64) -> worker::Result<Option<Publora>> {
-        if self.db.settings().org(org).await?.mock_publora {
+        // Whether it mocks Publora, and its key, read at once; the key, and whether it could be
+        // read, matter only when it doesn't mock.
+        let (settings, key) = join(self.db.settings().org(org), self.key(org)).await;
+        if settings?.mock_publora {
             return Ok(Some(Publora::mock(now)));
         }
-        let key = self.key(org).await?;
-        Ok(key.map(|key| Publora::new(self.publora_url, key)))
+        Ok(key?.map(|key| Publora::new(self.publora_url, key)))
     }
 
     /// The org's Publora key, unsealed; `None` until an admin sets it.
@@ -279,9 +301,13 @@ impl Publisher<'_> {
     /// their last act on LinkedIn and what the publisher sent for them in the last 24 hours.
     async fn allowed_for(&self, org: &str, member: &str, now: i64) -> worker::Result<i64> {
         let schedules = self.db.schedules();
-        let pace = self.db.paces().get(org, member).await?;
-        let last = schedules.last_acted(org, member).await?;
-        let recent = schedules.sent_since(org, member, now - DAY).await?;
+        // The three read at once.
+        let (pace, last, recent) = try_join3(
+            self.db.paces().get(org, member),
+            schedules.last_acted(org, member),
+            schedules.sent_since(org, member, now - DAY),
+        )
+        .await?;
         Ok(allowed_from(&pace, now, last, &recent))
     }
 

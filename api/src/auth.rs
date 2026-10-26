@@ -6,6 +6,7 @@ use worker::Request;
 
 use crate::http::Refusal;
 use crate::models::Db;
+use crate::models::members::Role;
 use crate::models::sessions::TOUCH_EVERY_MS;
 use crate::secrets;
 
@@ -20,6 +21,19 @@ pub struct Signed {
 /// The signed-in user of `request` at `now`. Using a session pushes its end back, at most once
 /// an hour ([`TOUCH_EVERY_MS`]).
 pub async fn signed_in(request: &Request, db: &Db, now: i64) -> Result<Signed, Refusal> {
+    let (signed, _) = signed_in_to(request, db, now, None).await?;
+    Ok(signed)
+}
+
+/// The signed-in user of `request` at `now`, as [`signed_in`], with their role in `org` read in
+/// the same query (`None` when they aren't a member): orgs.rs, `enter`, on every route on an
+/// org's data.
+pub async fn signed_in_to(
+    request: &Request,
+    db: &Db,
+    now: i64,
+    org: Option<&str>,
+) -> Result<(Signed, Option<Role>), Refusal> {
     let header = request.headers().get("Authorization")?;
     let token = header
         .as_deref()
@@ -27,7 +41,7 @@ pub async fn signed_in(request: &Request, db: &Db, now: i64) -> Result<Signed, R
         .ok_or_else(Refusal::signed_out)?;
     let session = db
         .sessions()
-        .by_token(&secrets::hash(token))
+        .by_token(&secrets::hash(token), org)
         .await?
         .ok_or_else(Refusal::signed_out)?;
     if session.expires_at <= now {
@@ -36,11 +50,12 @@ pub async fn signed_in(request: &Request, db: &Db, now: i64) -> Result<Signed, R
     if now - session.used_at >= TOUCH_EVERY_MS {
         db.sessions().touch(&session.id, now).await?;
     }
-    Ok(Signed {
+    let signed = Signed {
         session: session.id,
         user: session.user_id,
         email: session.email,
-    })
+    };
+    Ok((signed, session.role))
 }
 
 /// The token of an `Authorization` header: "Bearer q3Z…" → "q3Z…". The scheme's case doesn't

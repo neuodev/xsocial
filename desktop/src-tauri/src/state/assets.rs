@@ -204,9 +204,8 @@ impl AppState {
     /// that name is there already, the first free one after it ("deck (1).pdf"); the path it
     /// was saved to. Refused for an unknown id, or a folder that can't be written.
     pub async fn download_asset(&self, id: &str) -> Result<PathBuf, Error> {
-        // What it is, then its bytes, whole.
-        let asset = self.asset(id).await?;
-        let fetched = self.asset_file(id, None).await?;
+        // What it is and its bytes, whole, asked at once.
+        let (asset, fetched) = tokio::try_join!(self.asset(id), self.asset_file(id, None))?;
 
         // Its place in Downloads (made, should it be missing), by a name no file there has yet,
         // written at once.

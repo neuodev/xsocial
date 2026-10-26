@@ -1,8 +1,9 @@
 //! The org's content that is ours rather than Publora's (docs/content.md, §4.1), its routes:
-//! content tags (tags.rs), the Ideas board's groups (groups.rs) and the ideas (ideas.rs). All of
-//! it the org's: any member reads and changes any of it, once in the org (orgs.rs, `enter`; a 404
-//! for anyone outside it). The rules they share are here, pure.
+//! content tags (tags.rs), the Ideas board's groups (groups.rs), the ideas (ideas.rs) and their
+//! comments (comments.rs). All of it the org's: any member reads and changes any of it, once in
+//! the org (orgs.rs, `enter`; a 404 for anyone outside it). The rules they share are here, pure.
 
+pub mod comments;
 pub mod groups;
 pub mod ideas;
 pub mod tags;

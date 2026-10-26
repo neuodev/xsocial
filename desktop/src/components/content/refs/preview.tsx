@@ -117,6 +117,33 @@ export function FilePreview({
 	const { assetId, file } = saved;
 	if (assetId === null || file === null) return null;
 	return (
+		<FileViewer
+			assetId={assetId}
+			file={file}
+			alt={altOf(saved)}
+			open={open}
+			onOpenChange={onOpenChange}
+		/>
+	);
+}
+
+// A file of the library, looked at whole over the window (`Viewer`), with Download in its bar:
+// a ref's (`FilePreview`), or the library's own (Content › Assets). `alt` says what an image
+// shows.
+export function FileViewer({
+	assetId,
+	file,
+	alt,
+	open,
+	onOpenChange,
+}: {
+	assetId: string;
+	file: RefFile;
+	alt: string;
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+}) {
+	return (
 		<Viewer
 			open={open}
 			onOpenChange={onOpenChange}
@@ -124,18 +151,18 @@ export function FilePreview({
 			detail={metaOf(file)}
 			actions={<DownloadButton assetId={assetId} />}
 		>
-			<Previewed saved={saved} file={file} assetId={assetId} />
+			<Previewed file={file} assetId={assetId} alt={alt} />
 		</Viewer>
 	);
 }
 
 // The file as its type shows: an image whole, a video or a sound playing, a PDF in the system's
 // own viewer, a text file as text; any other, what it is and the way to download it.
-function Previewed({ saved, file, assetId }: { saved: Ref; file: RefFile; assetId: string }) {
+function Previewed({ file, assetId, alt }: { file: RefFile; assetId: string; alt: string }) {
 	const url = assetUrl(assetId);
 	const look = lookOf(file.mime, file.name);
 	if (look === "image") {
-		return <img src={url} alt={altOf(saved)} className="size-full object-contain p-6" />;
+		return <img src={url} alt={alt} className="size-full object-contain p-6" />;
 	}
 	if (look === "video") {
 		return (
@@ -270,7 +297,7 @@ function DownloadAction({ assetId }: { assetId: string }) {
 
 // Saves the asset `assetId` to Downloads, natively, and says where: "Saved deck (1).pdf to
 // Downloads."; a failure says why.
-async function download(assetId: string) {
+export async function download(assetId: string) {
 	const saved = await safeAsync(() => api.downloadAsset(assetId));
 	if (saved.errored()) return toast(saved.error().message);
 	toast(`Saved ${fileName(saved.unwrap())} to Downloads.`);

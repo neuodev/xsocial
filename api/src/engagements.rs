@@ -12,8 +12,9 @@
 //! POST /v1/orgs/<org>/responses                   { "commentUrn": "…", "response": { … }, "by": { … }, … }
 //! ```
 
+use futures_util::future::{join, try_join_all};
 use serde::{Deserialize, Serialize};
-use worker::{Request, Response};
+use worker::{D1Result, Request, Response};
 use xsocial_core::activities::Kind;
 use xsocial_core::engagements::{
     ByHand, Content, Known, Recorded, Source, better_text, comment_id_of, fuller, known_comment,
@@ -23,6 +24,7 @@ use xsocial_core::leads::canonical_url;
 
 use crate::Call;
 use crate::http::{self, Refusal};
+use crate::models;
 use crate::models::activities::Activity;
 use crate::models::changes;
 use crate::models::engagements::{Comment, Engagement, Made};
@@ -104,8 +106,8 @@ struct Responses {
 
 /// The activities a route changed, or found.
 #[derive(Serialize)]
-struct Activities {
-    activities: Vec<Activity>,
+struct Activities<'a> {
+    activities: Vec<&'a Activity>,
 }
 
 /// One of a lead's earlier activities with an outcome: what Claude proposed for it, and what
@@ -255,16 +257,19 @@ pub async fn on_comments(
         org,
         user: &entered.user,
     };
+    // Each comment's matches read at once, then the activities they are on, each once, in the
+    // order the comments came.
+    let matched = try_join_all(
+        body.comment_urns
+            .iter()
+            .filter_map(|urn| comment_id_of(urn))
+            .map(|comment_id| member.comments_with_id(comment_id)),
+    )
+    .await?;
     let mut activities: Vec<String> = Vec::new();
-    for comment_id in body
-        .comment_urns
-        .iter()
-        .filter_map(|urn| comment_id_of(urn))
-    {
-        for comment in member.comments_with_id(comment_id).await? {
-            if !activities.contains(&comment.activity_id) {
-                activities.push(comment.activity_id);
-            }
+    for comment in matched.into_iter().flatten() {
+        if !activities.contains(&comment.activity_id) {
+            activities.push(comment.activity_id);
         }
     }
     member.activities(&activities).await
@@ -393,12 +398,16 @@ pub async fn responses(
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
-    find_activity(call, org, activity).await?;
-    let responses = call
-        .db
-        .responses()
-        .on_activity(org, &entered.user, activity)
-        .await?;
+    // The activity and the responses read at once; a 404 for no such activity first.
+    let (found, responses) = join(
+        find_activity(call, org, activity),
+        call.db
+            .responses()
+            .on_activity(org, &entered.user, activity),
+    )
+    .await;
+    found?;
+    let responses = responses?;
     Ok(http::json(200, &Responses { responses })?)
 }
 
@@ -427,23 +436,51 @@ pub async fn past(
             .filter(|limit| (1..=100).contains(limit))
             .ok_or_else(|| Refusal::bad_request("Ask for 1 to 100 of them."))?,
     };
-    let activities = call
-        .db
+    let db = call.db;
+    let activities = db
         .activities()
         .past(org, &entered.user, lead, except.as_deref(), limit, call.now)
         .await?;
-    let mut past = Vec::with_capacity(activities.len());
-    for activity in activities {
-        past.push(Past {
-            proposal: call.db.proposals().for_activity(org, &activity.id).await?,
-            engagements: call
-                .db
-                .engagements()
-                .on_activity(org, &entered.user, &activity.id)
-                .await?,
-            activity,
-        });
-    }
+
+    // Their proposals, those's choices, and what the user did on them, read in one batch: three
+    // queries, where each activity took three of its own (30, one after another, for 10).
+    let ids: Vec<&str> = activities
+        .iter()
+        .map(|activity| activity.id.as_str())
+        .collect();
+    let ids = serde_json::to_string(&ids)
+        .map_err(|error| Refusal::internal(format!("the past activities: {error}")))?;
+    let [proposals, choices] = db.proposals().for_activities_statements(org, &ids)?;
+    let engagements = db
+        .engagements()
+        .on_activities_statement(org, &entered.user, &ids)?;
+    let [proposals, choices, engagements] = <[D1Result; 3]>::try_from(
+        db.batch_results(vec![proposals, choices, engagements])
+            .await?,
+    )
+    .map_err(|_| Refusal::internal("the past's batch answered another number"))?;
+    let mut proposals = models::proposals::for_activities_from(&proposals, &choices)?;
+    let mut engagements = models::engagements::on_activities_from(&engagements)?;
+
+    // Each activity with its own, in the order they were read.
+    let past = activities
+        .into_iter()
+        .map(|activity| {
+            let proposal = proposals
+                .iter()
+                .position(|proposal| proposal.activity_id == activity.id)
+                .map(|at| proposals.swap_remove(at));
+            let (its, rest) = engagements
+                .drain(..)
+                .partition(|engagement| engagement.activity_id == activity.id);
+            engagements = rest;
+            Past {
+                proposal,
+                engagements: its,
+                activity,
+            }
+        })
+        .collect();
     Ok(http::json(200, &PastList { past })?)
 }
 
@@ -683,10 +720,25 @@ impl Member<'_> {
 
     /// The org's activities `ids`, in their order, as a route answers them.
     async fn activities(&self, ids: &[String]) -> Result<Response, Refusal> {
-        let mut activities = Vec::with_capacity(ids.len());
-        for id in ids {
-            activities.push(find_activity(self.call, self.org, id).await?);
-        }
+        // All read in one query, where each was one of its own; then each in the order asked, a
+        // 404 for one the org has none of, as before.
+        let asked = serde_json::to_string(ids)
+            .map_err(|error| Refusal::internal(format!("the activities: {error}")))?;
+        let found = self
+            .call
+            .db
+            .activities()
+            .among(self.org, &asked, self.call.now)
+            .await?;
+        let activities = ids
+            .iter()
+            .map(|id| {
+                found
+                    .iter()
+                    .find(|activity| activity.id == *id)
+                    .ok_or_else(Refusal::not_found)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(http::json(200, &Activities { activities })?)
     }
 }

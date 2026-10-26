@@ -51,6 +51,7 @@ mod skills;
 mod sources;
 mod state;
 mod transcript;
+mod unfinished;
 mod unfurl;
 mod updates;
 mod uploads;
@@ -76,6 +77,7 @@ use crate::knowledge::Knowledge;
 use crate::monitor::Monitor;
 use crate::skills::mirror::Mirror;
 use crate::state::{AppState, LoginItem, Moving, Notify, Wake};
+use crate::unfinished::Unfinished;
 use crate::updates::Updates;
 use crate::writer::Writer;
 
@@ -106,6 +108,10 @@ const CHANGED: &str = "monitor-changed";
 
 /// The tray icon's id, to find it again when the theme changes.
 const TRAY: &str = "main";
+
+/// How long quitting waits, at most, for the run under way to end on the API: a call takes well
+/// under a second; offline, the app quits anyway, and the next launch ends the run.
+const ABANDON_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// The X mark on a transparent square (brand/README.md), compiled into the app: black for light
 /// menu bars and taskbars, white for dark ones.
@@ -193,6 +199,10 @@ pub fn run() {
             commands::content::update_idea,
             commands::content::move_idea,
             commands::content::remove_idea,
+            commands::content::idea_comments,
+            commands::content::comment_on_idea,
+            commands::content::edit_idea_comment,
+            commands::content::remove_idea_comment,
             commands::content::idea_groups,
             commands::content::add_idea_group,
             commands::content::rename_idea_group,
@@ -202,6 +212,24 @@ pub fn run() {
             commands::content::add_content_tag,
             commands::content::rename_content_tag,
             commands::content::remove_content_tag,
+            commands::issues::issues,
+            commands::issues::issue,
+            commands::issues::add_issue,
+            commands::issues::update_issue,
+            commands::issues::remove_issue,
+            commands::issues::issue_comments,
+            commands::issues::comment_on_issue,
+            commands::issues::edit_issue_comment,
+            commands::issues::remove_issue_comment,
+            commands::projects::projects,
+            commands::projects::project,
+            commands::projects::add_project,
+            commands::projects::update_project,
+            commands::projects::remove_project,
+            commands::issues::issue_labels,
+            commands::issues::add_issue_label,
+            commands::issues::rename_issue_label,
+            commands::issues::remove_issue_label,
             commands::assets::assets,
             commands::assets::asset,
             commands::assets::pick_assets,
@@ -271,6 +299,7 @@ pub fn run() {
             commands::run_details,
             commands::run_checks,
             commands::run_now,
+            commands::end_run,
             commands::check_for_update,
             commands::install_update,
             commands::set_apify_token,
@@ -379,9 +408,18 @@ pub fn run() {
 
     // Runs until the app exits, answering what the system tells it of the app as a whole.
     app.run(|app, event| match event {
-        // The app is exiting, everything shut down in order, on the main thread: if it exits to
-        // finish an update, start the new version (src/updates.rs). Any other exit just ends.
+        // The app is exiting, everything shut down in order, on the main thread: a run under way
+        // is ended on the API first, waiting 3 seconds at most (a run not reached ends at the
+        // next launch: monitor.rs, `recover`); then, if it exits to finish an update, the new
+        // version starts (src/updates.rs). Any other exit just ends.
         RunEvent::Exit => {
+            if let Some(monitor) = app.try_state::<Arc<Monitor>>() {
+                let monitor = monitor.inner().clone();
+                let _ = tauri::async_runtime::block_on(tokio::time::timeout(
+                    ABANDON_WITHIN,
+                    async move { monitor.abandon().await },
+                ));
+            }
             if let Some(updates) = app.try_state::<Arc<Updates>>() {
                 updates.restart_if_installed(app);
             }
@@ -479,10 +517,17 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // A run stores activities, and says it ran.
     let changed = notify.clone();
     let woken = writer.clone();
-    let monitor = Arc::new(Monitor::new(account.clone(), move || {
-        changed(&[Topic::Runs, Topic::Activities]);
-        woken.wake();
-    }));
+    // The run under way here is noted beside the log, <app data>/run (unfinished.rs).
+    let monitor = Arc::new(Monitor::new(
+        account.clone(),
+        Unfinished::in_folder(&dir),
+        move || {
+            changed(&[Topic::Runs, Topic::Activities]);
+            woken.wake();
+        },
+    ));
+    // For `RunEvent::Exit` (in `run`), which ends the run under way as the app quits.
+    app.manage(monitor.clone());
     // Schedules are sent by the org's Durable Object on the API (api/src/publisher.rs), not here.
     let writing = writer.clone();
     let wake = Wake {
@@ -570,15 +615,15 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-// The menu-bar / tray icon and its menu: open the window, run now, quit. Named after the channel
-// ("Open Xsocial Dev", "Quit Xsocial Dev"), as the two copies' marks look alike in the menu bar.
+// The menu-bar / tray icon and its menu: open the window, quit. Named after the channel ("Open
+// Xsocial Dev", "Quit Xsocial Dev"), as the two copies' marks look alike in the menu bar. A run
+// is started from the Runs screen's "Run now", not from here.
 fn tray(app: &App) -> tauri::Result<()> {
     let name = channel::CURRENT.name();
     let open = MenuItem::with_id(app, "open", format!("Open {name}"), true, None::<&str>)?;
-    let run = MenuItem::with_id(app, "run", "Run now", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", format!("Quit {name}"), true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &run, &separator, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &separator, &quit])?;
 
     let theme = app
         .get_webview_window("main")
@@ -597,12 +642,6 @@ fn tray(app: &App) -> tauri::Result<()> {
         .show_menu_on_left_click(cfg!(target_os = "macos"))
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show(app),
-            "run" => {
-                let state = app.state::<Arc<AppState>>().inner().clone();
-                tauri::async_runtime::spawn(async move {
-                    let _ = state.run_now().await;
-                });
-            }
             "quit" => app.exit(0),
             _ => {}
         })

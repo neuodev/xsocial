@@ -1,9 +1,10 @@
 //! An org's runs: one pass over its leads, at a schedule slot or on demand, run by one member's
 //! desktop, at most one at a time per org. See migrations/0003_collection.sql.
 //!
-//! A run is held by a lease (`lease_until`), which each scrape its desktop reports pushes back. A
-//! run whose lease ran out was cut short; the next run to start fails it, and its scrapes still
-//! running, as interrupted.
+//! A run is held by a lease (`lease_until`), which each scrape its desktop reports pushes back,
+//! noting when it was heard (`heard_at`). A run whose lease ran out was cut short: the next route
+//! to read the runs ends it at `heard_at` (`end_expired`), its scrapes still running failed as
+//! interrupted, its status from its scrapes.
 
 use serde::{Deserialize, Serialize};
 use worker::{D1PreparedStatement, D1Type};
@@ -16,9 +17,11 @@ pub struct Runs<'a> {
     pub(super) db: &'a Db,
 }
 
-/// How long a run stays held after its desktop last reported: a scrape takes a few minutes on
-/// Apify at most, so a run silent for longer was cut short.
-pub const LEASE_MS: i64 = 15 * 60 * 1000;
+/// How long a run stays held after its desktop was last heard from: its desktop holds it every
+/// minute while it runs (`POST …/runs/<id>/lease`), besides each scrape it reports, so a run
+/// silent for 5 minutes was cut short (the app quit, the computer slept or went offline). Heard
+/// at 22:41, held until 22:46.
+pub const LEASE_MS: i64 = 5 * 60 * 1000;
 
 /// A run, as the desktop's `Run` (desktop/src-tauri/src/models/runs.rs), with who runs it.
 #[derive(Debug, Serialize)]
@@ -33,6 +36,10 @@ pub struct Run {
     pub planned: Option<i64>,
     pub planned_tiers: Option<Tiers>,
     pub started_at: i64,
+    /// When its desktop was last heard from: its start, a report or a hold (every minute while
+    /// it runs). A run under way not heard from for minutes is stuck on a computer that slept or
+    /// quit, and ends with its lease.
+    pub heard_at: i64,
     pub finished_at: Option<i64>,
 }
 
@@ -68,6 +75,7 @@ struct Row {
     planned: Option<i64>,
     planned_tiers: Option<String>,
     started_at: i64,
+    heard_at: i64,
     finished_at: Option<i64>,
 }
 
@@ -87,14 +95,65 @@ impl Row {
             planned: self.planned,
             planned_tiers,
             started_at: self.started_at,
+            heard_at: self.heard_at,
             finished_at: self.finished_at,
         })
     }
 }
 
+// `heard_at` is set on every run (migration 0043 filled those before it); its start stands in,
+// should one have none.
 const RUN: &str = "id, started_by AS startedBy, trigger, slot, status, planned,
                    planned_tiers AS plannedTiers, started_at AS startedAt,
-                   finished_at AS finishedAt";
+                   coalesce(heard_at, started_at) AS heardAt, finished_at AS finishedAt";
+
+/// A run's status from its scrapes, as an SQL expression on the `runs` row an `UPDATE` ends: as
+/// the desktop's monitor::outcome does from its checks. Its scrapes still running are failed
+/// first, so they count as failed.
+///
+/// | its scrapes                          | status      |
+/// | ------------------------------------ | ----------- |
+/// | none, or none failed                 | `succeeded` |
+/// | none succeeded, some failed          | `failed`    |
+/// | some of each (462 found, 3 cut off)  | `partial`   |
+const OUTCOME: &str = "CASE
+    WHEN NOT EXISTS (SELECT 1 FROM scrapes
+                     WHERE scrapes.run_id = runs.id AND scrapes.status = 'failed')
+        THEN 'succeeded'
+    WHEN NOT EXISTS (SELECT 1 FROM scrapes
+                     WHERE scrapes.run_id = runs.id AND scrapes.status = 'succeeded')
+        THEN 'failed'
+    ELSE 'partial' END";
+
+/// Hears from `?1`'s run `?2`, if it is under way, at `?3`, holding it until `?4`.
+const RENEW: &str = "UPDATE runs SET heard_at = ?3, lease_until = ?4
+                     WHERE org_id = ?1 AND id = ?2 AND status = 'running'";
+
+/// Fails the scrapes still running of `?1`'s runs whose lease ran out by `?2`, at the moment
+/// their run was last heard from (or their own start, should it come after).
+const END_EXPIRED_SCRAPES: &str = "UPDATE scrapes
+    SET status = 'failed', error = 'interrupted: the run was cut short',
+        finished_at = max(started_at, (SELECT heard_at FROM runs WHERE runs.id = scrapes.run_id))
+    WHERE org_id = ?1 AND status = 'running' AND run_id IN (
+        SELECT id FROM runs WHERE org_id = ?1 AND status = 'running' AND lease_until <= ?2)";
+
+/// Ends `?1`'s runs whose lease ran out by `?2`, when they were last heard from, each's status
+/// from its scrapes ([`OUTCOME`]): after [`END_EXPIRED_SCRAPES`], so those cut off count as
+/// failed.
+fn end_expired_runs() -> String {
+    format!(
+        "UPDATE runs SET finished_at = heard_at, status = {OUTCOME}
+         WHERE org_id = ?1 AND status = 'running' AND lease_until <= ?2"
+    )
+}
+
+/// Ends `?1`'s run `?2` at `?3`, if it is under way, its status from its scrapes ([`OUTCOME`]).
+fn finish_run() -> String {
+    format!(
+        "UPDATE runs SET finished_at = ?3, status = {OUTCOME}
+         WHERE org_id = ?1 AND id = ?2 AND status = 'running'"
+    )
+}
 
 /// A run about to start.
 pub struct NewRun<'a> {
@@ -141,24 +200,51 @@ struct CandidateRow {
 }
 
 impl Runs<'_> {
-    /// Fails `org`'s runs whose lease ran out by `now`, and their scrapes still running, as cut
-    /// short: run before starting another.
-    pub fn fail_expired(&self, org: &str, now: i64) -> worker::Result<Vec<D1PreparedStatement>> {
+    /// Ends `org`'s runs whose lease ran out by `now`, as cut short, at the moment their desktop
+    /// was last heard from: their scrapes still running fail, and each run's status comes from
+    /// its scrapes ([`OUTCOME`]). Run before anything that reads or starts runs, so no run past
+    /// its lease is ever taken to be under way.
+    ///
+    /// For a run heard last at 22:41 (lease until 22:56), with 462 scrapes succeeded and 3
+    /// running, read at 08:00: the 3 fail, and the run ends `partial` at 22:41.
+    pub fn end_expired(&self, org: &str, now: i64) -> worker::Result<Vec<D1PreparedStatement>> {
         Ok(vec![
-            self.db.statement(
-                "UPDATE scrapes SET status = 'failed', finished_at = ?2,
-                                    error = 'interrupted: the run was cut short'
-                 WHERE status = 'running' AND run_id IN (
-                     SELECT id FROM runs
-                     WHERE org_id = ?1 AND status = 'running' AND lease_until <= ?2)",
-                &[D1Type::Text(org), ms(now)],
-            )?,
-            self.db.statement(
-                "UPDATE runs SET status = 'failed', finished_at = ?2
-                 WHERE org_id = ?1 AND status = 'running' AND lease_until <= ?2",
-                &[D1Type::Text(org), ms(now)],
-            )?,
+            self.db
+                .statement(END_EXPIRED_SCRAPES, &[D1Type::Text(org), ms(now)])?,
+            self.db
+                .statement(&end_expired_runs(), &[D1Type::Text(org), ms(now)])?,
         ])
+    }
+
+    /// Ends `org`'s runs whose lease ran out by `now`, as [`Self::end_expired`] does, and says
+    /// how many it ended: the org's object, as its alarm rings at a lease's end (object.rs), tells
+    /// the desktops when it ended one.
+    pub async fn end_expired_now(&self, org: &str, now: i64) -> worker::Result<usize> {
+        let results = self.db.batch_results(self.end_expired(org, now)?).await?;
+        match results.last() {
+            Some(runs) => super::changes(runs),
+            None => Ok(0),
+        }
+    }
+
+    /// When the lease of `org`'s run under way runs out, if one is: when the org's object wakes
+    /// to end it, should its desktop go silent (object.rs, `arm`).
+    pub async fn lease_until(&self, org: &str) -> worker::Result<Option<i64>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Leased {
+            lease_until: i64,
+        }
+        let leased: Option<Leased> = self
+            .db
+            .statement(
+                "SELECT lease_until AS leaseUntil FROM runs
+                 WHERE org_id = ?1 AND status = 'running'",
+                &[D1Type::Text(org)],
+            )?
+            .first(None)
+            .await?;
+        Ok(leased.map(|leased| leased.lease_until))
     }
 
     /// Starts `new` in `org` at `now`, unless another of its runs is under way, or, for a slot,
@@ -174,8 +260,8 @@ impl Runs<'_> {
         self.db.statement(
             &format!(
                 "INSERT INTO runs (id, org_id, started_by, trigger, slot, status, planned,
-                                   planned_tiers, started_at, lease_until)
-                 SELECT ?1, ?2, ?3, ?4, ?5, 'running', ?6, ?7, ?8, ?9
+                                   planned_tiers, started_at, heard_at, lease_until)
+                 SELECT ?1, ?2, ?3, ?4, ?5, 'running', ?6, ?7, ?8, ?8, ?9
                  WHERE NOT EXISTS (SELECT 1 FROM runs WHERE org_id = ?2 AND status = 'running')
                    AND (?5 IS NULL OR (
                        NOT EXISTS (SELECT 1 FROM runs WHERE org_id = ?2 AND slot = ?5
@@ -315,23 +401,22 @@ impl Runs<'_> {
         Ok(Page { runs, next })
     }
 
-    /// Pushes back the lease of `org`'s run `id`, still under way, to `now` + [`LEASE_MS`].
+    /// Hears from `org`'s run `id`, still under way, at `now`: its lease pushed back to `now` +
+    /// [`LEASE_MS`] (heard at 22:41, held until 22:56).
     pub fn renew(&self, org: &str, id: &str, now: i64) -> worker::Result<D1PreparedStatement> {
         self.db.statement(
-            "UPDATE runs SET lease_until = ?3 WHERE org_id = ?1 AND id = ?2 AND status = 'running'",
-            &[D1Type::Text(org), D1Type::Text(id), ms(now + LEASE_MS)],
+            RENEW,
+            &[
+                D1Type::Text(org),
+                D1Type::Text(id),
+                ms(now),
+                ms(now + LEASE_MS),
+            ],
         )
     }
 
     /// Ends `org`'s run `id` at `now`, if it is under way: its scrapes still running fail, as
-    /// the run ended first, and its status comes from its scrapes, as the desktop's
-    /// monitor::outcome does from its checks:
-    ///
-    /// | its scrapes                          | status      |
-    /// | ------------------------------------ | ----------- |
-    /// | none, or none failed                 | `succeeded` |
-    /// | none succeeded, some failed          | `failed`    |
-    /// | some of each                         | `partial`   |
+    /// the run ended first, and its status comes from its scrapes ([`OUTCOME`]).
     pub fn finish(
         &self,
         org: &str,
@@ -346,14 +431,7 @@ impl Runs<'_> {
                 &[D1Type::Text(org), D1Type::Text(id), ms(now)],
             )?,
             self.db.statement(
-                "UPDATE runs SET finished_at = ?3, status = CASE
-                     WHEN NOT EXISTS (SELECT 1 FROM scrapes WHERE run_id = ?2 AND status = 'failed')
-                         THEN 'succeeded'
-                     WHEN NOT EXISTS (SELECT 1 FROM scrapes
-                                      WHERE run_id = ?2 AND status = 'succeeded')
-                         THEN 'failed'
-                     ELSE 'partial' END
-                 WHERE org_id = ?1 AND id = ?2 AND status = 'running'",
+                &finish_run(),
                 &[D1Type::Text(org), D1Type::Text(id), ms(now)],
             )?,
         ])
@@ -408,5 +486,189 @@ impl Runs<'_> {
                 })
             })
             .collect()
+    }
+}
+
+/// The statements ending runs, run on an in-memory SQLite (the engine D1 runs) with every
+/// migration applied: D1 itself is only reached over HTTP (tests/collection.rs), where a lease
+/// can't be waited out.
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+
+    use rusqlite::{Connection, params};
+
+    use super::*;
+
+    /// Jane's run "r" at Acme, started at 1 000, last heard at 2 000.
+    const STARTED: i64 = 1_000;
+    const HEARD: i64 = 2_000;
+    /// When its lease runs out: 15 minutes after it was heard.
+    const LEASE_UNTIL: i64 = HEARD + LEASE_MS;
+
+    /// Acme, with Jane, her lead "l" and her run "r", under way, and globex's run "g", under way
+    /// with the same lease.
+    fn database() -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        db.pragma_update(None, "foreign_keys", true).unwrap();
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        let mut files: Vec<_> = fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        files.sort();
+        for file in files {
+            db.execute_batch(&fs::read_to_string(file).unwrap())
+                .unwrap();
+        }
+        db.execute_batch(&format!(
+            "INSERT INTO users (id, email, password, created_at, updated_at)
+             VALUES ('jane', 'jane@example.com',
+                     '$argon2id$v=19$m=4096,t=1,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo', 1, 1);
+             INSERT INTO orgs (id, name, created_at, updated_at) VALUES ('acme', 'Acme', 1, 1),
+                                                                        ('globex', 'Globex', 1, 1);
+             INSERT INTO leads (id, org_id, owner_id, linkedin_url, created_at, updated_at)
+             VALUES ('l', 'acme', 'jane', 'https://www.linkedin.com/in/jane-doe', 1, 1);
+             INSERT INTO runs (id, org_id, started_by, trigger, status, started_at, heard_at,
+                               lease_until)
+             VALUES ('r', 'acme', 'jane', 'manual', 'running', {STARTED}, {HEARD}, {LEASE_UNTIL}),
+                    ('g', 'globex', 'jane', 'manual', 'running', {STARTED}, {HEARD},
+                     {LEASE_UNTIL});"
+        ))
+        .unwrap();
+        db
+    }
+
+    /// Adds to run "r" a scrape of `source` that `status`.
+    fn scrape(db: &Connection, source: &str, status: &str) {
+        let (found, error, finished) = match status {
+            "succeeded" => (Some(3), None, Some(HEARD)),
+            "failed" => (None, Some("Apify failed"), Some(HEARD)),
+            _ => (None, None, None),
+        };
+        db.execute(
+            "INSERT INTO scrapes (id, org_id, run_id, lead_id, source, status, found, added, error,
+                                  started_at, finished_at)
+             VALUES (?1, 'acme', 'r', 'l', ?1, ?2, ?3, ?3, ?4, ?5, ?6)",
+            params![source, status, found, error, STARTED, finished],
+        )
+        .unwrap();
+    }
+
+    /// Ends Acme's runs past their lease at `now`, as `end_expired` does.
+    fn end_expired_at(db: &Connection, now: i64) {
+        db.execute(END_EXPIRED_SCRAPES, params!["acme", now])
+            .unwrap();
+        db.execute(&end_expired_runs(), params!["acme", now])
+            .unwrap();
+    }
+
+    /// A run's status and when it finished.
+    fn run(db: &Connection, id: &str) -> (String, Option<i64>) {
+        db.query_row(
+            "SELECT status, finished_at FROM runs WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+    }
+
+    /// A scrape's status, error and when it finished.
+    fn scrape_of(db: &Connection, source: &str) -> (String, Option<String>, Option<i64>) {
+        db.query_row(
+            "SELECT status, error, finished_at FROM scrapes WHERE id = ?1",
+            [source],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap()
+    }
+
+    // The prod run of 25 Oct: some of its checks reported, one was cut off as its desktop went
+    // silent. Read the next morning, it ended when last heard, partly failed.
+    #[test]
+    fn ends_a_run_past_its_lease_when_last_heard() {
+        let db = database();
+        scrape(&db, "posts", "succeeded");
+        scrape(&db, "comments", "running");
+
+        end_expired_at(&db, LEASE_UNTIL + 10 * 60 * 60 * 1000);
+
+        assert_eq!(run(&db, "r"), ("partial".to_string(), Some(HEARD)));
+        assert_eq!(
+            scrape_of(&db, "comments"),
+            (
+                "failed".to_string(),
+                Some("interrupted: the run was cut short".to_string()),
+                Some(HEARD)
+            )
+        );
+        assert_eq!(scrape_of(&db, "posts").0, "succeeded");
+        assert_eq!(
+            run(&db, "g"),
+            ("running".to_string(), None),
+            "another org's"
+        );
+    }
+
+    // Its status comes from its scrapes, as a finished run's does.
+    #[test]
+    fn ends_an_expired_run_as_its_scrapes_went() {
+        let cases: [(&[&str], &str); 4] = [
+            (&[], "succeeded"),
+            (&["succeeded"], "succeeded"),
+            (&["running"], "failed"),
+            (&["succeeded", "failed"], "partial"),
+        ];
+        for (statuses, ended) in cases {
+            let db = database();
+            for (source, status) in ["posts", "comments"].iter().zip(statuses) {
+                scrape(&db, source, status);
+            }
+
+            end_expired_at(&db, LEASE_UNTIL);
+
+            assert_eq!(run(&db, "r").0, ended, "{statuses:?}");
+        }
+    }
+
+    // A run under its lease is under way, however long since it started.
+    #[test]
+    fn leaves_a_run_under_its_lease() {
+        let db = database();
+        scrape(&db, "posts", "running");
+
+        end_expired_at(&db, LEASE_UNTIL - 1);
+
+        assert_eq!(run(&db, "r"), ("running".to_string(), None));
+        assert_eq!(scrape_of(&db, "posts").0, "running");
+    }
+
+    // Hearing from a run holds it a lease longer, and an expired run then ends at the new moment.
+    #[test]
+    fn holds_a_run_a_lease_from_when_it_was_last_heard() {
+        let db = database();
+        let later = HEARD + 5 * 60 * 1000;
+        db.execute(RENEW, params!["acme", "r", later, later + LEASE_MS])
+            .unwrap();
+
+        end_expired_at(&db, LEASE_UNTIL);
+        assert_eq!(run(&db, "r").0, "running");
+
+        end_expired_at(&db, later + LEASE_MS);
+        assert_eq!(run(&db, "r"), ("succeeded".to_string(), Some(later)));
+    }
+
+    // Finishing a run reads its outcome the same way, at the moment it is finished.
+    #[test]
+    fn finishes_a_run_as_its_scrapes_went() {
+        let db = database();
+        scrape(&db, "posts", "succeeded");
+        scrape(&db, "comments", "failed");
+
+        db.execute(&finish_run(), params!["acme", "r", 3_000])
+            .unwrap();
+
+        assert_eq!(run(&db, "r"), ("partial".to_string(), Some(3_000)));
     }
 }

@@ -162,16 +162,28 @@ impl Members<'_> {
         self.explain(org, user, changes(&changed)?).await
     }
 
-    /// Removes `user` from `org`, unless they're its last admin.
+    /// Removes `user` from `org`, unless they're its last admin, and unassigns the issues they
+    /// had there and the projects they led, in one batch.
     pub async fn remove(&self, org: &str, user: &str) -> worker::Result<Result<(), Unchanged>> {
+        // The removal first: the issues and projects after it are let go only if it removed
+        // them, so the last admin, kept, keeps theirs too.
         let sql =
             format!("DELETE FROM members WHERE org_id = ?1 AND user_id = ?2 AND {NOT_LAST_ADMIN}");
-        let changed = self
+        let removed = self
             .db
-            .statement(&sql, &[D1Type::Text(org), D1Type::Text(user)])?
-            .run()
+            .statement(&sql, &[D1Type::Text(org), D1Type::Text(user)])?;
+        let unassigned = self.db.issues().unassign_leaver(org, user)?;
+        let unled = self.db.projects().unlead_leaver(org, user)?;
+        let results = self
+            .db
+            .batch_results(vec![removed, unassigned, unled])
             .await?;
-        self.explain(org, user, changes(&changed)?).await
+
+        // Whether the removal changed a row, from its result, the batch's first.
+        let removal = results
+            .first()
+            .ok_or_else(|| worker::Error::RustError("D1 gave no result for the removal".into()))?;
+        self.explain(org, user, changes(removal)?).await
     }
 
     /// Done if a row changed; otherwise why not: no such member, or the last admin.

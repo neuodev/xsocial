@@ -128,6 +128,7 @@ mod tests {
             planned: None,
             planned_tiers: None,
             started_at: 0,
+            heard_at: Some(0),
             finished_at: None,
         };
         RunPage {

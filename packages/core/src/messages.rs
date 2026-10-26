@@ -391,6 +391,7 @@ mod tests {
                 created_at: 0,
             }],
             ref_ids: Vec::new(),
+            issues: Vec::new(),
             created_at: 0,
             updated_at: 0,
         };

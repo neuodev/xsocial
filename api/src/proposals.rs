@@ -23,6 +23,7 @@
 //! An answer also schedules what the owner lets the app make on its own of the post (their
 //! auto-react and auto-repost; src/schedules.rs, `auto`), in the same batch, under the lease.
 
+use futures_util::future::{join3, try_join};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use worker::{Request, Response};
@@ -171,8 +172,21 @@ pub async fn answer(
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
     let body: Answer = http::body(request).await?;
-    let proposal = own(call, &entered, org, id).await?;
-    held(call, org, id, &body.lease).await?;
+    let provenance = Provenance {
+        strategy_id: body.strategy_id.as_deref(),
+        member_strategy_id: body.member_strategy_id.as_deref(),
+    };
+    // Its three checks read at once, none waiting on another's answer; their refusals taken in
+    // the order they always came (whose it is, the lease, then, once the answer reads, the
+    // strategies' versions), whichever query answered first.
+    let (proposal, holding, provenanced) = join3(
+        own(call, &entered, org, id),
+        held(call, org, id, &body.lease),
+        check_provenance(call, org, &entered.user, &provenance),
+    )
+    .await;
+    let proposal = proposal?;
+    holding?;
     let texts = body
         .choices
         .into_iter()
@@ -191,11 +205,7 @@ pub async fn answer(
             "An activity takes at most {MAX_TAGS} tags."
         )));
     }
-    let provenance = Provenance {
-        strategy_id: body.strategy_id.as_deref(),
-        member_strategy_id: body.member_strategy_id.as_deref(),
-    };
-    check_provenance(call, org, &entered.user, &provenance).await?;
+    provenanced?;
     if let Some(transcript) = &body.transcript {
         keep_transcript(call, org, id, transcript).await?;
     }
@@ -262,18 +272,30 @@ async fn check_provenance(
     provenance: &Provenance<'_>,
 ) -> Result<(), Refusal> {
     let strategies = call.db.strategies();
+    // Whose each version named is, both read at once; `None` for one not named.
+    let (org_owner, member_owner) = try_join(
+        async {
+            match provenance.strategy_id {
+                Some(id) => strategies.owner_of(org, id).await.map(Some),
+                None => Ok(None),
+            }
+        },
+        async {
+            match provenance.member_strategy_id {
+                Some(id) => strategies.owner_of(org, id).await.map(Some),
+                None => Ok(None),
+            }
+        },
+    )
+    .await?;
     // The org's, its member none.
-    if let Some(id) = provenance.strategy_id
-        && strategies.owner_of(org, id).await? != Some(None)
-    {
+    if org_owner.is_some_and(|owner| owner != Some(None)) {
         return Err(Refusal::bad_request(
             "That is no version of the org's strategy.",
         ));
     }
     // The writer's own.
-    if let Some(id) = provenance.member_strategy_id
-        && strategies.owner_of(org, id).await? != Some(Some(writer.to_string()))
-    {
+    if member_owner.is_some_and(|owner| owner != Some(Some(writer.to_string()))) {
         return Err(Refusal::bad_request("That is no version of your strategy."));
     }
     Ok(())

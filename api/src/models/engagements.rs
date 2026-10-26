@@ -8,7 +8,7 @@
 //! each by the table's unique indexes, whatever comes at once.
 
 use serde::{Deserialize, Serialize};
-use worker::{D1PreparedStatement, D1Type};
+use worker::{D1PreparedStatement, D1Result, D1Type};
 use xsocial_core::engagements::{Content, Source};
 use xsocial_core::proposals::{Part, Reaction};
 
@@ -102,6 +102,12 @@ pub struct Made<'a> {
     pub now: i64,
 }
 
+/// The engagements of `result`, the answer to [`Engagements::on_activities_statement`].
+pub fn on_activities_from(result: &D1Result) -> worker::Result<Vec<Engagement>> {
+    let rows: Vec<Row> = result.results()?;
+    rows.into_iter().map(Row::engagement).collect()
+}
+
 impl Engagements<'_> {
     /// `member`'s engagement `id` in `org`.
     pub async fn get(
@@ -152,33 +158,28 @@ impl Engagements<'_> {
         rows.into_iter().map(Row::engagement).collect()
     }
 
-    /// What `member` did on `org`'s activities `activities` (a JSON array of ids), each
-    /// activity's the earliest first, undone reactions included.
-    pub async fn on_activities(
+    /// The statement reading what `member` did on `org`'s activities `activities` (a JSON array
+    /// of ids), each activity's the earliest first, undone reactions included: sent in a batch
+    /// with the rest of the cards' (review.rs, `cards_of`), read back by [`on_activities_from`].
+    pub fn on_activities_statement(
         &self,
         org: &str,
         member: &str,
         activities: &str,
-    ) -> worker::Result<Vec<Engagement>> {
-        let rows: Vec<Row> = self
-            .db
-            .statement(
-                &format!(
-                    "SELECT {ENGAGEMENT} FROM engagements
-                     WHERE org_id = ?1 AND member_id = ?2
-                       AND activity_id IN (SELECT value FROM json_each(?3))
-                     ORDER BY made_at, created_at, id"
-                ),
-                &[
-                    D1Type::Text(org),
-                    D1Type::Text(member),
-                    D1Type::Text(activities),
-                ],
-            )?
-            .all()
-            .await?
-            .results()?;
-        rows.into_iter().map(Row::engagement).collect()
+    ) -> worker::Result<D1PreparedStatement> {
+        self.db.statement(
+            &format!(
+                "SELECT {ENGAGEMENT} FROM engagements
+                 WHERE org_id = ?1 AND member_id = ?2
+                   AND activity_id IN (SELECT value FROM json_each(?3))
+                 ORDER BY made_at, created_at, id"
+            ),
+            &[
+                D1Type::Text(org),
+                D1Type::Text(member),
+                D1Type::Text(activities),
+            ],
+        )
     }
 
     /// The reaction `member` has standing on `org`'s activity `activity`: the one not taken back.

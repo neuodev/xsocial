@@ -275,7 +275,9 @@ pub async fn update(
 }
 
 /// `DELETE /v1/orgs/<org>/assets/<id>`: forgets an asset, and its bytes with it. An idea that
-/// shows it shows it missing.
+/// shows it shows it missing. A 409 saying why for one something holds (its `inUse`): shipped
+/// in a published post, in a post on Publora, or a ref's file, which deleting it would take it
+/// out of.
 pub async fn remove(
     org: &str,
     id: &str,
@@ -283,8 +285,18 @@ pub async fn remove(
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
-    if !call.db.assets().remove(org, id).await? {
-        return Err(Refusal::not_found());
+    let assets = call.db.assets();
+    if !assets.remove(org, id).await? {
+        // None deleted: there is none (a 404), or something holds it (a 409 saying what).
+        let held = assets
+            .find(org, id)
+            .await?
+            .ok_or_else(Refusal::not_found)?
+            .in_use;
+        return Err(match held {
+            Some(held) => Refusal::new(409, held.why()),
+            None => Refusal::not_found(),
+        });
     }
     call.files.delete(file_key(org, id)).await?;
     Ok(http::done()?)

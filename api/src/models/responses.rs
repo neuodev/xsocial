@@ -5,7 +5,7 @@
 //! follow.
 
 use serde::{Deserialize, Serialize};
-use worker::{D1PreparedStatement, D1Type};
+use worker::{D1PreparedStatement, D1Result, D1Type};
 use xsocial_core::proposals::Reaction;
 
 use super::activities::LeadDay;
@@ -133,6 +133,18 @@ pub struct Made<'a> {
     pub by_url: Option<&'a str>,
     pub made_at: i64,
     pub now: i64,
+}
+
+/// The responses of `result`, the answer to [`Responses::on_activities_statement`], each with
+/// the activity it is on.
+pub fn on_activities_from(result: &D1Result) -> worker::Result<Vec<(String, Response)>> {
+    let rows: Vec<Row> = result.results()?;
+    rows.into_iter()
+        .map(|mut row| {
+            let activity = row.activity_id.take().unwrap_or_default();
+            row.response().map(|response| (activity, response))
+        })
+        .collect()
 }
 
 impl Responses<'_> {
@@ -315,44 +327,34 @@ impl Responses<'_> {
         rows.into_iter().map(Row::response).collect()
     }
 
-    /// The responses to what `member` did on `org`'s activities `activities` (a JSON array of
-    /// ids), each with the activity it is on, the earliest first.
-    pub async fn on_activities(
+    /// The statement reading the responses to what `member` did on `org`'s activities
+    /// `activities` (a JSON array of ids), the earliest first: sent in a batch with the rest of
+    /// the cards' (review.rs, `cards_of`), read back by [`on_activities_from`].
+    pub fn on_activities_statement(
         &self,
         org: &str,
         member: &str,
         activities: &str,
-    ) -> worker::Result<Vec<(String, Response)>> {
-        let rows: Vec<Row> = self
-            .db
-            .statement(
-                "SELECT responses.id, responses.engagement_id AS engagementId,
-                        engagements.activity_id AS activityId, responses.part,
-                        responses.reaction, responses.text, responses.linkedin_urn AS linkedinUrn,
-                        responses.by_name AS byName, responses.by_url AS byUrl,
-                        responses.by_url IS leads.linkedin_url AS byLead,
-                        responses.made_at AS madeAt, responses.created_at AS createdAt
-                 FROM responses
-                 JOIN engagements ON engagements.id = responses.engagement_id
-                 JOIN activities ON activities.id = engagements.activity_id
-                 JOIN leads ON leads.id = activities.lead_id
-                 WHERE responses.org_id = ?1 AND engagements.member_id = ?2
-                   AND engagements.activity_id IN (SELECT value FROM json_each(?3))
-                 ORDER BY responses.made_at, responses.id",
-                &[
-                    D1Type::Text(org),
-                    D1Type::Text(member),
-                    D1Type::Text(activities),
-                ],
-            )?
-            .all()
-            .await?
-            .results()?;
-        rows.into_iter()
-            .map(|mut row| {
-                let activity = row.activity_id.take().unwrap_or_default();
-                row.response().map(|response| (activity, response))
-            })
-            .collect()
+    ) -> worker::Result<D1PreparedStatement> {
+        self.db.statement(
+            "SELECT responses.id, responses.engagement_id AS engagementId,
+                    engagements.activity_id AS activityId, responses.part,
+                    responses.reaction, responses.text, responses.linkedin_urn AS linkedinUrn,
+                    responses.by_name AS byName, responses.by_url AS byUrl,
+                    responses.by_url IS leads.linkedin_url AS byLead,
+                    responses.made_at AS madeAt, responses.created_at AS createdAt
+             FROM responses
+             JOIN engagements ON engagements.id = responses.engagement_id
+             JOIN activities ON activities.id = engagements.activity_id
+             JOIN leads ON leads.id = activities.lead_id
+             WHERE responses.org_id = ?1 AND engagements.member_id = ?2
+               AND engagements.activity_id IN (SELECT value FROM json_each(?3))
+             ORDER BY responses.made_at, responses.id",
+            &[
+                D1Type::Text(org),
+                D1Type::Text(member),
+                D1Type::Text(activities),
+            ],
+        )
     }
 }

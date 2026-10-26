@@ -4,6 +4,7 @@
 //! once, here, on `AppState`; the window's commands (commands/publications.rs) and the MCP tools
 //! (mcp/publications.rs) are thin wrappers over them. Sending them out is stage 7's.
 
+use futures_util::future::try_join_all;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use xsocial_core::channels::Platform;
@@ -182,11 +183,22 @@ impl AppState {
     ///
     /// A 312-character text for LinkedIn and X → X: "X takes 280 characters; this is 312".
     pub async fn check_publication(&self, asked: ToCheck) -> Result<Checked, Error> {
-        // The publication it checks, if any, whose parts stand where none is given.
-        let saved = match &asked.publication_id {
-            Some(id) => Some(self.publication(id).await?),
-            None => None,
-        };
+        // The publication it checks, if any, whose parts stand where none is given, and the
+        // kinds of the files given, if any, asked at once.
+        let (saved, given) = tokio::try_join!(
+            async {
+                match &asked.publication_id {
+                    Some(id) => self.publication(id).await.map(Some),
+                    None => Ok(None),
+                }
+            },
+            async {
+                match &asked.asset_ids {
+                    Some(asset_ids) => self.media_kinds(asset_ids).await.map(Some),
+                    None => Ok(None),
+                }
+            },
+        )?;
         let content = asked
             .content
             .or_else(|| saved.as_ref().map(|saved| saved.content.clone()))
@@ -206,8 +218,8 @@ impl AppState {
             .collect::<Result<Vec<_>, _>>()?;
 
         // Its media's kinds: the files given, each read from the library; else the publication's.
-        let media = match asked.asset_ids {
-            Some(asset_ids) => self.media_kinds(&asset_ids).await?,
+        let media = match given {
+            Some(kinds) => kinds,
             None => saved
                 .map(|saved| {
                     saved
@@ -228,18 +240,19 @@ impl AppState {
     /// The kinds Publora takes the library's files `asset_ids` as, in order; refused for one
     /// that isn't the library's, or that Publora takes none of (a text file).
     async fn media_kinds(&self, asset_ids: &[String]) -> Result<Vec<MediumKind>, Error> {
-        let mut kinds = Vec::with_capacity(asset_ids.len());
-        for asset_id in asset_ids {
-            let asset = self.asset(asset_id).await?;
-            let kind = MediumKind::of(&asset.mime).ok_or_else(|| {
-                Error(format!(
-                    "{} can't go in a post: Publora takes images, videos and PDFs",
-                    asset.name
-                ))
-            })?;
-            kinds.push(kind);
-        }
-        Ok(kinds)
+        // Each file asked of the library at once (a post's few), kept in their order.
+        let assets = try_join_all(asset_ids.iter().map(|asset_id| self.asset(asset_id))).await?;
+        assets
+            .into_iter()
+            .map(|asset| {
+                MediumKind::of(&asset.mime).ok_or_else(|| {
+                    Error(format!(
+                        "{} can't go in a post: Publora takes images, videos and PDFs",
+                        asset.name
+                    ))
+                })
+            })
+            .collect()
     }
 }
 

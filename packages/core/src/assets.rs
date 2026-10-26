@@ -93,6 +93,39 @@ text_enum!(Purpose {
     Reference => "reference",
 });
 
+/// What holds an asset in the library, so it can't be deleted: deleting it would take it out of
+/// what uses it (the database cascades), so it stays until that is gone. The first that holds:
+///
+/// | use       | it is                                      | to delete it                 |
+/// | --------- | ------------------------------------------ | ---------------------------- |
+/// | `shipped` | in a published post: the org's history     | never                        |
+/// | `post`    | in a post drafted or scheduled on Publora  | take it out of the post      |
+/// | `ref`     | a ref's file or picture                    | delete the ref               |
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Use {
+    Shipped,
+    Post,
+    Ref,
+}
+
+text_enum!(Use {
+    Shipped => "shipped",
+    Post => "post",
+    Ref => "ref",
+});
+
+impl Use {
+    /// Why an asset so held can't be deleted, for the user: "It is in a post on Publora: take it
+    /// out of the post first."
+    pub fn why(self) -> &'static str {
+        match self {
+            Self::Shipped => "It went out in a published post, so it stays in the library.",
+            Self::Post => "It is in a post on Publora: take it out of the post first.",
+            Self::Ref => "It is a ref's file: delete the ref instead.",
+        }
+    }
+}
+
 /// An asset of the org's library. In JSON:
 ///
 /// ```json
@@ -100,7 +133,7 @@ text_enum!(Purpose {
 ///   "purpose": "content", "shippedAt": 1792000000000,
 ///   "note": "The 2026 offsite, for hiring posts", "alt": "The team at the offsite",
 ///   "source": "upload", "sourceUrl": null,
-///   "tags": [{ "id": "…", "name": "Hiring", "createdAt": 1792000000000 }],
+///   "tags": [{ "id": "…", "name": "Hiring", "createdAt": 1792000000000 }], "inUse": "shipped",
 ///   "createdBy": "<user>", "createdAt": 1792000000000, "updatedAt": 1792000000000 }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -128,6 +161,10 @@ pub struct Asset {
     pub source_url: Option<String>,
     /// Its content tags, by name.
     pub tags: Vec<ContentTag>,
+    /// What holds it in the library, so it can't be deleted ([`Use`]); `None` for one that can.
+    /// Missing from an API before 1.4.0, as `None`.
+    #[serde(default)]
+    pub in_use: Option<Use>,
     /// The member who added it.
     pub created_by: String,
     pub created_at: i64,
@@ -160,7 +197,7 @@ pub struct AssetChange {
     /// Given (even as `null`), it replaces the note; left out, it stays.
     #[serde(
         default,
-        deserialize_with = "given",
+        deserialize_with = "crate::given::given",
         skip_serializing_if = "Option::is_none"
     )]
     #[schemars(with = "Option<String>")]
@@ -168,7 +205,7 @@ pub struct AssetChange {
     /// Given (even as `null`), it replaces the alt text; left out, it stays.
     #[serde(
         default,
-        deserialize_with = "given",
+        deserialize_with = "crate::given::given",
         skip_serializing_if = "Option::is_none"
     )]
     #[schemars(with = "Option<String>")]
@@ -176,14 +213,6 @@ pub struct AssetChange {
     /// The org's content tags, by id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag_ids: Option<Vec<String>>,
-}
-
-/// Reads a field that is there, `null` included, as given: `Some(None)` for `null`; serde gives
-/// one left out its default, `None`.
-fn given<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Option<String>>, D::Error> {
-    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 /// The MIME type of a file named `name`, by its extension, whatever its case: what a file picked

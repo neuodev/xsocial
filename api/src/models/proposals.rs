@@ -21,7 +21,7 @@
 //! proposal's own change in one batch, or none of it.
 
 use serde::{Deserialize, Serialize};
-use worker::{D1PreparedStatement, D1Type};
+use worker::{D1PreparedStatement, D1Result, D1Type};
 use xsocial_core::proposals::{Action, Kind, Reaction, Status, Suggestion, Written};
 
 use super::{Db, json, ms, optional};
@@ -276,57 +276,55 @@ impl Proposals<'_> {
         Ok(leased.map(|leased| leased.id))
     }
 
-    /// `org`'s proposal `id`, with its choices.
+    /// `org`'s proposal `id`, with its choices: both read in one batch.
     pub async fn get(&self, org: &str, id: &str) -> worker::Result<Option<Proposal>> {
-        let row: Option<Row> = self
-            .db
-            .statement(
-                &format!(
-                    "SELECT {PROPOSAL} {PROPOSAL_FROM}
-                     WHERE proposals.org_id = ?1 AND proposals.id = ?2"
-                ),
-                &[D1Type::Text(org), D1Type::Text(id)],
-            )?
-            .first(None)
-            .await?;
-        let Some(row) = row else {
+        let row = self.db.statement(
+            &format!(
+                "SELECT {PROPOSAL} {PROPOSAL_FROM}
+                 WHERE proposals.org_id = ?1 AND proposals.id = ?2"
+            ),
+            &[D1Type::Text(org), D1Type::Text(id)],
+        )?;
+        let choices = self.db.statement(
+            "SELECT id, proposal_id AS proposalId, position, text, reason, pick FROM choices
+             WHERE org_id = ?1 AND proposal_id = ?2
+             ORDER BY position",
+            &[D1Type::Text(org), D1Type::Text(id)],
+        )?;
+        let [rows, choices] = pair(self.db.batch_results(vec![row, choices]).await?)?;
+        let Some(row) = rows.results::<Row>()?.into_iter().next() else {
             return Ok(None);
         };
-        let choices = self.choices_of(org, &[row.id.as_str()]).await?;
-        Ok(Some(proposal(row, choices)?))
+        Ok(Some(proposal(row, choices.results()?)?))
     }
 
-    /// The proposals answering `org`'s activities `activities` (a JSON array of ids), with their
-    /// choices, in no order; none for an activity with none. Two queries, however many.
-    pub async fn for_activities(
+    /// The two statements reading the proposals answering `org`'s activities `activities` (a
+    /// JSON array of ids) and their choices, neither waiting on the other's answer, so both go in
+    /// one batch with the rest of the cards' (review.rs, `cards_of`); read back by
+    /// [`for_activities_from`].
+    pub fn for_activities_statements(
         &self,
         org: &str,
         activities: &str,
-    ) -> worker::Result<Vec<Proposal>> {
-        let rows: Vec<Row> = self
-            .db
-            .statement(
-                &format!(
-                    "SELECT {PROPOSAL} {PROPOSAL_FROM}
-                     WHERE proposals.org_id = ?1
-                       AND proposals.activity_id IN (SELECT value FROM json_each(?2))"
-                ),
-                &[D1Type::Text(org), D1Type::Text(activities)],
-            )?
-            .all()
-            .await?
-            .results()?;
-        let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
-        let mut choices = self.choices_of(org, &ids).await?;
-        let mut proposals = Vec::with_capacity(rows.len());
-        for row in rows {
-            let (its, rest) = choices
-                .into_iter()
-                .partition(|choice| choice.proposal_id == row.id);
-            choices = rest;
-            proposals.push(proposal(row, its)?);
-        }
-        Ok(proposals)
+    ) -> worker::Result<[D1PreparedStatement; 2]> {
+        let proposals = self.db.statement(
+            &format!(
+                "SELECT {PROPOSAL} {PROPOSAL_FROM}
+                 WHERE proposals.org_id = ?1
+                   AND proposals.activity_id IN (SELECT value FROM json_each(?2))"
+            ),
+            &[D1Type::Text(org), D1Type::Text(activities)],
+        )?;
+        let choices = self.db.statement(
+            "SELECT choices.id, choices.proposal_id AS proposalId, choices.position, choices.text,
+                    choices.reason, choices.pick
+             FROM choices JOIN proposals ON proposals.id = choices.proposal_id
+             WHERE choices.org_id = ?1
+               AND proposals.activity_id IN (SELECT value FROM json_each(?2))
+             ORDER BY choices.proposal_id, choices.position",
+            &[D1Type::Text(org), D1Type::Text(activities)],
+        )?;
+        Ok([proposals, choices])
     }
 
     /// The proposal answering `org`'s activity `activity`, with its choices; `None` for an
@@ -336,22 +334,10 @@ impl Proposals<'_> {
         org: &str,
         activity: &str,
     ) -> worker::Result<Option<Proposal>> {
-        let row: Option<Row> = self
-            .db
-            .statement(
-                &format!(
-                    "SELECT {PROPOSAL} {PROPOSAL_FROM}
-                     WHERE proposals.org_id = ?1 AND proposals.activity_id = ?2"
-                ),
-                &[D1Type::Text(org), D1Type::Text(activity)],
-            )?
-            .first(None)
-            .await?;
-        let Some(row) = row else {
-            return Ok(None);
-        };
-        let choices = self.choices_of(org, &[row.id.as_str()]).await?;
-        Ok(Some(proposal(row, choices)?))
+        // As for many activities, for this one: the proposal and its choices in one batch.
+        let [rows, choices] = self.for_activities_statements(org, &json(&[activity])?)?;
+        let [rows, choices] = pair(self.db.batch_results(vec![rows, choices]).await?)?;
+        Ok(for_activities_from(&rows, &choices)?.pop())
     }
 
     /// Up to `limit` of `org`'s proposals in `status` on the leads `owner` owns, with their
@@ -634,6 +620,30 @@ impl Proposals<'_> {
         )?);
         Ok(statements)
     }
+}
+
+/// The two answers of a batch of two statements, or an error should D1 answer another number.
+fn pair(results: Vec<D1Result>) -> worker::Result<[D1Result; 2]> {
+    <[D1Result; 2]>::try_from(results).map_err(|results| {
+        worker::Error::RustError(format!("a batch of 2 answered {}", results.len()))
+    })
+}
+
+/// The proposals of `rows` and `choices`, the answers to
+/// [`Proposals::for_activities_statements`], each with its own choices, in no order; none for an
+/// activity with none.
+pub fn for_activities_from(rows: &D1Result, choices: &D1Result) -> worker::Result<Vec<Proposal>> {
+    let rows: Vec<Row> = rows.results()?;
+    let mut choices: Vec<ChoiceRow> = choices.results()?;
+    let mut proposals = Vec::with_capacity(rows.len());
+    for row in rows {
+        let (its, rest) = choices
+            .into_iter()
+            .partition(|choice| choice.proposal_id == row.id);
+        choices = rest;
+        proposals.push(proposal(row, its)?);
+    }
+    Ok(proposals)
 }
 
 /// A proposal from its row and its choices' rows. A suggestion's three columns are all set or

@@ -18,6 +18,7 @@
 
 use std::collections::BTreeSet;
 
+use futures_util::future::join_all;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -161,11 +162,12 @@ impl AppState {
     pub async fn settle_activities(&self, activities: &Activities) -> Result<Bulk, Error> {
         let remote = self.account.remote()?;
         let (cards, mut bulk) = gather(&remote, activities, |_| true).await?;
-        for card in cards {
-            let id = card.activity.id;
-            let settled = remote.settle(&id).await;
-            bulk.record(id, settled);
-        }
+        let ids = cards.into_iter().map(|card| card.activity.id).collect();
+        let remote = &remote;
+        each_at_once(ids, &mut bulk, |id| async move {
+            remote.settle(&id).await.map(|_| ())
+        })
+        .await;
         (self.notify)(&[Topic::Activities]);
         Ok(bulk)
     }
@@ -176,11 +178,12 @@ impl AppState {
         let until = super::tomorrow()?;
         let remote = self.account.remote()?;
         let (cards, mut bulk) = gather(&remote, activities, |_| true).await?;
-        for card in cards {
-            let id = card.activity.id;
-            let snoozed = remote.snooze(&id, until).await;
-            bulk.record(id, snoozed);
-        }
+        let ids = cards.into_iter().map(|card| card.activity.id).collect();
+        let remote = &remote;
+        each_at_once(ids, &mut bulk, |id| async move {
+            remote.snooze(&id, until).await.map(|_| ())
+        })
+        .await;
         (self.notify)(&[Topic::Activities]);
         Ok(bulk)
     }
@@ -194,10 +197,12 @@ impl AppState {
             Schedules::All => ids_of(&all_in(&remote, ScheduleStatus::Scheduled).await?),
         };
         let mut bulk = Bulk::default();
-        for id in capped(ids, &mut bulk) {
-            let cancelled = remote.cancel_schedule(&id).await;
-            bulk.record(id, cancelled);
-        }
+        let ids = capped(ids, &mut bulk);
+        let remote = &remote;
+        each_at_once(ids, &mut bulk, |id| async move {
+            remote.cancel_schedule(&id).await
+        })
+        .await;
         (self.notify)(&[Topic::Schedules]);
         Ok(bulk)
     }
@@ -210,13 +215,18 @@ impl AppState {
         let ids = match schedules {
             Schedules::Ids { schedule_ids } => schedule_ids.clone(),
             Schedules::All => {
-                let failed = all_in(&remote, ScheduleStatus::Failed).await?;
-                let mut open = all_in(&remote, ScheduleStatus::Scheduled).await?;
-                open.extend(all_in(&remote, ScheduleStatus::Sending).await?);
+                // The failed and those waiting to go out, read at once.
+                let (failed, mut open, sending) = tokio::try_join!(
+                    all_in(&remote, ScheduleStatus::Failed),
+                    all_in(&remote, ScheduleStatus::Scheduled),
+                    all_in(&remote, ScheduleStatus::Sending),
+                )?;
+                open.extend(sending);
                 ids_of(&to_retry(failed, &open))
             }
         };
         let mut bulk = Bulk::default();
+        // One after another: each takes the next free slot of the paced queue, in order.
         for id in capped(ids, &mut bulk) {
             let retried = remote.retry_schedule(&id).await;
             bulk.record(id, retried);
@@ -288,6 +298,26 @@ async fn review(
 }
 
 /// Every one of the user's schedules in `status`, a page after another.
+/// How many of a bulk action's items are acted on at once, where their order doesn't matter
+/// (settling, snoozing, cancelling): 100 items wait 13 round trips, not 100 (about 5 seconds,
+/// not 40), without asking the API for 100 at once.
+const IN_PARALLEL: usize = 8;
+
+// Does `act` to each of `ids`, IN_PARALLEL at a time, recording how each went in `bulk`, in
+// their order.
+async fn each_at_once<F, Done>(ids: Vec<String>, bulk: &mut Bulk, act: F)
+where
+    F: Fn(String) -> Done,
+    Done: Future<Output = Result<(), Error>>,
+{
+    for group in ids.chunks(IN_PARALLEL) {
+        let outcomes = join_all(group.iter().map(|id| act(id.clone()))).await;
+        for (id, outcome) in group.iter().zip(outcomes) {
+            bulk.record(id.clone(), outcome);
+        }
+    }
+}
+
 async fn all_in(remote: &Remote, status: ScheduleStatus) -> Result<Vec<Schedule>, Error> {
     let mut schedules = Vec::new();
     let mut from: Option<String> = None;

@@ -17,6 +17,7 @@ pub mod drafts;
 pub mod engagements;
 pub mod imports;
 pub mod invitations;
+pub mod issues;
 pub mod knowledge;
 pub mod leads;
 pub mod members;
@@ -78,6 +79,10 @@ impl Db {
 
     pub fn ideas(&self) -> content::ideas::Ideas<'_> {
         content::ideas::Ideas { db: self }
+    }
+
+    pub fn idea_comments(&self) -> content::comments::IdeaComments<'_> {
+        content::comments::IdeaComments { db: self }
     }
 
     pub fn knowledge(&self) -> knowledge::Knowledge<'_> {
@@ -154,6 +159,22 @@ impl Db {
 
     pub fn invitations(&self) -> invitations::Invitations<'_> {
         invitations::Invitations { db: self }
+    }
+
+    pub fn issues(&self) -> issues::issue::Issues<'_> {
+        issues::issue::Issues { db: self }
+    }
+
+    pub fn issue_labels(&self) -> issues::labels::IssueLabels<'_> {
+        issues::labels::IssueLabels { db: self }
+    }
+
+    pub fn issue_comments(&self) -> issues::comments::IssueComments<'_> {
+        issues::comments::IssueComments { db: self }
+    }
+
+    pub fn projects(&self) -> issues::projects::Projects<'_> {
+        issues::projects::Projects { db: self }
     }
 
     pub fn leads(&self) -> leads::Leads<'_> {

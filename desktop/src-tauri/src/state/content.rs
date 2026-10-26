@@ -7,7 +7,7 @@
 //! Each change tells the window at once (`notify`), as the API also tells every desktop of the
 //! org once it lands.
 
-use xsocial_core::ideas::{ContentTag, Idea, IdeaGroup, IdeaPage};
+use xsocial_core::ideas::{ContentTag, Idea, IdeaComment, IdeaCommentPage, IdeaGroup, IdeaPage};
 
 use super::{AppState, Error, Topic};
 use crate::remote::ideas::{IdeaChange, IdeaFilter, NewIdea};
@@ -72,6 +72,61 @@ impl AppState {
     /// Removes the idea `id`; whether there was one.
     pub async fn remove_idea(&self, id: &str) -> Result<bool, Error> {
         let removed = self.account.remote()?.remove_idea(id).await?;
+        if removed {
+            (self.notify)(&[Topic::Ideas]);
+        }
+        Ok(removed)
+    }
+
+    /// Up to `limit` (at most [`MAX_IDEAS_PAGE`]) of the threads on the idea `id`, oldest first,
+    /// each with its replies, from the thread opened by `from` on (the previous page's `next`).
+    pub async fn idea_comments(
+        &self,
+        id: &str,
+        from: Option<&str>,
+        limit: u32,
+    ) -> Result<IdeaCommentPage, Error> {
+        let limit = limit.clamp(1, MAX_IDEAS_PAGE);
+        self.account
+            .remote()?
+            .idea_comments(id, from, limit)
+            .await?
+            .ok_or_else(no_such_idea)
+    }
+
+    /// Writes `body` (markdown) on the idea `id`, as the member: opening a thread, or in reply to
+    /// the comment `reply_to`.
+    pub async fn comment_on_idea(
+        &self,
+        id: &str,
+        body: &str,
+        reply_to: Option<&str>,
+    ) -> Result<IdeaComment, Error> {
+        let comment = self
+            .account
+            .remote()?
+            .comment_on_idea(id, body, reply_to)
+            .await?;
+        (self.notify)(&[Topic::Ideas]);
+        Ok(comment)
+    }
+
+    /// Puts `body` in place of the comment `id`'s, the member's own.
+    pub async fn edit_idea_comment(&self, id: &str, body: &str) -> Result<IdeaComment, Error> {
+        let edited = self
+            .account
+            .remote()?
+            .edit_idea_comment(id, body)
+            .await?
+            .ok_or_else(|| Error("no such comment".to_string()))?;
+        (self.notify)(&[Topic::Ideas]);
+        Ok(edited)
+    }
+
+    /// Removes the comment `id` (the member's own, or anyone's for an admin), a thread's opener
+    /// taking its replies; whether there was one.
+    pub async fn remove_idea_comment(&self, id: &str) -> Result<bool, Error> {
+        let removed = self.account.remote()?.remove_idea_comment(id).await?;
         if removed {
             (self.notify)(&[Topic::Ideas]);
         }

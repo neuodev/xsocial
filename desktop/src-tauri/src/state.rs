@@ -9,8 +9,10 @@ pub mod bulk;
 pub mod content;
 pub mod drafting;
 pub mod github;
+pub mod issues;
 pub mod logs;
 pub mod metrics;
+pub mod projects;
 pub mod publications;
 pub mod recent;
 pub mod referable;
@@ -1043,9 +1045,9 @@ impl AppState {
             return Ok(listing);
         }
         let remote = self.account.remote()?;
-        let leads = remote.leads().await?;
-        let candidates = remote.candidates().await?;
-        let ranked_tags = remote.ranked_tags().await?;
+        // The three asked at once: one round trip's wait, not three.
+        let (leads, candidates, ranked_tags) =
+            tokio::try_join!(remote.leads(), remote.candidates(), remote.ranked_tags())?;
         let now = db::now();
         let listing = Arc::new(Listing {
             leads,
@@ -1091,22 +1093,24 @@ impl AppState {
     /// it. Refused for an unknown id; a lead off the list has a profile, with no standing.
     pub async fn lead_profile(&self, id: &str) -> Result<profile::Profile, Error> {
         let remote = self.account.remote()?;
-        let Some(lead) = remote.lead(id).await? else {
+        // What the profile shows, asked at once; only the activities' cards wait on the
+        // activities.
+        let (lead, activities, listing, candidates, costs) = tokio::try_join!(
+            remote.lead(id),
+            remote.all_lead_activities(id),
+            self.listing(),
+            remote.candidates(),
+            remote.costs(0),
+        )?;
+        let Some(lead) = lead else {
             return Err(Error("no such lead".to_string()));
         };
-        let cards = remote
-            .cards_of(remote.all_lead_activities(id).await?)
-            .await?;
-        let listing = self.listing().await?;
-        let candidate = remote
-            .candidates()
-            .await?
+        let cards = remote.cards_of(activities).await?;
+        let candidate = candidates
             .into_iter()
             .find(|candidate| candidate.lead_id == id);
         // Every check's charge, this lead's kept, every day together.
-        let charges: Vec<_> = remote
-            .costs(0)
-            .await?
+        let charges: Vec<_> = costs
             .charges
             .into_iter()
             .filter(|charge| charge.lead_id == id)
@@ -1278,10 +1282,22 @@ impl AppState {
     pub async fn status(&self, recent: u32) -> Result<Status, Error> {
         let next = schedule::next_slot(Local::now().naive_local());
         let remote = self.account.remote()?;
-        let org = remote.org_settings().await?;
-        let runs = remote.runs(None, recent.max(1)).await?.runs;
+        // Everything the status shows, asked of the API at once over one connection: the window
+        // reads it again on every change, every 5 seconds during a run, and nine requests one
+        // after another took two to four seconds; at once, one round trip's wait.
+        let (org, runs, member, writing, failed_writing, queued, failed, listing, to_review) = tokio::try_join!(
+            remote.org_settings(),
+            remote.runs(None, recent.max(1)),
+            remote.member_settings(),
+            remote.count_proposals(ProposalStatus::Writing),
+            remote.count_proposals(ProposalStatus::Failed),
+            remote.count_schedules(&[ScheduleStatus::Scheduled, ScheduleStatus::Sending]),
+            remote.count_schedules(&[ScheduleStatus::Failed]),
+            self.listing(),
+            self.to_review(),
+        )?;
+        let runs = runs.runs;
         let auto_run = org.auto_run_since.is_some();
-        let member = remote.member_settings().await?;
         let engine = member.engine();
         Ok(Status {
             // A run under way is the latest: the org runs one at a time.
@@ -1317,14 +1333,12 @@ impl AppState {
             github_token_hint: org.secrets.github_token,
             publora_platform: member.publora_platform,
             mock_publora: channel::CURRENT.offers_mocks().then_some(org.mock_publora),
-            writing: remote.count_proposals(ProposalStatus::Writing).await?,
-            failed_writing: remote.count_proposals(ProposalStatus::Failed).await?,
-            queued: remote
-                .count_schedules(&[ScheduleStatus::Scheduled, ScheduleStatus::Sending])
-                .await?,
-            failed: remote.count_schedules(&[ScheduleStatus::Failed]).await?,
-            leads: self.listing().await?.leads.len(),
-            to_review: self.to_review().await?,
+            writing,
+            failed_writing,
+            queued,
+            failed,
+            leads: listing.leads.len(),
+            to_review,
             version: self.version.clone(),
             update: self.updates.state(),
         })
@@ -1344,10 +1358,13 @@ impl AppState {
     /// themselves come a page at a time ([`Self::run_checks`]).
     pub async fn run_details(&self, run_id: &str) -> Result<Option<RunDetails>, Error> {
         let remote = self.account.remote()?;
-        let Some(run) = remote.run(run_id).await? else {
+        // The run and its scrapes, asked at once; for an unknown run, whatever the scrapes
+        // answered, there is none.
+        let (run, scrapes) = tokio::join!(remote.run(run_id), remote.all_scrapes(run_id));
+        let Some(run) = run? else {
             return Ok(None);
         };
-        let scrapes = remote.all_scrapes(run_id).await?;
+        let scrapes = scrapes?;
         Ok(Some(RunDetails {
             report: report::report(&run, &scrapes),
             run,
@@ -1382,6 +1399,21 @@ impl AppState {
         Ok(())
     }
 
+    /// Ends the run `id` now, wherever it runs: one stuck on a computer that slept or quit, so
+    /// the org can run again. Its checks so far stay; those still under way fail, and the desktop
+    /// running it, if any, finds it ended and stops. Returns it as it ended. Refused, with why,
+    /// for another member's run unless the user is an admin, or one ended already.
+    pub async fn end_run(&self, id: &str) -> Result<Run, Error> {
+        let ended = self
+            .account
+            .remote()?
+            .finish_run(id)
+            .await?
+            .map_err(Error)?;
+        (self.notify)(&[Topic::Runs]);
+        Ok(ended)
+    }
+
     /// How engagement went over the last `days` days (today included, the last): for each local
     /// day, the activities collected and what became of their proposals so far
     /// (src/analytics.rs); and the list of leads over the same days: how much of it was active,
@@ -1393,13 +1425,13 @@ impl AppState {
             .checked_sub_days(Days::new(u64::from(days.saturating_sub(1))))
             .unwrap_or(today);
         let since = schedule::to_epoch_ms(first.and_time(NaiveTime::MIN)).unwrap_or(0);
-        let facts = self.account.remote()?.engagement(since).await?;
+        let remote = self.account.remote()?;
+        // The engagement and the leads' tiers, asked at once.
+        let (facts, listing) = tokio::try_join!(remote.engagement(since), self.listing())?;
         Ok(Analytics {
             days: analytics::days(&facts.collected, first, today, &Local),
             leads: analytics::leads::leads(&facts.standings, today, &Local),
-            tiers: priority::Tiers::count(
-                self.listing().await?.ranked.iter().map(|lead| lead.tier),
-            ),
+            tiers: priority::Tiers::count(listing.ranked.iter().map(|lead| lead.tier)),
         })
     }
 
@@ -1752,8 +1784,12 @@ impl AppState {
     /// files they uploaded and the links they gave.
     pub async fn knowledge(&self) -> Result<knowledge::View, Error> {
         let remote = self.knowledge_remote()?;
-        self.knowledge.sync(&remote).await?;
-        let instructions = remote.member_settings().await?.instructions;
+        // The member's files brought here, and their instructions, at once.
+        let ((), settings) = tokio::try_join!(
+            async { Ok::<_, Error>(self.knowledge.sync(&remote).await?) },
+            remote.member_settings(),
+        )?;
+        let instructions = settings.instructions;
         Ok(knowledge::View {
             instructions,
             ..self.knowledge.view()?
@@ -1839,9 +1875,9 @@ impl AppState {
         importance: Importance,
     ) -> Result<ActivityCard, Error> {
         let remote = self.account.remote()?;
-        remote.set_importance(activity_id, importance).await?;
+        let card = remote.set_importance(activity_id, importance).await?;
         (self.notify)(&[Topic::Activities]);
-        remote.card(activity_id).await
+        Ok(card)
     }
 
     /// Sets an activity's tags to exactly these, by name, whatever their case, replacing those
@@ -1857,9 +1893,9 @@ impl AppState {
     ) -> Result<ActivityCard, Error> {
         let remote = self.account.remote()?;
         let tag_ids = tags::resolve(&remote.tags().await?, names).map_err(Error)?;
-        remote.set_tags(activity_id, &tag_ids).await?;
+        let card = remote.set_tags(activity_id, &tag_ids).await?;
         (self.notify)(&[Topic::Activities]);
-        remote.card(activity_id).await
+        Ok(card)
     }
 
     /// Lets the AI engine read a folder of the user's, where it is: never written to. Its path
@@ -2210,9 +2246,12 @@ impl AppState {
     /// (through the status) and in the extension's panel; and how many are snoozed, and archived.
     pub async fn to_review(&self) -> Result<ToReview, Error> {
         let remote = self.account.remote()?;
-        let by_importance = remote.review_counts(Shelf::Waiting).await?;
-        let snoozed = remote.review_counts(Shelf::Snoozed).await?;
-        let archived = remote.review_counts(Shelf::Archived).await?;
+        // The three asked at once, over one connection: one round trip's wait, not three.
+        let (by_importance, snoozed, archived) = tokio::try_join!(
+            remote.review_counts(Shelf::Waiting),
+            remote.review_counts(Shelf::Snoozed),
+            remote.review_counts(Shelf::Archived),
+        )?;
         Ok(ToReview {
             total: by_importance.total(),
             by_importance,
@@ -2247,18 +2286,18 @@ impl AppState {
     pub async fn snooze_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
         let until = tomorrow()?;
         let remote = self.account.remote()?;
-        remote.snooze(activity_id, until).await?;
+        let card = remote.snooze(activity_id, until).await?;
         (self.notify)(&[Topic::Activities]);
-        remote.card(activity_id).await
+        Ok(card)
     }
 
     /// Wakes a snoozed activity: back in the review now rather than tomorrow. Returns it as the
     /// review shows it; refused for an unknown id or one not snoozed.
     pub async fn wake_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
         let remote = self.account.remote()?;
-        remote.wake(activity_id).await?;
+        let card = remote.wake(activity_id).await?;
         (self.notify)(&[Topic::Activities]);
-        remote.card(activity_id).await
+        Ok(card)
     }
 
     /// Settles an activity: the user engaged with it, or chose not to, and it leaves their
@@ -2266,9 +2305,9 @@ impl AppState {
     /// the same. Returns it as the review shows it; refused for an unknown id.
     pub async fn settle_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
         let remote = self.account.remote()?;
-        remote.settle(activity_id).await?;
+        let card = remote.settle(activity_id).await?;
         (self.notify)(&[Topic::Activities]);
-        remote.card(activity_id).await
+        Ok(card)
     }
 
     /// Archives an activity: out of the review (snoozed or not) onto its Archived shelf, until
@@ -2276,18 +2315,18 @@ impl AppState {
     /// the review shows it; refused for an unknown id, or one settled, deleted or archived.
     pub async fn archive_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
         let remote = self.account.remote()?;
-        remote.archive(activity_id).await?;
+        let card = remote.archive(activity_id).await?;
         (self.notify)(&[Topic::Activities]);
-        remote.card(activity_id).await
+        Ok(card)
     }
 
     /// Unarchives an activity: back in the review now, waiting, its snooze dropped. Returns it
     /// as the review shows it; refused for an unknown id or one not archived.
     pub async fn unarchive_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
         let remote = self.account.remote()?;
-        remote.unarchive(activity_id).await?;
+        let card = remote.unarchive(activity_id).await?;
         (self.notify)(&[Topic::Activities]);
-        remote.card(activity_id).await
+        Ok(card)
     }
 
     /// Deletes an activity, archived or not: out of the review, the archive, the feed and its
@@ -2295,9 +2334,9 @@ impl AppState {
     /// refused for an unknown id or one deleted already.
     pub async fn delete_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
         let remote = self.account.remote()?;
-        remote.remove_activity(activity_id).await?;
+        let card = remote.remove_activity(activity_id).await?;
         (self.notify)(&[Topic::Activities]);
-        remote.card(activity_id).await
+        Ok(card)
     }
 
     /// Schedules the engagement the user chose for an activity ([`Engage`]): each part in its own
@@ -2487,9 +2526,6 @@ impl AppState {
             return Err(Error("write something to send".to_string()));
         }
         let remote = self.account.remote()?;
-        if remote.chat(chat_id).await?.is_none() {
-            return Err(Error(format!("no chat with id {chat_id}")));
-        }
         if self.assistant.is_answering(chat_id) {
             return Err(Busy.into());
         }
@@ -2502,14 +2538,23 @@ impl AppState {
         // more than 10, one over 10 MB or one named with a folder refuses it here.
         let file_bytes = uploads::decoded(&writing.files).map_err(Error)?;
 
-        // What the message carries for the agent: the proposal it revises in full, each idea or
-        // publication it references as it stands now (kept with it), the images checked, and
+        // The chat, to refuse an unknown one, and what the message carries for the agent: the
+        // proposal it revises in full, each idea or publication it references as it stands now
+        // (kept with it); asked at once, none waiting on another. Then the images checked, and
         // the page open in Chrome, kept for the page tools.
-        let context = match writing.proposal_id.as_deref() {
-            Some(id) => Some(self.proposal_context(id).await?),
-            None => None,
-        };
-        let attachments = self.snapshots(&writing.attachments).await?;
+        let (chat, context, attachments) = tokio::try_join!(
+            remote.chat(chat_id),
+            async {
+                match writing.proposal_id.as_deref() {
+                    Some(id) => self.proposal_context(id).await.map(Some),
+                    None => Ok(None),
+                }
+            },
+            self.snapshots(&writing.attachments),
+        )?;
+        if chat.is_none() {
+            return Err(Error(format!("no chat with id {chat_id}")));
+        }
         let about = attachments_context(&attachments)?;
         let pictures: Vec<Picture> = images::receive(writing.images).map_err(Error)?;
         // As the API keeps them: each in its type's usual name ("image/jpeg").
@@ -2986,7 +3031,11 @@ pub mod tests {
 
     pub(crate) fn app_of(account: Arc<Account>) -> (AppState, Arc<Mutex<usize>>) {
         let db = Arc::new(Database::open_in_memory().unwrap());
-        let monitor = Arc::new(Monitor::new(account.clone(), || {}));
+        let monitor = Arc::new(Monitor::new(
+            account.clone(),
+            crate::unfinished::Unfinished::temporary(),
+            || {},
+        ));
         let refreshes = Arc::new(Mutex::new(0));
         let counter = refreshes.clone();
         let notify: Notify = Arc::new(move |_| *counter.lock().unwrap() += 1);
@@ -3305,6 +3354,25 @@ pub mod tests {
         );
     }
 
+    // A run stuck under way (its computer quit) is ended by hand, telling the window; once.
+    #[tokio::test]
+    async fn ends_a_run_by_hand() {
+        let (app, refreshes) = cloud_app().await;
+        let remote = app.account.remote().unwrap();
+        let run = remote
+            .start_run(None, &crate::priority::Tiers::default())
+            .await
+            .unwrap()
+            .unwrap();
+
+        let ended = app.end_run(&run.id).await.unwrap();
+
+        assert_eq!(ended.status, RunStatus::Succeeded, "no check failed");
+        assert!(ended.heard_at.is_some());
+        assert_eq!(*refreshes.lock().unwrap(), 1, "the window is told");
+        assert!(app.end_run(&run.id).await.is_err(), "ended already");
+    }
+
     #[tokio::test]
     async fn details_a_run_with_its_scrapes() {
         let (app, _) = cloud_app().await;
@@ -3538,6 +3606,7 @@ pub mod tests {
         let check = remote
             .start_scrape(&run.id, &jane.id, Source::Posts, Tier::Active)
             .await
+            .unwrap()
             .unwrap();
         let found = crate::monitor::results(crate::monitor::Returned {
             source: Source::Posts,
@@ -3548,7 +3617,7 @@ pub mod tests {
             looked_up: false,
         });
         remote.scrape_results(&check.id, &found).await.unwrap();
-        remote.finish_run(&run.id).await.unwrap();
+        remote.finish_run(&run.id).await.unwrap().unwrap();
 
         let covered = app.coverage(7).await.unwrap();
         let usage = app.usage(7).await.unwrap();
@@ -3585,7 +3654,11 @@ pub mod tests {
     fn applies_launch_at_login_to_the_system_before_saving_it() {
         let db = Arc::new(Database::open_in_memory().unwrap());
         let account = account(None);
-        let monitor = Arc::new(Monitor::new(account.clone(), || {}));
+        let monitor = Arc::new(Monitor::new(
+            account.clone(),
+            crate::unfinished::Unfinished::temporary(),
+            || {},
+        ));
         let refused: LoginItem = Arc::new(|_| Err("not allowed".to_string()));
         let app = AppState::new(
             db.clone(),
@@ -4052,6 +4125,7 @@ pub mod tests {
         let scrape = remote
             .start_scrape(&run.id, &lead.id, Source::Comments, Tier::Active)
             .await
+            .unwrap()
             .unwrap();
         let results = crate::monitor::results(crate::monitor::Returned {
             source: Source::Comments,
@@ -4062,7 +4136,7 @@ pub mod tests {
             looked_up: false,
         });
         remote.scrape_results(&scrape.id, &results).await.unwrap();
-        remote.finish_run(&run.id).await.unwrap();
+        remote.finish_run(&run.id).await.unwrap().unwrap();
         let ids = remote
             .proposals(ProposalStatus::Writing, None, 50)
             .await

@@ -1,14 +1,6 @@
 import { type ChatView, type Message, type MessageImage, safeAsync } from "@xsocial/common";
 import { cva } from "class-variance-authority";
-import {
-	ArrowUp,
-	Inbox,
-	ListTodo,
-	LoaderCircle,
-	type LucideIcon,
-	NotebookPen,
-	Paperclip,
-} from "lucide-react";
+import { Inbox, ListTodo, type LucideIcon, NotebookPen, Paperclip } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import type { AgentLayout } from "@/agent/agent";
@@ -39,6 +31,7 @@ import { ToolCall } from "@/agent/tool";
 import { Unavailable } from "@/agent/unavailable";
 import { GhostMark } from "@/logo";
 import { Markdown } from "@/markdown";
+import { SendButton } from "@/send";
 import { Skeleton } from "@/skeleton";
 
 // What a new chat offers to ask, to show what the agent can do: in a column, each `prompt` as a
@@ -845,7 +838,12 @@ function Composer({
 			<MessageText editor={editor} />
 			<div className="flex items-center justify-between">
 				<AttachButton onPick={attach} />
-				<SendButton disabled={empty || answering || preparing} busy={sending} />
+				<SendButton
+					label="Send"
+					hint="Send (Enter)"
+					disabled={empty || answering || preparing}
+					busy={sending}
+				/>
 			</div>
 		</form>
 	);
@@ -884,8 +882,9 @@ function Dock({ layout, children }: { layout: AgentLayout; children: ReactNode }
 	return <div className="mx-auto w-full max-w-2xl px-6 pb-6">{children}</div>;
 }
 
-// The attach button beside Send: opens the system's picker for any files, several at once, each
-// going in the text as a chip (`Composer`).
+// The attach button beside Send, Linear's: a bare 14px paperclip in a 24px circle washed on hover;
+// opens the system's picker for any files, several at once, each going in the text as a chip
+// (`Composer`).
 function AttachButton({ onPick }: { onPick: (files: File[]) => void }) {
 	const picker = useRef<HTMLInputElement>(null);
 	return (
@@ -906,9 +905,9 @@ function AttachButton({ onPick }: { onPick: (files: File[]) => void }) {
 				aria-label="Attach files"
 				title="Attach files or images (or paste or drop them)"
 				onClick={() => picker.current?.click()}
-				className="flex size-8 cursor-pointer items-center justify-center rounded-full text-mute hover:bg-hairline hover:text-ink"
+				className="flex size-6 cursor-pointer items-center justify-center rounded-full text-mute hover:bg-hairline hover:text-ink"
 			>
-				<Paperclip aria-hidden="true" className="size-4" />
+				<Paperclip aria-hidden="true" className="size-3.5" />
 			</button>
 		</>
 	);
@@ -940,44 +939,6 @@ function Chip({ label }: { label: string }) {
 			</span>
 		</span>
 	);
-}
-
-// The round arrow that sends: ink when there is something to send, a faint circle otherwise.
-const send = cva("flex size-8 items-center justify-center rounded-full transition-colors", {
-	variants: {
-		disabled: {
-			true: "border border-hairline bg-canvas-elevated text-faint",
-			false: "cursor-pointer bg-primary text-on-primary hover:bg-primary/85",
-		},
-	},
-});
-
-// The send button: the arrow, or while a message is on its way (`busy`) the spinner, held, as a
-// `Button` waiting on its submit is (DESIGN.md: the one spinner).
-function SendButton({ disabled, busy }: { disabled: boolean; busy: boolean }) {
-	return (
-		<button
-			type="submit"
-			aria-label={sendLabel(busy)}
-			aria-busy={busy}
-			title="Send (Enter)"
-			disabled={disabled || busy}
-			className={send({ disabled: disabled || busy })}
-		>
-			<SendIcon busy={busy} />
-		</button>
-	);
-}
-
-// What a screen reader calls the button: "Send", or "Sending" while a message is on its way.
-function sendLabel(busy: boolean): string {
-	if (busy) return "Sending";
-	return "Send";
-}
-
-function SendIcon({ busy }: { busy: boolean }) {
-	if (busy) return <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />;
-	return <ArrowUp aria-hidden="true" className="size-4" />;
 }
 
 // A chat on its way: the user's message and an answer, in their shape, where `layout` puts them.

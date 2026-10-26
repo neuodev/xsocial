@@ -313,6 +313,9 @@ export const RunSchema = z.strictObject({
 	// Those leads by tier, adding up to `planned`; null for the runs before runs recorded it.
 	plannedTiers: TiersSchema.nullable(),
 	startedAt: z.int(),
+	// When its desktop was last heard from: its start, a report, or the hold it sends every
+	// minute while it runs. Null from an API before 1.4.0.
+	heardAt: z.int().nullable(),
 	finishedAt: z.int().nullable(),
 });
 
@@ -619,9 +622,33 @@ const IdeaGroupSchema = z.strictObject({
 
 export type IdeaGroup = z.infer<typeof IdeaGroupSchema>;
 
-// An idea on the board: its markdown, its group and place in it, who wrote it, its tags and the
-// refs that go with it (`Idea` in packages/core/src/ideas.rs). Exported for the board's drags,
-// which carry one (components/content/drag.ts).
+// Where an issue stands, in the lists' order, the backlog first and the closed last
+// (`Status` in packages/core/src/issues/status.rs). Before the ideas, which name their issues'.
+export const ISSUE_STATUSES = [
+	"backlog",
+	"todo",
+	"in-progress",
+	"in-review",
+	"done",
+	"canceled",
+] as const;
+export type IssueStatus = (typeof ISSUE_STATUSES)[number];
+
+// An issue carrying an idea out, named in the idea's answer (`LinkedIssue` in
+// packages/core/src/issues/issue.rs): who is on it, and how far.
+const LinkedIssueSchema = z.strictObject({
+	id: z.string(),
+	number: z.int(),
+	title: z.string(),
+	status: z.enum(ISSUE_STATUSES),
+	assigneeId: z.string().nullable(),
+});
+
+export type LinkedIssue = z.infer<typeof LinkedIssueSchema>;
+
+// An idea on the board: its markdown, its group and place in it, who wrote it, its tags, the
+// refs that go with it and the issues that carry it out (`Idea` in packages/core/src/ideas.rs).
+// Exported for the board's drags, which carry one (components/content/drag.ts).
 export const IdeaSchema = z.strictObject({
 	id: z.string(),
 	groupId: z.string(),
@@ -630,6 +657,7 @@ export const IdeaSchema = z.strictObject({
 	createdBy: z.string(),
 	tags: z.array(ContentTagSchema),
 	refIds: z.array(z.string()),
+	issues: z.array(LinkedIssueSchema),
 	createdAt: z.number(),
 	updatedAt: z.number(),
 });
@@ -648,6 +676,220 @@ export type IdeaFilter = { group: string | null; tag: string | null; search: str
 // What changes of an idea: each part given replaces what it had.
 export type IdeaChange = { body?: string; tagIds?: string[]; refIds?: string[] };
 
+// How urgent an issue is, in the lists' order, most urgent first and the unrated last
+// (`Priority` in packages/core/src/issues/priority.rs).
+export const ISSUE_PRIORITIES = ["urgent", "high", "medium", "low", "none"] as const;
+export type IssuePriority = (typeof ISSUE_PRIORITIES)[number];
+
+// One of the org's issue labels ("Bug", "Design"), apart from the leads' tags and the content
+// tags (`IssueLabel` in packages/core/src/issues/label.rs).
+const IssueLabelSchema = z.strictObject({
+	id: z.string(),
+	name: z.string(),
+	createdAt: z.number(),
+});
+
+export type IssueLabel = z.infer<typeof IssueLabelSchema>;
+
+// The issue another is a step of, named in its answer (`Brief` in issue.rs).
+const IssueBriefSchema = z.strictObject({
+	id: z.string(),
+	number: z.int(),
+	title: z.string(),
+	status: z.enum(ISSUE_STATUSES),
+});
+
+export type IssueBrief = z.infer<typeof IssueBriefSchema>;
+
+// Where a project stands, in the lists' order (`ProjectStatus` in
+// packages/core/src/issues/project.rs).
+export const PROJECT_STATUSES = [
+	"backlog",
+	"planned",
+	"in-progress",
+	"completed",
+	"canceled",
+] as const;
+export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
+
+// The project an issue belongs to, named in its answer (`ProjectBrief` in project.rs).
+const ProjectBriefSchema = z.strictObject({
+	id: z.string(),
+	name: z.string(),
+	status: z.enum(PROJECT_STATUSES),
+});
+
+export type ProjectBrief = z.infer<typeof ProjectBriefSchema>;
+
+// A project (`Project` in packages/core/src/issues/project.rs): its name, summary and brief
+// (markdown), where it stands, how urgent it is, who leads it (a user id), its start and target
+// days ("2026-11-02"), and how far its issues are (done of all but the canceled).
+const ProjectSchema = z.strictObject({
+	id: z.string(),
+	name: z.string(),
+	summary: z.string().nullable(),
+	description: z.string().nullable(),
+	status: z.enum(PROJECT_STATUSES),
+	priority: z.enum(ISSUE_PRIORITIES),
+	leadId: z.string().nullable(),
+	startOn: z.string().nullable(),
+	targetOn: z.string().nullable(),
+	issues: z.strictObject({ done: z.int(), total: z.int() }),
+	createdBy: z.string(),
+	createdAt: z.number(),
+	updatedAt: z.number(),
+});
+
+export type Project = z.infer<typeof ProjectSchema>;
+
+const ProjectPageSchema = z.strictObject({
+	projects: z.array(ProjectSchema),
+	next: z.string().nullable(),
+});
+
+// A project to add: planned and no priority unless given others.
+export type NewProject = {
+	name: string;
+	summary: string | null;
+	status: ProjectStatus;
+	priority: IssuePriority;
+	leadId: string | null;
+	startOn: string | null;
+	targetOn: string | null;
+};
+
+// What changes of a project: each part given replaces what it had; null takes off a summary, a
+// description, a lead or a day.
+export type ProjectChange = {
+	name?: string;
+	summary?: string | null;
+	description?: string | null;
+	status?: ProjectStatus;
+	priority?: IssuePriority;
+	leadId?: string | null;
+	startOn?: string | null;
+	targetOn?: string | null;
+};
+
+// An issue (`Issue` in packages/core/src/issues/issue.rs): its number in the org (#42), its
+// title and description (markdown), where it stands, how urgent it is, who has it (a user id),
+// when it is due (a day, "2026-11-02"), its labels, the issue it is a step of, how far its own
+// sub-issues are (done of all but the canceled), and when it started and completed.
+const IssueSchema = z.strictObject({
+	id: z.string(),
+	number: z.int(),
+	title: z.string(),
+	description: z.string().nullable(),
+	status: z.enum(ISSUE_STATUSES),
+	priority: z.enum(ISSUE_PRIORITIES),
+	assigneeId: z.string().nullable(),
+	dueOn: z.string().nullable(),
+	labels: z.array(IssueLabelSchema),
+	parent: IssueBriefSchema.nullable(),
+	project: ProjectBriefSchema.nullable(),
+	ideas: z.array(z.strictObject({ id: z.string(), title: z.string() })),
+	subIssues: z.strictObject({ done: z.int(), total: z.int() }),
+	createdBy: z.string(),
+	startedAt: z.number().nullable(),
+	completedAt: z.number().nullable(),
+	createdAt: z.number(),
+	updatedAt: z.number(),
+});
+
+export type Issue = z.infer<typeof IssueSchema>;
+
+const IssuePageSchema = z.strictObject({
+	issues: z.array(IssueSchema),
+	next: z.string().nullable(),
+});
+
+// A comment, an issue's or an idea's (`IssueComment` in packages/core/src/issues/comment.rs,
+// `IdeaComment` in ideas.rs): its markdown, who wrote it (the only one who edits it), when, and
+// when last edited (past `createdAt` once); the comment opening its thread when it is a reply
+// (`parentId`). What it is on is the subject's own field (`issueId`, `ideaId`).
+const COMMENT = {
+	id: z.string(),
+	parentId: z.string().nullable(),
+	body: z.string(),
+	createdBy: z.string(),
+	createdAt: z.number(),
+	updatedAt: z.number(),
+};
+
+// A comment on an issue as a page of threads holds it, with its replies, oldest first (a reply's
+// always none); one just written, with none yet.
+const ISSUE_COMMENT = { ...COMMENT, issueId: z.string() };
+const IssueReplySchema = z.strictObject({ ...ISSUE_COMMENT, replies: z.array(z.never()) });
+const IssueCommentSchema = z.strictObject({
+	...ISSUE_COMMENT,
+	replies: z.array(IssueReplySchema),
+});
+
+export type IssueComment = z.infer<typeof IssueCommentSchema>;
+
+const IssueCommentPageSchema = z.strictObject({
+	comments: z.array(IssueCommentSchema),
+	next: z.string().nullable(),
+});
+
+// A comment on an idea, the same.
+const IDEA_COMMENT = { ...COMMENT, ideaId: z.string() };
+const IdeaReplySchema = z.strictObject({ ...IDEA_COMMENT, replies: z.array(z.never()) });
+const IdeaCommentSchema = z.strictObject({
+	...IDEA_COMMENT,
+	replies: z.array(IdeaReplySchema),
+});
+
+const IdeaCommentPageSchema = z.strictObject({
+	comments: z.array(IdeaCommentSchema),
+	next: z.string().nullable(),
+});
+
+// Which issues a page keeps (`IssueFilter` in src-tauri/src/remote/issues.rs): of these statuses
+// (any when empty), whose ("me", "none", a user id; anyone's for null), under which issue (its
+// id, or "none" for the top-level ones; anywhere for null), of which project (its id, or "none"
+// for those of none; any for null).
+export type IssueFilter = {
+	statuses: IssueStatus[];
+	priorities: IssuePriority[];
+	assignee: string | null;
+	label: string | null;
+	parent: string | null;
+	project: string | null;
+	search: string | null;
+};
+
+// An issue to add: the backlog and no priority unless given others; a sub-issue of `parentId`;
+// in the project `projectId`.
+export type NewIssue = {
+	title: string;
+	description: string | null;
+	status: IssueStatus;
+	priority: IssuePriority;
+	assigneeId: string | null;
+	dueOn: string | null;
+	labelIds: string[];
+	parentId: string | null;
+	projectId: string | null;
+	ideaIds: string[];
+};
+
+// What changes of an issue: each part given replaces what it had; null takes off a description,
+// an assignee, a due day, a parent or a project.
+export type IssueChange = {
+	title?: string;
+	description?: string | null;
+	status?: IssueStatus;
+	priority?: IssuePriority;
+	assigneeId?: string | null;
+	dueOn?: string | null;
+	labelIds?: string[];
+	parentId?: string | null;
+	projectId?: string | null;
+	// All the ideas it carries out from now on.
+	ideaIds?: string[];
+};
+
 // What an asset is for (`Purpose` in packages/core/src/assets.rs): the org's own, to post; its
 // brand, to follow; or someone else's, to learn from, never posted.
 export const PURPOSES = ["content", "design-system", "reference"] as const;
@@ -656,6 +898,10 @@ export type Purpose = (typeof PURPOSES)[number];
 // What an asset is, by its type.
 export const ASSET_KINDS = ["image", "video", "file"] as const;
 export type AssetKind = (typeof ASSET_KINDS)[number];
+
+// What can hold an asset in the library, so it can't be deleted.
+export const ASSET_USES = ["shipped", "post", "ref"] as const;
+export type AssetUse = (typeof ASSET_USES)[number];
 
 // An image, a video or a file of the org's library (`Asset` in packages/core/src/assets.rs),
 // shown through `assetUrl`. `shippedAt` is when it first went out in a published post.
@@ -672,6 +918,9 @@ const AssetSchema = z.strictObject({
 	source: z.enum(["upload", "url", "ref", "activity"]),
 	sourceUrl: z.string().nullable(),
 	tags: z.array(ContentTagSchema),
+	// What holds it in the library, so it can't be deleted (`Use` in packages/core/src/assets.rs):
+	// shipped in a published post, in a post on Publora, or a ref's file; null when it can be.
+	inUse: z.enum(ASSET_USES).nullable(),
 	createdBy: z.string(),
 	createdAt: z.number(),
 	updatedAt: z.number(),
@@ -1578,6 +1827,19 @@ export const api = {
 	moveIdea: (move: { id: string; groupId: string; index: number }) =>
 		call(IdeaSchema, "move_idea", move),
 	removeIdea: (id: string) => call(z.boolean(), "remove_idea", { id }),
+	// A page of an idea's threads, oldest first, each with its replies, for `usePages`.
+	ideaComments: async (id: string, from: string | null) => {
+		const page = await call(IdeaCommentPageSchema, "idea_comments", { id, from });
+		return { items: page.comments, next: page.next, total: null };
+	},
+	// Opens a thread on an idea, or replies in one (`replyTo`, the comment opening it).
+	commentOnIdea: (comment: { id: string; body: string; replyTo: string | null }) =>
+		call(IdeaCommentSchema, "comment_on_idea", comment),
+	// The member's own comment, only.
+	editIdeaComment: (comment: { id: string; body: string }) =>
+		call(IdeaCommentSchema, "edit_idea_comment", comment),
+	// The member's own comment, or anyone's for an admin; a thread's opener takes its replies.
+	removeIdeaComment: (id: string) => call(z.boolean(), "remove_idea_comment", { id }),
 	ideaGroups: () => call(z.array(IdeaGroupSchema), "idea_groups"),
 	addIdeaGroup: (name: string) => call(IdeaGroupSchema, "add_idea_group", { name }),
 	renameIdeaGroup: (group: { id: string; name: string }) =>
@@ -1589,6 +1851,47 @@ export const api = {
 	renameContentTag: (tag: { id: string; name: string }) =>
 		call(ContentTagSchema, "rename_content_tag", tag),
 	removeContentTag: (id: string) => call(z.boolean(), "remove_content_tag", { id }),
+	// A page of issues in the lists' order (by status, then priority, then newest), for
+	// `usePages`.
+	issues: async (filter: IssueFilter, from: string | null) => {
+		const page = await call(IssuePageSchema, "issues", { filter, from });
+		return { items: page.issues, next: page.next, total: null };
+	},
+	// One issue, by its id or its number ("42").
+	issue: (key: string) => call(IssueSchema, "issue", { key }),
+	addIssue: (issue: NewIssue) => call(IssueSchema, "add_issue", { issue }),
+	updateIssue: (update: { key: string; change: IssueChange }) =>
+		call(IssueSchema, "update_issue", update),
+	removeIssue: (key: string) => call(z.boolean(), "remove_issue", { key }),
+	// A page of the projects of `statuses` (any when empty), by status then name, for `usePages`.
+	projects: async (statuses: ProjectStatus[], from: string | null) => {
+		const page = await call(ProjectPageSchema, "projects", { statuses, from });
+		return { items: page.projects, next: page.next, total: null };
+	},
+	project: (id: string) => call(ProjectSchema, "project", { id }),
+	addProject: (project: NewProject) => call(ProjectSchema, "add_project", { project }),
+	updateProject: (update: { id: string; change: ProjectChange }) =>
+		call(ProjectSchema, "update_project", update),
+	// Its issues stay, belonging to none.
+	removeProject: (id: string) => call(z.boolean(), "remove_project", { id }),
+	// A page of an issue's threads, oldest first, each with its replies, for `usePages`.
+	issueComments: async (key: string, from: string | null) => {
+		const page = await call(IssueCommentPageSchema, "issue_comments", { key, from });
+		return { items: page.comments, next: page.next, total: null };
+	},
+	// Opens a thread, or replies in one (`replyTo`, the comment opening it).
+	commentOnIssue: (comment: { key: string; body: string; replyTo: string | null }) =>
+		call(IssueCommentSchema, "comment_on_issue", comment),
+	// The member's own comment, only.
+	editIssueComment: (comment: { id: string; body: string }) =>
+		call(IssueCommentSchema, "edit_issue_comment", comment),
+	// The member's own comment, or anyone's for an admin.
+	removeIssueComment: (id: string) => call(z.boolean(), "remove_issue_comment", { id }),
+	issueLabels: () => call(z.array(IssueLabelSchema), "issue_labels"),
+	addIssueLabel: (name: string) => call(IssueLabelSchema, "add_issue_label", { name }),
+	renameIssueLabel: (label: { id: string; name: string }) =>
+		call(IssueLabelSchema, "rename_issue_label", label),
+	removeIssueLabel: (id: string) => call(z.boolean(), "remove_issue_label", { id }),
 	// The org's strategy and the member's own (docs/strategy.md), each as last saved; saved whole
 	// from the form (the org's by its admins only), a save of one unchanged keeping no version.
 	strategy: () => call(VersionedStrategySchema, "strategy"),
@@ -1737,6 +2040,9 @@ export const api = {
 	runChecks: (runId: string, from: string | null) =>
 		call(CheckPageSchema, "run_checks", { runId, from }),
 	runNow: () => call(z.null(), "run_now"),
+	// Ends a run now, wherever it runs: one stuck on a computer that slept or quit. Refused for
+	// another member's unless an admin, or one ended already.
+	endRun: (runId: string) => call(RunSchema, "end_run", { runId }),
 	checkForUpdate: () => call(UpdateSchema, "check_for_update"),
 	// Never resolves when it succeeds: the app restarts into the new version.
 	installUpdate: () => call(z.null(), "install_update"),

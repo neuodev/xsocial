@@ -5,11 +5,12 @@ import {
 	safeAsync,
 	type ToReview,
 } from "@xsocial/common";
-import { toast, usePages } from "@xsocial/ui";
+import { type Loaded, type Pages, toast, usePages } from "@xsocial/ui";
 import { useCallback, useEffect, useState } from "react";
 
 import { onEngaged } from "@/messages";
 import { type Blocked, blocked, desktop } from "@/panel/connection";
+import { DESTINATIONS, moved } from "@/panel/review/moves";
 
 // Whether To review can ask the app at all, checked when it opens and on "Try again":
 //
@@ -60,10 +61,10 @@ export type Shelf = "snoozed" | "archived";
 // The To review sub-tab open: one level of importance (null for All), or a shelf (null for none).
 export type Tab = { importance: Importance | null; shelf: Shelf | null };
 
-// What a card's buttons do to its activity, each resolving with why it could not, or null once
-// it did: settle it, taking it off the list; snooze it until tomorrow; wake it, back in To
-// review now; archive it; unarchive it, back in To review now; or delete it for good.
-export type Act = (activityId: string) => Promise<string | null>;
+// What a card's buttons do to its activity: settle it, taking it off the list; snooze it until
+// tomorrow; wake it, back in To review now; archive it; unarchive it, back in To review now; or
+// delete it for good. Each takes the card off the list at once (`useReview`, `act`).
+export type Act = (card: ActivityCard) => void;
 export type Acts = {
 	settle: Act;
 	snooze: Act;
@@ -88,27 +89,36 @@ export function useReview(tab: Tab) {
 		onChange: onChanged,
 		report: toast,
 	});
-	const [counts, recount] = useCounts();
+	const [counts, recount, adjust] = useCounts();
+	// The cards acted on whose list the app has not read back yet, hidden meanwhile.
+	const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
 
-	// Does `action` to an activity, then reads the list and its counts again.
+	// Does `name`'s `action` to a card's activity without making the user wait on the app (a few
+	// round trips to the API, seconds on a slow line): the card leaves the list and the tabs'
+	// counts move at once (moves.ts); then the app is asked, and the list and counts are read
+	// again. Refused or out of reach, the card comes back with that read, and a toast says why.
 	const act = useCallback(
-		(action: (activityId: string) => Promise<ActivityCard>): Act =>
-			async (activityId) => {
-				const answer = await safeAsync(() => action(activityId));
-				reload();
+		(name: keyof Acts, action: (activityId: string) => Promise<ActivityCard>): Act =>
+			async (card) => {
+				const id = card.activity.id;
+				const to = DESTINATIONS[name];
+				setGone((ids) => new Set(ids).add(id));
+				adjust((now) => moved(now, { importance: card.activity.importance, from: tab.shelf, to }));
+				const answer = await safeAsync(() => action(id));
+				if (answer.errored()) toast(answer.error().message);
 				recount();
-				if (answer.errored()) return answer.error().message;
-				return null;
+				await reload();
+				setGone((ids) => without(ids, id));
 			},
-		[reload, recount],
+		[reload, recount, adjust, tab.shelf],
 	);
 	const acts: Acts = {
-		settle: act((id) => desktop().settleActivity(id)),
-		snooze: act((id) => desktop().snoozeActivity(id)),
-		wake: act((id) => desktop().wakeActivity(id)),
-		archive: act((id) => desktop().archiveActivity(id)),
-		unarchive: act((id) => desktop().unarchiveActivity(id)),
-		remove: act((id) => desktop().deleteActivity(id)),
+		settle: act("settle", (id) => desktop().settleActivity(id)),
+		snooze: act("snooze", (id) => desktop().snoozeActivity(id)),
+		wake: act("wake", (id) => desktop().wakeActivity(id)),
+		archive: act("archive", (id) => desktop().archiveActivity(id)),
+		unarchive: act("unarchive", (id) => desktop().unarchiveActivity(id)),
+		remove: act("remove", (id) => desktop().deleteActivity(id)),
 	};
 
 	// Schedules what the user composed for an activity (or sends it, `now`), then reads the list
@@ -123,7 +133,24 @@ export function useReview(tab: Tab) {
 		[reload],
 	);
 
-	return { cards, more, counts, acts, schedule };
+	return { cards: shownOf(cards, gone), more, counts, acts, schedule };
+}
+
+// The list as shown: without the cards acted on that the app has not answered for yet.
+function shownOf(
+	cards: Loaded<Pages<ActivityCard>>,
+	gone: ReadonlySet<string>,
+): Loaded<Pages<ActivityCard>> {
+	if (cards.state !== "ready" || gone.size === 0) return cards;
+	const items = cards.data.items.filter((card) => !gone.has(card.activity.id));
+	return { state: "ready", data: { ...cards.data, items } };
+}
+
+// `ids` without `id`.
+function without(ids: ReadonlySet<string>, id: string): ReadonlySet<string> {
+	const left = new Set(ids);
+	left.delete(id);
+	return left;
 }
 
 // Schedules the engagement composed for an activity, in the queue or at once (`now`); resolves
@@ -177,17 +204,27 @@ function waitingOf(counts: ToReview): number | null {
 }
 
 // How many activities wait for review, in all and at each level: null until the app first
-// answers, and kept as they were when a later read fails (its toast says why).
-function useCounts(): [ToReview | null, () => void] {
+// answers, and kept as they were when a later read fails (its toast says why). `adjust` moves
+// them at once, as a card's act will (moves.ts), until the app's next count says.
+function useCounts(): [ToReview | null, () => void, (change: (now: ToReview) => ToReview) => void] {
 	const [counts, setCounts] = useState<ToReview | null>(null);
 	const recount = useCallback(async () => {
 		const answer = await safeAsync(() => desktop().countToReview());
 		if (answer.errored()) return toast(answer.error().message);
 		setCounts(answer.unwrap());
 	}, []);
+	const adjust = useCallback((change: (now: ToReview) => ToReview) => {
+		setCounts((now) => adjusted(now, change));
+	}, []);
 	useEffect(() => {
 		recount();
 		return onChanged(recount);
 	}, [recount]);
-	return [counts, recount];
+	return [counts, recount, adjust];
+}
+
+// The counts changed by `change`; none while none are known.
+function adjusted(now: ToReview | null, change: (now: ToReview) => ToReview): ToReview | null {
+	if (now === null) return null;
+	return change(now);
 }

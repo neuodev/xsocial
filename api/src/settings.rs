@@ -25,7 +25,8 @@
 //! the agent's questions of GitHub go through it (src/github.rs).
 
 use chrono_tz::Tz;
-use serde::{Deserialize, Deserializer, Serialize};
+use futures_util::future::{try_join3, try_join4};
+use serde::{Deserialize, Serialize};
 use worker::{Request, Response};
 use xsocial_core::github::check_github_token;
 use xsocial_core::limits::PaceNow;
@@ -39,7 +40,7 @@ use xsocial_core::strategy::member::MemberStrategy;
 use crate::Call;
 use crate::cipher::Cipher;
 use crate::events;
-use crate::http::{self, Refusal, sentence};
+use crate::http::{self, Change, Refusal, change, sentence};
 use crate::models::members::Role;
 use crate::models::settings::{MemberSettings, OrgSettings, Secret};
 use crate::models::strategies::Whose;
@@ -51,18 +52,6 @@ const MAX_IMPORTANCE: usize = 1_000;
 
 /// The longest secret, in characters: far more than an Apify token or a Publora key.
 const MAX_SECRET: usize = 500;
-
-/// A setting that may be cleared: absent leaves it, `null` clears it, a value sets it.
-/// `{}` → `None`; `{ "dailyLimit": null }` → `Some(None)`; `{ "dailyLimit": 3 }` → `Some(Some(3))`.
-type Change<T> = Option<Option<T>>;
-
-/// Reads a present field, `null` included, as a change ([`Change`]); serde gives an absent one
-/// its default, `None`.
-fn change<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
-    deserializer: D,
-) -> Result<Change<T>, D::Error> {
-    Option::<T>::deserialize(deserializer).map(Some)
-}
 
 /// `PUT /v1/orgs/<org>/settings`.
 #[derive(Deserialize)]
@@ -390,11 +379,16 @@ pub async fn member(
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
-    let settings = call.db.settings().member(org, &entered.user).await?;
-    let own: MemberStrategy = strategy::current(call, org, Whose::Member(&entered.user))
-        .await?
-        .strategy;
-    let pace = call.db.paces().get(org, &entered.user).await?;
+    // Their settings, their strategy (for its instructions) and their pace, read at once.
+    let (settings, own, pace) = try_join3(
+        async { Ok::<_, Refusal>(call.db.settings().member(org, &entered.user).await?) },
+        async {
+            let current = strategy::current(call, org, Whose::Member(&entered.user)).await?;
+            Ok::<MemberStrategy, Refusal>(current.strategy)
+        },
+        async { Ok::<_, Refusal>(call.db.paces().get(org, &entered.user).await?) },
+    )
+    .await?;
     let view = MemberView {
         instructions: own.instructions,
         settings,
@@ -497,12 +491,20 @@ pub async fn set_member(
 /// "apifyToken": "apify_api_4b…NoP6", "publoraKey": null, "githubToken": "github_pat_1…x9Zq" }`.
 async fn org_view(call: &Call<'_>, org: &str) -> Result<Response, Refusal> {
     let settings = call.db.settings();
+    // The settings and each secret's hint, read at once: one round trip's wait, not four.
+    let (settings, apify_token, publora_key, github_token) = try_join4(
+        settings.org(org),
+        secret_hint(call, org, Secret::ApifyToken),
+        secret_hint(call, org, Secret::PubloraKey),
+        secret_hint(call, org, Secret::GithubToken),
+    )
+    .await?;
     let view = OrgView {
-        settings: settings.org(org).await?,
+        settings,
         secrets: Hints {
-            apify_token: secret_hint(call, org, Secret::ApifyToken).await?,
-            publora_key: secret_hint(call, org, Secret::PubloraKey).await?,
-            github_token: secret_hint(call, org, Secret::GithubToken).await?,
+            apify_token,
+            publora_key,
+            github_token,
         },
     };
     Ok(http::json(200, &view)?)
