@@ -57,6 +57,12 @@ export function removedText(removedAt: number): string {
 	return `Removed from your list on ${date(removedAt)}: no run checks them.`;
 }
 
+// The sentence under Where they stand for an archived lead, out of runs until unarchived:
+// "Archived on Oct 12, 2026, 9:00 AM: no run checks them until you unarchive them."
+export function archivedText(archivedAt: number): string {
+	return `Archived on ${date(archivedAt)}: no run checks them until you unarchive them.`;
+}
+
 // When something last happened, or that it never did: `when` at 1791… → "Oct 20, 2026, 8:00
 // AM"; null → `never`.
 export function when(at: number | null, never: string): string {
