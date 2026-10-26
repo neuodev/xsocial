@@ -1,13 +1,11 @@
-import { Button, EmptyState, IconButton, ModeButton, More, Skeleton } from "@xsocial/ui";
-import { Plus, Rows3, SquareKanban } from "lucide-react";
+import { Button, EmptyState, IconButton, More, Skeleton } from "@xsocial/ui";
+import { ChevronDown, Plus } from "lucide-react";
 import { z } from "zod";
 
-import { api, type Issue, type IssueFilter, type IssueStatus } from "@/api";
+import { api, ISSUE_STATUSES, type Issue, type IssueFilter, type IssueStatus } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
-import { BarActions } from "@/components/frame";
 import { IssuesArt } from "@/components/issues/art";
-import { IssueBoard } from "@/components/issues/board";
-import { type Group, grouped } from "@/components/issues/grouping";
+import { type Group, grouped, toggled } from "@/components/issues/grouping";
 import { STATUS_NAMES, StatusIcon } from "@/components/issues/icons";
 import type { Team } from "@/components/issues/people";
 import { IssueRow } from "@/components/issues/row";
@@ -16,26 +14,25 @@ import type { Loaded } from "@/hooks/command";
 import { type Pages, usePages } from "@/hooks/pages";
 import { useRemembered } from "@/hooks/remembered";
 
-// The issues `filter` keeps as Linear's list (a page of Tasks, a project's issues), in runs of one
+// The issues `filter` keeps as Linear's list (a page of Work, a project's issues), in runs of one
 // status, each under its header, which stays at the top as its run scrolls under it; a page at a
-// time, the next asked for as the end nears. Each header's + makes an issue in its status. With
-// none, `empty` says what goes here.
+// time, the next asked for as the end nears. Each header's + makes an issue in its status; the
+// rest of it folds its run away and back, Linear's, which runs are folded remembered per list
+// (`listKey`). With none, `empty` says what goes here. Linear's spacing: the list set in from the
+// panel's edges, each header a rounded band with a little room under it, each row lit on hover
+// with Linear's small 6px corners (`rounded-sm`).
 //
-//   ◌ Backlog  2                                         +
-//   ▮▮▯  #42  ◌  Draft the hiring post        (j)   Oct 26
-//   ---   #41  ◌  Pick a picture                     Oct 25
-//   ○ Todo  1                                            +
-//   ⚠    #40  ○  Fix the form                  (o)   Oct 24
+//   ▾ ◌ Backlog  2                                       +
+//     ▮▮▯  #42  ◌  Draft the hiring post      (j)   Oct 26
+//     ---   #41  ◌  Pick a picture                   Oct 25
+//   ▸ ○ Todo  1                                          +      ← folded
+//   ▾ ◔ In Progress  1                                   +
+//     ⚠    #40  ◔  Fix the form                (o)   Oct 24
 //
 // A header counts the run's issues loaded so far.
-//
-// Or, Linear's board (board.tsx): a column per status, cards dragged between them. Which one shows
-// is switched at the bar's right (≡ ▦) and remembered per kind of list (`viewKey`: "mine",
-// "project"), as Linear remembers each view's layout.
 export function IssueList({
 	filter,
 	listKey,
-	viewKey,
 	empty,
 	team,
 	today,
@@ -45,8 +42,6 @@ export function IssueList({
 	filter: IssueFilter;
 	// Names the list, so a new one loads afresh: "mine", "project:<id>".
 	listKey: string;
-	// Names the kind of list its view is remembered for: "mine", "project".
-	viewKey: string;
 	empty: Empty;
 	team: Team;
 	today: Date;
@@ -54,65 +49,48 @@ export function IssueList({
 	// Makes an issue: in this status, or the list's own when null.
 	onNew: (status: IssueStatus | null) => void;
 }) {
-	const [view, setView] = useRemembered(`issues-view:${viewKey}`, ViewSchema, "list");
+	const [folded, setFolded] = useRemembered(`issues-folded:${listKey}`, FoldedSchema, []);
 	const [issues, more] = usePages(
 		(from) => api.issues(filter, from),
 		listKey,
 		(issue) => issue.id,
 	);
 	return (
-		<>
-			<BarActions>
-				<ModeButton
-					label="List"
-					active={view === "list"}
-					icon={<Rows3 aria-hidden="true" />}
-					onClick={() => setView("list")}
-				/>
-				<ModeButton
-					label="Board"
-					active={view === "board"}
-					icon={<SquareKanban aria-hidden="true" />}
-					onClick={() => setView("board")}
-				/>
-			</BarActions>
-			<Shown
-				view={view}
-				issues={issues}
-				statuses={filter.statuses}
-				empty={empty}
-				team={team}
-				today={today}
-				onOpen={onOpen}
-				onNew={onNew}
-				onMore={more}
-			/>
-		</>
+		<Shown
+			issues={issues}
+			empty={empty}
+			team={team}
+			today={today}
+			folded={folded}
+			onFold={(status) => setFolded(toggled(folded, status))}
+			onOpen={onOpen}
+			onNew={onNew}
+			onMore={more}
+		/>
 	);
 }
 
-// The two views of a list.
-const ViewSchema = z.enum(["list", "board"]);
-type View = z.infer<typeof ViewSchema>;
+// The statuses whose runs a list has folded away.
+const FoldedSchema = z.array(z.enum(ISSUE_STATUSES));
 
-// The list's issues as its view shows them: loading, failed, empty, or as a list or a board.
+// The list's issues: loading, failed, empty, or in their runs.
 function Shown({
-	view,
 	issues,
-	statuses,
 	empty,
 	team,
 	today,
+	folded,
+	onFold,
 	onOpen,
 	onNew,
 	onMore,
 }: {
-	view: View;
 	issues: Loaded<Pages<Issue>>;
-	statuses: IssueStatus[];
 	empty: Empty;
 	team: Team;
 	today: Date;
+	folded: IssueStatus[];
+	onFold: (status: IssueStatus) => void;
 	onOpen: (id: string) => void;
 	onNew: (status: IssueStatus | null) => void;
 	onMore: (from: string) => void;
@@ -125,29 +103,16 @@ function Shown({
 			<RowSkeleton />
 		</More>
 	);
-	if (view === "board") {
-		return (
-			<div className="flex flex-col pb-6">
-				<IssueBoard
-					issues={issues.data.items}
-					statuses={statuses}
-					team={team}
-					today={today}
-					onOpen={onOpen}
-					onNew={onNew}
-				/>
-				{next}
-			</div>
-		);
-	}
 	return (
-		<div className="flex flex-col pb-6">
+		<div className="flex flex-col gap-1 px-2 pt-2 pb-6">
 			{grouped(issues.data.items).map((group) => (
 				<StatusGroup
 					key={group.status}
 					group={group}
 					team={team}
 					today={today}
+					folded={folded.includes(group.status)}
+					onFold={() => onFold(group.status)}
 					onOpen={onOpen}
 					onNew={onNew}
 				/>
@@ -157,48 +122,89 @@ function Shown({
 	);
 }
 
+// A run of one status: its header, Linear's (the caret, its circle, its name and how many,
+// folding the run when pressed; "+" at its end), then its rows unless folded.
 function StatusGroup({
 	group,
 	team,
 	today,
+	folded,
+	onFold,
 	onOpen,
 	onNew,
 }: {
 	group: Group;
 	team: Team;
 	today: Date;
+	folded: boolean;
+	onFold: () => void;
 	onOpen: (id: string) => void;
 	onNew: (status: IssueStatus) => void;
 }) {
 	const name = STATUS_NAMES[group.status];
 	return (
-		<section aria-label={name}>
-			<header className="sticky top-0 z-20 flex h-9 items-center gap-2 bg-hairline-soft ps-4 pe-2">
-				<StatusIcon status={group.status} />
-				<h2 className="text-label-sm text-ink">{name}</h2>
-				<span className="text-body-sm text-mute tabular-nums">{group.issues.length}</span>
-				<span className="ms-auto">
-					<IconButton
-						label={`New issue in ${name}`}
-						size="sm"
-						icon={<Plus aria-hidden="true" className="size-4" />}
-						onClick={() => onNew(group.status)}
+		<section aria-label={name} className="flex flex-col gap-1">
+			<header className="sticky top-0 z-20 flex h-9 items-center gap-2 rounded-sm bg-hairline-soft ps-2 pe-2">
+				<button
+					type="button"
+					aria-expanded={!folded}
+					onClick={onFold}
+					className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 text-start"
+				>
+					<ChevronDown
+						aria-hidden="true"
+						className={`size-3.5 shrink-0 text-mute transition-transform ${caretOf(folded)}`}
 					/>
-				</span>
+					<StatusIcon status={group.status} />
+					<h2 className="text-label-sm text-ink">{name}</h2>
+					<span className="text-body-sm text-mute tabular-nums">{group.issues.length}</span>
+				</button>
+				<IconButton
+					label={`New issue in ${name}`}
+					size="sm"
+					icon={<Plus aria-hidden="true" className="size-4" />}
+					onClick={() => onNew(group.status)}
+				/>
 			</header>
-			<ul>
-				{group.issues.map((issue: Issue) => (
-					<IssueRow key={issue.id} issue={issue} team={team} today={today} onOpen={onOpen} />
-				))}
-			</ul>
+			<Rows issues={group.issues} folded={folded} team={team} today={today} onOpen={onOpen} />
 		</section>
+	);
+}
+
+// The caret's turn: down while the run shows, pointing right while it is folded.
+function caretOf(folded: boolean): string {
+	if (folded) return "-rotate-90";
+	return "";
+}
+
+// A run's rows; nothing while it is folded.
+function Rows({
+	issues,
+	folded,
+	team,
+	today,
+	onOpen,
+}: {
+	issues: Issue[];
+	folded: boolean;
+	team: Team;
+	today: Date;
+	onOpen: (id: string) => void;
+}) {
+	if (folded) return null;
+	return (
+		<ul className="flex flex-col gap-px">
+			{issues.map((issue) => (
+				<IssueRow key={issue.id} issue={issue} team={team} today={today} onOpen={onOpen} />
+			))}
+		</ul>
 	);
 }
 
 // What a list with no issue says.
 export type Empty = { title: string; text: string };
 
-// What each page of Tasks with no issue says.
+// What each page of Work with no issue says.
 export const EMPTY: Record<IssuePage, Empty> = {
 	mine: {
 		title: "No issues assigned to you",
@@ -237,9 +243,9 @@ function NoIssues({ empty, onNew }: { empty: Empty; onNew: () => void }) {
 // A list's shape while it loads: a header and a few rows.
 function ListSkeleton() {
 	return (
-		<div className="flex flex-col">
+		<div className="flex flex-col gap-1 px-2 pt-2">
 			<span className="sr-only">Loading the issues</span>
-			<div className="flex h-9 items-center gap-2 bg-hairline-soft px-4">
+			<div className="flex h-9 items-center gap-2 rounded-sm bg-hairline-soft px-3">
 				<Skeleton className="h-3.5 w-24" />
 			</div>
 			<RowSkeleton />
@@ -253,7 +259,7 @@ function ListSkeleton() {
 // A row's shape: its marks, a title, and at the end who has it and when.
 function RowSkeleton() {
 	return (
-		<div className="flex h-9 items-center gap-3 px-4">
+		<div className="flex h-9 items-center gap-3 px-3">
 			<Skeleton className="size-3.5" />
 			<Skeleton className="h-3.5 w-8" />
 			<Skeleton className="size-3.5" />

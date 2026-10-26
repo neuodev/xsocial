@@ -4,8 +4,8 @@ import { type AccountStanding, api, type Member } from "@/api";
 import type { Team } from "@/components/issues/people";
 import { type Loaded, useCommand } from "@/hooks/command";
 
-// What every issue's row, peek and dialog picks from (people.ts, `Team`): the org's members and
-// labels and who is asking, loaded once by a screen and reloaded as they change. Tasks loads it
+// What every issue's row, page and dialog picks from (people.ts, `Team`): the org's members and
+// labels and who is asking, loaded once by a screen and reloaded as they change. Work loads it
 // from the account it is given (`useTeam`); Content's Ideas board, which shows who is on its
 // ideas' issues, loads the account too (`useOwnTeam`) and hands the team down (`TeamContext`).
 

@@ -10,9 +10,11 @@ export type Choice = { value: string; label: string; icon?: ReactNode };
 // How its trigger looks:
 //
 //   chip   (◔ In progress)    a hairline pill holding the icon and the name, in a row of
-//                              properties (an issue's peek, the new issue's dialog)
+//                              properties (the new issue's dialog, a project's page)
 //   bare   ◔                  the icon alone, in a list's row, where the row says the rest
-export type PropertyLook = "chip" | "bare";
+//   row    ◔ In progress      the icon and the name across its column, a wash on hover, in a
+//                              page's properties sidebar (an issue's page), Linear's
+export type PropertyLook = "chip" | "bare" | "row";
 
 type Shared = {
 	choices: readonly Choice[];
@@ -147,12 +149,13 @@ function Menu({
 }
 
 const trigger = cva(
-	"inline-flex shrink-0 cursor-pointer items-center rounded-full transition-colors hover:bg-hairline-soft focus-visible:outline-2 focus-visible:outline-link data-popup-open:bg-hairline-soft",
+	"inline-flex shrink-0 cursor-pointer items-center transition-colors hover:bg-hairline-soft focus-visible:outline-2 focus-visible:outline-link data-popup-open:bg-hairline-soft",
 	{
 		variants: {
 			look: {
-				chip: "h-7 max-w-56 gap-1.5 border border-hairline bg-canvas-elevated px-2.5 text-body-sm text-ink",
-				bare: "size-7 justify-center text-body",
+				chip: "h-7 max-w-56 gap-1.5 rounded-full border border-hairline bg-canvas-elevated px-2.5 text-body-sm text-ink",
+				bare: "size-7 justify-center rounded-full text-body",
+				row: "h-8 w-full min-w-0 gap-2 rounded-sm px-2 text-start text-body-sm text-ink",
 			},
 		},
 	},

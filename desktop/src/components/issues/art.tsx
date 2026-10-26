@@ -1,4 +1,4 @@
-// Tasks' empty state's art: three issue rows on a card, each a status circle and its title's line,
+// Work's empty state's art: three issue rows on a card, each a status circle and its title's line,
 // the top one done, the next under way, the last not started, as a list of work reads. Drawn in
 // the panel's own colours (DESIGN.md's tokens, never hex), so it reads in light and dark alike,
 // as the drafts' art (components/content/drafts/art.tsx):

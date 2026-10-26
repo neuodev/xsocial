@@ -43,8 +43,8 @@ describe("where a card opens", () => {
 });
 
 describe("whereShown", () => {
-	it("opens an issue on Tasks' All issues, a lead on Leads, the rest in Content", () => {
-		expect(whereShown("all")).toEqual({ screen: "tasks", page: "all" });
+	it("opens an issue on Work's All issues, a lead on Leads, the rest in Content", () => {
+		expect(whereShown("all")).toEqual({ screen: "work", page: "all" });
 		expect(whereShown("leads")).toEqual({ screen: "leads", page: null });
 		expect(whereShown("drafts")).toEqual({ screen: "content", page: "drafts" });
 	});

@@ -30,7 +30,7 @@ export const FrameContext = createContext<Frame>({
 	name: () => undefined,
 });
 
-// The panel, for any component on a screen, however deep: an idea's side peek, the leads list
+// The panel, for any component on a screen, however deep: a ref's side peek, the leads list
 // coming back to where it was scrolled.
 export function useFrame(): Frame {
 	return useContext(FrameContext);

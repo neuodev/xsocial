@@ -60,7 +60,7 @@ import {
 	TAB_LABELS,
 	TABS,
 	type Tab,
-	type TaskPage,
+	type WorkPage,
 } from "@/components/navigation";
 import { OrgSwitcher } from "@/components/org/switcher";
 import type { Loaded } from "@/hooks/command";
@@ -77,7 +77,7 @@ const TAB_ICONS: Record<Exclude<Tab, "agent">, LucideIcon> = {
 	schedules: CalendarClock,
 	leads: Users,
 	content: SquarePen,
-	tasks: ListChecks,
+	work: ListChecks,
 	runs: History,
 	analytics: ChartNoAxesColumn,
 	settings: Settings,
@@ -99,7 +99,7 @@ const TAB_ICONS: Record<Exclude<Tab, "agent">, LucideIcon> = {
 //   ▢ Schedules       1
 //   ▢ Leads          12
 //   ▢ Content
-//   ▢ Tasks
+//   ▢ Work
 //   ▢ Runs
 //   ▢ Analytics
 //   ▢ Settings
@@ -249,7 +249,7 @@ type PageGlyph = ComponentType<{ className?: string }>;
 
 // The icon of each page, beside its name under its screen.
 const PAGE_ICONS: Record<
-	ActivityPage | SchedulePage | ContentPage | TaskPage | SettingsPage,
+	ActivityPage | SchedulePage | ContentPage | WorkPage | SettingsPage,
 	PageGlyph
 > = {
 	review: ListTodo,

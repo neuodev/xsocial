@@ -21,7 +21,7 @@ import { type Detail, FrameContext, useFrame } from "@/hooks/frame";
 // grey. With something open, the steps before it go back to the screen when pressed ("Leads"
 // back to the list), lit on hover. A screen may put a control right after the path (`BarLead`),
 // pulled 10px back so it follows the path at the path's own 6px (the bar's 16px gap less 10px).
-// What opens over the screen (an idea's side peek) opens in it
+// What opens over the screen (a ref's side peek) opens in it
 // (`useFrame`), clipped to its rounded edges. The screen's scroller is keyed by `screen`, so
 // each screen and page opens at its top.
 export function Frame({
@@ -145,6 +145,15 @@ function Crumb({
 	);
 }
 
+// Every step but the last keeps its whole name; the last, what is open (a long issue title), is
+// what an ellipsis cuts short when the path is wider than the bar:
+//
+//   Work › Active › #16 Record a voice note for "The found…
+function kept(last: boolean): string {
+	if (last) return "";
+	return "shrink-0";
+}
+
 function Step({
 	name,
 	last,
@@ -160,7 +169,7 @@ function Step({
 				type="button"
 				dir="auto"
 				onClick={onBack}
-				className="cursor-pointer truncate rounded-sm text-label-sm text-mute transition-colors select-none hover:text-ink"
+				className={`cursor-pointer truncate rounded-sm text-label-sm text-mute transition-colors select-none hover:text-ink ${kept(last)}`}
 			>
 				{name}
 			</button>
@@ -170,7 +179,7 @@ function Step({
 		<span
 			dir="auto"
 			aria-current={last ? "page" : undefined}
-			className={`truncate text-label-sm select-none ${last ? "text-ink" : "text-mute"}`}
+			className={`truncate text-label-sm select-none ${last ? "text-ink" : "text-mute"} ${kept(last)}`}
 		>
 			{name}
 		</span>

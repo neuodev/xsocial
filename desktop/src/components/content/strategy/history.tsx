@@ -218,7 +218,7 @@ function VersionRow<T>({
 	const by = nameOf(version.savedBy);
 	return (
 		<li className="group flex h-10 items-center gap-3 px-6 transition-colors focus-within:bg-hairline-soft hover:bg-hairline-soft">
-			<Avatar label={by} url={null} size="sm" />
+			<Avatar label={by} url={null} size="sm" tint={version.savedBy} />
 			<span className="shrink-0 text-label-sm text-ink tabular-nums">Version {version.number}</span>
 			<span className="min-w-0 flex-1 truncate text-body-sm text-mute">
 				{by} · {ago(version.savedAt, Date.now())}

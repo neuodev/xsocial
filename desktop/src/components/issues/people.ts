@@ -1,6 +1,6 @@
 import type { IssueLabel, Member } from "@/api";
 
-// What every issue's row, peek and dialog picks from: the org's members and labels, and the
+// What every issue's row, page and dialog picks from: the org's members and labels, and the
 // member asking (null while unknown), loaded once by the screen (issues.tsx).
 export type Team = { members: Member[]; labels: IssueLabel[]; me: string | null };
 

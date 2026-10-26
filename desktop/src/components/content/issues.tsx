@@ -6,41 +6,35 @@ import { summary } from "@/components/content/board";
 import { OPEN_STATUSES } from "@/components/issues/grouping";
 import { StatusIcon } from "@/components/issues/icons";
 import { memberOf, nameOf } from "@/components/issues/people";
-import { Initial } from "@/components/issues/pickers";
+import { Card } from "@/components/issues/sidebar";
 import { useTeamContext } from "@/components/issues/team";
+import { MemberAvatar } from "@/components/org/avatar";
 import { useCommand } from "@/hooks/command";
 import { request } from "@/showing";
 import { toast } from "@/toasts";
 
 // The issues that carry an idea out (docs/issues.md, §5.2), as Content shows them: on the idea's
-// card, who is on it and how far (`IssueBadges`); in its peek, each opening in Tasks, with ways to
-// make one from the idea, link one, or unlink one (`IdeaIssues`). An issue opens in its peek on
-// Tasks › All issues (showing.ts).
+// card, who is on it and how far (`IssueBadges`); on its page, each opening in Work, with ways to
+// make one from the idea, link one, or unlink one (`IdeaIssues`). An issue opens on its page,
+// from Work › All issues (showing.ts).
 
 // The longest title an issue takes, as the API allows.
 const MAX_TITLE = 255;
 
-// An idea card's issues, at its foot: each one's status and number, and who has it.
+// An idea card's issues, in its footer's row beside its tags: each one's status and number as a
+// pill shaped as a tag's, and who has it right after it. Laid out by the row it is put in.
 //
-//   (◔ #42 j) (○ #43)
+//   (◔ #42) j  (○ #43)  (Hiring)                  Oct 20
 export function IssueBadges({ issues }: { issues: LinkedIssue[] }) {
-	if (issues.length === 0) return null;
-	return (
-		<div className="flex flex-wrap gap-1">
-			{issues.map((issue) => (
-				<Badge key={issue.id} issue={issue} />
-			))}
-		</div>
-	);
+	return issues.map((issue) => <Badge key={issue.id} issue={issue} />);
 }
 
 function Badge({ issue }: { issue: LinkedIssue }) {
 	return (
-		<span
-			title={`#${issue.number} ${issue.title}`}
-			className="flex h-6 items-center gap-1 rounded-full border border-hairline px-1.5 text-body-sm text-body tabular-nums"
-		>
-			<StatusIcon status={issue.status} />#{issue.number}
+		<span title={`#${issue.number} ${issue.title}`} className="flex items-center gap-1">
+			<span className="flex items-center gap-1 rounded-full bg-hairline py-0.5 ps-1.5 pe-2 text-eyebrow text-body tabular-nums">
+				<StatusIcon status={issue.status} />#{issue.number}
+			</span>
 			<Who assigneeId={issue.assigneeId} />
 		</span>
 	);
@@ -52,29 +46,43 @@ function Who({ assigneeId }: { assigneeId: string | null }) {
 	if (team === null) return null;
 	const member = memberOf(team.members, assigneeId);
 	if (member === null) return null;
-	return <Initial email={member.email} />;
+	return <MemberAvatar member={member} size="xs" />;
 }
 
-// An idea's issues in its peek, Linear's linked issues: each a row opening it in Tasks, with
-// unlink on hover; "+ Create issue" makes one from the idea's first line, linked to it; "Link
-// issue" picks one of the org's open issues.
+// An idea's issues, a card of its page's sidebar (components/issues/sidebar.tsx), Linear's linked
+// issues: each a row opening it in Work, who has it at its end, unlink on hover; "+" makes one
+// from the idea's first line, linked to it; the link picks one of the org's open issues.
 //
-//   Issues                                 (+ Create issue) (🔗 Link issue)
-//   ◔ #42 Draft the hiring post          (j) jane                     ×
+//   ┌ Issues ────────────────────────── (+) (🔗) ┐
+//   │ ◔ #42 Draft the hiring post        (j)  × │
+//   └────────────────────────────────────────────┘
 export function IdeaIssues({ idea }: { idea: Idea }) {
 	return (
-		<section aria-label="Issues" className="flex flex-col gap-1.5">
-			<header className="flex h-7 items-center gap-1.5">
-				<h3 className="me-auto text-label-sm text-mute">Issues</h3>
-				<CreateIssue idea={idea} />
-				<LinkIssue idea={idea} />
-			</header>
-			<ul className="flex flex-col">
-				{idea.issues.map((issue) => (
-					<IssueLine key={issue.id} issue={issue} idea={idea.id} />
-				))}
-			</ul>
-		</section>
+		<Card
+			title="Issues"
+			actions={
+				<>
+					<CreateIssue idea={idea} />
+					<LinkIssue idea={idea} />
+				</>
+			}
+		>
+			<IssueLines idea={idea} />
+		</Card>
+	);
+}
+
+// The issues' rows; a line saying so for none.
+function IssueLines({ idea }: { idea: Idea }) {
+	if (idea.issues.length === 0) {
+		return <p className="px-2 pb-1 text-body-sm text-mute">No issue carries it out yet.</p>;
+	}
+	return (
+		<ul className="flex flex-col">
+			{idea.issues.map((issue) => (
+				<IssueLine key={issue.id} issue={issue} idea={idea.id} />
+			))}
+		</ul>
 	);
 }
 
@@ -82,15 +90,16 @@ function IssueLine({ issue, idea }: { issue: LinkedIssue; idea: string }) {
 	const team = useTeamContext();
 	const member = team === null ? null : memberOf(team.members, issue.assigneeId);
 	return (
-		<li className="group/issue flex h-8 items-center gap-2 rounded-sm px-1 hover:bg-hairline-soft">
+		<li className="group/issue flex h-8 items-center gap-2 rounded-sm px-2 hover:bg-hairline-soft">
 			<button
 				type="button"
+				title={`#${issue.number} ${issue.title}`}
 				onClick={() => request({ kind: "issue", id: issue.id, page: "all" })}
 				className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-start"
 			>
 				<StatusIcon status={issue.status} />
 				<span className="shrink-0 text-body-sm text-mute tabular-nums">#{issue.number}</span>
-				<span dir="auto" className="truncate text-body-md text-ink">
+				<span dir="auto" className="truncate text-body-sm text-ink">
 					{issue.title}
 				</span>
 			</button>
@@ -107,18 +116,18 @@ function IssueLine({ issue, idea }: { issue: LinkedIssue; idea: string }) {
 	);
 }
 
+// Who has it, their disc, named on hover; nothing for no one.
 function Assignee({ member }: { member: Member | null }) {
 	if (member === null) return null;
 	return (
-		<span className="flex shrink-0 items-center gap-1.5 text-body-sm text-body">
-			<Initial email={member.email} />
-			{nameOf(member.email)}
+		<span title={nameOf(member.email)} className="flex shrink-0">
+			<MemberAvatar member={member} size="xs" />
 		</span>
 	);
 }
 
 // Makes an issue from the idea, its title the idea's first line, linked to it, ready to do; said
-// in a toast ("#42 created"), the idea's peek showing it as the board reloads.
+// in a toast ("#42 created"), the idea's page showing it as it reloads.
 function CreateIssue({ idea }: { idea: Idea }) {
 	async function create() {
 		const title = summary(idea.body).slice(0, MAX_TITLE);

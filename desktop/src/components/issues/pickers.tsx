@@ -30,13 +30,21 @@ import {
 	StatusIcon,
 } from "@/components/issues/icons";
 import { memberOf, nameOf, ordered } from "@/components/issues/people";
+import { MemberAvatar } from "@/components/org/avatar";
 import { useCommand } from "@/hooks/command";
 
-// An issue's properties, each picked from its Linear menu (@xsocial/ui's `Property`): in the
-// issue's peek and the new issue's dialog as chips naming what is picked, in a list's row as the
-// icon alone (`bare`). Each hands back what is picked; the caller saves it.
+// An issue's properties, each picked from its Linear menu (@xsocial/ui's `Property`): in the new
+// issue's dialog as chips naming what is picked, in an issue's page as its sidebar's rows (`row`),
+// in a list's row as the icon alone (`bare`). Each hands back what is picked; the caller saves it.
 //
 //   (◔ In Progress) (▮▮▯ High) (j jane) (🏷 Bug, Design) (🗓 Nov 2)
+
+// What a property with nothing set says, in grey: its name on a chip ("Labels", "Lead"); "Add …"
+// on a sidebar's row, where its name is already beside it ("Lead   Add lead").
+function emptyOf(look: PropertyLook, name: string): string {
+	if (look === "row") return `Add ${name.toLowerCase()}`;
+	return name;
+}
 
 // What stands for "no one" and "no day" among the choices, apart from any member's id (a UUID)
 // and any day ("2026-11-02").
@@ -145,7 +153,7 @@ export function AssigneePicker({
 		...ordered(members, me).map((member) => ({
 			value: member.userId,
 			label: nameOf(member.email),
-			icon: <Initial email={member.email} />,
+			icon: <MemberAvatar member={member} size="xs" />,
 		})),
 	];
 	return (
@@ -156,7 +164,7 @@ export function AssigneePicker({
 			choices={choices}
 			value={assignee === null ? NOBODY : assignee.userId}
 			onChange={(value) => onChange(value === NOBODY ? null : value)}
-			trigger={<Who look={look} assignee={assignee} empty={words.label} />}
+			trigger={<Who look={look} assignee={assignee} empty={emptyOf(look, words.label)} />}
 		/>
 	);
 }
@@ -166,10 +174,12 @@ export function LabelsPicker({
 	has,
 	labels,
 	onChange,
+	look = "chip",
 }: {
 	has: IssueLabel[];
 	labels: IssueLabel[];
 	onChange: (labelIds: string[]) => void;
+	look?: PropertyLook;
 }) {
 	const chosen = has.map((label) => label.id);
 	const choices: Choice[] = labels.map((label) => ({
@@ -188,12 +198,12 @@ export function LabelsPicker({
 		<PropertySet
 			aria-label="Labels"
 			placeholder="Add labels…"
-			look="chip"
+			look={look}
 			choices={choices}
 			values={chosen}
 			onChange={onChange}
 			create={create}
-			trigger={<LabelsNamed has={has} />}
+			trigger={<LabelsNamed has={has} empty={emptyOf(look, "Labels")} />}
 		/>
 	);
 }
@@ -203,12 +213,16 @@ export function DuePicker({
 	dueOn,
 	onChange,
 	today,
+	look = "chip",
 }: {
 	dueOn: string | null;
 	onChange: (dueOn: string | null) => void;
 	today: Date;
+	look?: PropertyLook;
 }) {
-	return <DayPicker day={dueOn} onChange={onChange} today={today} what={DAYS.due} lateful />;
+	return (
+		<DayPicker day={dueOn} onChange={onChange} today={today} what={DAYS.due} look={look} lateful />
+	);
 }
 
 // The days a picker picks, by the words its menu says: an issue's due day, a project's start and
@@ -229,12 +243,14 @@ export function DayPicker({
 	today,
 	what,
 	lateful = false,
+	look = "chip",
 }: {
 	day: string | null;
 	onChange: (day: string | null) => void;
 	today: Date;
 	what: Day;
 	lateful?: boolean;
+	look?: PropertyLook;
 }) {
 	const presets: Choice[] = duePresets(today).map((preset) => ({
 		value: preset.day,
@@ -250,11 +266,13 @@ export function DayPicker({
 		<Property
 			aria-label={what.label}
 			placeholder={what.placeholder}
-			look="chip"
+			look={look}
 			choices={choices}
 			value={day === null ? NEVER : day}
 			onChange={(value) => onChange(value === NEVER ? null : value)}
-			trigger={<Dated day={day} today={today} empty={what.label} lateful={lateful} />}
+			trigger={
+				<Dated day={day} today={today} empty={emptyOf(look, what.label)} lateful={lateful} />
+			}
 		/>
 	);
 }
@@ -266,10 +284,12 @@ export function ProjectPicker({
 	projectId,
 	known,
 	onChange,
+	look = "chip",
 }: {
 	projectId: string | null;
 	known: ProjectBrief | null;
 	onChange: (projectId: string | null) => void;
+	look?: PropertyLook;
 }) {
 	const [projects] = useCommand(() => api.projects([], null), "projects");
 	const listed = projects.state === "ready" ? projects.data.items : [];
@@ -287,11 +307,11 @@ export function ProjectPicker({
 		<Property
 			aria-label="Project"
 			placeholder="Add to project…"
-			look="chip"
+			look={look}
 			choices={choices}
 			value={project === null ? NO_PROJECT : project.id}
 			onChange={(value) => onChange(value === NO_PROJECT ? null : value)}
-			trigger={<ProjectNamed project={project} />}
+			trigger={<ProjectNamed project={project} empty={emptyOf(look, "Project")} />}
 		/>
 	);
 }
@@ -320,14 +340,14 @@ function ownProject(listed: Project[], project: ProjectBrief | null): Choice[] {
 	return [{ value: project.id, label: project.name, icon }];
 }
 
-// The project chip: its name, or "Project" in grey while it has none.
-function ProjectNamed({ project }: { project: ProjectBrief | null }) {
+// The project chip: its name, or what it says while it has none (`empty`, "Project") in grey.
+function ProjectNamed({ project, empty }: { project: ProjectBrief | null; empty: string }) {
 	const icon = <Box className="size-3.5 shrink-0 text-body" aria-hidden="true" />;
 	if (project === null) {
 		return (
 			<>
 				{icon}
-				<span className="text-mute">Project</span>
+				<span className="text-mute">{empty}</span>
 			</>
 		);
 	}
@@ -343,9 +363,11 @@ function ProjectNamed({ project }: { project: ProjectBrief | null }) {
 export function ProjectStatusPicker({
 	status,
 	onChange,
+	look = "chip",
 }: {
 	status: ProjectStatus;
 	onChange: (status: ProjectStatus) => void;
+	look?: PropertyLook;
 }) {
 	const choices: Choice[] = PROJECT_STATUSES.map((each) => ({
 		value: each,
@@ -356,7 +378,7 @@ export function ProjectStatusPicker({
 		<Property
 			aria-label="Status"
 			placeholder="Change status…"
-			look="chip"
+			look={look}
 			choices={choices}
 			value={status}
 			onChange={(value) => {
@@ -365,7 +387,7 @@ export function ProjectStatusPicker({
 			}}
 			trigger={
 				<Named
-					look="chip"
+					look={look}
 					icon={<ProjectStatusIcon status={status} />}
 					name={PROJECT_STATUS_NAMES[status]}
 				/>
@@ -379,9 +401,11 @@ export function ProjectStatusPicker({
 export function IdeasPicker({
 	has,
 	onChange,
+	look = "chip",
 }: {
 	has: IdeaTitle[];
 	onChange: (ideaIds: string[]) => void;
+	look?: PropertyLook;
 }) {
 	const [ideas] = useCommand(() => api.ideas(EVERY_IDEA, null), "ideas-to-link");
 	const listed = ideas.state === "ready" ? ideas.data.items : [];
@@ -395,11 +419,11 @@ export function IdeasPicker({
 		<PropertySet
 			aria-label="Ideas"
 			placeholder="Link ideas…"
-			look="chip"
+			look={look}
 			choices={choices}
 			values={has.map((idea) => idea.id)}
 			onChange={onChange}
-			trigger={<IdeasNamed count={has.length} />}
+			trigger={<IdeasNamed count={has.length} empty={emptyOf(look, "Ideas")} />}
 		/>
 	);
 }
@@ -410,14 +434,14 @@ type IdeaTitle = { id: string; title: string };
 // Every idea on the board, in its order.
 const EVERY_IDEA = { group: null, tag: null, search: null };
 
-// The ideas chip: how many it carries out, or "Ideas" in grey while none.
-function IdeasNamed({ count }: { count: number }) {
+// The ideas chip: how many it carries out, or what it says while none (`empty`, "Ideas") in grey.
+function IdeasNamed({ count, empty }: { count: number; empty: string }) {
 	const icon = <Lightbulb className="size-3.5 shrink-0 text-body" aria-hidden="true" />;
 	if (count === 0) {
 		return (
 			<>
 				{icon}
-				<span className="text-mute">Ideas</span>
+				<span className="text-mute">{empty}</span>
 			</>
 		);
 	}
@@ -437,9 +461,11 @@ function IdeasNamed({ count }: { count: number }) {
 export function ParentPicker({
 	issue,
 	onChange,
+	look = "chip",
 }: {
 	issue: Issue;
 	onChange: (parentId: string | null) => void;
+	look?: PropertyLook;
 }) {
 	const [open] = useCommand(() => api.issues(OPEN_ISSUES, null), "open-issues");
 	const candidates = open.state === "ready" ? open.data.items : [];
@@ -457,11 +483,11 @@ export function ParentPicker({
 		<Property
 			aria-label="Parent issue"
 			placeholder="Set parent issue…"
-			look="chip"
+			look={look}
 			choices={choices}
 			value={issue.parent === null ? TOP : issue.parent.id}
 			onChange={(value) => onChange(value === TOP ? null : value)}
-			trigger={<ParentNamed parent={issue.parent} />}
+			trigger={<ParentNamed parent={issue.parent} empty={emptyOf(look, "Parent")} />}
 		/>
 	);
 }
@@ -479,14 +505,14 @@ function ownParent(listed: Issue[], parent: IssueBrief | null): Choice[] {
 	return [{ value: parent.id, label: `#${parent.number} ${parent.title}`, icon }];
 }
 
-// The parent chip: its number, or "Parent" in grey while it has none.
-function ParentNamed({ parent }: { parent: IssueBrief | null }) {
+// The parent chip: its number, or what it says while it has none (`empty`, "Parent") in grey.
+function ParentNamed({ parent, empty }: { parent: IssueBrief | null; empty: string }) {
 	const icon = <ListTree className="size-3.5 shrink-0 text-body" aria-hidden="true" />;
 	if (parent === null) {
 		return (
 			<>
 				{icon}
-				<span className="text-mute">Parent</span>
+				<span className="text-mute">{empty}</span>
 			</>
 		);
 	}
@@ -531,19 +557,11 @@ function Who({
 		return <Named look={look} icon={<Nobody />} name={empty} />;
 	}
 	return (
-		<Named look={look} icon={<Initial email={assignee.email} />} name={nameOf(assignee.email)} />
-	);
-}
-
-// A member's initial on a soft disc, as small as the other properties' icons: "j" for jane.
-export function Initial({ email }: { email: string }) {
-	return (
-		<span
-			aria-hidden="true"
-			className="flex size-4 shrink-0 items-center justify-center rounded-full bg-hairline text-eyebrow text-body uppercase"
-		>
-			{nameOf(email).slice(0, 1)}
-		</span>
+		<Named
+			look={look}
+			icon={<MemberAvatar member={assignee} size="xs" />}
+			name={nameOf(assignee.email)}
+		/>
 	);
 }
 
@@ -556,14 +574,14 @@ function Dot() {
 	return <span aria-hidden="true" className="size-2 rounded-full bg-mute" />;
 }
 
-// The labels chip: their names, or "Labels" in grey while it has none.
-function LabelsNamed({ has }: { has: IssueLabel[] }) {
+// The labels chip: their names, or what it says while it has none (`empty`, "Labels") in grey.
+function LabelsNamed({ has, empty }: { has: IssueLabel[]; empty: string }) {
 	const icon = <Tag className="size-3.5 shrink-0 text-body" aria-hidden="true" />;
 	if (has.length === 0) {
 		return (
 			<>
 				{icon}
-				<span className="text-mute">Labels</span>
+				<span className="text-mute">{empty}</span>
 			</>
 		);
 	}

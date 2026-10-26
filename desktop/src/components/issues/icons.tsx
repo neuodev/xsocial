@@ -164,21 +164,22 @@ function Pie({ share, tone }: { share: number; tone: string }) {
 	return <path d={`M7 7 V3.5 A3.5 3.5 0 ${long} 1 ${x} ${y} Z`} className={tone} />;
 }
 
-// A priority's mark, as Linear's:
+// A priority's mark, drawn as Linear draws it, on a 16px grid, all in the body grey:
 //
-// | priority | drawn                                         |
-// | -------- | --------------------------------------------- |
-// | none     | three dashes, mute                            |
-// | urgent   | a warning square holding "!"                  |
-// | high     | three rising bars, all in body grey           |
-// | medium   | the same, the first two in body grey          |
-// | low      | the same, the first in body grey              |
+// | priority | drawn                                                         |
+// | -------- | ------------------------------------------------------------- |
+// | none     | three short dashes                                            |
+// | urgent   | a rounded square, its "!" cut out of it                       |
+// | high     | three rising bars                                             |
+// | medium   | the same, the third faint (40%)                               |
+// | low      | the same, the second and third faint                          |
 //
-// The bars, 3 wide, stand on y 12.5 at x 1.5, 5.5 and 9.5, rising 4, 7 and 10: the ones not
-// reached in the hairline, so the scale still shows.
+// The bars, 3 wide with 1 rounded corners, stand on y 14 at x 1.5, 6.5 and 11.5, rising 6, 9
+// and 12; a bar not reached keeps its place, faint, so the scale still shows. The dashes sit
+// where the bars' feet are, 1.5 tall at y 7.25.
 export function PriorityIcon({ priority }: { priority: IssuePriority }) {
 	return (
-		<svg viewBox="0 0 14 14" className="size-3.5 shrink-0" aria-hidden="true">
+		<svg viewBox="0 0 16 16" className="size-4 shrink-0 fill-body" aria-hidden="true">
 			<PriorityShape priority={priority} />
 		</svg>
 	);
@@ -187,41 +188,36 @@ export function PriorityIcon({ priority }: { priority: IssuePriority }) {
 // How many of the three bars each priority fills.
 const BARS: Record<"high" | "medium" | "low", number> = { high: 3, medium: 2, low: 1 };
 
+// The urgent square, 14 with 2 rounded corners, and its "!" (a stem tapering from 2 to 1.5
+// wide, y 4 to 9.25, and a dot of 1 about (8, 11)), cut out of it by the even-odd rule.
+const URGENT =
+	"M3 1H13A2 2 0 0 1 15 3V13A2 2 0 0 1 13 15H3A2 2 0 0 1 1 13V3A2 2 0 0 1 3 1Z" +
+	"M7 4H9L8.75 9.25H7.25Z" +
+	"M8 10A1 1 0 1 1 8 12A1 1 0 1 1 8 10Z";
+
 function PriorityShape({ priority }: { priority: IssuePriority }) {
 	if (priority === "none") {
 		return (
-			<path
-				d="M2 7 H3.5 M6.25 7 H7.75 M10.5 7 H12"
-				strokeWidth="1.5"
-				strokeLinecap="round"
-				className="stroke-mute"
-			/>
-		);
-	}
-	if (priority === "urgent") {
-		return (
 			<>
-				<rect x="1" y="1" width="12" height="12" rx="3" className="fill-warning" />
-				<path
-					d="M7 3.75 V7.75 M7 10 V10.25"
-					strokeWidth="1.75"
-					strokeLinecap="round"
-					className="stroke-white"
-				/>
+				<rect x="1.5" y="7.25" width="3" height="1.5" rx="0.5" />
+				<rect x="6.5" y="7.25" width="3" height="1.5" rx="0.5" />
+				<rect x="11.5" y="7.25" width="3" height="1.5" rx="0.5" />
 			</>
 		);
 	}
+	if (priority === "urgent") return <path d={URGENT} fillRule="evenodd" />;
 	const filled = BARS[priority];
 	return (
 		<>
-			<Bar x={1.5} height={4} lit={filled >= 1} />
-			<Bar x={5.5} height={7} lit={filled >= 2} />
-			<Bar x={9.5} height={10} lit={filled >= 3} />
+			<Bar x={1.5} height={6} lit={filled >= 1} />
+			<Bar x={6.5} height={9} lit={filled >= 2} />
+			<Bar x={11.5} height={12} lit={filled >= 3} />
 		</>
 	);
 }
 
+// One bar, standing on y 14; faint (40%) when the priority doesn't reach it.
 function Bar({ x, height, lit }: { x: number; height: number; lit: boolean }) {
-	const tone = lit ? "fill-body" : "fill-hairline";
-	return <rect x={x} y={12.5 - height} width="3" height={height} rx="1" className={tone} />;
+	const faint = lit ? "" : "opacity-40";
+	return <rect x={x} y={14 - height} width="3" height={height} rx="1" className={faint} />;
 }

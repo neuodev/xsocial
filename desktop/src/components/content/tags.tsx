@@ -40,7 +40,7 @@ export function TagMenu({
 	tags: ContentTag[];
 	// Saves the tags it has from now on, by id.
 	onTag: (tagIds: string[]) => Promise<unknown>;
-	// Its button's size: `sm` on a card, `md` in the side peek's bar.
+	// Its button's size: `sm` on a card or a page's sidebar, `md` in a side peek's bar (a ref's).
 	size?: "sm" | "md";
 }) {
 	const [open, setOpen] = useState(false);

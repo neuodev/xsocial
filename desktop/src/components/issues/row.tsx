@@ -32,7 +32,7 @@ export function IssueRow({
 }) {
 	const save = (change: IssueChange) => attempt(() => api.updateIssue({ key: issue.id, change }));
 	return (
-		<li className="relative flex h-9 items-center gap-1.5 px-3 hover:bg-hairline-soft">
+		<li className="relative flex h-9 items-center gap-1.5 rounded-sm px-3 hover:bg-hairline-soft">
 			<Above>
 				<PriorityPicker
 					look="bare"
@@ -100,7 +100,7 @@ function Labels({ labels }: { labels: IssueLabel[] }) {
 	);
 }
 
-export function LabelPill({ name }: { name: string }) {
+function LabelPill({ name }: { name: string }) {
 	return (
 		<span className="flex h-6 max-w-32 items-center gap-1.5 rounded-full border border-hairline px-2 text-body-sm text-body">
 			<span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-mute" />

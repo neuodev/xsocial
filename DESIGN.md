@@ -277,7 +277,7 @@ Surfaces barely lift. Cards are white (`{colors.canvas-elevated}`) on the #fafaf
 
 ### Borders
 
-- **Hairline** (`{colors.hairline}` — #ebebeb): the 1px border on every card, input, and divider — the structural workhorse of the system.
+- **Hairline** (`{colors.hairline}` — #ebebeb): the border on every card, input, and divider — the structural workhorse of the system. **Xsocial draws it one device pixel thin, as Linear does** (0.5px on Retina, 1px on 1x screens: `styles.css`), and uses few: whitespace separates first, a divider only between the major parts of a page.
 
 ### Semantic
 
@@ -433,7 +433,7 @@ The radius language is bimodal: tight 6px squares for functional chrome, full pi
 
 ### Geometry
 
-Cards are rectangles at 12–16px radius; marketing buttons and category tabs are full pills; icon buttons and avatars are circular. Illustrations are line-weight vector graphics in ink on white.
+Cards are rectangles at 12–16px radius; marketing buttons and category tabs are full pills; icon buttons and avatars are circular, a person without a picture shown by their initials in white on one of eight `{colors.avatar-1}`–`{colors.avatar-8}` discs picked by who they are (Linear's; `tint.ts`), the only colour beside the accent and status hues. Illustrations are line-weight vector graphics in ink on white.
 
 ## Components
 

@@ -13,20 +13,22 @@ import { date, shortDate } from "@/format";
 // An idea on the board, as a card, Notion- and Linear-style:
 //
 // - it shows a preview of the idea: its first line as its title, a few lines after it, as plain
-//   text; a click anywhere on it (or Enter) opens the idea in its side peek to write it
+//   text; a click anywhere on it (or Enter) opens the idea on its page to write it
 //   (ideas.tsx): its open button's click area (`after:`) stretches over the whole card, under
 //   its tag and remove buttons, which keep their own;
 // - the card is dragged anywhere: up or down its column, or into another (ideas.tsx), by the
 //   pointer from anywhere on it, or by the keyboard (Space on it, the arrows, Space to drop);
-// - its tags show under its text; its tag button (a popover to pick, create, rename and remove
-//   tags: tags.tsx) and remove float over its top-right corner while the pointer is over it, or
-//   the keyboard is in it, so the card is only as tall as what it shows.
+// - under its text, one footer row, Linear's: the issues carrying it out (status, number, who
+//   has it) and its tags, as pills of one shape, wrapping, and when it was last edited at the
+//   row's end; the row shows only the date while it has neither;
+// - its tag button (a popover to pick, create, rename and remove tags: tags.tsx) and remove float
+//   over its top-right corner while the pointer is over it, or the keyboard is in it, so the card
+//   is only as tall as what it shows.
 //
 //   ┌──────────────────────(🏷 🗑)┐   ← on hover, over the corner
 //   │ Why we hire slowly           │   ← its title
 //   │ one bad hire costs a year    │   ← two lines after it, in grey
-//   │ (◔ #42 j)                    │   ← the issues carrying it out: status, number, who
-//   │ (Hiring)              Oct 20 │   ← its tags; when it was last edited
+//   │ (◔ #42) j (Hiring)    Oct 20 │   ← its issues and tags; when it was last edited
 //   └──────────────────────────────┘
 export function IdeaCard({
 	idea,
@@ -65,9 +67,11 @@ export function IdeaCard({
 				</span>
 				<Rest rest={shown.rest} />
 			</button>
-			<IssueBadges issues={idea.issues} />
-			<div className="flex items-end gap-2">
-				<Tags tags={idea.tags} />
+			<div className="flex items-center gap-2">
+				<div className="flex min-w-0 flex-wrap items-center gap-1.5">
+					<IssueBadges issues={idea.issues} />
+					<Tags tags={idea.tags} />
+				</div>
 				<time
 					dateTime={new Date(idea.updatedAt).toISOString()}
 					title={`Last edited ${date(idea.updatedAt)}`}
@@ -97,15 +101,9 @@ function lifted(dragging: boolean): string {
 	return "";
 }
 
+// Its tags, each a pill, laid out by the footer's row.
 function Tags({ tags }: { tags: ContentTag[] }) {
-	if (tags.length === 0) return null;
-	return (
-		<div className="flex min-w-0 flex-wrap gap-1">
-			{tags.map((tag) => (
-				<TagLabel key={tag.id} tag={tag} />
-			))}
-		</div>
-	);
+	return tags.map((tag) => <TagLabel key={tag.id} tag={tag} />);
 }
 
 // The card's buttons, floating over its top-right corner, so they take no room of their own:

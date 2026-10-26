@@ -800,21 +800,45 @@ const IssuePageSchema = z.strictObject({
 	next: z.string().nullable(),
 });
 
-// A comment on an issue (`IssueComment` in packages/core/src/issues/comment.rs): its markdown,
-// who wrote it (the only one who edits it), when, and when last edited (past `createdAt` once).
-const IssueCommentSchema = z.strictObject({
+// A comment, an issue's or an idea's (`IssueComment` in packages/core/src/issues/comment.rs,
+// `IdeaComment` in ideas.rs): its markdown, who wrote it (the only one who edits it), when, and
+// when last edited (past `createdAt` once); the comment opening its thread when it is a reply
+// (`parentId`). What it is on is the subject's own field (`issueId`, `ideaId`).
+const COMMENT = {
 	id: z.string(),
-	issueId: z.string(),
+	parentId: z.string().nullable(),
 	body: z.string(),
 	createdBy: z.string(),
 	createdAt: z.number(),
 	updatedAt: z.number(),
+};
+
+// A comment on an issue as a page of threads holds it, with its replies, oldest first (a reply's
+// always none); one just written, with none yet.
+const ISSUE_COMMENT = { ...COMMENT, issueId: z.string() };
+const IssueReplySchema = z.strictObject({ ...ISSUE_COMMENT, replies: z.array(z.never()) });
+const IssueCommentSchema = z.strictObject({
+	...ISSUE_COMMENT,
+	replies: z.array(IssueReplySchema),
 });
 
 export type IssueComment = z.infer<typeof IssueCommentSchema>;
 
 const IssueCommentPageSchema = z.strictObject({
 	comments: z.array(IssueCommentSchema),
+	next: z.string().nullable(),
+});
+
+// A comment on an idea, the same.
+const IDEA_COMMENT = { ...COMMENT, ideaId: z.string() };
+const IdeaReplySchema = z.strictObject({ ...IDEA_COMMENT, replies: z.array(z.never()) });
+const IdeaCommentSchema = z.strictObject({
+	...IDEA_COMMENT,
+	replies: z.array(IdeaReplySchema),
+});
+
+const IdeaCommentPageSchema = z.strictObject({
+	comments: z.array(IdeaCommentSchema),
 	next: z.string().nullable(),
 });
 
@@ -1793,6 +1817,19 @@ export const api = {
 	moveIdea: (move: { id: string; groupId: string; index: number }) =>
 		call(IdeaSchema, "move_idea", move),
 	removeIdea: (id: string) => call(z.boolean(), "remove_idea", { id }),
+	// A page of an idea's threads, oldest first, each with its replies, for `usePages`.
+	ideaComments: async (id: string, from: string | null) => {
+		const page = await call(IdeaCommentPageSchema, "idea_comments", { id, from });
+		return { items: page.comments, next: page.next, total: null };
+	},
+	// Opens a thread on an idea, or replies in one (`replyTo`, the comment opening it).
+	commentOnIdea: (comment: { id: string; body: string; replyTo: string | null }) =>
+		call(IdeaCommentSchema, "comment_on_idea", comment),
+	// The member's own comment, only.
+	editIdeaComment: (comment: { id: string; body: string }) =>
+		call(IdeaCommentSchema, "edit_idea_comment", comment),
+	// The member's own comment, or anyone's for an admin; a thread's opener takes its replies.
+	removeIdeaComment: (id: string) => call(z.boolean(), "remove_idea_comment", { id }),
 	ideaGroups: () => call(z.array(IdeaGroupSchema), "idea_groups"),
 	addIdeaGroup: (name: string) => call(IdeaGroupSchema, "add_idea_group", { name }),
 	renameIdeaGroup: (group: { id: string; name: string }) =>
@@ -1827,12 +1864,13 @@ export const api = {
 		call(ProjectSchema, "update_project", update),
 	// Its issues stay, belonging to none.
 	removeProject: (id: string) => call(z.boolean(), "remove_project", { id }),
-	// A page of an issue's comments, oldest first, for `usePages`.
+	// A page of an issue's threads, oldest first, each with its replies, for `usePages`.
 	issueComments: async (key: string, from: string | null) => {
 		const page = await call(IssueCommentPageSchema, "issue_comments", { key, from });
 		return { items: page.comments, next: page.next, total: null };
 	},
-	commentOnIssue: (comment: { key: string; body: string }) =>
+	// Opens a thread, or replies in one (`replyTo`, the comment opening it).
+	commentOnIssue: (comment: { key: string; body: string; replyTo: string | null }) =>
 		call(IssueCommentSchema, "comment_on_issue", comment),
 	// The member's own comment, only.
 	editIssueComment: (comment: { id: string; body: string }) =>

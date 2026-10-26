@@ -73,6 +73,7 @@ export {
 } from "@/moments";
 export { More } from "@/more";
 export { Notice } from "@/notice";
+export { type OverflowAction, OverflowMenu } from "@/overflow";
 export { Page } from "@/page";
 export { type CursorPage, type Pages, usePages } from "@/pages";
 export {
@@ -88,6 +89,7 @@ export { countsLine, PostCard, type ShownPost } from "@/post";
 export { type Choice, Property, type PropertyLook, PropertySet } from "@/property";
 export { REACTION_LOOKS, ReactionPicker } from "@/reaction";
 export { type Option, Select } from "@/select";
+export { SendButton } from "@/send";
 export { Sentinel } from "@/sentinel";
 export { Skeleton } from "@/skeleton";
 export { Switch } from "@/switch";

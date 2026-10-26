@@ -36,6 +36,16 @@
 	/* What dims the window behind a dialog: dark in both themes, so the dialog stands out (an
 	   ink-based veil turns near-white in dark mode and washes the window out instead). */
 	--color-scrim: rgba(10, 10, 10, 0.35);
+	/* The discs a person's initials sit on when they have no picture (avatar.tsx), one picked
+	   by who they are, the same in both themes: mid tones white letters read on, Linear's. */
+	--color-avatar-1: #5e6ad2;
+	--color-avatar-2: #26a69a;
+	--color-avatar-3: #e07b39;
+	--color-avatar-4: #d4508b;
+	--color-avatar-5: #8e5bd8;
+	--color-avatar-6: #3b8fd6;
+	--color-avatar-7: #4c9f5a;
+	--color-avatar-8: #d2584a;
 
 	/* Geist has no Arabic: the browser takes each letter from the first font that has it, so
 	   Arabic comes from Noto Sans Arabic, a sans of Geist's plain shapes and weights, and never
@@ -158,6 +168,45 @@
 
 body {
 	@apply bg-canvas font-sans text-body-md text-body antialiased;
+}
+
+/* The caret, a thin line in the ink, Linear's: left to `auto`, recent macOS draws its own thick,
+   grey insertion indicator in a WebView's fields instead; any colour set brings the plain caret
+   back. Every field: inputs, text areas and the editors (contenteditable). */
+@layer base {
+	input,
+	textarea,
+	[contenteditable] {
+		caret-color: var(--color-ink);
+	}
+}
+
+/* Hairlines one device pixel thin, Linear's: on a Retina screen (2 device pixels to a CSS pixel)
+   every border and divider is drawn 0.5px, half what Tailwind's `border` (1px) would draw; on a
+   1x screen, where half a pixel could vanish, they stay 1px. Unlayered, so it wins over
+   Tailwind's utilities layer; a side an element takes off (`first:border-t-0`) stays off. */
+@media (min-resolution: 2dppx) {
+	.border:not([class*="border-0"]) {
+		border-width: 0.5px;
+	}
+	:is(.border-t, .border-y):not([class*="border-t-0"]) {
+		border-top-width: 0.5px;
+	}
+	:is(.border-b, .border-y):not([class*="border-b-0"]) {
+		border-bottom-width: 0.5px;
+	}
+	.border-s {
+		border-inline-start-width: 0.5px;
+	}
+	.border-e {
+		border-inline-end-width: 0.5px;
+	}
+	.divide-y > :not(:last-child) {
+		border-bottom-width: 0.5px;
+	}
+	.divide-x > :not(:last-child) {
+		border-inline-end-width: 0.5px;
+	}
 }
 
 /* Tailwind v4 leaves buttons with the default arrow; anything clickable shows the pointer

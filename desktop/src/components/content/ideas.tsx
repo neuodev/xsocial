@@ -17,7 +17,7 @@ import {
 import { Button, GrowingText, Menu, Skeleton } from "@xsocial/ui";
 import { Plus, Search } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { api, attempt, type ContentTag, type Idea, type IdeaGroup } from "@/api";
+import { api, attempt, type ContentTag, type IdeaGroup } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { landing, type Moving, ordered } from "@/components/content/board";
 import { Column } from "@/components/content/column";
@@ -31,7 +31,7 @@ import {
 	dragged,
 } from "@/components/content/drag";
 import { IdeaGhost } from "@/components/content/idea";
-import { IdeaPeek } from "@/components/content/peek";
+import { IdeaPage } from "@/components/content/page";
 import { BarActions } from "@/components/frame";
 import { loadedTeam, TeamContext, useOwnTeam } from "@/components/issues/team";
 import { type Loaded, useCommand } from "@/hooks/command";
@@ -54,8 +54,9 @@ const DRAG_DISTANCE = 8;
 // renamed and removed from its tag button. At the bar's right: a search, a tag to keep to, and
 // "+ New idea", the screen's one primary action, which opens the first lane's field. Claude
 // works the same board (list_ideas, add_idea, move_idea…), and it reloads as anyone changes it.
-// "Draft a post" on an idea opens the draft on a page of its own in the board's place
-// (composer.tsx), "Ideas" in the bar going back to the board.
+// A card pressed opens the idea on its own page in the board's place (page.tsx), as an issue
+// opens in Work; "Draft a post" on it opens the draft on a page of its own (composer.tsx), going
+// back to the idea; "Ideas" in the bar goes back to the board.
 //
 //   Content › Ideas                                  [🔍 Search] (Any tag ▾) (+ New idea)
 //   ◌ New  1        + │ ◔ Drafting  1     + │ ● Published  0  + │  + New group…
@@ -68,6 +69,11 @@ export function Ideas() {
 	const [tag, setTag] = useState<string | null>(null);
 	// The lane whose field is open for a new idea, if any.
 	const [adding, setAdding] = useState<string | null>(null);
+	// The idea open on its page, if any.
+	const [opened, setOpened] = useState<string | null>(null);
+	// An idea shown from elsewhere (its card in the agent's chat, an issue's ideas) opens on its
+	// page.
+	useShowing("ideas", setOpened);
 	// A post being drafted from an idea, on its page in the board's place.
 	const [drafting, setDrafting] = useState<Opening | null>(null);
 	// The org's members, for who is on each idea's issues (components/content/issues.tsx).
@@ -76,6 +82,20 @@ export function Ideas() {
 	const filter: Kept = { tag, search: wordsOf(search) };
 	if (drafting !== null) {
 		return <Composer key={drafting.key} opening={drafting} onBack={() => setDrafting(null)} />;
+	}
+	if (opened !== null) {
+		return (
+			<TeamContext.Provider value={team}>
+				<IdeaPage
+					key={opened}
+					id={opened}
+					groups={loadedGroups(groups)}
+					tags={known}
+					onBack={() => setOpened(null)}
+					onDraft={(idea) => setDrafting(openNew(seedOfIdea(idea)))}
+				/>
+			</TeamContext.Provider>
+		);
 	}
 	return (
 		<TeamContext.Provider value={team}>
@@ -97,10 +117,16 @@ export function Ideas() {
 				filter={filter}
 				adding={adding}
 				onAdding={setAdding}
-				onDraft={(idea) => setDrafting(openNew(seedOfIdea(idea)))}
+				onOpen={setOpened}
 			/>
 		</TeamContext.Provider>
 	);
+}
+
+// The board's groups, for an idea's page to move it between; none until they load.
+function loadedGroups(groups: Loaded<IdeaGroup[]>): IdeaGroup[] {
+	if (groups.state !== "ready") return [];
+	return groups.data;
 }
 
 // How long typing must pause before the search is asked of the native side.
@@ -207,8 +233,8 @@ type Lanes = {
 	filter: Kept;
 	adding: string | null;
 	onAdding: (group: string | null) => void;
-	// Drafts a post from an idea, as it is written now.
-	onDraft: (idea: Idea) => void;
+	// Opens an idea on its page.
+	onOpen: (id: string) => void;
 };
 
 function Board({ groups, ...lanes }: Lanes & { groups: Loaded<IdeaGroup[]> }) {
@@ -239,16 +265,12 @@ function Columns({
 	filter,
 	adding,
 	onAdding,
-	onDraft,
+	onOpen,
 }: Lanes & { groups: IdeaGroup[] }) {
 	const [moving, setMoving] = useState<Moving | null>(null);
 	const [order, setOrder] = useState<string[] | null>(null);
 	const [active, setActive] = useState<Dragged | null>(null);
 	const [overGroup, setOverGroup] = useState<string | null>(null);
-	// The idea open in its side peek, if any.
-	const [opened, setOpened] = useState<string | null>(null);
-	// An idea shown from elsewhere (its card in the agent's chat) opens in its peek.
-	useShowing("ideas", setOpened);
 	const sensors = useSensors(
 		useSensor(BoardPointer, { activationConstraint: { distance: DRAG_DISTANCE } }),
 		// Space picks a card up and drops it; Enter is left to the card, which opens it.
@@ -329,7 +351,7 @@ function Columns({
 							onAdding={(open) => onAdding(open ? group.id : null)}
 							moving={moving}
 							over={overGroup === group.id && active?.type === "idea"}
-							onOpen={setOpened}
+							onOpen={onOpen}
 						/>
 					))}
 					<AddGroup />
@@ -338,13 +360,6 @@ function Columns({
 			<DragOverlay dropAnimation={null}>
 				<Ghost active={active} />
 			</DragOverlay>
-			<Opened
-				id={opened}
-				groups={shown}
-				tags={tags}
-				onClose={() => setOpened(null)}
-				onDraft={onDraft}
-			/>
 		</DndContext>
 	);
 }
@@ -353,26 +368,6 @@ function Columns({
 // right edge; each lane as tall as the panel at most, its cards scrolling within it.
 function Row({ children }: { children: ReactNode }) {
 	return <div className="flex h-full items-start gap-3 overflow-x-auto px-6 py-4">{children}</div>;
-}
-
-// The idea open in its side peek; nothing while none is. Keyed by it, so another opens afresh.
-function Opened({
-	id,
-	groups,
-	tags,
-	onClose,
-	onDraft,
-}: {
-	id: string | null;
-	groups: IdeaGroup[];
-	tags: ContentTag[];
-	onClose: () => void;
-	onDraft: (idea: Idea) => void;
-}) {
-	if (id === null) return null;
-	return (
-		<IdeaPeek key={id} id={id} groups={groups} tags={tags} onClose={onClose} onDraft={onDraft} />
-	);
 }
 
 // The group a drag is over: the column's, or the card's column; none outside the board.

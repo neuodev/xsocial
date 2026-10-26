@@ -24,7 +24,7 @@ import { type Pages, usePages } from "@/hooks/pages";
 //   along the board (ideas.tsx);
 // - "+ New idea", quiet, on top, where a new idea goes: a field once pressed (or "+", or the
 //   bar's "+ New idea" for the first lane), Enter adding it, Escape closing it;
-// - its ideas, top to bottom, a page at a time, each card opened in its side peek with a click,
+// - its ideas, top to bottom, a page at a time, each card opened on its page with a click,
 //   and dragged anywhere on the board, shown in its new place at once while the app saves it
 //   (`moving`); kept to the board's tag and words (`filter`).
 //
@@ -53,7 +53,7 @@ export function Column({
 	moving: Moving | null;
 	// Whether a card being dragged is over this lane.
 	over: boolean;
-	// Opens an idea in its side peek.
+	// Opens an idea on its page.
 	onOpen: (id: string) => void;
 }) {
 	const [ideas, more] = usePages(

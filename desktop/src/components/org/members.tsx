@@ -1,8 +1,9 @@
-import { Avatar, Button, IconButton, Menu, Skeleton } from "@xsocial/ui";
+import { Button, IconButton, Menu, Skeleton } from "@xsocial/ui";
 import { UserMinus } from "lucide-react";
 
 import { api, attempt, type Member, ORG_ROLES, type Org, type OrgRole } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
+import { MemberAvatar } from "@/components/org/avatar";
 import { Block, Group } from "@/components/settings/card";
 import { date } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
@@ -58,7 +59,7 @@ function MemberList({
 function MemberItem({ member, org, you }: { member: Member; org: Org; you: boolean }) {
 	return (
 		<li className="flex items-center gap-3">
-			<Avatar label={member.email} url={null} size="sm" />
+			<MemberAvatar member={member} size="sm" />
 			<div className="min-w-0 flex-1">
 				<p className="flex items-center gap-2 text-body-md text-ink">
 					<span className="truncate">{member.email}</span>

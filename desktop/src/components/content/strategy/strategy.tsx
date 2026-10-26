@@ -7,7 +7,7 @@ import type {
 	VersionedMemberStrategy,
 	VersionedStrategy,
 } from "@xsocial/common";
-import { Avatar, Skeleton } from "@xsocial/ui";
+import { Skeleton } from "@xsocial/ui";
 import { Building2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
@@ -27,6 +27,7 @@ import { Pillars } from "@/components/content/strategy/pillars";
 import { AudiencesCard, PositioningCard } from "@/components/content/strategy/positioning";
 import { StyleCard } from "@/components/content/strategy/style";
 import { VoiceCard } from "@/components/content/strategy/voice";
+import { MemberAvatar } from "@/components/org/avatar";
 import { ROLE_LABELS } from "@/components/org/members";
 import { current } from "@/components/org/org";
 import { type Loaded, useCommand } from "@/hooks/command";
@@ -155,7 +156,7 @@ function MemberRow({
 	return (
 		<li>
 			<Row open={open} onOpen={onOpen}>
-				<Avatar label={member.email} url={null} size="sm" />
+				<MemberAvatar member={member} size="sm" />
 				<span className="min-w-0 flex-1 truncate text-ink">{member.email}</span>
 				<You you={you} />
 				<span className="shrink-0 text-body-sm text-mute">{ROLE_LABELS[member.role]}</span>

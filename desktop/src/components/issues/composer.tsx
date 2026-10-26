@@ -1,5 +1,5 @@
 import { safeAsync } from "@xsocial/common";
-import { Button, Dialog, GrowingText, Switch } from "@xsocial/ui";
+import { Button, Dialog, GrowingText } from "@xsocial/ui";
 import { Plus } from "lucide-react";
 import { useState } from "react";
 
@@ -26,16 +26,14 @@ export type Seed = {
 };
 
 // Linear's New issue: a title, a description, and its properties as chips, then "Create issue",
-// the dialog's one primary action, which ⌘↵ presses too. With "Create more" on, the dialog stays
-// open for the next, its properties kept and its title and description cleared, so a few issues
-// go in one after another; off, it closes. Each made is said in a toast: "#42 created".
+// the dialog's one primary action, which ⌘↵ presses too; the issue made, it closes, saying so
+// in a toast: "#42 created".
 //
 //   ┌ New issue ───────────────────────────────────────── [×] ┐
 //   │ Issue title                                             │
 //   │ Add a description…                                      │
 //   │ (○ Todo) (--- No priority) (◯ Assignee) (🏷) (🗓)       │
-//   │ ─────────────────────────────────────────────────────── │
-//   │                          Create more ◯   (+ Create issue)│
+//   │                                         (+ Create issue)│
 //   └─────────────────────────────────────────────────────────┘
 //
 // Mounted only while open (`seed` given), so each opening starts afresh from its seed.
@@ -93,12 +91,11 @@ function Form({
 		ideaIds: [],
 		...seed,
 	});
-	const [more, setMore] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const change = (part: Partial<Draft>) => setDraft((before) => ({ ...before, ...part }));
 	const ready = draft.title.trim() !== "";
 
-	// Makes it, then closes, or clears the text for the next with "Create more" on.
+	// Makes it, says its number, and closes.
 	async function create() {
 		if (!ready || busy) return;
 		setBusy(true);
@@ -106,8 +103,7 @@ function Form({
 		setBusy(false);
 		if (made === null) return;
 		toast(`#${made} created`);
-		if (!more) return onClose();
-		change({ title: "", description: null });
+		onClose();
 	}
 
 	return (
@@ -156,8 +152,7 @@ function Form({
 					onChange={(projectId) => change({ projectId })}
 				/>
 			</div>
-			<div className="flex items-center justify-end gap-4 border-hairline border-t pt-3">
-				<Switch checked={more} onChange={setMore} label="Create more" />
+			<div className="flex items-center justify-end pt-1">
 				<Button
 					variant="primary"
 					icon={<Plus aria-hidden="true" />}

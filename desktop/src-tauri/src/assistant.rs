@@ -196,13 +196,14 @@ section! {
 // the agent names people and issues, breaks work down, ties it to the ideas it carries out, and
 // what it does only when asked (delete).
 section! {
-    struct Tasks {
-        title: "Tasks: the org's issues and projects",
+    struct Issues {
+        title: "Work: the org's issues and projects",
         body: "
-            The org tracks its work as issues, Linear-style (list_issues, get_issue): each with
-            a number (#42), a status (backlog, todo, in-progress, in-review, then done or
-            canceled), a priority, an assignee, labels, a due day, sub-issues under it, the
-            project it belongs to (list_projects) and the ideas it carries out.
+            The org tracks its work as issues, Linear-style, on the app's Work screen
+            (list_issues, get_issue): each with a number (#42), a status (backlog, todo,
+            in-progress, in-review, then done or canceled), a priority, an assignee, labels, a
+            due day, sub-issues under it, the project it belongs to (list_projects) and the
+            ideas it carries out.
             - Name things as the user does: \"me\" or \"my\" is the user (assignee \"me\"); \"#42\"
               or \"issue 42\" is the issue numbered 42 (get_issue with \"42\"); a person is the org
               member whose email matches their name (list_org_members; ask when two might, or
@@ -332,7 +333,7 @@ pub fn system(user: &[Box<dyn Section + '_>]) -> String {
         &Revising {},
         &Writing {},
         &Content {},
-        &Tasks {},
+        &Issues {},
         &Setup {},
         &Knowing {},
         &Teaching {},
@@ -786,7 +787,7 @@ mod tests {
     fn the_system_prompt_works_the_issues_and_deletes_only_when_asked() {
         let text = system(&[]);
 
-        assert!(text.contains("\n\n# Tasks: the org's issues and projects\n\n"));
+        assert!(text.contains("\n\n# Work: the org's issues and projects\n\n"));
         assert!(text.contains("assignee \"me\"") && text.contains("get_issue with \"42\""));
         assert!(text.contains("list_org_members"));
         assert!(text.contains("`parentId`") && text.contains("`ideaIds`"));

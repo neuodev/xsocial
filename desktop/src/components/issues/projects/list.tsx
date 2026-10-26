@@ -1,5 +1,5 @@
 import { Button, EmptyState, More, Skeleton } from "@xsocial/ui";
-import { CalendarDays, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useState } from "react";
 
 import { api, type IssueStatus, type Project } from "@/api";
@@ -8,39 +8,45 @@ import { BarActions } from "@/components/frame";
 import { IssuesArt } from "@/components/issues/art";
 import { dueName } from "@/components/issues/days";
 import {
-	PROJECT_STATUS_NAMES,
+	PRIORITY_NAMES,
 	PriorityIcon,
 	ProgressIcon,
 	ProjectStatusIcon,
 } from "@/components/issues/icons";
-import { memberOf, type Team } from "@/components/issues/people";
-import { Initial } from "@/components/issues/pickers";
+import { memberOf, nameOf, type Team } from "@/components/issues/people";
 import { ProjectComposer } from "@/components/issues/projects/composer";
-import { grouped, type ProjectGroup, percentOf } from "@/components/issues/projects/grouping";
 import { ProjectPage } from "@/components/issues/projects/page";
+import { percentOf } from "@/components/issues/projects/progress";
+import { MemberAvatar } from "@/components/org/avatar";
 import { usePages } from "@/hooks/pages";
 
-// Tasks' Projects page: the org's projects, Linear's list, grouped by status, each row opening the
-// project's page in the list's place (page.tsx), "Projects" in the path going back. "+ New
-// project" at the bar's right, the page's one primary action, opens its dialog (composer.tsx).
+// Work's Projects page: the org's projects, Linear's table, its column names over it, in the app's
+// order (by status, then name), each row opening the project's page in the table's place
+// (page.tsx), "Projects" in the path going back. "+ New project" at the bar's right, the page's
+// one primary action, opens its dialog (composer.tsx).
 //
-//   Tasks › Projects                                         (+ New project)
-//   ◔ In Progress  2
-//   ◔ Hiring series   Five posts on how we hire   ▮▮▯  (j)  🗓 Dec 18   ◔ 37%
-//   ◔ Launch                                      ---       🗓 Nov 30   ◔ 0%
+//   Work › Projects                                                       (+ New project)
+//   Name                                Priority   Lead        Target date   Issues  Progress
+//   ◔ Hiring series  Five posts on how  ▮▮▯ High   (j) jane    Dec 18             8  ◔ 37%
+//   ○ Launch                            --- None                Nov 30             0  ○ 0%
 export function Projects({
 	team,
 	today,
+	opened,
+	onOpen,
 	onOpenIssue,
 	onNewIssue,
 }: {
 	team: Team;
 	today: Date;
+	// The project open on its page; null for the table. Kept by the screen, so going back from one
+	// of its issues' pages returns to it.
+	opened: string | null;
+	onOpen: (id: string | null) => void;
 	onOpenIssue: (id: string) => void;
 	// Makes an issue in the project `projectId`, in this status (the page's own when null).
 	onNewIssue: (projectId: string, status: IssueStatus | null) => void;
 }) {
-	const [opened, setOpened] = useState<string | null>(null);
 	const [creating, setCreating] = useState(false);
 	if (opened !== null) {
 		return (
@@ -49,7 +55,7 @@ export function Projects({
 				id={opened}
 				team={team}
 				today={today}
-				onBack={() => setOpened(null)}
+				onBack={() => onOpen(null)}
 				onOpenIssue={onOpenIssue}
 				onNewIssue={(status) => onNewIssue(opened, status)}
 			/>
@@ -66,7 +72,7 @@ export function Projects({
 					New project
 				</Button>
 			</BarActions>
-			<ProjectList team={team} today={today} onOpen={setOpened} onNew={() => setCreating(true)} />
+			<ProjectTable team={team} today={today} onOpen={onOpen} onNew={() => setCreating(true)} />
 			<ProjectComposer
 				open={creating}
 				team={team}
@@ -74,14 +80,19 @@ export function Projects({
 				onClose={() => setCreating(false)}
 				onCreated={(id) => {
 					setCreating(false);
-					setOpened(id);
+					onOpen(id);
 				}}
 			/>
 		</>
 	);
 }
 
-function ProjectList({
+// The table's columns, the same for its names and every row, so they line up: the name taking
+// what is left, then priority, lead, target date, issues and progress at fixed widths.
+const COLUMNS =
+	"grid grid-cols-[minmax(0,1fr)_6rem_9rem_6.5rem_3.5rem_5rem] items-center gap-3 px-3";
+
+function ProjectTable({
 	team,
 	today,
 	onOpen,
@@ -97,42 +108,14 @@ function ProjectList({
 		"projects",
 		(project) => project.id,
 	);
-	if (projects.state === "loading") return <ListSkeleton />;
+	if (projects.state === "loading") return <TableSkeleton />;
 	if (projects.state === "failed") return <Unavailable what="the projects" />;
 	if (projects.data.items.length === 0) return <NoProjects onNew={onNew} />;
 	return (
-		<div className="flex flex-col pb-6">
-			{grouped(projects.data.items).map((group) => (
-				<StatusGroup key={group.status} group={group} team={team} today={today} onOpen={onOpen} />
-			))}
-			<More next={projects.data.next} onMore={more}>
-				<RowSkeleton />
-			</More>
-		</div>
-	);
-}
-
-function StatusGroup({
-	group,
-	team,
-	today,
-	onOpen,
-}: {
-	group: ProjectGroup;
-	team: Team;
-	today: Date;
-	onOpen: (id: string) => void;
-}) {
-	const name = PROJECT_STATUS_NAMES[group.status];
-	return (
-		<section aria-label={name}>
-			<header className="sticky top-0 z-20 flex h-9 items-center gap-2 bg-hairline-soft px-4">
-				<ProjectStatusIcon status={group.status} />
-				<h2 className="text-label-sm text-ink">{name}</h2>
-				<span className="text-body-sm text-mute tabular-nums">{group.projects.length}</span>
-			</header>
-			<ul>
-				{group.projects.map((project) => (
+		<div className="flex flex-col px-2 pb-6">
+			<Names />
+			<ul className="flex flex-col gap-px">
+				{projects.data.items.map((project) => (
 					<ProjectRow
 						key={project.id}
 						project={project}
@@ -142,12 +125,32 @@ function StatusGroup({
 					/>
 				))}
 			</ul>
-		</section>
+			<More next={projects.data.next} onMore={more}>
+				<RowSkeleton />
+			</More>
+		</div>
 	);
 }
 
-// One project's row: its status and name, its summary in grey, then its priority, lead, target day
-// and how far its issues are. The whole row opens it.
+// The columns' names, in grey, staying at the top as the rows scroll under them.
+function Names() {
+	return (
+		<div
+			aria-hidden="true"
+			className={`sticky top-0 z-20 h-9 bg-canvas-elevated text-body-sm text-mute ${COLUMNS}`}
+		>
+			<span>Name</span>
+			<span>Priority</span>
+			<span>Lead</span>
+			<span>Target date</span>
+			<span className="text-end">Issues</span>
+			<span>Progress</span>
+		</div>
+	);
+}
+
+// One project's row: its status and name, its summary in grey, then its priority, lead, target
+// day, how many issues it has and how far they are. The whole row opens it.
 function ProjectRow({
 	project,
 	team,
@@ -164,21 +167,25 @@ function ProjectRow({
 			<button
 				type="button"
 				onClick={() => onOpen(project.id)}
-				className="flex h-10 w-full cursor-pointer items-center gap-3 px-4 text-start hover:bg-hairline-soft focus-visible:outline-2 focus-visible:outline-link"
+				className={`h-10 w-full cursor-pointer rounded-sm text-start text-body-sm text-body hover:bg-hairline-soft focus-visible:outline-2 focus-visible:outline-link ${COLUMNS}`}
 			>
-				<ProjectStatusIcon status={project.status} />
-				<span dir="auto" className="shrink-0 truncate text-label-sm text-ink">
-					{project.name}
-				</span>
-				<Summary summary={project.summary} />
-				<span className="ms-auto flex shrink-0 items-center gap-3">
-					<PriorityIcon priority={project.priority} />
-					<Lead team={team} leadId={project.leadId} />
-					<Target day={project.targetOn} today={today} />
-					<span className="flex w-14 items-center justify-end gap-1.5 text-body-sm text-mute tabular-nums">
-						<ProgressIcon done={project.issues.done} total={project.issues.total} />
-						{percentOf(project.issues)}%
+				<span className="flex min-w-0 items-center gap-2.5">
+					<ProjectStatusIcon status={project.status} />
+					<span dir="auto" className="shrink-0 truncate text-label-sm text-ink">
+						{project.name}
 					</span>
+					<Summary summary={project.summary} />
+				</span>
+				<span className="flex items-center gap-1.5">
+					<PriorityIcon priority={project.priority} />
+					{PRIORITY_NAMES[project.priority]}
+				</span>
+				<Lead team={team} leadId={project.leadId} />
+				<Target day={project.targetOn} today={today} />
+				<span className="text-end tabular-nums">{project.issues.total}</span>
+				<span className="flex items-center gap-1.5 tabular-nums">
+					<ProgressIcon done={project.issues.done} total={project.issues.total} />
+					{percentOf(project.issues)}%
 				</span>
 			</button>
 		</li>
@@ -188,28 +195,28 @@ function ProjectRow({
 function Summary({ summary }: { summary: string | null }) {
 	if (summary === null) return null;
 	return (
-		<span dir="auto" className="min-w-0 truncate text-body-sm text-mute">
+		<span dir="auto" className="min-w-0 truncate text-mute">
 			{summary}
 		</span>
 	);
 }
 
-// Its lead's initial; a blank space of its size for none, so the columns line up.
+// Its lead's initial and name; nothing for none.
 function Lead({ team, leadId }: { team: Team; leadId: string | null }) {
 	const lead = memberOf(team.members, leadId);
-	if (lead === null) return <span aria-hidden="true" className="size-4" />;
-	return <Initial email={lead.email} />;
-}
-
-// Its target day, "🗓 Dec 18"; nothing without one.
-function Target({ day, today }: { day: string | null; today: Date }) {
-	if (day === null) return <span aria-hidden="true" className="w-16" />;
+	if (lead === null) return <span />;
 	return (
-		<span className="flex w-16 items-center gap-1 text-body-sm text-body">
-			<CalendarDays className="size-3.5" aria-hidden="true" />
-			{dueName(day, today)}
+		<span className="flex min-w-0 items-center gap-1.5">
+			<MemberAvatar member={lead} size="xs" />
+			<span className="truncate">{nameOf(lead.email)}</span>
 		</span>
 	);
+}
+
+// Its target day, "Dec 18"; nothing without one.
+function Target({ day, today }: { day: string | null; today: Date }) {
+	if (day === null) return <span />;
+	return <span>{dueName(day, today)}</span>;
 }
 
 function NoProjects({ onNew }: { onNew: () => void }) {
@@ -227,13 +234,13 @@ function NoProjects({ onNew }: { onNew: () => void }) {
 	);
 }
 
-// The list's shape while it loads: a header and a few rows.
-function ListSkeleton() {
+// The table's shape while it loads: its columns' names and a few rows.
+function TableSkeleton() {
 	return (
-		<div className="flex flex-col">
+		<div className="flex flex-col px-2">
 			<span className="sr-only">Loading the projects</span>
-			<div className="flex h-9 items-center bg-hairline-soft px-4">
-				<Skeleton className="h-3.5 w-24" />
+			<div className="flex h-9 items-center px-3">
+				<Skeleton className="h-3 w-12" />
 			</div>
 			<RowSkeleton />
 			<RowSkeleton />
@@ -244,7 +251,7 @@ function ListSkeleton() {
 
 function RowSkeleton() {
 	return (
-		<div className="flex h-10 items-center gap-3 px-4">
+		<div className="flex h-10 items-center gap-3 px-3">
 			<Skeleton className="size-3.5" />
 			<Skeleton className="h-3.5 w-40" />
 			<Skeleton className="ms-auto h-3.5 w-24" />

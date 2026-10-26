@@ -10,7 +10,7 @@ import { TagLabel, TagMenu } from "@/components/content/tags";
 import { useAutosave } from "@/hooks/autosave";
 import { useFrame } from "@/hooks/frame";
 
-// A ref opened in its side peek, as an idea opens: in its bar, its tags, "Draft a post" (drawn
+// A ref opened in its side peek: in its bar, its tags, "Draft a post" (drawn
 // from it, in the composer), Open and Remove (and a file's Preview and Download); below, all of
 // it, by its kind, and its note.
 //

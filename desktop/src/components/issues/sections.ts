@@ -1,4 +1,4 @@
-// The Tasks screen's pages, in order (issues.tsx), nested under it in the sidebar (navigation.ts),
+// The Work screen's pages, in order (issues.tsx), nested under it in the sidebar (navigation.ts),
 // as Linear's: the member's own first, then the team's work in hand, what waits to be planned,
 // everything, and the projects the work belongs to.
 //

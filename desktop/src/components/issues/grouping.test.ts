@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import type { Issue, IssueStatus } from "@/api";
-import { filterOf, grouped, projectOf, seedOf, stepsOf } from "@/components/issues/grouping";
-import type { TaskPage } from "@/components/navigation";
+import {
+	filterOf,
+	grouped,
+	projectOf,
+	seedOf,
+	stepsOf,
+	toggled,
+} from "@/components/issues/grouping";
+import type { WorkPage } from "@/components/navigation";
 
 function issue(number: number, status: IssueStatus): Issue {
 	return {
@@ -51,7 +58,7 @@ describe("filterOf", () => {
 });
 
 describe("seedOf", () => {
-	const on = (page: TaskPage) => ({ page, status: null, parentId: null, projectId: null });
+	const on = (page: WorkPage) => ({ page, status: null, parentId: null, projectId: null });
 
 	it("starts on the page's status, the member's own on My issues", () => {
 		expect(seedOf(on("mine"), "jane")).toEqual({
@@ -107,5 +114,13 @@ describe("grouped", () => {
 
 	it("groups nothing out of no issues", () => {
 		expect(grouped([])).toEqual([]);
+	});
+});
+
+describe("toggled", () => {
+	it("folds a run that shows, and unfolds one folded, keeping the others", () => {
+		expect(toggled(["todo"], "backlog")).toEqual(["todo", "backlog"]);
+		expect(toggled(["todo", "backlog"], "todo")).toEqual(["backlog"]);
+		expect(toggled([], "done")).toEqual(["done"]);
 	});
 });

@@ -6,7 +6,7 @@ import {
 	type IssueStatus,
 } from "@/api";
 import type { IssuePage } from "@/components/issues/sections";
-import type { TaskPage } from "@/components/navigation";
+import type { WorkPage } from "@/components/navigation";
 
 // The statuses an open issue has: not done, not canceled.
 export const OPEN_STATUSES: IssueStatus[] = ["backlog", "todo", "in-progress", "in-review"];
@@ -14,7 +14,15 @@ export const OPEN_STATUSES: IssueStatus[] = ["backlog", "todo", "in-progress", "
 // A run of a list's issues of one status, under its header, Linear-style.
 export type Group = { status: IssueStatus; issues: Issue[] };
 
-// Which issues each page of Tasks lists (sections.ts):
+// The runs a list has folded away, with `status`'s folded if it wasn't, unfolded if it was:
+//
+//   [todo], backlog → [todo, backlog]; [todo, backlog], todo → [backlog]
+export function toggled(folded: IssueStatus[], status: IssueStatus): IssueStatus[] {
+	if (folded.includes(status)) return folded.filter((each) => each !== status);
+	return [...folded, status];
+}
+
+// Which issues each page of Work lists (sections.ts):
 //
 // | page    | keeps                                          |
 // | ------- | ---------------------------------------------- |
@@ -41,7 +49,7 @@ const EVERY: IssueFilter = {
 	search: null,
 };
 
-// The sub-issues right under the issue `id`, whatever their status, for its peek.
+// The sub-issues right under the issue `id`, whatever their status, for its page.
 export function stepsOf(id: string): IssueFilter {
 	return { ...EVERY, parent: id };
 }
@@ -54,7 +62,7 @@ export function projectOf(id: string): IssueFilter {
 // Where an issue made on a page starts, when nothing else says: in the backlog on Backlog and
 // All issues, as Linear's triage does; ready to do on My issues, Active and a project's page,
 // where work in hand is.
-export function startOf(page: TaskPage): IssueStatus {
+export function startOf(page: WorkPage): IssueStatus {
 	if (page === "backlog" || page === "all") return "backlog";
 	return "todo";
 }
@@ -62,7 +70,7 @@ export function startOf(page: TaskPage): IssueStatus {
 // Where a new issue is made from: a page, the group of one status it is added in (null for the
 // page's own), the issue it is a step of and the project it belongs to (each null for none).
 export type Origin = {
-	page: TaskPage;
+	page: WorkPage;
 	status: IssueStatus | null;
 	parentId: string | null;
 	projectId: string | null;
@@ -95,7 +103,7 @@ export function seedOf(
 }
 
 // A new issue's status: the group's, else todo for a sub-issue, else the page's.
-function statusOf(page: TaskPage, status: IssueStatus | null, parentId: string | null) {
+function statusOf(page: WorkPage, status: IssueStatus | null, parentId: string | null) {
 	if (status !== null) return status;
 	if (parentId !== null) return "todo";
 	return startOf(page);

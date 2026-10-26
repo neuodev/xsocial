@@ -1,42 +1,48 @@
-import { Button, Skeleton, useLatest } from "@xsocial/ui";
+import { Button, Skeleton } from "@xsocial/ui";
 import { Plus } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import type { AccountStanding, IssueStatus } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { BarActions } from "@/components/frame";
 import { Composer, type Seed } from "@/components/issues/composer";
 import { filterOf, type Origin, seedOf } from "@/components/issues/grouping";
+import { useKey } from "@/components/issues/keys";
 import { EMPTY, IssueList } from "@/components/issues/list";
-import { IssuePeek } from "@/components/issues/peek";
+import { IssuePage } from "@/components/issues/page";
 import type { Team } from "@/components/issues/people";
 import { Projects } from "@/components/issues/projects/list";
 import { signedOf, useTeam } from "@/components/issues/team";
-import type { TaskPage } from "@/components/navigation";
+import type { WorkPage } from "@/components/navigation";
 import type { Loaded } from "@/hooks/command";
 import { useShowing } from "@/showing";
 
-// The Tasks screen (docs/issues.md, §5.1): the org's issues, Linear-style, a page of them at a
-// time (sections.ts) as a list grouped by status (list.tsx), each opening in its side peek
-// (peek.tsx); and on Projects, the org's projects (projects/list.tsx), each opening on its page
-// with its issues. "+ New issue" at the bar's right, an issue page's one primary action, opens the
-// new issue's dialog (composer.tsx), as C does anywhere on the screen, Linear's key, and each
-// group's + does in its status. Claude works the same issues and projects (list_issues,
-// add_issue, add_project…), and the lists reload as anyone changes them.
+// The Work screen (docs/issues.md, §5.1): the org's issues, Linear-style, a page of them at a
+// time (sections.ts) as a list grouped by status (list.tsx), each opening on its own page in the
+// list's place (page.tsx), going back to it; and on Projects, the org's projects
+// (projects/list.tsx), each opening on its page with its issues. "+ New issue" at the bar's right,
+// an issue list's one primary action, opens the new issue's dialog (composer.tsx), as C does
+// anywhere on the screen, Linear's key, and each group's + does in its status. Claude works the
+// same issues and projects (list_issues, add_issue, add_project…), and the lists reload as anyone
+// changes them.
 //
-//   Tasks › My issues                                          (+ New issue)
+//   Work › My issues                                           (+ New issue)
 //   ○ Todo  2                                                              +
 //   ▮▮▯  #42  ○  Draft the hiring post                      (j)    Oct 26
 //
-// What each row, peek and dialog picks from (the members, the labels, who is asking) loads once
+// What each row, page and dialog picks from (the members, the labels, who is asking) loads once
 // here, the list waiting on it.
-export function Tasks({ page, account }: { page: TaskPage; account: AccountStanding }) {
+export function Work({ page, account }: { page: WorkPage; account: AccountStanding }) {
 	const signed = signedOf(account);
 	const team = useTeam(account);
-	const [opened, setOpened] = useState<string | null>(null);
+	const [opened, setOpened] = useState<Opened | null>(null);
+	// The project open on Projects, kept here so going back from one of its issues returns to it.
+	const [project, setProject] = useState<string | null>(null);
 	const [seed, setSeed] = useState<Seed | null>(null);
-	// An issue shown from elsewhere (an idea's issues, in Content) opens in its peek, on All issues.
-	useShowing("all", setOpened);
+	const open = (id: string) => setOpened({ id, page });
+	// An issue shown from elsewhere (an idea's issues, in Content) opens on its page, from All
+	// issues.
+	useShowing("all", (id) => setOpened({ id, page: "all" }));
 	const me = signed === null ? null : signed.me;
 	// A new issue on this page: in a group's status (null for the page's own), under an issue (in
 	// its project), or in a project.
@@ -47,31 +53,52 @@ export function Tasks({ page, account }: { page: TaskPage; account: AccountStand
 		make({ status: null, parentId, projectId });
 	const newInProject = (projectId: string, status: IssueStatus | null) =>
 		make({ status, parentId: null, projectId });
-	useCreateKey(() => newIssue(null));
+	useKey("c", () => newIssue(null));
 	const today = new Date();
+	const shown = shownOf(opened, page);
 	return (
 		<>
 			<Lists
 				page={page}
 				team={team}
 				today={today}
-				opened={opened}
-				onOpen={setOpened}
-				onClose={() => setOpened(null)}
+				opened={shown}
+				project={project}
+				onOpen={open}
+				onOpenProject={setProject}
+				onBack={() => setOpened(null)}
 				onNew={newIssue}
 				onNewStep={newStep}
 				onNewInProject={newInProject}
 			/>
-			<NewIssue page={page} onNew={() => newIssue(null)} />
+			<NewIssue page={page} opened={shown} onNew={() => newIssue(null)} />
 			<Composing seed={seed} team={team} today={today} onClose={() => setSeed(null)} />
 		</>
 	);
 }
 
-// "+ New issue" at the bar's right on a page of issues; Projects puts its own actions there.
-// Rendered after the list, whose view switch (≡ ▦) the bar then shows before it, as Linear's.
-function NewIssue({ page, onNew }: { page: TaskPage; onNew: () => void }) {
-	if (page === "projects") return null;
+// The issue open on its page, and the page of Work it was opened from, which it shows on.
+type Opened = { id: string; page: WorkPage };
+
+// The issue to show on `page`: the one open, when it was opened from this page; none once the
+// sidebar moved to another, whose list then shows.
+function shownOf(opened: Opened | null, page: WorkPage): string | null {
+	if (opened === null || opened.page !== page) return null;
+	return opened.id;
+}
+
+// "+ New issue" at the bar's right on a list of issues; Projects puts its own actions there, and
+// an issue's page its own (C still makes one).
+function NewIssue({
+	page,
+	opened,
+	onNew,
+}: {
+	page: WorkPage;
+	opened: string | null;
+	onNew: () => void;
+}) {
+	if (page === "projects" || opened !== null) return null;
 	return (
 		<BarActions>
 			<Button variant="primary" icon={<Plus aria-hidden="true" />} onClick={onNew}>
@@ -81,111 +108,69 @@ function NewIssue({ page, onNew }: { page: TaskPage; onNew: () => void }) {
 	);
 }
 
-// The page's list (its issues, or the projects) and the open issue's peek, once the team is
-// loaded.
+// What the screen shows once the team is loaded: the open issue's page, else the page's list (its
+// issues, or the projects).
 function Lists({
 	page,
 	team,
 	today,
 	opened,
+	project,
 	onOpen,
-	onClose,
+	onOpenProject,
+	onBack,
 	onNew,
 	onNewStep,
 	onNewInProject,
 }: {
-	page: TaskPage;
+	page: WorkPage;
 	team: Loaded<Team>;
 	today: Date;
 	opened: string | null;
+	project: string | null;
 	onOpen: (id: string) => void;
-	onClose: () => void;
+	onOpenProject: (id: string | null) => void;
+	onBack: () => void;
 	onNew: (status: IssueStatus | null) => void;
 	onNewStep: (parentId: string, projectId: string | null) => void;
 	onNewInProject: (projectId: string, status: IssueStatus | null) => void;
 }) {
 	if (team.state === "loading") return <TeamSkeleton />;
 	if (team.state === "failed") return <Unavailable what="the org's members and labels" />;
-	return (
-		<>
-			<PageList
-				page={page}
-				team={team.data}
-				today={today}
-				onOpen={onOpen}
-				onNew={onNew}
-				onNewInProject={onNewInProject}
-			/>
-			<Peek
+	if (opened !== null) {
+		return (
+			<IssuePage
+				key={opened}
 				id={opened}
 				team={team.data}
 				today={today}
 				onOpen={onOpen}
 				onNewStep={onNewStep}
-				onClose={onClose}
+				onBack={onBack}
 			/>
-		</>
-	);
-}
-
-// What the page lists: the projects on Projects, else the page's issues.
-function PageList({
-	page,
-	team,
-	today,
-	onOpen,
-	onNew,
-	onNewInProject,
-}: {
-	page: TaskPage;
-	team: Team;
-	today: Date;
-	onOpen: (id: string) => void;
-	onNew: (status: IssueStatus | null) => void;
-	onNewInProject: (projectId: string, status: IssueStatus | null) => void;
-}) {
+		);
+	}
 	if (page === "projects") {
-		return <Projects team={team} today={today} onOpenIssue={onOpen} onNewIssue={onNewInProject} />;
+		return (
+			<Projects
+				team={team.data}
+				today={today}
+				opened={project}
+				onOpen={onOpenProject}
+				onOpenIssue={onOpen}
+				onNewIssue={onNewInProject}
+			/>
+		);
 	}
 	return (
 		<IssueList
 			filter={filterOf(page)}
 			listKey={page}
-			viewKey={page}
 			empty={EMPTY[page]}
-			team={team}
+			team={team.data}
 			today={today}
 			onOpen={onOpen}
 			onNew={onNew}
-		/>
-	);
-}
-
-function Peek({
-	id,
-	team,
-	today,
-	onOpen,
-	onNewStep,
-	onClose,
-}: {
-	id: string | null;
-	team: Team;
-	today: Date;
-	onOpen: (id: string) => void;
-	onNewStep: (parentId: string, projectId: string | null) => void;
-	onClose: () => void;
-}) {
-	if (id === null) return null;
-	return (
-		<IssuePeek
-			key={id}
-			id={id}
-			team={team}
-			today={today}
-			onOpen={onOpen}
-			onNewStep={onNewStep}
-			onClose={onClose}
 		/>
 	);
 }
@@ -203,33 +188,6 @@ function Composing({
 }) {
 	if (team.state !== "ready") return null;
 	return <Composer seed={seed} team={team.data} today={today} onClose={onClose} />;
-}
-
-// Linear's C: a new issue, from anywhere on the screen but a field being typed in, a menu or a
-// dialog, and never with a modifier (⌘C copies).
-function useCreateKey(create: () => void) {
-	const latest = useLatest(create);
-	useEffect(() => {
-		function onKey(event: KeyboardEvent) {
-			if (event.key !== "c" || event.metaKey || event.ctrlKey || event.altKey) return;
-			if (typing(event.target)) return;
-			event.preventDefault();
-			latest.current();
-		}
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, [latest]);
-}
-
-// Whether a key pressed on `target` is typing or a choice: a field, an editor, or anything inside
-// a menu or dialog.
-function typing(target: EventTarget | null): boolean {
-	if (!(target instanceof HTMLElement)) return false;
-	if (target.isContentEditable) return true;
-	if (target.closest("input, textarea, select, [role=dialog], [role=listbox], [role=menu]")) {
-		return true;
-	}
-	return false;
 }
 
 // The screen's shape while the team loads: a group's header and a few rows.
