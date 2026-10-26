@@ -94,6 +94,7 @@ export function Leads({ org }: { org: Org | null }) {
 		(lead) => lead.id,
 	);
 	const [counts] = useCommand(() => api.countLeads(search), search);
+	const [stored] = useCommand(() => archivedTotal(search), search);
 	const { scroller } = useFrame();
 
 	// A profile opens at its top; the list comes back where it was left. The screen scrolls in
@@ -116,6 +117,7 @@ export function Leads({ org }: { org: Org | null }) {
 				<div className="flex flex-wrap items-center gap-2 border-hairline border-b px-6 py-2.5">
 					<Tabs
 						counts={counts}
+						stored={stored}
 						open={tab}
 						archived={archived}
 						onOpen={(next) => {
@@ -158,6 +160,13 @@ function pageOf({
 	return api.listLeads({ ...query, cursor, limit: PAGE });
 }
 
+// How many archived leads match `search`, for the Archived chip: its first page's `total`,
+// which counts every page (a page of 50 leads at most read along with it).
+async function archivedTotal(search: string): Promise<number> {
+	const page = await api.archivedLeads(search, null);
+	return page.total;
+}
+
 // The profile of the lead opened; nothing while none is.
 function Opened({ leadId, onBack }: { leadId: string | null; onBack: () => void }) {
 	if (leadId === null) return null;
@@ -166,17 +175,20 @@ function Opened({ leadId, onBack }: { leadId: string | null; onBack: () => void 
 
 // The tier tabs, then the band tabs of the tier open (Active and Quiet only), as one row of
 // chips (tabs.ts), shown while their counts load, without them; then, after a hairline,
-// Archived, the leads put aside. While Archived is open, no tier is, and no band shows.
+// Archived, the leads put aside, with how many match the search (`stored`). While Archived is
+// open, no tier is, and no band shows.
 //
-//   (All 1,332) (Fresh 1,165) (Active 167) (Quiet 0) (Dormant 0) │ (All 167) (High 10) … │ (Archived)
+//   (All 1,332) (Fresh 1,165) (Active 167) (Quiet 0) (Dormant 0) │ (All 167) (High 10) … │ (Archived 4)
 function Tabs({
 	counts,
+	stored,
 	open,
 	archived,
 	onOpen,
 	onArchived,
 }: {
 	counts: Loaded<LeadCounts>;
+	stored: Loaded<number>;
 	open: Tab;
 	archived: boolean;
 	onOpen: (tab: Tab) => void;
@@ -189,9 +201,15 @@ function Tabs({
 			<Chips tabs={tierTabs(counted)} open={tierOpen(tier)} onOpen={onOpen} />
 			<Bands tabs={bandTabs(counted, tier?.tier ?? null)} open={tier} onOpen={onOpen} />
 			<span aria-hidden="true" className="mx-1.5 h-4 w-px bg-hairline" />
-			<Chip label="Archived" active={archived} onClick={onArchived} />
+			<Chip label="Archived" count={storedCount(stored)} active={archived} onClick={onArchived} />
 		</nav>
 	);
+}
+
+// The Archived chip's count once read; none while it loads, or when reading it failed.
+function storedCount(stored: Loaded<number>): number | null {
+	if (stored.state !== "ready") return null;
+	return stored.data;
 }
 
 // The tier tab open, its band aside, as the tier chips compare it; none under Archived.
