@@ -6,7 +6,7 @@
 		"useIgnoreFile": true
 	},
 	"files": {
-		"includes": ["**", "!desktop/src-tauri/gen"]
+		"includes": ["**", "!desktop/src-tauri/gen", "!packages/seed/data"]
 	},
 	"formatter": {
 		"enabled": true,
