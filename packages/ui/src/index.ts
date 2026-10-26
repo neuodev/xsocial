@@ -50,7 +50,7 @@ export { type Embed, type Library, sizeOf } from "@/editor/embed";
 export { Picker } from "@/editor/picker";
 export { EmptyState } from "@/empty";
 export { Flow, type FlowLink, type FlowNode } from "@/flow";
-export { type ImportanceCounts, ImportanceTabs, type SnoozedTab } from "@/importance";
+export { type ImportanceCounts, ImportanceTabs, type ShelfTab } from "@/importance";
 export { initials } from "@/initials";
 export { Json } from "@/json";
 export { IMPORTANCE_NAMES, type Importance, Labels } from "@/labels";

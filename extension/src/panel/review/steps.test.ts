@@ -64,6 +64,7 @@ function card(proposal: Proposal | null, engagements: Engagement[] = []): Activi
 			createdAt: 1,
 			settledAt: null,
 			snoozedUntil: null,
+			archivedAt: null,
 			proposalId: proposal?.id ?? null,
 			proposalStatus: proposal?.status ?? null,
 		},

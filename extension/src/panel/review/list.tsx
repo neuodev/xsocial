@@ -40,11 +40,14 @@ function Open() {
 				importance={tab.importance}
 				counts={countsOf(counts)}
 				onChange={(importance) => setTab({ importance, snoozed: false })}
-				snoozed={{
-					count: snoozedOf(counts),
-					open: tab.snoozed,
-					onOpen: () => setTab({ importance: null, snoozed: true }),
-				}}
+				shelves={[
+					{
+						label: "Snoozed",
+						count: snoozedOf(counts),
+						open: tab.snoozed,
+						onOpen: () => setTab({ importance: null, snoozed: true }),
+					},
+				]}
 			/>
 			<Cards cards={cards} tab={tab} acts={acts} onMore={more} />
 		</div>
