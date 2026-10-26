@@ -61,7 +61,7 @@ Fixed, kebab-case, `text_enum!` with SQL `CHECK`s, in Linear's order:
 - Fixed statuses keep the backlog, the board's columns and the agent's words the same in every
   org. Custom ones, as the idea groups are, are a migration away when an org needs them (§8).
 
-### 3.2 Tables (`api/migrations/0034_issues.sql`, then one per stage)
+### 3.2 Tables (`api/migrations/0036_issues.sql`, then one per stage)
 
 - `issue_labels`: the org's labels. `name` trimmed, 1 to 40, unique `COLLATE NOCASE`; no colour,
   as content tags have none (DESIGN.md names no tag colours: a `Pill` shows them all alike).
@@ -209,7 +209,7 @@ Each stage builds, passes its checks and is reviewed on its own; one too large s
 API (with core), and b, the desktop.
 
 1. **This plan.**
-2. **Issues.** 2a: core's enums and rules, `0034_issues.sql` (`issue_labels`, `issues`,
+2. **Issues.** 2a: core's enums and rules, `0036_issues.sql` (`issue_labels`, `issues`,
    `issue_label_links`, without projects), the routes and their tests, the topics. 2b: remote,
    actions, commands, tools. 2c: the Tasks screen with My issues, Issues and Backlog as lists;
    the issue's peek; new issue; labels.
