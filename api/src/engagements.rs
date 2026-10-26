@@ -13,7 +13,7 @@
 //! ```
 
 use serde::{Deserialize, Serialize};
-use worker::{Request, Response};
+use worker::{D1Result, Request, Response};
 use xsocial_core::activities::Kind;
 use xsocial_core::engagements::{
     ByHand, Content, Known, Recorded, Source, better_text, comment_id_of, fuller, known_comment,
@@ -23,6 +23,7 @@ use xsocial_core::leads::canonical_url;
 
 use crate::Call;
 use crate::http::{self, Refusal};
+use crate::models;
 use crate::models::activities::Activity;
 use crate::models::changes;
 use crate::models::engagements::{Comment, Engagement, Made};
@@ -427,23 +428,51 @@ pub async fn past(
             .filter(|limit| (1..=100).contains(limit))
             .ok_or_else(|| Refusal::bad_request("Ask for 1 to 100 of them."))?,
     };
-    let activities = call
-        .db
+    let db = call.db;
+    let activities = db
         .activities()
         .past(org, &entered.user, lead, except.as_deref(), limit, call.now)
         .await?;
-    let mut past = Vec::with_capacity(activities.len());
-    for activity in activities {
-        past.push(Past {
-            proposal: call.db.proposals().for_activity(org, &activity.id).await?,
-            engagements: call
-                .db
-                .engagements()
-                .on_activity(org, &entered.user, &activity.id)
-                .await?,
-            activity,
-        });
-    }
+
+    // Their proposals, those's choices, and what the user did on them, read in one batch: three
+    // queries, where each activity took three of its own (30, one after another, for 10).
+    let ids: Vec<&str> = activities
+        .iter()
+        .map(|activity| activity.id.as_str())
+        .collect();
+    let ids = serde_json::to_string(&ids)
+        .map_err(|error| Refusal::internal(format!("the past activities: {error}")))?;
+    let [proposals, choices] = db.proposals().for_activities_statements(org, &ids)?;
+    let engagements = db
+        .engagements()
+        .on_activities_statement(org, &entered.user, &ids)?;
+    let [proposals, choices, engagements] = <[D1Result; 3]>::try_from(
+        db.batch_results(vec![proposals, choices, engagements])
+            .await?,
+    )
+    .map_err(|_| Refusal::internal("the past's batch answered another number"))?;
+    let mut proposals = models::proposals::for_activities_from(&proposals, &choices)?;
+    let mut engagements = models::engagements::on_activities_from(&engagements)?;
+
+    // Each activity with its own, in the order they were read.
+    let past = activities
+        .into_iter()
+        .map(|activity| {
+            let proposal = proposals
+                .iter()
+                .position(|proposal| proposal.activity_id == activity.id)
+                .map(|at| proposals.swap_remove(at));
+            let (its, rest) = engagements
+                .drain(..)
+                .partition(|engagement| engagement.activity_id == activity.id);
+            engagements = rest;
+            Past {
+                proposal,
+                engagements: its,
+                activity,
+            }
+        })
+        .collect();
     Ok(http::json(200, &PastList { past })?)
 }
 
