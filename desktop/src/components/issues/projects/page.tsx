@@ -55,6 +55,17 @@ export function ProjectPage({
 	useDetail(nameOf(project), onBack);
 	return (
 		<>
+			<Sheet project={project} team={team} today={today} />
+			<IssueList
+				filter={projectOf(id)}
+				listKey={`project:${id}`}
+				viewKey="project"
+				empty={EMPTY}
+				team={team}
+				today={today}
+				onOpen={onOpenIssue}
+				onNew={onNewIssue}
+			/>
 			<BarActions>
 				<Remove id={id} onRemoved={onBack} />
 				<Button
@@ -65,16 +76,6 @@ export function ProjectPage({
 					New issue
 				</Button>
 			</BarActions>
-			<Sheet project={project} team={team} today={today} />
-			<IssueList
-				filter={projectOf(id)}
-				listKey={`project:${id}`}
-				empty={EMPTY}
-				team={team}
-				today={today}
-				onOpen={onOpenIssue}
-				onNew={onNewIssue}
-			/>
 		</>
 	);
 }

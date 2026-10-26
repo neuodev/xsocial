@@ -192,6 +192,37 @@ section! {
     }
 }
 
+// The org's issues and projects (docs/issues.md, §5.3): who does what, by when, Linear-style; how
+// the agent names people and issues, breaks work down, ties it to the ideas it carries out, and
+// what it does only when asked (delete).
+section! {
+    struct Tasks {
+        title: "Tasks: the org's issues and projects",
+        body: "
+            The org tracks its work as issues, Linear-style (list_issues, get_issue): each with
+            a number (#42), a status (backlog, todo, in-progress, in-review, then done or
+            canceled), a priority, an assignee, labels, a due day, sub-issues under it, the
+            project it belongs to (list_projects) and the ideas it carries out.
+            - Name things as the user does: \"me\" or \"my\" is the user (assignee \"me\"); \"#42\"
+              or \"issue 42\" is the issue numbered 42 (get_issue with \"42\"); a person is the org
+              member whose email matches their name (list_org_members; ask when two might, or
+              none does). \"What's on my plate\" is list_issues with assignee \"me\" and the open
+              statuses.
+            - Make an issue for one piece of work someone can own: a title saying what is to be
+              done, what it takes in the description. Break a large one into sub-issues, one
+              add_issue each with its `parentId`; put an issue in a project with its
+              `projectId`, and tie it to the ideas it carries out with its `ideaIds`, so the
+              Ideas board shows who is on them.
+            - Moving work along is update_issue's `status`; giving up on an issue is `canceled`.
+              Delete an issue, a project, a label or a comment (remove_issue, remove_project,
+              remove_issue_label, remove_issue_comment) only when the user asks you to delete it
+              in this chat.
+            - Comment on an issue (comment_on_issue) only with what the user asks you to say,
+              in their voice.
+        ",
+    }
+}
+
 // How the agent sets a strategy up with the user (docs/strategy.md, §10): an interview, one part
 // at a time, from what the app already holds, each part saved only once the user confirms it, so
 // stopping halfway keeps what was agreed and nothing they did not see.
@@ -294,13 +325,14 @@ section! {
 /// The agent's system prompt, then what it knows about the user (src/knowledge.rs: their
 /// instructions and their material).
 pub fn system(user: &[Box<dyn Section + '_>]) -> String {
-    let own: [&dyn Section; 11] = [
+    let own: [&dyn Section; 12] = [
         &Identity {},
         &Work {},
         &Notes {},
         &Revising {},
         &Writing {},
         &Content {},
+        &Tasks {},
         &Setup {},
         &Knowing {},
         &Teaching {},
@@ -746,6 +778,19 @@ mod tests {
         assert!(text.contains("check_text") && text.contains("check_publication"));
         assert!(text.contains("State only figures they give"));
         assert!(text.contains("change the strategy only once they accept"));
+    }
+
+    // The org's issues: the agent resolves "me", "#42" and a person's name, breaks work into
+    // sub-issues, ties issues to their ideas, and deletes only when asked.
+    #[test]
+    fn the_system_prompt_works_the_issues_and_deletes_only_when_asked() {
+        let text = system(&[]);
+
+        assert!(text.contains("\n\n# Tasks: the org's issues and projects\n\n"));
+        assert!(text.contains("assignee \"me\"") && text.contains("get_issue with \"42\""));
+        assert!(text.contains("list_org_members"));
+        assert!(text.contains("`parentId`") && text.contains("`ideaIds`"));
+        assert!(text.contains("only when the user asks you to delete it"));
     }
 
     // Asked to set a strategy up, the agent interviews the user a part at a time, saving each

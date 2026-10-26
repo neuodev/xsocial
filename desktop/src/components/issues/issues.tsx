@@ -51,7 +51,6 @@ export function Tasks({ page, account }: { page: TaskPage; account: AccountStand
 	const today = new Date();
 	return (
 		<>
-			<NewIssue page={page} onNew={() => newIssue(null)} />
 			<Lists
 				page={page}
 				team={team}
@@ -63,12 +62,14 @@ export function Tasks({ page, account }: { page: TaskPage; account: AccountStand
 				onNewStep={newStep}
 				onNewInProject={newInProject}
 			/>
+			<NewIssue page={page} onNew={() => newIssue(null)} />
 			<Composing seed={seed} team={team} today={today} onClose={() => setSeed(null)} />
 		</>
 	);
 }
 
 // "+ New issue" at the bar's right on a page of issues; Projects puts its own actions there.
+// Rendered after the list, whose view switch (≡ ▦) the bar then shows before it, as Linear's.
 function NewIssue({ page, onNew }: { page: TaskPage; onNew: () => void }) {
 	if (page === "projects") return null;
 	return (
@@ -150,6 +151,7 @@ function PageList({
 		<IssueList
 			filter={filterOf(page)}
 			listKey={page}
+			viewKey={page}
 			empty={EMPTY[page]}
 			team={team}
 			today={today}
