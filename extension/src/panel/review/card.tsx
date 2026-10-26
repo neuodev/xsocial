@@ -59,8 +59,8 @@ type CardProps = {
 //
 //   (avatar) Jane Doe · Posted 12 Oct 2026, 09:14    [✦] [→] [🗄] [⏰] [✓]
 //   [High] [Funding]: how much it matters and its tags, when it has any
-//   the post (or the comment, under the post it is on)
-//   what it is about, in a line or two
+//   what it is about, in a line or two, then "Show post", which folds out the post (or the
+//   comment, under the post it is on); the post itself when Xsocial wrote no such line (`Gist`)
 //   ─ why Xsocial suggests what it does, then the steps: react, repost, comment or reply, each
 //     comment to copy, each step checked once done
 //   ─ Scheduled: what the app will send for it
@@ -95,8 +95,7 @@ export function Card({ card, shelf, acts }: CardProps) {
 				/>
 			</div>
 			<Labels importance={activity.importance} tags={activity.tags} />
-			<Answered activity={activity} />
-			<Summary summary={activity.summary} />
+			<Gist activity={activity} />
 			<Suggested card={card} />
 			<Scheduled schedules={card.schedules} />
 			<Engaged engagements={card.engagements} responses={card.responses} />
@@ -334,13 +333,46 @@ function Text({ text }: { text: string | null }) {
 	return <Clamped text={text} lines={3} className="text-body-md text-ink" />;
 }
 
-// What a post is about, written with its proposal; none for a comment.
-function Summary({ summary }: { summary: string | null }) {
-	if (summary === null) return null;
+// What the card says of the activity, as short as it can: the line Xsocial wrote on what it is
+// about, with "Show post" folding out the post (or the comment, under the post it is on) beneath
+// it; the post itself, as before, when Xsocial wrote no such line.
+//
+//   Jane shares that Acme raised a $10M Series A and is hiring three engineers.
+//   Show post
+function Gist({ activity }: { activity: Activity }) {
+	const [open, setOpen] = useState(false);
+	if (activity.summary === null) return <Answered activity={activity} />;
 	return (
-		<p dir="auto" className="rounded-sm bg-hairline-soft p-3 text-body-sm text-ink">
-			{summary}
-		</p>
+		<div className="flex flex-col gap-2">
+			<p dir="auto" className="text-body-md text-ink">
+				{activity.summary}
+			</p>
+			<button
+				type="button"
+				aria-expanded={open}
+				onClick={() => setOpen(!open)}
+				className="cursor-pointer self-start text-body-sm text-link hover:text-link-deep"
+			>
+				{postToggle(open)}
+			</button>
+			<Folded open={open} activity={activity} />
+		</div>
+	);
+}
+
+// What the toggle under the summary says: "Show post" while the post is folded away.
+function postToggle(open: boolean): string {
+	if (open) return "Hide post";
+	return "Show post";
+}
+
+// The post (or the comment) under its summary, once shown, set off by a hairline at its side.
+function Folded({ open, activity }: { open: boolean; activity: Activity }) {
+	if (!open) return null;
+	return (
+		<div className="border-hairline border-s-2 ps-3">
+			<Answered activity={activity} />
+		</div>
 	);
 }
 
