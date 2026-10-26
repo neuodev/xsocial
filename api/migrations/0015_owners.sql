@@ -1,4 +1,4 @@
--- Lead owners (docs/cloud.md, stage 11): who the org's new leads go to. A lead is owned by one
+-- Lead owners (docs/cloud.md, §2): who the org's new leads go to. A lead is owned by one
 -- member, whose review queue its activities go to and whose desktop writes its proposals; an
 -- admin reassigns leads, one or many at once (src/leads.rs, `assign`).
 --

@@ -3,9 +3,8 @@
 //! (cloud.rs) with the session the vault keeps (vault.rs). AppState (state.rs) holds one, and
 //! wraps each action for the window (commands.rs) and MCP (mcp.rs).
 //!
-//! For now the app's data stays in its local database: signing in only proves who the user is,
-//! and the org they work in is only remembered, until the app's data moves to the API
-//! (docs/cloud.md, stage 10).
+//! The app's data lives on the API, in the org the user works in (docs/cloud.md, §2), reached as
+//! them through `remote()`; the org they work in is remembered on this device.
 //!
 //! The session's token never leaves the native side: not to the window, not to MCP. A 401 from
 //! the API (the session ended: signed out elsewhere, the password changed, 90 days unused)

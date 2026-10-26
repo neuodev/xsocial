@@ -6,8 +6,9 @@
 //!
 //! Read as the desktop's window shows it ([`Activity`]): with its lead, its tags and its
 //! proposal. Three lists: a lead's activities, the org's feed, and a member's review, the
-//! unsettled activities of the leads they own whose proposal Claude wrote, each waiting or
-//! snoozed ([`Shelf`]).
+//! unsettled activities of the leads they own whose proposal Claude wrote, each waiting, snoozed
+//! or archived ([`Shelf`]). A deleted one (`removed_at`, migrations/0034_archive.sql) is in none
+//! of them; its row stays, so a run finding it again adds none.
 
 use serde::{Deserialize, Serialize};
 use worker::{D1PreparedStatement, D1Type};
@@ -93,6 +94,8 @@ pub struct Activity {
     pub settled_at: Option<i64>,
     /// Until when its lead's owner snoozed it; `None` for one never snoozed, or woken since.
     pub snoozed_until: Option<i64>,
+    /// When its lead's owner archived it, out of their review; `None` for one in it.
+    pub archived_at: Option<i64>,
     /// The proposal answering it, and where writing it stands; `None` for a reaction.
     pub proposal_id: Option<String>,
     pub proposal_status: Option<ProposalStatus>,
@@ -135,19 +138,21 @@ pub struct ImportanceCounts {
     pub low: i64,
 }
 
-/// The two lists a member's unsettled activities fall in, by their snooze at a moment: waiting
-/// in the review, or snoozed until later.
+/// The three lists a member's unsettled activities fall in, by their archive and snooze at a
+/// moment: waiting in the review, snoozed until later, or archived, put aside until unarchived.
 ///
-/// | snoozed_until        | at 10:00 on Oct 22 |
-/// | -------------------- | ------------------ |
-/// | null                 | waiting            |
-/// | Oct 22, 00:00        | waiting (woken)    |
-/// | Oct 23, 00:00        | snoozed            |
+/// | archived_at   | snoozed_until | at 10:00 on Oct 22 |
+/// | ------------- | ------------- | ------------------ |
+/// | null          | null          | waiting            |
+/// | null          | Oct 22, 00:00 | waiting (woken)    |
+/// | null          | Oct 23, 00:00 | snoozed            |
+/// | Oct 21, 09:00 | any           | archived           |
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Shelf {
     Waiting,
     Snoozed,
+    Archived,
 }
 
 impl Shelf {
@@ -155,10 +160,17 @@ impl Shelf {
     /// it is read at ("?3").
     fn condition(self, now: &str) -> String {
         match self {
-            Shelf::Waiting => {
-                format!("(activities.snoozed_until IS NULL OR activities.snoozed_until <= {now})")
+            // A `\` at a line's end joins it to the next without the indent, as one line.
+            Shelf::Waiting => format!(
+                "activities.archived_at IS NULL \
+                 AND (activities.snoozed_until IS NULL OR activities.snoozed_until <= {now})"
+            ),
+            Shelf::Snoozed => {
+                format!("activities.archived_at IS NULL AND activities.snoozed_until > {now}")
             }
-            Shelf::Snoozed => format!("activities.snoozed_until > {now}"),
+            // The moment means nothing here, but stays in the condition, as D1 refuses a value
+            // bound to no placeholder.
+            Shelf::Archived => format!("activities.archived_at IS NOT NULL AND {now} IS {now}"),
         }
     }
 }
@@ -226,6 +238,7 @@ struct Row {
     created_at: i64,
     settled_at: Option<i64>,
     snoozed_until: Option<i64>,
+    archived_at: Option<i64>,
     proposal_id: Option<String>,
     proposal_status: Option<ProposalStatus>,
 }
@@ -283,6 +296,7 @@ impl Row {
             created_at: self.created_at,
             settled_at: self.settled_at,
             snoozed_until: self.snoozed_until,
+            archived_at: self.archived_at,
             proposal_id: self.proposal_id,
             proposal_status: self.proposal_status,
         })
@@ -327,6 +341,7 @@ const SELECT_ACTIVITY: &str = "SELECT activities.id, activities.lead_id AS leadI
         activities.insightful_count AS insightfulCount, activities.funny_count AS funnyCount,
         activities.summary, activities.importance, activities.created_at AS createdAt,
         activities.settled_at AS settledAt, activities.snoozed_until AS snoozedUntil,
+        activities.archived_at AS archivedAt,
         proposals.id AS proposalId, proposals.status AS proposalStatus,
         (SELECT json_group_array(name) FROM (
              SELECT tags.name FROM activity_tags JOIN tags ON tags.id = activity_tags.tag_id
@@ -340,9 +355,11 @@ const SELECT_ACTIVITY: &str = "SELECT activities.id, activities.lead_id AS leadI
 /// not ranked, as what fits neither high nor low.
 const IMPORTANCE: &str = "coalesce(activities.importance, 'medium')";
 
-/// What is in a member's review, waiting or snoozed: not settled, of a lead still on the list,
-/// its proposal written. One still being written, or whose writing failed, is in neither.
-const UNSETTLED: &str = "activities.settled_at IS NULL AND leads.removed_at IS NULL
+/// What is in a member's review, waiting, snoozed or archived: not settled nor deleted, of a lead
+/// still on the list and not archived, its proposal written. One still being written, or whose
+/// writing failed, is in none.
+const UNSETTLED: &str = "activities.settled_at IS NULL AND activities.removed_at IS NULL
+     AND leads.removed_at IS NULL AND leads.archived_at IS NULL
      AND proposals.status = 'written'";
 
 /// The order of a member's review, as one key, ascending, compared as one row value to say what
@@ -356,9 +373,10 @@ fn review_key(table: &str) -> String {
 }
 
 /// What the org's feed shows, as a condition with a kind as `?2`, the leads as `?3` (a JSON
-/// array) and an importance as `?4`, each null for every one: the activities of leads still on
-/// the list.
+/// array) and an importance as `?4`, each null for every one: the activities not deleted of leads
+/// still on the list, archived ones (and those of archived leads) too, as what was collected.
 const IN_FEED: &str = "activities.org_id = ?1 AND leads.removed_at IS NULL
+     AND activities.removed_at IS NULL
      AND (?2 IS NULL OR activities.kind = ?2)
      AND (?3 IS NULL OR activities.lead_id IN (SELECT value FROM json_each(?3)))
      AND (?4 IS NULL OR coalesce(activities.importance, 'medium') = ?4)";
@@ -554,7 +572,7 @@ impl Activities<'_> {
 
     /// Up to `limit` of `org`'s lead `lead`'s activities, the latest done first (when the lead
     /// did it, or when it was stored, for a reaction, which has no time), from the activity
-    /// `from` on, as read at `now`. An unknown `from` gives an empty page.
+    /// `from` on, as read at `now`, none deleted. An unknown `from` gives an empty page.
     pub async fn page_of_lead(
         &self,
         org: &str,
@@ -569,6 +587,7 @@ impl Activities<'_> {
                 &format!(
                     "{SELECT_ACTIVITY}
                      WHERE activities.org_id = ?1 AND activities.lead_id = ?2
+                       AND activities.removed_at IS NULL
                        AND (?3 IS NULL
                             OR (coalesce(activities.occurred_at, activities.created_at),
                                 activities.id) <= (
@@ -967,6 +986,48 @@ impl Activities<'_> {
         .await
     }
 
+    /// Archives `org`'s activity `id` at `at`: out of its lead's owner's review, on their
+    /// Archived shelf, snoozed or not. False for an unknown id, or one settled, deleted or
+    /// archived already.
+    pub async fn archive(&self, org: &str, id: &str, at: i64) -> worker::Result<bool> {
+        self.change(
+            "UPDATE activities SET archived_at = ?3
+             WHERE org_id = ?1 AND id = ?2 AND settled_at IS NULL AND removed_at IS NULL
+               AND archived_at IS NULL",
+            org,
+            id,
+            ms(at),
+        )
+        .await
+    }
+
+    /// Unarchives `org`'s archived activity `id`: back in the review now, waiting, its snooze
+    /// dropped. False for an unknown id, or one not archived, or deleted.
+    pub async fn unarchive(&self, org: &str, id: &str) -> worker::Result<bool> {
+        self.change(
+            "UPDATE activities SET archived_at = NULL, snoozed_until = NULL
+             WHERE org_id = ?1 AND id = ?2 AND archived_at IS NOT NULL AND removed_at IS NULL
+               AND ?3 IS NULL",
+            org,
+            id,
+            D1Type::Null,
+        )
+        .await
+    }
+
+    /// Deletes `org`'s activity `id` at `at`, archived or not: out of every list, its row kept so
+    /// a run finding it again adds none. False for an unknown id, or one deleted already.
+    pub async fn remove(&self, org: &str, id: &str, at: i64) -> worker::Result<bool> {
+        self.change(
+            "UPDATE activities SET removed_at = ?3
+             WHERE org_id = ?1 AND id = ?2 AND removed_at IS NULL",
+            org,
+            id,
+            ms(at),
+        )
+        .await
+    }
+
     /// Runs `sql` on `org`'s activity `id`, with `value` as `?3`; whether it changed it.
     async fn change(
         &self,
@@ -1046,14 +1107,19 @@ mod tests {
     }
 
     #[test]
-    fn reads_a_snooze_as_of_a_moment() {
+    fn reads_a_shelf_as_of_a_moment() {
         assert_eq!(
             Shelf::Waiting.condition("?3"),
-            "(activities.snoozed_until IS NULL OR activities.snoozed_until <= ?3)"
+            "activities.archived_at IS NULL \
+             AND (activities.snoozed_until IS NULL OR activities.snoozed_until <= ?3)"
         );
         assert_eq!(
             Shelf::Snoozed.condition("?3"),
-            "activities.snoozed_until > ?3"
+            "activities.archived_at IS NULL AND activities.snoozed_until > ?3"
+        );
+        assert_eq!(
+            Shelf::Archived.condition("?3"),
+            "activities.archived_at IS NOT NULL AND ?3 IS ?3"
         );
     }
 }

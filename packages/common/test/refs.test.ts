@@ -36,7 +36,7 @@ describe("RefSchema", () => {
 			author: { name: "Jane Doe", url: null, pictureUrl: null, headline: "Recruiter" },
 			context: "Jane Doe commented on this",
 			text: "So, have you checked us out yet?",
-			media: [{ kind: "image", url: "https://media.licdn.com/a", alt: null }],
+			media: [{ kind: "image", url: "https://media.licdn.com/a", alt: null, assetId: null }],
 			counts: { reactions: 6, comments: null, reposts: 1 },
 			posted: { at: 1_792_000_000_000, precision: 1000 },
 			activityId: "a",

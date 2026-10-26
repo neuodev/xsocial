@@ -1,5 +1,14 @@
-import { Avatar, Flow, type FlowLink, type FlowNode, LinkedinIcon, Skeleton } from "@xsocial/ui";
-import type { ReactNode } from "react";
+import {
+	Avatar,
+	Button,
+	Flow,
+	type FlowLink,
+	type FlowNode,
+	LinkedinIcon,
+	Skeleton,
+} from "@xsocial/ui";
+import { Archive, ArchiveRestore } from "lucide-react";
+import { type ReactNode, useState } from "react";
 
 import { api, attempt, type Lead, type Profile, type Standing } from "@/api";
 import { Notes, Section } from "@/components/analytics/section";
@@ -10,6 +19,7 @@ import { flowOf } from "@/components/profile/paths";
 import {
 	activitiesText,
 	answeredText,
+	archivedText,
 	costText,
 	placeText,
 	removedText,
@@ -118,7 +128,8 @@ function Properties({ lead, standing }: { lead: Lead; standing: Standing | null 
 	return (
 		<aside className="w-80 shrink-0 border-hairline border-s">
 			<div className="sticky top-0 flex flex-col gap-6 px-6 py-8">
-				<WhereTheyStand standing={standing} removedAt={lead.removedAt} />
+				<WhereTheyStand standing={standing} lead={lead} />
+				<Shelve lead={lead} />
 				<dl className={FACTS}>
 					<Property label="Added">{date(lead.createdAt)}</Property>
 					<Property label="LinkedIn">
@@ -142,7 +153,7 @@ function Properties({ lead, standing }: { lead: Lead; standing: Standing | null 
 
 // Where they stand in the order a run checks leads: their tier and importance, their place in
 // the next run, what that means, and when their posts were last checked and they were last
-// active; for a lead off the list, that no run checks them.
+// active; for a lead off the list (removed or archived), that no run checks them.
 //
 //   Where they stand (i)
 //   Active · high importance
@@ -150,22 +161,63 @@ function Properties({ lead, standing }: { lead: Lead; standing: Standing | null 
 //   Place     2nd of 1,332 leads in the next run
 //   Checked   Oct 20, 2026, 1:00 PM
 //   Active    Oct 19, 2026, 9:12 AM
-function WhereTheyStand({
-	standing,
-	removedAt,
-}: {
-	standing: Standing | null;
-	removedAt: number | null;
-}) {
+function WhereTheyStand({ standing, lead }: { standing: Standing | null; lead: Lead }) {
 	return (
 		<section className="flex flex-col gap-3">
 			<div className="flex items-center gap-1.5">
 				<h2 className="text-label-sm text-ink">Where they stand</h2>
 				<Notes notes={STANDING_NOTES} />
 			</div>
-			<StandingFacts standing={standing} removedAt={removedAt} />
+			<StandingFacts standing={standing} lead={lead} />
 		</section>
 	);
+}
+
+// Archives the lead, out of runs and the review (Unarchive, once archived, puts them back); a
+// quiet ghost button under where they stand, as it is no page's main action. Nothing for a lead
+// removed from the list, which only adding again brings back. The page reads itself again once
+// the app says it changed, so the button turns into the other.
+//
+//   (🗄 Archive)          (🗄↑ Unarchive)
+function Shelve({ lead }: { lead: Lead }) {
+	const [busy, setBusy] = useState(false);
+	if (lead.removedAt !== null) return null;
+	const archived = lead.archivedAt !== null;
+
+	// Archives or unarchives them, held still until the app has answered.
+	async function shelve() {
+		setBusy(true);
+		await attempt(() => shelving(archived)([lead.id]));
+		setBusy(false);
+	}
+
+	return (
+		<Button
+			variant="ghost"
+			icon={<ShelveIcon archived={archived} />}
+			busy={busy}
+			onClick={shelve}
+			className="self-start"
+		>
+			{shelveLabel(archived)}
+		</Button>
+	);
+}
+
+// What Shelve does: unarchive an archived lead; archive one on the list.
+function shelving(archived: boolean): (ids: string[]) => Promise<number> {
+	if (archived) return api.unarchiveLeads;
+	return api.archiveLeads;
+}
+
+function shelveLabel(archived: boolean): string {
+	if (archived) return "Unarchive";
+	return "Archive";
+}
+
+function ShelveIcon({ archived }: { archived: boolean }) {
+	if (archived) return <ArchiveRestore aria-hidden="true" />;
+	return <Archive aria-hidden="true" />;
 }
 
 const STANDING_NOTES = [
@@ -173,15 +225,15 @@ const STANDING_NOTES = [
 	"The place is where they would be if a run started now. A run stops once its budget per run is spent, so a lead far down the list may wait for a later run.",
 ];
 
-function StandingFacts({
-	standing,
-	removedAt,
-}: {
-	standing: Standing | null;
-	removedAt: number | null;
-}) {
-	if (standing === null && removedAt !== null) {
-		return <p className="text-body-sm text-mute">{removedText(removedAt)}</p>;
+// What Where they stand says: that a removed or archived lead is out of runs, in that order (a
+// removed lead may have been archived first); that one not yet in the order will be; else their
+// tier, band, place and times.
+function StandingFacts({ standing, lead }: { standing: Standing | null; lead: Lead }) {
+	if (standing === null && lead.removedAt !== null) {
+		return <p className="text-body-sm text-mute">{removedText(lead.removedAt)}</p>;
+	}
+	if (standing === null && lead.archivedAt !== null) {
+		return <p className="text-body-sm text-mute">{archivedText(lead.archivedAt)}</p>;
 	}
 	if (standing === null) {
 		return (

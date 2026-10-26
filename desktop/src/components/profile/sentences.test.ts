@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { ProfileSummary, Standing } from "@/api";
 import {
 	answeredText,
+	archivedText,
 	costText,
 	ordinal,
 	placeText,
@@ -10,6 +11,7 @@ import {
 	standingName,
 	when,
 } from "@/components/profile/sentences";
+import { date } from "@/format";
 
 function standing(tier: Standing["tier"], band: Standing["band"]): Standing {
 	return { tier, band, place: 2, of: 1332, checkedAt: null, postedAt: null };
@@ -104,5 +106,14 @@ describe("costText", () => {
 	];
 	it.each(cases)("says %j as %j", (cost, text) => {
 		expect(costText(cost)).toBe(text);
+	});
+});
+
+describe("archivedText", () => {
+	it("says when the lead was archived, and that no run checks them until unarchived", () => {
+		const at = 1_791_450_000_000;
+		expect(archivedText(at)).toBe(
+			`Archived on ${date(at)}: no run checks them until you unarchive them.`,
+		);
 	});
 });

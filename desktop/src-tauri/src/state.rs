@@ -348,15 +348,18 @@ pub struct Status {
 
 /// How many activities wait for the user's review: `total`, the Activity tab's count and To
 /// review's pill's, and `by_importance`, the counts of its sub-tabs, the unranked ones with
-/// medium, which add up to it; and `snoozed`, those the user snoozed out of it until later, the
-/// Snoozed sub-tab's count, in none of the others:
-/// `{ "total": 8, "byImportance": { "high": 2, "medium": 5, "low": 1 }, "snoozed": 3 }`.
+/// medium, which add up to it; `snoozed`, those the user snoozed out of it until later, the
+/// Snoozed sub-tab's count; and `archived`, those they archived, the Archived sub-tab's; each in
+/// none of the others:
+/// `{ "total": 8, "byImportance": { "high": 2, "medium": 5, "low": 1 }, "snoozed": 3,
+///    "archived": 4 }`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ToReview {
     pub total: i64,
     pub by_importance: ImportanceCounts,
     pub snoozed: i64,
+    pub archived: i64,
 }
 
 /// The Analytics screen: how engagement went, day by day, oldest first, and how the list of
@@ -995,8 +998,9 @@ impl AppState {
         versions
     }
 
-    /// The lead on the list for the LinkedIn profile at `url`, in any form; `None` when that
-    /// profile is not on the list. The Chrome extension asks this for the profile you are on.
+    /// The lead for the LinkedIn profile at `url`, in any form, on the list or archived (its
+    /// `archived_at` set); `None` when that profile is neither. The Chrome extension asks this
+    /// for the profile you are on.
     pub async fn find_lead(&self, url: &str) -> Result<Option<Lead>, Error> {
         self.account.remote()?.find_lead(url).await
     }
@@ -1060,6 +1064,13 @@ impl AppState {
     fn changed_leads(&self) {
         *self.lock_listing() = None;
         (self.notify)(&[Topic::Leads]);
+    }
+
+    // As `changed_leads`, for leads taken off the list or put back on it, whose activities
+    // leave the review or come back to it: the window reads both again, told once.
+    fn changed_leads_and_review(&self) {
+        *self.lock_listing() = None;
+        (self.notify)(&[Topic::Leads, Topic::Activities]);
     }
 
     fn lock_listing(&self) -> std::sync::MutexGuard<'_, Option<Arc<Listing>>> {
@@ -1177,8 +1188,43 @@ impl AppState {
     /// `["<jane's id>", "linkedin.com/in/john", "linkedin.com/in/nobody"]` → 2
     pub async fn remove_leads(&self, leads: &[String]) -> Result<usize, Error> {
         let removed = self.account.remote()?.remove_leads(leads).await?;
-        self.changed_leads();
+        self.changed_leads_and_review();
         Ok(removed)
+    }
+
+    /// Archives several leads at once, each named as `remove_lead` takes it: off the list, out
+    /// of every run and their activities out of the review, listed under Archived
+    /// ([`Self::archived_leads`]) until unarchived or deleted. Adding one again leaves it
+    /// archived. How many were on the list; a member archives only their own; an admin, anyone's.
+    ///
+    /// `["<jane's id>", "linkedin.com/in/john", "<an archived one>"]` → 2
+    pub async fn archive_leads(&self, leads: &[String]) -> Result<usize, Error> {
+        let archived = self.account.remote()?.archive_leads(leads).await?;
+        self.changed_leads_and_review();
+        Ok(archived)
+    }
+
+    /// Puts archived leads back on the list, each named as `remove_lead` takes it: in the next
+    /// run, their activities back in the review. How many were archived.
+    pub async fn unarchive_leads(&self, leads: &[String]) -> Result<usize, Error> {
+        let unarchived = self.account.remote()?.unarchive_leads(leads).await?;
+        self.changed_leads_and_review();
+        Ok(unarchived)
+    }
+
+    /// A page of the archived leads, oldest added first, holding every word of `search` in their
+    /// name, headline, location or profile (all of them when `None`): up to `limit` (1 to 100),
+    /// from the lead `from` on (the previous page's `next`; the first page when `None`).
+    pub async fn archived_leads(
+        &self,
+        search: Option<&str>,
+        from: Option<&str>,
+        limit: u32,
+    ) -> Result<search::Page, Error> {
+        self.account
+            .remote()?
+            .archived_leads(search, from, limit)
+            .await
     }
 
     /// Gives leads (ids or profiles) to the member `owner`, as an admin: their review and the
@@ -2155,15 +2201,17 @@ impl AppState {
 
     /// How many activities wait for the user's review, in all and at each level of importance,
     /// the unranked ones with medium ([`ToReview`]): To review's tabs' counts, in the window
-    /// (through the status) and in the extension's panel; and how many are snoozed.
+    /// (through the status) and in the extension's panel; and how many are snoozed, and archived.
     pub async fn to_review(&self) -> Result<ToReview, Error> {
         let remote = self.account.remote()?;
         let by_importance = remote.review_counts(Shelf::Waiting).await?;
         let snoozed = remote.review_counts(Shelf::Snoozed).await?;
+        let archived = remote.review_counts(Shelf::Archived).await?;
         Ok(ToReview {
             total: by_importance.total(),
             by_importance,
             snoozed: snoozed.total(),
+            archived: archived.total(),
         })
     }
 
@@ -2213,6 +2261,35 @@ impl AppState {
     pub async fn settle_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
         let remote = self.account.remote()?;
         remote.settle(activity_id).await?;
+        (self.notify)(&[Topic::Activities]);
+        remote.card(activity_id).await
+    }
+
+    /// Archives an activity: out of the review (snoozed or not) onto its Archived shelf, until
+    /// unarchived or deleted. What is still scheduled for it goes out all the same. Returns it as
+    /// the review shows it; refused for an unknown id, or one settled, deleted or archived.
+    pub async fn archive_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
+        let remote = self.account.remote()?;
+        remote.archive(activity_id).await?;
+        (self.notify)(&[Topic::Activities]);
+        remote.card(activity_id).await
+    }
+
+    /// Unarchives an activity: back in the review now, waiting, its snooze dropped. Returns it
+    /// as the review shows it; refused for an unknown id or one not archived.
+    pub async fn unarchive_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
+        let remote = self.account.remote()?;
+        remote.unarchive(activity_id).await?;
+        (self.notify)(&[Topic::Activities]);
+        remote.card(activity_id).await
+    }
+
+    /// Deletes an activity, archived or not: out of the review, the archive, the feed and its
+    /// lead's profile for good, and never collected again. Returns it as it was last shown;
+    /// refused for an unknown id or one deleted already.
+    pub async fn delete_activity(&self, activity_id: &str) -> Result<ActivityCard, Error> {
+        let remote = self.account.remote()?;
+        remote.remove_activity(activity_id).await?;
         (self.notify)(&[Topic::Activities]);
         remote.card(activity_id).await
     }
@@ -3606,6 +3683,73 @@ pub mod tests {
         assert_eq!(app.to_review().await.unwrap().total, 2);
         assert_eq!(woken.activity.snoozed_until, None);
         assert!(app.wake_activity(&first).await.is_err(), "not snoozed");
+    }
+
+    // Archived, out of the waiting shelf and on the archived one, counted there; unarchived,
+    // back; archived again and deleted, on neither, and deleting it again is refused.
+    #[tokio::test]
+    async fn archives_unarchives_and_deletes_an_activity() {
+        let (app, _) = cloud_with_proposals().await;
+        let first = reviewed(&app).await[0].activity.id.clone();
+
+        let archived = app.archive_activity(&first).await.unwrap();
+        let shelved = app.review(Shelf::Archived, None, None, 20).await.unwrap();
+        let counted = app.to_review().await.unwrap();
+        let back = app.unarchive_activity(&first).await.unwrap();
+        app.archive_activity(&first).await.unwrap();
+        app.delete_activity(&first).await.unwrap();
+        let left = app.to_review().await.unwrap();
+
+        assert!(archived.activity.archived_at.is_some());
+        assert_eq!(shelved.activities.len(), 1);
+        assert_eq!((counted.total, counted.archived), (1, 1));
+        assert_eq!(back.activity.archived_at, None);
+        assert_eq!((left.total, left.archived), (1, 0));
+        assert!(
+            app.delete_activity(&first).await.is_err(),
+            "deleted already"
+        );
+    }
+
+    // An archived lead leaves the list, and its activities the review, listed apart; unarchived,
+    // both are back.
+    #[tokio::test]
+    async fn archives_a_lead_off_the_list_and_out_of_the_review() {
+        let (app, _) = cloud_with_proposals().await;
+        let cards = reviewed(&app).await;
+        let lead = cards[0].activity.lead_id.clone();
+        let of_lead = cards
+            .iter()
+            .filter(|card| card.activity.lead_id == lead)
+            .count();
+        let on_list = app.leads().await.unwrap().len();
+
+        let archived = app
+            .archive_leads(std::slice::from_ref(&lead))
+            .await
+            .unwrap();
+        let listed = app.archived_leads(None, None, 50).await.unwrap();
+        let listing = app.leads().await.unwrap().len();
+        let waiting = app.to_review().await.unwrap().total;
+        let unarchived = app
+            .unarchive_leads(std::slice::from_ref(&lead))
+            .await
+            .unwrap();
+
+        assert_eq!((archived, unarchived), (1, 1));
+        let ids: Vec<&str> = listed.leads.iter().map(|lead| lead.id.as_str()).collect();
+        assert_eq!(ids, [lead.as_str()]);
+        assert!(listed.leads[0].archived_at.is_some());
+        assert_eq!(listing, on_list - 1);
+        assert_eq!(waiting, (cards.len() - of_lead) as i64);
+        assert_eq!(app.to_review().await.unwrap().total, cards.len() as i64);
+        assert!(
+            app.archived_leads(None, None, 50)
+                .await
+                .unwrap()
+                .leads
+                .is_empty()
+        );
     }
 
     // The user overrides what Claude judged: a new level, then tags by name, then none; a name

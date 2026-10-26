@@ -315,6 +315,35 @@ pub async fn remove_leads(state: State<'_, Arc<AppState>>, ids: Vec<String>) -> 
     state.remove_leads(&ids).await
 }
 
+/// Archives the leads picked on the Leads screen: out of runs and the review; returns how many
+/// were on the list.
+#[tauri::command]
+pub async fn archive_leads(state: State<'_, Arc<AppState>>, ids: Vec<String>) -> Result<usize> {
+    state.archive_leads(&ids).await
+}
+
+/// Puts the archived leads picked back on the list; returns how many were archived.
+#[tauri::command]
+pub async fn unarchive_leads(state: State<'_, Arc<AppState>>, ids: Vec<String>) -> Result<usize> {
+    state.unarchive_leads(&ids).await
+}
+
+/// How many leads a page of the Leads screen's Archived tab holds.
+const ARCHIVED_LEADS_PAGE: u32 = 50;
+
+/// A page of the archived leads (the Leads screen's Archived tab), oldest added first, holding
+/// every word of `search` (all when null), from the lead `from` on (the first page when null).
+#[tauri::command]
+pub async fn archived_leads(
+    state: State<'_, Arc<AppState>>,
+    search: Option<String>,
+    from: Option<String>,
+) -> Result<search::Page> {
+    state
+        .archived_leads(search.as_deref(), from.as_deref(), ARCHIVED_LEADS_PAGE)
+        .await
+}
+
 /// Gives the leads picked on the Leads screen to the member `owner` (admins only); returns how
 /// many changed hands.
 #[tauri::command]
@@ -595,6 +624,42 @@ pub async fn settle_activity(
     activity_id: String,
 ) -> Result<ActivityCard> {
     state.settle_activity(&activity_id).await
+}
+
+/// A page of the activities the user archived out of the review (To review's Archived sub-tab),
+/// in the review's order, from the activity `from` on (the first when null).
+#[tauri::command]
+pub async fn archived(state: State<'_, Arc<AppState>>, from: Option<String>) -> Result<CardPage> {
+    state
+        .review(Shelf::Archived, None, from.as_deref(), REVIEW_PAGE)
+        .await
+}
+
+/// Archives an activity out of the review, until unarchived or deleted.
+#[tauri::command]
+pub async fn archive_activity(
+    state: State<'_, Arc<AppState>>,
+    activity_id: String,
+) -> Result<ActivityCard> {
+    state.archive_activity(&activity_id).await
+}
+
+/// Unarchives an activity: back in the review now.
+#[tauri::command]
+pub async fn unarchive_activity(
+    state: State<'_, Arc<AppState>>,
+    activity_id: String,
+) -> Result<ActivityCard> {
+    state.unarchive_activity(&activity_id).await
+}
+
+/// Deletes an activity for good: out of every list, and never collected again.
+#[tauri::command]
+pub async fn delete_activity(
+    state: State<'_, Arc<AppState>>,
+    activity_id: String,
+) -> Result<ActivityCard> {
+    state.delete_activity(&activity_id).await
 }
 
 /// Schedules the engagement the user chose for an activity, paced in the queue, or sent at once

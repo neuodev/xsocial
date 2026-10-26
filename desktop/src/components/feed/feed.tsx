@@ -14,7 +14,7 @@ import {
 	type Narrowed,
 	narrowedOf,
 } from "@/components/feed/filters";
-import { Review, Snoozed } from "@/components/feed/review";
+import { Archived, Review, Snoozed } from "@/components/feed/review";
 import { Writing } from "@/components/feed/writing";
 import type { ActivityPage, Tab } from "@/components/navigation";
 import { Answer } from "@/components/proposals/answer";
@@ -29,7 +29,7 @@ import { useRemembered } from "@/hooks/remembered";
 // each once however many runs found it, of a kind. It fills the panel, Linear-style:
 //
 //   ● Connect Apify to start monitoring — add your token in Settings     ← while it can't run
-//   All 2  High 0  Medium 2  Low 0  Snoozed 0                           ← the page's filters
+//   All 2  High 0  Medium 2  Low 0  Snoozed 0  Archived 0              ← the page's filters
 //   ──────────────────────────────────────────────────────────────────
 //   the page: To review's list and the activity open; Writing's and the Feed's cards
 export function Activity({
@@ -62,11 +62,12 @@ export function Activity({
 	);
 }
 
-// The page open: To review (or its Snoozed) as an inbox filling the rest of the panel; Writing
-// and the Feed as cards, scrolling under the filters.
+// The page open: To review (or its Snoozed or Archived) as an inbox filling the rest of the
+// panel; Writing and the Feed as cards, scrolling under the filters.
 function Body({ narrowed }: { narrowed: Narrowed }) {
-	const { view, leadIds, importance, snoozed } = narrowed;
-	if (view === "review" && snoozed) return <Snoozed />;
+	const { view, leadIds, importance, shelf } = narrowed;
+	if (view === "review" && shelf === "snoozed") return <Snoozed />;
+	if (view === "review" && shelf === "archived") return <Archived />;
 	if (view === "review") return <Review importance={importance} />;
 	if (view === "writing")
 		return (

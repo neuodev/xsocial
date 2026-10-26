@@ -1,13 +1,20 @@
 import { postUrl } from "@xsocial/common";
-import { Avatar, Clamped, IconButton, Labels } from "@xsocial/ui";
-import { Bookmark, BookmarkCheck, ExternalLink, Sparkles } from "lucide-react";
+import {
+	Avatar,
+	Clamped,
+	IconButton,
+	IMPORTANCE_NAMES,
+	type Importance,
+	ImportanceBars,
+} from "@xsocial/ui";
+import { Bookmark, BookmarkCheck, ExternalLink } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import type { Activity, Kind, Target as TargetData } from "@/api";
 import { api, attempt } from "@/api";
 import { Engagement } from "@/components/feed/engagement";
 import { Media } from "@/components/feed/media";
-import { ago, leadLabel } from "@/format";
+import { ago, date, leadLabel } from "@/format";
 
 const KIND_LABELS: Record<Kind, string> = {
 	post: "Posted",
@@ -21,69 +28,72 @@ export function action(activity: Activity): string {
 	return KIND_LABELS[activity.kind];
 }
 
-// One activity, read like a post on LinkedIn: the lead's picture and name, what they did and
-// when, how much it matters and its tags (`Labels`), then, for a post, what it is about in Arabic, what they wrote and what it shows (its
-// pictures, the card of its link), or, inset, the post it was on with its author's picture and
-// what that shows, and for a post how it is doing (reactions by kind, comments,
-// reposts). The
-// LinkedIn button is an icon in the corner. What people wrote is in any language, so its
-// blocks take `dir="auto"` (right to left when they start in Arabic) and names sit in <bdi>,
-// so an Arabic name cannot reorder the words around it.
+// The space a card's lines keep at their start, under the name rather than the picture: the
+// small avatar (24px) and the gap after it (8px), 2rem.
+const INDENT = "ps-8";
+
+// One activity as Linear draws an issue: one flat surface, its properties as chips on the header
+// line, Xsocial's summary as its title, and whatever it quotes in a single hairline box, never a
+// frame inside a frame inside a frame.
 //
-// `children` goes below the content, inside the card: the feed puts Claude's proposal there.
+//   ┌────────────────────────────────────────────────────────────────────┐
+//   │ (MN) Mayar Nagy · reposted 5 days ago   (▂ Low) (Job Posting)  🔖 ↗ │  who, when, properties
+//   │      A repost of a Sales Account Manager opening at Amjaad.        │  Xsocial's summary
+//   │      What they wrote, in grey, three lines until "Show more"       │  the lead's words
+//   │      ┌──────────────────────────────────────────────────────────┐  │
+//   │      │ (ME) Mayar Elessawy's post                               │  │  the post it is on
+//   │      │ I'm #hiring. Know anyone who might be interested?        │  │  (a repost's
+//   │      │ [logo] Sales Account Manager · Job by Amjaad             │  │  original), with
+//   │      │ 👍 4  💬 0  ⟳ 3                         counted 5d ago │  │  its counts
+//   │      └──────────────────────────────────────────────────────────┘  │
+//   ├────────────────────────────────────────────────────────────────────┤
+//   │ ✦ Xsocial suggests reacting with Like: …                           │  `children`
+//   └────────────────────────────────────────────────────────────────────┘
+//
+// What people wrote is in any language, so its blocks take `dir="auto"` (an Arabic summary sits
+// at the right) and names sit in <bdi>, so an Arabic name cannot reorder the words around it.
+// `children` goes below, inside the card: the feed puts the suggestion there, a lead's page what
+// was done on it.
 export function ActivityCard({ activity, children }: { activity: Activity; children?: ReactNode }) {
 	return (
-		<article className="rounded-md border border-hairline bg-canvas-elevated p-5 shadow-whisper">
+		<article className="rounded-md border border-hairline bg-canvas-elevated px-5 py-4">
 			<ActivityBody activity={activity} />
 			{children}
 		</article>
 	);
 }
 
-// The card's content without its frame, for a card that shows more below it (a proposal).
+// The card's content without its frame, for where it shows inside something else: the review's
+// activity open, a proposal, a schedule, the agent's card. Each part keeps its own top margin
+// and renders nothing when it has nothing to show, so a comment without a summary starts at its
+// words.
 export function ActivityBody({ activity }: { activity: Activity }) {
 	return (
-		<>
+		<div className="group">
 			<Header activity={activity} />
-			<Labels importance={activity.importance} tags={activity.tags} className="mt-3" />
-			<Summary summary={activity.summary} />
-			<Text text={activity.text} />
-			<OwnMedia activity={activity} />
-			<Target activity={activity} />
-			<Engagement engagement={activity.engagement} repost={activity.target !== null} />
-		</>
-	);
-}
-
-// What the post is about, in Arabic, so the user grasps it before reading it: written by Xsocial
-// with the post's suggested comments, so a post without them yet (or a comment) has none. Right
-// to left. Set apart from what the lead wrote, so the two never read as one: headed "Summary"
-// with the sparkle the suggestions use for what Xsocial wrote, in the smaller grey body type,
-// behind a hairline rule on its starting (right) side. Not the grey box, which the feed keeps
-// for the post an activity was on (`Target`).
-function Summary({ summary }: { summary: string | null }) {
-	if (summary === null) return null;
-	return (
-		<div dir="rtl" className="mt-3 border-hairline border-s-2 ps-3">
-			<p className="flex items-center gap-1 text-eyebrow text-mute">
-				<Sparkles aria-hidden="true" className="size-3.5 shrink-0" />
-				<span dir="ltr">Summary</span>
-			</p>
-			<p lang="ar" className="mt-1 text-body-sm text-body">
-				{summary}
-			</p>
+			<div className={`flex flex-col ${INDENT}`}>
+				<Title summary={activity.summary} />
+				<Text text={activity.text} lead={activity.summary === null} />
+				<OwnMedia activity={activity} />
+				<Target activity={activity} />
+				<OwnEngagement activity={activity} />
+			</div>
 		</div>
 	);
 }
 
-// "[photo] Mohamed Hatem / Commented · 6 hr ago        [🔖] [↗]". The photo and the name open
-// the lead's profile; the bookmark saves the post as a ref; the arrow opens the post (for a
-// comment, the post it is on). A failure shows as a toast.
+// One line: the lead's small picture and name, which open their profile, then what they did and
+// how long ago (the full time on hover); at the far side its properties, then, shown on hover,
+// the bookmark, which saves the post as a ref, and the arrow, which opens the post (for a
+// comment, the post it is on). The hover actions keep their room while hidden, so nothing shifts
+// as they show. A failure shows as a toast.
+//
+//   (MH) Mohamed Hatem · commented 6 hr. ago              (▂▄▆ High) (Hiring)  🔖 ↗
 function Header({ activity }: { activity: Activity }) {
 	const label = leadLabel({ name: activity.leadName, linkedinUrl: activity.leadUrl });
 	const openProfile = () => attempt(() => api.openLinkedin(activity.leadUrl));
 	return (
-		<div className="flex items-center gap-3">
+		<div className="flex h-7 items-center gap-2">
 			<button
 				type="button"
 				aria-hidden="true"
@@ -91,30 +101,84 @@ function Header({ activity }: { activity: Activity }) {
 				className="shrink-0 cursor-pointer rounded-full"
 				onClick={openProfile}
 			>
-				<Avatar label={label} url={activity.leadPicture} size="md" />
+				<Avatar label={label} url={activity.leadPicture} size="sm" />
 			</button>
-			<div className="min-w-0">
+			<p className="flex min-w-0 flex-1 items-baseline gap-1.5 text-body-sm">
 				<button
 					type="button"
 					title="Open their LinkedIn profile"
-					className="block cursor-pointer text-label-sm text-ink hover:text-link hover:underline"
+					className="min-w-0 cursor-pointer truncate text-label-sm text-ink hover:underline"
 					onClick={openProfile}
 				>
 					<bdi>{label}</bdi>
 				</button>
-				<p className="flex items-center gap-1 text-body-sm text-mute">
-					{action(activity)} · <When activity={activity} />
-				</p>
-			</div>
-			<div className="ms-auto flex shrink-0 gap-1">
+				<span className="shrink-0 text-mute">
+					· {action(activity).toLowerCase()} <When activity={activity} />
+				</span>
+			</p>
+			<Properties importance={activity.importance} tags={activity.tags} />
+			<div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
 				<SaveAsRef activity={activity} />
 				<IconButton
 					label="Open the post on LinkedIn"
-					icon={<ExternalLink className="size-4" aria-hidden="true" />}
+					icon={<ExternalLink aria-hidden="true" />}
+					size="sm"
 					onClick={() => openPost(activity)}
 				/>
 			</div>
 		</div>
+	);
+}
+
+// How much it matters and its tags, as Linear shows an issue's priority and labels: small
+// hairline chips, the level first with its bars; nothing for one neither ranked nor tagged. The
+// level never shrinks; a long tag is cut at 10rem with an ellipsis, its whole name on hover.
+//
+//   (▂▄▆ High) (Hiring) (Funding)
+function Properties({ importance, tags }: { importance: Importance | null; tags: string[] }) {
+	if (importance === null && tags.length === 0) return null;
+	return (
+		<ul aria-label="Importance and tags" className="flex min-w-0 items-center gap-1">
+			<Level importance={importance} />
+			{tags.map((tag) => (
+				<Tag key={tag} tag={tag} />
+			))}
+		</ul>
+	);
+}
+
+// A property's chip: 24px tall, a full pill, a hairline around the body grey.
+const CHIP = "flex h-6 items-center gap-1.5 rounded-full border border-hairline px-2 text-body-sm";
+
+function Level({ importance }: { importance: Importance | null }) {
+	if (importance === null) return null;
+	return (
+		<li className={`${CHIP} shrink-0 text-body`}>
+			<ImportanceBars importance={importance} />
+			{IMPORTANCE_NAMES[importance]}
+			<span className="sr-only"> importance</span>
+		</li>
+	);
+}
+
+function Tag({ tag }: { tag: string }) {
+	return (
+		<li title={tag} className={`${CHIP} min-w-0 text-body`}>
+			<span dir="auto" className="max-w-40 truncate">
+				{tag}
+			</span>
+		</li>
+	);
+}
+
+// What the activity is about, as Xsocial summed it up, as the card's title: in ink at the label
+// weight; nothing for one it has not summed up yet (a comment, a post being written).
+function Title({ summary }: { summary: string | null }) {
+	if (summary === null) return null;
+	return (
+		<p dir="auto" className="mt-1.5 text-label-sm text-ink">
+			{summary}
+		</p>
 	);
 }
 
@@ -139,7 +203,8 @@ function SaveAsRef({ activity }: { activity: Activity }) {
 			<IconButton
 				label="Saved as a ref"
 				hint="It's in Content's Refs, for you and Claude to learn from."
-				icon={<BookmarkCheck className="size-4 text-link" aria-hidden="true" />}
+				icon={<BookmarkCheck className="text-link" aria-hidden="true" />}
+				size="sm"
 				onClick={save}
 			/>
 		);
@@ -148,45 +213,60 @@ function SaveAsRef({ activity }: { activity: Activity }) {
 		<IconButton
 			label="Save as ref"
 			hint="Keep the post in Content's Refs, to learn from for your own."
-			icon={<Bookmark className="size-4" aria-hidden="true" />}
+			icon={<Bookmark aria-hidden="true" />}
+			size="sm"
 			onClick={save}
 		/>
 	);
 }
 
-// When they did it, or, for the rare post or comment without a date, when we found it.
+// When they did it, the full time on hover, or, for the rare post or comment without a date,
+// when we found it.
 function When({ activity }: { activity: Activity }) {
 	const now = Date.now();
-	if (activity.occurredAt === null) return <span>found {ago(activity.createdAt, now)}</span>;
-	return <span>{ago(activity.occurredAt, now)}</span>;
+	if (activity.occurredAt === null) {
+		return <span title={date(activity.createdAt)}>found {ago(activity.createdAt, now)}</span>;
+	}
+	return <span title={date(activity.occurredAt)}>{ago(activity.occurredAt, now)}</span>;
 }
 
-function Text({ text }: { text: string | null }) {
+// What the lead wrote, three lines until "Show more": in the body grey under Xsocial's title,
+// or in ink when it leads the card (`lead`), with no title above it.
+function Text({ text, lead }: { text: string | null; lead: boolean }) {
 	if (text === null) return null;
+	const tone = lead ? "text-ink" : "text-body";
 	return (
-		<div className="mt-3">
-			<Clamped text={text} lines={6} className="text-body-md text-ink" />
+		<div className="mt-1.5">
+			<Clamped text={text} lines={3} className={`text-body-md ${tone}`} />
 		</div>
 	);
 }
 
 // What the lead's own post shows besides its text, under it. A comment's or a repost's media
-// are the post it is on, so they go in that post's inset (`Target`) instead.
+// are the post it is on, so they go in that post's box (`Target`) instead.
 function OwnMedia({ activity }: { activity: Activity }) {
 	if (activity.target !== null) return null;
 	return <Media media={activity.media} onOpen={() => openPost(activity)} />;
 }
 
-// The post a comment was made on, or the original of a repost, inset, headed by its author, with
-// what it shows.
+// How the lead's own post is doing, under it. A repost's counts are the original's, so they go
+// in its box (`Target`); a comment has none.
+function OwnEngagement({ activity }: { activity: Activity }) {
+	if (activity.target !== null) return null;
+	return <Engagement engagement={activity.engagement} />;
+}
+
+// The post a comment was made on, or the original of a repost, in one hairline box: headed by
+// its author, with what it says and shows, and how it is doing.
 function Target({ activity }: { activity: Activity }) {
 	const { target } = activity;
 	if (target === null) return null;
 	return (
-		<div className="mt-3 rounded-sm bg-hairline-soft p-3">
+		<div className="mt-3 rounded-md border border-hairline p-3">
 			<TargetAuthor target={target} />
 			<TargetText text={target.text} />
 			<Media media={activity.media} onOpen={() => openPost(activity)} />
+			<Engagement engagement={activity.engagement} />
 		</div>
 	);
 }
@@ -206,9 +286,7 @@ function TargetAuthor({ target }: { target: TargetData }) {
 			</AuthorLink>
 			<p className="min-w-0 truncate text-body-sm text-mute">
 				<AuthorLink url={target.authorUrl}>
-					<bdi className="text-label-sm text-ink hover:text-link hover:underline">
-						{target.author}
-					</bdi>
+					<bdi className="text-label-sm text-ink hover:underline">{target.author}</bdi>
 				</AuthorLink>
 				's post
 			</p>

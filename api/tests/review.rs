@@ -1,5 +1,6 @@
 //! The review routes (src/review.rs), called over HTTP on the real build (packages/testing): a
-//! member's review in its order, snoozing, waking and settling, the org's feed every member reads,
+//! member's review in its order, snoozing, waking, settling and archiving (an activity or its
+//! lead), the org's feed every member reads,
 //! what an activity shows, a member's proposals by status, and who may do what.
 //!
 //! Each test makes its own people and orgs (packages/testing/src/people.rs), so the tests run at once
@@ -172,6 +173,92 @@ fn snoozes_wakes_and_settles_an_activity(test: &Test) {
         action("snooze", json!({ "until": later })).status,
         StatusCode::CONFLICT
     );
+}
+
+/// Archived, an activity leaves the review (snoozed or not) for the archived shelf, staying in
+/// the feed; unarchived, it waits again; deleted, it is in no list, and none of it can be undone.
+fn archives_unarchives_and_deletes_an_activity(test: &Test) {
+    let (jane, org, _) = jane_collected(test);
+    test.by(&jane).write_all(&org, |_| None);
+    let post = test.by(&jane).activity_id(&org, "p1");
+    let action = |name: &str, body: Value| {
+        test.by(&jane)
+            .post(&format!("/v1/orgs/{org}/activities/{post}/{name}"), body)
+    };
+    let waiting = format!("/v1/orgs/{org}/review");
+    let snoozed = format!("/v1/orgs/{org}/review?shelf=snoozed");
+    let archived = format!("/v1/orgs/{org}/review?shelf=archived");
+    let feed = format!("/v1/orgs/{org}/feed");
+
+    // Snoozed first: archiving takes it off Snoozed too.
+    let later = 4_102_444_800_000_i64;
+    assert_eq!(
+        action("snooze", json!({ "until": later })).status,
+        StatusCode::OK
+    );
+    assert_eq!(action("unarchive", json!({})).status, StatusCode::CONFLICT);
+    let archiving = action("archive", json!({}));
+    assert_eq!(archiving.status, StatusCode::OK, "{archiving:?}");
+    assert!(archiving.body["archivedAt"].is_i64());
+    assert_eq!(action("archive", json!({})).status, StatusCode::CONFLICT);
+    assert_eq!(test.by(&jane).ids(&waiting), ["c1"]);
+    assert!(test.by(&jane).ids(&snoozed).is_empty());
+    assert_eq!(test.by(&jane).ids(&archived), ["p1"]);
+    assert_eq!(
+        test.by(&jane)
+            .counts(&format!("/v1/orgs/{org}/review/counts?shelf=archived")),
+        json!({ "high": 0, "medium": 1, "low": 0 })
+    );
+    assert!(test.by(&jane).ids(&feed).contains(&"p1".to_string()));
+
+    // Unarchived, it waits again, its snooze dropped.
+    let back = action("unarchive", json!({}));
+    assert_eq!(back.status, StatusCode::OK, "{back:?}");
+    assert_eq!(back.body["snoozedUntil"], Value::Null);
+    assert!(test.by(&jane).ids(&archived).is_empty());
+    let mut woken = test.by(&jane).ids(&waiting);
+    woken.sort();
+    assert_eq!(woken, ["c1", "p1"]);
+
+    // Deleted from the archive, it is in no list, its lead's page either.
+    action("archive", json!({}));
+    assert_eq!(action("remove", json!({})).status, StatusCode::OK);
+    assert!(test.by(&jane).ids(&archived).is_empty());
+    assert_eq!(test.by(&jane).ids(&waiting), ["c1"]);
+    assert!(!test.by(&jane).ids(&feed).contains(&"p1".to_string()));
+    for name in ["remove", "unarchive", "archive"] {
+        assert_eq!(
+            action(name, json!({})).status,
+            StatusCode::CONFLICT,
+            "{name}"
+        );
+    }
+}
+
+/// An archived lead is out of runs and its activities out of the review, archived ones too;
+/// unarchived, both are back.
+fn archiving_a_lead_takes_it_out_of_runs_and_the_review(test: &Test) {
+    let (jane, org, lead) = jane_collected(test);
+    test.by(&jane).write_all(&org, |_| None);
+    let review = format!("/v1/orgs/{org}/review");
+    let candidates = format!("/v1/orgs/{org}/runs/candidates");
+    let leads = |action: &str| {
+        let answer = test.by(&jane).post(
+            &format!("/v1/orgs/{org}/leads/{action}"),
+            json!({ "leads": [lead] }),
+        );
+        assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
+    };
+
+    leads("archive");
+    assert!(test.by(&jane).ids(&review).is_empty());
+    let planned = test.by(&jane).get(&candidates).body["leads"].clone();
+    assert_eq!(planned, json!([]));
+
+    leads("unarchive");
+    assert_eq!(test.by(&jane).ids(&review).len(), 2);
+    let planned = test.by(&jane).get(&candidates).body["leads"].clone();
+    assert_eq!(planned[0]["leadId"], json!(lead));
 }
 
 /// Every member reads the org's feed, everything collected of everyone's leads, narrowed by
@@ -351,7 +438,8 @@ fn lists_ones_proposals_by_status(test: &Test) {
     );
 }
 
-/// Any member reads an activity; only its lead's owner settles, snoozes or wakes it. Outside
+/// Any member reads an activity; only its lead's owner settles, snoozes, wakes, archives,
+/// unarchives or deletes it. Outside
 /// the org, none of it exists.
 fn keeps_an_activity_to_its_leads_owner(test: &Test) {
     let (jane, org, _) = jane_collected(test);
@@ -368,7 +456,7 @@ fn keeps_an_activity_to_its_leads_owner(test: &Test) {
             .status,
         StatusCode::OK
     );
-    for action in ["settle", "wake"] {
+    for action in ["settle", "wake", "archive", "unarchive", "remove"] {
         assert_eq!(
             test.by(&omar).post(&path(action), json!({})).status,
             StatusCode::FORBIDDEN,
@@ -474,6 +562,8 @@ fn main() {
         &tests![
             lists_ones_review_most_important_first,
             snoozes_wakes_and_settles_an_activity,
+            archives_unarchives_and_deletes_an_activity,
+            archiving_a_lead_takes_it_out_of_runs_and_the_review,
             shows_the_orgs_feed_to_every_member,
             shows_an_activity_with_its_lead_proposal_and_media,
             lists_ones_proposals_by_status,

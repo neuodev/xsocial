@@ -8,6 +8,7 @@ import {
 	ChatSchema,
 	ChatViewSchema,
 	ContentTagSchema,
+	type Engage,
 	EngagementSchema,
 	FindingSchema,
 	historySchema,
@@ -25,7 +26,6 @@ import {
 	ProposalPageSchema,
 	ProposalSchema,
 	type ProposalStatus,
-	type Reaction,
 	type ReferableKind,
 	ReferencePageSchema,
 	type RefKind,
@@ -95,13 +95,9 @@ export {
 	type Target,
 } from "@xsocial/common";
 
-// The engagement the user chose for an activity, for the app to send through Publora: the
-// reaction to give the post (null for none) and whether to repost it, a post only, and the
-// comment or reply (null for none). Mirrors `Engage` in src-tauri/src/state.rs:
-//
-//   { reaction: "celebrate", repost: false, comment: "Congrats, Jane!" }
-//   { reaction: null, repost: false, comment: "Thank you!" }
-export type Engage = { reaction: Reaction | null; repost: boolean; comment: string | null };
+// The engagement the user chose for an activity, as schedule_engagement takes it: shared with
+// the extension's composer (@xsocial/common, engage.ts).
+export type { Engage };
 
 export const RUN_STATUSES = ["running", "succeeded", "partial", "failed"] as const;
 // Past runs scraped reactions too, so a run's scrapes can still name that source.
@@ -158,6 +154,8 @@ export const LeadSchema = z.strictObject({
 	location: z.string().nullable(),
 	createdAt: z.int(),
 	removedAt: z.int().nullable(),
+	// When its owner archived it: off the list, out of runs and the review; null while on it.
+	archivedAt: z.int().nullable(),
 });
 
 export type Lead = z.infer<typeof LeadSchema>;
@@ -1476,6 +1474,15 @@ async function send<T>(
 	return answered(schema, command, await invoke(command, bytes, { headers }));
 }
 
+// A search as the native side takes it: null for none, rather than an empty text.
+//
+//   "  jane " → "jane";  "" or "  " → null
+function searchOrNull(search: string): string | null {
+	const trimmed = search.trim();
+	if (trimmed === "") return null;
+	return trimmed;
+}
+
 function answered<T>(schema: z.ZodType<T>, command: string, answer: unknown): T {
 	const parsed = schema.safeParse(answer);
 	if (parsed.success) return parsed.data;
@@ -1520,8 +1527,16 @@ export const api = {
 	countLeads: (search: string) => call(LeadCountsSchema, "count_leads", { query: { search } }),
 	addLeads: (text: string) => call(AddedSchema, "add_leads", { text }),
 	removeLead: (id: string) => call(z.boolean(), "remove_lead", { id }),
-	// How many of the leads were removed.
+	// How many of the leads were removed (deleted), on the list or archived.
 	removeLeads: (ids: string[]) => call(z.int(), "remove_leads", { ids }),
+	// Archives leads: out of runs and the review until unarchived; how many were on the list.
+	archiveLeads: (ids: string[]) => call(z.int(), "archive_leads", { ids }),
+	// Puts archived leads back on the list; how many were archived.
+	unarchiveLeads: (ids: string[]) => call(z.int(), "unarchive_leads", { ids }),
+	// A page of the archived leads matching `search` (every word, as listLeads), oldest added
+	// first, from the lead `from` on: the previous page's `next`, or null for the first.
+	archivedLeads: (search: string, from: string | null) =>
+		call(LeadPageSchema, "archived_leads", { search: searchOrNull(search), from }),
 	// Gives leads to a member (admins only); how many changed hands.
 	assignLeads: (leads: { ids: string[]; owner: string }) => call(z.int(), "assign_leads", leads),
 	// The posts saved as refs from the extension's panel, the latest saved first.
@@ -1843,6 +1858,18 @@ export const api = {
 		call(ActivityCardSchema, "snooze_activity", { activityId }),
 	// Wakes a snoozed activity: back in the review now; refused for one not snoozed.
 	wakeActivity: (activityId: string) => call(ActivityCardSchema, "wake_activity", { activityId }),
+	// A page of the activities archived out of the review (To review's Archived sub-tab), from the
+	// activity `from` on: the previous page's `next`, or null for the first.
+	archived: (from: string | null) => call(CardPageSchema, "archived", { from }),
+	// Archives an activity out of the review until unarchived or deleted; refused for one settled.
+	archiveActivity: (activityId: string) =>
+		call(ActivityCardSchema, "archive_activity", { activityId }),
+	// Unarchives an activity: back in the review now; refused for one not archived.
+	unarchiveActivity: (activityId: string) =>
+		call(ActivityCardSchema, "unarchive_activity", { activityId }),
+	// Deletes an activity for good: out of every list, never collected again.
+	deleteActivity: (activityId: string) =>
+		call(ActivityCardSchema, "delete_activity", { activityId }),
 	// A page of the schedules in any of `statuses`, each with its activity (the queue is
 	// ["scheduled", "sending"]), from the schedule `from` on: the previous page's `next`, or null
 	// for the first page (hooks/pages.ts).

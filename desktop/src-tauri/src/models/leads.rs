@@ -26,6 +26,9 @@ pub struct Lead {
     pub location: Option<String>,
     pub created_at: i64,
     pub removed_at: Option<i64>,
+    /// When its owner archived it: off the list, out of runs and their review, listed under
+    /// Archived until unarchived. `None` while on the list.
+    pub archived_at: Option<i64>,
 }
 
 /// One profile's [`Details`], as `add_leads` takes them alongside its list of profiles: the

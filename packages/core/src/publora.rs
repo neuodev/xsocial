@@ -384,12 +384,13 @@ mod tests {
                 (Platform::Threads, "threads-2"),
             ]
         );
-        // Written as the API answers it: Publora's fields beside the platform.
+        // Written as the API answers it: Publora's fields beside the platform, and whose it is,
+        // nobody's until the API reads the org's owners.
         assert_eq!(
             serde_json::to_value(&channels[1]).unwrap(),
             serde_json::json!({ "platform": "twitter", "platformId": "twitter-1",
                 "displayName": null, "username": "jd", "profileImageUrl": null,
-                "profileUrl": null, "connectionStatus": null })
+                "profileUrl": null, "connectionStatus": null, "owner": null })
         );
     }
 

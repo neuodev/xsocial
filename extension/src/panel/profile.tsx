@@ -1,4 +1,6 @@
-import { Avatar, Button, Notice, Skeleton } from "@xsocial/ui";
+import { Avatar, Button, IconButton, Notice, Skeleton } from "@xsocial/ui";
+import { Archive, ArchiveRestore } from "lucide-react";
+import { useState } from "react";
 
 import type { Lead, Seen, Versions } from "@/desktop";
 import { seenOn } from "@/header";
@@ -39,21 +41,27 @@ type StandingProps = {
 // Where one LinkedIn profile stands with the app, whichever page it was found on (a LinkedIn
 // profile, an Apollo person).
 export function Standing({ profile, name, see }: StandingProps) {
-	const { lookup, add, retry } = useLookup(profile, see);
-	return <Card lookup={lookup} profile={profile} name={name} add={add} retry={retry} />;
+	const { lookup, add, shelve, retry } = useLookup(profile, see);
+	return (
+		<Card lookup={lookup} profile={profile} name={name} add={add} shelve={shelve} retry={retry} />
+	);
 }
 
 type CardProps = Omit<StandingProps, "see"> & {
 	lookup: Lookup;
 	add: () => void;
+	// Archives the lead (unarchives it, once archived), resolving once done.
+	shelve: (lead: Lead) => Promise<void>;
 	retry: () => void;
 };
 
-function Card({ lookup, profile, name, add, retry }: CardProps) {
+function Card({ lookup, profile, name, add, shelve, retry }: CardProps) {
 	if (lookup.state === "loading") return <Loading />;
 	if (lookup.state === "failed") return <Unreachable error={lookup.error} retry={retry} />;
 	if (lookup.state === "outdated") return <Outdated versions={lookup.versions} retry={retry} />;
-	if (lookup.state === "found") return <LeadCard lead={lookup.lead} name={name} />;
+	if (lookup.state === "found") {
+		return <LeadCard lead={lookup.lead} name={name} shelve={() => shelve(lookup.lead)} />;
+	}
 	return <Prospect profile={profile} name={name} adding={lookup.state === "adding"} add={add} />;
 }
 
@@ -135,15 +143,67 @@ function Headline({ headline }: { headline: string | null }) {
 	);
 }
 
-function LeadCard({ lead, name }: { lead: Lead; name: string | null }) {
+type LeadCardProps = { lead: Lead; name: string | null; shelve: () => Promise<void> };
+
+// A lead, as the panel shows it beside their profile: on the list, with an Archive icon at the
+// card's corner; or archived, saying so, with Unarchive as the card's one labelled button.
+//
+//   (JD) Jane Doe                                    [🗄]
+//        CTO at Acme
+//        One of your leads since Oct 11, 2026
+//
+//   (JD) Jane Doe
+//        Archived Oct 20, 2026: left out of runs and your review
+//   [⟲ Unarchive]
+function LeadCard({ lead, name, shelve }: LeadCardProps) {
 	const label = lead.name ?? name ?? lead.linkedinUrl;
+	const [busy, setBusy] = useState(false);
+
+	// Archives or unarchives the lead, held still until the app has answered and it is read again.
+	async function run() {
+		setBusy(true);
+		await shelve();
+		setBusy(false);
+	}
+
+	if (lead.archivedAt !== null) {
+		return (
+			<div className="flex flex-col gap-4 rounded-md border border-hairline bg-canvas-elevated p-4">
+				<Person
+					label={label}
+					picture={lead.pictureUrl}
+					headline={lead.headline}
+					caption={`Archived ${added.format(lead.archivedAt)}: left out of runs and your review`}
+				/>
+				<Button
+					variant="primary"
+					onClick={run}
+					busy={busy}
+					icon={<ArchiveRestore aria-hidden="true" className="size-4" />}
+					className="self-start"
+				>
+					Unarchive
+				</Button>
+			</div>
+		);
+	}
 	return (
-		<div className="rounded-md border border-hairline bg-canvas-elevated p-4">
-			<Person
-				label={label}
-				picture={lead.pictureUrl}
-				headline={lead.headline}
-				caption={`One of your leads since ${added.format(lead.createdAt)}`}
+		<div className="flex items-start gap-2 rounded-md border border-hairline bg-canvas-elevated p-4">
+			<div className="min-w-0 flex-1">
+				<Person
+					label={label}
+					picture={lead.pictureUrl}
+					headline={lead.headline}
+					caption={`One of your leads since ${added.format(lead.createdAt)}`}
+				/>
+			</div>
+			<IconButton
+				label="Archive this lead"
+				hint="Leaves them out of every run and their posts out of To review, until you unarchive them."
+				icon={<Archive aria-hidden="true" className="size-4" />}
+				tone="outline"
+				disabled={busy}
+				onClick={run}
 			/>
 		</div>
 	);

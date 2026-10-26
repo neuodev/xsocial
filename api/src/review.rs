@@ -1,15 +1,18 @@
 //! The review (routes.rs): each member's list of what their leads did that Claude wrote a
-//! proposal for, to engage with on LinkedIn and settle, or snooze for later; the org's feed of
-//! everything collected; and the member's proposals still being written, or that failed. Every
-//! route enters the org first (orgs.rs, `enter`): a 404 for anyone outside it. Any member reads
-//! the feed and any activity; only a lead's owner settles, snoozes or wakes its activities, which
-//! are in their review alone.
+//! proposal for, to engage with on LinkedIn and settle, snooze for later, or archive (and later
+//! unarchive or delete); the org's feed of everything collected; and the member's proposals still
+//! being written, or that failed. Every route enters the org first (orgs.rs, `enter`): a 404 for
+//! anyone outside it. Any member reads the feed and any activity; only a lead's owner settles,
+//! snoozes, wakes, archives, unarchives or deletes its activities, which are in their review alone.
 //!
 //! ```text
 //! GET  /v1/orgs/<org>/review?shelf=waiting&importance=high&from=&limit=
 //! GET  /v1/orgs/<org>/review/counts?shelf=snoozed        { "high": 2, "medium": 5, "low": 1 }
 //! POST /v1/orgs/<org>/activities/<id>/snooze             { "until": 1792000000000 }
 //! POST /v1/orgs/<org>/activities/<id>/settle
+//! POST /v1/orgs/<org>/activities/<id>/archive            (on the shelf `archived`)
+//! POST /v1/orgs/<org>/activities/<id>/unarchive
+//! POST /v1/orgs/<org>/activities/<id>/remove             (deletes it)
 //! GET  /v1/orgs/<org>/feed?kind=post&leads=<id>,<id>&importance=&search=&from=&limit=
 //! GET  /v1/orgs/<org>/proposals?status=failed&from=&limit=
 //! POST /v1/orgs/<org>/activities/cards                   { "ids": ["…", "…"] }
@@ -97,8 +100,8 @@ struct Cards {
 
 /// `GET /v1/orgs/<org>/review?shelf=&importance=&from=&limit=`: a page of the user's review, the
 /// unsettled activities of the leads they own whose proposal Claude wrote, the most important
-/// first, then newest first. `shelf` is `waiting` (the default) or `snoozed`; `importance` keeps
-/// one level, the unranked ones with medium.
+/// first, then newest first. `shelf` is `waiting` (the default), `snoozed` or `archived`;
+/// `importance` keeps one level, the unranked ones with medium.
 pub async fn review(
     org: &str,
     request: &mut Request,
@@ -251,6 +254,59 @@ pub async fn wake(
     own(call, &entered, org, id).await?;
     if !call.db.activities().wake(org, id).await? {
         return Err(Refusal::new(409, "This activity isn't snoozed."));
+    }
+    respond(call, org, id).await
+}
+
+/// `POST /v1/orgs/<org>/activities/<id>/archive`: out of the lead's owner's review, onto their
+/// Archived shelf (`?shelf=archived`) until unarchived or deleted. A 409 for one settled, deleted
+/// or archived already.
+pub async fn archive(
+    org: &str,
+    id: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    own(call, &entered, org, id).await?;
+    if !call.db.activities().archive(org, id, call.now).await? {
+        return Err(Refusal::new(
+            409,
+            "Only an activity in review can be archived.",
+        ));
+    }
+    respond(call, org, id).await
+}
+
+/// `POST /v1/orgs/<org>/activities/<id>/unarchive`: an archived activity back in its lead's
+/// owner's review now, waiting. A 409 for one not archived, or deleted.
+pub async fn unarchive(
+    org: &str,
+    id: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    own(call, &entered, org, id).await?;
+    if !call.db.activities().unarchive(org, id).await? {
+        return Err(Refusal::new(409, "This activity isn't archived."));
+    }
+    respond(call, org, id).await
+}
+
+/// `POST /v1/orgs/<org>/activities/<id>/remove`: deletes the activity, archived or not, for its
+/// lead's owner: out of the review, the archive, the feed and its lead's page, and not collected
+/// again. A 409 for one deleted already.
+pub async fn remove(
+    org: &str,
+    id: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    own(call, &entered, org, id).await?;
+    if !call.db.activities().remove(org, id, call.now).await? {
+        return Err(Refusal::new(409, "This activity is deleted already."));
     }
     respond(call, org, id).await
 }

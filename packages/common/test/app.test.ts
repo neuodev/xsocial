@@ -44,6 +44,8 @@ const card = {
 		},
 		createdAt: 1,
 		settledAt: null,
+		snoozedUntil: null,
+		archivedAt: null,
 		proposalId: "p",
 		proposalStatus: "written",
 	},

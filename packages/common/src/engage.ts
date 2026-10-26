@@ -1,11 +1,24 @@
-import type { Engage, Proposal, Reaction } from "@/api";
+import type { Reaction } from "@/app/enums";
+import type { Proposal } from "@/app/proposals";
 
-// The engagement the user is composing for an activity, as the composer holds it
-// (composer.tsx): the reaction to give the post and whether to repost it (a post only), and the
-// comment as it stands in the editor, empty for none.
+// What the user composes from a proposal and schedules (the desktop window's composer, the
+// extension's card), the rules both share so they never disagree.
+
+// The engagement the user chose for an activity, for the app to send through Publora: the
+// reaction to give the post (null for none) and whether to repost it, a post only, and the
+// comment or reply (null for none). Mirrors `Engage` in src-tauri/src/state.rs, which
+// schedule_engagement takes:
+//
+//   { reaction: "celebrate", repost: false, comment: "Congrats, Jane!" }
+//   { reaction: null, repost: false, comment: "Thank you!" }
+export type Engage = { reaction: Reaction | null; repost: boolean; comment: string | null };
+
+// The engagement the user is composing for an activity, as a composer holds it: the reaction to
+// give the post and whether to repost it (a post only), and the comment as it stands in the
+// editor, empty for none.
 export type Draft = { reaction: Reaction | null; repost: boolean; comment: string };
 
-// What the composer starts from: what Xsocial suggests, as the user would most likely send it.
+// What a composer starts from: what Xsocial suggests, as the user would most likely send it.
 // A post gets the suggested reaction, the repost when suggested, and Xsocial's pick when it
 // suggests commenting; a reply, Xsocial's pick. A proposal written before Xsocial suggested
 // anything starts with nothing but its pick.

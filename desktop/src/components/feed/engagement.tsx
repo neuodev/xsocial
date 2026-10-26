@@ -1,89 +1,94 @@
 import { REACTION_LOOKS } from "@xsocial/ui";
+import { MessageSquare, Repeat2, SmilePlus } from "lucide-react";
+import type { ReactNode } from "react";
 
 import type { EngagementCounts as EngagementData, Reaction } from "@/api";
 import { ago, count, date } from "@/format";
 
-// How a post is doing, under it, behind a hairline rule, to get a feeling for how it performs:
+// How many kinds of reaction lead the reactions' count, the most given first.
+const KINDS_SHOWN = 3;
+
+// How a post is doing, as one quiet line of icons and numbers at its foot, Linear-style, to get
+// a feeling for how it performs: its reactions (the icons of the kinds most given, each one's
+// share on hover, then the total), its comments and its reposts, and at the far side when they
+// were counted.
 //
-//   370 reactions · 21 comments · 6 reposts                 counted 2 hr ago
-//   (👍 256 69%) (♥ 54 15%) (🤝 51 14%) (🎉 9 2%)
+//   👍♥🤝 370   💬 21   ⟳ 6                                         counted 2 hr ago
 //
-// Its reactions by kind are pills, the most given first, each with its share of all reactions.
-// For a repost, the counts are the original post's, and say so. They are as a run last found
-// the post (`countedAt`), not live: a post counted an hour after it went up has had little time
-// to gather any. Nothing for a comment, or a post collected without counts.
-export function Engagement({
-	engagement,
-	repost,
-}: {
-	engagement: EngagementData | null;
-	repost: boolean;
-}) {
+// Under a repost, it sits in the original's box, whose counts these are. They are as a run last
+// found the post (`countedAt`), not live: a post counted an hour after it went up has had little
+// time to gather any. Nothing for a comment, or a post collected without counts.
+export function Engagement({ engagement }: { engagement: EngagementData | null }) {
 	if (engagement === null) return null;
 	return (
 		<section
 			aria-label="How the post is doing"
-			className="mt-3 flex flex-col gap-2 border-hairline border-t pt-3"
+			className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-body-sm text-mute"
 		>
-			<Totals engagement={engagement} repost={repost} />
-			<Kinds engagement={engagement} />
+			<Count value={engagement.reactions} one="reaction" many="reactions">
+				<Kinds engagement={engagement} />
+			</Count>
+			<Count value={engagement.comments} one="comment" many="comments">
+				<MessageSquare aria-hidden="true" className="size-3.5" />
+			</Count>
+			<Count value={engagement.shares} one="repost" many="reposts">
+				<Repeat2 aria-hidden="true" className="size-3.5" />
+			</Count>
+			<span className="ms-auto text-faint" title={date(engagement.countedAt)}>
+				counted {ago(engagement.countedAt, Date.now())}
+			</span>
 		</section>
 	);
 }
 
-function Totals({ engagement, repost }: { engagement: EngagementData; repost: boolean }) {
+// One count after its icon, the number in the body grey; what it counts is said on hover and to
+// screen readers: "21 comments".
+function Count({
+	value,
+	one,
+	many,
+	children,
+}: {
+	value: number;
+	one: string;
+	many: string;
+	children: ReactNode;
+}) {
+	const counted = `${count(value)} ${value === 1 ? one : many}`;
 	return (
-		<div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-body-sm text-mute">
-			<Original repost={repost} />
-			<Total value={engagement.reactions} one="reaction" many="reactions" />
-			<Total value={engagement.comments} one="comment" many="comments" />
-			<Total value={engagement.shares} one="repost" many="reposts" />
-			<span className="ms-auto text-faint" title={date(engagement.countedAt)}>
-				counted {ago(engagement.countedAt, Date.now())}
+		<span title={counted} className="flex items-center gap-1.5">
+			{children}
+			<span aria-hidden="true" className="text-body tabular-nums">
+				{count(value)}
 			</span>
-		</div>
-	);
-}
-
-// "Original post:", ahead of a repost's counts, which are not the lead's.
-function Original({ repost }: { repost: boolean }) {
-	if (!repost) return null;
-	return <span>Original post:</span>;
-}
-
-// "1,240 reactions", the number in ink so the counts stand out of the line.
-function Total({ value, one, many }: { value: number; one: string; many: string }) {
-	return (
-		<span>
-			<span className="text-ink tabular-nums">{count(value)}</span> {value === 1 ? one : many}
+			<span className="sr-only">{counted}</span>
 		</span>
 	);
 }
 
+// The icons of the kinds of reaction most given, side by side; a plain reaction icon for a post
+// counted without its kinds.
 function Kinds({ engagement }: { engagement: EngagementData }) {
-	if (engagement.kinds.length === 0) return null;
+	if (engagement.kinds.length === 0) return <SmilePlus aria-hidden="true" className="size-3.5" />;
 	return (
-		<ul className="flex flex-wrap gap-2" aria-label="Reactions by kind">
-			{engagement.kinds.map((kind) => (
+		<ul className="flex items-center gap-0.5" aria-label="Reactions by kind">
+			{engagement.kinds.slice(0, KINDS_SHOWN).map((kind) => (
 				<Kind key={kind.reaction} kind={kind} total={engagement.reactions} />
 			))}
 		</ul>
 	);
 }
 
-// One kind of reaction as a pill: its icon, how many gave it, and their share of all reactions.
+// One kind of reaction as its icon; its name, count and share on hover.
+//
+//   👍      (hover: "Like: 256 of 370, 69%")
 function Kind({ kind, total }: { kind: { reaction: Reaction; count: number }; total: number }) {
 	const { label, Icon } = REACTION_LOOKS[kind.reaction];
-	const percent = share(kind.count, total);
+	const said = `${label}: ${count(kind.count)} of ${count(total)}, ${share(kind.count, total)}`;
 	return (
-		<li
-			title={`${label}: ${count(kind.count)} of ${count(total)}`}
-			className="flex items-center gap-1.5 rounded-full border border-hairline px-2.5 py-0.5 text-body-sm text-body tabular-nums"
-		>
-			<Icon aria-hidden="true" className="size-3.5 text-ink" />
-			<span className="sr-only">{label}</span>
-			{count(kind.count)}
-			<span className="text-faint">{percent}</span>
+		<li title={said} className="flex text-body">
+			<Icon aria-hidden="true" className="size-3.5" />
+			<span className="sr-only">{said}</span>
 		</li>
 	);
 }

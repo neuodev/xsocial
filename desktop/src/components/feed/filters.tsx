@@ -24,19 +24,25 @@ const KIND_LABELS: Record<Kind, string> = {
 // Xsocial is writing its suggestion for, or the feed: everything, or one kind.
 export type View = "review" | "writing" | "all" | Kind;
 
+// To review's shelves after its levels: what the user snoozed until tomorrow, and what they
+// archived until they unarchive or delete it.
+const SHELVES = ["snoozed", "archived"] as const;
+export type Shelf = (typeof SHELVES)[number];
+
 // What the Activity screen is narrowed to: its view, the leads picked (every lead when none; the
-// feed only), the importance sub-tab open (every level when null; not under Writing), and whether
-// To review's Snoozed sub-tab is open instead (To review only).
+// feed only), the importance sub-tab open (every level when null; not under Writing), and the
+// shelf of To review open instead, Snoozed or Archived (To review only; null for none).
 export type Narrowed = {
 	view: View;
 	leadIds: string[];
 	importance: Importance | null;
-	snoozed: boolean;
+	shelf: Shelf | null;
 };
 
 // What the screen keeps of how it is narrowed, apart from its page (To review, Writing, Feed:
 // the sidebar's, navigation.ts): the feed's kind (All, Posts, Comments), the leads, the level,
-// and whether To review's Snoozed is open. Remembered across launches (hooks/remembered.ts).
+// and To review's shelf open. Remembered across launches (hooks/remembered.ts); one kept before
+// shelves (with `snoozed`) no longer fits, and opens on FIRST_KEPT.
 export type Kept = Omit<Narrowed, "view"> & { feed: FeedView };
 
 // The feed's views: every kind, or one.
@@ -46,11 +52,11 @@ export const KeptSchema: z.ZodType<Kept> = z.strictObject({
 	feed: z.enum(["all", ...KINDS]),
 	leadIds: z.array(z.string()),
 	importance: z.enum(IMPORTANCES).nullable(),
-	snoozed: z.boolean(),
+	shelf: z.enum(SHELVES).nullable(),
 });
 
 // What the screen opens on the first time: the feed's every kind, every lead and level.
-export const FIRST_KEPT: Kept = { feed: "all", leadIds: [], importance: null, snoozed: false };
+export const FIRST_KEPT: Kept = { feed: "all", leadIds: [], importance: null, shelf: null };
 
 // What the screen shows of `page`, narrowed as kept: the feed in its kind.
 //
@@ -101,21 +107,20 @@ export function Filters({
 	status: Loaded<Status>;
 }) {
 	const { view, leadIds } = narrowed;
-	const onView = (next: View) =>
-		onNarrow({ view: next, leadIds, importance: null, snoozed: false });
+	const onView = (next: View) => onNarrow({ view: next, leadIds, importance: null, shelf: null });
 	return (
 		<div className="flex flex-wrap items-center gap-1 empty:hidden">
 			<Kinds view={view} onView={onView} />
 			<Levels
 				narrowed={narrowed}
-				onImportance={(importance) => onNarrow({ ...narrowed, importance, snoozed: false })}
-				onSnoozed={() => onNarrow({ ...narrowed, importance: null, snoozed: true })}
+				onImportance={(importance) => onNarrow({ ...narrowed, importance, shelf: null })}
+				onShelf={(shelf) => onNarrow({ ...narrowed, importance: null, shelf })}
 				status={status}
 			/>
 			<LeadSelect
 				view={view}
 				leadIds={leadIds}
-				onLeads={(next) => onNarrow({ view, leadIds: next, importance: null, snoozed: false })}
+				onLeads={(next) => onNarrow({ view, leadIds: next, importance: null, shelf: null })}
 				leads={leads}
 			/>
 		</div>
@@ -143,21 +148,21 @@ function Kinds({ view, onView }: { view: View; onView: (view: View) => void }) {
 }
 
 // The importance sub-tabs of the view open, with their counts: To review's from the app's
-// status, with Snoozed after them, what the user put off until tomorrow; the feed's counted for
-// its kind and leads. None under Writing, whose suggestions are not written yet, so nothing in
-// it is ranked.
+// status, with its shelves after them, Snoozed (put off until tomorrow) and Archived (put
+// aside); the feed's counted for its kind and leads. None under Writing, whose suggestions are
+// not written yet, so nothing in it is ranked.
 function Levels({
 	narrowed,
 	onImportance,
-	onSnoozed,
+	onShelf,
 	status,
 }: {
 	narrowed: Narrowed;
 	onImportance: (importance: Importance | null) => void;
-	onSnoozed: () => void;
+	onShelf: (shelf: Shelf) => void;
 	status: Loaded<Status>;
 }) {
-	const { view, leadIds, importance, snoozed } = narrowed;
+	const { view, leadIds, importance, shelf } = narrowed;
 	if (view === "writing") return null;
 	if (view === "review") {
 		return (
@@ -165,7 +170,20 @@ function Levels({
 				importance={importance}
 				counts={reviewCounts(status)}
 				onChange={onImportance}
-				snoozed={{ count: snoozedCount(status), open: snoozed, onOpen: onSnoozed }}
+				shelves={[
+					{
+						label: "Snoozed",
+						count: shelfCount(status, "snoozed"),
+						open: shelf === "snoozed",
+						onOpen: () => onShelf("snoozed"),
+					},
+					{
+						label: "Archived",
+						count: shelfCount(status, "archived"),
+						open: shelf === "archived",
+						onOpen: () => onShelf("archived"),
+					},
+				]}
 				look="chips"
 			/>
 		);
@@ -186,10 +204,12 @@ function reviewCounts(status: Loaded<Status>): ImportanceCounts | null {
 	return status.data.toReview.byImportance;
 }
 
-// How many activities are snoozed until later; none while the app's status loads.
-function snoozedCount(status: Loaded<Status>): number | null {
+// How many activities are on a shelf, snoozed or archived; none while the app's status loads.
+//
+//   toReview { snoozed: 3, archived: 12 }, "archived" → 12
+function shelfCount(status: Loaded<Status>, shelf: Shelf): number | null {
 	if (status.state !== "ready") return null;
-	return status.data.toReview.snoozed;
+	return status.data.toReview[shelf];
 }
 
 // The feed's sub-tabs, counted for its kind and leads, and counted again whenever the app says

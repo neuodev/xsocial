@@ -1,22 +1,46 @@
 import { cva } from "class-variance-authority";
+import type { ReactNode } from "react";
+
+import { Tooltip } from "@/tooltip";
 
 // A list view's tab, Linear-style: a small chip, rounded with DESIGN.md's 12px (`md`), filled
-// while open, its count after its name in grey. For the tabs over a list in the window (Leads'
-// tiers, Activity's levels), lighter than a pill, which stays for the extension's narrow panel.
+// while open, its count after its name in grey. For the tabs over a list, in the window (Leads'
+// tiers, Activity's levels) and the extension's panel alike. With an `icon`, the icon stands in
+// for its name, which its tooltip and screen readers still say: for a narrow row.
 //
 //   [All 1,332]  Fresh 1,165   Active 162
+//   [All 2]  High 0  Medium 2  Low 0 │ ⏰ 0  🗄 0        ← the panel's, Snoozed and Archived as icons
 export function Chip({
 	label,
 	count,
 	active,
 	onClick,
+	icon,
 }: {
 	label: string;
 	// How many it holds; none while counting, or for a tab that counts nothing.
 	count?: number | null;
 	active: boolean;
 	onClick: () => void;
+	// Drawn in its name's place, at 14px; none to show the name.
+	icon?: ReactNode;
 }) {
+	if (icon !== undefined) {
+		return (
+			<Tooltip label={label}>
+				<button
+					type="button"
+					aria-pressed={active}
+					aria-label={label}
+					onClick={onClick}
+					className={chip({ active, className: "[&_svg]:size-3.5" })}
+				>
+					{icon}
+					<ChipCount count={count} />
+				</button>
+			</Tooltip>
+		);
+	}
 	return (
 		<button type="button" aria-pressed={active} onClick={onClick} className={chip({ active })}>
 			{label}

@@ -1,5 +1,13 @@
 import { Avatar, Button, Chip, GrowingText, IconButton, More, Skeleton } from "@xsocial/ui";
-import { ExternalLink, NotebookPen, Plus, Search, Trash2 } from "lucide-react";
+import {
+	Archive,
+	ArchiveRestore,
+	ExternalLink,
+	NotebookPen,
+	Plus,
+	Search,
+	Trash2,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import {
@@ -69,20 +77,24 @@ export function Leads({ org }: { org: Org | null }) {
 	const team: Team = { org, members };
 	const [text, setText] = useState("");
 	const [tab, setTab] = useRemembered("leads", TabSchema, ALL);
+	// Whether the Archived tab is open, in the tier tabs' place; not remembered, as a profile is
+	// not: Leads always reopens on the list.
+	const [archived, setArchived] = useState(false);
 	const [opened, setOpened] = useState<string | null>(null);
 	const returnTo = useRef(0);
 	const search = useSettled(text.trim(), SETTLE_MS);
 	const query: LeadsQuery = { search, ...tab };
-	const key = JSON.stringify(query);
+	const key = JSON.stringify({ ...query, archived });
 	const [leads, more] = usePages(
 		async (cursor) => {
-			const page = await api.listLeads({ ...query, cursor, limit: PAGE });
+			const page = await pageOf({ query, archived, cursor });
 			return { items: page.leads, next: page.next, total: page.total };
 		},
 		key,
 		(lead) => lead.id,
 	);
 	const [counts] = useCommand(() => api.countLeads(search), search);
+	const [stored] = useCommand(() => archivedTotal(search), search);
 	const { scroller } = useFrame();
 
 	// A profile opens at its top; the list comes back where it was left. The screen scrolls in
@@ -103,15 +115,56 @@ export function Leads({ org }: { org: Org | null }) {
 		<>
 			<div hidden={opened !== null} className="flex flex-col">
 				<div className="flex flex-wrap items-center gap-2 border-hairline border-b px-6 py-2.5">
-					<Tabs counts={counts} open={tab} onOpen={setTab} />
+					<Tabs
+						counts={counts}
+						stored={stored}
+						open={tab}
+						archived={archived}
+						onOpen={(next) => {
+							setTab(next);
+							setArchived(false);
+						}}
+						onArchived={() => setArchived(true)}
+					/>
 					<SearchBox text={text} onChange={setText} />
 				</div>
 				<AddRow />
-				<LeadList key={key} leads={leads} query={query} team={team} onOpen={open} onMore={more} />
+				<LeadList
+					key={key}
+					leads={leads}
+					query={query}
+					archived={archived}
+					team={team}
+					onOpen={open}
+					onMore={more}
+				/>
 			</div>
 			<Opened leadId={opened} onBack={() => setOpened(null)} />
 		</>
 	);
+}
+
+// A page of the leads the screen lists, from the lead `cursor` on: those on the list matching
+// the search and tab, in the order a run checks them; or, under Archived, the archived ones
+// matching the search, oldest added first.
+function pageOf({
+	query,
+	archived,
+	cursor,
+}: {
+	query: LeadsQuery;
+	archived: boolean;
+	cursor: string | null;
+}) {
+	if (archived) return api.archivedLeads(query.search, cursor);
+	return api.listLeads({ ...query, cursor, limit: PAGE });
+}
+
+// How many archived leads match `search`, for the Archived chip: its first page's `total`,
+// which counts every page (a page of 50 leads at most read along with it).
+async function archivedTotal(search: string): Promise<number> {
+	const page = await api.archivedLeads(search, null);
+	return page.total;
 }
 
 // The profile of the lead opened; nothing while none is.
@@ -121,29 +174,60 @@ function Opened({ leadId, onBack }: { leadId: string | null; onBack: () => void 
 }
 
 // The tier tabs, then the band tabs of the tier open (Active and Quiet only), as one row of
-// chips (tabs.ts), shown while their counts load, without them.
+// chips (tabs.ts), shown while their counts load, without them; then, after a hairline,
+// Archived, the leads put aside, with how many match the search (`stored`). While Archived is
+// open, no tier is, and no band shows.
 //
-//   (All 1,332) (Fresh 1,165) (Active 167) (Quiet 0) (Dormant 0) │ (All 167) (High 10) …
+//   (All 1,332) (Fresh 1,165) (Active 167) (Quiet 0) (Dormant 0) │ (All 167) (High 10) … │ (Archived 4)
 function Tabs({
 	counts,
+	stored,
 	open,
+	archived,
 	onOpen,
+	onArchived,
 }: {
 	counts: Loaded<LeadCounts>;
+	stored: Loaded<number>;
 	open: Tab;
+	archived: boolean;
 	onOpen: (tab: Tab) => void;
+	onArchived: () => void;
 }) {
 	const counted = countsOf(counts);
+	const tier: Tab | null = archived ? null : open;
 	return (
 		<nav aria-label="Tiers" className="flex flex-wrap items-center gap-1">
-			<Chips tabs={tierTabs(counted)} open={{ ...open, importance: null }} onOpen={onOpen} />
-			<Bands tabs={bandTabs(counted, open.tier)} open={open} onOpen={onOpen} />
+			<Chips tabs={tierTabs(counted)} open={tierOpen(tier)} onOpen={onOpen} />
+			<Bands tabs={bandTabs(counted, tier?.tier ?? null)} open={tier} onOpen={onOpen} />
+			<span aria-hidden="true" className="mx-1.5 h-4 w-px bg-hairline" />
+			<Chip label="Archived" count={storedCount(stored)} active={archived} onClick={onArchived} />
 		</nav>
 	);
 }
 
-// The bands of the tier open, after a hairline; nothing for a tier without them.
-function Bands({ tabs, open, onOpen }: { tabs: TabData[]; open: Tab; onOpen: (tab: Tab) => void }) {
+// The Archived chip's count once read; none while it loads, or when reading it failed.
+function storedCount(stored: Loaded<number>): number | null {
+	if (stored.state !== "ready") return null;
+	return stored.data;
+}
+
+// The tier tab open, its band aside, as the tier chips compare it; none under Archived.
+function tierOpen(tab: Tab | null): Tab | null {
+	if (tab === null) return null;
+	return { ...tab, importance: null };
+}
+
+// The bands of the tier open, after a hairline; nothing for a tier without them, or none open.
+function Bands({
+	tabs,
+	open,
+	onOpen,
+}: {
+	tabs: TabData[];
+	open: Tab | null;
+	onOpen: (tab: Tab) => void;
+}) {
 	if (tabs.length === 0) return null;
 	return (
 		<>
@@ -159,7 +243,16 @@ function countsOf(counts: Loaded<LeadCounts>): LeadCounts | null {
 	return counts.data;
 }
 
-function Chips({ tabs, open, onOpen }: { tabs: TabData[]; open: Tab; onOpen: (tab: Tab) => void }) {
+// A row of tab chips, the one `open` active; none is under Archived (`open` null).
+function Chips({
+	tabs,
+	open,
+	onOpen,
+}: {
+	tabs: TabData[];
+	open: Tab | null;
+	onOpen: (tab: Tab) => void;
+}) {
 	return (
 		<>
 			{tabs.map((tab) => (
@@ -167,7 +260,7 @@ function Chips({ tabs, open, onOpen }: { tabs: TabData[]; open: Tab; onOpen: (ta
 					key={tab.label}
 					label={tab.label}
 					count={tab.count}
-					active={sameTab(tab.tab, open)}
+					active={open !== null && sameTab(tab.tab, open)}
 					onClick={() => onOpen(tab.tab)}
 				/>
 			))}
@@ -272,6 +365,8 @@ async function membersOf(org: Org | null): Promise<Member[]> {
 type LeadListProps = {
 	leads: Loaded<Pages<Lead>>;
 	query: LeadsQuery;
+	// Whether the Archived tab is open: the archived leads, the search alone narrowing them.
+	archived: boolean;
 	team: Team;
 	onOpen: (leadId: string) => void;
 	onMore: (cursor: string) => void;
@@ -279,37 +374,71 @@ type LeadListProps = {
 
 // The list's state, then the list; an empty tab says what it would hold. Keyed by the search and
 // tab, so a new one starts the list afresh, nothing picked.
-function LeadList({ leads, query, team, onOpen, onMore }: LeadListProps) {
+function LeadList({ leads, query, archived, team, onOpen, onMore }: LeadListProps) {
 	if (leads.state === "loading") return <ListSkeleton />;
 	if (leads.state === "failed") return <Unavailable what="the leads" />;
-	if (leads.data.total === 0) return <None text={noneText(query.search, query)} />;
-	return <Monitored leads={leads.data} query={query} team={team} onOpen={onOpen} onMore={onMore} />;
+	if (leads.data.total === 0) return <None text={emptyText(query, archived)} />;
+	return (
+		<Monitored
+			leads={leads.data}
+			query={query}
+			archived={archived}
+			team={team}
+			onOpen={onOpen}
+			onMore={onMore}
+		/>
+	);
 }
+
+// What an empty tab says: the tier tab's text (tabs.ts, `noneText`), or Archived's.
+//
+// | search, tab       | text                                 |
+// | ----------------- | ------------------------------------ |
+// | "", archived      | "No archived leads."                 |
+// | "omar", archived  | "No archived leads match “omar”."    |
+// | "", all           | "No leads yet."                      |
+function emptyText(query: LeadsQuery, archived: boolean): string {
+	if (!archived) return noneText(query.search, query);
+	if (query.search === "") return "No archived leads.";
+	return `No archived leads match “${query.search}”.`;
+}
+
+// What the list's buttons do to leads, by id: archive them (unarchive them under Archived), and
+// delete them; each picked one done with leaves the selection.
+type Moves = { shelve: (ids: string[]) => void; remove: (ids: string[]) => void };
 
 type MonitoredProps = {
 	leads: Pages<Lead>;
 	query: LeadsQuery;
+	archived: boolean;
 	team: Team;
 	onOpen: (leadId: string) => void;
 	onMore: (cursor: string) => void;
 };
 
 // The leads matching the search and tab, loaded so far, under their header, with a selection to
-// remove several at once, or for an admin to give to a member, and the next page's skeleton at
-// the end, which asks for it as it scrolls near (More).
+// archive (or, under Archived, unarchive) or delete several at once, or for an admin to give to
+// a member, and the next page's skeleton at the end, which asks for it as it scrolls near (More).
 //
-// The selection holds ids; the header counts, removes and assigns only the picked leads loaded
-// (filter.ts), so a lead never changes out of sight. Once removed or assigned, the app says so
-// and the list loads again; the leads assigned stay picked, the removed do not.
-function Monitored({ leads, query, team, onOpen, onMore }: MonitoredProps) {
+// The selection holds ids; the header counts, archives, deletes and assigns only the picked
+// leads loaded (filter.ts), so a lead never changes out of sight. Once done, the app says so and
+// the list loads again; the leads assigned stay picked, those archived, unarchived or deleted,
+// which leave the tab, do not.
+function Monitored({ leads, query, archived, team, onOpen, onMore }: MonitoredProps) {
 	const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
 	const shown = leads.items;
 	const picked = pickedAmong(shown, selected);
 
-	async function remove(ids: string[]) {
-		await attempt(() => api.removeLeads(ids));
+	// Does `action` to the leads `ids`, then drops them from the selection, as they left the tab.
+	async function leave(action: (ids: string[]) => Promise<number>, ids: string[]) {
+		await attempt(() => action(ids));
 		setSelected((now) => new Set([...now].filter((id) => !ids.includes(id))));
 	}
+
+	const moves: Moves = {
+		shelve: (ids) => leave(shelving(archived), ids),
+		remove: (ids) => leave(api.removeLeads, ids),
+	};
 
 	async function assign(owner: string) {
 		const ids = picked.map((lead) => lead.id);
@@ -322,20 +451,22 @@ function Monitored({ leads, query, team, onOpen, onMore }: MonitoredProps) {
 				shown={shown}
 				total={leads.total}
 				query={query}
+				archived={archived}
 				picked={picked}
 				team={team}
 				onToggleAll={() => setSelected(allToggled(shown, selected))}
-				onRemove={() => remove(picked.map((lead) => lead.id))}
+				moves={moves}
 				onAssign={assign}
 			/>
 			<Rows
 				shown={shown}
-				none={noneText(query.search, query)}
+				none={emptyText(query, archived)}
+				archived={archived}
 				selected={selected}
 				members={team.members}
 				onOpen={onOpen}
 				onToggle={(id) => setSelected(toggled(selected, id))}
-				onRemove={(id) => remove([id])}
+				moves={moves}
 			/>
 			<More next={leads.next} onMore={onMore}>
 				<RowSkeleton />
@@ -344,33 +475,44 @@ function Monitored({ leads, query, team, onOpen, onMore }: MonitoredProps) {
 	);
 }
 
+// What putting leads aside does in the tab open: archive them from the list; unarchive them
+// under Archived.
+function shelving(archived: boolean): (ids: string[]) => Promise<number> {
+	if (archived) return api.unarchiveLeads;
+	return api.archiveLeads;
+}
+
 type HeaderProps = {
 	shown: Lead[];
 	total: number | null;
 	query: LeadsQuery;
+	archived: boolean;
 	picked: Lead[];
 	team: Team;
 	onToggleAll: () => void;
-	onRemove: () => void;
+	moves: Moves;
 	onAssign: (owner: string) => void;
 };
 
 // The list's header, Linear's group row: a box picking every lead loaded so far (or none), how
 // many leads match, and what the tab holds, in grey; once some are picked, how many, and the
-// button that removes them together and, for an admin, the menu that gives them to a member.
+// buttons that archive (unarchive, under Archived) and delete them together and, for an admin,
+// the menu that gives them to a member.
 //
 //   ☐  1,332 leads   Every lead. In the order a run checks them.
-//   ☑  3 selected                                         (Assign to… ▾) (🗑 Remove 3)
+//   ☑  3 selected                         (Assign to… ▾) (🗄 Archive 3) (🗑 Delete 3)
 function Header({
 	shown,
 	total,
 	query,
+	archived,
 	picked,
 	team,
 	onToggleAll,
-	onRemove,
+	moves,
 	onAssign,
 }: HeaderProps) {
+	const ids = picked.map((lead) => lead.id);
 	const all = shown.length > 0 && picked.length === shown.length;
 	return (
 		<div className="sticky top-0 z-10 flex h-10 items-center gap-3 border-hairline border-b bg-hairline-soft px-6">
@@ -382,7 +524,7 @@ function Header({
 				onChange={onToggleAll}
 				className="size-3.5 shrink-0 accent-primary"
 			/>
-			<Counted total={total} picked={picked.length} query={query} />
+			<Counted total={total} picked={picked.length} query={query} archived={archived} />
 			<div className="ms-auto flex items-center gap-2">
 				<AssignTo
 					org={team.org}
@@ -390,7 +532,12 @@ function Header({
 					picked={picked.length}
 					onAssign={onAssign}
 				/>
-				<RemovePicked picked={picked.length} onRemove={onRemove} />
+				<ShelvePicked
+					picked={picked.length}
+					archived={archived}
+					onShelve={() => moves.shelve(ids)}
+				/>
+				<RemovePicked picked={picked.length} onRemove={() => moves.remove(ids)} />
 			</div>
 		</div>
 	);
@@ -402,20 +549,29 @@ function Counted({
 	total,
 	picked,
 	query,
+	archived,
 }: {
 	total: number | null;
 	picked: number;
 	query: LeadsQuery;
+	archived: boolean;
 }) {
 	if (picked > 0) return <span className="text-label-sm text-ink">{count(picked)} selected</span>;
 	return (
 		<span className="flex min-w-0 items-baseline gap-2">
 			<Total total={total} />
-			<span className="truncate text-body-sm text-mute">
-				{tabDetail(query)} In the order a run checks them.
-			</span>
+			<span className="truncate text-body-sm text-mute">{listDetail(query, archived)}</span>
 		</span>
 	);
+}
+
+// What the list open holds, as its header says it.
+//
+//   archived     → "Left out of runs and the review until unarchived. Oldest added first."
+//   tier tab all → "Every lead. In the order a run checks them."
+function listDetail(query: LeadsQuery, archived: boolean): string {
+	if (archived) return "Left out of runs and the review until unarchived. Oldest added first.";
+	return `${tabDetail(query)} In the order a run checks them.`;
 }
 
 function Total({ total }: { total: number | null }) {
@@ -429,28 +585,61 @@ function leadsText(leads: number): string {
 	return `${count(leads)} leads`;
 }
 
+// Archives the picked leads together (unarchives them, under Archived); nothing while none is
+// picked.
+function ShelvePicked({
+	picked,
+	archived,
+	onShelve,
+}: {
+	picked: number;
+	archived: boolean;
+	onShelve: () => void;
+}) {
+	if (picked === 0) return null;
+	return (
+		<Button variant="ghost" onClick={onShelve} className="flex items-center gap-1.5">
+			<ShelveIcon archived={archived} />
+			{shelveLabel(archived)} {count(picked)}
+		</Button>
+	);
+}
+
+// Deletes the picked leads together, their history kept: added again, one comes back with it.
 function RemovePicked({ picked, onRemove }: { picked: number; onRemove: () => void }) {
 	if (picked === 0) return null;
 	return (
 		<Button variant="ghost" onClick={onRemove} className="flex items-center gap-1.5">
 			<Trash2 aria-hidden="true" className="size-4" />
-			Remove {count(picked)}
+			Delete {count(picked)}
 		</Button>
 	);
+}
+
+// What putting a lead aside is called in the tab open: Archive, or Unarchive under Archived.
+function shelveLabel(archived: boolean): string {
+	if (archived) return "Unarchive";
+	return "Archive";
+}
+
+function ShelveIcon({ archived }: { archived: boolean }) {
+	if (archived) return <ArchiveRestore aria-hidden="true" className="size-4" />;
+	return <Archive aria-hidden="true" className="size-4" />;
 }
 
 type RowsProps = {
 	shown: Lead[];
 	none: string;
+	archived: boolean;
 	selected: ReadonlySet<string>;
 	members: Loaded<Member[]>;
 	onOpen: (id: string) => void;
 	onToggle: (id: string) => void;
-	onRemove: (id: string) => void;
+	moves: Moves;
 };
 
-// The leads loaded; `none` once the last of them was removed.
-function Rows({ shown, none, selected, members, onOpen, onToggle, onRemove }: RowsProps) {
+// The leads loaded; `none` once the last of them left the tab.
+function Rows({ shown, none, archived, selected, members, onOpen, onToggle, moves }: RowsProps) {
 	if (shown.length === 0) return <None text={none} />;
 	return (
 		<ul className="divide-y divide-hairline">
@@ -458,12 +647,14 @@ function Rows({ shown, none, selected, members, onOpen, onToggle, onRemove }: Ro
 				<LeadRow
 					key={lead.id}
 					lead={lead}
+					archived={archived}
 					picked={selected.has(lead.id)}
 					picking={selected.size > 0}
 					members={members}
 					onOpen={() => onOpen(lead.id)}
 					onToggle={() => onToggle(lead.id)}
-					onRemove={() => onRemove(lead.id)}
+					onShelve={() => moves.shelve([lead.id])}
+					onRemove={() => moves.remove([lead.id])}
 				/>
 			))}
 		</ul>
@@ -476,21 +667,35 @@ function None({ text }: { text: string }) {
 
 type LeadRowProps = {
 	lead: Lead;
+	// Whether it is listed under Archived, where Unarchive takes Archive's place.
+	archived: boolean;
 	picked: boolean;
 	// Whether any lead is picked: every box shows then, not only the hovered one's.
 	picking: boolean;
 	members: Loaded<Member[]>;
 	onOpen: () => void;
 	onToggle: () => void;
+	onShelve: () => void;
 	onRemove: () => void;
 };
 
 // A lead, as one dense line: a box to pick them (on hover, or once any is picked), their picture
 // and name, then what they do in grey, which open their profile page; on hover, their LinkedIn
-// profile, their notes (what the user taught Claude about engaging with them, notes.tsx) and
-// removing them alone; who owns them (owner.tsx); and the day they were added. Removing keeps
-// their history, so adding them back later does not show old activity as new.
-function LeadRow({ lead, picked, picking, members, onOpen, onToggle, onRemove }: LeadRowProps) {
+// profile, their notes (what the user taught Claude about engaging with them, notes.tsx),
+// archiving them (unarchiving, under Archived) and deleting them alone; who owns them
+// (owner.tsx); and the day they were added. Deleting keeps their history, so adding them back
+// later does not show old activity as new.
+function LeadRow({
+	lead,
+	archived,
+	picked,
+	picking,
+	members,
+	onOpen,
+	onToggle,
+	onShelve,
+	onRemove,
+}: LeadRowProps) {
 	const [notes, setNotes] = useState(false);
 	const name = leadLabel(lead);
 
@@ -530,7 +735,13 @@ function LeadRow({ lead, picked, picking, members, onOpen, onToggle, onRemove }:
 						onClick={() => setNotes(!notes)}
 					/>
 					<IconButton
-						label={`Remove ${name}`}
+						label={`${shelveLabel(archived)} ${name}`}
+						size="sm"
+						icon={<ShelveIcon archived={archived} />}
+						onClick={onShelve}
+					/>
+					<IconButton
+						label={`Delete ${name}`}
 						size="sm"
 						icon={<Trash2 aria-hidden="true" className="size-4" />}
 						onClick={onRemove}

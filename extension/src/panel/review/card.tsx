@@ -5,13 +5,13 @@ import {
 	type Engagement,
 	type EngagementSource,
 	postUrl,
-	type Reaction,
 	type Response,
 	type Schedule,
 } from "@xsocial/common";
 import {
 	AgentIcon,
 	Avatar,
+	ago,
 	Clamped,
 	IconButton,
 	Labels,
@@ -20,12 +20,22 @@ import {
 	revisionDraft,
 	useAgent,
 } from "@xsocial/ui";
-import { AlarmClock, ArrowRight, Check, Copy, MessageSquare, Repeat2, Undo2 } from "lucide-react";
+import {
+	AlarmClock,
+	Archive,
+	ArchiveRestore,
+	ArrowRight,
+	Check,
+	MessageSquare,
+	Repeat2,
+	Trash2,
+	Undo2,
+} from "lucide-react";
 import { type ReactNode, useState } from "react";
 
-import type { Act, Acts } from "@/panel/review/load";
+import { Compose, CopyButton } from "@/panel/review/compose";
+import type { Act, Acts, Schedule as ScheduleIt, Shelf } from "@/panel/review/load";
 import { Responses } from "@/panel/review/responses";
-import { type Step, steps } from "@/panel/review/steps";
 
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
@@ -33,32 +43,31 @@ const when = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle
 export const TO_POST = "Go to the post";
 export const IN_THIS_TAB = "Opens it in this tab, beside the panel.";
 
-// How long "Copied" shows on a copy button after it was pressed.
-const COPIED_FOR = 2000;
-
 type CardProps = {
 	card: ActivityCard;
-	// Whether it is listed under Snoozed, which puts Back to To review in Snooze's place.
-	snoozed: boolean;
+	// The shelf it is listed on, null for To review itself: under Snoozed, Back to To review
+	// takes Snooze's place; under Archived, Unarchive and Delete take the place of the rest.
+	shelf: Shelf | null;
 	acts: Acts;
+	// Schedules what the user composed under "Xsocial suggests" (compose.tsx).
+	schedule: ScheduleIt;
 };
 
 // One activity to review, as a to-do for the user on LinkedIn, read top to bottom:
 //
-//   (avatar) Jane Doe · Posted 12 Oct 2026, 09:14    [✦] [→] [⏰] [✓]
+//   (JD) Jane Doe · posted 2 hr. ago                     ✦ → 🗄 ⏰ ✓  ← small ghost icons
 //   [High] [Funding]: how much it matters and its tags, when it has any
-//   the post (or the comment, under the post it is on)
-//   what it is about, in a line or two
-//   ─ why Xsocial suggests what it does, then the steps: react, repost, comment or reply, each
-//     comment to copy, each step checked once done
+//   what it is about, in a line or two, then "Show post", which folds out the post (or the
+//   comment, under the post it is on); the post itself when Xsocial wrote no such line (`Gist`)
+//   ─ Xsocial suggests: why, then what to send, to change and schedule: the reaction and
+//     repost, one of its comments (or replies) to edit, Schedule, Post now and Copy (compose.tsx)
 //   ─ Scheduled: what the app will send for it
 //   ─ Done on LinkedIn: what was done, by whom
 //
 // The icons open the agent on a new chat about the proposal, to revise it together (as the
-// desktop window's "Revise with Xsocial" does), open the post in the tab beside the panel, snooze
-// it until tomorrow, when it is back on its own (under Snoozed, put it back in To review now
-// instead), and settle the activity, taking it off the list.
-export function Card({ card, snoozed, acts }: CardProps) {
+// desktop window's "Revise with Xsocial" does), open the post in the tab beside the panel, then
+// act on the activity as its shelf allows (`Actions`): archive, snooze and settle it.
+export function Card({ card, shelf, acts, schedule }: CardProps) {
 	const { activity } = card;
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
@@ -71,35 +80,99 @@ export function Card({ card, snoozed, acts }: CardProps) {
 	}
 
 	return (
-		<li className="flex flex-col gap-3 rounded-md border border-hairline bg-canvas-elevated p-4">
-			<div className="flex items-start gap-2">
+		<li className="flex flex-col gap-2.5 rounded-md border border-hairline bg-canvas-elevated px-4 py-3">
+			<div className="flex items-center gap-2">
 				<Lead activity={activity} />
-				<Revise card={card} />
-				<Open url={postUrl(activity)} label={TO_POST} hint={IN_THIS_TAB} />
-				<SnoozeOrWake
-					snoozed={snoozed}
-					until={activity.snoozedUntil}
-					busy={busy}
-					onSnooze={() => run(acts.snooze)}
-					onWake={() => run(acts.wake)}
-				/>
-				<IconButton
-					label="Settled"
-					hint="Takes it off the list: you engaged with it, or chose not to."
-					icon={<Check className="size-4" aria-hidden="true" />}
-					tone="outline"
-					disabled={busy}
-					onClick={() => run(acts.settle)}
-				/>
+				<div className="flex shrink-0 items-center gap-0.5">
+					<Revise card={card} />
+					<Open url={postUrl(activity)} label={TO_POST} hint={IN_THIS_TAB} />
+					<Actions
+						shelf={shelf}
+						until={activity.snoozedUntil}
+						busy={busy}
+						act={(name) => run(acts[name])}
+					/>
+				</div>
 			</div>
 			<Labels importance={activity.importance} tags={activity.tags} />
-			<Answered activity={activity} />
-			<Summary summary={activity.summary} />
-			<Suggested card={card} />
+			<Gist activity={activity} />
+			<Suggested card={card} schedule={schedule} />
 			<Scheduled schedules={card.schedules} />
 			<Engaged engagements={card.engagements} responses={card.responses} />
 			<Failure error={error} />
 		</li>
+	);
+}
+
+// The card's buttons acting on its activity, by the shelf it is on, each doing its act through
+// `act` and held still while one goes (`busy`):
+//
+// | shelf    | buttons                                 |
+// | -------- | --------------------------------------- |
+// | none     | Archive, Snooze until tomorrow, Settled |
+// | snoozed  | Archive, Back to To review, Settled     |
+// | archived | Unarchive, Delete                       |
+//
+// Delete shows only under Archived, so deleting an activity takes two steps.
+function Actions({
+	shelf,
+	until,
+	busy,
+	act,
+}: {
+	shelf: Shelf | null;
+	until: number | null;
+	busy: boolean;
+	act: (name: keyof Acts) => void;
+}) {
+	if (shelf === "archived") {
+		return (
+			<>
+				<IconButton
+					label="Unarchive"
+					hint="Puts it back in To review now."
+					icon={<ArchiveRestore className="size-4" aria-hidden="true" />}
+					size="sm"
+					disabled={busy}
+					onClick={() => act("unarchive")}
+				/>
+				<IconButton
+					label="Delete"
+					hint="Deletes it for good: out of every list. A run never brings it back."
+					icon={<Trash2 className="size-4" aria-hidden="true" />}
+					size="sm"
+					disabled={busy}
+					onClick={() => act("remove")}
+				/>
+			</>
+		);
+	}
+	return (
+		<>
+			<IconButton
+				label="Archive"
+				hint="Takes it off To review, under Archived until you unarchive or delete it."
+				icon={<Archive className="size-4" aria-hidden="true" />}
+				size="sm"
+				disabled={busy}
+				onClick={() => act("archive")}
+			/>
+			<SnoozeOrWake
+				snoozed={shelf === "snoozed"}
+				until={until}
+				busy={busy}
+				onSnooze={() => act("snooze")}
+				onWake={() => act("wake")}
+			/>
+			<IconButton
+				label="Settled"
+				hint="Takes it off the list: you engaged with it, or chose not to."
+				icon={<Check className="size-4" aria-hidden="true" />}
+				size="sm"
+				disabled={busy}
+				onClick={() => act("settle")}
+			/>
+		</>
 	);
 }
 
@@ -126,7 +199,7 @@ function SnoozeOrWake({
 				label="Back to To review"
 				hint={wakeHint(until)}
 				icon={<Undo2 className="size-4" aria-hidden="true" />}
-				tone="outline"
+				size="sm"
 				disabled={busy}
 				onClick={onWake}
 			/>
@@ -137,7 +210,7 @@ function SnoozeOrWake({
 			label="Snooze until tomorrow"
 			hint="Takes it off To review until tomorrow, when it is back on its own. Find it meanwhile under Snoozed."
 			icon={<AlarmClock className="size-4" aria-hidden="true" />}
-			tone="outline"
+			size="sm"
 			disabled={busy}
 			onClick={onSnooze}
 		/>
@@ -169,7 +242,7 @@ function Revise({ card }: { card: ActivityCard }) {
 			label="Revise with Xsocial"
 			hint="Opens a chat with Xsocial about this suggestion, to rewrite its comments."
 			icon={<AgentIcon />}
-			tone="outline"
+			size="sm"
 			onClick={() =>
 				ask({ draft: revisionDraft({ proposal, activity, lead }), proposalId: proposal.id })
 			}
@@ -179,28 +252,37 @@ function Revise({ card }: { card: ActivityCard }) {
 
 // The lead whose post or comment it is, and when they wrote it. Also the head of a proposal's card
 // in a chat with the agent (panel/agent/proposal.tsx).
+//
+//   (NA) Nervana Atef · posted 6 days ago
+//
+// One line, Linear-style: a small picture, the name in ink, then what they did and how long ago
+// in grey, the full time in its tooltip; the name gives way first when the line is short.
 export function Lead({ activity }: { activity: Activity }) {
 	const name = activity.leadName ?? activity.leadUrl;
 	return (
-		<div className="flex min-w-0 flex-1 items-center gap-3">
-			<Avatar label={name} url={activity.leadPicture} size="md" />
-			<div className="min-w-0 flex-1">
-				<p className="truncate text-label-sm text-ink">
-					<bdi>{name}</bdi>
-				</p>
+		<div className="flex min-w-0 flex-1 items-center gap-2">
+			<Avatar label={name} url={activity.leadPicture} size="sm" />
+			<p className="flex min-w-0 items-baseline gap-1.5 text-body-sm">
+				<bdi className="truncate text-label-sm text-ink">{name}</bdi>
 				<Written activity={activity} />
-			</div>
+			</p>
 		</div>
 	);
 }
 
+// What the lead did and when, after their name: "· posted 6 days ago", the full time on hover;
+// "· commented" for an activity with no time.
 function Written({ activity }: { activity: Activity }) {
-	const verb = activity.kind === "post" ? "Posted" : "Commented";
-	if (activity.occurredAt === null) return <p className="text-body-sm text-mute">{verb}</p>;
+	const verb = activity.kind === "post" ? "posted" : "commented";
+	if (activity.occurredAt === null) return <span className="shrink-0 text-mute">· {verb}</span>;
 	return (
-		<p className="text-body-sm text-mute">
-			{verb} {when.format(activity.occurredAt)}
-		</p>
+		<time
+			dateTime={new Date(activity.occurredAt).toISOString()}
+			title={when.format(activity.occurredAt)}
+			className="shrink-0 text-mute"
+		>
+			· {verb} {ago(activity.occurredAt, Date.now())}
+		</time>
 	);
 }
 
@@ -221,7 +303,7 @@ export function Open({ url, label, hint }: { url: string; label: string; hint: s
 			label={label}
 			hint={hint}
 			icon={<ArrowRight className="size-4" aria-hidden="true" />}
-			tone="outline"
+			size="sm"
 			onClick={open}
 		/>
 	);
@@ -260,13 +342,46 @@ function Text({ text }: { text: string | null }) {
 	return <Clamped text={text} lines={3} className="text-body-md text-ink" />;
 }
 
-// What a post is about, written with its proposal; none for a comment.
-function Summary({ summary }: { summary: string | null }) {
-	if (summary === null) return null;
+// What the card says of the activity, as short as it can: the line Xsocial wrote on what it is
+// about, with "Show post" folding out the post (or the comment, under the post it is on) beneath
+// it; the post itself, as before, when Xsocial wrote no such line.
+//
+//   Jane shares that Acme raised a $10M Series A and is hiring three engineers.
+//   Show post
+function Gist({ activity }: { activity: Activity }) {
+	const [open, setOpen] = useState(false);
+	if (activity.summary === null) return <Answered activity={activity} />;
 	return (
-		<p dir="auto" className="rounded-sm bg-hairline-soft p-3 text-body-sm text-ink">
-			{summary}
-		</p>
+		<div className="flex flex-col gap-2">
+			<p dir="auto" className="text-body-md text-ink">
+				{activity.summary}
+			</p>
+			<button
+				type="button"
+				aria-expanded={open}
+				onClick={() => setOpen(!open)}
+				className="cursor-pointer self-start text-body-sm text-mute hover:text-ink"
+			>
+				{postToggle(open)}
+			</button>
+			<Folded open={open} activity={activity} />
+		</div>
+	);
+}
+
+// What the toggle under the summary says: "Show post" while the post is folded away.
+function postToggle(open: boolean): string {
+	if (open) return "Hide post";
+	return "Show post";
+}
+
+// The post (or the comment) under its summary, once shown, set off by a hairline at its side.
+function Folded({ open, activity }: { open: boolean; activity: Activity }) {
+	if (!open) return null;
+	return (
+		<div className="border-hairline border-s-2 ps-3">
+			<Answered activity={activity} />
+		</div>
 	);
 }
 
@@ -280,87 +395,19 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 	);
 }
 
-// What Xsocial suggests, and why, as steps; nothing while it proposed nothing.
-function Suggested({ card }: { card: ActivityCard }) {
-	const todo = steps(card);
-	if (todo.length === 0) return null;
+// What Xsocial suggests, to compose what goes out and schedule it (compose.tsx); nothing while
+// it proposed nothing.
+function Suggested({ card, schedule }: { card: ActivityCard; schedule: ScheduleIt }) {
+	if (card.proposal === null) return null;
 	return (
 		<Section title="Xsocial suggests">
-			<Reason reason={card.proposal?.suggestion?.reason} />
-			<ol className="flex flex-col gap-3">
-				{todo.map((step) => (
-					<StepItem key={step.kind} step={step} />
-				))}
-			</ol>
+			<Compose card={card} schedule={schedule} />
 		</Section>
 	);
 }
 
-// Why Xsocial suggests what it does, in a line.
-function Reason({ reason }: { reason: string | undefined }) {
-	if (!reason) return null;
-	return (
-		<p dir="auto" className="text-body-sm text-mute">
-			{reason}
-		</p>
-	);
-}
-
-function StepItem({ step }: { step: Step }) {
-	if (step.kind === "react") return <ReactStep reaction={step.reaction} done={step.done} />;
-	if (step.kind === "repost") return <RepostStep done={step.done} />;
-	return <CommentStep kind={step.kind} choices={step.choices} done={step.done} />;
-}
-
-function ReactStep({ reaction, done }: { reaction: Reaction; done: boolean }) {
-	const { label, Icon } = REACTION_LOOKS[reaction];
-	return (
-		<li className="flex items-center gap-2 text-label-sm text-ink">
-			<Icon className="size-4 text-link" aria-hidden="true" />
-			React with {label}
-			<DoneMark done={done} />
-		</li>
-	);
-}
-
-function RepostStep({ done }: { done: boolean }) {
-	return (
-		<li className="flex items-center gap-2 text-label-sm text-ink">
-			<Repeat2 className="size-4 text-link" aria-hidden="true" />
-			Repost it
-			<DoneMark done={done} />
-		</li>
-	);
-}
-
-// The comment to write, or the reply: Claude's choices, each to copy and paste on LinkedIn.
-function CommentStep({
-	kind,
-	choices,
-	done,
-}: {
-	kind: "comment" | "reply";
-	choices: Choice[];
-	done: boolean;
-}) {
-	const title = kind === "comment" ? "Comment with one of these" : "Reply with one of these";
-	return (
-		<li className="flex flex-col gap-2">
-			<p className="flex items-center gap-2 text-label-sm text-ink">
-				<MessageSquare className="size-4 text-link" aria-hidden="true" />
-				{title}
-				<DoneMark done={done} />
-			</p>
-			<ul className="flex flex-col gap-2">
-				{choices.map((choice) => (
-					<ChoiceItem key={choice.id} choice={choice} />
-				))}
-			</ul>
-		</li>
-	);
-}
-
-// One of Claude's comments, its reason under it, and a button to copy it.
+// One of Claude's comments, its reason under it, and a button to copy it: the agent's proposal
+// card (agent/proposal.tsx) lists them so, to read rather than compose.
 export function ChoiceItem({ choice }: { choice: Choice }) {
 	return (
 		<li className="flex items-start gap-2 rounded-sm border border-hairline p-3">
@@ -383,40 +430,6 @@ function Pick({ pick }: { pick: boolean }) {
 	return (
 		<span className="shrink-0 rounded-full bg-link-soft px-2 font-mono text-eyebrow text-link-deep uppercase">
 			My pick
-		</span>
-	);
-}
-
-// Copies a comment to paste on LinkedIn; a check for a moment once it is copied.
-function CopyButton({ text }: { text: string }) {
-	const [copied, setCopied] = useState(false);
-	async function copy() {
-		await navigator.clipboard.writeText(text);
-		setCopied(true);
-		setTimeout(() => setCopied(false), COPIED_FOR);
-	}
-	return (
-		<IconButton
-			label={copied ? "Copied" : "Copy"}
-			icon={<CopyIcon copied={copied} />}
-			tone="outline"
-			onClick={copy}
-		/>
-	);
-}
-
-function CopyIcon({ copied }: { copied: boolean }) {
-	if (copied) return <Check className="size-4" aria-hidden="true" />;
-	return <Copy className="size-4" aria-hidden="true" />;
-}
-
-// A check after a step an engagement shows done.
-function DoneMark({ done }: { done: boolean }) {
-	if (!done) return null;
-	return (
-		<span className="flex items-center gap-1 text-body-sm text-link">
-			<Check className="size-4" aria-hidden="true" />
-			Done
 		</span>
 	);
 }

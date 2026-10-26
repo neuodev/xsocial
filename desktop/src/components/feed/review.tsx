@@ -1,3 +1,4 @@
+import type { CardPage } from "@xsocial/common";
 import { EmptyState } from "@xsocial/ui";
 import type { ReactNode } from "react";
 
@@ -11,12 +12,13 @@ import {
 import { Unavailable } from "@/components/common/unavailable";
 import { CoffeeArt } from "@/components/content/art";
 import { ActivityBody } from "@/components/feed/activity";
+import { Archive, Delete, Unarchive } from "@/components/feed/archive";
 import { Composer } from "@/components/feed/composer";
 import { Engaged } from "@/components/feed/engaged";
+import type { Shelf } from "@/components/feed/filters";
 import { ActivityRow, Inbox, InboxSkeleton } from "@/components/feed/inbox";
 import { Settle } from "@/components/feed/settle";
 import { Snooze, Wake } from "@/components/feed/snooze";
-import { Transcript } from "@/components/proposals/transcript";
 import { ScheduleLine } from "@/components/schedules/line";
 import { usePages } from "@/hooks/pages";
 
@@ -46,7 +48,7 @@ export function Review({ importance }: { importance: Importance | null }) {
 			onMore={more}
 			idOf={idOf}
 			row={(card) => <ActivityRow activity={card.activity} />}
-			detail={(card) => <ReviewDetail card={card} snoozed={false} />}
+			detail={(card) => <ReviewDetail card={card} shelf={null} />}
 		/>
 	);
 }
@@ -55,24 +57,60 @@ export function Review({ importance }: { importance: Importance | null }) {
 // order, each as To review shows it but with Back to To review in the place of Snooze. Each is
 // back in To review on its own once its snooze ends.
 export function Snoozed() {
+	return (
+		<Shelved
+			shelf="snoozed"
+			load={api.snoozed}
+			what="what is snoozed"
+			empty={{
+				title: "Nothing snoozed",
+				text: "Snooze an activity in To review to put it off until tomorrow.",
+			}}
+		/>
+	);
+}
+
+// To review's Archived sub-tab: the activities the user archived, in the review's order, each
+// as To review shows it but with Unarchive and Delete in the place of its other buttons. Each
+// stays until the user unarchives or deletes it.
+export function Archived() {
+	return (
+		<Shelved
+			shelf="archived"
+			load={api.archived}
+			what="what is archived"
+			empty={{
+				title: "Nothing archived",
+				text: "Archive an activity in To review to put it aside, out of the list, for good or until you unarchive it.",
+			}}
+		/>
+	);
+}
+
+// One of To review's shelves as an inbox, loaded a page at a time from `load`; `what` names it
+// for a failure ("what is snoozed"), and `empty` is what it says with nothing on it.
+function Shelved({
+	shelf,
+	load,
+	what,
+	empty,
+}: {
+	shelf: Shelf;
+	load: (from: string | null) => Promise<CardPage>;
+	what: string;
+	empty: { title: string; text: string };
+}) {
 	const [cards, more] = usePages(
 		async (from) => {
-			const page = await api.snoozed(from);
+			const page = await load(from);
 			return { items: page.activities, next: page.next, total: null };
 		},
-		"snoozed",
+		shelf,
 		(card) => card.activity.id,
 	);
-	if (cards.state === "loading") return <InboxSkeleton label="Loading what is snoozed" />;
-	if (cards.state === "failed") return <Unavailable what="what is snoozed" />;
-	if (cards.data.items.length === 0) {
-		return (
-			<Quiet
-				title="Nothing snoozed"
-				text="Snooze an activity in To review to put it off until tomorrow."
-			/>
-		);
-	}
+	if (cards.state === "loading") return <InboxSkeleton label={`Loading ${what}`} />;
+	if (cards.state === "failed") return <Unavailable what={what} />;
+	if (cards.data.items.length === 0) return <Quiet title={empty.title} text={empty.text} />;
 	return (
 		<Inbox
 			label="Activities"
@@ -80,7 +118,7 @@ export function Snoozed() {
 			onMore={more}
 			idOf={idOf}
 			row={(card) => <ActivityRow activity={card.activity} />}
-			detail={(card) => <ReviewDetail card={card} snoozed={true} />}
+			detail={(card) => <ReviewDetail card={card} shelf={shelf} />}
 		/>
 	);
 }
@@ -114,10 +152,13 @@ function Quiet({ title, text }: { title: string; text: string }) {
 //   the post or comment, the bookmark and the LinkedIn icon in its corner
 //   ─ Scheduled: what the app will send, or sent
 //   ─ Done on LinkedIn: what was done, by whom
-//   ─ Xsocial's suggestion, with its transcript (advanced setting on), and its buttons pinned at
-//     the foot as it scrolls, ending with [⏰] [✓], which snooze it until tomorrow and settle it;
-//     under Snoozed, [↶], which puts it back in To review now
-function ReviewDetail({ card, snoozed }: { card: ActivityCardData; snoozed: boolean }) {
+//   ─ Xsocial's suggestion, its transcript in its toolbar (advanced setting on), its buttons
+//     pinned at the foot as it scrolls, ending with [🗄] [⏰] [✓], which archive it, snooze it until
+//     tomorrow and settle it; under Snoozed, [↶] in Snooze's place, which puts it back in To
+//     review now; under Archived, [🗄↑] [🗑] alone, which unarchive and delete it
+//
+// `shelf` is the one it is listed on: null for To review itself.
+function ReviewDetail({ card, shelf }: { card: ActivityCardData; shelf: Shelf | null }) {
 	return (
 		<article className="flex flex-col pb-6">
 			<ActivityBody activity={card.activity} />
@@ -127,7 +168,7 @@ function ReviewDetail({ card, snoozed }: { card: ActivityCardData; snoozed: bool
 			<Part>
 				<Engaged engagements={card.engagements} />
 			</Part>
-			<Suggested proposal={card.proposal} card={card} snoozed={snoozed} />
+			<Suggested proposal={card.proposal} card={card} shelf={shelf} />
 		</article>
 	);
 }
@@ -135,7 +176,7 @@ function ReviewDetail({ card, snoozed }: { card: ActivityCardData; snoozed: bool
 // A section of the card below a hairline. Each section decides itself whether to render; one
 // that renders nothing leaves the wrapper empty, which `empty:hidden` hides, rule and all.
 function Part({ children }: { children: ReactNode }) {
-	return <div className="mt-5 border-hairline border-t pt-5 empty:hidden">{children}</div>;
+	return <div className="mt-4 border-hairline border-t pt-4 empty:hidden">{children}</div>;
 }
 
 // What Xsocial suggests, to compose the engagement from (composer.tsx). Keyed by when the
@@ -143,37 +184,49 @@ function Part({ children }: { children: ReactNode }) {
 function Suggested({
 	proposal,
 	card,
-	snoozed,
+	shelf,
 }: {
 	proposal: Proposal | null;
 	card: ActivityCardData;
-	snoozed: boolean;
+	shelf: Shelf | null;
 }) {
 	if (proposal === null) return null;
 	return (
 		<Part>
-			<div className="flex justify-end">
-				<Transcript proposalId={proposal.id} />
-			</div>
 			<Composer
 				key={proposal.updatedAt}
 				proposal={proposal}
 				activity={card.activity}
-				more={<Ending card={card} snoozed={snoozed} />}
+				more={<Ending card={card} shelf={shelf} />}
 				pinned
 			/>
 		</Part>
 	);
 }
 
-// The buttons ending the suggestion's row: Snooze then Settled in To review; Back to To review
-// then Settled under Snoozed.
-function Ending({ card, snoozed }: { card: ActivityCardData; snoozed: boolean }) {
+// The buttons ending the suggestion's row, by the shelf the card is on:
+//
+// | shelf    | buttons                               |
+// | -------- | ------------------------------------- |
+// | none     | Archive, Snooze, Settled              |
+// | snoozed  | Archive, Back to To review, Settled   |
+// | archived | Unarchive, Delete                     |
+function Ending({ card, shelf }: { card: ActivityCardData; shelf: Shelf | null }) {
+	const { id } = card.activity;
+	if (shelf === "archived") {
+		return (
+			<div className="flex items-center gap-2">
+				<Unarchive activityId={id} />
+				<Delete activityId={id} />
+			</div>
+		);
+	}
 	return (
 		<div className="flex items-center gap-2">
-			<SnoozeOrWake card={card} snoozed={snoozed} />
+			<Archive activityId={id} />
+			<SnoozeOrWake card={card} snoozed={shelf === "snoozed"} />
 			<Settle
-				activityId={card.activity.id}
+				activityId={id}
 				hint="Takes it off To review: you engaged with it, or chose not to. What is scheduled for it still goes out."
 			/>
 		</div>

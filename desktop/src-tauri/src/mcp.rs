@@ -90,7 +90,9 @@ or comment, the app has Claude Code write a proposal (list_proposals): only what
 a post the reaction it suggests and at most one thing more, a repost or one of three comments; \
 for a comment, three replies. The user reviews each activity (review): the post or comment, \
 your proposal, what is scheduled for it and what was done on LinkedIn, then settles it \
-(settle_activity). What they choose to send is scheduled (schedule_engagement) and goes out \
+(settle_activity), or archives it (archive_activity; list_archived, unarchive_activity, \
+delete_activity). A lead they archive (archive_leads) is left out of runs and the review until \
+unarchived (list_archived_leads, unarchive_leads). What they choose to send is scheduled (schedule_engagement) and goes out \
 later through Publora, paced in one queue (list_schedules; retry_schedule, cancel_schedule); \
 many at once, by importance or by id, with schedule_activities, settle_activities, \
 snooze_activities, cancel_schedules and retry_schedules; \
@@ -778,6 +780,19 @@ pub struct RemovedCount {
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
+pub struct ArchivedCount {
+    /// How many leads were archived; one archived already, or matching no lead on the list,
+    /// counts for nothing.
+    pub archived: usize,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct UnarchivedCount {
+    /// How many leads came back on the list; one not archived counts for nothing.
+    pub unarchived: usize,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
 pub struct AssignedCount {
     /// How many leads changed hands; one the member owned already, or matching no lead on the
     /// list, counts for nothing.
@@ -950,6 +965,19 @@ pub struct MessageFileArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CursorArgs {
+    /// Where the page starts: the `next` of the previous page. The first page when left out.
+    pub cursor: Option<String>,
+    /// How many to return, at most 100. 50 when left out.
+    pub limit: Option<u32>,
+}
+
+/// Which page of the archived leads to return, and which of them.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ArchivedLeadsArgs {
+    /// Keeps the leads holding every word in their name, headline, location or profile URL,
+    /// whatever the case: "recruiter cairo". Every archived lead when left out.
+    pub search: Option<String>,
     /// Where the page starts: the `next` of the previous page. The first page when left out.
     pub cursor: Option<String>,
     /// How many to return, at most 100. 50 when left out.
@@ -1276,6 +1304,54 @@ impl Server {
             .await
             .map_err(message)?;
         Ok(Json(RemovedCount { removed }))
+    }
+
+    #[tool(
+        description = "Archives leads, each by id or profile URL: off the list, left out of every run (nothing spent on them) and their activities out of the review, until unarchived (unarchive_leads); listed by list_archived_leads. Adding one again leaves it archived; remove_leads deletes one. A member archives only their own leads, an admin anyone's. Returns how many were on the list. Only when the user asks."
+    )]
+    async fn archive_leads(
+        &self,
+        Parameters(args): Parameters<RemoveLeadsArgs>,
+    ) -> Result<Json<ArchivedCount>, String> {
+        let archived = self
+            .state
+            .archive_leads(&args.leads)
+            .await
+            .map_err(message)?;
+        Ok(Json(ArchivedCount { archived }))
+    }
+
+    #[tool(
+        description = "Puts archived leads (by id from list_archived_leads, or profile URL) back on the list: in the next run, their activities back in the review. Returns how many were archived. Only when the user asks."
+    )]
+    async fn unarchive_leads(
+        &self,
+        Parameters(args): Parameters<RemoveLeadsArgs>,
+    ) -> Result<Json<UnarchivedCount>, String> {
+        let unarchived = self
+            .state
+            .unarchive_leads(&args.leads)
+            .await
+            .map_err(message)?;
+        Ok(Json(UnarchivedCount { unarchived }))
+    }
+
+    #[tool(
+        description = "Lists the archived leads (archive_leads), oldest added first, those holding every word of `search` when given; list_leads lists only those on the list. A page at a time: pass a page's `next` as `cursor` for the next one, with the same `search`; `next` is null after the last, and `total` counts every page."
+    )]
+    async fn list_archived_leads(
+        &self,
+        Parameters(args): Parameters<ArchivedLeadsArgs>,
+    ) -> Result<Json<search::Page>, String> {
+        self.state
+            .archived_leads(
+                args.search.as_deref(),
+                args.cursor.as_deref(),
+                page_size(args.limit),
+            )
+            .await
+            .map(Json)
+            .map_err(message)
     }
 
     #[tool(
@@ -2264,7 +2340,7 @@ impl Server {
     }
 
     #[tool(
-        description = "How many lead activities wait for the user's review: `total`, and `byImportance` at each level (`high`, `medium` with those not ranked yet, `low`), which add up to it; as review lists them with `importance`; and how many the user `snoozed` until later (list_snoozed), in none of those. The same as get_status's `toReview`, for the Chrome extension's panel, which shows them as To review's tabs."
+        description = "How many lead activities wait for the user's review: `total`, and `byImportance` at each level (`high`, `medium` with those not ranked yet, `low`), which add up to it; as review lists them with `importance`; and how many the user `snoozed` until later (list_snoozed) and `archived` (list_archived), in none of those. The same as get_status's `toReview`, for the Chrome extension's panel, which shows them as To review's tabs."
     )]
     async fn count_to_review(&self) -> Result<Json<ToReview>, String> {
         self.state.to_review().await.map(Json).map_err(message)
@@ -2294,6 +2370,67 @@ impl Server {
     ) -> Result<Json<ActivityCard>, String> {
         self.state
             .settle_activity(&args.activity_id)
+            .await
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "Lists the lead activities the user archived out of their review (archive_activity), as review shows them and in its order, until unarchived or deleted. A page at a time: pass a page's `next` as `cursor` for the next one; `next` is null after the last."
+    )]
+    async fn list_archived(
+        &self,
+        Parameters(args): Parameters<CursorArgs>,
+    ) -> Result<Json<CardPage>, String> {
+        self.state
+            .review(
+                Shelf::Archived,
+                None,
+                args.cursor.as_deref(),
+                page_size(args.limit),
+            )
+            .await
+            .map(|page| Json(fitted(page)))
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "Archives a lead activity (by its id from review or list_snoozed) out of the user's review, snoozed or not, until unarchived (unarchive_activity) or deleted (delete_activity); listed by list_archived. What is still scheduled for it goes out all the same. Refused for one settled, deleted or archived already. Only when the user asks."
+    )]
+    async fn archive_activity(
+        &self,
+        Parameters(args): Parameters<ActivityItemArgs>,
+    ) -> Result<Json<ActivityCard>, String> {
+        self.state
+            .archive_activity(&args.activity_id)
+            .await
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "Unarchives a lead activity (by its id from list_archived): back in the user's review now, waiting. Refused for one not archived. Only when the user asks."
+    )]
+    async fn unarchive_activity(
+        &self,
+        Parameters(args): Parameters<ActivityItemArgs>,
+    ) -> Result<Json<ActivityCard>, String> {
+        self.state
+            .unarchive_activity(&args.activity_id)
+            .await
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "Deletes a lead activity (by its id), archived or not: out of the review, the archive, the feed and its lead's profile for good, and never collected again. It cannot be undone. Refused for one deleted already. Only when the user asks."
+    )]
+    async fn delete_activity(
+        &self,
+        Parameters(args): Parameters<ActivityItemArgs>,
+    ) -> Result<Json<ActivityCard>, String> {
+        self.state
+            .delete_activity(&args.activity_id)
             .await
             .map(Json)
             .map_err(message)
@@ -3102,6 +3239,9 @@ mod tests {
             "add_leads",
             "remove_lead",
             "remove_leads",
+            "archive_leads",
+            "unarchive_leads",
+            "list_archived_leads",
             "list_blocklist",
             "block_profiles",
             "unblock_profile",
@@ -3240,6 +3380,10 @@ mod tests {
             "snooze_activity",
             "wake_activity",
             "settle_activity",
+            "list_archived",
+            "archive_activity",
+            "unarchive_activity",
+            "delete_activity",
             "set_activity_importance",
             "set_activity_tags",
             "research_profile",

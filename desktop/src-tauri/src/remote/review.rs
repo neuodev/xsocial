@@ -1,5 +1,6 @@
 //! The org's activities as its members review them, on the API (api/src/review.rs): each
-//! member's review of their own leads' activities, the org's feed, one activity, and an
+//! member's review of their own leads' activities (waiting, snoozed or archived), archiving,
+//! unarchiving and deleting one, the org's feed, one activity, and an
 //! activity as the review shows it, with its proposal and the member's own schedules,
 //! engagements and their responses: its card. A page's cards come in one request.
 
@@ -21,6 +22,7 @@ fn shelf(shelf: Shelf) -> &'static str {
     match shelf {
         Shelf::Waiting => "waiting",
         Shelf::Snoozed => "snoozed",
+        Shelf::Archived => "archived",
     }
 }
 
@@ -155,7 +157,29 @@ impl Remote {
 
     /// Wakes the snoozed activity `id`, back in its owner's review now.
     pub async fn wake(&self, id: &str) -> Result<(), Error> {
-        let path = format!("/activities/{}/wake", segment(id));
+        self.act(id, "wake").await
+    }
+
+    /// Archives the activity `id`, out of its owner's review onto their Archived shelf; refused
+    /// (with the API's reason) for one settled, deleted or archived already.
+    pub async fn archive(&self, id: &str) -> Result<(), Error> {
+        self.act(id, "archive").await
+    }
+
+    /// Unarchives the activity `id`, back in its owner's review now; refused for one not
+    /// archived.
+    pub async fn unarchive(&self, id: &str) -> Result<(), Error> {
+        self.act(id, "unarchive").await
+    }
+
+    /// Deletes the activity `id`, out of every list for good; refused for one deleted already.
+    pub async fn remove_activity(&self, id: &str) -> Result<(), Error> {
+        self.act(id, "remove").await
+    }
+
+    /// Does `action` to the activity `id`, which takes no body: `/activities/<id>/<action>`.
+    async fn act(&self, id: &str, action: &str) -> Result<(), Error> {
+        let path = format!("/activities/{}/{action}", segment(id));
         let _: Activity = self.post(&path, json!({})).await?;
         Ok(())
     }

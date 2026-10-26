@@ -108,8 +108,9 @@ pub struct Bands {
     pub other: u32,
 }
 
-/// One page of the leads matching a query, oldest first or in run order.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+/// One page of the leads matching a query, oldest first or in run order; also a page of the
+/// archived leads, read as the API answers it (remote/leads.rs, `archived_leads`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Page {
     pub leads: Vec<Lead>,
@@ -317,6 +318,7 @@ mod tests {
             location: Some(location.to_string()),
             created_at: 1,
             removed_at: None,
+            archived_at: None,
         }
     }
 
