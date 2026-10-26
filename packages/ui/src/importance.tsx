@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import { Chip } from "@/chip";
 import { IMPORTANCE_NAMES, type Importance } from "@/labels";
 import { Pill } from "@/pill";
@@ -7,8 +9,15 @@ import { Pill } from "@/pill";
 export type ImportanceCounts = Record<Importance, number>;
 
 // One of To review's shelves after the levels, Snoozed or Archived: its name, how many it holds
-// (null while counting), whether it is the one open, and what opening it does.
-export type ShelfTab = { label: string; count: number | null; open: boolean; onOpen: () => void };
+// (null while counting), whether it is the one open, and what opening it does; with `icon`, its
+// chip shows the icon in its name's place (the chips look only, for a narrow row).
+export type ShelfTab = {
+	label: string;
+	count: number | null;
+	open: boolean;
+	onOpen: () => void;
+	icon?: ReactNode;
+};
 
 // The tabs in their order: All (null), then each level from the most to the least.
 const TABS: readonly (Importance | null)[] = [null, "high", "medium", "low"];
@@ -21,6 +30,7 @@ const TABS: readonly (Importance | null)[] = [null, "high", "medium", "low"];
 //
 //   counts { high: 21, medium: 530, low: 967 }, shelves Snoozed 3, Archived 12
 //     → (All 1,518) (High 21) (Medium 530) (Low 967) (Snoozed 3) (Archived 12)
+//     → [All 1,518]  High 21  Medium 530  Low 967 │ ⏰ 3  🗄 12      ← chips, shelves with icons
 //
 // `look` is `pills` in the extension's narrow panel, and `chips` over the window's list views,
 // Linear-style (chip.tsx).
@@ -51,20 +61,45 @@ export function ImportanceTabs({
 					onClick={() => onChange(tab)}
 				/>
 			))}
+			<Divider shown={look === "chips" && shelves.length > 0} />
 			{shelves.map((shelf) => (
-				<Tab
-					key={shelf.label}
-					label={shelf.label}
-					count={shelfCount(shelf.count)}
-					active={shelf.open}
-					onClick={shelf.onOpen}
-				/>
+				<Shelf key={shelf.label} shelf={shelf} look={look} />
 			))}
 		</fieldset>
 	);
 }
 
-// What draws a tab, by look.
+// The hairline between the levels and the shelves, over the window's and the panel's chips; the
+// pills keep only their gap.
+function Divider({ shown }: { shown: boolean }) {
+	if (!shown) return null;
+	return <span aria-hidden="true" className="mx-1 h-4 w-px bg-hairline" />;
+}
+
+// A shelf's tab: a chip, its icon in its name's place when it has one; or a pill.
+function Shelf({ shelf, look }: { shelf: ShelfTab; look: "pills" | "chips" }) {
+	if (look === "chips") {
+		return (
+			<Chip
+				label={shelf.label}
+				count={shelf.count}
+				active={shelf.open}
+				onClick={shelf.onOpen}
+				icon={shelf.icon}
+			/>
+		);
+	}
+	return (
+		<Pill
+			label={shelf.label}
+			count={shelfCount(shelf.count)}
+			active={shelf.open}
+			onClick={shelf.onOpen}
+		/>
+	);
+}
+
+// What draws a level's tab, by look.
 const TAB_LOOKS = { pills: Pill, chips: Chip };
 
 const FIELDS = { pills: "flex flex-wrap gap-2", chips: "flex flex-wrap items-center gap-1" };

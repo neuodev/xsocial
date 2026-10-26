@@ -1,5 +1,6 @@
 import type { ActivityCard, ToReview } from "@xsocial/common";
 import { ImportanceTabs, type Loaded, More, Notice, type Pages, Skeleton } from "@xsocial/ui";
+import { AlarmClock, Archive } from "lucide-react";
 import { useState } from "react";
 
 import { Outdated, Unreachable } from "@/panel/profile";
@@ -16,10 +17,10 @@ import {
 // The To review view: the leads' new posts and comments Xsocial has written its suggestion for,
 // the most important first, then newest, one card each, for the user to engage with by hand on
 // LinkedIn and settle, snooze until tomorrow, or archive. Sub-tabs over them narrow the list to
-// one importance, as in the desktop window, each with how many it holds, as the app counts them,
-// and the last two list what is snoozed and what is archived:
+// one importance, as Linear's chips in the desktop window, each with how many it holds, as the
+// app counts them, and the last two, icons after a hairline, list what is snoozed and archived:
 //
-//   (All 1,518) (High 21) (Medium 530) (Low 967) (Snoozed 3) (Archived 12)
+//   [All 1,518]  High 21  Medium 530  Low 967 │ ⏰ 3  🗄 12
 //
 // The cards load a page at a time as the list scrolls, paged by cursor in the app, and are kept
 // current while it is open (load.ts). It first checks the app can be asked at all.
@@ -53,14 +54,17 @@ function Open() {
 						count: shelfOf(counts, "snoozed"),
 						open: tab.shelf === "snoozed",
 						onOpen: () => setTab({ importance: null, shelf: "snoozed" }),
+						icon: <AlarmClock aria-hidden="true" />,
 					},
 					{
 						label: "Archived",
 						count: shelfOf(counts, "archived"),
 						open: tab.shelf === "archived",
 						onOpen: () => setTab({ importance: null, shelf: "archived" }),
+						icon: <Archive aria-hidden="true" />,
 					},
 				]}
+				look="chips"
 			/>
 			<Cards cards={cards} tab={tab} acts={acts} schedule={schedule} onMore={more} />
 		</div>
@@ -171,7 +175,7 @@ function Loading() {
 	return (
 		<div className="flex flex-col gap-4">
 			<span className="sr-only">Loading what is to review</span>
-			<Skeleton className="h-8 w-64 rounded-full" />
+			<Skeleton className="h-7 w-72 rounded-md" />
 			<CardsSkeleton />
 		</div>
 	);

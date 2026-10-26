@@ -2,10 +2,10 @@ import {
 	AgentContext,
 	AgentPanel,
 	type AgentState,
+	Chip,
 	CLOSED,
 	IconButton,
 	Logo,
-	Pill,
 	Toasts,
 	useAsk,
 } from "@xsocial/ui";
@@ -30,14 +30,19 @@ import { Viewers } from "@/panel/viewers";
 const VIEWS = ["page", "review", "settings"] as const;
 type View = (typeof VIEWS)[number];
 
-// The views the nav pills switch between, in their order; settings has the gear instead.
-const PILLS: { view: View; label: string }[] = [
+// The views the nav chips switch between, in their order; settings has the gear instead.
+const TABS: { view: View; label: string }[] = [
 	{ view: "page", label: "This page" },
 	{ view: "review", label: "To review" },
 ];
 
-// The side panel: the Xsocial header, the nav, then the view picked. It opens on the page beside
-// it, as it always did; the gear opens the settings and closes them again. The Xsocial agent is
+// The side panel: the Xsocial header, then the view picked. The header is one thin bar,
+// Linear-style: the mark, "Dev" in the dev copy, the views as small chips, the gear at its end.
+//
+//   ✕social  Dev   [This page]  To review                                    ⚙
+//
+// It opens on the page beside it, as it always did; the gear opens the settings and closes them
+// again. The Xsocial agent is
 // within reach over every view, as in the desktop window: "↖ Agent", in a 36px strip pinned to
 // the panel's foot under the view, opens the same chats, and any view can open it on a draft
 // (`useAgent`), as a review card's "Revise with Xsocial" does. The strip takes its own room, so
@@ -49,27 +54,26 @@ export function App() {
 	return (
 		<AgentContext.Provider value={ask}>
 			<div className="flex min-h-screen flex-col">
-				<header className="flex flex-col gap-3 border-b border-hairline px-4 py-3">
-					<div className="flex items-center gap-2">
-						<Logo />
-						<DevLabel />
-						<IconButton
-							label="Settings"
-							icon={<Gear className="size-4" aria-hidden="true" />}
-							onClick={() => setView(view === "settings" ? "page" : "settings")}
-							className="ml-auto"
-						/>
-					</div>
-					<nav className="flex gap-2">
-						{PILLS.map((pill) => (
-							<Pill
-								key={pill.view}
-								label={pill.label}
-								active={pill.view === view}
-								onClick={() => setView(pill.view)}
+				<header className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-hairline px-4 py-2">
+					<Logo />
+					<DevLabel />
+					<nav aria-label="Views" className="ms-2 flex items-center gap-1">
+						{TABS.map((tab) => (
+							<Chip
+								key={tab.view}
+								label={tab.label}
+								active={tab.view === view}
+								onClick={() => setView(tab.view)}
 							/>
 						))}
 					</nav>
+					<IconButton
+						label="Settings"
+						icon={<Gear className="size-4" aria-hidden="true" />}
+						aria-pressed={view === "settings"}
+						onClick={() => setView(view === "settings" ? "page" : "settings")}
+						className="ms-auto"
+					/>
 				</header>
 				<main className="flex-1 p-4">
 					<Body view={view} closeSettings={() => setView("page")} />
