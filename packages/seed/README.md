@@ -13,7 +13,8 @@ It makes this worktree's local API anew (`api/.wrangler/state`): its database, a
 latest migration, with every row of `data/` loaded, then signs the dev app in. The app opens
 signed in as the org's first admin, in Xhire.
 
-- Every time is moved to now: what was a day old when exported is a day old today.
+- Every time is moved to now: what was a day old when exported is a day old today. Days move
+  by whole days: what was due two days after the export is due two days from today.
 - Only the columns this branch's tables have are loaded; a column it added takes its default.
 - It refuses while the local API is serving (127.0.0.1:8797), as it replaces its database.
 - Nothing of another worktree's, nor anything deployed, changes.
@@ -41,6 +42,11 @@ The latest activities of Xhire (and the latest engaged with and scheduled), with
 proposals, choices, tags, engagements and schedules; their leads and more, about 280; the latest
 runs and their scrapes; the latest chats; and all of its tags, notes, ideas, refs, strategy and
 settings. `data/manifest.json` says when it was exported and at which migration.
+
+Its tasks (the `issue*.json` files and `projects.json`: 16 issues in 3 projects, with labels,
+sub-issues, comments and links to the ideas) were written by hand, in the export's form, as
+Xhire had none when it was exported. The next export, once the issues' migrations are deployed,
+takes Xhire's own in their place.
 
 What is never exported: the org's secrets, sessions, invitations, and what lives in R2 rather
 than rows (skills, files, images). What is changed on the way out (`src/scrub.rs`):

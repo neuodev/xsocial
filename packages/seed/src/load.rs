@@ -6,7 +6,8 @@
 //!    branch's latest migration;
 //! 3. every row loaded, each table in the manifest's order, with only the columns this branch's
 //!    tables have, its times moved to now ([`crate::shift`]), and the dev session for the org's
-//!    first admin ([`crate::session`]), in one batch: all or none;
+//!    first admin ([`crate::session`]), in one batch: all or none, its foreign keys checked at
+//!    its end;
 //! 4. the dev app's folder told so ([`crate::app`]).
 //!
 //! Only this worktree's `api/.wrangler/state` and the dev app's two files change: nothing of
@@ -26,7 +27,7 @@ use crate::data::{self, Manifest};
 use crate::error::{Error, failed};
 use crate::scrub::{DEV_PASSWORD, Row};
 use crate::session;
-use crate::shift::shifted;
+use crate::shift::{Shift, shifted};
 use crate::sql::insert;
 use crate::wrangler::{migrate_local, read_local_each, run_local_file};
 
@@ -37,6 +38,11 @@ const LOCAL_API: &str = "127.0.0.1:8797";
 /// The folders of `api/.wrangler/state/v3` the seed makes anew: the database, and the orgs'
 /// objects (their sockets, the publisher's alarms), which would point at rows no longer there.
 const STATE: [&str; 2] = ["d1", "do"];
+
+/// The batch's first statement: its foreign keys checked once every row is in, rather than row
+/// by row, so a row may come before the one it points to: a sub-issue moved under an issue made
+/// after it is exported (by rowid) before its parent. A row pointing nowhere still fails the batch.
+const DEFER_FOREIGN_KEYS: &str = "PRAGMA defer_foreign_keys = on;";
 
 /// The tables and columns of a database: "tags" → {"id", "org_id", "name", …}.
 type Columns = HashMap<String, HashSet<String>>;
@@ -52,12 +58,13 @@ pub fn run(paths: &Paths) -> Result<(), Error> {
     migrate_local(&paths.api)?;
     let columns = local_columns(&paths.api, &manifest.tables)?;
 
-    // Every row, its times moved by how long ago it was exported, then the dev session for the
-    // org's first admin, run as one batch from a file.
+    // Every row, its times moved by how long ago it was exported and its days by as many days,
+    // then the dev session for the org's first admin, run as one batch from a file.
     let now = now();
     let admin = first_admin(&tables)
         .ok_or_else(|| Error("the seed has no admin to sign in as".to_string()))?;
-    let mut statements = statements(&tables, &columns, now - manifest.exported_at)?;
+    let shift = Shift::between(manifest.exported_at, now);
+    let mut statements = statements(&tables, &columns, shift)?;
     statements.push(session::insert(&admin, now));
     run_statements(&paths.api, &statements)?;
 
@@ -145,7 +152,7 @@ fn is_table_name(name: &str) -> bool {
             .all(|character| character.is_ascii_lowercase() || character == '_')
 }
 
-/// The statements loading `tables`, in their order, each row's times moved `by` milliseconds;
+/// The statements loading `tables`, in their order, each row's times and days moved by `shift`;
 /// refused for a table this branch doesn't have.
 ///
 /// | tables                                  | columns here   | statements                                    |
@@ -156,7 +163,7 @@ fn is_table_name(name: &str) -> bool {
 fn statements(
     tables: &[(String, Vec<Row>)],
     columns: &Columns,
-    by: i64,
+    shift: Shift,
 ) -> Result<Vec<String>, Error> {
     let mut statements = Vec::new();
     for (table, rows) in tables {
@@ -167,7 +174,7 @@ fn statements(
         };
         statements.extend(
             rows.iter()
-                .filter_map(|row| insert(table, here, &shifted(row.clone(), by))),
+                .filter_map(|row| insert(table, here, &shifted(row.clone(), shift))),
         );
     }
     Ok(statements)
@@ -185,10 +192,12 @@ fn first_admin(tables: &[(String, Vec<Row>)]) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Runs `statements` on the local database as one file, removed after.
+/// Runs `statements` on the local database as one file, its foreign keys deferred
+/// ([`DEFER_FOREIGN_KEYS`]), removed after.
 fn run_statements(api: &Path, statements: &[String]) -> Result<(), Error> {
     let file = std::env::temp_dir().join(format!("xsocial-seed-{}.sql", std::process::id()));
-    fs::write(&file, statements.join("\n")).map_err(|error| failed(file.display(), error))?;
+    let text = format!("{DEFER_FOREIGN_KEYS}\n{}", statements.join("\n"));
+    fs::write(&file, text).map_err(|error| failed(file.display(), error))?;
     let ran = run_local_file(api, &file);
     // The file goes whatever happened; one left behind only takes room in the temp folder.
     let _ = fs::remove_file(&file);
@@ -214,12 +223,13 @@ fn say_done(manifest: &Manifest, tables: &[(String, Vec<Row>)], admin: &str) {
         .and_then(|user| user.get("email").and_then(Value::as_str))
         .unwrap_or("the org's first admin");
     println!(
-        "Seeded {}: {} leads, {} activities, {} schedules, {} chats.",
+        "Seeded {}: {} leads, {} activities, {} schedules, {} chats, {} issues.",
         manifest.org.name,
         count("leads"),
         count("activities"),
         count("schedules"),
-        count("chats")
+        count("chats"),
+        count("issues")
     );
     println!(
         "Start the app (pnpm dev): it opens signed in as {email}; its password is {DEV_PASSWORD}."
@@ -252,27 +262,35 @@ mod tests {
     }
 
     #[test]
-    fn loads_each_row_with_the_columns_here_its_times_moved() {
+    fn loads_each_row_with_the_columns_here_its_times_and_days_moved() {
         let tables = vec![(
-            "tags".to_string(),
-            rows(vec![
-                json!({ "id": "t1", "created_at": 1_793_000_000_000_i64, "gone": 1 }),
-            ]),
+            "issues".to_string(),
+            rows(vec![json!({
+                "id": "i1",
+                "created_at": 1_793_000_000_000_i64,
+                "due_on": "2026-10-28",
+                "gone": 1,
+            })]),
         )];
+        let here = columns("issues", &["id", "created_at", "due_on"]);
+        let shift = Shift { by: 5, days: 1 };
 
-        let statements = statements(&tables, &columns("tags", &["id", "created_at"]), 5).unwrap();
+        let statements = statements(&tables, &here, shift).unwrap();
 
         assert_eq!(
             statements,
-            ["INSERT INTO tags (created_at, id) VALUES (1793000000005, 't1');"]
+            [
+                "INSERT INTO issues (created_at, due_on, id) VALUES (1793000000005, '2026-10-29', 'i1');"
+            ]
         );
     }
 
     #[test]
     fn refuses_a_table_this_branch_doesnt_have() {
         let tables = vec![("zebras".to_string(), rows(vec![json!({ "id": "z1" })]))];
+        let still = Shift { by: 0, days: 0 };
 
-        let error = statements(&tables, &columns("tags", &["id"]), 0).unwrap_err();
+        let error = statements(&tables, &columns("tags", &["id"]), still).unwrap_err();
 
         assert!(error.0.contains("no table zebras"), "{error}");
     }

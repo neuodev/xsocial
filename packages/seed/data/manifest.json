@@ -37,6 +37,13 @@
     "ref_tags",
     "idea_refs",
     "channel_owners",
+    "issue_numbers",
+    "issue_labels",
+    "projects",
+    "issues",
+    "issue_label_links",
+    "issue_comments",
+    "issue_ideas",
     "chats",
     "messages"
   ]

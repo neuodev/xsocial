@@ -14,3 +14,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The SHA-256 the API keeps a session's token as (api/src/secrets.rs), for the dev session.
 sha2 = "0.10.9"
+# Days ("2026-10-28", an issue's due day) moved by whole days (src/shift.rs), across months and
+# leap years: the standard library has no calendar. The API's chrono, without its clock.
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
