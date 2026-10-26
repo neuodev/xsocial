@@ -8,6 +8,12 @@
 	// Must not exceed the installed workerd runtime's date.
 	"compatibility_date": "2026-10-01",
 	"observability": { "enabled": true },
+	// Where the Worker runs: by default at the edge nearest the caller (Marseille, from Cairo),
+	// while the D1 it queries lives in Eastern Europe (EEUR), and a request makes 3 to 7 queries one
+	// after another, each crossing between the two. Smart Placement runs it beside the database
+	// instead, once it has seen enough requests to tell that is faster: the caller's one round
+	// trip to Cloudflare stays as it is, the queries' many become local.
+	"placement": { "mode": "smart" },
 
 	// The API is Rust (src/lib.rs), compiled to WebAssembly before every `wrangler dev` and
 	// `wrangler deploy` by worker-build (package.json's `build`), with the workspace's `api`
