@@ -25,7 +25,7 @@
 //! the agent's questions of GitHub go through it (src/github.rs).
 
 use chrono_tz::Tz;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use worker::{Request, Response};
 use xsocial_core::github::check_github_token;
 use xsocial_core::limits::PaceNow;
@@ -39,7 +39,7 @@ use xsocial_core::strategy::member::MemberStrategy;
 use crate::Call;
 use crate::cipher::Cipher;
 use crate::events;
-use crate::http::{self, Refusal, sentence};
+use crate::http::{self, Change, Refusal, change, sentence};
 use crate::models::members::Role;
 use crate::models::settings::{MemberSettings, OrgSettings, Secret};
 use crate::models::strategies::Whose;
@@ -51,18 +51,6 @@ const MAX_IMPORTANCE: usize = 1_000;
 
 /// The longest secret, in characters: far more than an Apify token or a Publora key.
 const MAX_SECRET: usize = 500;
-
-/// A setting that may be cleared: absent leaves it, `null` clears it, a value sets it.
-/// `{}` → `None`; `{ "dailyLimit": null }` → `Some(None)`; `{ "dailyLimit": 3 }` → `Some(Some(3))`.
-type Change<T> = Option<Option<T>>;
-
-/// Reads a present field, `null` included, as a change ([`Change`]); serde gives an absent one
-/// its default, `None`.
-fn change<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
-    deserializer: D,
-) -> Result<Change<T>, D::Error> {
-    Option::<T>::deserialize(deserializer).map(Some)
-}
 
 /// `PUT /v1/orgs/<org>/settings`.
 #[derive(Deserialize)]

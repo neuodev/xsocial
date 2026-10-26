@@ -31,6 +31,7 @@ mod health;
 mod http;
 mod imports;
 mod insights;
+mod issues;
 mod knowledge;
 mod leads;
 mod metrics;
@@ -367,6 +368,20 @@ async fn answer(
         Route::UpdateIdea { org, idea } => content::ideas::update(org, idea, request, call).await,
         Route::PlaceIdea { org, idea } => content::ideas::place(org, idea, request, call).await,
         Route::RemoveIdea { org, idea } => content::ideas::remove(org, idea, request, call).await,
+
+        Route::Issues(org) => issues::issue::list(org, request, call).await,
+        Route::AddIssue(org) => issues::issue::add(org, request, call).await,
+        Route::Issue { org, issue } => issues::issue::get(org, issue, request, call).await,
+        Route::UpdateIssue { org, issue } => issues::issue::update(org, issue, request, call).await,
+        Route::RemoveIssue { org, issue } => issues::issue::remove(org, issue, request, call).await,
+        Route::IssueLabels(org) => issues::labels::list(org, request, call).await,
+        Route::AddIssueLabel(org) => issues::labels::add(org, request, call).await,
+        Route::RenameIssueLabel { org, label } => {
+            issues::labels::rename(org, label, request, call).await
+        }
+        Route::RemoveIssueLabel { org, label } => {
+            issues::labels::remove(org, label, request, call).await
+        }
 
         Route::RecordViews(org) => views::record(org, request, call).await,
         Route::Viewers(org) => views::viewers(org, request, call).await,

@@ -53,6 +53,10 @@ pub enum Topic {
     Knowledge,
     /// The org's skills.
     Skills,
+    /// The issues and their comments.
+    Issues,
+    /// The issues' labels.
+    IssueLabels,
     /// The desktop app's own update, downloading or ready to install: told by the desktop to its
     /// window alone, never by the API.
     Update,
@@ -80,12 +84,14 @@ text_enum!(Topic {
     Chats => "chats",
     Knowledge => "knowledge",
     Skills => "skills",
+    Issues => "issues",
+    IssueLabels => "issue-labels",
     Update => "update",
     Everything => "everything",
 });
 
 /// Every topic, to read one back from its text.
-pub const TOPICS: [Topic; 21] = [
+pub const TOPICS: [Topic; 23] = [
     Topic::Leads,
     Topic::Tags,
     Topic::Activities,
@@ -105,6 +111,8 @@ pub const TOPICS: [Topic; 21] = [
     Topic::Chats,
     Topic::Knowledge,
     Topic::Skills,
+    Topic::Issues,
+    Topic::IssueLabels,
     Topic::Update,
     Topic::Everything,
 ];
@@ -132,6 +140,7 @@ impl Topic {
 /// | `repositories/r1`               | settings                  |
 /// | `me/strategy/draft`             | strategy                  |
 /// | `chats/c1/messages`, `messages/m1/tool` | chats             |
+/// | `issues/i1`, `issue-labels`     | issues, issue-labels      |
 /// | `imports/i1/rows`               | everything                |
 pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
     // A lead off the list (or back on it) takes its activities out of the review (or back).
@@ -169,6 +178,8 @@ pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
         ("chats" | "messages", _) => Topic::Chats,
         ("knowledge" | "files" | "links", _) => Topic::Knowledge,
         ("skills", _) => Topic::Skills,
+        ("issues", _) => Topic::Issues,
+        ("issue-labels", _) => Topic::IssueLabels,
         _ => Topic::Everything,
     };
     vec![topic]
@@ -225,6 +236,8 @@ mod tests {
         assert_eq!(topics_of(&["chats", "c1", "messages"]), [Topic::Chats]);
         assert_eq!(topics_of(&["messages", "m1", "tool"]), [Topic::Chats]);
         assert_eq!(topics_of(&["content-tags"]), [Topic::ContentTags]);
+        assert_eq!(topics_of(&["issues", "i1"]), [Topic::Issues]);
+        assert_eq!(topics_of(&["issue-labels", "l1"]), [Topic::IssueLabels]);
         assert_eq!(topics_of(&["imports", "i1", "rows"]), [Topic::Everything]);
         assert_eq!(topics_of(&[]), [Topic::Everything]);
     }

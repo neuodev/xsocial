@@ -160,6 +160,10 @@ fn applies_every_migration_to_an_empty_database() {
         "channel_owners",
         "skills",
         "repositories",
+        "issue_numbers",
+        "issue_labels",
+        "issues",
+        "issue_label_links",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -2762,4 +2766,168 @@ fn keeps_one_pace_a_member_within_its_bounds_and_drops_it_as_they_leave() {
     db.execute("DELETE FROM members WHERE user_id = 'jane'", [])
         .unwrap();
     assert_eq!(count(&db, "paces"), 0);
+}
+
+// --- issues --------------------------------------------------------------------------------
+
+/// Jane at Acme with issue `#1`, "a", in the backlog; and Globex, another org.
+fn with_an_issue() -> Connection {
+    let db = with_jane_at_acme();
+    add_org(&db, "globex", "Globex").unwrap();
+    add_issue(&db, "a", 1, "Draft the hiring post").unwrap();
+    db
+}
+
+/// Adds Acme's issue `id`, numbered `number`, titled `title`, in the backlog with no priority.
+fn add_issue(db: &Connection, id: &str, number: i64, title: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO issues (id, org_id, number, title, status, priority, created_by,
+                             created_at, updated_at)
+         VALUES (?1, 'acme', ?2, ?3, 'backlog', 'none', 'jane', 1, 1)",
+        params![id, number, title],
+    )
+}
+
+/// Whether issue "a" takes `value` (an SQL literal) in its column `column`.
+fn takes(db: &Connection, column: &str, value: &str) -> bool {
+    sets(db, &format!("{column} = {value}"))
+}
+
+/// Whether issue "a" takes the assignments `set`, together: "status = 'done', completed_at = 5".
+fn sets(db: &Connection, set: &str) -> bool {
+    db.execute(&format!("UPDATE issues SET {set} WHERE id = 'a'"), [])
+        .is_ok()
+}
+
+#[test]
+fn numbers_an_issue_once_per_org_and_titles_it_in_one_line() {
+    let db = with_an_issue();
+
+    assert!(add_issue(&db, "b", 1, "Another").is_err(), "#1 is a's");
+    assert!(add_issue(&db, "c", 0, "Another").is_err(), "from 1");
+    assert!(add_issue(&db, "d", 2, " Untrimmed").is_err());
+    assert!(add_issue(&db, "e", 2, "").is_err());
+    assert!(add_issue(&db, "f", 2, "Two\nlines").is_err());
+    assert!(add_issue(&db, "g", 2, &"x".repeat(256)).is_err());
+    assert!(add_issue(&db, "h", 2, &"x".repeat(255)).is_ok());
+    assert!(takes(&db, "description", "'- why\n- how'"));
+    assert!(takes(&db, "description", "NULL"), "none");
+    assert!(!takes(&db, "description", "''"), "none is null");
+    assert!(!takes(&db, "description", "' untrimmed'"));
+}
+
+#[test]
+fn keeps_an_issue_to_a_status_and_priority_closing_it_with_a_time() {
+    let db = with_an_issue();
+
+    assert!(takes(&db, "status", "'in-progress'"));
+    assert!(!takes(&db, "status", "'in_progress'"), "kebab-case");
+    assert!(takes(&db, "priority", "'urgent'"));
+    assert!(!takes(&db, "priority", "'p1'"));
+    assert!(!takes(&db, "status", "'done'"), "done with no time");
+    assert!(sets(&db, "status = 'done', completed_at = 5"));
+    assert!(
+        !sets(&db, "status = 'todo', completed_at = 5"),
+        "open with a time"
+    );
+    assert!(sets(&db, "status = 'todo', completed_at = NULL"));
+}
+
+#[test]
+fn takes_a_due_day_that_exists() {
+    let db = with_an_issue();
+
+    assert!(takes(&db, "due_on", "'2026-11-02'"));
+    assert!(takes(&db, "due_on", "NULL"));
+    assert!(!takes(&db, "due_on", "'2026-02-30'"), "no such day");
+    assert!(!takes(&db, "due_on", "'2 Nov'"));
+    assert!(
+        !takes(&db, "due_on", "'2026-11-02 10:00'"),
+        "a day, no hour"
+    );
+}
+
+#[test]
+fn assigns_an_issue_to_a_user_until_their_account_goes() {
+    let db = with_an_issue();
+    add_user(&db, "omar", "omar@example.com").unwrap();
+    add_member(&db, "acme", "omar", "member").unwrap();
+
+    assert!(!takes(&db, "assignee_id", "'nobody'"), "no such user");
+    assert!(takes(&db, "assignee_id", "'omar'"));
+    db.execute("DELETE FROM users WHERE id = 'omar'", [])
+        .unwrap();
+    let assignee: Option<String> = db
+        .query_row("SELECT assignee_id FROM issues WHERE id = 'a'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(assignee, None);
+}
+
+#[test]
+fn labels_an_issue_with_its_own_orgs_labels_once_and_drops_them_with_it() {
+    let db = with_an_issue();
+    let label = |id: &str, org: &str, name: &str| {
+        db.execute(
+            "INSERT INTO issue_labels (id, org_id, name, created_at, updated_at)
+             VALUES (?1, ?2, ?3, 1, 1)",
+            params![id, org, name],
+        )
+    };
+    let link = |label: &str| {
+        db.execute(
+            "INSERT INTO issue_label_links (org_id, issue_id, label_id) VALUES ('acme', 'a', ?1)",
+            [label],
+        )
+    };
+
+    assert!(label("bug", "acme", "Bug").is_ok());
+    assert!(label("bug2", "acme", "BUG").is_err(), "whatever its case");
+    assert!(label("gbug", "globex", "Bug").is_ok(), "another org's");
+    assert!(label("pad", "acme", " Design").is_err(), "untrimmed");
+    assert!(label("long", "acme", &"x".repeat(41)).is_err());
+    assert!(link("bug").is_ok());
+    assert!(link("bug").is_err(), "once");
+    assert!(link("gbug").is_err(), "Globex's label");
+
+    db.execute("DELETE FROM issue_labels WHERE id = 'bug'", [])
+        .unwrap();
+    assert_eq!(
+        count(&db, "issue_label_links"),
+        0,
+        "a removed label leaves the issue"
+    );
+    assert_eq!(count(&db, "issues"), 1);
+    label("design", "acme", "Design").unwrap();
+    link("design").unwrap();
+    db.execute("DELETE FROM issues WHERE id = 'a'", []).unwrap();
+    assert_eq!(count(&db, "issue_label_links"), 0);
+}
+
+#[test]
+fn removes_an_orgs_issues_labels_and_numbering_with_it() {
+    let db = with_an_issue();
+    db.execute_batch(
+        "INSERT INTO issue_numbers (org_id, last) VALUES ('acme', 1), ('globex', 3);
+         INSERT INTO issue_labels (id, org_id, name, created_at, updated_at)
+         VALUES ('bug', 'acme', 'Bug', 1, 1), ('gbug', 'globex', 'Bug', 1, 1);
+         INSERT INTO issue_label_links (org_id, issue_id, label_id) VALUES ('acme', 'a', 'bug');",
+    )
+    .unwrap();
+
+    assert!(
+        db.execute(
+            "INSERT INTO issue_numbers (org_id, last) VALUES ('acme', 2)",
+            []
+        )
+        .is_err(),
+        "one counter an org"
+    );
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+    assert_eq!(count(&db, "issues"), 0);
+    assert_eq!(count(&db, "issue_label_links"), 0);
+    assert_eq!(count(&db, "issue_labels"), 1, "Globex's stays");
+    assert_eq!(count(&db, "issue_numbers"), 1);
 }

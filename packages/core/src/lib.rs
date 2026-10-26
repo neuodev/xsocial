@@ -18,6 +18,7 @@ pub mod github;
 pub mod ideas;
 pub mod imports;
 pub mod insights;
+pub mod issues;
 pub mod leads;
 pub mod limits;
 pub mod media;

@@ -93,9 +93,9 @@ is used where the row stays, as `publication_sources.idea_id` is: a composite ke
 
 ### 3.3 Rules (pure, in core, tested natively)
 
-- **Numbers:** the next is `MAX(number) + 1` in the org, read inside the `INSERT … SELECT`, so
-  two issues made at once never share one (D1 runs a statement alone). Shown as `#42`; never
-  reused after a delete.
+- **Numbers:** each org's counter (`issue_numbers.last`) goes up by one in the batch that adds
+  the issue, which reads it, so two issues made at once never share one; `MAX(number) + 1` would
+  give a removed last issue's number again. Shown as `#42`.
 - **Sub-issues:** the parent must be the org's, not the issue itself, and not one of its own
   sub-issues: setting `#7`'s parent to `#9` when `#9` sits under `#8` under `#7` is refused
   ("#9 is under #7 already"). The chain is read up from the new parent (a recursive CTE) and the

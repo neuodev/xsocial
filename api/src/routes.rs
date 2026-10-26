@@ -125,6 +125,16 @@
 //! PUT    /v1/orgs/<org>/ideas/<id>/place      move one on the board
 //! DELETE /v1/orgs/<org>/ideas/<id>            remove one
 //!
+//! GET    /v1/orgs/<org>/issues                a page of its issues (?status=&priority=&assignee=&label=&search=)
+//! POST   /v1/orgs/<org>/issues                add one
+//! GET    /v1/orgs/<org>/issues/<id or number> one issue
+//! PUT    /v1/orgs/<org>/issues/<id or number> change one
+//! DELETE /v1/orgs/<org>/issues/<id or number> remove one
+//! GET    /v1/orgs/<org>/issue-labels          its issue labels
+//! POST   /v1/orgs/<org>/issue-labels          add one
+//! PUT    /v1/orgs/<org>/issue-labels/<id>     rename one
+//! DELETE /v1/orgs/<org>/issue-labels/<id>     remove one
+//!
 //! POST   /v1/orgs/<org>/profile-views         record the views of one's profile a page shows
 //! POST   /v1/orgs/<org>/profile-views/viewers the leads among a page's viewers, with views
 //! GET    /v1/orgs/<org>/profile-views         the leads who viewed one's profile (?since=)
@@ -566,6 +576,32 @@ pub enum Route<'a> {
     RemoveIdea {
         org: &'a str,
         idea: &'a str,
+    },
+
+    Issues(&'a str),
+    AddIssue(&'a str),
+    /// `issue` is its id or its number, as the path names it.
+    Issue {
+        org: &'a str,
+        issue: &'a str,
+    },
+    UpdateIssue {
+        org: &'a str,
+        issue: &'a str,
+    },
+    RemoveIssue {
+        org: &'a str,
+        issue: &'a str,
+    },
+    IssueLabels(&'a str),
+    AddIssueLabel(&'a str),
+    RenameIssueLabel {
+        org: &'a str,
+        label: &'a str,
+    },
+    RemoveIssueLabel {
+        org: &'a str,
+        label: &'a str,
     },
 
     RecordViews(&'a str),
@@ -1071,6 +1107,24 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "ideas", idea, "place"] => {
             to(&[(Method::Put, Route::PlaceIdea { org, idea })])
         }
+
+        ["v1", "orgs", org, "issues"] => to(&[
+            (Method::Get, Route::Issues(org)),
+            (Method::Post, Route::AddIssue(org)),
+        ]),
+        ["v1", "orgs", org, "issues", issue] => to(&[
+            (Method::Get, Route::Issue { org, issue }),
+            (Method::Put, Route::UpdateIssue { org, issue }),
+            (Method::Delete, Route::RemoveIssue { org, issue }),
+        ]),
+        ["v1", "orgs", org, "issue-labels"] => to(&[
+            (Method::Get, Route::IssueLabels(org)),
+            (Method::Post, Route::AddIssueLabel(org)),
+        ]),
+        ["v1", "orgs", org, "issue-labels", label] => to(&[
+            (Method::Put, Route::RenameIssueLabel { org, label }),
+            (Method::Delete, Route::RemoveIssueLabel { org, label }),
+        ]),
 
         ["v1", "orgs", org, "profile-views"] => to(&[
             (Method::Post, Route::RecordViews(org)),
@@ -2266,6 +2320,45 @@ mod tests {
                 Route::PlaceIdea {
                     org: "o",
                     idea: "i",
+                },
+            ),
+            (Method::Get, "/v1/orgs/o/issues", Route::Issues("o")),
+            (Method::Post, "/v1/orgs/o/issues", Route::AddIssue("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/issues/42",
+                Route::Issue {
+                    org: "o",
+                    issue: "42",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/issues/i",
+                Route::UpdateIssue {
+                    org: "o",
+                    issue: "i",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/issues/i",
+                Route::RemoveIssue {
+                    org: "o",
+                    issue: "i",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/issue-labels",
+                Route::AddIssueLabel("o"),
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/issue-labels/l",
+                Route::RenameIssueLabel {
+                    org: "o",
+                    label: "l",
                 },
             ),
             (Method::Post, "/v1/orgs/o/imports", Route::StartImport("o")),

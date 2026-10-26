@@ -9,8 +9,8 @@
 //! something went wrong on our side; what went wrong goes to the Worker's logs, never to the
 //! client.
 
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 use worker::{Request, Response, console_error};
 
 use crate::random;
@@ -209,6 +209,19 @@ pub async fn body<T: DeserializeOwned>(request: &mut Request) -> Result<T, Refus
     let text = request.text().await?;
     serde_json::from_str(&text)
         .map_err(|_| Refusal::bad_request("The request's body isn't what this route takes."))
+}
+
+/// A field of a body that may be cleared: absent leaves it, `null` clears it, a value sets it.
+/// `{}` → `None`; `{ "assigneeId": null }` → `Some(None)`; `{ "assigneeId": "u" }` →
+/// `Some(Some("u"))`. Declared `#[serde(default, deserialize_with = "http::change")]`.
+pub type Change<T> = Option<Option<T>>;
+
+/// Reads a present field, `null` included, as a [`Change`]; serde gives an absent one its
+/// default, `None`.
+pub fn change<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Change<T>, D::Error> {
+    Option::<T>::deserialize(deserializer).map(Some)
 }
 
 #[cfg(test)]

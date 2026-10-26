@@ -1,0 +1,90 @@
+//! An issue as the API answers it (api/src/issues/) and the desktop reads it, the same on both
+//! sides: a piece of work, with where it stands, how urgent it is, who has it and its labels.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use super::label::IssueLabel;
+use super::priority::Priority;
+use super::status::Status;
+
+/// An issue, with its labels (by name). In JSON:
+///
+/// ```json
+/// { "id": "…", "number": 42, "title": "Draft the hiring post", "description": "- why\n- how",
+///   "status": "in-progress", "priority": "high", "assigneeId": "<user>", "dueOn": "2026-11-02",
+///   "labels": [{ "id": "…", "name": "Writing", "createdAt": 1792000000000 }],
+///   "createdBy": "<user>", "startedAt": 1792000000000, "completedAt": null,
+///   "createdAt": 1792000000000, "updatedAt": 1792000000000 }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Issue {
+    pub id: String,
+    /// Its number in the org, from 1, shown as `#42`; never another issue's, even once removed.
+    pub number: i64,
+    /// One line, 1 to 255 characters.
+    pub title: String,
+    /// Markdown, 1 to 20,000 characters; none when it has none.
+    pub description: Option<String>,
+    pub status: Status,
+    pub priority: Priority,
+    /// The member who has it; none while no one does.
+    pub assignee_id: Option<String>,
+    /// When it is due, as a day: "2026-11-02".
+    pub due_on: Option<String>,
+    /// Its labels, by name.
+    pub labels: Vec<IssueLabel>,
+    /// The member who made it.
+    pub created_by: String,
+    /// When it was first in progress or in review (status.rs, `stamped`).
+    pub started_at: Option<i64>,
+    /// When it closed; none while it is open.
+    pub completed_at: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// A page of issues, in the lists' order (by status, then priority, then newest first), and the
+/// id of the next page's first; `None` after the last.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct IssuePage {
+    pub issues: Vec<Issue>,
+    pub next: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_an_issue_as_the_api_writes_it() {
+        let issue = Issue {
+            id: "i".to_string(),
+            number: 42,
+            title: "Draft the hiring post".to_string(),
+            description: None,
+            status: Status::InProgress,
+            priority: Priority::High,
+            assignee_id: Some("u".to_string()),
+            due_on: Some("2026-11-02".to_string()),
+            labels: vec![IssueLabel {
+                id: "l".to_string(),
+                name: "Writing".to_string(),
+                created_at: 1,
+            }],
+            created_by: "u".to_string(),
+            started_at: Some(2),
+            completed_at: None,
+            created_at: 1,
+            updated_at: 2,
+        };
+        let json = serde_json::to_value(&issue).unwrap();
+
+        assert_eq!(json["status"], "in-progress");
+        assert_eq!(json["assigneeId"], "u");
+        assert_eq!(json["dueOn"], "2026-11-02");
+        assert_eq!(json["completedAt"], serde_json::Value::Null);
+        assert_eq!(serde_json::from_value::<Issue>(json).unwrap(), issue);
+    }
+}

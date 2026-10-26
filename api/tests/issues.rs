@@ -1,0 +1,478 @@
+//! The issues and their labels (src/issues/), over HTTP on the real build (packages/testing):
+//! issues numbered per org and never renumbered, made in the backlog, changed field by field
+//! and stamped as their status moves, labelled, listed in the lists' order by status, priority,
+//! assignee, label and words, a page at a time; unassigned as their member leaves; and what
+//! each refuses.
+//!
+//! Each test makes its own people and orgs (packages/testing/src/people.rs), so the tests run at
+//! once without meeting.
+
+use xsocial_testing::{self as support, tests};
+
+use reqwest::StatusCode;
+use serde_json::{Value, json};
+
+use support::people::{As, Person, Test, text};
+
+/// Jane's org, Acme, with Omar a member of it.
+fn acme(test: &Test) -> (Person, Person, String) {
+    let jane = test.person("jane");
+    let omar = test.person("omar");
+    let org = test.by(&jane).org("Acme");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
+    assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
+    (jane, omar, org)
+}
+
+/// Adds the issue `title` to `org`, with `more` of its fields (`status`, `priority`,
+/// `assigneeId`, …); the issue.
+fn add_issue(by: &As<'_>, org: &str, title: &str, more: Value) -> Value {
+    let mut issue = json!({ "title": title });
+    if let (Some(issue), Some(more)) = (issue.as_object_mut(), more.as_object()) {
+        issue.extend(more.clone());
+    }
+    let added = by.post(&format!("/v1/orgs/{org}/issues"), issue);
+    assert_eq!(added.status, StatusCode::CREATED, "{added:?}");
+    added.body
+}
+
+/// The titles of `org`'s issues that `query` keeps (`"?status=open"`, or `""` for all), in the
+/// lists' order, on one page.
+fn titles(by: &As<'_>, org: &str, query: &str) -> Vec<String> {
+    let page = by.get(&format!("/v1/orgs/{org}/issues{query}"));
+    assert_eq!(page.status, StatusCode::OK, "{page:?}");
+    page.body["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|issue| text(&issue["title"]))
+        .collect()
+}
+
+/// An org's issues are numbered from 1, made in the backlog with no priority unless given
+/// others, and found by their number as by their id; a number is never given again, even once
+/// its issue is removed. Any member sees them, someone outside the org none.
+fn numbers_issues_and_makes_them_in_the_backlog(test: &Test) {
+    let (jane, omar, org) = acme(test);
+    let lina = test.person("lina");
+    let issues = format!("/v1/orgs/{org}/issues");
+
+    let first = add_issue(&test.by(&jane), &org, " Draft the hiring post ", json!({}));
+    assert_eq!(first["number"], 1);
+    assert_eq!(first["title"], "Draft the hiring post");
+    assert_eq!(first["status"], "backlog");
+    assert_eq!(first["priority"], "none");
+    assert_eq!(first["assigneeId"], Value::Null);
+    assert_eq!(first["description"], Value::Null);
+    assert_eq!(first["createdBy"], json!(jane.id));
+    assert_eq!(first["labels"], json!([]));
+    let second = add_issue(&test.by(&omar), &org, "Pick a picture", json!({}));
+    assert_eq!(second["number"], 2);
+
+    let by_number = test.by(&omar).get(&format!("{issues}/2"));
+    assert_eq!(by_number.status, StatusCode::OK, "{by_number:?}");
+    assert_eq!(by_number.body["id"], second["id"]);
+    let id = text(&first["id"]);
+    assert_eq!(test.by(&omar).get(&format!("{issues}/{id}")).body, first);
+
+    assert_eq!(
+        test.by(&jane).delete(&format!("{issues}/2")).status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        test.by(&jane).get(&format!("{issues}/2")).status,
+        StatusCode::NOT_FOUND
+    );
+    let third = add_issue(&test.by(&jane), &org, "Post it", json!({}));
+    assert_eq!(third["number"], 3, "2 is never given again");
+
+    // Another org counts from 1 on its own.
+    let globex = test.by(&lina).org("Globex");
+    assert_eq!(
+        add_issue(&test.by(&lina), &globex, "Theirs", json!({}))["number"],
+        1
+    );
+    assert_eq!(test.by(&lina).get(&issues).status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        test.by(&lina).get(&format!("{issues}/{id}")).status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+/// An issue changes field by field, what a change leaves out staying; null (or a blank
+/// description) takes off a description, an assignee or a due day. Its status stamps it: first
+/// started in progress, completed while done, no longer once open again.
+fn changes_an_issue_and_stamps_its_status(test: &Test) {
+    let (jane, omar, org) = acme(test);
+    let issue = add_issue(
+        &test.by(&jane),
+        &org,
+        "Draft the hiring post",
+        json!({ "description": " - why\n- how ", "status": "todo", "priority": "high",
+                "assigneeId": omar.id, "dueOn": "2026-11-02" }),
+    );
+    assert_eq!(issue["description"], "- why\n- how");
+    assert_eq!(issue["assigneeId"], json!(omar.id));
+    assert_eq!(issue["dueOn"], "2026-11-02");
+    assert_eq!(issue["startedAt"], Value::Null);
+    let path = format!("/v1/orgs/{org}/issues/{}", issue["number"]);
+    let change = |body: Value| {
+        let changed = test.by(&omar).put(&path, body);
+        assert_eq!(changed.status, StatusCode::OK, "{changed:?}");
+        changed.body
+    };
+
+    let started = change(json!({ "status": "in-progress" }));
+    assert!(started["startedAt"].is_number());
+    assert_eq!(started["completedAt"], Value::Null);
+    assert_eq!(started["priority"], "high", "kept");
+    assert_eq!(started["assigneeId"], json!(omar.id), "kept");
+    let done = change(json!({ "status": "done" }));
+    assert_eq!(done["startedAt"], started["startedAt"]);
+    assert!(done["completedAt"].is_number());
+    let canceled = change(json!({ "status": "canceled" }));
+    assert_eq!(
+        canceled["completedAt"], done["completedAt"],
+        "the first close"
+    );
+    let reopened = change(json!({ "status": "todo" }));
+    assert_eq!(reopened["completedAt"], Value::Null);
+    assert_eq!(reopened["startedAt"], started["startedAt"], "begun once");
+
+    let changed = change(
+        json!({ "title": "Draft the hiring series", "priority": "urgent",
+                                 "assigneeId": jane.id }),
+    );
+    assert_eq!(changed["title"], "Draft the hiring series");
+    assert_eq!(changed["priority"], "urgent");
+    assert_eq!(changed["assigneeId"], json!(jane.id));
+    assert_eq!(changed["description"], "- why\n- how", "kept");
+
+    let cleared = change(json!({ "description": "  ", "assigneeId": null, "dueOn": null }));
+    assert_eq!(cleared["description"], Value::Null);
+    assert_eq!(cleared["assigneeId"], Value::Null);
+    assert_eq!(cleared["dueOn"], Value::Null);
+    assert_eq!(cleared["title"], "Draft the hiring series", "kept");
+    assert_eq!(
+        change(json!({ "description": "Again" }))["description"],
+        "Again"
+    );
+    assert_eq!(
+        change(json!({ "description": null }))["description"],
+        Value::Null
+    );
+}
+
+/// An issue takes the org's labels, each once, and is found by them; a label renamed shows
+/// renamed, and removed, leaves the issue.
+fn labels_issues_and_finds_them_by_label(test: &Test) {
+    let (jane, omar, org) = acme(test);
+    let labels = format!("/v1/orgs/{org}/issue-labels");
+    let bug = test.by(&jane).post(&labels, json!({ "name": " Bug " }));
+    assert_eq!(bug.status, StatusCode::CREATED, "{bug:?}");
+    assert_eq!(bug.body["name"], "Bug");
+    let bug = text(&bug.body["id"]);
+    assert_eq!(
+        test.by(&omar)
+            .post(&labels, json!({ "name": "bug" }))
+            .status,
+        StatusCode::CONFLICT
+    );
+    let design = text(
+        &test
+            .by(&omar)
+            .post(&labels, json!({ "name": "Design" }))
+            .body["id"],
+    );
+    let listed = test.by(&omar).get(&labels);
+    assert_eq!(listed.body["labels"].as_array().unwrap().len(), 2);
+
+    let issue = add_issue(
+        &test.by(&jane),
+        &org,
+        "The form breaks",
+        json!({ "labelIds": [design, bug] }),
+    );
+    add_issue(
+        &test.by(&jane),
+        &org,
+        "A new logo",
+        json!({ "labelIds": [design] }),
+    );
+    let names: Vec<String> = issue["labels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|label| text(&label["name"]))
+        .collect();
+    assert_eq!(names, ["Bug", "Design"]);
+    assert_eq!(
+        titles(&test.by(&omar), &org, &format!("?label={bug}")),
+        ["The form breaks"]
+    );
+
+    let renamed = test
+        .by(&omar)
+        .put(&format!("{labels}/{bug}"), json!({ "name": "Bugs" }));
+    assert_eq!(renamed.status, StatusCode::OK, "{renamed:?}");
+    assert_eq!(
+        test.by(&omar)
+            .put(&format!("{labels}/{bug}"), json!({ "name": "design" }))
+            .status,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        test.by(&jane).delete(&format!("{labels}/{design}")).status,
+        StatusCode::NO_CONTENT
+    );
+    let path = format!("/v1/orgs/{org}/issues/{}", issue["number"]);
+    let left = test.by(&jane).get(&path);
+    assert_eq!(left.body["labels"][0]["name"], "Bugs");
+    assert_eq!(left.body["labels"].as_array().unwrap().len(), 1);
+
+    let unlabelled = test.by(&omar).put(&path, json!({ "labelIds": [] }));
+    assert_eq!(unlabelled.status, StatusCode::OK, "{unlabelled:?}");
+    assert_eq!(unlabelled.body["labels"], json!([]));
+}
+
+/// The lists go by status (the backlog first, the closed last), then priority (urgent first,
+/// none last), kept to statuses or their sets, priorities, whose they are, and words.
+fn lists_issues_by_status_priority_assignee_and_words(test: &Test) {
+    let (jane, omar, org) = acme(test);
+    let by = test.by(&jane);
+    add_issue(&by, &org, "Plan the launch", json!({ "status": "todo" }));
+    add_issue(
+        &by,
+        &org,
+        "Fix the form",
+        json!({ "priority": "urgent", "assigneeId": omar.id }),
+    );
+    add_issue(
+        &by,
+        &org,
+        "Write the launch post",
+        json!({ "status": "todo", "priority": "urgent", "assigneeId": jane.id,
+                "description": "For LinkedIn and X" }),
+    );
+    add_issue(
+        &by,
+        &org,
+        "Ship the beta",
+        json!({ "status": "done", "priority": "high" }),
+    );
+    add_issue(&by, &org, "Rename the app", json!({ "status": "canceled" }));
+
+    assert_eq!(
+        titles(&by, &org, ""),
+        [
+            "Fix the form",
+            "Write the launch post",
+            "Plan the launch",
+            "Ship the beta",
+            "Rename the app"
+        ]
+    );
+    assert_eq!(titles(&by, &org, "?status=backlog"), ["Fix the form"]);
+    assert_eq!(
+        titles(&by, &org, "?status=todo,in-progress,in-review"),
+        ["Write the launch post", "Plan the launch"]
+    );
+    assert_eq!(
+        titles(&by, &org, "?status=closed"),
+        ["Ship the beta", "Rename the app"]
+    );
+    assert_eq!(
+        titles(&by, &org, "?priority=urgent,high&status=open"),
+        ["Fix the form", "Write the launch post"]
+    );
+    assert_eq!(titles(&by, &org, "?assignee=me"), ["Write the launch post"]);
+    assert_eq!(
+        titles(&test.by(&omar), &org, "?assignee=me&status=open"),
+        ["Fix the form"]
+    );
+    assert_eq!(
+        titles(&by, &org, &format!("?assignee={}", omar.id)),
+        ["Fix the form"]
+    );
+    assert_eq!(
+        titles(&by, &org, "?assignee=none"),
+        ["Plan the launch", "Ship the beta", "Rename the app"]
+    );
+    assert_eq!(
+        titles(&by, &org, "?search=LAUNCH%20linkedin"),
+        ["Write the launch post"],
+        "every word, in the title or the description"
+    );
+}
+
+/// The issues come a page at a time, each from the previous page's `next`, none missed or
+/// repeated, `next` null after the last.
+fn pages_through_the_issues(test: &Test) {
+    let (jane, _, org) = acme(test);
+    for title in ["a", "b", "c", "d", "e"] {
+        add_issue(&test.by(&jane), &org, title, json!({}));
+    }
+    let all = titles(&test.by(&jane), &org, "");
+
+    let mut seen = Vec::new();
+    let mut from: Option<String> = None;
+    loop {
+        let query = match &from {
+            Some(from) => format!("?limit=2&from={from}"),
+            None => "?limit=2".to_string(),
+        };
+        let page = test.by(&jane).get(&format!("/v1/orgs/{org}/issues{query}"));
+        assert_eq!(page.status, StatusCode::OK, "{page:?}");
+        let issues = page.body["issues"].as_array().unwrap().clone();
+        assert!(issues.len() <= 2);
+        seen.extend(issues.iter().map(|issue| text(&issue["title"])));
+        match page.body["next"].as_str() {
+            Some(next) => from = Some(next.to_string()),
+            None => break,
+        }
+    }
+    assert_eq!(seen, all);
+    assert_eq!(seen.len(), 5);
+}
+
+/// A member who leaves the org has their issues unassigned; the last admin, who can't leave,
+/// keeps theirs.
+fn unassigns_a_member_who_leaves(test: &Test) {
+    let (jane, omar, org) = acme(test);
+    let theirs = add_issue(
+        &test.by(&jane),
+        &org,
+        "Omar's",
+        json!({ "assigneeId": omar.id }),
+    );
+    let hers = add_issue(
+        &test.by(&jane),
+        &org,
+        "Jane's",
+        json!({ "assigneeId": jane.id }),
+    );
+    let issue = |issue: &Value| {
+        test.by(&jane)
+            .get(&format!("/v1/orgs/{org}/issues/{}", issue["number"]))
+            .body
+    };
+
+    assert_eq!(
+        test.by(&jane)
+            .delete(&format!("/v1/orgs/{org}/members/{}", jane.id))
+            .status,
+        StatusCode::CONFLICT,
+        "the last admin"
+    );
+    assert_eq!(issue(&hers)["assigneeId"], json!(jane.id));
+    assert_eq!(
+        test.by(&omar)
+            .delete(&format!("/v1/orgs/{org}/members/{}", omar.id))
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(issue(&theirs)["assigneeId"], Value::Null);
+    assert_eq!(issue(&hers)["assigneeId"], json!(jane.id));
+}
+
+/// What isn't an issue is refused, with a 400 saying why; one that isn't there, a 404.
+fn refuses_what_is_not_an_issue(test: &Test) {
+    let (jane, _, org) = acme(test);
+    let lina = test.person("lina");
+    let globex = test.by(&lina).org("Globex");
+    let theirs = test.by(&lina).post(
+        &format!("/v1/orgs/{globex}/issue-labels"),
+        json!({ "name": "Bug" }),
+    );
+    let theirs = text(&theirs.body["id"]);
+    let issues = format!("/v1/orgs/{org}/issues");
+    let refused = |body: Value| test.by(&jane).post(&issues, body).status;
+
+    assert_eq!(refused(json!({ "title": "  " })), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        refused(json!({ "title": "Two\nlines" })),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        refused(json!({ "title": "x".repeat(256) })),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        refused(json!({ "title": "a", "description": "x".repeat(20_001) })),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        refused(json!({ "title": "a", "status": "in_progress" })),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        refused(json!({ "title": "a", "dueOn": "2026-02-30" })),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        refused(json!({ "title": "a", "assigneeId": lina.id })),
+        StatusCode::BAD_REQUEST,
+        "not a member"
+    );
+    assert_eq!(
+        refused(json!({ "title": "a", "labelIds": [theirs] })),
+        StatusCode::BAD_REQUEST,
+        "Globex's label"
+    );
+    assert_eq!(
+        refused(json!({ "title": "a", "projectId": "p" })),
+        StatusCode::BAD_REQUEST,
+        "no such field yet"
+    );
+    assert_eq!(
+        test.by(&jane).get(&format!("{issues}?status=doing")).status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        test.by(&jane).get(&format!("{issues}?priority=p1")).status,
+        StatusCode::BAD_REQUEST
+    );
+
+    let issue = add_issue(&test.by(&jane), &org, "a", json!({}));
+    let path = format!("{issues}/{}", issue["number"]);
+    assert_eq!(
+        test.by(&jane).put(&path, json!({ "title": "" })).status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        test.by(&jane)
+            .put(&path, json!({ "dueOn": "2 Nov" }))
+            .status,
+        StatusCode::BAD_REQUEST
+    );
+    for missing in ["999", "no-such-issue"] {
+        let path = format!("{issues}/{missing}");
+        assert_eq!(test.by(&jane).get(&path).status, StatusCode::NOT_FOUND);
+        assert_eq!(
+            test.by(&jane).put(&path, json!({ "title": "a" })).status,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(test.by(&jane).delete(&path).status, StatusCode::NOT_FOUND);
+    }
+    assert_eq!(
+        test.by(&jane)
+            .delete(&format!("/v1/orgs/{org}/issue-labels/no-such-label"))
+            .status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+fn main() {
+    support::people::run(
+        25,
+        &tests![
+            numbers_issues_and_makes_them_in_the_backlog,
+            changes_an_issue_and_stamps_its_status,
+            labels_issues_and_finds_them_by_label,
+            lists_issues_by_status_priority_assignee_and_words,
+            pages_through_the_issues,
+            unassigns_a_member_who_leaves,
+            refuses_what_is_not_an_issue,
+        ],
+    );
+}
