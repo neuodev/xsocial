@@ -17,6 +17,7 @@ import {
 	StatusPicker,
 } from "@/components/issues/pickers";
 import { IssueRow, Steps } from "@/components/issues/row";
+import { Thread } from "@/components/issues/thread";
 import { useAutosave } from "@/hooks/autosave";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useFrame } from "@/hooks/frame";
@@ -41,6 +42,8 @@ import { type Pages, usePages } from "@/hooks/pages";
 //   │ ---  #44  ○  Pick a picture                Oct 26    │
 //   │                                                      │
 //   │ Opened by jane · Oct 26                              │
+//   │                                                      │
+//   │ Activity: the comments, and a box to write one       │
 //   └──────────────────────────────────────────────────────┘
 //
 // Keyed by the issue, so opening another starts afresh (and saves what was being written).
@@ -204,6 +207,7 @@ function Sheet({
 				onNew={() => onNewStep(issue.id)}
 			/>
 			<Opened issue={issue} team={team} today={today} />
+			<Thread issue={issue.id} team={team} />
 		</div>
 	);
 }

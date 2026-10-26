@@ -130,6 +130,10 @@
 //! GET    /v1/orgs/<org>/issues/<id or number> one issue
 //! PUT    /v1/orgs/<org>/issues/<id or number> change one
 //! DELETE /v1/orgs/<org>/issues/<id or number> remove one
+//! GET    /v1/orgs/<org>/issues/<id or number>/comments  a page of its comments, oldest first
+//! POST   /v1/orgs/<org>/issues/<id or number>/comments  comment on it
+//! PUT    /v1/orgs/<org>/issue-comments/<id>   edit one                           (its writer)
+//! DELETE /v1/orgs/<org>/issue-comments/<id>   remove one                  (its writer, admins)
 //! GET    /v1/orgs/<org>/issue-labels          its issue labels
 //! POST   /v1/orgs/<org>/issue-labels          add one
 //! PUT    /v1/orgs/<org>/issue-labels/<id>     rename one
@@ -592,6 +596,22 @@ pub enum Route<'a> {
     RemoveIssue {
         org: &'a str,
         issue: &'a str,
+    },
+    IssueComments {
+        org: &'a str,
+        issue: &'a str,
+    },
+    AddIssueComment {
+        org: &'a str,
+        issue: &'a str,
+    },
+    EditIssueComment {
+        org: &'a str,
+        comment: &'a str,
+    },
+    RemoveIssueComment {
+        org: &'a str,
+        comment: &'a str,
     },
     IssueLabels(&'a str),
     AddIssueLabel(&'a str),
@@ -1116,6 +1136,14 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             (Method::Get, Route::Issue { org, issue }),
             (Method::Put, Route::UpdateIssue { org, issue }),
             (Method::Delete, Route::RemoveIssue { org, issue }),
+        ]),
+        ["v1", "orgs", org, "issues", issue, "comments"] => to(&[
+            (Method::Get, Route::IssueComments { org, issue }),
+            (Method::Post, Route::AddIssueComment { org, issue }),
+        ]),
+        ["v1", "orgs", org, "issue-comments", comment] => to(&[
+            (Method::Put, Route::EditIssueComment { org, comment }),
+            (Method::Delete, Route::RemoveIssueComment { org, comment }),
         ]),
         ["v1", "orgs", org, "issue-labels"] => to(&[
             (Method::Get, Route::IssueLabels(org)),
@@ -2346,6 +2374,22 @@ mod tests {
                 Route::RemoveIssue {
                     org: "o",
                     issue: "i",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/issues/42/comments",
+                Route::AddIssueComment {
+                    org: "o",
+                    issue: "42",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/issue-comments/c",
+                Route::RemoveIssueComment {
+                    org: "o",
+                    comment: "c",
                 },
             ),
             (

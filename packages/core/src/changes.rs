@@ -140,7 +140,8 @@ impl Topic {
 /// | `repositories/r1`               | settings                  |
 /// | `me/strategy/draft`             | strategy                  |
 /// | `chats/c1/messages`, `messages/m1/tool` | chats             |
-/// | `issues/i1`, `issue-labels`     | issues, issue-labels      |
+/// | `issues/i1`, `issue-comments/c1` | issues                   |
+/// | `issue-labels`                  | issue-labels              |
 /// | `imports/i1/rows`               | everything                |
 pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
     // A lead off the list (or back on it) takes its activities out of the review (or back).
@@ -178,7 +179,7 @@ pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
         ("chats" | "messages", _) => Topic::Chats,
         ("knowledge" | "files" | "links", _) => Topic::Knowledge,
         ("skills", _) => Topic::Skills,
-        ("issues", _) => Topic::Issues,
+        ("issues" | "issue-comments", _) => Topic::Issues,
         ("issue-labels", _) => Topic::IssueLabels,
         _ => Topic::Everything,
     };
@@ -237,6 +238,7 @@ mod tests {
         assert_eq!(topics_of(&["messages", "m1", "tool"]), [Topic::Chats]);
         assert_eq!(topics_of(&["content-tags"]), [Topic::ContentTags]);
         assert_eq!(topics_of(&["issues", "i1"]), [Topic::Issues]);
+        assert_eq!(topics_of(&["issue-comments", "c1"]), [Topic::Issues]);
         assert_eq!(topics_of(&["issue-labels", "l1"]), [Topic::IssueLabels]);
         assert_eq!(topics_of(&["imports", "i1", "rows"]), [Topic::Everything]);
         assert_eq!(topics_of(&[]), [Topic::Everything]);

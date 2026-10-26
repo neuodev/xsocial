@@ -165,6 +165,10 @@ impl Db {
         issues::labels::IssueLabels { db: self }
     }
 
+    pub fn issue_comments(&self) -> issues::comments::IssueComments<'_> {
+        issues::comments::IssueComments { db: self }
+    }
+
     pub fn leads(&self) -> leads::Leads<'_> {
         leads::Leads { db: self }
     }

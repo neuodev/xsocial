@@ -7,6 +7,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use xsocial_core::issues::comment::{IssueComment, IssueCommentPage};
 use xsocial_core::issues::issue::{Issue, IssuePage};
 use xsocial_core::issues::label::IssueLabel;
 use xsocial_core::issues::priority::Priority;
@@ -182,6 +183,52 @@ impl Remote {
         self.removed(&format!("/issues/{}", segment(key))).await
     }
 
+    /// Up to `limit` of the comments on the issue `key`, oldest first, from the comment `from` on
+    /// (the previous page's `next`); `None` when there is no such issue.
+    pub async fn issue_comments(
+        &self,
+        key: &str,
+        from: Option<&str>,
+        limit: u32,
+    ) -> Result<Option<IssueCommentPage>, Error> {
+        let path = format!("/issues/{}/comments", segment(key));
+        self.maybe(&query(
+            &path,
+            &[
+                ("from", from.map(str::to_string)),
+                ("limit", Some(limit.to_string())),
+            ],
+        ))
+        .await
+    }
+
+    /// Writes `body` (markdown) on the issue `key`, as the member.
+    pub async fn comment_on_issue(&self, key: &str, body: &str) -> Result<IssueComment, Error> {
+        let path = format!("/issues/{}/comments", segment(key));
+        self.post(&path, json!({ "body": body })).await
+    }
+
+    /// Puts `body` in place of the comment `id`'s, the member's own; `None` when there is no such
+    /// comment.
+    pub async fn edit_issue_comment(
+        &self,
+        id: &str,
+        body: &str,
+    ) -> Result<Option<IssueComment>, Error> {
+        self.put_or_missing(
+            &format!("/issue-comments/{}", segment(id)),
+            json!({ "body": body }),
+        )
+        .await
+    }
+
+    /// Removes the comment `id`, the member's own or, for an admin, anyone's; whether there was
+    /// one.
+    pub async fn remove_issue_comment(&self, id: &str) -> Result<bool, Error> {
+        self.removed(&format!("/issue-comments/{}", segment(id)))
+            .await
+    }
+
     /// The org's issue labels, by name.
     pub async fn issue_labels(&self) -> Result<Vec<IssueLabel>, Error> {
         let list: Labels = self.get("/issue-labels").await?;
@@ -333,6 +380,35 @@ mod tests {
         assert!(done.completed_at.is_some());
         assert_eq!(done.assignee_id, None);
         assert_eq!(done.priority, Priority::High, "kept");
+
+        // Comments: written, read oldest first, edited by their writer alone.
+        let said = as_omar.comment_on_issue("2", "On it").await.unwrap();
+        as_jane.comment_on_issue("2", "Thanks").await.unwrap();
+        let thread = as_jane
+            .issue_comments("2", None, 50)
+            .await
+            .unwrap()
+            .unwrap();
+        let bodies: Vec<&str> = thread.comments.iter().map(|c| c.body.as_str()).collect();
+        assert_eq!(bodies, ["On it", "Thanks"]);
+        assert!(as_jane.edit_issue_comment(&said.id, "Mine").await.is_err());
+        let edited = as_omar
+            .edit_issue_comment(&said.id, "On it, today")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(edited.body, "On it, today");
+        assert!(
+            as_jane.remove_issue_comment(&said.id).await.unwrap(),
+            "an admin"
+        );
+        assert!(
+            as_jane
+                .issue_comments("999", None, 50)
+                .await
+                .unwrap()
+                .is_none()
+        );
 
         assert!(as_jane.issue("no-such-issue").await.unwrap().is_none());
         assert!(as_omar.remove_issue_label(&bug.id).await.unwrap());

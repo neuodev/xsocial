@@ -6,6 +6,7 @@
 //! Each change tells the window at once (`notify`), as the API also tells every desktop of the
 //! org once it lands. An issue is named by its id or its number ("42").
 
+use xsocial_core::issues::comment::{IssueComment, IssueCommentPage};
 use xsocial_core::issues::issue::{Issue, IssuePage};
 use xsocial_core::issues::label::IssueLabel;
 
@@ -61,6 +62,51 @@ impl AppState {
     /// Removes the issue `key`; whether there was one.
     pub async fn remove_issue(&self, key: &str) -> Result<bool, Error> {
         let removed = self.account.remote()?.remove_issue(key).await?;
+        if removed {
+            (self.notify)(&[Topic::Issues]);
+        }
+        Ok(removed)
+    }
+
+    /// Up to `limit` (at most [`MAX_ISSUES_PAGE`]) of the comments on the issue `key`, oldest
+    /// first, from the comment `from` on (the previous page's `next`).
+    pub async fn issue_comments(
+        &self,
+        key: &str,
+        from: Option<&str>,
+        limit: u32,
+    ) -> Result<IssueCommentPage, Error> {
+        let limit = limit.clamp(1, MAX_ISSUES_PAGE);
+        self.account
+            .remote()?
+            .issue_comments(key, from, limit)
+            .await?
+            .ok_or_else(no_such_issue)
+    }
+
+    /// Writes `body` (markdown) on the issue `key`, as the member.
+    pub async fn comment_on_issue(&self, key: &str, body: &str) -> Result<IssueComment, Error> {
+        let comment = self.account.remote()?.comment_on_issue(key, body).await?;
+        (self.notify)(&[Topic::Issues]);
+        Ok(comment)
+    }
+
+    /// Puts `body` in place of the comment `id`'s, the member's own.
+    pub async fn edit_issue_comment(&self, id: &str, body: &str) -> Result<IssueComment, Error> {
+        let edited = self
+            .account
+            .remote()?
+            .edit_issue_comment(id, body)
+            .await?
+            .ok_or_else(|| Error("no such comment".to_string()))?;
+        (self.notify)(&[Topic::Issues]);
+        Ok(edited)
+    }
+
+    /// Removes the comment `id`, the member's own or, for an admin, anyone's; whether there was
+    /// one.
+    pub async fn remove_issue_comment(&self, id: &str) -> Result<bool, Error> {
+        let removed = self.account.remote()?.remove_issue_comment(id).await?;
         if removed {
             (self.notify)(&[Topic::Issues]);
         }

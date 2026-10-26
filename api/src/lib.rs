@@ -374,6 +374,18 @@ async fn answer(
         Route::Issue { org, issue } => issues::issue::get(org, issue, request, call).await,
         Route::UpdateIssue { org, issue } => issues::issue::update(org, issue, request, call).await,
         Route::RemoveIssue { org, issue } => issues::issue::remove(org, issue, request, call).await,
+        Route::IssueComments { org, issue } => {
+            issues::comments::list(org, issue, request, call).await
+        }
+        Route::AddIssueComment { org, issue } => {
+            issues::comments::add(org, issue, request, call).await
+        }
+        Route::EditIssueComment { org, comment } => {
+            issues::comments::edit(org, comment, request, call).await
+        }
+        Route::RemoveIssueComment { org, comment } => {
+            issues::comments::remove(org, comment, request, call).await
+        }
         Route::IssueLabels(org) => issues::labels::list(org, request, call).await,
         Route::AddIssueLabel(org) => issues::labels::add(org, request, call).await,
         Route::RenameIssueLabel { org, label } => {

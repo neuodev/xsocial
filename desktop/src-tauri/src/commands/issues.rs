@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use tauri::State;
+use xsocial_core::issues::comment::{IssueComment, IssueCommentPage};
 use xsocial_core::issues::issue::{Issue, IssuePage};
 use xsocial_core::issues::label::IssueLabel;
 
@@ -48,6 +49,41 @@ pub async fn update_issue(
 #[tauri::command]
 pub async fn remove_issue(state: State<'_, Arc<AppState>>, key: String) -> Result<bool> {
     state.remove_issue(&key).await
+}
+
+/// A page of an issue's comments, oldest first, from the comment `from` on: its thread in the peek.
+#[tauri::command]
+pub async fn issue_comments(
+    state: State<'_, Arc<AppState>>,
+    key: String,
+    from: Option<String>,
+) -> Result<IssueCommentPage> {
+    state
+        .issue_comments(&key, from.as_deref(), ISSUES_PAGE)
+        .await
+}
+
+#[tauri::command]
+pub async fn comment_on_issue(
+    state: State<'_, Arc<AppState>>,
+    key: String,
+    body: String,
+) -> Result<IssueComment> {
+    state.comment_on_issue(&key, &body).await
+}
+
+#[tauri::command]
+pub async fn edit_issue_comment(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+    body: String,
+) -> Result<IssueComment> {
+    state.edit_issue_comment(&id, &body).await
+}
+
+#[tauri::command]
+pub async fn remove_issue_comment(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
+    state.remove_issue_comment(&id).await
 }
 
 #[tauri::command]

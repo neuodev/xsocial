@@ -7,6 +7,7 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{Json, tool, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use xsocial_core::issues::comment::{IssueComment, IssueCommentPage};
 use xsocial_core::issues::issue::{Issue, IssuePage};
 use xsocial_core::issues::label::IssueLabel;
 
@@ -44,6 +45,44 @@ pub struct UpdateIssueArgs {
     pub issue: String,
     /// What changes; each part left out stays.
     pub change: IssueChange,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CommentsArgs {
+    /// The issue's id (from list_issues) or its number: "42" for #42.
+    pub issue: String,
+    /// The previous page's `next`, for the page after it.
+    #[serde(default)]
+    pub cursor: Option<String>,
+    /// How many comments, 1 to 100; 50 when not given.
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CommentArgs {
+    /// The issue's id (from list_issues) or its number: "42" for #42.
+    pub issue: String,
+    /// What to say, in markdown, 1 to 10,000 characters.
+    pub body: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EditCommentArgs {
+    /// The comment's id, from list_issue_comments.
+    pub id: String,
+    /// Its new text, in markdown.
+    pub body: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CommentIdArgs {
+    /// The comment's id, from list_issue_comments.
+    pub id: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -138,6 +177,67 @@ impl Server {
         let removed = self
             .state
             .remove_issue(&args.issue)
+            .await
+            .map_err(message)?;
+        Ok(Json(Removed { removed }))
+    }
+
+    #[tool(
+        description = "A page of the comments on an issue (by its id or its number, \"42\" for #42), oldest first: each with its text (markdown), who wrote it (a user id from list_org_members) and when (`updatedAt` past `createdAt` once edited). Page with `cursor` set to the previous page's `next` (null after the last page)."
+    )]
+    async fn list_issue_comments(
+        &self,
+        Parameters(args): Parameters<CommentsArgs>,
+    ) -> Result<Json<IssueCommentPage>, String> {
+        let limit = args.limit.unwrap_or(ISSUES_PAGE);
+        let page = self
+            .state
+            .issue_comments(&args.issue, args.cursor.as_deref(), limit)
+            .await
+            .map_err(message)?;
+        Ok(Json(page))
+    }
+
+    #[tool(
+        description = "Comments on an issue (by its id or its number), as the user, in markdown: the work's discussion, a question, an update. Only what the user asks you to say, in their voice. Returns the comment."
+    )]
+    async fn comment_on_issue(
+        &self,
+        Parameters(args): Parameters<CommentArgs>,
+    ) -> Result<Json<IssueComment>, String> {
+        let comment = self
+            .state
+            .comment_on_issue(&args.issue, &args.body)
+            .await
+            .map_err(message)?;
+        Ok(Json(comment))
+    }
+
+    #[tool(
+        description = "Puts a new text in place of one of the user's own comments (only its writer edits a comment). Returns the comment."
+    )]
+    async fn update_issue_comment(
+        &self,
+        Parameters(args): Parameters<EditCommentArgs>,
+    ) -> Result<Json<IssueComment>, String> {
+        let edited = self
+            .state
+            .edit_issue_comment(&args.id, &args.body)
+            .await
+            .map_err(message)?;
+        Ok(Json(edited))
+    }
+
+    #[tool(
+        description = "Removes a comment: the user's own, or anyone's for an org's admin. Only when the user asks."
+    )]
+    async fn remove_issue_comment(
+        &self,
+        Parameters(args): Parameters<CommentIdArgs>,
+    ) -> Result<Json<Removed>, String> {
+        let removed = self
+            .state
+            .remove_issue_comment(&args.id)
             .await
             .map_err(message)?;
         Ok(Json(Removed { removed }))

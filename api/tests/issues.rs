@@ -554,6 +554,72 @@ fn nests_sub_issues_without_loops(test: &Test) {
     assert_eq!(by.get(&format!("{issues}/4")).body["parent"]["number"], 2);
 }
 
+/// Members comment on an issue, its thread oldest first, a page at a time; only a comment's writer
+/// edits it, its writer or an admin removes it; someone outside the org sees none.
+fn comments_on_an_issue(test: &Test) {
+    let (jane, omar, org) = acme(test);
+    let lina = test.person("lina");
+    let issue = add_issue(&test.by(&jane), &org, "Draft the hiring post", json!({}));
+    let thread = format!("/v1/orgs/{org}/issues/{}/comments", issue["number"]);
+    let write = |by: &Person, body: &str| test.by(by).post(&thread, json!({ "body": body }));
+
+    let first = write(&jane, " Start with why. ");
+    assert_eq!(first.status, StatusCode::CREATED, "{first:?}");
+    assert_eq!(first.body["body"], "Start with why.");
+    assert_eq!(first.body["createdBy"], json!(jane.id));
+    assert_eq!(first.body["issueId"], issue["id"]);
+    let second = write(&omar, "Agreed — and a picture?");
+    assert_eq!(second.status, StatusCode::CREATED);
+    assert_eq!(write(&omar, "  ").status, StatusCode::BAD_REQUEST);
+
+    // Oldest first, a page at a time.
+    let page = test.by(&omar).get(&format!("{thread}?limit=1"));
+    assert_eq!(page.body["comments"][0]["body"], "Start with why.");
+    let next = text(&page.body["next"]);
+    let rest = test.by(&omar).get(&format!("{thread}?limit=1&from={next}"));
+    assert_eq!(rest.body["comments"][0]["body"], "Agreed — and a picture?");
+    assert_eq!(rest.body["next"], Value::Null);
+
+    // Only its writer edits it.
+    let jane_s = format!("/v1/orgs/{org}/issue-comments/{}", text(&first.body["id"]));
+    let omar_s = format!("/v1/orgs/{org}/issue-comments/{}", text(&second.body["id"]));
+    assert_eq!(
+        test.by(&omar)
+            .put(&jane_s, json!({ "body": "Mine now" }))
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    let edited = test
+        .by(&jane)
+        .put(&jane_s, json!({ "body": "Start with why, then how." }));
+    assert_eq!(edited.status, StatusCode::OK, "{edited:?}");
+    assert_eq!(edited.body["body"], "Start with why, then how.");
+
+    // Its writer or an admin removes it: Omar not Jane's, Jane (admin) Omar's.
+    assert_eq!(test.by(&omar).delete(&jane_s).status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        test.by(&jane).delete(&omar_s).status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(test.by(&jane).delete(&omar_s).status, StatusCode::NOT_FOUND);
+
+    assert_eq!(test.by(&lina).get(&thread).status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        test.by(&jane)
+            .get(&format!("/v1/orgs/{org}/issues/999/comments"))
+            .status,
+        StatusCode::NOT_FOUND
+    );
+
+    // The issue removed, its thread goes with it.
+    let issue_path = format!("/v1/orgs/{org}/issues/{}", issue["number"]);
+    assert_eq!(
+        test.by(&jane).delete(&issue_path).status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(test.by(&jane).delete(&jane_s).status, StatusCode::NOT_FOUND);
+}
+
 fn main() {
     support::people::run(
         25,
@@ -566,6 +632,7 @@ fn main() {
             unassigns_a_member_who_leaves,
             refuses_what_is_not_an_issue,
             nests_sub_issues_without_loops,
+            comments_on_an_issue,
         ],
     );
 }

@@ -164,6 +164,7 @@ fn applies_every_migration_to_an_empty_database() {
         "issue_labels",
         "issues",
         "issue_label_links",
+        "issue_comments",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -2924,6 +2925,33 @@ fn puts_an_issue_under_another_until_the_other_goes() {
 
     db.execute("DELETE FROM issues WHERE id = 'a'", []).unwrap();
     assert_eq!(parent_of("b"), None, "a top-level issue now");
+}
+
+#[test]
+fn keeps_a_comment_on_an_issue_of_its_own_org_until_the_issue_goes() {
+    let db = with_an_issue();
+    let comment = |id: &str, org: &str, body: &str, updated_at: i64| {
+        db.execute(
+            "INSERT INTO issue_comments (id, org_id, issue_id, created_by, body, created_at,
+                                         updated_at)
+             VALUES (?1, ?2, 'a', 'jane', ?3, 5, ?4)",
+            params![id, org, body, updated_at],
+        )
+    };
+
+    assert!(comment("c1", "acme", "Looks good\n\n- one thing", 5).is_ok());
+    assert!(
+        comment("c2", "globex", "Not theirs", 5).is_err(),
+        "Globex's"
+    );
+    assert!(comment("c3", "acme", " untrimmed", 5).is_err());
+    assert!(comment("c4", "acme", "", 5).is_err());
+    assert!(comment("c5", "acme", &"x".repeat(10_001), 5).is_err());
+    assert!(comment("c6", "acme", "Edited before written", 4).is_err());
+    assert!(comment("c7", "acme", "Edited", 9).is_ok());
+
+    db.execute("DELETE FROM issues WHERE id = 'a'", []).unwrap();
+    assert_eq!(count(&db, "issue_comments"), 0);
 }
 
 #[test]

@@ -286,7 +286,7 @@ pub async fn remove(
 }
 
 /// `org`'s issue named `key` in the path, by its number or its id; a 404 when it has none.
-async fn found(call: &Call<'_>, org: &str, key: &str) -> Result<Issue, Refusal> {
+pub(super) async fn found(call: &Call<'_>, org: &str, key: &str) -> Result<Issue, Refusal> {
     looked_up(call, org, key)
         .await?
         .ok_or_else(Refusal::not_found)
@@ -359,6 +359,6 @@ async fn labelled(call: &Call<'_>, org: &str, labels: &[String]) -> Result<(), R
 }
 
 /// A rule's problem ("an issue needs a title") as a 400 ("An issue needs a title.").
-fn refused(problem: String) -> Refusal {
+pub(super) fn refused(problem: String) -> Refusal {
     Refusal::bad_request(sentence(&problem))
 }

@@ -715,6 +715,24 @@ const IssuePageSchema = z.strictObject({
 	next: z.string().nullable(),
 });
 
+// A comment on an issue (`IssueComment` in packages/core/src/issues/comment.rs): its markdown,
+// who wrote it (the only one who edits it), when, and when last edited (past `createdAt` once).
+const IssueCommentSchema = z.strictObject({
+	id: z.string(),
+	issueId: z.string(),
+	body: z.string(),
+	createdBy: z.string(),
+	createdAt: z.number(),
+	updatedAt: z.number(),
+});
+
+export type IssueComment = z.infer<typeof IssueCommentSchema>;
+
+const IssueCommentPageSchema = z.strictObject({
+	comments: z.array(IssueCommentSchema),
+	next: z.string().nullable(),
+});
+
 // Which issues a page keeps (`IssueFilter` in src-tauri/src/remote/issues.rs): of these statuses
 // (any when empty), whose ("me", "none", a user id; anyone's for null), under which issue (its
 // id, or "none" for the top-level ones; anywhere for null).
@@ -1705,6 +1723,18 @@ export const api = {
 	updateIssue: (update: { key: string; change: IssueChange }) =>
 		call(IssueSchema, "update_issue", update),
 	removeIssue: (key: string) => call(z.boolean(), "remove_issue", { key }),
+	// A page of an issue's comments, oldest first, for `usePages`.
+	issueComments: async (key: string, from: string | null) => {
+		const page = await call(IssueCommentPageSchema, "issue_comments", { key, from });
+		return { items: page.comments, next: page.next, total: null };
+	},
+	commentOnIssue: (comment: { key: string; body: string }) =>
+		call(IssueCommentSchema, "comment_on_issue", comment),
+	// The member's own comment, only.
+	editIssueComment: (comment: { id: string; body: string }) =>
+		call(IssueCommentSchema, "edit_issue_comment", comment),
+	// The member's own comment, or anyone's for an admin.
+	removeIssueComment: (id: string) => call(z.boolean(), "remove_issue_comment", { id }),
 	issueLabels: () => call(z.array(IssueLabelSchema), "issue_labels"),
 	addIssueLabel: (name: string) => call(IssueLabelSchema, "add_issue_label", { name }),
 	renameIssueLabel: (label: { id: string; name: string }) =>

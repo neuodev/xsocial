@@ -57,6 +57,27 @@ pub fn description_of(text: &str) -> Result<Option<&str>, String> {
     Ok(Some(description).filter(|description| !description.is_empty()))
 }
 
+/// The longest comment, in characters, as the table's CHECK allows.
+pub const MAX_COMMENT: usize = 10_000;
+
+/// `text` trimmed, when it can be a comment: 1 to 10,000 characters; why not otherwise.
+///
+/// | text                | result                                         |
+/// | ------------------- | ---------------------------------------------- |
+/// | `" Looks good "`    | `Ok("Looks good")`                             |
+/// | `"  "`              | "a comment needs a few words"                  |
+/// | 10,001 characters   | "a comment is at most 10000 characters"        |
+pub fn comment_of(text: &str) -> Result<&str, String> {
+    let body = text.trim();
+    if body.is_empty() {
+        return Err("a comment needs a few words".to_string());
+    }
+    if body.chars().count() > MAX_COMMENT {
+        return Err(format!("a comment is at most {MAX_COMMENT} characters"));
+    }
+    Ok(body)
+}
+
 /// Why `text` can't be a due day, or `None` when it can: a day that exists, written
 /// `YYYY-MM-DD`, as the table's CHECK takes.
 ///
@@ -195,6 +216,16 @@ mod tests {
         assert_eq!(description_of(" - why "), Ok(Some("- why")));
         assert_eq!(description_of("  \n"), Ok(None));
         assert!(description_of(&"x".repeat(MAX_DESCRIPTION + 1)).is_err());
+    }
+
+    #[test]
+    fn takes_a_comment_of_a_few_words_trimmed() {
+        assert_eq!(comment_of(" Looks good "), Ok("Looks good"));
+        assert_eq!(
+            comment_of("  \n"),
+            Err("a comment needs a few words".to_string())
+        );
+        assert!(comment_of(&"x".repeat(MAX_COMMENT + 1)).is_err());
     }
 
     #[test]
