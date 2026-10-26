@@ -53,19 +53,19 @@ org:
 - **Each device keeps** what only means something on it: the knowledge folders' files (read in
   place, never uploaded), launch at login, the window's place on the screen.
 
-Each member has one of two roles in the org. **Admins** set the org's secrets and budget,
-invite and remove members, and reassign leads. **Members** add leads (which they then own),
-review and engage on their own, and change their own settings. Whoever creates an org is its
-first admin; an org always keeps at least one.
+Each member has one of two roles in the org. **Admins** set the org's secrets and budget, invite
+and remove members, and reassign leads. **Members** add leads (which they then own), archive or
+delete their own, review and engage on their own, and change their own settings. Whoever creates
+an org is its first admin; an org always keeps at least one.
 
 ### Where each table goes
 
 | Today | Goes to | Notes |
 | --- | --- | --- |
-| `leads` | org | `+ org_id`, `+ owner_id`; `linkedin_url` unique per org, not globally |
+| `leads` | org | `+ org_id`, `+ owner_id`; `linkedin_url` unique per org, not globally; `archived_at` keeps one out of runs and the review (0034) |
 | `blocklist` | org | unique per org |
 | `runs`, `scrapes`, `usage`, `researches` | org | the Apify spend is the org's; `researches + member_id` (who asked) |
-| `activities`, `activity_tags` | org | review state (`settled_at`, `snoozed_until`, `importance`) is the lead owner's; `raw` moves to R2 |
+| `activities`, `activity_tags` | org | review state (`settled_at`, `snoozed_until`, `archived_at`, `importance`) is the lead owner's; `removed_at` deletes one for good, its row kept so a run never adds it back (0034); `raw` moves to R2 |
 | `proposals`, `choices`, `transcripts` | org | one per activity, as today, for the lead's owner; `transcripts.body` moves to R2 |
 | `tags` | org | name and priority unique per org |
 | `notes` (lead notes) | org | `+ member_id` (who wrote it) |
