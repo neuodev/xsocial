@@ -20,9 +20,9 @@ import { Transcript } from "@/components/proposals/transcript";
 // outcome; the line takes no room without it.
 export function Proposal({ card }: { card: ProposalCard }) {
 	return (
-		<article className="rounded-md border border-hairline bg-canvas-elevated p-5 shadow-whisper">
+		<article className="rounded-md border border-hairline bg-canvas-elevated px-5 py-4">
 			<Answered card={card} />
-			<div className="mt-5 border-hairline border-t pt-5">
+			<div className="mt-4 border-hairline border-t pt-4">
 				<div className="flex justify-end">
 					<Transcript proposalId={card.proposal.id} />
 				</div>

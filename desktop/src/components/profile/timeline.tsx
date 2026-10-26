@@ -85,7 +85,7 @@ function TimelineCard({ card }: { card: Card }) {
 // A section of the card below a hairline; one that renders nothing leaves the wrapper empty,
 // which `empty:hidden` hides, rule and all.
 function Part({ children }: { children: ReactNode }) {
-	return <div className="mt-5 border-hairline border-t pt-5 empty:hidden">{children}</div>;
+	return <div className="mt-4 border-hairline border-t pt-4 empty:hidden">{children}</div>;
 }
 
 // The responses to your comment on the activity, the earliest first, the lead's own marked;

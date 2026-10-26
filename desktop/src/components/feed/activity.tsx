@@ -1,13 +1,13 @@
 import { postUrl } from "@xsocial/common";
 import { Avatar, Clamped, IconButton, Labels } from "@xsocial/ui";
-import { Bookmark, BookmarkCheck, ExternalLink, Sparkles } from "lucide-react";
+import { Bookmark, BookmarkCheck, ExternalLink } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import type { Activity, Kind, Target as TargetData } from "@/api";
 import { api, attempt } from "@/api";
 import { Engagement } from "@/components/feed/engagement";
 import { Media } from "@/components/feed/media";
-import { ago, leadLabel } from "@/format";
+import { ago, date, leadLabel } from "@/format";
 
 const KIND_LABELS: Record<Kind, string> = {
 	post: "Posted",
@@ -21,19 +21,20 @@ export function action(activity: Activity): string {
 	return KIND_LABELS[activity.kind];
 }
 
-// One activity, read like a post on LinkedIn: the lead's picture and name, what they did and
-// when, how much it matters and its tags (`Labels`), then, for a post, what it is about in Arabic, what they wrote and what it shows (its
-// pictures, the card of its link), or, inset, the post it was on with its author's picture and
-// what that shows, and for a post how it is doing (reactions by kind, comments,
-// reposts). The
-// LinkedIn button is an icon in the corner. What people wrote is in any language, so its
-// blocks take `dir="auto"` (right to left when they start in Arabic) and names sit in <bdi>,
-// so an Arabic name cannot reorder the words around it.
+// One activity, quiet and dense, Linear-style, as the extension's panel draws it:
+//
+//   (MH) Mohamed Hatem · posted 6 hr. ago  [High] [Hiring]                        🔖  ↗
+//   What it is about, in a line or two (Xsocial's summary)
+//   Show post                       ← folds out what they wrote, what it shows, the post it was
+//                                     on, and how it is doing; the post itself with no summary
+//
+// What people wrote is in any language, so its blocks take `dir="auto"` (right to left when they
+// start in Arabic) and names sit in <bdi>, so an Arabic name cannot reorder the words around it.
 //
 // `children` goes below the content, inside the card: the feed puts Claude's proposal there.
 export function ActivityCard({ activity, children }: { activity: Activity; children?: ReactNode }) {
 	return (
-		<article className="rounded-md border border-hairline bg-canvas-elevated p-5 shadow-whisper">
+		<article className="rounded-md border border-hairline bg-canvas-elevated px-5 py-4">
 			<ActivityBody activity={activity} />
 			{children}
 		</article>
@@ -45,8 +46,56 @@ export function ActivityBody({ activity }: { activity: Activity }) {
 	return (
 		<>
 			<Header activity={activity} />
-			<Labels importance={activity.importance} tags={activity.tags} className="mt-3" />
-			<Summary summary={activity.summary} />
+			<Gist activity={activity} />
+		</>
+	);
+}
+
+// What the card says of the activity, as short as it can: the line Xsocial wrote on what it is
+// about, in ink, with "Show post" folding the post out beneath it; the post itself, as it is,
+// when Xsocial wrote no such line (a comment, or a post not proposed for yet).
+function Gist({ activity }: { activity: Activity }) {
+	const [open, setOpen] = useState(false);
+	if (activity.summary === null) return <Post activity={activity} />;
+	return (
+		<div className="mt-2.5 flex flex-col gap-1.5">
+			<p dir="auto" className="text-body-md text-ink">
+				{activity.summary}
+			</p>
+			<button
+				type="button"
+				aria-expanded={open}
+				onClick={() => setOpen(!open)}
+				className="cursor-pointer self-start text-body-sm text-mute hover:text-ink"
+			>
+				{postToggle(open)}
+			</button>
+			<Folded open={open} activity={activity} />
+		</div>
+	);
+}
+
+// What the toggle under the summary says: "Show post" while the post is folded away.
+function postToggle(open: boolean): string {
+	if (open) return "Hide post";
+	return "Show post";
+}
+
+// The post under its summary, once shown, set off by a hairline at its side.
+function Folded({ open, activity }: { open: boolean; activity: Activity }) {
+	if (!open) return null;
+	return (
+		<div className="border-hairline border-s-2 ps-3">
+			<Post activity={activity} />
+		</div>
+	);
+}
+
+// The post itself: what the lead wrote, what their own post shows (its pictures, the card of its
+// link), or, inset, the post it was on with what that shows; and, for a post, how it is doing.
+function Post({ activity }: { activity: Activity }) {
+	return (
+		<>
 			<Text text={activity.text} />
 			<OwnMedia activity={activity} />
 			<Target activity={activity} />
@@ -55,35 +104,17 @@ export function ActivityBody({ activity }: { activity: Activity }) {
 	);
 }
 
-// What the post is about, in Arabic, so the user grasps it before reading it: written by Xsocial
-// with the post's suggested comments, so a post without them yet (or a comment) has none. Right
-// to left. Set apart from what the lead wrote, so the two never read as one: headed "Summary"
-// with the sparkle the suggestions use for what Xsocial wrote, in the smaller grey body type,
-// behind a hairline rule on its starting (right) side. Not the grey box, which the feed keeps
-// for the post an activity was on (`Target`).
-function Summary({ summary }: { summary: string | null }) {
-	if (summary === null) return null;
-	return (
-		<div dir="rtl" className="mt-3 border-hairline border-s-2 ps-3">
-			<p className="flex items-center gap-1 text-eyebrow text-mute">
-				<Sparkles aria-hidden="true" className="size-3.5 shrink-0" />
-				<span dir="ltr">Summary</span>
-			</p>
-			<p lang="ar" className="mt-1 text-body-sm text-body">
-				{summary}
-			</p>
-		</div>
-	);
-}
-
-// "[photo] Mohamed Hatem / Commented · 6 hr ago        [🔖] [↗]". The photo and the name open
-// the lead's profile; the bookmark saves the post as a ref; the arrow opens the post (for a
-// comment, the post it is on). A failure shows as a toast.
+// One line: the lead's small picture and name, which open their profile, then what they did and
+// how long ago in grey (the full time on hover), how much it matters and its tags (`Labels`),
+// and at the far side the bookmark, which saves the post as a ref, and the arrow, which opens
+// the post (for a comment, the post it is on), as small ghost icons. A failure shows as a toast.
+//
+//   (MH) Mohamed Hatem · commented 6 hr. ago  [High] [Hiring]                     🔖  ↗
 function Header({ activity }: { activity: Activity }) {
 	const label = leadLabel({ name: activity.leadName, linkedinUrl: activity.leadUrl });
 	const openProfile = () => attempt(() => api.openLinkedin(activity.leadUrl));
 	return (
-		<div className="flex items-center gap-3">
+		<div className="flex items-center gap-2">
 			<button
 				type="button"
 				aria-hidden="true"
@@ -91,26 +122,28 @@ function Header({ activity }: { activity: Activity }) {
 				className="shrink-0 cursor-pointer rounded-full"
 				onClick={openProfile}
 			>
-				<Avatar label={label} url={activity.leadPicture} size="md" />
+				<Avatar label={label} url={activity.leadPicture} size="sm" />
 			</button>
-			<div className="min-w-0">
+			<p className="flex min-w-0 items-baseline gap-1.5 text-body-sm">
 				<button
 					type="button"
 					title="Open their LinkedIn profile"
-					className="block cursor-pointer text-label-sm text-ink hover:text-link hover:underline"
+					className="min-w-0 cursor-pointer truncate text-label-sm text-ink hover:underline"
 					onClick={openProfile}
 				>
 					<bdi>{label}</bdi>
 				</button>
-				<p className="flex items-center gap-1 text-body-sm text-mute">
-					{action(activity)} · <When activity={activity} />
-				</p>
-			</div>
-			<div className="ms-auto flex shrink-0 gap-1">
+				<span className="shrink-0 text-mute">
+					· {action(activity).toLowerCase()} <When activity={activity} />
+				</span>
+			</p>
+			<Labels importance={activity.importance} tags={activity.tags} className="shrink-0" />
+			<div className="ms-auto flex shrink-0 items-center gap-0.5">
 				<SaveAsRef activity={activity} />
 				<IconButton
 					label="Open the post on LinkedIn"
-					icon={<ExternalLink className="size-4" aria-hidden="true" />}
+					icon={<ExternalLink aria-hidden="true" />}
+					size="sm"
 					onClick={() => openPost(activity)}
 				/>
 			</div>
@@ -139,7 +172,8 @@ function SaveAsRef({ activity }: { activity: Activity }) {
 			<IconButton
 				label="Saved as a ref"
 				hint="It's in Content's Refs, for you and Claude to learn from."
-				icon={<BookmarkCheck className="size-4 text-link" aria-hidden="true" />}
+				icon={<BookmarkCheck className="text-link" aria-hidden="true" />}
+				size="sm"
 				onClick={save}
 			/>
 		);
@@ -148,17 +182,21 @@ function SaveAsRef({ activity }: { activity: Activity }) {
 		<IconButton
 			label="Save as ref"
 			hint="Keep the post in Content's Refs, to learn from for your own."
-			icon={<Bookmark className="size-4" aria-hidden="true" />}
+			icon={<Bookmark aria-hidden="true" />}
+			size="sm"
 			onClick={save}
 		/>
 	);
 }
 
-// When they did it, or, for the rare post or comment without a date, when we found it.
+// When they did it, the full time on hover, or, for the rare post or comment without a date,
+// when we found it.
 function When({ activity }: { activity: Activity }) {
 	const now = Date.now();
-	if (activity.occurredAt === null) return <span>found {ago(activity.createdAt, now)}</span>;
-	return <span>{ago(activity.occurredAt, now)}</span>;
+	if (activity.occurredAt === null) {
+		return <span title={date(activity.createdAt)}>found {ago(activity.createdAt, now)}</span>;
+	}
+	return <span title={date(activity.occurredAt)}>{ago(activity.occurredAt, now)}</span>;
 }
 
 function Text({ text }: { text: string | null }) {

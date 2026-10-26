@@ -177,7 +177,7 @@ function ReviewDetail({ card, shelf }: { card: ActivityCardData; shelf: Shelf | 
 // A section of the card below a hairline. Each section decides itself whether to render; one
 // that renders nothing leaves the wrapper empty, which `empty:hidden` hides, rule and all.
 function Part({ children }: { children: ReactNode }) {
-	return <div className="mt-5 border-hairline border-t pt-5 empty:hidden">{children}</div>;
+	return <div className="mt-4 border-hairline border-t pt-4 empty:hidden">{children}</div>;
 }
 
 // What Xsocial suggests, to compose the engagement from (composer.tsx). Keyed by when the

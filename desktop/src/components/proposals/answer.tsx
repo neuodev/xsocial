@@ -38,7 +38,7 @@ export function Answer({ activity }: { activity: Activity }) {
 	// advanced setting on), and the chevron, a second toggle out of the tab order and hidden from
 	// screen readers, which hear the first. Not one button for all: a button cannot hold another.
 	return (
-		<div className="mt-4 border-hairline border-t pt-3">
+		<div className="mt-3 border-hairline border-t pt-2">
 			<div className="flex items-center gap-2">
 				<button
 					type="button"
@@ -46,7 +46,7 @@ export function Answer({ activity }: { activity: Activity }) {
 					className="flex flex-1 cursor-pointer items-center gap-2 rounded-sm py-1 text-body-sm hover:text-ink"
 					onClick={toggle}
 				>
-					<Sparkles aria-hidden="true" className="size-4 text-mute" />
+					<Sparkles aria-hidden="true" className="size-3.5 text-mute" />
 					<span className="text-label-sm text-ink">{TITLES[activity.kind]}</span>
 					<span className={tone}>· {STATUS_LABELS[status]}</span>
 				</button>
@@ -70,10 +70,10 @@ function Chevron({ open, onClick }: { open: boolean; onClick: () => void }) {
 			type="button"
 			aria-hidden="true"
 			tabIndex={-1}
-			className="flex size-8 cursor-pointer items-center justify-center rounded-full text-mute hover:bg-hairline-soft hover:text-ink"
+			className="flex size-6 cursor-pointer items-center justify-center rounded-full text-mute hover:bg-hairline-soft hover:text-ink"
 			onClick={onClick}
 		>
-			<ChevronDown className={`size-4 transition-transform ${turn}`} />
+			<ChevronDown className={`size-3.5 transition-transform ${turn}`} />
 		</button>
 	);
 }
