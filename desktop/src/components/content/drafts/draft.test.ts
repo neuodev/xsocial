@@ -82,6 +82,7 @@ describe("a draft", () => {
 			createdBy: "jane",
 			tags: [HIRING],
 			refIds: ["r"],
+			issues: [],
 			createdAt: 0,
 			updatedAt: 0,
 		};

@@ -1,5 +1,5 @@
 import { type Choice, Property, type PropertyLook, PropertySet } from "@xsocial/ui";
-import { Box, CalendarDays, CircleUserRound, ListTree, Tag } from "lucide-react";
+import { Box, CalendarDays, CircleUserRound, Lightbulb, ListTree, Tag } from "lucide-react";
 import type { ReactNode } from "react";
 
 import {
@@ -18,6 +18,7 @@ import {
 	type ProjectBrief,
 	type ProjectStatus,
 } from "@/api";
+import { summary } from "@/components/content/board";
 import { dueName, duePresets, overdue } from "@/components/issues/days";
 import { filterOf, OPEN_STATUSES } from "@/components/issues/grouping";
 import {
@@ -370,6 +371,63 @@ export function ProjectStatusPicker({
 				/>
 			}
 		/>
+	);
+}
+
+// The ideas it carries out: any of the org's (the board's first page of them, by their first
+// line), picked and unpicked in one menu. One linked the menu doesn't list stays among them.
+export function IdeasPicker({
+	has,
+	onChange,
+}: {
+	has: IdeaTitle[];
+	onChange: (ideaIds: string[]) => void;
+}) {
+	const [ideas] = useCommand(() => api.ideas(EVERY_IDEA, null), "ideas-to-link");
+	const listed = ideas.state === "ready" ? ideas.data.items : [];
+	const icon = <Lightbulb className="size-3.5" aria-hidden="true" />;
+	const unlisted = has.filter((idea) => !listed.some((each) => each.id === idea.id));
+	const choices: Choice[] = [
+		...unlisted.map((idea) => ({ value: idea.id, label: idea.title, icon })),
+		...listed.map((idea) => ({ value: idea.id, label: summary(idea.body), icon })),
+	];
+	return (
+		<PropertySet
+			aria-label="Ideas"
+			placeholder="Link ideas…"
+			look="chip"
+			choices={choices}
+			values={has.map((idea) => idea.id)}
+			onChange={onChange}
+			trigger={<IdeasNamed count={has.length} />}
+		/>
+	);
+}
+
+// An idea an issue names: its id and its first line.
+type IdeaTitle = { id: string; title: string };
+
+// Every idea on the board, in its order.
+const EVERY_IDEA = { group: null, tag: null, search: null };
+
+// The ideas chip: how many it carries out, or "Ideas" in grey while none.
+function IdeasNamed({ count }: { count: number }) {
+	const icon = <Lightbulb className="size-3.5 shrink-0 text-body" aria-hidden="true" />;
+	if (count === 0) {
+		return (
+			<>
+				{icon}
+				<span className="text-mute">Ideas</span>
+			</>
+		);
+	}
+	return (
+		<>
+			{icon}
+			<span className="tabular-nums">
+				{count} {count === 1 ? "idea" : "ideas"}
+			</span>
+		</>
 	);
 }
 

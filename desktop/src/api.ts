@@ -619,9 +619,33 @@ const IdeaGroupSchema = z.strictObject({
 
 export type IdeaGroup = z.infer<typeof IdeaGroupSchema>;
 
-// An idea on the board: its markdown, its group and place in it, who wrote it, its tags and the
-// refs that go with it (`Idea` in packages/core/src/ideas.rs). Exported for the board's drags,
-// which carry one (components/content/drag.ts).
+// Where an issue stands, in the lists' order, the backlog first and the closed last
+// (`Status` in packages/core/src/issues/status.rs). Before the ideas, which name their issues'.
+export const ISSUE_STATUSES = [
+	"backlog",
+	"todo",
+	"in-progress",
+	"in-review",
+	"done",
+	"canceled",
+] as const;
+export type IssueStatus = (typeof ISSUE_STATUSES)[number];
+
+// An issue carrying an idea out, named in the idea's answer (`LinkedIssue` in
+// packages/core/src/issues/issue.rs): who is on it, and how far.
+const LinkedIssueSchema = z.strictObject({
+	id: z.string(),
+	number: z.int(),
+	title: z.string(),
+	status: z.enum(ISSUE_STATUSES),
+	assigneeId: z.string().nullable(),
+});
+
+export type LinkedIssue = z.infer<typeof LinkedIssueSchema>;
+
+// An idea on the board: its markdown, its group and place in it, who wrote it, its tags, the
+// refs that go with it and the issues that carry it out (`Idea` in packages/core/src/ideas.rs).
+// Exported for the board's drags, which carry one (components/content/drag.ts).
 export const IdeaSchema = z.strictObject({
 	id: z.string(),
 	groupId: z.string(),
@@ -630,6 +654,7 @@ export const IdeaSchema = z.strictObject({
 	createdBy: z.string(),
 	tags: z.array(ContentTagSchema),
 	refIds: z.array(z.string()),
+	issues: z.array(LinkedIssueSchema),
 	createdAt: z.number(),
 	updatedAt: z.number(),
 });
@@ -647,18 +672,6 @@ export type IdeaFilter = { group: string | null; tag: string | null; search: str
 
 // What changes of an idea: each part given replaces what it had.
 export type IdeaChange = { body?: string; tagIds?: string[]; refIds?: string[] };
-
-// Where an issue stands, in the lists' order, the backlog first and the closed last
-// (`Status` in packages/core/src/issues/status.rs).
-export const ISSUE_STATUSES = [
-	"backlog",
-	"todo",
-	"in-progress",
-	"in-review",
-	"done",
-	"canceled",
-] as const;
-export type IssueStatus = (typeof ISSUE_STATUSES)[number];
 
 // How urgent an issue is, in the lists' order, most urgent first and the unrated last
 // (`Priority` in packages/core/src/issues/priority.rs).
@@ -771,6 +784,7 @@ const IssueSchema = z.strictObject({
 	labels: z.array(IssueLabelSchema),
 	parent: IssueBriefSchema.nullable(),
 	project: ProjectBriefSchema.nullable(),
+	ideas: z.array(z.strictObject({ id: z.string(), title: z.string() })),
 	subIssues: z.strictObject({ done: z.int(), total: z.int() }),
 	createdBy: z.string(),
 	startedAt: z.number().nullable(),
@@ -830,6 +844,7 @@ export type NewIssue = {
 	labelIds: string[];
 	parentId: string | null;
 	projectId: string | null;
+	ideaIds: string[];
 };
 
 // What changes of an issue: each part given replaces what it had; null takes off a description,
@@ -844,6 +859,8 @@ export type IssueChange = {
 	labelIds?: string[];
 	parentId?: string | null;
 	projectId?: string | null;
+	// All the ideas it carries out from now on.
+	ideaIds?: string[];
 };
 
 // What an asset is for (`Purpose` in packages/core/src/assets.rs): the org's own, to post; its

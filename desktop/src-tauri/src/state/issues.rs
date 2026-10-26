@@ -16,6 +16,10 @@ use crate::remote::issues::{IssueChange, IssueFilter, NewIssue};
 /// The most issues a page holds: a list's screenful, or what Claude reads at once.
 pub const MAX_ISSUES_PAGE: u32 = 100;
 
+/// What an issue's write changes: the issues, and the ideas, whose cards show their issues'
+/// status and who has them (as `xsocial_core::changes::topics_of` names it for the API's).
+const ISSUES_AND_IDEAS: [Topic; 2] = [Topic::Issues, Topic::Ideas];
+
 impl AppState {
     /// Up to `limit` (at most [`MAX_ISSUES_PAGE`]) of the org's issues that `filter` keeps, in
     /// the lists' order (by status, then priority, then newest first), from the issue `from` on
@@ -43,7 +47,7 @@ impl AppState {
     /// given).
     pub async fn add_issue(&self, issue: &NewIssue) -> Result<Issue, Error> {
         let added = self.account.remote()?.add_issue(issue).await?;
-        (self.notify)(&[Topic::Issues]);
+        (self.notify)(&ISSUES_AND_IDEAS);
         Ok(added)
     }
 
@@ -55,7 +59,7 @@ impl AppState {
             .update_issue(key, change)
             .await?
             .ok_or_else(no_such_issue)?;
-        (self.notify)(&[Topic::Issues]);
+        (self.notify)(&ISSUES_AND_IDEAS);
         Ok(changed)
     }
 
@@ -63,7 +67,7 @@ impl AppState {
     pub async fn remove_issue(&self, key: &str) -> Result<bool, Error> {
         let removed = self.account.remote()?.remove_issue(key).await?;
         if removed {
-            (self.notify)(&[Topic::Issues]);
+            (self.notify)(&ISSUES_AND_IDEAS);
         }
         Ok(removed)
     }

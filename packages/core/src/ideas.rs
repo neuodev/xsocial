@@ -5,6 +5,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::issues::issue::LinkedIssue;
+
 /// One of the org's content tags, apart from the activity tags. In JSON:
 /// `{ "id": "…", "name": "Hiring", "createdAt": 1792000000000 }`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -31,12 +33,15 @@ pub struct IdeaGroup {
     pub created_at: i64,
 }
 
-/// An idea, with its tags (by name) and the refs that go with it (by id). In JSON:
+/// An idea, with its tags (by name), the refs that go with it (by id) and the issues that carry it
+/// out (docs/issues.md, §5.2). In JSON:
 ///
 /// ```json
 /// { "id": "…", "groupId": "…", "position": 0, "body": "Why we hire slowly\n\n- …",
 ///   "createdBy": "<user>", "tags": [{ "id": "…", "name": "Hiring", "createdAt": 1792000000000 }],
-///   "refIds": ["…"], "createdAt": 1792000000000, "updatedAt": 1792000000000 }
+///   "refIds": ["…"], "issues": [{ "id": "…", "number": 42, "title": "Draft the post",
+///   "status": "in-progress", "assigneeId": "<user>" }],
+///   "createdAt": 1792000000000, "updatedAt": 1792000000000 }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -54,6 +59,8 @@ pub struct Idea {
     pub tags: Vec<ContentTag>,
     /// The refs that go with it.
     pub ref_ids: Vec<String>,
+    /// The issues that carry it out, by number: who is on it, and how far.
+    pub issues: Vec<LinkedIssue>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -84,6 +91,7 @@ mod tests {
                 created_at: 1,
             }],
             ref_ids: vec!["r".to_string()],
+            issues: Vec::new(),
             created_at: 1,
             updated_at: 2,
         };

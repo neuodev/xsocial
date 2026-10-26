@@ -6,6 +6,7 @@ import { Trash2 } from "lucide-react";
 import { api, attempt, type ContentTag, type Idea } from "@/api";
 import { preview } from "@/components/content/board";
 import type { Dragged } from "@/components/content/drag";
+import { IssueBadges } from "@/components/content/issues";
 import { TagLabel, TagMenu } from "@/components/content/tags";
 import { date, shortDate } from "@/format";
 
@@ -24,6 +25,7 @@ import { date, shortDate } from "@/format";
 //   ┌──────────────────────(🏷 🗑)┐   ← on hover, over the corner
 //   │ Why we hire slowly           │   ← its title
 //   │ one bad hire costs a year    │   ← two lines after it, in grey
+//   │ (◔ #42 j)                    │   ← the issues carrying it out: status, number, who
 //   │ (Hiring)              Oct 20 │   ← its tags; when it was last edited
 //   └──────────────────────────────┘
 export function IdeaCard({
@@ -63,6 +65,7 @@ export function IdeaCard({
 				</span>
 				<Rest rest={shown.rest} />
 			</button>
+			<IssueBadges issues={idea.issues} />
 			<div className="flex items-end gap-2">
 				<Tags tags={idea.tags} />
 				<time

@@ -16,6 +16,9 @@ pub const MAX_TITLE: usize = 255;
 pub const MAX_DESCRIPTION: usize = 20_000;
 pub const MAX_LABELS: usize = 20;
 
+/// The most ideas one issue carries out.
+pub const MAX_IDEAS: usize = 20;
+
 /// `text` trimmed, when it can be an issue's title: one line of 1 to 255 characters; why not
 /// otherwise.
 ///

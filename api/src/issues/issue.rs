@@ -13,7 +13,8 @@
 //!                                             "description": "- why", "status": "todo",
 //!                                             "priority": "high", "assigneeId": "<user>",
 //!                                             "dueOn": "2026-11-02", "labelIds": ["…"],
-//!                                             "parentId": "12", "projectId": "…" }  → 201
+//!                                             "parentId": "12", "projectId": "…",
+//!                                             "ideaIds": ["…"] }  → 201
 //! GET    /v1/orgs/<org>/issues/<id or number>
 //! PUT    /v1/orgs/<org>/issues/<id or number>   any of POST's fields; what it leaves out stays,
 //!                                               and null takes off a description, an assignee,
@@ -33,8 +34,8 @@ use xsocial_core::issues::status::{Stamps, Status, stamped};
 use xsocial_core::issues::tree::nesting_problem;
 
 use super::rules::{
-    Key, MAX_LABELS, assignee_of, day_problem, description_of, in_project_of, key_of, parent_of,
-    priorities_of, statuses_of, title_of,
+    Key, MAX_IDEAS, MAX_LABELS, assignee_of, day_problem, description_of, in_project_of, key_of,
+    parent_of, priorities_of, statuses_of, title_of,
 };
 use crate::Call;
 use crate::content::ids_problem;
@@ -67,6 +68,9 @@ struct Added {
     /// The project it belongs to; none when not given.
     #[serde(default)]
     project_id: Option<String>,
+    /// The ideas it carries out.
+    #[serde(default)]
+    idea_ids: Vec<String>,
 }
 
 /// `PUT /v1/orgs/<org>/issues/<id>`: what it gives changes, what it leaves out stays; `null`
@@ -92,6 +96,9 @@ struct Changed {
     parent_id: http::Change<String>,
     #[serde(default, deserialize_with = "http::change")]
     project_id: http::Change<String>,
+    /// All the ideas it carries out from now on; `[]` unlinks them all.
+    #[serde(default)]
+    idea_ids: Option<Vec<String>>,
 }
 
 /// `GET /v1/orgs/<org>/issues`: a page of the org's issues, in the lists' order (by status, then
@@ -181,6 +188,7 @@ pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Re
     if let Some(project) = body.project_id.as_deref() {
         in_project(call, org, project).await?;
     }
+    carried(call, org, &body.idea_ids).await?;
 
     // Its parent, by its id, the tree checked: a new issue has nothing under it.
     let id = random::id()?;
@@ -203,6 +211,7 @@ pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Re
         labels: &body.label_ids,
         parent: parent.as_deref(),
         project: body.project_id.as_deref(),
+        ideas: &body.idea_ids,
         stamps: stamped(Stamps::default(), status, call.now),
     };
     let added = call.db.issues().add(org, &issue, call.now).await?;
@@ -248,6 +257,9 @@ pub async fn update(
     if let Some(Some(project)) = project {
         in_project(call, org, project).await?;
     }
+    if let Some(ideas) = &body.idea_ids {
+        carried(call, org, ideas).await?;
+    }
 
     // A new parent, by its id, the tree checked with the issue's own sub-issues under it; null
     // makes it a top-level issue.
@@ -279,6 +291,7 @@ pub async fn update(
         labels: body.label_ids.as_deref(),
         parent: parent.as_ref().map(|parent| parent.as_deref()),
         project,
+        ideas: body.idea_ids.as_deref(),
     };
     let updated = call
         .db
@@ -348,6 +361,18 @@ async fn nested(
         Some(problem) => Err(refused(problem)),
         None => Ok(parent),
     }
+}
+
+/// Refuses (400) ideas given twice, too many, or not the org's.
+async fn carried(call: &Call<'_>, org: &str, ideas: &[String]) -> Result<(), Refusal> {
+    if let Some(problem) = ids_problem(ideas, "ideas", MAX_IDEAS, "an issue") {
+        return Err(refused(problem));
+    }
+    let missing = call.db.issues().missing_ideas(org, ideas).await?;
+    if let Some(idea) = missing.first() {
+        return Err(Refusal::bad_request(format!("No such idea: {idea}.")));
+    }
+    Ok(())
 }
 
 /// Refuses (400) a project that isn't one of the org's.

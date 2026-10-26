@@ -732,6 +732,83 @@ fn runs_projects_and_their_issues(test: &Test) {
     );
 }
 
+/// An issue carries out the org's ideas: each named on it by its first line, the issues named on
+/// each idea with their status and assignee; linked again in another set, those it keeps stay in
+/// their order; an idea removed leaves the issue.
+fn links_ideas_to_the_issues_that_carry_them_out(test: &Test) {
+    let (jane, omar, org) = acme(test);
+    let lina = test.person("lina");
+    let by = test.by(&jane);
+    let idea = |body: &str| {
+        let added = by.post(&format!("/v1/orgs/{org}/ideas"), json!({ "body": body }));
+        assert_eq!(added.status, StatusCode::CREATED, "{added:?}");
+        text(&added.body["id"])
+    };
+    let hiring = idea("## Why we hire slowly\n\n- one bad hire costs a year");
+    let customers = idea("Our first 100 customers");
+
+    let issue = add_issue(
+        &by,
+        &org,
+        "Draft the hiring post",
+        json!({ "ideaIds": [hiring], "assigneeId": omar.id, "status": "in-progress" }),
+    );
+    assert_eq!(
+        issue["ideas"],
+        json!([{ "id": hiring, "title": "Why we hire slowly" }])
+    );
+    let shown = by.get(&format!("/v1/orgs/{org}/ideas/{hiring}"));
+    assert_eq!(
+        shown.body["issues"],
+        json!([{ "id": issue["id"], "number": 1, "title": "Draft the hiring post",
+                 "status": "in-progress", "assigneeId": omar.id }])
+    );
+
+    // Linked again: the one kept stays first.
+    let path = format!("/v1/orgs/{org}/issues/1");
+    let both = by.put(&path, json!({ "ideaIds": [customers, hiring] }));
+    assert_eq!(both.status, StatusCode::OK, "{both:?}");
+    let titles: Vec<String> = both.body["ideas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|each| text(&each["title"]))
+        .collect();
+    assert_eq!(titles, ["Why we hire slowly", "Our first 100 customers"]);
+    assert_eq!(
+        by.put(&path, json!({ "ideaIds": [customers] })).status,
+        StatusCode::OK
+    );
+    let unlinked = by.get(&format!("/v1/orgs/{org}/ideas/{hiring}"));
+    assert_eq!(unlinked.body["issues"], json!([]));
+
+    // Refused: no such idea, one twice, another org's.
+    let theirs = test.by(&lina).org("Globex");
+    let their_idea = test.by(&lina).post(
+        &format!("/v1/orgs/{theirs}/ideas"),
+        json!({ "body": "Theirs" }),
+    );
+    let their_idea = text(&their_idea.body["id"]);
+    for ideas in [
+        json!(["no-such-idea"]),
+        json!([hiring, hiring]),
+        json!([their_idea]),
+    ] {
+        assert_eq!(
+            by.put(&path, json!({ "ideaIds": ideas })).status,
+            StatusCode::BAD_REQUEST
+        );
+    }
+
+    // The idea removed, the issue stays, with none.
+    assert_eq!(
+        by.delete(&format!("/v1/orgs/{org}/ideas/{customers}"))
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(by.get(&path).body["ideas"], json!([]));
+}
+
 fn main() {
     support::people::run(
         25,
@@ -746,6 +823,7 @@ fn main() {
             nests_sub_issues_without_loops,
             comments_on_an_issue,
             runs_projects_and_their_issues,
+            links_ideas_to_the_issues_that_carry_them_out,
         ],
     );
 }

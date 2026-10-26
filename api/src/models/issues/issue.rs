@@ -84,6 +84,8 @@ pub struct NewIssue<'a> {
     pub parent: Option<&'a str>,
     /// The project it belongs to (its id): the org's (the caller checks).
     pub project: Option<&'a str>,
+    /// The ideas it carries out: the org's, each once (the caller checks).
+    pub ideas: &'a [String],
     /// From its status (`xsocial_core::issues::status::stamped`).
     pub stamps: Stamps,
 }
@@ -101,6 +103,8 @@ pub struct Change<'a> {
     pub labels: Option<&'a [String]>,
     pub parent: Option<Option<&'a str>>,
     pub project: Option<Option<&'a str>>,
+    /// All the ideas it carries out from now on; those it had and keeps stay linked as they were.
+    pub ideas: Option<&'a [String]>,
 }
 
 /// An issue as D1 answers it, its labels, its parent and its sub-issues' progress as JSON.
@@ -118,6 +122,7 @@ struct Row {
     labels: String,
     parent: Option<String>,
     project: Option<String>,
+    ideas: String,
     sub_issues: String,
     created_by: String,
     started_at: Option<i64>,
@@ -144,12 +149,14 @@ impl Row {
             .map(serde_json::from_str)
             .transpose()
             .map_err(|error| read("project", error))?;
+        let ideas = serde_json::from_str(&self.ideas).map_err(|error| read("ideas", error))?;
         let sub_issues =
             serde_json::from_str(&self.sub_issues).map_err(|error| read("sub-issues", error))?;
         Ok(Issue {
             labels,
             parent,
             project,
+            ideas,
             sub_issues,
             id: self.id,
             number: self.number,
@@ -168,9 +175,11 @@ impl Row {
     }
 }
 
-/// An issue's columns, as `i`, each as JSON: its labels by name, an array; its parent and its
-/// project, objects (null for none); and its sub-issues' progress, done of all but the canceled:
-/// `{ "done": 1, "total": 3 }`.
+/// An issue's columns, as `i`, each as JSON: its labels by name and its ideas, oldest linked
+/// first, arrays; its parent and its project, objects (null for none); and its sub-issues'
+/// progress, done of all but the canceled: `{ "done": 1, "total": 3 }`. An idea's title is its
+/// text's first line, its heading's, quote's and list's marks taken off, at most 120 characters:
+/// "## Why we hire slowly\n- …" → "Why we hire slowly".
 const ISSUE: &str = "i.id, i.number, i.title, i.description, i.status, i.priority,
     i.assignee_id AS assigneeId, i.due_on AS dueOn, i.created_by AS createdBy,
     i.started_at AS startedAt, i.completed_at AS completedAt,
@@ -183,6 +192,11 @@ const ISSUE: &str = "i.id, i.number, i.title, i.description, i.status, i.priorit
      FROM issues AS p WHERE p.id = i.parent_id) AS parent,
     (SELECT json_object('id', j.id, 'name', j.name, 'status', j.status)
      FROM projects AS j WHERE j.id = i.project_id) AS project,
+    (SELECT json_group_array(json_object('id', d.id, 'title', d.title))
+     FROM (SELECT d.id, substr(trim(ltrim(substr(d.body, 1, instr(d.body || char(10), char(10)) - 1),
+                                          '#>-*[] ')), 1, 120) AS title
+           FROM issue_ideas AS l JOIN ideas AS d ON d.id = l.idea_id
+           WHERE l.issue_id = i.id ORDER BY l.created_at, d.id) AS d) AS ideas,
     (SELECT json_object('done', count(CASE WHEN s.status = 'done' THEN 1 END),
                         'total', count(CASE WHEN s.status <> 'canceled' THEN 1 END))
      FROM issues AS s WHERE s.parent_id = i.id) AS subIssues";
@@ -350,7 +364,10 @@ impl Issues<'_> {
             ],
         )?;
         let labelled = self.label(org, issue.id, issue.labels)?;
-        self.db.batch(vec![counted, added, labelled]).await?;
+        let linked = self.link_ideas(org, issue.id, issue.ideas, now)?;
+        self.db
+            .batch(vec![counted, added, labelled, linked])
+            .await?;
         self.find(org, issue.id).await?.ok_or_else(|| {
             worker::Error::RustError(format!("issue {} was added but is not there", issue.id))
         })
@@ -417,8 +434,64 @@ impl Issues<'_> {
             )?);
             statements.push(self.label(org, id, labels)?);
         }
+
+        // Its ideas, when given: those it no longer has unlinked, the new ones linked now, the
+        // ones it keeps as they were (linked when they were, so they keep their order).
+        if let Some(ideas) = change.ideas {
+            statements.push(self.db.statement(
+                "DELETE FROM issue_ideas
+                 WHERE org_id = ?1 AND issue_id = ?2
+                   AND idea_id NOT IN (SELECT value FROM json_each(?3))",
+                &[
+                    D1Type::Text(org),
+                    D1Type::Text(id),
+                    D1Type::Text(&json(ideas)?),
+                ],
+            )?);
+            statements.push(self.link_ideas(org, id, ideas, now)?);
+        }
         self.db.batch(statements).await?;
         self.find(org, id).await
+    }
+
+    /// Those of `ids` that are none of `org`'s ideas, in the order given; none when all are.
+    pub async fn missing_ideas(&self, org: &str, ids: &[String]) -> worker::Result<Vec<String>> {
+        let known: Vec<Known> = self
+            .db
+            .statement(
+                "SELECT id FROM ideas
+                 WHERE org_id = ?1 AND id IN (SELECT value FROM json_each(?2))",
+                &[D1Type::Text(org), D1Type::Text(&json(ids)?)],
+            )?
+            .all()
+            .await?
+            .results()?;
+        Ok(ids
+            .iter()
+            .filter(|id| !known.iter().any(|known| known.id == **id))
+            .cloned()
+            .collect())
+    }
+
+    /// Links `org`'s issue `issue` to the ideas `ideas` it isn't linked to yet, at `now`; for the
+    /// caller's batch.
+    fn link_ideas(
+        &self,
+        org: &str,
+        issue: &str,
+        ideas: &[String],
+        now: i64,
+    ) -> worker::Result<D1PreparedStatement> {
+        self.db.statement(
+            "INSERT OR IGNORE INTO issue_ideas (org_id, issue_id, idea_id, created_at)
+             SELECT ?1, ?2, value, ?4 FROM json_each(?3)",
+            &[
+                D1Type::Text(org),
+                D1Type::Text(issue),
+                D1Type::Text(&json(ideas)?),
+                ms(now),
+            ],
+        )
     }
 
     /// Removes `org`'s issue `id`, with its labels; whether there was one. Its number stays
@@ -541,6 +614,12 @@ const DEEPEST: i32 = 2 * MAX_DEPTH as i32;
 struct Link {
     id: String,
     number: i64,
+}
+
+/// An idea's id, as D1 answers it.
+#[derive(Deserialize)]
+struct Known {
+    id: String,
 }
 
 /// How deep the sub-issues under an issue go, as D1 answers it.

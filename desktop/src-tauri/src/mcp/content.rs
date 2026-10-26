@@ -112,7 +112,7 @@ pub struct ContentTags {
 #[tool_router(router = content_router, vis = "pub(super)")]
 impl Server {
     #[tool(
-        description = "A page of the org's ideas, what its members mean to write about, in the Ideas board's order (by group left to right, then top to bottom): each with its text (markdown), group, place in it, who wrote it, its content tags and the refs that go with it (refIds; read them with list_refs). Keep to a `group`, a `tag`, or the ideas holding every word of `search`. Page with `cursor` set to the previous page's `next` (null after the last page)."
+        description = "A page of the org's ideas, what its members mean to write about, in the Ideas board's order (by group left to right, then top to bottom): each with its text (markdown), group, place in it, who wrote it, its content tags, the refs that go with it (refIds; read them with list_refs) and the issues that carry it out (`issues`: number, title, status and assignee, so who is on it; link one with add_issue or update_issue's `ideaIds`). Keep to a `group`, a `tag`, or the ideas holding every word of `search`. Page with `cursor` set to the previous page's `next` (null after the last page)."
     )]
     async fn list_ideas(
         &self,

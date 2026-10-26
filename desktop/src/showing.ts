@@ -12,20 +12,22 @@ import { z } from "zod";
 //   a published post's card     → Content › Published › its page, with how it did
 //   an idea's card              → Content › Ideas, its peek open
 //   a lead found in the spotlight → Leads › Jane Doe
+//   an idea's issue pressed       → Tasks › All issues, its peek open
 //
 // The agent's source is no component, so it asks with an event on the window (`request`); the
 // window's root hears it (`useShowRequests`), moves to the page and holds what to show until
 // that page, mounted or already open, takes it (`useShowing`).
 
-// What to show, and the page it is on: one of Content's, or Leads (`leads`).
+// What to show, and the page it is on: one of Content's, Leads (`leads`), or Tasks' All issues
+// (`all`).
 export type Shown = z.infer<typeof ShownSchema>;
 
 const SHOW = "xsocial-show";
 
 const ShownSchema = z.strictObject({
-	kind: z.enum(["idea", "publication", "lead"]),
+	kind: z.enum(["idea", "publication", "lead", "issue"]),
 	id: z.string(),
-	page: z.enum(["ideas", "drafts", "scheduled", "published", "leads"]),
+	page: z.enum(["ideas", "drafts", "scheduled", "published", "leads", "all"]),
 });
 
 // A post's status, as Publora gives it.
@@ -65,14 +67,15 @@ export function postPageOf(status: PostStatus): Shown["page"] {
 	return "published";
 }
 
-// The screen a page shown on is in: Leads for `leads`, Content for the others.
+// The screen a page shown on is in: Leads for `leads`, Tasks for `all`, Content for the others.
 //
-//   "leads" → { leads, no page }; "drafts" → { content, drafts }
+//   "leads" → { leads, no page }; "all" → { tasks, all }; "drafts" → { content, drafts }
 export function whereShown(page: Shown["page"]): {
-	screen: "leads" | "content";
+	screen: "leads" | "content" | "tasks";
 	page: string | null;
 } {
 	if (page === "leads") return { screen: "leads", page: null };
+	if (page === "all") return { screen: "tasks", page };
 	return { screen: "content", page };
 }
 

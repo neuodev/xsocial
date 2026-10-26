@@ -144,7 +144,8 @@ impl Topic {
 /// | `repositories/r1`               | settings                  |
 /// | `me/strategy/draft`             | strategy                  |
 /// | `chats/c1/messages`, `messages/m1/tool` | chats             |
-/// | `issues/i1`, `issue-comments/c1` | issues                   |
+/// | `ideas/d1`, `idea-groups`       | ideas, issues             |
+/// | `issues/i1`, `issue-comments/c1` | issues, ideas            |
 /// | `issue-labels`                  | issue-labels              |
 /// | `projects/p1`                   | projects                  |
 /// | `imports/i1/rows`               | everything                |
@@ -189,7 +190,19 @@ pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
         ("projects", _) => Topic::Projects,
         _ => Topic::Everything,
     };
-    vec![topic]
+    with_shown(topic)
+}
+
+/// `topic`, and the one that shows it too: an idea's card shows its issues' status and who has
+/// them, and an issue names its ideas, so a write to either changes both.
+///
+///   Issues → [Issues, Ideas]; Ideas → [Ideas, Issues]; Leads → [Leads]
+fn with_shown(topic: Topic) -> Vec<Topic> {
+    match topic {
+        Topic::Issues => vec![Topic::Issues, Topic::Ideas],
+        Topic::Ideas => vec![Topic::Ideas, Topic::Issues],
+        _ => vec![topic],
+    }
 }
 
 /// The message telling a desktop what changed: "changed:" and the topics, comma-separated.
@@ -243,8 +256,12 @@ mod tests {
         assert_eq!(topics_of(&["chats", "c1", "messages"]), [Topic::Chats]);
         assert_eq!(topics_of(&["messages", "m1", "tool"]), [Topic::Chats]);
         assert_eq!(topics_of(&["content-tags"]), [Topic::ContentTags]);
-        assert_eq!(topics_of(&["issues", "i1"]), [Topic::Issues]);
-        assert_eq!(topics_of(&["issue-comments", "c1"]), [Topic::Issues]);
+        assert_eq!(topics_of(&["issues", "i1"]), [Topic::Issues, Topic::Ideas]);
+        assert_eq!(
+            topics_of(&["issue-comments", "c1"]),
+            [Topic::Issues, Topic::Ideas]
+        );
+        assert_eq!(topics_of(&["ideas", "d1"]), [Topic::Ideas, Topic::Issues]);
         assert_eq!(topics_of(&["issue-labels", "l1"]), [Topic::IssueLabels]);
         assert_eq!(topics_of(&["imports", "i1", "rows"]), [Topic::Everything]);
         assert_eq!(topics_of(&[]), [Topic::Everything]);

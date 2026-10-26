@@ -74,7 +74,7 @@ Fixed, kebab-case, `text_enum!` with SQL `CHECK`s, in Linear's order:
   timestamps. `UNIQUE (org_id, number)`.
 - `issue_label_links`: an issue's labels, each once, cascading from both sides.
 - `issue_comments` (stage 4): `issue_id`, `created_by`, `body` (1 to 10,000), timestamps.
-- `issue_ideas` (stage 5): an issue's ideas, each once, cascading from both sides.
+- `issue_ideas` (stage 6): an issue's ideas, each once, cascading from both sides.
 
 How each link goes when its other end does:
 
@@ -177,7 +177,7 @@ A sidebar screen, **Tasks** (`ListTodo`), between Content and Runs, made of page
 | issues | `list_issues` (every filter of the route), `get_issue` (by id or `#42`), `add_issue`, `update_issue`, `remove_issue` |
 | comments | `list_issue_comments`, `comment_on_issue` (as the member), `update_issue_comment`, `remove_issue_comment` |
 | projects | `list_projects`, `get_project`, `add_project`, `update_project`, `remove_project` |
-| labels, ideas | `list_issue_labels`, `add_issue_label`, `rename_issue_label`, `remove_issue_label`; `link_idea`, `unlink_idea` |
+| labels, ideas | `list_issue_labels`, `add_issue_label`, `rename_issue_label`, `remove_issue_label`; an issue's `ideaIds` in `add_issue` / `update_issue` |
 
 - Its prompt (`assistant.rs`) gains a Tasks section: resolve "Omar" through `list_org_members`, "my"
   as the member, "#42" by number; never delete unless asked in the chat (as for publications).
@@ -218,7 +218,7 @@ API (with core), and b, the desktop.
 5. **Projects.** `projects`, `issues.project_id`, the routes and tools, the Projects page and a
    project's page, the project picker and filter, a member leaving clearing leads.
 6. **Ideas, linked.** `issue_ideas`, the links in both peeks, cards' badges, "+ Create issue"
-   from an idea, `link_idea`.
+   from an idea, an issue's `ideaIds`.
 7. **The board and the agent at work.** The board view and its drag, the prompt's section, the
    panel's issue card, the screen's asks ("Break this into sub-issues").
 

@@ -1,5 +1,5 @@
 import { Editable, IconButton, MarkdownEditor, More, SidePeek, Skeleton } from "@xsocial/ui";
-import { ChevronRight, Plus, Trash2 } from "lucide-react";
+import { ChevronRight, Lightbulb, Plus, Trash2 } from "lucide-react";
 
 import { api, attempt, type Issue, type IssueBrief, type IssueChange } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
@@ -11,6 +11,7 @@ import { memberOf, nameOf, type Team } from "@/components/issues/people";
 import {
 	AssigneePicker,
 	DuePicker,
+	IdeasPicker,
 	LabelsPicker,
 	ParentPicker,
 	PriorityPicker,
@@ -23,6 +24,7 @@ import { useAutosave } from "@/hooks/autosave";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useFrame } from "@/hooks/frame";
 import { type Pages, usePages } from "@/hooks/pages";
+import { request } from "@/showing";
 
 // An issue opened in its side peek, Linear's issue view: its title, edited where it shows; its
 // properties as a row of chips, each changed from its menu; its description, a rich editor saved a
@@ -206,7 +208,9 @@ function Sheet({
 					onChange={(projectId) => save({ projectId })}
 				/>
 				<ParentPicker issue={issue} onChange={(parentId) => save({ parentId })} />
+				<IdeasPicker has={issue.ideas} onChange={(ideaIds) => save({ ideaIds })} />
 			</div>
+			<Ideas ideas={issue.ideas} />
 			<Description issue={issue} />
 			<SubIssues
 				issue={issue}
@@ -218,6 +222,32 @@ function Sheet({
 			<Opened issue={issue} team={team} today={today} />
 			<Thread issue={issue.id} team={team} />
 		</div>
+	);
+}
+
+// The ideas it carries out, each a link opening it on Content's Ideas board, its peek open;
+// nothing for none.
+//
+//   💡 Why we hire slowly   💡 Our first 100 customers
+function Ideas({ ideas }: { ideas: Issue["ideas"] }) {
+	if (ideas.length === 0) return null;
+	return (
+		<ul aria-label="Ideas it carries out" className="flex flex-wrap gap-x-3 gap-y-1">
+			{ideas.map((idea) => (
+				<li key={idea.id}>
+					<button
+						type="button"
+						onClick={() => request({ kind: "idea", id: idea.id, page: "ideas" })}
+						className="flex max-w-72 cursor-pointer items-center gap-1.5 text-body-sm text-body hover:text-ink"
+					>
+						<Lightbulb aria-hidden="true" className="size-3.5 shrink-0" />
+						<span dir="auto" className="truncate">
+							{idea.title}
+						</span>
+					</button>
+				</li>
+			))}
+		</ul>
 	);
 }
 

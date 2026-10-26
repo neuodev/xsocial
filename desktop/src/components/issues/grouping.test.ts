@@ -17,6 +17,7 @@ function issue(number: number, status: IssueStatus): Issue {
 		labels: [],
 		parent: null,
 		project: null,
+		ideas: [],
 		subIssues: { done: 0, total: 0 },
 		createdBy: "jane",
 		startedAt: null,

@@ -6,6 +6,7 @@ import { api, attempt, type ContentTag, type Idea, type IdeaGroup } from "@/api"
 import { Unavailable } from "@/components/common/unavailable";
 import { AskAgent, ideaReference } from "@/components/content/ask";
 import { summary } from "@/components/content/board";
+import { IdeaIssues } from "@/components/content/issues";
 import { library } from "@/components/content/library";
 import { TagLabel, TagMenu } from "@/components/content/tags";
 import { useAutosave } from "@/hooks/autosave";
@@ -23,6 +24,9 @@ import { useFrame } from "@/hooks/frame";
 //   ┌──────────────────────────────────────────────────────────┐
 //   │ (Drafting ▾) (Hiring) 🏷       ➤ 🗑  (✎ Draft a post)  [×] │
 //   │                                                          │
+//   │ Issues                                       (+) (🔗)    │
+//   │ ◔ #42 Draft the hiring post               (j) jane       │
+//   │ ──────────────────────────────────────────────────────── │
 //   │ Why we hire slowly                                       │
 //   │ • one bad hire costs a year                              │
 //   └──────────────────────────────────────────────────────────┘
@@ -141,10 +145,18 @@ function asWritten(idea: Idea, written: string | null): Idea {
 	return { ...idea, body: written };
 }
 
+// The idea's issues, then its text: who is on it above what it says.
 function Body({ idea, written }: { idea: Loaded<Idea>; written: RefObject<string | null> }) {
 	if (idea.state === "loading") return <Loading />;
 	if (idea.state === "failed") return <Unavailable what="this idea" />;
-	return <Writer idea={idea.data} written={written} />;
+	return (
+		<>
+			<div className="mb-3 border-hairline border-b pb-2">
+				<IdeaIssues idea={idea.data} />
+			</div>
+			<Writer idea={idea.data} written={written} />
+		</>
+	);
 }
 
 // A text left empty is not saved (an idea keeps some words): the last one saved stays. What is

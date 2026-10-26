@@ -49,6 +49,9 @@ pub struct NewIssue {
     /// The project it belongs to (an id from list_projects); none when not given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
+    /// The ideas it carries out (ids from list_ideas), each once, at most 20.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub idea_ids: Vec<String>,
 }
 
 /// What changes of an issue: each part given replaces what it had, each left out stays; `null`
@@ -106,6 +109,9 @@ pub struct IssueChange {
     )]
     #[schemars(with = "Option<String>")]
     pub project_id: Option<Option<String>>,
+    /// All the ideas it carries out from now on (ids from list_ideas); `[]` unlinks them all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idea_ids: Option<Vec<String>>,
 }
 
 /// Which issues a page keeps: those that hold every one given.

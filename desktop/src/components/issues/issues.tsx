@@ -2,7 +2,7 @@ import { Button, Skeleton, useLatest } from "@xsocial/ui";
 import { Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { type AccountStanding, api, type IssueStatus, type Member } from "@/api";
+import type { AccountStanding, IssueStatus } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { BarActions } from "@/components/frame";
 import { Composer, type Seed } from "@/components/issues/composer";
@@ -11,8 +11,10 @@ import { EMPTY, IssueList } from "@/components/issues/list";
 import { IssuePeek } from "@/components/issues/peek";
 import type { Team } from "@/components/issues/people";
 import { Projects } from "@/components/issues/projects/list";
+import { signedOf, useTeam } from "@/components/issues/team";
 import type { TaskPage } from "@/components/navigation";
-import { type Loaded, useCommand } from "@/hooks/command";
+import type { Loaded } from "@/hooks/command";
+import { useShowing } from "@/showing";
 
 // The Tasks screen (docs/issues.md, §5.1): the org's issues, Linear-style, a page of them at a
 // time (sections.ts) as a list grouped by status (list.tsx), each opening in its side peek
@@ -30,9 +32,11 @@ import { type Loaded, useCommand } from "@/hooks/command";
 // here, the list waiting on it.
 export function Tasks({ page, account }: { page: TaskPage; account: AccountStanding }) {
 	const signed = signedOf(account);
-	const [team] = useTeam(signed);
+	const team = useTeam(account);
 	const [opened, setOpened] = useState<string | null>(null);
 	const [seed, setSeed] = useState<Seed | null>(null);
+	// An issue shown from elsewhere (an idea's issues, in Content) opens in its peek, on All issues.
+	useShowing("all", setOpened);
 	const me = signed === null ? null : signed.me;
 	// A new issue on this page: in a group's status (null for the page's own), under an issue (in
 	// its project), or in a project.
@@ -197,35 +201,6 @@ function Composing({
 }) {
 	if (team.state !== "ready") return null;
 	return <Composer seed={seed} team={team.data} today={today} onClose={onClose} />;
-}
-
-// Who is signed in, and the org they work in; null while signed out or out of reach.
-function signedOf(account: AccountStanding): { me: string; org: string | null } | null {
-	if (account.state !== "signed-in") return null;
-	return { me: account.user.id, org: account.org };
-}
-
-// The members and labels, and who is asking, reloaded as they change.
-function useTeam(signed: { me: string; org: string | null } | null): [Loaded<Team>] {
-	const org = signed === null ? null : signed.org;
-	const me = signed === null ? null : signed.me;
-	const [members] = useCommand(() => membersOf(org), keyOf(org));
-	const [labels] = useCommand(api.issueLabels);
-	if (members.state !== "ready") return [members];
-	if (labels.state !== "ready") return [labels];
-	return [{ state: "ready", data: { members: members.data, labels: labels.data, me } }];
-}
-
-// The org's members; none while there is no org to have them.
-async function membersOf(org: string | null): Promise<Member[]> {
-	if (org === null) return [];
-	return api.orgMembers(org);
-}
-
-// The members' load's key: the org, or "none".
-function keyOf(org: string | null): string {
-	if (org === null) return "none";
-	return org;
 }
 
 // Linear's C: a new issue, from anywhere on the screen but a field being typed in, a menu or a

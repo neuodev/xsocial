@@ -166,6 +166,7 @@ fn applies_every_migration_to_an_empty_database() {
         "issue_label_links",
         "issue_comments",
         "projects",
+        "issue_ideas",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -3013,6 +3014,40 @@ fn keeps_a_projects_issues_once_it_goes() {
         .unwrap();
     assert_eq!(project, None);
     assert_eq!(count(&db, "issues"), 1);
+}
+
+#[test]
+fn links_an_issue_to_its_own_orgs_ideas_once_until_either_goes() {
+    let db = with_an_issue();
+    db.execute_batch(
+        "INSERT INTO idea_groups (id, org_id, name, position, created_at, updated_at)
+         VALUES ('new', 'acme', 'New', 0, 1, 1), ('gnew', 'globex', 'New', 0, 1, 1);
+         INSERT INTO ideas (id, org_id, group_id, position, created_by, body, created_at,
+                            updated_at)
+         VALUES ('d', 'acme', 'new', 0, 'jane', 'Why we hire slowly', 1, 1),
+                ('e', 'acme', 'new', 1, 'jane', 'Our first customers', 1, 1),
+                ('g', 'globex', 'gnew', 0, 'jane', 'Theirs', 1, 1);",
+    )
+    .unwrap();
+    let link = |idea: &str| {
+        db.execute(
+            "INSERT INTO issue_ideas (org_id, issue_id, idea_id, created_at)
+             VALUES ('acme', 'a', ?1, 1)",
+            [idea],
+        )
+    };
+
+    assert!(link("d").is_ok());
+    assert!(link("d").is_err(), "once");
+    assert!(link("g").is_err(), "Globex's idea");
+    assert!(link("e").is_ok());
+
+    db.execute("DELETE FROM ideas WHERE id = 'd'", []).unwrap();
+    assert_eq!(count(&db, "issue_ideas"), 1, "the idea's link goes");
+    assert_eq!(count(&db, "issues"), 1, "the issue stays");
+    db.execute("DELETE FROM issues WHERE id = 'a'", []).unwrap();
+    assert_eq!(count(&db, "issue_ideas"), 0);
+    assert_eq!(count(&db, "ideas"), 2, "the ideas stay");
 }
 
 #[test]

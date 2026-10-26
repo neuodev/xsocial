@@ -22,6 +22,7 @@ function idea(id: string, groupId = "g"): Idea {
 		createdBy: "u",
 		tags: [],
 		refIds: [],
+		issues: [],
 		createdAt: 0,
 		updatedAt: 0,
 	};

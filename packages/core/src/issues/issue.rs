@@ -20,6 +20,28 @@ pub struct Brief {
     pub status: Status,
 }
 
+/// An idea an issue carries out, named in its answer: its id and its title, the first line of its
+/// text (headings' and lists' marks taken off, at most 120 characters). In JSON:
+/// `{ "id": "…", "title": "Why we hire slowly" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct IdeaLink {
+    pub id: String,
+    pub title: String,
+}
+
+/// An issue named in an idea's answer, which carries the idea out: enough to show who is on it
+/// and how far. In JSON: `{ "id": "…", "number": 42, "title": "Draft the hiring post",
+/// "status": "in-progress", "assigneeId": "<user>" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkedIssue {
+    pub id: String,
+    pub number: i64,
+    pub title: String,
+    pub status: Status,
+    pub assignee_id: Option<String>,
+}
+
 /// How far an issue's sub-issues are: how many are done, of all but the canceled, which no
 /// longer count. `{ "done": 1, "total": 3 }` shows as "1/3"; `{ 0, 0 }` for none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
@@ -37,6 +59,7 @@ pub struct Progress {
 ///   "parent": { "id": "…", "number": 12, "title": "Launch the hiring series",
 ///               "status": "in-progress" },
 ///   "project": { "id": "…", "name": "Hiring series", "status": "in-progress" },
+///   "ideas": [{ "id": "…", "title": "Why we hire slowly" }],
 ///   "subIssues": { "done": 1, "total": 3 },
 ///   "createdBy": "<user>", "startedAt": 1792000000000, "completedAt": null,
 ///   "createdAt": 1792000000000, "updatedAt": 1792000000000 }
@@ -63,6 +86,8 @@ pub struct Issue {
     pub parent: Option<Brief>,
     /// The project it belongs to; none when it belongs to none.
     pub project: Option<ProjectBrief>,
+    /// The ideas it carries out, oldest linked first.
+    pub ideas: Vec<IdeaLink>,
     /// How far its own sub-issues are.
     pub sub_issues: Progress,
     /// The member who made it.
@@ -114,6 +139,10 @@ mod tests {
                 name: "Hiring series".to_string(),
                 status: super::super::project::ProjectStatus::InProgress,
             }),
+            ideas: vec![IdeaLink {
+                id: "d".to_string(),
+                title: "Why we hire slowly".to_string(),
+            }],
             sub_issues: Progress { done: 1, total: 3 },
             created_by: "u".to_string(),
             started_at: Some(2),

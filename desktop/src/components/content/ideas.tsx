@@ -33,6 +33,7 @@ import {
 import { IdeaGhost } from "@/components/content/idea";
 import { IdeaPeek } from "@/components/content/peek";
 import { BarActions } from "@/components/frame";
+import { loadedTeam, TeamContext, useOwnTeam } from "@/components/issues/team";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useSettled } from "@/hooks/settled";
 import { useShowing } from "@/showing";
@@ -69,13 +70,15 @@ export function Ideas() {
 	const [adding, setAdding] = useState<string | null>(null);
 	// A post being drafted from an idea, on its page in the board's place.
 	const [drafting, setDrafting] = useState<Opening | null>(null);
+	// The org's members, for who is on each idea's issues (components/content/issues.tsx).
+	const team = loadedTeam(useOwnTeam());
 	const known = loadedTags(tags);
 	const filter: Kept = { tag, search: wordsOf(search) };
 	if (drafting !== null) {
 		return <Composer key={drafting.key} opening={drafting} onBack={() => setDrafting(null)} />;
 	}
 	return (
-		<>
+		<TeamContext.Provider value={team}>
 			<BarActions>
 				<SearchBox text={typed} onChange={setTyped} />
 				<TagFilter tags={known} tag={tag} onTag={setTag} />
@@ -96,7 +99,7 @@ export function Ideas() {
 				onAdding={setAdding}
 				onDraft={(idea) => setDrafting(openNew(seedOfIdea(idea)))}
 			/>
-		</>
+		</TeamContext.Provider>
 	);
 }
 

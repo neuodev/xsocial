@@ -90,6 +90,7 @@ function Form({
 		description: null,
 		dueOn: null,
 		labelIds: [],
+		ideaIds: [],
 		...seed,
 	});
 	const [more, setMore] = useState(false);
