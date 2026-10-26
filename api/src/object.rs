@@ -201,8 +201,12 @@ impl Org {
         let environment = self.environment()?;
         let now = now();
         let storage = self.state.storage();
-        let publish = environment.publisher().next_wake(org, now).await?;
-        let lease = environment.db.runs().lease_until(org).await?;
+        // Both read at once.
+        let (publish, lease) = futures_util::future::try_join(
+            environment.publisher().next_wake(org, now),
+            environment.db.runs().lease_until(org),
+        )
+        .await?;
         let Some(wake) = soonest(publish, lease) else {
             return storage.delete_alarm().await;
         };
