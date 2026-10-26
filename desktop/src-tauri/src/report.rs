@@ -175,6 +175,7 @@ mod tests {
             planned: planned.map(|tiers| i64::from(tiers.total())),
             planned_tiers: planned,
             started_at: 0,
+            heard_at: Some(0),
             finished_at: Some(1),
         }
     }

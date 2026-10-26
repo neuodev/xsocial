@@ -299,6 +299,7 @@ pub fn run() {
             commands::run_details,
             commands::run_checks,
             commands::run_now,
+            commands::end_run,
             commands::check_for_update,
             commands::install_update,
             commands::set_apify_token,

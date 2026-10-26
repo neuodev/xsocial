@@ -36,6 +36,10 @@ pub struct Run {
     pub planned: Option<i64>,
     pub planned_tiers: Option<Tiers>,
     pub started_at: i64,
+    /// When its desktop was last heard from: its start, a report or a hold (every minute while
+    /// it runs). A run under way not heard from for minutes is stuck on a computer that slept or
+    /// quit, and ends with its lease.
+    pub heard_at: i64,
     pub finished_at: Option<i64>,
 }
 
@@ -71,6 +75,7 @@ struct Row {
     planned: Option<i64>,
     planned_tiers: Option<String>,
     started_at: i64,
+    heard_at: i64,
     finished_at: Option<i64>,
 }
 
@@ -90,14 +95,17 @@ impl Row {
             planned: self.planned,
             planned_tiers,
             started_at: self.started_at,
+            heard_at: self.heard_at,
             finished_at: self.finished_at,
         })
     }
 }
 
+// `heard_at` is set on every run (migration 0043 filled those before it); its start stands in,
+// should one have none.
 const RUN: &str = "id, started_by AS startedBy, trigger, slot, status, planned,
                    planned_tiers AS plannedTiers, started_at AS startedAt,
-                   finished_at AS finishedAt";
+                   coalesce(heard_at, started_at) AS heardAt, finished_at AS finishedAt";
 
 /// A run's status from its scrapes, as an SQL expression on the `runs` row an `UPDATE` ends: as
 /// the desktop's monitor::outcome does from its checks. Its scrapes still running are failed

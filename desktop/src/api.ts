@@ -313,6 +313,9 @@ export const RunSchema = z.strictObject({
 	// Those leads by tier, adding up to `planned`; null for the runs before runs recorded it.
 	plannedTiers: TiersSchema.nullable(),
 	startedAt: z.int(),
+	// When its desktop was last heard from: its start, a report, or the hold it sends every
+	// minute while it runs. Null from an API before 1.4.0.
+	heardAt: z.int().nullable(),
 	finishedAt: z.int().nullable(),
 });
 
@@ -2030,6 +2033,9 @@ export const api = {
 	runChecks: (runId: string, from: string | null) =>
 		call(CheckPageSchema, "run_checks", { runId, from }),
 	runNow: () => call(z.null(), "run_now"),
+	// Ends a run now, wherever it runs: one stuck on a computer that slept or quit. Refused for
+	// another member's unless an admin, or one ended already.
+	endRun: (runId: string) => call(RunSchema, "end_run", { runId }),
 	checkForUpdate: () => call(UpdateSchema, "check_for_update"),
 	// Never resolves when it succeeds: the app restarts into the new version.
 	installUpdate: () => call(z.null(), "install_update"),

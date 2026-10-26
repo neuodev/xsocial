@@ -39,6 +39,7 @@ use crate::Call;
 use crate::http::{self, Refusal};
 use crate::models::activities::{Counts, NewActivity};
 use crate::models::leads::Seen;
+use crate::models::members::Role;
 use crate::models::proposals::Opening;
 use crate::models::runs::{NewRun, Run, Tiers};
 use crate::models::scrapes::{NewScrape, Scrape};
@@ -275,8 +276,11 @@ pub async fn hold(
     Ok(http::json(200, &run)?)
 }
 
-/// `POST /v1/orgs/<org>/runs/<id>/finish`: ends the user's run; its scrapes still running fail,
-/// and its status comes from its scrapes (models/runs.rs, `finish`). A 409 when it ended already.
+/// `POST /v1/orgs/<org>/runs/<id>/finish`: ends a run; its scrapes still running fail, and its
+/// status comes from its scrapes (models/runs.rs, `finish`). Its desktop ends it as its checks
+/// are done; its member or an admin may end it by hand (Runs, "End run"), one stuck on a computer
+/// that quit, whose desktop then finds it ended and stops. A 403 for another member's run to a
+/// member, a 409 when it ended already.
 pub async fn finish(
     org: &str,
     id: &str,
@@ -284,7 +288,19 @@ pub async fn finish(
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
-    let run = own_run(call, &entered, org, id).await?;
+    end_expired(call, org).await?;
+    let run = call
+        .db
+        .runs()
+        .get(org, id)
+        .await?
+        .ok_or_else(Refusal::not_found)?;
+    if run.started_by != entered.user && entered.role != Role::Admin {
+        return Err(Refusal::new(
+            403,
+            "This run is another member's: they or an admin can end it.",
+        ));
+    }
     if run.status != Status::Running {
         return Err(Refusal::new(409, "This run has ended already."));
     }

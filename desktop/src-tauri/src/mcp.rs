@@ -54,6 +54,7 @@ use crate::models::messages::{AttachmentRef, Message};
 use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Status as ProposalStatus, Suggestion};
 use crate::models::responses::Response;
+use crate::models::runs::Run;
 use crate::models::schedules::Status as ScheduleStatus;
 use crate::models::settings::{Effort, ImportanceLevels, Model};
 use crate::models::tags::Tag;
@@ -1503,6 +1504,17 @@ impl Server {
     async fn run_now(&self) -> Result<Json<Done>, String> {
         self.state.run_now().await.map_err(message)?;
         Ok(done("The run started. get_status shows its progress."))
+    }
+
+    #[tool(
+        description = "Ends a run now, wherever it runs, and returns it as it ended: for one stuck `running` (get_status: its `heardAt` minutes ago, its computer asleep or quit), which keeps the org from starting another. Its checks so far stay; those under way fail. Only when the user asks. Refused for another member's run unless the user is an admin, or for one ended already."
+    )]
+    async fn end_run(&self, Parameters(args): Parameters<RunArgs>) -> Result<Json<Run>, String> {
+        self.state
+            .end_run(&args.run_id)
+            .await
+            .map(Json)
+            .map_err(message)
     }
 
     #[tool(
@@ -3267,6 +3279,7 @@ mod tests {
             "get_run",
             "list_run_checks",
             "run_now",
+            "end_run",
             "check_for_update",
             "get_logs",
             "install_update",

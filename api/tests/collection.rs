@@ -364,14 +364,26 @@ fn holds_a_run_only_while_it_is_under_way(test: &Test) {
 
     assert_eq!(held.status, StatusCode::OK, "{held:?}");
     assert_eq!(held.body["status"], "running");
+    assert!(
+        held.body["heardAt"].as_i64() >= held.body["startedAt"].as_i64(),
+        "{held:?}"
+    );
     assert_eq!(late.status, StatusCode::CONFLICT, "{late:?}");
 }
 
+// Only its member's desktop reports into a run; another member may only look at it, while an
+// admin may also end it, as one stuck on a computer that quit.
 fn keeps_a_run_to_the_member_who_started_it(test: &Test) {
-    let (jane, omar) = (test.person("jane"), test.person("omar"));
+    let (jane, omar, lina) = (
+        test.person("jane"),
+        test.person("omar"),
+        test.person("lina"),
+    );
     let org = test.by(&jane).org("Acme");
-    let code = test.by(&jane).invite(&org, &test.email("omar"), "admin");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
     test.by(&omar).join(&code);
+    let code = test.by(&jane).invite(&org, &test.email("lina"), "admin");
+    test.by(&lina).join(&code);
     let lead = test.by(&jane).lead(&org);
     let run = test.by(&jane).run(&org, json!({}));
     let scrape = test.by(&jane).scrape(&org, &run, &lead, "posts");
@@ -398,6 +410,16 @@ fn keeps_a_run_to_the_member_who_started_it(test: &Test) {
     }
     let seen = test.by(&omar).get(&format!("/v1/orgs/{org}/runs/{run}"));
     assert_eq!(seen.status, StatusCode::OK, "any member sees it");
+
+    let ended = test
+        .by(&lina)
+        .post(&format!("/v1/orgs/{org}/runs/{run}/finish"), json!({}));
+    assert_eq!(ended.status, StatusCode::OK, "an admin ends it: {ended:?}");
+    assert_eq!(ended.body["status"], "failed", "its one scrape cut off");
+    let held = test
+        .by(&jane)
+        .post(&format!("/v1/orgs/{org}/runs/{run}/lease"), json!({}));
+    assert_eq!(held.status, StatusCode::CONFLICT, "its desktop stops");
 }
 
 fn refuses_what_a_scrape_cant_report(test: &Test) {

@@ -260,6 +260,7 @@ mod tests {
             planned: Some(i64::from(plan.total())),
             planned_tiers: Some(plan),
             started_at: at,
+            heard_at: Some(at),
             finished_at: Some(at + 1),
         }
     }

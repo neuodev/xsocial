@@ -1384,6 +1384,21 @@ impl AppState {
         Ok(())
     }
 
+    /// Ends the run `id` now, wherever it runs: one stuck on a computer that slept or quit, so
+    /// the org can run again. Its checks so far stay; those still under way fail, and the desktop
+    /// running it, if any, finds it ended and stops. Returns it as it ended. Refused, with why,
+    /// for another member's run unless the user is an admin, or one ended already.
+    pub async fn end_run(&self, id: &str) -> Result<Run, Error> {
+        let ended = self
+            .account
+            .remote()?
+            .finish_run(id)
+            .await?
+            .map_err(Error)?;
+        (self.notify)(&[Topic::Runs]);
+        Ok(ended)
+    }
+
     /// How engagement went over the last `days` days (today included, the last): for each local
     /// day, the activities collected and what became of their proposals so far
     /// (src/analytics.rs); and the list of leads over the same days: how much of it was active,
@@ -3309,6 +3324,25 @@ pub mod tests {
             app.run_now().await.unwrap_err().0,
             "add your Apify API token in Settings first"
         );
+    }
+
+    // A run stuck under way (its computer quit) is ended by hand, telling the window; once.
+    #[tokio::test]
+    async fn ends_a_run_by_hand() {
+        let (app, refreshes) = cloud_app().await;
+        let remote = app.account.remote().unwrap();
+        let run = remote
+            .start_run(None, &crate::priority::Tiers::default())
+            .await
+            .unwrap()
+            .unwrap();
+
+        let ended = app.end_run(&run.id).await.unwrap();
+
+        assert_eq!(ended.status, RunStatus::Succeeded, "no check failed");
+        assert!(ended.heard_at.is_some());
+        assert_eq!(*refreshes.lock().unwrap(), 1, "the window is told");
+        assert!(app.end_run(&run.id).await.is_err(), "ended already");
     }
 
     #[tokio::test]

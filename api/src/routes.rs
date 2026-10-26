@@ -53,7 +53,7 @@
 //! POST   /v1/orgs/<org>/runs                  start a run, on one's desktop
 //! GET    /v1/orgs/<org>/runs/candidates       the leads, as a run plans them
 //! GET    /v1/orgs/<org>/runs/<id>             one run
-//! POST   /v1/orgs/<org>/runs/<id>/finish      end it                             (its member)
+//! POST   /v1/orgs/<org>/runs/<id>/finish      end it                      (its member, an admin)
 //! POST   /v1/orgs/<org>/runs/<id>/lease       hold it, still at it (every minute) (its member)
 //! GET    /v1/orgs/<org>/runs/<id>/scrapes     a page of its scrapes
 //! POST   /v1/orgs/<org>/runs/<id>/scrapes     start one                          (its member)

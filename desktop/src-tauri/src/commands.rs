@@ -46,6 +46,7 @@ use crate::models::links::Link;
 use crate::models::messages::{AttachmentRef, Message};
 use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Status as ProposalStatus};
+use crate::models::runs::Run;
 // Publora's LinkedIn connection, renamed apart from MCP's `Connection` above.
 use crate::analytics::costs::Costs;
 use crate::coverage::BudgetCoverage;
@@ -434,6 +435,11 @@ pub async fn run_checks(
 #[tauri::command]
 pub async fn run_now(state: State<'_, Arc<AppState>>) -> Result<()> {
     state.run_now().await
+}
+
+#[tauri::command]
+pub async fn end_run(state: State<'_, Arc<AppState>>, run_id: String) -> Result<Run> {
+    state.end_run(&run_id).await
 }
 
 #[tauri::command]
