@@ -25,8 +25,9 @@ import { fromAgent } from "@/layer";
 // agent, floating above it, stays reachable while it is open (layer.ts): its scrim still covers
 // the window, a press on it still closes it, but the focus is not held inside it.
 //
-// `size` is `large` (64rem, the default) for something to read, such as a transcript, and `small`
-// (28rem) for a short form, such as joining an org.
+// `size` is `large` (64rem, the default) for something to read, such as a transcript; `medium`
+// (40rem) for a form with a row of properties, such as a new issue; and `small` (28rem) for a
+// short form, such as joining an org.
 //
 // `layer` is where it opens from (layer.ts): `window` (the default), under the agent, which
 // floats above it; `agent`, opened from the agent itself (a chat's raw messages), so over it,
@@ -44,7 +45,7 @@ export function Dialog({
 	onOpenChange: (open: boolean) => void;
 	title: string;
 	description?: string;
-	size?: "small" | "large";
+	size?: "small" | "medium" | "large";
 	layer?: "window" | "agent";
 	children: ReactNode;
 }) {
@@ -87,7 +88,7 @@ const scrim = cva("fixed inset-0 bg-scrim backdrop-blur-sm", {
 });
 
 const card = cva(
-	"fixed top-1/2 left-1/2 flex max-h-[85vh] w-[min(64rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-md border border-hairline bg-canvas-elevated p-5 shadow-whisper data-[size=small]:w-[min(28rem,calc(100vw-2rem))]",
+	"fixed top-1/2 left-1/2 flex max-h-[85vh] w-[min(64rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-md border border-hairline bg-canvas-elevated p-5 shadow-whisper data-[size=medium]:w-[min(40rem,calc(100vw-2rem))] data-[size=small]:w-[min(28rem,calc(100vw-2rem))]",
 	{ variants: { layer: { window: "z-50", agent: "z-[65]" } } },
 );
 

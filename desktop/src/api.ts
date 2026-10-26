@@ -648,6 +648,93 @@ export type IdeaFilter = { group: string | null; tag: string | null; search: str
 // What changes of an idea: each part given replaces what it had.
 export type IdeaChange = { body?: string; tagIds?: string[]; refIds?: string[] };
 
+// Where an issue stands, in the lists' order, the backlog first and the closed last
+// (`Status` in packages/core/src/issues/status.rs).
+export const ISSUE_STATUSES = [
+	"backlog",
+	"todo",
+	"in-progress",
+	"in-review",
+	"done",
+	"canceled",
+] as const;
+export type IssueStatus = (typeof ISSUE_STATUSES)[number];
+
+// How urgent an issue is, in the lists' order, most urgent first and the unrated last
+// (`Priority` in packages/core/src/issues/priority.rs).
+export const ISSUE_PRIORITIES = ["urgent", "high", "medium", "low", "none"] as const;
+export type IssuePriority = (typeof ISSUE_PRIORITIES)[number];
+
+// One of the org's issue labels ("Bug", "Design"), apart from the leads' tags and the content
+// tags (`IssueLabel` in packages/core/src/issues/label.rs).
+const IssueLabelSchema = z.strictObject({
+	id: z.string(),
+	name: z.string(),
+	createdAt: z.number(),
+});
+
+export type IssueLabel = z.infer<typeof IssueLabelSchema>;
+
+// An issue (`Issue` in packages/core/src/issues/issue.rs): its number in the org (#42), its
+// title and description (markdown), where it stands, how urgent it is, who has it (a user id),
+// when it is due (a day, "2026-11-02"), its labels, and when it started and completed.
+const IssueSchema = z.strictObject({
+	id: z.string(),
+	number: z.int(),
+	title: z.string(),
+	description: z.string().nullable(),
+	status: z.enum(ISSUE_STATUSES),
+	priority: z.enum(ISSUE_PRIORITIES),
+	assigneeId: z.string().nullable(),
+	dueOn: z.string().nullable(),
+	labels: z.array(IssueLabelSchema),
+	createdBy: z.string(),
+	startedAt: z.number().nullable(),
+	completedAt: z.number().nullable(),
+	createdAt: z.number(),
+	updatedAt: z.number(),
+});
+
+export type Issue = z.infer<typeof IssueSchema>;
+
+const IssuePageSchema = z.strictObject({
+	issues: z.array(IssueSchema),
+	next: z.string().nullable(),
+});
+
+// Which issues a page keeps (`IssueFilter` in src-tauri/src/remote/issues.rs): of these statuses
+// (any when empty), whose ("me", "none", a user id; anyone's for null).
+export type IssueFilter = {
+	statuses: IssueStatus[];
+	priorities: IssuePriority[];
+	assignee: string | null;
+	label: string | null;
+	search: string | null;
+};
+
+// An issue to add: the backlog and no priority unless given others.
+export type NewIssue = {
+	title: string;
+	description: string | null;
+	status: IssueStatus;
+	priority: IssuePriority;
+	assigneeId: string | null;
+	dueOn: string | null;
+	labelIds: string[];
+};
+
+// What changes of an issue: each part given replaces what it had; null takes off a description,
+// an assignee or a due day.
+export type IssueChange = {
+	title?: string;
+	description?: string | null;
+	status?: IssueStatus;
+	priority?: IssuePriority;
+	assigneeId?: string | null;
+	dueOn?: string | null;
+	labelIds?: string[];
+};
+
 // What an asset is for (`Purpose` in packages/core/src/assets.rs): the org's own, to post; its
 // brand, to follow; or someone else's, to learn from, never posted.
 export const PURPOSES = ["content", "design-system", "reference"] as const;
@@ -1589,6 +1676,23 @@ export const api = {
 	renameContentTag: (tag: { id: string; name: string }) =>
 		call(ContentTagSchema, "rename_content_tag", tag),
 	removeContentTag: (id: string) => call(z.boolean(), "remove_content_tag", { id }),
+	// A page of issues in the lists' order (by status, then priority, then newest), for
+	// `usePages`.
+	issues: async (filter: IssueFilter, from: string | null) => {
+		const page = await call(IssuePageSchema, "issues", { filter, from });
+		return { items: page.issues, next: page.next, total: null };
+	},
+	// One issue, by its id or its number ("42").
+	issue: (key: string) => call(IssueSchema, "issue", { key }),
+	addIssue: (issue: NewIssue) => call(IssueSchema, "add_issue", { issue }),
+	updateIssue: (update: { key: string; change: IssueChange }) =>
+		call(IssueSchema, "update_issue", update),
+	removeIssue: (key: string) => call(z.boolean(), "remove_issue", { key }),
+	issueLabels: () => call(z.array(IssueLabelSchema), "issue_labels"),
+	addIssueLabel: (name: string) => call(IssueLabelSchema, "add_issue_label", { name }),
+	renameIssueLabel: (label: { id: string; name: string }) =>
+		call(IssueLabelSchema, "rename_issue_label", label),
+	removeIssueLabel: (id: string) => call(z.boolean(), "remove_issue_label", { id }),
 	// The org's strategy and the member's own (docs/strategy.md), each as last saved; saved whole
 	// from the form (the org's by its admins only), a save of one unchanged keeping no version.
 	strategy: () => call(VersionedStrategySchema, "strategy"),

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { SECTIONS as CONTENT_PAGES } from "@/components/content/sections";
+import { SECTIONS as TASK_PAGES } from "@/components/issues/sections";
 import { SECTIONS as SETTINGS_PAGES } from "@/components/settings/sections";
 
 // The sidebar's screens, the agent's first.
@@ -10,6 +11,7 @@ export const TABS = [
 	"schedules",
 	"leads",
 	"content",
+	"tasks",
 	"runs",
 	"analytics",
 	"settings",
@@ -22,6 +24,7 @@ export const TAB_LABELS: Record<Tab, string> = {
 	schedules: "Schedules",
 	leads: "Leads",
 	content: "Content",
+	tasks: "Tasks",
 	runs: "Runs",
 	analytics: "Analytics",
 	settings: "Settings",
@@ -40,6 +43,11 @@ export const TAB_LABELS: Record<Tab, string> = {
 //       Refs
 //       Channels
 //       Strategy
+//   ▢ Tasks                         Tasks › Backlog
+//       My issues
+//       Active
+//       Backlog
+//       All issues
 //
 // The other screens (Agent, Leads, Runs, Analytics) are one page each. A screen pressed in the sidebar
 // opens on its first page (Activity on To review); the screen and page open are remembered, so
@@ -47,11 +55,12 @@ export const TAB_LABELS: Record<Tab, string> = {
 
 export const ACTIVITY_PAGES = ["review", "writing", "feed"] as const;
 export const SCHEDULE_PAGES = ["queue", "published", "failed"] as const;
-export { CONTENT_PAGES, SETTINGS_PAGES };
+export { CONTENT_PAGES, SETTINGS_PAGES, TASK_PAGES };
 
 export type ActivityPage = (typeof ACTIVITY_PAGES)[number];
 export type SchedulePage = (typeof SCHEDULE_PAGES)[number];
 export type ContentPage = (typeof CONTENT_PAGES)[number];
+export type TaskPage = (typeof TASK_PAGES)[number];
 export type SettingsPage = (typeof SETTINGS_PAGES)[number];
 
 // The page open in each screen made of pages.
@@ -59,6 +68,7 @@ export type Pages = {
 	activity: ActivityPage;
 	schedules: SchedulePage;
 	content: ContentPage;
+	tasks: TaskPage;
 	settings: SettingsPage;
 };
 
@@ -70,13 +80,17 @@ export const FIRST_PAGES: Pages = {
 	activity: "review",
 	schedules: "queue",
 	content: "ideas",
+	tasks: "mine",
 	settings: "account",
 };
 
+// The pages remembered from before Tasks came (`tasks` missing) still read, opening Tasks on its
+// first page: a window updated keeps the screen and pages it had open.
 export const PagesSchema: z.ZodType<Pages> = z.strictObject({
 	activity: z.enum(ACTIVITY_PAGES),
 	schedules: z.enum(SCHEDULE_PAGES),
 	content: z.enum(CONTENT_PAGES),
+	tasks: z.enum(TASK_PAGES).default(FIRST_PAGES.tasks),
 	settings: z.enum(SETTINGS_PAGES),
 });
 
@@ -103,6 +117,12 @@ export const PAGE_LABELS: { [S in Paged]: { page: Pages[S]; label: string }[] } 
 		{ page: "refs", label: "Refs" },
 		{ page: "channels", label: "Channels" },
 		{ page: "strategy", label: "Strategy" },
+	],
+	tasks: [
+		{ page: "mine", label: "My issues" },
+		{ page: "active", label: "Active" },
+		{ page: "backlog", label: "Backlog" },
+		{ page: "all", label: "All issues" },
 	],
 	settings: [
 		{ page: "account", label: "Account" },

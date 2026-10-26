@@ -7,13 +7,18 @@ import {
 	ChartNoAxesColumn,
 	CircleAlert,
 	CircleCheck,
+	CircleDashed,
+	CircleDot,
+	CircleUserRound,
 	Clock,
 	Compass,
 	FilePen,
 	GraduationCap,
 	History,
 	Inbox,
+	Layers,
 	Lightbulb,
+	ListChecks,
 	ListOrdered,
 	ListTodo,
 	type LucideIcon,
@@ -54,6 +59,7 @@ import {
 	TAB_LABELS,
 	TABS,
 	type Tab,
+	type TaskPage,
 } from "@/components/navigation";
 import { OrgSwitcher } from "@/components/org/switcher";
 import type { Loaded } from "@/hooks/command";
@@ -70,6 +76,7 @@ const TAB_ICONS: Record<Exclude<Tab, "agent">, LucideIcon> = {
 	schedules: CalendarClock,
 	leads: Users,
 	content: SquarePen,
+	tasks: ListChecks,
 	runs: History,
 	analytics: ChartNoAxesColumn,
 	settings: Settings,
@@ -91,6 +98,7 @@ const TAB_ICONS: Record<Exclude<Tab, "agent">, LucideIcon> = {
 //   ▢ Schedules       1
 //   ▢ Leads          12
 //   ▢ Content
+//   ▢ Tasks
 //   ▢ Runs
 //   ▢ Analytics
 //   ▢ Settings
@@ -239,7 +247,10 @@ function RowLabel({ label }: { label: string }) {
 type PageGlyph = ComponentType<{ className?: string }>;
 
 // The icon of each page, beside its name under its screen.
-const PAGE_ICONS: Record<ActivityPage | SchedulePage | ContentPage | SettingsPage, PageGlyph> = {
+const PAGE_ICONS: Record<
+	ActivityPage | SchedulePage | ContentPage | TaskPage | SettingsPage,
+	PageGlyph
+> = {
 	review: ListTodo,
 	writing: PenLine,
 	feed: Rss,
@@ -253,6 +264,10 @@ const PAGE_ICONS: Record<ActivityPage | SchedulePage | ContentPage | SettingsPag
 	refs: Bookmark,
 	channels: RadioTower,
 	strategy: Compass,
+	mine: CircleUserRound,
+	active: CircleDot,
+	backlog: CircleDashed,
+	all: Layers,
 	account: UserRound,
 	org: Building2,
 	collection: Radar,

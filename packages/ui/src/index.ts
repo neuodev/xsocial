@@ -85,6 +85,7 @@ export { SidePeek } from "@/peek";
 export { Pill } from "@/pill";
 export { Popover } from "@/popover";
 export { countsLine, PostCard, type ShownPost } from "@/post";
+export { type Choice, Property, type PropertyLook, PropertySet } from "@/property";
 export { REACTION_LOOKS, ReactionPicker } from "@/reaction";
 export { type Option, Select } from "@/select";
 export { Sentinel } from "@/sentinel";
