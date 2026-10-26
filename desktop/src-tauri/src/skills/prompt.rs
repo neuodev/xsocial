@@ -57,6 +57,20 @@ impl Offered {
         }
     }
 
+    /// The same skills and `bundled`, one the app brings (skills/bundled.rs), after them; not
+    /// when the org has one of its name, its own choice over the app's.
+    ///
+    /// | org's skills          | bundled  | offered                  |
+    /// | --------------------- | -------- | ------------------------ |
+    /// | brand-carousel        | github   | brand-carousel, github   |
+    /// | github (the org's)    | github   | github (the org's)       |
+    pub fn with_bundled(mut self, bundled: Line) -> Self {
+        if !self.lines.iter().any(|line| line.name == bundled.name) {
+            self.lines.push(bundled);
+        }
+        self
+    }
+
     /// The same skills, their scripts run in the sandbox, writing in `scratch`.
     pub fn running(self, scratch: PathBuf) -> Self {
         Self {
@@ -192,6 +206,34 @@ mod tests {
         assert!(text.contains("`cd /app/scratch/c1 && python3"));
         assert!(!text.contains("You can't run programs"));
         assert!(text.contains("(/app/skills/brand-carousel/SKILL.md, with scripts)"));
+    }
+
+    #[test]
+    fn offers_a_bundled_skill_unless_the_org_has_its_own_of_its_name() {
+        let line = |name: &str, manifest: &str| Line {
+            name: name.to_string(),
+            description: "Reads GitHub.".to_string(),
+            manifest: PathBuf::from(manifest),
+            scripts: false,
+        };
+        let bundled = line("github", "/app/skills/.bundled/github/SKILL.md");
+
+        let names = |offered: &Offered| -> Vec<String> {
+            offered.lines.iter().map(|line| line.name.clone()).collect()
+        };
+        let with = offered(false).with_bundled(bundled.clone());
+        assert_eq!(names(&with), ["brand-carousel", "github"]);
+
+        let own = Offered {
+            lines: vec![line("github", "/app/skills/github/SKILL.md")],
+            ..offered(false)
+        }
+        .with_bundled(bundled);
+        assert_eq!(own.lines.len(), 1);
+        assert_eq!(
+            own.lines[0].manifest,
+            PathBuf::from("/app/skills/github/SKILL.md")
+        );
     }
 
     #[test]

@@ -26,10 +26,11 @@ section! {
         body: "
             The org's product is made in these GitHub repositories: the source of truth on what
             it does, what shipped and what is planned. When the user asks about the product
-            (what shipped last week, how a feature works, what to post about), look it up with
-            query_github rather than guessing or asking them, following what a repository's
-            context says (list_repositories gives it whole), and the github skill's recipes
-            when it is there. Say what you read (the pull requests, the release), linking to it.
+            (what shipped last week, how a feature works, what to post about), read the github
+            skill (under Skills) first, then look it up with query_github as it says rather
+            than guessing or asking them, following what a repository's context says
+            (list_repositories gives it whole). Say what you read (the pull requests, the
+            release), linking to it.
             GitHub is only read: you can't change anything there.
 
             {repositories}

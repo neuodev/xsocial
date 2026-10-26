@@ -11,9 +11,11 @@
 //! - [`github`]: a folder of a public GitHub repository, fetched;
 //! - [`mirror`]: the org's skills turned on, unpacked on this desktop for Claude Code to read;
 //! - [`prompt`]: what the prompts say of them, and how to use one;
-//! - [`sandbox`]: where the agent runs a skill's scripts, fenced in, and whether it can here.
+//! - [`sandbox`]: where the agent runs a skill's scripts, fenced in, and whether it can here;
+//! - [`bundled`]: the skills the app brings itself, beside the org's (`github`).
 
 pub mod archive;
+pub mod bundled;
 pub mod folder;
 pub mod frontmatter;
 pub mod github;
