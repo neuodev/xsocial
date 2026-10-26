@@ -1,6 +1,8 @@
 //! The people an org monitors, one per LinkedIn profile, each owned by a member (docs/cloud.md,
 //! §2). Never deleted: removing one sets `removed_at`, and adding it again brings it back with its
-//! history. See migrations/0002_leads.sql.
+//! history. Archiving one sets `archived_at`: off the list and out of runs, listed apart until
+//! unarchived; adding it again keeps it archived. See migrations/0002_leads.sql and
+//! 0034_archive.sql.
 
 use serde::{Deserialize, Serialize};
 use worker::{D1PreparedStatement, D1Type};
@@ -117,6 +119,8 @@ pub struct Lead {
     pub location: Option<String>,
     pub created_at: i64,
     pub removed_at: Option<i64>,
+    /// When its owner put it aside: off the list, out of runs and the review; `None` while on it.
+    pub archived_at: Option<i64>,
 }
 
 /// What the page a lead was added from shows of them: its canonical profile, and the rest each
@@ -142,7 +146,7 @@ pub struct Page {
 /// The columns of a [`Lead`], as its fields are named.
 const LEAD: &str = "id, owner_id AS ownerId, linkedin_url AS linkedinUrl, name,
                     picture_url AS pictureUrl, headline, location, created_at AS createdAt,
-                    removed_at AS removedAt";
+                    removed_at AS removedAt, archived_at AS archivedAt";
 
 /// The most words a search matches on, so its statement stays within D1's 100 bound values.
 pub const MAX_WORDS: usize = 20;
@@ -153,13 +157,15 @@ struct Count {
 }
 
 impl Leads<'_> {
-    /// Every one of `org`'s leads on the list, oldest first: what the desktop searches, ranks
-    /// and counts itself (its search.rs and priority.rs), in one read rather than page by page.
+    /// Every one of `org`'s leads on the list, oldest first, none archived: what the desktop
+    /// searches, ranks and counts itself (its search.rs and priority.rs), in one read rather than
+    /// page by page.
     pub async fn all(&self, org: &str) -> worker::Result<Vec<Lead>> {
         self.db
             .statement(
                 &format!(
-                    "SELECT {LEAD} FROM leads WHERE org_id = ?1 AND removed_at IS NULL
+                    "SELECT {LEAD} FROM leads
+                     WHERE org_id = ?1 AND removed_at IS NULL AND archived_at IS NULL
                      ORDER BY created_at, id"
                 ),
                 &[D1Type::Text(org)],
@@ -169,20 +175,28 @@ impl Leads<'_> {
             .results()
     }
 
-    /// Up to `limit` of `org`'s leads on the list, oldest first, from the lead `from` on (the
-    /// previous page's `next`; the first page when `None`), keeping those holding every one of
-    /// `words` (lower-cased) in their name, headline, location or profile link.
+    /// Up to `limit` of `org`'s leads on the list (or, `archived`, those archived), oldest first,
+    /// from the lead `from` on (the previous page's `next`; the first page when `None`), keeping
+    /// those holding every one of `words` (lower-cased) in their name, headline, location or
+    /// profile link.
     ///
-    /// A `from` that isn't one of the org's leads on the list gives an empty page.
+    /// A `from` that isn't one of the org's leads (removed, or another org's) gives an empty page.
     pub async fn page(
         &self,
         org: &str,
+        archived: bool,
         words: &[String],
         from: Option<&str>,
         limit: usize,
     ) -> worker::Result<Page> {
-        // ?1 the org, ?2 the cursor, ?3 how many to read, ?4… the words.
-        let mut matching = String::from("org_id = ?1 AND removed_at IS NULL");
+        // ?1 the org, ?2 the cursor, ?3 how many to read, ?4… the words. Which side of the
+        // archive is read is no value bound: it picks one of two fixed conditions.
+        let shelf = if archived {
+            "archived_at IS NOT NULL"
+        } else {
+            "archived_at IS NULL"
+        };
+        let mut matching = format!("org_id = ?1 AND removed_at IS NULL AND {shelf}");
         for index in 0..words.len() {
             matching.push_str(&format!(
                 " AND instr(lower(coalesce(name, '') || ' ' || coalesce(headline, '') || ' ' ||
@@ -242,7 +256,7 @@ impl Leads<'_> {
             .await
     }
 
-    /// `org`'s lead on the list with the canonical profile `url`.
+    /// `org`'s lead with the canonical profile `url`, on the list or archived; none once removed.
     pub async fn find(&self, org: &str, url: &str) -> worker::Result<Option<Lead>> {
         self.db
             .statement(
@@ -258,7 +272,14 @@ impl Leads<'_> {
 
     /// Adds the canonical profiles of `new` to `org`'s leads, owned by `owner`, at `now`, in one
     /// statement however many there are, and answers them in the order given. One already on the
-    /// list stays as it is, its owner too; one removed comes back with its history.
+    /// list stays as it is, its owner too, archived or not; one removed comes back with its
+    /// history, unarchived.
+    ///
+    /// | before                 | after adding it again  |
+    /// | ---------------------- | ---------------------- |
+    /// | on the list            | on the list, unchanged |
+    /// | archived               | archived, unchanged    |
+    /// | removed (and archived) | on the list            |
     pub async fn add_all(
         &self,
         org: &str,
@@ -267,7 +288,8 @@ impl Leads<'_> {
         now: i64,
     ) -> worker::Result<Vec<Lead>> {
         let rows = json(new)?;
-        // "WHERE true" lets SQLite tell the upsert's ON CONFLICT from a join's ON.
+        // "WHERE true" lets SQLite tell the upsert's ON CONFLICT from a join's ON. Every SET
+        // reads the row as it was, so `archived_at` is cleared only for one that was removed.
         let added: Vec<Lead> = self
             .db
             .statement(
@@ -277,6 +299,7 @@ impl Leads<'_> {
                      FROM json_each(?4) WHERE true
                      ON CONFLICT (org_id, linkedin_url) DO UPDATE
                          SET removed_at = NULL,
+                             archived_at = CASE WHEN removed_at IS NULL THEN archived_at END,
                              updated_at = CASE WHEN removed_at IS NULL THEN updated_at ELSE ?3 END
                      RETURNING {LEAD}"
                 ),
@@ -412,37 +435,90 @@ impl Leads<'_> {
         changes(&result)
     }
 
-    /// Takes off `org`'s list at `now` its leads whose id is one of `ids` or whose profile is one
-    /// of `urls`, only those `owner` owns when given (a member removes their own; an admin,
-    /// anyone's); how many were on it.
-    pub async fn remove(
+    /// Deletes (takes off `org`'s list) at `now` its leads, archived or not, whose id is one of
+    /// `ids` or whose profile is one of `urls`, only those `owner` owns when given (a member
+    /// removes their own; an admin, anyone's); how many there were.
+    pub async fn remove(&self, org: &str, named: Named<'_>, now: i64) -> worker::Result<usize> {
+        self.mark(org, Mark::Remove, named, now).await
+    }
+
+    /// Archives at `now` `org`'s leads on the list named as [`remove`](Self::remove) names them:
+    /// out of runs and the review until unarchived; how many were on the list.
+    pub async fn archive(&self, org: &str, named: Named<'_>, now: i64) -> worker::Result<usize> {
+        self.mark(org, Mark::Archive, named, now).await
+    }
+
+    /// Puts back on `org`'s list at `now` its archived leads named as [`remove`](Self::remove)
+    /// names them; how many were archived.
+    pub async fn unarchive(&self, org: &str, named: Named<'_>, now: i64) -> worker::Result<usize> {
+        self.mark(org, Mark::Unarchive, named, now).await
+    }
+
+    /// Does `mark` at `now` to `org`'s leads `named` that it applies to; how many it changed.
+    async fn mark(
         &self,
         org: &str,
-        ids: &[String],
-        urls: &[String],
-        owner: Option<&str>,
+        mark: Mark,
+        named: Named<'_>,
         now: i64,
     ) -> worker::Result<usize> {
-        let (ids, urls) = (json(ids)?, json(urls)?);
+        let (set, before) = mark.sql();
+        let (ids, urls) = (json(named.ids)?, json(named.urls)?);
         let result = self
             .db
             .statement(
-                "UPDATE leads SET removed_at = ?4, updated_at = ?4
-                 WHERE org_id = ?1 AND removed_at IS NULL
-                   AND (id IN (SELECT value FROM json_each(?2))
-                        OR linkedin_url IN (SELECT value FROM json_each(?3)))
-                   AND (?5 IS NULL OR owner_id = ?5)",
+                &format!(
+                    "UPDATE leads SET {set}, updated_at = ?4
+                     WHERE org_id = ?1 AND removed_at IS NULL AND {before}
+                       AND (id IN (SELECT value FROM json_each(?2))
+                            OR linkedin_url IN (SELECT value FROM json_each(?3)))
+                       AND (?5 IS NULL OR owner_id = ?5)"
+                ),
                 &[
                     D1Type::Text(org),
                     D1Type::Text(&ids),
                     D1Type::Text(&urls),
                     ms(now),
-                    optional(owner),
+                    optional(named.owner),
                 ],
             )?
             .run()
             .await?;
         changes(&result)
+    }
+}
+
+/// The leads a change names: by id or by canonical profile, and only those `owner` owns when
+/// given (`None` for an admin, who may change anyone's).
+#[derive(Debug, Clone, Copy)]
+pub struct Named<'a> {
+    pub ids: &'a [String],
+    pub urls: &'a [String],
+    pub owner: Option<&'a str>,
+}
+
+/// What a change does to the leads it names, each only to one not removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    Remove,
+    Archive,
+    Unarchive,
+}
+
+impl Mark {
+    /// What it sets, `?4` being the moment, and what a lead must be for it to apply:
+    ///
+    /// | mark      | set                   | applies to         |
+    /// | --------- | --------------------- | ------------------ |
+    /// | remove    | removed_at = now      | any lead           |
+    /// | archive   | archived_at = now     | one on the list    |
+    /// | unarchive | archived_at = null    | one archived       |
+    fn sql(self) -> (&'static str, &'static str) {
+        match self {
+            Mark::Remove => ("removed_at = ?4", "true"),
+            Mark::Archive => ("archived_at = ?4", "archived_at IS NULL"),
+            Mark::Unarchive => ("archived_at = NULL", "archived_at IS NOT NULL"),
+        }
     }
 }
 

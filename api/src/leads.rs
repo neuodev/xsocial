@@ -5,8 +5,10 @@
 //! A new lead goes to the member the org's settings name for new leads (`defaultOwnerId`), or,
 //! with none (or one no longer in the org), to whoever adds it. Its owner is whose review queue
 //! its activities go to and whose desktop writes its proposals; an admin reassigns leads, one or
-//! many at once (`PUT …/leads/owner`). A member removes their own leads, an admin anyone's. Any
-//! member may blacklist a profile, which takes it off the list of leads whoever owns it.
+//! many at once (`PUT …/leads/owner`). A member archives, unarchives and removes (deletes) their
+//! own leads, an admin anyone's: an archived lead is off the list, out of runs and the review,
+//! listed apart (`?archived=true`) until unarchived. Any member may blacklist a profile, which
+//! takes it off the list of leads whoever owns it.
 //!
 //! ```json
 //! POST /v1/orgs/<org>/leads   { "text": "linkedin.com/in/jane-doe, not-a-profile" }
@@ -23,7 +25,7 @@ use xsocial_core::leads::{canonical_url, entries};
 use crate::Call;
 use crate::http::{self, Refusal};
 use crate::models::blacklist::Blacklisted;
-use crate::models::leads::{Details, Lead, MAX_WORDS, NewLead};
+use crate::models::leads::{Details, Lead, MAX_WORDS, Named, NewLead};
 use crate::models::members::Role;
 use crate::orgs::{self, Entered};
 use crate::random;
@@ -53,10 +55,10 @@ struct Seen {
     picture_url: Option<String>,
 }
 
-/// `POST /v1/orgs/<org>/leads/remove`.
+/// `POST /v1/orgs/<org>/leads/remove`, `…/archive` and `…/unarchive`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ToRemove {
+struct ToChange {
     /// Each a lead's id, or its profile in any form.
     leads: Vec<String>,
 }
@@ -103,6 +105,16 @@ struct Removed {
 }
 
 #[derive(Serialize)]
+struct Archived {
+    archived: usize,
+}
+
+#[derive(Serialize)]
+struct Unarchived {
+    unarchived: usize,
+}
+
+#[derive(Serialize)]
 struct BlacklistView {
     blacklisted: Vec<Blacklisted>,
 }
@@ -123,11 +135,13 @@ struct BlacklistAdded {
     removed_leads: usize,
 }
 
-/// `GET /v1/orgs/<org>/leads?search=&from=&limit=`: a page of the leads on the list, oldest
-/// first, holding every word of `search` in their name, headline, location or profile, from the
-/// lead `from` on (the previous page's `next`), `limit` (1 to 100, 50 by default) at most.
+/// `GET /v1/orgs/<org>/leads?archived=&search=&from=&limit=`: a page of the leads on the list
+/// (or, `archived=true`, of those archived), oldest first, holding every word of `search` in
+/// their name, headline, location or profile, from the lead `from` on (the previous page's
+/// `next`), `limit` (1 to 100, 50 by default) at most.
 pub async fn list(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
+    let archived = archived(request)?;
     let search = http::query(request, "search")?;
     let words: Vec<String> = search
         .as_deref()
@@ -142,9 +156,19 @@ pub async fn list(org: &str, request: &mut Request, call: &Call<'_>) -> Result<R
     let page = call
         .db
         .leads()
-        .page(org, &words, asked.from.as_deref(), asked.limit)
+        .page(org, archived, &words, asked.from.as_deref(), asked.limit)
         .await?;
     Ok(http::json(200, &page)?)
+}
+
+/// Whether `?archived=` asks for the archived leads: `true`, or `false` (the default) for those
+/// on the list; a 400 for any other text (`?archived=yes`).
+fn archived(request: &Request) -> Result<bool, Refusal> {
+    match http::query(request, "archived")?.as_deref() {
+        None | Some("false") => Ok(false),
+        Some("true") => Ok(true),
+        Some(_) => Err(Refusal::bad_request("`archived` is true or false.")),
+    }
 }
 
 /// `GET /v1/orgs/<org>/leads/all`: every lead on the list, oldest first, for the desktop to
@@ -155,8 +179,8 @@ pub async fn all(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Re
     Ok(http::json(200, &Everyone { leads })?)
 }
 
-/// `GET /v1/orgs/<org>/leads/find?profile=`: the lead on the list with this profile, in any
-/// form, or null.
+/// `GET /v1/orgs/<org>/leads/find?profile=`: the lead with this profile, in any form, on the
+/// list or archived (its `archivedAt` set), or null.
 pub async fn find(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
     let profile = http::query(request, "profile")?
@@ -229,26 +253,87 @@ pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Re
     )?)
 }
 
-/// `POST /v1/orgs/<org>/leads/remove`: takes leads off the list, each named by its id or its
-/// profile; a member only their own, an admin anyone's. How many were on it.
+/// `POST /v1/orgs/<org>/leads/remove`: deletes leads, on the list or archived, each named by its
+/// id or its profile; a member only their own, an admin anyone's. How many there were.
 pub async fn remove(
     org: &str,
     request: &mut Request,
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
-    let entered = orgs::enter(request, call, org).await?;
-    let body: ToRemove = http::body(request).await?;
-    if body.leads.len() > MAX_ENTRIES {
-        return Err(too_many());
-    }
-
-    let (ids, urls) = named(body.leads);
+    let chosen = Chosen::read(org, request, call).await?;
     let removed = call
         .db
         .leads()
-        .remove(org, &ids, &urls, owner_unless_admin(&entered), call.now)
+        .remove(org, chosen.named(), call.now)
         .await?;
     Ok(http::json(200, &Removed { removed })?)
+}
+
+/// `POST /v1/orgs/<org>/leads/archive`: archives leads on the list, named as `remove` names
+/// them: off the list, out of runs and their owner's review, listed under `?archived=true`. How
+/// many were on the list: one archived already is not counted again.
+pub async fn archive(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let chosen = Chosen::read(org, request, call).await?;
+    let archived = call
+        .db
+        .leads()
+        .archive(org, chosen.named(), call.now)
+        .await?;
+    Ok(http::json(200, &Archived { archived })?)
+}
+
+/// `POST /v1/orgs/<org>/leads/unarchive`: puts archived leads, named as `remove` names them,
+/// back on the list, in the next run and their activities back in review. How many were archived.
+pub async fn unarchive(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let chosen = Chosen::read(org, request, call).await?;
+    let unarchived = call
+        .db
+        .leads()
+        .unarchive(org, chosen.named(), call.now)
+        .await?;
+    Ok(http::json(200, &Unarchived { unarchived })?)
+}
+
+/// The leads a request to remove, archive or unarchive names, as the user may change them.
+struct Chosen {
+    ids: Vec<String>,
+    urls: Vec<String>,
+    /// Whose leads alone: the user's, or anyone's (`None`) for an admin.
+    owner: Option<String>,
+}
+
+impl Chosen {
+    /// Enters the org and reads the leads the body names: a 400 for more than 500 at once.
+    async fn read(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Self, Refusal> {
+        let entered = orgs::enter(request, call, org).await?;
+        let body: ToChange = http::body(request).await?;
+        if body.leads.len() > MAX_ENTRIES {
+            return Err(too_many());
+        }
+        let (ids, urls) = named(body.leads);
+        Ok(Chosen {
+            ids,
+            urls,
+            owner: owner_unless_admin(&entered).map(str::to_string),
+        })
+    }
+
+    /// Them, as the model takes them, borrowed.
+    fn named(&self) -> Named<'_> {
+        Named {
+            ids: &self.ids,
+            urls: &self.urls,
+            owner: self.owner.as_deref(),
+        }
+    }
 }
 
 /// `PUT /v1/orgs/<org>/leads/owner`: gives leads, each named by its id or its profile, to the
@@ -318,12 +403,14 @@ pub async fn add_to_blacklist(
         .blacklist()
         .add_all(org, &entered.user, &new, call.now)
         .await?;
+    // Blacklisting takes each profile off the list whoever owns it, archived or not.
     let urls: Vec<String> = new.into_iter().map(|listed| listed.url).collect();
-    let removed_leads = call
-        .db
-        .leads()
-        .remove(org, &[], &urls, None, call.now)
-        .await?;
+    let named = Named {
+        ids: &[],
+        urls: &urls,
+        owner: None,
+    };
+    let removed_leads = call.db.leads().remove(org, named, call.now).await?;
 
     Ok(http::json(
         200,

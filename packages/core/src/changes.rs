@@ -120,17 +120,23 @@ impl Topic {
 
 /// What a write to an org's path changed, by the path's segments after `/v1/orgs/<org>/`: its
 /// first segment's topic, a member's own under `me/` by the second's. A path no screen shows
-/// apart (the import of a device's data) changes everything.
+/// apart (the import of a device's data) changes everything. Taking leads off the list, or
+/// putting them back, changes the review of their activities too.
 ///
 /// | segments                        | topics                    |
 /// | ------------------------------- | ------------------------- |
 /// | `leads`, `notes/n1`             | leads                     |
+/// | `leads/archive`, `leads/remove` | leads, activities         |
 /// | `review/a1/settle`              | activities                |
 /// | `me/settings`, `secrets/apify`  | settings                  |
 /// | `me/strategy/draft`             | strategy                  |
 /// | `chats/c1/messages`, `messages/m1/tool` | chats             |
 /// | `imports/i1/rows`               | everything                |
 pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
+    // A lead off the list (or back on it) takes its activities out of the review (or back).
+    if let ["leads", "archive" | "unarchive" | "remove"] = segments {
+        return vec![Topic::Leads, Topic::Activities];
+    }
     let (first, second) = match segments {
         ["me", second, ..] => ("me", *second),
         [first, ..] => (*first, ""),
@@ -201,6 +207,14 @@ mod tests {
     #[test]
     fn names_what_a_path_changed() {
         assert_eq!(topics_of(&["leads"]), [Topic::Leads]);
+        assert_eq!(
+            topics_of(&["leads", "archive"]),
+            [Topic::Leads, Topic::Activities]
+        );
+        assert_eq!(
+            topics_of(&["leads", "remove"]),
+            [Topic::Leads, Topic::Activities]
+        );
         assert_eq!(topics_of(&["notes", "n1"]), [Topic::Leads]);
         assert_eq!(topics_of(&["review", "a1", "settle"]), [Topic::Activities]);
         assert_eq!(topics_of(&["me", "settings"]), [Topic::Settings]);

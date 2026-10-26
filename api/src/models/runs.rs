@@ -359,7 +359,8 @@ impl Runs<'_> {
         ])
     }
 
-    /// `org`'s leads on the list as a run plans them at `now`, in the order they were added.
+    /// `org`'s leads on the list as a run plans them at `now`, in the order they were added: an
+    /// archived one is not checked until unarchived.
     pub async fn candidates(&self, org: &str, now: i64) -> worker::Result<Vec<Candidate>> {
         let rows: Vec<CandidateRow> = self
             .db
@@ -385,6 +386,7 @@ impl Runs<'_> {
                         AND coalesce(occurred_at, created_at) >= ?2) AS tags
                  FROM leads
                  WHERE leads.org_id = ?1 AND leads.removed_at IS NULL
+                   AND leads.archived_at IS NULL
                  ORDER BY leads.created_at, leads.id",
                 &[D1Type::Text(org), ms(now - DORMANT_MS)],
             )?

@@ -234,6 +234,74 @@ fn lets_a_member_remove_their_own_leads_and_an_admin_anyones(test: &Test) {
     assert!(test.by(&jane).page(&org, "").0.is_empty());
 }
 
+fn archives_leads_apart_until_unarchived_or_removed(test: &Test) {
+    let (jane, omar) = (test.person("jane"), test.person("omar"));
+    let org = test.by(&jane).org("Acme");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
+    test.by(&omar).join(&code);
+    test.by(&jane).add(&org, JANE_DOE);
+    test.by(&omar).add(&org, OMAR);
+    let change = |by: &As, action: &str, leads: Value| {
+        let answer = by.post(
+            &format!("/v1/orgs/{org}/leads/{action}"),
+            json!({ "leads": leads }),
+        );
+        assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
+        answer.body
+    };
+
+    // A member archives only their own; one archived already is not counted again.
+    assert_eq!(
+        change(&test.by(&omar), "archive", json!([JANE_DOE]))["archived"],
+        0
+    );
+    assert_eq!(
+        change(&test.by(&jane), "archive", json!([JANE_DOE]))["archived"],
+        1
+    );
+    assert_eq!(
+        change(&test.by(&jane), "archive", json!([JANE_DOE]))["archived"],
+        0
+    );
+
+    // Off the list and out of every lead the desktop reads, but listed apart and still found.
+    assert_eq!(test.by(&jane).page(&org, "").0, [OMAR]);
+    assert_eq!(test.by(&jane).page(&org, "?archived=true").0, [JANE_DOE]);
+    let all = test.by(&jane).get(&format!("/v1/orgs/{org}/leads/all"));
+    assert_eq!(urls(&all.body["leads"]), [OMAR]);
+    let found = test.by(&jane).get(&format!(
+        "/v1/orgs/{org}/leads/find?profile=linkedin.com%2Fin%2Fjane-doe"
+    ));
+    assert!(found.body["lead"]["archivedAt"].is_i64(), "{found:?}");
+
+    // Added again (as the extension adds a profile visited), it stays archived.
+    let again = test.by(&jane).add(&org, JANE_DOE)["leads"][0].clone();
+    assert!(again["archivedAt"].is_i64(), "{again:?}");
+
+    // Unarchived, it is back on the list.
+    assert_eq!(
+        change(&test.by(&jane), "unarchive", json!([JANE_DOE]))["unarchived"],
+        1
+    );
+    assert_eq!(test.by(&jane).page(&org, "").0, [JANE_DOE, OMAR]);
+    assert!(test.by(&jane).page(&org, "?archived=true").0.is_empty());
+
+    // Removed while archived, it is gone; added again, it comes back unarchived.
+    change(&test.by(&jane), "archive", json!([JANE_DOE]));
+    assert_eq!(
+        change(&test.by(&jane), "remove", json!([JANE_DOE]))["removed"],
+        1
+    );
+    assert!(test.by(&jane).page(&org, "?archived=true").0.is_empty());
+    let back = test.by(&jane).add(&org, JANE_DOE)["leads"][0].clone();
+    assert_eq!(back["archivedAt"], Value::Null);
+
+    let bad = test
+        .by(&jane)
+        .get(&format!("/v1/orgs/{org}/leads?archived=yes"));
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+}
+
 // --- Blacklist ------------------------------------------------------------------------------
 
 fn blacklists_profiles_off_the_list_and_never_adds_them(test: &Test) {
@@ -562,6 +630,7 @@ fn main() {
             searches_the_leads_for_every_word,
             finds_a_lead_by_any_form_of_its_profile,
             lets_a_member_remove_their_own_leads_and_an_admin_anyones,
+            archives_leads_apart_until_unarchived_or_removed,
             blacklists_profiles_off_the_list_and_never_adds_them,
             adds_changes_ranks_and_removes_tags,
             refuses_a_tag_named_twice_or_badly,

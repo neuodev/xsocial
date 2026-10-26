@@ -211,6 +211,8 @@ async fn answer(
         Route::AddLeads(org) => leads::add(org, request, call).await,
         Route::FindLead(org) => leads::find(org, request, call).await,
         Route::RemoveLeads(org) => leads::remove(org, request, call).await,
+        Route::ArchiveLeads(org) => leads::archive(org, request, call).await,
+        Route::UnarchiveLeads(org) => leads::unarchive(org, request, call).await,
         Route::AssignLeads(org) => leads::assign(org, request, call).await,
         Route::Lead { org, lead } => leads::show(org, lead, request, call).await,
         Route::Notes { org, lead } => notes::list(org, lead, request, call).await,
@@ -279,6 +281,15 @@ async fn answer(
         Route::Settle { org, activity } => review::settle(org, activity, request, call).await,
         Route::Snooze { org, activity } => review::snooze(org, activity, request, call).await,
         Route::Wake { org, activity } => review::wake(org, activity, request, call).await,
+        Route::ArchiveActivity { org, activity } => {
+            review::archive(org, activity, request, call).await
+        }
+        Route::UnarchiveActivity { org, activity } => {
+            review::unarchive(org, activity, request, call).await
+        }
+        Route::RemoveActivity { org, activity } => {
+            review::remove(org, activity, request, call).await
+        }
 
         Route::Engagements { org, activity } => {
             engagements::list(org, activity, request, call).await

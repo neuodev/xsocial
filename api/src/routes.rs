@@ -27,11 +27,13 @@
 //! GET    /v1/orgs/<org>/invitations           its open invitations               (admins)
 //! DELETE /v1/orgs/<org>/invitations/<id>      revoke one                         (admins)
 //!
-//! GET    /v1/orgs/<org>/leads                 a page of its leads (?search=&from=&limit=)
+//! GET    /v1/orgs/<org>/leads                 a page of its leads (?archived=&search=&from=&limit=)
 //! POST   /v1/orgs/<org>/leads                 add leads
 //! GET    /v1/orgs/<org>/leads/all             every lead on the list
 //! GET    /v1/orgs/<org>/leads/find            the lead of a profile (?profile=)
-//! POST   /v1/orgs/<org>/leads/remove          remove leads             (one's own, or admins)
+//! POST   /v1/orgs/<org>/leads/remove          remove (delete) leads    (one's own, or admins)
+//! POST   /v1/orgs/<org>/leads/archive         archive leads            (one's own, or admins)
+//! POST   /v1/orgs/<org>/leads/unarchive       unarchive leads          (one's own, or admins)
 //! PUT    /v1/orgs/<org>/leads/owner           give leads to a member   (admins)
 //! GET    /v1/orgs/<org>/leads/<id>            one lead
 //! GET    /v1/orgs/<org>/leads/<id>/notes      a lead's notes
@@ -78,6 +80,9 @@
 //! POST   /v1/orgs/<org>/activities/<id>/settle  settle it                     (its lead's owner)
 //! POST   /v1/orgs/<org>/activities/<id>/snooze  snooze it                     (its lead's owner)
 //! POST   /v1/orgs/<org>/activities/<id>/wake    wake it                       (its lead's owner)
+//! POST   /v1/orgs/<org>/activities/<id>/archive    archive it                 (its lead's owner)
+//! POST   /v1/orgs/<org>/activities/<id>/unarchive  back in review             (its lead's owner)
+//! POST   /v1/orgs/<org>/activities/<id>/remove     delete it                  (its lead's owner)
 //! PUT    /v1/orgs/<org>/activities/<id>/importance  set how much it matters     (its lead's owner)
 //! PUT    /v1/orgs/<org>/activities/<id>/tags    set its tags                  (its lead's owner)
 //! GET    /v1/orgs/<org>/activities/<id>/raw     its Apify item, as collected
@@ -311,6 +316,8 @@ pub enum Route<'a> {
     AddLeads(&'a str),
     FindLead(&'a str),
     RemoveLeads(&'a str),
+    ArchiveLeads(&'a str),
+    UnarchiveLeads(&'a str),
     AssignLeads(&'a str),
     Lead {
         org: &'a str,
@@ -445,6 +452,18 @@ pub enum Route<'a> {
         activity: &'a str,
     },
     Wake {
+        org: &'a str,
+        activity: &'a str,
+    },
+    ArchiveActivity {
+        org: &'a str,
+        activity: &'a str,
+    },
+    UnarchiveActivity {
+        org: &'a str,
+        activity: &'a str,
+    },
+    RemoveActivity {
         org: &'a str,
         activity: &'a str,
     },
@@ -828,9 +847,13 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             (Method::Get, Route::Leads(org)),
             (Method::Post, Route::AddLeads(org)),
         ]),
-        // Before `leads/<id>`: no lead's id is "find" or "remove".
+        // Before `leads/<id>`: no lead's id is "find", "remove", "archive" or "unarchive".
         ["v1", "orgs", org, "leads", "find"] => to(&[(Method::Get, Route::FindLead(org))]),
         ["v1", "orgs", org, "leads", "remove"] => to(&[(Method::Post, Route::RemoveLeads(org))]),
+        ["v1", "orgs", org, "leads", "archive"] => to(&[(Method::Post, Route::ArchiveLeads(org))]),
+        ["v1", "orgs", org, "leads", "unarchive"] => {
+            to(&[(Method::Post, Route::UnarchiveLeads(org))])
+        }
         ["v1", "orgs", org, "leads", "owner"] => to(&[(Method::Put, Route::AssignLeads(org))]),
         ["v1", "orgs", org, "leads", "all"] => to(&[(Method::Get, Route::AllLeads(org))]),
         ["v1", "orgs", org, "leads", lead] => to(&[(Method::Get, Route::Lead { org, lead })]),
@@ -940,6 +963,15 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         }
         ["v1", "orgs", org, "activities", activity, "wake"] => {
             to(&[(Method::Post, Route::Wake { org, activity })])
+        }
+        ["v1", "orgs", org, "activities", activity, "archive"] => {
+            to(&[(Method::Post, Route::ArchiveActivity { org, activity })])
+        }
+        ["v1", "orgs", org, "activities", activity, "unarchive"] => {
+            to(&[(Method::Post, Route::UnarchiveActivity { org, activity })])
+        }
+        ["v1", "orgs", org, "activities", activity, "remove"] => {
+            to(&[(Method::Post, Route::RemoveActivity { org, activity })])
         }
 
         ["v1", "orgs", org, "activities", activity, "engagements"] => to(&[
@@ -1434,6 +1466,16 @@ mod tests {
                 Route::RemoveLeads("o"),
             ),
             (
+                Method::Post,
+                "/v1/orgs/o/leads/archive",
+                Route::ArchiveLeads("o"),
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/leads/unarchive",
+                Route::UnarchiveLeads("o"),
+            ),
+            (
                 Method::Put,
                 "/v1/orgs/o/leads/owner",
                 Route::AssignLeads("o"),
@@ -1701,6 +1743,30 @@ mod tests {
                 Method::Post,
                 "/v1/orgs/o/activities/a/wake",
                 Route::Wake {
+                    org: "o",
+                    activity: "a",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/activities/a/archive",
+                Route::ArchiveActivity {
+                    org: "o",
+                    activity: "a",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/activities/a/unarchive",
+                Route::UnarchiveActivity {
+                    org: "o",
+                    activity: "a",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/activities/a/remove",
+                Route::RemoveActivity {
                     org: "o",
                     activity: "a",
                 },
