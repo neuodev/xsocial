@@ -1061,25 +1061,31 @@ pub async fn write(
     leased: &Leased,
 ) -> Result<(), Error> {
     let (proposal, activity) = (&leased.proposal, &leased.activity);
-    // One more than the history holds, in case the activity itself is among them.
-    let history: Vec<Activity> = remote
-        .lead_feed(&activity.lead_id, HISTORY + 1)
-        .await?
+    // What the proposal is written from, all asked at once, as none waits on another: the
+    // lead's recent activities (one more than the history holds, in case the activity itself
+    // is among them), notes and past engagements, the member's settings, the brief, the
+    // member's files and the org's skills brought here (for Claude to follow where one fits),
+    // and what the org's levels and tags mean. One after another, eleven round trips.
+    let (feed, notes, past, member, briefed, (), (), org, tags) = tokio::try_join!(
+        async { Ok::<_, Error>(remote.lead_feed(&activity.lead_id, HISTORY + 1).await?) },
+        async { Ok::<_, Error>(remote.notes(&activity.lead_id).await?) },
+        async { Ok::<_, Error>(remote.past(&activity.lead_id, &activity.id, PAST).await?) },
+        async { Ok::<_, Error>(remote.member_settings().await?) },
+        brief_of(remote, proposal.kind),
+        async { knowledge.sync(remote).await.map_err(Error::Knowledge) },
+        async { Ok::<_, Error>(skills.sync(remote).await?) },
+        async { Ok::<_, Error>(remote.org_settings().await?) },
+        async { Ok::<_, Error>(remote.tags().await?) },
+    )?;
+    let history: Vec<Activity> = feed
         .into_iter()
         .filter(|other| other.id != activity.id)
         .take(HISTORY as usize)
         .collect();
-    let notes = remote.notes(&activity.lead_id).await?;
-    let past = remote.past(&activity.lead_id, &activity.id, PAST).await?;
-    let member = remote.member_settings().await?;
-    let briefed = brief_of(remote, proposal.kind).await?;
-    knowledge.sync(remote).await.map_err(Error::Knowledge)?;
-    // The org's skills turned on, unpacked here for Claude to follow where one fits.
-    skills.sync(remote).await?;
     let offered = Offered::of(skills);
     let criteria = Criteria {
-        levels: remote.org_settings().await?.importance,
-        tags: remote.tags().await?,
+        levels: org.importance,
+        tags,
     };
 
     let asked = ask(Asked {
@@ -1148,8 +1154,8 @@ async fn brief_of(remote: &Remote, kind: Kind) -> Result<Briefed, Error> {
         Kind::Comment => Task::Comment,
         Kind::Reply => Task::Reply,
     };
-    let org = remote.strategy().await?;
-    let own = remote.own_strategy().await?;
+    // The org's strategy and the member's own, asked at once.
+    let (org, own) = tokio::try_join!(remote.strategy(), remote.own_strategy())?;
     let mut brief = strategy::brief::brief(&org.strategy, &own.strategy, task);
     brief.examples.retain(|example| example.text.is_some());
     Ok(Briefed {
