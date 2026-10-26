@@ -121,7 +121,7 @@ export function Refs() {
 				</nav>
 				<div className="ms-auto flex items-center gap-2">
 					<TagFilter tags={known} tag={tag} onTag={setTag} />
-					<SearchBox text={typed} onChange={setTyped} />
+					<SearchBox label="Search refs" text={typed} onChange={setTyped} />
 				</div>
 			</div>
 			<AddRow />
@@ -158,8 +158,9 @@ function loadedTags(tags: Loaded<ContentTag[]>): ContentTag[] {
 	return tags.data;
 }
 
-// The tag filter, as Linear's: any tag, or one; nothing while the org has no tags.
-function TagFilter({
+// The tag filter, as Linear's: any tag, or one; nothing while the org has no tags. Refs' and
+// Assets'.
+export function TagFilter({
 	tags,
 	tag,
 	onTag,
@@ -195,9 +196,18 @@ function tagOf(value: string): string | null {
 	return value;
 }
 
-// Finds refs as you type, by every word in their text, title, site, author, note, address or
-// source; asked of the native side once the typing pauses.
-function SearchBox({ text, onChange }: { text: string; onChange: (text: string) => void }) {
+// Finds what a list holds as you type ("Search refs": by every word in their text, title, site,
+// author, note, address or source); asked of the native side once the typing pauses. Refs' and
+// Assets'.
+export function SearchBox({
+	label,
+	text,
+	onChange,
+}: {
+	label: string;
+	text: string;
+	onChange: (text: string) => void;
+}) {
 	return (
 		<div className="relative w-60">
 			<Search
@@ -206,11 +216,11 @@ function SearchBox({ text, onChange }: { text: string; onChange: (text: string) 
 			/>
 			<input
 				type="search"
-				aria-label="Search refs"
+				aria-label={label}
 				autoComplete="off"
 				value={text}
 				onChange={(event) => onChange(event.currentTarget.value)}
-				placeholder="Search refs"
+				placeholder={label}
 				className="h-8 w-full rounded-sm border border-hairline bg-transparent ps-8 pe-2 text-body-md text-ink placeholder:text-faint focus:border-mute focus:outline-none"
 			/>
 		</div>

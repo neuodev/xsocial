@@ -1,3 +1,4 @@
+import { Assets } from "@/components/content/assets/assets";
 import { Channels } from "@/components/content/channels";
 import { Drafts } from "@/components/content/drafts/drafts";
 import { Published } from "@/components/content/drafts/published";
@@ -19,6 +20,8 @@ import type { ContentPage } from "@/components/navigation";
 //   Insights  what the last 30 or 90 days of it say: by week, best times, what works, top posts
 //   Refs      the posts, links, quotes and images saved to learn from for one's own, a list
 //             across the panel (a list view)
+//   Assets    the org's library of images, videos and files, to look through, tag and clean
+//             up, a list across the panel
 //   Channels  the accounts connected to the org's Publora, which its posts go out on, a list
 //             across the panel, by platform
 //   Strategy  the org's strategy and the user's own, everything is written to, a column of cards
@@ -31,6 +34,7 @@ export function Content({ page, org }: { page: ContentPage; org: string | null }
 	if (page === "published") return <Published />;
 	if (page === "insights") return <Insights />;
 	if (page === "refs") return <Refs />;
+	if (page === "assets") return <Assets />;
 	if (page === "strategy") return <StrategyPage />;
 	return <Channels org={org} />;
 }

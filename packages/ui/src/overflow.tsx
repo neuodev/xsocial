@@ -3,12 +3,15 @@ import { Ellipsis } from "lucide-react";
 import type { ReactNode } from "react";
 
 // One thing the menu does: its name, its icon, and what pressing it does; `danger` for one that
-// destroys (Delete), drawn in the error red.
+// destroys (Delete), drawn in the error red; `disabled`, why it can't be done now, for one shown
+// greyed with that reason under its name rather than hidden ("It is a ref's file: delete the
+// ref instead.").
 export type OverflowAction = {
 	label: string;
 	icon: ReactNode;
 	onClick: () => void;
 	danger?: boolean;
+	disabled?: string;
 };
 
 // Linear's "…": a small round button opening a floating list of what can be done to the thing
@@ -58,20 +61,37 @@ const popup =
 
 function ActionItem({ action }: { action: OverflowAction }) {
 	return (
-		<Base.Item onClick={action.onClick} className={itemOf(action.danger === true)}>
+		<Base.Item
+			onClick={action.onClick}
+			disabled={action.disabled !== undefined}
+			className={itemOf(action)}
+		>
 			<span className="flex size-4 items-center justify-center [&_svg]:size-3.5">
 				{action.icon}
 			</span>
 			<span className="text-start">{action.label}</span>
+			<Why action={action} />
 		</Base.Item>
 	);
 }
 
+// Why an action can't be done now, under its name, small and grey, at most a menu's width.
+function Why({ action }: { action: OverflowAction }) {
+	if (action.disabled === undefined) return null;
+	return (
+		<span className="col-start-2 max-w-56 text-start text-body-sm text-mute">
+			{action.disabled}
+		</span>
+	);
+}
+
 // A row of the list: its icon in a column of its own, so names line up; red for one that
-// destroys.
-function itemOf(danger: boolean): string {
+// destroys; greyed, not highlighted, for one that can't be done now.
+function itemOf(action: OverflowAction): string {
 	const base =
-		"grid cursor-pointer grid-cols-[1rem_1fr] items-center gap-2 rounded-sm px-2 py-1.5 outline-none select-none data-highlighted:bg-hairline-soft";
-	if (danger) return `${base} text-error`;
-	return `${base} text-body`;
+		"grid grid-cols-[1rem_1fr] items-center gap-x-2 rounded-sm px-2 py-1.5 outline-none select-none";
+	if (action.disabled !== undefined) return `${base} cursor-default text-faint`;
+	const live = `${base} cursor-pointer data-highlighted:bg-hairline-soft`;
+	if (action.danger === true) return `${live} text-error`;
+	return `${live} text-body`;
 }

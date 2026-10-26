@@ -41,6 +41,7 @@ export const TAB_LABELS: Record<Tab, string> = {
 //       Ideas
 //       Drafts
 //       Refs
+//       Assets
 //       Channels
 //       Strategy
 //   ▢ Work                          Work › Backlog
@@ -116,6 +117,7 @@ export const PAGE_LABELS: { [S in Paged]: { page: Pages[S]; label: string }[] } 
 		{ page: "published", label: "Published" },
 		{ page: "insights", label: "Insights" },
 		{ page: "refs", label: "Refs" },
+		{ page: "assets", label: "Assets" },
 		{ page: "channels", label: "Channels" },
 		{ page: "strategy", label: "Strategy" },
 	],
