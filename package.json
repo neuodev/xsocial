@@ -18,7 +18,9 @@
 		"api": "turbo run --filter=@xsocial/api",
 		"common": "turbo run --filter=@xsocial/common",
 		"core": "turbo run --filter=@xsocial/core",
-		"ui": "turbo run --filter=@xsocial/ui"
+		"ui": "turbo run --filter=@xsocial/ui",
+		"seed": "turbo run seed --filter=@xsocial/seed",
+		"seed:export": "turbo run export --filter=@xsocial/seed"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.5.14",

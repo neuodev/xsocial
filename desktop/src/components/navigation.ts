@@ -111,6 +111,7 @@ export const PAGE_LABELS: { [S in Paged]: { page: Pages[S]; label: string }[] } 
 		{ page: "publishing", label: "Publishing" },
 		{ page: "ai", label: "AI" },
 		{ page: "skills", label: "Skills" },
+		{ page: "github", label: "GitHub" },
 		{ page: "app", label: "App" },
 	],
 };

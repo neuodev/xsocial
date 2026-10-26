@@ -1,0 +1,5 @@
+[
+  {"created_at":1792956900558,"id":"e004ca3f-0f64-4e83-9d49-94c44208496b","name":"New","org_id":"c5fb9015-ba30-463a-8558-133b3a9bdab2","position":0,"updated_at":1792956900558},
+  {"created_at":1792956900558,"id":"16de7307-47b1-47af-86e4-79d04342c7a3","name":"Drafting","org_id":"c5fb9015-ba30-463a-8558-133b3a9bdab2","position":1,"updated_at":1792956900558},
+  {"created_at":1792956900558,"id":"9219570a-1b00-4d28-9fda-6a221c79e55e","name":"Ready","org_id":"c5fb9015-ba30-463a-8558-133b3a9bdab2","position":2,"updated_at":1792956900558}
+]

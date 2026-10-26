@@ -16,6 +16,8 @@ members = [
     "packages/core",
     # The real API for both's tests, served by wrangler dev. Only ever a dev-dependency.
     "packages/testing",
+    # The dev app's data: a subset of one org, exported to JSON and loaded locally (`pnpm seed`).
+    "packages/seed",
 ]
 
 # Profiles apply to the whole workspace, so they live here, not in the crates.

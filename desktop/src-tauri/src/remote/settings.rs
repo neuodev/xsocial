@@ -38,6 +38,9 @@ pub struct OrgSettings {
 pub struct Hints {
     pub apify_token: Option<String>,
     pub publora_key: Option<String>,
+    /// `None` too from an API older than GitHub's access, which answers no such hint.
+    #[serde(default)]
+    pub github_token: Option<String>,
 }
 
 /// The member's own settings in the org (`GET /me/settings`).
@@ -106,7 +109,8 @@ impl Remote {
         self.put("/me/settings", change).await
     }
 
-    /// Sets the org's secret `name` ("apify-token" or "publora-key") to `value` (admins only);
+    /// Sets the org's secret `name` ("apify-token", "publora-key" or "github-token") to `value`
+    /// (admins only);
     /// its hint, "apify_api_4b…NoP6". A new Publora key forgets every member's account on it.
     pub async fn set_secret(&self, name: &str, value: &str) -> Result<String, Error> {
         let hint: Hint = self

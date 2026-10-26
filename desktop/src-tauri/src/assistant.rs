@@ -21,12 +21,14 @@ use xsocial_core::publications::Publication;
 
 use crate::account::Account;
 use crate::agent::{self, Event, Reading, Reply, Session, Turn};
+use crate::github;
 use crate::images::Picture;
 use crate::knowledge::Knowledge;
 use crate::models::messages::{Attachment, Role, ToolStatus};
 use crate::prompt::{Section, compose, section};
 use crate::remote::Remote;
 use crate::remote::chats::{Ended, Said};
+use crate::skills::bundled;
 use crate::skills::mirror::Mirror;
 use crate::skills::prompt::Offered;
 use crate::skills::sandbox::{self, Fence};
@@ -431,10 +433,20 @@ impl Assistant {
             .summary()
             .map_err(|error| error.to_string())?;
         let mut folders = self.knowledge.folders();
+        // The org's GitHub repositories, the source of truth on its product, which it reads
+        // with query_github.
+        let repositories = remote.repositories().await.map_err(|error| error.0)?;
         // The org's skills turned on, unpacked here, whose folder Claude may read beside the
-        // user's, and whose scripts it may run in the sandbox when this computer has one.
+        // user's, and whose scripts it may run in the sandbox when this computer has one; with
+        // the app's own skill for reading GitHub when the org lists repositories.
         self.skills.sync(&remote).await.map_err(|error| error.0)?;
-        let offered = self.offered(chat_id)?;
+        let mut offered = self.offered(chat_id)?;
+        if !repositories.is_empty() {
+            let bundled = bundled::GITHUB
+                .install(self.skills.root())
+                .map_err(|error| format!("The GitHub skill can't be written: {error}"))?;
+            offered = offered.with_bundled(bundled);
+        }
         folders.extend(offered.folder().map(Path::to_path_buf));
         // The sandbox's settings, fencing its commands: they write only to the chat's scratch
         // folder, and read the knowledge folder and the others, never writing there. Made
@@ -451,13 +463,14 @@ impl Assistant {
         });
         folders.extend(offered.scratch.clone());
         // What the agent knows of the user (their instructions, their material), then the
-        // skills: made and dropped in this block, as a section is not `Send` and the answer is
-        // awaited below.
+        // skills and the repositories: made and dropped in this block, as a section is not
+        // `Send` and the answer is awaited below.
         let system = {
             let user: Vec<Box<dyn Section + '_>> = summary
                 .sections(instructions.as_deref())
                 .into_iter()
                 .chain(offered.sections())
+                .chain(github::sections(&repositories))
                 .collect();
             system(&user)
         };

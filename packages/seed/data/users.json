@@ -1,0 +1,4 @@
+[
+  {"created_at":1792944715505,"email":"member1@xhire.dev","id":"e57cfda2-d8f5-4e80-86a4-3bbd54045bc5","password":"$argon2id$v=19$m=4096,t=1,p=1$eHNvY2lhbC1kZXYtc2FsdA$GUKbNyFPRfIS/CfEVI82wrRp0YgeszJ2EkZY5QA0D1s","updated_at":1792944715505},
+  {"created_at":1792947386145,"email":"member2@xhire.dev","id":"94c7a6a9-3903-4185-b394-c2a78d74424e","password":"$argon2id$v=19$m=4096,t=1,p=1$eHNvY2lhbC1kZXYtc2FsdA$GUKbNyFPRfIS/CfEVI82wrRp0YgeszJ2EkZY5QA0D1s","updated_at":1792947386145}
+]

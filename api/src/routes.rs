@@ -192,6 +192,12 @@
 //! GET    /v1/orgs/<org>/me/settings           one's own settings in it
 //! PUT    /v1/orgs/<org>/me/settings           change them
 //!
+//! GET    /v1/orgs/<org>/repositories          its GitHub repositories
+//! POST   /v1/orgs/<org>/repositories          list one                           (admins)
+//! PUT    /v1/orgs/<org>/repositories/<id>     say anew what one is               (admins)
+//! DELETE /v1/orgs/<org>/repositories/<id>     take one off                       (admins)
+//! POST   /v1/orgs/<org>/github/graphql        ask GitHub a query with its token, only reading
+//!
 //! GET    /v1/orgs/<org>/strategy              its strategy
 //! PUT    /v1/orgs/<org>/strategy              publish it, whole, dropping its draft (admins)
 //! GET    /v1/orgs/<org>/strategy/versions     a page of its versions (?from=&limit=)
@@ -691,6 +697,18 @@ pub enum Route<'a> {
     MemberSettings(&'a str),
     SetMemberSettings(&'a str),
 
+    Repositories(&'a str),
+    AddRepository(&'a str),
+    UpdateRepository {
+        org: &'a str,
+        repository: &'a str,
+    },
+    RemoveRepository {
+        org: &'a str,
+        repository: &'a str,
+    },
+    QueryGithub(&'a str),
+
     OrgStrategy(&'a str),
     SetOrgStrategy(&'a str),
     OrgStrategyVersions(&'a str),
@@ -1173,6 +1191,15 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             (Method::Get, Route::MemberSettings(org)),
             (Method::Put, Route::SetMemberSettings(org)),
         ]),
+        ["v1", "orgs", org, "repositories"] => to(&[
+            (Method::Get, Route::Repositories(org)),
+            (Method::Post, Route::AddRepository(org)),
+        ]),
+        ["v1", "orgs", org, "repositories", repository] => to(&[
+            (Method::Put, Route::UpdateRepository { org, repository }),
+            (Method::Delete, Route::RemoveRepository { org, repository }),
+        ]),
+        ["v1", "orgs", org, "github", "graphql"] => to(&[(Method::Post, Route::QueryGithub(org))]),
 
         ["v1", "orgs", org, "strategy"] => to(&[
             (Method::Get, Route::OrgStrategy(org)),
@@ -1280,13 +1307,15 @@ pub fn changes<'a>(method: &Method, path: &'a str) -> Option<(&'a str, Vec<Topic
 
 /// The POSTs within an org that only read, by their path after `/v1/orgs/<org>/`; `*` is any
 /// one segment (an id). Leasing a proposal to write changes nothing a window shows, and its
-/// desktop asks again until none is left, which, told, every writer would.
-const READ_ONLY: [&[&str]; 5] = [
+/// desktop asks again until none is left, which, told, every writer would. A question of GitHub
+/// only reads, there and here.
+const READ_ONLY: [&[&str]; 6] = [
     &["activities", "cards"],
     &["proposals", "lease"],
     &["engaged", "comments"],
     &["profile-views", "viewers"],
     &["imports", "*", "check"],
+    &["github", "graphql"],
 ];
 
 /// Whether `segments` are those of `pattern`, `*` matching any one.
@@ -2063,6 +2092,37 @@ mod tests {
             ),
             (
                 Method::Get,
+                "/v1/orgs/o/repositories",
+                Route::Repositories("o"),
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/repositories",
+                Route::AddRepository("o"),
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/repositories/r",
+                Route::UpdateRepository {
+                    org: "o",
+                    repository: "r",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/repositories/r",
+                Route::RemoveRepository {
+                    org: "o",
+                    repository: "r",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/github/graphql",
+                Route::QueryGithub("o"),
+            ),
+            (
+                Method::Get,
                 "/v1/orgs/o/analytics/engagement",
                 Route::Analytics {
                     org: "o",
@@ -2395,6 +2455,7 @@ mod tests {
             None
         );
         assert_eq!(changes(Method::Post, "/v1/orgs/acme/imports/i/check"), None);
+        assert_eq!(changes(Method::Post, "/v1/orgs/acme/github/graphql"), None);
         assert_eq!(
             changes(Method::Post, "/v1/orgs/acme/imports/i/rows"),
             Some("acme")

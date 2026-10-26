@@ -7,7 +7,7 @@
 //! An item of a list is named by its place in it, from 0, as the draft lists it; one with an id
 //! (an audience, a pillar, an org pillar a member picked) or a member's goal or area of expertise
 //! also by itself, a new one replacing the one already there. The strategy's limits (at most 4
-//! audiences, a category of at most 60 characters, …) are not checked here: a draft is not held
+//! audiences, a category of at most 120 characters, …) are not checked here: a draft is not held
 //! to them, publishing is.
 
 use schemars::JsonSchema;

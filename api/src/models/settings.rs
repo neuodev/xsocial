@@ -107,6 +107,8 @@ const UTC: &str = "UTC";
 pub enum Secret {
     ApifyToken,
     PubloraKey,
+    /// The token the API reads the org's GitHub repositories with (src/github.rs).
+    GithubToken,
 }
 
 impl Secret {
@@ -114,6 +116,7 @@ impl Secret {
         match self {
             Secret::ApifyToken => "apify-token",
             Secret::PubloraKey => "publora-key",
+            Secret::GithubToken => "github-token",
         }
     }
 }

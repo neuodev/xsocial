@@ -72,6 +72,9 @@
 	"vars": {
 		// Where the publisher sends through Publora (src/publora.rs). The tests point it at a
 		// stand-in of their own (packages/testing/src/publora.rs) with `--var`.
-		"PUBLORA_URL": "https://api.publora.com/api/v1"
+		"PUBLORA_URL": "https://api.publora.com/api/v1",
+		// Where the agent's questions of GitHub go (src/github.rs); the tests' own stand-in
+		// (packages/testing/src/github.rs) when they run.
+		"GITHUB_URL": "https://api.github.com"
 	}
 }

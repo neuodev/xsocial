@@ -13,6 +13,7 @@ import { Appearance } from "@/components/settings/appearance";
 import { CollectComments, RunBudget } from "@/components/settings/budgets";
 import { Block, Column, Group, Row } from "@/components/settings/card";
 import { ChromeExtension } from "@/components/settings/extension";
+import { Github } from "@/components/settings/github";
 import { Importance } from "@/components/settings/importance";
 import { Instructions } from "@/components/settings/instructions";
 import { Knowledge } from "@/components/settings/knowledge";
@@ -36,7 +37,8 @@ import { type Loaded, useCommand } from "@/hooks/command";
 //   AI          what the AI engine knows about the user (their instructions, what makes an
 //               activity important, their tags, their material) and the engine itself
 //   Skills      the org's skills, which the agent and the writer follow for one kind of task
-//   App         the window's theme, starting at login, connecting Claude Desktop, the Chrome
+//   GitHub      the token and the repositories the agent reads the product in
+//   App        the window's theme, starting at login, connecting Claude Desktop, the Chrome
 //               extension, the advanced views, and the app's version and its updates
 export function Settings({
 	page: open,
@@ -80,6 +82,11 @@ export function Settings({
 			</Section>
 			<Section section="skills" open={open}>
 				<Skills />
+			</Section>
+			<Section section="github" open={open}>
+				<WithStatus status={status}>
+					{(loaded) => <Github status={loaded} onChanged={onChanged} />}
+				</WithStatus>
 			</Section>
 			<Section section="app" open={open}>
 				<Appearance />

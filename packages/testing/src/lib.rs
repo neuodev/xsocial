@@ -14,6 +14,7 @@
 //! (`pnpm install`), as `pnpm api dev` does.
 
 pub mod collected;
+pub mod github;
 pub mod people;
 pub mod publora;
 
@@ -38,6 +39,8 @@ pub struct Api {
     client: Client,
     /// The stand-in it sends to instead of Publora.
     pub publora: publora::Publora,
+    /// The stand-in it asks instead of GitHub.
+    pub github: github::Github,
     wrangler: Child,
     /// The watch's end of the pipe ([`WATCH`]): open while this process runs.
     _watched: ChildStdin,
@@ -134,6 +137,7 @@ impl Api {
         );
 
         let publora = publora::Publora::start();
+        let github = github::Github::start();
         let port = free_port().to_string();
         let inspector = free_port().to_string();
         let mut wrangler = watched(crate_folder, &folder)
@@ -155,6 +159,8 @@ impl Api {
             .args(["--var", &format!("SECRETS_KEY:{SECRETS_KEY}")])
             // Publora, as a stand-in on this machine (support/publora.rs).
             .args(["--var", &format!("PUBLORA_URL:{}", publora.url())])
+            // GitHub, as a stand-in on this machine (support/github.rs).
+            .args(["--var", &format!("GITHUB_URL:{}", github.url())])
             .args([
                 "--log-level",
                 "error",
@@ -173,6 +179,7 @@ impl Api {
                 .build()
                 .expect("the HTTP client is made"),
             publora,
+            github,
             wrangler,
             _watched: watched,
             folder,

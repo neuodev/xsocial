@@ -1,4 +1,4 @@
-import { AgentIcon, Button, IconButton, Logo, Tooltip } from "@xsocial/ui";
+import { AgentIcon, Button, GithubIcon, IconButton, Logo, Tooltip } from "@xsocial/ui";
 import {
 	AppWindow,
 	Bookmark,
@@ -32,7 +32,14 @@ import {
 	UserRound,
 	Users,
 } from "lucide-react";
-import { createContext, type ReactElement, type ReactNode, useContext, useState } from "react";
+import {
+	type ComponentType,
+	createContext,
+	type ReactElement,
+	type ReactNode,
+	useContext,
+	useState,
+} from "react";
 import { z } from "zod";
 
 import { type AccountStanding, api, attempt, type Status } from "@/api";
@@ -227,8 +234,12 @@ function RowLabel({ label }: { label: string }) {
 	);
 }
 
+// A page's icon: a lucide icon, or a brand's mark drawn as one (`GithubIcon`), each hidden from
+// screen readers itself, its row's name saying what it is.
+type PageGlyph = ComponentType<{ className?: string }>;
+
 // The icon of each page, beside its name under its screen.
-const PAGE_ICONS: Record<ActivityPage | SchedulePage | ContentPage | SettingsPage, LucideIcon> = {
+const PAGE_ICONS: Record<ActivityPage | SchedulePage | ContentPage | SettingsPage, PageGlyph> = {
 	review: ListTodo,
 	writing: PenLine,
 	feed: Rss,
@@ -248,6 +259,7 @@ const PAGE_ICONS: Record<ActivityPage | SchedulePage | ContentPage | SettingsPag
 	publishing: Send,
 	ai: Sparkles,
 	skills: GraduationCap,
+	github: GithubIcon,
 	app: AppWindow,
 };
 
@@ -379,12 +391,12 @@ function OpenMark({ active }: { active: boolean }) {
 export function PageIcon({ page }: { page: string }) {
 	const Icon = pageIconOf(page);
 	if (Icon === null) return null;
-	return <Icon aria-hidden="true" className="size-4 shrink-0" />;
+	return <Icon className="size-4 shrink-0" />;
 }
 
 // The icon of the page `page`; none for a page the sidebar has no icon for.
 //   "refs" → Bookmark; "drafts" (no such page) → none
-function pageIconOf(page: string): LucideIcon | null {
+function pageIconOf(page: string): PageGlyph | null {
 	const found = Object.entries(PAGE_ICONS).find(([name]) => name === page);
 	if (found === undefined) return null;
 	return found[1];

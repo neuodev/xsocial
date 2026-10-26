@@ -14,8 +14,14 @@ use super::voice::{Tone, Voice};
 /// reads in every proposal.
 pub const MAX_INSTRUCTIONS: usize = 10_000;
 
-/// The longest name, label or list item ("Payroll without fear", "game-changer").
-const NAME: usize = 60;
+/// The longest name, label or list item: a pillar's name, an alternative, a category, a trait
+/// ("Payroll without fear", "Shortlisting from CVs and LinkedIn, then screening interviews").
+/// Room for a phrase, as the agent writes them; a sentence is [`SENTENCE`].
+const NAME: usize = 120;
+
+/// The longest id an audience or a pillar is named by, which others point to it with ("fear",
+/// "payroll-teams"): a slug, kept short.
+const ID: usize = 60;
 
 /// The longest sentence ("Payroll for teams of 5–200 in Egypt and the Gulf…").
 const SENTENCE: usize = 200;
@@ -207,7 +213,7 @@ fn positioning(positioning: &Positioning) -> Option<String> {
 }
 
 fn audience(audience: &Audience) -> Option<String> {
-    text("an audience's id", &audience.id, NAME)
+    text("an audience's id", &audience.id, ID)
         .or_else(|| text("an audience's name", &audience.name, NAME))
         .or_else(|| texts("roles", &audience.roles, 5, NAME))
         .or_else(|| texts("audience goals", &audience.goals, 5, SENTENCE))
@@ -227,7 +233,7 @@ fn pillars(pillars: &[Pillar], most: usize) -> Option<String> {
     count("pillars", pillars, most)
         .or_else(|| {
             pillars.iter().find_map(|pillar| {
-                text("a pillar's id", &pillar.id, NAME)
+                text("a pillar's id", &pillar.id, ID)
                     .or_else(|| text("a pillar's name", &pillar.name, NAME))
                     .or_else(|| optional("what a pillar is about", &pillar.about, SENTENCE))
                     .or_else(|| texts("topics", &pillar.topics, 10, SENTENCE))
@@ -361,18 +367,41 @@ fn examples(examples: &[Example], pillar_ids: &[&str]) -> Option<String> {
 
 // The rules each field follows.
 
-/// A text that must be there: something, and at most `most` characters.
+/// A text that must be there: something, and at most `most` characters. One too long is quoted,
+/// its start, so whoever reads the refusal finds which of the strategy's texts to shorten.
 ///
-/// `text("a pillar's name", "  ", 60)` → `a pillar's name is empty`;
-/// a name of 61 characters → `a pillar's name is at most 60 characters`.
+/// | what              | value                                                          | result |
+/// | ----------------- | -------------------------------------------------------------- | ------ |
+/// | `a pillar's name` | `"  "`                                                         | `a pillar's name is empty` |
+/// | `an alternative's name` | "Shortlisting from CVs and LinkedIn, then screening interviews …" (122) | `an alternative's name is at most 120 characters: "Shortlisting from CVs and LinkedIn, then…" has 122` |
 fn text(what: &str, value: &str, most: usize) -> Option<String> {
     if value.trim().is_empty() {
         return Some(format!("{what} is empty"));
     }
-    if value.chars().count() > most {
-        return Some(format!("{what} is at most {} characters", thousands(most)));
+    let length = value.chars().count();
+    if length > most {
+        return Some(format!(
+            "{what} is at most {} characters: \"{}\" has {}",
+            thousands(most),
+            start_of(value),
+            thousands(length)
+        ));
     }
     None
+}
+
+/// How much of a text too long a refusal quotes, in characters: enough to find it by.
+const QUOTED: usize = 40;
+
+/// The first [`QUOTED`] characters of `value` and "…", or all of a shorter one, on one line:
+/// "Shortlisting from CVs and LinkedIn, then screening interviews" → "Shortlisting from CVs
+/// and LinkedIn, then…".
+fn start_of(value: &str) -> String {
+    let line = value.trim().replace('\n', " ");
+    match line.char_indices().nth(QUOTED) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line,
+    }
 }
 
 /// A text that may be left out, but not left empty.
@@ -596,10 +625,16 @@ mod tests {
             Some("a pillar's name is empty")
         );
 
-        org.pillars[0].name = "x".repeat(61);
+        org.pillars[0].name = "x".repeat(121);
         assert_eq!(
             check_strategy(&org).as_deref(),
-            Some("a pillar's name is at most 60 characters")
+            Some(
+                format!(
+                    "a pillar's name is at most 120 characters: \"{}…\" has 121",
+                    "x".repeat(40)
+                )
+                .as_str()
+            )
         );
     }
 
@@ -680,7 +715,54 @@ mod tests {
 
         assert_eq!(
             check_member_strategy(&member).as_deref(),
-            Some("the instructions' text is at most 10,000 characters")
+            Some(
+                format!(
+                    "the instructions' text is at most 10,000 characters: \"{}…\" has 10,001",
+                    "x".repeat(40)
+                )
+                .as_str()
+            )
         );
+    }
+
+    #[test]
+    fn takes_a_name_a_phrase_long() {
+        let mut org = ledgerly::org();
+        org.positioning.alternatives[0].name =
+            "Shortlisting from CVs and LinkedIn, then screening interviews".to_string();
+        org.pillars[0].name = "x".repeat(120);
+
+        assert_eq!(check_strategy(&org), None);
+    }
+
+    #[test]
+    fn keeps_an_id_a_short_slug() {
+        let mut org = ledgerly::org();
+        org.pillars[0].id = "x".repeat(61);
+
+        let problem = check_strategy(&org).unwrap();
+
+        assert!(
+            problem.starts_with("a pillar's id is at most 60 characters"),
+            "{problem}"
+        );
+    }
+
+    #[test]
+    fn quotes_the_start_of_a_text_too_long_to_find_it_by() {
+        let mut org = ledgerly::org();
+        org.positioning.alternatives[0].name = format!(
+            "Shortlisting from CVs and LinkedIn, then screening interviews {}",
+            "x".repeat(60)
+        );
+
+        assert_eq!(
+            check_strategy(&org).as_deref(),
+            Some(
+                "an alternative's name is at most 120 characters: \"Shortlisting from CVs and \
+                 LinkedIn, then…\" has 122"
+            )
+        );
+        assert_eq!(start_of(" two\nlines "), "two lines");
     }
 }
