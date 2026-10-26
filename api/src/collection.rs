@@ -19,7 +19,9 @@
 //!
 //! An org runs one run at a time, and a slot only while it is due, however many desktops try at
 //! once. Only the member whose desktop started a run reports into it. Each report holds the run
-//! for another 15 minutes; a run silent for longer was cut short, and the next to start fails it.
+//! for another 15 minutes; a run silent for longer was cut short. Every route reading whether a
+//! run is under way (the runs, one run, its scrapes, starting a run or a scrape) ends such runs
+//! first (`end_expired`), at their last report, so none reads as running past its lease.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -198,7 +200,7 @@ pub async fn start(org: &str, request: &mut Request, call: &Call<'_>) -> Result<
         planned_tiers: body.planned_tiers,
     };
     let runs = call.db.runs();
-    let mut statements = runs.fail_expired(org, call.now)?;
+    let mut statements = runs.end_expired(org, call.now)?;
     statements.push(runs.start(org, &new, call.now)?);
     let results = call.db.batch_results(statements).await?;
     let started = match results.last() {
@@ -223,6 +225,7 @@ pub async fn start(org: &str, request: &mut Request, call: &Call<'_>) -> Result<
 pub async fn list(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
     let asked = http::page(request)?;
+    end_expired(call, org).await?;
     let page = call
         .db
         .runs()
@@ -239,6 +242,7 @@ pub async fn show(
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
+    end_expired(call, org).await?;
     let run = call
         .db
         .runs()
@@ -283,6 +287,7 @@ pub async fn scrapes(
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
+    end_expired(call, org).await?;
     call.db
         .runs()
         .get(org, run)
@@ -307,6 +312,9 @@ pub async fn start_scrape(
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
     let body: StartScrape = http::body(request).await?;
+    // A desktop back after its lease ran out (asleep, offline) finds its run ended: a 409, which
+    // stops it, rather than its run brought back to life.
+    end_expired(call, org).await?;
     let owned = own_run(call, &entered, org, run).await?;
     if owned.status != Status::Running {
         return Err(Refusal::new(409, "This run has ended already."));
@@ -508,6 +516,16 @@ pub fn item_key(kind: Kind, external_id: &str) -> String {
 
 /// The org's run `id`, which the user's desktop runs: a 404 for no such run, a 403 for
 /// another member's.
+/// Ends `org`'s runs whose lease ran out (models/runs.rs, `end_expired`), before a route reads
+/// whether one is under way: a run whose desktop went silent at 22:41 reads as ended, `partial`
+/// or so, from 22:56 on, whoever asks, instead of running until the next run starts.
+async fn end_expired(call: &Call<'_>, org: &str) -> Result<(), Refusal> {
+    call.db
+        .batch(call.db.runs().end_expired(org, call.now)?)
+        .await?;
+    Ok(())
+}
+
 async fn own_run(call: &Call<'_>, entered: &Entered, org: &str, id: &str) -> Result<Run, Refusal> {
     let run = call
         .db

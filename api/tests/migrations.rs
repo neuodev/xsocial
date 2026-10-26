@@ -697,6 +697,17 @@ fn runs_one_run_of_an_org_at_a_time() {
 }
 
 #[test]
+fn hears_from_a_run_only_once_it_started() {
+    let db = with_jane_at_acme();
+    add_run(&db, "a", "acme", None).unwrap();
+    let heard = |at: i64| db.execute("UPDATE runs SET heard_at = ?1 WHERE id = 'a'", [at]);
+
+    assert!(heard(1).is_ok(), "as it starts");
+    assert!(heard(5).is_ok());
+    assert!(heard(0).is_err(), "before it started");
+}
+
+#[test]
 fn names_a_slot_for_a_scheduled_run_only() {
     let db = with_jane_at_acme();
     let add = |id: &str, trigger: &str, slot: Option<&str>| {
