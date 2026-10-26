@@ -1,4 +1,5 @@
 import { type Result, safeAsync } from "@xsocial/common";
+import { toast } from "@xsocial/ui";
 import { useCallback, useEffect, useState } from "react";
 
 import type { Lead, Seen } from "@/desktop";
@@ -10,7 +11,8 @@ import { type Blocked, blocked, desktop } from "@/panel/connection";
 // | state      | meaning                                      | panel shows             |
 // | ---------- | -------------------------------------------- | ----------------------- |
 // | `loading`  | asking the app                               | a skeleton of the card  |
-// | `found`    | on the list of leads                         | the lead                |
+// | `found`    | a lead, on the list or archived              | the lead, and Archive   |
+// |            |                                              | (Unarchive when it is)  |
 // | `missing`  | not on the list (never added, or removed)    | the profile and "Add"   |
 // | `adding`   | being added                                  | the same, button busy   |
 // | `failed`   | the app could not be reached, or it refused  | the reason, "Try again" |
@@ -59,6 +61,17 @@ export function useLookup(profile: string, see: () => Promise<Seen>) {
 		setLookup(settled(await safeAsync(async () => desktop().addLead(await see()))));
 	}, [see]);
 
+	// Archives the lead found (unarchives it, if it is archived), then reads it again, without
+	// the skeleton in between; why it could not shows as a toast, the card staying as it was.
+	const shelve = useCallback(
+		async (lead: Lead) => {
+			const answer = await safeAsync(() => shelving(lead)(lead.id));
+			if (answer.errored()) return toast(answer.error().message);
+			setLookup(await lookUp(profile));
+		},
+		[profile],
+	);
+
 	useEffect(() => {
 		void find();
 	}, [find]);
@@ -72,5 +85,11 @@ export function useLookup(profile: string, see: () => Promise<Seen>) {
 		[profile],
 	);
 
-	return { lookup, add, retry: find };
+	return { lookup, add, shelve, retry: find };
+}
+
+// What putting `lead` aside does: archive it from the list, or unarchive it once archived.
+function shelving(lead: Lead): (leadId: string) => Promise<boolean> {
+	if (lead.archivedAt === null) return desktop().archiveLead;
+	return desktop().unarchiveLead;
 }

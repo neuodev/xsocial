@@ -20,10 +20,21 @@ import {
 	revisionDraft,
 	useAgent,
 } from "@xsocial/ui";
-import { AlarmClock, ArrowRight, Check, Copy, MessageSquare, Repeat2, Undo2 } from "lucide-react";
+import {
+	AlarmClock,
+	Archive,
+	ArchiveRestore,
+	ArrowRight,
+	Check,
+	Copy,
+	MessageSquare,
+	Repeat2,
+	Trash2,
+	Undo2,
+} from "lucide-react";
 import { type ReactNode, useState } from "react";
 
-import type { Act, Acts } from "@/panel/review/load";
+import type { Act, Acts, Shelf } from "@/panel/review/load";
 import { Responses } from "@/panel/review/responses";
 import { type Step, steps } from "@/panel/review/steps";
 
@@ -38,14 +49,15 @@ const COPIED_FOR = 2000;
 
 type CardProps = {
 	card: ActivityCard;
-	// Whether it is listed under Snoozed, which puts Back to To review in Snooze's place.
-	snoozed: boolean;
+	// The shelf it is listed on, null for To review itself: under Snoozed, Back to To review
+	// takes Snooze's place; under Archived, Unarchive and Delete take the place of the rest.
+	shelf: Shelf | null;
 	acts: Acts;
 };
 
 // One activity to review, as a to-do for the user on LinkedIn, read top to bottom:
 //
-//   (avatar) Jane Doe · Posted 12 Oct 2026, 09:14    [✦] [→] [⏰] [✓]
+//   (avatar) Jane Doe · Posted 12 Oct 2026, 09:14    [✦] [→] [🗄] [⏰] [✓]
 //   [High] [Funding]: how much it matters and its tags, when it has any
 //   the post (or the comment, under the post it is on)
 //   what it is about, in a line or two
@@ -55,10 +67,9 @@ type CardProps = {
 //   ─ Done on LinkedIn: what was done, by whom
 //
 // The icons open the agent on a new chat about the proposal, to revise it together (as the
-// desktop window's "Revise with Xsocial" does), open the post in the tab beside the panel, snooze
-// it until tomorrow, when it is back on its own (under Snoozed, put it back in To review now
-// instead), and settle the activity, taking it off the list.
-export function Card({ card, snoozed, acts }: CardProps) {
+// desktop window's "Revise with Xsocial" does), open the post in the tab beside the panel, then
+// act on the activity as its shelf allows (`Actions`): archive, snooze and settle it.
+export function Card({ card, shelf, acts }: CardProps) {
 	const { activity } = card;
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
@@ -76,20 +87,11 @@ export function Card({ card, snoozed, acts }: CardProps) {
 				<Lead activity={activity} />
 				<Revise card={card} />
 				<Open url={postUrl(activity)} label={TO_POST} hint={IN_THIS_TAB} />
-				<SnoozeOrWake
-					snoozed={snoozed}
+				<Actions
+					shelf={shelf}
 					until={activity.snoozedUntil}
 					busy={busy}
-					onSnooze={() => run(acts.snooze)}
-					onWake={() => run(acts.wake)}
-				/>
-				<IconButton
-					label="Settled"
-					hint="Takes it off the list: you engaged with it, or chose not to."
-					icon={<Check className="size-4" aria-hidden="true" />}
-					tone="outline"
-					disabled={busy}
-					onClick={() => run(acts.settle)}
+					act={(name) => run(acts[name])}
 				/>
 			</div>
 			<Labels importance={activity.importance} tags={activity.tags} />
@@ -100,6 +102,78 @@ export function Card({ card, snoozed, acts }: CardProps) {
 			<Engaged engagements={card.engagements} responses={card.responses} />
 			<Failure error={error} />
 		</li>
+	);
+}
+
+// The card's buttons acting on its activity, by the shelf it is on, each doing its act through
+// `act` and held still while one goes (`busy`):
+//
+// | shelf    | buttons                                 |
+// | -------- | --------------------------------------- |
+// | none     | Archive, Snooze until tomorrow, Settled |
+// | snoozed  | Archive, Back to To review, Settled     |
+// | archived | Unarchive, Delete                       |
+//
+// Delete shows only under Archived, so deleting an activity takes two steps.
+function Actions({
+	shelf,
+	until,
+	busy,
+	act,
+}: {
+	shelf: Shelf | null;
+	until: number | null;
+	busy: boolean;
+	act: (name: keyof Acts) => void;
+}) {
+	if (shelf === "archived") {
+		return (
+			<>
+				<IconButton
+					label="Unarchive"
+					hint="Puts it back in To review now."
+					icon={<ArchiveRestore className="size-4" aria-hidden="true" />}
+					tone="outline"
+					disabled={busy}
+					onClick={() => act("unarchive")}
+				/>
+				<IconButton
+					label="Delete"
+					hint="Deletes it for good: out of every list. A run never brings it back."
+					icon={<Trash2 className="size-4" aria-hidden="true" />}
+					tone="outline"
+					disabled={busy}
+					onClick={() => act("remove")}
+				/>
+			</>
+		);
+	}
+	return (
+		<>
+			<IconButton
+				label="Archive"
+				hint="Takes it off To review, under Archived until you unarchive or delete it."
+				icon={<Archive className="size-4" aria-hidden="true" />}
+				tone="outline"
+				disabled={busy}
+				onClick={() => act("archive")}
+			/>
+			<SnoozeOrWake
+				snoozed={shelf === "snoozed"}
+				until={until}
+				busy={busy}
+				onSnooze={() => act("snooze")}
+				onWake={() => act("wake")}
+			/>
+			<IconButton
+				label="Settled"
+				hint="Takes it off the list: you engaged with it, or chose not to."
+				icon={<Check className="size-4" aria-hidden="true" />}
+				tone="outline"
+				disabled={busy}
+				onClick={() => act("settle")}
+			/>
+		</>
 	);
 }
 

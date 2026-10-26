@@ -148,6 +148,11 @@ const BlockedAddedSchema = z.strictObject({
 export type BlockedAdded = z.infer<typeof BlockedAddedSchema>;
 const RemovedSchema = z.strictObject({ removed: z.boolean() });
 
+// archive_leads' and unarchive_leads' answers (src-tauri/src/mcp.rs, `ArchivedCount`,
+// `UnarchivedCount`): how many leads changed.
+const ArchivedCountSchema = z.strictObject({ archived: z.int() });
+const UnarchivedCountSchema = z.strictObject({ unarchived: z.int() });
+
 // A lead's view of the user's profile; mirrors `ProfileView` in src-tauri/src/models/viewings.rs.
 // About when, as precise as LinkedIn said it: `precision` is the unit it rounded to.
 //   { id: "…", leadId: "…", viewedAt: 1790914000000, precision: 86400000,
@@ -248,8 +253,14 @@ export type Desktop = {
 	// form), words to `search`, a `regex`; `cursor` the `next` of the page before, `limit` 1 to
 	// 100. Every part optional: `{}` is the first 50 leads.
 	listLeads: (query: LeadsQuery) => Promise<LeadsPage>;
+	// The lead of a profile, on the list or archived (its `archivedAt` set); null for neither.
 	findLead: (profile: string) => Promise<Lead | null>;
 	addLead: (person: Seen) => Promise<Lead>;
+	// Archives a lead, by id: out of runs and the review until unarchived; whether it was on the
+	// list.
+	archiveLead: (leadId: string) => Promise<boolean>;
+	// Puts an archived lead, by id, back on the list; whether it was archived.
+	unarchiveLead: (leadId: string) => Promise<boolean>;
 	// Adds several profiles in one call, with what their pages show; one already on the list
 	// comes back as it is, with anything it was missing filled in. Fails when every one of them
 	// is on the blocklist, saying so; otherwise the blocked ones are in `blocked`.
@@ -276,6 +287,15 @@ export type Desktop = {
 	wakeActivity: (activityId: string) => Promise<ActivityCard>;
 	// Settles an activity, taking it off the review: the user engaged with it, or chose not to.
 	settleActivity: (activityId: string) => Promise<ActivityCard>;
+	// A page of the activities archived out of the review (To review's Archived tab), from the
+	// activity `cursor` on (the previous page's `next`, null for the first).
+	archived: (cursor: string | null) => Promise<CardPage>;
+	// Archives an activity out of the review, until unarchived or deleted.
+	archiveActivity: (activityId: string) => Promise<ActivityCard>;
+	// Unarchives an activity: back in the review now.
+	unarchiveActivity: (activityId: string) => Promise<ActivityCard>;
+	// Deletes an activity for good: out of every list, never collected again.
+	deleteActivity: (activityId: string) => Promise<ActivityCard>;
 	// Records what the user made by hand on the post or comment LinkedIn calls `linkedinId`
 	// (engaged.ts), as an engagement; the activities it changed, none for one no lead wrote.
 	recordEngaged: (engaged: Engaged) => Promise<ActivityCard[]>;
@@ -409,6 +429,11 @@ export function connect(): Desktop {
 			return lead;
 		},
 		addLeads,
+		archiveLead: async (leadId) =>
+			ArchivedCountSchema.parse(await call("archive_leads", { leads: [leadId] })).archived === 1,
+		unarchiveLead: async (leadId) =>
+			UnarchivedCountSchema.parse(await call("unarchive_leads", { leads: [leadId] })).unarchived ===
+			1,
 		listBlocklist: async () => BlocklistSchema.parse(await call("list_blocklist", {})).blocked,
 		block: async (profiles) => BlockedAddedSchema.parse(await call("block_profiles", { profiles })),
 		unblock: async (profile) =>
@@ -424,6 +449,14 @@ export function connect(): Desktop {
 			ActivityCardSchema.parse(await call("wake_activity", { activityId })),
 		settleActivity: async (activityId) =>
 			ActivityCardSchema.parse(await call("settle_activity", { activityId })),
+		archived: async (cursor) =>
+			CardPageSchema.parse(await call("list_archived", { cursor, limit: REVIEW_PAGE })),
+		archiveActivity: async (activityId) =>
+			ActivityCardSchema.parse(await call("archive_activity", { activityId })),
+		unarchiveActivity: async (activityId) =>
+			ActivityCardSchema.parse(await call("unarchive_activity", { activityId })),
+		deleteActivity: async (activityId) =>
+			ActivityCardSchema.parse(await call("delete_activity", { activityId })),
 		recordEngaged: async (engaged) =>
 			RecordedSchema.parse(await call("record_by_hand_on_activity", engaged)).activities,
 		recordResponse: async (notified) =>

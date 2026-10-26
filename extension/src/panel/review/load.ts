@@ -47,15 +47,25 @@ function onChanged(changed: () => void): () => void {
 	};
 }
 
-// The To review sub-tab open: one level of importance (null for All), or Snoozed, what the user
-// put off until tomorrow.
-export type Tab = { importance: Importance | null; snoozed: boolean };
+// To review's shelves after its levels: what the user snoozed until tomorrow, and what they
+// archived until they unarchive or delete it.
+export type Shelf = "snoozed" | "archived";
+
+// The To review sub-tab open: one level of importance (null for All), or a shelf (null for none).
+export type Tab = { importance: Importance | null; shelf: Shelf | null };
 
 // What a card's buttons do to its activity, each resolving with why it could not, or null once
-// it did: settle it, taking it off the list; snooze it until tomorrow; or wake it, back in To
-// review now.
+// it did: settle it, taking it off the list; snooze it until tomorrow; wake it, back in To
+// review now; archive it; unarchive it, back in To review now; or delete it for good.
 export type Act = (activityId: string) => Promise<string | null>;
-export type Acts = { settle: Act; snooze: Act; wake: Act };
+export type Acts = {
+	settle: Act;
+	snooze: Act;
+	wake: Act;
+	archive: Act;
+	unarchive: Act;
+	remove: Act;
+};
 
 // To review's activities of the `tab` open, a page at a time as the list scrolls, paged by
 // cursor in the app as in the desktop window (@xsocial/ui's `usePages`), and its tabs' counts;
@@ -90,20 +100,25 @@ export function useReview(tab: Tab) {
 		settle: act((id) => desktop().settleActivity(id)),
 		snooze: act((id) => desktop().snoozeActivity(id)),
 		wake: act((id) => desktop().wakeActivity(id)),
+		archive: act((id) => desktop().archiveActivity(id)),
+		unarchive: act((id) => desktop().unarchiveActivity(id)),
+		remove: act((id) => desktop().deleteActivity(id)),
 	};
 
 	return { cards, more, counts, acts };
 }
 
-// A page of the tab open: the snoozed activities, or those waiting at its level.
+// A page of the tab open: the snoozed or archived activities, or those waiting at its level.
 function pageOf(tab: Tab, from: string | null) {
-	if (tab.snoozed) return desktop().snoozed(from);
+	if (tab.shelf === "snoozed") return desktop().snoozed(from);
+	if (tab.shelf === "archived") return desktop().archived(from);
 	return desktop().review(tab.importance, from);
 }
 
-// The name the list goes by, so another tab loads afresh: "snoozed", "high", or "all".
+// The name the list goes by, so another tab loads afresh: "snoozed", "archived", "high", or
+// "all".
 function keyOf(tab: Tab): string {
-	if (tab.snoozed) return "snoozed";
+	if (tab.shelf !== null) return tab.shelf;
 	if (tab.importance === null) return "all";
 	return tab.importance;
 }

@@ -4,15 +4,15 @@ import { useState } from "react";
 
 import { Outdated, Unreachable } from "@/panel/profile";
 import { Card } from "@/panel/review/card";
-import { type Acts, type Tab, useGate, useReview } from "@/panel/review/load";
+import { type Acts, type Shelf, type Tab, useGate, useReview } from "@/panel/review/load";
 
 // The To review view: the leads' new posts and comments Xsocial has written its suggestion for,
 // the most important first, then newest, one card each, for the user to engage with by hand on
-// LinkedIn and settle, or snooze until tomorrow. Sub-tabs over them narrow the list to one
-// importance, as in the desktop window, each with how many it holds, as the app counts them, and
-// the last lists what is snoozed:
+// LinkedIn and settle, snooze until tomorrow, or archive. Sub-tabs over them narrow the list to
+// one importance, as in the desktop window, each with how many it holds, as the app counts them,
+// and the last two list what is snoozed and what is archived:
 //
-//   (All 1,518) (High 21) (Medium 530) (Low 967) (Snoozed 3)
+//   (All 1,518) (High 21) (Medium 530) (Low 967) (Snoozed 3) (Archived 12)
 //
 // The cards load a page at a time as the list scrolls, paged by cursor in the app, and are kept
 // current while it is open (load.ts). It first checks the app can be asked at all.
@@ -25,27 +25,33 @@ export function Review() {
 }
 
 // What the panel opens on: All, every level.
-const ALL: Tab = { importance: null, snoozed: false };
+const ALL: Tab = { importance: null, shelf: null };
 
 // The tabs and the cards of the tab picked, which stays while the list is read again. Empty when
-// nothing waits and nothing is snoozed either; with only snoozed ones, the tabs stay, to reach
-// them.
+// nothing waits and no shelf holds any either; with only snoozed or archived ones, the tabs stay,
+// to reach them.
 function Open() {
 	const [tab, setTab] = useState<Tab>(ALL);
 	const { cards, more, counts, acts } = useReview(tab);
-	if (counts !== null && counts.total === 0 && counts.snoozed === 0) return <Empty />;
+	if (nothingAnywhere(counts)) return <Empty />;
 	return (
 		<div className="flex flex-col gap-4">
 			<ImportanceTabs
 				importance={tab.importance}
 				counts={countsOf(counts)}
-				onChange={(importance) => setTab({ importance, snoozed: false })}
+				onChange={(importance) => setTab({ importance, shelf: null })}
 				shelves={[
 					{
 						label: "Snoozed",
-						count: snoozedOf(counts),
-						open: tab.snoozed,
-						onOpen: () => setTab({ importance: null, snoozed: true }),
+						count: shelfOf(counts, "snoozed"),
+						open: tab.shelf === "snoozed",
+						onOpen: () => setTab({ importance: null, shelf: "snoozed" }),
+					},
+					{
+						label: "Archived",
+						count: shelfOf(counts, "archived"),
+						open: tab.shelf === "archived",
+						onOpen: () => setTab({ importance: null, shelf: "archived" }),
 					},
 				]}
 			/>
@@ -54,16 +60,24 @@ function Open() {
 	);
 }
 
+// Whether the app said nothing waits, nor is snoozed or archived; not while it hasn't said.
+//
+//   { total: 0, snoozed: 0, archived: 0 } → true;  { total: 0, snoozed: 0, archived: 2 } → false
+function nothingAnywhere(counts: ToReview | null): boolean {
+	if (counts === null) return false;
+	return counts.total === 0 && counts.snoozed === 0 && counts.archived === 0;
+}
+
 // The tabs' counts once the app has given them; null meanwhile, the tabs showing without them.
 function countsOf(counts: ToReview | null): ToReview["byImportance"] | null {
 	if (counts === null) return null;
 	return counts.byImportance;
 }
 
-// How many are snoozed once the app has said; null meanwhile.
-function snoozedOf(counts: ToReview | null): number | null {
+// How many are on a shelf, snoozed or archived, once the app has said; null meanwhile.
+function shelfOf(counts: ToReview | null, shelf: Shelf): number | null {
 	if (counts === null) return null;
-	return counts.snoozed;
+	return counts[shelf];
 }
 
 type CardsProps = {
@@ -96,7 +110,7 @@ function Shown({
 		<div className="flex flex-col gap-4">
 			<ul className="flex flex-col gap-4">
 				{pages.items.map((card) => (
-					<Card key={card.activity.id} card={card} snoozed={tab.snoozed} acts={acts} />
+					<Card key={card.activity.id} card={card} shelf={tab.shelf} acts={acts} />
 				))}
 			</ul>
 			<More next={pages.next} onMore={onMore}>
@@ -108,10 +122,17 @@ function Shown({
 
 // The line for a tab with nothing in it.
 function Nothing({ tab }: { tab: Tab }) {
-	if (tab.snoozed) {
+	if (tab.shelf === "snoozed") {
 		return (
 			<p className="py-8 text-center text-body-md text-mute">
 				Nothing snoozed. Snooze a post to put it off until tomorrow.
+			</p>
+		);
+	}
+	if (tab.shelf === "archived") {
+		return (
+			<p className="py-8 text-center text-body-md text-mute">
+				Nothing archived. Archive a post to put it aside until you unarchive or delete it.
 			</p>
 		);
 	}
