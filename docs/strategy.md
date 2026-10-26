@@ -65,7 +65,7 @@ check. Examples: Ledgerly, a payroll app for teams in Egypt and the Gulf.
 | field | example | at most |
 | --- | --- | --- |
 | `oneLiner` | "Payroll for teams of 5–200 in Egypt and the Gulf, run in an afternoon." | 160 chars |
-| `category` | "payroll software" | 60 chars |
+| `category` | "payroll software" | 120 chars, as every name or list item; ids 60 |
 | `alternatives`: `name`, `why` | spreadsheets: "free, until the first fine" | 8 |
 | `differentiators`: `attribute`, `value` | "files social insurance itself" → "no month-end trip to the office" | 6 |
 | `audiences`: `name`, `roles`, `goals`, `pains`, `objections`, `primary` | founder-CEO of a 20-person startup; fears fines | 4 |
