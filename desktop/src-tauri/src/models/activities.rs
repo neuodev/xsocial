@@ -100,18 +100,21 @@ pub struct Counted {
     pub counted_at: i64,
 }
 
-/// The two lists the unsettled activities fall in, by their snooze at a moment: waiting in the
-/// review, or snoozed until later.
+/// The three lists the unsettled activities fall in, by their archive and snooze at a moment:
+/// waiting in the review, snoozed until later, or archived until unarchived (api/src/models/
+/// activities.rs, `Shelf`).
 ///
-/// | snoozed_until        | at 10:00 on Oct 22 |
-/// | -------------------- | ------------------ |
-/// | null                 | waiting            |
-/// | Oct 22, 00:00        | waiting (woken)    |
-/// | Oct 23, 00:00        | snoozed            |
+/// | archived_at   | snoozed_until | at 10:00 on Oct 22 |
+/// | ------------- | ------------- | ------------------ |
+/// | null          | null          | waiting            |
+/// | null          | Oct 22, 00:00 | waiting (woken)    |
+/// | null          | Oct 23, 00:00 | snoozed            |
+/// | Oct 21, 09:00 | any           | archived           |
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shelf {
     Waiting,
     Snoozed,
+    Archived,
 }
 
 /// An activity in the feed, with the lead who did it.
@@ -154,6 +157,9 @@ pub struct Activity {
     /// Until when the user snoozed it, in milliseconds: it is out of their review until then,
     /// and back after on its own. `None` for one never snoozed, or woken since.
     pub snoozed_until: Option<i64>,
+    /// When the user archived it out of their review, onto its Archived shelf; `None` for one
+    /// in it.
+    pub archived_at: Option<i64>,
     /// The proposal answering it, and where it stands; both `None` when it has none (a reaction,
     /// or an activity collected before proposals existed). The proposal itself is read on demand.
     pub proposal_id: Option<String>,

@@ -546,6 +546,7 @@ mod tests {
             location: None,
             created_at: 0,
             removed_at: None,
+            archived_at: None,
         }
     }
 

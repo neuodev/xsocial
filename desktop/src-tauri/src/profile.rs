@@ -502,6 +502,7 @@ mod tests {
                 created_at: occurred_at,
                 settled_at: None,
                 snoozed_until: None,
+                archived_at: None,
                 proposal_id: None,
                 proposal_status: None,
             },
@@ -776,6 +777,7 @@ mod tests {
             location: None,
             created_at: 1,
             removed_at: None,
+            archived_at: None,
         };
         let facts = Facts {
             ranked: &[],
