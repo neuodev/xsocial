@@ -17,9 +17,11 @@ pub struct Runs<'a> {
     pub(super) db: &'a Db,
 }
 
-/// How long a run stays held after its desktop last reported: a scrape takes a few minutes on
-/// Apify at most, so a run silent for longer was cut short.
-pub const LEASE_MS: i64 = 15 * 60 * 1000;
+/// How long a run stays held after its desktop was last heard from: its desktop holds it every
+/// minute while it runs (`POST …/runs/<id>/lease`), besides each scrape it reports, so a run
+/// silent for 5 minutes was cut short (the app quit, the computer slept or went offline). Heard
+/// at 22:41, held until 22:46.
+pub const LEASE_MS: i64 = 5 * 60 * 1000;
 
 /// A run, as the desktop's `Run` (desktop/src-tauri/src/models/runs.rs), with who runs it.
 #[derive(Debug, Serialize)]

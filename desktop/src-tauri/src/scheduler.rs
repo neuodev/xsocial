@@ -30,9 +30,15 @@ pub fn start(account: Arc<Account>, monitor: Arc<Monitor>, presence: Presence) {
         let mut ticks = interval(CHECK_EVERY);
         // After a sleep, check once on waking rather than once per minute slept.
         ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        // Whether a run this desktop left unfinished (it crashed mid-run) was ended: first thing
+        // once signed in, then each minute until the API is reached (monitor.rs, `recover`).
+        let mut recovered = false;
         loop {
             ticks.tick().await;
             if presence.active() {
+                if !recovered {
+                    recovered = monitor.recover().await;
+                }
                 check(&account, &monitor).await;
             }
         }

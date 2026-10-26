@@ -11,15 +11,28 @@
 //! ```text
 //! run ─┬─ order the leads: fresh, active, quiet, dormant; then turn, importance, tags
 //!      ├─ claim the run on the API: one at a time per org, and a slot only once, whoever's
-//!      │  desktop asks first
+//!      │  desktop asks first; note it as under way here (unfinished.rs)
 //!      ├─ for each in turn, while the run's budget affords its most: check it (8 at a time)
 //!      │    └─ fresh: its latest post of the last 60 days; else what it did since its last check
-//!      └─ the leads the budget did not reach wait, untouched, for the next run
+//!      │  meanwhile, hold the run on the API every minute; stop if the API says it ended
+//!      ├─ the leads the budget did not reach wait, untouched, for the next run
+//!      └─ end it on the API, trying again for 12 seconds; then forget the note
 //! ```
 //!
 //! Every run, scheduled or manual, starts with the whole run budget set in Settings, whatever the
 //! runs before it spent. Its status follows from its scrapes, as the API finishes it: all
 //! succeeded, none, or some.
+//!
+//! The API holds the org's one run by a lease, 5 minutes from when its desktop was last heard
+//! from, ending it after (api/src/models/runs.rs). So a run never holds the org for long, however
+//! it ends here:
+//!
+//! | how the run ends here               | what ends it on the API                              |
+//! | ----------------------------------- | ---------------------------------------------------- |
+//! | its checks are done                 | `finish`, tried again for 12 s                       |
+//! | the app quits                       | `abandon`, as it exits (lib.rs)                      |
+//! | the app crashes, or the power cuts  | `recover`, at the next launch; else its lease        |
+//! | the computer sleeps past its lease  | its lease; on waking, a refused hold stops it here   |
 
 use std::fmt;
 use std::sync::Arc;
@@ -27,8 +40,9 @@ use std::time::{Duration, Instant};
 
 use chrono::Local;
 use serde_json::{Value, json};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 use tokio::task::JoinSet;
+use tokio::time::{MissedTickBehavior, interval, sleep};
 
 use crate::account::Account;
 use crate::apify::Apify;
@@ -42,6 +56,7 @@ use crate::remote::Remote;
 use crate::remote::collection::{MAX_ACTIVITIES, Reported, Results, Seen};
 use crate::sources::{self, Ask, Read};
 use crate::state::Error;
+use crate::unfinished::Unfinished;
 
 /// How many leads are checked at once: enough that a run over a thousand leads takes minutes,
 /// not hours, and few enough to stay well inside Apify's limit on runs at once (each takes 256
@@ -62,6 +77,9 @@ pub struct Monitor {
     account: Arc<Account>,
     /// Held for the length of a run, so a manual run cannot overlap a scheduled one.
     lock: Mutex<()>,
+    /// The run under way here, noted until the API ends it, so one cut off by a crash is ended
+    /// at the next launch (`recover`).
+    unfinished: Unfinished,
     /// Told whenever a run changes what the window shows: a run starting or ending, leads being
     /// checked.
     changed: Box<dyn Fn() + Send + Sync>,
@@ -101,10 +119,15 @@ impl From<Error> for NotStarted {
 }
 
 impl Monitor {
-    pub fn new(account: Arc<Account>, changed: impl Fn() + Send + Sync + 'static) -> Self {
+    pub fn new(
+        account: Arc<Account>,
+        unfinished: Unfinished,
+        changed: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
         Self {
             account,
             lock: Mutex::new(()),
+            unfinished,
             changed: Box::new(changed),
         }
     }
@@ -138,16 +161,59 @@ impl Monitor {
             .start_run(slot, &tiers)
             .await?
             .map_err(NotStarted::Refused)?;
+        // Noted until it ends, so a crash mid-run ends it at the next launch (`recover`).
+        let _ = self.unfinished.mark(&run.id);
         let context = json!({ "run": run.id, "slot": run.slot, "planned": run.planned });
         logs::record(Level::Info, "run-started", "A run started", context);
         (self.changed)();
-        self.check_all(&remote, &run, inputs, ordered, started)
+        self.check_held(&remote, &run, inputs, ordered, started)
             .await;
-        // Unfinished, the run ends when its lease does, 15 minutes after its last report.
-        let finished = remote.finish_run(&run.id).await.unwrap_or(run);
+        let finished = self.finish(&remote, run).await;
         ended(&finished, started);
         (self.changed)();
         Ok(finished)
+    }
+
+    /// Ends the run this desktop noted as under way but no longer runs (the app crashed or was
+    /// forced to quit mid-run: unfinished.rs), so the org can run again at once rather than once
+    /// its lease runs out. Returns whether nothing is left to end; `false` while the API can't be
+    /// reached, for the scheduler to try again a minute later (scheduler.rs).
+    pub async fn recover(&self) -> bool {
+        // Held throughout, so no run starts here, noting itself, while the old one is ended.
+        let Ok(_guard) = self.lock.try_lock() else {
+            return true;
+        };
+        let Some(id) = self.unfinished.get() else {
+            return true;
+        };
+        let Ok(remote) = self.account.remote() else {
+            return false;
+        };
+        // Ended now, or already (its lease ran out); or no run of this org's (one noted in
+        // another org the user since left): nothing left either way.
+        let gone = match remote.finish_run(&id).await {
+            Ok(_) => true,
+            Err(_) => matches!(remote.run(&id).await, Ok(None)),
+        };
+        if gone {
+            let _ = self.unfinished.clear();
+        }
+        gone
+    }
+
+    /// Ends the run under way here as the app quits, so the org's next run need not wait out
+    /// its lease. One attempt, which the caller bounds in time (lib.rs, `RunEvent::Exit`); not
+    /// reached, the note stays for the next launch (`recover`).
+    pub async fn abandon(&self) {
+        if !self.is_running() {
+            return;
+        }
+        let (Some(id), Ok(remote)) = (self.unfinished.get(), self.account.remote()) else {
+            return;
+        };
+        if remote.finish_run(&id).await.is_ok() {
+            let _ = self.unfinished.clear();
+        }
     }
 
     /// Whether a run is in progress on this desktop now, so an update waits rather than cutting
@@ -166,8 +232,47 @@ impl Monitor {
         inputs(&self.account.remote()?).await.map(|_| ())
     }
 
+    // Checks the leads (`check_all`) while holding the run on the API every minute (`hold`),
+    // until they are all done or the API says the run ended under it, refusing a hold or a
+    // scrape (its lease ran out while the computer slept or was offline): then the checks under
+    // way are dropped, which aborts them, and the run stops where it got to.
+    async fn check_held(
+        &self,
+        remote: &Remote,
+        run: &Run,
+        inputs: Inputs,
+        ordered: Vec<Candidate>,
+        started: i64,
+    ) {
+        let stopped = Arc::new(Notify::new());
+        tokio::select! {
+            () = self.check_all(remote, run, inputs, ordered, started, &stopped) => {}
+            () = hold(remote, &run.id) => {}
+            () = stopped.notified() => {}
+        }
+    }
+
+    // Ends `run` on the API, trying again (FINISH_AFTER) while the API can't be reached, and
+    // returns it as it ended. Once ended, here or by its lease running out, its note is cleared;
+    // never reached, the note stays for the next launch to end it (`recover`), and the run is
+    // returned as it started.
+    async fn finish(&self, remote: &Remote, run: Run) -> Run {
+        for wait in FINISH_AFTER {
+            sleep(wait).await;
+            let ended = match remote.finish_run(&run.id).await {
+                Ok(Ok(finished)) => Some(finished),
+                // It ended already, its lease having run out: as the API has it.
+                Ok(Err(_)) => remote.run(&run.id).await.ok().flatten(),
+                Err(_) => continue,
+            };
+            let _ = self.unfinished.clear();
+            return ended.unwrap_or(run);
+        }
+        run
+    }
+
     // Checks the `ordered` leads while the run's budget affords each one's most, AT_ONCE at a
-    // time, each reporting what it found.
+    // time, each reporting what it found; any of them finding the run ended tells `stopped`.
     async fn check_all(
         &self,
         remote: &Remote,
@@ -175,6 +280,7 @@ impl Monitor {
         inputs: Inputs,
         ordered: Vec<Candidate>,
         started: i64,
+        stopped: &Arc<Notify>,
     ) {
         let apify = Arc::new(Apify::with_timeout(inputs.token, CHECK_TIMEOUT));
         let mut purse = Purse {
@@ -217,6 +323,7 @@ impl Monitor {
                 tier: priority::tier(&candidate, started),
                 plans,
                 now: started,
+                stopped: stopped.clone(),
             };
             tasks.spawn(check.run());
         }
@@ -233,6 +340,35 @@ impl Monitor {
         }
         (self.changed)();
         *told = Instant::now();
+    }
+}
+
+/// How often a run's desktop holds it on the API between its reports: well inside the run's
+/// 5-minute lease (api/src/models/runs.rs, `LEASE_MS`), which outlasts four holds lost on the way.
+const HOLD_EVERY: Duration = Duration::from_secs(60);
+
+/// How long to wait before each attempt to end a run: at once, then after 2 and 10 seconds,
+/// should the API not be reached (a network blip just as the run ends). 12 seconds in all.
+const FINISH_AFTER: [Duration; 3] = [
+    Duration::ZERO,
+    Duration::from_secs(2),
+    Duration::from_secs(10),
+];
+
+// Holds the run `id` on the API every HOLD_EVERY for as long as it goes on: returns only once
+// the API says it ended (its lease ran out while the computer slept), which stops it. A hold
+// that does not get through is tried again at the next tick; after a sleep, one tick comes on
+// waking, not one per minute slept.
+async fn hold(remote: &Remote, id: &str) {
+    let mut ticks = interval(HOLD_EVERY);
+    ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    // The first tick is at once, as the run just started: held already.
+    ticks.tick().await;
+    loop {
+        ticks.tick().await;
+        if let Ok(Err(_)) = remote.hold_run(id).await {
+            return;
+        }
     }
 }
 
@@ -375,6 +511,8 @@ struct Check {
     tier: Tier,
     plans: Vec<Plan>,
     now: i64,
+    /// Told when the API refuses a scrape as the run ended, which stops the run.
+    stopped: Arc<Notify>,
 }
 
 impl Check {
@@ -393,11 +531,17 @@ impl Check {
     // the run failed, the safe side for the budget.
     async fn scrape(&self, plan: &Plan) -> f64 {
         let remote = &self.remote;
-        let started = remote
+        let scrape = match remote
             .start_scrape(&self.run_id, &self.lead.id, plan.source, self.tier)
-            .await;
-        let Ok(scrape) = started else {
-            return 0.0;
+            .await
+        {
+            Ok(Ok(scrape)) => scrape,
+            // The run ended under it (its lease ran out): no use checking any further lead.
+            Ok(Err(_)) => {
+                self.stopped.notify_one();
+                return 0.0;
+            }
+            Err(_) => return 0.0,
         };
         let input = sources::input(plan.source, &self.lead.linkedin_url, plan.ask, self.now);
         let finished = self
@@ -759,7 +903,7 @@ mod tests {
     async fn does_not_start_without_a_token_or_leads() {
         let test = Test::new();
         let jane = test.admin("jane").await;
-        let monitor = Monitor::new(jane.clone(), || {});
+        let monitor = Monitor::new(jane.clone(), Unfinished::temporary(), || {});
         let remote = jane.remote().unwrap();
 
         assert!(matches!(monitor.run(None).await, Err(NotStarted::NoToken)));
@@ -813,7 +957,7 @@ mod tests {
     #[tokio::test]
     async fn runs_one_at_a_time() {
         let test = Test::new();
-        let monitor = Monitor::new(test.admin("jane").await, || {});
+        let monitor = Monitor::new(test.admin("jane").await, Unfinished::temporary(), || {});
         let _running = monitor.lock.try_lock().unwrap();
 
         assert!(matches!(
@@ -824,5 +968,38 @@ mod tests {
             monitor.check().await,
             Err(NotStarted::AlreadyRunning)
         ));
+    }
+
+    // A run this desktop noted as under way, and left so (it crashed mid-run), is ended once
+    // the app is back and signed in: the org's next run need not wait out its lease.
+    #[tokio::test]
+    async fn ends_the_run_it_left_unfinished() {
+        let test = Test::new();
+        let jane = test.admin("jane").await;
+        let remote = jane.remote().unwrap();
+        let tiers = Tiers::count([Tier::Active]);
+        let left = remote.start_run(None, &tiers).await.unwrap().unwrap();
+        let unfinished = Unfinished::temporary();
+        unfinished.mark(&left.id).unwrap();
+        let monitor = Monitor::new(jane.clone(), unfinished, || {});
+
+        assert!(monitor.recover().await);
+
+        let ended = remote.run(&left.id).await.unwrap().unwrap();
+        assert_eq!(ended.status, Status::Succeeded, "no scrape failed");
+        assert_eq!(monitor.unfinished.get(), None, "forgotten");
+        assert!(monitor.recover().await, "nothing left");
+    }
+
+    // A noted run the org has none of (one of an org the user since left) is just forgotten.
+    #[tokio::test]
+    async fn forgets_a_run_the_org_has_none_of() {
+        let test = Test::new();
+        let unfinished = Unfinished::temporary();
+        unfinished.mark("gone").unwrap();
+        let monitor = Monitor::new(test.admin("jane").await, unfinished, || {});
+
+        assert!(monitor.recover().await);
+        assert_eq!(monitor.unfinished.get(), None);
     }
 }

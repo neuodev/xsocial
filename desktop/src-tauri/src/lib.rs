@@ -51,6 +51,7 @@ mod skills;
 mod sources;
 mod state;
 mod transcript;
+mod unfinished;
 mod unfurl;
 mod updates;
 mod uploads;
@@ -76,6 +77,7 @@ use crate::knowledge::Knowledge;
 use crate::monitor::Monitor;
 use crate::skills::mirror::Mirror;
 use crate::state::{AppState, LoginItem, Moving, Notify, Wake};
+use crate::unfinished::Unfinished;
 use crate::updates::Updates;
 use crate::writer::Writer;
 
@@ -106,6 +108,10 @@ const CHANGED: &str = "monitor-changed";
 
 /// The tray icon's id, to find it again when the theme changes.
 const TRAY: &str = "main";
+
+/// How long quitting waits, at most, for the run under way to end on the API: a call takes well
+/// under a second; offline, the app quits anyway, and the next launch ends the run.
+const ABANDON_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// The X mark on a transparent square (brand/README.md), compiled into the app: black for light
 /// menu bars and taskbars, white for dark ones.
@@ -401,9 +407,18 @@ pub fn run() {
 
     // Runs until the app exits, answering what the system tells it of the app as a whole.
     app.run(|app, event| match event {
-        // The app is exiting, everything shut down in order, on the main thread: if it exits to
-        // finish an update, start the new version (src/updates.rs). Any other exit just ends.
+        // The app is exiting, everything shut down in order, on the main thread: a run under way
+        // is ended on the API first, waiting 3 seconds at most (a run not reached ends at the
+        // next launch: monitor.rs, `recover`); then, if it exits to finish an update, the new
+        // version starts (src/updates.rs). Any other exit just ends.
         RunEvent::Exit => {
+            if let Some(monitor) = app.try_state::<Arc<Monitor>>() {
+                let monitor = monitor.inner().clone();
+                let _ = tauri::async_runtime::block_on(tokio::time::timeout(
+                    ABANDON_WITHIN,
+                    async move { monitor.abandon().await },
+                ));
+            }
             if let Some(updates) = app.try_state::<Arc<Updates>>() {
                 updates.restart_if_installed(app);
             }
@@ -501,10 +516,17 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // A run stores activities, and says it ran.
     let changed = notify.clone();
     let woken = writer.clone();
-    let monitor = Arc::new(Monitor::new(account.clone(), move || {
-        changed(&[Topic::Runs, Topic::Activities]);
-        woken.wake();
-    }));
+    // The run under way here is noted beside the log, <app data>/run (unfinished.rs).
+    let monitor = Arc::new(Monitor::new(
+        account.clone(),
+        Unfinished::in_folder(&dir),
+        move || {
+            changed(&[Topic::Runs, Topic::Activities]);
+            woken.wake();
+        },
+    ));
+    // For `RunEvent::Exit` (in `run`), which ends the run under way as the app quits.
+    app.manage(monitor.clone());
     // Schedules are sent by the org's Durable Object on the API (api/src/publisher.rs), not here.
     let writing = writer.clone();
     let wake = Wake {

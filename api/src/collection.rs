@@ -14,14 +14,16 @@
 //! POST /v1/orgs/<org>/scrapes/<id>/apify       { "apifyRunId": "…" }
 //! POST /v1/orgs/<org>/scrapes/<id>/results     { "costUsd": 0.0041, "activities": [ … ], … }
 //!   or /v1/orgs/<org>/scrapes/<id>/fail        { "error": "Apify failed: …", "costUsd": … }
+//! POST /v1/orgs/<org>/runs/<run>/lease         every minute, between them
 //! POST /v1/orgs/<org>/runs/<run>/finish
 //! ```
 //!
 //! An org runs one run at a time, and a slot only while it is due, however many desktops try at
-//! once. Only the member whose desktop started a run reports into it. Each report holds the run
-//! for another 15 minutes; a run silent for longer was cut short. Every route reading whether a
-//! run is under way (the runs, one run, its scrapes, starting a run or a scrape) ends such runs
-//! first (`end_expired`), at their last report, so none reads as running past its lease.
+//! once. Only the member whose desktop started a run reports into it. Each report, and the hold
+//! its desktop sends every minute, holds the run another 5 minutes; a run silent for longer was
+//! cut short. Every route reading whether a run is under way (the runs, one run, its scrapes,
+//! starting a run or a scrape, holding one) ends such runs first (`end_expired`), at their last
+//! report, so none reads as running past its lease, and a desktop back too late is refused.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -249,6 +251,27 @@ pub async fn show(
         .get(org, id)
         .await?
         .ok_or_else(Refusal::not_found)?;
+    Ok(http::json(200, &run)?)
+}
+
+/// `POST /v1/orgs/<org>/runs/<id>/lease`: the user's desktop is still at its run, between the
+/// scrapes it reports: holds it another lease (models/runs.rs, `LEASE_MS`). A 409 when the run
+/// ended, its lease having run out first, which stops the desktop.
+pub async fn hold(
+    org: &str,
+    id: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    end_expired(call, org).await?;
+    let run = own_run(call, &entered, org, id).await?;
+    if run.status != Status::Running {
+        return Err(Refusal::new(409, "This run has ended already."));
+    }
+    call.db
+        .batch(vec![call.db.runs().renew(org, id, call.now)?])
+        .await?;
     Ok(http::json(200, &run)?)
 }
 

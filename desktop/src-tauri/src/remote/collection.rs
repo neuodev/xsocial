@@ -9,6 +9,7 @@
 //! POST /runs/<run>/scrapes {leadId, source, tier} → a scrape
 //! POST /scrapes/<id>/apify {apifyRunId}
 //! POST /scrapes/<id>/results {costUsd, lead, lookedUp, activities}  or  /fail {error, costUsd}
+//! POST /runs/<run>/lease  (every minute)          → the run, or 409: it ended, so stop
 //! POST /runs/<run>/finish                         → the run, its status from its scrapes
 //! ```
 
@@ -110,9 +111,18 @@ impl Remote {
     }
 
     /// Ends the run `id`: any of its scrapes still under way fail, and its status follows from
-    /// them (all succeeded, none, or some).
-    pub async fn finish_run(&self, id: &str) -> Result<Run, Error> {
-        self.post(&format!("/runs/{}/finish", segment(id)), json!({}))
+    /// them (all succeeded, none, or some). The API's word for why not when it ended already (its
+    /// lease ran out first); an `Error` when the API could not be reached, worth trying again.
+    pub async fn finish_run(&self, id: &str) -> Result<Result<Run, String>, Error> {
+        self.attempt(&format!("/runs/{}/finish", segment(id)), json!({}))
+            .await
+    }
+
+    /// Holds the run `id` another lease (5 minutes): this desktop is still at it, between the
+    /// scrapes it reports. The API's word for why not when it ended (its lease ran out while the
+    /// computer slept), which stops the run.
+    pub async fn hold_run(&self, id: &str) -> Result<Result<Run, String>, Error> {
+        self.attempt(&format!("/runs/{}/lease", segment(id)), json!({}))
             .await
     }
 
@@ -164,16 +174,17 @@ impl Remote {
         }
     }
 
-    /// Starts a scrape of `lead`'s `source` in the run `run`, the lead being of `tier`.
+    /// Starts a scrape of `lead`'s `source` in the run `run`, the lead being of `tier`. The API's
+    /// word for why not when the run ended (its lease ran out), which stops the run.
     pub async fn start_scrape(
         &self,
         run: &str,
         lead: &str,
         source: Source,
         tier: Tier,
-    ) -> Result<Scrape, Error> {
+    ) -> Result<Result<Scrape, String>, Error> {
         let body = json!({ "leadId": lead, "source": source, "tier": tier });
-        self.post(&format!("/runs/{}/scrapes", segment(run)), body)
+        self.attempt(&format!("/runs/{}/scrapes", segment(run)), body)
             .await
     }
 
@@ -249,6 +260,7 @@ mod tests {
         let scrape = remote
             .start_scrape(&run.id, &lead.id, Source::Comments, Tier::Fresh)
             .await
+            .unwrap()
             .unwrap();
         remote
             .scrape_on_apify(&scrape.id, "apify-run-1")
@@ -263,7 +275,9 @@ mod tests {
             looked_up: false,
         });
         let reported = remote.scrape_results(&scrape.id, &found).await.unwrap();
-        let finished = remote.finish_run(&run.id).await.unwrap();
+        let held = remote.hold_run(&run.id).await.unwrap();
+        let finished = remote.finish_run(&run.id).await.unwrap().unwrap();
+        let late = remote.hold_run(&run.id).await.unwrap();
         let again = remote
             .start_run(Some("2026-10-22T08:00"), &tiers)
             .await
@@ -276,7 +290,9 @@ mod tests {
             (ScrapeStatus::Succeeded, Some(2), Some(2))
         );
         assert_eq!(reported.apify_run_id.as_deref(), Some("apify-run-1"));
+        assert!(held.is_ok(), "held while under way");
         assert_eq!(finished.status, Status::Succeeded);
+        assert!(late.is_err(), "refused once ended, which stops a run");
         assert!(again.is_err(), "the slot ran");
         let listed = remote.all_scrapes(&run.id).await.unwrap();
         assert_eq!(listed, [reported]);

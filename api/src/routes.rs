@@ -54,6 +54,7 @@
 //! GET    /v1/orgs/<org>/runs/candidates       the leads, as a run plans them
 //! GET    /v1/orgs/<org>/runs/<id>             one run
 //! POST   /v1/orgs/<org>/runs/<id>/finish      end it                             (its member)
+//! POST   /v1/orgs/<org>/runs/<id>/lease       hold it, still at it (every minute) (its member)
 //! GET    /v1/orgs/<org>/runs/<id>/scrapes     a page of its scrapes
 //! POST   /v1/orgs/<org>/runs/<id>/scrapes     start one                          (its member)
 //! POST   /v1/orgs/<org>/scrapes/<id>/apify    the Apify run it became            (its member)
@@ -391,6 +392,10 @@ pub enum Route<'a> {
         run: &'a str,
     },
     FinishRun {
+        org: &'a str,
+        run: &'a str,
+    },
+    HoldRun {
         org: &'a str,
         run: &'a str,
     },
@@ -1007,6 +1012,9 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "runs", run, "finish"] => {
             to(&[(Method::Post, Route::FinishRun { org, run })])
         }
+        ["v1", "orgs", org, "runs", run, "lease"] => {
+            to(&[(Method::Post, Route::HoldRun { org, run })])
+        }
         ["v1", "orgs", org, "runs", run, "scrapes"] => to(&[
             (Method::Get, Route::Scrapes { org, run }),
             (Method::Post, Route::StartScrape { org, run }),
@@ -1445,11 +1453,13 @@ pub fn changes<'a>(method: &Method, path: &'a str) -> Option<(&'a str, Vec<Topic
 
 /// The POSTs within an org that only read, by their path after `/v1/orgs/<org>/`; `*` is any
 /// one segment (an id). Leasing a proposal to write changes nothing a window shows, and its
-/// desktop asks again until none is left, which, told, every writer would. A question of GitHub
-/// only reads, there and here.
-const READ_ONLY: [&[&str]; 6] = [
+/// desktop asks again until none is left, which, told, every writer would. Holding a run (every
+/// minute while it runs) changes only when it was last heard from, which no window reloads for. A
+/// question of GitHub only reads, there and here.
+const READ_ONLY: [&[&str]; 7] = [
     &["activities", "cards"],
     &["proposals", "lease"],
+    &["runs", "*", "lease"],
     &["engaged", "comments"],
     &["profile-views", "viewers"],
     &["imports", "*", "check"],
@@ -1739,6 +1749,11 @@ mod tests {
                 Method::Post,
                 "/v1/orgs/o/runs/r/finish",
                 Route::FinishRun { org: "o", run: "r" },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/runs/r/lease",
+                Route::HoldRun { org: "o", run: "r" },
             ),
             (
                 Method::Get,
@@ -2672,6 +2687,7 @@ mod tests {
             changes(Method::Post, "/v1/orgs/acme/activities/cards"),
             None
         );
+        assert_eq!(changes(Method::Post, "/v1/orgs/acme/runs/r/lease"), None);
         assert_eq!(changes(Method::Post, "/v1/orgs/acme/imports/i/check"), None);
         assert_eq!(changes(Method::Post, "/v1/orgs/acme/github/graphql"), None);
         assert_eq!(

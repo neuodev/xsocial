@@ -248,6 +248,7 @@ async fn answer(
         Route::Candidates(org) => collection::candidates(org, request, call).await,
         Route::Run { org, run } => collection::show(org, run, request, call).await,
         Route::FinishRun { org, run } => collection::finish(org, run, request, call).await,
+        Route::HoldRun { org, run } => collection::hold(org, run, request, call).await,
         Route::Scrapes { org, run } => collection::scrapes(org, run, request, call).await,
         Route::StartScrape { org, run } => collection::start_scrape(org, run, request, call).await,
         Route::OnApify { org, scrape } => collection::on_apify(org, scrape, request, call).await,

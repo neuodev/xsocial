@@ -347,6 +347,26 @@ fn ends_a_run_partial_and_fails_what_is_left(test: &Test) {
     assert_eq!(again.status, StatusCode::CONFLICT);
 }
 
+// Its desktop holds a run between its reports while it is under way; once it ended, a hold is
+// refused, which stops the desktop.
+fn holds_a_run_only_while_it_is_under_way(test: &Test) {
+    let jane = test.person("jane");
+    let org = test.by(&jane).org("Acme");
+    let run = test.by(&jane).run(&org, json!({}));
+    let hold = || {
+        test.by(&jane)
+            .post(&format!("/v1/orgs/{org}/runs/{run}/lease"), json!({}))
+    };
+
+    let held = hold();
+    test.by(&jane).finish(&org, &run);
+    let late = hold();
+
+    assert_eq!(held.status, StatusCode::OK, "{held:?}");
+    assert_eq!(held.body["status"], "running");
+    assert_eq!(late.status, StatusCode::CONFLICT, "{late:?}");
+}
+
 fn keeps_a_run_to_the_member_who_started_it(test: &Test) {
     let (jane, omar) = (test.person("jane"), test.person("omar"));
     let org = test.by(&jane).org("Acme");
@@ -370,6 +390,7 @@ fn keeps_a_run_to_the_member_who_started_it(test: &Test) {
             json!({ "error": "x" }),
         ),
         (format!("/v1/orgs/{org}/runs/{run}/finish"), json!({})),
+        (format!("/v1/orgs/{org}/runs/{run}/lease"), json!({})),
     ];
     for (path, body) in calls {
         let answer = test.by(&omar).post(&path, body);
@@ -457,6 +478,7 @@ fn main() {
             runs_one_run_of_an_org_at_a_time,
             runs_a_slot_only_while_it_is_due,
             ends_a_run_partial_and_fails_what_is_left,
+            holds_a_run_only_while_it_is_under_way,
             keeps_a_run_to_the_member_who_started_it,
             refuses_what_a_scrape_cant_report,
             hides_an_orgs_runs_from_those_outside_it,

@@ -2988,7 +2988,11 @@ pub mod tests {
 
     pub(crate) fn app_of(account: Arc<Account>) -> (AppState, Arc<Mutex<usize>>) {
         let db = Arc::new(Database::open_in_memory().unwrap());
-        let monitor = Arc::new(Monitor::new(account.clone(), || {}));
+        let monitor = Arc::new(Monitor::new(
+            account.clone(),
+            crate::unfinished::Unfinished::temporary(),
+            || {},
+        ));
         let refreshes = Arc::new(Mutex::new(0));
         let counter = refreshes.clone();
         let notify: Notify = Arc::new(move |_| *counter.lock().unwrap() += 1);
@@ -3540,6 +3544,7 @@ pub mod tests {
         let check = remote
             .start_scrape(&run.id, &jane.id, Source::Posts, Tier::Active)
             .await
+            .unwrap()
             .unwrap();
         let found = crate::monitor::results(crate::monitor::Returned {
             source: Source::Posts,
@@ -3550,7 +3555,7 @@ pub mod tests {
             looked_up: false,
         });
         remote.scrape_results(&check.id, &found).await.unwrap();
-        remote.finish_run(&run.id).await.unwrap();
+        remote.finish_run(&run.id).await.unwrap().unwrap();
 
         let covered = app.coverage(7).await.unwrap();
         let usage = app.usage(7).await.unwrap();
@@ -3587,7 +3592,11 @@ pub mod tests {
     fn applies_launch_at_login_to_the_system_before_saving_it() {
         let db = Arc::new(Database::open_in_memory().unwrap());
         let account = account(None);
-        let monitor = Arc::new(Monitor::new(account.clone(), || {}));
+        let monitor = Arc::new(Monitor::new(
+            account.clone(),
+            crate::unfinished::Unfinished::temporary(),
+            || {},
+        ));
         let refused: LoginItem = Arc::new(|_| Err("not allowed".to_string()));
         let app = AppState::new(
             db.clone(),
@@ -4054,6 +4063,7 @@ pub mod tests {
         let scrape = remote
             .start_scrape(&run.id, &lead.id, Source::Comments, Tier::Active)
             .await
+            .unwrap()
             .unwrap();
         let results = crate::monitor::results(crate::monitor::Returned {
             source: Source::Comments,
@@ -4064,7 +4074,7 @@ pub mod tests {
             looked_up: false,
         });
         remote.scrape_results(&scrape.id, &results).await.unwrap();
-        remote.finish_run(&run.id).await.unwrap();
+        remote.finish_run(&run.id).await.unwrap().unwrap();
         let ids = remote
             .proposals(ProposalStatus::Writing, None, 50)
             .await
