@@ -159,6 +159,7 @@ fn applies_every_migration_to_an_empty_database() {
         "publora_webhooks",
         "channel_owners",
         "skills",
+        "repositories",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -1232,21 +1233,41 @@ fn mocks_publora_only_when_turned_on() {
     assert!(set(2).is_err());
 }
 
-#[test]
-fn keeps_only_the_two_secrets_of_an_org() {
-    let db = with_jane_at_acme();
-    let set = |name: &str| {
-        db.execute(
-            "INSERT INTO org_secrets (org_id, name, sealed, hint, updated_by, updated_at)
-             VALUES ('acme', ?1, 'c2VhbGVk', '…1234', 'jane', 1)",
-            [name],
-        )
-    };
+/// Keeps `name` as Acme's secret, set by Jane.
+fn set_secret(db: &Connection, name: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO org_secrets (org_id, name, sealed, hint, updated_by, updated_at)
+         VALUES ('acme', ?1, 'c2VhbGVk', '…1234', 'jane', 1)",
+        [name],
+    )
+}
 
-    assert!(set("apify-token").is_ok());
-    assert!(set("publora-key").is_ok());
-    assert!(set("apify-token").is_err(), "one of each");
-    assert!(set("stripe-key").is_err());
+#[test]
+fn keeps_only_the_three_secrets_of_an_org() {
+    let db = with_jane_at_acme();
+
+    assert!(set_secret(&db, "apify-token").is_ok());
+    assert!(set_secret(&db, "publora-key").is_ok());
+    assert!(set_secret(&db, "github-token").is_ok());
+    assert!(set_secret(&db, "apify-token").is_err(), "one of each");
+    assert!(set_secret(&db, "stripe-key").is_err());
+}
+
+#[test]
+fn keeps_the_secrets_through_0035_and_gone_with_their_org() {
+    let db = empty();
+    migrate(&db, |name| name < "0035");
+    add_user(&db, "jane", "jane@example.com").unwrap();
+    add_org(&db, "acme", "Acme").unwrap();
+    set_secret(&db, "apify-token").unwrap();
+    set_secret(&db, "publora-key").unwrap();
+
+    migrate(&db, |name| name >= "0035");
+
+    assert_eq!(count(&db, "org_secrets"), 2);
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+    assert_eq!(count(&db, "org_secrets"), 0);
 }
 
 #[test]
@@ -2643,6 +2664,71 @@ fn keeps_what_a_skill_says_of_itself_and_its_archive_within_limits() {
     db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
         .unwrap();
     assert_eq!(count(&db, "skills"), 0);
+}
+
+// --- repositories --------------------------------------------------------------------------
+
+/// Adds to Acme, by Jane, the repository `owner`/`name`, described as `description`; whether the
+/// table took it.
+fn add_repository(
+    db: &Connection,
+    id: &str,
+    (owner, name): (&str, &str),
+    description: &str,
+    context: Option<&str>,
+) -> bool {
+    db.execute(
+        "INSERT INTO repositories (id, org_id, owner, name, description, context, created_by,
+                                   created_at, updated_at)
+         VALUES (?1, 'acme', ?2, ?3, ?4, ?5, 'jane', 1, 1)",
+        params![id, owner, name, description, context],
+    )
+    .is_ok()
+}
+
+#[test]
+fn keeps_a_repository_by_githubs_names_once_an_org_whatever_its_case() {
+    let db = with_jane_at_acme();
+    let add = |id: &str, owner: &str, name: &str| {
+        add_repository(&db, id, (owner, name), "The app.", None)
+    };
+
+    assert!(add("a", "acme", "app"));
+    assert!(add("b", "Acme-Labs", "App.js_2"));
+    assert!(!add("c", "ACME", "App"), "one of each, whatever its case");
+    for (id, owner, name) in [
+        ("d", "", "x"),
+        ("e", &"a".repeat(40) as &str, "x"),
+        ("f", "-acme", "x"),
+        ("g", "acme-", "x"),
+        ("h", "acme_labs", "x"),
+        ("i", "acme", ""),
+        ("j", "acme", ".."),
+        ("k", "acme", "my app"),
+        ("l", "acme", &"a".repeat(101)),
+    ] {
+        assert!(!add(id, owner, name), "{owner}/{name}");
+    }
+}
+
+#[test]
+fn keeps_what_is_said_of_a_repository_trimmed_and_within_limits() {
+    let db = with_jane_at_acme();
+    let add = |id: &str, description: &str, context: Option<&str>| {
+        add_repository(&db, id, (id, "app"), description, context)
+    };
+
+    assert!(add("a", &"é".repeat(300), Some(&"é".repeat(4000))));
+    assert!(!add("b", "", None), "a description");
+    assert!(!add("c", " The app.", None), "trimmed");
+    assert!(!add("d", &"x".repeat(301), None));
+    assert!(!add("e", "The app.", Some("")), "null for no context");
+    assert!(!add("f", "The app.", Some("Read main. ")), "trimmed");
+    assert!(!add("g", "The app.", Some(&"x".repeat(4001))));
+
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+    assert_eq!(count(&db, "repositories"), 0);
 }
 
 // --- paces ---------------------------------------------------------------------------------

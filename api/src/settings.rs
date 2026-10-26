@@ -10,7 +10,8 @@
 //! PUT /v1/orgs/<org>/settings                  { "mockPublora": true }  develop with a pretend Publora (admins, a local API only)
 //! PUT /v1/orgs/<org>/secrets/apify-token       { "value": "apify_api_…" }               (admins)
 //! GET /v1/orgs/<org>/secrets/apify-token       the whole token, for a desktop to run a collection
-//! GET /v1/orgs/<org>/me/settings                 with their pace: { …, "pace": { "pausedUntil": null, … } }
+//! PUT /v1/orgs/<org>/secrets/github-token      { "value": "github_pat_…" }              (admins)
+//! GET /v1/orgs/<org>/me/settings                with their pace: { …, "pace": { "pausedUntil": null, … } }
 //! PUT /v1/orgs/<org>/me/settings               { "dailyLimit": 3, "timeZone": "Africa/Cairo" }
 //! PUT /v1/orgs/<org>/me/settings               { "folders": ["/Users/jane/Notes"] }  all their folders at once
 //! ```
@@ -20,11 +21,13 @@
 //!
 //! The secrets are sealed under the API's key (src/cipher.rs). The Apify token leaves the API
 //! whole only to a member's desktop, whose native side runs the collection with it and never
-//! shows it; the Publora key never leaves it, as the publisher runs here.
+//! shows it; the Publora key and the GitHub token never leave it, as the publisher runs here, and
+//! the agent's questions of GitHub go through it (src/github.rs).
 
 use chrono_tz::Tz;
 use serde::{Deserialize, Deserializer, Serialize};
 use worker::{Request, Response};
+use xsocial_core::github::check_github_token;
 use xsocial_core::limits::PaceNow;
 use xsocial_core::settings::{
     Effort, ImportanceLevels, Model, check_apify_token, check_daily_limit, check_folders,
@@ -138,6 +141,7 @@ struct OrgView {
 struct Hints {
     apify_token: Option<String>,
     publora_key: Option<String>,
+    github_token: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -258,12 +262,12 @@ fn mock_problem(on: bool, allowed: bool) -> Option<&'static str> {
     )
 }
 
-/// `PUT /v1/orgs/<org>/secrets/<name>`: sets one of the org's secrets, `apify-token` or
-/// `publora-key`, for its admins, sealed; answers its hint. Trimmed; a 400 for an empty one (it
-/// is cleared with DELETE), one over 500 characters, or an Apify token that is plainly something
-/// else (a link). A new Publora key forgets each member's Publora connection, which may be
-/// another account's, and registers the org's webhook with it (events.rs), best effort, once the
-/// key is kept.
+/// `PUT /v1/orgs/<org>/secrets/<name>`: sets one of the org's secrets, `apify-token`,
+/// `publora-key` or `github-token`, for its admins, sealed; answers its hint. Trimmed; a 400 for
+/// an empty one (it is cleared with DELETE), one over 500 characters, or an Apify or GitHub
+/// token that is plainly something else (a link). A new Publora key forgets each member's
+/// Publora connection, which may be another account's, and registers the org's webhook with it
+/// (events.rs), best effort, once the key is kept.
 pub async fn set_secret(
     org: &str,
     name: &str,
@@ -285,9 +289,14 @@ pub async fn set_secret(
             "A secret is at most {MAX_SECRET} characters."
         )));
     }
-    if secret == Secret::ApifyToken
-        && let Some(problem) = check_apify_token(value)
-    {
+    // A token plainly something else (a link, words) is refused for what it is; GitHub's own
+    // shape check is lax, as its tokens changed shape over the years (core's `github`).
+    let problem = match secret {
+        Secret::ApifyToken => check_apify_token(value),
+        Secret::GithubToken => check_github_token(value),
+        Secret::PubloraKey => None,
+    };
+    if let Some(problem) = problem {
         return Err(Refusal::bad_request(sentence(problem)));
     }
     let sealed = cipher(call)?
@@ -297,7 +306,7 @@ pub async fn set_secret(
     // The key it replaces, which the org's webhook was registered with, to delete it under.
     let old = match secret {
         Secret::PubloraKey => call.publisher().key(org).await?,
-        Secret::ApifyToken => None,
+        Secret::ApifyToken | Secret::GithubToken => None,
     };
     let settings = call.db.settings();
     let mut statements =
@@ -342,7 +351,8 @@ pub async fn clear_secret(
 
 /// `GET /v1/orgs/<org>/secrets/apify-token`: the org's whole Apify token, for a member's desktop
 /// to run a collection with, on its native side. A 404 until an admin sets it; a 403 for the
-/// Publora key, which never leaves the API.
+/// Publora key and the GitHub token, which never leave the API: it publishes, and reads GitHub
+/// (src/github.rs), itself.
 pub async fn reveal(
     org: &str,
     name: &str,
@@ -351,8 +361,14 @@ pub async fn reveal(
 ) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
     let secret = secret(name)?;
-    if secret != Secret::ApifyToken {
-        return Err(Refusal::new(403, "The Publora key never leaves the API."));
+    match secret {
+        Secret::ApifyToken => {}
+        Secret::PubloraKey => {
+            return Err(Refusal::new(403, "The Publora key never leaves the API."));
+        }
+        Secret::GithubToken => {
+            return Err(Refusal::new(403, "The GitHub token never leaves the API."));
+        }
     }
     let sealed = call
         .db
@@ -477,23 +493,25 @@ pub async fn set_member(
 
 // --- What the actions share -----------------------------------------------------------------
 
-/// The org's settings with its secrets' hints, as a route answers them.
+/// The org's settings with its secrets' hints, as a route answers them: `"secrets": {
+/// "apifyToken": "apify_api_4b…NoP6", "publoraKey": null, "githubToken": "github_pat_1…x9Zq" }`.
 async fn org_view(call: &Call<'_>, org: &str) -> Result<Response, Refusal> {
     let settings = call.db.settings();
     let view = OrgView {
         settings: settings.org(org).await?,
         secrets: Hints {
-            apify_token: settings
-                .secret(org, Secret::ApifyToken)
-                .await?
-                .map(|sealed| sealed.hint),
-            publora_key: settings
-                .secret(org, Secret::PubloraKey)
-                .await?
-                .map(|sealed| sealed.hint),
+            apify_token: secret_hint(call, org, Secret::ApifyToken).await?,
+            publora_key: secret_hint(call, org, Secret::PubloraKey).await?,
+            github_token: secret_hint(call, org, Secret::GithubToken).await?,
         },
     };
     Ok(http::json(200, &view)?)
+}
+
+/// The hint of `org`'s secret `secret`, "apify_api_4b…NoP6"; `None` while it isn't set.
+async fn secret_hint(call: &Call<'_>, org: &str, secret: Secret) -> worker::Result<Option<String>> {
+    let sealed = call.db.settings().secret(org, secret).await?;
+    Ok(sealed.map(|sealed| sealed.hint))
 }
 
 /// Nothing, for one of the org's admins; a 403 for a member. Strategies' too (src/strategy.rs).
@@ -554,9 +572,10 @@ mod tests {
     }
 
     #[test]
-    fn names_only_the_two_secrets() {
+    fn names_only_the_three_secrets() {
         assert_eq!(secret("apify-token").unwrap(), Secret::ApifyToken);
         assert_eq!(secret("publora-key").unwrap(), Secret::PubloraKey);
+        assert_eq!(secret("github-token").unwrap(), Secret::GithubToken);
         assert_eq!(secret("apify_token").unwrap_err().status, 404);
     }
 }

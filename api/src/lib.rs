@@ -25,6 +25,7 @@ mod content;
 mod email;
 mod engagements;
 mod events;
+mod github;
 mod health;
 mod http;
 mod imports;
@@ -425,6 +426,15 @@ async fn answer(
         Route::RevealSecret { org, secret } => settings::reveal(org, secret, request, call).await,
         Route::MemberSettings(org) => settings::member(org, request, call).await,
         Route::SetMemberSettings(org) => settings::set_member(org, request, call).await,
+
+        Route::Repositories(org) => github::list(org, request, call).await,
+        Route::AddRepository(org) => github::add(org, request, call).await,
+        Route::UpdateRepository { org, repository } => {
+            github::update(org, repository, request, call).await
+        }
+        Route::RemoveRepository { org, repository } => {
+            github::remove(org, repository, request, call).await
+        }
 
         Route::OrgStrategy(org) => strategy::org(org, request, call).await,
         Route::SetOrgStrategy(org) => strategy::set_org(org, request, call).await,

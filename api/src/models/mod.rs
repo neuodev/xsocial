@@ -28,6 +28,7 @@ pub mod paces;
 pub mod proposals;
 pub mod publications;
 pub mod refs;
+pub mod repositories;
 pub mod researches;
 pub mod responses;
 pub mod runs;
@@ -173,6 +174,10 @@ impl Db {
 
     pub fn orgs(&self) -> orgs::Orgs<'_> {
         orgs::Orgs { db: self }
+    }
+
+    pub fn repositories(&self) -> repositories::Repositories<'_> {
+        repositories::Repositories { db: self }
     }
 
     pub fn sessions(&self) -> sessions::Sessions<'_> {

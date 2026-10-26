@@ -29,7 +29,7 @@ pub enum Topic {
     Engagements,
     /// The runs and what they collected.
     Runs,
-    /// The org's settings and secrets, and the member's own.
+    /// The org's settings, secrets and GitHub repositories, and the member's own settings.
     Settings,
     /// The org's members and invitations.
     Members,
@@ -129,6 +129,7 @@ impl Topic {
 /// | `leads/archive`, `leads/remove` | leads, activities         |
 /// | `review/a1/settle`              | activities                |
 /// | `me/settings`, `secrets/apify`  | settings                  |
+/// | `repositories/r1`               | settings                  |
 /// | `me/strategy/draft`             | strategy                  |
 /// | `chats/c1/messages`, `messages/m1/tool` | chats             |
 /// | `imports/i1/rows`               | everything                |
@@ -156,7 +157,7 @@ pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
         ("schedules", _) => Topic::Schedules,
         ("engagements", _) => Topic::Engagements,
         ("runs" | "scrapes" | "analytics", _) => Topic::Runs,
-        ("settings" | "secrets" | "publora", _) => Topic::Settings,
+        ("settings" | "secrets" | "publora" | "repositories", _) => Topic::Settings,
         ("members" | "invitations", _) => Topic::Members,
         ("strategy", _) => Topic::Strategy,
         ("ideas" | "idea-groups", _) => Topic::Ideas,
@@ -218,6 +219,7 @@ mod tests {
         assert_eq!(topics_of(&["notes", "n1"]), [Topic::Leads]);
         assert_eq!(topics_of(&["review", "a1", "settle"]), [Topic::Activities]);
         assert_eq!(topics_of(&["me", "settings"]), [Topic::Settings]);
+        assert_eq!(topics_of(&["repositories", "r1"]), [Topic::Settings]);
         assert_eq!(topics_of(&["me", "strategy", "draft"]), [Topic::Strategy]);
         assert_eq!(topics_of(&["strategy", "draft"]), [Topic::Strategy]);
         assert_eq!(topics_of(&["chats", "c1", "messages"]), [Topic::Chats]);

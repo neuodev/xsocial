@@ -37,7 +37,7 @@ fn changes_an_orgs_settings_by_its_admins(test: &Test) {
             "runBudgetCents": 100, "collectComments": false, "autoRunSince": 0,
             "importance": { "high": null, "medium": null, "low": null },
             "defaultOwnerId": null, "mockPublora": false,
-            "secrets": { "apifyToken": null, "publoraKey": null },
+            "secrets": { "apifyToken": null, "publoraKey": null, "githubToken": null },
         })
     );
 
@@ -104,7 +104,7 @@ fn keeps_an_orgs_secrets_sealed(test: &Test) {
     let settings = test.by(&omar).get(&format!("/v1/orgs/{org}/settings"));
     assert_eq!(
         settings.body["secrets"],
-        json!({ "apifyToken": "apify_api_4b…NoP6", "publoraKey": null })
+        json!({ "apifyToken": "apify_api_4b…NoP6", "publoraKey": null, "githubToken": null })
     );
     let revealed = test.by(&omar).get(&secret("apify-token"));
     assert_eq!(revealed.body, json!({ "token": TOKEN }));
