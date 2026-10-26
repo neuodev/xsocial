@@ -11,7 +11,7 @@
 //! of them; its row stays, so a run finding it again adds none.
 
 use serde::{Deserialize, Serialize};
-use worker::{D1PreparedStatement, D1Type};
+use worker::{D1PreparedStatement, D1Result, D1Type};
 use xsocial_core::activities::{Importance, Kind};
 use xsocial_core::media::Media;
 use xsocial_core::proposals::{Reaction, Status as ProposalStatus};
@@ -522,20 +522,21 @@ impl Activities<'_> {
     /// `org`'s activities among `ids` (a JSON array of ids), as read at `now`, in no particular
     /// order: those a page of schedules is about. An id not of `org`'s matches nothing.
     pub async fn among(&self, org: &str, ids: &str, now: i64) -> worker::Result<Vec<Activity>> {
-        let rows: Vec<Row> = self
-            .db
-            .statement(
-                &format!(
-                    "{SELECT_ACTIVITY}
-                     WHERE activities.org_id = ?1
-                       AND activities.id IN (SELECT value FROM json_each(?2))"
-                ),
-                &[D1Type::Text(org), D1Type::Text(ids)],
-            )?
-            .all()
-            .await?
-            .results()?;
-        rows.into_iter().map(|row| row.activity(now)).collect()
+        let result = self.among_statement(org, ids)?.all().await?;
+        among_from(&result, now)
+    }
+
+    /// The statement [`Self::among`] runs, to send in a batch with others (review.rs,
+    /// `cards_of`); its rows read by [`among_from`].
+    pub fn among_statement(&self, org: &str, ids: &str) -> worker::Result<D1PreparedStatement> {
+        self.db.statement(
+            &format!(
+                "{SELECT_ACTIVITY}
+                 WHERE activities.org_id = ?1
+                   AND activities.id IN (SELECT value FROM json_each(?2))"
+            ),
+            &[D1Type::Text(org), D1Type::Text(ids)],
+        )
     }
 
     /// Sets what Claude made of `org`'s activity `activity` with proposal `proposal`'s answer:
@@ -1061,6 +1062,12 @@ impl Activities<'_> {
             .await?;
         counts.ok_or_else(|| worker::Error::RustError("a count gave no row".into()))
     }
+}
+
+/// The activities of `result`, the answer to [`Activities::among_statement`], as read at `now`.
+pub fn among_from(result: &D1Result, now: i64) -> worker::Result<Vec<Activity>> {
+    let rows: Vec<Row> = result.results()?;
+    rows.into_iter().map(|row| row.activity(now)).collect()
 }
 
 /// A page of `limit` from `rows`, read with one more than it holds: if that one came, it is

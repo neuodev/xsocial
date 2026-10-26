@@ -24,7 +24,7 @@
 //!
 //! A card is an activity as the review shows it: with its proposal, and the user's own
 //! schedules and engagements on it, and the responses to them. The desktop asks for a page's
-//! cards at once, in five queries whatever their number, D1 counting each query a request makes;
+//! cards at once, in six queries whatever their number, sent to D1 in one batch (`cards_of`);
 //! an act on one answers its card, its activity's fields flat beside the rest (`Acted`), so a
 //! desktop needs one round trip per click, and one per page.
 
@@ -32,13 +32,14 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use worker::{Request, Response};
+use worker::{D1Result, Request, Response};
 use xsocial_core::activities::{Importance, Kind};
 use xsocial_core::proposals::Status;
 
 use crate::Call;
 use crate::collection::{bundle_key, item_key};
 use crate::http::{self, Refusal};
+use crate::models;
 use crate::models::activities::{Activity, FeedAsked, Shelf};
 use crate::models::engagements::Engagement;
 use crate::models::proposals::Proposal;
@@ -470,7 +471,8 @@ pub async fn review_cards(
 }
 
 /// The activities `asked` as the review shows them to the user, in the order asked, an id the
-/// org has none of left out: in five queries, however many they are (at most [`MAX_CARDS`]).
+/// org has none of left out: six queries, however many they are (at most [`MAX_CARDS`]), sent
+/// to D1 in one batch, one round trip where they were five after one another.
 async fn cards_of(
     call: &Call<'_>,
     entered: &Entered,
@@ -480,20 +482,33 @@ async fn cards_of(
     let ids = serde_json::to_string(asked)
         .map_err(|error| Refusal::internal(format!("the cards' activities: {error}")))?;
     let db = call.db;
-    let mut activities = db.activities().among(org, &ids, call.now).await?;
-    let mut proposals = db.proposals().for_activities(org, &ids).await?;
-    let mut schedules = db
-        .schedules()
-        .for_activities(org, &entered.user, &ids)
-        .await?;
-    let mut engagements = db
-        .engagements()
-        .on_activities(org, &entered.user, &ids)
-        .await?;
-    let mut responses = db
-        .responses()
-        .on_activities(org, &entered.user, &ids)
-        .await?;
+    let user = &entered.user;
+
+    // The activities, their proposals and those's choices, and the user's schedules,
+    // engagements and the responses to them, each statement's answer in its place.
+    let [proposals, choices] = db.proposals().for_activities_statements(org, &ids)?;
+    let statements = vec![
+        db.activities().among_statement(org, &ids)?,
+        proposals,
+        choices,
+        db.schedules().for_activities_statement(org, user, &ids)?,
+        db.engagements().on_activities_statement(org, user, &ids)?,
+        db.responses().on_activities_statement(org, user, &ids)?,
+    ];
+    let [
+        activities,
+        proposals,
+        choices,
+        schedules,
+        engagements,
+        responses,
+    ] = <[D1Result; 6]>::try_from(db.batch_results(statements).await?)
+        .map_err(|_| Refusal::internal("the cards' batch answered another number"))?;
+    let mut activities = models::activities::among_from(&activities, call.now)?;
+    let mut proposals = models::proposals::for_activities_from(&proposals, &choices)?;
+    let mut schedules = models::schedules::for_activities_from(&schedules)?;
+    let mut engagements = models::engagements::on_activities_from(&engagements)?;
+    let mut responses = models::responses::on_activities_from(&responses)?;
 
     // Each activity asked, in order, with what of the others is its own.
     let mut cards = Vec::with_capacity(activities.len());

@@ -10,7 +10,7 @@
 //! [`Schedules::made_since`] read it.
 
 use serde::{Deserialize, Serialize};
-use worker::{D1PreparedStatement, D1Type};
+use worker::{D1PreparedStatement, D1Result, D1Type};
 use xsocial_core::engagements::Content;
 use xsocial_core::pacing::Day;
 use xsocial_core::proposals::{Part, Reaction};
@@ -141,6 +141,12 @@ pub struct Queued {
     pub at: i64,
 }
 
+/// The schedules of `result`, the answer to [`Schedules::for_activities_statement`].
+pub fn for_activities_from(result: &D1Result) -> worker::Result<Vec<Schedule>> {
+    let rows: Vec<Row> = result.results()?;
+    rows.into_iter().map(Row::schedule).collect()
+}
+
 impl Schedules<'_> {
     /// Schedules `new` in `org`, unless the same part of its proposal is waiting or being sent
     /// already: it keeps its own time, e.g. a like planned on its own at 10:05 stays at 10:05
@@ -208,33 +214,29 @@ impl Schedules<'_> {
         row.map(Row::schedule).transpose()
     }
 
-    /// `member`'s schedules of the proposals answering `org`'s activities `activities` (a JSON
-    /// array of ids), in the order [`Self::for_proposal`] lists one proposal's.
-    pub async fn for_activities(
+    /// The statement reading `member`'s schedules of the proposals answering `org`'s activities
+    /// `activities` (a JSON array of ids), in the order [`Self::for_proposal`] lists one
+    /// proposal's: sent in a batch with the rest of the cards' (review.rs, `cards_of`), read back
+    /// by [`for_activities_from`].
+    pub fn for_activities_statement(
         &self,
         org: &str,
         member: &str,
         activities: &str,
-    ) -> worker::Result<Vec<Schedule>> {
-        let rows: Vec<Row> = self
-            .db
-            .statement(
-                &format!(
-                    "SELECT {SCHEDULE} {SCHEDULE_FROM}
-                     WHERE schedules.org_id = ?1 AND schedules.member_id = ?2
-                       AND proposals.activity_id IN (SELECT value FROM json_each(?3))
-                     ORDER BY schedules.created_at, schedules.due_at, schedules.id"
-                ),
-                &[
-                    D1Type::Text(org),
-                    D1Type::Text(member),
-                    D1Type::Text(activities),
-                ],
-            )?
-            .all()
-            .await?
-            .results()?;
-        rows.into_iter().map(Row::schedule).collect()
+    ) -> worker::Result<D1PreparedStatement> {
+        self.db.statement(
+            &format!(
+                "SELECT {SCHEDULE} {SCHEDULE_FROM}
+                 WHERE schedules.org_id = ?1 AND schedules.member_id = ?2
+                   AND proposals.activity_id IN (SELECT value FROM json_each(?3))
+                 ORDER BY schedules.created_at, schedules.due_at, schedules.id"
+            ),
+            &[
+                D1Type::Text(org),
+                D1Type::Text(member),
+                D1Type::Text(activities),
+            ],
+        )
     }
 
     /// `member`'s schedules of `org`'s proposal `proposal`, the earliest made first, finished
