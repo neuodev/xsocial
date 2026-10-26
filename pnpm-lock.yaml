@@ -182,6 +182,8 @@ importers:
 
   packages/core: {}
 
+  packages/seed: {}
+
   packages/ui:
     dependencies:
       '@base-ui/react':

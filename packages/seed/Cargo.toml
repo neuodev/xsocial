@@ -1,0 +1,14 @@
+[package]
+name = "xsocial-seed"
+version = "0.1.0"
+description = "A small, real org for the dev app: a subset of one org exported from the API to JSON, committed, and loaded into a worktree's local API"
+edition = "2024"
+publish = false
+
+# A tool of this machine, never built for WebAssembly nor shipped: `pnpm seed` loads the data,
+# `pnpm seed:export` takes it again from the deployed API. Its versions are the other crates',
+# which the one Cargo.lock keeps the same.
+[dependencies]
+# The rows, as wrangler answers them and as the data files keep them.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

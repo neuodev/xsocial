@@ -1,0 +1,7 @@
+{
+	"name": "@xsocial/seed",
+	"private": true,
+	"scripts": {
+		"export": "cargo run -q -p xsocial-seed -- export Xhire"
+	}
+}

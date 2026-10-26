@@ -1,0 +1,4 @@
+[
+  {"active":14,"budget":150,"cost_usd":0.28105,"created_at":1792572270139,"id":"3ff4c3cc-81bc-462c-9f2a-028ea2617051","leads":1177,"org_id":"c5fb9015-ba30-463a-8558-133b3a9bdab2","returned":18,"run_id":"91d106cd-4ed6-4cd7-88e2-3f2ab6be8efb","source":"posts"},
+  {"active":4,"budget":150,"cost_usd":0.28305,"created_at":1792527213676,"id":"a7d4fe3c-2643-41f5-8c25-7755b67c2b4d","leads":1177,"org_id":"c5fb9015-ba30-463a-8558-133b3a9bdab2","returned":4,"run_id":"28e60ce3-f8d7-4254-ab66-07c4627b6946","source":"posts"}
+]

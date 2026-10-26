@@ -6707,6 +6707,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "xsocial-seed"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "xsocial-testing"
 version = "0.1.0"
 dependencies = [

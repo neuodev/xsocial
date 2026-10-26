@@ -1,0 +1,43 @@
+{
+  "org": {
+    "id": "c5fb9015-ba30-463a-8558-133b3a9bdab2",
+    "name": "Xhire"
+  },
+  "exportedAt": 1793027506180,
+  "migration": "0033_folders.sql",
+  "tables": [
+    "users",
+    "orgs",
+    "members",
+    "org_settings",
+    "member_settings",
+    "tags",
+    "blacklist",
+    "leads",
+    "notes",
+    "profile_views",
+    "researches",
+    "runs",
+    "usage",
+    "scrapes",
+    "activities",
+    "activity_tags",
+    "strategies",
+    "strategy_drafts",
+    "proposals",
+    "choices",
+    "engagements",
+    "responses",
+    "schedules",
+    "content_tags",
+    "idea_groups",
+    "ideas",
+    "idea_tags",
+    "refs",
+    "ref_tags",
+    "idea_refs",
+    "channel_owners",
+    "chats",
+    "messages"
+  ]
+}
