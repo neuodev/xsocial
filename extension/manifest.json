@@ -1,6 +1,6 @@
 {
 	"manifest_version": 3,
-	"version": "1.3.0",
+	"version": "1.3.1",
 	"description": "Shows whether the LinkedIn profile or Apollo person you are on is one of your Xsocial leads and adds it, or adds the people of a search in bulk; sends the Xsocial agent the page you mention as @page.",
 	"icons": {
 		"16": "icons/16.png",
