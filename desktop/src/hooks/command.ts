@@ -1,7 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { safeAsync } from "@xsocial/common";
-import { useLatest } from "@xsocial/ui";
-import { useCallback, useEffect, useState } from "react";
+import { coalesced, useLatest } from "@xsocial/ui";
+import { useEffect, useMemo, useState } from "react";
 
 import { toast } from "@/toasts";
 
@@ -17,7 +17,10 @@ const LOADING = { state: "loading" } as const;
 
 // Loads a command's answer, and loads it again whenever the native side says something changed
 // (a run started, or finished a scrape) or `reload` is called (after the window changed
-// something itself).
+// something itself). Never twice at once: what is said while it loads brings one load more after
+// it, not one each (`coalesced`). The app can say "changed" every second or two, and a load for
+// each piled up to 130 requests at once, every one of them, the account's included, waiting 20
+// seconds and more.
 //
 // `key` names the command's inputs: `useCommand(() => api.scrapes(runId), runId)`. A new key
 // loads afresh and shows loading meanwhile, rather than the previous key's answer, so switching
@@ -44,16 +47,20 @@ export function useCommand<T>(
 
 	// A failure is raised as a toast, where its message can be read in full; the screen itself only
 	// shows that its content is missing.
-	const reload = useCallback(async () => {
-		const result = await safeAsync(() => latest.current());
-		const error = result.error();
-		if (error && quiet) return setAnswer((before) => kept(before, key, error.message));
-		if (error) {
-			toast(error.message);
-			return setAnswer({ key, loaded: { state: "failed", error: error.message } });
-		}
-		setAnswer({ key, loaded: { state: "ready", data: result.unwrap() } });
-	}, [key, latest, quiet]);
+	const reload = useMemo(
+		() =>
+			coalesced(async () => {
+				const result = await safeAsync(() => latest.current());
+				const error = result.error();
+				if (error && quiet) return setAnswer((before) => kept(before, key, error.message));
+				if (error) {
+					toast(error.message);
+					return setAnswer({ key, loaded: { state: "failed", error: error.message } });
+				}
+				setAnswer({ key, loaded: { state: "ready", data: result.unwrap() } });
+			}),
+		[key, latest, quiet],
+	);
 
 	useEffect(() => {
 		reload();

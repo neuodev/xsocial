@@ -1,7 +1,8 @@
 import { safeAsync } from "@xsocial/common";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { Loaded } from "@/agent/source";
+import { coalesced } from "@/coalesce";
 import { useLatest } from "@/latest";
 
 // A page of a list paged by cursor, as the app answers it: its items, where the next page starts
@@ -28,8 +29,9 @@ type Answer<T> = { key: string; loaded: Loaded<Walked<T>> };
 // something itself), the list loads again as many pages as were loaded, following the cursors
 // afresh from the top: an item that left is gone, one that came in is in its place, nothing
 // between two pages is skipped, and the user stays where they were. Loads run one after another,
-// never two at once. A failure goes to `report` (a toast), and the list as it was stays; the first
-// page failing leaves the list failed, with why.
+// never two at once, and the changes said while the list loads again bring one more load after
+// it, not one each (coalesce.ts). A failure goes to `report` (a toast), and the list as it was
+// stays; the first page failing leaves the list failed, with why.
 //
 // `key` names the list's inputs: a new key loads afresh from its first page.
 //
@@ -72,19 +74,24 @@ export function usePages<T>({
 	}, []);
 
 	// Settles once the list is loaded again (or kept as it was, its failure reported), so a
-	// screen can wait for the list to agree with what it did.
-	const reload = useCallback(() => {
-		return enqueue(async () => {
-			const count = loadedCount(current.current, key);
-			const result = await safeAsync(() => walk(latest.current.load, count));
-			const error = result.error();
-			if (error) {
-				latest.current.report(error.message);
-				return settle(keepOrFail(current.current, key, error.message));
-			}
-			settle({ key, loaded: { state: "ready", data: result.unwrap() } });
-		});
-	}, [key, latest, enqueue, settle]);
+	// screen can wait for the list to agree with what it did. A burst of changes while it loads
+	// queues one load more, not one each.
+	const reload = useMemo(
+		() =>
+			coalesced(() =>
+				enqueue(async () => {
+					const count = loadedCount(current.current, key);
+					const result = await safeAsync(() => walk(latest.current.load, count));
+					const error = result.error();
+					if (error) {
+						latest.current.report(error.message);
+						return settle(keepOrFail(current.current, key, error.message));
+					}
+					settle({ key, loaded: { state: "ready", data: result.unwrap() } });
+				}),
+			),
+		[key, latest, enqueue, settle],
+	);
 
 	useEffect(() => {
 		reload();
