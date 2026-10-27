@@ -2,7 +2,7 @@
 name = "xsocial"
 # The same as `version` in desktop/package.json, the app's version, which a test keeps in step
 # (src/lib.rs, `cargo_version_matches_the_apps`); bump both together.
-version = "2.4.0"
+version = "2.4.1"
 description = "xsocial desktop app"
 edition = "2024"
 
