@@ -283,11 +283,20 @@ body {
 	& hr {
 		@apply border-hairline;
 	}
-	/* A to-do list: each item its checkbox, then its text, which a tick strikes through. */
+	/* A list's, a quote's and an item's direction, by its first letter (editor/direction.ts): set
+	   over the `dir="auto"` it is drawn with, which the browser can't apply to them. */
+	& [data-dir="rtl"] {
+		direction: rtl;
+	}
+	& [data-dir="ltr"] {
+		direction: ltr;
+	}
+	/* A to-do list: each item its checkbox, then its text, on one line, which a tick strikes
+	   through. An item is matched by its list: Tiptap draws it without its `data-type`. */
 	& ul[data-type="taskList"] {
 		@apply list-none ps-0;
 	}
-	& li[data-type="taskItem"] {
+	& ul[data-type="taskList"] > li {
 		@apply flex items-start gap-2;
 
 		& > label {

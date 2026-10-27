@@ -36,7 +36,7 @@ export const Directions = Extension.create({
 	},
 });
 
-// A block's direction, where it starts in the text: what `decorate` sets as its `dir`.
+// A block's direction, where it starts and ends in the text: what `decorate` marks it with.
 export type Placed = { from: number; to: number; dir: "rtl" | "ltr" | "auto" };
 
 // The blocks that hold blocks rather than words, set by their own first letter.
@@ -72,10 +72,12 @@ function wordsFor(node: Block, parent: Block | null): string | null {
 	return null;
 }
 
-// The directions as decorations: each sets its block's `dir` over the `auto` it was drawn with.
+// The directions as decorations: each marks its block `data-dir="rtl"` (or ltr, auto), which
+// styles.css turns into its `direction`, over the one `dir="auto"` gives it. Not `dir` itself: a
+// to-do item draws itself and puts its `dir="auto"` back on every change, over a decoration's.
 function decorate(doc: Block): DecorationSet {
 	const decorations = directions(doc).map(({ from, to, dir }) =>
-		Decoration.node(from, to, { dir }),
+		Decoration.node(from, to, { "data-dir": dir }),
 	);
 	return DecorationSet.create(doc, decorations);
 }
