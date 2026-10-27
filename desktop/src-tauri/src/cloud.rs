@@ -257,20 +257,36 @@ pub struct Credentials<'a> {
     pub device: &'a str,
 }
 
-/// How often an idle connection to the API is pinged (an HTTP/2 PING), so it stays open.
-const KEEP_WARM_EVERY: Duration = Duration::from_secs(30);
+/// How often the connection to the API is pinged (an HTTP/2 PING), idle or not, so it stays open
+/// and one gone dead is found out.
+const KEEP_WARM_EVERY: Duration = Duration::from_secs(10);
+
+/// How long a ping may go unanswered before the connection counts as dead: closed, its calls
+/// failed (each read then asked once more, on a new one: `retried`), the next made afresh.
+const PING_ANSWERED_WITHIN: Duration = Duration::from_secs(5);
+
+/// How long making a connection may take (DNS, TCP, TLS: 0.1 to 0.9 s from Cairo to Cloudflare's
+/// edge, measured) before it is given up on, rather than the call's whole TIMEOUT.
+const CONNECT_WITHIN: Duration = Duration::from_secs(5);
 
 /// The client every call to the API goes through, its connection kept open between them: the API
 /// answers over HTTP/2, so calls made at once share one connection, and a new one costs a TCP
-/// and TLS handshake (0.1 to 0.9 s each from Cairo to Cloudflare's edge, measured). reqwest drops
-/// a connection idle for 90 seconds; this one is never dropped for idling, and is pinged every
-/// KEEP_WARM_EVERY, so the first click after a pause doesn't pay the handshakes (a request then
-/// took 0.9 to 2.5 s, against 0.2 to 0.5 s on an open one). The plain client, should these
-/// settings ever not build.
+/// and TLS handshake. reqwest drops a connection idle for 90 seconds; this one is never dropped
+/// for idling, and is pinged every KEEP_WARM_EVERY, so the first click after a pause doesn't pay
+/// the handshakes (a request then took 0.9 to 2.5 s, against 0.2 to 0.5 s on an open one).
+///
+/// All calls sharing it, a connection the network dropped without a word stalled every one of
+/// them until it was found out: pinged every 30 s and answered within 20, calls waited 14 to 20 s
+/// and failed ("http2 error: keep-alive timed out", 27 October). Now a dead one is found within
+/// KEEP_WARM_EVERY + PING_ANSWERED_WITHIN, at most 15 s and usually less, and a new one that
+/// can't be made fails after CONNECT_WITHIN. The plain client, should these settings ever not
+/// build.
 fn warm_client() -> reqwest::Client {
     reqwest::Client::builder()
         .pool_idle_timeout(None)
+        .connect_timeout(CONNECT_WITHIN)
         .http2_keep_alive_interval(KEEP_WARM_EVERY)
+        .http2_keep_alive_timeout(PING_ANSWERED_WITHIN)
         .http2_keep_alive_while_idle(true)
         .build()
         .unwrap_or_else(|_| reqwest::Client::new())
