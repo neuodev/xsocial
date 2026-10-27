@@ -7,6 +7,7 @@ import { type MouseEvent, type ReactNode, useEffect, useState } from "react";
 
 import { AssetBlock, embed, InlineImage } from "@/editor/asset";
 import { Bubble } from "@/editor/bubble";
+import { Directions } from "@/editor/direction";
 import type { Library } from "@/editor/embed";
 import { Picker } from "@/editor/picker";
 import { type Browse, SlashMenu } from "@/editor/slash";
@@ -71,12 +72,14 @@ export function MarkdownEditor({
 			AssetBlock.configure({ library }),
 			InlineImage,
 			SlashMenu.configure({ browse: library === null ? null : setBrowsing }),
+			Directions,
 		],
 		content: value,
 		contentType: "markdown",
-		// Each block (a paragraph, a heading, a list item) reads in its own direction, by its
-		// first letter: an Arabic line right to left, an English one under it left to right. One
-		// direction for the whole text would set every line by the first one's.
+		// Each block (a paragraph, a heading) reads in its own direction, by its first letter: an
+		// Arabic line right to left, an English one under it left to right. One direction for the
+		// whole text would set every line by the first one's. Lists and quotes, which the browser
+		// can't guess, are set by `Directions` (direction.ts).
 		textDirection: "auto",
 		editorProps: {
 			attributes: { class: "markdown-editor", "aria-label": label },
