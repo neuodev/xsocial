@@ -5,7 +5,9 @@ import { useState } from "react";
 
 import { Json } from "@/json";
 
-// What each of the app's tools does, as the chat says it.
+// What each of the app's tools does, as the chat says it, in the past tense: `add_issue` shows
+// as "Added an issue". Every tool needs one: the app's `labels_every_tool` test (mcp.rs) fails
+// on a tool missing here.
 const LABELS = new Map([
 	["get_status", "Checked where things stand"],
 	["list_leads", "Read your leads"],
@@ -144,6 +146,105 @@ const LABELS = new Map([
 	["publish_member_strategy", "Published your strategy"],
 	["get_member_strategy_versions", "Read your strategy's history"],
 	["delete_member_strategy_version", "Deleted a version of your strategy"],
+	// The account, the org and the app's settings.
+	["get_account", "Checked your account"],
+	["list_org_members", "Read the org's members"],
+	["set_default_owner", "Changed who gets new leads"],
+	["set_advanced", "Changed the advanced views"],
+	["set_auto_run", "Changed the automatic runs"],
+	["end_run", "Ended a run"],
+	["get_analytics", "Read how engagement went"],
+	// Leads: archived, given to a member, blocked.
+	["archive_leads", "Archived leads"],
+	["unarchive_leads", "Unarchived leads"],
+	["list_archived_leads", "Read the archived leads"],
+	["assign_leads", "Gave leads to a member"],
+	["block_profiles", "Blocked profiles"],
+	["unblock_profile", "Unblocked a profile"],
+	["list_blocklist", "Read the blocklist"],
+	// Activities: counted, ranked, tagged, snoozed, archived.
+	["count_activity", "Counted the activity by importance"],
+	["count_to_review", "Counted what is to review"],
+	["get_importance_levels", "Read what each importance means"],
+	["set_importance_levels", "Changed what each importance means"],
+	["list_tags", "Read the tags"],
+	["add_tag", "Added a tag"],
+	["update_tag", "Changed a tag"],
+	["remove_tag", "Removed a tag"],
+	["view_activity_media", "Looked at an activity's images"],
+	["get_proposal_transcript", "Read how a suggestion was written"],
+	["snooze_activity", "Snoozed an activity"],
+	["wake_activity", "Woke a snoozed activity"],
+	["list_snoozed", "Read the snoozed activities"],
+	["archive_activity", "Archived an activity"],
+	["unarchive_activity", "Unarchived an activity"],
+	["list_archived", "Read the archived activities"],
+	["delete_activity", "Deleted an activity"],
+	// What happened on LinkedIn: responses to your comments, what you did by hand, profile views.
+	["activities_for_comments", "Found the activities your comments are on"],
+	["complete_replies", "Completed the replies to your comments"],
+	["record_response", "Recorded a response to your comment"],
+	["list_responses", "Read the responses to your comments"],
+	["record_by_hand_on_activity", "Recorded what you did by hand"],
+	["record_profile_views", "Recorded who viewed your profile"],
+	["list_profile_views", "Read who viewed your profile"],
+	["profile_viewers", "Checked which leads viewed your profile"],
+	// Sending on LinkedIn.
+	["set_scheduling", "Changed scheduling"],
+	["set_auto_react", "Changed reacting on its own"],
+	["set_auto_repost", "Changed reposting on its own"],
+	["set_daily_limit", "Changed the daily limit per lead"],
+	["set_mock_publora", "Changed the mocked Publora"],
+	["set_channel_owner", "Changed whose a channel is"],
+	// Comments on ideas.
+	["list_idea_comments", "Read an idea's comments"],
+	["comment_on_idea", "Commented on an idea"],
+	["update_idea_comment", "Edited a comment on an idea"],
+	["remove_idea_comment", "Removed a comment on an idea"],
+	// Issues, their labels and comments, and projects.
+	["list_issues", "Read the issues"],
+	["get_issue", "Opened an issue"],
+	["add_issue", "Added an issue"],
+	["update_issue", "Changed an issue"],
+	["remove_issue", "Removed an issue"],
+	["list_issue_labels", "Read the issue labels"],
+	["add_issue_label", "Added an issue label"],
+	["rename_issue_label", "Renamed an issue label"],
+	["remove_issue_label", "Removed an issue label"],
+	["list_issue_comments", "Read an issue's comments"],
+	["comment_on_issue", "Commented on an issue"],
+	["update_issue_comment", "Edited a comment on an issue"],
+	["remove_issue_comment", "Removed a comment on an issue"],
+	["list_projects", "Read the projects"],
+	["get_project", "Opened a project"],
+	["add_project", "Added a project"],
+	["update_project", "Changed a project"],
+	["remove_project", "Removed a project"],
+	// GitHub.
+	["list_repositories", "Read the GitHub repositories"],
+	["add_repository", "Added a GitHub repository"],
+	["update_repository", "Changed a GitHub repository"],
+	["remove_repository", "Removed a GitHub repository"],
+	["set_github_token", "Saved the GitHub token"],
+	["query_github", "Asked GitHub"],
+	// Skills.
+	["list_skills", "Read the skills"],
+	["use_skill", "Opened a skill"],
+	["read_skill_file", "Read a skill's file"],
+	["create_skill", "Created a skill"],
+	["import_skill", "Imported a skill from GitHub"],
+	["update_skill", "Rewrote a skill"],
+	["set_skill_enabled", "Turned a skill on or off"],
+	["remove_skill", "Removed a skill"],
+	// Chats, which the extension's panel runs through the app.
+	["start_chat", "Started a chat"],
+	["list_chats", "Read the chats"],
+	["get_chat", "Opened a chat"],
+	["send_message", "Wrote in a chat"],
+	["delete_chat", "Deleted a chat"],
+	["get_message_image", "Opened an image from a message"],
+	["open_message_file", "Opened a file from a message"],
+	["search_references", "Searched what to reference"],
 	// Tools the strategy had before, in the chats that called them.
 	["get_strategy", "Read the org's strategy"],
 	["update_strategy", "Changed the org's strategy"],
@@ -154,7 +255,7 @@ const LABELS = new Map([
 	["check_text", "Checked the text against the strategy"],
 ]);
 
-// A tool's label; a tool added to the app without one shows by its name until it gets one.
+// A tool's label; one the app no longer has, and no label kept for, shows by its name.
 function label(tool: string): string {
 	const known = LABELS.get(tool);
 	if (known === undefined) return tool;

@@ -3450,6 +3450,40 @@ mod tests {
         }
     }
 
+    #[test]
+    fn labels_every_tool() {
+        // The chat's labels for the tools, read in as text when the test compiles: each a line
+        // of tool.tsx's `LABELS` like `["get_account", "Checked your account"],`.
+        let labels = include_str!("../../../packages/ui/src/agent/tool.tsx");
+
+        // Every tool of every table the server joins, Claude's and the extension's alike.
+        let tools = Server::tool_router()
+            + Server::content_router()
+            + Server::assets_router()
+            + Server::refs_router()
+            + Server::publications_router()
+            + Server::strategy_router()
+            + Server::skills_router()
+            + Server::github_router()
+            + Server::issues_router()
+            + Server::projects_router()
+            + Server::page_router()
+            + Server::chat_router();
+
+        // The tools with no label, which the chat would show by their bare name (`add_issue`
+        // rather than "Added an issue"): none.
+        let unlabelled: Vec<String> = tools
+            .list_all()
+            .into_iter()
+            .map(|tool| tool.name.to_string())
+            .filter(|name| !labels.contains(&format!("[\"{name}\", ")))
+            .collect();
+        assert!(
+            unlabelled.is_empty(),
+            "no label in packages/ui/src/agent/tool.tsx for {unlabelled:?}"
+        );
+    }
+
     #[tokio::test]
     async fn adds_and_lists_leads_through_the_tools() {
         let (state, refreshes) = cloud_app().await;
