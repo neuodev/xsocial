@@ -119,8 +119,8 @@ pub enum Standing {
 }
 
 impl Account {
-    /// The account of the session `vault` keeps, if any. A vault that can't be read (the
-    /// credential store locked or refusing) starts signed out, rather than stopping the app.
+    /// The account of the session `vault` keeps, if any. A vault that can't be read (its file
+    /// unreadable) starts signed out, rather than stopping the app.
     pub fn new(cloud: Cloud, vault: Box<dyn Vault>) -> Self {
         let saved = vault.load().unwrap_or_else(|error| {
             eprintln!("{error}");

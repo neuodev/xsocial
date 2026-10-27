@@ -44,12 +44,15 @@ The app's version is written once, as the `version` in `desktop/package.json`
    (`cargo test` fails while they differ), in a PR, and merge it.
 2. On a Mac, `git switch main && git pull`, then run `./scripts/release.sh`.
 
+Stopped part-way (a build failed, the network dropped), run it again: it goes on from where it
+was, skipping what it finished (it asks; `--resume` or `--fresh` decide without asking).
+
 The script releases from `main` as pushed, and refuses uncommitted changes, another commit, or a
 version already released, so the repo and its releases cannot drift apart. It builds the
 installers on your Mac (GitHub's macOS and Windows runners cost far more), migrates and deploys
 the API to <https://api.xsocial.ahmedghait.com> (once every installer is built, before any is
-published), publishes the installers as the GitHub release `v1.2.0`, and uploads them to the
-`xsocial-assets` R2 bucket, served at `https://xsocial.ahmedghait.com`: under
+published), tags the GitHub release `v1.2.0` with its notes (no files), and uploads the
+installers to the `xsocial-assets` R2 bucket, served at `https://xsocial.ahmedghait.com`: under
 `desktop/<version>/`, and under fixed names, the links we give users:
 
 - macOS: <https://xsocial.ahmedghait.com/desktop/latest/Xsocial.dmg>

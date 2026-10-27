@@ -1,19 +1,39 @@
 #!/usr/bin/env bash
 # Releases Xsocial from this Mac: builds the desktop app's installers for macOS, Windows and Linux,
-# side by side, migrates and deploys the API they talk to, publishes the installers as a GitHub
-# release, and uploads them to Cloudflare R2, where users and the installed apps download them,
-# then empties the build folders. It runs here rather than on GitHub's runners, whose macOS and
+# side by side, migrates and deploys the API they talk to, tags the release on GitHub with its
+# notes, and uploads the installers to Cloudflare R2, the one place users and the installed apps
+# download them from, then empties the build folders. It runs here rather than on GitHub's runners, whose macOS and
 # Windows minutes cost far more than the build is worth.
 #
 # The API goes out after every installer built, and before any is published: an app that updates
 # finds the API it expects already there.
 #
-#   ./scripts/release.sh
+#   ./scripts/release.sh            a new release, or the one that stopped part-way, asked which
+#   ./scripts/release.sh --resume   goes on with the release that stopped, without asking
+#   ./scripts/release.sh --fresh    starts over, whatever a release before did
+#
+# Safe to run again, doing no work twice. The release is small steps, each one piece of work (a
+# platform's build, one object put on R2), noted in
+# .releasing/<version>/ once it succeeded, with the commit the release started from. A run that
+# stopped (a build failed, the network dropped, Ctrl-C) goes on from the first step not done:
+#
+#   ==> Tested the API: done before
+#   ==> Building linux 2.4.1, side by side       ← only the build that failed builds again
+#   ==> Put desktop/2.4.1/Xsocial_2.4.1_amd64.deb on R2
+#
+# What a step made must still be there for it to count as done (a build's installers, a file
+# gathered into target/installers/<version>/, written whole or not at all). Files already on R2
+# are never made again: missing here, they are downloaded back from it, so what goes up is what
+# went up before. A platform built again (its build failed, target/ was
+# emptied) has its disk image, its files and each of their uploads made again, so every update
+# file goes out with its own signature. Run from another commit than the one the stopped release
+# started from, it starts over, as resuming would mix two commits' builds. The record goes once
+# the release is out: nothing to resume.
 #
 # It releases the app's version, the `version` in desktop/package.json, from `main` as pushed:
-# bump the version in a PR, merge it, pull, then run it. It refuses to start from another
-# commit than origin/main or a version already released, so the repo, its builds and its
-# releases always show the same version. Uncommitted changes do not stop it: every installer
+# bump the version in a PR, merge it, pull, then run it. A fresh release refuses to start from
+# another commit than origin/main, or a version already released, so the repo, its builds and
+# its releases always show the same version. Uncommitted changes do not stop it: every installer
 # and the API are built from the files as they are (scripts/linux/build.sh copies the working
 # tree into its container).
 #
@@ -55,12 +75,123 @@ tag="v$version"
 # The Cargo workspace's build output (the root Cargo.toml), where Tauri writes the bundles.
 target="$root/target"
 out="$target/installers/$version"
+# Where each platform's build leaves its installers.
+mac="$target/universal-apple-darwin/release/bundle"
+windows="$target/windows/x86_64-pc-windows-msvc/release/bundle/nsis"
+linux="$target/linux/$version"
+
+# The release's files, as gathered into $out and put on R2: the macOS disk
+# image and its update file (the app as a .tar.gz, under the version, as every file of a
+# release is, so versions never overwrite each other once uploaded), the Windows installer,
+# which is its own update file, and the Linux .deb, each update file with its signature.
+files=(
+	"Xsocial_${version}_universal.dmg"
+	"Xsocial_${version}_universal.app.tar.gz"
+	"Xsocial_${version}_universal.app.tar.gz.sig"
+	"Xsocial_${version}_x64-setup.exe"
+	"Xsocial_${version}_x64-setup.exe.sig"
+	"Xsocial_${version}_amd64.deb"
+	"Xsocial_${version}_amd64.deb.sig"
+)
 
 # fail <message>: stops the release with the message.
 fail() {
 	echo "error: $1" >&2
 	exit 1
 }
+
+# --- The release's record ---------------------------------------------------------------
+
+# How it was asked to start: "fresh", "resume", or "" to ask (or resume, with no one to ask).
+asked=""
+case "${1:-}" in
+	--fresh) asked=fresh ;;
+	--resume) asked=resume ;;
+	"") ;;
+	*) fail "usage: scripts/release.sh [--resume | --fresh]" ;;
+esac
+
+# The record: the commit the release started from (`commit`), and each step it finished, one a
+# line, in the order done (`done`): "tested the API", "built macos",
+# "put desktop/2.4.1/Xsocial_2.4.1_amd64.deb on R2"… Outside target/, which the cleanup empties, so a release
+# stopped while cleaning up still knows it is out.
+state="$root/.releasing/$version"
+done_file="$state/done"
+head=$(git rev-parse HEAD)
+
+# Whether a step was done in this release: `done_before "built macos"`.
+done_before() {
+	grep -qxF "$1" "$done_file"
+}
+
+# Notes a step as done.
+finished() {
+	echo "$1" >> "$done_file"
+}
+
+# Forgets a step was done, so it runs again: what it made is gone, or was made from a build made
+# again since (`forget "packed dmg"` once macOS built again).
+forget() {
+	grep -vxF "$1" "$done_file" > "$done_file.next" || true
+	mv "$done_file.next" "$done_file"
+}
+
+# A step's name as a line of the log starts: "tested the API" → "Tested the API". By hand, as
+# macOS's bash (3.2) has no `${name^}`.
+titled() {
+	printf '%s%s' "$(printf '%s' "${1:0:1}" | tr '[:lower:]' '[:upper:]')" "${1:1}"
+}
+
+# step <name> <command> [arguments]: runs the command, unless done before in this release, and
+# notes it done once it succeeded (`set -e` stops the release at a failure, before the note).
+step() {
+	local name="$1"
+	shift
+	if done_before "$name"; then
+		echo "==> $(titled "$name"): done before"
+		return
+	fi
+	echo "==> $(titled "$name")"
+	"$@"
+	finished "$name"
+}
+
+# How this run starts:
+#
+# | a stopped release of this version | its commit | asked    | starts  |
+# | --------------------------------- | ---------- | -------- | ------- |
+# | none, or nothing finished         | any        | any      | fresh   |
+# | some steps finished               | HEAD's     | --resume | resumed |
+# | some steps finished               | HEAD's     | --fresh  | fresh   |
+# | some steps finished               | HEAD's     | nothing  | asked (resumed with no terminal) |
+# | some steps finished               | another    | any      | fresh, saying why |
+mode=fresh
+if [ -s "$done_file" ] && [ -f "$state/commit" ]; then
+	if [ "$(cat "$state/commit")" != "$head" ]; then
+		echo "==> A release of $version stopped part-way on another commit; starting over"
+	elif [ "$asked" = resume ]; then
+		mode=resume
+	elif [ -z "$asked" ] && [ ! -t 0 ]; then
+		mode=resume
+	elif [ -z "$asked" ]; then
+		read -r -p "A release of $version stopped after $(wc -l < "$done_file" | tr -d ' ') steps, the last \"$(tail -1 "$done_file")\". Resume it? [Y/n] " answer
+		case "$answer" in
+			[nN]*) mode=fresh ;;
+			*) mode=resume ;;
+		esac
+	fi
+fi
+
+# A fresh release forgets what any release of this version did before, and the files it gathered,
+# which a file there would pass for this release's.
+if [ "$mode" = fresh ]; then
+	rm -rf "$state" "$out"
+	mkdir -p "$state"
+	echo "$head" > "$state/commit"
+	: > "$done_file"
+else
+	echo "==> Resuming the release of $version after $(wc -l < "$done_file" | tr -d ' ') steps"
+fi
 
 # --- Checks, before minutes of building ---------------------------------------------------
 
@@ -73,11 +204,16 @@ for tool in makensis cargo-xwin clang-cl llvm-rc lld-link gh docker; do
 done
 docker info > /dev/null 2>&1 || fail "Docker is not running; open Docker Desktop"
 
-git fetch --quiet origin main
-[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] ||
-	fail "HEAD is not origin/main; merge the version bump, then \`git switch main && git pull\`"
-if gh release view "$tag" > /dev/null 2>&1; then
-	fail "$tag is already released; bump the version in desktop/package.json and Cargo.toml"
+# A fresh release starts from main as pushed, of a version not released yet. A resumed one goes
+# on from the commit it started from (HEAD's, checked above), even should main have moved since,
+# and its GitHub release may be tagged already: its step takes it as it is.
+if [ "$mode" = fresh ]; then
+	git fetch --quiet origin main
+	[ "$head" = "$(git rev-parse origin/main)" ] ||
+		fail "HEAD is not origin/main; merge the version bump, then \`git switch main && git pull\`"
+	if gh release view "$tag" > /dev/null 2>&1; then
+		fail "$tag is already released; bump the version in desktop/package.json and Cargo.toml, or, if its release stopped part-way, run with --resume"
+	fi
 fi
 pnpm --dir api exec wrangler whoami > /dev/null 2>&1 ||
 	fail "wrangler is not signed in; run \`pnpm --dir api exec wrangler login\`"
@@ -101,15 +237,9 @@ export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
 
 # Every test of the API, its files side by side (api/tests.sh), about a minute: first, so a
 # failing one stops the release before minutes of building, and before anything goes out.
-echo "==> Testing the API"
-pnpm api test
+step "tested the API" pnpm api test
 
 # --- Build ------------------------------------------------------------------------------
-
-# The Rust targets of the macOS and Windows builds, added to the toolchain pinned in
-# rust-toolchain.toml at the root, which rustup reads from any folder below it. Already added
-# ones are skipped.
-(cd desktop/src-tauri && rustup target add aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-msvc)
 
 # The config the macOS and Windows builds merge over tauri.conf.json:
 #
@@ -121,12 +251,6 @@ pnpm api test
 #   skips. (`null` would not do: Tauri's merge keeps a key set to null.)
 here="$(mktemp -d)/here.json"
 echo '{"bundle":{"createUpdaterArtifacts":true},"build":{"beforeBuildCommand":""}}' > "$here"
-
-# What the three builds bundle, built once: the extension and the shared packages, then the
-# desktop's frontend into desktop/dist (turbo.json, `build`). The Linux build, in Docker, builds
-# its own from its own copy of the source.
-echo "==> Building the frontend"
-pnpm desktop build
 
 # The three builds, each one platform's installers. The Tauri CLI is run directly, not through
 # turbo, which would build the frontend again in each. Windows builds in a target folder of its
@@ -145,10 +269,109 @@ build_windows() {
 }
 # In Docker, into a folder of its own: the .deb. Without the updater config, as Tauri makes
 # update files on Linux for an AppImage only; the .deb is signed once built (below).
-linux="$target/linux/$version"
 build_linux() {
 	scripts/linux/build.sh "$linux"
 }
+
+# What each build leaves, by which a release knows it is still there (gone since a
+# `cargo clean`, say): `installers_of macos`.
+installers_of() {
+	case "$1" in
+		macos) echo "$mac/macos/Xsocial.app.tar.gz" "$mac/macos/Xsocial.app.tar.gz.sig" ;;
+		windows) echo "$windows/Xsocial_${version}_x64-setup.exe" "$windows/Xsocial_${version}_x64-setup.exe.sig" ;;
+		linux) echo "$linux/Xsocial_${version}_amd64.deb" ;;
+	esac
+}
+
+# The release's files each platform makes, as $out names them: `files_of linux`.
+files_of() {
+	case "$1" in
+		macos) echo "Xsocial_${version}_universal.dmg Xsocial_${version}_universal.app.tar.gz Xsocial_${version}_universal.app.tar.gz.sig" ;;
+		windows) echo "Xsocial_${version}_x64-setup.exe Xsocial_${version}_x64-setup.exe.sig" ;;
+		linux) echo "Xsocial_${version}_amd64.deb Xsocial_${version}_amd64.deb.sig" ;;
+	esac
+}
+
+# The name a platform's installer has in R2's `latest/`, the link we give users.
+latest_of() {
+	case "$1" in
+		macos) echo Xsocial.dmg ;;
+		windows) echo Xsocial-setup.exe ;;
+		linux) echo Xsocial.deb ;;
+	esac
+}
+
+# Whether every file of a list is there: `all_there a b`.
+all_there() {
+	local file
+	for file in "$@"; do
+		[ -f "$file" ] || return 1
+	done
+}
+
+# Whether a word is among the others: `among macos "${restoring[@]}"`.
+among() {
+	local wanted="$1" word
+	shift
+	for word in "$@"; do
+		[ "$word" = "$wanted" ] && return 0
+	done
+	return 1
+}
+
+# Whether all of a platform's files are gathered in $out, or put on R2 under the version.
+gathered() {
+	local file
+	for file in $(files_of "$1"); do
+		[ -f "$out/$file" ] || return 1
+	done
+}
+on_r2() {
+	local file
+	for file in $(files_of "$1"); do
+		done_before "put desktop/$version/$file on R2" || return 1
+	done
+}
+
+# A platform built again: its files differ from any uploaded (a build is never byte for byte the
+# same, nor its signature), so each upload of them is to make again, and the manifest naming their
+# signatures, as are its disk image and its files gathered; installed apps then never get a
+# signature of another file than the one they download.
+remade() {
+	local platform="$1" file
+	forget "built $platform"
+	if [ "$platform" = macos ]; then forget "packed the disk image"; fi
+	for file in $(files_of "$platform"); do
+		rm -f "$out/$file"
+		forget "put desktop/$version/$file on R2"
+	done
+	forget "put desktop/latest/$(latest_of "$platform") on R2"
+	forget "put desktop/latest/update.json on R2"
+}
+
+# Where each platform's files come from, the first that holds:
+#
+# | its files                                     | then                                   |
+# | --------------------------------------------- | -------------------------------------- |
+# | gathered in $out                              | nothing to do                          |
+# | all put on R2 under the version               | downloaded back, as uploaded           |
+# | built in this release, its installers there   | gathered from them                     |
+# | none of these (a build failed, target/ empty) | built, and uploaded again              |
+restoring=()
+building=()
+for platform in macos windows linux; do
+	# shellcheck disable=SC2046 # the installers' paths hold no spaces
+	if gathered "$platform"; then
+		echo "==> $(titled "$platform")'s files: gathered before"
+	elif on_r2 "$platform"; then
+		restoring+=("$platform")
+	elif done_before "built $platform" && all_there $(installers_of "$platform"); then
+		echo "==> Built $platform: done before"
+	else
+		building+=("$platform")
+		remade "$platform"
+	fi
+done
 
 # start <name> <function>: runs the build in the background, each line of its output headed
 # by its name, so the three read apart as they interleave:
@@ -170,45 +393,97 @@ start() {
 	names+=("$1")
 }
 
-# A script's background jobs ignore Ctrl-C, so stopping the release would leave them building:
-# on Ctrl-C (or a kill), stop everything in the release's process group, the builds and this
-# script.
-trap 'trap - INT TERM; kill 0' INT TERM
+# What the builds bundle, built once: the extension and the shared packages, then the desktop's
+# frontend into desktop/dist (turbo.json, `build`), which the Linux build copies into its
+# container. The Rust targets of the macOS and Windows builds, added to the toolchain pinned in
+# rust-toolchain.toml at the root, which rustup reads from any folder below it; added ones are
+# skipped. Both only when something builds.
+prepare() {
+	(cd desktop/src-tauri && rustup target add aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-msvc)
+	pnpm desktop build
+}
 
-echo "==> Building macOS (universal), Windows (x64) and Linux (x64) $version, side by side"
-start macos build_macos
-start windows build_windows
-start linux build_linux
+# The builds still to make, side by side. Every one is waited for, so none is left running,
+# before saying which failed, if any: "builds failed: windows linux". Each that succeeded is
+# noted, so running the release again builds only the others.
+build() {
+	# A script's background jobs ignore Ctrl-C, so stopping the release would leave them
+	# building: on Ctrl-C (or a kill), stop everything in the release's process group, the
+	# builds and this script.
+	trap 'trap - INT TERM; kill 0' INT TERM
+	echo "==> Building ${building[*]} $version, side by side"
+	for platform in "${building[@]}"; do
+		start "$platform" "build_$platform"
+	done
+	local failed=() i
+	for i in "${!pids[@]}"; do
+		if wait "${pids[$i]}"; then
+			finished "built ${names[$i]}"
+		else
+			failed+=("${names[$i]}")
+		fi
+	done
+	trap - INT TERM
+	[ "${#failed[@]}" -eq 0 ] ||
+		fail "builds failed: ${failed[*]}; see their lines above, then run the release again to build only those"
+}
 
-# Every build is waited for, so none is left running, before saying which failed, if any:
-# "builds failed: windows linux; see their lines above".
-failed=()
-for i in "${!pids[@]}"; do
-	wait "${pids[$i]}" || failed+=("${names[$i]}")
-done
-trap - INT TERM
-[ "${#failed[@]}" -eq 0 ] || fail "builds failed: ${failed[*]}; see their lines above"
+if [ "${#building[@]}" -gt 0 ]; then
+	echo "==> Preparing the builds (the frontend, Rust's targets)"
+	prepare
+	build
+fi
 
 # The macOS disk image, packed from the app just built, now that nothing else builds: its script
 # (bundle_dmg.sh) mounts the image, has Finder lay out its window, and unmounts it, giving up
 # after 3 tries while Finder or Spotlight still holds it. Beside two release builds, it gave up;
 # alone, it takes a few seconds. Without the updater config: the update files are the app's,
-# made above.
-echo "==> Packing the macOS disk image"
-pnpm --dir desktop exec tauri bundle --target universal-apple-darwin --bundles dmg
+# made above. Only to gather it: not for macOS files gathered or downloaded back already.
+dmg="$mac/dmg/Xsocial_${version}_universal.dmg"
+if [ ! -f "$out/Xsocial_${version}_universal.dmg" ] && ! among macos "${restoring[@]+"${restoring[@]}"}"; then
+	[ -f "$dmg" ] || forget "packed the disk image"
+	step "packed the disk image" pnpm --dir desktop exec tauri bundle --target universal-apple-darwin --bundles dmg
+fi
 
-# One flat folder of the release's files. Tauri names the macOS update file after the app
-# alone, `Xsocial.app.tar.gz`; it takes the version, as every file of a release does, so
-# versions never overwrite each other once uploaded.
-rm -rf "$out"
-mkdir -p "$out"
-mac="$target/universal-apple-darwin/release/bundle"
-windows="$target/windows/x86_64-pc-windows-msvc/release/bundle/nsis"
-cp "$mac/dmg/Xsocial_${version}_universal.dmg" "$out/"
-cp "$mac/macos/Xsocial.app.tar.gz" "$out/Xsocial_${version}_universal.app.tar.gz"
-cp "$mac/macos/Xsocial.app.tar.gz.sig" "$out/Xsocial_${version}_universal.app.tar.gz.sig"
-cp "$windows/Xsocial_${version}_x64-setup.exe" "$windows/Xsocial_${version}_x64-setup.exe.sig" "$out/"
-cp "$linux/Xsocial_${version}_amd64.deb" "$out/"
+# --- The release's files ----------------------------------------------------------------
+
+# The release's files, one flat folder, $out: each file there is gathered, as it is written whole
+# or not at all, so a run that stopped gathers only those missing.
+
+# place <from> <name>: copies a file into $out under `name`, unless there already, whole or not
+# at all (written beside it, then moved in place), so a copy cut short never passes for the file.
+place() {
+	[ -f "$out/$2" ] && return
+	mkdir -p "$out"
+	cp "$1" "$out/.$2.part"
+	mv "$out/.$2.part" "$out/$2"
+}
+
+# A platform's files as put on R2 under the version, downloaded back into $out, each whole or not
+# at all, those missing alone: what went up stays what goes up, `latest/` and the manifest with it.
+restore() {
+	local file
+	mkdir -p "$out"
+	for file in $(files_of "$1"); do
+		[ -f "$out/$file" ] && continue
+		pnpm --dir api exec wrangler r2 object get "xsocial-assets/desktop/$version/$file" --remote \
+			--file "$out/.$file.part"
+		mv "$out/.$file.part" "$out/$file"
+	done
+}
+
+gather_macos() {
+	place "$dmg" "Xsocial_${version}_universal.dmg"
+	place "$mac/macos/Xsocial.app.tar.gz" "Xsocial_${version}_universal.app.tar.gz"
+	place "$mac/macos/Xsocial.app.tar.gz.sig" "Xsocial_${version}_universal.app.tar.gz.sig"
+}
+gather_windows() {
+	place "$windows/Xsocial_${version}_x64-setup.exe" "Xsocial_${version}_x64-setup.exe"
+	place "$windows/Xsocial_${version}_x64-setup.exe.sig" "Xsocial_${version}_x64-setup.exe.sig"
+}
+gather_linux() {
+	place "$linux/Xsocial_${version}_amd64.deb" "Xsocial_${version}_amd64.deb"
+}
 
 # The .deb's signature, Xsocial_<version>_amd64.deb.sig beside it, made with the updater's key
 # (TAURI_SIGNING_PRIVATE_KEY, above) as Tauri signs the others' update files: an installed .deb
@@ -218,8 +493,27 @@ cp "$linux/Xsocial_${version}_amd64.deb" "$out/"
 # itself: its trusted comment then reads `timestamp:…\tfile:Xsocial_2.3.0_amd64.deb\tversion:2.3.0`.
 # Without it, the app refuses the update (`requireSignedVersion` in tauri.conf.json): "The update
 # signature does not specify the version it was signed for".
-pnpm --dir desktop exec tauri signer sign --app-version "$version" \
-	"$out/Xsocial_${version}_amd64.deb" > /dev/null
+sign_deb() {
+	pnpm --dir desktop exec tauri signer sign --app-version "$version" \
+		"$out/Xsocial_${version}_amd64.deb" > /dev/null
+}
+
+# Each platform's missing files: downloaded back from R2, or gathered from its build, the .deb
+# then signed (its signature missing alone: a .deb gathered and signed is never signed twice, nor
+# one downloaded back).
+for platform in macos windows linux; do
+	gathered "$platform" && continue
+	if among "$platform" "${restoring[@]+"${restoring[@]}"}"; then
+		echo "==> Downloading $platform's files back from R2"
+		restore "$platform"
+		continue
+	fi
+	echo "==> Gathering $platform's files"
+	"gather_$platform"
+	if [ "$platform" = linux ] && [ ! -f "$out/Xsocial_${version}_amd64.deb.sig" ]; then
+		sign_deb
+	fi
+done
 ls -l "$out"
 
 # --- The API ----------------------------------------------------------------------------
@@ -230,30 +524,36 @@ ls -l "$out"
 # wrangler asks before applying migrations ("About to apply 3 migration(s) … continue?"), but turbo
 # gives the task no keyboard, so the release would wait there for good. Under CI=true (which
 # turbo.json passes through to `migrate:remote`) it answers yes itself, and says so in the log.
-echo "==> Migrating the API's database"
-CI=true pnpm api migrate:remote
-
-echo "==> Deploying the API"
-pnpm api deploy
+migrate() {
+	CI=true pnpm api migrate:remote
+}
+step "migrated the API's database" migrate
+step "deployed the API" pnpm api deploy
 
 # Its /health (api/src/health.rs) answers 200 once the new Worker runs and reads its D1
 # (`{"ok":true,"migrations":31}`), 500 when D1 fails it. It answers within moments; a first
 # deploy to the custom domain, once Cloudflare has made its certificate and DNS has the name: so
 # asked every 5 seconds, for up to 2 minutes.
-echo "==> Checking the API"
-api="https://api.xsocial.ahmedghait.com/health"
-for _ in $(seq 1 24); do
-	curl --silent --fail --max-time 10 "$api" > /dev/null && break
-	sleep 5
-done
-curl --silent --fail --max-time 10 "$api" > /dev/null || fail "$api does not answer"
+healthy() {
+	local api="https://api.xsocial.ahmedghait.com/health"
+	for _ in $(seq 1 24); do
+		curl --silent --fail --max-time 10 "$api" > /dev/null && return
+		sleep 5
+	done
+	fail "$api does not answer"
+}
+step "checked the API answers" healthy
 
 # --- GitHub release ---------------------------------------------------------------------
 
-# Tagged on the commit just built, with notes GitHub writes from the merged PRs since the last
-# release, which the installed apps also show (update.json's `notes`).
-echo "==> Publishing the GitHub release $tag"
-gh release create "$tag" "$out"/* --target "$(git rev-parse HEAD)" --title "$tag" --generate-notes
+# The release's tag, on the commit just built, and its notes, which GitHub writes from the merged
+# PRs since the last release and the installed apps show (update.json's `notes`). No files: they
+# are on R2 alone. Already there (made by a run whose record was lost), it is taken as it is.
+create_release() {
+	gh release view "$tag" > /dev/null 2>&1 && return
+	gh release create "$tag" --target "$head" --title "$tag" --generate-notes
+}
+step "created the GitHub release $tag" create_release
 
 # --- R2 ---------------------------------------------------------------------------------
 
@@ -267,6 +567,8 @@ gh release create "$tag" "$out"/* --target "$(git rev-parse HEAD)" --title "$tag
 #   desktop/1.2.0/Xsocial_1.2.0_amd64.deb               desktop/latest/Xsocial.deb
 #   desktop/1.2.0/Xsocial_1.2.0_universal.app.tar.gz    desktop/latest/update.json
 #   (and each update file's .sig)
+#
+# Each object is a step of its own; a put replaces what is under its key.
 
 # put <file> <key> <content-type> <cache-control>: the file downloads under its key's own name.
 put() {
@@ -277,22 +579,27 @@ put() {
 		--cache-control "$4"
 }
 
-echo "==> Uploading to R2"
 # A version's files never change; `latest/` changes with every release.
-for file in "$out"/*; do
-	put "$file" "$version/$(basename "$file")" application/octet-stream "public, max-age=31536000, immutable"
+for file in "${files[@]}"; do
+	step "put desktop/$version/$file on R2" \
+		put "$out/$file" "$version/$file" application/octet-stream "public, max-age=31536000, immutable"
 done
-put "$out/Xsocial_${version}_universal.dmg" latest/Xsocial.dmg application/octet-stream no-cache
-put "$out/Xsocial_${version}_x64-setup.exe" latest/Xsocial-setup.exe application/octet-stream no-cache
-put "$out/Xsocial_${version}_amd64.deb" latest/Xsocial.deb application/octet-stream no-cache
+step "put desktop/latest/Xsocial.dmg on R2" \
+	put "$out/Xsocial_${version}_universal.dmg" latest/Xsocial.dmg application/octet-stream no-cache
+step "put desktop/latest/Xsocial-setup.exe on R2" \
+	put "$out/Xsocial_${version}_x64-setup.exe" latest/Xsocial-setup.exe application/octet-stream no-cache
+step "put desktop/latest/Xsocial.deb on R2" \
+	put "$out/Xsocial_${version}_amd64.deb" latest/Xsocial.deb application/octet-stream no-cache
 
 # The manifest the installed apps read (Tauri's updater format): the version, the release's
 # notes, and per platform the update file's address and signature. The universal macOS file
-# serves both kinds of Mac. Uploaded last, once every file it points to is up, so no app reads
-# of an update it cannot download yet.
-manifest="$(mktemp -d)/update.json"
-VERSION="$version" OUT="$out" NOTES="$(gh release view "$tag" --json body --jq .body)" \
-	node --input-type=module > "$manifest" << 'SCRIPT'
+# serves both kinds of Mac. Put last, once every file it points to is up, so no app reads of an
+# update it cannot download yet.
+announce() {
+	local manifest
+	manifest="$(mktemp -d)/update.json"
+	VERSION="$version" OUT="$out" NOTES="$(gh release view "$tag" --json body --jq .body)" \
+		node --input-type=module > "$manifest" << 'SCRIPT'
 import { readFileSync } from "node:fs";
 const { VERSION: version, OUT: out, NOTES: notes } = process.env;
 const update = (file) => ({
@@ -316,29 +623,33 @@ const manifest = {
 };
 console.log(JSON.stringify(manifest, null, 2));
 SCRIPT
-cat "$manifest"
-pnpm --dir api exec wrangler r2 object put xsocial-assets/desktop/latest/update.json --remote \
-	--file "$manifest" \
-	--content-type application/json \
-	--cache-control no-cache
+	cat "$manifest"
+	pnpm --dir api exec wrangler r2 object put xsocial-assets/desktop/latest/update.json --remote \
+		--file "$manifest" \
+		--content-type application/json \
+		--cache-control no-cache
+}
+step "put desktop/latest/update.json on R2" announce
 
 # --- Cleanup ----------------------------------------------------------------------------
 
-# Reached only once everything above succeeded (`set -e`), with the release on GitHub and R2:
+# Reached only once everything above succeeded (`set -e`), the release tagged and its files on R2:
 #
+# - empties turbo's local cache, which keeps a copy of every `bundle` task's output, the
+#   installers again, a few hundred MB a release;
 # - empties the workspace's target/: the release builds of macOS and Windows (a few GB, Windows's
 #   in target/windows), the release's files gathered in $out, and the debug builds that pile up
 #   between releases (see `[profile.dev]` in the root Cargo.toml);
-# - empties turbo's local cache, which keeps a copy of every `bundle` task's output, the
-#   installers again, a few hundred MB a release.
+# - forgets the release's record: it is out, nothing is left to resume.
 #
 # It keeps the Linux build's Docker volume (`xsocial-linux-target`, scripts/linux/build.sh): the
 # next release's Linux build, compiled under emulation, then compiles only what changed. Remove
 # it by hand to reclaim its few GB: `docker volume rm xsocial-linux-target`.
 #
 # The next `cargo` or `pnpm dev` builds from scratch, which takes a few minutes, once.
-echo "==> Cleaning up the build"
-cargo clean
-rm -rf "$root/.turbo/cache"
+step "emptied turbo's cache" rm -rf "$root/.turbo/cache"
+step "emptied target/" cargo clean
+rm -rf "$state"
+rmdir "$root/.releasing" 2> /dev/null || true
 
 echo "==> Released $tag"
