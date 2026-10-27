@@ -52,8 +52,8 @@ so every script is a `turbo.json` task, and a new workspace needs a root `packag
     `Response`. Every query lives in `src/models/`, one module per table; the D1 `xsocial`'s
     schema is `migrations/`, in the desktop's model style.
   - Each org's Durable Object, `Org` (`src/object.rs`), holds its desktops' WebSockets, tells
-    them "changed" after every write, and runs the publisher (`src/publisher.rs`), whose alarm
-    sends members' scheduled engagements through Publora, paced in their time zone.
+    them "changed" after each write that changed something, and runs the publisher, whose alarm
+    (`src/publisher.rs`) sends members' scheduled engagements via Publora, paced in their zone.
   - Tests are Rust, never TypeScript: `tests/migrations.rs` checks what each table refuses on an
     in-memory SQLite; the rest call the routes on the real build in `wrangler dev`, started by
     `packages/testing` (crate `xsocial-testing`, a dev-dependency the desktop's tests use too).

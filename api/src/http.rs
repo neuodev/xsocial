@@ -137,6 +137,30 @@ pub fn done() -> worker::Result<Response> {
     Ok(Response::empty()?.with_status(204))
 }
 
+/// The header a write's answer carries when it changed nothing, for `fetch` (lib.rs) to tell no
+/// desktop: `X-Unchanged: 1`.
+const UNCHANGED: &str = "X-Unchanged";
+
+/// `response`, marked as having changed nothing when `nothing` is true: a write the extension
+/// makes every time it sees a page (the replies a post shows, who viewed a profile), which, told
+/// each time, had every desktop read its screens again every second or two.
+///
+/// | nothing | response               | answered                              |
+/// | ------- | ---------------------- | ------------------------------------- |
+/// | true    | 200 `{"activities":[]}` | the same, with `X-Unchanged: 1`       |
+/// | false   | 200 `{"activities":[…]}` | the same: the org's desktops are told |
+pub fn unchanged_if(nothing: bool, mut response: Response) -> Result<Response, Refusal> {
+    if nothing {
+        response.headers_mut().set(UNCHANGED, "1")?;
+    }
+    Ok(response)
+}
+
+/// Whether `response` says it changed nothing (`unchanged_if`): its org's desktops aren't told.
+pub fn changed_nothing(response: &Response) -> bool {
+    response.headers().has(UNCHANGED).unwrap_or(false)
+}
+
 /// The words of the search in the query parameter `name`, lower-cased, at most
 /// [`MAX_WORDS`](crate::models::leads::MAX_WORDS): `?search=%20Hiring%20%20AI` → ["hiring",
 /// "ai"]; none when it isn't there or is blank.

@@ -132,8 +132,9 @@ sends what was typed to a command and gets back only "done" or an error.
   transcript) or `orgs/<org>/members/<member>/…` (`images/<id>`, `links/<id>.md|pdf`,
   `files/<name>`).
 - **One Durable Object per org, `Org`**, holds the members' hibernating WebSockets and tells them
-  what changed after every write (`routes.rs`, `changes`; the few POSTs that only read tell
-  nothing). The desktop keeps one socket open while signed in (`changes.rs`): it drops its cached
+  what changed after every write (`routes.rs`, `changes`; the few POSTs that only read, and a
+  write whose answer says it changed nothing, `http::unchanged_if`, tell nothing). The desktop
+  keeps one socket open while signed in (`changes.rs`): it drops its cached
   leads, re-emits `monitor-changed`, and wakes the writer. It also runs the publisher: an alarm
   at the next due schedule, or the pacing gap's end, sends one part through Publora and sets the
   next. Each member is paced at any hour by what LinkedIn's 429s taught (paused, gaps stretched,
