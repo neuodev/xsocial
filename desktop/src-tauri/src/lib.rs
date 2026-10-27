@@ -488,7 +488,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     )?);
 
     // The account with our API (src/account.rs): this channel's API, and the session this
-    // channel keeps (src/vault.rs: the Keychain, or the dev build's file). The background work
+    // channel keeps (src/vault.rs: a file only the user reads, in its data folder). The background work
     // below waits while no one is signed in (`presence`).
     let account = Arc::new(Account::new(Cloud::new(), vault::of_this_copy(&dir)));
     let presence = account.presence();

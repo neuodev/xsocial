@@ -99,8 +99,9 @@ OWASP's took about 18 ms on local workerd; these take a tenth of that and stay m
   wrong password, in the same time (an unknown one is hashed against a dummy), so no address is
   revealed. **Failed attempts are throttled** per address and per IP.
 - **Sessions** are opaque tokens: 256 random bits, given once at sign-in, stored only as their
-  SHA-256 with the device's name and when last used. The desktop keeps its token in the OS
-  credential store (the dev build in a file only the user reads, `channel.rs`) and sends it as
+  SHA-256 with the device's name and when last used. The desktop keeps its token in a file only
+  the user reads, in its data folder (`vault.rs`; not the Keychain, which asked for the user's
+  password after every update of an ad hoc signed app), and sends it as
   `Authorization: Bearer …`. A session ends after 90 days unused; signing out deletes it; a new
   password ends every other one; a user sees and ends their sessions. Not a JWT: every request is
   checked against D1 anyway, and a row is revoked at once.

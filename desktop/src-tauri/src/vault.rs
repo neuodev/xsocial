@@ -1,14 +1,16 @@
 //! Where this device keeps its session with the API (docs/cloud.md, §3): the token the API gave
-//! it at sign-in, and the org it last worked in, never in the database or the window. Where, the
-//! channel says (channel.rs, `session_store`):
+//! it at sign-in, and the org it last worked in, never in the database or the window. In a file
+//! in the copy's data folder only the user can read ([`SessionFile`]): each copy (prod, dev) its
+//! own, as each has its own data folder.
 //!
-//! - the installed app, in the operating system's credential store (macOS Keychain, Windows
-//!   Credential Manager), under its own service (`vault_service`): [`Keychain`];
-//! - the dev build, in a file in its data folder only the user can read: [`SessionFile`]. Its
-//!   binary changes with every rebuild, and the Keychain asked again after each.
+//! Not the macOS Keychain: the app is signed ad hoc (tauri.conf.json, not with an Apple
+//! Developer ID), so each update is a new binary to the Keychain, which let into the session only
+//! the exact one the user allowed and asked for their password again after every update. The
+//! file asks nothing; any app running as the user could read it, as it could the user's other
+//! files.
 //!
 //! Behind the [`Vault`] trait, so the account's rules (account.rs) are tested with [`Memory`],
-//! without touching the machine's real credential store.
+//! without touching the machine's real file.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -16,7 +18,6 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::channel::{self, SessionStore};
 use crate::state::Error;
 
 /// What the device keeps: the session's token, and the org it works in (`None` before it picks
@@ -41,60 +42,19 @@ pub trait Vault: Send + Sync {
     fn clear(&self) -> Result<(), Error>;
 }
 
-/// The operating system's credential store, under this channel's service name, as the user
-/// "session".
-pub struct Keychain;
-
-impl Keychain {
-    fn entry() -> Result<keyring::Entry, Error> {
-        keyring::Entry::new(channel::CURRENT.vault_service(), "session").map_err(store_failed)
-    }
-}
-
-impl Vault for Keychain {
-    fn load(&self) -> Result<Option<Saved>, Error> {
-        let text = match Self::entry()?.get_password() {
-            Ok(text) => text,
-            Err(keyring::Error::NoEntry) => return Ok(None),
-            Err(error) => return Err(store_failed(error)),
-        };
-        // An entry this version can't read (left by another, or damaged) is no session: the user
-        // signs in again, rather than the app failing at every start.
-        Ok(serde_json::from_str(&text).ok())
-    }
-
-    fn save(&self, saved: &Saved) -> Result<(), Error> {
-        let text = serde_json::to_string(saved).map_err(|error| Error(error.to_string()))?;
-        Self::entry()?.set_password(&text).map_err(store_failed)
-    }
-
-    fn clear(&self) -> Result<(), Error> {
-        match Self::entry()?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(error) => Err(store_failed(error)),
-        }
-    }
-}
-
-fn store_failed(error: keyring::Error) -> Error {
-    Error(format!("the system's credential store failed: {error}"))
-}
-
-/// The session file's name, in the dev build's data folder.
+/// The session file's name, in the copy's data folder.
 const SESSION_FILE: &str = "session.json";
 
-/// This copy's vault, as its channel says: the Keychain, or the dev build's file in `dir`, its
-/// data folder.
+/// This copy's vault: its session file in `dir`, its data folder
+/// (`~/Library/Application Support/net.neuodev.xsocial/session.json` for the installed app on a
+/// Mac).
 pub fn of_this_copy(dir: &Path) -> Box<dyn Vault> {
-    match channel::CURRENT.session_store() {
-        SessionStore::Keychain => Box::new(Keychain),
-        SessionStore::File => Box::new(SessionFile::at(dir.join(SESSION_FILE))),
-    }
+    Box::new(SessionFile::at(dir.join(SESSION_FILE)))
 }
 
 /// A file holding [`Saved`] as its JSON text, which only the user can read or write: 0600 on
-/// macOS and Linux; on Windows, the data folder in the user's own profile keeps others out. The
-/// dev build's (channel.rs, `session_store`), at `<app data>/session.json`.
+/// macOS and Linux; on Windows, the data folder in the user's own profile keeps others out. At
+/// `<app data>/session.json`.
 pub struct SessionFile {
     path: PathBuf,
 }
@@ -112,7 +72,8 @@ impl Vault for SessionFile {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(file_failed(&self.path, error)),
         };
-        // As with the Keychain: a file this version can't read is no session.
+        // A file this version can't read (left by another, or damaged) is no session: the user
+        // signs in again, rather than the app failing at every start.
         Ok(serde_json::from_str(&text).ok())
     }
 
