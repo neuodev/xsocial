@@ -200,13 +200,14 @@ function EarlierChats({ layout, onToggle }: { layout: AgentLayout; onToggle: () 
 }
 
 // The header of the agent in a column: its mark, what is open ("New chat" until it has a title),
-// and the buttons at the end.
+// and the buttons at the end. 48px tall (`h-12`), as the window's bar beside it (frame.tsx), so
+// docked, their lines under them meet; its 32px buttons centred in it.
 //
 //   ↖ Which leads posted today?              ✎ ⟲ ✕
 function ColumnBar({ title, actions }: AgentBarProps) {
 	const text = title === null ? "New chat" : title;
 	return (
-		<header className="flex items-center gap-2 border-hairline border-b px-4 py-3">
+		<header className="flex h-12 shrink-0 items-center gap-2 border-hairline border-b px-4">
 			<AgentIcon className="size-4 shrink-0 text-ink" />
 			<h2 dir="auto" title={text} className="min-w-0 truncate text-label-sm text-ink">
 				{text}
