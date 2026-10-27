@@ -5,6 +5,7 @@
 //! `AppState` too, in a module of their own (state/content.rs).
 
 pub mod assets;
+pub mod blocks;
 pub mod bulk;
 pub mod content;
 pub mod drafting;
@@ -140,6 +141,9 @@ pub struct AppState {
     /// What "@" searches in that is slow to read, as it last read it, each kept a minute
     /// (state/recent.rs): the org's latest posts, its channels, its members and its strategy.
     recent: references::Searched,
+    /// The assets' blocks a video player read (state/blocks.rs), so its many small parts are a
+    /// few requests to the API.
+    blocks: blocks::Blocks,
 }
 
 /// The leads on the org's list, and their places in the order a run checks them, as read from
@@ -692,6 +696,7 @@ impl AppState {
             listing: Mutex::new(None),
             listing_read: tokio::sync::Mutex::new(()),
             recent: references::Searched::default(),
+            blocks: blocks::Blocks::default(),
         }
     }
 
