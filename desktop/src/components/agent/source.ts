@@ -1,10 +1,10 @@
-import { listen } from "@tauri-apps/api/event";
 import type { AgentSource, Mention } from "@xsocial/ui";
 
 import { api } from "@/api";
+import { ALL_BUT_EVERYTHING } from "@/changes";
 import { ProposalInChat } from "@/components/agent/proposal";
 import { RawMessages } from "@/components/agent/raw";
-import { CHANGED } from "@/hooks/command";
+import { onChanged } from "@/hooks/pages";
 import { show } from "@/showing";
 import { toast } from "@/toasts";
 
@@ -28,12 +28,9 @@ export const SOURCE: AgentSource = {
 	openFile: async (file) => {
 		await api.openMessageFile(file);
 	},
-	onChange: (listener) => {
-		const unlisten = listen(CHANGED, () => listener());
-		return () => {
-			unlisten.then((stop) => stop());
-		};
-	},
+	// The agent's loaders show the chats alone (a proposal's card loads itself): every other
+	// change, the extension recording a lead's activity, leaves them.
+	onChange: (listener) => onChanged(listener, NOT_CHATS),
 	report: toast,
 	Proposal: ProposalInChat,
 	// A chat's raw messages, with the advanced setting on.
@@ -46,3 +43,6 @@ export const SOURCE: AgentSource = {
 
 // The same empty list on every render, so nothing reading it re-renders for a new one.
 const NONE: Mention[] = [];
+
+// Every topic but the chats (and "everything", which no list skips).
+const NOT_CHATS = ALL_BUT_EVERYTHING.filter((topic) => topic !== "chats");
