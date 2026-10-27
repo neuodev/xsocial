@@ -1,12 +1,16 @@
 import { History, SquarePen } from "lucide-react";
-import { type ComponentType, type ReactNode, useState } from "react";
+import { type ComponentType, type KeyboardEvent, type ReactNode, useState } from "react";
 
 import { Chats } from "@/agent/chats";
 import { Conversation } from "@/agent/conversation";
 import { AgentIcon } from "@/agent/icon";
 import { ChatPicker } from "@/agent/picker";
+import { isMac, isShortcut, keysOf } from "@/agent/shortcut";
 import { type AgentSource, SourceProvider, useLoad, useSource } from "@/agent/source";
 import { IconButton } from "@/button";
+
+// Whether this computer is a Mac, for ⌘N (Ctrl+N elsewhere) and the keys New chat's tooltip shows.
+const MAC = isMac(navigator.userAgent);
 
 // Which chat the agent shows (null: a new one, created when the user first sends), the draft its
 // message box starts with (what it references in it, as markers: reference.ts), and the proposal
@@ -103,7 +107,7 @@ function Shell({
 	}
 
 	return (
-		<>
+		<NewChatKey onNew={() => open(null)}>
 			<Bar
 				title={listing ? "Chats" : title}
 				picker={<ChatPicker title={title} current={view.chatId} onOpen={open} />}
@@ -126,7 +130,26 @@ function Shell({
 				// message, now sent: the chat it started opens with an empty box.
 				onStarted={(chatId) => onChange({ ...view, chatId, draft: "", proposalId: null })}
 			/>
-		</>
+		</NewChatKey>
+	);
+}
+
+// ⌘N (Ctrl+N off a Mac) pressed with the focus anywhere in the agent, its message box above all,
+// starts a new chat, as New chat does: the chat open, or the list of chats, gives way to an empty
+// one, its box focused. Only within the agent: elsewhere ⌘N stays the screen's own. A box of no
+// layout of its own (`contents`), so the agent's parts stay laid out by what holds them; keys
+// pressed in a part drawn elsewhere (the window's bar, through a portal) reach it all the same.
+function NewChatKey({ onNew, children }: { onNew: () => void; children: ReactNode }) {
+	function keys(event: KeyboardEvent<HTMLDivElement>) {
+		if (!isShortcut(event, MAC, "n")) return;
+		event.preventDefault();
+		onNew();
+	}
+	return (
+		// biome-ignore lint/a11y/noStaticElementInteractions: a shortcut for what the agent holds; New chat is its button.
+		<div onKeyDown={keys} className="contents">
+			{children}
+		</div>
 	);
 }
 
@@ -150,12 +173,14 @@ function OpenChatActions({ chatId, listing }: { chatId: string | null; listing: 
 	return <ChatActions chatId={chatId} />;
 }
 
-// Starts a new chat; not shown on a new chat already, where it would change nothing.
+// Starts a new chat, as ⌘N in the agent does (`NewChatKey`); not shown on a new chat already,
+// where it would change nothing.
 function NewChat({ fresh, onNew }: { fresh: boolean; onNew: () => void }) {
 	if (fresh) return null;
 	return (
 		<IconButton
 			label="New chat"
+			keys={keysOf(MAC, "n")}
 			icon={<SquarePen aria-hidden="true" className="size-4" />}
 			onClick={onNew}
 		/>

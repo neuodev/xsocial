@@ -50,4 +50,12 @@ describe("isShortcut", () => {
 		expect(isShortcut(press("k", "ctrl"), false, "k")).toBe(true);
 		expect(isShortcut(press("j", "meta"), true, "k")).toBe(false);
 	});
+
+	it("is ⌘N in the agent, a new chat, and only with ⌘ (Ctrl off a Mac)", () => {
+		expect(isShortcut(press("n", "meta"), true, "n")).toBe(true);
+		expect(isShortcut(press("n", "ctrl"), false, "n")).toBe(true);
+		expect(isShortcut(press("n"), true, "n")).toBe(false);
+		expect(isShortcut(press("n", "meta", "shift"), true, "n")).toBe(false);
+		expect(keysOf(true, "n")).toEqual(["⌘", "N"]);
+	});
 });

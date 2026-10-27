@@ -1,6 +1,6 @@
 // The window's shortcuts, Linear's: a letter with ⌘ on a Mac, with Ctrl elsewhere. ⌘J opens the
-// agent from anywhere and closes it again; ⌘K, the spotlight. Pure, so they are tested without a
-// keyboard: the platform is passed in.
+// agent from anywhere and closes it again; ⌘K, the spotlight; ⌘N, in the agent, a new chat. Pure,
+// so they are tested without a keyboard: the platform is passed in.
 
 // Whether the computer is a Mac, by its browser's user agent: macOS's WebKit (the desktop window)
 // and Chrome on a Mac both say "Macintosh".
@@ -27,6 +27,7 @@ export function keysOf(mac: boolean, letter = "j"): string[] {
 // | no  | J           | j      | no       |
 // | yes | ⌘K          | k      | yes      |
 // | yes | ⌘K          | j      | no       |
+// | yes | ⌘N          | n      | yes      |
 export function isShortcut(
 	key: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
 	mac: boolean,

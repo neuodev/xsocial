@@ -93,6 +93,8 @@ type IconProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "typ
 	// A line more in the tooltip on what happens when it is pressed, e.g. "Publishes it on
 	// LinkedIn at once, skipping the queue."
 	hint?: string;
+	// The shortcut that does the same, shown after the label in its tooltip: ["⌘", "N"].
+	keys?: readonly string[];
 	icon: ReactNode;
 	tone?: NonNullable<VariantProps<typeof iconButton>["tone"]>;
 	size?: NonNullable<VariantProps<typeof iconButton>["size"]>;
@@ -142,6 +144,7 @@ export const iconButton = cva(
 export function IconButton({
 	label,
 	hint,
+	keys,
 	icon,
 	tone,
 	size,
@@ -151,7 +154,7 @@ export function IconButton({
 	...props
 }: IconProps) {
 	return (
-		<Tooltip label={label} hint={hint}>
+		<Tooltip label={label} hint={hint} keys={keys}>
 			<button
 				type="button"
 				aria-label={label}
