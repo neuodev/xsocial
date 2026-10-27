@@ -138,10 +138,12 @@ async fn fetch(mut request: Request, env: Env, context: Context) -> Result<Respo
     };
     match answer(route, &mut request, &call).await {
         Ok(response) => {
-            // A refusal changed nothing; whatever answered 2xx may have.
+            // A refusal changed nothing; whatever answered 2xx may have, unless it says it
+            // didn't (`http::unchanged_if`: the extension's page seen again).
             // Its members' desktops are told what it changed, named, to reload only that.
             if let Some((org, topics)) = routes::changes(&method, &path)
                 && (200..300).contains(&response.status_code())
+                && !http::changed_nothing(&response)
             {
                 object::changed(&objects, org, &topics, &context);
             }

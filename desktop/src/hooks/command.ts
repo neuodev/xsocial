@@ -1,8 +1,9 @@
 import { listen } from "@tauri-apps/api/event";
 import { safeAsync } from "@xsocial/common";
-import { useLatest } from "@xsocial/ui";
-import { useCallback, useEffect, useState } from "react";
+import { coalesced, useLatest } from "@xsocial/ui";
+import { useContext, useEffect, useMemo, useState } from "react";
 
+import { skipped, type Topic, UnshownContext } from "@/changes";
 import { toast } from "@/toasts";
 
 // What the native side emits whenever a lead, a run or the feed changes (src-tauri/src/lib.rs).
@@ -17,11 +18,19 @@ const LOADING = { state: "loading" } as const;
 
 // Loads a command's answer, and loads it again whenever the native side says something changed
 // (a run started, or finished a scrape) or `reload` is called (after the window changed
-// something itself).
+// something itself). Never twice at once: what is said while it loads brings one load more after
+// it, not one each (`coalesced`). The app can say "changed" every second or two, and a load for
+// each piled up to 130 requests at once, every one of them, the account's included, waiting 20
+// seconds and more.
 //
 // `key` names the command's inputs: `useCommand(() => api.scrapes(runId), runId)`. A new key
 // loads afresh and shows loading meanwhile, rather than the previous key's answer, so switching
 // the feed's filter never flashes the old filter's activities.
+//
+// A change only about topics it doesn't show leaves it alone (changes.ts, `skipped`): `unshown`,
+// for a loader outside any screen (the status, in app.tsx), else its screen's (`UnshownContext`).
+// The Ideas screen doesn't reload as the agent writes in a chat, nor as the extension records a
+// lead's activity.
 //
 // `quiet` is for an answer from Xsocial's server (the account), which reloads with every change
 // and may be out of reach for a while: a failure then raises no toast, and keeps what was loaded
@@ -35,33 +44,42 @@ const LOADING = { state: "loading" } as const;
 export function useCommand<T>(
 	load: () => Promise<T>,
 	key = "",
-	{ quiet = false }: { quiet?: boolean } = {},
+	{ quiet = false, unshown }: { quiet?: boolean; unshown?: readonly Topic[] } = {},
 ): [Loaded<T>, () => void] {
 	const [answer, setAnswer] = useState<{ key: string; loaded: Loaded<T> } | null>(null);
 
-	// The latest `load`, so `reload` can stay the same function across renders.
+	// The latest `load`, so `reload` can stay the same function across renders; and the topics to
+	// leave alone, read when a change comes, so a new screen's list needs no listener anew.
 	const latest = useLatest(load);
+	const screen = useContext(UnshownContext);
+	const ignored = useLatest(unshown ?? screen);
 
 	// A failure is raised as a toast, where its message can be read in full; the screen itself only
 	// shows that its content is missing.
-	const reload = useCallback(async () => {
-		const result = await safeAsync(() => latest.current());
-		const error = result.error();
-		if (error && quiet) return setAnswer((before) => kept(before, key, error.message));
-		if (error) {
-			toast(error.message);
-			return setAnswer({ key, loaded: { state: "failed", error: error.message } });
-		}
-		setAnswer({ key, loaded: { state: "ready", data: result.unwrap() } });
-	}, [key, latest, quiet]);
+	const reload = useMemo(
+		() =>
+			coalesced(async () => {
+				const result = await safeAsync(() => latest.current());
+				const error = result.error();
+				if (error && quiet) return setAnswer((before) => kept(before, key, error.message));
+				if (error) {
+					toast(error.message);
+					return setAnswer({ key, loaded: { state: "failed", error: error.message } });
+				}
+				setAnswer({ key, loaded: { state: "ready", data: result.unwrap() } });
+			}),
+		[key, latest, quiet],
+	);
 
 	useEffect(() => {
 		reload();
-		const unlisten = listen(CHANGED, () => reload());
+		const unlisten = listen(CHANGED, (event) => {
+			if (!skipped(event.payload, ignored.current)) reload();
+		});
 		return () => {
 			unlisten.then((stop) => stop());
 		};
-	}, [reload]);
+	}, [reload, ignored]);
 
 	if (answer === null || answer.key !== key) return [LOADING, reload];
 	return [answer.loaded, reload];

@@ -195,9 +195,19 @@ impl AppState {
     }
 
     /// The bytes of the asset `id`, whole or those `range` asks: what the window's `xsocial://`
-    /// address serves (src/protocol.rs).
+    /// address serves (src/protocol.rs). A part (a video player's, a few bytes at a time) is cut
+    /// from the asset's blocks, each asked of the API once (state/blocks.rs); a whole file (an
+    /// image) is asked as it is.
     pub async fn asset_file(&self, id: &str, range: Option<&str>) -> Result<Fetched, Error> {
-        self.account.remote()?.asset_file(id, range).await
+        let remote = self.account.remote()?;
+        let Some(range) = range else {
+            return remote.asset_file(id, None).await;
+        };
+        let fetch = |part: String| {
+            let remote = &remote;
+            async move { remote.asset_file(id, Some(&part)).await }
+        };
+        self.blocks.read(id, range, fetch).await
     }
 
     /// Saves the asset `id` into the user's Downloads folder under its name or, when a file of

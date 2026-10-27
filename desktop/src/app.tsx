@@ -2,6 +2,13 @@ import { AgentContext, AgentPanel, type AgentView, Toasts, useAsk } from "@xsoci
 import { useCallback, useState } from "react";
 
 import { type AccountStanding, api, type Status } from "@/api";
+import {
+	ALL_BUT_EVERYTHING,
+	CONTENT_TOPICS,
+	LEAD_TOPICS,
+	type Topic,
+	UnshownContext,
+} from "@/changes";
 import { BackUpFirst } from "@/components/account/backup";
 import { CouldNotOpen, Opening, OrgFirst, SignInFirst } from "@/components/account/door";
 import { AgentScreen } from "@/components/agent/screen";
@@ -79,7 +86,8 @@ function BackedUp({
 	account: AccountStanding;
 	onAccountRetry: () => void;
 }) {
-	const [backup, reloadBackup] = useCommand(api.backup);
+	// Whether the backup is needed changes only with who is signed in, which says "everything".
+	const [backup, reloadBackup] = useCommand(api.backup, "", { unshown: ALL_BUT_EVERYTHING });
 	if (backup.state === "loading") return <Opening />;
 	if (backup.state === "failed")
 		return <CouldNotOpen error={backup.error} onRetry={reloadBackup} />;
@@ -113,7 +121,7 @@ function Workspace({
 }) {
 	const [tab, setTab] = useRemembered("screen", ScreenSchema, "activity");
 	const [pages, setPages] = useRemembered("pages", PagesSchema, FIRST_PAGES);
-	const [status, reloadStatus] = useCommand(api.status);
+	const [status, reloadStatus] = useCommand(api.status, "", { unshown: NOT_IN_STATUS });
 	const [agent, setAgent] = useAgentState();
 	const ask = useAsk(setAgent);
 	// Where the agent opens: docked in `slot`, the window's column at its right, `width` wide.
@@ -153,17 +161,19 @@ function Workspace({
 						<div className="flex min-w-0 flex-1 flex-col">
 							<div className="flex min-h-0 flex-1">
 								<Frame trail={trailOf(tab, pages, null)} screen={placeOf(tab, pages)}>
-									<Screen
-										tab={tab}
-										pages={pages}
-										status={status}
-										account={account}
-										agent={agent}
-										onTab={go}
-										onChat={showChat}
-										onSettingsChanged={reloadStatus}
-										onAccountRetry={onAccountRetry}
-									/>
+									<UnshownContext.Provider value={unshownOn(tab)}>
+										<Screen
+											tab={tab}
+											pages={pages}
+											status={status}
+											account={account}
+											agent={agent}
+											onTab={go}
+											onChat={showChat}
+											onSettingsChanged={reloadStatus}
+											onAccountRetry={onAccountRetry}
+										/>
+									</UnshownContext.Provider>
 								</Frame>
 								<div ref={setSlot} className="flex shrink-0 empty:hidden" />
 							</div>
@@ -196,6 +206,46 @@ function advanced(status: Loaded<Status>): boolean {
 	if (status.state !== "ready") return false;
 	return status.data.advanced;
 }
+
+// What the status doesn't show (eleven requests: the runs, the settings, the counts of proposals,
+// schedules and activities to review, the leads): the chats, the org's content and work, and what
+// the agent knows.
+const NOT_IN_STATUS: readonly Topic[] = [
+	"chats",
+	"members",
+	"knowledge",
+	"skills",
+	...CONTENT_TOPICS,
+];
+
+// What each screen doesn't show, for its loaders to leave alone (changes.ts): a lead's side
+// changing reloads nothing in Content or Work, nor the org's content anything in To review; no
+// screen but Agent reloads as a chat is written in. Settings shows the channels (Publishing) but
+// none of the rest of the content. The Agent screen shows proposals' cards, of any topic.
+//
+// | screen                                     | doesn't show                        |
+// | ------------------------------------------ | ----------------------------------- |
+// | Agent                                      | (shows any)                         |
+// | Content, Work                              | chats, the leads' side              |
+// | Settings                                   | chats, activities and what came of them, the content but channels |
+// | Activity, Schedules, Leads, Runs, Analytics | chats, the content and work        |
+function unshownOn(tab: Tab): readonly Topic[] {
+	if (tab === "agent") return [];
+	if (tab === "content" || tab === "work") return LEADS_SIDE;
+	if (tab === "settings") return NOT_IN_SETTINGS;
+	return CONTENT_SIDE;
+}
+
+const LEADS_SIDE: readonly Topic[] = ["chats", ...LEAD_TOPICS];
+const CONTENT_SIDE: readonly Topic[] = ["chats", ...CONTENT_TOPICS];
+const NOT_IN_SETTINGS: readonly Topic[] = [
+	"chats",
+	"activities",
+	"proposals",
+	"schedules",
+	"engagements",
+	...CONTENT_TOPICS.filter((topic) => topic !== "channels"),
+];
 
 // Which screen and page show, as one key: "content:refs", "leads".
 function placeOf(tab: Tab, pages: Pages): string {

@@ -115,7 +115,10 @@ pub async fn record(
             changed.push(lead);
         }
     }
-    respond(call, org, &entered.user, changed).await
+    // No lead's views changed: the page was seen as it was, and the org's desktops aren't told.
+    let nothing = changed.is_empty();
+    let answer = respond(call, org, &entered.user, changed).await?;
+    http::unchanged_if(nothing, answer)
 }
 
 /// `POST /v1/orgs/<org>/profile-views/viewers`: the org's leads among `profiles` (in any form a

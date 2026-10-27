@@ -41,6 +41,7 @@ export { Chart, type Series } from "@/chart";
 export { Chip } from "@/chip";
 export { ChoiceList, Choices } from "@/choices";
 export { Clamped } from "@/clamped";
+export { coalesced } from "@/coalesce";
 export { type Arm, Cross } from "@/cross";
 export { Dialog } from "@/dialog";
 export { Donut, type Slice } from "@/donut";

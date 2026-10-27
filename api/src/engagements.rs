@@ -718,7 +718,9 @@ impl Member<'_> {
         Ok(http::json(200, &Engagements { engagements })?)
     }
 
-    /// The org's activities `ids`, in their order, as a route answers them.
+    /// The org's activities `ids`, in their order, as a route answers the activities it changed:
+    /// none says it changed nothing (`http::unchanged_if`), so the org's desktops aren't told, as
+    /// the extension records the same page again and again.
     async fn activities(&self, ids: &[String]) -> Result<Response, Refusal> {
         // All read in one query, where each was one of its own; then each in the order asked, a
         // 404 for one the org has none of, as before.
@@ -739,7 +741,8 @@ impl Member<'_> {
                     .ok_or_else(Refusal::not_found)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(http::json(200, &Activities { activities })?)
+        let answer = http::json(200, &Activities { activities })?;
+        http::unchanged_if(ids.is_empty(), answer)
     }
 }
 

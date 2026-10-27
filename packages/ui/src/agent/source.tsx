@@ -11,14 +11,15 @@ import {
 import {
 	type ComponentType,
 	createContext,
-	useCallback,
 	useContext,
 	useEffect,
+	useMemo,
 	useRef,
 	useState,
 } from "react";
 
 import type { FileToSend } from "@/agent/files";
+import { coalesced } from "@/coalesce";
 import { useLatest } from "@/latest";
 
 // An idea or a post a message references, as the app reads it when the message is sent and
@@ -117,6 +118,8 @@ const LOADING = { state: "loading" } as const;
 // is reported once, in full, by the source; the part of the screen only shows its content is
 // missing. Read again after a failure, it reports again only once it has loaded in between, so a
 // panel that reads every second while the app is closed does not raise one error a second.
+// Changes said while it loads bring one more load after it, not one each (coalesce.ts): an answer
+// being written changes its chat every second or two.
 //
 // `key` names the inputs: `useLoad(() => source.chat(chatId), chatId)`. A new key loads afresh and
 // shows loading meanwhile, rather than the previous key's answer.
@@ -129,17 +132,21 @@ export function useLoad<T>(load: () => Promise<T>, key = ""): Loaded<T> {
 	const latestSource = useLatest(source);
 	const failed = useRef(false);
 
-	const reload = useCallback(async () => {
-		const result = await safeAsync(() => latestLoad.current());
-		const error = result.error();
-		if (error) {
-			if (!failed.current) latestSource.current.report(error.message);
-			failed.current = true;
-			return setAnswer({ key, loaded: { state: "failed", error: error.message } });
-		}
-		failed.current = false;
-		setAnswer({ key, loaded: { state: "ready", data: result.unwrap() } });
-	}, [key, latestLoad, latestSource]);
+	const reload = useMemo(
+		() =>
+			coalesced(async () => {
+				const result = await safeAsync(() => latestLoad.current());
+				const error = result.error();
+				if (error) {
+					if (!failed.current) latestSource.current.report(error.message);
+					failed.current = true;
+					return setAnswer({ key, loaded: { state: "failed", error: error.message } });
+				}
+				failed.current = false;
+				setAnswer({ key, loaded: { state: "ready", data: result.unwrap() } });
+			}),
+		[key, latestLoad, latestSource],
+	);
 
 	useEffect(() => {
 		reload();
