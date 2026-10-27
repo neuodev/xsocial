@@ -113,6 +113,19 @@ const TRAY: &str = "main";
 /// under a second; offline, the app quits anyway, and the next launch ends the run.
 const ABANDON_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// Runs `work` to its end on the app's async runtime from a thread outside it (the main thread, as
+/// the app exits), giving up after `within`: its answer, or `None` when it took longer.
+///
+/// The timeout is made inside the block the runtime runs, never before: a tokio timer made
+/// outside a runtime panics ("there is no reactor running"), and on the main thread, as the app
+/// exited (`panic = "abort"` in Cargo.toml), every Quit ended in "Xsocial quit unexpectedly".
+fn finish_within<F: std::future::Future>(
+    within: std::time::Duration,
+    work: F,
+) -> Option<F::Output> {
+    tauri::async_runtime::block_on(async move { tokio::time::timeout(within, work).await.ok() })
+}
+
 /// The X mark on a transparent square (brand/README.md), compiled into the app: black for light
 /// menu bars and taskbars, white for dark ones.
 const MARK_BLACK: &[u8] = include_bytes!("../icons/tray/black.png");
@@ -415,10 +428,7 @@ pub fn run() {
         RunEvent::Exit => {
             if let Some(monitor) = app.try_state::<Arc<Monitor>>() {
                 let monitor = monitor.inner().clone();
-                let _ = tauri::async_runtime::block_on(tokio::time::timeout(
-                    ABANDON_WITHIN,
-                    async move { monitor.abandon().await },
-                ));
+                let _ = finish_within(ABANDON_WITHIN, async move { monitor.abandon().await });
             }
             if let Some(updates) = app.try_state::<Arc<Updates>>() {
                 updates.restart_if_installed(app);
@@ -694,5 +704,17 @@ mod tests {
             env!("CARGO_PKG_VERSION"),
             "bump `version` in Cargo.toml along with desktop/package.json"
         );
+    }
+
+    // As the app exits: from the main thread, outside the async runtime, as a plain test runs.
+    // What finishes in time gives its answer; what doesn't is given up on, the exit going on.
+    #[test]
+    fn finishes_work_from_outside_the_runtime_or_gives_up() {
+        use std::time::Duration;
+
+        let soon = async { 5 };
+        assert_eq!(super::finish_within(Duration::from_secs(1), soon), Some(5));
+        let never = std::future::pending::<()>();
+        assert_eq!(super::finish_within(Duration::from_millis(20), never), None);
     }
 }
