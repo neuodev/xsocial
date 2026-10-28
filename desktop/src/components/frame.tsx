@@ -1,9 +1,9 @@
 import { quoteSource } from "@xsocial/ui";
 import { ChevronRight } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useCallback, useState } from "react";
 import { createPortal } from "react-dom";
 
-import { type Detail, FrameContext, useFrame } from "@/hooks/frame";
+import { type Detail, FrameContext, type PathStep, pathOf, useFrame } from "@/hooks/frame";
 
 // The screen's panel, Linear-style: inset from the window's top and right edges beside the
 // sidebar, the strip under it holding the agent's button (app.tsx), a step
@@ -38,10 +38,21 @@ export function Frame({
 }) {
 	const [panel, setPanel] = useState<HTMLElement | null>(null);
 	const [scroller, setScroller] = useState<HTMLElement | null>(null);
-	const [detail, setDetail] = useState<Detail | null>(null);
+	// What is open on the screen, each a step after the trail (hooks/frame.ts, `useDetail`).
+	const [details, setDetails] = useState<Detail[]>([]);
 	const [actions, setActions] = useState<HTMLElement | null>(null);
 	const [lead, setLead] = useState<HTMLElement | null>(null);
-	const path = pathOf(trail, detail);
+	// The same two functions for the frame's life, as the steps' effects depend on them.
+	const name = useCallback(
+		(detail: Detail) =>
+			setDetails((now) => [...now.filter((each) => each.at !== detail.at), detail]),
+		[],
+	);
+	const unname = useCallback(
+		(at: number) => setDetails((now) => now.filter((each) => each.at !== at)),
+		[],
+	);
+	const path = pathOf(trail, details);
 	return (
 		<main
 			ref={setPanel}
@@ -52,13 +63,13 @@ export function Frame({
 		>
 			<div className="flex h-12 shrink-0 items-center gap-4 border-hairline border-b ps-6 pe-3">
 				<nav aria-label="Where you are" className="flex min-w-0 items-center gap-1.5">
-					{path.map((name, at) => (
+					{path.map((step, at) => (
 						<Crumb
-							key={path.slice(0, at + 1).join(" › ")}
-							name={name}
+							key={keyOf(path, at)}
+							name={step.name}
 							first={at === 0}
 							last={at === path.length - 1}
-							onBack={backOf(detail, at === path.length - 1)}
+							onBack={step.onBack}
 						/>
 					))}
 				</nav>
@@ -66,7 +77,7 @@ export function Frame({
 				<div ref={setActions} className="ms-auto flex shrink-0 items-center gap-3" />
 			</div>
 			<div key={screen} ref={setScroller} className="@container flex-1 overflow-y-auto">
-				<FrameContext.Provider value={{ panel, scroller, actions, lead, name: setDetail }}>
+				<FrameContext.Provider value={{ panel, scroller, actions, lead, name, unname }}>
 					{children}
 				</FrameContext.Provider>
 			</div>
@@ -100,32 +111,12 @@ export function BarLead({ children }: { children: ReactNode }) {
 	);
 }
 
-// The path the bar shows: the screen's trail, and what is open in it named at its end.
-//
-// | trail     | detail                     | path                |
-// | --------- | -------------------------- | ------------------- |
-// | Leads     | none                       | Leads               |
-// | Leads     | Jane Doe, back to the list | Leads › Jane Doe    |
-// | Agent     | no name, to a new chat     | Agent               |
-function pathOf(trail: string[], detail: Detail | null): string[] {
-	if (detail === null || detail.name === null) return trail;
-	return [...trail, detail.name];
-}
-
-// What pressing a step does: going back from what is open, for a step before it, and for every
-// step when what is open has no name of its own (the Agent screen's "Agent", to a new chat);
-// nothing for the last step of a named one, or with nothing open.
-//
-// | detail                     | step     | pressing         |
-// | -------------------------- | -------- | ---------------- |
-// | none                       | any      | nothing          |
-// | Jane Doe, back to the list | Leads    | back to the list |
-// | Jane Doe, back to the list | Jane Doe | nothing          |
-// | no name, to a new chat     | Agent    | a new chat       |
-function backOf(detail: Detail | null, last: boolean): (() => void) | null {
-	if (detail === null) return null;
-	if (last && detail.name !== null) return null;
-	return detail.onBack;
+// A step's key: the path up to it, "Work › Projects › Hiring", one step's alone.
+function keyOf(path: PathStep[], at: number): string {
+	return path
+		.slice(0, at + 1)
+		.map((step) => step.name)
+		.join(" › ");
 }
 
 // One step of the path, after a chevron unless it is the first; the last in ink, the rest in

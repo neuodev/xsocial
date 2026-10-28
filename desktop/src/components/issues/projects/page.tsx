@@ -72,7 +72,10 @@ export function ProjectPage({
 }) {
 	const [project] = useCommand(() => api.project(id), id);
 	const [tab, setTab] = useRemembered("project-tab", TabSchema, "overview");
+	// The path: Work › Projects › Hiring, and › Issues on that tab, its project going back to
+	// Overview.
 	useDetail(titleOf(project), onBack);
+	useDetail(tabStepOf(tab), () => setTab("overview"));
 	return (
 		<div className="flex h-full flex-col">
 			<Tabs tab={tab} onTab={setTab} />
@@ -101,6 +104,37 @@ export function ProjectPage({
 // The page's tabs.
 const TabSchema = z.enum(["overview", "issues"]);
 type Tab = z.infer<typeof TabSchema>;
+
+// The tab's step in the path: "Issues"; none for Overview, which is the project's page itself.
+function tabStepOf(tab: Tab): string | null {
+	if (tab === "issues") return "Issues";
+	return null;
+}
+
+// The project's steps in the path while one of its issues shows on a page of its own, in the
+// project's place (issues.tsx): the project, going back to the list of projects (`onList`), and
+// its Issues tab when the issue was opened there, going back to the project's Overview
+// (`onOverview`). The issue's own step, after them, goes back to the project.
+//
+//   Work › Projects › Hiring › Issues › #15 Evaluate…
+export function ProjectSteps({
+	id,
+	onList,
+	onOverview,
+}: {
+	id: string;
+	onList: () => void;
+	onOverview: () => void;
+}) {
+	const [project] = useCommand(() => api.project(id), id);
+	const [tab, setTab] = useRemembered("project-tab", TabSchema, "overview");
+	useDetail(titleOf(project), onList);
+	useDetail(tabStepOf(tab), () => {
+		setTab("overview");
+		onOverview();
+	});
+	return null;
+}
 
 // Overview and Issues, Linear's chips, under the bar.
 function Tabs({ tab, onTab }: { tab: Tab; onTab: (tab: Tab) => void }) {
