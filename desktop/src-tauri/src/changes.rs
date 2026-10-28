@@ -18,6 +18,14 @@
 //! was away. A connection that fails is tried again after 1 s, then 2, 4, … up to a minute
 //! ([`after`]); one that worked starts that over. Each connection, its end and each change are
 //! in the app's log (logs.rs), to see afterwards what the window was told and when.
+//!
+//! The same socket carries live editing (live.rs): what the window says goes out as it comes,
+//! and the object's "live:…" messages go to `live`, which tells the window.
+//!
+//! ```text
+//!   window ──say──> live's queue ──"live:{"type":"open",…}"──> the org's object
+//!   the org's object ──"live:{"type":"update",…}"──> live.heard ──> monitor-live
+//! ```
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -31,6 +39,7 @@ use xsocial_core::changes::{Topic, read_message};
 
 use crate::account::Account;
 use crate::cloud::Refused;
+use crate::live::Live;
 use crate::logs::{self, Level};
 use crate::remote::Remote;
 
@@ -55,12 +64,16 @@ const FIRST_RETRY: Duration = Duration::from_secs(1);
 const LAST_RETRY: Duration = Duration::from_secs(60);
 
 /// Keeps the socket to the org of `account` open for as long as the app runs, calling `told` at
-/// every change (the module's documentation).
-pub fn start(account: Arc<Account>, told: impl Fn(&[Topic]) + Send + Sync + 'static) {
-    tauri::async_runtime::spawn(listen(account, Arc::new(told)));
+/// every change and carrying `live`'s messages both ways (the module's documentation).
+pub fn start(
+    account: Arc<Account>,
+    told: impl Fn(&[Topic]) + Send + Sync + 'static,
+    live: Arc<Live>,
+) {
+    tauri::async_runtime::spawn(listen(account, Arc::new(told), live));
 }
 
-async fn listen(account: Arc<Account>, told: Arc<Told>) {
+async fn listen(account: Arc<Account>, told: Arc<Told>, live: Arc<Live>) {
     let mut retry = FIRST_RETRY;
     loop {
         let remote = match account.remote() {
@@ -83,7 +96,7 @@ async fn listen(account: Arc<Account>, told: Arc<Told>) {
                 );
                 // Whatever changed while it was away is unknown: everything may have.
                 told(&[Topic::Everything]);
-                let ended = follow(socket, &account, &remote, told.as_ref()).await;
+                let ended = follow(socket, &account, &remote, told.as_ref(), &live).await;
                 logs::record(Level::Info, "changes-ended", ended, json!({}));
             }
             // Signed out (forgotten by `checked`) or no longer in the org: the loop waits for
@@ -99,14 +112,16 @@ async fn listen(account: Arc<Account>, told: Arc<Told>) {
     }
 }
 
-/// Follows `socket` until it ends, and says why: tells `told` the topics of each "changed:…",
-/// pings every [`PING_EVERY`], and gives up when it hears nothing for [`SILENT_FOR`], or the
-/// session or the org it was opened for is no longer the one `account` works in.
+/// Follows `socket` until it ends, and says why: tells `told` the topics of each "changed:…"
+/// and `live` each "live:…", sends what `live` queued, pings every [`PING_EVERY`], and gives up
+/// when it hears nothing for [`SILENT_FOR`], or the session or the org it was opened for is no
+/// longer the one `account` works in.
 async fn follow<S>(
     mut socket: WebSocketStream<S>,
     account: &Arc<Account>,
     remote: &Remote,
     told: &Told,
+    live: &Live,
 ) -> &'static str
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
@@ -114,6 +129,11 @@ where
     let mut ping = tokio::time::interval(PING_EVERY);
     let mut look = tokio::time::interval(LOOK_EVERY);
     let mut heard = Instant::now();
+    // What waited while it was away is dropped: the object forgot this desktop's room, and the
+    // window, told it reconnected, opens its item again and sends its whole copy.
+    let mut outbox = live.outbox().lock().await;
+    while outbox.try_recv().is_ok() {}
+    live.connected();
     loop {
         tokio::select! {
             message = socket.next() => match message {
@@ -122,12 +142,24 @@ where
                     if let Some(topics) = read_message(text.as_str()) {
                         heard_of(&topics);
                         told(&topics);
+                    } else if let Some(relayed) = xsocial_core::live::Told::read(text.as_str()) {
+                        live.heard(&relayed);
                     }
                 }
                 Some(Ok(Message::Close(_))) => return "The API closed the connection",
                 Some(Err(_)) | None => return "The connection broke",
                 Some(Ok(_)) => heard = Instant::now(),
             },
+            // What the window said, sent as it was queued. The queue never closes while `live`
+            // stands, which outlives this loop: a `None` would only mean the app is going.
+            queued = outbox.recv() => {
+                let Some(text) = queued else {
+                    return "The app stopped";
+                };
+                if socket.send(Message::text(text)).await.is_err() {
+                    return "The connection broke";
+                }
+            }
             _ = ping.tick() => {
                 if heard.elapsed() > SILENT_FOR {
                     return "The connection went silent";
@@ -188,8 +220,24 @@ mod tests {
         assert_eq!(waits, [1, 2, 4, 8, 16, 32, 60, 60]);
     }
 
-    // Omar's desktop is told everything as soon as it connects, and the leads when Jane, on
-    // hers, adds one.
+    /// A `Live` that tells no window.
+    fn unheard() -> Arc<Live> {
+        Arc::new(Live::new(Arc::new(|_: crate::live::Heard<'_>| {})))
+    }
+
+    /// Whether `reached` holds within 10 s, looked at every 100 ms.
+    async fn within(reached: impl Fn() -> bool) -> bool {
+        for _ in 0..100 {
+            if reached() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        false
+    }
+
+    // Omar's desktop is told everything as soon as it connects, the leads when Jane, on hers,
+    // adds one, and that she has an idea open when her window opens it.
     #[tokio::test]
     async fn is_told_what_another_member_changes_in_the_org() {
         let test = crate::remote::tests::Test::new();
@@ -198,24 +246,18 @@ mod tests {
         let told = Arc::new(AtomicUsize::new(0));
         let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
         let (counted, kept) = (told.clone(), heard.clone());
+        let omars_live = unheard();
         tokio::spawn(listen(
             omar,
             Arc::new(move |topics: &[Topic]| {
                 kept.lock().unwrap().push(topics.to_vec());
                 counted.fetch_add(1, Ordering::SeqCst);
             }),
+            omars_live.clone(),
         ));
         let reach = |count: usize| {
             let told = told.clone();
-            async move {
-                for _ in 0..100 {
-                    if told.load(Ordering::SeqCst) >= count {
-                        return true;
-                    }
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                }
-                false
-            }
+            within(move || told.load(Ordering::SeqCst) >= count)
         };
         assert!(reach(1).await, "told once connected");
 
@@ -230,5 +272,22 @@ mod tests {
             heard.lock().unwrap().as_slice(),
             [vec![Topic::Everything], vec![Topic::Leads]]
         );
+
+        // Jane's desktop connects, and her window opens idea i1: Omar's is told she has it open.
+        let janes_live = unheard();
+        tokio::spawn(listen(jane, Arc::new(|_: &[Topic]| {}), janes_live.clone()));
+        let item = xsocial_core::live::Item {
+            kind: xsocial_core::live::Kind::Idea,
+            id: "i1".into(),
+        };
+        let open = xsocial_core::live::Said::Open { item: item.clone() };
+        // Said again every 100 ms: what is said before her socket is up is dropped as it
+        // connects, as her window would open it again then.
+        let opened = within(|| {
+            let _ = janes_live.say(&open);
+            omars_live.presences().iter().any(|each| each.item == item)
+        })
+        .await;
+        assert!(opened, "told Jane has i1 open");
     }
 }

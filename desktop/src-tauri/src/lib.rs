@@ -28,6 +28,7 @@ mod github;
 mod images;
 mod ipc;
 mod knowledge;
+mod live;
 mod logs;
 mod mcp;
 // What a post shows besides its text, read from its Apify item: shared with the API.
@@ -74,6 +75,7 @@ use crate::cloud::Cloud;
 use crate::db::Database;
 use crate::extension::Extension;
 use crate::knowledge::Knowledge;
+use crate::live::{Heard, Live};
 use crate::monitor::Monitor;
 use crate::skills::mirror::Mirror;
 use crate::state::{AppState, LoginItem, Moving, Notify, Wake};
@@ -105,6 +107,13 @@ pub(crate) const HIDDEN: &str = "--hidden";
 
 /// The event that tells the window to fetch again: a lead, a run or the feed changed.
 const CHANGED: &str = "monitor-changed";
+
+/// The events of live editing (src/live.rs): who has what open in the org, the whole of it; a
+/// message of the room the window has open (core's `live::Told`, as its JSON); and that the
+/// socket came back, for the window to open again what it has open.
+const PRESENCE: &str = "monitor-presence";
+const LIVE: &str = "monitor-live";
+const LIVE_RESET: &str = "monitor-live-reset";
 
 /// The tray icon's id, to find it again when the theme changes.
 const TRAY: &str = "main";
@@ -262,6 +271,8 @@ pub fn run() {
             commands::publications::schedule_publication,
             commands::publications::publish_now,
             commands::publications::unschedule_publication,
+            commands::live::say,
+            commands::live::presences,
             commands::metrics::publication_metrics,
             commands::metrics::channel_stats,
             commands::metrics::content_insights,
@@ -484,6 +495,16 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         let named: Vec<&str> = topics.iter().map(|topic| topic.as_str()).collect();
         let _ = handle.emit(CHANGED, named);
     });
+    // Live editing's pipe (src/live.rs), each thing heard its event for the window: the members
+    // with what they have open, a room's message as the object sent it, or the socket back.
+    let handle = app.handle().clone();
+    let live = Arc::new(Live::new(Arc::new(move |heard: Heard<'_>| {
+        let _ = match heard {
+            Heard::Presence(members) => handle.emit(PRESENCE, members),
+            Heard::Room(told) => handle.emit(LIVE, told),
+            Heard::Reset => handle.emit(LIVE_RESET, ()),
+        };
+    })));
     // What the user keeps about themselves for the AI engine (src/knowledge.rs), in
     // <app data>/knowledge, which the AI engine runs in.
     let knowledge = Arc::new(Knowledge::open(
@@ -588,7 +609,8 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         .moving(Moving {
             backup: Arc::new(backup),
             writer: writing,
-        }),
+        })
+        .live(live.clone()),
     );
     // The updater asks the state whether the app is quiet before installing on its own. A weak
     // reference, since the state holds the updater: the two would otherwise keep each other.
@@ -600,9 +622,13 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(updates.clone());
     mcp::start(state.clone());
     // Told by the API whenever anything of the org changes, on any of its desktops or the API's
-    // own publisher (src/changes.rs).
+    // own publisher (src/changes.rs); the same socket carries live editing (src/live.rs).
     let told = state.clone();
-    changes::start(listening, move |topics| told.changed_on_the_api(topics));
+    changes::start(
+        listening,
+        move |topics| told.changed_on_the_api(topics),
+        live,
+    );
     // The API paces the user's schedules in their time zone: this device's, now.
     let zoned = state.clone();
     tauri::async_runtime::spawn(async move { zoned.tell_time_zone().await });
