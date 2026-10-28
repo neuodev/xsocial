@@ -65,6 +65,12 @@ export function replaceWith(doc: Y.Doc, field: string, schema: Schema, content: 
 
 // Another member's caret: a bar in their colour, taking no width (so the text never moves for
 // it), their name over it. styles.css, `.remote-caret`.
+//
+// The name reads in its own direction, isolated (`<bdi>`), which also keeps it out of its
+// line's: a line takes its direction from its first letter (each block is `dir="auto"`,
+// direction.ts), and the browser skips a `<bdi>`. Without it, "omar" at the start of an Arabic
+// line was its first letter, and turned the whole line left to right. The tag round it still
+// hangs as its line reads, from the caret into the line (left of it in an Arabic one).
 function caretOf(user: Record<string, unknown>): HTMLElement {
 	const caret = document.createElement("span");
 	caret.className = "remote-caret";
@@ -72,7 +78,9 @@ function caretOf(user: Record<string, unknown>): HTMLElement {
 	if (typeof user.name !== "string") return caret;
 	const name = document.createElement("span");
 	name.className = "remote-caret-name";
-	name.textContent = user.name;
+	const text = document.createElement("bdi");
+	text.textContent = user.name;
+	name.append(text);
 	caret.append(name);
 	return caret;
 }
