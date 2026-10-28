@@ -69,6 +69,16 @@ describe("pageMarkdown", () => {
 		const written = "# Why\n\nWe hire **slowly**.\n\n- one\n\n- [ ] call Jane";
 		expect(pageMarkdown(pageMarkdown(written))).toBe(pageMarkdown(written));
 	});
+
+	// Read with one space too many before its code (patches/@tiptap__extension-list…), each
+	// save read back grew it by one, the keeper taking it for an outside edit every time.
+	it("keeps a code block inside a numbered item as it is", () => {
+		const written = pageMarkdown(
+			'1. It imports it today:\n\n   ```ts\n   import { A } from "@x/db";\n   ```\n2. Then',
+		);
+		expect(written).toContain('\n   import { A } from "@x/db";\n');
+		expect(pageMarkdown(written)).toBe(written);
+	});
 });
 
 describe("replacePage", () => {

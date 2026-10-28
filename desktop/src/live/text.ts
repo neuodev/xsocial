@@ -59,12 +59,18 @@ export function useLiveText(
 	const written = useRef<string | null>(null);
 
 	// The item read again, by the keeper: a text no window of the room holds or saved came from
-	// outside, and replaces the copy's. A page compared as a page writes it ("* a" is "- a"), so
-	// a text saved as written elsewhere isn't taken for an edit.
+	// outside, and replaces the copy's. A page is compared both as saved and as a page writes it:
+	// as a page writes it, a text saved as written elsewhere isn't taken for an edit ("* a" is
+	// "- a"); as saved, the room's own save is known for its own even when a page reads it back
+	// otherwise. Taken for an edit, it would replace the copy (every caret thrown to its end) and
+	// be saved again, read back otherwise again, in a loop: a code block in a numbered item, read
+	// with a space more each time, crept to the right every second.
 	useEffect(() => {
 		if (room === null || !ready || !room.keeps || written.current === null) return;
-		const theirs = format === "page" ? pageMarkdown(saved) : saved;
-		if (isOutside(room, part, theirs, written.current)) replaceText(room.doc, part, format, saved);
+		const now = written.current;
+		const theirs = format === "page" ? [saved, pageMarkdown(saved)] : [saved];
+		const outside = theirs.every((text) => isOutside(room, part, text, now));
+		if (outside) replaceText(room.doc, part, format, saved);
 	}, [room, ready, saved, part, format]);
 
 	return {
