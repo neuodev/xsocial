@@ -1,4 +1,4 @@
-import { Avatar, IconButton, Skeleton } from "@xsocial/ui";
+import { Avatar, IconButton, Skeleton, Unavailable } from "@xsocial/ui";
 import { ExternalLink, Eye, Heart, MessageCircle } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -58,9 +58,7 @@ function Figure({ value, named, icon }: { value: number | null; named: string; i
 export function ChannelResults({ id, channels }: { id: string; channels: Channel[] }) {
 	const [metrics] = useCommand(() => api.publicationMetrics(id), id, { quiet: true });
 	if (metrics.state === "loading") return <ResultsSkeleton />;
-	if (metrics.state === "failed") {
-		return <p className="px-2 text-body-sm text-mute">Its figures can't be read just now.</p>;
-	}
+	if (metrics.state === "failed") return <Unavailable what="its figures" />;
 	return (
 		<ul className="flex flex-col gap-3">
 			{metrics.data.posts.map((post) => (

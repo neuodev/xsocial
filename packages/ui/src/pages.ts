@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Loaded } from "@/agent/source";
 import { coalesced } from "@/coalesce";
 import { useLatest } from "@/latest";
+import { onRetry } from "@/retry";
 
 // A page of a list paged by cursor, as the app answers it: its items, where the next page starts
 // (the id of its first item, to pass back), null after the last, and how many the list holds in
@@ -62,7 +63,7 @@ export function usePages<T>({
 	// The latest of what the caller passes, so the loads queued stay the same functions.
 	const latest = useLatest({ load, onChange, report });
 
-	const settle = useCallback((next: Answer<T>) => {
+	const settle = useCallback((next: Answer<T> | null) => {
 		current.current = next;
 		setAnswer(next);
 	}, []);
@@ -93,10 +94,21 @@ export function usePages<T>({
 		[key, latest, enqueue, settle],
 	);
 
+	// Loaded at once and again on each change; and when the user asks to try again (retry.ts),
+	// once its first page failed: as loading meanwhile, so the press shows it was heard.
 	useEffect(() => {
 		reload();
-		return latest.current.onChange(reload);
-	}, [reload, latest]);
+		const stopChanges = latest.current.onChange(reload);
+		const stopRetry = onRetry(() => {
+			if (!failedFor(current.current, key)) return;
+			settle(null);
+			reload();
+		});
+		return () => {
+			stopChanges();
+			stopRetry();
+		};
+	}, [reload, latest, key, settle]);
 
 	const more = useCallback(
 		(from: string) => {
@@ -143,6 +155,11 @@ async function walk<T>(
 // The pages with one more after them, whose cursor says where the one after starts.
 function appended<T>(walked: Walked<T>, page: CursorPage<T>): Walked<T> {
 	return { pages: [...walked.pages, page], next: page.next };
+}
+
+// Whether the list for `key` failed (its first page did), so trying again reloads it.
+function failedFor<T>(now: Answer<T> | null, key: string): boolean {
+	return now !== null && now.key === key && now.loaded.state === "failed";
 }
 
 // A failed load keeps the list as it was, if it had one for `key`; otherwise the list failed.

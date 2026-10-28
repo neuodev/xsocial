@@ -29,11 +29,11 @@ import {
 	useSource,
 } from "@/agent/source";
 import { ToolCall } from "@/agent/tool";
-import { Unavailable } from "@/agent/unavailable";
 import { GhostMark } from "@/logo";
 import { Markdown } from "@/markdown";
 import { SendButton } from "@/send";
 import { Skeleton } from "@/skeleton";
+import { Unavailable } from "@/unavailable";
 
 // What a new chat offers to ask, to show what the agent can do: in a column, each `prompt` as a
 // pill; on a page, each as a card, Linear-style, its icon, `title` and `text` saying what it does.

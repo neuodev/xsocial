@@ -6,6 +6,7 @@ import { byDay, type ChatDay, clockOf } from "@/agent/days";
 import { attempt, useLoad, useSource } from "@/agent/source";
 import { IconButton } from "@/button";
 import { Skeleton } from "@/skeleton";
+import { Unavailable } from "@/unavailable";
 
 // The chats with the agent in a column (the agent's floating panel, the extension's side panel),
 // in place of the open one: the same list the page's chat picker drops down (picker.tsx), filling
@@ -43,7 +44,7 @@ export function History({
 	const source = useSource();
 	const chats = useLoad(() => source.chats());
 	if (chats.state === "loading") return <HistorySkeleton />;
-	if (chats.state === "failed") return <Quiet text="Could not load the chats." />;
+	if (chats.state === "failed") return <Unavailable what="the chats" />;
 	if (chats.data.length === 0) return <Quiet text="No history" />;
 	return (
 		<>
@@ -54,7 +55,7 @@ export function History({
 	);
 }
 
-// A line in grey in place of the chats: none yet, or they could not load (reported already).
+// A line in grey in place of the chats: none yet.
 function Quiet({ text }: { text: string }) {
 	return <p className="px-2.5 py-2 text-body-md text-mute">{text}</p>;
 }

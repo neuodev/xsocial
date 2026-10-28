@@ -1,5 +1,13 @@
 import type { ActivityCard, ToReview } from "@xsocial/common";
-import { ImportanceTabs, type Loaded, More, Notice, type Pages, Skeleton } from "@xsocial/ui";
+import {
+	ImportanceTabs,
+	type Loaded,
+	More,
+	Notice,
+	type Pages,
+	Skeleton,
+	Unavailable,
+} from "@xsocial/ui";
 import { AlarmClock, Archive } from "lucide-react";
 import { useState } from "react";
 
@@ -103,11 +111,7 @@ type CardsProps = {
 // is in it.
 function Cards({ cards, ...rest }: CardsProps) {
 	if (cards.state === "loading") return <CardsSkeleton />;
-	if (cards.state === "failed") {
-		return (
-			<p className="py-8 text-center text-body-md text-mute">Couldn't load what is to review.</p>
-		);
-	}
+	if (cards.state === "failed") return <Unavailable what="what is to review" />;
 	return <Shown pages={cards.data} {...rest} />;
 }
 

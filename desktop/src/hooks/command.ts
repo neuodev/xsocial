@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { safeAsync } from "@xsocial/common";
-import { coalesced, useLatest } from "@xsocial/ui";
+import { coalesced, onRetry, useLatest } from "@xsocial/ui";
 import { useContext, useEffect, useMemo, useState } from "react";
 
 import { skipped, type Topic, UnshownContext } from "@/changes";
@@ -71,15 +71,27 @@ export function useCommand<T>(
 		[key, latest, quiet],
 	);
 
+	// Whether the answer shown is a failure, for trying again: read as the press comes.
+	const failed = useLatest(answer?.key === key && answer.loaded.state === "failed");
+
+	// Loaded at once and again on each change; and when the user asks to try again (a failure
+	// line's "Try again", @xsocial/ui's retry.ts), once it failed: as loading meanwhile, so the
+	// press shows it was heard.
 	useEffect(() => {
 		reload();
 		const unlisten = listen(CHANGED, (event) => {
 			if (!skipped(event.payload, ignored.current)) reload();
 		});
+		const stopRetry = onRetry(() => {
+			if (!failed.current) return;
+			setAnswer(null);
+			reload();
+		});
 		return () => {
 			unlisten.then((stop) => stop());
+			stopRetry();
 		};
-	}, [reload, ignored]);
+	}, [reload, ignored, failed]);
 
 	if (answer === null || answer.key !== key) return [LOADING, reload];
 	return [answer.loaded, reload];
