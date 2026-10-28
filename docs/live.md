@@ -83,6 +83,8 @@ issues, projects, refs and the strategy come next, each with its attributes in i
 ## Testing it alone
 
 `packages/ui/src/live/room.test.ts` runs rooms against a relay that plays the object, and
-`api/tests/live.rs` runs the protocol on the real build. To watch it in the app with one account,
-a second member is needed in the room; that is `xsocial-testing`'s ghost (to come), which signs
-in a local account and types into the item open.
+`api/tests/live.rs` runs the protocol on the real build. To watch it in the app on one computer,
+any dev copy's tray **Open another account** starts one more copy of the dev app in the next
+free slot (`desktop/src-tauri/src/copies.rs`: `accounts/<n>`, its session and database its own,
+the same local API): sign each in as another member of the org (invited from the first
+window's Members), open the same draft in all of them, and type in any.

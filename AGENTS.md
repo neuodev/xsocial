@@ -23,8 +23,7 @@ so every script is a `turbo.json` task, and a new workspace needs a root `packag
   It collects the leads' (LinkedIn profiles') posts, comments and reactions of the last 72 hours
   through Apify at 8am and 1pm, deduplicated. `pnpm dev` runs it with hot reload beside the
   extension's and API's dev tasks; `pnpm desktop bundle` builds the installers. See Desktop.
-- `extension`: the Chrome extension (Manifest V3), talking MCP to the app over native messaging
-  (`desktop/src-tauri/src/chrome.rs`).
+- `extension`: the Chrome extension (MV3), talking MCP to the app by native messaging (`chrome.rs`).
   - Its side panel (React, `@xsocial/ui`, Vite) adds as a lead the LinkedIn profile in the tab
     (or an Apollo person page's), lists the activities to review with their proposals, to act on
     by hand and mark done (`src/panel/review/`), and opens the agent's chats, sending the page
@@ -41,8 +40,7 @@ so every script is a `turbo.json` task, and a new workspace needs a root `packag
     the dev copy, which the dev app reads its version from, and which reloads itself (`reloader`
     in `vite.config.ts`, `src/reload.ts`); each copy's manifest `key` fixes the ID its app allows.
 - `api`: our backend, Rust (`workers-rs`) on a Cloudflare Worker, built to WebAssembly by
-  worker-build: the data (D1), files (R2), rules and orgs, the desktop keeping only what a
-  desktop app is for (docs/cloud.md).
+  worker-build: data (D1), files (R2), rules and orgs; the desktop keeps its own (docs/cloud.md).
   - Its own identity provider (`src/accounts.rs`): invite-only accounts, Argon2id passwords,
     opaque sessions, throttled sign-ins; `scripts/invite.sh <email>` makes an invitation (5
     digits, made out to that email). Orgs (`src/orgs.rs`): every `/v1/orgs/<org>/…` route checks
@@ -52,11 +50,9 @@ so every script is a `turbo.json` task, and a new workspace needs a root `packag
     `Response`. Every query lives in `src/models/`, one module per table; the D1 `xsocial`'s
     schema is `migrations/`, in the desktop's model style.
   - Each org's Durable Object, `Org` (`src/object.rs`), holds its desktops' WebSockets, tells
-    them "changed" after each write that changed something, and runs the publisher, whose alarm
-    (`src/publisher.rs`) sends members' scheduled engagements via Publora, paced in their zone.
-    It also runs live editing (core's `live`, `src/object/live.rs`): `live:` messages on the
-    same sockets, each item open a room whose Yjs updates it relays and logs, and who has
-    what open (each socket's attachment), for viewing avatars and remote cursors.
+    them "changed" after each write that changed something, runs the publisher, whose alarm
+    (`src/publisher.rs`) sends members' scheduled engagements via Publora, paced in their zone,
+    and relays live editing on the same sockets (`src/object/live.rs`, docs/live.md).
   - Tests are Rust, never TypeScript: `tests/migrations.rs` checks what each table refuses on an
     in-memory SQLite; the rest call the routes on the real build in `wrangler dev`, started by
     `packages/testing` (crate `xsocial-testing`, a dev-dependency the desktop's tests use too).
@@ -133,8 +129,7 @@ on this project are not experienced Rust programmers. When writing or changing R
 - Import local modules through `@/` with no extension: `@/config`, not `./config.js`.
 - A single-statement `if` goes on one line, without braces:
   `if (!value) throw new Error("API_URL must be set");`
-- No placeholder fallbacks (`?? ""`, `|| 0`) over a missing value: handle it, or return `null`
-  for the caller to decide.
+- No placeholder fallbacks (`?? ""`, `|| 0`) over a missing value: handle it, or return `null`.
 - Use `safe` / `safeAsync` from `@xsocial/common` instead of ad-hoc `try`/`catch`.
 - Never cast (`as T`): parse unknown data with a strict zod schema (`z.strictObject`) and derive
   the type from it (`z.infer<typeof Schema>`). Never index arrays with `[i]`: use `.at(i)` and
@@ -215,7 +210,8 @@ on this project are not experienced Rust programmers. When writing or changing R
 - Every such name lives in one table per side, `desktop/src-tauri/src/channel.rs` and
   `extension/src/channel.ts`: add a new one there, never as a literal, and keep the two in step.
   `pnpm dev` applies `tauri.dev.conf.json` over `tauri.conf.json`; the app refuses to start when
-  its build and its config name different channels.
+  its build and its config name different channels. The dev tray's "Open another account" runs
+  one more dev copy, signed in apart in `accounts/<n>` (`copies.rs`), to try live editing alone.
 
 ## Design
 
