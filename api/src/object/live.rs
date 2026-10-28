@@ -18,7 +18,7 @@
 //! ```
 
 use serde::Deserialize;
-use worker::{SqlStorageValue, WebSocket, WebSocketIncomingMessage};
+use worker::{SqlStorageValue, WebSocket, WebSocketIncomingMessage, console_error};
 
 use xsocial_core::live::{Attached, Item, Said, Told, keeper, standing};
 
@@ -35,10 +35,17 @@ pub(super) const LOG: &str = "CREATE TABLE IF NOT EXISTS log (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS log_item ON log (kind, id, seq);";
 
-/// A row of the log, as a newcomer reads it.
+/// A row of the log, as a newcomer reads it: its place, and the update.
 #[derive(Deserialize)]
 struct Logged {
+    seq: i64,
     data: String,
+}
+
+/// The place a row was logged at, as `INSERT … RETURNING seq` answers it.
+#[derive(Deserialize)]
+struct Placed {
+    seq: i64,
 }
 
 impl Org {
@@ -77,7 +84,7 @@ impl Org {
                 }
                 Ok(())
             }
-            Said::Compact { data } => self.compact(socket, &attached, data),
+            Said::Compact { data, up_to } => self.compact(socket, &attached, data, up_to),
         }
     }
 
@@ -115,8 +122,8 @@ impl Org {
             ..attached
         };
         store(socket, &opened)?;
-        let updates = if first {
-            Vec::new()
+        let (updates, seq) = if first {
+            (Vec::new(), 0)
         } else {
             self.logged(&item)?
         };
@@ -126,6 +133,7 @@ impl Org {
                 item,
                 keeper: first,
                 updates,
+                seq,
             },
         );
         self.tell_presence(None);
@@ -168,23 +176,46 @@ impl Org {
     }
 
     /// A Yjs update to what `socket`'s member has open: relayed to the room's others, then
-    /// logged (relayed first, so a log that fails costs only a later newcomer's catching up).
-    /// One from a member with nothing open (closed as it was on its way) is dropped.
+    /// logged, at its place `seq`, which the relay carries (for the keeper's compaction). A log
+    /// that fails is relayed anyway, at place 0, which a compaction always covers: it costs only
+    /// a later newcomer's catching up, never the room's others the edit. One from a member with
+    /// nothing open (closed as it was on its way) is dropped.
     fn update(&self, socket: &WebSocket, attached: &Attached, data: String) -> worker::Result<()> {
         let Some(item) = &attached.item else {
             return Ok(());
         };
+        let seq = match self.log(item, &data) {
+            Ok(seq) => seq,
+            Err(error) => {
+                console_error!(
+                    "an update to {}:{} wasn't logged: {error}",
+                    item.kind.as_str(),
+                    item.id
+                );
+                0
+            }
+        };
         let told = Told::Update {
             item: item.clone(),
-            data: data.clone(),
+            data,
+            seq,
         };
         self.relay(socket, item, &told);
-        self.log(item, &data)
+        Ok(())
     }
 
-    /// The keeper's whole copy, replacing the room's log: a newcomer then reads one update, not
-    /// every keystroke since the room opened. From anyone but the keeper, it is ignored.
-    fn compact(&self, socket: &WebSocket, attached: &Attached, data: String) -> worker::Result<()> {
+    /// The keeper's whole copy, replacing the room's log up to its place `up_to`, the last the
+    /// keeper was told: a newcomer then reads one update, not every keystroke since the room
+    /// opened. A later row stays, which the keeper may not have had (in flight to it as it
+    /// compacted): log 1, 2, 3, 4 compacted up to 3 → the copy, 4. From anyone but the keeper,
+    /// it is ignored.
+    fn compact(
+        &self,
+        socket: &WebSocket,
+        attached: &Attached,
+        data: String,
+        up_to: i64,
+    ) -> worker::Result<()> {
         let Some(item) = &attached.item else {
             return Ok(());
         };
@@ -194,8 +225,15 @@ impl Org {
         {
             return Ok(());
         }
-        self.forget(item)?;
-        self.log(item, &data)
+        self.state.storage().sql().exec(
+            "DELETE FROM log WHERE kind = ? AND id = ? AND seq <= ?",
+            vec![
+                item.kind.as_str().into(),
+                item.id.as_str().into(),
+                up_to.into(),
+            ],
+        )?;
+        self.log(item, &data).map(|_| ())
     }
 
     /// Sends `told` to everyone in `item`'s room but `from`, who said it.
@@ -247,32 +285,39 @@ impl Org {
         held.into_iter().nth(at).map(|(socket, _)| socket)
     }
 
-    /// `item`'s logged updates, oldest first.
-    fn logged(&self, item: &Item) -> worker::Result<Vec<String>> {
+    /// `item`'s logged updates, oldest first, and the last one's place (0 for none).
+    fn logged(&self, item: &Item) -> worker::Result<(Vec<String>, i64)> {
         let rows: Vec<Logged> = self
             .state
             .storage()
             .sql()
             .exec(
-                "SELECT data FROM log WHERE kind = ? AND id = ? ORDER BY seq",
+                "SELECT seq, data FROM log WHERE kind = ? AND id = ? ORDER BY seq",
                 vec![item.kind.as_str().into(), item.id.as_str().into()],
             )?
             .to_array()?;
-        Ok(rows.into_iter().map(|row| row.data).collect())
+        // The last place, 0 for an empty log: [seq 4 "AQ==", seq 9 "Ag=="] → 9.
+        let seq = rows.iter().map(|row| row.seq).max().unwrap_or(0);
+        Ok((rows.into_iter().map(|row| row.data).collect(), seq))
     }
 
-    /// Logs one update of `item`'s.
-    fn log(&self, item: &Item, data: &str) -> worker::Result<()> {
+    /// Logs one update of `item`'s; its place.
+    fn log(&self, item: &Item, data: &str) -> worker::Result<i64> {
         let bindings: Vec<SqlStorageValue> = vec![
             item.kind.as_str().into(),
             item.id.as_str().into(),
             data.into(),
         ];
-        self.state.storage().sql().exec(
-            "INSERT INTO log (kind, id, data) VALUES (?, ?, ?)",
-            bindings,
-        )?;
-        Ok(())
+        let placed: Placed = self
+            .state
+            .storage()
+            .sql()
+            .exec(
+                "INSERT INTO log (kind, id, data) VALUES (?, ?, ?) RETURNING seq",
+                bindings,
+            )?
+            .one()?;
+        Ok(placed.seq)
     }
 
     /// Forgets `item`'s log: its room emptied, or compacted.

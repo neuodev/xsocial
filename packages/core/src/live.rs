@@ -5,7 +5,7 @@
 //!
 //! ```text
 //!   Jane ──live:{"type":"open","item":{"kind":"idea","id":"i1"}}──> Org
-//!        <──live:{"type":"opened","item":…,"keeper":true,"updates":[]}──
+//!        <──live:{"type":"opened","item":…,"keeper":true,"updates":[],"seq":0}──
 //!   Jane ──live:{"type":"update","data":"AQLx…"}──> Org ──live:{"type":"update",…}──> Omar
 //!   Org ──live:{"type":"presence","members":[{Jane at i1}, {Omar at i1}]}──> everyone
 //! ```
@@ -98,8 +98,12 @@ pub enum Said {
     Update { data: String },
     /// The member's Yjs awareness (their cursor, their selection), base64: relayed, not kept.
     Awareness { data: String },
-    /// The keeper's whole copy as one update, base64: the room's log replaced by it.
-    Compact { data: String },
+    /// The keeper's whole copy as one update, base64, holding every logged update up to the
+    /// log's place `up_to` (the last it was told): those are replaced by it. Later ones stay,
+    /// as the keeper may not have had them yet; one it had anyway is ignored by Yjs.
+    ///
+    ///   log 1, 2, 3, 4; compact up to 3 → log: the copy, 4
+    Compact { data: String, up_to: i64 },
 }
 
 impl Said {
@@ -108,7 +112,7 @@ impl Said {
         match self {
             Said::Open { item } => item.fits(),
             Said::Close {} => true,
-            Said::Update { data } | Said::Awareness { data } | Said::Compact { data } => {
+            Said::Update { data } | Said::Awareness { data } | Said::Compact { data, .. } => {
                 data.len() <= MAX_DATA
             }
         }
@@ -136,14 +140,16 @@ impl Said {
 )]
 pub enum Told {
     /// The answer to [`Said::Open`]: the room's log to catch up from (empty for a room just
-    /// started), and whether this desktop keeps it.
+    /// started), oldest first, its last place `seq` (0 for none), and whether this desktop
+    /// keeps it.
     Opened {
         item: Item,
         keeper: bool,
         updates: Vec<String>,
+        seq: i64,
     },
-    /// Another member's Yjs update to `item`.
-    Update { item: Item, data: String },
+    /// Another member's Yjs update to `item`, at the log's place `seq`.
+    Update { item: Item, data: String, seq: i64 },
     /// Another member's Yjs awareness in `item`.
     Awareness { item: Item, data: String },
     /// This desktop keeps `item`'s room now: its keeper left.
@@ -275,12 +281,23 @@ mod tests {
             item: idea("i1"),
             keeper: true,
             updates: vec!["AQI=".into()],
+            seq: 7,
         };
         assert_eq!(
             opened.message(),
-            r#"live:{"type":"opened","item":{"kind":"idea","id":"i1"},"keeper":true,"updates":["AQI="]}"#
+            r#"live:{"type":"opened","item":{"kind":"idea","id":"i1"},"keeper":true,"updates":["AQI="],"seq":7}"#
         );
         assert_eq!(Told::read(&opened.message()), Some(opened));
+
+        // A compaction names the log's place it covers, `upTo` (camelCase, as every field).
+        let compact = Said::Compact {
+            data: "Aw==".into(),
+            up_to: 3,
+        };
+        assert_eq!(
+            compact.message(),
+            r#"live:{"type":"compact","data":"Aw==","upTo":3}"#
+        );
     }
 
     #[test]

@@ -189,30 +189,51 @@ fn edits_reach_the_room_and_no_one_else(test: &Test) {
     assert!(linas.hears_no_edit(), "not told another room's update");
 }
 
-/// A newcomer reads the log as the keeper compacted it, one update; a compaction from anyone
-/// else is ignored.
+/// A newcomer reads the log as the keeper compacted it: the updates up to the place the
+/// keeper names replaced by its copy, a later one (in flight to the keeper as it compacted)
+/// kept; a compaction from anyone else is ignored.
 fn the_keeper_alone_compacts_the_log(test: &Test) {
     let (org, jane, omar) = team(test);
+    let lina = test.person("lina");
+    let code = test.by(&jane).invite(&org, &test.email("lina"), "member");
+    assert_eq!(test.by(&lina).join(&code).status, StatusCode::OK);
     let mut janes = open(test, &org, &jane);
     let mut omars = open(test, &org, &omar);
+    let mut linas = open(test, &org, &lina);
 
     janes.say(&opening("i1"));
     janes.opened();
-    janes.say(&update("AQ=="));
-    janes.say(&update("Ag=="));
+    omars.say(&opening("i1"));
+    omars.opened();
+
+    // Omar writes twice; Jane, the keeper, compacts up to the first's place only.
+    omars.say(&update("AQ=="));
+    let first = janes.until(|told| match told {
+        Told::Update { seq, .. } => Some(seq),
+        _ => None,
+    });
+    omars.say(&update("Ag=="));
+    std::thread::sleep(SETTLE);
     janes.say(&Said::Compact {
         data: "Aw==".into(),
+        up_to: first,
     });
     std::thread::sleep(SETTLE);
-    omars.say(&opening("i1"));
-    assert_eq!(omars.opened(), (false, vec!["Aw==".into()]));
+    linas.say(&opening("i1"));
+    assert_eq!(
+        linas.opened(),
+        (false, vec!["Ag==".into(), "Aw==".into()]),
+        "the second update, past what the compaction covers, is kept"
+    );
 
-    // Omar compacts too, and reopens: his compaction was ignored.
+    // Omar compacts everything, and Lina reopens: his compaction was ignored.
     omars.say(&Said::Compact {
         data: "BA==".into(),
+        up_to: i64::MAX,
     });
-    omars.say(&opening("i1"));
-    assert_eq!(omars.opened(), (false, vec!["Aw==".into()]));
+    std::thread::sleep(SETTLE);
+    linas.say(&opening("i1"));
+    assert_eq!(linas.opened(), (false, vec!["Ag==".into(), "Aw==".into()]));
 }
 
 /// The keeper leaving (their socket closing) passes the room on, told; the last one leaving
