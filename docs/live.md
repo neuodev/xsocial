@@ -20,6 +20,7 @@ its org's Durable Object.
 | `desktop/src/live/item.ts`, `text.ts`, `fresh.ts` | an item's room with who writes, its saves and outside edits; its texts written live; its attributes, the freshest answer |
 | `desktop/src/components/common/line.tsx` | a title, a name or a summary written live |
 | `desktop/src/components/content/drafts/live.ts` | the drafts composer, written live |
+| `packages/ui/src/live/tree.ts`, `desktop/src/components/content/strategy/live.ts` | a JSON document as a tree of Yjs types; the strategies, written live |
 
 ## The protocol
 
@@ -93,14 +94,25 @@ and project spelled out, which a window couldn't make from a change), read back 
 | a draft (`publication`) | its text, its first comment (`post` fields), its channels (a set) | a saved draft, opened |
 | an issue, a project | its title or name (and a project's summary: `line` fields), its description (`page`), its attributes (`item`) | opened |
 | an idea | its text (`page`), its tags and group (`item`) | opened |
-| a ref | its note (`page`) | opened |
+| a ref | its note (`page`), its tags (`item`) | opened |
+| the org's strategy, a member's | the whole of it, as a tree (`strategy`) | opened by an admin; by the member |
 
 One room holds every part of its item (`useLive`, then `useLiveText` per text and `useFresh`):
 a page opens one, never one per part, as a window's socket has one item at a time. A new draft
 is written alone, and shared from the next time it is opened: Tiptap binds a copy as it makes an
-editor, and making it again as the first save lands would move the caret. Next (core's
-`live::Kind`, each by its screen): a ref's tags, the org's strategy and each member's, skills,
-leads' notes and proposals. Comments and the agent's chat are written alone.
+editor, and making it again as the first save lands would move the caret.
+
+A strategy is one document of sections, lists and texts, edited as a whole (`useDrafting`): its
+copy holds it as a tree of Yjs types (`packages/ui/src/live/tree.ts`: an object a map, a list an
+array, a text a text), and a change of the form is written into it as only what differs
+(`writeTree`), so two members' edits merge, even in one line. Its fields take another's typing in
+while typed in (`TextEditor`'s `follows`: the span that changed, as one step the caret maps
+through); they draw no other member's caret. Each window saves the draft as it edits; the keeper
+takes an outside edit (the agent's) in as what changed from the room's last save.
+
+Next (core's `live::Kind`): skills, leads' notes. A proposal's comment is composed in one window
+until it is scheduled, with nothing saved to share. Comments and the agent's chat are written
+alone.
 
 ## Testing it alone
 

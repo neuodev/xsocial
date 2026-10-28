@@ -105,7 +105,8 @@ function Help({ help }: { help: string | undefined }) {
 const FORMATS: Record<"one" | "many", Format> = { one: "line", many: "post" };
 
 // A text that may be unset, edited where it shows: on one line, or growing with its lines.
-// Read only, the text itself, or "Empty".
+// Read only, the text itself, or "Empty". Another member's typing in it (the strategy written
+// live, live.ts) shows as they type, even while it is typed in here (`follows`).
 export function Text({
 	value,
 	onChange,
@@ -131,6 +132,7 @@ export function Text({
 				label={label}
 				placeholder={placeholder}
 				format={FORMATS[lines]}
+				follows
 			/>
 		</div>
 	);

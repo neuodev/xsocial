@@ -1,3 +1,4 @@
+import { RefSchema } from "@xsocial/common";
 import {
 	Button,
 	Clamped,
@@ -17,8 +18,9 @@ import { fromOf, hostOf, titleOf } from "@/components/content/refs/row";
 import { TagLabel, TagMenu } from "@/components/content/tags";
 import { useAutosave } from "@/hooks/autosave";
 import { useFrame } from "@/hooks/frame";
+import { useFresh } from "@/live/fresh";
 import { useLive } from "@/live/item";
-import { fillText, PAGE, useLiveText } from "@/live/text";
+import { fillText, type LiveText, PAGE, useLiveText } from "@/live/text";
 
 // A ref opened in its side peek: in its bar, its tags, "Draft a post" (drawn
 // from it, in the composer), Open and Remove (and a file's Preview and Download); below, all of
@@ -38,8 +40,11 @@ import { fillText, PAGE, useLiveText } from "@/live/text";
 // A file opens whole over the window (`FilePreview`) from Preview, or a click on it. It shows the
 // ref as the list last loaded it, so a change (a tag, a note, a file's title) shows as the list
 // reloads.
+//
+// Written live by everyone with it open (live/): its note shared as it is typed, and its tags
+// as each tagging's answer comes back (live/fresh.ts), in one room for the ref.
 export function RefPeek({
-	saved,
+	saved: loaded,
 	tags,
 	onClose,
 	onDraft,
@@ -50,6 +55,12 @@ export function RefPeek({
 	// Drafts a post drawn from the ref, on a draft's page in the list's place.
 	onDraft: () => void;
 }) {
+	const live = useLive({ kind: "ref", id: loaded.id }, (doc) => {
+		fillText(doc, PAGE, "page", textOf(loaded.note));
+	});
+	const [saved, answered] = useFresh(live, loaded, RefSchema);
+	const note = useLiveText(live, { part: PAGE, format: "page", saved: textOf(saved.note) });
+	const tag = async (tagIds: string[]) => answered(await api.tagRef({ id: saved.id, tagIds }));
 	const { panel } = useFrame();
 	const [previewing, setPreviewing] = useState(false);
 	const preview = () => setPreviewing(true);
@@ -62,7 +73,14 @@ export function RefPeek({
 			title={titleOf(saved)}
 			container={panel}
 			actions={
-				<Bar saved={saved} tags={tags} onPreview={preview} onClose={onClose} onDraft={onDraft} />
+				<Bar
+					saved={saved}
+					tags={tags}
+					onTag={tag}
+					onPreview={preview}
+					onClose={onClose}
+					onDraft={onDraft}
+				/>
 			}
 		>
 			<div
@@ -70,7 +88,7 @@ export function RefPeek({
 				{...quoteSource({ title: titleOf(saved), kind: "ref", id: saved.id })}
 			>
 				<Shown saved={saved} onPreview={preview} />
-				<Note saved={saved} />
+				<Note saved={saved} text={note} />
 			</div>
 			<FilePreview saved={saved} open={previewing} onOpenChange={setPreviewing} />
 		</SidePeek>
@@ -81,11 +99,7 @@ export function RefPeek({
 // saved a moment after each pause and when the peek closes; clearing it takes it off. It fills
 // the rest of the peek, so a click under the ref starts writing. It is written live by everyone
 // with the ref open (live/text.ts).
-function Note({ saved }: { saved: Ref }) {
-	const live = useLive({ kind: "ref", id: saved.id }, (doc) => {
-		fillText(doc, PAGE, "page", textOf(saved.note));
-	});
-	const page = useLiveText(live, { part: PAGE, format: "page", saved: textOf(saved.note) });
+function Note({ saved, text: page }: { saved: Ref; text: LiveText }) {
 	const write = useAutosave((note: string) => {
 		page.saving(note);
 		return api.setRefNote({ id: saved.id, note: noteOf(note) });
@@ -122,12 +136,15 @@ function textOf(note: string | null): string {
 function Bar({
 	saved,
 	tags,
+	onTag,
 	onPreview,
 	onClose,
 	onDraft,
 }: {
 	saved: Ref;
 	tags: ContentTag[];
+	// Tags it with all of `tagIds` from now on, its answer shared.
+	onTag: (tagIds: string[]) => Promise<void>;
 	onPreview: () => void;
 	onClose: () => void;
 	onDraft: () => void;
@@ -137,11 +154,7 @@ function Bar({
 			{saved.tags.map((tag) => (
 				<TagLabel key={tag.id} tag={tag} />
 			))}
-			<TagMenu
-				has={saved.tags}
-				tags={tags}
-				onTag={(tagIds) => api.tagRef({ id: saved.id, tagIds })}
-			/>
+			<TagMenu has={saved.tags} tags={tags} onTag={onTag} />
 			<span className="ms-auto" />
 			<Button variant="ghost" onClick={onDraft} className="flex items-center gap-1.5">
 				<FilePen aria-hidden="true" className="size-4" />

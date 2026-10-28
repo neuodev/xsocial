@@ -1,11 +1,13 @@
-import type {
-	MemberStrategy,
-	Pillar,
-	Strategy,
-	Task,
-	Version,
-	VersionedMemberStrategy,
-	VersionedStrategy,
+import {
+	type MemberStrategy,
+	MemberStrategySchema,
+	type Pillar,
+	type Strategy,
+	StrategySchema,
+	type Task,
+	type Version,
+	type VersionedMemberStrategy,
+	type VersionedStrategy,
 } from "@xsocial/common";
 import { Skeleton } from "@xsocial/ui";
 import { Building2 } from "lucide-react";
@@ -22,6 +24,7 @@ import { Editing, Section } from "@/components/content/strategy/fields";
 import { withoutBlankMemberRows, withoutBlankRows } from "@/components/content/strategy/form";
 import { GoalsCard } from "@/components/content/strategy/goals";
 import { History } from "@/components/content/strategy/history";
+import { fillStrategy } from "@/components/content/strategy/live";
 import { MessagingCard } from "@/components/content/strategy/messaging";
 import { Pillars } from "@/components/content/strategy/pillars";
 import { AudiencesCard, PositioningCard } from "@/components/content/strategy/positioning";
@@ -31,6 +34,7 @@ import { MemberAvatar } from "@/components/org/avatar";
 import { ROLE_LABELS } from "@/components/org/members";
 import { current } from "@/components/org/org";
 import { type Loaded, useCommand } from "@/hooks/command";
+import { useLive } from "@/live/item";
 
 // Whose strategy is open: the org's, or one of its members'.
 type Whose = { kind: "org" } | { kind: "member"; member: Member };
@@ -347,12 +351,17 @@ function OrgEditor({
 	admin: boolean;
 	nameOf: (userId: string) => string;
 }) {
+	// Written live by the org's admins (live.ts); read by the other members as saved.
+	const item = admin ? { kind: "org-strategy" as const, id: org.id } : null;
+	const live = useLive(item, (doc) => fillStrategy(doc, draft ?? saved.strategy));
 	const drafting = useDrafting({
 		published: saved.strategy,
 		draft,
 		saveDraft: api.saveStrategyDraft,
 		discardDraft: api.discardStrategyDraft,
 		publish: (strategy: Strategy) => api.saveStrategy(withoutBlankRows(strategy)),
+		live,
+		schema: StrategySchema,
 	});
 	const { edited } = drafting;
 	const [peek, setPeek] = useState<Peek>("none");
@@ -438,12 +447,17 @@ function MemberEditor({
 	mine: boolean;
 	nameOf: (userId: string) => string;
 }) {
+	// Written live in each of the member's own windows (live.ts); read by others as saved.
+	const item = mine ? { kind: "member-strategy" as const, id: member.userId } : null;
+	const live = useLive(item, (doc) => fillStrategy(doc, draft ?? saved.strategy));
 	const drafting = useDrafting({
 		published: saved.strategy,
 		draft,
 		saveDraft: api.saveOwnStrategyDraft,
 		discardDraft: api.discardOwnStrategyDraft,
 		publish: (strategy: MemberStrategy) => api.saveOwnStrategy(withoutBlankMemberRows(strategy)),
+		live,
+		schema: MemberStrategySchema,
 	});
 	const { edited, edit: setEdited } = drafting;
 	const [peek, setPeek] = useState<Peek>("none");

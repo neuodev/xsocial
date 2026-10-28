@@ -50,6 +50,13 @@ export function keepSave(room: Room, part: string, text: string) {
 	if (saves.length > KEPT_SAVES) saves.delete(0, saves.length - KEPT_SAVES);
 }
 
+// The last of `part`'s saves noted in the room; null before any.
+export function lastSave(room: Room, part: string): string | null {
+	const last = room.doc.getArray<string>(`${SAVES}:${part}`).toArray().at(-1);
+	if (last === undefined) return null;
+	return last;
+}
+
 // Whether the item's `latest` text for `part`, read again, came from outside the room: not what
 // the copy holds `now`, and none of the room's saves.
 //
