@@ -231,6 +231,32 @@ body {
 	}
 }
 
+/* The editors' caret, drawn by the editor (editor/caret.ts), Zed-like: the browser's hidden, a
+   2px bar in the accent blue standing for it, lit while it moves and blinking at rest (530 ms
+   lit, 530 ms out, as macOS blinks), never with reduced motion. */
+.drawn-caret {
+	caret-color: transparent;
+}
+.editor-caret {
+	/* From the holder's left edge whatever the text's direction (`left`, not `start`): the bar is
+	   moved there by a translate in screen pixels. */
+	@apply pointer-events-none absolute top-0 left-0 w-0.5 rounded-full bg-link;
+
+	&.blinking {
+		animation: caret-blink 1060ms steps(1) infinite;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		&.blinking {
+			animation: none;
+		}
+	}
+}
+@keyframes caret-blink {
+	50% {
+		opacity: 0;
+	}
+}
+
 /* The markdown editor's text (editor.tsx), in DESIGN.md's type, as `Markdown` draws Claude's
    answers (markdown.tsx): Tailwind's reset leaves headings, lists and quotes as plain text, so
    each gets its look back here. No box and no outline: the caret shows where one types.

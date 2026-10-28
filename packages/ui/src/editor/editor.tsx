@@ -7,6 +7,7 @@ import { type MouseEvent, type ReactNode, useEffect, useState } from "react";
 
 import { AssetBlock, embed, InlineImage } from "@/editor/asset";
 import { Bubble } from "@/editor/bubble";
+import { DrawnCaret } from "@/editor/caret";
 import { Directions } from "@/editor/direction";
 import type { Library } from "@/editor/embed";
 import { Picker } from "@/editor/picker";
@@ -24,7 +25,8 @@ import { LibraryContext } from "@/editor/view";
 // - selecting words shows a toolbar over them (bubble.tsx): bold, italic, strike, code, link,
 //   headings;
 // - a file pasted or dropped in goes to the library and shows where it landed (asset.ts), an
-//   image, a playable video or a file's card, dragged elsewhere as one piece.
+//   image, a playable video or a file's card, dragged elsewhere as one piece;
+// - its caret is drawn, a Zed-like bar (caret.ts), not the browser's.
 //
 //   Why we hire slowly            ← a heading, typed "# Why we hire slowly"
 //   • one bad hire costs a year   ← a list, typed "- one bad hire…"
@@ -73,6 +75,7 @@ export function MarkdownEditor({
 			InlineImage,
 			SlashMenu.configure({ browse: library === null ? null : setBrowsing }),
 			Directions,
+			DrawnCaret,
 		],
 		content: value,
 		contentType: "markdown",

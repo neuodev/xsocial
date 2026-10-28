@@ -30,6 +30,7 @@ import {
 } from "@/agent/choices";
 import { commandChoices, commandText } from "@/agent/commands";
 import { docOf, type Reference, referenceOf, textOf } from "@/agent/reference";
+import { DrawnCaret } from "@/editor/caret";
 import { useLatest } from "@/latest";
 import { More } from "@/more";
 import { Skeleton } from "@/skeleton";
@@ -87,6 +88,7 @@ export function useMessageBox({
 			ReferenceMenu.configure({ find: (query) => latest.current.find(query) }),
 			CommandMenu,
 			SendOnEnter.configure({ onSubmit: () => latest.current.onSubmit() }),
+			DrawnCaret,
 		],
 		content: docOf(draft),
 		autofocus: "end",
@@ -113,9 +115,10 @@ export function useMessageBox({
 	return editor;
 }
 
-// The text being written, as the box's editor draws it.
+// The text being written, as the box's editor draws it; its caret is placed in this box
+// (editor/caret.ts), hence `relative`.
 export function MessageText({ editor }: { editor: Editor | null }) {
-	return <EditorContent editor={editor} className="min-w-0" />;
+	return <EditorContent editor={editor} className="relative min-w-0" />;
 }
 
 // Puts `references` in the text at the caret, as chips, a space after each, and keeps the caret
