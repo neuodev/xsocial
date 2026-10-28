@@ -151,6 +151,10 @@ name = "changes"
 harness = false
 
 [[test]]
+name = "live"
+harness = false
+
+[[test]]
 name = "publisher"
 harness = false
 

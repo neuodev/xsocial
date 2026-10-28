@@ -34,6 +34,8 @@
 //! An object is named by its org's id, but cannot read that name back, so the Worker gives it
 //! with every request (`?org=`), and it keeps it in its storage for its alarm.
 
+mod live;
+
 use chrono::{DateTime, Utc};
 use worker::{
     Context, DurableObject, Env, Headers, Method, ObjectNamespace, Request, RequestInit, Response,
@@ -42,6 +44,7 @@ use worker::{
 };
 
 use xsocial_core::changes::{Topic, message_of};
+use xsocial_core::live::Attached;
 
 use crate::http::Refusal;
 use crate::models::Db;
@@ -60,11 +63,13 @@ const PING: &str = "ping";
 const PONG: &str = "pong";
 
 /// The address the Worker reaches its org's object at: any host will do, as a stub only routes
-/// by path. `/connect?member=<id>` opens a socket; `/changed?org=<id>` tells every socket, and
-/// sets the publisher's alarm again; `/arm?org=<id>` only sets the alarm again (the cron's
-/// backstop, [`arm`]).
+/// by path. `/connect?member=<id>&email=<email>` opens a socket; `/changed?org=<id>` tells every
+/// socket, and sets the publisher's alarm again; `/arm?org=<id>` only sets the alarm again (the
+/// cron's backstop, [`arm`]).
 const OBJECT: &str = "https://org";
 
+/// The org's object. Its live editing and presence (object/live.rs) keep what each member has
+/// open on their socket, and each room's log in the object's SQLite.
 #[durable_object]
 pub struct Org {
     state: State,
@@ -77,6 +82,11 @@ impl DurableObject for Org {
         // keep-alive: it reconnects when its socket drops.
         if let Ok(pair) = WebSocketRequestResponsePair::new(PING, PONG) {
             state.set_websocket_auto_response(&pair);
+        }
+        // The rooms' log, made on the first wake. Should it fail, every update fails to log in
+        // turn, which a desktop never hears of: its edits still reach the room's others.
+        if let Err(error) = state.storage().sql().exec(live::LOG, None) {
+            console_error!("the rooms' log can't be made: {error}");
         }
         Self { state, env }
     }
@@ -132,17 +142,18 @@ impl DurableObject for Org {
         Response::ok("published")
     }
 
-    /// A desktop says nothing but "ping", which the runtime answers itself; anything else is
-    /// ignored.
+    /// A desktop's live messages (object/live.rs): opening and closing an item, its edits and
+    /// its cursor. "ping" never comes here: the runtime answers it itself.
     async fn websocket_message(
         &self,
-        _socket: WebSocket,
-        _message: WebSocketIncomingMessage,
+        socket: WebSocket,
+        message: WebSocketIncomingMessage,
     ) -> worker::Result<()> {
-        Ok(())
+        self.heard(&socket, message)
     }
 
-    /// The desktop went away: its socket is closed in answer, and the runtime forgets it.
+    /// The desktop went away: its socket is closed in answer, and the runtime forgets it. Its
+    /// member leaves what they had open (object/live.rs), so their avatar goes with them.
     async fn websocket_close(
         &self,
         socket: WebSocket,
@@ -152,7 +163,7 @@ impl DurableObject for Org {
     ) -> worker::Result<()> {
         // Closed already, when the runtime answered the close itself: nothing more to do.
         let _ = socket.close(Some(1000), Some("closed"));
-        Ok(())
+        self.closed(&socket)
     }
 
     async fn websocket_error(
@@ -166,15 +177,25 @@ impl DurableObject for Org {
 }
 
 impl Org {
-    /// Opens a socket for the member `?member=` names, tagged with their id (for telling one
-    /// member alone, or closing a member's sockets as they leave), held by the runtime so the
-    /// object may hibernate. (Not `connect`: `#[durable_object]` gives the object one of its
-    /// own, for TCP.)
+    /// Opens a socket for the member `?member=` and `?email=` name, tagged with their id (for
+    /// telling one member alone, or closing a member's sockets as they leave), held by the
+    /// runtime so the object may hibernate. It carries them (object/live.rs, its attachment),
+    /// with nothing open yet, and is told who has what open. (Not `connect`: `#[durable_object]`
+    /// gives the object one of its own, for TCP.)
     fn open(&self, request: &Request) -> worker::Result<Response> {
         let member = query(request, "member")?.unwrap_or_default();
+        let email = query(request, "email")?.unwrap_or_default();
         let pair = WebSocketPair::new()?;
         self.state
             .accept_websocket_with_tags(&pair.server, &[member.as_str()]);
+        let attached = Attached {
+            member,
+            email,
+            item: None,
+            since: now(),
+        };
+        live::store(&pair.server, &attached)?;
+        self.welcome(&pair.server);
         Response::from_websocket(pair.client)
     }
 
@@ -272,8 +293,10 @@ fn query(request: &Request, name: &str) -> worker::Result<Option<String>> {
 }
 
 /// `GET /v1/orgs/<org>/changes`, a WebSocket upgrade: the user's desktop's socket to the org's
-/// object, told "changed" after every change to the org's data. The session is checked as it
-/// opens, as for every route; a 426 for a request that does not ask for a WebSocket.
+/// object, told "changed" after every change to the org's data, and carrying its live editing
+/// (object/live.rs). The session is checked as it opens, as for every route; a 426 for a
+/// request that does not ask for a WebSocket. The member's email goes with them, once, for the
+/// others' labels on their avatar and cursor.
 pub async fn connect(
     org: &str,
     request: &mut Request,
@@ -284,13 +307,21 @@ pub async fn connect(
     if !upgrade.is_some_and(|upgrade| upgrade.eq_ignore_ascii_case("websocket")) {
         return Err(Refusal::new(426, "This route opens a WebSocket."));
     }
+    let user = call
+        .db
+        .users()
+        .by_id(&entered.user)
+        .await?
+        .ok_or_else(|| Refusal::internal("a member with no account"))?;
     let headers = Headers::new();
     headers.set("Upgrade", "websocket")?;
     let mut init = RequestInit::new();
     init.with_method(Method::Get).with_headers(headers);
     let mut url = worker::Url::parse(&format!("{OBJECT}/connect"))
         .map_err(|error| Refusal::internal(format!("the object's address: {error}")))?;
-    url.query_pairs_mut().append_pair("member", &entered.user);
+    url.query_pairs_mut()
+        .append_pair("member", &entered.user)
+        .append_pair("email", &user.email);
     let to_object = Request::new_with_init(url.as_str(), &init)?;
     let stub = call.objects.id_from_name(org)?.get_stub()?;
     Ok(stub.fetch_with_request(to_object).await?)

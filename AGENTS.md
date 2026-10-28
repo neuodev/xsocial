@@ -54,6 +54,9 @@ so every script is a `turbo.json` task, and a new workspace needs a root `packag
   - Each org's Durable Object, `Org` (`src/object.rs`), holds its desktops' WebSockets, tells
     them "changed" after each write that changed something, and runs the publisher, whose alarm
     (`src/publisher.rs`) sends members' scheduled engagements via Publora, paced in their zone.
+    It also runs live editing (core's `live`, `src/object/live.rs`): `live:` messages on the
+    same sockets, each item open a room whose Yjs updates it relays and logs, and who has
+    what open (each socket's attachment), for viewing avatars and remote cursors.
   - Tests are Rust, never TypeScript: `tests/migrations.rs` checks what each table refuses on an
     in-memory SQLite; the rest call the routes on the real build in `wrangler dev`, started by
     `packages/testing` (crate `xsocial-testing`, a dev-dependency the desktop's tests use too).
