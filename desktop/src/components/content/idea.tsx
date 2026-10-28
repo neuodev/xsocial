@@ -74,7 +74,7 @@ export function IdeaCard({
 					<Tags tags={idea.tags} />
 				</div>
 				<span className="ms-auto flex shrink-0 items-center gap-2">
-					<Viewers item={{ kind: "idea", id: idea.id }} size="xs" />
+					<Viewers item={{ kind: "idea", id: idea.id }} size="xs" surface="card" />
 					<time
 						dateTime={new Date(idea.updatedAt).toISOString()}
 						title={`Last edited ${date(idea.updatedAt)}`}
