@@ -3,6 +3,7 @@ import { FileText, Film, ImageIcon, Link2, NotebookPen, Quote } from "lucide-rea
 import { useState } from "react";
 
 import { assetUrl, type Ref } from "@/api";
+import { Viewers } from "@/components/common/viewers";
 import { TagLabel } from "@/components/content/tags";
 import { shortDate } from "@/format";
 
@@ -37,6 +38,7 @@ export function RefRow({ saved, onOpen }: { saved: Ref; onOpen: () => void }) {
 					</span>
 				</span>
 				<span className="flex shrink-0 items-center gap-1.5">
+					<Viewers item={{ kind: "ref", id: saved.id }} size="xs" />
 					{saved.tags.map((tag) => (
 						<TagLabel key={tag.id} tag={tag} />
 					))}

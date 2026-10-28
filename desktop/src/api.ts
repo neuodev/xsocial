@@ -22,6 +22,7 @@ import {
 	MessageImageSchema,
 	MessageSchema,
 	PLATFORMS,
+	PresenceSchema,
 	ProposalCardSchema,
 	ProposalPageSchema,
 	ProposalSchema,
@@ -30,6 +31,7 @@ import {
 	ReferencePageSchema,
 	type RefKind,
 	RefSchema,
+	type Said,
 	SchedulePageSchema,
 	type ScheduleStatus,
 	type Strategy,
@@ -723,8 +725,9 @@ export type ProjectBrief = z.infer<typeof ProjectBriefSchema>;
 
 // A project (`Project` in packages/core/src/issues/project.rs): its name, summary and brief
 // (markdown), where it stands, how urgent it is, who leads it (a user id), its start and target
-// days ("2026-11-02"), and how far its issues are (done of all but the canceled).
-const ProjectSchema = z.strictObject({
+// days ("2026-11-02"), and how far its issues are (done of all but the canceled). Exported for
+// its page's live copy, which holds the freshest one (live/fresh.ts).
+export const ProjectSchema = z.strictObject({
 	id: z.string(),
 	name: z.string(),
 	summary: z.string().nullable(),
@@ -774,8 +777,9 @@ export type ProjectChange = {
 // An issue (`Issue` in packages/core/src/issues/issue.rs): its number in the org (#42), its
 // title and description (markdown), where it stands, how urgent it is, who has it (a user id),
 // when it is due (a day, "2026-11-02"), its labels, the issue it is a step of, how far its own
-// sub-issues are (done of all but the canceled), and when it started and completed.
-const IssueSchema = z.strictObject({
+// sub-issues are (done of all but the canceled), and when it started and completed. Exported for
+// its page's live copy, which holds the freshest one (live/fresh.ts).
+export const IssueSchema = z.strictObject({
 	id: z.string(),
 	number: z.int(),
 	title: z.string(),
@@ -1995,6 +1999,10 @@ export const api = {
 	unschedulePublication: (id: string) => call(PublicationSchema, "unschedule_publication", { id }),
 	// How a publication did on each of its channels, read from Publora now.
 	publicationMetrics: (id: string) => call(PublicationMetricsSchema, "publication_metrics", { id }),
+	// Live editing (live/wire.ts): says what an editor opened, wrote or points at, to the org's
+	// object; and who has what open in the org now, the user included.
+	say: (said: Said) => call(z.null(), "say", { said }),
+	presences: () => call(z.array(PresenceSchema), "presences"),
 	// A channel's followers, and on LinkedIn its posts' totals, read from Publora now.
 	channelStats: (channel: string) => call(ChannelStatsSchema, "channel_stats", { channel }),
 	// What the posts that went out within `span` say, read from Publora now; 92 days at most.

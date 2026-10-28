@@ -150,7 +150,10 @@ fn tells_no_one_of_a_write_that_changed_nothing(test: &Test) {
         }),
     );
     assert_eq!(engaged.status, StatusCode::OK, "{engaged:?}");
-    assert!(janes.quiet(), "the same page again, and a post no lead made");
+    assert!(
+        janes.quiet(),
+        "the same page again, and a post no lead made"
+    );
 }
 
 /// A desktop keeps its socket alive with "ping", answered "pong" without waking the object.

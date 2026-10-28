@@ -55,10 +55,32 @@ describe("directions", () => {
 		expect(placed(list("bulletList", ["1, 2, 3"]))).toEqual(["auto", "auto"]);
 	});
 
-	it("leaves paragraphs and headings to the browser", () => {
-		expect(placed(line("مرحبا"), { type: "heading", attrs: { level: 1 }, content: [] })).toEqual(
-			[],
-		);
+	it("leaves paragraphs and headings with a letter to the browser", () => {
+		const heading = {
+			type: "heading",
+			attrs: { level: 1 },
+			content: [{ type: "text", text: "Hi" }],
+		};
+		expect(placed(line("مرحبا"), heading)).toEqual([]);
+	});
+
+	it("sets an empty line between Arabic lines right to left, as the line before it", () => {
+		expect(placed(line("مرحبا"), { type: "paragraph" }, line("أهلا"))).toEqual(["rtl"]);
+		expect(placed(line("مرحبا"), { type: "heading", attrs: { level: 1 } })).toEqual(["rtl"]);
+	});
+
+	it("sets a line with no letter by the one after it when none comes before", () => {
+		expect(placed({ type: "paragraph" }, line("Hi"), line("مرحبا"))).toEqual(["ltr"]);
+		expect(placed(line("Hi"), line("12"), { type: "paragraph" })).toEqual(["ltr", "ltr"]);
+	});
+
+	it("leaves a text with no letter at all to the browser", () => {
+		expect(placed({ type: "paragraph" }, line("12"))).toEqual([]);
+	});
+
+	it("sets an empty line inside an Arabic list by the line before it", () => {
+		const items = { type: "listItem", content: [line("الخبرة"), { type: "paragraph" }] };
+		expect(placed({ type: "bulletList", content: [items] })).toEqual(["rtl", "rtl", "rtl"]);
 	});
 
 	it("places each block where it starts and ends in the text", () => {

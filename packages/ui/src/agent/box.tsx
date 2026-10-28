@@ -18,7 +18,7 @@ import { cx } from "class-variance-authority";
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
 
-import { iconOf, ReferenceChip } from "@/agent/chip";
+import { iconOf, QuoteChip, ReferenceChip } from "@/agent/chip";
 import {
 	type Choice,
 	keyOf,
@@ -29,7 +29,9 @@ import {
 	typedOf,
 } from "@/agent/choices";
 import { commandChoices, commandText } from "@/agent/commands";
+import { type Quote, quoteOfAttrs, takeQuotes } from "@/agent/quote";
 import { docOf, type Reference, referenceOf, textOf } from "@/agent/reference";
+import { DrawnCaret } from "@/editor/caret";
 import { useLatest } from "@/latest";
 import { More } from "@/more";
 import { Skeleton } from "@/skeleton";
@@ -84,9 +86,11 @@ export function useMessageBox({
 			StarterKit.configure(PLAIN),
 			Placeholder.configure({ placeholder: () => latest.current.placeholder }),
 			ReferenceNode,
+			QuoteNode,
 			ReferenceMenu.configure({ find: (query) => latest.current.find(query) }),
 			CommandMenu,
 			SendOnEnter.configure({ onSubmit: () => latest.current.onSubmit() }),
+			DrawnCaret,
 		],
 		content: docOf(draft),
 		autofocus: "end",
@@ -110,12 +114,30 @@ export function useMessageBox({
 		},
 		onUpdate: ({ editor: changed }) => latest.current.onChange(textOf(changed.getJSON())),
 	});
+
+	// Text quoted to the agent from anywhere in the window (quoting.tsx) lands here, at the
+	// caret, as its chip: those sent while the box wasn't shown first.
+	useEffect(() => {
+		if (editor === null) return;
+		return takeQuotes((quote) => insertQuote(editor, quote));
+	}, [editor]);
+
 	return editor;
 }
 
-// The text being written, as the box's editor draws it.
+// Puts `quote` in the text at the caret, as its chip, the caret after it: a quote ends its line
+// in the message (reference.ts, `textOf`), so what is typed after it is its own.
+//
+//   "Why |" + a line of #42 → "Why [❝ Clef takes… · #42 Collect assessments]|"
+function insertQuote(editor: Editor, quote: Quote) {
+	const attrs = { text: quote.text, ...quote.source };
+	editor.chain().focus().insertContent({ type: "quote", attrs }).run();
+}
+
+// The text being written, as the box's editor draws it; its caret is placed in this box
+// (editor/caret.ts), hence `relative`.
 export function MessageText({ editor }: { editor: Editor | null }) {
-	return <EditorContent editor={editor} className="min-w-0" />;
+	return <EditorContent editor={editor} className="relative min-w-0" />;
 }
 
 // Puts `references` in the text at the caret, as chips, a space after each, and keeps the caret
@@ -212,6 +234,54 @@ const ReferenceNode = Node.create({
 		return ReactNodeViewRenderer(ReferenceView, { as: "span" });
 	},
 });
+
+// A quote in the text (quote.ts): its text and where it is from, kept as its node's attributes,
+// shown as a chip, sent as markdown's quote (`textOf`).
+const QuoteNode = Node.create({
+	name: "quote",
+	group: "inline",
+	inline: true,
+	atom: true,
+	selectable: true,
+
+	addAttributes() {
+		return {
+			text: { default: "" },
+			title: { default: "" },
+			kind: { default: null },
+			id: { default: null },
+		};
+	},
+
+	parseHTML() {
+		return [{ tag: "span[data-quote]" }];
+	},
+
+	renderHTML({ HTMLAttributes }) {
+		return ["span", { ...HTMLAttributes, "data-quote": "" }];
+	},
+
+	// Its text when copied out of the box as plain text: what it quotes.
+	renderText({ node }) {
+		return String(node.attrs.text);
+	},
+
+	addNodeView() {
+		return ReactNodeViewRenderer(QuoteView, { as: "span" });
+	},
+});
+
+// A quote node as its chip, highlighted while the caret selects it; nothing for one missing what
+// it needs (none should be).
+function QuoteView({ node, selected }: NodeViewProps) {
+	const quote = quoteOfAttrs(node.attrs);
+	if (quote === null) return null;
+	return (
+		<NodeViewWrapper as="span">
+			<QuoteChip quote={quote} selected={selected} />
+		</NodeViewWrapper>
+	);
+}
 
 // A reference node as its chip, highlighted while the caret selects it (`selected`: arrowed onto,
 // or the first Backspace before it, which the second then takes off); nothing for one missing

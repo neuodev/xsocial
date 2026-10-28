@@ -1,0 +1,11 @@
+-- The runs a device imported (models/imports.rs) after 0043 came in without `heard_at`: such a
+-- run left running ended, on the next read, with no finish (`finished_at = heard_at`), which
+-- the table refuses, failing every route that reads the runs. Each is heard, as 0043 has it,
+-- a lease (15 minutes) before its lease ends, never before its start: an imported run's lease is
+-- its finish, or its start for one left running.
+--
+-- | started_at | lease_until    | heard_at                  |
+-- | ---------- | -------------- | ------------------------- |
+-- | 12:34      | 12:44 (finish) | 12:34 (12:29 is too soon) |
+-- | 16:46      | 17:41          | 17:26                     |
+UPDATE runs SET heard_at = max(started_at, lease_until - 15 * 60 * 1000) WHERE heard_at IS NULL;

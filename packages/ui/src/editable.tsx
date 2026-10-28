@@ -7,6 +7,8 @@ import {
 	useState,
 } from "react";
 
+import { type Format, TextEditor } from "@/editor/field";
+
 // Text edited where it shows, Linear-style: no edit button, no box, no resize grip. Click it and
 // type; it grows with what is typed.
 
@@ -36,6 +38,15 @@ type GrowingProps = {
 //
 //   Why we hire slowly          ← click, and the caret is here
 //   - one bad hire costs a year
+//
+// Each line reads in its own direction, by its first letter (`unicode-bidi: plaintext`): an
+// Arabic line under an English one sits on the right, its caret reaching its right edge. A
+// textarea has one `dir` for all its lines, which `dir="auto"` set by the field's first letter
+// alone, so an Arabic line in an English field was laid out left to right, its ends swapped.
+// A line with no letter (an empty one) still takes the field's `dir="auto"`.
+//
+//   Why we hire slowly
+//                  الخبرة أهم ← its own line, right to left
 export function GrowingText({
 	value,
 	onChange,
@@ -109,7 +120,7 @@ export function GrowingText({
 			onKeyDown={keys}
 			onFocus={onFocus}
 			onBlur={onBlur}
-			className={`block w-full resize-none overflow-hidden bg-transparent p-0 outline-none placeholder:text-faint ${className}`}
+			className={`block w-full resize-none overflow-hidden bg-transparent p-0 outline-none [unicode-bidi:plaintext] placeholder:text-faint ${className}`}
 		/>
 	);
 }
@@ -149,12 +160,16 @@ export function endless(text: string, singleLine: boolean): string {
 // What it shows: what is being typed, or, once saved, what was typed until the app's new value
 // comes back (so it never flickers to the old text), then the app's. A new value from elsewhere
 // (Claude, another member) shows at once, unless the field is being typed in.
+//
+// With a `format`, it is a rich field of that format (editor/field.tsx: a title's `line`, a
+// comment's `markdown`), its caret drawn; without, a plain one (a tag's name, a column's).
 export function Editable({
 	value,
 	save,
 	label,
 	placeholder,
 	singleLine = false,
+	format,
 	focusOnMount = false,
 	fit = false,
 	onDone,
@@ -165,6 +180,7 @@ export function Editable({
 	label: string;
 	placeholder?: string;
 	singleLine?: boolean;
+	format?: Format;
 	focusOnMount?: boolean;
 	// As wide as its text (a lane's name, with its count right after it), rather than all the
 	// room it is given; still no wider than that room.
@@ -199,6 +215,28 @@ export function Editable({
 		onDone?.();
 	}
 
+	const cancel = () => {
+		dropped.current = true;
+		blurActive();
+	};
+	if (format !== undefined) {
+		return (
+			<TextEditor
+				value={draft ?? value}
+				onChange={setDraft}
+				label={label}
+				placeholder={placeholder}
+				format={format}
+				onSubmit={blurActive}
+				onCancel={cancel}
+				onFocus={() => setFocused(true)}
+				onBlur={done}
+				focusOnMount={focusOnMount}
+				className={className}
+			/>
+		);
+	}
+
 	const field = (
 		<GrowingText
 			value={draft ?? value}
@@ -207,10 +245,7 @@ export function Editable({
 			placeholder={placeholder}
 			singleLine={singleLine}
 			onSubmit={blurActive}
-			onCancel={() => {
-				dropped.current = true;
-				blurActive();
-			}}
+			onCancel={cancel}
 			onFocus={() => setFocused(true)}
 			onBlur={done}
 			focusOnMount={focusOnMount}

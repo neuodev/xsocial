@@ -179,9 +179,9 @@ A sidebar screen, **Work** (`ListChecks`), between Content and Runs, made of pag
 
 | part | tools |
 | --- | --- |
-| issues | `list_issues` (every filter of the route), `get_issue` (by id or `#42`), `add_issue`, `update_issue`, `remove_issue` |
+| issues | `list_issues` (every filter of the route), `get_issue` (by id or `#42`), `add_issue`, `update_issue`, `edit_issue` (its description, by pieces: core's `edits`, a diff in the panel), `remove_issue` |
 | comments | `list_issue_comments`, `comment_on_issue` (as the member), `update_issue_comment`, `remove_issue_comment` |
-| projects | `list_projects`, `get_project`, `add_project`, `update_project`, `remove_project` |
+| projects | `list_projects`, `get_project`, `add_project`, `update_project`, `edit_project` (its description, by pieces), `remove_project` |
 | labels, ideas | `list_issue_labels`, `add_issue_label`, `rename_issue_label`, `remove_issue_label`; an issue's `ideaIds` in `add_issue` / `update_issue` |
 
 - Its prompt (`assistant.rs`) gains a Work section: resolve "Omar" through `list_org_members`, "my"

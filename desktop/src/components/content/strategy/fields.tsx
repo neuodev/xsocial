@@ -1,4 +1,4 @@
-import { GrowingText, IconButton, Menu, type MenuAction, Select } from "@xsocial/ui";
+import { type Format, IconButton, Menu, type MenuAction, Select, TextEditor } from "@xsocial/ui";
 import { Plus, X } from "lucide-react";
 import { createContext, Fragment, type ReactNode, useContext, useState } from "react";
 
@@ -100,8 +100,13 @@ function Help({ help }: { help: string | undefined }) {
 	return <span className="text-body-sm text-faint">{help}</span>;
 }
 
+// The rich field each kind of text is edited in (editor/field.tsx): one line, or a post's lines
+// and lists, still kept as plain text.
+const FORMATS: Record<"one" | "many", Format> = { one: "line", many: "post" };
+
 // A text that may be unset, edited where it shows: on one line, or growing with its lines.
-// Read only, the text itself, or "Empty".
+// Read only, the text itself, or "Empty". Another member's typing in it (the strategy written
+// live, live.ts) shows as they type, even while it is typed in here (`follows`).
 export function Text({
 	value,
 	onChange,
@@ -121,12 +126,13 @@ export function Text({
 		<div
 			className={`min-w-0 rounded-sm px-2 py-1.5 transition-colors focus-within:bg-hairline-soft hover:bg-hairline-soft ${edge}`}
 		>
-			<GrowingText
+			<TextEditor
 				value={textOf(value)}
 				onChange={(text) => onChange(typed(text))}
 				label={label}
 				placeholder={placeholder}
-				singleLine={lines === "one"}
+				format={FORMATS[lines]}
+				follows
 			/>
 		</div>
 	);

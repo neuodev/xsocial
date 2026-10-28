@@ -13,7 +13,9 @@ use xsocial_core::publications::{
     Span, Status, problems, room, when_problem,
 };
 
-use super::{AppState, Error, Topic};
+use xsocial_core::edits::{Edit, Edited, edited};
+
+use super::{AppState, Error, Topic, written};
 use crate::db::now;
 
 /// What to check against the platforms' limits: a publication of the org's (`publicationId`),
@@ -56,7 +58,48 @@ pub struct Checked {
     pub room: Vec<Room>,
 }
 
+/// Which text of a publication an agent edits (`edit_publication`): its own, or its first
+/// comment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Part {
+    Content,
+    FirstComment,
+}
+
 impl AppState {
+    /// Makes `edits` to `part` of the publication `id`, still being written, as it stands now
+    /// (read first; no first comment is an empty one), and saves it: what an agent changes of a
+    /// post, the changes only (core's `edits`). The changes made, for the agent's panel; refused
+    /// in words, nothing saved, when an edit names what isn't there once. A first comment made
+    /// blank is taken off.
+    pub async fn edit_publication(
+        &self,
+        id: &str,
+        part: Part,
+        edits: &[Edit],
+    ) -> Result<Edited, Error> {
+        let publication = self.publication(id).await?;
+        let before = match part {
+            Part::Content => publication.content,
+            Part::FirstComment => publication.first_comment.unwrap_or_default(),
+        };
+        let (after, made) = edited(&before, edits).map_err(Error)?;
+        // "" takes the first comment off (`PublicationChange`).
+        let change = match part {
+            Part::Content => PublicationChange {
+                content: Some(after),
+                ..PublicationChange::default()
+            },
+            Part::FirstComment => PublicationChange {
+                first_comment: Some(written(after).unwrap_or_default()),
+                ..PublicationChange::default()
+            },
+        };
+        self.update_publication(id, &change).await?;
+        Ok(made)
+    }
+
     /// A page of the org's publications, the latest made first (the scheduled, soonest first),
     /// of `status` when given, timed within `span` when given (a calendar's weeks, 62 days at
     /// most), from the page `from` names (the previous page's `next`).

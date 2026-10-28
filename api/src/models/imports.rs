@@ -242,13 +242,18 @@ pub fn insert(table: Table) -> Option<&'static str> {
              FROM json_each(?3) WHERE true ON CONFLICT DO NOTHING"
         }
         Table::Runs => {
+            // Last heard from, and held until, as it finished, or as it started for one the
+            // device left running: such a run is past its lease at once, and the next read ends
+            // it at its start (models/runs.rs, `end_expired`). Without `heard_at` it ended with
+            // no finish, which the table refuses, failing every read of the runs.
             "INSERT INTO runs (id, org_id, started_by, trigger, slot, status, planned,
-                               planned_tiers, started_at, lease_until, finished_at)
+                               planned_tiers, started_at, heard_at, lease_until, finished_at)
              SELECT value ->> 'id', ?1, ?2, value ->> 'trigger', value ->> 'slot',
                     value ->> 'status', value ->> 'planned',
                     CASE WHEN value ->> 'plannedTiers' IS NULL THEN NULL
                          ELSE value -> 'plannedTiers' END,
                     value ->> 'startedAt',
+                    coalesce(value ->> 'finishedAt', value ->> 'startedAt'),
                     coalesce(value ->> 'finishedAt', value ->> 'startedAt'),
                     value ->> 'finishedAt'
              FROM json_each(?3) WHERE true ON CONFLICT DO NOTHING"

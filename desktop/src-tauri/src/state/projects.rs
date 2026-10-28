@@ -8,7 +8,9 @@
 use xsocial_core::issues::project::{Project, ProjectPage, ProjectStatus};
 
 use super::issues::MAX_ISSUES_PAGE;
-use super::{AppState, Error, Topic};
+use xsocial_core::edits::{Edit, Edited, edited};
+
+use super::{AppState, Error, Topic, written};
 use crate::remote::projects::{NewProject, ProjectChange};
 
 impl AppState {
@@ -38,6 +40,20 @@ impl AppState {
         let added = self.account.remote()?.add_project(project).await?;
         (self.notify)(&[Topic::Projects]);
         Ok(added)
+    }
+
+    /// Makes `edits` to the project `id`'s description as it stands now (read first; none is an
+    /// empty one), and saves it, as `edit_issue` does an issue's (state/issues.rs).
+    pub async fn edit_project(&self, id: &str, edits: &[Edit]) -> Result<Edited, Error> {
+        let project = self.project(id).await?;
+        let before = project.description.unwrap_or_default();
+        let (after, made) = edited(&before, edits).map_err(Error)?;
+        let change = ProjectChange {
+            description: Some(written(after)),
+            ..ProjectChange::default()
+        };
+        self.update_project(id, &change).await?;
+        Ok(made)
     }
 
     /// Changes what `change` gives of the project `id`, each part in place of what it had.

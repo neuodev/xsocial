@@ -1,5 +1,5 @@
 import { safeAsync } from "@xsocial/common";
-import { Button, IconButton, Skeleton, sizeOf, Viewer } from "@xsocial/ui";
+import { Button, IconButton, Skeleton, sizeOf, Unavailable, Viewer } from "@xsocial/ui";
 import { Download } from "lucide-react";
 import { useState } from "react";
 
@@ -190,9 +190,7 @@ function TextShown({ url }: { url: string }) {
 
 function TextState({ text }: { text: Loaded<string> }) {
 	if (text.state === "loading") return <TextSkeleton />;
-	if (text.state === "failed") {
-		return <p className="text-body-md text-mute">This file can't be shown right now.</p>;
-	}
+	if (text.state === "failed") return <Unavailable what="this file" />;
 	return (
 		<pre
 			dir="auto"

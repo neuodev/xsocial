@@ -1,8 +1,12 @@
 import { safeAsync } from "@xsocial/common";
 import { useEffect, useRef, useState } from "react";
 
+import type { z } from "zod";
+
 import { changed } from "@/components/content/strategy/form";
+import { useSharedStrategy } from "@/components/content/strategy/live";
 import { useAutosave } from "@/hooks/autosave";
+import type { Live } from "@/live/item";
 
 // A strategy as it is edited (docs/strategy.md, §9): every change shown at once and saved as its
 // draft after the pause (`useAutosave`), until Publish keeps it as the next version, or Discard
@@ -27,12 +31,17 @@ export type Drafting<T> = {
 	discard: () => Promise<void>;
 };
 
-export function useDrafting<T>({
+// Written live (`live`, the strategy's room; live.ts), the form shows the room's copy, written
+// into as it changes, every member's edits merging; with no room (one reading, or the room not
+// caught up yet) it is its own, as above.
+export function useDrafting<T extends object>({
 	published,
 	draft,
 	saveDraft,
 	discardDraft,
 	publish,
+	live,
+	schema,
 }: {
 	published: T;
 	// The draft to start from; null to start from what is published.
@@ -40,6 +49,10 @@ export function useDrafting<T>({
 	saveDraft: (strategy: T) => Promise<unknown>;
 	discardDraft: () => Promise<unknown>;
 	publish: (strategy: T) => Promise<unknown>;
+	// The strategy's room, to write it live; null for none.
+	live: Live | null;
+	// How a strategy reads, for the room's copy to be read back.
+	schema: z.ZodType<T>;
 }): Drafting<T> {
 	const [edited, setEdited] = useState<T>(() => draft ?? published);
 	const [busy, setBusy] = useState(0);
@@ -52,6 +65,11 @@ export function useDrafting<T>({
 	const unsaved = useRef(false);
 	// The draft last read, as JSON, to tell a new one from the same one read again.
 	const read = useRef(JSON.stringify(draft ?? published));
+	// The room's copy, once caught up: what shows, as anyone changes it.
+	const shared = useSharedStrategy(live, schema, (strategy) => {
+		current.current = strategy;
+		setEdited(strategy);
+	});
 
 	// A draft changed elsewhere (the agent's set_org_strategy_item as the user watches, another
 	// admin, a Discard in another window), read again as the app says something changed, shows
@@ -60,15 +78,19 @@ export function useDrafting<T>({
 	//
 	//   the agent sets the category   → the form shows it
 	//   the user typed a moment ago   → theirs stays, saved over it in a moment
+	//
+	// Written live, the copy holds what shows: the room's keeper takes such a draft into it, as
+	// what changed from the room's last save, so every member's edits since stay (live.ts).
 	useEffect(() => {
 		const incoming = draft ?? published;
 		const text = JSON.stringify(incoming);
 		if (text === read.current) return;
 		read.current = text;
+		if (shared !== null) return shared.outside(incoming);
 		if (unsaved.current || text === JSON.stringify(current.current)) return;
 		current.current = incoming;
 		setEdited(incoming);
-	}, [draft, published]);
+	}, [draft, published, shared]);
 
 	// Runs `task` in its turn, the spinner on while it does; its failure rejects what it returns,
 	// for the caller's toast, and the queue goes on.
@@ -83,11 +105,14 @@ export function useDrafting<T>({
 		return next;
 	}
 
-	// A draft saved, unless a publish or a discard came after its change.
+	// A draft saved, unless a publish or a discard came after its change. Written live, what is
+	// saved is the copy as it is then (every member's edits merged in), noted as the room's own.
 	const save = useAutosave(
-		({ strategy, at }: { strategy: T; at: number }) =>
+		({ strategy: edited, at }: { strategy: T; at: number }) =>
 			run(async () => {
 				if (at !== round.current) return;
+				const strategy = shared === null ? edited : current.current;
+				shared?.saving(strategy);
 				await saveDraft(strategy);
 				// Saved, and nothing edited since: a draft read from now on is as new as it.
 				if (strategy === current.current) unsaved.current = false;
@@ -95,7 +120,9 @@ export function useDrafting<T>({
 		"strategy",
 	);
 
+	// A change from the form, written into the room's copy too, for everyone, when live.
 	function edit(next: T) {
+		shared?.write(current.current, next);
 		current.current = next;
 		unsaved.current = true;
 		setEdited(next);
@@ -113,9 +140,11 @@ export function useDrafting<T>({
 				round.current += 1;
 				unsaved.current = false;
 			}),
+		// Back to what is published, for everyone when live.
 		discard: () => {
 			round.current += 1;
 			unsaved.current = false;
+			shared?.write(current.current, published);
 			current.current = published;
 			setEdited(published);
 			return run(discardDraft);

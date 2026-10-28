@@ -11,6 +11,7 @@ pub mod content;
 pub mod drafting;
 pub mod github;
 pub mod issues;
+pub mod live;
 pub mod logs;
 pub mod metrics;
 pub mod projects;
@@ -48,6 +49,7 @@ use crate::engagement::{self, Revision};
 use crate::extension::{Extension, Versions};
 use crate::images::{self, Picture, Sent};
 use crate::knowledge::{self, Knowledge};
+use crate::live::Live;
 use crate::media::Media;
 use crate::models::activities::{
     Activity, FeedPage, FeedQuery, Importance, ImportanceCounts, Kind as ActivityKind, Shelf,
@@ -144,6 +146,9 @@ pub struct AppState {
     /// The assets' blocks a video player read (state/blocks.rs), so its many small parts are a
     /// few requests to the API.
     blocks: blocks::Blocks,
+    /// Live editing's pipe to the org's socket (src/live.rs); one that tells no window until
+    /// lib.rs gives the app's (`live`), as in tests.
+    live: Arc<Live>,
 }
 
 /// The leads on the org's list, and their places in the order a run checks them, as read from
@@ -197,6 +202,16 @@ impl Wake {
 /// and to MCP clients as that message.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Error(pub String);
+
+/// A text an agent's edits left (core's `edits`), as an optional text is kept: none when blank.
+///
+///   "## Goal\n…" → Some("## Goal\n…");   "  \n" → None
+pub(crate) fn written(text: String) -> Option<String> {
+    if text.trim().is_empty() {
+        return None;
+    }
+    Some(text)
+}
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -697,6 +712,7 @@ impl AppState {
             listing_read: tokio::sync::Mutex::new(()),
             recent: references::Searched::default(),
             blocks: blocks::Blocks::default(),
+            live: Arc::new(Live::new(Arc::new(|_| {}))),
         }
     }
 
@@ -706,6 +722,11 @@ impl AppState {
             moving: Some(moving),
             ..self
         }
+    }
+
+    /// The state with the app's live editing, which tells the window (src/lib.rs, `setup`).
+    pub fn live(self, live: Arc<Live>) -> Self {
+        Self { live, ..self }
     }
 
     /// This copy's version, "1.1.0": the GitHub release's for an installed copy.

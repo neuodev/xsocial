@@ -6,6 +6,7 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{Json, tool, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
+use xsocial_core::edits::{Edit, Edited};
 use xsocial_core::issues::project::{Project, ProjectPage, ProjectStatus};
 
 use super::{Removed, Server, message};
@@ -33,6 +34,15 @@ pub struct ProjectsArgs {
 pub struct ProjectArgs {
     /// The project's id, from list_projects.
     pub id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EditProjectArgs {
+    /// The project's id (from list_projects).
+    pub id: String,
+    /// The changes to its description, made in turn.
+    pub edits: Vec<Edit>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -83,18 +93,39 @@ impl Server {
     }
 
     #[tool(
-        description = "Changes a project: its `name`, `summary`, `description`, `status`, `priority`, `leadId`, `startOn` or `targetOn`, each given in place of what it had, each left out kept; null takes off a summary, a description, a lead or a day. Returns the project."
+        description = "Changes a project: its `name`, `summary`, `status`, `priority`, `leadId`, `startOn` or `targetOn`, each given in place of what it had, each left out kept; null takes off a summary, a lead or a day. Its description is changed with edit_project, never here. Returns the project."
     )]
     async fn update_project(
         &self,
         Parameters(args): Parameters<UpdateProjectArgs>,
     ) -> Result<Json<Project>, String> {
+        if args.change.description.is_some() {
+            return Err(
+                "A project's description is changed with edit_project: give only the pieces that change."
+                    .to_string(),
+            );
+        }
         let changed = self
             .state
             .update_project(&args.id, &args.change)
             .await
             .map_err(message)?;
         Ok(Json(changed))
+    }
+
+    #[tool(
+        description = "Edits a project's description (its brief, in markdown), as a file is edited: each of `edits` names a piece of it exactly as it stands now (`old`, read with get_project; with enough around it to stand only once, or `all` for every place) and what goes in its place (`new`; empty to take it out), made in turn. Give only what changes, never the description again. To write one where there is none, a single edit with an empty `old`. A piece not there, or there more than once, is refused and nothing changes. Returns the changes made."
+    )]
+    async fn edit_project(
+        &self,
+        Parameters(args): Parameters<EditProjectArgs>,
+    ) -> Result<Json<Edited>, String> {
+        let made = self
+            .state
+            .edit_project(&args.id, &args.edits)
+            .await
+            .map_err(message)?;
+        Ok(Json(made))
     }
 
     #[tool(

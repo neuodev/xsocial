@@ -9,6 +9,8 @@
 
 use xsocial_core::ideas::{ContentTag, Idea, IdeaComment, IdeaCommentPage, IdeaGroup, IdeaPage};
 
+use xsocial_core::edits::{Edit, Edited, edited};
+
 use super::{AppState, Error, Topic};
 use crate::remote::ideas::{IdeaChange, IdeaFilter, NewIdea};
 
@@ -42,6 +44,20 @@ impl AppState {
         let added = self.account.remote()?.add_idea(idea).await?;
         (self.notify)(&[Topic::Ideas]);
         Ok(added)
+    }
+
+    /// Makes `edits` to the idea `id`'s text as it stands now (read first), and saves it: what an
+    /// agent changes of it, the changes only (core's `edits`). The changes made, for the
+    /// agent's panel; refused in words, nothing saved, when an edit names what isn't there once.
+    pub async fn edit_idea(&self, id: &str, edits: &[Edit]) -> Result<Edited, Error> {
+        let idea = self.idea(id).await?;
+        let (after, made) = edited(&idea.body, edits).map_err(Error)?;
+        let change = IdeaChange {
+            body: Some(after),
+            ..IdeaChange::default()
+        };
+        self.update_idea(id, &change).await?;
+        Ok(made)
     }
 
     /// Changes what `change` gives of the idea `id`, each part in place of what it had.

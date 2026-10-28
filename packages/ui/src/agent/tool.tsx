@@ -1,8 +1,9 @@
-import { type Message, safe } from "@xsocial/common";
+import { type Edited, EditedSchema, type Message, safe } from "@xsocial/common";
 import { cx } from "class-variance-authority";
 import { Check, ChevronRight, X } from "lucide-react";
 import { useState } from "react";
 
+import { Diff } from "@/agent/diff";
 import { Json } from "@/json";
 
 // What each of the app's tools does, as the chat says it, in the past tense: `add_issue` shows
@@ -89,6 +90,7 @@ const LABELS = new Map([
 	["get_idea", "Opened an idea"],
 	["add_idea", "Added an idea"],
 	["update_idea", "Changed an idea"],
+	["edit_idea", "Edited an idea"],
 	["move_idea", "Moved an idea"],
 	["remove_idea", "Removed an idea"],
 	["list_idea_groups", "Read the idea groups"],
@@ -119,6 +121,7 @@ const LABELS = new Map([
 	["get_publication", "Opened a post"],
 	["draft_publication", "Drafted a post"],
 	["update_publication", "Changed a draft"],
+	["edit_publication", "Edited a draft"],
 	["add_publication_medium", "Put a file in a post"],
 	["remove_publication_medium", "Took a file off a post"],
 	["check_publication", "Checked a post against its platforms"],
@@ -206,6 +209,7 @@ const LABELS = new Map([
 	["get_issue", "Opened an issue"],
 	["add_issue", "Added an issue"],
 	["update_issue", "Changed an issue"],
+	["edit_issue", "Edited an issue"],
 	["remove_issue", "Removed an issue"],
 	["list_issue_labels", "Read the issue labels"],
 	["add_issue_label", "Added an issue label"],
@@ -219,6 +223,7 @@ const LABELS = new Map([
 	["get_project", "Opened a project"],
 	["add_project", "Added a project"],
 	["update_project", "Changed a project"],
+	["edit_project", "Edited a project"],
 	["remove_project", "Removed a project"],
 	// GitHub.
 	["list_repositories", "Read the GitHub repositories"],
@@ -265,6 +270,8 @@ function label(tool: string): string {
 // A tool the agent called, as one quiet line: its status (a pulsing dot while it runs, a check
 // once done, a cross if it failed) and what it did. It opens to what the agent gave it and what
 // it returned, so the user can see exactly what was done on their behalf, and why a call failed.
+// An edit to a text (edit_issue, edit_publication…) shows what it changed under it at once, as
+// a diff (diff.tsx), as Zed's agent shows its edits to a file.
 export function ToolCall({ message }: { message: Message }) {
 	const [open, setOpen] = useState(false);
 	return (
@@ -282,9 +289,28 @@ export function ToolCall({ message }: { message: Message }) {
 					className={cx("size-3.5 transition-transform", { "rotate-90": open })}
 				/>
 			</button>
+			<Changes message={message} />
 			<Details open={open} message={message} />
 		</div>
 	);
+}
+
+// What an edit tool changed, once it is done: its answer's hunks, as a diff; nothing for any
+// other tool, or a call still running or failed.
+function Changes({ message }: { message: Message }) {
+	const edited = editedOf(message);
+	if (edited === null || edited.hunks.length === 0) return null;
+	return <Diff hunks={edited.hunks} />;
+}
+
+// An edit tool's answer, read: its changes (core's `Edited`); null for any other answer.
+//
+//   '{"hunks":[{"line":2,"lines":[…]}]}' → { hunks: [{ line: 2, … }] };  '{"id":"i1"}' → null
+export function editedOf(message: Pick<Message, "toolOutput" | "toolStatus">): Edited | null {
+	if (message.toolStatus !== "done" || message.toolOutput === null) return null;
+	const read = EditedSchema.safeParse(readOf(message.toolOutput));
+	if (!read.success) return null;
+	return read.data;
 }
 
 function Status({ status }: { status: Message["toolStatus"] }) {

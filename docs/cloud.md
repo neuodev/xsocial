@@ -140,6 +140,12 @@ sends what was typed to a command and gets back only "done" or an error.
   at the next due schedule, or the pacing gap's end, sends one part through Publora and sets the
   next. Each member is paced at any hour by what LinkedIn's 429s taught (paused, gaps stretched,
   a 24-hour ceiling), their daily limit counted in their own time zone.
+- **Live editing rides the same sockets** (core's `live`, `object/live.rs`): a desktop says
+  `live:` + JSON on its socket as it opens or closes an item, and sends its Yjs updates and
+  cursor. Each socket's attachment is its member and the item open (presence, surviving
+  hibernation, gone with the socket); each item open is a room, its updates relayed to the
+  others and logged in the object's SQLite until the last one leaves, its longest-standing
+  member its keeper. Never in D1, never a `changed:`: the item is saved through its routes.
 - **Leases replace in-process locks.** A run's slot, a proposal being written and a schedule
   being sent are each claimed in D1 with an expiry; a crashed desktop's lease expires and the
   next claim (or the alarm) takes it over, so two desktops never run one slot or write one

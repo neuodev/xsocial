@@ -122,7 +122,10 @@ or a lead's activity), web pages and quotes (list_refs, add_refs); they are not 
 Everything written for the org or the user, posts, comments and replies alike, follows the org's \
 strategy, and the user's own on top of it (get_org_strategy, get_member_strategy): before \
 writing one, read get_brief for its task and follow it, stating no fact it does not give; check \
-the text with check_text and fix what it finds before calling it done. Change a strategy only \
+the text with check_text and fix what it finds before calling it done. Change a text that \
+exists (a post's, an idea's, an issue's or a project's description) as a file is edited, with \
+edit_publication, edit_idea, edit_issue or edit_project: read it, then give only the pieces that \
+change, never the whole text again. Change a strategy only \
 when the user asks, the org's (admins only) and their own alike, in its one draft: read it \
 (get_org_strategy_draft, get_member_strategy_draft), then change only what they named, an item \
 with set_org_strategy_item / set_member_strategy_item or remove_org_strategy_item / \
@@ -3297,6 +3300,7 @@ mod tests {
             "get_idea",
             "add_idea",
             "update_idea",
+            "edit_idea",
             "move_idea",
             "remove_idea",
             "list_idea_comments",
@@ -3316,6 +3320,7 @@ mod tests {
             "get_issue",
             "add_issue",
             "update_issue",
+            "edit_issue",
             "remove_issue",
             "list_issue_comments",
             "comment_on_issue",
@@ -3325,6 +3330,7 @@ mod tests {
             "get_project",
             "add_project",
             "update_project",
+            "edit_project",
             "remove_project",
             "list_issue_labels",
             "add_issue_label",
@@ -3390,6 +3396,7 @@ mod tests {
             "get_publication",
             "draft_publication",
             "update_publication",
+            "edit_publication",
             "add_publication_medium",
             "remove_publication_medium",
             "check_publication",

@@ -33,6 +33,10 @@
 	--color-warning: #f5a623;
 	--color-warning-soft: #ffefcf;
 	--color-warning-deep: #ab570a;
+	/* A diff's lines (agent/diff.tsx): taken out, washed red; put in, washed green; the ink
+	   reads on both. */
+	--color-removed: #ffe9e9;
+	--color-added: #e3f6e8;
 	/* What dims the window behind a dialog: dark in both themes, so the dialog stands out (an
 	   ink-based veil turns near-white in dark mode and washes the window out instead). */
 	--color-scrim: rgba(10, 10, 10, 0.35);
@@ -150,6 +154,8 @@
 	--color-warning: #f5a623;
 	--color-warning-soft: #2e1f05;
 	--color-warning-deep: #ffb84d;
+	--color-removed: #3a1616;
+	--color-added: #10301c;
 	--color-scrim: rgba(0, 0, 0, 0.6);
 	--shadow-whisper: 0px 1px 1px rgba(0, 0, 0, 0.4);
 	color-scheme: dark;
@@ -228,6 +234,32 @@ body {
 	[role="switch"]:is([data-disabled], [aria-disabled="true"]),
 	[role="button"]:is([data-disabled], [aria-disabled="true"]) {
 		cursor: not-allowed;
+	}
+}
+
+/* The editors' caret, drawn by the editor (editor/caret.ts), Zed-like: the browser's hidden, a
+   2px bar in the accent blue standing for it, lit while it moves and blinking at rest (530 ms
+   lit, 530 ms out, as macOS blinks), never with reduced motion. */
+.drawn-caret {
+	caret-color: transparent;
+}
+.editor-caret {
+	/* From the holder's left edge whatever the text's direction (`left`, not `start`): the bar is
+	   moved there by a translate in screen pixels. */
+	@apply pointer-events-none absolute top-0 left-0 w-0.5 rounded-full bg-link;
+
+	&.blinking {
+		animation: caret-blink 1060ms steps(1) infinite;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		&.blinking {
+			animation: none;
+		}
+	}
+}
+@keyframes caret-blink {
+	50% {
+		opacity: 0;
 	}
 }
 
@@ -320,6 +352,91 @@ body {
 	& p.is-editor-empty:first-child::before {
 		@apply pointer-events-none float-start h-0 text-faint content-[attr(data-placeholder)];
 	}
+}
+
+/* A rich field (editor/field.tsx): a post, a title, a comment, in the type it is given. No box
+   and no outline, as the textarea it replaced. A post's lines sit as a textarea's do, one
+   under the other; a comment's blocks a little apart, as the page's editor's. Lists, marks and
+   directions as the page's editor draws them. */
+.text-field {
+	@apply outline-none;
+
+	&.text-field-markdown {
+		@apply flex flex-col gap-1;
+	}
+	& ul {
+		@apply list-disc ps-5;
+	}
+	& ol {
+		@apply list-decimal ps-5;
+	}
+	& li > p {
+		@apply m-0;
+	}
+	& strong {
+		@apply font-semibold;
+	}
+	& em {
+		@apply italic;
+	}
+	& a {
+		@apply text-link underline;
+	}
+	& blockquote {
+		@apply border-hairline border-s-2 ps-3 text-body;
+	}
+	& :not(pre) > code {
+		@apply rounded-sm bg-hairline-soft px-1 font-mono text-body-sm;
+	}
+	& pre {
+		@apply overflow-x-auto rounded-sm bg-hairline-soft p-3 font-mono text-body-sm;
+	}
+	& [data-dir="rtl"] {
+		direction: rtl;
+	}
+	& [data-dir="ltr"] {
+		direction: ltr;
+	}
+	/* The placeholder, on the empty first line (Tiptap's Placeholder marks it). */
+	& p.is-editor-empty:first-child::before {
+		@apply pointer-events-none float-start h-0 text-faint content-[attr(data-placeholder)];
+	}
+}
+
+/* Another member's caret and selection in a shared field (editor/shared.ts), in their avatar's
+   colour (`--remote`): a 2px bar as the caret here, its width taken back by its margins so the
+   text never moves for it; their selection washed in their colour. Their name, in small white
+   type over the caret's top, shows as the caret appears or moves (`.recent`, put back on each
+   move) and fades 2.5 s after it rests, Linear's, so it never stays over the line above; with
+   reduced motion it goes at once rather than fading. */
+.remote-caret {
+	/* 2px of border, less 1px of margin each side: no width. */
+	@apply pointer-events-none relative -mx-px;
+	border-inline-start: 2px solid var(--remote);
+	word-break: normal;
+}
+.remote-caret-name {
+	@apply pointer-events-none absolute -top-4 -start-0.5 rounded-sm px-1 font-medium text-body-sm whitespace-nowrap text-white opacity-0 select-none;
+	background: var(--remote);
+}
+.remote-caret.recent .remote-caret-name {
+	animation: remote-name 3s ease-out forwards;
+
+	@media (prefers-reduced-motion: reduce) {
+		animation-timing-function: steps(1, end);
+	}
+}
+@keyframes remote-name {
+	0%,
+	83% {
+		opacity: 1;
+	}
+	100% {
+		opacity: 0;
+	}
+}
+.remote-selection {
+	background: color-mix(in srgb, var(--remote) 22%, transparent);
 }
 
 /* The agent's message box (agent/box.tsx): plain text in the body's type, two lines tall when

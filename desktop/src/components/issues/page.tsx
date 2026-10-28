@@ -1,10 +1,13 @@
-import { Editable, IconButton, MarkdownEditor, More, Skeleton } from "@xsocial/ui";
+import type { LiveItem } from "@xsocial/common";
+import { IconButton, MarkdownEditor, More, quoteSource, Skeleton } from "@xsocial/ui";
 import { Lightbulb, Plus, Trash2 } from "lucide-react";
 
-import { api, attempt, type Issue, type IssueBrief, type IssueChange } from "@/api";
+import { api, attempt, type Issue, type IssueBrief, type IssueChange, IssueSchema } from "@/api";
 import { issueTalk, Thread } from "@/components/comments/thread";
 import { eventsOf } from "@/components/comments/timeline";
+import { LiveLine } from "@/components/common/line";
 import { Unavailable } from "@/components/common/unavailable";
+import { Viewers } from "@/components/common/viewers";
 import { library } from "@/components/content/library";
 import { BarActions } from "@/components/frame";
 import { stepsOf } from "@/components/issues/grouping";
@@ -27,6 +30,9 @@ import { useAutosave } from "@/hooks/autosave";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useDetail } from "@/hooks/frame";
 import { type Pages, usePages } from "@/hooks/pages";
+import { useFresh } from "@/live/fresh";
+import { useLive } from "@/live/item";
+import { fillText, type LiveText, PAGE, TITLE, useLiveText } from "@/live/text";
 import { request } from "@/showing";
 
 // An issue's own page, Linear's, in the list's place: on the left, what it is (the issue it is a
@@ -76,10 +82,18 @@ export function IssuePage({
 		<>
 			<Body issue={issue} team={team} today={today} onOpen={onOpen} onNewStep={onNewStep} />
 			<BarActions>
+				<Viewers item={liveOf(issue)} size="sm" />
 				<Remove id={id} onRemoved={onBack} />
 			</BarActions>
 		</>
 	);
+}
+
+// The issue as its room names it, for who else has it open; none until it loads (it may be
+// opened by its number, its id known only then).
+function liveOf(issue: Loaded<Issue>): LiveItem | null {
+	if (issue.state !== "ready") return null;
+	return { kind: "issue", id: issue.data.id };
 }
 
 // The path's last step, Linear's: the issue's number and title, "#42 Draft the hiring post",
@@ -123,29 +137,53 @@ function Body({
 }
 
 // The page's two columns: the issue, in a reading column, and its sidebar beside it, each
-// scrolling on its own.
+// scrolling on its own. Written live by everyone with it open (live/): its title and its
+// description shared as they are typed, and each save's answer shared, so a property set in one
+// window shows in all as it is saved (live/fresh.ts).
 function Sheet({
-	issue,
+	issue: loaded,
 	team,
 	today,
 	onOpen,
 	onNewStep,
 }: { issue: Issue; team: Team; today: Date } & Opening) {
-	const save = (change: IssueChange) => attempt(() => api.updateIssue({ key: issue.id, change }));
+	const live = useLive({ kind: "issue", id: loaded.id }, (doc) => {
+		fillText(doc, TITLE, "line", loaded.title);
+		fillText(doc, PAGE, "page", shownOf(loaded.description));
+	});
+	const [issue, answered] = useFresh(live, loaded, IssueSchema);
+	const title = useLiveText(live, { part: TITLE, format: "line", saved: issue.title });
+	const description = useLiveText(live, {
+		part: PAGE,
+		format: "page",
+		saved: shownOf(issue.description),
+	});
+	const send = async (change: IssueChange) =>
+		answered(await api.updateIssue({ key: issue.id, change }));
+	const save = (change: IssueChange) => attempt(() => send(change));
 	return (
 		<div className="flex h-full">
 			<div className="min-w-0 flex-1 overflow-y-auto">
-				<article className="mx-auto flex max-w-3xl flex-col gap-6 px-10 pt-8 pb-16">
+				<article
+					className="mx-auto flex max-w-3xl flex-col gap-6 px-10 pt-8 pb-16"
+					{...quoteSource({
+						title: `#${issue.number} ${issue.title}`,
+						kind: "issue",
+						id: issue.id,
+					})}
+				>
 					<div className="flex flex-col gap-2">
 						<ParentLink parent={issue.parent} onOpen={onOpen} />
-						<Editable
+						<LiveLine
+							id={issue.id}
+							text={title}
 							value={issue.title}
 							label="The issue's title"
-							singleLine
-							save={(title) => save({ title })}
+							required
+							save={(written) => send({ title: written })}
 							className="text-heading-md text-ink"
 						/>
-						<Description issue={issue} />
+						<Description issue={issue} text={description} send={send} />
 					</div>
 					<SubIssues
 						issue={issue}
@@ -406,16 +444,30 @@ function StepRows({
 }
 
 // The description, under the title, saved a moment after each pause; emptied, it is taken off.
-function Description({ issue }: { issue: Issue }) {
+// It is written live by everyone with the issue open (`text`, live/text.ts).
+function Description({
+	issue,
+	text,
+	send,
+}: {
+	issue: Issue;
+	text: LiveText;
+	send: (change: IssueChange) => Promise<void>;
+}) {
 	const save = useAutosave(async (description: string) => {
 		const written = description.trim() === "" ? null : description;
-		await api.updateIssue({ key: issue.id, change: { description: written } });
+		text.saving(description);
+		await send({ description: written });
 	}, issue.id);
 	return (
 		<div className="flex min-h-24 flex-col pt-2">
 			<MarkdownEditor
 				value={shownOf(issue.description)}
-				onChange={save}
+				shared={text.shared}
+				onChange={(description) => {
+					text.wrote(description);
+					save(description);
+				}}
 				label="The issue's description"
 				placeholder="Add a description, or type / for headings, lists, images…"
 				library={library}

@@ -1,12 +1,14 @@
-import { Button, Dialog, IconButton, Skeleton } from "@xsocial/ui";
+import { Button, Dialog, IconButton, Skeleton, useLatest } from "@xsocial/ui";
 import { FileText, Save, Trash2 } from "lucide-react";
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
 import { api, attempt, type OpenedSkill, type Skill, type SkillFile } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { SOURCE_NAMES } from "@/components/settings/skills/list";
 import { fileSize } from "@/format";
 import { useCommand } from "@/hooks/command";
+import { useLive } from "@/live/item";
+import { fillPlain, type LivePlain, useLivePlain } from "@/live/plain";
 
 // What the dialog opens on: a new skill, written from a template, or one of the org's, by name.
 export type Opening = { kind: "new" } | { kind: "skill"; name: string };
@@ -83,8 +85,15 @@ function Existing({ name, onClose }: { name: string; onClose: () => void }) {
 }
 
 // A skill loaded: where it came from, then its SKILL.md to edit, its files and its remove button.
+// Its SKILL.md is written live by everyone with it open (live/plain.ts); saved by whoever
+// presses Save, as everyone then sees it. Claude's edit, read again, comes into it.
 function Shown({ opened, onClose }: { opened: OpenedSkill; onClose: () => void }) {
 	const name = opened.skill.name;
+	const live = useLive({ kind: "skill", id: opened.skill.id }, (doc) =>
+		fillPlain(doc, opened.text),
+	);
+	const plain = useLivePlain(live);
+	useOutside(plain, opened.text);
 	async function remove() {
 		if (await attempt(() => api.removeSkill(name))) onClose();
 	}
@@ -93,6 +102,7 @@ function Shown({ opened, onClose }: { opened: OpenedSkill; onClose: () => void }
 			<Origin skill={opened.skill} />
 			<Editor
 				initial={opened.text}
+				plain={plain}
 				onSave={(text) => api.editSkill({ name, text })}
 				onSaved={onClose}
 				extra={<Files files={opened.files} />}
@@ -107,6 +117,19 @@ function Shown({ opened, onClose }: { opened: OpenedSkill; onClose: () => void }
 			/>
 		</div>
 	);
+}
+
+// The skill read again with a new SKILL.md (Claude's edit, or a member's save): given to the
+// room, whose keeper takes in one no window of it saved. Only as the text read changes, never as
+// the skill first shows: what it opened with is the room's start, not an edit.
+function useOutside(plain: LivePlain | null, text: string) {
+	const latest = useLatest(plain);
+	const read = useRef(text);
+	useEffect(() => {
+		if (text === read.current) return;
+		read.current = text;
+		latest.current?.outside(text);
+	}, [text, latest]);
 }
 
 // Where a skill came from: "From GitHub · github.com/anthropics/…", the address opening on
@@ -132,25 +155,33 @@ function Origin({ skill }: { skill: Skill }) {
 // A SKILL.md to edit, and saving it with `onSave`; the save button waits on the answer, and is
 // shown disabled until the text changes. What a skill shows beside it (its files, `extra`) goes
 // under it, and its remove button (`remove`) at the foot, across from saving.
+//
+// Written live (`plain`, a saved skill's room), it shows the room's text, and what is typed goes
+// into it; its save is noted as the room's own. Without (a new skill, or the room not caught up),
+// the text is its own.
 function Editor({
 	initial,
+	plain = null,
 	onSave,
 	onSaved,
 	extra,
 	remove,
 }: {
 	initial: string;
+	plain?: LivePlain | null;
 	onSave: (text: string) => Promise<unknown>;
 	onSaved: () => void;
 	extra?: ReactNode;
 	remove?: ReactNode;
 }) {
-	const [text, setText] = useState(initial);
+	const [own, setOwn] = useState(initial);
 	const [saving, setSaving] = useState(false);
+	const text = shownOf(plain, own);
 
 	async function save(event: FormEvent) {
 		event.preventDefault();
 		setSaving(true);
+		plain?.saving(text);
 		const saved = await attempt(() => onSave(text));
 		setSaving(false);
 		if (saved) onSaved();
@@ -159,10 +190,11 @@ function Editor({
 	return (
 		<form onSubmit={save} className="flex flex-col gap-4">
 			<textarea
+				ref={plain?.field}
 				aria-label="SKILL.md"
 				value={text}
 				spellCheck={false}
-				onChange={(event) => setText(event.currentTarget.value)}
+				onChange={(event) => written(plain, setOwn, event.currentTarget.value)}
 				className="min-h-96 w-full resize-y rounded-sm border border-hairline bg-canvas-elevated p-3 font-mono text-body-md text-ink"
 			/>
 			{extra}
@@ -180,6 +212,18 @@ function Editor({
 			</div>
 		</form>
 	);
+}
+
+// The text the editor shows: the room's, written live; its own otherwise.
+function shownOf(plain: LivePlain | null, own: string): string {
+	if (plain === null) return own;
+	return plain.text;
+}
+
+// What was typed, into the room's text when written live, else the editor's own.
+function written(plain: LivePlain | null, setOwn: (text: string) => void, text: string) {
+	if (plain === null) setOwn(text);
+	else plain.write(text);
 }
 
 // A skill's files besides its SKILL.md, by path; none, no list.

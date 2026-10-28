@@ -250,11 +250,16 @@ pub struct NewPublication {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PublicationChange {
+    /// Its text and its first comment are written whole by the window only: left out of the
+    /// schema MCP clients read, as an agent changes them by its edits (the desktop's
+    /// `edit_publication`), never by sending them all again.
     #[serde(default)]
+    #[schemars(skip)]
     pub content: Option<String>,
     #[serde(default)]
     pub channels: Option<Vec<String>>,
     #[serde(default)]
+    #[schemars(skip)]
     pub first_comment: Option<String>,
     #[serde(default)]
     pub ref_ids: Option<Vec<String>>,

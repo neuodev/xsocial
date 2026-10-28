@@ -1,6 +1,7 @@
 import type { JSONContent } from "@tiptap/react";
 import { REFERABLE_KINDS } from "@xsocial/common";
 
+import { quoteOfAttrs, quoteText } from "@/agent/quote";
 import type { AttachmentRef } from "@/agent/source";
 
 // What a message references inline, in its text, Linear-style: an idea, a post, the page open
@@ -162,10 +163,14 @@ function nodeOf(part: Part): JSONContent {
 //
 //   paragraph [reference i1 "A", text " see", hardBreak, text "this"] → "@[A](idea:i1) see\nthis"
 //   two paragraphs "Hi", "there"                                     → "Hi\nthere"
+//
+// A quote is on lines of its own, no line break left before the text's first:
+// [quote "Hi" of #42, text "why?"] → "> Hi\n> — quoted from …\nwhy?".
 export function textOf(doc: JSONContent): string {
 	return childrenOf(doc)
 		.map((paragraph) => childrenOf(paragraph).map(inlineText).join(""))
-		.join("\n");
+		.join("\n")
+		.replace(/^\n+/, "");
 }
 
 // A node's children; none for a leaf, or an empty paragraph.
@@ -174,10 +179,17 @@ function childrenOf(node: JSONContent): JSONContent[] {
 	return node.content;
 }
 
-// One node of a paragraph as text; a node the box doesn't make (none should come) as nothing.
+// One node of a paragraph as text; a node the box doesn't make (none should come) as nothing. A
+// quote is markdown's quote on lines of its own (quote.ts), the text before and after it on
+// theirs.
 function inlineText(node: JSONContent): string {
 	if (node.type === "text" && typeof node.text === "string") return node.text;
 	if (node.type === "hardBreak") return "\n";
+	if (node.type === "quote") {
+		const quote = quoteOfAttrs(node.attrs);
+		if (quote === null) return "";
+		return `\n${quoteText(quote)}\n`;
+	}
 	if (node.type !== "reference") return "";
 	const reference = referenceOf(node.attrs);
 	if (reference === null) return "";

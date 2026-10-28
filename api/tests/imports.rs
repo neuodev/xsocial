@@ -662,6 +662,27 @@ fn fills_the_settings_not_set_yet(test: &Test) {
     );
 }
 
+/// A run the device left running lands past its lease, last heard as it started: the next read
+/// of the runs ends it then, rather than failing (it ended with no finish before, which the table
+/// refused, every read of the runs a 500).
+fn ends_a_run_left_running_at_its_start(test: &Test) {
+    let (jane, org) = jane_at_acme(test);
+    let local = Local { n: test.n };
+    let import = test.by(&jane).import(&org, "Jane's Mac");
+    let running = json!({ "id": local.id("cut"), "trigger": "manual", "status": "running",
+                          "planned": 3, "startedAt": THEN });
+
+    let landing = test.by(&jane).send(&org, &import, "runs", vec![running]);
+    let runs = test.by(&jane).get(&format!("/v1/orgs/{org}/runs"));
+
+    assert_eq!(landing.status, StatusCode::OK, "{landing:?}");
+    assert_eq!(runs.status, StatusCode::OK, "{runs:?}");
+    let run = &runs.body["runs"][0];
+    assert_eq!(run["id"], json!(local.id("cut")));
+    assert_ne!(run["status"], "running");
+    assert_eq!(run["finishedAt"], json!(THEN));
+}
+
 fn main() {
     support::people::run(
         14,
@@ -671,6 +692,7 @@ fn main() {
             leaves_out_what_cannot_land_with_why,
             imports_into_a_second_org_apart_from_the_first,
             fills_the_settings_not_set_yet,
+            ends_a_run_left_running_at_its_start,
         ],
     );
 }

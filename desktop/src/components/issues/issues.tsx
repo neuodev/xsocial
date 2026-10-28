@@ -12,6 +12,7 @@ import { EMPTY, IssueList } from "@/components/issues/list";
 import { IssuePage } from "@/components/issues/page";
 import type { Team } from "@/components/issues/people";
 import { Projects } from "@/components/issues/projects/list";
+import { ProjectSteps } from "@/components/issues/projects/page";
 import { signedOf, useTeam } from "@/components/issues/team";
 import type { WorkPage } from "@/components/navigation";
 import type { Loaded } from "@/hooks/command";
@@ -139,15 +140,26 @@ function Lists({
 	if (team.state === "failed") return <Unavailable what="the org's members and labels" />;
 	if (opened !== null) {
 		return (
-			<IssuePage
-				key={opened}
-				id={opened}
-				team={team.data}
-				today={today}
-				onOpen={onOpen}
-				onNewStep={onNewStep}
-				onBack={onBack}
-			/>
+			<>
+				<OpenedFrom
+					page={page}
+					project={project}
+					onList={() => {
+						onOpenProject(null);
+						onBack();
+					}}
+					onOverview={onBack}
+				/>
+				<IssuePage
+					key={opened}
+					id={opened}
+					team={team.data}
+					today={today}
+					onOpen={onOpen}
+					onNewStep={onNewStep}
+					onBack={onBack}
+				/>
+			</>
 		);
 	}
 	if (page === "projects") {
@@ -173,6 +185,24 @@ function Lists({
 			onNew={onNew}
 		/>
 	);
+}
+
+// What an issue's page was opened from, as steps of the path before the issue's: a project, when
+// it was opened from one (Projects, a project open), named before it, by its own steps; nothing
+// from a list of issues, whose page the trail already names (Work › Active).
+function OpenedFrom({
+	page,
+	project,
+	onList,
+	onOverview,
+}: {
+	page: WorkPage;
+	project: string | null;
+	onList: () => void;
+	onOverview: () => void;
+}) {
+	if (page !== "projects" || project === null) return null;
+	return <ProjectSteps id={project} onList={onList} onOverview={onOverview} />;
 }
 
 function Composing({

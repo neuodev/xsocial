@@ -20,6 +20,7 @@ mod chrome;
 mod claude;
 mod cloud;
 mod commands;
+mod copies;
 mod coverage;
 mod db;
 mod engagement;
@@ -28,6 +29,7 @@ mod github;
 mod images;
 mod ipc;
 mod knowledge;
+mod live;
 mod logs;
 mod mcp;
 // What a post shows besides its text, read from its Apify item: shared with the API.
@@ -74,6 +76,7 @@ use crate::cloud::Cloud;
 use crate::db::Database;
 use crate::extension::Extension;
 use crate::knowledge::Knowledge;
+use crate::live::{Heard, Live};
 use crate::monitor::Monitor;
 use crate::skills::mirror::Mirror;
 use crate::state::{AppState, LoginItem, Moving, Notify, Wake};
@@ -105,6 +108,13 @@ pub(crate) const HIDDEN: &str = "--hidden";
 
 /// The event that tells the window to fetch again: a lead, a run or the feed changed.
 const CHANGED: &str = "monitor-changed";
+
+/// The events of live editing (src/live.rs): who has what open in the org, the whole of it; a
+/// message of the room the window has open (core's `live::Told`, as its JSON); and that the
+/// socket came back, for the window to open again what it has open.
+const PRESENCE: &str = "monitor-presence";
+const LIVE: &str = "monitor-live";
+const LIVE_RESET: &str = "monitor-live-reset";
 
 /// The tray icon's id, to find it again when the theme changes.
 const TRAY: &str = "main";
@@ -142,13 +152,36 @@ pub(crate) const WINDOW_STATE: StateFlags = StateFlags::SIZE
 /// The app's entry point, shared by the desktop binary (main.rs) and the mobile targets.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app = tauri::Builder::default()
-        // First, so a second launch (a click on the app while it runs in the tray) is caught
-        // before anything else starts, and shows the window of the one already running: two
-        // copies would each run the schedule and pay Apify twice.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+    // The dev build's other accounts (src/copies.rs) run beside the first copy: each skips the
+    // lock that keeps one copy running, and the window state the first keeps.
+    let other = copies::slot().is_some();
+    let builder = tauri::Builder::default();
+    // First, so a second launch (a click on the app while it runs in the tray) is caught
+    // before anything else starts, and shows the window of the one already running: two
+    // copies would each run the schedule and pay Apify twice.
+    let builder = if other {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show(app)
         }))
+    };
+    // The window opens where the user left it, at the size they left it: remembered as it
+    // moves and resizes, saved when the app quits, in the channel's own config folder (so
+    // the dev window and the installed one each keep theirs), and put back when the window
+    // is created. Only its place and size: whether it shows is still up to the app (hidden
+    // at login, shown otherwise). A place on a display no longer connected is not restored.
+    // Another account's window opens where the system puts it.
+    let builder = if other {
+        builder
+    } else {
+        builder.plugin(
+            tauri_plugin_window_state::Builder::new()
+                .with_state_flags(WINDOW_STATE)
+                .build(),
+        )
+    };
+    let app = builder
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             Some(vec![HIDDEN]),
@@ -160,16 +193,6 @@ pub fn run() {
         // Updating to each GitHub release (src/updates.rs), driven from Rust; the window is given
         // no permission to use it itself. Registered in the dev build too, where it is never used.
         .plugin(tauri_plugin_updater::Builder::new().build())
-        // The window opens where the user left it, at the size they left it: remembered as it
-        // moves and resizes, saved when the app quits, in the channel's own config folder (so
-        // the dev window and the installed one each keep theirs), and put back when the window
-        // is created. Only its place and size: whether it shows is still up to the app (hidden
-        // at login, shown otherwise). A place on a display no longer connected is not restored.
-        .plugin(
-            tauri_plugin_window_state::Builder::new()
-                .with_state_flags(WINDOW_STATE)
-                .build(),
-        )
         // The org's assets, as the window shows them: `xsocial://localhost/<id>`, fetched from
         // the API with the session, which stays here (src/protocol.rs).
         .register_asynchronous_uri_scheme_protocol(protocol::SCHEME, protocol::serve)
@@ -262,6 +285,8 @@ pub fn run() {
             commands::publications::schedule_publication,
             commands::publications::publish_now,
             commands::publications::unschedule_publication,
+            commands::live::say,
+            commands::live::presences,
             commands::metrics::publication_metrics,
             commands::metrics::channel_stats,
             commands::metrics::content_insights,
@@ -458,9 +483,17 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // ~/Library/Application Support/net.neuodev.xsocial on macOS,
-    // %APPDATA%\net.neuodev.xsocial on Windows; net.neuodev.xsocial.dev for the dev build.
-    let dir = app.path().app_data_dir()?;
+    // %APPDATA%\net.neuodev.xsocial on Windows; net.neuodev.xsocial.dev for the dev build, and
+    // its accounts/<n> for the dev build's other accounts (src/copies.rs), whose session,
+    // database and log are their own: the slot is held, as its copy runs, by its lock.
+    let slot = copies::slot();
+    let other = slot.is_some();
+    let channel_dir = app.path().app_data_dir()?;
+    let dir = copies::folder(&channel_dir, slot);
     std::fs::create_dir_all(&dir)?;
+    if other {
+        copies::hold(&dir)?;
+    }
     // The log of what went wrong (src/logs.rs), <app data>/logs.jsonl, first, so whatever fails
     // from here on is in it. One that can't be opened leaves the app unlogged, not unstarted.
     if let Err(error) = logs::open(&dir) {
@@ -484,6 +517,16 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         let named: Vec<&str> = topics.iter().map(|topic| topic.as_str()).collect();
         let _ = handle.emit(CHANGED, named);
     });
+    // Live editing's pipe (src/live.rs), each thing heard its event for the window: the members
+    // with what they have open, a room's message as the object sent it, or the socket back.
+    let handle = app.handle().clone();
+    let live = Arc::new(Live::new(Arc::new(move |heard: Heard<'_>| {
+        let _ = match heard {
+            Heard::Presence(members) => handle.emit(PRESENCE, members),
+            Heard::Room(told) => handle.emit(LIVE, told),
+            Heard::Reset => handle.emit(LIVE_RESET, ()),
+        };
+    })));
     // What the user keeps about themselves for the AI engine (src/knowledge.rs), in
     // <app data>/knowledge, which the AI engine runs in.
     let knowledge = Arc::new(Knowledge::open(
@@ -545,11 +588,17 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     };
 
     // The login item follows the setting, which is on until the user turns it off. A failure
-    // here (a locked-down machine) must not stop the app.
+    // here (a locked-down machine) must not stop the app. Another account's copy has none: the
+    // login item is the first copy's, which its own setting would turn off.
     let handle = app.handle().clone();
-    let login_item: LoginItem =
-        Arc::new(move |enabled| commands::apply_launch_at_login(&handle, enabled));
-    let _ = login_item(db.settings().launch_at_login()?);
+    let login_item: LoginItem = if other {
+        Arc::new(|_| Err("Another account's copy doesn't start at login.".to_string()))
+    } else {
+        Arc::new(move |enabled| commands::apply_launch_at_login(&handle, enabled))
+    };
+    if !other {
+        let _ = login_item(db.settings().launch_at_login()?);
+    }
 
     // The Chrome extension ships inside the app (`bundle.resources` in tauri.conf.json); the
     // dev build works with the repo's extension/dist-dev instead, rebuilt as it changes
@@ -588,7 +637,8 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         .moving(Moving {
             backup: Arc::new(backup),
             writer: writing,
-        }),
+        })
+        .live(live.clone()),
     );
     // The updater asks the state whether the app is quiet before installing on its own. A weak
     // reference, since the state holds the updater: the two would otherwise keep each other.
@@ -598,25 +648,35 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     }));
     // For `RunEvent::Exit` (in `run`), which restarts into an update just installed.
     app.manage(updates.clone());
-    mcp::start(state.clone());
+    // Claude's and the extension's way in is the first copy's: one socket for the channel.
+    if !other {
+        mcp::start(state.clone());
+    }
     // Told by the API whenever anything of the org changes, on any of its desktops or the API's
-    // own publisher (src/changes.rs).
+    // own publisher (src/changes.rs); the same socket carries live editing (src/live.rs).
     let told = state.clone();
-    changes::start(listening, move |topics| told.changed_on_the_api(topics));
+    changes::start(
+        listening,
+        move |topics| told.changed_on_the_api(topics),
+        live,
+    );
     // The API paces the user's schedules in their time zone: this device's, now.
     let zoned = state.clone();
     tauri::async_runtime::spawn(async move { zoned.tell_time_zone().await });
     // If Claude Desktop already has Xsocial but at another path (the app moved), point it here.
     // Never adds it, and a failure (no Claude, an odd config) leaves the app running.
-    let _ = claude::refresh();
     // Lets the Chrome extension start this executable; a failure only leaves the extension's
-    // panel unable to reach the app, which it says.
-    let _ = chrome::register();
+    // panel unable to reach the app, which it says. Both the first copy's alone.
+    if !other {
+        let _ = claude::refresh();
+        let _ = chrome::register();
+    }
     app.manage(state);
-    tray(app)?;
-    // "Xsocial Dev" in the title bar, so the dev window is never taken for the installed one's.
+    tray(app, slot, channel_dir)?;
+    // "Xsocial Dev" in the title bar, so the dev window is never taken for the installed one's;
+    // "Xsocial Dev · account 2" for another account's, never taken for the first.
     if let Some(window) = app.get_webview_window("main") {
-        window.set_title(channel::CURRENT.name())?;
+        window.set_title(&copies::name(channel::CURRENT.name(), slot))?;
     }
 
     if !std::env::args().any(|arg| arg == HIDDEN) {
@@ -626,14 +686,27 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 // The menu-bar / tray icon and its menu: open the window, quit. Named after the channel ("Open
-// Xsocial Dev", "Quit Xsocial Dev"), as the two copies' marks look alike in the menu bar. A run
+// Xsocial Dev", "Quit Xsocial Dev"), as the two channels' marks look alike in the menu bar, and
+// in the dev build, each other account's copy after its slot (src/copies.rs). Every dev copy
+// also opens one more account's ("Open another account", in the next free slot under the
+// channel's data folder, `channel_dir`), to try the org's live editing on one computer. A run
 // is started from the Runs screen's "Run now", not from here.
-fn tray(app: &App) -> tauri::Result<()> {
-    let name = channel::CURRENT.name();
+//
+//   Open Xsocial Dev               Open Xsocial Dev · account 2
+//   Open another account           Open another account
+//   ─────                          ─────
+//   Quit Xsocial Dev               Quit Xsocial Dev · account 2
+fn tray(app: &App, slot: Option<u32>, channel_dir: std::path::PathBuf) -> tauri::Result<()> {
+    let name = copies::name(channel::CURRENT.name(), slot);
     let open = MenuItem::with_id(app, "open", format!("Open {name}"), true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", format!("Quit {name}"), true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &separator, &quit])?;
+    let another = MenuItem::with_id(app, "another", "Open another account", true, None::<&str>)?;
+    let menu = if channel::CURRENT == channel::Channel::Dev {
+        Menu::with_items(app, &[&open, &another, &separator, &quit])?
+    } else {
+        Menu::with_items(app, &[&open, &separator, &quit])?
+    };
 
     let theme = app
         .get_webview_window("main")
@@ -645,14 +718,22 @@ fn tray(app: &App) -> tauri::Result<()> {
         // macOS recolours a template image itself, black on a light menu bar and white on a
         // dark one, so there the black mark is always right.
         .icon_as_template(cfg!(target_os = "macos"))
-        .tooltip(name)
+        .tooltip(&name)
         .menu(&menu)
         // Windows convention: a left click opens the window, a right click the menu. On
         // macOS, any click opens the menu.
         .show_menu_on_left_click(cfg!(target_os = "macos"))
-        .on_menu_event(|app, event| match event.id.as_ref() {
+        .on_menu_event(move |app, event| match event.id.as_ref() {
             "open" => show(app),
             "quit" => app.exit(0),
+            // Its failure (every slot taken, the executable gone) is only logged: this copy
+            // goes on.
+            "another" => {
+                if let Err(error) = copies::start(&channel_dir) {
+                    let context = serde_json::json!({});
+                    logs::record(logs::Level::Warn, "another-failed", &error, context);
+                }
+            }
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {

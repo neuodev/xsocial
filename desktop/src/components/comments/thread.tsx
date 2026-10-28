@@ -2,13 +2,13 @@ import {
 	ago,
 	type CursorPage,
 	Editable,
-	GrowingText,
 	Markdown,
 	More,
 	type OverflowAction,
 	OverflowMenu,
 	SendButton,
 	Skeleton,
+	TextEditor,
 } from "@xsocial/ui";
 import { Pencil, Trash2 } from "lucide-react";
 import { type FormEvent, type MouseEvent, type ReactNode, useState } from "react";
@@ -405,6 +405,7 @@ function Text({
 			<Editable
 				value={comment.body}
 				label="The comment"
+				format="markdown"
 				focusOnMount
 				save={(body) => attempt(() => talk.edit({ id: comment.id, body }))}
 				onDone={onDone}
@@ -448,11 +449,12 @@ function Box({ talk }: { talk: Talk }) {
 			onMouseDown={focusText}
 			className="flex cursor-text flex-col gap-2 rounded-md border border-hairline bg-hairline-soft/50 p-3"
 		>
-			<GrowingText
+			<TextEditor
 				value={writing.body}
 				onChange={writing.setBody}
 				label="Leave a comment"
 				placeholder="Leave a comment…"
+				format="markdown"
 				onSubmit={writing.send}
 			/>
 			<div className="flex justify-end">
@@ -484,11 +486,12 @@ function ReplyBox({ replyTo, talk, team }: { replyTo: string; talk: Talk; team: 
 				</Slot>
 			</span>
 			<div className="min-w-0 flex-1 py-1.5">
-				<GrowingText
+				<TextEditor
 					value={writing.body}
 					onChange={writing.setBody}
 					label="Leave a reply"
 					placeholder="Leave a reply…"
+					format="markdown"
 					onSubmit={writing.send}
 				/>
 			</div>
@@ -500,12 +503,14 @@ function ReplyBox({ replyTo, talk, team }: { replyTo: string; talk: Talk; team: 
 }
 
 // A press in the box's empty space puts the caret in its text, as if the box were the text;
-// pressing the text itself, or the arrow, is left to them.
+// pressing the text itself, or the arrow, is left to them. The text is a rich field, a
+// `role="textbox"` (editor/field.tsx).
 function focusText(event: MouseEvent<HTMLFormElement>) {
 	if (!(event.target instanceof Element)) return;
-	if (event.target.closest("textarea, button")) return;
+	if (event.target.closest('[role="textbox"], button')) return;
 	event.preventDefault();
-	event.currentTarget.querySelector("textarea")?.focus();
+	const text = event.currentTarget.querySelector('[role="textbox"]');
+	if (text instanceof HTMLElement) text.focus();
 }
 
 // The activity's shape while the comments load: a line, then a card.

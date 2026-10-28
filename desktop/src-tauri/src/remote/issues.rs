@@ -61,13 +61,15 @@ pub struct NewIssue {
 pub struct IssueChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// Its new description, in markdown; null (or blank) for none.
+    /// Its new description, in markdown; null (or blank) for none. Written whole by the window
+    /// only: left out of the schema MCP clients read, as an agent changes a description by its
+    /// edits (`edit_issue`), never by sending it all again.
     #[serde(
         default,
         deserialize_with = "xsocial_core::given::given",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Option<String>")]
+    #[schemars(skip)]
     pub description: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<Status>,

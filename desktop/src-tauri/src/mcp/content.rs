@@ -7,6 +7,7 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{Json, tool, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use xsocial_core::edits::{Edit, Edited};
 use xsocial_core::ideas::{ContentTag, Idea, IdeaComment, IdeaCommentPage, IdeaGroup, IdeaPage};
 
 use super::{Removed, Server, message};
@@ -44,12 +45,18 @@ pub struct IdeaArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EditIdeaArgs {
+    /// The idea's id, from list_ideas.
+    pub id: String,
+    /// The changes to its text, made in turn.
+    pub edits: Vec<Edit>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateIdeaArgs {
     /// The idea's id, from list_ideas.
     pub id: String,
-    /// Its new text, in markdown.
-    #[serde(default)]
-    pub body: Option<String>,
     /// All its content tags from now on; `[]` takes them all off.
     #[serde(default)]
     pub tag_ids: Option<Vec<String>>,
@@ -192,14 +199,14 @@ impl Server {
     }
 
     #[tool(
-        description = "Changes an idea: its text, all its content tags, or all the refs that go with it, each given in place of what it had, each left out kept. Returns the idea."
+        description = "Changes an idea's content tags, or the refs that go with it, all of each given in place of what it had, each left out kept. Its text is changed with edit_idea, never here. Returns the idea."
     )]
     async fn update_idea(
         &self,
         Parameters(args): Parameters<UpdateIdeaArgs>,
     ) -> Result<Json<Idea>, String> {
         let change = IdeaChange {
-            body: args.body,
+            body: None,
             tag_ids: args.tag_ids,
             ref_ids: args.ref_ids,
         };
@@ -209,6 +216,21 @@ impl Server {
             .await
             .map_err(message)?;
         Ok(Json(changed))
+    }
+
+    #[tool(
+        description = "Edits an idea's text (markdown), as a file is edited: each of `edits` names a piece of it exactly as it stands now (`old`, read with get_idea; with enough around it to stand only once, or `all` for every place) and what goes in its place (`new`; empty to take it out), made in turn. Give only what changes, never the text again. A piece not there, or there more than once, is refused and nothing changes: read it again and give it exactly. Returns the changes made."
+    )]
+    async fn edit_idea(
+        &self,
+        Parameters(args): Parameters<EditIdeaArgs>,
+    ) -> Result<Json<Edited>, String> {
+        let made = self
+            .state
+            .edit_idea(&args.id, &args.edits)
+            .await
+            .map_err(message)?;
+        Ok(Json(made))
     }
 
     #[tool(

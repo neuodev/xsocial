@@ -21,6 +21,7 @@ import {
 import type { FileToSend } from "@/agent/files";
 import { coalesced } from "@/coalesce";
 import { useLatest } from "@/latest";
+import { onRetry } from "@/retry";
 
 // An idea or a post a message references, as the app reads it when the message is sent and
 // keeps its snapshot (`Attachment`) with it (`AttachmentRef` in packages/core/src/messages.rs).
@@ -148,9 +149,20 @@ export function useLoad<T>(load: () => Promise<T>, key = ""): Loaded<T> {
 		[key, latestLoad, latestSource],
 	);
 
+	// Loaded at once and again on each change; and when the user asks to try again (retry.ts),
+	// once it failed: as loading meanwhile, so the press shows it was heard.
 	useEffect(() => {
 		reload();
-		return source.onChange(() => reload());
+		const stopChanges = source.onChange(() => reload());
+		const stopRetry = onRetry(() => {
+			if (!failed.current) return;
+			setAnswer(null);
+			reload();
+		});
+		return () => {
+			stopChanges();
+			stopRetry();
+		};
 	}, [reload, source]);
 
 	if (answer === null || answer.key !== key) return LOADING;

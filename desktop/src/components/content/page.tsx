@@ -1,10 +1,27 @@
-import { Button, type Choice, IconButton, MarkdownEditor, Property, Skeleton } from "@xsocial/ui";
+import {
+	Button,
+	type Choice,
+	IconButton,
+	MarkdownEditor,
+	Property,
+	quoteSource,
+	Skeleton,
+} from "@xsocial/ui";
 import { FilePen, Trash2 } from "lucide-react";
 import { type RefObject, useRef } from "react";
 
-import { api, attempt, type ContentTag, type Idea, type IdeaGroup } from "@/api";
+import {
+	api,
+	attempt,
+	type ContentTag,
+	type Idea,
+	type IdeaChange,
+	type IdeaGroup,
+	IdeaSchema,
+} from "@/api";
 import { ideaTalk, Thread } from "@/components/comments/thread";
 import { Unavailable } from "@/components/common/unavailable";
+import { Viewers } from "@/components/common/viewers";
 import { AskAgent, ideaReference } from "@/components/content/ask";
 import { summary } from "@/components/content/board";
 import { IdeaIssues } from "@/components/content/issues";
@@ -21,6 +38,9 @@ import { date } from "@/format";
 import { useAutosave } from "@/hooks/autosave";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useDetail } from "@/hooks/frame";
+import { useFresh } from "@/live/fresh";
+import { useLive } from "@/live/item";
+import { fillText, type LiveText, PAGE, useLiveText } from "@/live/text";
 
 // An idea's own page, in the board's place, as an issue's is (components/issues/page.tsx): on
 // the left, the idea written out, a rich editor that reads as it will (headings, lists, to-dos,
@@ -100,6 +120,7 @@ function Actions({
 	const shown = idea.data;
 	return (
 		<BarActions>
+			<Viewers item={{ kind: "idea", id: shown.id }} size="sm" />
 			<AskAgent
 				hint="Have it draft a post from this idea, from the strategy, for the channel you name."
 				draft="Let's draft a post from this idea. "
@@ -143,34 +164,84 @@ function Body({
 }) {
 	if (idea.state === "loading") return <Loading />;
 	if (idea.state === "failed") return <Unavailable what="this idea" />;
+	return <Opened loaded={idea.data} groups={groups} tags={tags} written={written} />;
+}
+
+// An idea's saves, their answers shared for every window to show (live/fresh.ts): what it says
+// and its tags (`update_idea`), and the group it is in (`move_idea`).
+type Saves = {
+	update: (change: IdeaChange) => Promise<void>;
+	move: (groupId: string) => Promise<void>;
+};
+
+// The loaded idea's two columns, written live by everyone with it open (live/): its text shared
+// as it is typed, and each save's answer shared, so a tag or a move in one window shows in all
+// as it is saved.
+function Opened({
+	loaded,
+	groups,
+	tags,
+	written,
+}: {
+	loaded: Idea;
+	groups: IdeaGroup[];
+	tags: ContentTag[];
+	written: RefObject<string | null>;
+}) {
+	const live = useLive({ kind: "idea", id: loaded.id }, (doc) => {
+		fillText(doc, PAGE, "page", loaded.body);
+	});
+	const [idea, answered] = useFresh(live, loaded, IdeaSchema);
+	const text = useLiveText(live, { part: PAGE, format: "page", saved: idea.body });
+	const saves: Saves = {
+		update: async (change) => answered(await api.updateIdea({ id: idea.id, change })),
+		move: async (groupId) => answered(await api.moveIdea({ id: idea.id, groupId, index: 0 })),
+	};
 	return (
 		<div className="flex h-full">
 			<div className="min-w-0 flex-1 overflow-y-auto">
-				<article className="mx-auto flex max-w-3xl flex-col gap-6 px-10 pt-8 pb-16">
-					<Writer idea={idea.data} written={written} />
-					<Activity idea={idea.data} />
+				<article
+					className="mx-auto flex max-w-3xl flex-col gap-6 px-10 pt-8 pb-16"
+					{...quoteSource(ideaReference(idea))}
+				>
+					<Writer idea={idea} text={text} saves={saves} written={written} />
+					<Activity idea={idea} />
 				</article>
 			</div>
 			<Sidebar label="The idea's properties">
-				<Properties idea={idea.data} groups={groups} tags={tags} />
-				<IdeaIssues idea={idea.data} />
+				<Properties idea={idea} groups={groups} tags={tags} saves={saves} />
+				<IdeaIssues idea={idea} />
 			</Sidebar>
 		</div>
 	);
 }
 
 // A text left empty is not saved (an idea keeps some words): the last one saved stays. What is
-// written is kept in `written` at once, before its save.
-function Writer({ idea, written }: { idea: Idea; written: RefObject<string | null> }) {
+// written is kept in `written` at once, before its save. It is written live by everyone with
+// the idea open (`text`, live/text.ts).
+function Writer({
+	idea,
+	text,
+	saves,
+	written,
+}: {
+	idea: Idea;
+	text: LiveText;
+	saves: Saves;
+	written: RefObject<string | null>;
+}) {
 	const save = useAutosave(async (body: string) => {
 		if (body.trim() === "") return;
-		await api.updateIdea({ id: idea.id, change: { body } });
+		text.saving(body);
+		await saves.update({ body });
 	}, idea.id);
 	return (
 		<MarkdownEditor
 			value={idea.body}
+			shared={text.shared}
 			onChange={(body) => {
 				written.current = body;
+				text.wrote(body);
 				save(body);
 			}}
 			label="The idea"
@@ -209,10 +280,12 @@ function Properties({
 	idea,
 	groups,
 	tags,
+	saves,
 }: {
 	idea: Idea;
 	groups: IdeaGroup[];
 	tags: ContentTag[];
+	saves: Saves;
 }) {
 	const team = useTeamContext();
 	const writer = team === null ? null : memberOf(team.members, idea.createdBy);
@@ -231,7 +304,7 @@ function Properties({
 					look="row"
 					choices={choices}
 					value={idea.groupId}
-					onChange={(groupId) => attempt(() => api.moveIdea({ id: idea.id, groupId, index: 0 }))}
+					onChange={(groupId) => attempt(() => saves.move(groupId))}
 					trigger={<GroupNamed group={group} groups={groups} />}
 				/>
 			</Field>
@@ -244,7 +317,7 @@ function Properties({
 						has={idea.tags}
 						tags={tags}
 						size="sm"
-						onTag={(tagIds) => api.updateIdea({ id: idea.id, change: { tagIds } })}
+						onTag={(tagIds) => saves.update({ tagIds })}
 					/>
 				</div>
 			</Field>

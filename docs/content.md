@@ -174,11 +174,11 @@ Computed on request in pure code from a period's publications and metrics, as Re
 | part | tools |
 | --- | --- |
 | activities | `get_activity` gains a filter by words; with `list_lead_activities` and `review` they find what to save |
-| ideas | `list_ideas`, `get_idea`, `add_idea`, `update_idea`, `move_idea`, `remove_idea`, and the groups' |
+| ideas | `list_ideas`, `get_idea`, `add_idea`, `update_idea`, `edit_idea` (its text, by pieces), `move_idea`, `remove_idea`, and the groups' |
 | refs | `list_refs`, `get_ref`, `read_ref`, `add_refs` (posts captured from a page, activities, URLs, texts, files), `update_ref`, `set_ref_note`, `tag_ref`, `remove_ref` |
 | assets | `list_assets`, `view_asset`, `add_asset`, `update_asset` (name, alt, tags), `remove_asset` |
 | tags, channels | `list_content_tags`, `add_content_tag`, `rename_content_tag`, `remove_content_tag`; `list_channels` |
-| publications | `list_publications`, `get_publication`, `draft_publication`, `update_publication`, `check_publication`, `delete_publication` |
+| publications | `list_publications`, `get_publication`, `draft_publication`, `update_publication`, `edit_publication` (its text or first comment, by pieces: core's `edits`), `check_publication`, `delete_publication` |
 | sending, results | `schedule_publication`, `publish_now`, `unschedule_publication`; `get_publication_metrics`, `get_channel_stats`, `get_content_insights` |
 
 - **Unasked, it only drafts.** It never schedules, publishes, unschedules or deletes unless asked
@@ -188,7 +188,7 @@ Computed on request in pure code from a period's publications and metrics, as Re
   them or post another's image; keep each platform's limits (`check_publication`).
 - **In the window:** the panel shows a publication card for a tool answer holding one ("Open in
   Content"); each screen asks the agent about what it shows (`useAsk`: "Draft from this idea");
-  the composer's "Ask the agent" changes the draft through `update_publication` as you watch.
+  the composer's "Ask the agent" edits the draft (`edit_publication`, a diff in the panel) as you watch.
 - **Other agents** get the same tools over `xsocial --mcp`; one on Publora's own MCP changes the
   same publications, which Xsocial shows.
 

@@ -1,4 +1,4 @@
-import { Avatar, LinkedinIcon, Skeleton } from "@xsocial/ui";
+import { Avatar, LinkedinIcon, Skeleton, Unavailable } from "@xsocial/ui";
 import { Check, TriangleAlert } from "lucide-react";
 
 import { api, attempt, type Channel } from "@/api";
@@ -36,11 +36,7 @@ export function ChannelPicker({
 	onPick: (picked: string[]) => void;
 }) {
 	if (channels.state === "loading") return <Loading />;
-	if (channels.state === "failed") {
-		return (
-			<p className="px-2 text-body-sm text-mute">The channels couldn't be read from Publora.</p>
-		);
-	}
+	if (channels.state === "failed") return <Unavailable what="the channels from Publora" />;
 	if (channels.data.length === 0) return <NoChannels />;
 	return (
 		<ul aria-label="Where it goes" className="flex flex-col">

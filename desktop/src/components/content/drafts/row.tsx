@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 
 import type { Channel, Listed } from "@/api";
 import { connectionName } from "@/components/common/connection";
+import { Viewers } from "@/components/common/viewers";
 import { linesOf } from "@/components/content/drafts/draft";
 import { TagLabel } from "@/components/content/tags";
 import { clock, date, shortDate } from "@/format";
@@ -53,6 +54,7 @@ export function DraftRow({
 					</span>
 				</span>
 				<span className="flex shrink-0 items-center gap-2 text-faint">
+					<Viewers item={{ kind: "publication", id: draft.id }} size="xs" />
 					<FromIdea draft={draft} />
 					<FileCount count={draft.media} />
 					{draft.tags.map((tag) => (

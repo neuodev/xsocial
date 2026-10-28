@@ -7,6 +7,7 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{Json, tool, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use xsocial_core::edits::{Edit, Edited};
 use xsocial_core::issues::comment::{IssueComment, IssueCommentPage};
 use xsocial_core::issues::issue::{Issue, IssuePage};
 use xsocial_core::issues::label::IssueLabel;
@@ -36,6 +37,19 @@ pub struct IssuesArgs {
 pub struct IssueArgs {
     /// The issue's id (from list_issues) or its number: "42" for #42.
     pub issue: String,
+}
+
+/// What an agent is told sending a whole description to `update_issue`.
+const WHOLE_DESCRIPTION: &str =
+    "An issue's description is changed with edit_issue: give only the pieces that change.";
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EditIssueArgs {
+    /// The issue's id (from list_issues) or its number: "42" for #42.
+    pub issue: String,
+    /// The changes to its description, made in turn.
+    pub edits: Vec<Edit>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -157,18 +171,36 @@ impl Server {
     }
 
     #[tool(
-        description = "Changes an issue (by its id or its number, \"42\" for #42): its `title`, `description`, `status` (moving it to done or canceled closes it; back to an open status reopens it), `priority`, `assigneeId`, `dueOn`, all its `labelIds`, all its `ideaIds` (the ideas it carries out; to link one more, give those it has with it), its `projectId`, or its `parentId` (the issue it is a step of: never one of its own sub-issues, at most 5 levels deep), each given in place of what it had, each left out kept; null takes off a description, an assignee, a due day, a project or a parent. Returns the issue."
+        description = "Changes an issue (by its id or its number, \"42\" for #42): its `title`, `status` (moving it to done or canceled closes it; back to an open status reopens it), `priority`, `assigneeId`, `dueOn`, all its `labelIds`, all its `ideaIds` (the ideas it carries out; to link one more, give those it has with it), its `projectId`, or its `parentId` (the issue it is a step of: never one of its own sub-issues, at most 5 levels deep), each given in place of what it had, each left out kept; null takes off an assignee, a due day, a project or a parent. Its description is changed with edit_issue, never here. Returns the issue."
     )]
     async fn update_issue(
         &self,
         Parameters(args): Parameters<UpdateIssueArgs>,
     ) -> Result<Json<Issue>, String> {
+        if args.change.description.is_some() {
+            return Err(WHOLE_DESCRIPTION.to_string());
+        }
         let changed = self
             .state
             .update_issue(&args.issue, &args.change)
             .await
             .map_err(message)?;
         Ok(Json(changed))
+    }
+
+    #[tool(
+        description = "Edits an issue's description (by its id or its number, \"42\" for #42), as a file is edited: each of `edits` names a piece of the description exactly as it stands now (`old`, read with get_issue; with enough around it to stand only once, or `all` for every place) and what goes in its place (`new`; empty to take it out), made in turn. Give only what changes, never the description again. To write one where there is none, a single edit with an empty `old`. A piece not there, or there more than once, is refused and nothing changes: read it again and give it exactly. Returns the changes made."
+    )]
+    async fn edit_issue(
+        &self,
+        Parameters(args): Parameters<EditIssueArgs>,
+    ) -> Result<Json<Edited>, String> {
+        let made = self
+            .state
+            .edit_issue(&args.issue, &args.edits)
+            .await
+            .map_err(message)?;
+        Ok(Json(made))
     }
 
     #[tool(

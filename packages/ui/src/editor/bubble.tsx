@@ -1,5 +1,5 @@
 import { NodeSelection } from "@tiptap/pm/state";
-import { type Editor, useEditorState } from "@tiptap/react";
+import { type Editor, posToDOMRect, useEditorState } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
 import { cx } from "class-variance-authority";
 import {
@@ -12,16 +12,20 @@ import {
 	Link,
 	type LucideIcon,
 	Strikethrough,
+	TextQuote,
 } from "lucide-react";
 import { useState } from "react";
 
+import { sourceOf, useQuoting } from "@/agent/quote";
+
 // The toolbar over selected text, Notion-style: bold, italic, strike, code and link, then the
-// headings, each lit while the selection has it, a press toggling it. Link opens a field for
-// the address in its place (Enter sets it, an empty one takes it off, Escape goes back).
+// headings, each lit while the selection has it, a press toggling it, then in the window, Quote
+// to the agent. Link opens a field for the address in its place (Enter sets it, an empty one
+// takes it off, Escape goes back).
 //
-//   ┌──────────────────────────────────────┐
-//   │ B  I  S  <>  🔗 │ H1  H2  H3         │
-//   └──────────────────────────────────────┘
+//   ┌───────────────────────────────────────────┐
+//   │ B  I  S  <>  🔗 │ H1  H2  H3 │ ❝          │
+//   └───────────────────────────────────────────┘
 //      the selected words
 //
 // Not over a block selected whole (an image), nor in a code block, where none of it applies.
@@ -31,7 +35,22 @@ export function Bubble({ editor }: { editor: Editor }) {
 	return (
 		<BubbleMenu
 			editor={editor}
-			options={{ placement: "top", offset: 8, strategy: "fixed", onHide: () => setLinking(false) }}
+			getReferencedVirtualElement={() => ({
+				getBoundingClientRect: () => selectionBox(editor),
+				// Floating UI places by the anchor's line boxes too (Tiptap's own anchor gives both).
+				getClientRects: () => [selectionBox(editor)],
+			})}
+			// Placed as the element is positioned, `absolute` in the editor's box (Tiptap's React
+			// menu makes it so): with `fixed`, Floating UI measured against the editor's box and
+			// Tiptap applied it to the window's, the toolbar off by the editor's place in the
+			// window, over the sidebar (measured in WebKit). It moves with the text as the screen
+			// scrolls.
+			options={{
+				placement: "top",
+				offset: 8,
+				strategy: "absolute",
+				onHide: () => setLinking(false),
+			}}
 			shouldShow={({ editor: shown, state, element, view }) => {
 				const { selection } = state;
 				if (!shown.isEditable || selection.empty) return false;
@@ -43,6 +62,21 @@ export function Bubble({ editor }: { editor: Editor }) {
 			<Bar editor={editor} linking={linking} onLinking={setLinking} />
 		</BubbleMenu>
 	);
+}
+
+// What the toolbar stands over: the selection's box as the browser draws it. Tiptap's own (from
+// the selection's two ends) has no width when the selection runs on to the start of the next
+// block, a line triple-clicked into the next list item (measured in WebKit: 0 wide at the
+// line's left edge, where the browser's is 416 wide), which left the toolbar at the editor's
+// left edge, over the sidebar. Tiptap's is kept for a selection the browser gives no box.
+function selectionBox(editor: Editor): DOMRect {
+	const selection = editor.view.dom.ownerDocument.getSelection();
+	if (selection !== null && selection.rangeCount > 0) {
+		const box = selection.getRangeAt(0).getBoundingClientRect();
+		if (box.width > 0 && box.height > 0) return box;
+	}
+	const { from, to } = editor.state.selection;
+	return posToDOMRect(editor.view, from, to);
 }
 
 function Bar({
@@ -117,7 +151,30 @@ function Marks({ editor, onLink }: { editor: Editor; onLink: () => void }) {
 				on={marks.h3}
 				onPress={() => chain().toggleHeading({ level: 3 }).run()}
 			/>
+			<QuoteTool editor={editor} />
 		</div>
+	);
+}
+
+// Quote to the agent, after a hairline: the selected text, its blocks on lines of their own,
+// with where the editor is (agent/quote.ts), as the window's floating bar quotes text. Only
+// where the window quotes (`useQuoting`). Where the editor is, is read as it is pressed: on the
+// toolbar's first render the editor isn't in the page yet, so it has no place to read.
+function QuoteTool({ editor }: { editor: Editor }) {
+	const quote = useQuoting();
+	if (quote === null) return null;
+	const send = () => {
+		const source = sourceOf(editor.view.dom);
+		const { from, to } = editor.state.selection;
+		const text = editor.state.doc.textBetween(from, to, "\n");
+		if (source === null || text.trim() === "") return;
+		quote({ text, source });
+	};
+	return (
+		<>
+			<span aria-hidden="true" className="mx-1 h-5 w-px bg-hairline" />
+			<Tool label="Quote to the agent" icon={TextQuote} on={false} onPress={send} />
+		</>
 	);
 }
 
