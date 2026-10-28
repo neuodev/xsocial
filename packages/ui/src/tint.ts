@@ -24,12 +24,28 @@ export function tintOf(key: string): (typeof TINTS)[number] {
 	return tint;
 }
 
+// The same colours as hex, styles.css's `--color-avatar-1` to `-8` written again (tint.test.ts
+// holds them in step): Tiptap's carets take a member's colour only as `#rrggbb`, and draw any
+// other (a `var(…)`) transparent, their caret and selection unseen.
+export const TINT_HEXES = [
+	"#5e6ad2",
+	"#26a69a",
+	"#e07b39",
+	"#d4508b",
+	"#8e5bd8",
+	"#3b8fd6",
+	"#4c9f5a",
+	"#d2584a",
+] as const;
+
 // The same colour as a CSS value, for what draws in it rather than on a disc: a member's
-// cursor in a shared editor (editor/field.tsx), the same as their avatar's.
+// caret and selection in a shared editor (editor/shared.ts), the same as their avatar's.
 //
-//   "ab" → 5 → "var(--color-avatar-6)"
+//   "ab" → 5 → "#3b8fd6" (avatar-6)
 export function tintColorOf(key: string): string {
-	return `var(--color-avatar-${placeOf(key) + 1})`;
+	const hex = TINT_HEXES.at(placeOf(key));
+	if (hex === undefined) return "#5e6ad2";
+	return hex;
 }
 
 // Which of the eight `key` gets, 0 to 7: its characters summed, each weighted by its place,
