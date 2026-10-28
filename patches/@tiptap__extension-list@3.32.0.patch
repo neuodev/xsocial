@@ -1,0 +1,91 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 190463931f3e8a338538b67b534e829886f9e10b..22044c282f7952f0a88bc209ea7e083c45f6cc69 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -840,7 +840,7 @@ function collectOrderedListItems(lines) {
+ 				nextLineIndex += 1;
+ 			} else if (nextLine.match(INDENTED_LINE_REGEX)) {
+ 				const leadingWhitespace = nextLine.length - nextLine.trimStart().length;
+-				const contentIndent = indentLevel + marker.length + 1;
++				const contentIndent = indentLevel + marker.length + _separator.length + 1;
+ 				itemLines.push(nextLine);
+ 				itemContentLines.push(nextLine.slice(Math.min(leadingWhitespace, contentIndent)));
+ 				nextLineIndex += 1;
+diff --git a/dist/index.js b/dist/index.js
+index ea0c6259bde7a1405a211675166802babf2f871f..9e74f72844a627b4e69b38b0dedd75c0f90480c1 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -828,7 +828,7 @@ function collectOrderedListItems(lines) {
+ 				nextLineIndex += 1;
+ 			} else if (nextLine.match(INDENTED_LINE_REGEX)) {
+ 				const leadingWhitespace = nextLine.length - nextLine.trimStart().length;
+-				const contentIndent = indentLevel + marker.length + 1;
++				const contentIndent = indentLevel + marker.length + _separator.length + 1;
+ 				itemLines.push(nextLine);
+ 				itemContentLines.push(nextLine.slice(Math.min(leadingWhitespace, contentIndent)));
+ 				nextLineIndex += 1;
+diff --git a/dist/kit/index.cjs b/dist/kit/index.cjs
+index 0bf4fec69fc2b095f86423b8387092abcae88772..55fb57481e1da23abc29bd41935f76345059d13e 100644
+--- a/dist/kit/index.cjs
++++ b/dist/kit/index.cjs
+@@ -782,7 +782,7 @@ function collectOrderedListItems(lines) {
+ 				nextLineIndex += 1;
+ 			} else if (nextLine.match(INDENTED_LINE_REGEX)) {
+ 				const leadingWhitespace = nextLine.length - nextLine.trimStart().length;
+-				const contentIndent = indentLevel + marker.length + 1;
++				const contentIndent = indentLevel + marker.length + _separator.length + 1;
+ 				itemLines.push(nextLine);
+ 				itemContentLines.push(nextLine.slice(Math.min(leadingWhitespace, contentIndent)));
+ 				nextLineIndex += 1;
+diff --git a/dist/kit/index.js b/dist/kit/index.js
+index d6a09b93b4144b53ce67fc37ad69355939e4ce22..a788c26c9618380c16e9930a0d2627c58968e139 100644
+--- a/dist/kit/index.js
++++ b/dist/kit/index.js
+@@ -781,7 +781,7 @@ function collectOrderedListItems(lines) {
+ 				nextLineIndex += 1;
+ 			} else if (nextLine.match(INDENTED_LINE_REGEX)) {
+ 				const leadingWhitespace = nextLine.length - nextLine.trimStart().length;
+-				const contentIndent = indentLevel + marker.length + 1;
++				const contentIndent = indentLevel + marker.length + _separator.length + 1;
+ 				itemLines.push(nextLine);
+ 				itemContentLines.push(nextLine.slice(Math.min(leadingWhitespace, contentIndent)));
+ 				nextLineIndex += 1;
+diff --git a/dist/ordered-list/index.cjs b/dist/ordered-list/index.cjs
+index c24ddec9cc77b4cb72e5be36fa6f0b0edeefb50f..d58dd020b03b68e861f3e69229e9122c38138257 100644
+--- a/dist/ordered-list/index.cjs
++++ b/dist/ordered-list/index.cjs
+@@ -276,7 +276,7 @@ function collectOrderedListItems(lines) {
+ 				nextLineIndex += 1;
+ 			} else if (nextLine.match(INDENTED_LINE_REGEX)) {
+ 				const leadingWhitespace = nextLine.length - nextLine.trimStart().length;
+-				const contentIndent = indentLevel + marker.length + 1;
++				const contentIndent = indentLevel + marker.length + _separator.length + 1;
+ 				itemLines.push(nextLine);
+ 				itemContentLines.push(nextLine.slice(Math.min(leadingWhitespace, contentIndent)));
+ 				nextLineIndex += 1;
+diff --git a/dist/ordered-list/index.js b/dist/ordered-list/index.js
+index ecc0efa7e872661d5d6e7b4c0c20475e99e1d611..361a04647f27f282aded706a28ab13ee247d611e 100644
+--- a/dist/ordered-list/index.js
++++ b/dist/ordered-list/index.js
+@@ -275,7 +275,7 @@ function collectOrderedListItems(lines) {
+ 				nextLineIndex += 1;
+ 			} else if (nextLine.match(INDENTED_LINE_REGEX)) {
+ 				const leadingWhitespace = nextLine.length - nextLine.trimStart().length;
+-				const contentIndent = indentLevel + marker.length + 1;
++				const contentIndent = indentLevel + marker.length + _separator.length + 1;
+ 				itemLines.push(nextLine);
+ 				itemContentLines.push(nextLine.slice(Math.min(leadingWhitespace, contentIndent)));
+ 				nextLineIndex += 1;
+diff --git a/src/ordered-list/utils.ts b/src/ordered-list/utils.ts
+index d0a3b84aa4c0ccb7bae75384aef5897fae102c70..b3f46ea6dcbeb19a7d497103d507a234192d5d38 100644
+--- a/src/ordered-list/utils.ts
++++ b/src/ordered-list/utils.ts
+@@ -171,7 +171,7 @@ export function collectOrderedListItems(lines: string[]): [OrderedListItem[], nu
+         // Strip the indentation only up to the whitespace that is actually present,
+         // so an under-indented line (e.g. a single leading space) keeps its first character.
+         const leadingWhitespace = nextLine.length - nextLine.trimStart().length
+-        const contentIndent = indentLevel + marker.length + 1
++        const contentIndent = indentLevel + marker.length + _separator.length + 1
+         itemLines.push(nextLine)
+         itemContentLines.push(nextLine.slice(Math.min(leadingWhitespace, contentIndent)))
+         nextLineIndex += 1
