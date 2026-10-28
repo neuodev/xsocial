@@ -41,8 +41,10 @@ export function sharedOf(live: Live | null, field: string): Shared | undefined {
 }
 
 // Keeps `text` among `part`'s latest saves, the oldest dropped past `KEPT_SAVES`: noted as the
-// room's own before it goes.
+// room's own before it goes. Not once the room closed: the save waiting as its page went goes
+// out after the room is gone (its copy destroyed), with no one left to tell.
 export function keepSave(room: Room, part: string, text: string) {
+	if (room.doc.isDestroyed) return;
 	const saves = room.doc.getArray<string>(`${SAVES}:${part}`);
 	saves.push([text]);
 	if (saves.length > KEPT_SAVES) saves.delete(0, saves.length - KEPT_SAVES);

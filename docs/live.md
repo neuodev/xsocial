@@ -17,7 +17,8 @@ its org's Durable Object.
 | `packages/ui/src/live/room.ts`, `turns.ts` | `Room`: an item's shared copy, a Yjs document and awareness, over a `Wire`; a window's rooms taking turns on its one socket |
 | `packages/ui/src/editor/shared.ts` | an editor bound to a part of a room's copy (`shared`), the others' carets drawn: a field's (`field.tsx`, `fillShared`) or a page's (`editor.tsx`, `fillPage`) |
 | `desktop/src/live/wire.ts`, `hooks/room.ts` | the window's `Wire` (through the app), and `useRoom` |
-| `desktop/src/live/item.ts`, `page.ts` | an item's room with who writes, its saves and outside edits; a page of text written live |
+| `desktop/src/live/item.ts`, `text.ts`, `fresh.ts` | an item's room with who writes, its saves and outside edits; its texts written live; its attributes, the freshest answer |
+| `desktop/src/components/common/line.tsx` | a title, a name or a summary written live |
 | `desktop/src/components/content/drafts/live.ts` | the drafts composer, written live |
 
 ## The protocol
@@ -77,18 +78,29 @@ keeper puts it in the copy, for everyone. Each window notes what it sends before
 taken for one. A page's markdown is compared as a page writes it (`pageMarkdown`: "* a" is
 "- a"), so a text saved as written elsewhere isn't taken for an edit.
 
+An item's attributes (an issue's status, labels, project; an idea's tags and group; a project's
+lead and dates) are shared as the server answers them (`desktop/src/live/fresh.ts`): each save
+answers the whole item, stamped by the server's clock (`updatedAt`), which its window puts in the
+copy (`item`); every window shows whichever is newer, that or what it loaded. A change shows for
+all as its save comes back; an outside edit, read again later, is newer and wins on its own; the
+server answers the later of two saves with both. The copy holds the item as answered (its labels
+and project spelled out, which a window couldn't make from a change), read back by its schema.
+
 ## What is live
 
 | Item | Parts | Since |
 | --- | --- | --- |
 | a draft (`publication`) | its text, its first comment (`post` fields), its channels (a set) | a saved draft, opened |
-| an idea, an issue, a project, a ref | its page of text (`page`: the idea's text, the description, the ref's note) | opened |
+| an issue, a project | its title or name (and a project's summary: `line` fields), its description (`page`), its attributes (`item`) | opened |
+| an idea | its text (`page`), its tags and group (`item`) | opened |
+| a ref | its note (`page`) | opened |
 
-A new draft is written alone, and shared from the next time it is opened: Tiptap binds a copy as
-it makes an editor, and making it again as the first save lands would move the caret. Next
-(core's `live::Kind`, each by its screen): these items' attributes (an issue's status, its
-refs) in their copy, the org's strategy and each member's, skills, leads' notes and proposals.
-Comments and the agent's chat are written alone.
+One room holds every part of its item (`useLive`, then `useLiveText` per text and `useFresh`):
+a page opens one, never one per part, as a window's socket has one item at a time. A new draft
+is written alone, and shared from the next time it is opened: Tiptap binds a copy as it makes an
+editor, and making it again as the first save lands would move the caret. Next (core's
+`live::Kind`, each by its screen): a ref's tags, the org's strategy and each member's, skills,
+leads' notes and proposals. Comments and the agent's chat are written alone.
 
 ## Testing it alone
 

@@ -17,7 +17,8 @@ import { fromOf, hostOf, titleOf } from "@/components/content/refs/row";
 import { TagLabel, TagMenu } from "@/components/content/tags";
 import { useAutosave } from "@/hooks/autosave";
 import { useFrame } from "@/hooks/frame";
-import { useLivePage } from "@/live/page";
+import { useLive } from "@/live/item";
+import { fillText, PAGE, useLiveText } from "@/live/text";
 
 // A ref opened in its side peek: in its bar, its tags, "Draft a post" (drawn
 // from it, in the composer), Open and Remove (and a file's Preview and Download); below, all of
@@ -79,9 +80,12 @@ export function RefPeek({
 // The ref's note, written freely under it, as an idea is (headings, lists, bold, links), and
 // saved a moment after each pause and when the peek closes; clearing it takes it off. It fills
 // the rest of the peek, so a click under the ref starts writing. It is written live by everyone
-// with the ref open (live/page.ts).
+// with the ref open (live/text.ts).
 function Note({ saved }: { saved: Ref }) {
-	const page = useLivePage({ kind: "ref", id: saved.id }, textOf(saved.note));
+	const live = useLive({ kind: "ref", id: saved.id }, (doc) => {
+		fillText(doc, PAGE, "page", textOf(saved.note));
+	});
+	const page = useLiveText(live, { part: PAGE, format: "page", saved: textOf(saved.note) });
 	const write = useAutosave((note: string) => {
 		page.saving(note);
 		return api.setRefNote({ id: saved.id, note: noteOf(note) });

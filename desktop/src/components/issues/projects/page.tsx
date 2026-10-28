@@ -1,16 +1,16 @@
-import {
-	Button,
-	Chip,
-	Editable,
-	IconButton,
-	MarkdownEditor,
-	quoteSource,
-	Skeleton,
-} from "@xsocial/ui";
+import { Button, Chip, IconButton, MarkdownEditor, quoteSource, Skeleton } from "@xsocial/ui";
 import { ArrowRight, Box, Plus, Trash2 } from "lucide-react";
 import { z } from "zod";
 
-import { api, attempt, type IssueStatus, type Project, type ProjectChange } from "@/api";
+import {
+	api,
+	attempt,
+	type IssueStatus,
+	type Project,
+	type ProjectChange,
+	ProjectSchema,
+} from "@/api";
+import { LiveLine } from "@/components/common/line";
 import { Unavailable } from "@/components/common/unavailable";
 import { library } from "@/components/content/library";
 import { BarActions } from "@/components/frame";
@@ -33,7 +33,9 @@ import { useAutosave } from "@/hooks/autosave";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useDetail } from "@/hooks/frame";
 import { useRemembered } from "@/hooks/remembered";
-import { useLivePage } from "@/live/page";
+import { useFresh } from "@/live/fresh";
+import { useLive } from "@/live/item";
+import { fillText, type LiveText, PAGE, SUMMARY, TITLE, useLiveText } from "@/live/text";
 
 // A project's page, Linear's: two tabs under the bar, Overview and Issues (the last one opened
 // remembered), beside its sidebar's cards (sidebar.tsx): its properties, each named beside its
@@ -192,39 +194,58 @@ function Body({
 	if (project.state === "loading") return <Loading />;
 	if (project.state === "failed") return <Unavailable what="this project" />;
 	return (
-		<div className="flex min-h-0 flex-1">
-			<div className="min-w-0 flex-1 overflow-y-auto">
-				<Shown
-					project={project.data}
-					tab={tab}
-					team={team}
-					today={today}
-					onOpenIssue={onOpenIssue}
-					onNewIssue={onNewIssue}
-				/>
-			</div>
-			<ProjectSidebar project={project.data} team={team} today={today} />
-		</div>
+		<Opened
+			loaded={project.data}
+			tab={tab}
+			team={team}
+			today={today}
+			onOpenIssue={onOpenIssue}
+			onNewIssue={onNewIssue}
+		/>
 	);
 }
 
-// The open tab: the overview, or the project's issues.
-function Shown({
-	project,
-	tab,
-	team,
-	today,
-	onOpenIssue,
-	onNewIssue,
+// The loaded project's two columns, written live (`useLiveProject`).
+function Opened({
+	loaded,
+	...shown
 }: {
-	project: Project;
+	loaded: Project;
 	tab: Tab;
 	team: Team;
 	today: Date;
 	onOpenIssue: (id: string) => void;
 	onNewIssue: (status: IssueStatus | null) => void;
 }) {
-	if (tab === "overview") return <Overview project={project} />;
+	const written = useLiveProject(loaded);
+	return (
+		<div className="flex min-h-0 flex-1">
+			<div className="min-w-0 flex-1 overflow-y-auto">
+				<Shown written={written} {...shown} />
+			</div>
+			<ProjectSidebar written={written} team={shown.team} today={shown.today} />
+		</div>
+	);
+}
+
+// The open tab: the overview, or the project's issues.
+function Shown({
+	written,
+	tab,
+	team,
+	today,
+	onOpenIssue,
+	onNewIssue,
+}: {
+	written: LiveProject;
+	tab: Tab;
+	team: Team;
+	today: Date;
+	onOpenIssue: (id: string) => void;
+	onNewIssue: (status: IssueStatus | null) => void;
+}) {
+	const { project } = written;
+	if (tab === "overview") return <Overview written={written} />;
 	return (
 		<IssueList
 			filter={projectOf(project.id)}
@@ -238,10 +259,50 @@ function Shown({
 	);
 }
 
-// The overview, a reading column: the project's mark, its name and summary, then its description.
-function Overview({ project }: { project: Project }) {
-	const save = (change: ProjectChange) =>
-		attempt(() => api.updateProject({ id: project.id, change }));
+// A project written live by everyone with it open (live/): its name, summary and description
+// shared as they are typed, and each save's answer shared, so a property set in one window shows
+// in all as it is saved (live/fresh.ts). `project` is the freshest, to show; `send` saves a
+// change, its answer shared (failing as the route does); `save` the same, a failure a toast.
+type LiveProject = {
+	project: Project;
+	send: (change: ProjectChange) => Promise<void>;
+	save: (change: ProjectChange) => void;
+	name: LiveText;
+	summary: LiveText;
+	description: LiveText;
+};
+
+// The project `loaded` written live: one room for all of it, which its page's parts share.
+function useLiveProject(loaded: Project): LiveProject {
+	const live = useLive({ kind: "project", id: loaded.id }, (doc) => {
+		fillText(doc, TITLE, "line", loaded.name);
+		fillText(doc, SUMMARY, "line", summaryOf(loaded.summary));
+		fillText(doc, PAGE, "page", descriptionOf(loaded.description));
+	});
+	const [project, answered] = useFresh(live, loaded, ProjectSchema);
+	const name = useLiveText(live, { part: TITLE, format: "line", saved: project.name });
+	const summary = useLiveText(live, {
+		part: SUMMARY,
+		format: "line",
+		saved: summaryOf(project.summary),
+	});
+	const description = useLiveText(live, {
+		part: PAGE,
+		format: "page",
+		saved: descriptionOf(project.description),
+	});
+	const send = async (change: ProjectChange) =>
+		answered(await api.updateProject({ id: project.id, change }));
+	const save = (change: ProjectChange) => {
+		attempt(() => send(change));
+	};
+	return { project, send, save, name, summary, description };
+}
+
+// The overview, a reading column: the project's mark, its name and summary, then its
+// description. A summary emptied is taken off; a name can't be.
+function Overview({ written }: { written: LiveProject }) {
+	const { project, send } = written;
 	return (
 		<article
 			className="mx-auto flex max-w-3xl flex-col gap-6 px-10 pt-8 pb-16"
@@ -252,26 +313,30 @@ function Overview({ project }: { project: Project }) {
 					<Box aria-hidden="true" className="size-4 text-body" />
 				</span>
 				<div className="flex flex-col gap-1">
-					<Editable
+					<LiveLine
+						id={project.id}
+						text={written.name}
 						value={project.name}
 						label="The project's name"
-						format="line"
-						save={(name) => save({ name })}
+						required
+						save={(name) => send({ name })}
 						className="text-heading-md text-ink"
 					/>
-					<Editable
+					<LiveLine
+						id={project.id}
+						text={written.summary}
 						value={summaryOf(project.summary)}
 						label="The project's summary"
 						placeholder="Add a short summary…"
-						format="line"
-						save={(summary) => save({ summary })}
+						required={false}
+						save={(summary) => send({ summary: summary.trim() === "" ? null : summary })}
 						className="text-body-md text-mute"
 					/>
 				</div>
 			</header>
 			<section aria-label="Description" className="flex flex-col gap-2">
 				<h2 className="text-label-sm text-mute">Description</h2>
-				<Description project={project} />
+				<Description written={written} />
 			</section>
 		</article>
 	);
@@ -284,20 +349,19 @@ function summaryOf(summary: string | null): string {
 }
 
 // Its description, saved a moment after each pause; emptied, it is taken off. It is written
-// live by everyone with the project open (live/page.ts).
-function Description({ project }: { project: Project }) {
-	const page = useLivePage({ kind: "project", id: project.id }, descriptionOf(project.description));
+// live by everyone with the project open (live/text.ts).
+function Description({ written }: { written: LiveProject }) {
+	const { project, send, description: text } = written;
 	const save = useAutosave(async (description: string) => {
-		const written = description.trim() === "" ? null : description;
-		page.saving(description);
-		await api.updateProject({ id: project.id, change: { description: written } });
+		text.saving(description);
+		await send({ description: description.trim() === "" ? null : description });
 	}, project.id);
 	return (
 		<MarkdownEditor
 			value={descriptionOf(project.description)}
-			shared={page.shared}
+			shared={text.shared}
 			onChange={(description) => {
-				page.wrote(description);
+				text.wrote(description);
 				save(description);
 			}}
 			label="The project's description"
@@ -314,9 +378,16 @@ function descriptionOf(description: string | null): string {
 }
 
 // The sidebar's cards: the project's properties, then who made it and when.
-function ProjectSidebar({ project, team, today }: { project: Project; team: Team; today: Date }) {
-	const save = (change: ProjectChange) =>
-		attempt(() => api.updateProject({ id: project.id, change }));
+function ProjectSidebar({
+	written,
+	team,
+	today,
+}: {
+	written: LiveProject;
+	team: Team;
+	today: Date;
+}) {
+	const { project, save } = written;
 	return (
 		<Sidebar label="The project's properties">
 			<Card title="Properties">
