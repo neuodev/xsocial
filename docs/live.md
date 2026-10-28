@@ -96,6 +96,7 @@ and project spelled out, which a window couldn't make from a change), read back 
 | an idea | its text (`page`), its tags and group (`item`) | opened |
 | a ref | its note (`page`), its tags (`item`) | opened |
 | the org's strategy, a member's | the whole of it, as a tree (`strategy`) | opened by an admin; by the member |
+| a skill | its SKILL.md (`plain`) | a saved skill, opened |
 
 One room holds every part of its item (`useLive`, then `useLiveText` per text and `useFresh`):
 a page opens one, never one per part, as a window's socket has one item at a time. A new draft
@@ -110,9 +111,11 @@ while typed in (`TextEditor`'s `follows`: the span that changed, as one step the
 through); they draw no other member's caret. Each window saves the draft as it edits; the keeper
 takes an outside edit (the agent's) in as what changed from the room's last save.
 
-Next (core's `live::Kind`): skills, leads' notes. A proposal's comment is composed in one window
-until it is scheduled, with nothing saved to share. Comments and the agent's chat are written
-alone.
+A skill's SKILL.md, opened (a saved skill), is one Yjs text (`desktop/src/live/plain.ts`), its
+textarea's caret moved through another's edit; Save saves it as everyone sees it. A new skill is
+written alone. Leads' notes are lines saved on Enter, shown to all as saved; a proposal's
+comment is composed in one window until scheduled, with nothing saved to share. Comments and
+the agent's chat are written alone.
 
 ## Testing it alone
 

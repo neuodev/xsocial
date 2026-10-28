@@ -64,7 +64,7 @@ export { IMPORTANCE_NAMES, type Importance, ImportanceBars, Labels } from "@/lab
 export { useLatest } from "@/latest";
 export { LinkedinIcon } from "@/linkedin";
 export { type Fill, Room, type Wire } from "@/live/room";
-export { fillTree, treeOf, writeTree } from "@/live/tree";
+export { changeOf, fillTree, treeOf, writeTree } from "@/live/tree";
 export { takingTurns } from "@/live/turns";
 export { GhostMark, Logo, Mark } from "@/logo";
 export { Markdown } from "@/markdown";
