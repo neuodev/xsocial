@@ -177,7 +177,7 @@ function caretBox(view: EditorView): Box | null {
 	return { left: coords.left, top: coords.top, height: coords.bottom - coords.top };
 }
 
-// A letter measured: its box, its edges, and whether it reads right to left.
+// A letter measured: its box, its edges, and whether it reads right to left (`readsRtl`).
 export type Letter = { box: Box; right: number; rtl: boolean };
 
 // Where the caret stands by `letter`: after it (its trailing edge) or before it (its leading),
@@ -199,6 +199,42 @@ export function edgeOf(letter: Letter, edge: "leading" | "trailing"): number {
 const RIGHT_TO_LEFT =
 	/[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u;
 
+// What has a direction of its own: a letter (Arabic's right to left, the others left to right)
+// or a digit (left to right). A space or a mark of punctuation has none.
+const STRONG = /[\p{L}\p{N}]/u;
+
+// Whether the character at `offset` of `text` reads right to left, as the browser lays it out
+// (Unicode's bidi rules, simplified): a letter by its script; a space or a mark by the letters
+// round it when they agree (the space between two English words in an Arabic line reads left to
+// right), else by its line, `lineRtl` (a space at an Arabic line's end stands at its left, past
+// the last letter, so the caret after it goes further left, as the space is typed).
+//
+// | text            | offset        | line | reads         |
+// | --------------- | ------------- | ---- | ------------- |
+// | "عليكم "        | 5, the space  | rtl  | right to left |
+// | "Hello "        | 5, the space  | ltr  | left to right |
+// | "قال Hello you" | 9, the space  | rtl  | left to right |
+// | "قال Hello"     | 3, the space  | rtl  | right to left |
+// | "عليكم"         | 4, م          | ltr  | right to left |
+export function readsRtl(text: string, offset: number, lineRtl: boolean): boolean {
+	const own = text.charAt(offset);
+	if (STRONG.test(own)) return RIGHT_TO_LEFT.test(own);
+	const before = strongNear(text, offset, -1);
+	const after = strongNear(text, offset, 1);
+	if (before !== null && before === after) return before;
+	return lineRtl;
+}
+
+// Whether the nearest character with a direction from `offset` on, going `step` (−1 back, 1 on),
+// reads right to left; null for none before the text's end.
+function strongNear(text: string, offset: number, step: -1 | 1): boolean | null {
+	for (let at = offset + step; at >= 0 && at < text.length; at += step) {
+		const character = text.charAt(at);
+		if (STRONG.test(character)) return RIGHT_TO_LEFT.test(character);
+	}
+	return null;
+}
+
 // The letter of the text node `node` at `offset`, measured; null for one that isn't there (an
 // offset past either end, an element rather than text) or has no box.
 function letterBox(view: EditorView, node: Node, offset: number): Letter | null {
@@ -208,11 +244,13 @@ function letterBox(view: EditorView, node: Node, offset: number): Letter | null 
 	range.setEnd(node, offset + 1);
 	const box = range.getClientRects().item(0);
 	if (box === null || box.height === 0) return null;
-	const letter = node.data.charAt(offset);
+	// The line's direction as the browser resolved it (each block is `dir="auto"`), for a space.
+	const line = node.parentElement;
+	const lineRtl = line !== null && getComputedStyle(line).direction === "rtl";
 	return {
 		box: { left: box.left, top: box.top, height: box.height },
 		right: box.right,
-		rtl: RIGHT_TO_LEFT.test(letter),
+		rtl: readsRtl(node.data, offset, lineRtl),
 	};
 }
 

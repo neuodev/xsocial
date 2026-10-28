@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { barOf, edgeOf } from "@/editor/caret";
+import { barOf, edgeOf, readsRtl } from "@/editor/caret";
 
 describe("edgeOf", () => {
 	// Measured in WebKit: the last letter of "السلام عليكم", and of "Hello".
@@ -15,6 +15,31 @@ describe("edgeOf", () => {
 	it("stands before an Arabic letter on its right, before an English one on its left", () => {
 		expect(edgeOf(meem, "leading")).toBe(455);
 		expect(edgeOf(o, "leading")).toBe(77);
+	});
+});
+
+describe("readsRtl", () => {
+	it("reads a space at an Arabic line's end right to left, an English line's left to right", () => {
+		expect(readsRtl("عليكم ", 5, true)).toBe(true);
+		expect(readsRtl("Hello ", 5, false)).toBe(false);
+	});
+
+	it("reads a space between two English words in an Arabic line left to right", () => {
+		expect(readsRtl("قال Hello you", 9, true)).toBe(false);
+	});
+
+	it("reads a space between scripts as its line does", () => {
+		expect(readsRtl("قال Hello", 3, true)).toBe(true);
+		expect(readsRtl("Hi عليكم", 2, false)).toBe(false);
+	});
+
+	it("reads a letter by its own script, whatever the line", () => {
+		expect(readsRtl("عليكم", 4, false)).toBe(true);
+		expect(readsRtl("Hello", 4, true)).toBe(false);
+	});
+
+	it("reads punctuation after Arabic, at the line's end, right to left", () => {
+		expect(readsRtl("عليكم.", 5, true)).toBe(true);
 	});
 });
 
