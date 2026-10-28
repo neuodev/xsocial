@@ -1,6 +1,22 @@
 import { describe, expect, it } from "vitest";
 
-import { barOf } from "@/editor/caret";
+import { barOf, edgeOf } from "@/editor/caret";
+
+describe("edgeOf", () => {
+	// Measured in WebKit: the last letter of "السلام عليكم", and of "Hello".
+	const meem = { box: { left: 440, top: 41, height: 23 }, right: 455, rtl: true };
+	const o = { box: { left: 77, top: 65, height: 23 }, right: 84, rtl: false };
+
+	it("stands after an Arabic letter on its left, after an English one on its right", () => {
+		expect(edgeOf(meem, "trailing")).toBe(440);
+		expect(edgeOf(o, "trailing")).toBe(84);
+	});
+
+	it("stands before an Arabic letter on its right, before an English one on its left", () => {
+		expect(edgeOf(meem, "leading")).toBe(455);
+		expect(edgeOf(o, "leading")).toBe(77);
+	});
+});
 
 // A holder at (100, 200), 600px wide, as `barOf` takes it.
 const holder = { left: 100, top: 200, width: 600 };

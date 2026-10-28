@@ -152,21 +152,78 @@ function placeOf(view: EditorView): Bar | null {
 	});
 }
 
+// A box on the screen, as the caret is measured.
+type Box = { left: number; top: number; height: number };
+
 // Where the browser would draw its caret, on the screen: the selection's head, measured as a
-// collapsed range there (its own idea of the place, Arabic and English mixed included); where
-// the editor puts it, when the range has no box (an empty line).
-function caretBox(view: EditorView): { left: number; top: number; height: number } | null {
+// collapsed range there (its own idea of the place, Arabic and English mixed included). WebKit
+// gives no box for that range at the end of a right-to-left line (measured: none at "السلام
+// عليكم|", one at "Hello|"), so then the caret is put by the letter before it, at its trailing
+// edge, or the letter after it, at its leading edge (`edgeOf`); by the editor (an empty line)
+// when there is no letter on either side.
+function caretBox(view: EditorView): Box | null {
 	const selection = view.dom.ownerDocument.getSelection();
 	const focus = selection?.focusNode;
 	if (selection !== null && focus != null && view.dom.contains(focus)) {
-		const range = view.dom.ownerDocument.createRange();
-		range.setStart(focus, selection.focusOffset);
-		range.collapse(true);
-		const box = range.getClientRects().item(0);
-		if (box !== null && box.height > 0) return { left: box.left, top: box.top, height: box.height };
+		const offset = selection.focusOffset;
+		const at = boxOf(view, focus, offset, offset);
+		if (at !== null) return at;
+		const before = letterBox(view, focus, offset - 1);
+		if (before !== null) return { ...before.box, left: edgeOf(before, "trailing") };
+		const after = letterBox(view, focus, offset);
+		if (after !== null) return { ...after.box, left: edgeOf(after, "leading") };
 	}
 	const coords = view.coordsAtPos(view.state.selection.head);
 	return { left: coords.left, top: coords.top, height: coords.bottom - coords.top };
+}
+
+// A letter measured: its box, its edges, and whether it reads right to left.
+export type Letter = { box: Box; right: number; rtl: boolean };
+
+// Where the caret stands by `letter`: after it (its trailing edge) or before it (its leading),
+// as its own script reads, an Arabic letter from the right.
+//
+// | letter (left–right) | reads         | edge     | x   |
+// | ------------------- | ------------- | -------- | --- |
+// | م 440–455           | right to left | trailing | 440 |
+// | o 77–84             | left to right | trailing | 84  |
+// | ا 520–527           | right to left | leading  | 527 |
+export function edgeOf(letter: Letter, edge: "leading" | "trailing"): number {
+	const trailing = edge === "trailing";
+	if (letter.rtl === trailing) return letter.box.left;
+	return letter.right;
+}
+
+// The letters that read right to left: Arabic, Hebrew and their kin, as `directionOf` reads a
+// line's (markdown.tsx).
+const RIGHT_TO_LEFT =
+	/[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u;
+
+// The letter of the text node `node` at `offset`, measured; null for one that isn't there (an
+// offset past either end, an element rather than text) or has no box.
+function letterBox(view: EditorView, node: Node, offset: number): Letter | null {
+	if (!(node instanceof Text) || offset < 0 || offset >= node.length) return null;
+	const range = view.dom.ownerDocument.createRange();
+	range.setStart(node, offset);
+	range.setEnd(node, offset + 1);
+	const box = range.getClientRects().item(0);
+	if (box === null || box.height === 0) return null;
+	const letter = node.data.charAt(offset);
+	return {
+		box: { left: box.left, top: box.top, height: box.height },
+		right: box.right,
+		rtl: RIGHT_TO_LEFT.test(letter),
+	};
+}
+
+// The box of the range from `start` to `end` in `node`; null for one the browser gives none.
+function boxOf(view: EditorView, node: Node, start: number, end: number): Box | null {
+	const range = view.dom.ownerDocument.createRange();
+	range.setStart(node, start);
+	range.setEnd(node, end);
+	const box = range.getClientRects().item(0);
+	if (box === null || box.height === 0) return null;
+	return { left: box.left, top: box.top, height: box.height };
 }
 
 // The height of the line the caret is on, by its block's style; null for a `normal` one, which
