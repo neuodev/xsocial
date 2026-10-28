@@ -1,7 +1,7 @@
 import { TextQuote } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { type Quote, sourceOf } from "@/agent/quote";
+import { type Quote, quoteWith, sourceOf } from "@/agent/quote";
 import { isMac, isShortcut, keysOf } from "@/agent/shortcut";
 import { IconButton } from "@/button";
 import { useLatest } from "@/latest";
@@ -17,12 +17,16 @@ import { useLatest } from "@/latest";
 //   Clef takes at most 64 questions…
 //
 // The bar shows once the selection is made (the pointer let go, or Shift+arrows), not while it
-// is being dragged, and never in a field being typed in, whose own toolbar is there (editor/
-// bubble.tsx): there ⌘L quotes. Text outside the app's screens (nothing marking where it is)
-// can't be quoted.
+// is being dragged, over text and over a rich field (a draft's text, a title), but not in a
+// page's editor, whose own toolbar offers Quote (editor/bubble.tsx, through `quoteWith`), nor
+// in a plain textarea or input: there ⌘L quotes. Text outside the app's screens (nothing
+// marking where it is) can't be quoted.
 export function Quoting({ onQuote }: { onQuote: (quote: Quote) => void }) {
 	const quoting = useLatest(onQuote);
 	const [shown, setShown] = useState<Shown | null>(null);
+
+	// How the window quotes, for the editors' own toolbars, while this shows.
+	useEffect(() => quoteWith((quote) => quoting.current(quote)), [quoting]);
 
 	useEffect(() => {
 		const made = () => setShown(shownOf());
@@ -98,7 +102,7 @@ function shownOf(): Shown | null {
 	const selection = document.getSelection();
 	if (selection === null || selection.rangeCount === 0) return null;
 	const range = selection.getRangeAt(0);
-	if (inField(range.commonAncestorContainer)) return null;
+	if (hasOwnToolbar(range.commonAncestorContainer)) return null;
 	const quote = selectedOf();
 	if (quote === null) return null;
 	return { quote, box: range.getBoundingClientRect() };
@@ -128,8 +132,9 @@ function quoteOf(text: string, node: Node): Quote | null {
 	return { text, source };
 }
 
-// Whether `node` is in a field being typed in: a textarea, an input, or a rich field.
-function inField(node: Node): boolean {
+// Whether `node` is where the bar stays away: a page's editor (`.markdown-editor`), whose own
+// toolbar quotes, or a plain textarea or input, whose selection has no box to stand over.
+function hasOwnToolbar(node: Node): boolean {
 	const element = node instanceof Element ? node : node.parentElement;
-	return element?.closest('textarea, input, [contenteditable="true"]') != null;
+	return element?.closest("textarea, input, .markdown-editor") != null;
 }

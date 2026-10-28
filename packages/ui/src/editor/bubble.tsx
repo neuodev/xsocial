@@ -12,16 +12,20 @@ import {
 	Link,
 	type LucideIcon,
 	Strikethrough,
+	TextQuote,
 } from "lucide-react";
 import { useState } from "react";
 
+import { sourceOf, useQuoting } from "@/agent/quote";
+
 // The toolbar over selected text, Notion-style: bold, italic, strike, code and link, then the
-// headings, each lit while the selection has it, a press toggling it. Link opens a field for
-// the address in its place (Enter sets it, an empty one takes it off, Escape goes back).
+// headings, each lit while the selection has it, a press toggling it, then in the window, Quote
+// to the agent. Link opens a field for the address in its place (Enter sets it, an empty one
+// takes it off, Escape goes back).
 //
-//   ┌──────────────────────────────────────┐
-//   │ B  I  S  <>  🔗 │ H1  H2  H3         │
-//   └──────────────────────────────────────┘
+//   ┌───────────────────────────────────────────┐
+//   │ B  I  S  <>  🔗 │ H1  H2  H3 │ ❝          │
+//   └───────────────────────────────────────────┘
 //      the selected words
 //
 // Not over a block selected whole (an image), nor in a code block, where none of it applies.
@@ -147,7 +151,30 @@ function Marks({ editor, onLink }: { editor: Editor; onLink: () => void }) {
 				on={marks.h3}
 				onPress={() => chain().toggleHeading({ level: 3 }).run()}
 			/>
+			<QuoteTool editor={editor} />
 		</div>
+	);
+}
+
+// Quote to the agent, after a hairline: the selected text, its blocks on lines of their own,
+// with where the editor is (agent/quote.ts), as the window's floating bar quotes text. Only
+// where the window quotes (`useQuoting`). Where the editor is, is read as it is pressed: on the
+// toolbar's first render the editor isn't in the page yet, so it has no place to read.
+function QuoteTool({ editor }: { editor: Editor }) {
+	const quote = useQuoting();
+	if (quote === null) return null;
+	const send = () => {
+		const source = sourceOf(editor.view.dom);
+		const { from, to } = editor.state.selection;
+		const text = editor.state.doc.textBetween(from, to, "\n");
+		if (source === null || text.trim() === "") return;
+		quote({ text, source });
+	};
+	return (
+		<>
+			<span aria-hidden="true" className="mx-1 h-5 w-px bg-hairline" />
+			<Tool label="Quote to the agent" icon={TextQuote} on={false} onPress={send} />
+		</>
 	);
 }
 

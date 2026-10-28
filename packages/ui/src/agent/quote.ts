@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from "react";
+
 import { markerOf } from "@/agent/reference";
 
 // Text quoted to the agent: what the user selected anywhere in the app (a line of an issue, of
@@ -98,6 +100,37 @@ export function blocksOf(text: string): Block[] {
 		}
 	}
 	return blocks;
+}
+
+// How the window quotes to its agent, as its `Quoting` holds it (quoting.tsx): for an editor's
+// own toolbar to quote what is selected in it (editor/bubble.tsx), which shows its Quote only
+// where there is one (the window; not the extension's panel).
+let quoter: ((quote: Quote) => void) | null = null;
+// What shows the Quote buttons, told as `quoter` comes and goes (an editor's toolbar renders
+// before the window's `Quoting` holds it).
+const watchers = new Set<() => void>();
+
+// Holds `quote` as how the window quotes, until what it returns lets it go.
+export function quoteWith(quote: (quote: Quote) => void): () => void {
+	quoter = quote;
+	for (const watcher of watchers) watcher();
+	return () => {
+		if (quoter !== quote) return;
+		quoter = null;
+		for (const watcher of watchers) watcher();
+	};
+}
+
+// How the window quotes, kept up as it comes and goes; null where nothing quotes (no
+// `Quoting` shown: the extension's panel).
+export function useQuoting(): ((quote: Quote) => void) | null {
+	return useSyncExternalStore(
+		(changed) => {
+			watchers.add(changed);
+			return () => watchers.delete(changed);
+		},
+		() => quoter,
+	);
 }
 
 // The quotes on their way to the message box, as the box may not be shown yet (the agent's panel
