@@ -5,6 +5,7 @@ import {
 	type FlowLink,
 	type FlowNode,
 	LinkedinIcon,
+	quoteSource,
 	Skeleton,
 } from "@xsocial/ui";
 import { Archive, ArchiveRestore } from "lucide-react";
@@ -72,7 +73,10 @@ function Body({ profile }: { profile: Loaded<Profile> }) {
 	}
 	const { lead, standing, calendar, importance } = profile.data;
 	return (
-		<div className="flex min-h-full">
+		<div
+			className="flex min-h-full"
+			{...quoteSource({ title: leadLabel(lead), kind: "lead", id: lead.id })}
+		>
 			<div className="min-w-0 flex-1">
 				<div className="mx-auto max-w-3xl px-8 pt-8">
 					<Who lead={lead} />

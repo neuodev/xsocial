@@ -24,6 +24,8 @@ export { FIRST_WIDTH as FIRST_AGENT_WIDTH } from "@/agent/dock";
 export type { FileToSend } from "@/agent/files";
 export { AgentIcon } from "@/agent/icon";
 export { AgentPanel, type AgentPlacement, type AgentState, CLOSED } from "@/agent/panel";
+export { type Quote, type QuoteSource, quoteSource, sendQuote } from "@/agent/quote";
+export { Quoting } from "@/agent/quoting";
 export { plainOf, type Reference, titleOf } from "@/agent/reference";
 export { isMac, isShortcut, keysOf } from "@/agent/shortcut";
 export {

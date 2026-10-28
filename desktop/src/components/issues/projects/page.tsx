@@ -1,4 +1,12 @@
-import { Button, Chip, Editable, IconButton, MarkdownEditor, Skeleton } from "@xsocial/ui";
+import {
+	Button,
+	Chip,
+	Editable,
+	IconButton,
+	MarkdownEditor,
+	quoteSource,
+	Skeleton,
+} from "@xsocial/ui";
 import { ArrowRight, Box, Plus, Trash2 } from "lucide-react";
 import { z } from "zod";
 
@@ -200,7 +208,10 @@ function Overview({ project }: { project: Project }) {
 	const save = (change: ProjectChange) =>
 		attempt(() => api.updateProject({ id: project.id, change }));
 	return (
-		<article className="mx-auto flex max-w-3xl flex-col gap-6 px-10 pt-8 pb-16">
+		<article
+			className="mx-auto flex max-w-3xl flex-col gap-6 px-10 pt-8 pb-16"
+			{...quoteSource({ title: project.name, kind: "project", id: project.id })}
+		>
 			<header className="flex flex-col gap-3">
 				<span className="flex size-8 items-center justify-center rounded-md bg-hairline-soft">
 					<Box aria-hidden="true" className="size-4 text-body" />

@@ -1,6 +1,8 @@
 import {
 	IconButton,
 	ModeButton,
+	type QuoteSource,
+	quoteSource,
 	type Reference,
 	Skeleton,
 	TextEditor,
@@ -189,7 +191,7 @@ function Writer({
 				title="Drop to add to the draft"
 				note="Files are kept in your library too"
 			>
-				<div className="flex flex-1">
+				<div className="flex flex-1" {...quoteSource(draftSourceOf(saved))}>
 					<div className="min-w-0 flex-1 px-10 py-12">
 						<Body
 							mode={mode}
@@ -238,6 +240,13 @@ function usePick(draft: Draft, live: Live | null): (picked: string[]) => void {
 	const shared = useSharedChannels(live, picked);
 	if (shared !== null) return shared;
 	return picked;
+}
+
+// Where text quoted to the agent from the composer is from: the post, once made; a draft not
+// made yet has nothing to read it by.
+function draftSourceOf(saved: Publication | null): QuoteSource {
+	if (saved === null) return { title: "the draft being written", kind: null, id: null };
+	return postReference(saved);
 }
 
 function idOf(saved: Publication | null): string | null {

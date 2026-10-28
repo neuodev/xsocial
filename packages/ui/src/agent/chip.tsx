@@ -1,5 +1,8 @@
 import {
 	AtSign,
+	Bookmark,
+	Box,
+	CircleDot,
 	Compass,
 	FilePen,
 	FileText,
@@ -7,12 +10,15 @@ import {
 	Image,
 	Lightbulb,
 	type LucideIcon,
+	MessageSquare,
 	Radio,
 	Settings2,
+	TextQuote,
 	UserRound,
 	Users,
 } from "lucide-react";
 
+import type { Quote } from "@/agent/quote";
 import type { Reference } from "@/agent/reference";
 
 // What each kind of reference shows as its icon; another kind, an "@".
@@ -27,7 +33,32 @@ const ICONS: Record<string, LucideIcon> = {
 	member: Users,
 	setting: Settings2,
 	strategy: Compass,
+	// What a quote can be from besides (quote.ts): an issue, a project, a ref, a chat.
+	issue: CircleDot,
+	project: Box,
+	ref: Bookmark,
+	chat: MessageSquare,
 };
+
+// A quote in the box being written in (quote.ts): a chip as a reference's, its quote mark, the
+// quoted text's start, and after a dot where it is from; the whole text on hover.
+//
+//   Why is that? [❝ Clef takes at most 64 que… · #42 Collect assessments]
+export function QuoteChip({ quote, selected = false }: { quote: Quote; selected?: boolean }) {
+	return (
+		<span
+			title={`${quote.text}\n— ${quote.source.title}`}
+			className={`inline-flex h-5 max-w-80 items-center gap-1 rounded-sm border px-1 align-bottom text-body-sm text-ink ${chipLook(selected)}`}
+		>
+			<TextQuote aria-hidden="true" className="size-3.5 shrink-0 text-mute" />
+			<bdi className="min-w-0 truncate">{quote.text.replace(/\s+/g, " ").trim()}</bdi>
+			<span aria-hidden="true" className="shrink-0 text-faint">
+				·
+			</span>
+			<bdi className="max-w-32 shrink-0 truncate text-mute">{quote.source.title}</bdi>
+		</span>
+	);
+}
 
 // A reference inside a message's text, Linear-style: a small raised chip in the run of the line,
 // its kind's icon and its title on one line, cut with "…" past 16rem, the same in the box being

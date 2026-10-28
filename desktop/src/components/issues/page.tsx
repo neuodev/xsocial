@@ -1,4 +1,4 @@
-import { Editable, IconButton, MarkdownEditor, More, Skeleton } from "@xsocial/ui";
+import { Editable, IconButton, MarkdownEditor, More, quoteSource, Skeleton } from "@xsocial/ui";
 import { Lightbulb, Plus, Trash2 } from "lucide-react";
 
 import { api, attempt, type Issue, type IssueBrief, type IssueChange } from "@/api";
@@ -135,7 +135,14 @@ function Sheet({
 	return (
 		<div className="flex h-full">
 			<div className="min-w-0 flex-1 overflow-y-auto">
-				<article className="mx-auto flex max-w-3xl flex-col gap-6 px-10 pt-8 pb-16">
+				<article
+					className="mx-auto flex max-w-3xl flex-col gap-6 px-10 pt-8 pb-16"
+					{...quoteSource({
+						title: `#${issue.number} ${issue.title}`,
+						kind: "issue",
+						id: issue.id,
+					})}
+				>
 					<div className="flex flex-col gap-2">
 						<ParentLink parent={issue.parent} onOpen={onOpen} />
 						<Editable

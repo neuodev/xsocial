@@ -18,6 +18,7 @@ import {
 	sendingFiles,
 	sentFileOf,
 } from "@/agent/files";
+import { type Block, blocksOf, quoteSource } from "@/agent/quote";
 import { attachmentsOf, mentionsOf, type Part, partsOf, type Reference } from "@/agent/reference";
 import {
 	type AgentSource,
@@ -497,7 +498,10 @@ function PendingPart({ part }: { part: Part }) {
 function Bubble({ message }: { message: Message }) {
 	if (message.role === "user") {
 		return (
-			<div className="flex flex-col gap-2">
+			<div
+				className="flex flex-col gap-2"
+				{...quoteSource({ title: "your message in this chat", kind: "chat", id: message.chatId })}
+			>
 				<Carried proposalId={message.proposalId} />
 				<SentPage message={message} />
 				<SentImages images={message.images} />
@@ -518,7 +522,17 @@ function Bubble({ message }: { message: Message }) {
 		return <p className="text-body-sm text-error">{message.text}</p>;
 	}
 	if (message.role === "compaction") return <Compaction message={message} />;
-	return <Answer text={message.text} />;
+	return (
+		<div
+			{...quoteSource({
+				title: "the agent's answer in this chat",
+				kind: "chat",
+				id: message.chatId,
+			})}
+		>
+			<Answer text={message.text} />
+		</div>
+	);
 }
 
 // What the user wrote, on a soft grey block at the end of the line, each reference in it as the
@@ -527,17 +541,31 @@ function Bubble({ message }: { message: Message }) {
 //                  ┌──────────────────────────────────────────────┐
 //                  │ [💡 Why we hire slowly] draft a post from it. │
 //                  └──────────────────────────────────────────────┘
+//
+// What it quoted (text selected in the app, quote.ts) shows as a quote above what was written,
+// a hairline at its start, where it is from under it, a chip when it is of an item.
 function Written({ message }: { message: Message }) {
 	return (
-		<p
+		<div
 			dir="auto"
-			className="max-w-[85%] self-end whitespace-pre-wrap rounded-md bg-hairline-soft px-3 py-2 text-body-md text-ink"
+			className="flex max-w-[85%] flex-col gap-1.5 self-end whitespace-pre-wrap rounded-md bg-hairline-soft px-3 py-2 text-body-md text-ink"
 		>
-			{partsOf(message.text).map((part, at) => (
-				<WrittenPart key={keyOf(part, at)} part={part} message={message} />
+			{blocksOf(message.text).map((block, at) => (
+				<WrittenBlock key={blockKeyOf(block, at)} block={block} message={message} />
 			))}
-		</p>
+		</div>
 	);
+}
+
+// A part of what the user wrote: a quote, or their own words.
+function WrittenBlock({ block, message }: { block: Block; message: Message }) {
+	const parts = partsOf(block.text).map((part, at) => (
+		<WrittenPart key={keyOf(part, at)} part={part} message={message} />
+	));
+	if (block.kind === "quote") {
+		return <blockquote className="border-hairline border-s-2 ps-2 text-body">{parts}</blockquote>;
+	}
+	return <p>{parts}</p>;
 }
 
 function WrittenPart({ part, message }: { part: Part; message: Message }) {
@@ -572,6 +600,11 @@ function FileChip({
 // A part's key: where it is in the text, which never reorders once sent.
 function keyOf(part: Part, at: number): string {
 	return `${part.type}-${at}`;
+}
+
+// A block's key, the same way: a quote or the user's words, where it is in the message.
+function blockKeyOf(block: Block, at: number): string {
+	return `${block.kind}-${at}`;
 }
 
 // The page a message carried, as a chip over it, at the end of the line: only for one sent before

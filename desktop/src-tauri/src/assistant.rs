@@ -54,6 +54,10 @@ section! {
         body: "
             - Look things up with the tools rather than guessing, and act with them when asked to
               change something; then say in a sentence what you did.
+            - A message may quote what the user selected in the app: \"> \" lines, the last
+              saying where it is from (\"> — quoted from @[#42 Collect](issue:…)\", an item you
+              can read with its tool, or a screen's name). The message is about that text, there:
+              read the item it is from when you need more than the quote.
             - Times in the tools are milliseconds since 1970; say them as dates and times.
             - A post is more than its text: its `media` lists its photos, video, document pages
               and the link or job it shares. Look at them with view_activity_media before you

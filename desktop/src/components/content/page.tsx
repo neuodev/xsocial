@@ -1,4 +1,12 @@
-import { Button, type Choice, IconButton, MarkdownEditor, Property, Skeleton } from "@xsocial/ui";
+import {
+	Button,
+	type Choice,
+	IconButton,
+	MarkdownEditor,
+	Property,
+	quoteSource,
+	Skeleton,
+} from "@xsocial/ui";
 import { FilePen, Trash2 } from "lucide-react";
 import { type RefObject, useRef } from "react";
 
@@ -146,7 +154,10 @@ function Body({
 	return (
 		<div className="flex h-full">
 			<div className="min-w-0 flex-1 overflow-y-auto">
-				<article className="mx-auto flex max-w-3xl flex-col gap-6 px-10 pt-8 pb-16">
+				<article
+					className="mx-auto flex max-w-3xl flex-col gap-6 px-10 pt-8 pb-16"
+					{...quoteSource(ideaReference(idea.data))}
+				>
 					<Writer idea={idea.data} written={written} />
 					<Activity idea={idea.data} />
 				</article>

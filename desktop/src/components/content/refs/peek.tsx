@@ -1,4 +1,12 @@
-import { Button, Clamped, IconButton, MarkdownEditor, PostCard, SidePeek } from "@xsocial/ui";
+import {
+	Button,
+	Clamped,
+	IconButton,
+	MarkdownEditor,
+	PostCard,
+	quoteSource,
+	SidePeek,
+} from "@xsocial/ui";
 import { ExternalLink, FilePen, Maximize2, Trash2 } from "lucide-react";
 import { useState } from "react";
 
@@ -55,7 +63,10 @@ export function RefPeek({
 				<Bar saved={saved} tags={tags} onPreview={preview} onClose={onClose} onDraft={onDraft} />
 			}
 		>
-			<div className="flex flex-1 flex-col gap-6">
+			<div
+				className="flex flex-1 flex-col gap-6"
+				{...quoteSource({ title: titleOf(saved), kind: "ref", id: saved.id })}
+			>
 				<Shown saved={saved} onPreview={preview} />
 				<Note saved={saved} />
 			</div>

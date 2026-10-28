@@ -1,3 +1,4 @@
+import { quoteSource } from "@xsocial/ui";
 import { ChevronRight } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
@@ -44,6 +45,9 @@ export function Frame({
 	return (
 		<main
 			ref={setPanel}
+			// Text quoted to the agent from the screen (@xsocial/ui's quoting.tsx) is from it, unless
+			// what it shows marks an item of its own ("the Content › Refs screen").
+			{...quoteSource({ title: `the ${trail.join(" › ")} screen`, kind: null, id: null })}
 			className="relative mt-2 me-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-md border border-hairline bg-canvas-elevated shadow-whisper"
 		>
 			<div className="flex h-12 shrink-0 items-center gap-4 border-hairline border-b ps-6 pe-3">

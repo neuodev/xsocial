@@ -1,4 +1,14 @@
-import { AgentContext, AgentPanel, type AgentView, Toasts, useAsk } from "@xsocial/ui";
+import {
+	AgentContext,
+	AgentPanel,
+	type AgentView,
+	type Ask,
+	type Quote,
+	Quoting,
+	sendQuote,
+	Toasts,
+	useAsk,
+} from "@xsocial/ui";
 import { useCallback, useState } from "react";
 
 import { type AccountStanding, api, type Status } from "@/api";
@@ -158,6 +168,7 @@ function Workspace({
 					<div className="flex h-screen overflow-hidden bg-canvas">
 						<Sidebar screen={tab} pages={pages} onGo={go} status={status} account={account} />
 						<Spotlight onGo={go} onAsk={(draft) => ask({ draft, proposalId: null })} />
+						<Quoting onQuote={(quote) => quoteToAgent(ask, quote)} />
 						<div className="flex min-w-0 flex-1 flex-col">
 							<div className="flex min-h-0 flex-1">
 								<Frame trail={trailOf(tab, pages, null)} screen={placeOf(tab, pages)}>
@@ -191,6 +202,13 @@ function Workspace({
 			</ShowingContext.Provider>
 		</AgentContext.Provider>
 	);
+}
+
+// Text quoted to the agent (@xsocial/ui's quoting.tsx): the agent's panel opened on the chat the
+// user is in, and the quote put in its message box, as a chip, beside what they were writing.
+function quoteToAgent(ask: Ask, quote: Quote) {
+	ask();
+	sendQuote(quote);
 }
 
 // The id of the org this device works in; null while it is unknown (signed out, or the server
