@@ -397,6 +397,24 @@ body {
 	}
 }
 
+/* Another member's caret and selection in a shared field (editor/field.tsx), in their avatar's
+   colour (`--remote`): a 2px bar as the caret here, its width taken back by its margins so the
+   text never moves for it, their name in small white type over its top; their selection washed
+   in their colour. */
+.remote-caret {
+	/* 2px of border, less 1px of margin each side: no width. */
+	@apply pointer-events-none relative -mx-px;
+	border-inline-start: 2px solid var(--remote);
+	word-break: normal;
+}
+.remote-caret-name {
+	@apply pointer-events-none absolute -top-4 -start-0.5 rounded-sm px-1 font-medium text-body-sm whitespace-nowrap text-white select-none;
+	background: var(--remote);
+}
+.remote-selection {
+	background: color-mix(in srgb, var(--remote) 22%, transparent);
+}
+
 /* The agent's message box (agent/box.tsx): plain text in the body's type, two lines tall when
    empty, growing with its lines up to 12rem (about eight), then scrolling; its references sit
    in the line as chips. No outline: the box round it is the edge. */

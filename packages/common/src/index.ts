@@ -3,6 +3,7 @@ export * from "@/app/chats";
 export * from "@/app/engagements";
 export * from "@/app/enums";
 export * from "@/app/links";
+export * from "@/app/live";
 export * from "@/app/proposals";
 export * from "@/app/refs";
 export * from "@/app/responses";

@@ -49,7 +49,14 @@ export { startDrops } from "@/drops";
 export { Editable, endless, GrowingText } from "@/editable";
 export { MarkdownEditor, tidy } from "@/editor/editor";
 export { type Embed, type Library, sizeOf } from "@/editor/embed";
-export { type Format, TextEditor } from "@/editor/field";
+export {
+	type Format,
+	fillShared,
+	replaceShared,
+	type Shared,
+	TextEditor,
+	type Writer,
+} from "@/editor/field";
 export { Picker } from "@/editor/picker";
 export { EmptyState } from "@/empty";
 export { Flow, type FlowLink, type FlowNode } from "@/flow";
@@ -60,6 +67,7 @@ export { Json } from "@/json";
 export { IMPORTANCE_NAMES, type Importance, ImportanceBars, Labels } from "@/labels";
 export { useLatest } from "@/latest";
 export { LinkedinIcon } from "@/linkedin";
+export { type Fill, Room, type Wire } from "@/live/room";
 export { GhostMark, Logo, Mark } from "@/logo";
 export { Markdown } from "@/markdown";
 export { Menu, type MenuAction } from "@/menu";
@@ -96,6 +104,7 @@ export { Sentinel } from "@/sentinel";
 export { Skeleton } from "@/skeleton";
 export { Switch } from "@/switch";
 export { ago } from "@/time";
+export { tintColorOf } from "@/tint";
 export { Toasts, toast } from "@/toasts";
 export { Tooltip } from "@/tooltip";
 export { Viewer } from "@/viewer";

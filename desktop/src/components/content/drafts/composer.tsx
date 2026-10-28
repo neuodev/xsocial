@@ -8,7 +8,7 @@ import {
 	useLatest,
 } from "@xsocial/ui";
 import { Check, Eye, LoaderCircle, PenLine, Trash2, TriangleAlert } from "lucide-react";
-import { type ReactElement, useEffect, useState } from "react";
+import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
 
 import {
 	api,
@@ -25,6 +25,14 @@ import { AskAgent, postReference } from "@/components/content/ask";
 import { byPlatform, PLATFORM_NAMES } from "@/components/content/channels";
 import { type Checking, useChecking } from "@/components/content/drafts/checking";
 import { askedOf, EMPTY_SEED, type Seed, titleOf } from "@/components/content/drafts/draft";
+import {
+	type Live,
+	noteSaving,
+	sharedOf,
+	takeOutside,
+	useLive,
+	useSharedChannels,
+} from "@/components/content/drafts/live";
 import { Preview, type Previewed } from "@/components/content/drafts/preview";
 import { Properties } from "@/components/content/drafts/properties";
 import { type Draft, useDraft } from "@/components/content/drafts/saving";
@@ -122,8 +130,17 @@ function Writer({
 	seed: Seed;
 	onBack: () => void;
 }) {
-	const draft = useDraft({ start, seed });
-	useFollowed(draft);
+	// Written live with its other editors once saved (live.ts): the room, once known, notes the
+	// draft's saves as its own, fills from what is written here, and picks its channels.
+	const noting = useRef<Live | null>(null);
+	const draft = useDraft({ start, seed, onSaving: (change) => noteSaving(noting.current, change) });
+	const writtenNow = useLatest(draft.written);
+	const live = useLive(start, () => writtenNow.current);
+	useEffect(() => {
+		noting.current = live;
+	});
+	useFollowed(draft, live);
+	const pick = usePick(draft, live);
 	const [channels] = useCommand(api.channels);
 	const [tags] = useCommand(api.contentTags);
 	const [mode, setMode] = useState<Mode>("write");
@@ -180,9 +197,16 @@ function Writer({
 							checking={checking}
 							channels={previewableOf(channels, written.channels)}
 							previewed={previewed}
+							live={live}
 						/>
 					</div>
-					<Properties draft={draft} channels={channels} tags={loadedTags(tags)} />
+					<Properties
+						draft={draft}
+						channels={channels}
+						tags={loadedTags(tags)}
+						live={live}
+						pick={pick}
+					/>
 				</div>
 			</FileDrop>
 		</>
@@ -191,14 +215,29 @@ function Writer({
 
 // Publora's post, read again whenever something changed once the draft is made, each read handed
 // to the draft to take in (saving.ts, `takeIn`): what the agent changes shows here as it goes,
-// unless the user is mid-edit. Quiet: a read that fails keeps what is shown.
-function useFollowed(draft: Draft) {
+// unless the user is mid-edit. Quiet: a read that fails keeps what is shown. Written live, the
+// read is only noted as saved, and the keeper takes an outside edit into the room (live.ts).
+function useFollowed(draft: Draft, live: Live | null) {
 	const id = idOf(draft.saved);
 	const [read] = useCommand(() => readOf(id), keyOf(id), { quiet: true });
-	const takeIn = useLatest(draft.takeIn);
+	const takeIn = useLatest((latest: Publication) => {
+		if (live === null) return draft.takeIn(latest);
+		draft.note(latest);
+		takeOutside(live, latest, draft.written);
+	});
 	useEffect(() => {
 		if (read.state === "ready" && read.data !== null) takeIn.current(read.data);
 	}, [read, takeIn]);
+}
+
+// How the channels are picked: in the room, written live, which tells the draft back as they
+// change, anyone's pick alike (live.ts); else into the draft at once.
+function usePick(draft: Draft, live: Live | null): (picked: string[]) => void {
+	const writing = useLatest(draft.write);
+	const picked = useCallback((channels: string[]) => writing.current({ channels }), [writing]);
+	const shared = useSharedChannels(live, picked);
+	if (shared !== null) return shared;
+	return picked;
 }
 
 function idOf(saved: Publication | null): string | null {
@@ -247,12 +286,15 @@ function Body({
 	checking,
 	channels,
 	previewed,
+	live,
 }: {
 	mode: Mode;
 	draft: Draft;
 	checking: Checking;
 	channels: Channel[];
 	previewed: Previewed;
+	// The draft's room, written live (live.ts): its text is the room's.
+	live: Live | null;
 }) {
 	if (mode === "preview") {
 		return <Previewing channels={channels} checking={checking} previewed={previewed} />;
@@ -267,6 +309,7 @@ function Body({
 				format="post"
 				focusOnMount
 				className="min-h-72 text-body-lg text-ink"
+				shared={sharedOf(live, "content")}
 			/>
 			<Limits picked={draft.written.channels.length} checking={checking} />
 		</div>

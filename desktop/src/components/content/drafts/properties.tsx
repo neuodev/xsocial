@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import type { Channel, ContentTag, Publication, PublicationStatus } from "@/api";
 import { ChannelPicker, loadedChannels } from "@/components/content/drafts/channels";
 import { Files } from "@/components/content/drafts/files";
+import { type Live, sharedOf } from "@/components/content/drafts/live";
 import { ChannelResults } from "@/components/content/drafts/results";
 import type { Draft } from "@/components/content/drafts/saving";
 import { TagLabel, TagMenu } from "@/components/content/tags";
@@ -36,10 +37,16 @@ export function Properties({
 	draft,
 	channels,
 	tags,
+	live,
+	pick,
 }: {
 	draft: Draft;
 	channels: Loaded<Channel[]>;
 	tags: ContentTag[];
+	// The draft's room when it is written live (live.ts): its first comment is shared, and its
+	// channels are picked in the room (`pick`), which tells the draft back.
+	live: Live | null;
+	pick: (picked: string[]) => void;
 }) {
 	const { written } = draft;
 	return (
@@ -52,11 +59,7 @@ export function Properties({
 					<GoesOut saved={draft.saved} />
 				</div>
 				<Section name="Channels">
-					<ChannelPicker
-						channels={channels}
-						picked={written.channels}
-						onPick={(picked) => draft.write({ channels: picked })}
-					/>
+					<ChannelPicker channels={channels} picked={written.channels} onPick={pick} />
 				</Section>
 				<Section name="Files">
 					<Files draft={draft} />
@@ -70,6 +73,7 @@ export function Properties({
 							placeholder="Add a link, posted under it"
 							format="post"
 							className="text-body-md text-ink"
+							shared={sharedOf(live, "firstComment")}
 						/>
 					</div>
 				</Section>

@@ -22,6 +22,7 @@ import {
 	MessageImageSchema,
 	MessageSchema,
 	PLATFORMS,
+	PresenceSchema,
 	ProposalCardSchema,
 	ProposalPageSchema,
 	ProposalSchema,
@@ -30,6 +31,7 @@ import {
 	ReferencePageSchema,
 	type RefKind,
 	RefSchema,
+	type Said,
 	SchedulePageSchema,
 	type ScheduleStatus,
 	type Strategy,
@@ -1995,6 +1997,10 @@ export const api = {
 	unschedulePublication: (id: string) => call(PublicationSchema, "unschedule_publication", { id }),
 	// How a publication did on each of its channels, read from Publora now.
 	publicationMetrics: (id: string) => call(PublicationMetricsSchema, "publication_metrics", { id }),
+	// Live editing (live/wire.ts): says what an editor opened, wrote or points at, to the org's
+	// object; and who has what open in the org now, the user included.
+	say: (said: Said) => call(z.null(), "say", { said }),
+	presences: () => call(z.array(PresenceSchema), "presences"),
 	// A channel's followers, and on LinkedIn its posts' totals, read from Publora now.
 	channelStats: (channel: string) => call(ChannelStatsSchema, "channel_stats", { channel }),
 	// What the posts that went out within `span` say, read from Publora now; 92 days at most.

@@ -1,8 +1,8 @@
 import { safeAsync } from "@xsocial/common";
-import type { Embed } from "@xsocial/ui";
+import { type Embed, useLatest } from "@xsocial/ui";
 import { useRef, useState } from "react";
 
-import { api, attempt, type Publication } from "@/api";
+import { api, attempt, type Publication, type PublicationChange } from "@/api";
 import {
 	changeOf,
 	newOf,
@@ -32,7 +32,20 @@ import { useAutosave } from "@/hooks/autosave";
 // What Publora has of it now, read again whenever something changed (the agent's
 // update_publication as the user watches), is taken in by `takeIn` once nothing is on its way,
 // when nothing written here waits to be saved (`takenIn`): the user's typing wins.
-export function useDraft({ start, seed }: { start: Publication | null; seed: Seed }) {
+//
+// Written live with the draft's other editors (live.ts), the text is the room's, merged: before
+// each change to it goes to Publora, `onSaving` is told it (for the room to know its own saves
+// from an outside edit), and Publora's newer post is noted as saved (`note`) rather than taken
+// in, the room deciding what shows.
+export function useDraft({
+	start,
+	seed,
+	onSaving,
+}: {
+	start: Publication | null;
+	seed: Seed;
+	onSaving?: (change: PublicationChange) => void;
+}) {
 	const [saved, setSaved] = useState(start);
 	const [written, setWritten] = useState(() => writtenOf(start, seed));
 	const [waiting, setWaiting] = useState(seed.assetIds);
@@ -50,6 +63,8 @@ export function useDraft({ start, seed }: { start: Publication | null; seed: See
 	// The tasks queued, each starting once the last one is done; a draft deleted takes no more.
 	const queue = useRef<Promise<unknown>>(Promise.resolve());
 	const gone = useRef(false);
+	// Told of each change before it goes, as passed last: the queue's tasks run later.
+	const saving = useLatest(onSaving);
 
 	function keep(publication: Publication) {
 		current.current.saved = publication;
@@ -84,6 +99,7 @@ export function useDraft({ start, seed }: { start: Publication | null; seed: See
 		if (now !== null) {
 			const change = changeOf(now, text);
 			if (change === null) return null;
+			saving.current?.(change);
 			return api.updatePublication({ id: now.id, change });
 		}
 		const draft = newOf(text, { ...seed, tagIds: current.current.tagIds }, current.current.waiting);
@@ -107,6 +123,17 @@ export function useDraft({ start, seed }: { start: Publication | null; seed: See
 			keep(latest);
 			current.current.written = theirs;
 			setWritten(theirs);
+		});
+	}
+
+	// Publora's newer post (`latest`) noted as what is saved, in the queue's turn, what is
+	// written left as it is: for a draft written live, whose room decides what shows (live.ts).
+	// Each save then changes only what differs from what Publora has.
+	function note(latest: Publication) {
+		queue.current = queue.current.then(() => {
+			const now = current.current.saved;
+			if (gone.current || now === null || now.id !== latest.id) return;
+			keep(latest);
 		});
 	}
 
@@ -209,6 +236,7 @@ export function useDraft({ start, seed }: { start: Publication | null; seed: See
 		remove,
 		send,
 		takeIn,
+		note,
 	};
 }
 
