@@ -281,7 +281,7 @@ Surfaces barely lift. Cards are white (`{colors.canvas-elevated}`) on the #fafaf
 
 ### Semantic
 
-- **Error** (`{colors.error}` — #ee0000): validation / destructive, with a deep press tier `{colors.error-deep}` (#c50000).
+- **Error** (`{colors.error}` — #ee0000): validation / destructive, with a deep press tier `{colors.error-deep}` (#c50000). A diff's lines (an agent's edit) wash in `{colors.removed}` (#ffe9e9; dark #3a1616) taken out and `{colors.added}` (#e3f6e8; dark #10301c) put in, the ink on both.
 - **Warning** (`{colors.warning}` — #f5a623): caution states, with soft `{colors.warning-soft}` and deep `{colors.warning-deep}` tiers.
 - **Success** maps to `{colors.link}` (#0070f3) — the blue doubles as the positive/active signal.
 

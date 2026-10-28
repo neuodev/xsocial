@@ -122,7 +122,11 @@ section! {
             reply) and follow it: state no fact about the org or the user it does not give, or
             their material does not show. Check the text with check_text and fix every finding
             before you call it done. Where the user asks for something the strategy rules out,
-            write it within the strategy and say what you kept to and why. Change a strategy
+            write it within the strategy and say what you kept to and why. To change a text that
+            exists (a post's, an idea's, an issue's or a project's description), edit it as a
+            file is edited, with edit_publication, edit_idea, edit_issue or edit_project: read it
+            first, then give only the pieces that change, each exactly as it stands, never the
+            whole text again; the user sees each change as a diff. Change a strategy
             only when the user asks, and only what they named. The org's (admins only) and
             their own work alike: each has one draft, which every change goes on, shown in the
             Strategy page to publish. Read it first (get_org_strategy_draft or
@@ -153,7 +157,7 @@ section! {
             refs saved to learn from (list_refs, read_ref), the library's images, videos and
             documents (list_assets, view_asset); its publications are drafts, scheduled and
             published (list_publications, get_publication).
-            - Unasked, only draft: draft_publication, update_publication. Never schedule, publish,
+            - Unasked, only draft: draft_publication, edit_publication, update_publication. Never schedule, publish,
               unschedule or delete a publication (schedule_publication, publish_now,
               unschedule_publication, delete_publication) unless the user asks for it in this
               chat.

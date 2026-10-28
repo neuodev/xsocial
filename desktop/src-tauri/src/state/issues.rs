@@ -10,7 +10,9 @@ use xsocial_core::issues::comment::{IssueComment, IssueCommentPage};
 use xsocial_core::issues::issue::{Issue, IssuePage};
 use xsocial_core::issues::label::IssueLabel;
 
-use super::{AppState, Error, Topic};
+use xsocial_core::edits::{Edit, Edited, edited};
+
+use super::{AppState, Error, Topic, written};
 use crate::remote::issues::{IssueChange, IssueFilter, NewIssue};
 
 /// The most issues a page holds: a list's screenful, or what Claude reads at once.
@@ -49,6 +51,22 @@ impl AppState {
         let added = self.account.remote()?.add_issue(issue).await?;
         (self.notify)(&ISSUES_AND_IDEAS);
         Ok(added)
+    }
+
+    /// Makes `edits` to the issue `key`'s description as it stands now (read first; none is an
+    /// empty one), and saves it: what an agent changes of it, the changes only (core's `edits`).
+    /// The changes made, for the agent's panel; refused in words, nothing saved, when an edit
+    /// names what isn't there once. Made blank, the description is taken off.
+    pub async fn edit_issue(&self, key: &str, edits: &[Edit]) -> Result<Edited, Error> {
+        let issue = self.issue(key).await?;
+        let before = issue.description.unwrap_or_default();
+        let (after, made) = edited(&before, edits).map_err(Error)?;
+        let change = IssueChange {
+            description: Some(written(after)),
+            ..IssueChange::default()
+        };
+        self.update_issue(key, &change).await?;
+        Ok(made)
     }
 
     /// Changes what `change` gives of the issue `key`, each part in place of what it had.
@@ -164,4 +182,60 @@ impl AppState {
 
 fn no_such_issue() -> Error {
     Error("no such issue".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::tests::cloud_app;
+    use xsocial_core::edits::Line;
+
+    fn edit(old: &str, new: &str) -> Edit {
+        Edit {
+            old: old.into(),
+            new: new.into(),
+            all: false,
+        }
+    }
+
+    // An agent edits an issue's description by its pieces: the description saved changes there
+    // only, the answer is the change as hunks; an edit naming what isn't there is refused, and
+    // the description stays as it was.
+    #[tokio::test]
+    async fn edits_a_description_by_its_pieces() {
+        let (app, _) = cloud_app().await;
+        let issue = app
+            .add_issue(&NewIssue {
+                title: "Collect assessments".into(),
+                description: Some("## Goal\nWe remind them to\nstart them.".into()),
+                ..NewIssue::default()
+            })
+            .await
+            .unwrap();
+
+        let made = app
+            .edit_issue(&issue.id, &[edit("start them.", "start and submit.")])
+            .await
+            .unwrap();
+        let saved = app.issue(&issue.id).await.unwrap();
+        assert_eq!(
+            saved.description.as_deref(),
+            Some("## Goal\nWe remind them to\nstart and submit.")
+        );
+        let hunk = made.hunks.first().unwrap();
+        assert_eq!(hunk.line, 1);
+        assert!(hunk.lines.contains(&Line::Removed("start them.".into())));
+        assert!(
+            hunk.lines
+                .contains(&Line::Added("start and submit.".into()))
+        );
+
+        let refused = app
+            .edit_issue(&issue.id, &[edit("no such words", "x")])
+            .await
+            .unwrap_err();
+        assert!(refused.0.contains("isn't in it"), "{refused:?}");
+        let kept = app.issue(&issue.id).await.unwrap();
+        assert_eq!(kept.description, saved.description);
+    }
 }

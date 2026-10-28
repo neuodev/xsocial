@@ -64,7 +64,7 @@ What is saved is the copy as each window has it: every window's editor tells its
 change, theirs too, and each page saves as before (autosave after a pause). All copies converge,
 so whichever save lands last holds the last edit, whatever the order they land in.
 
-An outside edit (Claude's `update_publication`, made through the routes) can't come through the
+An outside edit (Claude's `edit_publication`, made through the routes) can't come through the
 room. Publora read again after a change, the keeper compares: a text that differs from the
 copy's and that none of the room's windows saved is an outside edit, and the keeper puts it in
 the copy, for everyone. Each window notes what it sends before it sends it (`saves:<part>` in

@@ -203,6 +203,16 @@ impl Wake {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Error(pub String);
 
+/// A text an agent's edits left (core's `edits`), as an optional text is kept: none when blank.
+///
+///   "## Goal\n…" → Some("## Goal\n…");   "  \n" → None
+pub(crate) fn written(text: String) -> Option<String> {
+    if text.trim().is_empty() {
+        return None;
+    }
+    Some(text)
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)

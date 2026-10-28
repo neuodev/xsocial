@@ -61,7 +61,9 @@ pub struct ProjectChange {
         deserialize_with = "xsocial_core::given::given",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Option<String>")]
+    // Written whole by the window only: left out of the schema MCP clients read, as an agent
+    // changes a description by its edits (`edit_project`).
+    #[schemars(skip)]
     pub description: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<ProjectStatus>,

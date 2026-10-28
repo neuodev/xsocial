@@ -10,6 +10,7 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{Json, tool, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
+use xsocial_core::edits::{Edit, Edited};
 use xsocial_core::insights::answer::Insights;
 use xsocial_core::metrics::{ChannelStats, PublicationMetrics};
 use xsocial_core::publications::{
@@ -18,7 +19,7 @@ use xsocial_core::publications::{
 
 use super::{Removed, Server, message};
 use crate::db::now;
-use crate::state::publications::{Checked, ToCheck};
+use crate::state::publications::{Checked, Part, ToCheck};
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -101,6 +102,17 @@ fn last_month(now: i64) -> Span {
 pub struct ChannelArgs {
     /// The channel, as list_channels names it: "linkedin-Tz9W5i6ZYG".
     pub channel: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EditPublicationArgs {
+    /// The publication's id, from list_publications.
+    pub publication_id: String,
+    /// Which of its texts: its own ("content") or its first comment ("first-comment").
+    pub part: Part,
+    /// The changes to it, made in turn.
+    pub edits: Vec<Edit>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -189,18 +201,39 @@ impl Server {
     }
 
     #[tool(
-        description = "Changes a publication still being written (a draft, or one scheduled): its `content`, `channels`, `firstComment` (\"\" takes it off), `refIds` or `tagIds`; each part left out stays. One that went out, or failed, can't be changed. Returns the publication, whole. Check the new text with check_publication first."
+        description = "Changes a publication still being written (a draft, or one scheduled): its `channels`, `refIds` or `tagIds`; each part left out stays. Its text and first comment are changed with edit_publication, never here. One that went out, or failed, can't be changed. Returns the publication, whole."
     )]
     async fn update_publication(
         &self,
         Parameters(args): Parameters<UpdatePublicationArgs>,
     ) -> Result<Json<Publication>, String> {
+        if args.change.content.is_some() || args.change.first_comment.is_some() {
+            return Err(
+                "A post's text and first comment are changed with edit_publication: give only the pieces that change."
+                    .to_string(),
+            );
+        }
         let changed = self
             .state
             .update_publication(&args.publication_id, &args.change)
             .await
             .map_err(message)?;
         Ok(Json(changed))
+    }
+
+    #[tool(
+        description = "Edits a publication still being written (a draft, or one scheduled), as a file is edited: its text (`part`: \"content\") or its first comment (\"first-comment\"). Each of `edits` names a piece of it exactly as it stands now (`old`, read with get_publication; with enough around it to stand only once, or `all` for every place) and what goes in its place (`new`; empty to take it out), made in turn. Give only what changes, never the post again. To write a first comment where there is none, a single edit with an empty `old`; made blank, it is taken off. A piece not there, or there more than once, is refused and nothing changes. Check the new text with check_publication after. Returns the changes made."
+    )]
+    async fn edit_publication(
+        &self,
+        Parameters(args): Parameters<EditPublicationArgs>,
+    ) -> Result<Json<Edited>, String> {
+        let made = self
+            .state
+            .edit_publication(&args.publication_id, args.part, &args.edits)
+            .await
+            .map_err(message)?;
+        Ok(Json(made))
     }
 
     #[tool(

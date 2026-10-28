@@ -33,6 +33,10 @@
 	--color-warning: #f5a623;
 	--color-warning-soft: #ffefcf;
 	--color-warning-deep: #ab570a;
+	/* A diff's lines (agent/diff.tsx): taken out, washed red; put in, washed green; the ink
+	   reads on both. */
+	--color-removed: #ffe9e9;
+	--color-added: #e3f6e8;
 	/* What dims the window behind a dialog: dark in both themes, so the dialog stands out (an
 	   ink-based veil turns near-white in dark mode and washes the window out instead). */
 	--color-scrim: rgba(10, 10, 10, 0.35);
@@ -150,6 +154,8 @@
 	--color-warning: #f5a623;
 	--color-warning-soft: #2e1f05;
 	--color-warning-deep: #ffb84d;
+	--color-removed: #3a1616;
+	--color-added: #10301c;
 	--color-scrim: rgba(0, 0, 0, 0.6);
 	--shadow-whisper: 0px 1px 1px rgba(0, 0, 0, 0.4);
 	color-scheme: dark;
