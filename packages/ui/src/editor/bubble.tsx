@@ -1,5 +1,5 @@
 import { NodeSelection } from "@tiptap/pm/state";
-import { type Editor, useEditorState } from "@tiptap/react";
+import { type Editor, posToDOMRect, useEditorState } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
 import { cx } from "class-variance-authority";
 import {
@@ -31,7 +31,22 @@ export function Bubble({ editor }: { editor: Editor }) {
 	return (
 		<BubbleMenu
 			editor={editor}
-			options={{ placement: "top", offset: 8, strategy: "fixed", onHide: () => setLinking(false) }}
+			getReferencedVirtualElement={() => ({
+				getBoundingClientRect: () => selectionBox(editor),
+				// Floating UI places by the anchor's line boxes too (Tiptap's own anchor gives both).
+				getClientRects: () => [selectionBox(editor)],
+			})}
+			// Placed as the element is positioned, `absolute` in the editor's box (Tiptap's React
+			// menu makes it so): with `fixed`, Floating UI measured against the editor's box and
+			// Tiptap applied it to the window's, the toolbar off by the editor's place in the
+			// window, over the sidebar (measured in WebKit). It moves with the text as the screen
+			// scrolls.
+			options={{
+				placement: "top",
+				offset: 8,
+				strategy: "absolute",
+				onHide: () => setLinking(false),
+			}}
 			shouldShow={({ editor: shown, state, element, view }) => {
 				const { selection } = state;
 				if (!shown.isEditable || selection.empty) return false;
@@ -43,6 +58,21 @@ export function Bubble({ editor }: { editor: Editor }) {
 			<Bar editor={editor} linking={linking} onLinking={setLinking} />
 		</BubbleMenu>
 	);
+}
+
+// What the toolbar stands over: the selection's box as the browser draws it. Tiptap's own (from
+// the selection's two ends) has no width when the selection runs on to the start of the next
+// block, a line triple-clicked into the next list item (measured in WebKit: 0 wide at the
+// line's left edge, where the browser's is 416 wide), which left the toolbar at the editor's
+// left edge, over the sidebar. Tiptap's is kept for a selection the browser gives no box.
+function selectionBox(editor: Editor): DOMRect {
+	const selection = editor.view.dom.ownerDocument.getSelection();
+	if (selection !== null && selection.rangeCount > 0) {
+		const box = selection.getRangeAt(0).getBoundingClientRect();
+		if (box.width > 0 && box.height > 0) return box;
+	}
+	const { from, to } = editor.state.selection;
+	return posToDOMRect(editor.view, from, to);
 }
 
 function Bar({
