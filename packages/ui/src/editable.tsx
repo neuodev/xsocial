@@ -36,6 +36,15 @@ type GrowingProps = {
 //
 //   Why we hire slowly          ← click, and the caret is here
 //   - one bad hire costs a year
+//
+// Each line reads in its own direction, by its first letter (`unicode-bidi: plaintext`): an
+// Arabic line under an English one sits on the right, its caret reaching its right edge. A
+// textarea has one `dir` for all its lines, which `dir="auto"` set by the field's first letter
+// alone, so an Arabic line in an English field was laid out left to right, its ends swapped.
+// A line with no letter (an empty one) still takes the field's `dir="auto"`.
+//
+//   Why we hire slowly
+//                  الخبرة أهم ← its own line, right to left
 export function GrowingText({
 	value,
 	onChange,
@@ -109,7 +118,7 @@ export function GrowingText({
 			onKeyDown={keys}
 			onFocus={onFocus}
 			onBlur={onBlur}
-			className={`block w-full resize-none overflow-hidden bg-transparent p-0 outline-none placeholder:text-faint ${className}`}
+			className={`block w-full resize-none overflow-hidden bg-transparent p-0 outline-none [unicode-bidi:plaintext] placeholder:text-faint ${className}`}
 		/>
 	);
 }
