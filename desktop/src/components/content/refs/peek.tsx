@@ -12,6 +12,7 @@ import { ExternalLink, FilePen, Maximize2, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { api, assetUrl, attempt, type ContentTag, type Ref } from "@/api";
+import { Viewers } from "@/components/common/viewers";
 import { FileShown } from "@/components/content/refs/file";
 import { DownloadButton, FilePreview } from "@/components/content/refs/preview";
 import { fromOf, hostOf, titleOf } from "@/components/content/refs/row";
@@ -156,6 +157,7 @@ function Bar({
 			))}
 			<TagMenu has={saved.tags} tags={tags} onTag={onTag} />
 			<span className="ms-auto" />
+			<Viewers item={{ kind: "ref", id: saved.id }} size="sm" />
 			<Button variant="ghost" onClick={onDraft} className="flex items-center gap-1.5">
 				<FilePen aria-hidden="true" className="size-4" />
 				Draft a post

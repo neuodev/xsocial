@@ -1,3 +1,4 @@
+import type { LiveItem } from "@xsocial/common";
 import { IconButton, MarkdownEditor, More, quoteSource, Skeleton } from "@xsocial/ui";
 import { Lightbulb, Plus, Trash2 } from "lucide-react";
 
@@ -6,6 +7,7 @@ import { issueTalk, Thread } from "@/components/comments/thread";
 import { eventsOf } from "@/components/comments/timeline";
 import { LiveLine } from "@/components/common/line";
 import { Unavailable } from "@/components/common/unavailable";
+import { Viewers } from "@/components/common/viewers";
 import { library } from "@/components/content/library";
 import { BarActions } from "@/components/frame";
 import { stepsOf } from "@/components/issues/grouping";
@@ -80,10 +82,18 @@ export function IssuePage({
 		<>
 			<Body issue={issue} team={team} today={today} onOpen={onOpen} onNewStep={onNewStep} />
 			<BarActions>
+				<Viewers item={liveOf(issue)} size="sm" />
 				<Remove id={id} onRemoved={onBack} />
 			</BarActions>
 		</>
 	);
+}
+
+// The issue as its room names it, for who else has it open; none until it loads (it may be
+// opened by its number, its id known only then).
+function liveOf(issue: Loaded<Issue>): LiveItem | null {
+	if (issue.state !== "ready") return null;
+	return { kind: "issue", id: issue.data.id };
 }
 
 // The path's last step, Linear's: the issue's number and title, "#42 Draft the hiring post",

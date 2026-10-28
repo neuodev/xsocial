@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { api, type IssueStatus, type Project } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
+import { Viewers } from "@/components/common/viewers";
 import { BarActions } from "@/components/frame";
 import { IssuesArt } from "@/components/issues/art";
 import { dueName } from "@/components/issues/days";
@@ -175,6 +176,7 @@ function ProjectRow({
 						{project.name}
 					</span>
 					<Summary summary={project.summary} />
+					<Viewers item={{ kind: "project", id: project.id }} size="xs" />
 				</span>
 				<span className="flex items-center gap-1.5">
 					<PriorityIcon priority={project.priority} />

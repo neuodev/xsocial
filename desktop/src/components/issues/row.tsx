@@ -2,6 +2,7 @@ import { CalendarDays } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { api, attempt, type Issue, type IssueChange, type IssueLabel } from "@/api";
+import { Viewers } from "@/components/common/viewers";
 import { dueName, madeName, overdue } from "@/components/issues/days";
 import { ProgressIcon } from "@/components/issues/icons";
 import type { Team } from "@/components/issues/people";
@@ -51,6 +52,7 @@ export function IssueRow({
 			>
 				{issue.title}
 			</button>
+			<Viewers item={{ kind: "issue", id: issue.id }} size="xs" />
 			<Steps done={issue.subIssues.done} total={issue.subIssues.total} />
 			<Labels labels={issue.labels} />
 			<Due dueOn={issue.dueOn} today={today} />

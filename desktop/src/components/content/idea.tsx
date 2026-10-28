@@ -4,6 +4,7 @@ import { IconButton } from "@xsocial/ui";
 import { Trash2 } from "lucide-react";
 
 import { api, attempt, type ContentTag, type Idea } from "@/api";
+import { Viewers } from "@/components/common/viewers";
 import { preview } from "@/components/content/board";
 import type { Dragged } from "@/components/content/drag";
 import { IssueBadges } from "@/components/content/issues";
@@ -28,8 +29,8 @@ import { date, shortDate } from "@/format";
 //   ┌──────────────────────(🏷 🗑)┐   ← on hover, over the corner
 //   │ Why we hire slowly           │   ← its title
 //   │ one bad hire costs a year    │   ← two lines after it, in grey
-//   │ (◔ #42) j (Hiring)    Oct 20 │   ← its issues and tags; when it was last edited
-//   └──────────────────────────────┘
+//   │ (◔ #42) j (Hiring) (O) Oct 20 │   ← its issues and tags; who else has it open (O);
+//   └──────────────────────────────┘       when it was last edited
 export function IdeaCard({
 	idea,
 	index,
@@ -72,13 +73,16 @@ export function IdeaCard({
 					<IssueBadges issues={idea.issues} />
 					<Tags tags={idea.tags} />
 				</div>
-				<time
-					dateTime={new Date(idea.updatedAt).toISOString()}
-					title={`Last edited ${date(idea.updatedAt)}`}
-					className="ms-auto shrink-0 text-body-sm text-faint tabular-nums"
-				>
-					{shortDate(idea.updatedAt)}
-				</time>
+				<span className="ms-auto flex shrink-0 items-center gap-2">
+					<Viewers item={{ kind: "idea", id: idea.id }} size="xs" />
+					<time
+						dateTime={new Date(idea.updatedAt).toISOString()}
+						title={`Last edited ${date(idea.updatedAt)}`}
+						className="text-body-sm text-faint tabular-nums"
+					>
+						{shortDate(idea.updatedAt)}
+					</time>
+				</span>
 			</div>
 			<Actions idea={idea} tags={tags} />
 		</li>

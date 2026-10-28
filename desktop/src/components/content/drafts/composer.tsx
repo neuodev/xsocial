@@ -1,3 +1,4 @@
+import type { LiveItem } from "@xsocial/common";
 import {
 	IconButton,
 	ModeButton,
@@ -23,6 +24,7 @@ import {
 } from "@/api";
 import { connectionName } from "@/components/common/connection";
 import { Unavailable } from "@/components/common/unavailable";
+import { Viewers } from "@/components/common/viewers";
 import { AskAgent, postReference } from "@/components/content/ask";
 import { byPlatform, PLATFORM_NAMES } from "@/components/content/channels";
 import { type Checking, useChecking } from "@/components/content/drafts/checking";
@@ -162,6 +164,7 @@ function Writer({
 	return (
 		<>
 			<BarActions>
+				<Viewers item={roomOf(start)} size="sm" />
 				<span className="flex items-center gap-1">
 					<Standing draft={draft} />
 					<ModeButton
@@ -247,6 +250,12 @@ function usePick(draft: Draft, live: Live | null): (picked: string[]) => void {
 function draftSourceOf(saved: Publication | null): QuoteSource {
 	if (saved === null) return { title: "the draft being written", kind: null, id: null };
 	return postReference(saved);
+}
+
+// The draft as its room names it, for who else has it open; none for a new one, written alone.
+function roomOf(start: Publication | null): LiveItem | null {
+	if (start === null) return null;
+	return { kind: "publication", id: start.id };
 }
 
 function idOf(saved: Publication | null): string | null {

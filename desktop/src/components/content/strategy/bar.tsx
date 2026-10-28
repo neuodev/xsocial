@@ -1,8 +1,10 @@
+import type { LiveItem } from "@xsocial/common";
 import { AgentIcon, Button, IconButton, Tooltip, useAgent } from "@xsocial/ui";
 import { Check, HistoryIcon, LoaderCircle, ScrollText, Undo2, Upload } from "lucide-react";
 import { type ReactElement, useState } from "react";
 
 import { attempt } from "@/api";
+import { Viewers } from "@/components/common/viewers";
 import type { Drafting } from "@/components/content/strategy/drafting";
 import { BarActions } from "@/components/frame";
 
@@ -20,18 +22,22 @@ export type BarDrafting = Pick<Drafting<unknown>, "saving" | "dirty" | "publish"
 // apart (frame.tsx): Publish, the primary action, labelled; the rest icons, named in their
 // tooltips.
 //
-//   ✓  ✨  📜  🕘  ↶  (⇪ Publish)
+//   (O)  ✓  ✨  📜  🕘  ↶  (⇪ Publish)     ← (O): another editor with it open (`live`)
 export function Bar({
 	drafting,
 	onPeek,
 	setup,
+	live,
 }: {
 	drafting: BarDrafting | null;
 	onPeek: ((peek: Peek) => void) | null;
 	setup: string | null;
+	// The strategy's room, for who else edits it now; null where it is only read.
+	live: LiveItem | null;
 }) {
 	return (
 		<BarActions>
+			<Viewers item={live} size="sm" />
 			<Standing drafting={drafting} />
 			<SetUp draft={setup} />
 			<Peeks onPeek={onPeek} />

@@ -21,6 +21,7 @@ import {
 } from "@/api";
 import { ideaTalk, Thread } from "@/components/comments/thread";
 import { Unavailable } from "@/components/common/unavailable";
+import { Viewers } from "@/components/common/viewers";
 import { AskAgent, ideaReference } from "@/components/content/ask";
 import { summary } from "@/components/content/board";
 import { IdeaIssues } from "@/components/content/issues";
@@ -119,6 +120,7 @@ function Actions({
 	const shown = idea.data;
 	return (
 		<BarActions>
+			<Viewers item={{ kind: "idea", id: shown.id }} size="sm" />
 			<AskAgent
 				hint="Have it draft a post from this idea, from the strategy, for the channel you name."
 				draft="Let's draft a post from this idea. "

@@ -21,6 +21,7 @@ its org's Durable Object.
 | `desktop/src/components/common/line.tsx` | a title, a name or a summary written live |
 | `desktop/src/components/content/drafts/live.ts` | the drafts composer, written live |
 | `packages/ui/src/live/tree.ts`, `desktop/src/components/content/strategy/live.ts` | a JSON document as a tree of Yjs types; the strategies, written live |
+| `desktop/src/live/presence.ts`, `components/common/viewers.tsx` | who else has an item open, as avatars on its page's bar and its row or card in a list |
 
 ## The protocol
 

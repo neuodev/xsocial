@@ -12,6 +12,7 @@ import {
 } from "@/api";
 import { LiveLine } from "@/components/common/line";
 import { Unavailable } from "@/components/common/unavailable";
+import { Viewers } from "@/components/common/viewers";
 import { library } from "@/components/content/library";
 import { BarActions } from "@/components/frame";
 import { madeName } from "@/components/issues/days";
@@ -91,6 +92,7 @@ export function ProjectPage({
 				onNewIssue={onNewIssue}
 			/>
 			<BarActions>
+				<Viewers item={{ kind: "project", id }} size="sm" />
 				<Remove id={id} onRemoved={onBack} />
 				<Button
 					variant="primary"

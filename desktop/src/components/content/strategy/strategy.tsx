@@ -372,6 +372,7 @@ function OrgEditor({
 				drafting={draftingIf(admin, drafting)}
 				onPeek={setPeek}
 				setup={setupIf(admin, ORG_SETUP)}
+				live={item}
 			/>
 			<BriefPeek open={peek === "brief"} onClose={() => setPeek("none")} tasks={ORG_TASKS} />
 			<History
@@ -467,6 +468,7 @@ function MemberEditor({
 				drafting={draftingIf(mine, drafting)}
 				onPeek={peeksIf(mine, setPeek)}
 				setup={setupIf(mine, OWN_SETUP)}
+				live={item}
 			/>
 			<BriefPeek open={peek === "brief"} onClose={() => setPeek("none")} tasks={OWN_TASKS} />
 			<History
