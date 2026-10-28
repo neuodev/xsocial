@@ -77,8 +77,10 @@ the copy, the latest 20), so its own saves, landing in any order, are never take
 | a draft (`publication`) | its text, its first comment (`post` fields), its channels (a set) | a saved draft, opened |
 
 A new draft is written alone, and shared from the next time it is opened: Tiptap binds a copy as
-it makes an editor, and making it again as the first save lands would move the caret. Ideas,
-issues, projects, refs and the strategy come next, each with its attributes in its copy.
+it makes an editor, and making it again as the first save lands would move the caret. The other
+kinds come next (core's `live::Kind`, each by its screen): ideas, issues, projects, refs' notes,
+the org's strategy and each member's, skills, leads' notes and proposals, each with its
+attributes in its copy. Comments and the agent's chat are written alone.
 
 ## Testing it alone
 

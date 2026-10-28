@@ -37,21 +37,31 @@ pub const MAX_ID: usize = 64;
 /// message's 1 MiB and a storage row's 2 MB.
 pub const MAX_DATA: usize = 512 * 1024;
 
-/// What kind of item is open, each with an editor the members can share.
+/// What kind of item is open, each with what its members edit together (its room's parts), by
+/// the screen it is edited on. Comments and the agent's chat are written alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// A post in the drafts composer: its text.
+    /// A draft, or a post scheduled (Publora's post, which the app calls a publication), in the
+    /// drafts composer (Content › Drafts, Scheduled): its text, first comment and channels.
     Publication,
-    /// An idea's page: its title and body.
+    /// An idea's page (Content › Ideas): its text, tags and refs.
     Idea,
-    /// An issue's page: its title and description.
+    /// An issue's page (Work): its title, description and attributes.
     Issue,
-    /// A project's page: its name and description.
+    /// A project's page (Work › Projects): its name, summary, description and attributes.
     Project,
-    /// A ref's peek: its body.
+    /// A ref's peek (Content › Refs): its note.
     Ref,
-    /// A strategy: its fields.
-    Strategy,
+    /// The org's strategy draft (Content › Strategy), one per org: its id the org's.
+    OrgStrategy,
+    /// A member's own strategy draft (Content › Strategy, under their name): its id theirs.
+    MemberStrategy,
+    /// An org skill (Settings › Skills): its SKILL.md.
+    Skill,
+    /// A lead's profile (Leads): the team's notes on them.
+    Lead,
+    /// An activity's proposal, in the review's composer: the engagement suggested for it.
+    Proposal,
 }
 
 text_enum!(Kind {
@@ -60,7 +70,11 @@ text_enum!(Kind {
     Issue => "issue",
     Project => "project",
     Ref => "ref",
-    Strategy => "strategy",
+    OrgStrategy => "org-strategy",
+    MemberStrategy => "member-strategy",
+    Skill => "skill",
+    Lead => "lead",
+    Proposal => "proposal",
 });
 
 /// The item a member has open: `{ kind: "idea", id: "i1" }`. Its room is its editors' shared
@@ -366,5 +380,44 @@ mod tests {
             socket("u2", Some(idea("i1")), 4),
         ];
         assert_eq!(keeper(&tied, &idea("i1")), Some(0));
+    }
+
+    #[test]
+    fn names_every_kind_as_the_window_does() {
+        // The window's kinds, read in as text when the test compiles: `LIVE_KINDS` in
+        // packages/common/src/app/live.ts, each a line like `"org-strategy",`.
+        let window = include_str!("../../common/src/app/live.ts");
+        // Every kind, by a match that fails to compile when a kind is added and not listed.
+        let every = |kind: Kind| match kind {
+            Kind::Publication
+            | Kind::Idea
+            | Kind::Issue
+            | Kind::Project
+            | Kind::Ref
+            | Kind::OrgStrategy
+            | Kind::MemberStrategy
+            | Kind::Skill
+            | Kind::Lead
+            | Kind::Proposal => kind,
+        };
+        let kinds = [
+            Kind::Publication,
+            Kind::Idea,
+            Kind::Issue,
+            Kind::Project,
+            Kind::Ref,
+            Kind::OrgStrategy,
+            Kind::MemberStrategy,
+            Kind::Skill,
+            Kind::Lead,
+            Kind::Proposal,
+        ];
+        let missing: Vec<&str> = kinds
+            .into_iter()
+            .map(every)
+            .map(Kind::as_str)
+            .filter(|name| !window.contains(&format!("\t\"{name}\",")))
+            .collect();
+        assert!(missing.is_empty(), "LIVE_KINDS lacks {missing:?}");
     }
 }

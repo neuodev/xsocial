@@ -4,8 +4,35 @@ import { z } from "zod";
 // what a window's editor says through the app to the org's object (`Said`), and what the object
 // tells it back (`Told`), which the app re-emits as `monitor-live` and `monitor-presence`.
 
-// The kinds of item a room is of: `Kind` in core.
-export const LIVE_KINDS = ["publication", "idea", "issue", "project", "ref", "strategy"] as const;
+// The kinds of item a room is of (`Kind` in core, kept in step), by the screen each is edited on.
+// Comments and the agent's chat are written alone.
+//
+// | kind              | screen                                     | what its room holds                   |
+// | ----------------- | ------------------------------------------ | ------------------------------------- |
+// | `publication`     | the drafts composer (Drafts, Scheduled)    | a draft's text, first comment, channels |
+// | `idea`            | an idea's page                             | its text, tags, refs                  |
+// | `issue`           | an issue's page                            | its title, description, attributes    |
+// | `project`         | a project's page                           | its name, summary, description, …     |
+// | `ref`             | a ref's peek                               | its note                              |
+// | `org-strategy`    | Strategy, the org's (id: the org's)        | the org's strategy draft              |
+// | `member-strategy` | Strategy, a member's own (id: theirs)      | their strategy draft                  |
+// | `skill`           | Settings › Skills                          | an org skill's SKILL.md               |
+// | `lead`            | a lead's profile                           | the team's notes on them              |
+// | `proposal`        | the review's composer                      | an activity's suggested engagement    |
+//
+// A draft is a publication: Publora's post, drafted or scheduled, one record either way.
+export const LIVE_KINDS = [
+	"publication",
+	"idea",
+	"issue",
+	"project",
+	"ref",
+	"org-strategy",
+	"member-strategy",
+	"skill",
+	"lead",
+	"proposal",
+] as const;
 
 // An item open, a room: `{ kind: "idea", id: "i1" }`.
 export const LiveItemSchema = z.strictObject({ kind: z.enum(LIVE_KINDS), id: z.string() });
