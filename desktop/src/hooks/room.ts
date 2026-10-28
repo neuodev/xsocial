@@ -2,7 +2,7 @@ import type { LiveItem } from "@xsocial/common";
 import { type Fill, Room, useLatest } from "@xsocial/ui";
 import { useEffect, useState } from "react";
 
-import { hearPresence, wire } from "@/live/wire";
+import { hearPresence, roomWire } from "@/live/wire";
 
 // An item's room, for the editors of its page to share (@xsocial/ui's live/room.ts): opened
 // as the page shows the item, closed as it goes, and told who has what open, so a member's
@@ -22,6 +22,8 @@ export function useRoom(item: LiveItem | null, fill: Fill): { room: Room; ready:
 
 	useEffect(() => {
 		if (kind === null || id === null) return;
+		// Its own turn on the window's socket, which has one item open at a time (`roomWire`).
+		const { wire, done } = roomWire();
 		const made = new Room({ kind, id }, wire, (doc) => filling.current(doc));
 		setRoom(made);
 		setReady(made.ready);
@@ -31,6 +33,7 @@ export function useRoom(item: LiveItem | null, fill: Fill): { room: Room; ready:
 			unwatch();
 			unhear();
 			made.close();
+			done();
 			setRoom(null);
 			setReady(false);
 		};

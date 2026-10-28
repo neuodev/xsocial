@@ -33,6 +33,7 @@ import { useAutosave } from "@/hooks/autosave";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useDetail } from "@/hooks/frame";
 import { useRemembered } from "@/hooks/remembered";
+import { useLivePage } from "@/live/page";
 
 // A project's page, Linear's: two tabs under the bar, Overview and Issues (the last one opened
 // remembered), beside its sidebar's cards (sidebar.tsx): its properties, each named beside its
@@ -282,16 +283,23 @@ function summaryOf(summary: string | null): string {
 	return summary;
 }
 
-// Its description, saved a moment after each pause; emptied, it is taken off.
+// Its description, saved a moment after each pause; emptied, it is taken off. It is written
+// live by everyone with the project open (live/page.ts).
 function Description({ project }: { project: Project }) {
+	const page = useLivePage({ kind: "project", id: project.id }, descriptionOf(project.description));
 	const save = useAutosave(async (description: string) => {
 		const written = description.trim() === "" ? null : description;
+		page.saving(description);
 		await api.updateProject({ id: project.id, change: { description: written } });
 	}, project.id);
 	return (
 		<MarkdownEditor
 			value={descriptionOf(project.description)}
-			onChange={save}
+			shared={page.shared}
+			onChange={(description) => {
+				page.wrote(description);
+				save(description);
+			}}
 			label="The project's description"
 			placeholder="Add a description: why, what, by when. Type / for headings, lists, images…"
 			library={library}

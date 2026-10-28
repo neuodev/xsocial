@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { type Presence, PresenceSchema, safe, safeAsync, ToldSchema } from "@xsocial/common";
-import type { Wire } from "@xsocial/ui";
+import { takingTurns, type Wire } from "@xsocial/ui";
 import { z } from "zod";
 
 import { api } from "@/api";
@@ -29,6 +29,11 @@ export const wire: Wire = {
 		),
 	reset: (listener) => stopping(listen("monitor-live-reset", () => listener())),
 };
+
+// Each room's own way onto `wire`, the window's rooms taking turns on its socket, which has one
+// item open at a time (@xsocial/ui's live/turns.ts): a ref's peek over an issue's page has it
+// while open. `const { wire, done } = roomWire()`, `done` once the room closed.
+export const roomWire = takingTurns(wire);
 
 // Who has what open, the whole org, told as it changes; what it returns stops it.
 export function hearPresence(listener: (members: Presence[]) => void): () => void {

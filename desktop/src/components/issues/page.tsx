@@ -27,6 +27,7 @@ import { useAutosave } from "@/hooks/autosave";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useDetail } from "@/hooks/frame";
 import { type Pages, usePages } from "@/hooks/pages";
+import { useLivePage } from "@/live/page";
 import { request } from "@/showing";
 
 // An issue's own page, Linear's, in the list's place: on the left, what it is (the issue it is a
@@ -413,16 +414,23 @@ function StepRows({
 }
 
 // The description, under the title, saved a moment after each pause; emptied, it is taken off.
+// It is written live by everyone with the issue open (live/page.ts).
 function Description({ issue }: { issue: Issue }) {
+	const page = useLivePage({ kind: "issue", id: issue.id }, shownOf(issue.description));
 	const save = useAutosave(async (description: string) => {
 		const written = description.trim() === "" ? null : description;
+		page.saving(description);
 		await api.updateIssue({ key: issue.id, change: { description: written } });
 	}, issue.id);
 	return (
 		<div className="flex min-h-24 flex-col pt-2">
 			<MarkdownEditor
 				value={shownOf(issue.description)}
-				onChange={save}
+				shared={page.shared}
+				onChange={(description) => {
+					page.wrote(description);
+					save(description);
+				}}
 				label="The issue's description"
 				placeholder="Add a description, or type / for headings, lists, images…"
 				library={library}

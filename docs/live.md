@@ -14,9 +14,10 @@ its org's Durable Object.
 | `api/src/object/live.rs` | the org's object: rooms, their logs, the keeper, presence |
 | `desktop/src-tauri/src/live.rs` | the app: a pipe between the window and the socket (`say`, `presences`; `monitor-live`, `monitor-presence`, `monitor-live-reset`) |
 | `packages/common/src/app/live.ts` | the protocol's zod schemas, for the window |
-| `packages/ui/src/live/room.ts` | `Room`: an item's shared copy, a Yjs document and awareness, over a `Wire` |
-| `packages/ui/src/editor/field.tsx` | a rich field bound to a part of a room's copy (`shared`), the others' carets drawn |
+| `packages/ui/src/live/room.ts`, `turns.ts` | `Room`: an item's shared copy, a Yjs document and awareness, over a `Wire`; a window's rooms taking turns on its one socket |
+| `packages/ui/src/editor/shared.ts` | an editor bound to a part of a room's copy (`shared`), the others' carets drawn: a field's (`field.tsx`, `fillShared`) or a page's (`editor.tsx`, `fillPage`) |
 | `desktop/src/live/wire.ts`, `hooks/room.ts` | the window's `Wire` (through the app), and `useRoom` |
+| `desktop/src/live/item.ts`, `page.ts` | an item's room with who writes, its saves and outside edits; a page of text written live |
 | `desktop/src/components/content/drafts/live.ts` | the drafts composer, written live |
 
 ## The protocol
@@ -57,6 +58,10 @@ until it caught up (`ready`), so nothing lands ahead of the copy the room is sen
 - **A member leaves**: `presence` no longer names them, and the room forgets their cursor at
   once rather than when it times out (30 s).
 - **Undo** is Yjs's: it undoes this member's edits only, never another's.
+- **One socket, one item**: the object holds one item per socket (`update` and `close` name
+  none), so a window's rooms take turns (`takingTurns`): the one made last speaks, those under
+  it stay quiet, their edits kept in their copy. A ref's peek over an issue's page has the socket
+  while open; as it closes, the issue's room opens again and sends its copy whole.
 
 ## Saving
 
@@ -64,23 +69,26 @@ What is saved is the copy as each window has it: every window's editor tells its
 change, theirs too, and each page saves as before (autosave after a pause). All copies converge,
 so whichever save lands last holds the last edit, whatever the order they land in.
 
-An outside edit (Claude's `edit_publication`, made through the routes) can't come through the
-room. Publora read again after a change, the keeper compares: a text that differs from the
-copy's and that none of the room's windows saved is an outside edit, and the keeper puts it in
-the copy, for everyone. Each window notes what it sends before it sends it (`saves:<part>` in
-the copy, the latest 20), so its own saves, landing in any order, are never taken for one.
+An outside edit (Claude's `edit_publication` or `update_issue`, made through the routes) can't
+come through the room. The item read again after a change, the keeper compares: a text that
+differs from the copy's and that none of the room's windows saved is an outside edit, and the
+keeper puts it in the copy, for everyone. Each window notes what it sends before it sends it
+(`saves:<part>` in the copy, the latest 20), so its own saves, landing in any order, are never
+taken for one. A page's markdown is compared as a page writes it (`pageMarkdown`: "* a" is
+"- a"), so a text saved as written elsewhere isn't taken for an edit.
 
 ## What is live
 
 | Item | Parts | Since |
 | --- | --- | --- |
 | a draft (`publication`) | its text, its first comment (`post` fields), its channels (a set) | a saved draft, opened |
+| an idea, an issue, a project, a ref | its page of text (`page`: the idea's text, the description, the ref's note) | opened |
 
 A new draft is written alone, and shared from the next time it is opened: Tiptap binds a copy as
-it makes an editor, and making it again as the first save lands would move the caret. The other
-kinds come next (core's `live::Kind`, each by its screen): ideas, issues, projects, refs' notes,
-the org's strategy and each member's, skills, leads' notes and proposals, each with its
-attributes in its copy. Comments and the agent's chat are written alone.
+it makes an editor, and making it again as the first save lands would move the caret. Next
+(core's `live::Kind`, each by its screen): these items' attributes (an issue's status, its
+refs) in their copy, the org's strategy and each member's, skills, leads' notes and proposals.
+Comments and the agent's chat are written alone.
 
 ## Testing it alone
 
@@ -89,4 +97,5 @@ attributes in its copy. Comments and the agent's chat are written alone.
 any dev copy's tray **Open another account** starts one more copy of the dev app in the next
 free slot (`desktop/src-tauri/src/copies.rs`: `accounts/<n>`, its session and database its own,
 the same local API): sign each in as another member of the org (invited from the first
-window's Members), open the same draft in all of them, and type in any.
+window's Members), open the same draft, idea, issue, project or ref in all of them, and type in
+any.

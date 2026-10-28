@@ -29,6 +29,7 @@ import { date } from "@/format";
 import { useAutosave } from "@/hooks/autosave";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useDetail } from "@/hooks/frame";
+import { useLivePage } from "@/live/page";
 
 // An idea's own page, in the board's place, as an issue's is (components/issues/page.tsx): on
 // the left, the idea written out, a rich editor that reads as it will (headings, lists, to-dos,
@@ -171,17 +172,22 @@ function Body({
 }
 
 // A text left empty is not saved (an idea keeps some words): the last one saved stays. What is
-// written is kept in `written` at once, before its save.
+// written is kept in `written` at once, before its save. It is written live by everyone with
+// the idea open (live/page.ts).
 function Writer({ idea, written }: { idea: Idea; written: RefObject<string | null> }) {
+	const page = useLivePage({ kind: "idea", id: idea.id }, idea.body);
 	const save = useAutosave(async (body: string) => {
 		if (body.trim() === "") return;
+		page.saving(body);
 		await api.updateIdea({ id: idea.id, change: { body } });
 	}, idea.id);
 	return (
 		<MarkdownEditor
 			value={idea.body}
+			shared={page.shared}
 			onChange={(body) => {
 				written.current = body;
+				page.wrote(body);
 				save(body);
 			}}
 			label="The idea"

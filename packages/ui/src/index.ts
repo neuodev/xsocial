@@ -49,17 +49,11 @@ export { Dialog } from "@/dialog";
 export { Donut, type Slice } from "@/donut";
 export { startDrops } from "@/drops";
 export { Editable, endless, GrowingText } from "@/editable";
-export { MarkdownEditor, tidy } from "@/editor/editor";
+export { fillPage, MarkdownEditor, pageMarkdown, replacePage, tidy } from "@/editor/editor";
 export { type Embed, type Library, sizeOf } from "@/editor/embed";
-export {
-	type Format,
-	fillShared,
-	replaceShared,
-	type Shared,
-	TextEditor,
-	type Writer,
-} from "@/editor/field";
+export { type Format, fillShared, replaceShared, TextEditor } from "@/editor/field";
 export { Picker } from "@/editor/picker";
+export type { Shared, Writer } from "@/editor/shared";
 export { EmptyState } from "@/empty";
 export { Flow, type FlowLink, type FlowNode } from "@/flow";
 export { GithubIcon } from "@/github";
@@ -70,6 +64,7 @@ export { IMPORTANCE_NAMES, type Importance, ImportanceBars, Labels } from "@/lab
 export { useLatest } from "@/latest";
 export { LinkedinIcon } from "@/linkedin";
 export { type Fill, Room, type Wire } from "@/live/room";
+export { takingTurns } from "@/live/turns";
 export { GhostMark, Logo, Mark } from "@/logo";
 export { Markdown } from "@/markdown";
 export { Menu, type MenuAction } from "@/menu";
