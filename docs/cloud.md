@@ -219,9 +219,10 @@ in one release, so every user who updated was offered the move at once.
 
 ## 6. Open questions
 
-- **A forgotten password.** With no emails, a user can't reset their own. Proposal: a script like
-  `scripts/invite.sh` makes a one-time reset code for that account, once we've checked who they
-  are; using it sets a new password and ends their sessions.
+- **A forgotten password.** With no emails, a user can't reset their own. For now, once we've
+  checked who they are, `scripts/reset.sh <email> [--remote]` sets a temporary password, ends
+  their sessions and clears their throttle; they change it in the app. Proposal: a one-time
+  reset code instead, so we never know their password.
 - **Argon2id's cost on Cloudflare** was measured on local workerd (§3). If a sign-in exceeds the
   free plan's 10 ms there, lower the memory, or move to Workers Paid.
 - **A member leaves the org.** Proposal: their leads go to the admin who removed them until
