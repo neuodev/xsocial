@@ -49,6 +49,7 @@ export { startDrops } from "@/drops";
 export { Editable, endless, GrowingText } from "@/editable";
 export { MarkdownEditor, tidy } from "@/editor/editor";
 export { type Embed, type Library, sizeOf } from "@/editor/embed";
+export { type Format, TextEditor } from "@/editor/field";
 export { Picker } from "@/editor/picker";
 export { EmptyState } from "@/empty";
 export { Flow, type FlowLink, type FlowNode } from "@/flow";

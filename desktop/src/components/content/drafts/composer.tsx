@@ -1,9 +1,9 @@
 import {
-	GrowingText,
 	IconButton,
 	ModeButton,
 	type Reference,
 	Skeleton,
+	TextEditor,
 	Tooltip,
 	useLatest,
 } from "@xsocial/ui";
@@ -259,11 +259,12 @@ function Body({
 	}
 	return (
 		<div className="mx-auto flex w-full max-w-2xl flex-col gap-5">
-			<GrowingText
+			<TextEditor
 				value={draft.written.content}
 				onChange={(content) => draft.write({ content })}
 				label="The post"
 				placeholder="What do you want to share?"
+				format="post"
 				focusOnMount
 				className="min-h-72 text-body-lg text-ink"
 			/>

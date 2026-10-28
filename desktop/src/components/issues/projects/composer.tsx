@@ -1,5 +1,5 @@
 import { safeAsync } from "@xsocial/common";
-import { Button, Dialog, GrowingText } from "@xsocial/ui";
+import { Button, Dialog, TextEditor } from "@xsocial/ui";
 import { Plus } from "lucide-react";
 import { useState } from "react";
 
@@ -90,22 +90,22 @@ function Form({
 
 	return (
 		<div className="flex flex-col gap-3">
-			<GrowingText
+			<TextEditor
 				value={draft.name}
 				onChange={(name) => change({ name })}
 				label="Project name"
 				placeholder="Project name"
-				singleLine
+				format="line"
 				focusOnMount
 				onSubmit={create}
 				className="text-heading-md text-ink"
 			/>
-			<GrowingText
+			<TextEditor
 				value={textOf(draft.summary)}
 				onChange={(text) => change({ summary: summaryOf(text) })}
 				label="Summary"
 				placeholder="Add a short summary…"
-				singleLine
+				format="line"
 				onSubmit={create}
 				className="text-body-md text-ink"
 			/>

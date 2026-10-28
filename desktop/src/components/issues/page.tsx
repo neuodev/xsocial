@@ -141,7 +141,7 @@ function Sheet({
 						<Editable
 							value={issue.title}
 							label="The issue's title"
-							singleLine
+							format="line"
 							save={(title) => save({ title })}
 							className="text-heading-md text-ink"
 						/>

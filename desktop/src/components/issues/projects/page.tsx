@@ -209,7 +209,7 @@ function Overview({ project }: { project: Project }) {
 					<Editable
 						value={project.name}
 						label="The project's name"
-						singleLine
+						format="line"
 						save={(name) => save({ name })}
 						className="text-heading-md text-ink"
 					/>
@@ -217,7 +217,7 @@ function Overview({ project }: { project: Project }) {
 						value={summaryOf(project.summary)}
 						label="The project's summary"
 						placeholder="Add a short summary…"
-						singleLine
+						format="line"
 						save={(summary) => save({ summary })}
 						className="text-body-md text-mute"
 					/>

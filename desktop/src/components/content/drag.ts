@@ -52,10 +52,14 @@ export class BoardPointer extends PointerSensor {
 	];
 }
 
-// Whether `target` is a field being typed in.
+// Whether `target` is a field being typed in: a plain one, or within a rich one
+// (`contenteditable`, editor/field.tsx), the press landing on its text.
 function typing(target: EventTarget | null): boolean {
 	const field = target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement;
-	return field && target === document.activeElement;
+	if (field) return target === document.activeElement;
+	if (!(target instanceof Element)) return false;
+	const rich = target.closest('[contenteditable="true"]');
+	return rich !== null && rich === document.activeElement;
 }
 
 // Which drop target a drag is over.

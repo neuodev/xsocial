@@ -1,4 +1,4 @@
-import { GrowingText, Tooltip } from "@xsocial/ui";
+import { TextEditor, Tooltip } from "@xsocial/ui";
 import type { ReactNode } from "react";
 
 import type { Channel, ContentTag, Publication, PublicationStatus } from "@/api";
@@ -63,11 +63,12 @@ export function Properties({
 				</Section>
 				<Section name="First comment">
 					<div className="rounded-sm px-2 py-1.5 focus-within:bg-hairline-soft hover:bg-hairline-soft">
-						<GrowingText
+						<TextEditor
 							value={written.firstComment}
 							onChange={(firstComment) => draft.write({ firstComment })}
 							label="First comment"
 							placeholder="Add a link, posted under it"
+							format="post"
 							className="text-body-md text-ink"
 						/>
 					</div>

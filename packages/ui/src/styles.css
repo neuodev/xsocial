@@ -348,6 +348,55 @@ body {
 	}
 }
 
+/* A rich field (editor/field.tsx): a post, a title, a comment, in the type it is given. No box
+   and no outline, as the textarea it replaced. A post's lines sit as a textarea's do, one
+   under the other; a comment's blocks a little apart, as the page's editor's. Lists, marks and
+   directions as the page's editor draws them. */
+.text-field {
+	@apply outline-none;
+
+	&.text-field-markdown {
+		@apply flex flex-col gap-1;
+	}
+	& ul {
+		@apply list-disc ps-5;
+	}
+	& ol {
+		@apply list-decimal ps-5;
+	}
+	& li > p {
+		@apply m-0;
+	}
+	& strong {
+		@apply font-semibold;
+	}
+	& em {
+		@apply italic;
+	}
+	& a {
+		@apply text-link underline;
+	}
+	& blockquote {
+		@apply border-hairline border-s-2 ps-3 text-body;
+	}
+	& :not(pre) > code {
+		@apply rounded-sm bg-hairline-soft px-1 font-mono text-body-sm;
+	}
+	& pre {
+		@apply overflow-x-auto rounded-sm bg-hairline-soft p-3 font-mono text-body-sm;
+	}
+	& [data-dir="rtl"] {
+		direction: rtl;
+	}
+	& [data-dir="ltr"] {
+		direction: ltr;
+	}
+	/* The placeholder, on the empty first line (Tiptap's Placeholder marks it). */
+	& p.is-editor-empty:first-child::before {
+		@apply pointer-events-none float-start h-0 text-faint content-[attr(data-placeholder)];
+	}
+}
+
 /* The agent's message box (agent/box.tsx): plain text in the body's type, two lines tall when
    empty, growing with its lines up to 12rem (about eight), then scrolling; its references sit
    in the line as chips. No outline: the box round it is the edge. */
