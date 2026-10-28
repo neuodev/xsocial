@@ -43,7 +43,7 @@ so every script is a `turbo.json` task, and a new workspace needs a root `packag
   worker-build: data (D1), files (R2), rules and orgs; the desktop keeps its own (docs/cloud.md).
   - Its own identity provider (`src/accounts.rs`): invite-only accounts, Argon2id passwords,
     opaque sessions, throttled sign-ins; `scripts/invite.sh <email>` makes an invitation (5
-    digits, made out to that email). Orgs (`src/orgs.rs`): every `/v1/orgs/<org>/…` route checks
+    digits, made out to that email), `scripts/reset.sh <email>` a temporary password. Orgs (`src/orgs.rs`): every `/v1/orgs/<org>/…` route checks
     membership first (404 outside, 403 to a member asking an admin's action); an org keeps an admin.
   - Routing (`src/routes.rs`) and rules (`password.rs`, `throttle.rs`, …) are pure, tested
     natively; `src/lib.rs` runs each route, turning an answer or refusal (`src/http.rs`) into a
