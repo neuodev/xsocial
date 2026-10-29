@@ -11,7 +11,8 @@
 //!   print mode refuses anything else rather than ask, so they reach nothing but the material;
 //! - none of the user's settings, hooks or CLAUDE.md files (`--setting-sources ""`, and run from
 //!   the app's knowledge folder rather than a project);
-//! - our own system prompt (`--system-prompt`) in place of Claude Code's coding one;
+//! - our own system prompt in place of Claude Code's coding one, read from a file
+//!   (`--system-prompt-file`, [`PromptFile`]), as it can outgrow Windows' command line;
 //! - an answer that must match a JSON Schema (`--json-schema`), which Claude Code checks, so it
 //!   arrives as data rather than prose to pick apart.
 //!
@@ -283,10 +284,12 @@ pub fn read_signed_in(stdout: &str) -> bool {
     serde_json::from_str::<AuthStatus>(stdout).is_ok_and(|status| status.logged_in)
 }
 
-/// The command-line arguments for one question; the question itself goes in on stdin, which has
-/// no length limit (Windows caps a command line at 32,767 characters), as one JSON message
-/// ([`input`]), so it can carry images.
-pub fn arguments(request: &Request) -> Vec<String> {
+/// The command-line arguments for one question. Windows caps a command line at 32,767
+/// characters, so what grows with the user's settings stays off it: the system prompt is read
+/// from `system`, its file ([`PromptFile`]), and the question goes in on stdin, which has no
+/// length limit, as one JSON message ([`input`]), so it can carry images. Only the schema stays
+/// inline, as `--json-schema` takes no file.
+pub fn arguments(request: &Request, system: &str) -> Vec<String> {
     // A question never runs anything: no Bash, whatever its skills hold.
     let reading = request.reading.arguments(false);
     let rest = [
@@ -294,8 +297,8 @@ pub fn arguments(request: &Request) -> Vec<String> {
         "--setting-sources",
         "",
         "--no-session-persistence",
-        "--system-prompt",
-        request.system,
+        "--system-prompt-file",
+        system,
         "--json-schema",
     ]
     .map(str::to_string);
@@ -400,10 +403,21 @@ pub struct Asked {
 /// Asks Claude one question. Each message is kept as it streams ([`converse`]), so a question
 /// that times out still has everything Claude did until then.
 pub async fn ask(request: &Request<'_>) -> Asked {
+    // The system prompt in its file, kept until Claude Code has ended; a file that cannot be
+    // written fails the question as one Claude Code could not start.
+    let system = match PromptFile::write(request.system).await {
+        Ok(system) => system,
+        Err(error) => {
+            return Asked {
+                answer: Err(Error::Launch(error)),
+                messages: Vec::new(),
+            };
+        }
+    };
     let mut messages = Vec::new();
     let keep = |line: &str| messages.push(message(line));
     let ended = converse(
-        &arguments(request),
+        &arguments(request, &system.argument()),
         &input(request.prompt, request.images),
         request.reading.workspace,
         keep,
@@ -447,12 +461,12 @@ pub struct Turn<'a> {
 pub const SERVER: &str = "xsocial";
 
 /// The command-line arguments for one chat message. Like a question's ([`arguments`]): only the
-/// built-in tools that read the material, none of the user's settings, the prompt on stdin as one
-/// JSON message ([`input`]), so it can carry images. Unlike it: the app's MCP server, every one of
-/// its tools allowed without asking, and a session that persists, so the next message continues
-/// the conversation; and, with a sandbox, Bash, its commands run in it without asking
-/// (`--settings`).
-pub fn turn_arguments(turn: &Turn) -> Vec<String> {
+/// built-in tools that read the material, none of the user's settings, the system prompt read
+/// from `system`, its file ([`PromptFile`]), and the prompt on stdin as one JSON message
+/// ([`input`]), so it can carry images. Unlike it: the app's MCP server, every one of its tools
+/// allowed without asking, and a session that persists, so the next message continues the
+/// conversation; and, with a sandbox, Bash, its commands run in it without asking (`--settings`).
+pub fn turn_arguments(turn: &Turn, system: &str) -> Vec<String> {
     let session = match turn.session {
         Session::Start(id) => ["--session-id", id],
         Session::Resume(id) => ["--resume", id],
@@ -476,8 +490,8 @@ pub fn turn_arguments(turn: &Turn) -> Vec<String> {
         &allowed,
         "--setting-sources",
         "",
-        "--system-prompt",
-        turn.system,
+        "--system-prompt-file",
+        system,
     ];
     // The sandbox's settings, which apply though the user's own are left out (they come from
     // the command line, not a settings file).
@@ -714,8 +728,12 @@ pub async fn reply(turn: &Turn<'_>, mut on_event: impl FnMut(Event)) -> Result<R
         }),
         Err(error) => failed = Some(error),
     };
+    // The system prompt in its file, kept until Claude Code has ended.
+    let system = PromptFile::write(turn.system)
+        .await
+        .map_err(Error::Launch)?;
     let stderr = converse(
-        &turn_arguments(turn),
+        &turn_arguments(turn, &system.argument()),
         &input(turn.prompt, turn.images),
         turn.reading.workspace,
         hear,
@@ -816,6 +834,50 @@ async fn spawn(arguments: &[String], prompt: &str, workspace: &Path) -> Result<C
     Ok(child)
 }
 
+/// A system prompt in a file of its own, which Claude Code reads with `--system-prompt-file`
+/// instead of taking it as an argument. Windows caps a whole command line at 32,767 characters,
+/// and a strategy, its skills and the list of the user's material can pass that alone, failing
+/// every run with "The filename or extension is too long. (os error 206)".
+///
+/// Each run gets its own file, e.g. `/var/folders/…/T/xsocial-prompt-6f1c…e2.md`, in the
+/// system's temporary folder. On macOS and Linux only this user can read it (Windows' temporary
+/// folder is the user's own already). The file is removed when this is dropped, after the run.
+struct PromptFile {
+    path: PathBuf,
+}
+
+impl PromptFile {
+    async fn write(text: &str) -> io::Result<Self> {
+        let path = std::env::temp_dir().join(format!("xsocial-prompt-{}.md", uuid::Uuid::new_v4()));
+
+        // A new file, never one already there under the name (`create_new`), so nothing planted
+        // there is written through; 0600 on macOS and Linux, where /tmp may be shared.
+        let mut options = tokio::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options.open(&path).await?;
+
+        // Held from here, so a write that fails still removes the file on its way out.
+        let prompt = Self { path };
+        file.write_all(text.as_bytes()).await?;
+        file.flush().await?;
+        Ok(prompt)
+    }
+
+    /// The file's path as Claude Code takes it after `--system-prompt-file`.
+    fn argument(&self) -> String {
+        self.path.display().to_string()
+    }
+}
+
+impl Drop for PromptFile {
+    // Best effort: a file left behind sits in the temporary folder, which the system clears.
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
 // Claude Code reports its own errors as JSON on stdout; stderr only says more when it did not
 // get that far (a crash, a bad option), and then says it better than "unreadable".
 fn with_stderr(error: Error, stderr: &[u8]) -> Error {
@@ -901,7 +963,7 @@ mod tests {
         };
 
         assert_eq!(
-            arguments(&request),
+            arguments(&request, "/tmp/xsocial-prompt-1.md"),
             [
                 "--print",
                 "--input-format",
@@ -919,8 +981,8 @@ mod tests {
                 "--setting-sources",
                 "",
                 "--no-session-persistence",
-                "--system-prompt",
-                "You write comments.",
+                "--system-prompt-file",
+                "/tmp/xsocial-prompt-1.md",
                 "--json-schema",
                 r#"{"type":"object"}"#,
             ]
@@ -947,7 +1009,7 @@ mod tests {
             },
         };
 
-        let found = arguments(&request);
+        let found = arguments(&request, "/tmp/xsocial-prompt-1.md");
 
         // After the six that stream, and the four that pick the model and its effort.
         assert_eq!(
@@ -966,6 +1028,27 @@ mod tests {
                 .as_slice()
             )
         );
+    }
+
+    // A prompt past Windows' 32,767-character command line, as a strategy in Arabic and a long
+    // list of material make it: written whole, readable by this user only, removed once dropped.
+    #[tokio::test]
+    async fn keeps_the_system_prompt_in_a_file_only_while_it_runs() {
+        let text = "اكتب بإيجاز. ".repeat(4_000);
+        assert!(text.chars().count() > 32_767);
+
+        let prompt = PromptFile::write(&text).await.unwrap();
+        let path = PathBuf::from(prompt.argument());
+
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        drop(prompt);
+        assert!(!path.exists());
     }
 
     #[test]
@@ -1006,8 +1089,8 @@ mod tests {
             sandbox: None,
         };
 
-        let first = turn_arguments(&turn(Session::Start("s-1")));
-        let next = turn_arguments(&turn(Session::Resume("s-1")));
+        let first = turn_arguments(&turn(Session::Start("s-1")), "/tmp/xsocial-prompt-1.md");
+        let next = turn_arguments(&turn(Session::Resume("s-1")), "/tmp/xsocial-prompt-1.md");
 
         assert_eq!(
             first,
@@ -1031,8 +1114,8 @@ mod tests {
                 "mcp__xsocial",
                 "--setting-sources",
                 "",
-                "--system-prompt",
-                "You are the Xsocial agent.",
+                "--system-prompt-file",
+                "/tmp/xsocial-prompt-1.md",
                 "--session-id",
                 "s-1",
             ]
@@ -1064,7 +1147,7 @@ mod tests {
             sandbox: Some(r#"{"sandbox":{"enabled":true}}"#),
         };
 
-        let found = turn_arguments(&turn);
+        let found = turn_arguments(&turn, "/tmp/xsocial-prompt-1.md");
 
         let after = |flag: &str| {
             let at = found.iter().position(|each| each == flag).unwrap();
