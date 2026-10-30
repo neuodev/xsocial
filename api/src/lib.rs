@@ -402,6 +402,15 @@ async fn answer(
         Route::RemoveIssueComment { org, comment } => {
             issues::comments::remove(org, comment, request, call).await
         }
+        Route::IssuePulls { org, issue } => issues::pulls::list(org, issue, request, call).await,
+        Route::LinkPull { org, issue } => issues::pulls::link(org, issue, request, call).await,
+        Route::UnlinkPull {
+            org,
+            issue,
+            repository,
+            number,
+        } => issues::pulls::unlink(org, issue, (repository, number), request, call).await,
+        Route::Pulls(org) => issues::pulls::search(org, request, call).await,
         Route::Projects(org) => issues::projects::list(org, request, call).await,
         Route::AddProject(org) => issues::projects::add(org, request, call).await,
         Route::Project { org, project } => issues::projects::get(org, project, request, call).await,

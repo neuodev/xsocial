@@ -173,6 +173,10 @@ impl Db {
         issues::comments::IssueComments { db: self }
     }
 
+    pub fn issue_pulls(&self) -> issues::pulls::IssuePulls<'_> {
+        issues::pulls::IssuePulls { db: self }
+    }
+
     pub fn projects(&self) -> issues::projects::Projects<'_> {
         issues::projects::Projects { db: self }
     }

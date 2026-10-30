@@ -168,6 +168,7 @@ fn applies_every_migration_to_an_empty_database() {
         "projects",
         "issue_ideas",
         "idea_comments",
+        "issue_pulls",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -3021,6 +3022,53 @@ fn takes_replies_in_a_comments_thread_until_the_comment_goes() {
     db.execute("DELETE FROM issue_comments WHERE id = 'c1'", [])
         .unwrap();
     assert_eq!(count(&db, "issue_comments"), 0, "the thread goes whole");
+}
+
+#[test]
+fn links_an_issue_to_its_orgs_pull_requests_until_either_end_goes() {
+    let db = with_an_issue();
+    add_repository(&db, "app", ("acme", "app"), "The app.", None);
+    add_repository(&db, "www", ("acme", "www"), "The site.", None);
+    db.execute(
+        "INSERT INTO repositories (id, org_id, owner, name, description, created_by,
+                                   created_at, updated_at)
+         VALUES ('theirs', 'globex', 'globex', 'app', 'Theirs.', 'jane', 1, 1)",
+        [],
+    )
+    .unwrap();
+    // Links issue "a" (Acme's) to PR `number` of `repository`, as of `org`.
+    let link = |org: &str, repository: &str, number: i64| {
+        db.execute(
+            "INSERT INTO issue_pulls (org_id, issue_id, repository_id, number, created_by,
+                                      created_at)
+             VALUES (?1, 'a', ?2, ?3, 'jane', 5)",
+            params![org, repository, number],
+        )
+    };
+
+    assert!(link("acme", "app", 118).is_ok());
+    assert!(link("acme", "app", 119).is_ok(), "another PR of it");
+    assert!(
+        link("acme", "www", 118).is_ok(),
+        "the same number elsewhere"
+    );
+    assert!(link("acme", "app", 118).is_err(), "each once");
+    assert!(link("acme", "app", 0).is_err(), "numbers start at 1");
+    assert!(link("acme", "theirs", 1).is_err(), "Globex's repository");
+    assert!(link("globex", "theirs", 1).is_err(), "Acme's issue");
+    assert!(link("acme", "nothing", 1).is_err(), "no such repository");
+
+    db.execute("DELETE FROM repositories WHERE id = 'app'", [])
+        .unwrap();
+    assert_eq!(
+        count(&db, "issue_pulls"),
+        1,
+        "a repository goes with its links"
+    );
+    assert_eq!(count(&db, "issues"), 1);
+    db.execute("DELETE FROM issues WHERE id = 'a'", []).unwrap();
+    assert_eq!(count(&db, "issue_pulls"), 0, "an issue goes with its links");
+    assert_eq!(count(&db, "repositories"), 2);
 }
 
 /// Adds Acme's project `id`, named `name`, planned, with no priority.

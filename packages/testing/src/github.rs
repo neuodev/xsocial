@@ -6,11 +6,13 @@
 //! | token          | `POST /graphql` answers                                                 |
 //! | -------------- | ----------------------------------------------------------------------- |
 //! | any            | 200 `{ "data": { "asked": <the body> }, "errors": [] }`                  |
+//! | one answered   | 200 with the answer [`Github::answer`] gave it, for a query holding its words |
 //! | `refuse-401`   | 401 `{ "message": "Bad credentials" }`, as GitHub refuses a bad token   |
 //! | `refuse-<n>`   | `n` `{ "message": "Refused by the stand-in" }`                          |
 //!
 //! Each test gives its org a token of its own, and reads back only what was asked with it
-//! ([`Github::asked_with`]).
+//! ([`Github::asked_with`]). A test that needs GitHub's own answers (the pull requests',
+//! api/tests/pulls.rs) gives them for its token: `github.answer(&token, "search(", page)`.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -30,10 +32,19 @@ pub struct Asked {
     pub body: Value,
 }
 
-/// What the stand-in keeps while it serves: its port, and every request with its token.
+/// What the stand-in keeps while it serves: its port, every request with its token, and the
+/// answers the tests gave it.
 struct State {
     port: u16,
     asked: Mutex<Vec<(String, Asked)>>,
+    answers: Mutex<Vec<Answer>>,
+}
+
+/// What to answer a query asked with `token` whose text holds `words`.
+struct Answer {
+    token: String,
+    words: String,
+    body: Value,
 }
 
 /// The stand-in, serving until the tests end.
@@ -44,12 +55,15 @@ pub struct Github {
 impl Github {
     /// Serves the stand-in on a free port.
     pub fn start() -> Github {
+        // Port 0: the system picks a free one, read back for the API to be told.
         let listener = TcpListener::bind("127.0.0.1:0").expect("a port for the stand-in");
         let port = listener.local_addr().expect("its address").port();
         let state = Arc::new(State {
             port,
             asked: Mutex::new(Vec::new()),
+            answers: Mutex::new(Vec::new()),
         });
+        // Each request answered on a thread of its own, sharing the state, until the tests end.
         let serving = Arc::clone(&state);
         thread::spawn(move || {
             for stream in listener.incoming().flatten() {
@@ -63,6 +77,21 @@ impl Github {
     /// Where the API asks: `http://127.0.0.1:<port>`, as GitHub's `https://api.github.com`.
     pub fn url(&self) -> String {
         format!("http://127.0.0.1:{}", self.state.port)
+    }
+
+    /// Answers `body` (200) to each query asked with `token` whose text holds `words`, as GitHub
+    /// would: `answer(&token, "search(", json!({ "data": { "search": { … } } }))`. The first
+    /// given whose words match answers; a query none matches is echoed back.
+    pub fn answer(&self, token: &str, words: &str, body: Value) {
+        self.state
+            .answers
+            .lock()
+            .expect("the answers are writable")
+            .push(Answer {
+                token: token.to_string(),
+                words: words.to_string(),
+                body,
+            });
     }
 
     /// What was asked with `token`, in the order it came.
@@ -108,13 +137,15 @@ fn answer(stream: TcpStream, state: &State) {
             _ => {}
         }
     }
+    // Its body, exactly as long as it said, read as JSON (null when it isn't).
     let mut body = vec![0; length];
     if reader.read_exact(&mut body).is_err() {
         return;
     }
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
 
-    let (status, answer) = reply(&token, &body);
+    // Kept for the test to read back, then answered and the connection closed.
+    let (status, answer) = reply(state, &token, &body);
     let asked = Asked {
         request,
         user_agent,
@@ -135,8 +166,22 @@ fn answer(stream: TcpStream, state: &State) {
 }
 
 /// What GitHub answers `body` asked with `token`: refused for a token `refuse-<code>`, else the
-/// question echoed back as its data.
-fn reply(token: &str, body: &Value) -> (u16, Value) {
+/// answer a test gave for its words, else the question echoed back as its data.
+fn reply(state: &State, token: &str, body: &Value) -> (u16, Value) {
+    // A test's answer, for its token and a query holding its words ("search(").
+    let query = body["query"].as_str().unwrap_or_default();
+    let given = state
+        .answers
+        .lock()
+        .expect("the answers are readable")
+        .iter()
+        .find(|answer| answer.token == token && query.contains(&answer.words))
+        .map(|answer| answer.body.clone());
+    if let Some(given) = given {
+        return (200, given);
+    }
+
+    // A refusal its token asks for, or the question echoed back.
     match token.strip_prefix("refuse-") {
         Some("401") => (401, json!({ "message": "Bad credentials" })),
         Some(code) => (

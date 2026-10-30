@@ -140,6 +140,10 @@
 //! POST   /v1/orgs/<org>/issues/<id or number>/comments  comment on it
 //! PUT    /v1/orgs/<org>/issue-comments/<id>   edit one                           (its writer)
 //! DELETE /v1/orgs/<org>/issue-comments/<id>   remove one                  (its writer, admins)
+//! GET    /v1/orgs/<org>/issues/<id or number>/pulls     its pull requests, live from GitHub
+//! POST   /v1/orgs/<org>/issues/<id or number>/pulls     link one
+//! DELETE /v1/orgs/<org>/issues/<id or number>/pulls/<repository>/<number>   unlink one
+//! GET    /v1/orgs/<org>/pulls                 a page of its repositories' pull requests (?search=)
 //! GET    /v1/orgs/<org>/projects              a page of its projects (?status=)
 //! POST   /v1/orgs/<org>/projects              add one
 //! GET    /v1/orgs/<org>/projects/<id>         one project
@@ -645,6 +649,22 @@ pub enum Route<'a> {
         org: &'a str,
         comment: &'a str,
     },
+    IssuePulls {
+        org: &'a str,
+        issue: &'a str,
+    },
+    LinkPull {
+        org: &'a str,
+        issue: &'a str,
+    },
+    /// The PR `number` of the org's repository `repository` (its id).
+    UnlinkPull {
+        org: &'a str,
+        issue: &'a str,
+        repository: &'a str,
+        number: &'a str,
+    },
+    Pulls(&'a str),
     Projects(&'a str),
     AddProject(&'a str),
     Project {
@@ -1203,6 +1223,30 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             (Method::Put, Route::EditIssueComment { org, comment }),
             (Method::Delete, Route::RemoveIssueComment { org, comment }),
         ]),
+        // An issue's pull requests, and the picker's search of the org's.
+        ["v1", "orgs", org, "issues", issue, "pulls"] => to(&[
+            (Method::Get, Route::IssuePulls { org, issue }),
+            (Method::Post, Route::LinkPull { org, issue }),
+        ]),
+        [
+            "v1",
+            "orgs",
+            org,
+            "issues",
+            issue,
+            "pulls",
+            repository,
+            number,
+        ] => to(&[(
+            Method::Delete,
+            Route::UnlinkPull {
+                org,
+                issue,
+                repository,
+                number,
+            },
+        )]),
+        ["v1", "orgs", org, "pulls"] => to(&[(Method::Get, Route::Pulls(org))]),
         ["v1", "orgs", org, "projects"] => to(&[
             (Method::Get, Route::Projects(org)),
             (Method::Post, Route::AddProject(org)),
@@ -2487,6 +2531,33 @@ mod tests {
                     comment: "c",
                 },
             ),
+            (
+                Method::Get,
+                "/v1/orgs/o/issues/42/pulls",
+                Route::IssuePulls {
+                    org: "o",
+                    issue: "42",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/issues/42/pulls",
+                Route::LinkPull {
+                    org: "o",
+                    issue: "42",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/issues/42/pulls/r/118",
+                Route::UnlinkPull {
+                    org: "o",
+                    issue: "42",
+                    repository: "r",
+                    number: "118",
+                },
+            ),
+            (Method::Get, "/v1/orgs/o/pulls", Route::Pulls("o")),
             (Method::Get, "/v1/orgs/o/projects", Route::Projects("o")),
             (
                 Method::Put,
