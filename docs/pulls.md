@@ -101,9 +101,9 @@ GET    repositories/<id>/layers              PUT the same { "layers": [ { "name"
 POST   repositories/<id>/pulls/<number>/diffs     start one, superseding the active one → 201
 GET    diffs/<id>                            its status, who builds it, its layers and whys
 GET    diffs/<id>/files                      the snapshot, from R2
-POST   diffs/lease                           the oldest claimable of mine, with a lease (204: none)
+POST   diffs/lease           { "device" }    the oldest claimable of mine, with a lease (204: none)
 POST   diffs/<id>/lease      { "lease" }     the heartbeat: a new `lease_until` (409: fenced)
-POST   diffs/<id>/answer     { "lease", "layers" }   (409: fenced; 400: `check` refused)
+POST   diffs/<id>/answer     { "lease", "groups" }   (409: fenced; 400: `check` refused)
 POST   diffs/<id>/fail       { "lease", "error" }
 ```
 
@@ -137,12 +137,14 @@ refused, and its work never lands on top of a newer build.
 2. **Heartbeat, answer, fail:** each guarded by the lease, as the proposals' answers are.
 3. **Fenced.** A 409 says why ("Omar started over at 14:02"; "your other desktop took over"). The
    desktop stops Claude at once, and drops its work.
-4. **Starting over** supersedes the active diff in the starting batch (§4); its desktop is fenced
-   on its next heartbeat, within 30 seconds.
-5. **Expiry** is found when a lease is next asked for, and only the starter's desktops ask. So
-   that one does, the org's object (`object.rs`, `soonest`) also rings at the soonest
-   `lease_until` of a diff being built, and tells the desktops "changed". With none of the
-   starter's desktops on, it waits ("Waiting for Ahmed's desktop · 6m"); anyone may start over.
+4. **Starting over** supersedes the active diff in the starting batch (§4), and removes its
+   snapshot (never built, never read: its files answer 410); its desktop is fenced on its next
+   heartbeat, within 30 seconds.
+5. **Expiry** is found when a lease is next asked for, and only the starter's desktops ask: the
+   same statement takes a lease run out as a waiting diff; the third run out fails it (`stuck`).
+   The window tells a lease run out from `lease_until` itself ("Waiting for Ahmed's desktop ·
+   6m"); anyone may start over. Should a page need it told, the org's object can ring at the
+   soonest `lease_until` (`object.rs`, `soonest`), as for runs: not built yet.
 
 ## 6. The desktop
 
@@ -213,8 +215,9 @@ Each builds, passes its checks and is reviewed on its own; one too large splits 
    details, tested on the GitHub stand-in (packages/testing). 2b: remote, actions, commands,
    tools. 2c: the sidebar card and the picker.
 3. **Layers.** `check_layers`, `0046_layers.sql`, the routes, the tool, Settings' list.
-4. **Diffs, on the API.** Core's `diffs`, `0047_diffs.sql`, the snapshot, starting over, the
-   fenced lease, the object's alarm; tests of two desktops racing and a superseded answer refused.
+4. **Diffs, on the API.** Core's `diffs`, `0047_diffs.sql`, the snapshot, starting over (4a);
+   the fenced lease (4b), tested with two desktops racing and a superseded answer refused. The
+   object's alarm waits for a page that needs it (§5).
 5. **The differ.** The lease, heartbeat, working folder, Claude's prompt and answer, the tools.
 6. **The PR's page.** The diff component, layers, Other and Tests, who builds it, outdated.
 7. **⌘-click.** docs/navigation.md's stages: checkouts, the language servers, the peek.

@@ -231,6 +231,10 @@
 //! POST   /v1/orgs/<org>/repositories/<id>/pulls/<number>/diffs   start one, superseding
 //! GET    /v1/orgs/<org>/diffs/<id>            one diff
 //! GET    /v1/orgs/<org>/diffs/<id>/files      its snapshot of the changed files
+//! POST   /v1/orgs/<org>/diffs/lease           the oldest of mine to build, with a lease
+//! POST   /v1/orgs/<org>/diffs/<id>/lease      its heartbeat, under the lease
+//! POST   /v1/orgs/<org>/diffs/<id>/answer     its groups, under the lease
+//! POST   /v1/orgs/<org>/diffs/<id>/fail       why it couldn't be built, under the lease
 //! POST   /v1/orgs/<org>/github/graphql        ask GitHub a query with its token, only reading
 //!
 //! GET    /v1/orgs/<org>/strategy              its strategy
@@ -862,6 +866,21 @@ pub enum Route<'a> {
         org: &'a str,
         diff: &'a str,
     },
+    /// Building a diff, by a desktop of the member who started it: its lease, its heartbeat, its
+    /// answer, or why it failed.
+    LeaseDiff(&'a str),
+    RenewDiff {
+        org: &'a str,
+        diff: &'a str,
+    },
+    AnswerDiff {
+        org: &'a str,
+        diff: &'a str,
+    },
+    FailDiff {
+        org: &'a str,
+        diff: &'a str,
+    },
     QueryGithub(&'a str),
 
     OrgStrategy(&'a str),
@@ -1458,9 +1477,20 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
                 },
             ),
         ]),
+        // Building one, by the desktop of the member who started it: `lease` before any id.
+        ["v1", "orgs", org, "diffs", "lease"] => to(&[(Method::Post, Route::LeaseDiff(org))]),
         ["v1", "orgs", org, "diffs", diff] => to(&[(Method::Get, Route::Diff { org, diff })]),
         ["v1", "orgs", org, "diffs", diff, "files"] => {
             to(&[(Method::Get, Route::DiffFiles { org, diff })])
+        }
+        ["v1", "orgs", org, "diffs", diff, "lease"] => {
+            to(&[(Method::Post, Route::RenewDiff { org, diff })])
+        }
+        ["v1", "orgs", org, "diffs", diff, "answer"] => {
+            to(&[(Method::Post, Route::AnswerDiff { org, diff })])
+        }
+        ["v1", "orgs", org, "diffs", diff, "fail"] => {
+            to(&[(Method::Post, Route::FailDiff { org, diff })])
         }
         ["v1", "orgs", org, "github", "graphql"] => to(&[(Method::Post, Route::QueryGithub(org))]),
 
@@ -2437,6 +2467,35 @@ mod tests {
                 Method::Get,
                 "/v1/orgs/o/diffs/d/files",
                 Route::DiffFiles {
+                    org: "o",
+                    diff: "d",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/diffs/lease",
+                Route::LeaseDiff("o"),
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/diffs/d/lease",
+                Route::RenewDiff {
+                    org: "o",
+                    diff: "d",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/diffs/d/answer",
+                Route::AnswerDiff {
+                    org: "o",
+                    diff: "d",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/diffs/d/fail",
+                Route::FailDiff {
                     org: "o",
                     diff: "d",
                 },

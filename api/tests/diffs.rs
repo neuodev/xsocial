@@ -1,11 +1,15 @@
 //! A pull request's diffs (src/diffs/), over HTTP on the real build (packages/testing): started
 //! by any member, with the PR's files as GitHub lists them kept and the repository's layers
 //! copied; a new one superseding the one under way; read whole and by their files; refused for a
-//! PR GitHub doesn't have; and gone with their repository. GitHub is a stand-in here answering as
-//! its REST API would (packages/testing/src/github.rs, `answer`).
+//! PR GitHub doesn't have; and gone with their repository. Built under a fenced lease by a desktop
+//! of its starter: leased to one at a time, held by its heartbeat, answered or failed, and every
+//! write of a desktop that lost it refused. GitHub is a stand-in here answering as its REST API
+//! would (packages/testing/src/github.rs, `answer`).
 //!
 //! Each test makes its own people and orgs (packages/testing/src/people.rs), so the tests run at
-//! once without meeting.
+//! once without meeting. A lease running out takes 2 minutes, which a test can't wait for; the
+//! statement that takes an expired one over is the same that takes a waiting one, and core's
+//! `claimable` and `stuck` say when it may (packages/core/src/diffs.rs).
 
 use xsocial_testing::{self as support, tests};
 
@@ -239,6 +243,192 @@ fn removes_the_diffs_with_their_repository(test: &Test) {
     );
 }
 
+/// A desktop of `by` asks for a diff to build, as `device`: the lease, until when and the diff,
+/// or `None` when none waits.
+fn lease(test: &Test, acme: &Acme, by: &Person, device: &str) -> Option<Value> {
+    let path = format!("/v1/orgs/{}/diffs/lease", acme.org);
+    let leased = test.by(by).post(&path, json!({ "device": device }));
+    match leased.status {
+        StatusCode::OK => Some(leased.body),
+        StatusCode::NO_CONTENT => None,
+        status => panic!("a lease answered {status}: {leased:?}"),
+    }
+}
+
+/// The groups placing acme/app#118's two files that aren't tests, in `diff`'s layers: the page in
+/// UI, given first, the migration in Schema.
+fn groups(diff: &Value) -> Value {
+    let id = |index: usize| diff["layers"][index]["id"].clone();
+    json!([
+        { "layer": id(1), "files": [
+            { "path": "desktop/src/page.tsx", "why": "Shows the diff's files." },
+        ] },
+        { "layer": id(0), "files": [
+            { "path": "api/migrations/0047_diffs.sql", "why": "Adds the diffs table." },
+        ] },
+    ])
+}
+
+/// The diff starter's desktop leases it, one desktop at a time: building, on that device, its
+/// first attempt; their other desktop finds none, nor does another member's. Its heartbeat holds
+/// it longer, under its lease alone.
+fn leases_a_diff_to_one_desktop_of_its_starter(test: &Test) {
+    let acme = acme(test);
+    let diff = start(test, &acme, &acme.omar);
+
+    assert_eq!(
+        lease(test, &acme, &acme.jane, "Jane's iMac"),
+        None,
+        "not hers"
+    );
+    let leased = lease(test, &acme, &acme.omar, "Omar's MacBook").expect("his to build");
+    assert_eq!(
+        lease(test, &acme, &acme.omar, "Omar's Mac mini"),
+        None,
+        "held"
+    );
+
+    let built = &leased["diff"];
+    assert_eq!(built["id"], diff["id"]);
+    assert_eq!(built["status"], "building");
+    assert_eq!(built["leasedOn"], "Omar's MacBook");
+    assert_eq!(built["attempts"], 1);
+    assert_eq!(built["leaseUntil"], leased["until"]);
+    assert!(built.get("leaseId").is_none(), "the lease is the desktop's");
+
+    let id = text(&diff["id"]);
+    let heartbeat = format!("/v1/orgs/{}/diffs/{id}/lease", acme.org);
+    let held = test
+        .by(&acme.omar)
+        .post(&heartbeat, json!({ "lease": leased["lease"] }));
+    assert_eq!(held.status, StatusCode::OK, "{held:?}");
+    assert!(held.body["until"].as_i64() >= leased["until"].as_i64());
+    let other = test
+        .by(&acme.omar)
+        .post(&heartbeat, json!({ "lease": "not-it" }));
+    assert_eq!(other.status, StatusCode::CONFLICT);
+    assert_eq!(
+        other.error(),
+        "Omar's MacBook took this diff over when this lease ran out."
+    );
+    let jane = test
+        .by(&acme.jane)
+        .post(&heartbeat, json!({ "lease": leased["lease"] }));
+    assert_eq!(jane.status, StatusCode::FORBIDDEN);
+}
+
+/// Its desktop answers it: an answer leaving a file out is refused, saying which, for Claude to
+/// be asked again; one placing each is kept in the layers' order, the diff built, and the same
+/// answer again is refused, its lease gone.
+fn builds_a_diff_from_an_answer_checked_and_put_in_order(test: &Test) {
+    let acme = acme(test);
+    let diff = start(test, &acme, &acme.omar);
+    let leased = lease(test, &acme, &acme.omar, "Omar's MacBook").expect("his to build");
+    let answer = format!("/v1/orgs/{}/diffs/{}/answer", acme.org, text(&diff["id"]));
+
+    let mut short = groups(&diff);
+    short[0]["files"] = json!([]);
+    let refused = test.by(&acme.omar).post(
+        &answer,
+        json!({ "lease": leased["lease"], "groups": short }),
+    );
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        refused.error(),
+        "`desktop/src/page.tsx` is placed in no layer"
+    );
+
+    let body = json!({ "lease": leased["lease"], "groups": groups(&diff) });
+    let built = test.by(&acme.omar).post(&answer, body.clone());
+    assert_eq!(built.status, StatusCode::OK, "{built:?}");
+    assert_eq!(built.body["status"], "built");
+    let order: Vec<&str> = built.body["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|group| group["files"][0]["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        order,
+        ["api/migrations/0047_diffs.sql", "desktop/src/page.tsx"],
+        "Schema, then UI"
+    );
+    assert_eq!(
+        built.body["groups"][0]["files"][0]["why"],
+        "Adds the diffs table."
+    );
+
+    let again = test.by(&acme.omar).post(&answer, body);
+    assert_eq!(again.status, StatusCode::CONFLICT);
+    assert_eq!(again.error(), "This diff is built already.");
+}
+
+/// A member starting over fences the desktop building the old diff: its heartbeat and answer are
+/// refused, saying so, and the old diff's files are gone; the new one is its starter's to build.
+fn refuses_a_superseded_build_its_writes(test: &Test) {
+    let acme = acme(test);
+    let first = start(test, &acme, &acme.omar);
+    let leased = lease(test, &acme, &acme.omar, "Omar's MacBook").expect("his to build");
+
+    let second = start(test, &acme, &acme.jane);
+
+    let old = format!("/v1/orgs/{}/diffs/{}", acme.org, text(&first["id"]));
+    let heartbeat = test
+        .by(&acme.omar)
+        .post(&format!("{old}/lease"), json!({ "lease": leased["lease"] }));
+    assert_eq!(heartbeat.status, StatusCode::CONFLICT);
+    assert!(
+        heartbeat.error().starts_with("A member started over"),
+        "{heartbeat:?}"
+    );
+    let answer = json!({ "lease": leased["lease"], "groups": groups(&first) });
+    let late = test.by(&acme.omar).post(&format!("{old}/answer"), answer);
+    assert_eq!(late.status, StatusCode::CONFLICT);
+    assert_eq!(
+        test.by(&acme.omar).get(&format!("{old}/files")).status,
+        StatusCode::GONE
+    );
+    assert_eq!(test.by(&acme.omar).get(&old).body["status"], "superseded");
+
+    assert_eq!(lease(test, &acme, &acme.omar, "Omar's MacBook"), None);
+    let hers = lease(test, &acme, &acme.jane, "Jane's iMac").expect("hers to build");
+    assert_eq!(hers["diff"]["id"], second["id"]);
+}
+
+/// Its desktop says why it couldn't build it: the diff failed with that reason, its lease gone;
+/// a failure with no reason is refused.
+fn fails_a_diff_its_desktop_could_not_build(test: &Test) {
+    let acme = acme(test);
+    let diff = start(test, &acme, &acme.omar);
+    let leased = lease(test, &acme, &acme.omar, "Omar's MacBook").expect("his to build");
+    let one = format!("/v1/orgs/{}/diffs/{}", acme.org, text(&diff["id"]));
+
+    let blank = test.by(&acme.omar).post(
+        &format!("{one}/fail"),
+        json!({ "lease": leased["lease"], "error": "  " }),
+    );
+    assert_eq!(blank.status, StatusCode::BAD_REQUEST);
+
+    let failed = test.by(&acme.omar).post(
+        &format!("{one}/fail"),
+        json!({ "lease": leased["lease"], "error": "Claude timed out" }),
+    );
+    assert_eq!(failed.status, StatusCode::OK, "{failed:?}");
+    assert_eq!(
+        (failed.body["status"].clone(), failed.body["error"].clone()),
+        (json!("failed"), json!("Claude timed out"))
+    );
+    let heartbeat = test
+        .by(&acme.omar)
+        .post(&format!("{one}/lease"), json!({ "lease": leased["lease"] }));
+    assert_eq!(heartbeat.status, StatusCode::CONFLICT);
+    assert_eq!(
+        heartbeat.error(),
+        "This diff failed already: Claude timed out"
+    );
+    assert_eq!(lease(test, &acme, &acme.omar, "Omar's MacBook"), None);
+}
+
 /// Someone outside the org starts, lists and reads none of its diffs.
 fn hides_the_diffs_from_outside_the_org(test: &Test) {
     let acme = acme(test);
@@ -255,6 +445,14 @@ fn hides_the_diffs_from_outside_the_org(test: &Test) {
         test.by(&lina).get(&pull),
         test.by(&lina).get(&one),
         test.by(&lina).get(&format!("{one}/files")),
+        test.by(&lina).post(
+            &format!("/v1/orgs/{}/diffs/lease", acme.org),
+            json!({ "device": "Lina's laptop" }),
+        ),
+        test.by(&lina).post(
+            &format!("{one}/fail"),
+            json!({ "lease": "any", "error": "x" }),
+        ),
     ] {
         assert_eq!(answer.status, StatusCode::NOT_FOUND, "{answer:?}");
     }
@@ -268,6 +466,10 @@ fn main() {
             supersedes_the_diff_under_way_when_a_member_starts_over,
             refuses_a_diff_it_cannot_start,
             removes_the_diffs_with_their_repository,
+            leases_a_diff_to_one_desktop_of_its_starter,
+            builds_a_diff_from_an_answer_checked_and_put_in_order,
+            refuses_a_superseded_build_its_writes,
+            fails_a_diff_its_desktop_could_not_build,
             hides_the_diffs_from_outside_the_org,
         ],
     );

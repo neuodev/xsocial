@@ -28,7 +28,7 @@ use xsocial_core::github::{MAX_REPOSITORIES, Name, Repositories, Repository, che
 use xsocial_core::layers::{Layer, Layers, NewLayer, NewLayers, check_layers, tidied};
 
 use crate::Call;
-use crate::diffs::snapshot::snapshot_key;
+use crate::diffs::snapshot::remove_snapshots;
 use crate::http::{self, Refusal, sentence};
 use crate::models::repositories::{Refused, Said};
 use crate::settings::admin;
@@ -154,9 +154,7 @@ pub async fn remove(
     if !call.db.repositories().remove(org, id).await? {
         return Err(Refusal::not_found());
     }
-    for diff in diffs {
-        call.files.delete(snapshot_key(org, &diff)).await?;
-    }
+    remove_snapshots(call, org, &diffs).await?;
     Ok(http::done()?)
 }
 

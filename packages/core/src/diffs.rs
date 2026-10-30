@@ -8,6 +8,8 @@
 //! Building one is leased to one desktop of the member who started it ([`claimable`], with
 //! [`LEASE_MS`] and its heartbeat); any member may start over, superseding it.
 
+use std::collections::HashSet;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -184,8 +186,8 @@ pub fn is_test(path: &str) -> bool {
         || name.ends_with(".snap")
 }
 
-/// Why `groups`, Claude's answer for a diff of `layers` reading `files`, can't be kept, or `None`
-/// when it can: every file that isn't a test placed exactly once, in one of the diff's layers or
+/// Why `groups`, Claude's answer for a diff of `layers` whose changed files are at `paths`, can't
+/// be kept, or `None` when it can: every file that isn't a test placed exactly once, in one of the diff's layers or
 /// Other, each layer once, no test and no path the snapshot doesn't hold, and each why 1 to 200
 /// characters on one line. The first problem found is said, for Claude to be asked again with it.
 ///
@@ -199,7 +201,7 @@ pub fn is_test(path: &str) -> bool {
 /// | a layer `zz` the diff doesn't have           | "there is no layer zz: …"                     |
 /// | Schema twice                                 | "the layer schema has two groups: …"          |
 /// | a why `""`, over 200 characters or two lines | "the why of `a.rs` is …"                      |
-pub fn check(groups: &[Group], layers: &[Layer], files: &[File]) -> Option<String> {
+pub fn check(groups: &[Group], layers: &[Layer], paths: &[&str]) -> Option<String> {
     // Each group's layer one of the diff's, or Other, each once.
     for (index, group) in groups.iter().enumerate() {
         if let Some(id) = &group.layer
@@ -220,11 +222,13 @@ pub fn check(groups: &[Group], layers: &[Layer], files: &[File]) -> Option<Strin
         }
     }
 
-    // Each file placed: one changed, not a test, not twice, with its why.
-    let mut placed: Vec<&str> = Vec::new();
+    // Each file placed: one changed, not a test, not twice, with its why. Sets, as a large PR's
+    // 3,000 files each looked up in a list of 3,000 would be 9 million comparisons.
+    let changed: HashSet<&str> = paths.iter().copied().collect();
+    let mut placed: HashSet<&str> = HashSet::new();
     for file in groups.iter().flat_map(|group| &group.files) {
         let path = file.path.as_str();
-        if !files.iter().any(|changed| changed.path == path) {
+        if !changed.contains(path) {
             return Some(format!("`{path}` isn't one of the changed files"));
         }
         if is_test(path) {
@@ -232,21 +236,20 @@ pub fn check(groups: &[Group], layers: &[Layer], files: &[File]) -> Option<Strin
                 "`{path}` is a test: tests are set apart, never placed"
             ));
         }
-        if placed.contains(&path) {
+        // `insert` is false when it was there already.
+        if !placed.insert(path) {
             return Some(format!("`{path}` is placed twice"));
         }
         if let Some(problem) = why_problem(file) {
             return Some(problem);
         }
-        placed.push(path);
     }
 
-    // And every file that isn't a test, somewhere.
-    files
+    // And every file that isn't a test, somewhere: the first one left out, in GitHub's order.
+    paths
         .iter()
-        .filter(|file| !is_test(&file.path))
-        .find(|file| !placed.contains(&file.path.as_str()))
-        .map(|file| format!("`{}` is placed in no layer", file.path))
+        .find(|path| !is_test(path) && !placed.contains(*path))
+        .map(|path| format!("`{path}` is placed in no layer"))
 }
 
 /// Why a placed file's why won't do, or `None`: 1 to 200 characters, trimmed, on one line.
@@ -282,37 +285,91 @@ pub fn ordered(groups: Vec<Group>, layers: &[Layer]) -> Vec<Group> {
     kept
 }
 
-/// Whether a desktop may lease a diff that is `status`, held until `lease_until`, at `now`: one
-/// waiting, or one building whose lease ran out (its desktop went quiet).
+/// Whether a desktop may lease a diff that is `status`, held until `lease_until`, built under
+/// `attempts` leases so far, at `now`: one waiting, or one building whose lease ran out (its
+/// desktop went quiet) under fewer than [`MAX_ATTEMPTS`] leases; past them, it is failed instead
+/// ([`stuck`]). The API's lease statement says the same in SQL (models/diffs.rs, `lease`).
 ///
-/// | status     | lease_until | now  | claimable |
-/// | ---------- | ----------- | ---- | --------- |
-/// | waiting    | none        | any  | yes       |
-/// | building   | 2000        | 1000 | no        |
-/// | building   | 2000        | 2000 | yes       |
-/// | built      | none        | any  | no        |
-pub fn claimable(status: Status, lease_until: Option<i64>, now: i64) -> bool {
+/// | status     | lease_until | attempts | now  | claimable |
+/// | ---------- | ----------- | -------- | ---- | --------- |
+/// | waiting    | none        | 0        | any  | yes       |
+/// | building   | 2000        | 1        | 1000 | no        |
+/// | building   | 2000        | 1        | 2000 | yes       |
+/// | building   | 2000        | 3        | 2000 | no: stuck |
+/// | built      | none        | 1        | any  | no        |
+pub fn claimable(status: Status, lease_until: Option<i64>, attempts: u32, now: i64) -> bool {
     match status {
         Status::Waiting => true,
-        Status::Building => lease_until.is_none_or(|until| until <= now),
+        Status::Building => attempts < MAX_ATTEMPTS && lease_until.is_none_or(|until| until <= now),
         Status::Built | Status::Failed | Status::Superseded => false,
+    }
+}
+
+/// Whether a diff that is `status`, held until `lease_until`, built under `attempts` leases, is
+/// stuck at `now`: its last lease ran out, and it had [`MAX_ATTEMPTS`]. The next lease asked for
+/// fails it, its reason [`STUCK`], rather than giving it a fourth.
+///
+/// | status   | lease_until | attempts | now  | stuck |
+/// | -------- | ----------- | -------- | ---- | ----- |
+/// | building | 2000        | 3        | 2000 | yes   |
+/// | building | 2000        | 3        | 1000 | no    |
+/// | building | 2000        | 2        | 2000 | no    |
+pub fn stuck(status: Status, lease_until: Option<i64>, attempts: u32, now: i64) -> bool {
+    status == Status::Building
+        && attempts >= MAX_ATTEMPTS
+        && lease_until.is_none_or(|until| until <= now)
+}
+
+/// Why a stuck diff failed.
+pub const STUCK: &str = "Its build stopped 3 times without an answer: start over to try again.";
+
+/// A diff leased to a desktop: the lease, its fencing token, which every write it makes carries;
+/// until when it holds it unless heard from again; and the diff to build. In JSON:
+/// `{ "lease": "…", "until": 1793379600000, "diff": { … } }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Leased {
+    pub lease: String,
+    pub until: i64,
+    pub diff: Diff,
+}
+
+/// Why a desktop's write to `diff` under a lease it no longer holds is refused (a 409), by where
+/// the diff stands now: its desktop stops Claude at once and drops its work.
+///
+/// | diff now                          | why                                                          |
+/// | --------------------------------- | ------------------------------------------------------------ |
+/// | superseded                        | "A member started over on this pull request: …"              |
+/// | building on "Omar's MacBook"      | "Omar's MacBook took this diff over when this lease ran out." |
+/// | built                             | "This diff is built already."                                |
+/// | failed "Claude timed out"         | "This diff failed already: Claude timed out"                 |
+pub fn fenced(diff: &Diff) -> String {
+    match (
+        diff.status,
+        diff.leased_on.as_deref(),
+        diff.error.as_deref(),
+    ) {
+        (Status::Superseded, ..) => {
+            "A member started over on this pull request: its newer diff is \
+                                     built instead."
+                .to_string()
+        }
+        (Status::Building, Some(device), _) => {
+            format!("{device} took this diff over when this lease ran out.")
+        }
+        (Status::Building, None, _) => {
+            "Another desktop took this diff over when this lease ran out.".to_string()
+        }
+        (Status::Built, ..) => "This diff is built already.".to_string(),
+        (Status::Failed, _, Some(error)) => format!("This diff failed already: {error}"),
+        (Status::Failed, _, None) => "This diff failed already.".to_string(),
+        (Status::Waiting, ..) => "This desktop doesn't hold this diff's lease.".to_string(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn file(path: &str) -> File {
-        File {
-            path: path.to_string(),
-            status: "modified".to_string(),
-            additions: 1,
-            deletions: 1,
-            patch: None,
-            previous: None,
-        }
-    }
 
     fn layer(id: &str) -> Layer {
         Layer {
@@ -364,12 +421,7 @@ mod tests {
 
     #[test]
     fn keeps_an_answer_placing_every_file_once() {
-        let files = [
-            file("schema.sql"),
-            file("ui.tsx"),
-            file("README.md"),
-            file("tests/a.rs"),
-        ];
+        let paths = ["schema.sql", "ui.tsx", "README.md", "tests/a.rs"];
         let layers = [layer("schema"), layer("ui")];
         let groups = [
             group(Some("schema"), &["schema.sql"]),
@@ -377,14 +429,14 @@ mod tests {
             group(None, &["README.md"]),
         ];
 
-        assert_eq!(check(&groups, &layers, &files), None);
+        assert_eq!(check(&groups, &layers, &paths), None);
     }
 
     #[test]
     fn refuses_an_answer_it_cannot_keep() {
-        let files = [file("a.rs"), file("b.rs"), file("tests/t.rs")];
+        let paths = ["a.rs", "b.rs", "tests/t.rs"];
         let layers = [layer("schema")];
-        let problem = |groups: &[Group]| check(groups, &layers, &files).expect("refused");
+        let problem = |groups: &[Group]| check(groups, &layers, &paths).expect("refused");
 
         assert_eq!(
             problem(&[group(Some("schema"), &["a.rs"])]),
@@ -441,10 +493,69 @@ mod tests {
 
     #[test]
     fn lets_a_desktop_lease_a_diff_waiting_or_left_by_a_quiet_one() {
-        assert!(claimable(Status::Waiting, None, 1_000));
-        assert!(!claimable(Status::Building, Some(2_000), 1_000));
-        assert!(claimable(Status::Building, Some(2_000), 2_000));
-        assert!(!claimable(Status::Built, None, 1_000));
-        assert!(!claimable(Status::Superseded, None, 1_000));
+        assert!(claimable(Status::Waiting, None, 0, 1_000));
+        assert!(!claimable(Status::Building, Some(2_000), 1, 1_000));
+        assert!(claimable(Status::Building, Some(2_000), 1, 2_000));
+        assert!(!claimable(Status::Built, None, 1, 1_000));
+        assert!(!claimable(Status::Superseded, None, 0, 1_000));
+    }
+
+    /// A diff of acme/app#118, `status`, last leased on `device`, failed with `error`.
+    fn diff(status: Status, device: Option<&str>, error: Option<&str>) -> Diff {
+        Diff {
+            id: "d1".to_string(),
+            repository_id: "r1".to_string(),
+            number: 118,
+            head_sha: "9f3c1d2".to_string(),
+            base_sha: "1d5fe91".to_string(),
+            status,
+            started_by: "omar".to_string(),
+            leased_on: device.map(str::to_string),
+            heard_at: None,
+            lease_until: None,
+            attempts: 1,
+            layers: Vec::new(),
+            groups: None,
+            files: 3,
+            truncated: false,
+            error: error.map(str::to_string),
+            superseded_by: None,
+            created_at: 1_000,
+            updated_at: 1_000,
+        }
+    }
+
+    #[test]
+    fn says_why_a_write_under_a_lease_no_longer_held_is_refused() {
+        let why = |status, device, error| fenced(&diff(status, device, error));
+
+        assert!(why(Status::Superseded, None, None).starts_with("A member started over"));
+        assert_eq!(
+            why(Status::Building, Some("Omar's MacBook"), None),
+            "Omar's MacBook took this diff over when this lease ran out."
+        );
+        assert_eq!(
+            why(Status::Built, None, None),
+            "This diff is built already."
+        );
+        assert_eq!(
+            why(Status::Failed, None, Some("Claude timed out")),
+            "This diff failed already: Claude timed out"
+        );
+    }
+
+    #[test]
+    fn fails_a_diff_left_by_a_quiet_desktop_three_times() {
+        assert!(!claimable(Status::Building, Some(2_000), 3, 2_000));
+        assert!(stuck(Status::Building, Some(2_000), 3, 2_000));
+        assert!(
+            !stuck(Status::Building, Some(2_000), 3, 1_000),
+            "still held"
+        );
+        assert!(
+            !stuck(Status::Building, Some(2_000), 2, 2_000),
+            "one more lease"
+        );
+        assert!(!stuck(Status::Waiting, None, 3, 2_000));
     }
 }

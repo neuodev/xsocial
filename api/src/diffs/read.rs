@@ -7,7 +7,7 @@
 //! ```
 
 use worker::{Headers, Request, Response};
-use xsocial_core::diffs::{Diff, Diffs};
+use xsocial_core::diffs::{Diff, Diffs, Status};
 
 use super::snapshot::snapshot_key;
 use crate::Call;
@@ -45,7 +45,7 @@ pub async fn show(
 
 /// `GET /v1/orgs/<org>/diffs/<id>/files`: the diff's snapshot, as kept when it started, handed on
 /// as it is stored, never read and written again (a large PR's runs to megabytes). A 404 for no
-/// such diff.
+/// such diff; a 410 for one superseded, whose snapshot went as a member started over.
 pub async fn files(
     org: &str,
     id: &str,
@@ -54,6 +54,12 @@ pub async fn files(
 ) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
     let diff = found_diff(call, org, id).await?;
+    if diff.status == Status::Superseded {
+        return Err(Refusal::new(
+            410,
+            "A member started over on this pull request: read its newer diff's files.",
+        ));
+    }
 
     // Kept before its row was made: its absence is ours to fix, never the member's.
     let object = call
@@ -72,7 +78,7 @@ pub async fn files(
 }
 
 /// `org`'s diff `id`; a 404 when it has none so.
-async fn found_diff(call: &Call<'_>, org: &str, id: &str) -> Result<Diff, Refusal> {
+pub(super) async fn found_diff(call: &Call<'_>, org: &str, id: &str) -> Result<Diff, Refusal> {
     call.db
         .diffs()
         .find(org, id)

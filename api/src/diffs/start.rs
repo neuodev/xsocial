@@ -1,5 +1,5 @@
 //! Starting a diff of a pull request (docs/pulls.md, §4): any member does, for one of the org's
-//! repositories; one of their desktops then builds it (4b). The API reads the PR from GitHub with
+//! repositories; one of their desktops then builds it (build.rs). The API reads the PR from GitHub with
 //! the org's token: its head and base, its files a page at a time, then its head again, so the
 //! snapshot is of one commit. It keeps the snapshot in R2, never changing, then starts the diff,
 //! superseding the one under way on the same PR (models/diffs.rs, `start`).
@@ -13,7 +13,7 @@ use xsocial_core::diffs::{File, MAX_FILES, Snapshot};
 use xsocial_core::github::Repository;
 
 use super::github::{MAX_PAGES, PAGE, files_path, pull_path, read_files, read_pull};
-use super::snapshot::snapshot_key;
+use super::snapshot::{remove_snapshots, snapshot_key};
 use crate::Call;
 use crate::github::get;
 use crate::http::{self, Refusal};
@@ -62,8 +62,11 @@ pub async fn start(
         files: snapshot.files.len(),
         truncated: snapshot.truncated,
     };
-    let diff = call.db.diffs().start(org, &new, call.now).await?;
-    Ok(http::json(201, &diff)?)
+    let started = call.db.diffs().start(org, &new, call.now).await?;
+
+    // The one it superseded is never built, so its snapshot is no longer read.
+    remove_snapshots(call, org, &started.superseded).await?;
+    Ok(http::json(201, &started.diff)?)
 }
 
 /// The PR's head and base commits, and its files at that head: read, then its head read again,

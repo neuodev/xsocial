@@ -528,6 +528,10 @@ async fn answer(
         } => diffs::start::start(org, (repository, number), request, call).await,
         Route::Diff { org, diff } => diffs::read::show(org, diff, request, call).await,
         Route::DiffFiles { org, diff } => diffs::read::files(org, diff, request, call).await,
+        Route::LeaseDiff(org) => diffs::build::lease(org, request, call).await,
+        Route::RenewDiff { org, diff } => diffs::build::renew(org, diff, request, call).await,
+        Route::AnswerDiff { org, diff } => diffs::build::answer(org, diff, request, call).await,
+        Route::FailDiff { org, diff } => diffs::build::fail(org, diff, request, call).await,
         Route::QueryGithub(org) => github::query(org, request, call).await,
 
         Route::OrgStrategy(org) => strategy::org(org, request, call).await,
