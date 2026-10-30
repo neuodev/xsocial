@@ -24,6 +24,7 @@ import {
 	ProjectPicker,
 	StatusPicker,
 } from "@/components/issues/pickers";
+import { IssuePulls } from "@/components/issues/pulls";
 import { IssueRow, Steps } from "@/components/issues/row";
 import { Card, Field, Sidebar, SidebarSkeleton } from "@/components/issues/sidebar";
 import { useAutosave } from "@/hooks/autosave";
@@ -227,7 +228,8 @@ function ParentLink({
 }
 
 // The sidebar, Linear's (sidebar.tsx): a Properties card, each property's name beside its value,
-// which opens its menu; then the ideas it carries out, each opening on Content's board.
+// which opens its menu, the pull requests carrying it out last (pulls.tsx), a line each; then
+// the ideas it carries out, each opening on Content's board.
 function Properties({
 	issue,
 	team,
@@ -290,6 +292,9 @@ function Properties({
 				</Field>
 				<Field name="Ideas">
 					<IdeasPicker look="row" has={issue.ideas} onChange={(ideaIds) => save({ ideaIds })} />
+				</Field>
+				<Field name="PRs" align="top">
+					<IssuePulls issue={issue} />
 				</Field>
 			</Card>
 			<Ideas ideas={issue.ideas} />

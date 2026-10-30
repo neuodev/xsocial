@@ -22,6 +22,8 @@ colors:
   warning: "#f5a623"
   warning-soft: "#ffefcf"
   warning-deep: "#ab570a"
+  pull-open: "#1a7f37"
+  pull-merged: "#8250df"
   violet: "#7928ca"
   violet-soft: "#d8ccf1"
   cyan: "#50e3c2"
@@ -283,7 +285,7 @@ Surfaces barely lift. Cards are white (`{colors.canvas-elevated}`) on the #fafaf
 
 - **Error** (`{colors.error}` — #ee0000): validation / destructive, with a deep press tier `{colors.error-deep}` (#c50000). A diff's lines (an agent's edit) wash in `{colors.removed}` (#ffe9e9; dark #3a1616) taken out and `{colors.added}` (#e3f6e8; dark #10301c) put in, the ink on both.
 - **Warning** (`{colors.warning}` — #f5a623): caution states, with soft `{colors.warning-soft}` and deep `{colors.warning-deep}` tiers.
-- **Success** maps to `{colors.link}` (#0070f3) — the blue doubles as the positive/active signal.
+- **Success** maps to `{colors.link}` (#0070f3) — the blue doubles as the positive/active signal. A pull request's state alone wears GitHub's colours, as it does there: open `{colors.pull-open}` (#1a7f37; dark #3fb950), merged `{colors.pull-merged}` (#8250df; dark #a371f7), closed `{colors.error}`, a draft `{colors.mute}`.
 
 ### Brand Gradient
 

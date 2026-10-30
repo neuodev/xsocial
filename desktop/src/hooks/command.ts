@@ -18,7 +18,8 @@ const LOADING = { state: "loading" } as const;
 
 // Loads a command's answer, and loads it again whenever the native side says something changed
 // (a run started, or finished a scrape) or `reload` is called (after the window changed
-// something itself). Never twice at once: what is said while it loads brings one load more after
+// something itself). `reload` settles once a load started after it is done, so an optimistic
+// action (AGENTS.md, React) awaits it to hold its change on screen until the truth replaces it. Never twice at once: what is said while it loads brings one load more after
 // it, not one each (`coalesced`). The app can say "changed" every second or two, and a load for
 // each piled up to 130 requests at once, every one of them, the account's included, waiting 20
 // seconds and more.
@@ -45,7 +46,7 @@ export function useCommand<T>(
 	load: () => Promise<T>,
 	key = "",
 	{ quiet = false, unshown }: { quiet?: boolean; unshown?: readonly Topic[] } = {},
-): [Loaded<T>, () => void] {
+): [Loaded<T>, () => Promise<void>] {
 	const [answer, setAnswer] = useState<{ key: string; loaded: Loaded<T> } | null>(null);
 
 	// The latest `load`, so `reload` can stay the same function across renders; and the topics to

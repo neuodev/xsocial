@@ -67,6 +67,7 @@ export { type Fill, Room, type Wire } from "@/live/room";
 export { changeOf, fillTree, treeOf, writeTree } from "@/live/tree";
 export { takingTurns } from "@/live/turns";
 export { GhostMark, Logo, Mark } from "@/logo";
+export { type Found, Lookup } from "@/lookup";
 export { Markdown } from "@/markdown";
 export { Menu, type MenuAction } from "@/menu";
 export {
@@ -100,6 +101,7 @@ export { onRetry, retryFailed } from "@/retry";
 export { type Option, Select } from "@/select";
 export { SendButton } from "@/send";
 export { Sentinel } from "@/sentinel";
+export { useSettled } from "@/settled";
 export { Skeleton } from "@/skeleton";
 export { Switch } from "@/switch";
 export { ago } from "@/time";

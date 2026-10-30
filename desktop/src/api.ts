@@ -894,6 +894,65 @@ export type IssueChange = {
 	ideaIds?: string[];
 };
 
+// Where a pull request stands (`State` in packages/core/src/pulls.rs): GitHub's open, told apart
+// from a draft.
+export const PULL_STATES = ["open", "draft", "merged", "closed"] as const;
+export type PullState = (typeof PULL_STATES)[number];
+
+// A pull request as GitHub has it now, on one of the org's repositories (`Pull` in
+// packages/core/src/pulls.rs): "acme/app#118", its title and state, who opened it (null once
+// their account is gone), its branches and head commit, and its size.
+const PullSchema = z.strictObject({
+	repositoryId: z.string(),
+	owner: z.string(),
+	name: z.string(),
+	number: z.int(),
+	title: z.string(),
+	state: z.enum(PULL_STATES),
+	url: z.string(),
+	author: z.strictObject({ login: z.string(), avatarUrl: z.string() }).nullable(),
+	headRef: z.string(),
+	baseRef: z.string(),
+	headSha: z.string(),
+	additions: z.int(),
+	deletions: z.int(),
+	changedFiles: z.int(),
+	createdAt: z.number(),
+	updatedAt: z.number(),
+});
+
+export type Pull = z.infer<typeof PullSchema>;
+
+// A page of the picker's pull requests, and GitHub's cursor for the next (`Pulls`).
+const PullsSchema = z.strictObject({ pulls: z.array(PullSchema), next: z.string().nullable() });
+
+// An issue's link to a pull request (`Linked`): which, who linked it and when, and the PR now,
+// null when GitHub can't see it.
+const LinkedPullSchema = z.strictObject({
+	repositoryId: z.string(),
+	owner: z.string(),
+	name: z.string(),
+	number: z.int(),
+	linkedBy: z.string(),
+	linkedAt: z.number(),
+	pull: PullSchema.nullable(),
+});
+
+export type LinkedPull = z.infer<typeof LinkedPullSchema>;
+
+// An issue's pull requests in the order linked, and why GitHub couldn't be asked, if it couldn't
+// (`Links`): the links show either way, each without its PR then.
+const PullLinksSchema = z.strictObject({
+	pulls: z.array(LinkedPullSchema),
+	problem: z.string().nullable(),
+});
+
+export type PullLinks = z.infer<typeof PullLinksSchema>;
+
+// Which pull requests the picker searches (`PullFilter` in src-tauri/src/remote/pulls.rs): the
+// words they hold, and one repository's only; every listed repository's for null.
+export type PullFilter = { search: string | null; repositoryId: string | null };
+
 // What an asset is for (`Purpose` in packages/core/src/assets.rs): the org's own, to post; its
 // brand, to follow; or someone else's, to learn from, never posted.
 export const PURPOSES = ["content", "design-system", "reference"] as const;
@@ -1896,6 +1955,22 @@ export const api = {
 	renameIssueLabel: (label: { id: string; name: string }) =>
 		call(IssueLabelSchema, "rename_issue_label", label),
 	removeIssueLabel: (id: string) => call(z.boolean(), "remove_issue_label", { id }),
+	// A page of the listed repositories' pull requests `filter` keeps, latest updated first, from
+	// GitHub's cursor, for `usePages`.
+	searchPulls: async (filter: PullFilter, cursor: string | null) => {
+		const page = await call(PullsSchema, "search_pulls", { filter, cursor });
+		return { items: page.pulls, next: page.next, total: null };
+	},
+	// An issue's pull requests, by its id or its number, each read live from GitHub.
+	issuePulls: (key: string) => call(PullLinksSchema, "issue_pulls", { key }),
+	// Links the pull request of `repositoryId` numbered `number` to the issue `key`.
+	linkPull: (link: { key: string; repositoryId: string; number: number }) =>
+		call(LinkedPullSchema, "link_pull", {
+			key: link.key,
+			pull: { repositoryId: link.repositoryId, number: link.number },
+		}),
+	unlinkPull: (link: { key: string; repositoryId: string; number: number }) =>
+		call(z.boolean(), "unlink_pull", link),
 	// The org's strategy and the member's own (docs/strategy.md), each as last saved; saved whole
 	// from the form (the org's by its admins only), a save of one unchanged keeping no version.
 	strategy: () => call(VersionedStrategySchema, "strategy"),
