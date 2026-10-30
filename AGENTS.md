@@ -141,15 +141,16 @@ on this project are not experienced Rust programmers. When writing or changing R
 
 ## React
 
-- Compose declaratively: a component reads as its parts (`<Header />`, `<Messages />`,
-  `<Composer />`), and each part decides itself whether to render.
+- Compose declaratively: a component reads as its parts (`<Header />`, `<Messages />`), each
+  deciding itself whether to render; shared UI takes what varies as props and embeds anywhere.
 - No `&&` or ternaries in JSX; branch with flat early-return `if`s. A `.map` renders one
   component per item (`items.map((item) => <Item key={…} item={item} />)`), never inline markup.
-- Shared UI takes what varies as props and embeds anywhere.
 - Loading is a skeleton in the content's shape, never a spinner or "Loading…" (that text for
   screen readers only, `sr-only`); the one spinner is a `Button` waiting on its submit (`busy`).
-- No `{/* … */}` comments in JSX. Explain markup in a comment above the component, or move
-  the commented part into a small component whose name says it.
+- Every action is optimistic: its outcome shows at once (React's `useOptimistic`, set in a
+  `startTransition`), the command runs, then the action awaits the reload (`await reload()`), so
+  the change holds until the truth replaces it; a failure toasts, the reload undoes it.
+- No `{/* … */}` in JSX: explain markup above the component, or in a small component's name.
 
 ## Desktop
 
@@ -186,8 +187,8 @@ on this project are not experienced Rust programmers. When writing or changing R
   and the tool (`models/proposals/read.rs`, `page`). The window and the panel load it with
   `usePages` (`@xsocial/ui`; the window's `hooks/pages.ts` reloads on `monitor-changed`), ending
   it with `More`, which asks for the next page as it scrolls near.
-- Errors not tied to one field show as toasts (`toast()` in `desktop/src/toasts.ts`);
-  `useCommand` and `attempt` raise them for you.
+- Errors not tied to one field show as toasts (`toast()` in `desktop/src/toasts.ts`, which
+  `useCommand` and `attempt` raise for you); something done that shows nowhere else, `toastDone()`.
 - The app bundles its channel's built extension (`bundle.resources` in `tauri.conf.json` and
   `tauri.dev.conf.json`), so `extension/dist` and `extension/dist-dev` must exist before any
   `cargo` command: turbo builds them for `pnpm desktop …`; else run `pnpm extension build`.
