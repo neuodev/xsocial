@@ -1,4 +1,4 @@
-import { Button, Dialog, IconButton, Notice, Skeleton, Spinner } from "@xsocial/ui";
+import { Button, Dialog, IconButton, Menu, Notice, Skeleton, Spinner } from "@xsocial/ui";
 import { ExternalLink, ListOrdered } from "lucide-react";
 import { startTransition, useMemo, useOptimistic, useState } from "react";
 
@@ -16,6 +16,7 @@ import { progressLine, useProgress } from "@/components/pulls/progress";
 import { pendingDiff, standingOf, stopQuestion, underWay } from "@/components/pulls/standing";
 import type { Commits } from "@/components/pulls/svg";
 import { FileTree } from "@/components/pulls/tree";
+import { builtOf, pickedOf, versionName } from "@/components/pulls/versions";
 import { type Marking, marked } from "@/components/pulls/viewed";
 import { plural } from "@/format";
 import { cacheOf, type Loaded, useCommand } from "@/hooks/command";
@@ -30,6 +31,8 @@ import { useNow } from "@/hooks/now";
 // folded last. Its full name ends the panel's path; Esc goes back to the issue (issues/page.tsx).
 // Where its preparing stands is in the bar (`Standing`): how far Claude is, with a spinner.
 // Opened again, it shows what it last loaded at once, a spinner in the bar while it loads anew.
+// Prepared more than once (a push, then again), the bar's picker (`Versions`) shows an order
+// prepared before, at its commit, beside the latest.
 //
 // Before it is prepared for review, it shows as any diff viewer would: its files as GitHub lists
 // them now, in GitHub's order under one heading, "Changed files", with their patches and
@@ -72,7 +75,11 @@ export function PullPage({
 		cache: DIFFS,
 	});
 	const [latest, show] = useOptimistic(latestOf(diffs), shownPending);
-	const kept = keptOf(latest);
+	// The order shown: one prepared before, as the member chose it in the bar (`Versions`), for
+	// this pull request, while it is still built; else the latest diff's.
+	const [picked, setPicked] = useState<{ pull: string; id: string } | null>(null);
+	const chosen = pickedOf(diffsOf(diffs), picked?.pull === nameOf(line) ? picked.id : null);
+	const kept = chosen ?? keptOf(latest);
 	// The diff's files once it has some, else the pull request's as GitHub lists them now; nothing
 	// asked before its diffs answer, so GitHub isn't read for a PR that has a diff (3 s, wasted).
 	// Read again only as the diff changes, or on a sign-in (each read of a PR's asks GitHub, page
@@ -91,8 +98,8 @@ export function PullPage({
 		{ cache: VIEWS },
 	);
 	const refreshing = refreshingDiffs || refreshingShown || refreshingViews;
-	// How far this desktop's build of the diff is, as Claude works on it.
-	const progress = useProgress(kept?.id ?? latestDiff(latest)?.id ?? null);
+	// How far this desktop's build of the latest diff is, as Claude works on it, whichever is shown.
+	const progress = useProgress(latestDiff(latest)?.id ?? null);
 	const [viewedPaths, showMarked] = useOptimistic(viewedOf(views), marked);
 	// One set per change of the viewed files, so the list's rows aren't laid out again each render.
 	const viewed = useMemo(() => new Set(viewedPaths), [viewedPaths]);
@@ -147,7 +154,7 @@ export function PullPage({
 				<div ref={setPane} className="relative min-w-0 flex-1 overflow-y-auto">
 					<article className="flex flex-col gap-6 px-6 pt-6 pb-16">
 						<Header line={line} pull={pull} />
-						<Outdated latest={latest} pull={pull} />
+						<Outdated diff={chosen ?? latestDiff(latest)} pull={pull} />
 						<NoLayers diff={kept} />
 						<Files
 							laid={laid}
@@ -170,6 +177,11 @@ export function PullPage({
 			/>
 			<BarActions>
 				<Standing latest={latest} team={team} progress={progress} refreshing={refreshing} />
+				<Versions
+					diffs={diffsOf(diffs)}
+					shown={kept}
+					onPick={(id) => setPicked({ pull: nameOf(line), id })}
+				/>
 				<IconButton
 					label="Open on GitHub"
 					icon={<ExternalLink aria-hidden="true" className="size-4" />}
@@ -340,13 +352,6 @@ function latestDiff(latest: Latest): Diff | null {
 	return latest.data;
 }
 
-// Whether the pull request was ever prepared for review: its latest diff loaded, and not
-// superseded (a member started over, its newer one not loaded yet).
-function preparedOf(latest: Latest): boolean {
-	const diff = latestDiff(latest);
-	return diff !== null && diff.status !== "superseded";
-}
-
 // Where its preparing stands, in the bar before its actions, as Linear shows a page's work under
 // way: while it is prepared, a spinner and how far Claude is, when this desktop prepares it
 // ("Ordering the files · read 23 of 57"), else who prepares it ("Waiting for jane's desktop");
@@ -400,11 +405,58 @@ function Refreshing({ refreshing }: { refreshing: boolean }) {
 	return <Spinner label="Checking for a newer version" />;
 }
 
-// That the order read an older head than the pull request's now; nothing while it is current,
-// nor before it was prepared.
-function Outdated({ latest, pull }: { latest: Latest; pull: Pull | null }) {
-	const diff = latestDiff(latest);
-	if (diff === null || pull === null || !preparedOf(latest)) return null;
+// The pull request's diffs as loaded, newest first; none while they load.
+const NO_DIFFS: Diff[] = [];
+function diffsOf(diffs: Loaded<Diffs>): Diff[] {
+	if (diffs.state !== "ready") return NO_DIFFS;
+	return diffs.data.diffs;
+}
+
+// The orders prepared before, in the bar before where its preparing stands: a pill naming the
+// one shown by its commit ("9f3c1d2 · 1 hr. ago · latest"), opening the list of every built one
+// (versions.ts), so the order at the commit before a push reads beside the one after. "Earlier
+// orders" while the one shown isn't built (prepared again, under way); nothing with one or none.
+//
+//   (1d5fe91 · 2 days ago ▾)  ◌ Ordering the files · read 23 of 57  ↗  (⇅ Prepare for review)
+function Versions({
+	diffs,
+	shown,
+	onPick,
+}: {
+	diffs: readonly Diff[];
+	shown: Diff | null;
+	onPick: (id: string) => void;
+}) {
+	const now = useNow(60_000);
+	const built = builtOf(diffs);
+	if (built.length < 2) return null;
+	const options = built.map((diff, at) => ({
+		value: diff.id,
+		label: versionName(diff, { latest: at === 0, now }),
+	}));
+	return (
+		<Menu
+			aria-label="The order shown"
+			value={shownId(shown, built)}
+			options={options}
+			onChange={onPick}
+			placeholder="Earlier orders"
+		/>
+	);
+}
+
+// The id of the order shown among the built ones, for the picker to check it; none when the one
+// shown isn't among them (the latest, under way).
+function shownId(shown: Diff | null, built: readonly Diff[]): string {
+	if (shown === null || !built.some((diff) => diff.id === shown.id)) return "";
+	return shown.id;
+}
+
+// That the order shown (`diff`: the one chosen, else the latest) read an older head than the pull
+// request's now; nothing while it is current, nor before it was prepared, nor while a member's
+// starting over hasn't loaded yet (superseded).
+function Outdated({ diff, pull }: { diff: Diff | null; pull: Pull | null }) {
+	if (diff === null || pull === null || diff.status === "superseded") return null;
 	if (diff.headSha === pull.headSha) return null;
 	return (
 		<Notice tone="info" title="The pull request has new commits since">

@@ -198,10 +198,10 @@ scrolls there; any other opens a peek beside it, ⌘-clickable in turn.
   Other; then **Tests** (12), folded. A file tree down the side mirrors the order. The diff is
   our own, in `@xsocial/ui`, each name a ⌘-click target. An SVG shows drawn, before | after
   (`contents` at base and head; an `<img>` of a data URL, so no script runs), "Raw | Rendered".
-- **Who builds it**, in the bar with a spinner: on the building desktop, how far Claude is
-  (`diff-progress`: "Ordering the files · read 23 of 57"); elsewhere "Ahmed is preparing it on
-  Ahmed's MacBook", "Waiting for Ahmed's desktop", or the failure. Another member's "Prepare for
-  review" asks "Stop Ahmed's and start over?". **Outdated** once the PR moved on.
+- **Who builds it**, in the bar with a spinner: here, how far Claude is ("Ordering the files ·
+  read 23 of 57"); elsewhere "Waiting for Ahmed's desktop", or the failure. Another's "Prepare for
+  review" asks "Stop Ahmed's and start over?". **Outdated** once the PR moved on; each order built
+  before stays readable from the bar's picker ("1d5fe91 · 2 days ago"), its commit beside the new.
 
 ### 6.4 The agent
 
