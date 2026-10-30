@@ -3,7 +3,7 @@ import { Ellipsis } from "lucide-react";
 import type { ReactNode } from "react";
 
 // One thing the menu does: its name, its icon, and what pressing it does; `danger` for one that
-// destroys (Delete), drawn in the error red; `disabled`, why it can't be done now, for one shown
+// destroys (Delete), drawn in DESIGN.md's destructive red (`danger`); `disabled`, why it can't be done now, for one shown
 // greyed with that reason under its name rather than hidden ("It is a ref's file: delete the
 // ref instead.").
 export type OverflowAction = {
@@ -56,8 +56,11 @@ export function OverflowMenu({
 const trigger =
 	"flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-mute transition-colors hover:bg-hairline-soft hover:text-ink focus-visible:outline-2 focus-visible:outline-link data-popup-open:bg-hairline-soft data-popup-open:text-ink";
 
+// Linear's menu (DESIGN.md §4): the popover's surface and edge, 12px round, its menu shadow,
+// 13px text, its rows set 6px in from the edge; opening as menus do (`menu-pop`, §5: a 40ms fade,
+// growing from 98% over 150ms), closing at once.
 const popup =
-	"flex min-w-40 flex-col rounded-md border border-hairline bg-canvas-elevated p-1 text-body-md text-ink shadow-[0_2px_2px_rgba(0,0,0,0.04),0_8px_16px_-4px_rgba(0,0,0,0.08)] outline-none";
+	"menu-pop flex min-w-40 flex-col rounded-md border border-popover-edge bg-popover p-1.5 text-fg-primary text-ui shadow-menu outline-none";
 
 function ActionItem({ action }: { action: OverflowAction }) {
 	return (
@@ -85,13 +88,15 @@ function Why({ action }: { action: OverflowAction }) {
 	);
 }
 
-// A row of the list: its icon in a column of its own, so names line up; red for one that
-// destroys; greyed, not highlighted, for one that can't be done now.
+// A row of the list, Linear's: 32px (taller with a reason under it), 14px in before its 14px icon
+// and 18px after, its icon in a column of its own, so names line up; highlighted in the menu's
+// grey, 8px round, at once (no transition, §5); red for one that destroys; greyed, not
+// highlighted, for one that can't be done now.
 function itemOf(action: OverflowAction): string {
 	const base =
-		"grid grid-cols-[1rem_1fr] items-center gap-x-2 rounded-sm px-2 py-1.5 outline-none select-none";
+		"grid min-h-8 grid-cols-[1rem_1fr] items-center gap-x-2 rounded-card py-1.5 ps-3.5 pe-4.5 outline-none select-none";
 	if (action.disabled !== undefined) return `${base} cursor-default text-faint`;
-	const live = `${base} cursor-pointer data-highlighted:bg-hairline-soft`;
-	if (action.danger === true) return `${live} text-error`;
-	return `${live} text-body`;
+	const live = `${base} cursor-pointer data-highlighted:bg-menu-highlight`;
+	if (action.danger === true) return `${live} text-danger`;
+	return `${live} text-fg-primary`;
 }
